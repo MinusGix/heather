@@ -26,13 +26,13 @@ theorem inv_pow2_le_inv_succ(n: ℕ): Rat::Le(inv_pow2(n), inv_succ(n)) {
 theorem scale_unit(l, a, b: ℕ, e: mul(l, Succ(b)) = Succ(a)):
     Rat::Same(rmul(Rat::of_int(OfNat(l)), inv_succ(a)), inv_succ(b))
 {
-    cong_ofnat(mul(mul(l, 1), Succ(b)), mul(1, mul(1, Succ(a))), nchain(nunder(λ (x: ℕ) => mul(x, Succ(b)), times_one(l)), nchain(e, nflip(nchain(mul_left_one(mul(1, Succ(a))), mul_left_one(Succ(a)))))))
+    cong_ofnat(mul(mul(l, 1), Succ(b)), mul(1, mul(1, Succ(a))), cong_fn(λ (x: ℕ) => mul(x, Succ(b)), times_one(l)).trans((e).trans(mul_left_one(mul(1, Succ(a))).trans(mul_left_one(Succ(a))).symm)))
 }
 
 theorem scale_inv_succ(l, k: ℕ):
     Rat::Same(rmul(Rat::of_int(OfNat(Succ(l))), inv_succ(mul(l, Succ(k)) + k)), inv_succ(k))
 {
-    scale_unit(Succ(l), mul(l, Succ(k)) + k, k, nunder(λ (x: ℕ) => Succ(x), add_comm(k, mul(l, Succ(k)))))
+    scale_unit(Succ(l), mul(l, Succ(k)) + k, k, cong_fn(λ (x: ℕ) => Succ(x), add_comm(k, mul(l, Succ(k)))))
 }
 
 theorem succ_mul_inv_succ(k: ℕ): Rat::Same(rmul(Rat::of_int(OfNat(Succ(k))), inv_succ(k)), rone()) {
@@ -40,11 +40,11 @@ theorem succ_mul_inv_succ(k: ℕ): Rat::Same(rmul(Rat::of_int(OfNat(Succ(k))), i
 }
 
 theorem scale_inv_pow2(b, n: ℕ): Rat::Same(rmul(Rat::of_int(OfNat(pow(2, b))), inv_pow2(n + b)), inv_pow2(n)) {
-    scale_unit(pow(2, b), pow(2, n + b).pred(), pow(2, n).pred(), nchain(nunder(mul(pow(2, b)), power_den(n)), nchain(mul_comm(pow(2, b), pow(2, n)), nchain(nflip(pow_add(2, n, b)), nflip(power_den(n + b))))))
+    scale_unit(pow(2, b), pow(2, n + b).pred(), pow(2, n).pred(), cong_fn(mul(pow(2, b)), power_den(n)).trans(mul_comm(pow(2, b), pow(2, n)).trans(pow_add(2, n, b).symm.trans(power_den(n + b).symm))))
 }
 
 theorem inv_pow2_double(n: ℕ): Rat::Same(inv_pow2(n + n), rmul(inv_pow2(n), inv_pow2(n))) {
-    same_of_parts(inv_pow2(n + n), rmul(inv_pow2(n), inv_pow2(n)), Refl(), nchain(power_den(n + n), nchain(pow_add(2, n, n), nflip(times_eq(power_den(n), power_den(n))))))
+    same_of_parts(inv_pow2(n + n), rmul(inv_pow2(n), inv_pow2(n)), Refl(), power_den(n + n).trans(pow_add(2, n, n).trans(times_eq(power_den(n), power_den(n)).symm)))
 }
 
 theorem inv_pow2_half(n: ℕ): Rat::Same(radd(inv_pow2(n + 1), inv_pow2(n + 1)), inv_pow2(n)) {
@@ -62,7 +62,7 @@ theorem inv_succ_half(n: ℕ): Rat::Same(radd(inv_succ(finer(n)), inv_succ(finer
         Rat::Same(radd(inv_succ(finer(n)), inv_succ(finer(n))), rmul(Rat::of_int(OfNat(2)), inv_succ(finer(n)))) :=
             twice_factor(inv_succ(finer(n))),
         Rat::Same(_, rmul(Rat::of_int(OfNat(2)), inv_succ(mul(1, Succ(n)) + n))) :=
-            rmul_respects(_, _, _, _, same_refl(_), same_of_parts(_, _, Refl(), nat_cong(λ (v: ℕ) => Succ(v), finer(n), mul(1, Succ(n)) + n, half_index(n)))),
+            rmul_respects(_, _, _, _, same_refl(_), same_of_parts(_, _, Refl(), cong_fn(λ (v: ℕ) => Succ(v), half_index(n)))),
         Rat::Same(_, inv_succ(n)) := scale_inv_succ(1, n),
     }
 }
@@ -85,7 +85,7 @@ theorem inv_succ_cancel(n: ℕ): Rat::Same(rmul(inv_succ(n), radd(Rat::of_int(Of
 }
 
 theorem inv_succ_mul(k, l: ℕ): Rat::Same(rmul(inv_succ(k), inv_succ(l)), inv_succ(mul(k, Succ(l)) + l)) {
-    same_of_parts(rmul(inv_succ(k), inv_succ(l)), inv_succ(mul(k, Succ(l)) + l), Refl(), nat_cong(λ (n: ℕ) => Succ(n), l + mul(k, Succ(l)), mul(k, Succ(l)) + l, add_comm(l, mul(k, Succ(l)))))
+    same_of_parts(rmul(inv_succ(k), inv_succ(l)), inv_succ(mul(k, Succ(l)) + l), Refl(), cong_fn(λ (n: ℕ) => Succ(n), add_comm(l, mul(k, Succ(l)))))
 }
 
 theorem scale_inv_succ_half(l, k: ℕ):
@@ -142,7 +142,7 @@ theorem abs_le_nat_abs(x: Rat): Rat::Le(x.abs(), Rat::of_int(OfNat(x.num.nat_abs
 theorem ceil_step(a, d, t, r: ℕ, e: t + r = a, h: r < d): a <= d + t { by omega }
 
 theorem ceil_le(a, d, q, r: ℕ, e: mul(q, d) + r = a, h: r < d): mul(a, 1) <= mul(Succ(q), d) {
-    le_cast(a, mul(a, 1), d + mul(q, d), mul(Succ(q), d), nflip(times_one(a)), Refl(), ceil_step(a, d, mul(q, d), r, e, h))
+    le_cast(a, mul(a, 1), d + mul(q, d), mul(Succ(q), d), times_one(a).symm, Refl(), ceil_step(a, d, mul(q, d), r, e, h))
 }
 
 theorem abs_le_abs_ceil(x: Rat): Rat::Le(x.abs(), Rat::of_int(OfNat(abs_ceil(x)))) {
@@ -309,7 +309,7 @@ theorem half_pow(j: ℕ): Rat::Same(npow(inv_succ(1), j), inv_succ(ones(j))) {
             Rat::Same(npow(inv_succ(1), Succ(k)), rmul(inv_succ(ones(k)), inv_succ(1))) := mul_same_r(_, _, inv_succ(1), ih),
             Rat::Same(_, inv_succ(mul(ones(k), Succ(1)) + 1)) := inv_succ_mul(ones(k), 1),
             Rat::Same(_, inv_succ(ones(Succ(k)))) :=
-                same_of_parts(inv_succ(mul(ones(k), 2) + 1), inv_succ(ones(Succ(k))), Refl(), nat_cong(λ (v: ℕ) => Succ(v), mul(ones(k), 2) + 1, ones(Succ(k)), rat_step(mul(ones(k), 2)))),
+                same_of_parts(inv_succ(mul(ones(k), 2) + 1), inv_succ(ones(Succ(k))), Refl(), cong_fn(λ (v: ℕ) => Succ(v), rat_step(mul(ones(k), 2)))),
         },
     }
 }
@@ -327,7 +327,7 @@ theorem same_recip(
 fn RootBounds(x, y, e: Rat) → Sort { Rat::Le(rmul(x, x), y) ∧ Rat::Lt(y, rmul(radd(x, e), radd(x, e))) }
 
 theorem step_frac(k, j: ℕ): Rat::Same(frac(Succ(k), j), radd(frac(k, j), inv_succ(j))) {
-    same_scaled(frac(Succ(k), j), radd(frac(k, j), inv_succ(j)), OfNat(Succ(j)), cong_ofnat(mul(k, Succ(j)) + mul(1, Succ(j)), mul(Succ(k), Succ(j)), nchain(nunder(add(mul(k, Succ(j))), mul_left_one(Succ(j))), add_comm(mul(k, Succ(j)), Succ(j)))), Refl())
+    same_scaled(frac(Succ(k), j), radd(frac(k, j), inv_succ(j)), OfNat(Succ(j)), cong_ofnat(mul(k, Succ(j)) + mul(1, Succ(j)), mul(Succ(k), Succ(j)), cong_fn(add(mul(k, Succ(j))), mul_left_one(Succ(j))).trans(add_comm(mul(k, Succ(j)), Succ(j)))), Refl())
 }
 
 theorem grid_step(

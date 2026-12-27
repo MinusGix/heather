@@ -4,9 +4,7 @@ import std::core::option;
 import std::core::pair;
 import std::core::relation::laws;
 
-// Addition, order and congruence from num/nat. Use K1's arithmetic operations.
-theorem nat_cong(f: ℕ → ℕ, a, b: ℕ, p: a = b): f(a) = f(b) { by rw(p) }
-
+// Addition, order and arithmetic from num/nat. Use K1's arithmetic operations.
 theorem add_left_zero(x: ℕ): 0 + x = x { by omega }
 
 theorem add_succ_left(a, b: ℕ): a + 1 + b = a + b + 1 { by omega }
@@ -96,14 +94,14 @@ theorem mul_succ(a, b: ℕ): mul(a, Succ(b)) = a + mul(a, b) {
     match a {
         0 => Refl(),
         k + 1 with (ih) =>
-            nat_cong(λ (v: ℕ) => Succ(b) + v, mul(k, Succ(b)), k + mul(k, b), ih).trans(nat_cong(λ (v: ℕ) => Succ(v), b + (k + mul(k, b)), k + (b + mul(k, b)), add_left_comm(b, k, mul(k, b)))),
+            cong_fn(λ (v: ℕ) => Succ(b) + v, ih).trans(cong_fn(λ (v: ℕ) => Succ(v), add_left_comm(b, k, mul(k, b)))),
     }
 }
 
 theorem mul_comm(a, b: ℕ): mul(a, b) = mul(b, a) {
     match a {
         0 => mul_zero(b),
-        k + 1 with (ih) => nat_cong(λ (v: ℕ) => b + v, mul(k, b), mul(b, k), ih).trans(mul_succ(b, k).symm),
+        k + 1 with (ih) => cong_fn(λ (v: ℕ) => b + v, ih).trans(mul_succ(b, k).symm),
     }
 }
 
@@ -111,7 +109,7 @@ theorem add_mul_distr(a, b, c: ℕ): mul(a + b, c) = mul(a, c) + mul(b, c) {
     match a {
         0 => Refl(),
         k + 1 with (ih) =>
-            nat_cong(λ (v: ℕ) => c + v, mul(k + b, c), mul(k, c) + mul(b, c), ih).trans(add_assoc(c, mul(k, c), mul(b, c)).symm),
+            cong_fn(λ (v: ℕ) => c + v, ih).trans(add_assoc(c, mul(k, c), mul(b, c)).symm),
     }
 }
 
@@ -119,7 +117,7 @@ theorem mul_assoc(a, b, c: ℕ): mul(mul(a, b), c) = mul(a, mul(b, c)) {
     match a {
         0 => Refl(),
         k + 1 with (ih) =>
-            add_mul_distr(b, mul(k, b), c).trans(nat_cong(λ (v: ℕ) => mul(b, c) + v, mul(mul(k, b), c), mul(k, mul(b, c)), ih)),
+            add_mul_distr(b, mul(k, b), c).trans(cong_fn(λ (v: ℕ) => mul(b, c) + v, ih)),
     }
 }
 
@@ -241,11 +239,11 @@ theorem lt_of_add_lt(a, b, c: ℕ, h: a + b < c): a < c { by omega }
 theorem le_of_add_le(a, b, c: ℕ, h: a + b <= c): a <= c { by omega }
 
 theorem mul_two(n: ℕ): mul(n, 2) = n + n {
-    mul_comm(n, 2).trans(nat_cong(λ (v: ℕ) => n + v, mul(1, n), n, mul_left_one(n)))
+    mul_comm(n, 2).trans(cong_fn(λ (v: ℕ) => n + v, mul_left_one(n)))
 }
 
 theorem mul_four(q: ℕ): mul(q, 4) = (q + q) + (q + q) {
-    mul_comm(q, 4).trans(add_mul_distr(2, 2, q).trans(nat_cong(nat_twice, mul(2, q), q + q, nat_cong(λ (v: ℕ) => q + v, mul(1, q), q, mul_left_one(q)))))
+    mul_comm(q, 4).trans(add_mul_distr(2, 2, q).trans(cong_fn(nat_twice, cong_fn(λ (v: ℕ) => q + v, mul_left_one(q)))))
 }
 
 fn max(a, b: ℕ) → ℕ { select(leb(a, b), b, a) }
@@ -360,7 +358,7 @@ theorem same_reflects(n, m: ℕ): NatReflects::<(n = m)>(same(n, m)) {
         },
         k + 1 with (ih) => match m {
             0 => negative(succ_ne_zero(k)),
-            j + 1 => transport_bit(same(k, j), ih(j), nat_cong(λ (v: ℕ) => Succ(v), k, j), succ_inj(k, j)),
+            j + 1 => transport_bit(same(k, j), ih(j), λ e => cong_fn(λ (v: ℕ) => Succ(v), e), succ_inj(k, j)),
         },
     }
 }
@@ -685,7 +683,7 @@ theorem mul_add_distr(a, b, c: ℕ): mul(a, b + c) = mul(a, b) + mul(a, c) {
     match a {
         0 => Refl(),
         k + 1 with (ih) =>
-            nat_cong(λ (v: ℕ) => (b + c) + v, mul(k, b + c), mul(k, b) + mul(k, c), ih).trans(add_swap_middle(b, c, mul(k, b), mul(k, c))),
+            cong_fn(λ (v: ℕ) => (b + c) + v, ih).trans(add_swap_middle(b, c, mul(k, b), mul(k, c))),
     }
 }
 
@@ -863,7 +861,7 @@ theorem pow_two_pos(n: ℕ): 0 < pow(2, n) { pow_pos(2, n, self_succ(1)) }
 theorem one_pow(n: ℕ): pow(1, n) = 1 {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => nat_cong(λ (v: ℕ) => mul(v, 1), pow(1, k), 1, ih),
+        k + 1 with (ih) => cong_fn(λ (v: ℕ) => mul(v, 1), ih),
     }
 }
 
@@ -888,7 +886,7 @@ theorem div_le(n, d: ℕ): div(n, d) <= n {
 theorem half_le(n: ℕ): n.half() <= n { div_le(n, 2) }
 
 theorem zero_product(q, r, n: ℕ, h: mul(q, 0) + r = n): r = n {
-    nat_cong(λ (v: ℕ) => v + r, 0, mul(q, 0), mul_zero(q)).trans(h)
+    cong_fn(λ (v: ℕ) => v + r, mul_zero(q).symm).trans(h)
 }
 
 theorem rem_of_zero_divisor(n, q, r: ℕ, sp: Spec(n, 0, DivMod::mk(q, r))): r = n { zero_product(q, r, n, sp.left) }
@@ -897,7 +895,7 @@ theorem add_sub_cancel(n, m: ℕ): sub(n + m, m) = n {
     match m {
         0 => add_comm(n, 0),
         k + 1 with (ih) =>
-            nat_cong(λ (v: ℕ) => sub(v, Succ(k)), n + Succ(k), Succ(k) + n, add_comm(n, Succ(k))).trans(nat_cong(λ (v: ℕ) => sub(v, k), k + n, n + k, add_comm(k, n)).trans(ih)),
+            cong_fn(λ (v: ℕ) => sub(v, Succ(k)), add_comm(n, Succ(k))).trans(cong_fn(λ (v: ℕ) => sub(v, k), add_comm(k, n)).trans(ih)),
     }
 }
 
@@ -907,7 +905,7 @@ theorem le_add(n, m: ℕ): n <= m → n + sub(m, n) = m {
         k + 1 with (ih) => match m {
             0 => λ (h: Succ(k) <= 0) => ElimEmpty(λ (e: Empty) => Succ(k) + 0 = 0, nat_succ_not_le_zero(k, h)),
             j + 1 =>
-                λ (h: Succ(k) <= Succ(j)) => nat_cong(λ (v: ℕ) => Succ(v), k + sub(j, k), j, ih(j, nat_lower_le(k, j, h))),
+                λ (h: Succ(k) <= Succ(j)) => cong_fn(λ (v: ℕ) => Succ(v), ih(j, nat_lower_le(k, j, h))),
         },
     }
 }
@@ -915,7 +913,7 @@ theorem le_add(n, m: ℕ): n <= m → n + sub(m, n) = m {
 theorem sub_add_cancel(n, m: ℕ, h: n <= m): sub(m, n) + n = m { add_comm(sub(m, n), n).trans(le_add(n, m, h)) }
 
 theorem sub_sub_self(n, m: ℕ, h: m <= n): sub(n, sub(n, m)) = m {
-    nat_cong(λ (v: ℕ) => sub(v, sub(n, m)), n, m + sub(n, m), le_add(m, n, h)).trans(add_sub_cancel(m, sub(n, m)))
+    cong_fn(λ (v: ℕ) => sub(v, sub(n, m)), le_add(m, n, h).symm).trans(add_sub_cancel(m, sub(n, m)))
 }
 
 theorem sub_zero_of_le(m, n: ℕ): m <= n → sub(m, n) = 0 {
@@ -995,7 +993,7 @@ theorem unique_quotient(n, d, a, b, r, s: ℕ, x: mul(a, d) + r = n, y: mul(b, d
 }
 
 theorem unique_parts(n, d, a, b, r, s: ℕ, x: mul(a, d) + r = n, y: mul(b, d) + s = n, h: a = b): a = b ∧ r = s {
-    ⟨h, add_left_cancel(mul(a, d), r, s, x.trans(Eq::trans(y, nat_cong(λ (v: ℕ) => mul(v, d) + s, b, a, h))))⟩
+    ⟨h, add_left_cancel(mul(a, d), r, s, x.trans(y.symm.trans(cong_fn(λ (v: ℕ) => mul(v, d) + s, h.symm))))⟩
 }
 
 theorem positive_bound(r, d: ℕ, h: r < d): 0 < d { by omega }
@@ -1072,11 +1070,11 @@ theorem mul_cancel_l(k, n, m: ℕ, p: k = 0 → Empty, h: mul(k, n) = mul(k, m))
 }
 
 theorem mul_swap(x, y, z: ℕ): mul(mul(x, y), z) = mul(mul(x, z), y) {
-    mul_assoc(x, y, z).trans(nat_cong(mul(x), mul(y, z), mul(z, y), mul_comm(y, z)).trans(mul_assoc(x, z, y).symm))
+    mul_assoc(x, y, z).trans(cong_fn(mul(x), mul_comm(y, z)).trans(mul_assoc(x, z, y).symm))
 }
 
 theorem mul_shuffle(x, y, z, w: ℕ): mul(mul(x, y), mul(z, w)) = mul(mul(x, z), mul(y, w)) {
-    Eq::trans(mul_assoc(mul(x, y), z, w), nat_cong(λ (v: ℕ) => mul(v, w), mul(mul(x, y), z), mul(mul(x, z), y), mul_swap(x, y, z)).trans(mul_assoc(mul(x, z), y, w)))
+    Eq::trans(mul_assoc(mul(x, y), z, w), cong_fn(λ (v: ℕ) => mul(v, w), mul_swap(x, y, z)).trans(mul_assoc(mul(x, z), y, w)))
 }
 
 theorem sq_double(r: ℕ): mul(mul(r, 2), mul(r, 2)) = mul(mul(r, r), 4) { mul_shuffle(r, 2, r, 2) }
@@ -1085,27 +1083,21 @@ theorem pow_add(a, b, c: ℕ): pow(a, b + c) = mul(pow(a, b), pow(a, c)) {
     match b {
         0 => mul_left_one(pow(a, c)),
         k + 1 with (ih) =>
-            nat_cong(λ (v: ℕ) => mul(v, a), pow(a, k + c), mul(pow(a, k), pow(a, c)), ih).trans(mul_swap(pow(a, k), pow(a, c), a)),
+            cong_fn(λ (v: ℕ) => mul(v, a), ih).trans(mul_swap(pow(a, k), pow(a, c), a)),
     }
 }
 
 // Arithmetic below uses the transparent product for closed evaluation.
-theorem nchain(implicit a: ℕ, implicit b: ℕ, implicit c: ℕ, p: a = b, q: b = c): a = c { p.trans(q) }
-
-theorem nflip(implicit a: ℕ, implicit b: ℕ, p: a = b): b = a { p }
-
-theorem nunder(f: ℕ → ℕ, implicit a: ℕ, implicit b: ℕ, p: a = b): f(a) = f(b) { nat_cong(f, a, b, p) }
-
 theorem times_eq(
     implicit a: ℕ, implicit b: ℕ, implicit c: ℕ, implicit d: ℕ,
     p: a = b,
     q: c = d,
 ): mul(a, c) = mul(b, d) {
-    nchain(nunder(λ (x: ℕ) => mul(x, c), p), nunder(mul(b), q))
+    cong_fn(λ (x: ℕ) => mul(x, c), p).trans(cong_fn(mul(b), q))
 }
 
 theorem half_parts(n: ℕ): (n.half() + n.half()) + low_bit(n) = n {
-    nchain(nunder(λ (x: ℕ) => x + low_bit(n), nflip(mul_two(n.half()))), div_mul_add_mod(n, 2))
+    cong_fn(λ (x: ℕ) => x + low_bit(n), mul_two(n.half()).symm).trans(div_mul_add_mod(n, 2))
 }
 
 theorem low_bound(n: ℕ): low_bit(n) < 2 { mod_lt(n, 2, le_succ_r(1, 1, le_refl(1))) }
@@ -1129,22 +1121,22 @@ theorem half_lt_bound(h, x, p: ℕ, a: h + h <= x, b: x < p + p): h < p { by ome
 theorem half_lt_of_lt_double(x, p: ℕ, h: x < p + p): x.half() < p { half_lt_bound(x.half(), x, p, half_add_le(x), h) }
 
 theorem half_add_half(n: ℕ, e: Even(n)): n.half() + n.half() = n {
-    nchain(nflip(plus_zero_right(n.half() + n.half())), nchain(nunder(λ (b: ℕ) => (n.half() + n.half()) + b, nflip(e)), half_parts(n)))
+    plus_zero_right(n.half() + n.half()).symm.trans(cong_fn(λ (b: ℕ) => (n.half() + n.half()) + b, Eq::symm(e)).trans(half_parts(n)))
 }
 
 theorem low_bit_sub(n: ℕ): low_bit(n) = sub(n, mul(n.half(), 2)) {
-    nchain(nflip(add_sub_cancel(low_bit(n), mul(n.half(), 2))), nunder(λ (x: ℕ) => sub(x, mul(n.half(), 2)), nchain(add_comm(low_bit(n), mul(n.half(), 2)), div_mul_add_mod(n, 2))))
+    add_sub_cancel(low_bit(n), mul(n.half(), 2)).symm.trans(cong_fn(λ (x: ℕ) => sub(x, mul(n.half(), 2)), add_comm(low_bit(n), mul(n.half(), 2)).trans(div_mul_add_mod(n, 2))))
 }
 
 theorem even_pow_two(k: ℕ): Even(pow(2, Succ(k))) { mul_mod_self(pow(2, k), 2, le_succ_r(1, 1, le_refl(1))) }
 
-theorem not_even_and_odd(n: ℕ, h: Even(n) ∧ Odd(n)): Empty { zero_ne_succ(0, nchain(nflip(h.left), h.right)) }
+theorem not_even_and_odd(n: ℕ, h: Even(n) ∧ Odd(n)): Empty { zero_ne_succ(0, Eq::symm(h.left).trans(h.right)) }
 
 theorem bit_cases(b: ℕ): b < 2 → b = 0 ∨ b = 1 {
     match b {
         0 => λ (h: 0 < 2) => Inl<0 = 0, 0 = 1>(Refl()),
         k + 1 =>
-            λ (h: Succ(k) < 2) => Inr<Succ(k) = 0, Succ(k) = 1>(nunder(λ (v: ℕ) => Succ(v), below_one(k, nat_lower_le(Succ(k), 1, h)))),
+            λ (h: Succ(k) < 2) => Inr<Succ(k) = 0, Succ(k) = 1>(cong_fn(λ (v: ℕ) => Succ(v), below_one(k, nat_lower_le(Succ(k), 1, h)))),
     }
 }
 
@@ -1164,24 +1156,24 @@ theorem fact_le_succ(n: ℕ): fact(n) <= fact(Succ(n)) { le_add_l(fact(n), mul(n
 theorem mul_pow(a, b, n: ℕ): pow(mul(a, b), n) = mul(pow(a, n), pow(b, n)) {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => nchain(nunder(λ (x: ℕ) => mul(x, mul(a, b)), ih), mul_shuffle(pow(a, k), pow(b, k), a, b)),
+        k + 1 with (ih) => cong_fn(λ (x: ℕ) => mul(x, mul(a, b)), ih).trans(mul_shuffle(pow(a, k), pow(b, k), a, b)),
     }
 }
 
 theorem pow_mul(a, b, c: ℕ): pow(a, mul(b, c)) = pow(pow(a, b), c) {
     match c {
-        0 => nunder(pow(a), mul_zero(b)),
+        0 => cong_fn(pow(a), mul_zero(b)),
         k + 1 with (ih) =>
-            nchain(nunder(pow(a), nchain(mul_succ(b, k), add_comm(b, mul(b, k)))), nchain(pow_add(a, mul(b, k), b), nunder(λ (x: ℕ) => mul(x, pow(a, b)), ih))),
+            cong_fn(pow(a), mul_succ(b, k).trans(add_comm(b, mul(b, k)))).trans(pow_add(a, mul(b, k), b).trans(cong_fn(λ (x: ℕ) => mul(x, pow(a, b)), ih))),
     }
 }
 
 theorem pow_le_pow_add(a, i: ℕ, h: 1 <= a, d: ℕ): pow(a, i) <= pow(a, i + d) {
-    le_cast(mul(1, pow(a, i)), pow(a, i), mul(pow(a, d), pow(a, i)), pow(a, i + d), mul_left_one(pow(a, i)), nchain(mul_comm(pow(a, d), pow(a, i)), nflip(pow_add(a, i, d))), mul_le_mono_r(pow(a, i), 1, pow(a, d), one_le_pow(a, d, h)))
+    le_cast(mul(1, pow(a, i)), pow(a, i), mul(pow(a, d), pow(a, i)), pow(a, i + d), mul_left_one(pow(a, i)), mul_comm(pow(a, d), pow(a, i)).trans(pow_add(a, i, d).symm), mul_le_mono_r(pow(a, i), 1, pow(a, d), one_le_pow(a, d, h)))
 }
 
 theorem pow_le_pow_r(a, i, k: ℕ, h: 1 <= a, p: i <= k): pow(a, i) <= pow(a, k) {
-    rw(-nchain(add_comm(i, sub(k, i)), sub_add_cancel(i, k, p)));
+    rw(-add_comm(i, sub(k, i)).trans(sub_add_cancel(i, k, p)));
     pow_le_pow_add(a, i, h, sub(k, i))
 }
 
@@ -1195,26 +1187,26 @@ theorem lt_two_pow(n: ℕ): n < pow(2, n) {
     match n {
         0 => le_refl(1),
         k + 1 with (ih) =>
-            lt_cast(Succ(k), Succ(k), pow(2, k) + pow(2, k), pow(2, Succ(k)), Refl(), nflip(pow_two_succ_add(k)), grow_double(k, pow(2, k), ih)),
+            lt_cast(Succ(k), Succ(k), pow(2, k) + pow(2, k), pow(2, Succ(k)), Refl(), pow_two_succ_add(k).symm, grow_double(k, pow(2, k), ih)),
     }
 }
 
 theorem pow_sq_step_eq(a, h, b: ℕ, p: b <= 1): pow_sq_step(a, pow(a, h), b) = pow(a, (h + h) + b) {
     match bit_cases(b, nat_lift_le(b, 1, p)) {
         Inl(e) =>
-            nchain(nunder(pow_sq_step(a, pow(a, h)), e), nchain(nflip(pow_add(a, h, h)), nunder(pow(a), nflip(nchain(nunder(λ (x: ℕ) => (h + h) + x, e), plus_zero_right(h + h)))))),
+            cong_fn(pow_sq_step(a, pow(a, h)), e).trans(pow_add(a, h, h).symm.trans(cong_fn(pow(a), cong_fn(λ (x: ℕ) => (h + h) + x, e).trans(plus_zero_right(h + h)).symm))),
         Inr(e) =>
-            nchain(nunder(pow_sq_step(a, pow(a, h)), e), nchain(nunder(λ (v: ℕ) => mul(v, a), nflip(pow_add(a, h, h))), nunder(pow(a), nflip(nchain(nunder(λ (x: ℕ) => (h + h) + x, e), add_comm(h + h, 1)))))),
+            cong_fn(pow_sq_step(a, pow(a, h)), e).trans(cong_fn(λ (v: ℕ) => mul(v, a), pow_add(a, h, h).symm).trans(cong_fn(pow(a), cong_fn(λ (x: ℕ) => (h + h) + x, e).trans(add_comm(h + h, 1)).symm))),
     }
 }
 
 theorem pow_step_at(a, n, s: ℕ, e: s = pow(a, n.half())): pow_sq_step(a, s, low_bit(n)) = pow(a, n) {
-    nchain(nunder(λ (v: ℕ) => pow_sq_step(a, v, low_bit(n)), e), nchain(pow_sq_step_eq(a, n.half(), low_bit(n), nat_lower_le(low_bit(n), 1, low_bound(n))), nunder(pow(a), half_parts(n))))
+    cong_fn(λ (v: ℕ) => pow_sq_step(a, v, low_bit(n)), e).trans(pow_sq_step_eq(a, n.half(), low_bit(n), nat_lower_le(low_bit(n), 1, low_bound(n))).trans(cong_fn(pow(a), half_parts(n))))
 }
 
 theorem pow_sq_fuel_eq(fuel, a, n: ℕ): n <= fuel → pow_sq_fuel(a, n, fuel) = pow(a, n) {
     match fuel generalizing (n) {
-        0 => λ (p: n <= 0) => nunder(pow(a), le_antisym(0, n, nonneg(n), p)),
+        0 => λ (p: n <= 0) => cong_fn(pow(a), le_antisym(0, n, nonneg(n), p)),
         f + 1 with (ih) => match n {
             0 => λ (p: 0 <= Succ(f)) => Refl(),
             k + 1 =>
@@ -1228,7 +1220,7 @@ theorem pow_sq_eq(a, n: ℕ): pow_sq(a, n) = pow(a, n) { pow_sq_fuel_eq(n, a, n,
 // A long-division step shifts in one bit. Twice the old remainder plus
 // that bit fits in two divisor blocks, so one subtraction suffices.
 theorem shift_product(q, d: ℕ): mul(mul(q, 2), d) = mul(q, d) + mul(q, d) {
-    nchain(mul_swap(q, 2, d), mul_two(mul(q, d)))
+    mul_swap(q, 2, d).trans(mul_two(mul(q, d)))
 }
 
 theorem take_parts(a, b, d, r, s, n: ℕ, e: a = b + b, p: (b + b) + r = n, h: s + d = r): (d + a) + s = n { by omega }
@@ -1246,7 +1238,7 @@ theorem ldiv_pick_spec(
             Inr(b) => Inr<d <= 0, sub(r, d) < d>(take_bound(d, r, sub(r, d), b, sub_add_cancel(d, r, h))),
         }⟩,
         Inr(h) =>
-            ⟨nchain(nunder(λ (x: ℕ) => x + r, shift_product(q, d)), parts), Inr<d <= 0, r < d>(lt_of_not_le(r, d, h))⟩,
+            ⟨cong_fn(λ (x: ℕ) => x + r, shift_product(q, d)).trans(parts), Inr<d <= 0, r < d>(lt_of_not_le(r, d, h))⟩,
     }
 }
 
@@ -1320,7 +1312,7 @@ theorem lt_succ_quarter_mul(n: ℕ): n < mul(Succ(quarter(n)), 4) {
 theorem square_upper(n, r: ℕ, p: quarter(n) < mul(Succ(r), Succ(r))):
     n < mul(Succ(Succ(mul(r, 2))), Succ(Succ(mul(r, 2))))
 {
-    lt_of_lt_of_le(n, mul(Succ(quarter(n)), 4), mul(mul(Succ(r), 2), mul(Succ(r), 2)), lt_succ_quarter_mul(n), le_cast(mul(Succ(quarter(n)), 4), mul(Succ(quarter(n)), 4), mul(mul(Succ(r), Succ(r)), 4), mul(mul(Succ(r), 2), mul(Succ(r), 2)), Refl(), nflip(sq_double(Succ(r))), mul_le_mono_r(4, Succ(quarter(n)), mul(Succ(r), Succ(r)), p)))
+    lt_of_lt_of_le(n, mul(Succ(quarter(n)), 4), mul(mul(Succ(r), 2), mul(Succ(r), 2)), lt_succ_quarter_mul(n), le_cast(mul(Succ(quarter(n)), 4), mul(Succ(quarter(n)), 4), mul(mul(Succ(r), Succ(r)), 4), mul(mul(Succ(r), 2), mul(Succ(r), 2)), Refl(), sq_double(Succ(r)).symm, mul_le_mono_r(4, Succ(quarter(n)), mul(Succ(r), Succ(r)), p)))
 }
 
 theorem isqrt_pick_spec(
@@ -1330,7 +1322,7 @@ theorem isqrt_pick_spec(
     match c {
         Inl(h) => ⟨h, square_upper(n, r, ih.right)⟩,
         Inr(h) =>
-            ⟨le_trans(mul(mul(r, 2), mul(r, 2)), mul(quarter(n), 4), n, le_cast(mul(mul(r, r), 4), mul(mul(r, 2), mul(r, 2)), mul(quarter(n), 4), mul(quarter(n), 4), nflip(sq_double(r)), Refl(), mul_le_mono_r(4, mul(r, r), quarter(n), ih.left)), quarter_mul_le(n)), lt_of_not_le(n, mul(Succ(mul(r, 2)), Succ(mul(r, 2))), h)⟩,
+            ⟨le_trans(mul(mul(r, 2), mul(r, 2)), mul(quarter(n), 4), n, le_cast(mul(mul(r, r), 4), mul(mul(r, 2), mul(r, 2)), mul(quarter(n), 4), mul(quarter(n), 4), sq_double(r).symm, Refl(), mul_le_mono_r(4, mul(r, r), quarter(n), ih.left)), quarter_mul_le(n)), lt_of_not_le(n, mul(Succ(mul(r, 2)), Succ(mul(r, 2))), h)⟩,
     }
 }
 
@@ -1387,7 +1379,7 @@ theorem isqrt_spec(n: ℕ): IsRoot(n, isqrt(n)) { isqrt_fuel_spec(n, n, le_refl(
 
 // Reduce a multiple by adding it to the quotient in the unique decomposition.
 theorem extend_parts(q, k, d, n, r: ℕ, h: mul(q, d) + r = n): mul(q + k, d) + r = n + mul(k, d) {
-    nchain(nunder(λ (x: ℕ) => x + r, add_mul_distr(q, k, d)), nchain(add_right_comm(mul(q, d), mul(k, d), r), nunder(λ (x: ℕ) => x + mul(k, d), h)))
+    cong_fn(λ (x: ℕ) => x + r, add_mul_distr(q, k, d)).trans(add_right_comm(mul(q, d), mul(k, d), r).trans(cong_fn(λ (x: ℕ) => x + mul(k, d), h)))
 }
 
 theorem add_mul_mod(n, d, k: ℕ, p: 0 < d): mod(n + mul(k, d), d) = mod(n, d) {
@@ -1397,35 +1389,35 @@ theorem add_mul_mod(n, d, k: ℕ, p: 0 < d): mod(n + mul(k, d), d) = mod(n, d) {
 theorem modeq_add_mul(a, m, k: ℕ, p: 0 < m): ModEq(m, a + mul(k, m), a) { add_mul_mod(a, m, k, p) }
 
 theorem plus_block(a, b, d: ℕ): (mod(a, d) + b) + mul(div(a, d), d) = a + b {
-    nchain(add_right_comm(mod(a, d), b, mul(div(a, d), d)), nunder(λ (x: ℕ) => x + b, nchain(add_comm(mod(a, d), mul(div(a, d), d)), div_mul_add_mod(a, d))))
+    add_right_comm(mod(a, d), b, mul(div(a, d), d)).trans(cong_fn(λ (x: ℕ) => x + b, add_comm(mod(a, d), mul(div(a, d), d)).trans(div_mul_add_mod(a, d))))
 }
 
 theorem mod_add_mod(a, b, d: ℕ, p: 0 < d): mod(mod(a, d) + b, d) = mod(a + b, d) {
-    nchain(nflip(add_mul_mod(mod(a, d) + b, d, div(a, d), p)), nunder(λ (x: ℕ) => mod(x, d), plus_block(a, b, d)))
+    add_mul_mod(mod(a, d) + b, d, div(a, d), p).symm.trans(cong_fn(λ (x: ℕ) => mod(x, d), plus_block(a, b, d)))
 }
 
 theorem add_mod_mod(a, b, d: ℕ, p: 0 < d): mod(a + mod(b, d), d) = mod(a + b, d) {
-    nchain(nunder(λ (x: ℕ) => mod(x, d), add_comm(a, mod(b, d))), nchain(mod_add_mod(b, a, d, p), nunder(λ (x: ℕ) => mod(x, d), add_comm(b, a))))
+    cong_fn(λ (x: ℕ) => mod(x, d), add_comm(a, mod(b, d))).trans(mod_add_mod(b, a, d, p).trans(cong_fn(λ (x: ℕ) => mod(x, d), add_comm(b, a))))
 }
 
 theorem add_mod(a, b, d: ℕ, p: 0 < d): mod(a + b, d) = mod(mod(a, d) + mod(b, d), d) {
-    nflip(nchain(mod_add_mod(a, mod(b, d), d, p), add_mod_mod(a, b, d, p)))
+    mod_add_mod(a, mod(b, d), d, p).trans(add_mod_mod(a, b, d, p)).symm
 }
 
 theorem times_block(a, b, d: ℕ): mul(mod(a, d), b) + mul(mul(div(a, d), b), d) = mul(a, b) {
-    nchain(nunder(add(mul(mod(a, d), b)), mul_swap(div(a, d), b, d)), nchain(add_comm(mul(mod(a, d), b), mul(mul(div(a, d), d), b)), nchain(nflip(add_mul_distr(mul(div(a, d), d), mod(a, d), b)), nunder(λ (x: ℕ) => mul(x, b), div_mul_add_mod(a, d)))))
+    cong_fn(add(mul(mod(a, d), b)), mul_swap(div(a, d), b, d)).trans(add_comm(mul(mod(a, d), b), mul(mul(div(a, d), d), b)).trans(add_mul_distr(mul(div(a, d), d), mod(a, d), b).symm.trans(cong_fn(λ (x: ℕ) => mul(x, b), div_mul_add_mod(a, d)))))
 }
 
 theorem mul_mod_left(a, b, d: ℕ, p: 0 < d): mod(mul(mod(a, d), b), d) = mod(mul(a, b), d) {
-    nchain(nflip(add_mul_mod(mul(mod(a, d), b), d, mul(div(a, d), b), p)), nunder(λ (x: ℕ) => mod(x, d), times_block(a, b, d)))
+    add_mul_mod(mul(mod(a, d), b), d, mul(div(a, d), b), p).symm.trans(cong_fn(λ (x: ℕ) => mod(x, d), times_block(a, b, d)))
 }
 
 theorem mul_mod_right(a, b, d: ℕ, p: 0 < d): mod(mul(a, mod(b, d)), d) = mod(mul(a, b), d) {
-    nchain(nunder(λ (x: ℕ) => mod(x, d), mul_comm(a, mod(b, d))), nchain(mul_mod_left(b, a, d, p), nunder(λ (x: ℕ) => mod(x, d), mul_comm(b, a))))
+    cong_fn(λ (x: ℕ) => mod(x, d), mul_comm(a, mod(b, d))).trans(mul_mod_left(b, a, d, p).trans(cong_fn(λ (x: ℕ) => mod(x, d), mul_comm(b, a))))
 }
 
 theorem mul_mod(a, b, d: ℕ, p: 0 < d): mod(mul(a, b), d) = mod(mul(mod(a, d), mod(b, d)), d) {
-    nflip(nchain(mul_mod_left(a, mod(b, d), d, p), mul_mod_right(a, b, d, p)))
+    mul_mod_left(a, mod(b, d), d, p).trans(mul_mod_right(a, b, d, p)).symm
 }
 
 theorem sum_eq(implicit a: ℕ, implicit b: ℕ, implicit c: ℕ, implicit d: ℕ, p: a = b, q: c = d): a + c = b + d {
@@ -1433,11 +1425,11 @@ theorem sum_eq(implicit a: ℕ, implicit b: ℕ, implicit c: ℕ, implicit d: �
 }
 
 theorem modeq_add(m, a, b, c, d: ℕ, p: 0 < m, h: ModEq(m, a, b), g: ModEq(m, c, d)): ModEq(m, a + c, b + d) {
-    nchain(add_mod(a, c, m, p), nchain(nunder(λ (x: ℕ) => mod(x, m), sum_eq(h, g)), nflip(add_mod(b, d, m, p))))
+    add_mod(a, c, m, p).trans(cong_fn(λ (x: ℕ) => mod(x, m), sum_eq(h, g)).trans(add_mod(b, d, m, p).symm))
 }
 
 theorem modeq_mul(m, a, b, c, d: ℕ, p: 0 < m, h: ModEq(m, a, b), g: ModEq(m, c, d)): ModEq(m, mul(a, c), mul(b, d)) {
-    nchain(mul_mod(a, c, m, p), nchain(nunder(λ (x: ℕ) => mod(x, m), times_eq(h, g)), nflip(mul_mod(b, d, m, p))))
+    mul_mod(a, c, m, p).trans(cong_fn(λ (x: ℕ) => mod(x, m), times_eq(h, g)).trans(mul_mod(b, d, m, p).symm))
 }
 
 theorem modeq_pow(m, k, a, b: ℕ, p: 0 < m, h: ModEq(m, a, b)): ModEq(m, pow(a, k), pow(b, k)) {
@@ -1452,19 +1444,19 @@ theorem pow_mod(a, d, k: ℕ, p: 0 < d): mod(pow(mod(a, d), k), d) = mod(pow(a, 
 }
 
 theorem dvd_add(a, n, m: ℕ, p: 0 < a, h: a ∣ n, g: a ∣ m): a ∣ n + m {
-    nchain(add_mod(n, m, a, p), nunder(λ (x: ℕ) => mod(x, a), sum_eq(h, g)))
+    add_mod(n, m, a, p).trans(cong_fn(λ (x: ℕ) => mod(x, a), sum_eq(h, g)))
 }
 
 theorem dvd_mul_right(a, n, k: ℕ, p: 0 < a, h: a ∣ n): a ∣ mul(n, k) {
-    nchain(nflip(mul_mod_left(n, k, a, p)), nunder(λ (x: ℕ) => mod(mul(x, k), a), h))
+    mul_mod_left(n, k, a, p).symm.trans(cong_fn(λ (x: ℕ) => mod(mul(x, k), a), h))
 }
 
 theorem dvd_trans(a, b, c: ℕ, p: 0 < a, h: a ∣ b, g: b ∣ c): a ∣ c {
-    nchain(nunder(λ (x: ℕ) => mod(x, a), nchain(nflip(div_mul_of_dvd(c, b, g)), mul_comm(div(c, b), b))), dvd_mul_right(a, b, div(c, b), p, h))
+    cong_fn(λ (x: ℕ) => mod(x, a), div_mul_of_dvd(c, b, g).symm.trans(mul_comm(div(c, b), b))).trans(dvd_mul_right(a, b, div(c, b), p, h))
 }
 
 theorem pow_dvd_pow_add(b, n, k: ℕ, p: 0 < b): pow(b, n) ∣ pow(b, k + n) {
-    nchain(nunder(λ (x: ℕ) => mod(x, pow(b, n)), pow_add(b, k, n)), mul_mod_self(pow(b, k), pow(b, n), pow_pos(b, n, p)))
+    cong_fn(λ (x: ℕ) => mod(x, pow(b, n)), pow_add(b, k, n)).trans(mul_mod_self(pow(b, k), pow(b, n), pow_pos(b, n, p)))
 }
 
 theorem pow_dvd_pow_of_le(b, n, m: ℕ, p: 0 < b, h: n <= m): pow(b, n) ∣ pow(b, m) {
@@ -1473,7 +1465,7 @@ theorem pow_dvd_pow_of_le(b, n, m: ℕ, p: 0 < b, h: n <= m): pow(b, n) ∣ pow(
 }
 
 theorem mod_mod_of_dvd(x, k, m: ℕ, p: 0 < m, h: m ∣ k): mod(mod(x, k), m) = mod(x, m) {
-    nchain(nflip(add_mul_mod(mod(x, k), m, mul(div(x, k), div(k, m)), p)), nunder(λ (v: ℕ) => mod(v, m), nchain(nunder(add(mod(x, k)), nchain(mul_assoc(div(x, k), div(k, m), m), nunder(mul(div(x, k)), div_mul_of_dvd(k, m, h)))), nchain(add_comm(mod(x, k), mul(div(x, k), k)), div_mul_add_mod(x, k)))))
+    add_mul_mod(mod(x, k), m, mul(div(x, k), div(k, m)), p).symm.trans(cong_fn(λ (v: ℕ) => mod(v, m), cong_fn(add(mod(x, k)), mul_assoc(div(x, k), div(k, m), m).trans(cong_fn(mul(div(x, k)), div_mul_of_dvd(k, m, h)))).trans(add_comm(mod(x, k), mul(div(x, k), k)).trans(div_mul_add_mod(x, k)))))
 }
 
 theorem mod_pow_mod(x, b, n, k: ℕ, p: 0 < b): mod(mod(x, pow(b, k + n)), pow(b, n)) = mod(x, pow(b, n)) {
@@ -1579,11 +1571,11 @@ theorem spec_bound(n, d: ℕ, s: DivMod, sp: Spec(n, d, s), p: 0 < d): rem(s) < 
 theorem ldiv_rem_lt(n, d: ℕ, p: 0 < d): rem(ldiv(n, d)) < d { spec_bound(n, d, ldiv(n, d), ldiv_spec(n, d), p) }
 
 theorem ldiv_div(n, d: ℕ, p: 0 < d): quot(ldiv(n, d)) = div(n, d) {
-    nflip(div_mod_unique(n, d, quot(ldiv(n, d)), rem(ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).left)
+    div_mod_unique(n, d, quot(ldiv(n, d)), rem(ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).left.symm
 }
 
 theorem ldiv_mod(n, d: ℕ, p: 0 < d): rem(ldiv(n, d)) = mod(n, d) {
-    nflip(div_mod_unique(n, d, quot(ldiv(n, d)), rem(ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).right)
+    div_mod_unique(n, d, quot(ldiv(n, d)), rem(ldiv(n, d)), ldiv_parts(n, d), ldiv_rem_lt(n, d, p)).right.symm
 }
 
 theorem checked_spec(n, d, g: ℕ): Spec(n, d, div_checked(n, d, g)) {
@@ -1599,7 +1591,7 @@ theorem div_checked_rem_lt(n, d, g: ℕ, p: 0 < d): rem(div_checked(n, d, g)) < 
 }
 
 theorem pow2_div_parts(k, d: ℕ): mul(quot(pow2_div(k, d)), d) + rem(pow2_div(k, d)) = pow(2, k) {
-    nchain(div_checked_parts(pow_sq(2, k), d, pow2_div_guess(k, d)), pow_sq_eq(2, k))
+    Eq::trans(div_checked_parts(pow_sq(2, k), d, pow2_div_guess(k, d)), pow_sq_eq(2, k))
 }
 
 theorem pow2_div_rem_lt(k, d: ℕ, p: 0 < d): rem(pow2_div(k, d)) < d {
@@ -1627,7 +1619,7 @@ theorem ones_succ_pow(j: ℕ): Succ(ones(j)) = pow(2, j) {
     match j {
         0 => Refl(),
         k + 1 with (ih) =>
-            nchain(ones_step(ones(k), pow(2, k), mul(ones(k), 2), ih, mul_two(ones(k))), nflip(pow_two_succ_add(k))),
+            ones_step(ones(k), pow(2, k), mul(ones(k), 2), ih, mul_two(ones(k))).trans(pow_two_succ_add(k).symm),
     }
 }
 
@@ -1674,18 +1666,18 @@ theorem low_one(n, h, b: ℕ, e: h + h + b = n, z: b = 1): Succ(h + h) <= n { by
 theorem low_bit_eq(n: ℕ): low_bit(n) = ldiv_bit(n, n.half()) {
     match even_or_odd(n) {
         Inl(z) =>
-            nchain(z, nflip(map_eq(of_bit, leb(Succ(n.half() + n.half()), n), false, leb_false(Succ(n.half() + n.half()), n, low_zero(n, n.half(), low_bit(n), half_parts(n), z))))),
+            Eq::trans(z, map_eq(of_bit, leb(Succ(n.half() + n.half()), n), false, leb_false(Succ(n.half() + n.half()), n, low_zero(n, n.half(), low_bit(n), half_parts(n), z))).symm),
         Inr(z) =>
-            nchain(z, nflip(map_eq(of_bit, leb(Succ(n.half() + n.half()), n), true, leb_true(Succ(n.half() + n.half()), n, low_one(n, n.half(), low_bit(n), half_parts(n), z))))),
+            Eq::trans(z, map_eq(of_bit, leb(Succ(n.half() + n.half()), n), true, leb_true(Succ(n.half() + n.half()), n, low_one(n, n.half(), low_bit(n), half_parts(n), z))).symm),
     }
 }
 
 theorem ldiv_bit_parts(n: ℕ): (n.half() + n.half()) + ldiv_bit(n, n.half()) = n ∧ ldiv_bit(n, n.half()) <= 1 {
-    ⟨nchain(nunder(add(n.half() + n.half()), nflip(low_bit_eq(n))), half_parts(n)), small_bit(leb(Succ(n.half() + n.half()), n))⟩
+    ⟨cong_fn(add(n.half() + n.half()), low_bit_eq(n).symm).trans(half_parts(n)), small_bit(leb(Succ(n.half() + n.half()), n))⟩
 }
 
 theorem even_succ_of_odd(n: ℕ, h: Odd(n)): Even(Succ(n)) {
-    nchain(nflip(add_mod_mod(1, n, 2, self_succ(1))), nchain(nunder(λ (x: ℕ) => mod(Succ(x), 2), h), mod_self(2, self_succ(1))))
+    add_mod_mod(1, n, 2, self_succ(1)).symm.trans(cong_fn(λ (x: ℕ) => mod(Succ(x), 2), h).trans(mod_self(2, self_succ(1))))
 }
 
 theorem even_succ_of_not_even(n: ℕ, h: Even(n) → Empty): Even(Succ(n)) {
@@ -1696,15 +1688,15 @@ theorem even_succ_of_not_even(n: ℕ, h: Even(n) → Empty): Even(Succ(n)) {
 }
 
 theorem not_even_succ_of_even(n: ℕ, h: Even(n), p: Even(Succ(n))): Empty {
-    not_even_and_odd(Succ(n), ⟨p, nchain(nflip(add_mod_mod(1, n, 2, self_succ(1))), nchain(nunder(λ (x: ℕ) => mod(Succ(x), 2), h), mod_of_lt(1, 2, le_refl(2))))⟩)
+    not_even_and_odd(Succ(n), ⟨p, add_mod_mod(1, n, 2, self_succ(1)).symm.trans(cong_fn(λ (x: ℕ) => mod(Succ(x), 2), h).trans(mod_of_lt(1, 2, le_refl(2))))⟩)
 }
 
 theorem even_shift(a, b: ℕ, p: Even(b)): low_bit(a + b) = low_bit(a) {
-    nchain(nflip(add_mod_mod(a, b, 2, self_succ(1))), nunder(λ (v: ℕ) => mod(v, 2), nchain(nunder(add(a), p), plus_zero_right(a))))
+    add_mod_mod(a, b, 2, self_succ(1)).symm.trans(cong_fn(λ (v: ℕ) => mod(v, 2), cong_fn(add(a), p).trans(plus_zero_right(a))))
 }
 
 theorem even_add_even(b, a: ℕ, p: Even(b)): (Even(a) → Even(a + b)) ∧ ((Even(a) → Empty) → Even(a + b) → Empty) {
-    ⟨λ (e: Even(a)) => nchain(even_shift(a, b, p), e), λ (f: Even(a) → Empty, e: Even(a + b)) => f(nchain(nflip(even_shift(a, b, p)), e))⟩
+    ⟨λ (e: Even(a)) => even_shift(a, b, p).trans(e), λ (f: Even(a) → Empty, e: Even(a + b)) => f(even_shift(a, b, p).symm.trans(e))⟩
 }
 
 theorem choose_eq_zero(n, k: ℕ): n < k → nat_choose(n, k) = 0 {
@@ -1730,35 +1722,35 @@ theorem choose_self(n: ℕ): nat_choose(n, n) = 1 {
 
 // Division by a product groups the low digits into a single remainder.
 theorem dividend_regroup(q, a, b, r, s: ℕ): mul(q, mul(a, b)) + (mul(r, a) + s) = mul(mul(q, b) + r, a) + s {
-    nchain(nflip(add_assoc(mul(q, mul(a, b)), mul(r, a), s)), nunder(λ (x: ℕ) => x + s, nchain(nunder(λ (x: ℕ) => x + mul(r, a), nchain(nunder(mul(q), mul_comm(a, b)), nflip(mul_assoc(q, b, a)))), nflip(add_mul_distr(mul(q, b), r, a)))))
+    add_assoc(mul(q, mul(a, b)), mul(r, a), s).symm.trans(cong_fn(λ (x: ℕ) => x + s, cong_fn(λ (x: ℕ) => x + mul(r, a), cong_fn(mul(q), mul_comm(a, b)).trans(mul_assoc(q, b, a).symm)).trans(add_mul_distr(mul(q, b), r, a).symm)))
 }
 
 theorem grouped_bound(r, s, a, b: ℕ, h: r < b, g: s < a): mul(r, a) + s < mul(a, b) {
-    lt_cast(mul(r, a) + s, mul(r, a) + s, mul(b, a) + 0, mul(a, b), Refl(), nchain(plus_zero_right(mul(b, a)), mul_comm(b, a)), scaled_lt(r, b, s, 0, a, h, g))
+    lt_cast(mul(r, a) + s, mul(r, a) + s, mul(b, a) + 0, mul(a, b), Refl(), plus_zero_right(mul(b, a)).trans(mul_comm(b, a)), scaled_lt(r, b, s, 0, a, h, g))
 }
 
 theorem div_mul_parts(n, a, b: ℕ, p: 0 < a, h: 0 < b):
     div(n, mul(a, b)) = div(div(n, a), b) ∧ mod(n, mul(a, b)) = mul(mod(div(n, a), b), a) + mod(n, a)
 {
-    div_mod_unique(n, mul(a, b), div(div(n, a), b), mul(mod(div(n, a), b), a) + mod(n, a), nchain(dividend_regroup(div(div(n, a), b), a, b, mod(div(n, a), b), mod(n, a)), nchain(nunder(λ (x: ℕ) => mul(x, a) + mod(n, a), div_mul_add_mod(div(n, a), b)), div_mul_add_mod(n, a))), grouped_bound(mod(div(n, a), b), mod(n, a), a, b, mod_lt(div(n, a), b, h), mod_lt(n, a, p)))
+    div_mod_unique(n, mul(a, b), div(div(n, a), b), mul(mod(div(n, a), b), a) + mod(n, a), dividend_regroup(div(div(n, a), b), a, b, mod(div(n, a), b), mod(n, a)).trans(cong_fn(λ (x: ℕ) => mul(x, a) + mod(n, a), div_mul_add_mod(div(n, a), b)).trans(div_mul_add_mod(n, a))), grouped_bound(mod(div(n, a), b), mod(n, a), a, b, mod_lt(div(n, a), b, h), mod_lt(n, a, p)))
 }
 
 theorem div_div(n, a, b: ℕ, p: 0 < a, h: 0 < b): div(div(n, a), b) = div(n, mul(a, b)) {
-    nflip(div_mul_parts(n, a, b, p, h).left)
+    div_mul_parts(n, a, b, p, h).left.symm
 }
 
 theorem div_mod_eq_mod_div(n, a, b: ℕ, p: 0 < a, h: 0 < b): mod(div(n, a), b) = div(mod(n, mul(a, b)), a) {
-    nflip(div_mod_unique(mod(n, mul(a, b)), a, mod(div(n, a), b), mod(n, a), nflip(div_mul_parts(n, a, b, p, h).right), mod_lt(n, a, p)).left)
+    div_mod_unique(mod(n, mul(a, b)), a, mod(div(n, a), b), mod(n, a), div_mul_parts(n, a, b, p, h).right.symm, mod_lt(n, a, p)).left.symm
 }
 
 theorem div_split(n, c, k: ℕ, p: 0 < c, h: 0 < k): div(n, c) = mul(div(n, mul(c, k)), k) + div(mod(n, mul(c, k)), c) {
-    nchain(nflip(div_mul_add_mod(div(n, c), k)), sum_eq(nunder(λ (x: ℕ) => mul(x, k), div_div(n, c, k, p, h)), div_mod_eq_mod_div(n, c, k, p, h)))
+    div_mul_add_mod(div(n, c), k).symm.trans(sum_eq(cong_fn(λ (x: ℕ) => mul(x, k), div_div(n, c, k, p, h)), div_mod_eq_mod_div(n, c, k, p, h)))
 }
 
 theorem shr_eq_div(n, k: ℕ): shr(n, k) = div(n, pow(2, k)) {
     match k {
-        0 => nflip(div_one(n)),
-        j + 1 with (ih) => nchain(nunder(Nat::half, ih), div_div(n, pow(2, j), 2, pow_two_pos(j), self_succ(1))),
+        0 => div_one(n).symm,
+        j + 1 with (ih) => cong_fn(Nat::half, ih).trans(div_div(n, pow(2, j), 2, pow_two_pos(j), self_succ(1))),
     }
 }
 
@@ -1771,11 +1763,11 @@ theorem block_lt(n, d: ℕ, p: 0 < d): n < mul(Succ(div(n, d)), d) {
 }
 
 theorem shr_mul_le(k, n: ℕ): mul(shr(n, k), pow(2, k)) <= n {
-    le_cast(mul(div(n, pow(2, k)), pow(2, k)), mul(shr(n, k), pow(2, k)), n, n, nunder(λ (x: ℕ) => mul(x, pow(2, k)), nflip(shr_eq_div(n, k))), Refl(), block_le(n, pow(2, k)))
+    le_cast(mul(div(n, pow(2, k)), pow(2, k)), mul(shr(n, k), pow(2, k)), n, n, cong_fn(λ (x: ℕ) => mul(x, pow(2, k)), shr_eq_div(n, k).symm), Refl(), block_le(n, pow(2, k)))
 }
 
 theorem lt_succ_shr_mul(k, n: ℕ): n < mul(Succ(shr(n, k)), pow(2, k)) {
-    lt_cast(n, n, mul(Succ(div(n, pow(2, k))), pow(2, k)), mul(Succ(shr(n, k)), pow(2, k)), Refl(), nunder(λ (x: ℕ) => mul(Succ(x), pow(2, k)), nflip(shr_eq_div(n, k))), block_lt(n, pow(2, k), pow_two_pos(k)))
+    lt_cast(n, n, mul(Succ(div(n, pow(2, k))), pow(2, k)), mul(Succ(shr(n, k)), pow(2, k)), Refl(), cong_fn(λ (x: ℕ) => mul(Succ(x), pow(2, k)), shr_eq_div(n, k).symm), block_lt(n, pow(2, k), pow_two_pos(k)))
 }
 
 theorem below_block(a, n, b, c: ℕ, p: a <= n, h: n < b, e: b = c): a < c { by omega }
@@ -1797,19 +1789,19 @@ theorem sub_lt_of_pos(m, n: ℕ, h: 0 < n, p: n <= m): sub(m, n) < m {
 theorem sub_le_of_le_add(n, m, k: ℕ, h: n <= k + m): sub(n, m) <= k {
     match le_total(m, n) {
         Inl(p) =>
-            le_of_add_le_add_r(m, sub(n, m), k, le_cast(n, sub(n, m) + m, k + m, k + m, nflip(sub_add_cancel(m, n, p)), Refl(), h)),
-        Inr(p) => le_cast(0, sub(n, m), k, k, nflip(sub_zero_of_le(n, m, p)), Refl(), nonneg(k)),
+            le_of_add_le_add_r(m, sub(n, m), k, le_cast(n, sub(n, m) + m, k + m, k + m, sub_add_cancel(m, n, p).symm, Refl(), h)),
+        Inr(p) => le_cast(0, sub(n, m), k, k, sub_zero_of_le(n, m, p).symm, Refl(), nonneg(k)),
     }
 }
 
 theorem le_sub_of_add_le(k, m, n: ℕ, h: m + k <= n): k <= sub(n, m) {
-    le_of_add_le_add_l(m, k, sub(n, m), le_cast(m + k, m + k, n, m + sub(n, m), Refl(), nflip(le_add(m, n, le_of_add_le(m, k, n, h))), h))
+    le_of_add_le_add_l(m, k, sub(n, m), le_cast(m + k, m + k, n, m + sub(n, m), Refl(), le_add(m, n, le_of_add_le(m, k, n, h)).symm, h))
 }
 
 theorem sub_min(c, f: ℕ): sub(c, min(f, c)) = sub(c, f) {
     match le_total(f, c) {
-        Inl(p) => nunder(sub(c), min_eq_l(f, c, p)),
-        Inr(p) => nchain(nunder(sub(c), min_eq_r(f, c, p)), nchain(sub_self(c), nflip(sub_zero_of_le(c, f, p)))),
+        Inl(p) => cong_fn(sub(c), min_eq_l(f, c, p)),
+        Inr(p) => cong_fn(sub(c), min_eq_r(f, c, p)).trans(sub_self(c).trans(sub_zero_of_le(c, f, p).symm)),
     }
 }
 
@@ -1843,15 +1835,15 @@ theorem le_iff_exists_add(n, m: ℕ): n <= m ↔ AddWitness(n, m) {
 }
 
 theorem padding_of_dvd(n, a: ℕ, p: 0 < a, h: a ∣ n): padding(n, a) = 0 {
-    nchain(nunder(λ (x: ℕ) => mod(sub(a, x), a), h), mod_self(a, p))
+    cong_fn(λ (x: ℕ) => mod(sub(a, x), a), h).trans(mod_self(a, p))
 }
 
 theorem round_up_of_dvd(n, a: ℕ, p: 0 < a, h: a ∣ n): round_up(n, a) = n {
-    nchain(nunder(add(n), padding_of_dvd(n, a, p, h)), plus_zero_right(n))
+    cong_fn(add(n), padding_of_dvd(n, a, p, h)).trans(plus_zero_right(n))
 }
 
 theorem round_up_dvd(n, a: ℕ, p: 0 < a): a ∣ round_up(n, a) {
-    nchain(add_mod_mod(n, sub(a, mod(n, a)), a, p), nchain(nflip(mod_add_mod(n, sub(a, mod(n, a)), a, p)), nchain(nunder(λ (v: ℕ) => mod(v, a), le_add(mod(n, a), a, le_of_lt(mod(n, a), a, mod_lt(n, a, p)))), mod_self(a, p))))
+    add_mod_mod(n, sub(a, mod(n, a)), a, p).trans(mod_add_mod(n, sub(a, mod(n, a)), a, p).symm.trans(cong_fn(λ (v: ℕ) => mod(v, a), le_add(mod(n, a), a, le_of_lt(mod(n, a), a, mod_lt(n, a, p)))).trans(mod_self(a, p))))
 }
 
 theorem round_up_round_up(n, a: ℕ, p: 0 < a): round_up(round_up(n, a), a) = round_up(n, a) {
@@ -1864,7 +1856,7 @@ theorem multiples_near(a, q, r: ℕ, near: mul(q, a) < mul(r, a) + a): mul(q, a)
 }
 
 theorem le_of_dvd_of_lt_add(n, m, a: ℕ, p: 0 < a, hn: a ∣ n, hm: a ∣ m, near: n < m + a): n <= m {
-    le_cast(mul(div(n, a), a), n, mul(div(m, a), a), m, div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, div(n, a), div(m, a), lt_cast(n, mul(div(n, a), a), m + a, mul(div(m, a), a) + a, nflip(div_mul_of_dvd(n, a, hn)), nunder(λ (x: ℕ) => x + a, nflip(div_mul_of_dvd(m, a, hm))), near)))
+    le_cast(mul(div(n, a), a), n, mul(div(m, a), a), m, div_mul_of_dvd(n, a, hn), div_mul_of_dvd(m, a, hm), multiples_near(a, div(n, a), div(m, a), lt_cast(n, mul(div(n, a), a), m + a, mul(div(m, a), a) + a, div_mul_of_dvd(n, a, hn).symm, cong_fn(λ (x: ℕ) => x + a, div_mul_of_dvd(m, a, hm).symm), near)))
 }
 
 theorem round_up_least(n, a, m: ℕ, p: 0 < a, hm: a ∣ m, h: n <= m): round_up(n, a) <= m {
@@ -1878,7 +1870,7 @@ theorem round_up_mono(n, a, m: ℕ, p: 0 < a, h: n <= m): round_up(n, a) <= roun
 theorem sub_swap_eq(x, k, n: ℕ, h: x + Succ(k) = n): k + Succ(x) = n { by omega }
 
 theorem sub_succ_sub_succ(n, k: ℕ, h: k < n): sub(n, Succ(sub(n, Succ(k)))) = k {
-    nchain(nunder(λ (x: ℕ) => sub(x, Succ(sub(n, Succ(k)))), nflip(sub_swap_eq(sub(n, Succ(k)), k, n, sub_add_cancel(Succ(k), n, h)))), add_sub_cancel(k, Succ(sub(n, Succ(k)))))
+    cong_fn(λ (x: ℕ) => sub(x, Succ(sub(n, Succ(k)))), sub_swap_eq(sub(n, Succ(k)), k, n, sub_add_cancel(Succ(k), n, h)).symm).trans(add_sub_cancel(k, Succ(sub(n, Succ(k)))))
 }
 
 // Binary long division inserts one low bit before the remainder test.
@@ -1895,7 +1887,7 @@ theorem digit_keep(
     sp: Spec(a, d, DivMod::mk(q, r)),
     h: of_bit(b) + nat_twice(r) < d,
 ): Spec(of_bit(b) + nat_twice(a), d, DivMod::mk(nat_twice(q), of_bit(b) + nat_twice(r))) {
-    ⟨nchain(nunder(λ (x: ℕ) => x + (of_bit(b) + nat_twice(r)), add_mul_distr(q, q, d)), digit_parts(a, d, q, r, b, sp.left)), Inr(h)⟩
+    ⟨cong_fn(λ (x: ℕ) => x + (of_bit(b) + nat_twice(r)), add_mul_distr(q, q, d)).trans(digit_parts(a, d, q, r, b, sp.left)), Inr(h)⟩
 }
 
 theorem carry_parts(d, p, x, u, t, y: ℕ, e: p = x, s: u + d = t, h: x + t = y): (d + p) + u = y { by omega }
@@ -1923,7 +1915,7 @@ theorem digit_take(a, d, q, r: ℕ, b: Bool, sp: Spec(a, d, DivMod::mk(q, r)), h
 theorem of_bit_twice_mod(b: Bool, t, p: ℕ, h: 0 < p):
     mod(of_bit(b) + nat_twice(t), nat_twice(p)) = of_bit(b) + nat_twice(mod(t, p))
 {
-    div_mod_unique(of_bit(b) + nat_twice(t), nat_twice(p), div(t, p), of_bit(b) + nat_twice(mod(t, p)), nchain(nunder(λ (x: ℕ) => x + (of_bit(b) + nat_twice(mod(t, p))), mul_twice(div(t, p), p)), digit_parts(t, p, div(t, p), mod(t, p), b, div_mul_add_mod(t, p))), of_bit_twice_lt(b, mod(t, p), p, mod_lt(t, p, h))).right
+    div_mod_unique(of_bit(b) + nat_twice(t), nat_twice(p), div(t, p), of_bit(b) + nat_twice(mod(t, p)), cong_fn(λ (x: ℕ) => x + (of_bit(b) + nat_twice(mod(t, p))), mul_twice(div(t, p), p)).trans(digit_parts(t, p, div(t, p), mod(t, p), b, div_mul_add_mod(t, p))), of_bit_twice_lt(b, mod(t, p), p, mod_lt(t, p, h))).right
 }
 
 fn complement(b: Bool) → Bool { select(b, false, true) }
@@ -1945,7 +1937,7 @@ theorem leb_not_lt(n, m: ℕ, h: Truth(complement(leb(Succ(n), m)))): Truth(leb(
     flipped_truth(leb(m, n), leb(Succ(n), m), leb_flip(m, n), h)
 }
 
-theorem unit_product(q: ℕ): mul(q, 1) = q { nchain(mul_comm(q, 1), mul_left_one(q)) }
+theorem unit_product(q: ℕ): mul(q, 1) = q { mul_comm(q, 1).trans(mul_left_one(q)) }
 
 theorem divisor_bound(x, r, n, q, y: ℕ, h: x + r = n, s: n <= q, e: y = q, g: y < x): Empty { by omega }
 
@@ -1955,7 +1947,7 @@ theorem divisor_le_one(n, d, q, r: ℕ, sp: Spec(n, d, DivMod::mk(q, r)), s: n <
 
 // The iterate bound may depend on the number of bits instead of the dividend.
 theorem digit_budget(n, d, f: ℕ, h: n < mul(d, pow(2, Succ(f)))): n.half() < mul(d, pow(2, f)) {
-    half_lt_of_lt_double(n, mul(d, pow(2, f)), lt_cast(n, n, mul(d, pow(2, Succ(f))), nat_twice(mul(d, pow(2, f))), Refl(), nchain(nunder(mul(d), pow_two_succ_add(f)), mul_twice(d, pow(2, f))), h))
+    half_lt_of_lt_double(n, mul(d, pow(2, f)), lt_cast(n, n, mul(d, pow(2, Succ(f))), nat_twice(mul(d, pow(2, f))), Refl(), cong_fn(mul(d), pow_two_succ_add(f)).trans(mul_twice(d, pow(2, f))), h))
 }
 
 theorem digit_iter(
@@ -1995,12 +1987,12 @@ theorem half_width_bound(
     match lt_or_ge(0, m) {
         Inl(p) => le_trans(pow(2, width_fuel(m, f)), m + m, Succ(k), ih(p), h),
         Inr(z) =>
-            le_cast(1, pow(2, width_fuel(m, f)), Succ(k), Succ(k), nunder(pow(2), nchain(nflip(width_fuel_zero(f)), nunder(λ (x: ℕ) => width_fuel(x, f), le_antisym(0, m, nonneg(m), z)))), Refl(), nat_lift_le(0, k, nonneg(k))),
+            le_cast(1, pow(2, width_fuel(m, f)), Succ(k), Succ(k), cong_fn(pow(2), width_fuel_zero(f).symm.trans(cong_fn(λ (x: ℕ) => width_fuel(x, f), le_antisym(0, m, nonneg(m), z)))), Refl(), nat_lift_le(0, k, nonneg(k))),
     }
 }
 
 theorem power_step_bound(w, k: ℕ, h: pow(2, w) <= k): pow(2, Succ(w)) <= k + k {
-    le_cast(nat_twice(pow(2, w)), pow(2, Succ(w)), k + k, k + k, nflip(pow_two_succ_add(w)), Refl(), twice_le_twice_iff_back(pow(2, w), k, h))
+    le_cast(nat_twice(pow(2, w)), pow(2, Succ(w)), k + k, k + k, pow_two_succ_add(w).symm, Refl(), twice_le_twice_iff_back(pow(2, w), k, h))
 }
 
 theorem pow_width_le_fuel(fuel, n: ℕ): n <= fuel → 0 < n → pow(2, width_fuel(n, fuel)) <= n + n {

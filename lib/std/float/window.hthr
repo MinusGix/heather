@@ -53,7 +53,7 @@ fn widen_float(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) �
 }
 
 theorem Window::add_swap(a, b, c: Int): iadd(iadd(a, b), c) = iadd(iadd(a, c), b) {
-    iadd_assoc(a, b, c).trans(under(iadd(a), iadd_comm(b, c)).trans(iadd_assoc(a, c, b).symm))
+    iadd_assoc(a, b, c).trans(cong_fn(iadd(a), iadd_comm(b, c)).trans(iadd_assoc(a, c, b).symm))
 }
 
 theorem window_qmin(F: Format, j, c: ℕ): qmin(fwindow(F, j, c)) = iadd(qmin(F), OfNat(j)) {
@@ -61,7 +61,7 @@ theorem window_qmin(F: Format, j, c: ℕ): qmin(fwindow(F, j, c)) = iadd(qmin(F)
 }
 
 theorem window_q(F: Format, j, c, b: ℕ): iadd(qmin(fwindow(F, j, c)), OfNat(b)) = iadd(qmin(F), OfNat(b + j)) {
-    under(λ (v: Int) => iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(Window::add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))))
+    cong_fn(λ (v: Int) => iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(Window::add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))))
 }
 
 theorem Window::same(m, e, k: Int, h: e = k): Rat::Same(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(m, k))) {
@@ -80,7 +80,7 @@ theorem Window::down_val(
     jb: j <= g.bexp,
     ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ): Rat::Same(fval(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fval(F, g)) {
-    Window::same(fsigned(F, g), fq(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(under(iadd(qmin(F)), cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
+    Window::same(fsigned(F, g), fq(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(iadd(qmin(F)), cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
 }
 
 theorem lead_ok(F: Format, b: ℕ, p: b <= F.span): Truth(canonical(F, fhalf(F), b)) { flead(F, b, p).ok }
@@ -112,21 +112,21 @@ theorem units_lt_lead(
     fits: 1 + m <= ftop(F),
     p: b < k,
 ): mul(m, pow(2, b)) < mul(fhalf(F), pow(2, k)) {
-    lt_of_lt_of_le(mul(m, pow(2, b)), mul(fhalf(F), pow(2, 1 + b)), mul(fhalf(F), pow(2, k)), lt_cast(mul(pow(2, b), m), mul(m, pow(2, b)), mul(pow(2, b), ftop(F)), mul(fhalf(F), pow(2, 1 + b)), mul_comm(pow(2, b), m), nchain(mul_comm(pow(2, b), ftop(F)), fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
+    lt_of_lt_of_le(mul(m, pow(2, b)), mul(fhalf(F), pow(2, 1 + b)), mul(fhalf(F), pow(2, k)), lt_cast(mul(pow(2, b), m), mul(m, pow(2, b)), mul(pow(2, b), ftop(F)), mul(fhalf(F), pow(2, 1 + b)), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
 theorem Window::grid(F: Format, j, c: ℕ, n: Int): Rat::Same(fgrid(fwindow(F, j, c), n), fgrid(F, dscale(n, j))) {
     let q := isub(qmin(F), OfNat(1));
     let w := isub(qmin(fwindow(F, j, c)), OfNat(1));
     let eq :=
-        Window::add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(under(λ (v: Int) => isub(v, OfNat(1)), window_qmin(F, j, c).symm));
+        Window::add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(cong_fn(λ (v: Int) => isub(v, OfNat(1)), window_qmin(F, j, c).symm));
     same_sym(fgrid(F, dscale(n, j)), fgrid(fwindow(F, j, c), n), dalign_at(n, q, j, w, eq))
 }
 
 fn Window::threshold(F: Format, b: ℕ) → ℕ { mul(1 + (max_mag(F) + max_mag(F)), pow(2, b)) }
 
 theorem Window::ovf_units(m, j, c: ℕ): mul(mul(m, pow(2, c)), pow(2, j)) = mul(m, pow(2, c + j)) {
-    nchain(mul_assoc(m, pow(2, c), pow(2, j)), nunder(mul(m), nflip(pow_add(2, c, j))))
+    mul_assoc(m, pow(2, c), pow(2, j)).trans(cong_fn(mul(m), pow_add(2, c, j).symm))
 }
 
 theorem Window::ovf_parts(F: Format, j, c: ℕ):
@@ -169,8 +169,8 @@ theorem Window::max_even(F: Format, j, c: ℕ, top: j + c = F.span, par: 1 <= F.
     (MaxEven(fwindow(F, j, c)) → MaxEven(F)) ∧ (MaxEven(F) → MaxEven(fwindow(F, j, c)))
 {
     let sh := lsb_shift(F.frac, max_mag(F), c, j, par);
-    let e := nchain(nunder(λ (b: ℕ) => low_bit(lsb(F, max_mag(F), b)), nflip(nchain(add_comm(c, j), top))), sh);
-    ⟨λ (w: MaxEven(fwindow(F, j, c))) => nchain(e, w), λ (f: MaxEven(F)) => nchain(nflip(e), f)⟩
+    let e := cong_fn(λ (b: ℕ) => low_bit(lsb(F, max_mag(F), b)), add_comm(c, j).trans(top).symm).trans(sh);
+    ⟨λ (w: MaxEven(fwindow(F, j, c))) => (e).trans(w), λ (f: MaxEven(F)) => (e).symm.trans(f)⟩
 }
 
 theorem Window::fits(

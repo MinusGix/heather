@@ -241,8 +241,6 @@ fn imax(a, b: Int) → Int { select(ileb(a, b), b, a) }
 
 fn imin(a, b: Int) → Int { select(ileb(a, b), a, b) }
 
-theorem icong(f: Int → Int, a, b: Int, h: a = b): f(a) = f(b) { by rw(h) }
-
 theorem cong_of(f: ℕ → Int, a, b: ℕ, h: a = b): f(a) = f(b) { by rw(h) }
 
 theorem cong_ofnat(a, b: ℕ, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
@@ -339,7 +337,7 @@ theorem iadd_comm(a, b: Int): iadd(a, b) = iadd(b, a) {
         NegSucc(m) => match b {
             OfNat(_) => Refl(),
             NegSucc(n) =>
-                cong_negsucc(Succ(m + n), Succ(n + m), nat_cong(λ (v: ℕ) => Succ(v), m + n, n + m, add_comm(m, n))),
+                cong_negsucc(Succ(m + n), Succ(n + m), cong_fn(λ (v: ℕ) => Succ(v), add_comm(m, n))),
         },
     }
 }
@@ -674,10 +672,10 @@ theorem isame_sym(a, b: Int, h: Int::Same(a, b)): Int::Same(b, a) { h.symm }
 
 theorem isame_trans(a, b, c: Int, h: Int::Same(a, b), q: Int::Same(b, c)): Int::Same(a, c) { h.trans(q) }
 
-theorem neg_respects(a, b: Int, h: Int::Same(a, b)): Int::Same(int_neg(a), int_neg(b)) { icong(int_neg, a, b, h) }
+theorem neg_respects(a, b: Int, h: Int::Same(a, b)): Int::Same(int_neg(a), int_neg(b)) { cong_fn(int_neg, h) }
 
 theorem binary_cong(op: Int → Int → Int, a, x, b, y: Int, p: a = x, q: b = y): op(a, b) = op(x, y) {
-    icong(λ (v: Int) => op(v, b), a, x, p).trans(icong(op(x), b, y, q))
+    cong_fn(λ (v: Int) => op(v, b), p).trans(cong_fn(op(x), q))
 }
 
 theorem add_respects(a, x, b, y: Int, p: Int::Same(a, x), q: Int::Same(b, y)): Int::Same(iadd(a, b), iadd(x, y)) {
@@ -694,7 +692,7 @@ theorem le_respects(a, x, b, y: Int, p: Int::Same(a, x), q: Int::Same(b, y), h: 
 }
 
 theorem lt_respects(a, x, b, y: Int, p: Int::Same(a, x), q: Int::Same(b, y), h: Int::Lt(a, b)): Int::Lt(x, y) {
-    le_respects(isucc(a), isucc(x), b, y, icong(isucc, a, x, p), q, h)
+    le_respects(isucc(a), isucc(x), b, y, cong_fn(isucc, p), q, h)
 }
 
 theorem eq_reflects(a, b: Int): NatReflects::<(a = b)>(eq_bit(a, b)) { isame_reflects(a, b) }
@@ -770,7 +768,7 @@ theorem neg_of_nat_lt_zero(n: ℕ): 0 < n → Int::Lt(int_neg(OfNat(n)), OfNat(0
 }
 
 theorem add_zero_mul(b, m: Int): iadd(b, imul(OfNat(0), m)) = b {
-    icong(iadd(b), imul(OfNat(0), m), OfNat(0), zero_mul(m)).trans(add_zero(b))
+    cong_fn(iadd(b), zero_mul(m)).trans(add_zero(b))
 }
 
 theorem imodeq_refl(m: ℕ, a: Int): Int::ModEq(m, a, a) { Congruent::mk(OfNat(0), add_zero_mul(a, OfNat(m))) }
@@ -823,7 +821,7 @@ theorem isucc_sub_nat_nat(m, n: ℕ): isucc(Int::sub_nat_nat(m, Succ(n))) = Int:
     match m generalizing (n) {
         0 => Refl(),
         k + 1 with (ih) => match n {
-            0 => icong(isucc, Int::sub_nat_nat(k, 0), OfNat(k), sub_nat_nat_zero(k)),
+            0 => cong_fn(isucc, sub_nat_nat_zero(k)),
             j + 1 => ih(j),
         },
     }
@@ -839,25 +837,19 @@ theorem ipred_sub_nat_nat(m, n: ℕ): ipred(Int::sub_nat_nat(m, n)) = Int::sub_n
     }
 }
 
-theorem int_chain(implicit a: Int, implicit b: Int, implicit c: Int, h: a = b, q: b = c): a = c { h.trans(q) }
-
-theorem int_flip(implicit a: Int, implicit b: Int, h: a = b): b = a { h }
-
-theorem under(op: Int → Int, implicit a: Int, implicit b: Int, h: a = b): op(a) = op(b) { icong(op, a, b, h) }
-
 theorem add_isucc(a, b: Int): iadd(a, isucc(b)) = isucc(iadd(a, b)) {
     match a {
         OfNat(m) => match b {
             OfNat(n) => cong_ofnat(m + Succ(n), Succ(m + n), plus_succ(m, n)),
             NegSucc(n) => match n {
-                0 => int_chain(add_zero(OfNat(m)), int_flip(int_chain(isucc_sub_nat_nat(m, 0), sub_nat_nat_zero(m)))),
-                k + 1 => int_flip(isucc_sub_nat_nat(m, Succ(k))),
+                0 => add_zero(OfNat(m)).trans(isucc_sub_nat_nat(m, 0).trans(sub_nat_nat_zero(m)).symm),
+                k + 1 => isucc_sub_nat_nat(m, Succ(k)).symm,
             },
         },
         NegSucc(m) => match b {
-            OfNat(n) => int_flip(isucc_sub_nat_nat(n, m)),
+            OfNat(n) => isucc_sub_nat_nat(n, m).symm,
             NegSucc(n) => match n {
-                0 => int_chain(add_zero(NegSucc(m)), cong_negsucc(m, m + 0, plus_zero(m))),
+                0 => add_zero(NegSucc(m)).trans(cong_negsucc(m, m + 0, plus_zero(m))),
                 k + 1 => cong_negsucc(Succ(m + k), m + Succ(k), plus_succ(m, k)),
             },
         },
@@ -865,21 +857,21 @@ theorem add_isucc(a, b: Int): iadd(a, isucc(b)) = isucc(iadd(a, b)) {
 }
 
 theorem add_ipred(a, b: Int): iadd(a, ipred(b)) = ipred(iadd(a, b)) {
-    int_chain(int_flip(ipred_isucc(iadd(a, ipred(b)))), under(ipred, int_chain(int_flip(add_isucc(a, ipred(b))), under(iadd(a), isucc_ipred(b)))))
+    ipred_isucc(iadd(a, ipred(b))).symm.trans(cong_fn(ipred, add_isucc(a, ipred(b)).symm.trans(cong_fn(iadd(a), isucc_ipred(b)))))
 }
 
 theorem isucc_add(a, b: Int): iadd(isucc(a), b) = isucc(iadd(a, b)) {
-    int_chain(iadd_comm(isucc(a), b), int_chain(add_isucc(b, a), under(isucc, iadd_comm(b, a))))
+    iadd_comm(isucc(a), b).trans(add_isucc(b, a).trans(cong_fn(isucc, iadd_comm(b, a))))
 }
 
-theorem add_one(a: Int): iadd(a, OfNat(1)) = isucc(a) { int_chain(add_isucc(a, OfNat(0)), under(isucc, add_zero(a))) }
+theorem add_one(a: Int): iadd(a, OfNat(1)) = isucc(a) { add_isucc(a, OfNat(0)).trans(cong_fn(isucc, add_zero(a))) }
 
 theorem ipred_add(a, b: Int): iadd(ipred(a), b) = ipred(iadd(a, b)) {
-    int_chain(iadd_comm(ipred(a), b), int_chain(add_ipred(b, a), under(ipred, iadd_comm(b, a))))
+    iadd_comm(ipred(a), b).trans(add_ipred(b, a).trans(cong_fn(ipred, iadd_comm(b, a))))
 }
 
 theorem add_neg_one(a: Int): iadd(a, NegSucc(0)) = ipred(a) {
-    int_chain(add_ipred(a, OfNat(0)), under(ipred, add_zero(a)))
+    add_ipred(a, OfNat(0)).trans(cong_fn(ipred, add_zero(a)))
 }
 
 theorem ofnat_part(P: Int → Sort, z: P(OfNat(0)), up: (k: ℕ) → P(OfNat(k)) → P(OfNat(Succ(k))), n: ℕ): P(OfNat(n)) {
@@ -923,11 +915,11 @@ theorem assoc_step(
     op: Int → Int,
     step: ∀ x, y: Int, iadd(x, op(y)) = op(iadd(x, y)),
 ): Associates(a, b, op(c)) {
-    int_chain(step(iadd(a, b), c), int_chain(under(op, h), int_chain(int_flip(step(a, iadd(b, c))), under(iadd(a), int_flip(step(b, c))))))
+    step(iadd(a, b), c).trans(cong_fn(op, h).trans(step(a, iadd(b, c)).symm.trans(cong_fn(iadd(a), step(b, c).symm))))
 }
 
 theorem assoc_base(a, b: Int): Associates(a, b, OfNat(0)) {
-    int_chain(add_zero(iadd(a, b)), int_flip(under(iadd(a), add_zero(b))))
+    add_zero(iadd(a, b)).trans(cong_fn(iadd(a), add_zero(b)).symm)
 }
 
 theorem iadd_assoc(a, b, c: Int): iadd(iadd(a, b), c) = iadd(a, iadd(b, c)) {
@@ -935,11 +927,11 @@ theorem iadd_assoc(a, b, c: Int): iadd(iadd(a, b), c) = iadd(a, iadd(b, c)) {
 }
 
 theorem add_neg_cancel_r(x, y: Int): iadd(iadd(x, y), int_neg(y)) = x {
-    int_chain(iadd_assoc(x, y, int_neg(y)), int_chain(under(iadd(x), add_neg(y)), add_zero(x)))
+    iadd_assoc(x, y, int_neg(y)).trans(cong_fn(iadd(x), add_neg(y)).trans(add_zero(x)))
 }
 
 theorem add_neg_cancel_l(x, y: Int): iadd(iadd(x, int_neg(y)), y) = x {
-    int_chain(iadd_assoc(x, int_neg(y), y), int_chain(under(iadd(x), neg_add_self(y)), add_zero(x)))
+    iadd_assoc(x, int_neg(y), y).trans(cong_fn(iadd(x), neg_add_self(y)).trans(add_zero(x)))
 }
 
 theorem int_mul(a, b: ℕ): int(mul(a, b)) = imul(int(a), int(b)) { Refl() }
@@ -951,35 +943,35 @@ theorem int_pow_add(a, b, c: ℕ): int(pow(a, b + c)) = imul(int(pow(a, b)), int
 theorem mul_neg_r(a, b: Int): imul(a, int_neg(b)) = int_neg(imul(a, b)) {
     match b {
         OfNat(n) => match n {
-            0 => int_chain(imul_zero(a), int_flip(under(int_neg, imul_zero(a)))),
+            0 => imul_zero(a).trans(cong_fn(int_neg, imul_zero(a)).symm),
             k + 1 => match a {
                 OfNat(m) => Refl(),
-                NegSucc(m) => int_flip(neg_neg_of_nat(mul(Succ(m), Succ(k)))),
+                NegSucc(m) => neg_neg_of_nat(mul(Succ(m), Succ(k))).symm,
             },
         },
         NegSucc(k) => match a {
-            OfNat(m) => int_flip(neg_neg_of_nat(mul(m, Succ(k)))),
+            OfNat(m) => neg_neg_of_nat(mul(m, Succ(k))).symm,
             NegSucc(m) => Refl(),
         },
     }
 }
 
 theorem mul_neg_l(a, b: Int): imul(int_neg(a), b) = int_neg(imul(a, b)) {
-    int_chain(imul_comm(int_neg(a), b), int_chain(mul_neg_r(b, a), under(int_neg, imul_comm(b, a))))
+    imul_comm(int_neg(a), b).trans(mul_neg_r(b, a).trans(cong_fn(int_neg, imul_comm(b, a))))
 }
 
 fn MulAssoc(a, b, c: Int) → Sort { imul(imul(a, b), c) = imul(a, imul(b, c)) }
 
 theorem assoc_neg_left(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(int_neg(a), b, c) {
-    int_chain(under(λ (x: Int) => imul(x, c), mul_neg_l(a, b)), int_chain(mul_neg_l(imul(a, b), c), int_chain(under(int_neg, h), int_flip(mul_neg_l(a, imul(b, c))))))
+    cong_fn(λ (x: Int) => imul(x, c), mul_neg_l(a, b)).trans(mul_neg_l(imul(a, b), c).trans(cong_fn(int_neg, h).trans(mul_neg_l(a, imul(b, c)).symm)))
 }
 
 theorem assoc_neg_middle(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(a, int_neg(b), c) {
-    int_chain(under(λ (x: Int) => imul(x, c), mul_neg_r(a, b)), int_chain(mul_neg_l(imul(a, b), c), int_chain(under(int_neg, h), int_chain(int_flip(mul_neg_r(a, imul(b, c))), under(imul(a), int_flip(mul_neg_l(b, c)))))))
+    cong_fn(λ (x: Int) => imul(x, c), mul_neg_r(a, b)).trans(mul_neg_l(imul(a, b), c).trans(cong_fn(int_neg, h).trans(mul_neg_r(a, imul(b, c)).symm.trans(cong_fn(imul(a), mul_neg_l(b, c).symm)))))
 }
 
 theorem assoc_neg_right(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(a, b, int_neg(c)) {
-    int_chain(mul_neg_r(imul(a, b), c), int_chain(under(int_neg, h), int_chain(int_flip(mul_neg_r(a, imul(b, c))), under(imul(a), int_flip(mul_neg_r(b, c))))))
+    mul_neg_r(imul(a, b), c).trans(cong_fn(int_neg, h).trans(mul_neg_r(a, imul(b, c)).symm.trans(cong_fn(imul(a), mul_neg_r(b, c).symm))))
 }
 
 theorem assoc_unsigned(m, n, k: ℕ): MulAssoc(OfNat(m), OfNat(n), OfNat(k)) {
@@ -1008,11 +1000,11 @@ theorem imul_assoc(a, b, c: Int): MulAssoc(a, b, c) {
 }
 
 theorem mul_right_comm(a, b, c: Int): imul(imul(a, b), c) = imul(imul(a, c), b) {
-    int_chain(imul_assoc(a, b, c), int_chain(under(imul(a), imul_comm(b, c)), int_flip(imul_assoc(a, c, b))))
+    Eq::trans(imul_assoc(a, b, c), cong_fn(imul(a), imul_comm(b, c)).trans(Eq::symm(imul_assoc(a, c, b))))
 }
 
 theorem imul_shuffle(a, b, c, d: Int): imul(imul(a, b), imul(c, d)) = imul(imul(a, c), imul(b, d)) {
-    int_chain(int_flip(imul_assoc(imul(a, b), c, d)), int_chain(under(λ (v: Int) => imul(v, d), mul_right_comm(a, b, c)), imul_assoc(imul(a, c), b, d)))
+    Eq::symm(imul_assoc(imul(a, b), c, d)).trans(cong_fn(λ (v: Int) => imul(v, d), mul_right_comm(a, b, c)).trans(imul_assoc(imul(a, c), b, d)))
 }
 
 theorem cancel_magnitudes(
@@ -1028,7 +1020,7 @@ theorem cancel_den(x, y: Int, k: ℕ): imul(x, OfNat(Succ(k))) = imul(y, OfNat(S
             OfNat(n) =>
                 λ (h: imul(OfNat(m), OfNat(Succ(k))) = imul(OfNat(n), OfNat(Succ(k)))) => cong_ofnat(m, n, cancel_magnitudes(OfNat(m), OfNat(n), k, h)),
             NegSucc(n) =>
-                λ (h: imul(OfNat(m), OfNat(Succ(k))) = imul(NegSucc(n), OfNat(Succ(k)))) => ElimEmpty(λ (e: Empty) => OfNat(m) = NegSucc(n), clash(map_eq(sign_tag, imul(NegSucc(n), OfNat(Succ(k))), imul(OfNat(m), OfNat(Succ(k))), int_flip(h)))),
+                λ (h: imul(OfNat(m), OfNat(Succ(k))) = imul(NegSucc(n), OfNat(Succ(k)))) => ElimEmpty(λ (e: Empty) => OfNat(m) = NegSucc(n), clash(map_eq(sign_tag, imul(NegSucc(n), OfNat(Succ(k))), imul(OfNat(m), OfNat(Succ(k))), (h).symm))),
         },
         NegSucc(m) => match y {
             OfNat(n) =>
@@ -1041,34 +1033,34 @@ theorem cancel_den(x, y: Int, k: ℕ): imul(x, OfNat(Succ(k))) = imul(y, OfNat(S
 
 // Cancellation and distribution over signed addition.
 theorem iadd_left_comm(a, b, c: Int): iadd(a, iadd(b, c)) = iadd(b, iadd(a, c)) {
-    int_chain(int_flip(iadd_assoc(a, b, c)), int_chain(under(λ (x: Int) => iadd(x, c), iadd_comm(a, b)), iadd_assoc(b, a, c)))
+    iadd_assoc(a, b, c).symm.trans(cong_fn(λ (x: Int) => iadd(x, c), iadd_comm(a, b)).trans(iadd_assoc(b, a, c)))
 }
 
 theorem iadd_shuffle(a, b, c, d: Int): iadd(iadd(a, b), iadd(c, d)) = iadd(iadd(a, c), iadd(b, d)) {
-    int_chain(iadd_assoc(a, b, iadd(c, d)), int_chain(under(iadd(a), iadd_left_comm(b, c, d)), int_flip(iadd_assoc(a, c, iadd(b, d)))))
+    iadd_assoc(a, b, iadd(c, d)).trans(cong_fn(iadd(a), iadd_left_comm(b, c, d)).trans(iadd_assoc(a, c, iadd(b, d)).symm))
 }
 
 theorem neg_unique(x, y: Int, h: iadd(x, y) = OfNat(0)): y = int_neg(x) {
-    int_chain(int_flip(add_neg_cancel_r(y, x)), int_chain(under(λ (a: Int) => iadd(a, int_neg(x)), int_chain(iadd_comm(y, x), h)), zero_add(int_neg(x))))
+    add_neg_cancel_r(y, x).symm.trans(cong_fn(λ (a: Int) => iadd(a, int_neg(x)), iadd_comm(y, x).trans(h)).trans(zero_add(int_neg(x))))
 }
 
 theorem neg_add(a, b: Int): int_neg(iadd(a, b)) = iadd(int_neg(a), int_neg(b)) {
-    int_flip(neg_unique(iadd(a, b), iadd(int_neg(a), int_neg(b)), int_chain(iadd_shuffle(a, b, int_neg(a), int_neg(b)), binary_cong(iadd, iadd(a, int_neg(a)), OfNat(0), iadd(b, int_neg(b)), OfNat(0), add_neg(a), add_neg(b)))))
+    neg_unique(iadd(a, b), iadd(int_neg(a), int_neg(b)), iadd_shuffle(a, b, int_neg(a), int_neg(b)).trans(binary_cong(iadd, iadd(a, int_neg(a)), OfNat(0), iadd(b, int_neg(b)), OfNat(0), add_neg(a), add_neg(b)))).symm
 }
 
 theorem neg_add_left_of_add_eq(a, b, c: Int, h: iadd(b, c) = a): iadd(int_neg(a), b) = int_neg(c) {
-    neg_unique(c, iadd(int_neg(a), b), int_chain(iadd_comm(c, iadd(int_neg(a), b)), int_chain(iadd_assoc(int_neg(a), b, c), int_chain(under(iadd(int_neg(a)), h), neg_add_self(a)))))
+    neg_unique(c, iadd(int_neg(a), b), iadd_comm(c, iadd(int_neg(a), b)).trans(iadd_assoc(int_neg(a), b, c).trans(cong_fn(iadd(int_neg(a)), h).trans(neg_add_self(a)))))
 }
 
 theorem mul_ofnat_step(m, n: ℕ): imul(OfNat(m), OfNat(Succ(n))) = iadd(imul(OfNat(m), OfNat(n)), OfNat(m)) {
-    cong_ofnat(mul(m, Succ(n)), mul(m, n) + m, nchain(mul_succ(m, n), add_comm(m, mul(m, n))))
+    cong_ofnat(mul(m, Succ(n)), mul(m, n) + m, mul_succ(m, n).trans(add_comm(m, mul(m, n))))
 }
 
 theorem mul_ofnat_succ(a: Int, n: ℕ): imul(a, OfNat(Succ(n))) = iadd(imul(a, OfNat(n)), a) {
     match a {
         OfNat(m) => mul_ofnat_step(m, n),
         NegSucc(m) =>
-            int_chain(under(int_neg, mul_ofnat_step(Succ(m), n)), neg_add(OfNat(mul(Succ(m), n)), OfNat(Succ(m)))),
+            cong_fn(int_neg, mul_ofnat_step(Succ(m), n)).trans(neg_add(OfNat(mul(Succ(m), n)), OfNat(Succ(m)))),
     }
 }
 
@@ -1076,12 +1068,12 @@ theorem mul_isucc(a, x: Int): imul(a, isucc(x)) = iadd(imul(a, x), a) {
     match x {
         OfNat(n) => mul_ofnat_succ(a, n),
         NegSucc(n) =>
-            int_chain(mul_neg_r(a, OfNat(n)), int_flip(int_chain(under(λ (v: Int) => iadd(v, a), int_chain(mul_neg_r(a, OfNat(Succ(n))), int_chain(under(int_neg, mul_ofnat_succ(a, n)), neg_add(imul(a, OfNat(n)), a)))), add_neg_cancel_l(int_neg(imul(a, OfNat(n))), a)))),
+            mul_neg_r(a, OfNat(n)).trans(cong_fn(λ (v: Int) => iadd(v, a), mul_neg_r(a, OfNat(Succ(n))).trans(cong_fn(int_neg, mul_ofnat_succ(a, n)).trans(neg_add(imul(a, OfNat(n)), a)))).trans(add_neg_cancel_l(int_neg(imul(a, OfNat(n))), a)).symm),
     }
 }
 
 theorem mul_ipred(a, x: Int): imul(a, ipred(x)) = iadd(imul(a, x), int_neg(a)) {
-    int_chain(int_flip(add_neg_cancel_r(imul(a, ipred(x)), a)), under(λ (v: Int) => iadd(v, int_neg(a)), int_chain(int_flip(mul_isucc(a, ipred(x))), under(imul(a), isucc_ipred(x)))))
+    add_neg_cancel_r(imul(a, ipred(x)), a).symm.trans(cong_fn(λ (v: Int) => iadd(v, int_neg(a)), mul_isucc(a, ipred(x)).symm.trans(cong_fn(imul(a), isucc_ipred(x)))))
 }
 
 fn Distributes(a, b, c: Int) → Sort { imul(a, iadd(b, c)) = iadd(imul(a, b), imul(a, c)) }
@@ -1093,11 +1085,11 @@ theorem distribute_step(
     plus: (y: Int) → (z: Int) → iadd(y, op(z)) = op(iadd(y, z)),
     times: (z: Int) → imul(a, op(z)) = iadd(imul(a, z), v),
 ): Distributes(a, b, op(c)) {
-    int_chain(under(imul(a), plus(b, c)), int_chain(times(iadd(b, c)), int_chain(under(λ (w: Int) => iadd(w, v), h), int_chain(iadd_assoc(imul(a, b), imul(a, c), v), under(iadd(imul(a, b)), int_flip(times(c)))))))
+    cong_fn(imul(a), plus(b, c)).trans(times(iadd(b, c)).trans(cong_fn(λ (w: Int) => iadd(w, v), h).trans(iadd_assoc(imul(a, b), imul(a, c), v).trans(cong_fn(iadd(imul(a, b)), times(c).symm)))))
 }
 
 theorem distribute_base(a, b: Int): Distributes(a, b, OfNat(0)) {
-    int_chain(under(imul(a), add_zero(b)), int_flip(int_chain(under(iadd(imul(a, b)), imul_zero(a)), add_zero(imul(a, b)))))
+    cong_fn(imul(a), add_zero(b)).trans(cong_fn(iadd(imul(a, b)), imul_zero(a)).trans(add_zero(imul(a, b))).symm)
 }
 
 theorem imul_add_distr(a, b, c: Int): imul(a, iadd(b, c)) = iadd(imul(a, b), imul(a, c)) {
@@ -1105,7 +1097,7 @@ theorem imul_add_distr(a, b, c: Int): imul(a, iadd(b, c)) = iadd(imul(a, b), imu
 }
 
 theorem iadd_mul_distr(a, b, c: Int): imul(iadd(a, b), c) = iadd(imul(a, c), imul(b, c)) {
-    int_chain(imul_comm(iadd(a, b), c), int_chain(imul_add_distr(c, a, b), binary_cong(iadd, imul(c, a), imul(a, c), imul(c, b), imul(b, c), imul_comm(c, a), imul_comm(c, b))))
+    imul_comm(iadd(a, b), c).trans(imul_add_distr(c, a, b).trans(binary_cong(iadd, imul(c, a), imul(a, c), imul(c, b), imul(b, c), imul_comm(c, a), imul_comm(c, b))))
 }
 
 theorem wlog_le(
@@ -1127,15 +1119,15 @@ theorem le_ipred(a, b: Int, h: Int::Le(a, b)): Int::Le(ipred(a), ipred(b)) {
 fn ShiftLe(a, b, c: Int) → Sort { Int::Le(iadd(a, c), iadd(b, c)) }
 
 theorem shift_zero(a, b: Int, h: Int::Le(a, b)): ShiftLe(a, b, OfNat(0)) {
-    le_respects(a, iadd(a, OfNat(0)), b, iadd(b, OfNat(0)), int_flip(add_zero(a)), int_flip(add_zero(b)), h)
+    le_respects(a, iadd(a, OfNat(0)), b, iadd(b, OfNat(0)), add_zero(a).symm, add_zero(b).symm, h)
 }
 
 theorem shift_down(a, b, c: Int, h: ShiftLe(a, b, c)): ShiftLe(a, b, ipred(c)) {
-    le_respects(ipred(iadd(a, c)), iadd(a, ipred(c)), ipred(iadd(b, c)), iadd(b, ipred(c)), int_flip(add_ipred(a, c)), int_flip(add_ipred(b, c)), le_ipred(iadd(a, c), iadd(b, c), h))
+    le_respects(ipred(iadd(a, c)), iadd(a, ipred(c)), ipred(iadd(b, c)), iadd(b, ipred(c)), add_ipred(a, c).symm, add_ipred(b, c).symm, le_ipred(iadd(a, c), iadd(b, c), h))
 }
 
 theorem shift_up(a, b, c: Int, h: ShiftLe(a, b, c)): ShiftLe(a, b, isucc(c)) {
-    le_respects(isucc(iadd(a, c)), iadd(a, isucc(c)), isucc(iadd(b, c)), iadd(b, isucc(c)), int_flip(add_isucc(a, c)), int_flip(add_isucc(b, c)), le_isucc(iadd(a, c), iadd(b, c), h))
+    le_respects(isucc(iadd(a, c)), iadd(a, isucc(c)), isucc(iadd(b, c)), iadd(b, isucc(c)), add_isucc(a, c).symm, add_isucc(b, c).symm, le_isucc(iadd(a, c), iadd(b, c), h))
 }
 
 theorem iadd_le_mono_r(a, b, c: Int, h: Int::Le(a, b)): Int::Le(iadd(a, c), iadd(b, c)) {
@@ -1151,7 +1143,7 @@ theorem iadd_le_mono(a, b, c, d: Int, h: Int::Le(a, b), g: Int::Le(c, d)): Int::
 }
 
 theorem le_neg(a, b: Int, h: Int::Le(a, b)): Int::Le(int_neg(b), int_neg(a)) {
-    le_respects(iadd(iadd(a, int_neg(a)), int_neg(b)), int_neg(b), iadd(iadd(b, int_neg(a)), int_neg(b)), int_neg(a), int_chain(under(λ (v: Int) => iadd(v, int_neg(b)), add_neg(a)), zero_add(int_neg(b))), int_chain(under(λ (v: Int) => iadd(v, int_neg(b)), iadd_comm(b, int_neg(a))), add_neg_cancel_r(int_neg(a), b)), iadd_le_mono_r(iadd(a, int_neg(a)), iadd(b, int_neg(a)), int_neg(b), iadd_le_mono_r(a, b, int_neg(a), h)))
+    le_respects(iadd(iadd(a, int_neg(a)), int_neg(b)), int_neg(b), iadd(iadd(b, int_neg(a)), int_neg(b)), int_neg(a), cong_fn(λ (v: Int) => iadd(v, int_neg(b)), add_neg(a)).trans(zero_add(int_neg(b))), cong_fn(λ (v: Int) => iadd(v, int_neg(b)), iadd_comm(b, int_neg(a))).trans(add_neg_cancel_r(int_neg(a), b)), iadd_le_mono_r(iadd(a, int_neg(a)), iadd(b, int_neg(a)), int_neg(b), iadd_le_mono_r(a, b, int_neg(a), h)))
 }
 
 theorem wlog_nonneg(
@@ -1169,9 +1161,9 @@ theorem wlog_nonneg(
 theorem times_nat_order(a, b: Int, n: ℕ, h: Int::Le(a, b)): Int::Le(imul(a, OfNat(n)), imul(b, OfNat(n))) {
     match n {
         0 =>
-            le_respects(OfNat(0), imul(a, OfNat(0)), OfNat(0), imul(b, OfNat(0)), int_flip(imul_zero(a)), int_flip(imul_zero(b)), le_refl(0)),
+            le_respects(OfNat(0), imul(a, OfNat(0)), OfNat(0), imul(b, OfNat(0)), imul_zero(a).symm, imul_zero(b).symm, le_refl(0)),
         k + 1 with (ih) =>
-            le_respects(iadd(imul(a, OfNat(k)), a), imul(a, OfNat(Succ(k))), iadd(imul(b, OfNat(k)), b), imul(b, OfNat(Succ(k))), int_flip(mul_ofnat_succ(a, k)), int_flip(mul_ofnat_succ(b, k)), iadd_le_mono(imul(a, OfNat(k)), imul(b, OfNat(k)), a, b, ih, h)),
+            le_respects(iadd(imul(a, OfNat(k)), a), imul(a, OfNat(Succ(k))), iadd(imul(b, OfNat(k)), b), imul(b, OfNat(Succ(k))), mul_ofnat_succ(a, k).symm, mul_ofnat_succ(b, k).symm, iadd_le_mono(imul(a, OfNat(k)), imul(b, OfNat(k)), a, b, ih, h)),
     }
 }
 
@@ -1188,7 +1180,7 @@ theorem imul_nonneg(a, b: Int, h: Int::Le(OfNat(0), a), p: Int::Le(OfNat(0), b))
 }
 
 theorem imul_lt_mono_l(a, b, k: Int, h: Int::Lt(a, b), p: Int::Lt(OfNat(0), k)): Int::Lt(imul(k, a), imul(k, b)) {
-    ile_trans(isucc(imul(k, a)), imul(k, isucc(a)), imul(k, b), le_respects(iadd(imul(k, a), OfNat(1)), isucc(imul(k, a)), iadd(imul(k, a), k), imul(k, isucc(a)), add_one(imul(k, a)), int_flip(mul_isucc(k, a)), iadd_le_mono_l(OfNat(1), k, imul(k, a), p)), imul_le_mono_l(isucc(a), b, k, h, ile_of_lt(OfNat(0), k, p)))
+    ile_trans(isucc(imul(k, a)), imul(k, isucc(a)), imul(k, b), le_respects(iadd(imul(k, a), OfNat(1)), isucc(imul(k, a)), iadd(imul(k, a), k), imul(k, isucc(a)), add_one(imul(k, a)), mul_isucc(k, a).symm, iadd_le_mono_l(OfNat(1), k, imul(k, a), p)), imul_le_mono_l(isucc(a), b, k, h, ile_of_lt(OfNat(0), k, p)))
 }
 
 theorem imul_lt_mono_r(a, b, k: Int, h: Int::Lt(a, b), p: Int::Lt(OfNat(0), k)): Int::Lt(imul(a, k), imul(b, k)) {
@@ -1206,11 +1198,11 @@ theorem mul_le_cancel_pos_r(a, b, k: Int, p: Int::Lt(OfNat(0), k), h: Int::Le(im
 theorem equal_le(a, b: Int, h: a = b): Int::Le(a, b) { le_respects(a, a, a, b, Refl(), h, ile_refl(a)) }
 
 theorem mul_cancel_pos_r(a, b, k: Int, p: Int::Lt(OfNat(0), k), h: imul(a, k) = imul(b, k)): a = b {
-    ile_antisym(a, b, mul_le_cancel_pos_r(a, b, k, p, equal_le(imul(a, k), imul(b, k), h)), mul_le_cancel_pos_r(b, a, k, p, equal_le(imul(b, k), imul(a, k), int_flip(h))))
+    ile_antisym(a, b, mul_le_cancel_pos_r(a, b, k, p, equal_le(imul(a, k), imul(b, k), h)), mul_le_cancel_pos_r(b, a, k, p, equal_le(imul(b, k), imul(a, k), (h).symm)))
 }
 
 theorem mul_cancel_pos_l(k, a, b: Int, p: Int::Lt(OfNat(0), k), h: imul(k, a) = imul(k, b)): a = b {
-    mul_cancel_pos_r(a, b, k, p, int_chain(imul_comm(a, k), int_chain(h, imul_comm(k, b))))
+    mul_cancel_pos_r(a, b, k, p, imul_comm(a, k).trans((h).trans(imul_comm(k, b))))
 }
 
 theorem nat_abs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.nat_abs() {
@@ -1223,14 +1215,14 @@ theorem nat_abs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.nat_abs() 
 theorem imul_cancel_l(k, a, b: Int, ne: k = OfNat(0) → Empty, h: imul(k, a) = imul(k, b)): a = b {
     match abs_cases(k) {
         Inl(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: k = v) => imul(v, a) = imul(v, b), h, int_flip(p.right))),
+            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: k = v) => imul(v, a) = imul(v, b), h, p.right.symm)),
         Inr(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: int_neg(k) = v) => imul(v, a) = imul(v, b), int_chain(mul_neg_l(k, a), int_chain(under(int_neg, h), int_flip(mul_neg_l(k, b)))), int_flip(p.right))),
+            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: int_neg(k) = v) => imul(v, a) = imul(v, b), mul_neg_l(k, a).trans(cong_fn(int_neg, h).trans(mul_neg_l(k, b).symm)), p.right.symm)),
     }
 }
 
 theorem imul_cancel_r(a, b, k: Int, ne: k = OfNat(0) → Empty, h: imul(a, k) = imul(b, k)): a = b {
-    imul_cancel_l(k, a, b, ne, int_chain(imul_comm(k, a), int_chain(h, imul_comm(b, k))))
+    imul_cancel_l(k, a, b, ne, imul_comm(k, a).trans((h).trans(imul_comm(b, k))))
 }
 
 theorem imul_pos(a, b: Int, h: Int::Lt(OfNat(0), a), p: Int::Lt(OfNat(0), b)): Int::Lt(OfNat(0), imul(a, b)) {
@@ -1242,11 +1234,11 @@ theorem imul_neg(a, b: Int, h: Int::Lt(a, OfNat(0)), p: Int::Lt(OfNat(0), b)): I
 }
 
 theorem pos_of_mul_pos(a, b: Int, p: Int::Lt(OfNat(0), b), h: Int::Lt(OfNat(0), imul(a, b))): Int::Lt(OfNat(0), a) {
-    ilt_of_mul_lt_mul_l(OfNat(0), a, b, p, lt_respects(OfNat(0), imul(b, OfNat(0)), imul(a, b), imul(b, a), int_flip(imul_zero(b)), imul_comm(a, b), h))
+    ilt_of_mul_lt_mul_l(OfNat(0), a, b, p, lt_respects(OfNat(0), imul(b, OfNat(0)), imul(a, b), imul(b, a), imul_zero(b).symm, imul_comm(a, b), h))
 }
 
 theorem neg_of_mul_neg(a, b: Int, p: Int::Lt(OfNat(0), b), h: Int::Lt(imul(a, b), OfNat(0))): Int::Lt(a, OfNat(0)) {
-    ilt_of_mul_lt_mul_l(a, OfNat(0), b, p, lt_respects(imul(a, b), imul(b, a), OfNat(0), imul(b, OfNat(0)), imul_comm(a, b), int_flip(imul_zero(b)), h))
+    ilt_of_mul_lt_mul_l(a, OfNat(0), b, p, lt_respects(imul(a, b), imul(b, a), OfNat(0), imul(b, OfNat(0)), imul_comm(a, b), imul_zero(b).symm, h))
 }
 
 theorem neg_of_nat_le_negsucc(x, n: ℕ, h: Succ(n) <= x): Int::Le(Int::neg_of_nat(x), NegSucc(n)) {
@@ -1254,11 +1246,11 @@ theorem neg_of_nat_le_negsucc(x, n: ℕ, h: Succ(n) <= x): Int::Le(Int::neg_of_n
 }
 
 theorem imodeq_symm(m: ℕ, a, b: Int, h: Int::ModEq(m, a, b)): Int::ModEq(m, b, a) {
-    Congruent::mk(int_neg(h.factor), int_flip(int_chain(under(λ (v: Int) => iadd(v, imul(int_neg(h.factor), OfNat(m))), h.equation), int_chain(under(iadd(iadd(b, imul(h.factor, OfNat(m)))), mul_neg_l(h.factor, OfNat(m))), add_neg_cancel_r(b, imul(h.factor, OfNat(m)))))))
+    Congruent::mk(int_neg(h.factor), cong_fn(λ (v: Int) => iadd(v, imul(int_neg(h.factor), OfNat(m))), h.equation).trans(cong_fn(iadd(iadd(b, imul(h.factor, OfNat(m)))), mul_neg_l(h.factor, OfNat(m))).trans(add_neg_cancel_r(b, imul(h.factor, OfNat(m))))).symm)
 }
 
 theorem imodeq_trans(m: ℕ, a, b, c: Int, h: Int::ModEq(m, a, b), g: Int::ModEq(m, b, c)): Int::ModEq(m, a, c) {
-    Congruent::mk(iadd(g.factor, h.factor), int_chain(h.equation, int_chain(under(λ (x: Int) => iadd(x, imul(h.factor, OfNat(m))), g.equation), int_chain(iadd_assoc(c, imul(g.factor, OfNat(m)), imul(h.factor, OfNat(m))), under(iadd(c), int_flip(iadd_mul_distr(g.factor, h.factor, OfNat(m))))))))
+    Congruent::mk(iadd(g.factor, h.factor), h.equation.trans(cong_fn(λ (x: Int) => iadd(x, imul(h.factor, OfNat(m))), g.equation).trans(iadd_assoc(c, imul(g.factor, OfNat(m)), imul(h.factor, OfNat(m))).trans(cong_fn(iadd(c), iadd_mul_distr(g.factor, h.factor, OfNat(m)).symm)))))
 }
 
 theorem imodeq_add(
@@ -1266,15 +1258,15 @@ theorem imodeq_add(
     h: Int::ModEq(m, a, b),
     g: Int::ModEq(m, c, d),
 ): Int::ModEq(m, iadd(a, c), iadd(b, d)) {
-    Congruent::mk(iadd(h.factor, g.factor), int_chain(binary_cong(iadd, a, iadd(b, imul(h.factor, OfNat(m))), c, iadd(d, imul(g.factor, OfNat(m))), h.equation, g.equation), int_chain(iadd_shuffle(b, imul(h.factor, OfNat(m)), d, imul(g.factor, OfNat(m))), under(iadd(iadd(b, d)), int_flip(iadd_mul_distr(h.factor, g.factor, OfNat(m)))))))
+    Congruent::mk(iadd(h.factor, g.factor), binary_cong(iadd, a, iadd(b, imul(h.factor, OfNat(m))), c, iadd(d, imul(g.factor, OfNat(m))), h.equation, g.equation).trans(iadd_shuffle(b, imul(h.factor, OfNat(m)), d, imul(g.factor, OfNat(m))).trans(cong_fn(iadd(iadd(b, d)), iadd_mul_distr(h.factor, g.factor, OfNat(m)).symm))))
 }
 
 theorem imodeq_mul_l(m: ℕ, a, b, c: Int, h: Int::ModEq(m, a, b)): Int::ModEq(m, imul(c, a), imul(c, b)) {
-    Congruent::mk(imul(c, h.factor), int_chain(under(imul(c), h.equation), int_chain(imul_add_distr(c, b, imul(h.factor, OfNat(m))), under(iadd(imul(c, b)), int_flip(imul_assoc(c, h.factor, OfNat(m)))))))
+    Congruent::mk(imul(c, h.factor), cong_fn(imul(c), h.equation).trans(imul_add_distr(c, b, imul(h.factor, OfNat(m))).trans(cong_fn(iadd(imul(c, b)), Eq::symm(imul_assoc(c, h.factor, OfNat(m)))))))
 }
 
 theorem imodeq_mul_r(m: ℕ, a, b, c: Int, h: Int::ModEq(m, a, b)): Int::ModEq(m, imul(a, c), imul(b, c)) {
-    Congruent::mk(imodeq_mul_l(m, a, b, c, h).factor, int_chain(imul_comm(a, c), int_chain(imodeq_mul_l(m, a, b, c, h).equation, under(λ (x: Int) => iadd(x, imul(imodeq_mul_l(m, a, b, c, h).factor, OfNat(m))), imul_comm(c, b)))))
+    Congruent::mk(imodeq_mul_l(m, a, b, c, h).factor, imul_comm(a, c).trans(imodeq_mul_l(m, a, b, c, h).equation.trans(cong_fn(λ (x: Int) => iadd(x, imul(imodeq_mul_l(m, a, b, c, h).factor, OfNat(m))), imul_comm(c, b)))))
 }
 
 theorem imodeq_mul(
@@ -1286,7 +1278,7 @@ theorem imodeq_mul(
 }
 
 theorem of_nat_sub_of_le(m, n: ℕ, h: m <= n): isub(OfNat(m), OfNat(n)) = int_neg(OfNat(sub(n, m))) {
-    int_chain(iadd_comm(OfNat(m), int_neg(OfNat(n))), neg_add_left_of_add_eq(OfNat(n), OfNat(m), OfNat(sub(n, m)), cong_ofnat(m + sub(n, m), n, le_add(m, n, h))))
+    iadd_comm(OfNat(m), int_neg(OfNat(n))).trans(neg_add_left_of_add_eq(OfNat(n), OfNat(m), OfNat(sub(n, m)), cong_ofnat(m + sub(n, m), n, le_add(m, n, h))))
 }
 
 theorem of_nat_mul_add(m, n, r: ℕ): iadd(imul(OfNat(m), OfNat(n)), OfNat(r)) = OfNat(mul(m, n) + r) { Refl() }
@@ -1304,7 +1296,7 @@ theorem divmod_nonneg_reconstruct(n, p: ℕ): DivModEquation(OfNat(n), OfNat(Suc
 theorem negate_complement(q, d, r, a: ℕ, e: mul(q, d) + r = a, h: r <= d):
     iadd(imul(NegSucc(q), OfNat(d)), OfNat(sub(d, r))) = Int::neg_of_nat(a)
 {
-    int_chain(under(λ (v: Int) => iadd(v, OfNat(sub(d, r))), mul_neg_l(OfNat(Succ(q)), OfNat(d))), neg_add_left_of_add_eq(OfNat(mul(Succ(q), d)), OfNat(sub(d, r)), OfNat(a), cong_ofnat(sub(d, r) + a, mul(Succ(q), d), complement_reconstruct(q, d, r, a, e, h))))
+    cong_fn(λ (v: Int) => iadd(v, OfNat(sub(d, r))), mul_neg_l(OfNat(Succ(q)), OfNat(d))).trans(neg_add_left_of_add_eq(OfNat(mul(Succ(q), d)), OfNat(sub(d, r)), OfNat(a), cong_ofnat(sub(d, r) + a, mul(Succ(q), d), complement_reconstruct(q, d, r, a, e, h))))
 }
 
 theorem succ_parts(t, r, n: ℕ, e: t + r = n): t + Succ(r) = Succ(n) { by omega }
@@ -1327,7 +1319,7 @@ theorem divmod_positive_reconstruct(a: Int, p: ℕ): DivModEquation(a, OfNat(Suc
 }
 
 theorem both_neg_product(a, b: Int): imul(int_neg(a), int_neg(b)) = imul(a, b) {
-    int_chain(mul_neg_l(a, int_neg(b)), int_chain(under(int_neg, mul_neg_r(a, b)), neg_neg(imul(a, b))))
+    mul_neg_l(a, int_neg(b)).trans(cong_fn(int_neg, mul_neg_r(a, b)).trans(neg_neg(imul(a, b))))
 }
 
 theorem negate_divisor_reconstruct(a, b: Int, s: IntDivMod):
@@ -1335,7 +1327,7 @@ theorem negate_divisor_reconstruct(a, b: Int, s: IntDivMod):
 {
     match s {
         IntDivMod::mk(q, r) =>
-            λ (h: iadd(imul(q, b), r) = a) => int_chain(under(λ (x: Int) => iadd(x, r), both_neg_product(q, b)), h),
+            λ (h: iadd(imul(q, b), r) = a) => cong_fn(λ (x: Int) => iadd(x, r), both_neg_product(q, b)).trans(h),
     }
 }
 
@@ -1382,7 +1374,7 @@ theorem negate_divmod_bounds(b: Int, s: IntDivMod):
 {
     match s {
         IntDivMod::mk(q, r) =>
-            λ (h: DivModBounds(b, IntDivMod::mk(q, r))) => ⟨h.left, lt_respects(r, r, b.abs(), int_neg(b).abs(), Refl(), int_flip(abs_neg(b)), h.right)⟩,
+            λ (h: DivModBounds(b, IntDivMod::mk(q, r))) => ⟨h.left, lt_respects(r, r, b.abs(), int_neg(b).abs(), Refl(), abs_neg(b).symm, h.right)⟩,
     }
 }
 
@@ -1442,7 +1434,7 @@ theorem natural_link(m, a, r, q: ℕ, h: a = r + mul(q, m)): Int::ModEq(m, OfNat
 }
 
 theorem int_remainder_link(m, a, r: ℕ, h: mod(a, m) = r): Int::ModEq(m, OfNat(a), OfNat(r)) {
-    natural_link(m, a, r, div(a, m), nchain(nflip(div_mul_add_mod(a, m)), nchain(nunder(add(mul(div(a, m), m)), h), add_comm(mul(div(a, m), m), r))))
+    natural_link(m, a, r, div(a, m), div_mul_add_mod(a, m).symm.trans(cong_fn(add(mul(div(a, m), m)), h).trans(add_comm(mul(div(a, m), m), r))))
 }
 
 theorem imodeq_of_nat(m, a, b: ℕ, h: ModEq(m, a, b)): Int::ModEq(m, OfNat(a), OfNat(b)) {
@@ -1454,7 +1446,7 @@ fn sign_xor(a, b: Bool) → Bool { select(a, select(b, false, true), b) }
 theorem negative_sum(q, d, r, a: ℕ, h: mul(q, d) + r = a):
     Int::neg_of_nat(a) = iadd(Int::neg_of_nat(mul(q, d)), Int::neg_of_nat(r))
 {
-    int_chain(under(int_neg, int_flip(cong_ofnat(mul(q, d) + r, a, h))), neg_add(OfNat(mul(q, d)), OfNat(r)))
+    cong_fn(int_neg, cong_ofnat(mul(q, d) + r, a, h).symm).trans(neg_add(OfNat(mul(q, d)), OfNat(r)))
 }
 
 theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: ℕ, h: mul(q, d) + r = a):
@@ -1462,15 +1454,15 @@ theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: ℕ, h: mul(q, d) + r = a):
 {
     match sa {
         false => match sd {
-            false => int_flip(cong_ofnat(mul(q, d) + r, a, h)),
+            false => cong_ofnat(mul(q, d) + r, a, h).symm,
             true =>
-                int_chain(int_flip(cong_ofnat(mul(q, d) + r, a, h)), under(λ (x: Int) => iadd(x, OfNat(r)), int_flip(both_neg_product(OfNat(q), OfNat(d))))),
+                cong_ofnat(mul(q, d) + r, a, h).symm.trans(cong_fn(λ (x: Int) => iadd(x, OfNat(r)), both_neg_product(OfNat(q), OfNat(d)).symm)),
         },
         true => match sd {
             false =>
-                int_chain(negative_sum(q, d, r, a, h), under(λ (x: Int) => iadd(x, Int::neg_of_nat(r)), int_flip(mul_neg_l(OfNat(q), OfNat(d))))),
+                negative_sum(q, d, r, a, h).trans(cong_fn(λ (x: Int) => iadd(x, Int::neg_of_nat(r)), mul_neg_l(OfNat(q), OfNat(d)).symm)),
             true =>
-                int_chain(negative_sum(q, d, r, a, h), under(λ (x: Int) => iadd(x, Int::neg_of_nat(r)), int_flip(mul_neg_r(OfNat(q), OfNat(d))))),
+                negative_sum(q, d, r, a, h).trans(cong_fn(λ (x: Int) => iadd(x, Int::neg_of_nat(r)), mul_neg_r(OfNat(q), OfNat(d)).symm)),
         },
     }
 }

@@ -453,7 +453,7 @@ theorem canonical_elim(F: Format, m, b: ℕ, ok: Truth(canonical(F, m, b))):
 }
 
 theorem fmin_normal_dyadic(F: Format): Dyadic::Same(fdyadic(F, min_normal(F)), Dyadic::mk(OfNat(1), F.emin)) {
-    eq_subst_r(λ (v: Int) => Dyadic::Same(Dyadic::mk(v, fq(F, min_normal(F))), Dyadic::mk(OfNat(1), F.emin)), one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, under(λ (u: Int) => iadd(u, OfNat(F.frac)), add_zero(qmin(F))).trans(add_neg_cancel_l(F.emin, OfNat(F.frac)))))
+    eq_subst_r(λ (v: Int) => Dyadic::Same(Dyadic::mk(v, fq(F, min_normal(F))), Dyadic::mk(OfNat(1), F.emin)), one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, cong_fn(λ (u: Int) => iadd(u, OfNat(F.frac)), add_zero(qmin(F))).trans(add_neg_cancel_l(F.emin, OfNat(F.frac)))))
 }
 
 theorem one_le_half(F: Format): 1 <= fhalf(F) { fhalf_pos(F) }
@@ -478,7 +478,7 @@ theorem lsb_cases(k, m, e: ℕ):
 fn OppParity(a, b: ℕ) → Sort { ((Even(a) → Empty) → Even(b)) ∧ (Even(a) → Even(b) → Empty) }
 
 theorem parity_step(a, b: ℕ, st: b = Succ(a)): OppParity(a, b) {
-    rw(-nflip(st));
+    rw(st);
     And::mk(even_succ_of_not_even(a), not_even_succ_of_even(a))
 }
 
@@ -492,7 +492,7 @@ theorem flsb_subnormal(m, e: ℕ, h: m + 2 <= 2, p: e = 0 ∨ 1 <= m): e = 0 {
 }
 
 theorem flsb_zero_step(m, e: ℕ, eq: e = 0): mul(Succ(m), Succ(e)) = Succ(mul(m, Succ(e))) {
-    J(λ (k: ℕ, p: 0 = k) => mul(Succ(m), Succ(k)) = Succ(mul(m, Succ(k))), nchain(times_one(Succ(m)), nflip(nunder(λ (a: ℕ) => Succ(a), times_one(m)))), nflip(eq))
+    J(λ (k: ℕ, p: 0 = k) => mul(Succ(m), Succ(k)) = Succ(mul(m, Succ(k))), times_one(Succ(m)).trans(cong_fn(λ (a: ℕ) => Succ(a), times_one(m)).symm), (eq).symm)
 }
 
 theorem lsb_step(k, m, e: ℕ):
@@ -505,11 +505,11 @@ theorem lsb_step(k, m, e: ℕ):
 }
 
 theorem flsb_carry_one(m, e: ℕ, h: Succ(m) = 2): mul(1, Succ(Succ(e))) = Succ(mul(m, Succ(e))) {
-    nchain(mul_left_one(Succ(Succ(e))), nflip(nunder(λ (a: ℕ) => Succ(a), nchain(nunder(λ (a: ℕ) => mul(a, Succ(e)), succ_inj(m, 1, h)), mul_left_one(Succ(e))))))
+    mul_left_one(Succ(Succ(e))).trans(cong_fn(λ (a: ℕ) => Succ(a), cong_fn(λ (a: ℕ) => mul(a, Succ(e)), succ_inj(m, 1, h)).trans(mul_left_one(Succ(e)))).symm)
 }
 
 theorem flsb_last_odd(k, m: ℕ, h: Succ(m) = pow(2, Succ(k)), p: Even(m)): Empty {
-    not_even_succ_of_even(m, p, J(λ (v: ℕ, e: pow(2, Succ(k)) = v) => Even(v), even_pow_two(k), nflip(h)))
+    not_even_succ_of_even(m, p, J(λ (v: ℕ, e: pow(2, Succ(k)) = v) => Even(v), even_pow_two(k), (h).symm))
 }
 
 theorem lsb_carry(k, m, e: ℕ): Succ(m) = pow(2, Succ(k)) → OppParity(lsb_at(k, m, e), lsb_at(k, pow(2, k), Succ(e))) {
@@ -530,7 +530,7 @@ theorem flsb_even_mul(m, j: ℕ, p: Even(j)): Even(mul(m, j)) {
 theorem flsb_succ_add(a, b: ℕ): Succ(a + b) = Succ(a) + b { by omega }
 
 theorem flsb_shift_eq(m, b, j: ℕ, p: Even(j)): low_bit(mul(m, Succ(b + j))) = low_bit(mul(m, Succ(b))) {
-    nchain(nunder(low_bit, nchain(nunder(mul(m), flsb_succ_add(b, j)), mul_add_distr(m, Succ(b), j))), even_shift(mul(m, Succ(b)), mul(m, j), flsb_even_mul(m, j, p)))
+    cong_fn(low_bit, cong_fn(mul(m), flsb_succ_add(b, j)).trans(mul_add_distr(m, Succ(b), j))).trans(even_shift(mul(m, Succ(b)), mul(m, j), flsb_even_mul(m, j, p)))
 }
 
 theorem flsb_shift_zero(m, b, j: ℕ, p: 1 <= 0 ∨ Even(j)): low_bit(mul(m, Succ(b + j))) = low_bit(mul(m, Succ(b))) {

@@ -250,7 +250,7 @@ namespace Native {
     }
 
     theorem zero_is(n: ℕ): BitVec::of_nat(0, n := n).to_nat() = 0 {
-        nchain(map_eq(BitVec::to_nat, _, _, BitVec::of_nat_zero(n)), BitVec::to_nat_zero(n))
+        map_eq(BitVec::to_nat, _, _, BitVec::of_nat_zero(n)).trans(BitVec::to_nat_zero(n))
     }
 
     // The number of twice the size that is divided.
@@ -338,7 +338,7 @@ namespace Native {
         match c {
             true => {
                 have z: BitVec::zero(n := n).resize(m) = BitVec::zero :=
-                    BitVec::to_nat_inj(_, _, nchain(BitVec::resize_to_nat(n, m, le, _), nchain(BitVec::to_nat_zero(n), nflip(BitVec::to_nat_zero(m)))));
+                    BitVec::to_nat_inj(_, _, BitVec::resize_to_nat(n, m, le, _).trans(BitVec::to_nat_zero(n).trans(BitVec::to_nat_zero(m).symm)));
                 Eq::trans(map_eq(λ (w: BitVec(m)) => w.sub(q.resize(m)).resize(n), _, _, z), BitVec::resize_sub(n, m, le, BitVec::zero, q))
             },
             false => BitVec::resize_round_trip(n, m, le, q),

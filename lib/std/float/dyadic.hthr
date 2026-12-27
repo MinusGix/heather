@@ -154,26 +154,26 @@ theorem dpow_den(q: ℕ): OfNat(Succ(pow(2, q).pred())) = dpow(q) {
 }
 
 theorem dparts(e: Int): iadd(e, OfNat(e.neg_part())) = OfNat(e.pos_part()) {
-    under(λ (x: Int) => iadd(x, OfNat(e.neg_part())), pos_sub_neg(e)).trans(add_neg_cancel_l(OfNat(e.pos_part()), OfNat(e.neg_part())))
+    cong_fn(λ (x: Int) => iadd(x, OfNat(e.neg_part())), pos_sub_neg(e)).trans(add_neg_cancel_l(OfNat(e.pos_part()), OfNat(e.neg_part())))
 }
 
 theorem dswap(x, y, z: Int): iadd(iadd(x, y), z) = iadd(iadd(x, z), y) {
-    iadd_assoc(x, y, z).trans(under(iadd(x), iadd_comm(y, z)).trans(iadd_assoc(x, z, y).symm))
+    iadd_assoc(x, y, z).trans(cong_fn(iadd(x), iadd_comm(y, z)).trans(iadd_assoc(x, z, y).symm))
 }
 
 theorem dsplit_balance(e: Int, p, q: ℕ, h: iadd(e, OfNat(q)) = OfNat(p)): e.pos_part() + q = p + e.neg_part() {
-    map_eq(Int::to_nat, OfNat(e.pos_part() + q), OfNat(p + e.neg_part()), under(λ (x: Int) => iadd(x, OfNat(q)), dparts(e).symm).trans(dswap(e, OfNat(e.neg_part()), OfNat(q)).trans(under(λ (x: Int) => iadd(x, OfNat(e.neg_part())), h))))
+    map_eq(Int::to_nat, OfNat(e.pos_part() + q), OfNat(p + e.neg_part()), cong_fn(λ (x: Int) => iadd(x, OfNat(q)), dparts(e).symm).trans(dswap(e, OfNat(e.neg_part()), OfNat(q)).trans(cong_fn(λ (x: Int) => iadd(x, OfNat(e.neg_part())), h))))
 }
 
 theorem dcross(m: Int, p, q: ℕ): imul(imul(m, dpow(p)), OfNat(Succ(pow(2, q).pred()))) = imul(m, dpow(p + q)) {
-    Eq::trans(under(imul(imul(m, dpow(p))), dpow_den(q)), Eq::trans(imul_assoc(m, dpow(p), dpow(q)), under(imul(m), int_pow_add(2, p, q))))
+    Eq::trans(cong_fn(imul(imul(m, dpow(p))), dpow_den(q)), Eq::trans(imul_assoc(m, dpow(p), dpow(q)), cong_fn(imul(m), int_pow_add(2, p, q))))
 }
 
 theorem drat_split(
     m, e: Int, p, q: ℕ,
     h: iadd(e, OfNat(q)) = OfNat(p),
 ): Rat::Same(drat(Dyadic::mk(m, e)), dfrac(m, p, q)) {
-    dcross(m, e.pos_part(), q).trans(under(imul(m), cong_of(dpow, e.pos_part() + q, p + e.neg_part(), dsplit_balance(e, p, q, h))).trans(dcross(m, p, e.neg_part()).symm))
+    dcross(m, e.pos_part(), q).trans(cong_fn(imul(m), cong_of(dpow, e.pos_part() + q, p + e.neg_part(), dsplit_balance(e, p, q, h))).trans(dcross(m, p, e.neg_part()).symm))
 }
 
 theorem drat_neg(a: Dyadic): Rat::Same(drat(dneg(a)), rneg(drat(a))) {
@@ -191,7 +191,7 @@ theorem dsum_parts(e, f: Int):
 }
 
 theorem dprod_num(m, n: Int, p, q: ℕ): imul(imul(m, n), dpow(p + q)) = imul(dscale(m, p), dscale(n, q)) {
-    under(imul(imul(m, n)), int_pow_add(2, p, q)).trans(imul_shuffle(m, n, dpow(p), dpow(q)))
+    cong_fn(imul(imul(m, n)), int_pow_add(2, p, q)).trans(imul_shuffle(m, n, dpow(p), dpow(q)))
 }
 
 theorem dprod_den(p, q: ℕ): Succ(pow(2, p + q).pred()) = mul(Succ(pow(2, p).pred()), Succ(pow(2, q).pred())) {
@@ -212,7 +212,7 @@ theorem dalign(m, e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dya
     let x := Dyadic::mk(dscale(m, k), e);
     let y := Dyadic::mk(m, iadd(e, OfNat(k)));
     let z := dfrac(m, k + s, t);
-    same_trans(drat(x), z, drat(y), same_of_parts(drat(x), z, Eq::trans(imul_assoc(m, dpow(k), dpow(s)), under(imul(m), int_pow_add(2, k, s))), Refl()), same_sym(drat(y), z, drat_split(m, y.exp, k + s, t, under(λ (u: Int) => iadd(u, OfNat(t)), iadd_comm(e, OfNat(k))).trans(iadd_assoc(OfNat(k), e, OfNat(t)).trans(under(iadd(OfNat(k)), dparts(e)))))))
+    same_trans(drat(x), z, drat(y), same_of_parts(drat(x), z, Eq::trans(imul_assoc(m, dpow(k), dpow(s)), cong_fn(imul(m), int_pow_add(2, k, s))), Refl()), same_sym(drat(y), z, drat_split(m, y.exp, k + s, t, cong_fn(λ (u: Int) => iadd(u, OfNat(t)), iadd_comm(e, OfNat(k))).trans(iadd_assoc(OfNat(k), e, OfNat(t)).trans(cong_fn(iadd(OfNat(k)), dparts(e)))))))
 }
 
 theorem drat_add_exp(m, n, e: Int):
@@ -221,7 +221,7 @@ theorem drat_add_exp(m, n, e: Int):
     let x := drat(Dyadic::mk(m, e));
     let y := drat(Dyadic::mk(n, e));
     let z := drat(Dyadic::mk(iadd(m, n), e));
-    same_scaled(z, radd(x, y), rd(z), under(λ (u: Int) => imul(u, rd(z)), iadd_mul_distr(m, n, dpow(e.pos_part()))).trans(iadd_mul_distr(x.num, y.num, rd(z))), Refl())
+    same_scaled(z, radd(x, y), rd(z), cong_fn(λ (u: Int) => imul(u, rd(z)), iadd_mul_distr(m, n, dpow(e.pos_part()))).trans(iadd_mul_distr(x.num, y.num, rd(z))), Refl())
 }
 
 theorem dcommon_exp(e, f: Int): iadd(isub(e, OfNat(isub(e, f).pos_part())), OfNat(isub(e, f).neg_part())) = f {
@@ -229,8 +229,8 @@ theorem dcommon_exp(e, f: Int): iadd(isub(e, OfNat(isub(e, f).pos_part())), OfNa
     let u := OfNat(d.pos_part());
     let v := OfNat(d.neg_part());
     let h :=
-        under(λ (x: Int) => iadd(x, v), add_neg_cancel_l(e, f).symm).trans(dswap(d, f, v).trans(under(λ (x: Int) => iadd(x, f), dparts(d)).trans(iadd_comm(u, f))));
-    dswap(e, int_neg(u), v).trans(under(λ (x: Int) => isub(x, u), h).trans(add_neg_cancel_r(f, u)))
+        cong_fn(λ (x: Int) => iadd(x, v), add_neg_cancel_l(e, f).symm).trans(dswap(d, f, v).trans(cong_fn(λ (x: Int) => iadd(x, f), dparts(d)).trans(iadd_comm(u, f))));
+    dswap(e, int_neg(u), v).trans(cong_fn(λ (x: Int) => isub(x, u), h).trans(add_neg_cancel_r(f, u)))
 }
 
 theorem dalign_at(m, e: Int, k: ℕ, f: Int, h: iadd(e, OfNat(k)) = f):
@@ -401,7 +401,7 @@ theorem dneg_le(a, b: Dyadic, h: Dyadic::Le(a, b)): Dyadic::Le(dneg(b), dneg(a))
 }
 
 theorem dneg_neg(a: Dyadic): Dyadic::Same(dneg(dneg(a)), a) {
-    same_of_parts(drat(dneg(dneg(a))), drat(a), under(λ (m: Int) => dscale(m, a.exp.pos_part()), neg_neg(a.mant)), Refl())
+    same_of_parts(drat(dneg(dneg(a))), drat(a), cong_fn(λ (m: Int) => dscale(m, a.exp.pos_part()), neg_neg(a.mant)), Refl())
 }
 
 theorem dshr_le(d: Dyadic, k: ℕ): Dyadic::Le(dshr(d, k), d) {
@@ -482,7 +482,7 @@ theorem dtrim_same(d: Dyadic): Dyadic::Same(dtrim(d), d) { dtrim_parts(d.mant, d
 theorem drecip_scale(e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dpow(k), iadd(isub(int_neg(e), OfNat(k)), e)), done()) {
     let f := iadd(isub(int_neg(e), OfNat(k)), e);
     let t :=
-        under(λ (x: Int) => iadd(x, OfNat(k)), dswap(int_neg(e), int_neg(OfNat(k)), e)).trans(add_neg_cancel_l(iadd(int_neg(e), e), OfNat(k)).trans(neg_add_self(e)));
+        cong_fn(λ (x: Int) => iadd(x, OfNat(k)), dswap(int_neg(e), int_neg(OfNat(k)), e)).trans(add_neg_cancel_l(iadd(int_neg(e), e), OfNat(k)).trans(neg_add_self(e)));
     eq_subst_r(λ (m: Int) => Dyadic::Same(Dyadic::mk(m, f), done()), one_mul(dpow(k)), dalign_at(OfNat(1), f, k, OfNat(0), t))
 }
 
@@ -647,7 +647,7 @@ theorem dquot_parts(
     hi: Int::Lt(r, b),
 ): DQuotBounds(a, b, q) {
     let t := imul(q, b);
-    let e := iadd_mul_distr(q, OfNat(1), b).trans(under(iadd(t), one_mul(b)));
+    let e := iadd_mul_distr(q, OfNat(1), b).trans(cong_fn(iadd(t), one_mul(b)));
     ⟨le_respects(iadd(t, OfNat(0)), t, iadd(t, r), a, add_zero(t), h, iadd_le_mono_l(OfNat(0), r, t, lo)), le_respects(iadd(t, r), a, iadd(t, b), imul(iadd(q, OfNat(1)), b), h, e.symm, iadd_le_mono_l(r, b, t, ile_of_lt(r, b, hi)))⟩
 }
 
@@ -669,7 +669,7 @@ theorem dfloor_rat_close(q: Rat, p: ℕ): Rat::Le(rsub(drat(dfloor_rat(q, p)), q
     let z := drat(dfloor_rat(q, p));
     let nz := ofnat_ne(q.den(), 0, succ_ne_zero(q.denominator_index));
     let g := dquot_bounds(a, q.denominator_index, idivmod(a, b), divmod_reconstruct(a, b), divmod_bounds(a, b, nz));
-    let e := under(imul(q.num), dpow_den(p).symm);
+    let e := cong_fn(imul(q.num), dpow_den(p).symm);
     let lo := le_respects(imul(m, b), cross(x, q), a, cross(q, x), Refl(), e, g.left);
     let hi := le_respects(a, cross(q, y), imul(iadd(m, OfNat(1)), b), cross(y, q), e, Refl(), g.right);
     let t := inv_pow2(p);
@@ -694,7 +694,7 @@ theorem dfloor_rat_int(z: Int, p: ℕ): Rat::Same(drat(dfloor_rat(Rat::of_int(z)
     let m := idiv(a, OfNat(1));
     let h :=
         ddiv_one_parts(a, idivmod(a, OfNat(1)), divmod_reconstruct(a, OfNat(1)), divmod_bounds(a, OfNat(1), ofnat_ne(1, 0, succ_ne_zero(0))));
-    same_trans(drat(dfloor_rat(Rat::of_int(z), p)), dgrid_rat(m, p), Rat::of_int(z), dgrid_value(m, p), Eq::trans(mul_one(m), Eq::trans(h, under(imul(z), dpow_den(p)))))
+    same_trans(drat(dfloor_rat(Rat::of_int(z), p)), dgrid_rat(m, p), Rat::of_int(z), dgrid_value(m, p), Eq::trans(mul_one(m), Eq::trans(h, cong_fn(imul(z), dpow_den(p)))))
 }
 
 // Transfer the comparison and cancellation rules along drat.

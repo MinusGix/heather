@@ -75,22 +75,22 @@ namespace BitVec {
     theorem shift_pad(n: ℕ, x: BitVec(n)): tabulate(Succ(n), λ (i: ℕ) => x.bit_at(i)).to_nat() = x.to_nat() {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => nunder(λ (v: ℕ) => v + v + of_bit(b), ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + of_bit(b), ih),
         }
     }
 
     theorem to_nat_shift_right_one(n: ℕ, x: BitVec(n)): x.shift_right_one().to_nat() = x.to_nat().half() {
         match x {
-            BNil => nflip(high_bits_eq_half(0)),
+            BNil => high_bits_eq_half(0).symm,
             BCons(k, b, t) =>
-                nchain(shift_pad(k, t), nchain(nflip(high_bits_cons(t.to_nat(), b)), high_bits_eq_half(BCons(k, b, t).to_nat()))),
+                shift_pad(k, t).trans(high_bits_cons(t.to_nat(), b).symm.trans(high_bits_eq_half(BCons(k, b, t).to_nat()))),
         }
     }
 
     theorem to_nat_shift_right_shr(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = shr(x.to_nat(), k) {
         match k {
             0 => Refl(),
-            j + 1 with (ih) => nchain(to_nat_shift_right_one(n, x.shift_right(j)), nunder(Nat::half, ih)),
+            j + 1 with (ih) => to_nat_shift_right_one(n, x.shift_right(j)).trans(cong_fn(Nat::half, ih)),
         }
     }
 }
@@ -99,7 +99,7 @@ fn shift_quotient(x, k: ℕ) → ℕ { div(x, pow(2, k)) }
 
 namespace BitVec {
     theorem to_nat_shift_right(n: ℕ, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = shift_quotient(x.to_nat(), k) {
-        nchain(to_nat_shift_right_shr(n, x, k), shr_eq_div(x.to_nat(), k))
+        to_nat_shift_right_shr(n, x, k).trans(shr_eq_div(x.to_nat(), k))
     }
 
     // Tabulating one fewer bit removes exactly the most significant bit.
@@ -128,12 +128,12 @@ namespace BitVec {
     theorem shift_left_eq_of_nat(n: ℕ, x: BitVec(n), k: ℕ): x.shift_left(k) = of_nat(doubled(x.to_nat(), k), n := n) {
         match k {
             0 =>
-                Eq::trans(of_nat_to_nat(x), map_eq(λ (v: ℕ) => of_nat(v, n := n), x.to_nat(), doubled(x.to_nat(), 0), nflip(mul_left_one(x.to_nat())))),
+                Eq::trans(of_nat_to_nat(x), map_eq(λ (v: ℕ) => of_nat(v, n := n), x.to_nat(), doubled(x.to_nat(), 0), mul_left_one(x.to_nat()).symm)),
             j + 1 with (ih) => {
                 let a := doubled(x.to_nat(), j);
                 let b := doubled(x.to_nat(), Succ(j));
                 let y := of_nat(a, n := n);
-                map_eq(λ (v: BitVec(n)) => v.shift_left_one(), x.shift_left(j), y, ih).trans(shift_left_one_of_nat(n, a).trans(map_eq(λ (v: ℕ) => of_nat(v, n := n), a + a, b, nflip(doubled_succ(x.to_nat(), j)))))
+                map_eq(λ (v: BitVec(n)) => v.shift_left_one(), x.shift_left(j), y, ih).trans(shift_left_one_of_nat(n, a).trans(map_eq(λ (v: ℕ) => of_nat(v, n := n), a + a, b, doubled_succ(x.to_nat(), j).symm)))
             },
         }
     }
@@ -141,14 +141,14 @@ namespace BitVec {
     theorem to_nat_shift_left_mod(n: ℕ, x: BitVec(n), k: ℕ):
         x.shift_left(k).to_nat() = mod(doubled(x.to_nat(), k), bv_limit(n))
     {
-        nchain(map_eq(λ (v: BitVec(n)) => v.to_nat(), x.shift_left(k), of_nat(doubled(x.to_nat(), k), n := n), shift_left_eq_of_nat(n, x, k)), to_nat_of_nat_mod(n, doubled(x.to_nat(), k)))
+        map_eq(λ (v: BitVec(n)) => v.to_nat(), x.shift_left(k), of_nat(doubled(x.to_nat(), k), n := n), shift_left_eq_of_nat(n, x, k)).trans(to_nat_of_nat_mod(n, doubled(x.to_nat(), k)))
     }
 
     theorem to_nat_shift_left(
         n: ℕ, x: BitVec(n), k: ℕ,
         fits: doubled(x.to_nat(), k) < bv_limit(n),
     ): x.shift_left(k).to_nat() = doubled(x.to_nat(), k) {
-        nchain(to_nat_shift_left_mod(n, x, k), mod_of_lt(doubled(x.to_nat(), k), bv_limit(n), fits))
+        to_nat_shift_left_mod(n, x, k).trans(mod_of_lt(doubled(x.to_nat(), k), bv_limit(n), fits))
     }
 }
 
@@ -165,7 +165,7 @@ namespace BitVec {
     {
         let p := bv_limit(k);
         let v := x.to_nat();
-        nchain(nunder(λ (q: ℕ) => doubled(q, k) + mod(v, p), to_nat_shift_right(n, x, k)), nchain(nunder(λ (z: ℕ) => z + mod(v, p), mul_comm(p, shift_quotient(v, k))), div_mul_add_mod(v, p)))
+        cong_fn(λ (q: ℕ) => doubled(q, k) + mod(v, p), to_nat_shift_right(n, x, k)).trans(cong_fn(λ (z: ℕ) => z + mod(v, p), mul_comm(p, shift_quotient(v, k))).trans(div_mul_add_mod(v, p)))
     }
 
     theorem to_nat_shift_right_le(n: ℕ, x: BitVec(n), k: ℕ): doubled(x.shift_right(k).to_nat(), k) <= x.to_nat() {

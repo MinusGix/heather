@@ -45,7 +45,7 @@ namespace BitVec {
         q: y < modulus(n),
         h: of_nat(x, n := n) = of_nat(y, n := n),
     ): x = y {
-        nchain(nflip(to_nat_of_nat(n, x, p)), nchain(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x), of_nat(y), h), to_nat_of_nat(n, y, q)))
+        to_nat_of_nat(n, x, p).symm.trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x), of_nat(y), h).trans(to_nat_of_nat(n, y, q)))
     }
 
     theorem to_nat_le_max_value({ n: ℕ }, x: BitVec(n)): x.to_nat() <= max_value(n := n).to_nat() {
@@ -53,7 +53,7 @@ namespace BitVec {
     }
 
     theorem min_value_le({ n: ℕ }, x: BitVec(n)): unsigned_le(min_value, x) {
-        le_cast(0, min_value(n := n).to_nat(), x.to_nat(), x.to_nat(), nflip(min_value_to_nat(n)), Refl(), nonneg(x.to_nat()))
+        le_cast(0, min_value(n := n).to_nat(), x.to_nat(), x.to_nat(), min_value_to_nat(n).symm, Refl(), nonneg(x.to_nat()))
     }
 
     theorem le_max_value({ n: ℕ }, x: BitVec(n)): x.unsigned_le(max_value) { to_nat_le_max_value(x) }
@@ -68,7 +68,7 @@ namespace SInt {
 theorem word_max_power(n: ℕ): ones(n) + 1 = bv_limit(n) { word_max_step(ones(n), bv_limit(n), ones_succ_pow(n)) }
 
 theorem word_half_pred(k: ℕ): OfNat(ones(k)) = OfNat(bv_limit(k).pred()) {
-    cong_ofnat(ones(k), bv_limit(k).pred(), nunder(Nat::pred, ones_succ_pow(k)))
+    cong_ofnat(ones(k), bv_limit(k).pred(), cong_fn(Nat::pred, ones_succ_pow(k)))
 }
 
 theorem word_max_nat(n: ℕ): BitVec::max_value(n := n).to_nat() = ones(n) {
@@ -79,9 +79,9 @@ theorem word_to_max({ n: ℕ }, x: BitVec(n)): x.to_nat() <= ones(n) {
     word_max_le(x.to_nat(), ones(n), bv_limit(n), BitVec::to_nat_lt_pow(x), word_max_power(n))
 }
 
-theorem word_limit_twice(n: ℕ): bv_limit(n) + bv_limit(n) = bv_limit(Succ(n)) { nflip(bv_limit_step(n)) }
+theorem word_limit_twice(n: ℕ): bv_limit(n) + bv_limit(n) = bv_limit(Succ(n)) { bv_limit_step(n).symm }
 
-theorem word_limit_square(n: ℕ): mul(bv_limit(n), bv_limit(n)) = bv_limit(n + n) { nflip(pow_add(2, n, n)) }
+theorem word_limit_square(n: ℕ): mul(bv_limit(n), bv_limit(n)) = bv_limit(n + n) { pow_add(2, n, n).symm }
 
 fn WordBelowLimit(n: ℕ, x: BitVec(n)) → Sort { x.to_nat() < bv_limit(n) }
 
@@ -283,7 +283,7 @@ namespace SInt {
         let x := BitVec::of_nat(p, n := Succ(k));
         let h := word_half_fits(p, m, pow_two_pos(k), bv_limit_step(k));
         let e := BitVec::to_nat_of_nat(Succ(k), p, h);
-        let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.to_nat(), Refl(), nflip(e), le_refl(p)));
+        let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.to_nat(), Refl(), (e).symm, le_refl(p)));
         let d := bv_magnitude(p, m);
         let r := word_half_diff(d, p, m, word_diff_eq(p, m, h), bv_limit_step(k));
         BitVec::to_int_eq_of_sign_true(Succ(k), x, s).trans(map_eq(λ (v: ℕ) => Int::sub_nat_nat(v, m), x.to_nat(), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(Int::neg_of_nat, d, p, r))))

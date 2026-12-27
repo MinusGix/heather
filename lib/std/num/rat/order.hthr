@@ -608,9 +608,9 @@ theorem one_npow(n: ℕ): Rat::Same(npow(rone(), n), rone()) {
 theorem npow_add(x: Rat, m, n: ℕ): Rat::Same(npow(x, m + n), rmul(npow(x, m), npow(x, n))) {
     match n {
         0 =>
-            J(λ (k: ℕ, e: m = k) => Rat::Same(npow(x, k), rmul(npow(x, m), rone())), same_sym(rmul(npow(x, m), rone()), npow(x, m), rmul_one(npow(x, m))), nflip(plus_zero_right(m))),
+            J(λ (k: ℕ, e: m = k) => Rat::Same(npow(x, k), rmul(npow(x, m), rone())), same_sym(rmul(npow(x, m), rone()), npow(x, m), rmul_one(npow(x, m))), plus_zero_right(m).symm),
         j + 1 with (ih) =>
-            J(λ (k: ℕ, e: Succ(m + j) = k) => Rat::Same(npow(x, k), rmul(npow(x, m), npow(x, Succ(j)))), same_trans(npow(x, Succ(m + j)), rmul(rmul(npow(x, m), npow(x, j)), x), rmul(npow(x, m), npow(x, Succ(j))), mul_same_r(npow(x, m + j), rmul(npow(x, m), npow(x, j)), x, ih), rmul_assoc(npow(x, m), npow(x, j), x)), nflip(plus_succ(m, j))),
+            J(λ (k: ℕ, e: Succ(m + j) = k) => Rat::Same(npow(x, k), rmul(npow(x, m), npow(x, Succ(j)))), same_trans(npow(x, Succ(m + j)), rmul(rmul(npow(x, m), npow(x, j)), x), rmul(npow(x, m), npow(x, Succ(j))), mul_same_r(npow(x, m + j), rmul(npow(x, m), npow(x, j)), x, ih), rmul_assoc(npow(x, m), npow(x, j), x)), plus_succ(m, j).symm),
     }
 }
 

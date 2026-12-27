@@ -64,7 +64,7 @@ theorem eight_parts(i, n: ℕ, h: i < n): mul(8, i) + 8 <= mul(8, n) {
 }
 
 theorem from_the_end(j, k, n: ℕ, h: Succ(j + k) = n): j = sub(n, Succ(k)) {
-    nflip(add_sub_cancel(j, k)).trans(nunder(λ (n: ℕ) => sub(n, Succ(k)), h))
+    add_sub_cancel(j, k).symm.trans(cong_fn(λ (n: ℕ) => sub(n, Succ(k)), h))
 }
 
 theorem next_above(i: ℕ): i < Succ(i) { by omega }

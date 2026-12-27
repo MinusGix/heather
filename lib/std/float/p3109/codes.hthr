@@ -117,13 +117,13 @@ fn P3109Code::sign_bit(F: Format, L: P3109Layout(F)) → ℕ { pow(2, L.K.pred()
 theorem P3109Code::combine(k, r, n: ℕ, e: r + k = n): k + r = n { by omega }
 
 theorem P3109Code::split(n, k, r: ℕ, e: k + r = n): sub(n, k) = r {
-    nat_cong(λ (i: ℕ) => sub(i, k), n, r + k, P3109Code::combine(r, k, n, e)).trans(add_sub_cancel(r, k))
+    cong_fn(λ (i: ℕ) => sub(i, k), P3109Code::combine(r, k, n, e).symm).trans(add_sub_cancel(r, k))
 }
 
 theorem P3109Code::qr(F: Format, n: ℕ): P3109Code::q(F, n) = div(n, fhalf(F)) ∧ P3109Code::r(F, n) = mod(n, fhalf(F)) {
     let h := fhalf(F);
     let eq := shr_eq_div(n, F.frac);
-    ⟨eq, nat_cong(λ (j: ℕ) => sub(n, mul(j, h)), P3109Code::q(F, n), div(n, h), eq).trans(P3109Code::split(n, mul(div(n, h), h), mod(n, h), div_mul_add_mod(n, h)))⟩
+    ⟨eq, cong_fn(λ (j: ℕ) => sub(n, mul(j, h)), eq).trans(P3109Code::split(n, mul(div(n, h), h), mod(n, h), div_mul_add_mod(n, h)))⟩
 }
 
 fn biased_mag(h, q, r: ℕ) → ℕ {
@@ -154,7 +154,7 @@ theorem P3109Code::parts(F: Format, n, q, r: ℕ, e: mul(q, fhalf(F)) + r = n, h
     let u := div_mod_unique(n, k, q, r, e, h);
     let a := qr.left.trans(u.left);
     let b := qr.right.trans(u.right);
-    ⟨nat_cong(λ (i: ℕ) => biased_mag(k, i, P3109Code::r(F, n)), P3109Code::q(F, n), q, a).trans(nat_cong(λ (i: ℕ) => biased_mag(k, q, i), P3109Code::r(F, n), r, b)), nat_cong(Nat::pred, P3109Code::q(F, n), q, a)⟩
+    ⟨cong_fn(λ (i: ℕ) => biased_mag(k, i, P3109Code::r(F, n)), a).trans(cong_fn(λ (i: ℕ) => biased_mag(k, q, i), b)), cong_fn(Nat::pred, a)⟩
 }
 
 theorem P3109Code::normal_room(m, h, r, t: ℕ, eq: r + h = m, p: m < t, q: t = h + h): r < h { by omega }
@@ -208,7 +208,7 @@ theorem P3109Code::top_mag(F: Format, L: P3109Layout(F)): max_mag(F) = fhalf(F) 
     let h := fhalf(F);
     let r := mod(L.N, h);
     let p := pred_mono(Succ(r), h, mod_lt(L.N, h, fhalf_pos(F)));
-    let cut := nat_cong(λ (k: ℕ) => k + r, F.cut, sub(h.pred(), r), L.hc).trans(sub_add_cancel(r, h.pred(), p));
+    let cut := cong_fn(λ (k: ℕ) => k + r, L.hc).trans(sub_add_cancel(r, h.pred(), p));
     P3109Code::top_arith(h, ftop(F), F.cut, max_mag(F), r, h.pred(), power_den(F.frac), top_double(F), cut, sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(h, ftop(F), F.cut, top_double(F), F.cut_ok)))
 }
 
@@ -222,8 +222,8 @@ theorem P3109Code::limit(F: Format, L: P3109Layout(F)): mul(F.span, fhalf(F)) + 
     let h := fhalf(F);
     let q := div(L.N, h);
     let e :=
-        nat_cong(λ (j: ℕ) => Succ(j), F.span, q.pred(), L.hs).trans(pred_recover(q, P3109Code::div_pos(L.N, h, fhalf_pos(F), L.valid)));
-    P3109Code::limit_arith(h, mul(F.span, h), mul(q, h), max_mag(F), mod(L.N, h), L.N, nat_cong(λ (j: ℕ) => mul(j, h), q, Succ(F.span), e), P3109Code::top_mag(F, L), div_mul_add_mod(L.N, h))
+        cong_fn(λ (j: ℕ) => Succ(j), L.hs).trans(pred_recover(q, P3109Code::div_pos(L.N, h, fhalf_pos(F), L.valid)));
+    P3109Code::limit_arith(h, mul(F.span, h), mul(q, h), max_mag(F), mod(L.N, h), L.N, cong_fn(λ (j: ℕ) => mul(j, h), e), P3109Code::top_mag(F, L), div_mul_add_mod(L.N, h))
 }
 
 theorem P3109Code::mid_ok(
@@ -615,7 +615,7 @@ theorem P3109Code::zero_exp(F: Format, m, b: ℕ, ok: Truth(canonical(F, m, b)),
 }
 
 theorem P3109Code::zero_sum(F: Format, m, b: ℕ, ok: Truth(canonical(F, m, b)), z: m = 0): mul(b, fhalf(F)) + m = 0 {
-    nat_cong(λ (j: ℕ) => mul(j, fhalf(F)) + m, b, 0, P3109Code::zero_exp(F, m, b, ok, z)).trans(z)
+    cong_fn(λ (j: ℕ) => mul(j, fhalf(F)) + m, P3109Code::zero_exp(F, m, b, ok, z)).trans(z)
 }
 
 theorem P3109Code::enc_minus(F: Format, L: P3109Layout(F), m, b, n: ℕ, p: 0 < n):
@@ -627,7 +627,7 @@ theorem P3109Code::enc_minus(F: Format, L: P3109Layout(F), m, b, n: ℕ, p: 0 < 
         0 =>
             λ (ok: Truth(canonical(F, 0, b)), e: mul(b, fhalf(F)) + 0 = n) => false_elim(ne_of_lt(0, n, p, Eq::trans(P3109Code::zero_sum(F, 0, b, ok, Refl()), e))),
         k + 1 =>
-            λ (ok: Truth(canonical(F, Succ(k), b)), e: mul(b, fhalf(F)) + Succ(k) = n) => nat_cong(λ (j: ℕ) => P3109Code::sign_bit(F, L) + j, mul(b, fhalf(F)) + Succ(k), n, e),
+            λ (ok: Truth(canonical(F, Succ(k), b)), e: mul(b, fhalf(F)) + Succ(k) = n) => cong_fn(λ (j: ℕ) => P3109Code::sign_bit(F, L) + j, e),
     }
 }
 

@@ -3,17 +3,17 @@ import self::bits;
 
 // Reduce the exact carry and borrow equations modulo the word size.
 theorem bv_reduce_weight(z, p, k: ℕ, h: 0 < p): mod(z + mul(p, k), p) = mod(z, p) {
-    nchain(nunder(λ (w: ℕ) => mod(z + w, p), mul_comm(p, k)), add_mul_mod(z, p, k, h))
+    cong_fn(λ (w: ℕ) => mod(z + w, p), mul_comm(p, k)).trans(add_mul_mod(z, p, k, h))
 }
 
 theorem bv_reduce_one(z, p: ℕ, h: 0 < p): mod(z + p, p) = mod(z, p) {
-    nchain(nunder(λ (w: ℕ) => mod(z + w, p), nflip(mul_left_one(p))), add_mul_mod(z, p, 1, h))
+    cong_fn(λ (w: ℕ) => mod(z + w, p), mul_left_one(p).symm).trans(add_mul_mod(z, p, 1, h))
 }
 
 theorem bv_pos(z, p: ℕ, h: z < p): 0 < p { by omega }
 
 theorem bv_add_eq(z, p, k, x: ℕ, h: z < p, g: z + mul(p, k) = x + 0): z = mod(x, p) {
-    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_weight(z, p, k, bv_pos(z, p, h))), nunder(λ (v: ℕ) => mod(v, p), nchain(g, plus_zero_right(x)))))
+    mod_of_lt(z, p, h).symm.trans(bv_reduce_weight(z, p, k, bv_pos(z, p, h)).symm.trans(cong_fn(λ (v: ℕ) => mod(v, p), (g).trans(plus_zero_right(x)))))
 }
 
 theorem bv_sub_step(z, x, y, p, w, d: ℕ, a: z + y + 0 = x + w, b: d + y = x + p): z + p = d + w { by omega }
@@ -22,7 +22,7 @@ theorem bv_sub_eq(z, p, k, x, y: ℕ, h: z < p, g: z + y + 0 = x + mul(p, k), b:
     let d := sub(x + p, y);
     let pos := bv_pos(z, p, h);
     let e := sub_add_cancel(y, x + p, le_trans(y, p, x + p, le_of_lt(y, p, b), le_add_r(x, p)));
-    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_one(z, p, pos)), nchain(nunder(λ (v: ℕ) => mod(v, p), bv_sub_step(z, x, y, p, mul(p, k), d, g, e)), bv_reduce_weight(d, p, k, pos))))
+    mod_of_lt(z, p, h).symm.trans(bv_reduce_one(z, p, pos).symm.trans(cong_fn(λ (v: ℕ) => mod(v, p), bv_sub_step(z, x, y, p, mul(p, k), d, g, e)).trans(bv_reduce_weight(d, p, k, pos))))
 }
 
 fn bv_diff(x, p, y: ℕ) → ℕ { sub(x + p, y) }
@@ -94,9 +94,9 @@ namespace BitVec {
     theorem sign_single(x: BitVec(1)): x.sign_bit() = leb(1, x.to_nat()) {
         let b := x.head_bit();
         let t := x.tail_bits();
-        let e := nchain(read_cons(0, x), nunder(λ (z: ℕ) => z + z + of_bit(b), read_nil(t)));
+        let e := read_cons(0, x).trans(cong_fn(λ (z: ℕ) => z + z + of_bit(b), read_nil(t)));
         let r := map_eq(λ (v: BitVec(1)) => v.sign_bit(), BCons(0, b, t), x, cons_head_tail(x));
-        Eq::trans(r, bv_single_sign(b).trans(map_eq(leb(1), of_bit(b), x.to_nat(), nflip(e))))
+        Eq::trans(r, bv_single_sign(b).trans(map_eq(leb(1), of_bit(b), x.to_nat(), (e).symm)))
     }
 
     theorem sign_bit_eq(k: ℕ, x: BitVec(Succ(k))): x.sign_bit() = leb(bv_limit(k), x.to_nat()) {
@@ -160,7 +160,7 @@ theorem bv_difference_pos(x, p: ℕ, hi: x < p): 0 < sub(p, x) {
 }
 
 theorem bv_negate_formula(z, x, d, p: ℕ, h: z = 0, e: d = sub(p, x), hi: x < p): mod(bv_diff(z, p, d), p) = x {
-    nchain(nunder(λ (v: ℕ) => mod(v, p), nchain(cong_args(sub, nunder(λ (t: ℕ) => t + p, h), e), sub_sub_self(p, x, le_of_lt(x, p, hi)))), mod_of_lt(x, p, hi))
+    cong_fn(λ (v: ℕ) => mod(v, p), cong_args(sub, cong_fn(λ (t: ℕ) => t + p, h), e).trans(sub_sub_self(p, x, le_of_lt(x, p, hi)))).trans(mod_of_lt(x, p, hi))
 }
 
 fn bv_magnitude(x, p: ℕ) → ℕ { sub(p, x) }
@@ -185,7 +185,7 @@ namespace BitVec {
         let u := of_int(Int::sub_nat_nat(a, p), n := n);
         let v := of_int(Int::neg_of_nat(d), n := n);
         let e := to_nat_of_nat(n, d, bv_difference_limit(a, p, lo, hi));
-        let r := nchain(to_nat_sub_mod(z, b), bv_negate_formula(z.to_nat(), a, b.to_nat(), p, to_nat_zero(n), e, hi));
+        let r := to_nat_sub_mod(z, b).trans(bv_negate_formula(z.to_nat(), a, b.to_nat(), p, to_nat_zero(n), e, hi));
         map_eq(λ (i: Int) => of_int(i, n := n), Int::sub_nat_nat(a, p), Int::neg_of_nat(d), bv_sub_negative(a, p, hi)).trans(of_int_negative(n, d, bv_difference_pos(a, p, hi)).trans(to_nat_inj(b.neg(), x, r)))
     }
 

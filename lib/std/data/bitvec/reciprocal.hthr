@@ -16,7 +16,7 @@ namespace Reciprocal {
     }
 
     theorem parts(x, d, m, k, e: ℕ, whole: e + k = mul(m, d)): mul(mul(x, m), d) = mul(e, x) + mul(x, k) {
-        nchain(mul_assoc(x, m, d), nchain(nunder(mul(x), nflip(whole)), nchain(mul_add_distr(x, e, k), nunder(λ (v: ℕ) => v + mul(x, k), mul_comm(x, e)))))
+        mul_assoc(x, m, d).trans(cong_fn(mul(x), (whole).symm).trans(mul_add_distr(x, e, k).trans(cong_fn(λ (v: ℕ) => v + mul(x, k), mul_comm(x, e)))))
     }
 
     theorem lo(a, b, c, e: ℕ, h: a <= b, p: c = e + b): a <= c { by omega }
@@ -26,11 +26,11 @@ namespace Reciprocal {
     theorem positive(e, k: ℕ, h: e < k): 0 < k { by omega }
 
     theorem lower(x, d, k, t, q, e: ℕ, pos: 0 < d, h: mul(q, d) <= x, p: mul(t, d) = e + mul(x, k)): mul(k, q) <= t {
-        le_of_mul_le_mul_r(mul(k, q), t, d, pos, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => z <= mul(t, d), lo(mul(mul(q, d), k), mul(x, k), mul(t, d), e, mul_le_mono_r(k, mul(q, d), x, h), p), nchain(mul_swap(q, d, k), nunder(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
+        le_of_mul_le_mul_r(mul(k, q), t, d, pos, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => z <= mul(t, d), lo(mul(mul(q, d), k), mul(x, k), mul(t, d), e, mul_le_mono_r(k, mul(q, d), x, h), p), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
     }
 
     theorem upper(x, d, k, t, q, e: ℕ, h: x < mul(q, d), p: mul(t, d) = e + mul(x, k), close: e < k): t < mul(k, q) {
-        lt_of_mul_lt_mul_r(t, mul(k, q), d, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => mul(t, d) < z, hi(mul(mul(q, d), k), mul(x, k), mul(t, d), e, k, mul_le_mono_r(k, Succ(x), mul(q, d), h), p, close), nchain(mul_swap(q, d, k), nunder(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
+        lt_of_mul_lt_mul_r(t, mul(k, q), d, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => mul(t, d) < z, hi(mul(mul(q, d), k), mul(x, k), mul(t, d), e, k, mul_le_mono_r(k, Succ(x), mul(q, d), h), p, close), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
     }
 
     // The error term e*x is strictly less than k. Thus x*m belongs to the
@@ -69,7 +69,7 @@ theorem word_quotient_parts(
     let x := q.to_nat();
     let y := d.to_nat();
     let z := r.to_nat();
-    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), nchain(add_comm(z, mul(y, x)), nchain(nunder(λ (v: ℕ) => v + z, mul_comm(y, x)), h)))
+    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), add_comm(z, mul(y, x)).trans(cong_fn(λ (v: ℕ) => v + z, mul_comm(y, x)).trans(h)))
 }
 
 namespace BitVec {
@@ -89,8 +89,8 @@ namespace BitVec {
         let q := a.udiv(d);
         let t := Reciprocal::shift(a.to_nat(), m, k);
         let e :=
-            nchain(shr_eq_div(word_product(a.to_nat(), m), k), Reciprocal::by_mul(a.to_nat(), d.to_nat(), m, bv_limit(k), pos, low, close));
-        Eq::trans(of_nat_to_nat(q), map_eq(λ (v: ℕ) => of_nat(v, n := n), q.to_nat(), t, nchain(to_nat_udiv(a, d, pos), nflip(e))))
+            shr_eq_div(word_product(a.to_nat(), m), k).trans(Reciprocal::by_mul(a.to_nat(), d.to_nat(), m, bv_limit(k), pos, low, close));
+        Eq::trans(of_nat_to_nat(q), map_eq(λ (v: ℕ) => of_nat(v, n := n), q.to_nat(), t, to_nat_udiv(a, d, pos).trans((e).symm)))
     }
 
     theorem urem_by_reciprocal(

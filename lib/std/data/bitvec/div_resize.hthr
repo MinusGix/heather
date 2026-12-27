@@ -17,7 +17,7 @@ namespace BitVec {
     }
 
     theorem zero_of_to_nat({ n: ℕ }, x: BitVec(n), h: x.to_nat() = 0): x = zero {
-        to_nat_inj(x, zero, nchain(h, nflip(to_nat_zero(n))))
+        to_nat_inj(x, zero, (h).trans(to_nat_zero(n).symm))
     }
 
     theorem resize_zero_of_to_nat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.to_nat() = 0): x.resize(m) = zero {
@@ -29,7 +29,7 @@ namespace BitVec {
     }
 
     theorem resize_urem(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).urem(y.resize(m)).resize(n) = x.urem(y) {
-        resize_value(n, m, x.resize(m).urem(y.resize(m)), x.urem(y), nchain(to_nat_urem(x.resize(m), y.resize(m)), nchain(cong_args(mod, resize_to_nat(n, m, fits, x), resize_to_nat(n, m, fits, y)), nflip(to_nat_urem(x, y)))))
+        resize_value(n, m, x.resize(m).urem(y.resize(m)), x.urem(y), to_nat_urem(x.resize(m), y.resize(m)).trans(cong_args(mod, resize_to_nat(n, m, fits, x), resize_to_nat(n, m, fits, y)).trans(to_nat_urem(x, y).symm)))
     }
 
     theorem resize_udiv_pos(
@@ -38,8 +38,8 @@ namespace BitVec {
         x, y: BitVec(n),
         p: 0 < y.to_nat(),
     ): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
-        let q := lt_cast(0, 0, y.to_nat(), y.resize(m).to_nat(), Refl(), nflip(resize_to_nat(n, m, fits, y)), p);
-        resize_value(n, m, x.resize(m).udiv(y.resize(m)), x.udiv(y), nchain(to_nat_udiv(x.resize(m), y.resize(m), q), nchain(cong_args(div, resize_to_nat(n, m, fits, x), resize_to_nat(n, m, fits, y)), nflip(to_nat_udiv(x, y, p)))))
+        let q := lt_cast(0, 0, y.to_nat(), y.resize(m).to_nat(), Refl(), resize_to_nat(n, m, fits, y).symm, p);
+        resize_value(n, m, x.resize(m).udiv(y.resize(m)), x.udiv(y), to_nat_udiv(x.resize(m), y.resize(m), q).trans(cong_args(div, resize_to_nat(n, m, fits, x), resize_to_nat(n, m, fits, y)).trans(to_nat_udiv(x, y, p).symm)))
     }
 
     theorem quotient_zero({ n: ℕ }, x, y: BitVec(n), h: y.to_nat() = 0): x.udiv(y) = all_ones {
@@ -51,14 +51,14 @@ namespace BitVec {
             Inl(p) => resize_udiv_pos(n, m, fits, x, y, p),
             Inr(h) => {
                 let e := le_antisym(y.to_nat(), 0, h, nonneg(y.to_nat()));
-                let z := quotient_zero(x.resize(m), y.resize(m), nchain(resize_to_nat(n, m, fits, y), e));
+                let z := quotient_zero(x.resize(m), y.resize(m), resize_to_nat(n, m, fits, y).trans(e));
                 map_eq(λ (v: BitVec(m)) => v.resize(n), x.resize(m).udiv(y.resize(m)), all_ones, z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
             },
         }
     }
 
     theorem urem_of_to_nat_one({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 1): a.urem(d) = zero {
-        zero_of_to_nat(a.urem(d), nchain(to_nat_urem(a, d), nchain(nunder(mod(a.to_nat()), h), mod_one(a.to_nat()))))
+        zero_of_to_nat(a.urem(d), to_nat_urem(a, d).trans(cong_fn(mod(a.to_nat()), h).trans(mod_one(a.to_nat()))))
     }
 }
 
@@ -78,14 +78,14 @@ namespace BitVec {
     }
 
     theorem udiv_of_to_nat_one({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 1): a.udiv(d) = a {
-        to_nat_inj(a.udiv(d), a, nchain(to_nat_udiv(a, d, lt_cast(0, 0, 1, d.to_nat(), Refl(), nflip(h), le_refl(1))), nchain(nunder(div(a.to_nat()), h), div_one(a.to_nat()))))
+        to_nat_inj(a.udiv(d), a, to_nat_udiv(a, d, lt_cast(0, 0, 1, d.to_nat(), Refl(), (h).symm, le_refl(1))).trans(cong_fn(div(a.to_nat()), h).trans(div_one(a.to_nat()))))
     }
 
     theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.udiv(d) = zero {
-        zero_of_to_nat(a.udiv(d), nchain(to_nat_udiv(a, d, bv_pos(a.to_nat(), d.to_nat(), h)), div_of_lt(a.to_nat(), d.to_nat(), h)))
+        zero_of_to_nat(a.udiv(d), to_nat_udiv(a, d, bv_pos(a.to_nat(), d.to_nat(), h)).trans(div_of_lt(a.to_nat(), d.to_nat(), h)))
     }
 
     theorem urem_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.urem(d) = a {
-        to_nat_inj(a.urem(d), a, nchain(to_nat_urem(a, d), mod_of_lt(a.to_nat(), d.to_nat(), h)))
+        to_nat_inj(a.urem(d), a, to_nat_urem(a, d).trans(mod_of_lt(a.to_nat(), d.to_nat(), h)))
     }
 }

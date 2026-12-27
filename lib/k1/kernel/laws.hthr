@@ -61,7 +61,7 @@ namespace Kernel {
         match ls {
             NoneL => Refl(),
             MoreL(_, rest) with (ih) =>
-                nat_cong(λ (n: ℕ) => Succ(n), arity(map_levels(rest, λ (a: LevelExpr) => specialize(a, args))), arity(rest), ih),
+                cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
@@ -82,7 +82,7 @@ namespace Kernel {
     theorem subtract_succ(a, b: ℕ): subtract(Succ(a), Succ(b)) = subtract(a, b) {
         match b {
             0 => Refl(),
-            j + 1 with (ih) => nat_cong(Nat::pred, subtract(Succ(a), Succ(j)), subtract(a, j), ih),
+            j + 1 with (ih) => cong_fn(Nat::pred, ih),
         }
     }
 
@@ -219,7 +219,7 @@ namespace Kernel {
     theorem kernel_plus_assoc(i, a, b: ℕ): plus(plus(i, a), b) = plus(i, plus(a, b)) {
         match b {
             0 => Refl(),
-            k + 1 with (ih) => nat_cong(λ (n: ℕ) => Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
+            k + 1 with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 

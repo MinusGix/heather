@@ -131,7 +131,7 @@ fn wrap_inc<C>(
 theorem to_nat_wrap_inc<C>(
     f: C → ℕ, F: ℕ → Sort, d: Pow2Index<C>(f, F), x: C, m: ℕ, one: Squash(F(1)), h: Squash(F(f(x) + 1)),
 ): f(wrap_inc(f, F, d, x, m, one, h)) = mod(f(x) + 1, pow(2, m)) {
-    d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m).trans(nat_cong(λ (v: ℕ) => mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1, d.arith.base.repr.section(f(x) + 1, h)))
+    d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m).trans(cong_fn(λ (v: ℕ) => mod(v, pow(2, m)), d.arith.base.repr.section(f(x) + 1, h)))
 }
 
 theorem lt_reflects<C>(

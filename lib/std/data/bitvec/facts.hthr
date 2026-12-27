@@ -29,7 +29,7 @@ theorem sum_known(s, p, a, b, w: ℕ, c: Bool, small: s < p, e: s + w = a + b + 
             Inl(sum_fits(s, p, a, b, w, small, z, e))
         },
         true => λ weight => {
-            let o := weight.trans(nchain(mul_comm(p, 1), mul_left_one(p)));
+            let o := weight.trans(mul_comm(p, 1).trans(mul_left_one(p)));
             Inr(sum_wraps(s, p, a, b, w, small, o, e))
         },
     }
@@ -50,7 +50,7 @@ theorem difference_known(s, p, a, b, w: ℕ, c: Bool, small: s < p, e: s + b + 0
             Inl(difference_fits(s, a, b, w, z, e))
         },
         true => λ weight => {
-            let o := weight.trans(nchain(mul_comm(p, 1), mul_left_one(p)));
+            let o := weight.trans(mul_comm(p, 1).trans(mul_left_one(p)));
             Inr(difference_wraps(s, p, a, b, w, small, o, e))
         },
     }
@@ -58,7 +58,7 @@ theorem difference_known(s, p, a, b, w: ℕ, c: Bool, small: s < p, e: s + b + 0
 
 theorem fits_or_not(x, p, r: ℕ, e: r = mod(x, p)): x < p ∧ r = x ∨ p <= x {
     match lt_or_ge(x, p) {
-        Inl(h) => Inl(⟨h, nchain(e, mod_of_lt(x, p, h))⟩),
+        Inl(h) => Inl(⟨h, (e).trans(mod_of_lt(x, p, h))⟩),
         Inr(h) => Inr(h),
     }
 }
@@ -100,7 +100,7 @@ namespace Word {
         small: leb(Succ(x), pow(2, j)),
         fits: leb(j, n),
     ): x = BitVec::of_nat(x, n := n).to_nat() {
-        nflip(BitVec::to_nat_of_nat(n, x, le_trans(Succ(x), pow(2, j), pow(2, n), le_of_leb(Succ(x), pow(2, j), small), Nat::large_power(j, n, fits))))
+        BitVec::to_nat_of_nat(n, x, le_trans(Succ(x), pow(2, j), pow(2, n), le_of_leb(Succ(x), pow(2, j), small), Nat::large_power(j, n, fits))).symm
     }
 
     theorem literal_known(n, k: ℕ): k < pow(2, n) ∧ BitVec::of_nat(k, n := n).to_nat() = k ∨ pow(2, n) <= k {

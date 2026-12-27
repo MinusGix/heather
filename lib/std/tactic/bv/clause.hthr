@@ -71,7 +71,7 @@ namespace BvDecide {
     // Doubling a number shifts its digits up by one.
     theorem doubled_digits(p: ℕ): BitVec::odd_bit(p + p) = false ∧ BitVec::high_bits(p + p) = p {
         let e := plus_zero_right(p + p);
-        ⟨map_eq(BitVec::odd_bit, p + p, p + p + 0, nflip(e)).trans(BitVec::odd_bit_cons(p, false)), nchain(nunder(BitVec::high_bits, nflip(e)), BitVec::high_bits_cons(p, false))⟩
+        ⟨map_eq(BitVec::odd_bit, p + p, p + p + 0, (e).symm).trans(BitVec::odd_bit_cons(p, false)), cong_fn(BitVec::high_bits, (e).symm).trans(BitVec::high_bits_cons(p, false))⟩
     }
 
     fn PowerWord(m, v: ℕ) → BitVec(m) { BitVec::of_nat(pow(2, v)) }
@@ -102,7 +102,7 @@ namespace BvDecide {
     ): BCons(k, false, PowerWord(k, u)).bit_at(i) → i = Succ(u) {
         match i {
             0 => λ h => false_elim(clash(h)),
-            j + 1 => λ h => nunder(λ (x: ℕ) => Succ(x), ih(j, h)),
+            j + 1 => λ h => cong_fn(λ (x: ℕ) => Succ(x), ih(j, h)),
         }
     }
 
@@ -164,7 +164,7 @@ namespace BvDecide {
     theorem not_below_sum(n, v: ℕ): n <= n + v { by omega }
 
     theorem sum_minus(n, v: ℕ): sub(n + v, n) = v {
-        nchain(nunder(λ (x: ℕ) => sub(x, n), add_comm(n, v)), add_sub_cancel(v, n))
+        cong_fn(λ (x: ℕ) => sub(x, n), add_comm(n, v)).trans(add_sub_cancel(v, n))
     }
 
     theorem literal_no(n: ℕ, value: ℕ → Bool, v: ℕ): literal_value(n, value, n + v) = ! value(v) {

@@ -378,7 +378,7 @@ fn IsNextDown(F: Format, f: Finite(F), o: Option<Finite(F)>) → Sort {
 theorem eft_signed_scale(s: Bool, m, b: ℕ): dscale(of_sign(s, m), Succ(b)) = of_sign(s, mul(mul(m, pow(2, b)), 2)) {
     let v := mul(m, pow(2, Succ(b)));
     let w := mul(mul(m, pow(2, b)), 2);
-    let h := nflip(mul_assoc(m, pow(2, b), 2));
+    let h := mul_assoc(m, pow(2, b), 2).symm;
     match s {
         false => cong_of(OfNat, v, w, h),
         true => mul_neg_l(OfNat(m), dpow(Succ(b))).trans(cong_of(Int::neg_of_nat, v, w, h)),
@@ -389,7 +389,7 @@ theorem eft_succ(b: ℕ): Succ(b) = 1 + b { by omega }
 
 theorem grid_exponent(q: Int, b: ℕ): iadd(isub(q, OfNat(1)), OfNat(Succ(b))) = iadd(q, OfNat(b)) {
     let e := isub(q, OfNat(1));
-    under(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))).trans(Eq::trans(iadd_assoc(e, OfNat(1), OfNat(b)), under(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
+    cong_fn(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))).trans(Eq::trans(iadd_assoc(e, OfNat(1), OfNat(b)), cong_fn(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
 }
 
 theorem val_of_H(F: Format, f: Finite(F), D: Int, e: Finite::half_grid(F, f) = D): Rat::Same(fval(F, f), fgrid(F, D)) {
@@ -587,7 +587,7 @@ theorem same_of_H_eq(
 // At a lower exponent the entire binade fits below the leading
 // significand of the next binade. At the top use the cut bound.
 theorem fbinade_top(k, b: ℕ): mul(pow(2, Succ(k)), pow(2, b)) = mul(pow(2, k), pow(2, Succ(b))) {
-    nchain(mul_swap(pow(2, k), 2, pow(2, b)), mul_assoc(pow(2, k), pow(2, b), 2))
+    mul_swap(pow(2, k), 2, pow(2, b)).trans(mul_assoc(pow(2, k), pow(2, b), 2))
 }
 
 theorem funits_inner(
@@ -630,7 +630,7 @@ theorem fval_le_max(F: Format, f: Finite(F)): Finite::Le(F, f, max_finite(F)) {
 }
 
 theorem fmax_ovf(m, k: ℕ, hk: 0 < k): mul(mul(m, k), 2) < mul(Succ(m + m), k) {
-    lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k), nchain(mul_comm(k, m + m), nchain(nunder(λ (v: ℕ) => mul(v, k), nflip(mul_two(m))), mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
+    lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k), mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => mul(v, k), mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
 }
 
 theorem max_H_lt_ovf(F: Format): Int::Lt(Finite::half_grid(F, max_finite(F)), OfNat(ovf_h(F))) {
@@ -674,7 +674,7 @@ theorem grid_align_exp(e, g: Int): iadd(isub(g, OfNat(isub(e, g).neg_part())), O
     let t := isub(e, g);
     let p := OfNat(t.pos_part());
     let n := OfNat(t.neg_part());
-    dswap(g, int_neg(n), p).trans(iadd_assoc(g, p, int_neg(n)).trans(Eq::trans(under(iadd(g), pos_sub_neg(t)), iadd_comm(g, t).trans(add_neg_cancel_l(e, g)))))
+    dswap(g, int_neg(n), p).trans(iadd_assoc(g, p, int_neg(n)).trans(Eq::trans(cong_fn(iadd(g), pos_sub_neg(t)), iadd_comm(g, t).trans(add_neg_cancel_l(e, g)))))
 }
 
 theorem grid_bracket(

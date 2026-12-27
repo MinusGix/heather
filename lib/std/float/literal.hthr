@@ -66,13 +66,13 @@ theorem literal_sign_mul(s: Bool, m, n: ℕ): of_sign(s, mul(m, n)) = imul(of_si
 }
 
 theorem literal_prod(s: Bool, m, b, u: ℕ): of_sign(s, mul(m, pow_sq(b, u))) = imul(of_sign(s, m), OfNat(pow(b, u))) {
-    literal_sign_mul(s, m, pow_sq(b, u)).trans(under(imul(of_sign(s, m)), cong_ofnat(pow_sq(b, u), pow(b, u), pow_sq_eq(b, u))))
+    literal_sign_mul(s, m, pow_sq(b, u)).trans(cong_fn(imul(of_sign(s, m)), cong_ofnat(pow_sq(b, u), pow(b, u), pow_sq_eq(b, u))))
 }
 
 theorem literal_cross(s: Bool, m, a, b, u, v: ℕ, p: 1 <= b):
     of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) = imul(imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(Succ(pow(b, v).pred())))
 {
-    literal_prod(s, mul(m, pow_sq(a, u)), b, v).trans(binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(pow(b, v)), OfNat(Succ(pow(b, v).pred())), literal_prod(s, m, a, u), cong_ofnat(pow(b, v), Succ(pow(b, v).pred()), nflip(pred_recover(pow(b, v), pow_pos(b, v, p))))))
+    literal_prod(s, mul(m, pow_sq(a, u)), b, v).trans(binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(pow(b, v)), OfNat(Succ(pow(b, v).pred())), literal_prod(s, m, a, u), cong_ofnat(pow(b, v), Succ(pow(b, v).pred()), pred_recover(pow(b, v), pow_pos(b, v, p)).symm)))
 }
 
 theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c = d), isame(a, b)) {

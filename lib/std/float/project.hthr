@@ -591,14 +591,14 @@ theorem sr_count_step(k, M, n, t: ℕ, h: t + k = M, bit: Bool):
 
 theorem count_away_eq(k, M: ℕ, km: k <= M, n: ℕ): count_away(k, M, n) = sub(n, sub(M, k)) {
     match n {
-        0 => nflip(sub_zero_of_le(0, sub(M, k), fzero_le(sub(M, k)))),
+        0 => sub_zero_of_le(0, sub(M, k), fzero_le(sub(M, k))).symm,
         j + 1 with (ih) =>
-            nchain(nunder(λ (v: ℕ) => v + of_bit(leb(M, k + j)), ih), sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), leb(M, k + j), leb_reflects(M, k + j))),
+            cong_fn(λ (v: ℕ) => v + of_bit(leb(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), leb(M, k + j), leb_reflects(M, k + j))),
     }
 }
 
 theorem count_away_all(k, M: ℕ, km: k <= M): count_away(k, M, M) = k {
-    nchain(count_away_eq(k, M, km, M), sub_sub_self(M, k, km))
+    count_away_eq(k, M, km, M).trans(sub_sub_self(M, k, km))
 }
 
 theorem fproject_keep(

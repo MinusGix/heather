@@ -327,7 +327,7 @@ namespace Numbering {
         λ (p: ℕ, q: ℕ, lt: p < q, hi: q < k) => {
             let u := nb.offset(a, q, Bounds::fits(nb.number(a), k, q, top, hi, fits));
             let v := nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, lt_trans(p, q, k, lt, hi), fits));
-            nb.differ(space.offset(a, q), space.offset(a, p), λ (e: nb.number(space.offset(a, q)) = nb.number(space.offset(a, p))) => Bounds::different(nb.number(a), p, q, lt, nchain(nflip(u), nchain(e, v))))
+            nb.differ(space.offset(a, q), space.offset(a, p), λ (e: nb.number(space.offset(a, q)) = nb.number(space.offset(a, p))) => Bounds::different(nb.number(a), p, q, lt, (u).symm.trans((e).trans(v))))
         }
     }
 
@@ -340,7 +340,7 @@ namespace Numbering {
         λ (p: ℕ, q: ℕ, hp: p < k, hq: q < l) => {
             let u := nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fa));
             let v := nb.offset(b, q, Bounds::fits(nb.number(b), l, q, top, hq, fb));
-            nb.differ(space.offset(a, p), space.offset(b, q), λ (e: nb.number(space.offset(a, p)) = nb.number(space.offset(b, q))) => disjoint(nb.number(a) + p, Bounds::contains(nb.number(a), k, p, hp), Bounds::covers(nb.number(b), l, q, nb.number(a) + p, hq, nchain(nflip(u), nchain(e, v)))))
+            nb.differ(space.offset(a, p), space.offset(b, q), λ (e: nb.number(space.offset(a, p)) = nb.number(space.offset(b, q))) => disjoint(nb.number(a) + p, Bounds::contains(nb.number(a), k, p, hp), Bounds::covers(nb.number(b), l, q, nb.number(a) + p, hq, (u).symm.trans((e).trans(v)))))
         }
     }
 
@@ -350,7 +350,7 @@ namespace Numbering {
         x: A,
         out: ¬(Span::mk(nb.number(a), k).has(nb.number(x))),
     ): ∀ p < k, space.same(space.offset(a, p), x) = false {
-        λ (p: ℕ, hp: p < k) => nb.differ(space.offset(a, p), x, λ (e: nb.number(space.offset(a, p)) = nb.number(x)) => out(Bounds::covers(nb.number(a), k, p, nb.number(x), hp, nchain(nflip(e), nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fits))))))
+        λ (p: ℕ, hp: p < k) => nb.differ(space.offset(a, p), x, λ (e: nb.number(space.offset(a, p)) = nb.number(x)) => out(Bounds::covers(nb.number(a), k, p, nb.number(x), hp, (e).symm.trans(nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fits))))))
     }
 }
 
@@ -409,14 +409,14 @@ namespace BitVec {
         fits: a.to_nat() + i < bv_limit(n),
     ): a.iterate_increment(i).to_nat() = a.to_nat() + i {
         match i {
-            0 => nflip(plus_zero_right(a.to_nat())),
+            0 => plus_zero_right(a.to_nat()).symm,
             j + 1 with (ih) => {
                 let x := a.iterate_increment(j);
                 let y := one(n := n);
                 let e := ih(Bounds::prev(a.to_nat(), j, bv_limit(n), fits));
                 let f := to_nat_of_nat(n, 1, Bounds::one_fits(a.to_nat(), j, bv_limit(n), fits));
                 let h := Bounds::step(a.to_nat(), j, x.to_nat(), y.to_nat(), bv_limit(n), fits, e, f);
-                nchain(to_nat_add_mod(x, y), nchain(mod_of_lt(x.to_nat() + y.to_nat(), bv_limit(n), h), Bounds::step_eq(a.to_nat(), j, x.to_nat(), y.to_nat(), e, f)))
+                to_nat_add_mod(x, y).trans(mod_of_lt(x.to_nat() + y.to_nat(), bv_limit(n), h).trans(Bounds::step_eq(a.to_nat(), j, x.to_nat(), y.to_nat(), e, f)))
             },
         }
     }
@@ -426,7 +426,7 @@ namespace BitVec {
     {
         let a := of_nat(base, n := n);
         let e := to_nat_of_nat(n, base, Bounds::base_fits(base, i, bv_limit(n), fits));
-        nchain(offset_to_nat(n, a, i, Bounds::replace(base, a.to_nat(), i, bv_limit(n), fits, nflip(e))), cong_fn(λ (k: ℕ) => k + i, e))
+        offset_to_nat(n, a, i, Bounds::replace(base, a.to_nat(), i, bv_limit(n), fits, (e).symm)).trans(cong_fn(λ (k: ℕ) => k + i, e))
     }
 
     fn numbering(n: ℕ) → Numbering<BitVec(n)>(space(n), bv_limit(n)) {

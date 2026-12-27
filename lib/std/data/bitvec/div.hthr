@@ -18,7 +18,7 @@ theorem word_budget(n, a, k: ℕ, h: a < pow(2, n)): a < mul(Succ(k), pow(2, n))
 
 theorem word_division_spec(n, a, d: ℕ, h: a < pow(2, n)): Spec(a, d, word_division(n, a, d)) {
     match d {
-        0 => ⟨nchain(nunder(λ (x: ℕ) => x + a, mul_zero(ones(n))), add_left_zero(a)), Inl(le_refl(0))⟩,
+        0 => ⟨cong_fn(λ (x: ℕ) => x + a, mul_zero(ones(n))).trans(add_left_zero(a)), Inl(le_refl(0))⟩,
         k + 1 => ldiv_fuel_bounded(n, a, Succ(k), word_budget(n, a, k, h)),
     }
 }
@@ -46,7 +46,7 @@ theorem word_spec_transfer(
     u: q = quot(s),
     v: r = rem(s),
 ): Spec(a, d, DivMod::mk(q, r)) {
-    rw(-nflip(v), -nflip(u));
+    rw(v, u);
     h
 }
 
@@ -110,7 +110,7 @@ namespace BitVec {
     theorem to_nat_udiv({ n: ℕ }, a, d: BitVec(n), p: 0 < d.to_nat()):
         a.udiv(d).to_nat() = div(a.to_nat(), d.to_nat())
     {
-        nflip(div_values(a, d, p).left)
+        div_values(a, d, p).left.symm
     }
 }
 
@@ -126,7 +126,7 @@ namespace BitVec {
     theorem udiv_urem_to_nat({ n: ℕ }, a, d: BitVec(n)):
         a.to_nat() = word_product(a.udiv(d).to_nat(), d.to_nat()) + a.urem(d).to_nat()
     {
-        nflip(udivrem_spec(a, d).left)
+        udivrem_spec(a, d).left.symm
     }
 
     theorem to_nat_udiv_le_or({ n: ℕ }, a, d: BitVec(n)): d.to_nat() <= 0 ∨ a.udiv(d).to_nat() <= a.to_nat() {
@@ -139,24 +139,24 @@ namespace BitVec {
 
     theorem to_nat_urem({ n: ℕ }, a, d: BitVec(n)): a.urem(d).to_nat() = mod(a.to_nat(), d.to_nat()) {
         match lt_or_ge(0, d.to_nat()) {
-            Inl(p) => nflip(div_values(a, d, p).right),
+            Inl(p) => div_values(a, d, p).right.symm,
             Inr(h) => {
                 let e := le_antisym(d.to_nat(), 0, h, nonneg(d.to_nat()));
-                nchain(to_nat_of_nat(n, rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))), nchain(nunder(λ (v: ℕ) => rem(word_division(n, a.to_nat(), v)), e), nflip(nchain(nunder(mod(a.to_nat()), e), mod_zero(a.to_nat())))))
+                to_nat_of_nat(n, rem(a.long_division(d)), word_rem_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => rem(word_division(n, a.to_nat(), v)), e).trans(cong_fn(mod(a.to_nat()), e).trans(mod_zero(a.to_nat())).symm))
             },
         }
     }
 
     theorem urem_zero({ n: ℕ }, a: BitVec(n)): a.urem(zero) = a {
-        to_nat_inj(a.urem(zero), a, nchain(to_nat_urem(a, zero), nchain(nunder(mod(a.to_nat()), to_nat_zero(n)), mod_zero(a.to_nat()))))
+        to_nat_inj(a.urem(zero), a, to_nat_urem(a, zero).trans(cong_fn(mod(a.to_nat()), to_nat_zero(n)).trans(mod_zero(a.to_nat()))))
     }
 
     theorem udiv_zero_value({ n: ℕ }, a, d: BitVec(n), e: d.to_nat() = 0): a.udiv(d).to_nat() = ones(n) {
-        nchain(to_nat_of_nat(n, quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))), nunder(λ (v: ℕ) => quot(word_division(n, a.to_nat(), v)), e))
+        to_nat_of_nat(n, quot(a.long_division(d)), word_quot_bound(n, a.to_nat(), d.to_nat(), to_nat_lt_pow(a))).trans(cong_fn(λ (v: ℕ) => quot(word_division(n, a.to_nat(), v)), e))
     }
 
     theorem udiv_zero({ n: ℕ }, a: BitVec(n)): a.udiv(zero) = all_ones {
-        to_nat_inj(a.udiv(zero), all_ones, nchain(udiv_zero_value(a, zero, to_nat_zero(n)), nflip(word_ones_value(all_ones(n := n).to_nat(), n, to_nat_all_ones(n), ones_succ_pow(n)))))
+        to_nat_inj(a.udiv(zero), all_ones, udiv_zero_value(a, zero, to_nat_zero(n)).trans(word_ones_value(all_ones(n := n).to_nat(), n, to_nat_all_ones(n), ones_succ_pow(n)).symm))
     }
 }
 
@@ -181,18 +181,18 @@ theorem sign_fit_bound(x, y, h, p: ℕ, e: y + x = p, d: p = h + h, l: h <= x): 
 theorem sign_fit_lower(x, y, h, p: ℕ, e: y + x = p, d: p = h + h, l: x <= h): h <= y { by omega }
 
 theorem sign_fit_diff(x, p, z: ℕ, e: z = 0, l: 0 < x, h: x < p): mod(bv_diff(z, p, x), p) = sub(p, x) {
-    nchain(nunder(λ (v: ℕ) => mod(bv_diff(v, p, x), p), e), mod_of_lt(sub(p, x), p, bv_difference_limit(x, p, l, h)))
+    cong_fn(λ (v: ℕ) => mod(bv_diff(v, p, x), p), e).trans(mod_of_lt(sub(p, x), p, bv_difference_limit(x, p, l, h)))
 }
 
 theorem sign_abs_cast(a: Int, s: Bool, x: ℕ, e: a = of_sign(s, x)): a.nat_abs() = x {
-    nchain(map_eq(Int::nat_abs, a, of_sign(s, x), e), nat_abs_of_sign(s, x))
+    map_eq(Int::nat_abs, a, of_sign(s, x), e).trans(nat_abs_of_sign(s, x))
 }
 
 namespace BitVec {
     theorem neg_to_nat({ n: ℕ }, x: BitVec(n), p: 0 < x.to_nat()):
         x.neg().to_nat() = bv_magnitude(x.to_nat(), bv_limit(n))
     {
-        nchain(to_nat_sub_mod(zero, x), sign_fit_diff(x.to_nat(), bv_limit(n), zero(n := n).to_nat(), to_nat_zero(n), p, to_nat_lt_pow(x)))
+        to_nat_sub_mod(zero, x).trans(sign_fit_diff(x.to_nat(), bv_limit(n), zero(n := n).to_nat(), to_nat_zero(n), p, to_nat_lt_pow(x)))
     }
 
     theorem to_int_small(k: ℕ, x: BitVec(Succ(k)), p: x.to_nat() < bv_limit(k)): x.to_int() = OfNat(x.to_nat()) {
@@ -216,7 +216,7 @@ namespace BitVec {
     theorem magnitude_high(k: ℕ, x: BitVec(Succ(k)), p: bv_limit(k) <= x.to_nat()):
         x.magnitude().to_nat() = bv_magnitude(x.to_nat(), bv_limit(Succ(k)))
     {
-        nchain(map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x.neg(), magnitude_large(k, x, p)), neg_to_nat(x, le_trans(1, bv_limit(k), x.to_nat(), pow_two_pos(k), p)))
+        map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x.neg(), magnitude_large(k, x, p)).trans(neg_to_nat(x, le_trans(1, bv_limit(k), x.to_nat(), pow_two_pos(k), p)))
     }
 
     theorem to_int_of_sign(k: ℕ, x: BitVec(Succ(k))): x.to_int() = of_sign(x.sign_bit(), x.magnitude().to_nat()) {
@@ -244,7 +244,7 @@ namespace BitVec {
             Inr(p) => {
                 let d := bv_limit(Succ(k));
                 let e :=
-                    nchain(nunder(λ (v: ℕ) => v + x.to_nat(), magnitude_high(k, x, p)), sub_add_cancel(x.to_nat(), d, le_of_lt(x.to_nat(), d, to_nat_lt_pow(x))));
+                    cong_fn(λ (v: ℕ) => v + x.to_nat(), magnitude_high(k, x, p)).trans(sub_add_cancel(x.to_nat(), d, le_of_lt(x.to_nat(), d, to_nat_lt_pow(x))));
                 J(λ (s: Bool, f: true = s) => SignedMagnitude(s, x.magnitude().to_nat(), bv_limit(k)), sign_fit_negative(x.magnitude().to_nat(), bv_limit(k), sign_fit_bound(x.to_nat(), x.magnitude().to_nat(), bv_limit(k), d, e, bv_limit_step(k), p)), sign_bit_large(k, x, p).symm)
             },
         }
@@ -252,7 +252,7 @@ namespace BitVec {
 }
 
 theorem sign_zero_formula(x, p, z: ℕ, h: x = 0, e: z = 0, q: 0 < p): mod(bv_diff(z, p, x), p) = 0 {
-    nchain(nunder(λ (v: ℕ) => mod(v, p), cong_args(sub, nunder(λ (t: ℕ) => t + p, e), h)), mod_self(p, q))
+    cong_fn(λ (v: ℕ) => mod(v, p), cong_args(sub, cong_fn(λ (t: ℕ) => t + p, e), h)).trans(mod_self(p, q))
 }
 
 theorem sign_lower_value(x, p, h: ℕ, e: p = h + h, s: x <= h, hi: x < p): h <= sub(p, x) {
@@ -260,12 +260,12 @@ theorem sign_lower_value(x, p, h: ℕ, e: p = h + h, s: x <= h, hi: x < p): h <=
 }
 
 theorem sign_diff_invert(x, y, p: ℕ, h: x < p, e: y = sub(p, x)): sub(p, y) = x {
-    nchain(nunder(sub(p), e), sub_sub_self(p, x, le_of_lt(x, p, h)))
+    cong_fn(sub(p), e).trans(sub_sub_self(p, x, le_of_lt(x, p, h)))
 }
 
 namespace BitVec {
     theorem neg_to_nat_zero({ n: ℕ }, x: BitVec(n), h: x.to_nat() = 0): x.neg().to_nat() = 0 {
-        nchain(to_nat_sub_mod(zero, x), sign_zero_formula(x.to_nat(), bv_limit(n), zero(n := n).to_nat(), h, to_nat_zero(n), pow_two_pos(n)))
+        to_nat_sub_mod(zero, x).trans(sign_zero_formula(x.to_nat(), bv_limit(n), zero(n := n).to_nat(), h, to_nat_zero(n), pow_two_pos(n)))
     }
 
     theorem to_int_neg_le(
@@ -277,13 +277,13 @@ namespace BitVec {
                 let e := neg_to_nat(x, p);
                 let d := bv_limit(Succ(k));
                 let q :=
-                    le_cast(bv_limit(k), bv_limit(k), bv_magnitude(x.to_nat(), d), x.neg().to_nat(), Refl(), nflip(e), sign_lower_value(x.to_nat(), d, bv_limit(k), bv_limit_step(k), h, to_nat_lt_pow(x)));
+                    le_cast(bv_limit(k), bv_limit(k), bv_magnitude(x.to_nat(), d), x.neg().to_nat(), Refl(), (e).symm, sign_lower_value(x.to_nat(), d, bv_limit(k), bv_limit_step(k), h, to_nat_lt_pow(x)));
                 to_int_large(k, x.neg(), q).trans(cong_of(Int::neg_of_nat, bv_magnitude(x.neg().to_nat(), d), x.to_nat(), sign_diff_invert(x.to_nat(), x.neg().to_nat(), d, to_nat_lt_pow(x), e)))
             },
             Inr(z) => {
                 let e := le_antisym(x.to_nat(), 0, z, nonneg(x.to_nat()));
                 let f := neg_to_nat_zero(x, e);
-                let q := lt_cast(0, x.neg().to_nat(), bv_limit(k), bv_limit(k), nflip(f), Refl(), pow_two_pos(k));
+                let q := lt_cast(0, x.neg().to_nat(), bv_limit(k), bv_limit(k), (f).symm, Refl(), pow_two_pos(k));
                 to_int_small(k, x.neg(), q).trans(cong_ofnat(x.neg().to_nat(), 0, f).trans(cong_of(Int::neg_of_nat, x.to_nat(), 0, e).symm))
             },
         }
@@ -307,9 +307,9 @@ namespace BitVec {
     theorem magnitude_pos(k: ℕ, x: BitVec(Succ(k)), nz: x = zero → Empty): 0 < x.magnitude().to_nat() {
         match lt_or_ge(x.to_nat(), bv_limit(k)) {
             Inl(p) =>
-                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, nchain(e, nflip(to_nat_zero(Succ(k)))))))),
+                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, (e).trans(to_nat_zero(Succ(k)).symm))))),
             Inr(p) =>
-                lt_cast(0, 0, bv_magnitude(x.to_nat(), bv_limit(Succ(k))), x.magnitude().to_nat(), Refl(), nflip(magnitude_high(k, x, p)), bv_difference_pos(x.to_nat(), bv_limit(Succ(k)), to_nat_lt_pow(x))),
+                lt_cast(0, 0, bv_magnitude(x.to_nat(), bv_limit(Succ(k))), x.magnitude().to_nat(), Refl(), magnitude_high(k, x, p).symm, bv_difference_pos(x.to_nat(), bv_limit(Succ(k)), to_nat_lt_pow(x))),
         }
     }
 
@@ -317,7 +317,7 @@ namespace BitVec {
         a.srem(d).to_int().nat_abs() < d.to_int().nat_abs()
     {
         let r := a.magnitude().urem(d.magnitude()).to_nat();
-        lt_cast(r, a.srem(d).to_int().nat_abs(), d.magnitude().to_nat(), d.to_int().nat_abs(), nflip(sign_abs_cast(a.srem(d).to_int(), a.sign_bit(), r, srem_to_int(k, a, d))), nflip(magnitude_nat_abs(k, d)), urem_lt(a.magnitude(), d.magnitude(), magnitude_pos(k, d, nz)))
+        lt_cast(r, a.srem(d).to_int().nat_abs(), d.magnitude().to_nat(), d.to_int().nat_abs(), sign_abs_cast(a.srem(d).to_int(), a.sign_bit(), r, srem_to_int(k, a, d)).symm, magnitude_nat_abs(k, d).symm, urem_lt(a.magnitude(), d.magnitude(), magnitude_pos(k, d, nz)))
     }
 }
 
@@ -448,7 +448,7 @@ theorem word_remainder_upper(x, q, r, c: ℕ, h: x = q + r, p: r < c): x < q + c
 
 namespace BitVec {
     theorem to_nat_pos({ n: ℕ }, x: BitVec(n), nz: x = zero → Empty): 0 < x.to_nat() {
-        pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, nchain(e, nflip(to_nat_zero(n))))))
+        pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, (e).trans(to_nat_zero(n).symm))))
     }
 
     theorem large_positive(k: ℕ, x: BitVec(Succ(k)), h: bv_limit(k) <= x.to_nat()): 0 < x.to_nat() {
@@ -468,7 +468,7 @@ namespace BitVec {
     theorem udiv_urem_value({ n: ℕ }, a, d: BitVec(n), c: ℕ, value: d.to_nat() = c):
         a.to_nat() = word_product(a.udiv(d).to_nat(), c) + a.urem(d).to_nat()
     {
-        nchain(udiv_urem_to_nat(a, d), nunder(λ (v: ℕ) => word_product(a.udiv(d).to_nat(), v) + a.urem(d).to_nat(), value))
+        udiv_urem_to_nat(a, d).trans(cong_fn(λ (v: ℕ) => word_product(a.udiv(d).to_nat(), v) + a.urem(d).to_nat(), value))
     }
 
     theorem to_nat_urem_lt_value(
@@ -476,7 +476,7 @@ namespace BitVec {
         value: d.to_nat() = c,
         pos: 0 < c,
     ): a.urem(d).to_nat() < c {
-        lt_cast(a.urem(d).to_nat(), a.urem(d).to_nat(), d.to_nat(), c, Refl(), value, urem_lt(a, d, lt_cast(0, 0, c, d.to_nat(), Refl(), nflip(value), pos)))
+        lt_cast(a.urem(d).to_nat(), a.urem(d).to_nat(), d.to_nat(), c, Refl(), value, urem_lt(a, d, lt_cast(0, 0, c, d.to_nat(), Refl(), (value).symm, pos)))
     }
 
     theorem to_nat_udiv_mul_le_value(
@@ -485,7 +485,7 @@ namespace BitVec {
     ): word_product(a.udiv(d).to_nat(), c) <= a.to_nat() {
         let t := word_product(a.udiv(d).to_nat(), c);
         let r := a.urem(d).to_nat();
-        le_cast(t, t, t + r, a.to_nat(), Refl(), nflip(udiv_urem_value(a, d, c, value)), le_add_l(t, r))
+        le_cast(t, t, t + r, a.to_nat(), Refl(), udiv_urem_value(a, d, c, value).symm, le_add_l(t, r))
     }
 
     theorem to_nat_udiv_lt_value(
@@ -499,14 +499,14 @@ namespace BitVec {
     theorem snoc_false_to_nat({ n: ℕ }, x: BitVec(n)): x.snoc(false).to_nat() = x.to_nat() {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => nunder(λ (v: ℕ) => v + v + of_bit(b), ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (v: ℕ) => v + v + of_bit(b), ih),
         }
     }
 
     theorem init_to_nat(n: ℕ, x: BitVec(Succ(n)), h: x.to_nat() < bv_limit(n)): x.init().to_nat() = x.to_nat() {
         let y := of_nat(x.to_nat(), n := n);
         let e := to_nat_of_nat(n, x.to_nat(), h);
-        let p := to_nat_inj(x, y.snoc(false), nflip(nchain(snoc_false_to_nat(y), e)));
-        nchain(map_eq(λ (v: BitVec(Succ(n))) => v.init().to_nat(), x, y.snoc(false), p), nchain(map_eq(λ (v: BitVec(n)) => v.to_nat(), y.snoc(false).init(), y, init_snoc(y, false)), e))
+        let p := to_nat_inj(x, y.snoc(false), snoc_false_to_nat(y).trans(e).symm);
+        map_eq(λ (v: BitVec(Succ(n))) => v.init().to_nat(), x, y.snoc(false), p).trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), y.snoc(false).init(), y, init_snoc(y, false)).trans(e))
     }
 }

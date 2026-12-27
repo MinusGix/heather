@@ -313,7 +313,7 @@ namespace BvDecide {
         match t {
             false => λ e => Triv,
             true =>
-                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, nflip(same_reflects(l.index, v).yes(e))).trans(picked_literal(P, value, l, f.xor(b), r))),
+                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, same_reflects(l.index, v).yes(e).symm).trans(picked_literal(P, value, l, f.xor(b), r))),
         }
     }
 

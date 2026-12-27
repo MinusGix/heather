@@ -153,7 +153,7 @@ theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLos
 }
 
 theorem scale_pow(m, u: ℕ): mul(m, pow(2, u)) = mul(m, pow_sq(2, u)) {
-    nat_cong(mul(m), pow(2, u), pow_sq(2, u), pow_sq_eq(2, u))
+    cong_fn(mul(m), pow_sq_eq(2, u))
 }
 
 theorem scale2_lost_at_spec(m, u, dn, n: ℕ):
@@ -175,7 +175,7 @@ theorem scale2_spec(m, u, dn: ℕ):
     let x := mul(m, pow(2, u));
     let d := pow(2, dn);
     let n := scale2(m, u, dn);
-    let e := nat_cong(λ (v: ℕ) => shr(v, dn), x, mul(m, pow_sq(2, u)), scale_pow(m, u));
+    let e := cong_fn(λ (v: ℕ) => shr(v, dn), scale_pow(m, u));
     let lo := eq_subst_r(λ (v: ℕ) => mul(v, d) <= x, e, shr_mul_le(dn, x));
     let hi := eq_subst_r(λ (v: ℕ) => x < mul(Succ(v), d), e, lt_succ_shr_mul(dn, x));
     ⟨lo, hi, scale2_lost_at_spec(m, u, dn, n, lo)⟩
@@ -202,9 +202,9 @@ theorem scale2_normal(m, u, dn, p: ℕ, pos: 0 < m, at: m.width() + u = Succ(p) 
     let d := pow(2, dn);
     let w := pow(2, m.width());
     let q := pow(2, p);
-    let a := pow_add(2, m.width(), u).symm.trans(nat_cong(pow(2), m.width() + u, Succ(p) + dn, at));
+    let a := pow_add(2, m.width(), u).symm.trans(cong_fn(pow(2), at));
     let b :=
-        pow_add(2, Succ(p), dn).trans(nat_cong(λ (v: ℕ) => mul(v, d), pow(2, Succ(p)), q + q, pow_two_succ_add(p)));
+        pow_add(2, Succ(p), dn).trans(cong_fn(λ (v: ℕ) => mul(v, d), pow_two_succ_add(p)));
     let e := a.trans(b).trans(add_mul_distr(q, q, d));
     let h :=
         le_cast(mul(w, s), mul(q, d) + mul(q, d), mul(m + m, s), mul(m, s) + mul(m, s), e, add_mul_distr(m, m, s), mul_le_mono_r(s, w, m + m, pow_width_le(m, pos)));
@@ -269,9 +269,9 @@ theorem GridCell::exact(
 }
 
 theorem GridCell::step(m, u, h: ℕ, z: u = 0, p: mul(m, pow(2, u)) < h): mul(Succ(m), pow(2, u)) <= h {
-    let q := nat_cong(pow(2), u, 0, z);
+    let q := cong_fn(pow(2), z);
     let a := mul(m, pow(2, u));
-    le_cast(Succ(a), mul(Succ(m), pow(2, u)), h, h, nat_cong(λ (k: ℕ) => k + a, 1, pow(2, u), q), Refl(), p)
+    le_cast(Succ(a), mul(Succ(m), pow(2, u)), h, h, cong_fn(λ (k: ℕ) => k + a, q), Refl(), p)
 }
 
 theorem GridCell::of_brackets(
@@ -593,8 +593,8 @@ theorem quotient_exponent(c, g, s, e: Int, at: iadd(c, s) = e):
 {
     let u := OfNat(s.pos_part());
     let d := OfNat(s.neg_part());
-    let t := dswap(g, int_neg(d), u).trans(iadd_assoc(g, u, int_neg(d)).trans(under(iadd(g), pos_sub_neg(s).symm)));
-    iadd_assoc(c, isub(g, d), u).trans(under(iadd(c), t.trans(iadd_comm(g, s))).trans(Eq::trans(iadd_assoc(c, s, g), under(λ (x: Int) => iadd(x, g), at))))
+    let t := dswap(g, int_neg(d), u).trans(iadd_assoc(g, u, int_neg(d)).trans(cong_fn(iadd(g), pos_sub_neg(s).symm)));
+    iadd_assoc(c, isub(g, d), u).trans(cong_fn(iadd(c), t.trans(iadd_comm(g, s))).trans(Eq::trans(iadd_assoc(c, s, g), cong_fn(λ (x: Int) => iadd(x, g), at))))
 }
 
 theorem Quot::scale(y: Rat, n, d: ℕ, e, g, s, c: Int, at: iadd(c, s) = e, h: IsQuot(y, n, d, e, g)):
@@ -685,7 +685,7 @@ theorem Quot::fast_brackets(
     let k := Quot::bits(F);
     let c := isub(e, s);
     let hi := lt_of_not_le(a, mul(b, pow_sq(2, k)), not_le_of_leb(mul(b, pow_sq(2, k)), a, fits));
-    let bound := lt_cast(a, a, mul(b, pow_sq(2, k)), mul(b, pow(2, k)), Refl(), nflip(scale_pow(b, k)), hi);
+    let bound := lt_cast(a, a, mul(b, pow_sq(2, k)), mul(b, pow(2, k)), Refl(), scale_pow(b, k).symm, hi);
     signed_quot_brackets(x, neg, a, b, c, isub(g, OfNat(s.neg_part())), Quot::den_pos(d, s, dp), ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound), signed_quot_scaled(x, neg, n, d, e, g, s, c, add_neg_cancel_l(e, s), h))
 }
 
@@ -702,19 +702,19 @@ theorem GridCell::shift_width(
     let t := iadd(e, OfNat(w));
     let r := isub(q, OfNat(1));
     let c := iadd(r, OfNat(b));
-    let a := under(λ (z: Int) => iadd(z, q), h).trans(add_neg_cancel_l(isub(t, OfNat(p)), q));
+    let a := cong_fn(λ (z: Int) => iadd(z, q), h).trans(add_neg_cancel_l(isub(t, OfNat(p)), q));
     let y :=
-        dswap(r, OfNat(b), OfNat(1)).trans(under(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))).trans(iadd_comm(q, OfNat(b))));
-    let u := under(λ (z: Int) => iadd(z, OfNat(p)), y.trans(a)).trans(add_neg_cancel_l(t, OfNat(p)));
+        dswap(r, OfNat(b), OfNat(1)).trans(cong_fn(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))).trans(iadd_comm(q, OfNat(b))));
+    let u := cong_fn(λ (z: Int) => iadd(z, OfNat(p)), y.trans(a)).trans(add_neg_cancel_l(t, OfNat(p)));
     let v := iadd_comm(OfNat(Succ(p)), c).trans(Eq::trans(iadd_assoc(c, OfNat(1), OfNat(p)), u));
-    dswap(e, int_neg(c), OfNat(w)).trans(Eq::trans(under(λ (z: Int) => isub(z, c), v), add_neg_cancel_r(OfNat(Succ(p)), c)))
+    dswap(e, int_neg(c), OfNat(w)).trans(Eq::trans(cong_fn(λ (z: Int) => isub(z, c), v), add_neg_cancel_r(OfNat(Succ(p)), c)))
 }
 
 theorem GridCell::split_width(s: Int, w, p: ℕ, h: iadd(s, OfNat(w)) = OfNat(p)): w + s.pos_part() = p + s.neg_part() {
     let d := OfNat(s.neg_part());
     let u := OfNat(s.pos_part());
     let a := OfNat(w);
-    ofnat_inj(w + s.pos_part(), p + s.neg_part(), iadd_comm(a, u).trans(Eq::trans(under(λ (z: Int) => iadd(z, a), dparts(s)), dswap(s, d, a).trans(under(λ (z: Int) => iadd(z, d), h)))))
+    ofnat_inj(w + s.pos_part(), p + s.neg_part(), iadd_comm(a, u).trans(Eq::trans(cong_fn(λ (z: Int) => iadd(z, a), dparts(s)), dswap(s, d, a).trans(cong_fn(λ (z: Int) => iadd(z, d), h)))))
 }
 
 theorem GridCell::half_low(n, h, t, k: ℕ, dbl: t = h + h, lo: t <= n, hi: n <= k + k + 1): h <= k { by omega }
@@ -754,7 +754,7 @@ theorem GridCell::width_bound(
     let r := isub(q, OfNat(1));
     let c := iadd(r, OfNat(b));
     let y :=
-        dswap(r, OfNat(b), OfNat(1)).trans(under(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))).trans(iadd_comm(q, OfNat(b))));
+        dswap(r, OfNat(b), OfNat(1)).trans(cong_fn(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))).trans(iadd_comm(q, OfNat(b))));
     let a :=
         le_respects(iadd(isub(u, q), q), u, iadd(OfNat(b), q), iadd(c, OfNat(1)), add_neg_cancel_l(u, q), y.symm, iadd_le_mono_r(isub(u, q), OfNat(b), q, h));
     let v := OfNat(Succ(p));
@@ -770,7 +770,7 @@ theorem GridCell::width_room(
     let d := OfNat(s.neg_part());
     let u := OfNat(s.pos_part());
     let a := OfNat(w);
-    le_respects(iadd(iadd(s, a), d), iadd(a, u), iadd(OfNat(p), d), iadd(OfNat(p), d), dswap(s, a, d).trans(under(λ (z: Int) => iadd(z, a), dparts(s)).trans(iadd_comm(u, a))), Refl(), iadd_le_mono_r(iadd(s, a), OfNat(p), d, h))
+    le_respects(iadd(iadd(s, a), d), iadd(a, u), iadd(OfNat(p), d), iadd(OfNat(p), d), dswap(s, a, d).trans(cong_fn(λ (z: Int) => iadd(z, a), dparts(s)).trans(iadd_comm(u, a))), Refl(), iadd_le_mono_r(iadd(s, a), OfNat(p), d, h))
 }
 
 theorem GridCell::pos_le(s: Int): Int::Le(s, OfNat(s.pos_part())) {
@@ -829,7 +829,7 @@ theorem Round::at_of_cell(F: Format, ok: RoundCellCorrect(F), m: Mode, x: Rat, n
 
 theorem Round::grid_shift(q: Int, b: ℕ): isub(q, iadd(q, OfNat(b))).pos_part() = 0 {
     let h :=
-        under(iadd(q), neg_add(q, OfNat(b))).trans(Eq::trans(iadd_assoc(q, int_neg(q), int_neg(OfNat(b))), under(λ (z: Int) => iadd(z, int_neg(OfNat(b))), add_neg(q)).trans(zero_add(int_neg(OfNat(b))))));
+        cong_fn(iadd(q), neg_add(q, OfNat(b))).trans(Eq::trans(iadd_assoc(q, int_neg(q), int_neg(OfNat(b))), cong_fn(λ (z: Int) => iadd(z, int_neg(OfNat(b))), add_neg(q)).trans(zero_add(int_neg(OfNat(b))))));
     match pos_part_spec(isub(q, iadd(q, OfNat(b)))) {
         Inr(a) => a.left,
         Inl(a) =>

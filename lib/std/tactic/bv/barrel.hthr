@@ -81,7 +81,7 @@ namespace BvDecide {
         match a {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                nchain(low_first(bit(Succ(k), BCons(k, b, t)), k), nunder(λ (v: ℕ) => (v + v) + of_bit(b), ih)),
+                low_first(bit(Succ(k), BCons(k, b, t)), k).trans(cong_fn(λ (v: ℕ) => (v + v) + of_bit(b), ih)),
         }
     }
 
@@ -109,7 +109,7 @@ namespace BvDecide {
         he: e = a.to_nat(),
         h: y = again(n, f, x, low(bit(m, a), m)),
     ): again(n, f, x, e) = y {
-        map_eq(λ (v: ℕ) => again(n, f, x, v), e, low(bit(m, a), m), nchain(he, nflip(low_all(m, a)))).trans(h.symm)
+        map_eq(λ (v: ℕ) => again(n, f, x, v), e, low(bit(m, a), m), (he).trans(low_all(m, a).symm)).trans(h.symm)
     }
 
     // An amount may be written with more bits than any useful one needs. Then
@@ -119,7 +119,7 @@ namespace BvDecide {
     }
 
     theorem low_enough(m, k: ℕ, a: BitVec(m), h: a.to_nat() < bv_limit(k)): a.to_nat() = wide(m, k, a).to_nat() {
-        nflip(nchain(BitVec::to_nat_of_nat_mod(k, a.to_nat()), mod_of_lt(a.to_nat(), bv_limit(k), h)))
+        BitVec::to_nat_of_nat_mod(k, a.to_nat()).trans(mod_of_lt(a.to_nat(), bv_limit(k), h)).symm
     }
 
     theorem far_or_near(
@@ -128,7 +128,7 @@ namespace BvDecide {
         settles: Settles(n, k, f),
         h: y = again(n, f, x, low(bit(k, wide(m, k, a)), k)),
     ): again(n, f, x, e) = select(leb(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) {
-        selected(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, nchain(he, low_enough(m, k, a, lt_of_same(a.to_nat(), e, bv_limit(k), nflip(he), p))), h), λ (p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
+        selected(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, (he).trans(low_enough(m, k, a, lt_of_same(a.to_nat(), e, bv_limit(k), (he).symm, p))), h), λ (p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
     }
 
     theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {
