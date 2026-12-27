@@ -34,21 +34,21 @@ namespace Places::Windows {
         high: k < w.start + w.count,
     }
 
-    theorem past(js, ks, size, a, b: ℕ, less: size + js <= ks, small: a < size, h: js + a = ks + b): Empty {
+    theorem past(js, ks, size, a, b: ℕ, less: size + js <= ks, small: a < size, h: js + a = ks + b): False {
         by omega
     }
 
-    theorem no_later(j, k, size, a, b: ℕ, less: j < k, small: a < size, h: j * size + a = k * size + b): Empty {
-        past(j * size, k * size, size, a, b, mul_le_mono_r(size, Succ(j), k, less), small, h)
+    theorem no_later(j, k, size, a, b: ℕ, less: j < k, small: a < size, h: j * size + a = k * size + b): False {
+        past(j * size, k * size, size, a, b, mul_le_mono_r(size, 1 + j, k, less), small, h)
     }
 
     theorem same_element(
         j, k, size, a, b: ℕ,
-        no: j = k → Empty,
+        no: j = k → False,
         ha: a < size,
         hb: b < size,
         h: j * size + a = k * size + b,
-    ): Empty {
+    ): False {
         match lt_trichotomy(j, k) {
             Inl(l) => no_later(j, k, size, a, b, l, ha, h),
             Inr(r) => match r {
@@ -90,7 +90,7 @@ namespace Places::Windows {
         { p, q, r: Path }, { size, j, k: ℕ },
         a: InElement(p, size, j, q),
         b: InElement(p, size, k, r),
-        no: j = k → Empty,
+        no: j = k → False,
     ): Apart(q, r) {
         Apart::mk(λ h => same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, h.witness ++ b.rest, chain(a.path, chain(flip(h.proof), chain(mapped(h.witness.append(), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), λ h => same_element(k, j, size, b.cell, a.cell, λ e => no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, h.witness ++ a.rest, chain(b.path, chain(flip(h.proof), chain(mapped(h.witness.append(), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
     }

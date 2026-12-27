@@ -31,149 +31,149 @@ import self::encoded;
 import self::x86;
 import std::data::list::core::{ List::map };
 
-namespace Native {
-    namespace LinuxCall {
-        // The text is where Linux wants it, so only the number of the call is missing, and the one
-        // of the file if it is always the same. All registers but those of these numbers and the
-        // two that SYSCALL spoils are kept.
-        //
-        // `receive` gives the buffer back, and it is still in rsi and rdx. `fetch` has its page in r9 and r10,
-        // which Linux leaves alone, and rsi gets the address of the part that is filled.
-        //
-        // `more` has the address and the size where Linux wants them. Four more registers say what
-        // kind of memory it should be.
-        fn convention(k: LinuxCall) → Convention {
-            match k {
-                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                fetch => Convention::mk([4, 5, 2, 6, 7], [0, 6, 7], [9, 10, 11, 12, 13, 14], 0),
-                close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0),
-            }
+namespace Native::LinuxCall {
+    // The text is where Linux wants it, so only the number of the call is missing, and the one
+    // of the file if it is always the same. All registers but those of these numbers and the
+    // two that SYSCALL spoils are kept.
+    //
+    // `receive` gives the buffer back, and it is still in rsi and rdx. `fetch` has its page in r9 and r10,
+    // which Linux leaves alone, and rsi gets the address of the part that is filled.
+    //
+    // `more` has the address and the size where Linux wants them. Four more registers say what
+    // kind of memory it should be.
+    fn convention(k: LinuxCall) → Convention {
+        match k {
+            write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+            receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+            open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+            fetch => Convention::mk([4, 5, 2, 6, 7], [0, 6, 7], [9, 10, 11, 12, 13, 14], 0),
+            close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+            more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0),
         }
+    }
 
-        // A call changes nothing but the thing that it asks, and one that reads changes its buffer.
-        fn summary(k: LinuxCall) → Summary {
-            let plain := λ (l: ℕ) => match l {
-                0 => Some([]),
-                _ + 1 => None,
-            };
-            let filled := λ (l: ℕ) => match l {
+    // A call changes nothing but the thing that it asks, and one that reads changes its buffer.
+    fn summary(k: LinuxCall) → Summary {
+        let plain := λ (l: ℕ) => match l {
+            0 => Some([]),
+            _ + 1 => None,
+        };
+        let filled := λ (l: ℕ) => match l {
+            0 => Some([Maybe::mk([first_own], [])]),
+            _ + 1 => None,
+        };
+        match k {
+            write(to) => Summary::mk([to.lent().area()], plain),
+            receive => Summary::mk([Lent::input.area(), first_own], filled),
+            open => Summary::mk([Lent::disk.area()], plain),
+            fetch => Summary::mk([Lent::disk.area(), first_own], filled),
+            close => Summary::mk([Lent::disk.area()], plain),
+            more => Summary::mk([Lent::memory.area()], plain),
+        }
+    }
+
+    // The numbers that go into registers, and which ones: that of the file, and in rax the one
+    // that Linux has for the call. `open` also says that the name is looked up in the folder
+    // where the program is, and that the file is only read. For `more` it is how the memory can be
+    // used (read and written), that it is new and only for this process, that it is no file, and
+    // where in that file.
+    fn numbers(k: LinuxCall) → List<Size × Gpr × ℕ> {
+        match k {
+            write(to) => [(Size::b32, (Gpr::rdi, to.file())), (Size::b32, (Gpr::rax, 1))],
+            receive => [(Size::b32, (Gpr::rdi, 0)), (Size::b32, (Gpr::rax, 0))],
+            open =>
+                [(Size::b64, (Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)), (Size::b32, (Gpr::rdx, 0x80000)), (Size::b32, (Gpr::rax, 257))],
+            fetch => [(Size::b32, (Gpr::rax, 0))],
+            close => [(Size::b32, (Gpr::rax, 3))],
+            more =>
+                [(Size::b32, (Gpr::rdx, 3)), (Size::b32, (Gpr::r10, 0x10_0022)), (Size::b64, (Gpr::r8, 0xFFFF_FFFF_FFFF_FFFF)), (Size::b32, (Gpr::r9, 0)), (Size::b32, (Gpr::rax, 9))],
+        }
+    }
+
+    // Where the bytes go: `lea rsi, [r9 + r8]`.
+    fn to_part → Instr {
+        Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0))))
+    }
+
+    // The instructions in front of the SYSCALL.
+    fn before(k: LinuxCall) → List<Instr> {
+        let set := k.numbers().map(λ n => Asm::movImm(n.fst, n.snd.fst, n.snd.snd));
+        match k {
+            fetch => [to_part, ..set],
+            _ => set,
+        }
+    }
+
+    // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
+    fn after → List<Instr> { [clear_up, Asm::ret] }
+
+    fn asking(k: LinuxCall) → List<Byte> {
+        bytes_of_lines(lines_of(k.before())) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after))
+    }
+
+    // `allowed` as an instruction: this register is at least so large.
+    fn guard(k: LinuxCall) → Option<Gpr × ℕ> {
+        match k {
+            write(_) => None,
+            receive => None,
+            open => Some((Gpr::rdx, 4096)),
+            fetch => Some((Gpr::rdi, 3)),
+            close => Some((Gpr::rdi, 3)),
+            more => None,
+        }
+    }
+
+    // Where a call goes that isn't allowed.
+    fn refusing → List<Instr> { [Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(wrong)), ..after] }
+
+    fn comparing(g: Gpr × ℕ) → List<Instr> { [Asm::cmpImm(Size::b64, g.fst, g.snd)] }
+
+    // Over the call, if the register is too small.
+    fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::ofNat(k.asking().length()))] }
+
+    fn bytes(k: LinuxCall) → List<Byte> {
+        match k.guard() {
+            None => k.asking(),
+            Some(g) =>
+                bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(k.skipping())) ++ k.asking() ++ bytes_of_lines(lines_of(refusing)),
+        }
+    }
+}
+
+namespace Native::Given {
+    // `copy` has both buffers where `rep movsb` wants them, the length of `to` in rdx, and
+    // that of `from` in rcx. `to` comes back in rax and rdx.
+    fn convention(c: Given) → Convention {
+        match c {
+            asks(k) => k.convention(),
+            copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0),
+        }
+    }
+
+    // `copy` changes its first buffer, and gives it back.
+    fn summary(c: Given) → Summary {
+        match c {
+            asks(k) => k.summary(),
+            copy => Summary::mk([first_own], λ l => match l {
                 0 => Some([Maybe::mk([first_own], [])]),
                 _ + 1 => None,
-            };
-            match k {
-                write(to) => Summary::mk([to.lent().area()], plain),
-                receive => Summary::mk([Lent::input.area(), first_own], filled),
-                open => Summary::mk([Lent::disk.area()], plain),
-                fetch => Summary::mk([Lent::disk.area(), first_own], filled),
-                close => Summary::mk([Lent::disk.area()], plain),
-                more => Summary::mk([Lent::memory.area()], plain),
-            }
-        }
-
-        // The numbers that go into registers, and which ones: that of the file, and in rax the one
-        // that Linux has for the call. `open` also says that the name is looked up in the folder
-        // where the program is, and that the file is only read. For `more` it is how the memory can be
-        // used (read and written), that it is new and only for this process, that it is no file, and
-        // where in that file.
-        fn numbers(k: LinuxCall) → List<Size × Gpr × ℕ> {
-            match k {
-                write(to) => [(Size::b32, (Gpr::rdi, to.file())), (Size::b32, (Gpr::rax, 1))],
-                receive => [(Size::b32, (Gpr::rdi, 0)), (Size::b32, (Gpr::rax, 0))],
-                open =>
-                    [(Size::b64, (Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)), (Size::b32, (Gpr::rdx, 0x80000)), (Size::b32, (Gpr::rax, 257))],
-                fetch => [(Size::b32, (Gpr::rax, 0))],
-                close => [(Size::b32, (Gpr::rax, 3))],
-                more =>
-                    [(Size::b32, (Gpr::rdx, 3)), (Size::b32, (Gpr::r10, 0x10_0022)), (Size::b64, (Gpr::r8, 0xFFFF_FFFF_FFFF_FFFF)), (Size::b32, (Gpr::r9, 0)), (Size::b32, (Gpr::rax, 9))],
-            }
-        }
-
-        // Where the bytes go: `lea rsi, [r9 + r8]`.
-        fn to_part → Instr {
-            Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0))))
-        }
-
-        // The instructions in front of the SYSCALL.
-        fn before(k: LinuxCall) → List<Instr> {
-            let set := k.numbers().map(λ n => Asm::movImm(n.fst, n.snd.fst, n.snd.snd));
-            match k {
-                fetch => [to_part, ..set],
-                _ => set,
-            }
-        }
-
-        // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
-        fn after → List<Instr> { [clear_up, Asm::ret] }
-
-        fn asking(k: LinuxCall) → List<Byte> {
-            bytes_of_lines(lines_of(k.before())) ++ SysCall::bytes ++ bytes_of_lines(lines_of(after))
-        }
-
-        // `allowed` as an instruction: this register is at least so large.
-        fn guard(k: LinuxCall) → Option<Gpr × ℕ> {
-            match k {
-                write(_) => None,
-                receive => None,
-                open => Some((Gpr::rdx, 4096)),
-                fetch => Some((Gpr::rdi, 3)),
-                close => Some((Gpr::rdi, 3)),
-                more => None,
-            }
-        }
-
-        // Where a call goes that isn't allowed.
-        fn refusing → List<Instr> { [Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(wrong)), ..after] }
-
-        fn comparing(g: Gpr × ℕ) → List<Instr> { [Asm::cmpImm(Size::b64, g.fst, g.snd)] }
-
-        // Over the call, if the register is too small.
-        fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::ofNat(k.asking().length()))] }
-
-        fn bytes(k: LinuxCall) → List<Byte> {
-            match k.guard() {
-                None => k.asking(),
-                Some(g) =>
-                    bytes_of_lines(lines_of(comparing(g))) ++ bytes_of_lines(lines_of(k.skipping())) ++ k.asking() ++ bytes_of_lines(lines_of(refusing)),
-            }
+            }),
         }
     }
 
-    namespace Given {
-        // `copy` has both buffers where `rep movsb` wants them, the length of `to` in rdx, and
-        // that of `from` in rcx. `to` comes back in rax and rdx.
-        fn convention(c: Given) → Convention {
-            match c {
-                asks(k) => k.convention(),
-                copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0),
-            }
-        }
-
-        // `copy` changes its first buffer, and gives it back.
-        fn summary(c: Given) → Summary {
-            match c {
-                asks(k) => k.summary(),
-                copy => Summary::mk([first_own], λ l => match l {
-                    0 => Some([Maybe::mk([first_own], [])]),
-                    _ + 1 => None,
-                }),
-            }
-        }
-
-        fn bytes(c: Given) → List<Byte> {
-            match c {
-                asks(k) => k.bytes(),
-                copy => bytes_of_lines(CopyOver::code),
-            }
-        }
-
-        theorem named_self(c: Given): named(c.name()) = Some(c) {
-            each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+    fn bytes(c: Given) → List<Byte> {
+        match c {
+            asks(k) => k.bytes(),
+            copy => bytes_of_lines(CopyOver::code),
         }
     }
 
+    theorem named_self(c: Given): named(c.name()) = Some(c) {
+        each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+    }
+}
+
+namespace Native {
     // Which of these routines `f` is. Both the name and the types have to be right.
     fn given_of(f: Routine) → Option<Given> {
         match native::given::Native::given(f) {

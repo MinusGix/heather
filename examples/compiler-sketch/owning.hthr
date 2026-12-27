@@ -127,7 +127,7 @@ namespace Native {
     fn seen_all(us: List<Ty>) → (ℕ → ℕ) → Memory → Vals(us) {
         match us {
             [] => λ _ _ => (),
-            [u, .._] with (ih) => λ cs mem => (seen(u, cs(0), mem), ih(λ i => cs(Succ(i)), mem)),
+            [u, .._] with (ih) => λ cs mem => (seen(u, cs(0), mem), ih(λ i => cs(1 + i), mem)),
         }
     }
 
@@ -167,14 +167,14 @@ namespace Native {
     fn Present(us: List<Ty>) → (ℕ → ℕ) → Memory → Sort {
         match us {
             [] => λ _ _ => Unit,
-            [u, .._] with (ih) => λ cs mem => Block(u, mem(cs(0))) × ih(λ i => cs(Succ(i)), mem),
+            [u, .._] with (ih) => λ cs mem => Block(u, mem(cs(0))) × ih(λ i => cs(1 + i), mem),
         }
     }
 
     fn label_number({ outs: Ways }, { us: List<Ty> }, l: In<List<Ty>>(outs, us)) → ℕ {
         match l {
             here(_, _) => 0,
-            there(_, _, _, _) with (ih) => Succ(ih),
+            there(_, _, _, _) with (ih) => 1 + ih,
         }
     }
 
@@ -219,7 +219,7 @@ namespace Native {
     // The same code as in `Goes`, run on this machine.
     fn Acts(D: DoesInPlace, outs: Ways, ts: Scope, c: Code(outs, ts)) → State → Out → Sort {
         match c {
-            jump(outs, ts, us, l, xs) => λ s r => Out::mk(label_number(l), reg_at(s.regs, numbers(us)(xs)), s.mem) == r,
+            jump(outs, ts, us, l, xs) => λ s r => Out::mk(label_number(l), reg_at(s.regs, numbers(us)(xs)), s.mem) = r,
             set(outs, ts, o, xs, _) with (rest) => λ s r => {
                 let cs := reg_at(s.regs, numbers(takes(o))(xs));
                 ((is_data(o) = false) × Present(takes(o))(cs, s.mem) × Fine(o)(seen_all(takes(o))(cs, s.mem))) × rest(after_op(ts.size, o, s, cs), r)
@@ -416,7 +416,7 @@ namespace Native {
     // A name is an area outside, or the parameter's own.
     fn name_fits(m, i: ℕ, name: Held) → Bool {
         match name {
-            is_(a) => leb(Succ(a), m) || same(a, m + i),
+            is_(a) => leb(1 + a, m) || same(a, m + i),
             _ => true,
         }
     }
@@ -432,7 +432,7 @@ namespace Native {
     fn chosen(m, i: ℕ, a, b: Held) → Held {
         match a {
             is_(x) => match b {
-                is_(y) => on_side(same(x, y) && leb(Succ(x), m), Held::is_(x), Held::is_(m + i)),
+                is_(y) => on_side(same(x, y) && leb(1 + x, m), Held::is_(x), Held::is_(m + i)),
                 _ => Held::other,
             },
             _ => Held::other,
@@ -442,7 +442,7 @@ namespace Native {
     fn settled(m: ℕ, xs: List<Held>) → ℕ → List<Held> {
         match xs {
             [] => λ _ => [],
-            [x, .._] with (ih) => λ i => [chosen(m, i, x, x), ..ih(Succ(i))],
+            [x, .._] with (ih) => λ i => [chosen(m, i, x, x), ..ih(1 + i)],
         }
     }
 
@@ -451,7 +451,7 @@ namespace Native {
             [] => λ _ _ => [],
             [x, .._] with (ih) => λ ys i => match ys {
                 [] => [],
-                [y, ..ys] => [chosen(m, i, x, y), ..ih(ys, Succ(i))],
+                [y, ..ys] => [chosen(m, i, x, y), ..ih(ys, 1 + i)],
             },
         }
     }
@@ -530,7 +530,7 @@ namespace Native {
     fn result_names(k, m: ℕ, args: ℕ → Held, names: List<Held>) → ℕ → List<Held> {
         match names {
             [] => λ _ => [],
-            [x, .._] with (ih) => λ i => [result_name(k, m, i, args, x), ..ih(Succ(i))],
+            [x, .._] with (ih) => λ i => [result_name(k, m, i, args, x), ..ih(1 + i)],
         }
     }
 
@@ -739,7 +739,7 @@ namespace Native {
                     buffer(_) => Held::is_(j),
                     _ => Held::other,
                 }, ..
-                ih(Succ(j))
+                ih(1 + j)
             ],
         }
     }
@@ -763,7 +763,7 @@ namespace Native {
     fn IsArea(h: Held) → Sort {
         match h {
             is_(_) => Unit,
-            _ => Empty,
+            _ => False,
         }
     }
 
@@ -774,7 +774,7 @@ namespace Native {
         }
     }
 
-    theorem not_area(h: Held, a: ℕ, no: IsArea(h) → Empty, p: h = Held::is_(a)): Empty {
+    theorem not_area(h: Held, a: ℕ, no: IsArea(h) → False, p: h = Held::is_(a)): False {
         no(carry(IsArea, Held::is_(a), h, flip(p), ()))
     }
 
@@ -808,7 +808,7 @@ namespace Native {
         }
     }
 
-    theorem same_or_less(i, n: ℕ, h: i < Succ(n)): i < n ∨ i = n {
+    theorem same_or_less(i, n: ℕ, h: i < 1 + n): i < n ∨ i = n {
         match below_or_ge(i, n) {
             Inl(low) => Inl(low),
             Inr(g) => Inr(by omega),
@@ -869,27 +869,27 @@ namespace Native {
         low: (k, a: ℕ) → holds(k) = Held::is_(a) → a < m,
         there: (k, a: ℕ) → holds(k) = Held::is_(a) → Filled(mem(at_(a))),
         // One that may be changed shares its block with no other area.
-        apart: (j, k, a, b: ℕ) → holds(j) = Held::is_(a) → holds(k) = Held::is_(b) → may(a) → (a = b → Empty) → at_(a) = at_(b) → Empty,
+        apart: (j, k, a, b: ℕ) → holds(j) = Held::is_(a) → holds(k) = Held::is_(b) → may(a) → (a = b → False) → at_(a) = at_(b) → False,
     }
 
     // A block that code which changes the areas `wrote` has to leave alone.
     struct Theirs(holds: ℕ → Held, at_: Areas, wrote: List<ℕ>, mem: Memory, b: ℕ) {
         filled: Filled(mem(b)),
-        other_: (k, a: ℕ) → holds(k) = Held::is_(a) → within(a, wrote) → at_(a) = b → Empty,
+        other_: (k, a: ℕ) → holds(k) = Held::is_(a) → within(a, wrote) → at_(a) = b → False,
     }
 
     // Where a buffer named `a` comes from that arrives in block `b`: it is in an area from
     // outside, or its block was handed over or is new.
     inductive Origin(holds: ℕ → Held, at_: Areas, base: ℕ, wrote: List<ℕ>, mem: Memory, a, b: ℕ) {
         kept(lent: a < base, place: b = at_(a), k: ℕ, known: holds(k) = Held::is_(a)),
-        own(place: a < base → b = at_(a), free: Theirs(holds, at_, wrote, mem, b) → Empty),
+        own(place: a < base → b = at_(a), free: Theirs(holds, at_, wrote, mem, b) → False),
     }
 
     // Values that arrive at a label, seen from an earlier point.
     struct Came(may: ℕ → Bool, holds: ℕ → Held, at_: Areas, base: ℕ, wrote: List<ℕ>, mem: Memory, names: ℕ → Held, vals: Regs, now: Memory) {
         there: (i, a: ℕ) → names(i) = Held::is_(a) → Filled(now(vals(i))),
         origin: (i, a: ℕ) → names(i) = Held::is_(a) → Origin(holds, at_, base, wrote, mem, a, vals(i)),
-        apart: (i, j, a, b: ℕ) → names(i) = Held::is_(a) → names(j) = Held::is_(b) → may(a) → (a = b → Empty) → vals(i) = vals(j) → Empty,
+        apart: (i, j, a, b: ℕ) → names(i) = Held::is_(a) → names(j) = Held::is_(b) → may(a) → (a = b → False) → vals(i) = vals(j) → False,
         frame: (b: ℕ) → Theirs(holds, at_, wrote, mem, b) → now(b) = mem(b),
     }
 
@@ -988,9 +988,9 @@ namespace Native {
         b, v: ℕ,
         o: Origin(holds, at_, m, wrote, mem, b, v),
         one: may(a) ∨ may(b),
-        no: a = b → Empty,
+        no: a = b → False,
         p: at_(a) = v,
-    ): Empty {
+    ): False {
         match o {
             kept(_, q, j, h) => match one {
                 Inl(x) => w.apart(k, j, a, b, known, h, x, no, chain(p, q)),
@@ -1003,7 +1003,7 @@ namespace Native {
 
     theorem low_later(a, m, k: ℕ, h: a < m): a < m + k { by omega }
 
-    theorem succ_above(n: ℕ): 0 < Succ(n) { by omega }
+    theorem succ_above(n: ℕ): 0 < 1 + n { by omega }
 
     theorem held_below(names: List<Held>, a: ℕ): (i: ℕ) → held_at(names)(i) = Held::is_(a) → i < names.len() {
         match names {
@@ -1152,13 +1152,13 @@ namespace Native {
     // The number `c` stands for the value `v`. Nothing is said of a buffer that isn't there.
     fn Shown(t: Ty) → Val(t) → Held → ℕ → Memory → Sort {
         match t {
-            word(_) => λ v _ c _ => c == v.toNat(),
-            bit => λ v _ c _ => c == of_bit(v),
-            owning(k) => λ v _ _ _ => v == nothing_owned(k),
-            thing(k) => λ v _ _ _ => v == no_thing(k),
-            lanes(n, k) => λ v _ _ _ => v == empty_lanes(n, k),
+            word(_) => λ v _ c _ => c = v.toNat(),
+            bit => λ v _ c _ => c = of_bit(v),
+            owning(k) => λ v _ _ _ => v = nothing_owned(k),
+            thing(k) => λ v _ _ _ => v = no_thing(k),
+            lanes(n, k) => λ v _ _ _ => v = empty_lanes(n, k),
             buffer(_) => λ v h c mem => match h {
-                is_(_) => mem(c) == Some(contents(v)),
+                is_(_) => mem(c) = Some(contents(v)),
                 _ => Unit,
             },
         }
@@ -1172,7 +1172,7 @@ namespace Native {
         match us {
             [] => λ _ _ _ _ => Unit,
             [u, .._] with (ih) =>
-                λ vs hs cs mem => Shown(u)(vs.fst)(hs(0))(cs(0))(mem) × ih(vs.snd, λ i => hs(Succ(i)), λ i => cs(Succ(i)), mem),
+                λ vs hs cs mem => Shown(u)(vs.fst)(hs(0))(cs(0))(mem) × ih(vs.snd, λ i => hs(1 + i), λ i => cs(1 + i), mem),
         }
     }
 
@@ -1215,11 +1215,11 @@ namespace Native {
         match us {
             [] => λ _ _ _ _ _ _ _ _ _ _ => (),
             [u, .._] with (ih) =>
-                λ vs hs gs cs ds mem now p still h => (shown_later(u, vs.fst, hs(0), gs(0), cs(0), ds(0), mem, now, p(0), still(0), h.fst), ih(vs.snd, λ i => hs(Succ(i)), λ i => gs(Succ(i)), λ i => cs(Succ(i)), λ i => ds(Succ(i)), mem, now, λ i => p(Succ(i)), λ i => still(Succ(i)), h.snd)),
+                λ vs hs gs cs ds mem now p still h => (shown_later(u, vs.fst, hs(0), gs(0), cs(0), ds(0), mem, now, p(0), still(0), h.fst), ih(vs.snd, λ i => hs(1 + i), λ i => gs(1 + i), λ i => cs(1 + i), λ i => ds(1 + i), mem, now, λ i => p(1 + i), λ i => still(1 + i), h.snd)),
         }
     }
 
-    theorem next_place(n, i: ℕ): n + Succ(i) = (n + 1) + i { by omega }
+    theorem next_place(n, i: ℕ): n + (1 + i) = (n + 1) + i { by omega }
 
     theorem no_step(n: ℕ): n + 0 = n { by omega }
 
@@ -1252,7 +1252,7 @@ namespace Native {
         match us {
             [] => λ _ _ _ _ _ _ h _ => h,
             [u, ..us] with (ih) =>
-                λ ts e vs hs cs mem h new => ih(ts.push(u), push(e, vs.fst), vs.snd, hs, cs, mem, push_shown(e, hs, cs, mem, u, vs.fst, h, carry(λ (k: ℕ) => Shown(u)(vs.fst)(hs(k))(cs(k))(mem), ts.size + 0, ts.size, no_step(ts.size), new.fst)), all_later(us)(vs.snd, λ i => hs(ts.size + Succ(i)), λ i => hs((ts.size + 1) + i), λ i => cs(ts.size + Succ(i)), λ i => cs((ts.size + 1) + i), mem, mem, λ i => mapped(cs, next_place(ts.size, i)), λ i a p => ⟨a, (chain(mapped(hs, next_place(ts.size, i)), p), Refl())⟩, new.snd)),
+                λ ts e vs hs cs mem h new => ih(ts.push(u), push(e, vs.fst), vs.snd, hs, cs, mem, push_shown(e, hs, cs, mem, u, vs.fst, h, carry(λ (k: ℕ) => Shown(u)(vs.fst)(hs(k))(cs(k))(mem), ts.size + 0, ts.size, no_step(ts.size), new.fst)), all_later(us)(vs.snd, λ i => hs(ts.size + (1 + i)), λ i => hs((ts.size + 1) + i), λ i => cs(ts.size + (1 + i)), λ i => cs((ts.size + 1) + i), mem, mem, λ i => mapped(cs, next_place(ts.size, i)), λ i a p => ⟨a, (chain(mapped(hs, next_place(ts.size, i)), p), Refl())⟩, new.snd)),
         }
     }
 
@@ -1368,7 +1368,7 @@ namespace Native {
     fn AllThere(us: List<Ty>) → (ℕ → Held) → Sort {
         match us {
             [] => λ _ => Unit,
-            [u, .._] with (ih) => λ hs => There(u, hs(0)) × ih(λ i => hs(Succ(i))),
+            [u, .._] with (ih) => λ hs => There(u, hs(0)) × ih(λ i => hs(1 + i)),
         }
     }
 
@@ -1438,7 +1438,7 @@ namespace Native {
                     buffer(w) =>
                         chain(mapped(λ (o: Option<List<ℕ>>) => words(bits(w), or_nil(o)), carry(λ (h: Held) => Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)), words_back(vs.fst)),
                 };
-                both_same(one, ih(vs.snd, λ i => hs(Succ(i)), λ i => cs(Succ(i)), mem, there.snd, h.snd))
+                both_same(one, ih(vs.snd, λ i => hs(1 + i), λ i => cs(1 + i), mem, there.snd, h.snd))
             },
         }
     }
@@ -1464,14 +1464,14 @@ namespace Native {
                     buffer(w) =>
                         ⟨contents(vs.fst), carry(λ (h: Held) => Shown(Ty::buffer(w))(vs.fst)(h)(cs(0))(mem), hs(0), Held::is_(there.fst.witness), there.fst.proof, h.fst)⟩,
                 },
-                ih(vs.snd, λ i => hs(Succ(i)), λ i => cs(Succ(i)), mem, there.snd, h.snd),
+                ih(vs.snd, λ i => hs(1 + i), λ i => cs(1 + i), mem, there.snd, h.snd),
             ),
         }
     }
 
     // ## Handing over
 
-    theorem below_no(base, a: ℕ, h: a < base, g: leb(base, a)): Empty {
+    theorem below_no(base, a: ℕ, h: a < base, g: leb(base, a)): False {
         impossible_tf(chain(flip(g), leb_false(base, a, h)))
     }
 
@@ -1556,14 +1556,14 @@ namespace Native {
         carry(λ (h: Held) => same_area(h, g), Held::is_(x), h, flip(p), carry(λ (g: Held) => same_area(Held::is_(x), g), Held::is_(x), g, flip(q), same_self(x)))
     }
 
-    theorem not_so(b: Bool, no: b = true → Empty): ! b = true {
+    theorem not_so(b: Bool, no: b = true → False): ! b = true {
         match b {
             true => false_elim(no(Refl())),
             false => Refl(),
         }
     }
 
-    theorem not_same_(i, j: ℕ, no: i = j → Empty): ! same(i, j) = true {
+    theorem not_same_(i, j: ℕ, no: i = j → False): ! same(i, j) = true {
         not_so(same(i, j), λ p => no(same_sound(i, j, p)))
     }
 
@@ -1577,10 +1577,10 @@ namespace Native {
         low: i < n,
         less: j < n,
         t: taken(i),
-        no: i = j → Empty,
+        no: i = j → False,
         p: held(i) = Held::is_(x),
         q: held(j) = Held::is_(x),
-    ): Empty {
+    ): False {
         impossible_tf(chain(flip(all_three(_, _, _, t, not_same_(i, j, no), same_area_right(held(i), held(j), x, p, q))), refused_not(_, Refused::shared(number(i), number(j)), each_right(n, λ j => hand_two(taken, held, number, i, j), each_right(n, λ i => each_below(n, λ j => hand_two(taken, held, number, i, j)), ok, i, low), j, less))))
     }
 
@@ -1753,8 +1753,8 @@ namespace Native {
         λ i a p => {
             let one :=
                 not_false(_, refused_not(_, Refused::no_plan, each_right(names.len(), λ i => refuse_if(! name_fits(m, i, held_at(names)(i)), Refused::no_plan), h, i, held_below(names, a)(i, p))));
-            match either_is(leb(Succ(a), m), same(a, m + i), carry(λ (h: Held) => name_fits(m, i, h), held_at(names)(i), Held::is_(a), p, one)) {
-                Inl(q) => Inl(leb_is(Succ(a), m, q)),
+            match either_is(leb(1 + a, m), same(a, m + i), carry(λ (h: Held) => name_fits(m, i, h), held_at(names)(i), Held::is_(a), p, one)) {
+                Inl(q) => Inl(leb_is(1 + a, m, q)),
                 Inr(q) => Inr(same_sound(a, m + i, q)),
             }
         }
@@ -1779,7 +1779,7 @@ namespace Native {
         )
     }
 
-    theorem other_not(i, a: ℕ, p: held_at([Held::other])(i) = Held::is_(a)): Empty {
+    theorem other_not(i, a: ℕ, p: held_at([Held::other])(i) = Held::is_(a)): False {
         match i {
             0 => not_area(Held::other, a, λ no => no, p),
             _ + 1 => not_area(Held::other, a, λ no => no, p),
@@ -1807,15 +1807,15 @@ namespace Native {
     // The run is at the label that `r` says, and its parameters are there.
     fn AtLabel(outs: Ways) → Left(outs) → (ℕ → Label) → ℕ → Regs → Memory → Sort {
         match outs {
-            [] => λ _ _ _ _ _ => Empty,
+            [] => λ _ _ _ _ _ => False,
             [us, .._] with (ih) => λ r labels l vals mem => match l {
                 0 => match r {
                     Inl(v) => AllShown(us)(v)(held_at(labels(0).names))(vals)(mem),
-                    Inr(_) => Empty,
+                    Inr(_) => False,
                 },
                 l + 1 => match r {
-                    Inl(_) => Empty,
-                    Inr(r) => ih(r, λ i => labels(Succ(i)), l, vals, mem),
+                    Inl(_) => False,
+                    Inr(r) => ih(r, λ i => labels(1 + i), l, vals, mem),
                 },
             },
         }
@@ -1828,7 +1828,7 @@ namespace Native {
     {
         match l generalizing (v) {
             here(_, _) => λ _ h => h,
-            there(_, _, _, _) with (ih) => λ labels h => ih(v, λ i => labels(Succ(i)), h),
+            there(_, _, _, _) with (ih) => λ labels h => ih(v, λ i => labels(1 + i), h),
         }
     }
 
@@ -1872,7 +1872,7 @@ namespace Native {
 
     theorem changed_there(
         mem: Memory, b, c: ℕ, xs: Option<List<ℕ>>,
-        no: b = c → Empty,
+        no: b = c → False,
     ): change(mem, b, xs)(c) = mem(c) {
         side_false(same(c, b), _, _, match same_or(same(c, b)) {
             Inl(p) => false_elim(no(flip(same_sound(c, b, p)))),
@@ -2203,7 +2203,7 @@ namespace Native {
             l + 1 => match x {
                 Inl(_) => false_elim(arrives),
                 Inr(y) =>
-                    Leaves::mk(Out::mk(l, vals, now), ⟨Out::mk(Succ(l), vals, now), (acts, Refl())⟩, carry(λ (y: Left(outs)) => AtLabel(outs)(y)(labels)(l)(vals)(now), y, r, goes, arrives), came_more(wrote, _, λ i h => in_left(i, wrote, _, h), came)),
+                    Leaves::mk(Out::mk(l, vals, now), ⟨Out::mk(1 + l, vals, now), (acts, Refl())⟩, carry(λ (y: Left(outs)) => AtLabel(outs)(y)(labels)(l)(vals)(now), y, r, goes, arrives), came_more(wrote, _, λ i h => in_left(i, wrote, _, h), came)),
             },
         }
     }
@@ -2274,7 +2274,7 @@ namespace Native {
         match l {
             0 => false_elim(arrives),
             l + 1 =>
-                Turns::mk(Out::mk(l, vals2, end), Rounds::last(_, _, ⟨Out::mk(Succ(l), vals2, end), (acts, Refl())⟩), arrives, came),
+                Turns::mk(Out::mk(l, vals2, end), Rounds::last(_, _, ⟨Out::mk(1 + l, vals2, end), (acts, Refl())⟩), arrives, came),
         }
     }
 
@@ -2400,7 +2400,7 @@ namespace Native {
 
     fn param_holds(us: List<Ty>) → ℕ → Held { held_at(param_names(us)(0)) }
 
-    theorem name_shift(j, i: ℕ): Succ(j) + i = j + Succ(i) { by omega }
+    theorem name_shift(j, i: ℕ): (1 + j) + i = j + (1 + i) { by omega }
 
     // Parameter `i` is named `i`.
     theorem param_is(us: List<Ty>): (j, i, a: ℕ) → held_at(param_names(us)(j))(i) = Held::is_(a) → a = j + i {
@@ -2415,7 +2415,7 @@ namespace Native {
                     thing(_) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
                     lanes(_, _) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
                 },
-                i + 1 => λ p => chain(ih(Succ(j), i, a, p), name_shift(j, i)),
+                i + 1 => λ p => chain(ih(1 + j, i, a, p), name_shift(j, i)),
             },
         }
     }
@@ -2429,7 +2429,7 @@ namespace Native {
     theorem count_names(us: List<Ty>): (j: ℕ) → param_names(us)(j).len() = us.len() {
         match us {
             [] => λ _ => Refl(),
-            [_, .._] with (ih) => λ j => mapped(λ (n: ℕ) => Succ(n), ih(Succ(j))),
+            [_, .._] with (ih) => λ j => mapped(λ (n: ℕ) => 1 + n, ih(1 + j)),
         }
     }
 
@@ -2456,7 +2456,7 @@ namespace Native {
                     thing(_) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
                     lanes(_, _) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
                 },
-                i + 1 => λ p => ih(λ i => hs(Succ(i)), there.snd, Succ(j), i, a, p),
+                i + 1 => λ p => ih(λ i => hs(1 + i), there.snd, 1 + j, i, a, p),
             },
         }
     }
@@ -2585,7 +2585,7 @@ namespace Native {
                 0 =>
                     λ p => carry(λ (i: ℕ) => Placed(k, m, args, h, i, a), j, j + 0, flip(no_step(j)), result_one(k, m, j, a, args, h, p)),
                 i + 1 =>
-                    λ p => carry(λ (n: ℕ) => Placed(k, m, args, held_at(hs)(i), n, a), Succ(j) + i, j + Succ(i), name_shift(j, i), ih(Succ(j), i, a, p)),
+                    λ p => carry(λ (n: ℕ) => Placed(k, m, args, held_at(hs)(i), n, a), (1 + j) + i, j + (1 + i), name_shift(j, i), ih(1 + j, i, a, p)),
             },
         }
     }
@@ -2597,7 +2597,7 @@ namespace Native {
         carry(λ (n: ℕ) => Placed(k, m, args, held_at(names)(i), n, a), 0 + i, i, from_zero(i), result_at(k, m, args, names)(0, i, a, p))
     }
 
-    theorem not_below(m, i, a: ℕ, p: a = m + i, h: a < m): Empty { by omega }
+    theorem not_below(m, i, a: ℕ, p: a = m + i, h: a < m): False { by omega }
 
     theorem only_one(
         k, i, j, c, d, m, a, b: ℕ,
@@ -2712,9 +2712,9 @@ namespace Native {
         }
     }
 
-    theorem one_later(i, n: ℕ, h: i < n): i < Succ(n) { by omega }
+    theorem one_later(i, n: ℕ, h: i < n): i < 1 + n { by omega }
 
-    theorem new_last_(n: ℕ): n < Succ(n) { by omega }
+    theorem new_last_(n: ℕ): n < 1 + n { by omega }
 
     theorem handed_from(n: ℕ, taken: ℕ → Bool, held: ℕ → Held, a: ℕ):
         within(a, handed(n, taken, held)) → ∃ i: ℕ, (i < n) × taken(i) × (held(i) = Held::is_(a))
@@ -2755,7 +2755,7 @@ namespace Native {
                 0 => λ _ => succ_above(os.len()),
                 l + 1 => match r {
                     Inl(_) => λ h => false_elim(h),
-                    Inr(r) => λ h => succ_mono(l, os.len(), ih(r, λ i => labels(Succ(i)), l, vals, mem, h)),
+                    Inr(r) => λ h => succ_mono(l, os.len(), ih(r, λ i => labels(1 + i), l, vals, mem, h)),
                 },
             },
         }
@@ -2783,7 +2783,7 @@ namespace Native {
                 },
                 l + 1 => match r {
                     Inl(_) => λ h _ => false_elim(h),
-                    Inr(r) => λ h still => ih(ls.snd, r, λ i => labels(Succ(i)), l, vals, mem, h, still),
+                    Inr(r) => λ h still => ih(ls.snd, r, λ i => labels(1 + i), l, vals, mem, h, still),
                 },
             },
         }
@@ -2900,7 +2900,7 @@ namespace Native {
         x: Out,
     ) → Sort {
         match body {
-            None => Empty,
+            None => False,
             Some(c) => Acts(M, f.ways, Table::of_list(f.params), c)(State::mk(cs, mem), x),
         }
     }
@@ -2908,7 +2908,7 @@ namespace Native {
     // What the routines do on the machine when calls go at most this deep.
     fn ActsTo(p: Program, depth: ℕ) → DoesInPlace {
         match depth {
-            0 => λ _ _ _ _ => Empty,
+            0 => λ _ _ _ _ => False,
             _ + 1 with (ih) => λ f cs mem x => ActsOnce(ih, f, p(f), cs, mem, x),
         }
     }
@@ -2966,14 +2966,14 @@ namespace Native {
         x: Left(f.ways),
     ) → Sort {
         match body {
-            None => Empty,
+            None => False,
             Some(c) => Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), x),
         }
     }
 
     fn AloneTo(p: Program, depth: ℕ) → Does {
         match depth {
-            0 => λ _ _ _ => Empty,
+            0 => λ _ _ _ => False,
             _ + 1 with (ih) => λ f vs x => OnceAlone(ih, f, p(f), vs, x),
         }
     }
@@ -3166,11 +3166,11 @@ namespace Native {
         }
     }
 
-    theorem acts_next(p: Program, n: ℕ): InPlaceWithin(ActsTo(p, n), ActsTo(p, Succ(n))) {
+    theorem acts_next(p: Program, n: ℕ): InPlaceWithin(ActsTo(p, n), ActsTo(p, 1 + n)) {
         match n {
             0 => λ f cs mem x h => false_elim(h),
             k + 1 with (ih) =>
-                λ f cs mem x => acts_once_within(ActsTo(p, k), ActsTo(p, Succ(k)), ih, f, p(f), cs, mem, x),
+                λ f cs mem x => acts_once_within(ActsTo(p, k), ActsTo(p, 1 + k), ih, f, p(f), cs, mem, x),
         }
     }
 
@@ -3315,7 +3315,7 @@ namespace Native {
     // Parameter 0 may be changed, and the result lies in its place.
     fn lends_first → Deal { Deal::mk([0], λ _ => [Held::is_(0)]) }
 
-    theorem only_first(others: List<Held>, no: (i, a: ℕ) → held_at(others)(i) = Held::is_(a) → Empty):
+    theorem only_first(others: List<Held>, no: (i, a: ℕ) → held_at(others)(i) = Held::is_(a) → False):
         (i, a: ℕ) → held_at([Held::is_(0), ..others])(i) = Held::is_(a) → (i = 0) × (a = 0)
     {
         λ i a => match i {
@@ -3340,19 +3340,19 @@ namespace Native {
         p: Program,
         ok: AllChecked(p, λ _ => lends_first),
         name: ℕ, w: Width, us: List<Ty>,
-        plain: (i, a: ℕ) → held_at(param_names(us)(1))(i) = Held::is_(a) → Empty,
+        plain: (i, a: ℕ) → held_at(param_names(us)(1))(i) = Held::is_(a) → False,
         xs, ys: List<BitVec(bits(w))>, vs: Vals(us),
         goes: ReturnsAlone(p)(Routine::mk(name, [Ty::buffer(w), ..us], [[Ty::buffer(w)]]), (xs, vs), Inl((ys, ()))),
         cs: Regs, mem: Memory,
         here: mem(cs(0)) = Some(contents(xs)),
-        others: AllShown(us)(vs)(held_at(param_names(us)(1)))(λ i => cs(Succ(i)))(mem),
+        others: AllShown(us)(vs)(held_at(param_names(us)(1)))(λ i => cs(1 + i))(mem),
         out: Out,
         runs: ReturnsInPlace(p)(Routine::mk(name, [Ty::buffer(w), ..us], [[Ty::buffer(w)]]), cs, mem, out),
-    ): (out.mem(cs(0)) = Some(contents(ys))) × (c: ℕ) → (cs(0) = c → Empty) → Filled(mem(c)) → out.mem(c) = mem(c) {
+    ): (out.mem(cs(0)) = Some(contents(ys))) × (c: ℕ) → (cs(0) = c → False) → Filled(mem(c)) → out.mem(c) = mem(c) {
         let f := Routine::mk(name, [Ty::buffer(w), ..us], [[Ty::buffer(w)]]);
         let first := only_first(param_names(us)(1), plain);
         let begins: Begins(f, lends_first, cs, mem) :=
-            World::mk(λ i a p => mapped(cs, chain(first(i, a, p).fst, flip(first(i, a, p).snd))), λ i a p => carry(λ (a: ℕ) => a < Succ(us.len()), 0, a, flip(first(i, a, p).snd), succ_above(us.len())), λ i a p => carry(λ (a: ℕ) => Filled(mem(cs(a))), 0, a, flip(first(i, a, p).snd), ⟨contents(xs), here⟩), λ i j a b p q _ no _ => no(chain(first(i, a, p).snd, flip(first(j, b, q).snd))));
+            World::mk(λ i a p => mapped(cs, chain(first(i, a, p).fst, flip(first(i, a, p).snd))), λ i a p => carry(λ (a: ℕ) => a < 1 + us.len(), 0, a, flip(first(i, a, p).snd), succ_above(us.len())), λ i a p => carry(λ (a: ℕ) => Filled(mem(cs(a))), 0, a, flip(first(i, a, p).snd), ⟨contents(xs), here⟩), λ i j a b p q _ no _ => no(chain(first(i, a, p).snd, flip(first(j, b, q).snd))));
         let all :=
             each_run_right(p, λ _ => lends_first, ok, f, (xs, vs), Inl((ys, ())), cs, mem, begins, (here, others), goes, out, runs);
         let end := back_at(w, ys, ways_of(f, lends_first), out.label, out.vals, out.mem, all.fst);
@@ -3383,7 +3383,7 @@ theorem fill_checked: Native::AllChecked(program, λ _ => Native::lends_first) {
 }
 
 theorem no_more(i, a: ℕ):
-    Native::held_at([Native::Held::other, Native::Held::other])(i) = Native::Held::is_(a) → Empty
+    Native::held_at([Native::Held::other, Native::Held::other])(i) = Native::Held::is_(a) → False
 {
     match i {
         0 => λ p => Native::not_area(Native::Held::other, a, λ no => no, p),
@@ -3401,7 +3401,7 @@ theorem fill_in_place(
     runs: Native::ReturnsInPlace(program)(fill::native.routine, Native::reg_at(λ x => x, [b, n.toNat(), v.toNat()]), mem, out),
 ):
     (out.mem(b) = Some(Native::contents(fill(xs, n, v, room)))) × (c: ℕ)
-        → (b = c → Empty)
+        → (b = c → False)
         → Native::Filled(mem(c))
         → out.mem(c) = mem(c)
 {
@@ -3525,11 +3525,11 @@ namespace Native {
 
     fn Roomy → Sort { (mem: Memory) → ∃ b: ℕ, mem(b) = None }
 
-    theorem not_free(mem: Memory, b: ℕ, free: mem(b) = None, h: Filled(mem(b))): Empty {
+    theorem not_free(mem: Memory, b: ℕ, free: mem(b) = None, h: Filled(mem(b))): False {
         Option::none_ne_some(h.witness, chain(flip(free), h.proof), _)
     }
 
-    theorem not_one(a: ℕ, p: a = 1, h: a < 1): Empty { by omega }
+    theorem not_one(a: ℕ, p: a = 1, h: a < 1): False { by omega }
 
     theorem grow_kept(room: Roomy, ys: List<BitVec(8)>, cs: Regs, mem: Memory):
         Kept(Allocates, grow, grow_deal, cs, mem, Inl((ys, ())))

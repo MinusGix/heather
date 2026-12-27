@@ -20,7 +20,7 @@ import native::owning::examples::programs;
 namespace Places::Short {
     fn IsList(t: Tree, xs: List<ℕ>) → Path → Sort {
         match xs {
-            [] => λ p => t(p) == Cell::num(0),
+            [] => λ p => t(p) = Cell::num(0),
             [x, .._] with (rest) => λ p => (t(p) = Cell::node(1)) × (t([0, ..p]) = Cell::num(x)) × rest([1, ..p]),
         }
     }
@@ -28,7 +28,7 @@ namespace Places::Short {
     // The same in memory, with addresses.
     fn Chain(m: Memory, xs: List<ℕ>) → Adr → Sort {
         match xs {
-            [] => λ a => m.at(a) == Word::num(0),
+            [] => λ a => m.at(a) = Word::num(0),
             [x, .._] with (rest) =>
                 λ a => ∃ b: ℕ, (m.at(a) = Word::adr(Adr::mk(b, 0))) × (m.at(Adr::mk(b, 0)) = Word::num(x)) × rest(Adr::mk(b, 1)),
         }
@@ -64,9 +64,9 @@ namespace Places::Short {
         }
     }
 
-    theorem too_deep(a, b: ℕ, h: a + Succ(b) = b): Empty { by omega }
+    theorem too_deep(a, b: ℕ, h: a + (1 + b) = b): False { by omega }
 
-    theorem not_under_child(p: Path, h: Under(p, [1, ..p])): Empty {
+    theorem not_under_child(p: Path, h: Under(p, [1, ..p])): False {
         too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, [1, ..p])), mapped(λ (p: Path) => p.len(), h.proof)))
     }
 
@@ -75,7 +75,7 @@ namespace Places::Short {
         node: u(q) = Cell::node(1),
         first: u([0, ..q]) = Cell::num(x),
         rest: u([1, ..q]) = Cell::num(0),
-        others: (c: Path) → (Under(c, q) → Empty) → u(c) = t(c),
+        others: (c: Path) → (Under(c, q) → False) → u(c) = t(c),
     }
 
     theorem list_grew(t, u: Tree, x: ℕ, xs: List<ℕ>):
@@ -279,7 +279,7 @@ namespace Places::Short {
 
     theorem put_here(t: Tree, p: Path, v: Cell): put(t, p, v)(p) = v { side_true(_, v, t(p), eq_path_self(p)) }
 
-    theorem put_else(t: Tree, p: Path, v: Cell, c: Path, no: c = p → Empty): put(t, p, v)(c) = t(c) {
+    theorem put_else(t: Tree, p: Path, v: Cell, c: Path, no: c = p → False): put(t, p, v)(c) = t(c) {
         side_false(_, v, t(c), not_true(_, λ h => no(eq_path_sound(c, p, h))))
     }
 
@@ -310,7 +310,7 @@ namespace Places::Short {
         }
     }
 
-    theorem at_least_one(n: ℕ): 0 + 1 <= Succ(n) { by omega }
+    theorem at_least_one(n: ℕ): 0 + 1 <= 1 + n { by omega }
 
     // What `append` means.
     theorem appends(

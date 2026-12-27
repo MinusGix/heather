@@ -164,7 +164,7 @@ fn push_if<A>(v: Vec<A>, x: A, fits: Bool) → Takes<Vec<A>> {
     }
 }
 
-fn push<A>(v: Vec<A>, x: A) → Takes<Vec<A>> { push_if(v, x, leb(Succ(v.items.len()), v.room)) }
+fn push<A>(v: Vec<A>, x: A) → Takes<Vec<A>> { push_if(v, x, leb(1 + v.items.len(), v.room)) }
 
 fn push_all<A>(xs: List<A>) → Vec<A> → Takes<Vec<A>> {
     match xs {
@@ -181,7 +181,7 @@ fn pushed_if<A>(v: Vec<A>, x: A, fits: Bool) → Vec<A> {
     Vec(items = v.items ++ [x], room = if fits { v.room } else { v.room + v.room + 4 })
 }
 
-fn pushed<A>(v: Vec<A>, x: A) → Vec<A> { pushed_if(v, x, leb(Succ(v.items.len()), v.room)) }
+fn pushed<A>(v: Vec<A>, x: A) → Vec<A> { pushed_if(v, x, leb(1 + v.items.len(), v.room)) }
 
 fn all_pushed<A>(xs: List<A>) → Vec<A> → Vec<A> {
     match xs {
@@ -305,7 +305,7 @@ fn attempt<A>(p: Takes<A>) → Takes<Option<A>> { attempt_from(p)(0) }
 
 fn Finishes<A>(got: Option<A>) → Sort {
     match got {
-        None => Empty,
+        None => False,
         Some(_) => Unit,
     }
 }

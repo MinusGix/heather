@@ -246,7 +246,7 @@ theorem loop_fits<A, R>(
         },
         left + 1 with (ih) => λ i r all ok => {
             rw(Loop::count_unfold(n, raw, Loop::count(n, raw), Refl(), i, r), Loop::count_unfold(n, body, Loop::count(n, body), Refl(), i, k.means(r)));
-            both_taken(Nat::le_decide(m = Succ(i), n = n), _, _, λ x y => k.good(x) ∧ k.means(x) = y, by omega, λ low => {
+            both_taken(Nat::le_decide(m = 1 + i, n = n), _, _, λ x y => k.good(x) ∧ k.means(x) = y, by omega, λ low => {
                 let ⟨good, same⟩ := round(i, low, r, ok);
                 have same: k.means(raw(i, r, low)) = body(i, k.means(r), low) := same;
                 rw(-same);

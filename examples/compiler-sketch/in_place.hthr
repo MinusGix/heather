@@ -141,7 +141,7 @@ fn hand_on(
         false => λ _ => match later {
             Err(e) => Err(e),
             Ok(h) =>
-                Ok(HandedOver(file = Succ(h.file), after = [v, ..h.after], right = λ vars text => both(flip(head_same(new(vars, vars(from) ++ text))), h.right(vars, text)))),
+                Ok(HandedOver(file = 1 + h.file, after = [v, ..h.after], right = λ vars text => both(flip(head_same(new(vars, vars(from) ++ text))), h.right(vars, text)))),
         },
     }
 }

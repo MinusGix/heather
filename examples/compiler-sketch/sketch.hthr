@@ -90,7 +90,7 @@ inductive Op: List<Ty> → Ty → Sort {
     store: Op([Ty::bytes, Ty::word(64), Ty::word(8)], Ty::bytes),
 }
 
-fn below_bit(n: ℕ, a, b: BitVec(n)) → Bool { leb(Succ(a.toNat()), b.toNat()) }
+fn below_bit(n: ℕ, a, b: BitVec(n)) → Bool { leb(1 + a.toNat(), b.toNat()) }
 
 fn byte_at(xs: List<BitVec(8)>, i: ℕ) → BitVec(8) {
     match xs generalizing (i) {
@@ -115,7 +115,7 @@ fn put_byte(xs: List<BitVec(8)>, i: ℕ, v: BitVec(8)) → List<BitVec(8)> {
 fn size(xs: List<BitVec(8)>) → ℕ {
     match xs {
         [] => 0,
-        [_, .._] with (ih) => Succ(ih),
+        [_, .._] with (ih) => 1 + ih,
     }
 }
 
@@ -155,7 +155,7 @@ inductive Code: List<List<Ty>> → List<Ty> → Sort {
 // Where control went, and with what.
 fn Left(outs: List<List<Ty>>) → Sort {
     match outs {
-        [] => Empty,
+        [] => False,
         [us, .._] with (ih) => Vals(us) ∨ ih,
     }
 }
@@ -190,7 +190,7 @@ fn After<V, R>(x: V ∨ R, then: V → Sort, r: R) → Sort {
 // Starting with these values, the code leaves in this way.
 fn Goes(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)) → Vals(ts) → Left(outs) → Sort {
     match c {
-        jump(outs, ts, us, l, xs) => λ e r => leave(outs, us, l, read(ts, us, xs, e)) == r,
+        jump(outs, ts, us, l, xs) => λ e r => leave(outs, us, l, read(ts, us, xs, e)) = r,
         set(outs, ts, us, t, o, xs, _) with (rest) =>
             λ e r => Fine(us, t, o, read(ts, us, xs, e)) × rest((compute(us, t, o, read(ts, us, xs, e)), e), r),
         branch(outs, ts, c, _, _) with (yes, no) => λ e r => Taken(look(ts, Ty::bit, c, e), yes(e, r), no(e, r)),
@@ -237,7 +237,7 @@ theorem loop_goes<S, R, T, Q>(
     same: (s: S) → round(put(s), turn(l.measure, s, put, out, l.step(s))),
     s: S,
 ): Rounds<T, Q>(round, put(s), out(l.run(s))) {
-    loop_rounds(l, put, out, round, same, Succ(l.measure(s)), s, below_next(l.measure(s)))
+    loop_rounds(l, put, out, round, same, 1 + l.measure(s), s, below_next(l.measure(s)))
 }
 
 // ## Code leaves in one way only
@@ -332,7 +332,7 @@ fn split(c: Bool) → c = true ∨ c = false {
 fn Word → Sort { BitVec(64) }
 
 theorem below_means(a, b: Word, h: below_bit(64, a, b)): a.toNat() < b.toNat() {
-    le_of_leb(Succ(a.toNat()), b.toNat(), h)
+    le_of_leb(1 + a.toNat(), b.toNat(), h)
 }
 
 theorem room(i, n, m: ℕ, h: i < n, g: n < m): i + 1 < m { by omega }
@@ -1157,8 +1157,8 @@ fn silly → Code([[Ty::word(8)]], [Ty::word(8)]) {
 fn steps(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)) → ℕ × ℕ {
     match c {
         jump(_, _, _, _, _) => (0, 0),
-        set(_, _, _, _, _, _, _) with (n) => (Succ(n.fst), n.snd),
-        branch(_, _, _, _, _) with (n, m) => (n.fst + m.fst, Succ(n.snd + m.snd)),
+        set(_, _, _, _, _, _, _) with (n) => (1 + n.fst, n.snd),
+        branch(_, _, _, _, _) with (n, m) => (n.fst + m.fst, 1 + (n.snd + m.snd)),
         block(_, _, _, _, _) with (n, m) => (n.fst + m.fst, n.snd + m.snd),
         repeat(_, _, _, _, _) with (n) => n,
     }
@@ -1397,7 +1397,7 @@ theorem joined_self(t, u: Ty, p: t = u): joined(t, u, u, p, p) = Refl() {
     J(λ (x: Ty, p: t = x) => joined(t, x, x, p, p) = Refl(), Refl(), p)
 }
 
-fn Compared(t, u: Ty) → Sort { t = u ∨ (t = u → Empty) }
+fn Compared(t, u: Ty) → Sort { t = u ∨ (t = u → False) }
 
 fn as_compared(t, u: Ty, d: Compared(t, u), p: t = u) → t = u {
     match d {
@@ -1416,21 +1416,21 @@ theorem as_compared_same(t, u: Ty, d: Compared(t, u), p, q: t = u): as_compared(
 fn is_word(t: Ty) → Sort {
     match t {
         word(_) => Unit,
-        _ => Empty,
+        _ => False,
     }
 }
 
 fn is_bit(t: Ty) → Sort {
     match t {
         bit => Unit,
-        _ => Empty,
+        _ => False,
     }
 }
 
 fn is_bytes(t: Ty) → Sort {
     match t {
         bytes => Unit,
-        _ => Empty,
+        _ => False,
     }
 }
 
@@ -1449,13 +1449,13 @@ fn mapped<A, B>(f: A → B, a, b: A, p: a = b) → f(a) = f(b) { J(λ (x: A, _: 
 fn is_zero(n: ℕ) → Sort {
     match n {
         0 => Unit,
-        _ + 1 => Empty,
+        _ + 1 => False,
     }
 }
 
 fn is_more(n: ℕ) → Sort {
     match n {
-        0 => Empty,
+        0 => False,
         _ + 1 => Unit,
     }
 }
@@ -1467,7 +1467,7 @@ fn before(n: ℕ) → ℕ {
     }
 }
 
-fn same_nat(n: ℕ) → (m: ℕ) → n = m ∨ (n = m → Empty) {
+fn same_nat(n: ℕ) → (m: ℕ) → n = m ∨ (n = m → False) {
     match n {
         0 => λ m => match m {
             0 => Inl(Refl()),
@@ -1476,7 +1476,7 @@ fn same_nat(n: ℕ) → (m: ℕ) → n = m ∨ (n = m → Empty) {
         n + 1 with (ih) => λ m => match m {
             0 => Inr(λ p => along(is_more, p, ())),
             m + 1 => match ih(m) {
-                Inl(p) => Inl(mapped(λ (k: ℕ) => Succ(k), n, m, p)),
+                Inl(p) => Inl(mapped(λ (k: ℕ) => 1 + k, n, m, p)),
                 Inr(no) => Inr(λ p => no(under(before, p))),
             },
         },
@@ -1522,7 +1522,7 @@ fn cast(t, u: Ty, p: t = u, v: Val(t)) → Val(u) { J(λ (x: Ty, _: t = x) => Va
 // What a place is: the newest value, or a place in the rest.
 fn Seen(ts: List<Ty>, t: Ty) → Sort {
     match ts {
-        [] => Empty,
+        [] => False,
         [a, ..rest] => a = t ∨ In<Ty>(rest, t),
     }
 }

@@ -37,7 +37,7 @@ theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if same(c, b) { 
 
 theorem itself<A>(b: ℕ, { x, y: A }): (if same(b, b) { x } else { y }) = x { by rw(same_self(b)) }
 
-theorem no_block({ ws: List<u64> }, e: None = Some(ws)): Empty { by ground(e) }
+theorem no_block({ ws: List<u64> }, e: None = Some(ws)): False { by ground(e) }
 
 // # Take
 

@@ -141,7 +141,7 @@ struct Pushed<S> {
 fn larger(n: ℕ) → ℕ { n + n + 4 }
 
 fn put<S>(h: Heap<S>, s: S, p: Place, x: u64) → Pushed<S> {
-    Pushed::mk(Some(Place::mk(p.block, Succ(p.len), p.room)), h.store(s, p.block, store_at(or_nil(h.block(s, p.block)), x, p.len)), None)
+    Pushed::mk(Some(Place::mk(p.block, 1 + p.len, p.room)), h.store(s, p.block, store_at(or_nil(h.block(s, p.block)), x, p.len)), None)
 }
 
 fn give_back<S>(h: Heap<S>, s: S, p: Option<Place>) → S {
@@ -341,10 +341,10 @@ fn All<S>(h: Heap<S>, s: S, mine: Vecs) → List<Option<Place>> → Sort {
     match mine {
         [] => λ regs => match regs {
             [] => Unit,
-            [_, .._] => Empty,
+            [_, .._] => False,
         },
         [xs, .._] with (ih) => λ regs => match regs {
-            [] => Empty,
+            [] => False,
             [p, ..regs] => Shown(xs, p, outside(h, s, regs)) × ih(regs),
         },
     }
@@ -354,10 +354,10 @@ fn Reads(mem: ℕ → Option<List<u64>>, others: Vecs) → List<Option<Place>> �
     match others {
         [] => λ regs => match regs {
             [] => Unit,
-            [_, .._] => Empty,
+            [_, .._] => False,
         },
         [xs, .._] with (ih) => λ regs => match regs {
-            [] => Empty,
+            [] => False,
             [p, ..regs] => Shown(xs, p, mem) × ih(regs),
         },
     }
@@ -380,14 +380,14 @@ theorem hidden_some(
     by ground(hides)
 }
 
-theorem no_bit(b: Bool): (b = true → Empty) → b = false {
+theorem no_bit(b: Bool): (b = true → False) → b = false {
     match b {
         true => λ no => false_elim(no(Refl())),
         false => λ _ => Refl(),
     }
 }
 
-theorem apart_no({ b, c: ℕ }, ne: b = c → Empty): same(b, c) = false {
+theorem apart_no({ b, c: ℕ }, ne: b = c → False): same(b, c) = false {
     no_bit(same(b, c), λ h => ne(std::num::nat::same_sound(b, c, h)))
 }
 
@@ -458,7 +458,7 @@ theorem over_long(xs: List<u64>): (ys: List<u64>) → over(xs)(ys).len() = ys.le
         [] => λ ys => Refl(),
         [x, .._] with (ih) => λ ys => match ys {
             [] => Refl(),
-            [_, ..ys] => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(ys)),
+            [_, ..ys] => map_eq(λ (n: ℕ) => 1 + n, _, _, ih(ys)),
         },
     }
 }
@@ -507,7 +507,7 @@ theorem store_long(ys: List<u64>, x: u64): (n: ℕ) → store_at(ys, x)(n).len()
         [] => λ _ => Refl(),
         [y, .._] with (ih) => λ n => match n {
             0 => Refl(),
-            n + 1 => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(n)),
+            n + 1 => map_eq(λ (k: ℕ) => 1 + k, _, _, ih(n)),
         },
     }
 }
@@ -520,10 +520,10 @@ theorem if_no<A>({ b: Bool }, { x, y: A }, h: b = false): (if b { x } else { y }
     map_eq(λ (c: Bool) => if c { x } else { y }, _, _, h)
 }
 
-theorem len_snoc(xs: List<u64>, x: u64): (xs ++ [x]).len() = Succ(xs.len()) {
+theorem len_snoc(xs: List<u64>, x: u64): (xs ++ [x]).len() = 1 + xs.len() {
     match xs {
         [] => Refl(),
-        [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
+        [_, .._] with (ih) => map_eq(λ (n: ℕ) => 1 + n, _, _, ih),
     }
 }
 
@@ -547,8 +547,8 @@ theorem put_right<S>(
         chain(map_eq(λ (t: List<u64>) => store_at(t, x)(p.len), _, _, chain(held, map_eq(λ (t: List<u64>) => xs ++ t, _, _, e))), chain(map_eq(store_at(xs ++ [y, ..r], x), _, _, flip(lies.long)), store_end(xs, y, r, x)));
     have long: ys.len() = (xs ++ lies.rest).len() :=
         chain(store_long(_, x)(p.len), map_eq(λ (t: List<u64>) => t.len(), _, _, held));
-    have one_more: (xs ++ [x]).len() = Succ(p.len) :=
-        chain(len_snoc(xs, x), map_eq(λ (n: ℕ) => Succ(n), _, _, lies.long));
+    have one_more: (xs ++ [x]).len() = 1 + p.len :=
+        chain(len_snoc(xs, x), map_eq(λ (n: ℕ) => 1 + n, _, _, lies.long));
     have wrote: (∀ c: ℕ, h.block(h.store(s, p.block, ys), c) = (if same(c, p.block) { Some(ys) } else { h.block(s, c) })) :=
         h.stored(s, p.block, xs ++ lies.rest, ys, lies.there, long);
     Went::mk(
@@ -607,7 +607,7 @@ fn is_there(o: Option<List<u64>>) → Bool {
     }
 }
 
-theorem some_none({ ys: List<u64> }, e: Some(ys) = None): Empty {
+theorem some_none({ ys: List<u64> }, e: Some(ys) = None): False {
     std::core::bool::impossible_tf(map_eq(is_there, _, _, e))
 }
 
@@ -724,7 +724,7 @@ theorem full_or_not<S>(
     match b {
         true => λ _ => grow_one(h, s, Some(q), xs, x, larger(q.len), lies, by ground(larger), h.take(s, larger(q.len))),
         false => λ e => put_right(h, s, q, xs, x, lies, {
-            have no: q.room <= q.len → Empty := std::num::nat::not_le_of_leb(q.room, q.len, e);
+            have no: q.room <= q.len → False := std::num::nat::not_le_of_leb(q.room, q.len, e);
             by omega
         }),
     }
@@ -1526,7 +1526,7 @@ theorem push_count<S>(h: Heap<S>, x: u64, regs: List<Option<Place>>):
         [] => λ _ _ => Refl(),
         [p, ..regs] with (ih) => λ v s => match v {
             0 => Refl(),
-            v + 1 => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(v, s)),
+            v + 1 => map_eq(λ (n: ℕ) => 1 + n, _, _, ih(v, s)),
         },
     }
 }
@@ -1562,11 +1562,11 @@ theorem drop_count<S>(h: Heap<S>, regs: List<Option<Place>>, r: Ran<S>):
         mk(m, short) => match m {
             mk(after, s) => match after {
                 [] => λ e => {
-                    have no: 0 = Succ(regs.len()) := e;
+                    have no: 0 = 1 + regs.len() := e;
                     false_elim(by omega)
                 },
                 [p, ..after] => λ e => {
-                    have same_: Succ(after.len()) = Succ(regs.len()) := e;
+                    have same_: 1 + after.len() = 1 + regs.len() := e;
                     have less: after.len() = regs.len() := by omega;
                     less
                 },
@@ -1622,7 +1622,7 @@ theorem all_back<S>(h: Heap<S>, k: Counted<S>(h), s, after: S, now: Now, regs: L
 {
     match regs {
         [_, ..regs] => λ _ e => {
-            have no: Succ(regs.len()) = 0 := e;
+            have no: 1 + regs.len() = 0 := e;
             false_elim(by omega)
         },
         [] => λ good _ => Back::mk(good.same, {
@@ -1643,7 +1643,7 @@ theorem memory_back<S>(h: Heap<S>, s, after: S, now: Now, regs: List<Option<Plac
 {
     match regs {
         [_, ..regs] => λ _ e => {
-            have no: Succ(regs.len()) = 0 := e;
+            have no: 1 + regs.len() = 0 := e;
             false_elim(by omega)
         },
         [] => λ good _ => good.same,
@@ -1735,7 +1735,7 @@ fn Fair(room: ℕ, others: Vecs, requests: List<Code>) → List<Option<List<u64>
     match requests {
         [] => λ replies => replies = [],
         [c, .._] with (ih) => λ replies => match replies {
-            [] => Empty,
+            [] => False,
             [r, ..replies] => ((r = Some(answer(c, others))) ∨ ((r = None) ∧ (room < needs(c, others)))) ∧ ih(replies),
         },
     }
@@ -1811,7 +1811,7 @@ fn FairTo(little: List<Ask> → Sort, others: Vecs, requests: List<Code>) → Li
     match requests {
         [] => λ replies => replies = [],
         [c, .._] with (ih) => λ replies => match replies {
-            [] => Empty,
+            [] => False,
             [r, ..replies] => ((r = Some(answer(c, others))) ∨ ((r = None) ∧ little(log_of(c, others)))) ∧ ih(replies),
         },
     }
@@ -1884,9 +1884,9 @@ theorem at_most(
     full: old <= i,
     books: t = g + old,
     before: so_far <= 3 * i + 1,
-): std::num::nat::max(so_far, (t + larger(l)) - g) <= 3 * Succ(i) + 1 {
+): std::num::nat::max(so_far, (t + larger(l)) - g) <= 3 * (1 + i) + 1 {
     have new: larger(l) = l + l + 4 := Refl();
-    std::num::nat::max_le(so_far, (t + larger(l)) - g, 3 * Succ(i) + 1, by omega, by omega)
+    std::num::nat::max_le(so_far, (t + larger(l)) - g, 3 * (1 + i) + 1, by omega, by omega)
 }
 
 theorem fill_grows(
@@ -1895,12 +1895,12 @@ theorem fill_grows(
     small: r <= 2 * i + 2,
     books: taken(log) = given(log) + r,
     so_far: need(log) <= 3 * i + 1,
-): leb(r, xs.len()) = b → Filled(Succ(i), Now::mk([xs ++ [7]],
+): leb(r, xs.len()) = b → Filled(1 + i, Now::mk([xs ++ [7]],
     [(if b { (Some(larger(xs.len())), [Ask::gave(r), Ask::took(larger(xs.len()))]) } else { (Some(r), []) }).fst],
     (if b { (Some(larger(xs.len())), [Ask::gave(r), Ask::took(larger(xs.len()))]) } else { (Some(r), []) }).snd ++ log))
 {
-    have longer: (xs ++ [7]).len() = Succ(i) := chain(len_append(xs, [7]), {
-        have one: xs.len() + 1 = Succ(i) := by omega;
+    have longer: (xs ++ [7]).len() = 1 + i := chain(len_append(xs, [7]), {
+        have one: xs.len() + 1 = 1 + i := by omega;
         one
     });
     match b {
@@ -1921,12 +1921,12 @@ theorem fill_room(
 ):
     or_zero(room) <= 2 * i + 2
         → taken(log) = given(log) + or_zero(room)
-        → Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(Now::mk([xs], [room], log)))
+        → Filled(1 + i, asks(Code::push(0, λ _ => 7))([])(Now::mk([xs], [room], log)))
 {
     match room {
         None => λ _ books => {
-            have longer: (xs ++ [7]).len() = Succ(i) := chain(len_append(xs, [7]), {
-                have one: xs.len() + 1 = Succ(i) := by omega;
+            have longer: (xs ++ [7]).len() = 1 + i := chain(len_append(xs, [7]), {
+                have one: xs.len() + 1 = 1 + i := by omega;
                 one
             });
             have new: larger(xs.len()) = xs.len() + xs.len() + 4 := Refl();
@@ -1938,10 +1938,10 @@ theorem fill_room(
     }
 }
 
-theorem fill_one(i: ℕ, now: Now, f: Filled(i, now)): Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(now)) {
+theorem fill_one(i: ℕ, now: Now, f: Filled(i, now)): Filled(1 + i, asks(Code::push(0, λ _ => 7))([])(now)) {
     match f {
         mk(xs, room, log, is, long, small, books, so_far) =>
-            eq_subst_l(λ (n: Now) => Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(n)), is, fill_room(i, xs, room, log, long, so_far)(small)(books)),
+            eq_subst_l(λ (n: Now) => Filled(1 + i, asks(Code::push(0, λ _ => 7))([])(n)), is, fill_room(i, xs, room, log, long, so_far)(small)(books)),
     }
 }
 
@@ -1953,10 +1953,10 @@ theorem fill_all(n: ℕ):
         n + 1 with (ih) => λ i now f => eq_subst_l(
             λ (k: ℕ) => Filled(k, repeat(n, asks(Code::push(0, λ _ => 7))([]))(asks(Code::push(0, λ _ => 7))([])(now))),
             {
-                have e: Succ(n) + i = n + Succ(i) := by omega;
+                have e: (1 + n) + i = n + (1 + i) := by omega;
                 e
             },
-            ih(Succ(i), asks(Code::push(0, λ _ => 7))([])(now), fill_one(i, now, f)),
+            ih(1 + i, asks(Code::push(0, λ _ => 7))([])(now), fill_one(i, now, f)),
         ),
     }
 }
@@ -2071,7 +2071,7 @@ fn filled(n: ℕ, f: ℕ → u64) → List<u64> {
 theorem filled_long(n: ℕ, f: ℕ → u64): filled(n, f).len() = n {
     match n {
         0 => Refl(),
-        _ + 1 with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
+        _ + 1 with (ih) => map_eq(λ (n: ℕ) => 1 + n, _, _, ih),
     }
 }
 
@@ -2082,17 +2082,17 @@ fn set(blocks: ℕ → Option<List<u64>>, b: ℕ, to: Option<List<u64>>) → ℕ
 theorem still_unused(
     blocks: ℕ → Option<List<u64>>, next, b: ℕ, to: Option<List<u64>>,
     unused: (b: ℕ) → next <= b → blocks(b) = None,
-): (c: ℕ) → std::num::nat::max(next, Succ(b)) <= c → set(blocks, b, to)(c) = None {
+): (c: ℕ) → std::num::nat::max(next, 1 + b) <= c → set(blocks, b, to)(c) = None {
     λ c far => {
-        have after: next <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_l(next, Succ(b)), far);
-        have past: Succ(b) <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_r(next, Succ(b)), far);
+        have after: next <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_l(next, 1 + b), far);
+        have past: 1 + b <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_r(next, 1 + b), far);
         have ne: same(c, b) = false := apart_no(λ e => by omega);
         chain(map_eq(λ (o: Bool) => if o { to } else { blocks(c) }, _, _, ne), unused(c, after))
     }
 }
 
 fn simple_set(s: Simple, b: ℕ, to: Option<List<u64>>, left: ℕ) → Simple {
-    Simple::mk(set(s.blocks, b, to), std::num::nat::max(s.next, Succ(b)), left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
+    Simple::mk(set(s.blocks, b, to), std::num::nat::max(s.next, 1 + b), left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
 }
 
 fn SimpleTook(s: Simple, n: ℕ, after: Simple) → Sort { s.left = after.left + n }
@@ -2173,7 +2173,7 @@ record Sizes {
     fits: (n: ℕ) → n <= size(of(n)),
 }
 
-fn one_more(k: ℕ, f: ℕ → ℕ) → ℕ → ℕ { λ c => if same(c, k) { Succ(f(c)) } else { f(c) } }
+fn one_more(k: ℕ, f: ℕ → ℕ) → ℕ → ℕ { λ c => if same(c, k) { 1 + f(c) } else { f(c) } }
 
 // How many blocks of each class were taken, and given back.
 fn took_of(z: Sizes, log: List<Ask>) → ℕ → ℕ {
@@ -2224,7 +2224,7 @@ fn cost(z: Sizes, start: ℕ → ℕ, log: List<Ask>) → ℕ {
 
 // What a yes does to the free blocks and to the room.
 inductive Yes(size, k: ℕ, free: ℕ → ℕ, room: ℕ, free2: ℕ → ℕ, room2: ℕ) {
-    again(was: free(k) = Succ(free2(k)), others: (c: ℕ) → same(c, k) = false → free2(c) = free(c), left: room2 = room),
+    again(was: free(k) = 1 + free2(k), others: (c: ℕ) → same(c, k) = false → free2(c) = free(c), left: room2 = room),
     new(none: free(k) = 0, others: (c: ℕ) → free2(c) = free(c), left: room = room2 + size),
 }
 
@@ -2242,7 +2242,7 @@ struct Balance(z: Sizes, start: ℕ → ℕ, log: List<Ask>, free: ℕ → ℕ, 
     paid: room + cost(z, start, log) = all,
 }
 
-theorem more_same(k: ℕ, f: ℕ → ℕ): one_more(k, f)(k) = Succ(f(k)) { self_yes(k, _, _) }
+theorem more_same(k: ℕ, f: ℕ → ℕ): one_more(k, f)(k) = 1 + f(k) { self_yes(k, _, _) }
 
 theorem more_other({ k, c: ℕ }, f: ℕ → ℕ, ne: same(c, k) = false): one_more(k, f)(c) = f(c) { if_no(ne) }
 
@@ -2262,8 +2262,8 @@ theorem at_same({ f, g: ℕ → ℕ }, e: f = g, c: ℕ): f(c) = g(c) { map_eq(�
 
 theorem sum_again(
     free, free2, t, t2, c, g: ℕ,
-    was: free = Succ(free2),
-    more: t2 = Succ(t),
+    was: free = 1 + free2,
+    more: t2 = 1 + t,
     left: free + t = c + g,
 ): free2 + t2 = c + g {
     by omega
@@ -2272,8 +2272,8 @@ theorem sum_again(
 theorem sum_new(
     free, free2, t, t2, c, c2, g: ℕ,
     was: free2 = free,
-    more: t2 = Succ(t),
-    one: c2 = Succ(c),
+    more: t2 = 1 + t,
+    one: c2 = 1 + c,
     left: free + t = c + g,
 ): free2 + t2 = c2 + g {
     by omega
@@ -2291,8 +2291,8 @@ theorem sum_other(
 
 theorem sum_back(
     free, free2, t, c, g, g2: ℕ,
-    was: free2 = Succ(free),
-    more: g2 = Succ(g),
+    was: free2 = 1 + free,
+    more: g2 = 1 + g,
     left: free + t = c + g,
 ): free2 + t = c + g2 {
     by omega
@@ -2448,7 +2448,7 @@ struct Pools {
 }
 
 fn pools_set(s: Pools, b: ℕ, to: Option<List<u64>>, free: ℕ → ℕ, left: ℕ) → Pools {
-    Pools::mk(set(s.blocks, b, to), std::num::nat::max(s.next, Succ(b)), free, left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
+    Pools::mk(set(s.blocks, b, to), std::num::nat::max(s.next, 1 + b), free, left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
 }
 
 fn PoolsTook(z: Sizes) → Pools → ℕ → Pools → Sort {
@@ -2482,7 +2482,7 @@ fn pools_ask(
             Inr(more) => Answer::no(⟨none, by omega⟩),
         },
         m + 1 =>
-            λ some => pools_yes(z, s, n, one_less(k, m, s.free), s.left, Yes::again(chain(some, map_eq(λ (m: ℕ) => Succ(m), _, _, flip(self_yes(k, m, s.free(k))))), λ c ne => if_no(ne), Refl())),
+            λ some => pools_yes(z, s, n, one_less(k, m, s.free), s.left, Yes::again(chain(some, map_eq(λ (m: ℕ) => 1 + m, _, _, flip(self_yes(k, m, s.free(k))))), λ c ne => if_no(ne), Refl())),
     }
 }
 
@@ -2535,7 +2535,7 @@ fn Holds(slots: List<Option<u64>>) → List<u64> → Sort {
     match slots {
         [] => λ mem => mem = [],
         [slot, .._] with (ih) => λ mem => match mem {
-            [] => Empty,
+            [] => False,
             [x, ..mem] => (match slot {
                 None => Unit,
                 Some(y) => x = y,
@@ -2616,7 +2616,7 @@ theorem load_right(slots: List<Option<u64>>, x: u64):
     }
 }
 
-theorem none_some<A>({ a: A }, e: None = Some(a)): Empty { by ground(e) }
+theorem none_some<A>({ a: A }, e: None = Some(a)): False { by ground(e) }
 
 theorem never_written(x: u64): ¬(slot_at(nothing(4))(2) = Some(x)) { λ no => none_some(no) }
 

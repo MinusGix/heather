@@ -32,7 +32,7 @@ fn first<A>(xs: List<A>) → Option<A> {
 namespace Pattern<A> {
     fn Goes(p: Pattern<A>) → Place<A> → Place<A> → Type {
         match p {
-            NoMatch => λ _ _ => Empty,
+            NoMatch => λ _ _ => False,
             One(is) => λ a b => ∃ x: A, a.ahead = [x, ..b.ahead] ∧ b.behind = [x, ..a.behind] ∧ is(x),
             Look(at) => λ a b => a = b ∧ at(first(a.behind), first(a.ahead)),
             Seq(p, q) => λ a b => ∃ m: Place<A>, p.Goes(a, m) ∧ q.Goes(m, b),

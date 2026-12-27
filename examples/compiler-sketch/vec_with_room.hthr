@@ -22,7 +22,7 @@ fn room_after(grown: ℕ) → ℕ {
 fn asked_after(grown: ℕ) → ℕ {
     match grown {
         0 => 0,
-        k + 1 with (before) => before + room_after(Succ(k)),
+        k + 1 with (before) => before + room_after(1 + k),
     }
 }
 
@@ -31,8 +31,8 @@ theorem all_asked(grown: ℕ): asked_after(grown) <= 2 * room_after(grown) {
     match grown {
         0 => by omega,
         k + 1 with (ih) => {
-            have next: room_after(Succ(k)) = room_after(k) + (room_after(k) + 4) := Refl();
-            have all: asked_after(Succ(k)) = asked_after(k) + room_after(Succ(k)) := Refl();
+            have next: room_after(1 + k) = room_after(k) + (room_after(k) + 4) := Refl();
+            have all: asked_after(1 + k) = asked_after(k) + room_after(1 + k) := Refl();
             by omega
         },
     }

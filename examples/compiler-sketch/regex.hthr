@@ -45,7 +45,7 @@ namespace Regex {
 
     fn Denotes(r: Regex) → List<ℕ> → Type {
         match r {
-            NoMatch => λ w => Empty,
+            NoMatch => λ w => False,
             Eps => λ w => w = [],
             Range(lo, hi) => λ w => ∃ c: ℕ, w = [c] ∧ lo <= c ∧ c <= hi,
             Seq(a, b) => λ w => ∃ u: List<ℕ>, ∃ v: List<ℕ>, w = u ++ v ∧ a.Denotes(u) ∧ b.Denotes(v),

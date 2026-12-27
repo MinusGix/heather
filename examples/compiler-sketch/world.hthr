@@ -96,7 +96,7 @@ fn rest_of(ts: List<Text>) → List<Text> {
 
 fn some_left(ts: List<Text>) → Sort {
     match ts {
-        [] => Empty,
+        [] => False,
         [_, .._] => Unit,
     }
 }
@@ -262,12 +262,12 @@ record Careful<W> {
 
 fn only_false(b: Bool) → Sort {
     match b {
-        true => Empty,
+        true => False,
         false => Unit,
     }
 }
 
-theorem never(p: true = false): Empty { eq_subst_l(only_false, p, ()) }
+theorem never(p: true = false): False { eq_subst_l(only_false, p, ()) }
 
 fn settle<W>(w: W, left: Text, went: Bool) → (went = true → left = []) → Careful<W> {
     match went {
@@ -478,7 +478,7 @@ theorem always_at<S>(P: S → Sort, n: ℕ): (r: Run(S)) → Always<S>(P, r) →
 }
 
 fn at_always<S>(P: S → Sort, r: Run(S), all: (n: ℕ) → P(at(n, r))) → Always<S>(P, r) {
-    Always(Keeps = λ (r: Run(S)) => (n: ℕ) → P(at(n, r)), here = all, good = λ r k => k(0), goes_on = λ r k => λ n => k(Succ(n)))
+    Always(Keeps = λ (r: Run(S)) => (n: ℕ) → P(at(n, r)), here = all, good = λ r k => k(0), goes_on = λ r k => λ n => k(1 + n))
 }
 
 theorem kept_step<S>(
@@ -882,13 +882,13 @@ fn text_or(otherwise: Text, got: Option<Text>) → Text {
 
 fn is_b(t: Text) → Sort {
     match t {
-        [] => Empty,
+        [] => False,
         [_, .._] => Unit,
     }
 }
 
 // So nobody can prove the assumption for all systems, and none can use it by accident.
-theorem not_everywhere(all: (F: Sort) → (files: Files<F>) → Undisturbed<F>(files)): Empty {
+theorem not_everywhere(all: (F: Sort) → (files: Files<F>) → Undisturbed<F>(files)): False {
     eq_subst_l(is_b, map_eq(text_or([]), _, _, all(Shared, shared).kept(Shared(theirs = []), b"a", b"b")), ())
 }
 
