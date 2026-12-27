@@ -186,10 +186,10 @@ fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape,
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
     let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
     let numbers = |of: &[usize]| format!("{:?}", of.iter().map(|&c| at(c)).collect::<Vec<_>>());
-    let tuple = |of: Vec<String>| format!("{}(){}", of.iter().map(|x| format!("({x}, ")).collect::<String>(), ")".repeat(of.len()));
+    let forall2 = |of: Vec<String>| format!("{}Triv{}", of.iter().map(|x| format!("⟨{x}, ")).collect::<String>(), "⟩".repeat(of.len()));
     let (heap, items) = steps.heap.split_at(steps.heap.len() - 4 * steps.uses.iter().filter(|used| **used).count());
-    let there = |of: &[usize]| tuple(of.iter().map(|_| "Refl()".into()).collect());
-    let stepped = tuple((0..steps.olds.len()).map(|k| format!("stepped_{k}")).collect());
+    let there = |of: &[usize]| forall2(of.iter().map(|_| "Refl()".into()).collect());
+    let stepped = forall2((0..steps.olds.len()).map(|k| format!("stepped_{k}")).collect());
     let each_step: String = steps.olds.iter().enumerate().map(|(k, &c)| format!("    theorem stepped_{k}: {HERE}::Stepped(uses, plans, Native::routines(all), {}, {}) {{ ⟨Refl(), Refl()⟩ }}\n\n", code.called[c].part(), at(c))).collect();
     let links: String = steps.olds.iter().map(|&k| {
         let Called { name, calls, leaves, enters, .. } = &code.called[k];

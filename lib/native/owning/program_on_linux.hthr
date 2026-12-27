@@ -62,37 +62,6 @@ namespace Native::Owning::InHeap {
 
     // # All of them
 
-    // Right-nested `×` correspondence matching the tuple terms emitted by `heather build`
-    // (`crates/k1-cli/src/build/native/with_memory.rs`), bridged to `List::Forall2`.
-    fn Pairwise<A, B>(R: A → B → Sort, xs: List<A>, ys: List<B>) → Sort {
-        match xs {
-            [] => match ys {
-                [] => Unit,
-                [_, .._] => False,
-            },
-            [x, ..xs_t] => match ys {
-                [] => False,
-                [y, ..ys_t] => R(x, y) × Pairwise(R, xs_t, ys_t),
-            },
-        }
-    }
-
-    priv theorem pairwise_to_forall2<A, B>(
-        { R: A → B → Sort }, { xs: List<A> }, { ys: List<B> },
-        h: Pairwise(R, xs, ys),
-    ): List::Forall2(R, xs, ys) {
-        match xs {
-            [] => match ys {
-                [] => Triv,
-                [_, .._] => false_elim(h),
-            },
-            [_, ..xs_t] => match ys {
-                [] => false_elim(h),
-                [_, ..ys_t] => ⟨h.fst, pairwise_to_forall2(xs = xs_t, ys = ys_t, h.snd)⟩,
-            },
-        }
-    }
-
     // `x` has become number `i` of the new parts.
     fn Stepped(u: Uses, G: Plans, parts: List<Part>, x: Part, i: ℕ) → Sort {
         ∃ can: can_step(u, G, x, G(x.f.name)), parts.get(i) = Some(new_part_of(u, G, x, can))
@@ -100,19 +69,19 @@ namespace Native::Owning::InHeap {
 
     // The numbers `at_` of the new parts are where the old ones have gone.
     fn All_stepped(u: Uses, G: Plans, parts: List<Part>, olds: List<Part>, at_: List<ℕ>) → Sort {
-        Pairwise(Stepped(u, G, parts), olds, at_)
+        List::Forall2(Stepped(u, G, parts), olds, at_)
     }
 
     // And there are these.
     fn All_there(parts: List<Part>, xs: List<Part>, at_: List<ℕ>) → Sort {
-        Pairwise(λ x i => parts.get(i) = Some(x), xs, at_)
+        List::Forall2(λ x i => parts.get(i) = Some(x), xs, at_)
     }
 
     theorem stepped_there(u: Uses, G: Plans, parts: List<Part>, olds: List<Part>):
         ∀ at_: List<ℕ>, All_stepped(u, G, parts, olds)(at_) → ∀ k: ℕ, ∀ x: Part, olds.get(k) = Some(x) → ∃ i: ℕ, Stepped(u, G, parts, x, i)
     {
         λ at_ all k x is => {
-            let ⟨i, _, st⟩ := Forall2::get(pairwise_to_forall2(all), is);
+            let ⟨i, _, st⟩ := Forall2::get(all, is);
             ⟨i, st⟩
         }
     }
@@ -121,7 +90,7 @@ namespace Native::Owning::InHeap {
         ∀ at_: List<ℕ>, All_there(parts, xs)(at_) → ∀ x: Part, ∀ k: ℕ, xs.get(k) = Some(x) → program_of(parts)(x.f) = Some(x.code)
     {
         λ at_ all x k is => {
-            let ⟨i, _, at_i⟩ := Forall2::get(pairwise_to_forall2(all), is);
+            let ⟨i, _, at_i⟩ := Forall2::get(all, is);
             found_part(parts, x)(own, i, at_i)
         }
     }
