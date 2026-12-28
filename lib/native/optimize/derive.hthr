@@ -5,7 +5,6 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::facts::{ index_sub_is };
 import std::data::bitvec::nat;
 import std::data::bitvec::facts;
 import std::data::bitvec::count;
@@ -257,7 +256,7 @@ namespace Native::Optimize {
     ): (rest_length(l, i).least <= xs.drop(n).len()) × at_most_some(xs.drop(n).len(), rest_length(l, i).most) {
         let lo := h.fst;
         let hi := h.snd;
-        let is_: xs.drop(n).len() = sub(xs.len(), n) := len_drop(xs, n).trans(index_sub_is(xs.len(), n));
+        let is_: xs.drop(n).len() = sub(xs.len(), n) := len_drop(xs, n);
         let go: (m: Option<ℕ>) → at_most_some(xs.len(), m) → at_most_some(sub(xs.len(), n), match m {
             None => None,
             Some(m) => Some(sub(m, i.lo)),

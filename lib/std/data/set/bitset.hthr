@@ -22,7 +22,7 @@ fn nat_dec(a, b: ℕ) → a = b ∨ ((a = b) → Empty) {
 namespace BitWords {
     fn zero() → u64 { BitVec::zero(n := 64) }
 
-    fn at(ws: List<u64>, i: ℕ) → u64 { or_pad(ws.get(i), zero()) }
+    fn at(ws: List<u64>, i: ℕ) → u64 { Option::unwrap_or(ws.get(i), zero()) }
 
     fn word_minus(a, b: u64) → u64 { a.band(b.complement()) }
 
@@ -91,7 +91,7 @@ namespace BitWords {
         ws: List<u64>, i, k: ℕ, mask: u64,
         ne: (k = i) → Empty,
     ): at(clear_at(ws, i, mask), k) = at(ws, k) {
-        cong_fn(λ (o: Option<u64>) => or_pad(o, zero()), nth_update_other(ws, i, λ (w: u64) => word_minus(w, mask), k, ne))
+        cong_fn(λ (o: Option<u64>) => Option::unwrap_or(o, zero()), nth_update_other(ws, i, λ (w: u64) => word_minus(w, mask), k, ne))
     }
 
     fn union(a, b: List<u64>) → List<u64> {

@@ -97,7 +97,7 @@ namespace Sha2 {
     theorem constant_at(p: Sha2, i: ℕ, h: i < p.constants().len()): p.constants().get(i) = Some(p.word(p.k, i)) {
         have in_it: i < p.k.len() := { rw(len_map(p.k, λ v => BitVec::of_nat(v)).symm); h };
         have there: p.k.get(i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
-        nth_map_some(p.k, λ v => BitVec::of_nat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::of_nat(or_pad(v, 0))), there.symm))
+        nth_map_some(p.k, λ v => BitVec::of_nat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::of_nat(Option::unwrap_or(v, 0))), there.symm))
     }
 
     // Four constants and four words, added at once.

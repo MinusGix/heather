@@ -21,7 +21,7 @@ inductive BitLevels {
 }
 
 namespace BitLevels {
-    fn word(ws: List<u64>, i: ℕ) → u64 { or_pad(ws.get(i), 0) }
+    fn word(ws: List<u64>, i: ℕ) → u64 { Option::unwrap_or(ws.get(i), 0) }
 
     fn occupied(w: u64) → Bool { present(w.first_from(0)) }
 }

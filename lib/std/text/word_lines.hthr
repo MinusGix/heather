@@ -30,7 +30,7 @@ namespace Text {
             by omega
         };
         have here: t.drop(p).take(word.len()) = word := {
-            have left: word.len() <= t.drop(p).len() := { rw(len_rest(t, p)); by omega };
+            have left: word.len() <= t.drop(p).len() := { rw(len_drop(t, p)); by omega };
             have same := take_same(t.drop(p), word, word.len(), left, le_refl(_), λ j less => {
                 have there: start + (p + j) < stop := by omega;
                 have sum: start + (p + j) = k + j := by omega;

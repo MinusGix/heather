@@ -425,7 +425,7 @@ namespace Stored {
     }
 
     theorem rest_size<A>(xs: List<A>, n, m: ℕ, h: xs.len() = n + m): xs.drop(n).len() = m {
-        len_drop(xs, n).trans(cong_fn(λ (i: ℕ) => index_sub(i, n), h).trans(window_width(n, m)))
+        len_drop(xs, n).trans(cong_fn(λ (i: ℕ) => i - n, h).trans(window_width(n, m)))
     }
 
     theorem first_size(n, d, m, l: ℕ, h: d = n, e: l = d + m): n <= l { by omega }

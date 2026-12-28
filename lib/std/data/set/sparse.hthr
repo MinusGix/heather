@@ -13,7 +13,7 @@ struct SparseSet {
 }
 
 namespace SparseSet {
-    fn read(xs: List<ℕ>, i: ℕ) → ℕ { or_pad(xs.get(i), 0) }
+    fn read(xs: List<ℕ>, i: ℕ) → ℕ { Option::unwrap_or(xs.get(i), 0) }
 
     fn write(xs: List<ℕ>, i, v: ℕ) → List<ℕ> { xs.update(i, λ _ => v) }
 
@@ -21,11 +21,11 @@ namespace SparseSet {
 
     theorem read_write_hit(xs: List<ℕ>, i, v: ℕ, h: i < xs.len()): read(write(xs, i, v), i) = v {
         have cur := at_nth(xs, i, Squash::mk(h));
-        cong_fn(λ (o: Option<ℕ>) => or_pad(o, 0), nth_update_here(xs, i, λ _ => v, std::data::list::words::at(xs, i, Squash::mk(h)), cur))
+        cong_fn(λ (o: Option<ℕ>) => Option::unwrap_or(o, 0), nth_update_here(xs, i, λ _ => v, std::data::list::words::at(xs, i, Squash::mk(h)), cur))
     }
 
     theorem read_write_miss(xs: List<ℕ>, i, v, j: ℕ, ne: (j = i) → Empty): read(write(xs, i, v), j) = read(xs, j) {
-        cong_fn(λ (o: Option<ℕ>) => or_pad(o, 0), nth_update_other(xs, i, λ _ => v, j, ne))
+        cong_fn(λ (o: Option<ℕ>) => Option::unwrap_or(o, 0), nth_update_other(xs, i, λ _ => v, j, ne))
     }
 }
 

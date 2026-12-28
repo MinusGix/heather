@@ -244,7 +244,7 @@ theorem nth_snoc_other<A>(xs: List<A>, x: A, i: ℕ, ne: (i = xs.len()) → Empt
     List::nth_snoc_other(xs, x, i, ne)
 }
 
-theorem SlotMap::nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = map_option(f, xs.get(i)) {
+theorem SlotMap::nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = xs.get(i).map(f) {
     std::data::list::list::nth_map(xs, f, i)
 }
 

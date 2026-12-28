@@ -4,7 +4,7 @@
 // before it. It ends with 0 and prints the token count when the file can be read, no line nests more than 64 values
 // and braces, and the count fits in 64 bits; otherwise it ends with 2. `hlex_promises` says what each status means.
 import std::world;
-import std::world::text::{ Text, index_sub_is };
+import std::world::text::{ Text };
 import std::world::main::{ ends };
 import std::world::tell;
 import std::world::tells;
@@ -584,7 +584,6 @@ theorem pieces_split_newline(a, b: List<Char>, values: Values()):
             have d_a := drop_before_append(rest, ['\n'], fp.len, fits);
             have shorter: rest.drop(fp.len).len() < [c, ..rest].len() := {
                 have ld := len_drop(rest, fp.len);
-                rw(index_sub_is) in ld;
                 by omega
             };
             have ⟨later_pieces, later_vals⟩ := pieces_split_newline(rest.drop(fp.len), b, fp.kind.then_in(values));

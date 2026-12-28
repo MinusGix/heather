@@ -66,10 +66,10 @@ namespace Native {
     fn separate_of(name: ℕ, f: Routine) → Routine { guard_of(name, raw(guard_words(f))) }
 
     fn separate_guard(f: Routine, name: Option<ℕ>) → Option<Routine> {
-        map_option(λ (name: ℕ) => separate_of(name, f))(name)
+        name.map(λ (name: ℕ) => separate_of(name, f))
     }
 
-    fn asking_guard(e: Export) → Option<Routine> { map_option(λ (name: ℕ) => guard_of(name, e.f))(e.asks) }
+    fn asking_guard(e: Export) → Option<Routine> { e.asks.map(λ (name: ℕ) => guard_of(name, e.f)) }
 
     fn guard_part({ A: Sort }, { f: A }, { n: NativeCode(A, f) }, g: GuardCode(A, f, n)) → Part {
         Part::mk(guard_of(g.name, n.routine), g.code)

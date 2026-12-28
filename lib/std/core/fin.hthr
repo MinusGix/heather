@@ -3,7 +3,7 @@ import self::fintype_card;
 // DataFin represents zero by None and successor by Some.
 fn fin_succ(n: ℕ, a: DataFin(n)) → DataFin(Succ(n)) { Some(a) }
 
-fn fin_pred_or(n: ℕ, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { or_pad(a, d) }
+fn fin_pred_or(n: ℕ, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { Option::unwrap_or(a, d) }
 
 fn fin_is_zero(n: ℕ, a: DataFin(Succ(n))) → Sort { a = None<DataFin(n)> }
 

@@ -257,7 +257,7 @@ namespace Aes {
 
     fn block(value: ℕ) → State {
         let bytes := hex(16, value);
-        State::read(λ i => or_pad(bytes.items.get(i), 0))
+        State::read(λ i => Option::unwrap_or(bytes.items.get(i), 0))
     }
 
     // 4.2
@@ -355,7 +355,7 @@ namespace Aes {
         ]
     }
 
-    fn lookup(table: List<u8>, b: u8) → u8 { or_pad(table.get(b.to_nat()), 0) }
+    fn lookup(table: List<u8>, b: u8) → u8 { Option::unwrap_or(table.get(b.to_nat()), 0) }
 
     // What holds for each of the 256 bytes holds for all.
     theorem each_byte(

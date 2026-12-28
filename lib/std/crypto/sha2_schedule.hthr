@@ -89,7 +89,7 @@ namespace Sha2 {
             len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)));
         let back := sub(n + 15, i);
         have turned: p.window_word(p.schedule(block), i) = p.window_word(all, back) :=
-            cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
+            cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
         if late: n <= i {
             // One of the sixteen newest.
             let k := sub(i, n);
@@ -115,8 +115,8 @@ namespace Sha2 {
         have found: p.scheduled(block, i) = at(block, i, there) := calc {
             p.scheduled(block, i) = p.scheduled(block, 0 + i) := cong_fn(p.scheduled(block), by omega),
             _ = p.window_word(block.rev(), sub(15, i)) := scheduled_back(p, block, 0, i, sub(15, i), by omega),
-            _ = p.window_word(block, i) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(block, sub(15, i), i, by omega)),
-            _ = at(block, i, there) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), item),
+            _ = p.window_word(block, i) := cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), nth_rev(block, sub(15, i), i, by omega)),
+            _ = at(block, i, there) := cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), item),
         };
         item.trans(cong_fn(λ x => Some(x), found.symm))
     }

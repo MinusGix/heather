@@ -231,13 +231,13 @@ namespace List {
 
     fn member<A>(xs: List<A>, a: A, d: DecEq<A>) → Bool { xs.any(d.eq_bit(a)) }
 
-    theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): DataReflects<Mem(a, xs)>(xs.member(a, d)) {
-        DataReflects::mk(
+    theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): Reflects(Mem(a, xs), xs.member(a, d)) {
+        ⟨
             λ e => {
                 let ⟨x, m, eq⟩ := any_iff.mp(e);
                 mem_move(x, a, xs, d.yes(a, x, eq).symm, m)
             },
             λ e m => d.no(a, a, any_false_iff.mp(e)(a, m), Refl()),
-        )
+        ⟩
     }
 }

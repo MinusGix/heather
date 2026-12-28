@@ -181,7 +181,7 @@ theorem side_of_line(b: u8, rest: List<ℕ>): Side::seen(first(this_line([b.to_n
 
 theorem drop_window<A>(xs: List<A>, from, n, k: ℕ): xs.window(from, n).drop(k) = xs.window(from + k, n) {
     have less: n - from - k = n - (from + k) := by omega;
-    rw(List::window, index_sub_is(n, from), drop_take(xs.drop(from), n - from, k), index_sub_is(n - from, k), drop_drop(xs, from, k), less, index_sub_is(n, from + k));
+    rw(List::window, drop_take(xs.drop(from), n - from, k), drop_drop(xs, from, k), less);
     Refl()
 }
 
@@ -273,7 +273,7 @@ theorem ahead_there(
     have size: Regex::byte_codes(text.drop(q)).len() = text.drop(q).len() :=
         len_map(text.drop(q), λ (b: u8) => b.to_nat());
     have inside := nth_some_below(_, _, _, letter);
-    rw(size, len_rest(text, q), len_window(xs, from, n, fits)) in inside;
+    rw(size, len_drop(text, q), len_window(xs, from, n, fits)) in inside;
     have within: from + (q + j) < n := by omega;
     have sum: from + (q + j) = from + q + j := by omega;
     have same: text.drop(q).get(j) = xs.get(from + q + j) := {
@@ -281,7 +281,7 @@ theorem ahead_there(
         rw(sum) in here;
         std::data::list::facts::nth_from(text, q, j).trans(here)
     };
-    have letter: map_option(λ (b: u8) => b.to_nat(), text.drop(q).get(j)) = Some(c) :=
+    have letter: text.drop(q).get(j).map(λ (b: u8) => b.to_nat()) = Some(c) :=
         nth_map(text.drop(q), λ (b: u8) => b.to_nat(), j).symm.trans(letter);
     rw(same) in letter;
     match found: xs.get(from + q + j) {
@@ -647,7 +647,7 @@ theorem FirstNear::no_line(
     } else {
         have none: n.to_nat() - from.to_nat() = 0 := by omega;
         have empty: xs.window(from.to_nat(), n.to_nat()) = [] :=
-            cong_fn(λ k => xs.drop(from.to_nat()).take(k), index_sub_is(n.to_nat(), from.to_nat()).trans(none)).trans(take_zero(_));
+            cong_fn(λ k => xs.drop(from.to_nat()).take(k), none).trans(take_zero(_));
         rw(empty);
         Refl()
     }

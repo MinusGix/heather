@@ -7,7 +7,6 @@ import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::skew;
-import std::data::list::facts::{ index_sub_is };
 import std::data::list::words;
 import std::tactic::ground;
 import self::table;
@@ -198,7 +197,7 @@ namespace Native {
             run_of(_) =>
                 λ v _ _ => carry(λ (n: ℕ) => n < pow(2, 64), _, _, items_long(_, _, _, _).symm, by omega),
             suffix(_) =>
-                λ v _ h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
+                λ v _ h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, len_drop(v.fst, _).symm, less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {
                 store_lanes(_) =>
                     λ v f h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, lanes_stored(v.fst, _, v.snd.snd.fst, f).symm, h.fst),

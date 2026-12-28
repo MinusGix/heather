@@ -90,3 +90,15 @@ theorem Loop::each_until_is_count<A, S, R>(body: A → S → Leaving<S, R>, resu
     rw(drop_zero(xs)) in h;
     h
 }
+
+theorem each_append<A, S>(body: A → S → S, xs, ys: List<A>, s: S):
+    Loop::each(body).run((xs ++ ys, s)) = Loop::each(body).run((ys, Loop::each(body).run((xs, s))))
+{
+    match xs {
+        [] => by rw(Loop::each_done(body, s)),
+        [a, ..rest] => {
+            rw(Loop::each_unfold(body, _, Refl(), a, rest ++ ys, s), Loop::each_unfold(body, _, Refl(), a, rest, s));
+            each_append(body, rest, ys, body(a, s))
+        },
+    }
+}

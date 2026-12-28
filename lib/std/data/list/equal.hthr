@@ -4,8 +4,7 @@ import std::core::condition;
 import std::core::equality;
 
 theorem same_lists<A>(inst d: DecEq<A>, xs, ys: List<A>): Reflects((xs = ys), List::eq_bit_by(d, xs, ys)) {
-    let same := List::eq_bit_by_reflects(d, xs, ys);
-    ⟨same.yes, λ no is => false_elim(same.no(no, is))⟩
+    List::eq_bit_by_reflects(d, xs, ys)
 }
 
 inst fn list_dec_eq<A>(inst d: DecEq<A>) → DecEq<List<A>> {

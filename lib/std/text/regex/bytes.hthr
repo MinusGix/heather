@@ -384,7 +384,7 @@ theorem place_of_key(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, there: ∃ c 
     let i := place_by(letters.map(key), λ k => k == key(b));
     have is := nth_map(letters, key, i).symm.trans(found);
     match letters.get(i) {
-        None => by ground(is, map_option),
+        None => by ground(is, Option::map),
         Some(c) => ⟨c, Refl(), Option::some_inj(is)⟩,
     }
 }

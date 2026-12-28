@@ -28,7 +28,7 @@ namespace BitLevels {
 
     theorem word_empty(n, i: ℕ): word(List::replicate(n, 0), i) = 0 {
         if inside: i < n {
-            map_eq(λ found => or_pad(found, 0), _, _, nth_replicate((0: u64), n, i, inside))
+            map_eq(λ found => Option::unwrap_or(found, 0), _, _, nth_replicate((0: u64), n, i, inside))
         } else {
             word_past(_, i, { rw(len_replicate(n, (0: u64))); by omega })
         }

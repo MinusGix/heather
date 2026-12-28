@@ -32,7 +32,7 @@ namespace Sha2 {
                 let back :=
                     cong_fn(λ (z: List<A>) => z.drop(size), split).trans(cong_fn((prefix ++ tail ++ ys).drop(), cut.symm).trans(window_drop_prefix(prefix, tail ++ ys)));
                 let remaining :=
-                    len_drop(xs, size).trans(cong_fn(λ (i: ℕ) => index_sub(i, size), length).trans(window_width(size, mul(size, k))));
+                    len_drop(xs, size).trans(cong_fn(λ (i: ℕ) => i - size, length).trans(window_width(size, mul(size, k))));
                 cong_cons((xs ++ ys).take(size), prefix, pieces(size, k, (xs ++ ys).drop(size)), pieces(size, k, tail), front, cong_fn(pieces<A>(size, k), back).trans(ih(tail, remaining)))
             },
         }

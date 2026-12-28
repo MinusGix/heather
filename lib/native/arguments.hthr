@@ -319,7 +319,7 @@ namespace Arguments {
         count_from(stack, k).to_nat() = arguments(from, stack).drop(n).len()
     {
         have all := counted(from, stack);
-        rw(len_drop(arguments(from, stack), n), std::data::list::facts::index_sub_is(arguments(from, stack).len(), n), count_from);
+        rw(len_drop(arguments(from, stack), n), count_from);
         if k < count(stack) { by omega } else { by omega }
     }
 
@@ -330,7 +330,7 @@ namespace Arguments {
     ): at(arguments(from, stack).drop(n), m, h) = text(from, stack, k + i) {
         let args := arguments(from, stack);
         have all := counted(from, stack);
-        have some := len_drop(args, n).trans(std::data::list::facts::index_sub_is(args.len(), n));
+        have some := len_drop(args, n);
         have inside: n + m < args.len() := by omega;
         have number: (k + i).to_nat() = n + m := by omega;
         at_of_nth(_, _, h, _, std::data::list::facts::nth_from(args, n, m).trans(read_index(args, n + m, inside).found.trans(map_eq(λ t => Some(t), _, _, each(from, stack, k + i, n + m, inside, number)))))

@@ -57,10 +57,7 @@ namespace SearchTable {
         have found :=
             next_line(t.right, t.start, t.first, text, BitVec::of_nat(text.len()), 0, fits(text, small), by omega, there);
         rw(length(text, small)) in found;
-        have whole: text.window(0, text.len()) = text := {
-            rw(List::window, index_sub_zero(text.len()), drop_zero(text));
-            take_len(text)
-        };
+        have whole: text.window(0, text.len()) = text := { rw(List::window, drop_zero(text)); take_len(text) };
         rw(whole) in found;
         found
     }

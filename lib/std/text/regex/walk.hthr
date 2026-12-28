@@ -5,7 +5,6 @@ import self::search;
 import self::utf8;
 import std::data::list::loop;
 import std::data::list::window;
-import std::data::list::facts::{ index_sub_is };
 import std::tactic::ground;
 
 // # The automaton
@@ -371,7 +370,7 @@ theorem window_next(
 ): xs.window(i, n) = [xs[i], ..xs.window(i + 1, n)] {
     have two: n - i = Succ(n - Succ(i)) := by omega;
     have next: i + 1 = Succ(i) := by omega;
-    rw(next, List::window, index_sub_is(n, i), index_sub_is(n, Succ(i)), two, drop_here(xs, i, there));
+    rw(next, List::window, two, drop_here(xs, i, there));
     Refl()
 }
 
@@ -386,7 +385,7 @@ theorem window_last(
         rw(std::data::list::facts::nth_from(xs, from, i - from), place);
         at_nth(xs, i, there)
     };
-    rw(List::window, index_sub_is(i + 1, from), index_sub_is(i, from), one);
+    rw(List::window, one);
     take_next(xs.drop(from), i - from, letter)
 }
 

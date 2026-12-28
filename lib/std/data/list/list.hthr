@@ -366,14 +366,7 @@ theorem count_eq_len_filter<A>(xs: List<A>, p: A → Bool): xs.count_if(p) = xs.
     }
 }
 
-fn map_option<A, B>(f: A → B, o: Option<A>) → Option<B> {
-    match o {
-        None => None,
-        Some(x) => Some(f(x)),
-    }
-}
-
-theorem nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = map_option(f, xs.get(i)) {
+theorem nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = xs.get(i).map(f) {
     match xs generalizing (i) {
         [] => Refl(),
         [x, ..t] with (ih) => match i {
@@ -384,7 +377,7 @@ theorem nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = map_o
 }
 
 theorem nth_map_some<A, B>(xs: List<A>, f: A → B, i: ℕ, x: A, h: xs.get(i) = Some(x)): xs.map(f).get(i) = Some(f(x)) {
-    nth_map(xs, f, i).trans(cong_fn(map_option(f), h))
+    nth_map(xs, f, i).trans(cong_fn(λ o => o.map(f), h))
 }
 
 theorem mem_map_inv<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, xs.map(f)) → ∃ a: A, Mem(a, xs) × (f(a) = b) {
@@ -747,14 +740,7 @@ theorem update_past<A>(xs: List<A>, i: ℕ, f: A → A): xs.len() <= i → xs.up
     }
 }
 
-fn or_pad<A>(o: Option<A>, d: A) → A {
-    match o {
-        None => d,
-        Some(x) => x,
-    }
-}
-
-theorem update_same<A>(xs: List<A>, d: A, i: ℕ): xs.update(i, λ (x: A) => or_pad(xs.get(i), d)) = xs {
+theorem update_same<A>(xs: List<A>, d: A, i: ℕ): xs.update(i, λ (x: A) => xs.get(i).unwrap_or(d)) = xs {
     match xs generalizing (i) {
         [] => Refl(),
         [x, ..t] with (ih) => match i {
@@ -765,7 +751,7 @@ theorem update_same<A>(xs: List<A>, d: A, i: ℕ): xs.update(i, λ (x: A) => or_
 }
 
 theorem update_other_same<A>(xs: List<A>, i, k: ℕ, b, d: A, ne: ¬(k = i)):
-    xs.update(i, λ (x: A) => b).update(k, λ (y: A) => or_pad(xs.get(k), d)) = xs.update(i, λ (x: A) => b)
+    xs.update(i, λ (x: A) => b).update(k, λ (y: A) => xs.get(k).unwrap_or(d)) = xs.update(i, λ (x: A) => b)
 {
     let ys := xs.update(i, λ (x: A) => b);
     rw(-nth_update_other(xs, i, λ (x: A) => b, k, ne));
@@ -1003,24 +989,7 @@ theorem List::nth_snoc_other<A>(xs: List<A>, x: A, i: ℕ): ¬(i = xs.len()) →
     }
 }
 
-// Prefixes and suffixes, with truncated subtraction on indices.
-fn index_sub(n, k: ℕ) → ℕ {
-    match n generalizing (k) {
-        0 => 0,
-        i + 1 with (ih) => match k {
-            0 => 1 + i,
-            j + 1 => ih(j),
-        },
-    }
-}
-
-theorem index_sub_zero(n: ℕ): index_sub(n, 0) = n {
-    match n {
-        0 => Refl(),
-        i + 1 => Refl(),
-    }
-}
-
+// Prefixes and suffixes.
 fn List::take<A>(xs: List<A>, n: ℕ) → List<A> {
     match xs generalizing (n) {
         [] => [],
@@ -1088,9 +1057,9 @@ theorem len_take<A>(xs: List<A>, n: ℕ): n <= xs.len() → xs.take(n).len() = n
     }
 }
 
-theorem len_drop<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = index_sub(xs.len(), n) {
+theorem len_drop<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
     match xs generalizing (n) {
-        [] => Refl(),
+        [] => by omega,
         [x, ..t] with (ih) => match n {
             0 => Refl(),
             i + 1 => ih(i),
@@ -1098,11 +1067,15 @@ theorem len_drop<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = index_sub(xs.len(),
     }
 }
 
-theorem drop_take<A>(xs: List<A>, n, k: ℕ): xs.take(n).drop(k) = xs.drop(k).take(index_sub(n, k)) {
+theorem drop_take<A>(xs: List<A>, n, k: ℕ): xs.take(n).drop(k) = xs.drop(k).take(n - k) {
     match xs generalizing (n, k) {
         [] => Refl(),
         [x, ..t] with (ih) => match n {
-            0 => take_zero([x, ..t].drop(k)),
+            0 => {
+                have z: 0 - k = 0 := by omega;
+                rw(z);
+                take_zero([x, ..t].drop(k))
+            },
             i + 1 => match k {
                 0 => Refl(),
                 j + 1 => ih(i, j),
@@ -1209,9 +1182,9 @@ theorem nth_append_r<A>(xs, ys: List<A>, i: ℕ): (xs ++ ys).get(xs.len() + i) =
     }
 }
 
-theorem nth_append_ge<A>(xs, ys: List<A>, i: ℕ): xs.len() <= i → (xs ++ ys).get(i) = ys.get(index_sub(i, xs.len())) {
+theorem nth_append_ge<A>(xs, ys: List<A>, i: ℕ): xs.len() <= i → (xs ++ ys).get(i) = ys.get(i - xs.len()) {
     match xs generalizing (i) {
-        [] => λ _ => cong_fn(List::get(ys), index_sub_zero(i)),
+        [] => λ _ => Refl(),
         [x, ..t] with (ih) => match i {
             0 => λ _ => false_elim(by omega),
             j + 1 => λ _ => ih(j, by omega),
@@ -1559,24 +1532,11 @@ theorem count_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).count_if(p) 
     }
 }
 
-struct DataReflects<P>(b: Bool) {
-    yes: b = true → P,
-    no: b = false → ¬P,
-}
-
 theorem force_true(b: Bool): ¬(b = false) → b = true {
     match b {
         true => λ _ => Refl(),
         false => λ h => false_elim(h(Refl())),
     }
-}
-
-theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): b = true ↔ P {
-    ⟨r.yes, λ p => force_true(b, λ e => r.no(e, p))⟩
-}
-
-theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): b = false ↔ ¬P {
-    ⟨r.no, λ q => Bool::eq_false_of_not_true(b, λ e => q(r.yes(e)))⟩
 }
 
 theorem bool_clash(b: Bool, f: b = false, t: b = true): False { impossible_ft(Eq::trans(f, t)) }
@@ -1593,34 +1553,33 @@ fn List::eq_bit_by<A>(d: DecEq<A>, xs, ys: List<A>) → Bool {
 
 theorem reflect_cons<A>(
     x, y: A, t, u: List<A>, a, b: Bool,
-    r: DataReflects<x = y>(a),
-    s: DataReflects<t = u>(b),
-): DataReflects<[x, ..t] = [y, ..u]>(Bool::and(a, b)) {
+    r: Reflects((x = y), a),
+    s: Reflects((t = u), b),
+): Reflects(([x, ..t] = [y, ..u]), Bool::and(a, b)) {
     match a generalizing (r) {
         true =>
-            DataReflects::mk(λ p => cong_cons(x, y, t, u, r.yes(Refl()), s.yes(p)), λ q e => s.no(q, cons_inj(x, y, t, u, e).snd)),
+            ⟨λ p => cong_cons(x, y, t, u, r.left(Refl()), s.left(p)), λ q e => s.right(q, cons_inj(x, y, t, u, e).snd)⟩,
         false =>
-            DataReflects::mk(impossible_ft<[x, ..t] = [y, ..u]>, λ _ e => r.no(Refl(), cons_inj(x, y, t, u, e).fst)),
+            ⟨impossible_ft<[x, ..t] = [y, ..u]>, λ _ e => r.right(Refl(), cons_inj(x, y, t, u, e).fst)⟩,
     }
 }
 
-theorem List::eq_bit_by_reflects<A>(d: DecEq<A>, xs, ys: List<A>): DataReflects<xs = ys>(List::eq_bit_by(d, xs, ys)) {
+theorem List::eq_bit_by_reflects<A>(d: DecEq<A>, xs, ys: List<A>): Reflects((xs = ys), List::eq_bit_by(d, xs, ys)) {
     match xs generalizing (ys) {
         [] => match ys {
-            [] => DataReflects::mk(λ _ => Refl(), λ e _ => impossible_ft(e)),
-            [y, ..u] => DataReflects::mk(impossible_ft<([]: List<A>) = [y, ..u]>, λ _ => nil_ne_cons(y, u)),
+            [] => ⟨λ _ => Refl(), λ e _ => impossible_ft(e)⟩,
+            [y, ..u] => ⟨impossible_ft<([]: List<A>) = [y, ..u]>, λ _ => nil_ne_cons(y, u)⟩,
         },
         [x, ..t] with (ih) => match ys {
-            [] => DataReflects::mk(impossible_ft<[x, ..t] = ([]: List<A>)>, λ _ => cons_ne_nil(x, t)),
+            [] => ⟨impossible_ft<[x, ..t] = ([]: List<A>)>, λ _ => cons_ne_nil(x, t)⟩,
             [y, ..u] =>
-                reflect_cons(x, y, t, u, d.eq_bit(x, y), List::eq_bit_by(d, t, u), DataReflects::mk(d.yes(x, y), d.no(x, y)), ih(u)),
+                reflect_cons(x, y, t, u, d.eq_bit(x, y), List::eq_bit_by(d, t, u), d.eq_reflects(x, y), ih(u)),
         },
     }
 }
 
 fn List::eq_dec_by<A>(d: DecEq<A>, xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
-    let r := List::eq_bit_by_reflects(d, xs, ys);
-    data_decide_bit(List::eq_bit_by(d, xs, ys), r.yes, r.no)
+    dec_of_reflects(List::eq_bit_by(d, xs, ys), List::eq_bit_by_reflects(d, xs, ys))
 }
 
 // Public list operations share the representations used by the lower-level
