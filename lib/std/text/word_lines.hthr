@@ -204,7 +204,7 @@ theorem no_newline({ t: Text }, none: any_newline(t) = false): ¬(Text::newline(
 // # As a search
 
 namespace WordLines {
-    theorem all_of({ a, b: ℕ }, same: a = b): a <= b { by omega }
+    priv theorem all_of({ a, b: ℕ }, same: a = b): a <= b { by omega }
 
     // It tries every place in one line after the other.
     fn plain(word, text: Text) → Option<(line: Text, rest: Text)> { first_line(λ line => line.contains(word), text) }

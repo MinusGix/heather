@@ -516,7 +516,7 @@ theorem line_has_is(
     }
 }
 
-theorem words_equal({ a, b: u64 }, same: a = b): a.eq_bit(b) = true {
+priv theorem words_equal({ a, b: u64 }, same: a = b): a.eq_bit(b) = true {
     match bit: a.eq_bit(b) {
         true => Refl(),
         false => false_elim(BitVec::ne_of_eq_bit(64, a, b, bit, same)),

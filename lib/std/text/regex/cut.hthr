@@ -160,12 +160,7 @@ namespace Pattern {
         p.from_here(Nothing).to_answer(sure).table(Answer::first_rows(p.starts()), p.key, p.first_letters())
     }
 
-    fn has_walk(p: Pattern) → Bool {
-        match p.found_walk() {
-            None => false,
-            Some(_) => true,
-        }
-    }
+    fn has_walk(p: Pattern) → Bool { p.found_walk().is_some() }
 
     fn walk(p: Pattern) → ByteTable { p.found_walk().unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
 

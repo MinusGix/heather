@@ -17,7 +17,7 @@ namespace LetterPairs {
 
     // Goes over the blocks without such a place.
     fn skip(xs: List<u8>, n: u64, f, g: u8 → Bool, gap, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
-        let mut i = from;
+        let mut i := from;
         while i.to_nat() + gap.to_nat() + 64 <= n.to_nat() && ! Lanes::any(may(xs, f, g, i, gap, by omega, by omega)) decreases n.to_nat() - i.to_nat() {
             i := i + 64;
         }
@@ -26,9 +26,9 @@ namespace LetterPairs {
 
     // The next such place, or one of the last 64, where it isn't tested.
     fn next(xs: List<u8>, n: u64, f, g: u8 → Bool, gap, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
-        let i = skip(xs, n, f, g, gap, from, fits);
+        let i := skip(xs, n, f, g, gap, from, fits);
         if there: i.to_nat() + gap.to_nat() + 64 <= n.to_nat() {
-            let found: u64 = Lanes::bits(may(xs, f, g, i, gap, by omega, by omega));
+            let found: u64 := Lanes::bits(may(xs, f, g, i, gap, by omega, by omega));
             i + found.ctz()
         } else {
             i

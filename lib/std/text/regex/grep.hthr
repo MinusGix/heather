@@ -77,7 +77,7 @@ namespace Pattern {
     fn or_newline(p: Pattern) → Pattern { Alt(Plain(Regex::Range(10, 10)), p) }
 
     // Its ranges and that of the newline, each once.
-    fn all_ranges(p: Pattern) → List<Regex::Span()> { one_of_each(λ r => r, p.or_newline().ranges()) }
+    fn all_ranges(p: Pattern) → List<Regex::Span> { one_of_each(λ r => r, p.or_newline().ranges()) }
 
     // The table has a column for each key.
     fn key(p: Pattern, c: ℕ) → ℕ { Regex::key(p.all_ranges(), c) }
@@ -92,12 +92,7 @@ namespace Pattern {
         p.in_line().search().table([None, Some(p.in_line().start)], p.key, p.first_letters())
     }
 
-    fn has_table(p: Pattern) → Bool {
-        match p.found_table() {
-            None => false,
-            Some(_) => true,
-        }
-    }
+    fn has_table(p: Pattern) → Bool { p.found_table().is_some() }
 
     fn table(p: Pattern) → ByteTable { p.found_table().unwrap_or(ByteTable { class: [], next: [], width: 0 }) }
 
@@ -214,7 +209,7 @@ namespace Pattern {
         like: p.or_newline().alike(c, e),
     ): (c = 10 ↔ e = 10) ∧ p.alike(c, e) {
         have ⟨ten, like⟩ := Bool::and_true_iff(_, _).mp(like);
-        have same: Regex::in_range(10, 10, c) = Regex::in_range(10, 10, e) := Regex::same_bit_iff(_, _).mp(ten);
+        have same: Regex::in_range(10, 10, c) = Regex::in_range(10, 10, e) := Bool::same_sound(_, _, ten);
         ⟨⟨λ ten => only_ten(by rw(-same, ten)), λ ten => only_ten(by rw(same, ten))⟩, like⟩
     }
 

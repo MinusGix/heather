@@ -3,15 +3,16 @@ import std::core::bool;
 import std::core::condition;
 import std::core::equality;
 import std::core::option;
+import std::core::relation::setoid;
 import std::tactic::ground;
 
 // The numbers that Unicode gives to characters. 0xd800 to 0xdfff are left out, since
 // UTF-16 uses them for something else.
-fn is_scalar(code: ℕ) → Bool { code < 0x110000 && ! (0xd800 <= code && code < 0xe000) }
+fn Char::is_scalar(code: ℕ) → Bool { code < 0x110000 && ! (0xd800 <= code && code < 0xe000) }
 
 struct Char {
     code: ℕ,
-    valid: ∥is_scalar(code)∥,
+    valid: ∥Char::is_scalar(code)∥,
 }
 
 namespace Char {
@@ -53,8 +54,8 @@ namespace Char {
     }
 }
 
-inst fn char_dec_eq → DecEq<Char> { DecEq::along(λ c => c.code, λ _ _ => Char::of_code) }
+inst fn Char::dec_eq → DecEq<Char> { DecEq::along(λ c => c.code, λ _ _ => Char::of_code) }
 
-class CharLiteral<A> {
-    ofChar: Char → A,
-}
+inst fn Char::setoid → Setoid<Char> { Setoid::eq }
+
+instance Exact<Char> { eq_of_same := λ _ _ h => h }

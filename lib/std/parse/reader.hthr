@@ -35,7 +35,7 @@ namespace Reader<T> {
     fn only_if(yes: Bool, f: T → Bool, x: T) → Bool { yes && f(x) }
 
     // No item is in both.
-    fn Apart(f, g: T → Bool) → Type { ∀ x: T, f(x) → g(x) → Empty }
+    fn Apart(f, g: T → Bool) → Type { ∀ x: T, f(x) → ¬g(x) }
 
     theorem starts_either({ f, g: T → Bool }, { u: List<T> }): u.starts(either_of(f, g)) ↔ u.starts(f) ∨ u.starts(g) {
         match u {
@@ -105,6 +105,41 @@ namespace Reader<T> {
             },
             reads: λ _ w x more h _ => { rw(h.left); Parser::one_reads(h.right, more) },
             only: Parser::one_only(expected),
+        }
+    }
+
+    // Not an `inst fn`: `Parser::one_of` unfolds to `Parser::recognize`, which would overlap `Reader::one`.
+    fn recognize<A>(
+        { pick: T → Option<A> },
+        { expected: String },
+    ) → Reader(Parser::recognize(pick, expected), λ x => pick(x).is_some(), nothing, false) {
+        Reader {
+            Word: λ w a => ∃ x: T, w = [x] ∧ pick(x) = Some(a),
+            Clear: Unit,
+            starts: λ w a ⟨x, same, picked⟩ => Inl(by ground(same, picked, List::starts, Option::is_some)),
+            stays: λ more no text begin here => {
+                have ⟨e, run, retry⟩ :=
+                    Parser::recognize_refuses(pick := pick, expected := expected, more := more, λ x _ same => match found: pick(x) {
+                        None => Refl(),
+                        Some(_) => false_elim(no(by rw(same, List::starts, found))),
+                    })(text, begin, here);
+                rw(run);
+                retry
+            },
+            reads: λ _ w a more ⟨x, same, picked⟩ _ => { rw(same); Parser::recognize_reads(picked, more) },
+            only: Parser::Sound::mono(Parser::recognize_sound(pick, expected), λ _ _ _ ⟨x, same, picked⟩ => ⟨[x], same, x, Refl(), picked⟩),
+        }
+    }
+
+    // Not an `inst fn`: extra `Reader` instances whose head unfolds to `Parser { run: ... }` blow synthesis fuel on large grammars.
+    fn fail<A>({ expected: String }) → Reader((Parser::fail(expected): Parser<T, A>), nothing, nothing, false) {
+        Reader {
+            Word: λ _ _ => Empty,
+            Clear: Unit,
+            starts: λ _ _ no => false_elim(no),
+            stays: λ _ _ _ _ _ => Refl(),
+            reads: λ _ _ _ _ no => false_elim(no),
+            only: λ _ _ => Triv,
         }
     }
 
@@ -613,46 +648,48 @@ namespace Parser<T> {
 //
 // The words of `many` are the steps of a relation between what is left before and after.
 
-// From what is left before a word of `W` to what is left after it.
-fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type {
-    λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a)
-}
-
-// As many steps as there are values.
-theorem each_steps<T, A>(
-    { W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>,
-    h: Parser::Each(W, word, values),
-): StarN(step(W), values.len())(word ++ after, after) {
-    match values {
-        [] => by ground(h, List::append),
-        [a, ..others] => {
-            have ⟨u, v, same, one, later⟩ := h;
-            ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
-        },
+namespace Parser::Each {
+    // From what is left before a word of `W` to what is left after it.
+    fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type {
+        λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a)
     }
-}
 
-theorem steps_each<T, A>(
-    { W: List<T> → A → Type }, n: ℕ, before, after: List<T>,
-    h: StarN(step(W), n)(before, after),
-): ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
-    match n {
-        0 => ⟨[], [], h, Refl()⟩,
-        k + 1 => {
-            have ⟨middle, ⟨u, a, same, one⟩, later⟩ := h;
-            have ⟨word, others, rest, each⟩ := steps_each(k, middle, after, later);
-            ⟨u ++ word, [a, ..others], by ground(same, rest, append_assoc), u, word, Refl(), one, each⟩
-        },
+    // As many steps as there are values.
+    theorem each_steps<T, A>(
+        { W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>,
+        h: Parser::Each(W, word, values),
+    ): StarN(step(W), values.len())(word ++ after, after) {
+        match values {
+            [] => by ground(h, List::append),
+            [a, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
+            },
+        }
     }
-}
 
-// `Each` is the library's `Star`, with the values that were met on the way.
-theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }):
-    Star(step(W))(before, after)
-        ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values)
-{
-    ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
-        rw(same);
-        ⟨values.len(), each_steps(word, values, after, h)⟩
-    }⟩
+    theorem steps_each<T, A>(
+        { W: List<T> → A → Type }, n: ℕ, before, after: List<T>,
+        h: StarN(step(W), n)(before, after),
+    ): ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
+        match n {
+            0 => ⟨[], [], h, Refl()⟩,
+            k + 1 => {
+                have ⟨middle, ⟨u, a, same, one⟩, later⟩ := h;
+                have ⟨word, others, rest, each⟩ := steps_each(k, middle, after, later);
+                ⟨u ++ word, [a, ..others], by ground(same, rest, append_assoc), u, word, Refl(), one, each⟩
+            },
+        }
+    }
+
+    // `Each` is the library's `Star`, with the values that were met on the way.
+    theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }):
+        Star(step(W))(before, after)
+            ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values)
+    {
+        ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
+            rw(same);
+            ⟨values.len(), each_steps(word, values, after, h)⟩
+        }⟩
+    }
 }

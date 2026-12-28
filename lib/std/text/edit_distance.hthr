@@ -14,8 +14,8 @@
 import std::word;
 import std::num;
 import std::num::facts;
+import std::core::equality;
 import std::data::list::list;
-import std::finite::compare;
 
 // One edit: put an item in, take one out, or change one.
 inductive Edit<A>(xs, ys: List<A>) {
@@ -139,7 +139,7 @@ namespace Edits<A> {
     }
 }
 
-namespace List<A: Compare> {
+namespace List<A: DecEq> {
     // Nothing for equal items, and one edit for others.
     fn price(x, y: A) → ℕ { if x = y { 0 } else { 1 } }
 

@@ -430,27 +430,12 @@ theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) 
 }
 
 namespace Regex {
-    fn same_bit(x, y: Bool) → Bool { x == y }
-
-    theorem same_bit_iff(x, y: Bool): same_bit(x, y) ↔ x = y {
-        match x {
-            true => match y {
-                true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
-                false => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
-            },
-            false => match y {
-                true => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
-                false => ⟨λ _ => Refl(), λ _ => Refl()⟩,
-            },
-        }
-    }
-
     fn in_range(lo, hi, c: ℕ) → Bool { lo <= c && c <= hi }
 
     // No range of `r` has one of them and not the other.
     fn alike(r: Regex, c, e: ℕ) → Bool {
         match r {
-            Range(lo, hi) => same_bit(in_range(lo, hi, c), in_range(lo, hi, e)),
+            Range(lo, hi) => in_range(lo, hi, c) == in_range(lo, hi, e),
             Seq(a, b) => a.alike(c, e) && b.alike(c, e),
             Alt(a, b) => a.alike(c, e) && b.alike(c, e),
             Star(s) => s.alike(c, e),
@@ -462,7 +447,7 @@ namespace Regex {
     theorem deriv_alike(r: Regex, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(c) = r.deriv_simp(e) {
         match r {
             Range(lo, hi) => λ h => {
-                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := same_bit_iff(_, _).mp(h);
+                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := Bool::same_sound(_, _, h);
                 by ground(same, in_range, deriv_simp)
             },
             Seq(_, _) with (f, g) => λ h => by ground(h, f, g, alike, deriv_simp),
@@ -501,7 +486,7 @@ namespace Regex {
     }
 
     // Its ranges of letters. Nothing else in it looks at a letter.
-    fn ranges(r: Regex) → List<Span()> {
+    fn ranges(r: Regex) → List<Span> {
         match r {
             Range(lo, hi) => [(lo, hi)],
             Seq(a, b) => a.ranges() ++ b.ranges(),
@@ -512,13 +497,13 @@ namespace Regex {
     }
 
     // Each of the ranges has both letters or none.
-    fn SameIn(ranges: List<Span()>, c, e: ℕ) → Sort {
+    fn SameIn(ranges: List<Span>, c, e: ℕ) → Sort {
         ∀ r ∈ ranges, in_range(r.fst, r.snd, c) = in_range(r.fst, r.snd, e)
     }
 
     theorem ranges_alike(r: Regex, { c, e: ℕ }): SameIn(r.ranges(), c, e) → r.alike(c, e) {
         match r {
-            Range(lo, hi) => λ same => same_bit_iff(_, _).mpr(same((lo, hi), Inl(Refl()))),
+            Range(lo, hi) => λ same => { rw(alike, same((lo, hi), Inl(Refl()))); Bool::same_self(_) },
             Seq(_, _) with (f, g) =>
                 λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
@@ -529,12 +514,9 @@ namespace Regex {
     }
 
     // Where a range starts, and where one is over.
-    fn ends(ranges: List<Span()>) → List<ℕ> { ranges.flat_map(λ r => [r.fst, r.snd + 1]) }
+    fn ends(ranges: List<Span>) → List<ℕ> { ranges.flat_map(λ r => [r.fst, r.snd + 1]) }
 
-    theorem ends_tell(
-        { ranges: List<Span()> }, { c, e: ℕ },
-        same: SameClass(ends(ranges), c, e),
-    ): SameIn(ranges, c, e) {
+    theorem ends_tell({ ranges: List<Span> }, { c, e: ℕ }, same: SameClass(ends(ranges), c, e)): SameIn(ranges, c, e) {
         λ r m => {
             have low := same(r.fst, List::mem_flat_map.mpr(⟨r, m, Inl(Refl())⟩));
             have high := same(r.snd + 1, List::mem_flat_map.mpr(⟨r, m, Inr(Inl(Refl()))⟩));
@@ -543,14 +525,14 @@ namespace Regex {
     }
 
     // Which of the ranges have the letter, as a number with a bit for each.
-    fn key(ranges: List<Span()>, c: ℕ) → ℕ {
+    fn key(ranges: List<Span>, c: ℕ) → ℕ {
         match ranges {
             [] => 0,
             [r, ..rest] => 2 * key(rest, c) + if in_range(r.fst, r.snd, c) { 1 } else { 0 },
         }
     }
 
-    theorem key_is({ ranges: List<Span()> }, { c, e: ℕ }): SameIn(ranges, c, e) → key(ranges, c) = key(ranges, e) {
+    theorem key_is({ ranges: List<Span> }, { c, e: ℕ }): SameIn(ranges, c, e) → key(ranges, c) = key(ranges, e) {
         match ranges {
             [] => λ _ => Refl(),
             [r, .._] with (ih) => λ same => {
@@ -562,7 +544,7 @@ namespace Regex {
         }
     }
 
-    theorem key_tells(ranges: List<Span()>, { c, e: ℕ }): key(ranges, c) = key(ranges, e) → SameIn(ranges, c, e) {
+    theorem key_tells(ranges: List<Span>, { c, e: ℕ }): key(ranges, c) = key(ranges, e) → SameIn(ranges, c, e) {
         match ranges {
             [] => λ _ _ m => match m {},
             [r, ..rest] with (ih) => λ same x m => {
@@ -711,7 +693,7 @@ namespace Pattern {
         }
     }
 
-    fn ranges(p: Pattern) → List<Regex::Span()> {
+    fn ranges(p: Pattern) → List<Regex::Span> {
         match p {
             Plain(r) => r.ranges(),
             At(_) => word_letters,

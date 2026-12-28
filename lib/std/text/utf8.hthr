@@ -67,7 +67,7 @@ namespace Utf8 {
 
     theorem read_scalar(b, c, d, e: u8, h: 0 < width(b, c, d, e)): Scalar(read(b, c, d, e)) { by bv_decide }
 
-    theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) {
+    priv theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) {
         cons_inj(x, y, xs, ys, h)
     }
 
@@ -160,7 +160,7 @@ namespace Utf8 {
         if low: word(c) < 0xd800 { Inl(low) } else if high: 0xe000 <= word(c) { Inr(⟨high, by omega⟩) } else { match gap(⟨by omega, by omega⟩) {} }
     }
 
-    theorem scalar_number(x: u32, h: Scalar(x)): is_scalar(x.to_nat()) {
+    theorem scalar_number(x: u32, h: Scalar(x)): Char::is_scalar(x.to_nat()) {
         match h {
             Inl(low) => Char::is_scalar_iff.mpr(⟨by omega, λ inside => by omega⟩),
             Inr(high) => {

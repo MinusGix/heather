@@ -8,7 +8,7 @@ import std::data::list::mem;
 import std::tactic::ground;
 
 // Some letters, as ranges. Both ends are in it.
-fn LetterSet → Type { List<Regex::Span()> }
+fn LetterSet → Type { List<Regex::Span> }
 
 namespace LetterSet {
     fn has(s: LetterSet, c: ℕ) → Bool { s.any(λ r => r.fst <= c && c <= r.snd) }

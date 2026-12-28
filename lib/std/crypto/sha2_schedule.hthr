@@ -58,7 +58,7 @@ namespace Sha2 {
 
 // # The standard's list has these words
 
-theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.rev().get(i) = xs.get(j) {
+priv theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.rev().get(i) = xs.get(j) {
     match xs {
         [] => λ i j h => false_elim(by omega),
         [x, ..rest] with (ih) => λ i j h => match j {

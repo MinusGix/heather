@@ -7,11 +7,11 @@ import std::data::bitvec::concat;
 import std::data::list::flatten;
 
 namespace Sha2 {
-    theorem bound_by_sum(n, x, y: ℕ, e: n = x + y): x <= n { by omega }
+    priv theorem bound_by_sum(n, x, y: ℕ, e: n = x + y): x <= n { by omega }
 
-    theorem positive_four: 0 < 4 { by omega }
+    priv theorem positive_four: 0 < 4 { by omega }
 
-    theorem positive_block: 0 < 64 { by omega }
+    priv theorem positive_block: 0 < 64 { by omega }
 
     theorem pieces_prefix<A>(
         size, n: ℕ, xs, ys: List<A>,
@@ -26,11 +26,11 @@ namespace Sha2 {
                 let tail := xs.drop(size);
                 let cut := len_take(xs, size, bound);
                 let split :=
-                    cong_fn(λ (z: List<A>) => z ++ ys, backwards(take_append_drop(xs, size))).trans(append_assoc(prefix, tail, ys));
+                    cong_fn(λ (z: List<A>) => z ++ ys, take_append_drop(xs, size).symm).trans(append_assoc(prefix, tail, ys));
                 let front :=
-                    cong_fn(λ (z: List<A>) => z.take(size), split).trans(cong_fn((prefix ++ tail ++ ys).take(), backwards(cut)).trans(take_append_len(prefix, tail ++ ys)));
+                    cong_fn(λ (z: List<A>) => z.take(size), split).trans(cong_fn((prefix ++ tail ++ ys).take(), cut.symm).trans(take_append_len(prefix, tail ++ ys)));
                 let back :=
-                    cong_fn(λ (z: List<A>) => z.drop(size), split).trans(cong_fn((prefix ++ tail ++ ys).drop(), backwards(cut)).trans(window_drop_prefix(prefix, tail ++ ys)));
+                    cong_fn(λ (z: List<A>) => z.drop(size), split).trans(cong_fn((prefix ++ tail ++ ys).drop(), cut.symm).trans(window_drop_prefix(prefix, tail ++ ys)));
                 let remaining :=
                     len_drop(xs, size).trans(cong_fn(λ (i: ℕ) => index_sub(i, size), length).trans(window_width(size, mul(size, k))));
                 cong_cons((xs ++ ys).take(size), prefix, pieces(size, k, (xs ++ ys).drop(size)), pieces(size, k, tail), front, cong_fn(pieces<A>(size, k), back).trans(ih(tail, remaining)))
@@ -42,9 +42,9 @@ namespace Sha2 {
         pieces(size, a + b, xs) = pieces(size, a, xs) ++ pieces(size, b, xs.drop(mul(size, a)))
     {
         match a generalizing (xs) {
-            0 => backwards(cong_fn(pieces<A>(size, b), cong_fn(xs.drop(), mul_zero(size)).trans(drop_zero(xs)))),
+            0 => cong_fn(pieces<A>(size, b), cong_fn(xs.drop(), mul_zero(size)).trans(drop_zero(xs))).symm,
             k + 1 with (ih) => {
-                let moved := drop_drop(xs, size, mul(size, k)).trans(cong_fn(xs.drop(), backwards(mul_succ(size, k))));
+                let moved := drop_drop(xs, size, mul(size, k)).trans(cong_fn(xs.drop(), mul_succ(size, k).symm));
                 cong_fn(λ (r: List<List<A>>) => [xs.take(size), ..r], ih(xs.drop(size)).trans(cong_fn(λ (d: List<A>) => pieces(size, k, xs.drop(size)) ++ pieces(size, b, d), moved)))
             },
         }
@@ -60,20 +60,20 @@ namespace Sha2 {
     theorem pieces_split<A>(size, a, b: ℕ, xs, ys: List<A>, e: xs.len() = mul(size, a)):
         pieces(size, a + b, xs ++ ys) = pieces(size, a, xs) ++ pieces(size, b, ys)
     {
-        let back := cong_fn((xs ++ ys).drop(), backwards(e)).trans(window_drop_prefix(xs, ys));
+        let back := cong_fn((xs ++ ys).drop(), e.symm).trans(window_drop_prefix(xs, ys));
         pieces_add(size, a, b, xs ++ ys).trans(cong_fn(λ (zs: List<List<A>>) => zs ++ pieces(size, b, (xs ++ ys).drop(mul(size, a))), pieces_prefix(size, a, xs, ys, e)).trans(cong_fn(λ (z: List<A>) => pieces(size, a, xs) ++ pieces(size, b, z), back)))
     }
 
     theorem pieces_head<A>(size, n: ℕ, xs, ys: List<A>, e: xs.len() = size):
         pieces(size, Succ(n), xs ++ ys) = [xs, ..pieces(size, n, ys)]
     {
-        let front := cong_fn((xs ++ ys).take(), backwards(e)).trans(take_append_len(xs, ys));
-        let back := cong_fn((xs ++ ys).drop(), backwards(e)).trans(window_drop_prefix(xs, ys));
+        let front := cong_fn((xs ++ ys).take(), e.symm).trans(take_append_len(xs, ys));
+        let back := cong_fn((xs ++ ys).drop(), e.symm).trans(window_drop_prefix(xs, ys));
         cong_cons((xs ++ ys).take(size), xs, pieces(size, n, (xs ++ ys).drop(size)), pieces(size, n, ys), front, cong_fn(pieces<A>(size, n), back))
     }
 
     theorem whole_count(n, d, k: ℕ, e: n = mul(d, k), pos: 0 < d): div(n, d) = k {
-        div_mod_unique(n, d, k, 0, plus_zero_right(mul(k, d)).trans(mul_comm(k, d).trans(backwards(e))), pos).left
+        div_mod_unique(n, d, k, 0, plus_zero_right(mul(k, d)).trans(mul_comm(k, d).trans(e.symm)), pos).left
     }
 
     fn word_of(piece: List<BitVec(8)>) → BitVec(32) { BitVec::of_nat(be_value(piece)) }
@@ -110,8 +110,8 @@ namespace Sha2 {
         pos: 0 < d,
     ): group(d, f, x ++ y) = group(d, f, x) ++ group(d, f, y) {
         let total :=
-            len_append(x, y).trans(cong_args(add, first, more).trans(backwards(mul_add_distr(d, a, b))));
-        group_count(d, f, x ++ y, a + b, total, pos).trans(cong_fn(λ (zs: List<List<A>>) => zs.map(f), pieces_split(d, a, b, x, y, first)).trans(map_append(pieces(d, a, x), pieces(d, b, y), f).trans(backwards(cong_args(List::append<B>, group_count(d, f, x, a, first, pos), group_count(d, f, y, b, more, pos))))))
+            len_append(x, y).trans(cong_args(add, first, more).trans(mul_add_distr(d, a, b).symm));
+        group_count(d, f, x ++ y, a + b, total, pos).trans(cong_fn(λ (zs: List<List<A>>) => zs.map(f), pieces_split(d, a, b, x, y, first)).trans(map_append(pieces(d, a, x), pieces(d, b, y), f).trans(cong_args(List::append<B>, group_count(d, f, x, a, first, pos), group_count(d, f, y, b, more, pos)).symm)))
     }
 
     theorem len_words(bytes: List<BitVec(8)>, m: ℕ, e: bytes.len() = mul(4, m)): sha256().words(bytes).len() = m {
@@ -137,7 +137,7 @@ namespace Sha2 {
         match bs {
             [] => Refl(),
             [x, ..t] with (ih) =>
-                len_append(x, t.flatten()).trans(cong_args(add, each.fst, ih(each.snd)).trans(backwards(mul_succ(64, t.len())))),
+                len_append(x, t.flatten()).trans(cong_args(add, each.fst, ih(each.snd)).trans(mul_succ(64, t.len()).symm)),
         }
     }
 
@@ -225,16 +225,16 @@ namespace Sha2Feed {
     ): fed(full, tail, room, b).message() = (full.flatten() ++ tail) ++ [b] {
         match room {
             0 =>
-                Sha2::chain(append_nil((full ++ [tail ++ [b]]).flatten()), Sha2::chain(List::flatten_snoc(full, tail ++ [b]), Sha2::backwards(append_assoc(full.flatten(), tail, [b])))),
-            k + 1 => Sha2::backwards(append_assoc(full.flatten(), tail, [b])),
+                append_nil((full ++ [tail ++ [b]]).flatten()).trans(List::flatten_snoc(full, tail ++ [b]).trans(append_assoc(full.flatten(), tail, [b]).symm)),
+            k + 1 => append_assoc(full.flatten(), tail, [b]).symm,
         }
     }
 
     theorem message_bytes(bs: List<BitVec(8)>, f: Sha2Feed): f.bytes(bs).message() = f.message() ++ bs {
         match bs generalizing (f) {
-            [] => Sha2::backwards(append_nil(f.message())),
+            [] => append_nil(f.message()).symm,
             [b, ..t] with (ih) =>
-                Sha2::chain(ih(f.byte(b)), Sha2::chain(cong_fn(λ (m: List<BitVec(8)>) => m ++ t, message_fed(f.full, f.tail, f.room, b)), append_assoc(f.message(), [b], t))),
+                ih(f.byte(b)).trans(cong_fn(λ (m: List<BitVec(8)>) => m ++ t, message_fed(f.full, f.tail, f.room, b)).trans(append_assoc(f.message(), [b], t))),
         }
     }
 }
@@ -287,7 +287,8 @@ namespace Sha2 {
 
     theorem len_ending(z, length: ℕ): ending(z, length).len() = z + 9 {
         let tail := be_bytes(mul(8, length), 8);
-        next_eq(len_append(zero_bytes(z), tail).trans(cong_args(add, len_zero_bytes(z), len_be_bytes(8, mul(8, length))))).trans(backwards(plus_succ(z, 8)))
+        have step: Succ(z + 8) = z + 9 := by omega;
+        next_eq(len_append(zero_bytes(z), tail).trans(cong_args(add, len_zero_bytes(z), len_be_bytes(8, mul(8, length))))).trans(step)
     }
 
     // For SHA-256 use count = zeros(sha256()) and n = 64*q + r.
@@ -301,9 +302,9 @@ namespace Sha2 {
 }
 
 namespace Sha2 {
-    theorem completed_block(size, n, z, q, d: ℕ, e: n + z = q + size, p: d + z = size): q + d = n { by omega }
+    priv theorem completed_block(size, n, z, q, d: ℕ, e: n + z = q + size, p: d + z = size): q + d = n { by omega }
 
-    theorem exact_block(size, n, z, q: ℕ, e: n + z = q + size, p: z <= 0): n = size + q { by omega }
+    priv theorem exact_block(size, n, z, q: ℕ, e: n + z = q + size, p: z <= 0): n = size + q { by omega }
 
     theorem block_padding(
         size, n, q, z: ℕ,
@@ -327,17 +328,17 @@ namespace Sha2 {
         }
     }
 
-    theorem short_bound(r: ℕ, short: r < 56): r <= 55 { by omega }
+    priv theorem short_bound(r: ℕ, short: r < 56): r <= 55 { by omega }
 
-    theorem short_padding(n, r, z: ℕ, e: z + r = 55): n + r + 1 + 8 + z = n + 64 { by omega }
+    priv theorem short_padding(n, r, z: ℕ, e: z + r = 55): n + r + 1 + 8 + z = n + 64 { by omega }
 
-    theorem short_fit(r, z: ℕ, e: z + r = 55): z < 64 { by omega }
+    priv theorem short_fit(r, z: ℕ, e: z + r = 55): z < 64 { by omega }
 
-    theorem long_bound(r: ℕ, below: r < 64): r <= 119 { by omega }
+    priv theorem long_bound(r: ℕ, below: r < 64): r <= 119 { by omega }
 
-    theorem long_padding(n, r, z: ℕ, e: z + r = 119): n + r + 1 + 8 + z = 64 + n + 64 { by omega }
+    priv theorem long_padding(n, r, z: ℕ, e: z + r = 119): n + r + 1 + 8 + z = 64 + n + 64 { by omega }
 
-    theorem long_fit(r, z: ℕ, e: z + r = 119, long: 56 <= r): z < 64 { by omega }
+    priv theorem long_fit(r, z: ℕ, e: z + r = 119, long: 56 <= r): z < 64 { by omega }
 
     theorem zeros_short(q, r: ℕ, short: r < 56): padding(mul(64, q) + r + 1 + 8, 64) = sub(55, r) {
         let e := sub_add_cancel(r, 55, short_bound(r, short));
@@ -361,13 +362,13 @@ namespace Sha2 {
         len_append(bs.flatten(), t).trans(cong_fn(λ (n: ℕ) => n + t.len(), len_flatten(bs, each)))
     }
 
-    theorem short_size(r, z: ℕ, e: z + r = 55): r + (z + 9) = 64 { by omega }
+    priv theorem short_size(r, z: ℕ, e: z + r = 55): r + (z + 9) = 64 { by omega }
 
-    theorem long_size(r, z: ℕ, e: z + r = 63): r + Succ(z) = 64 { by omega }
+    priv theorem long_size(r, z: ℕ, e: z + r = 63): r + Succ(z) = 64 { by omega }
 
-    theorem tail_bound(r: ℕ, below: r < 64): r <= 63 { by omega }
+    priv theorem tail_bound(r: ℕ, below: r < 64): r <= 63 { by omega }
 
-    theorem split_size(r, z, a: ℕ, e: z + r = 119, f: a + r = 63): z = a + 56 { by omega }
+    priv theorem split_size(r, z, a: ℕ, e: z + r = 119, f: a + r = 63): z = a + 56 { by omega }
 
     theorem short_last(t: List<BitVec(8)>, n: ℕ, short: t.len() < 56): (t ++ ending(sub(55, t.len()), n)).len() = 64 {
         let z := sub(55, t.len());
@@ -400,14 +401,14 @@ namespace Sha2 {
     theorem finish_one(bs: List<List<BitVec(8)>>, t, s: List<BitVec(8)>):
         (bs.flatten() ++ t) ++ s = (bs ++ [t ++ s]).flatten()
     {
-        append_assoc(bs.flatten(), t, s).trans(backwards(List::flatten_snoc(bs, t ++ s)))
+        append_assoc(bs.flatten(), t, s).trans(List::flatten_snoc(bs, t ++ s).symm)
     }
 
     theorem finish_two(
         bs: List<List<BitVec(8)>>, t, s, a, b: List<BitVec(8)>,
         cut: s = a ++ b,
     ): (bs.flatten() ++ t) ++ s = ((bs ++ [t ++ a]) ++ [b]).flatten() {
-        cong_fn((bs.flatten() ++ t).append(), cut).trans(backwards(append_assoc(bs.flatten() ++ t, a, b)).trans(cong_fn(λ (xs: List<BitVec(8)>) => xs ++ b, finish_one(bs, t, a)).trans(backwards(List::flatten_snoc(bs ++ [t ++ a], b)))))
+        cong_fn((bs.flatten() ++ t).append(), cut).trans(append_assoc(bs.flatten() ++ t, a, b).symm.trans(cong_fn(λ (xs: List<BitVec(8)>) => xs ++ b, finish_one(bs, t, a)).trans(List::flatten_snoc(bs ++ [t ++ a], b).symm)))
     }
 }
 
@@ -499,9 +500,9 @@ namespace Sha2 {
 
     theorem words_spelled(
         p: Sha2, ws: List<BitVec(p.width())>,
-        pos: 0 < p.word_bytes(),
-    ): p.words(spelled(p.word_bytes(), ws)) = ws {
-        let k := p.word_bytes();
+        pos: 0 < p.bytes_per_word,
+    ): p.words(spelled(p.bytes_per_word, ws)) = ws {
+        let k := p.bytes_per_word;
         group_count(k, parse_piece(k), spelled(k, ws), ws.len(), len_spelled(k, ws), pos).trans(pieces_spelled(k, ws))
     }
 }
@@ -649,9 +650,9 @@ namespace Sha2Feed {
 
     theorem valid_empty(): empty().Valid() { (Triv, plus_zero_right(63)) }
 
-    theorem flush_size(n: ℕ, e: n + 0 = 63): n + 1 = 64 { by omega }
+    priv theorem flush_size(n: ℕ, e: n + 0 = 63): n + 1 = 64 { by omega }
 
-    theorem more_space(n, r: ℕ, e: n + Succ(r) = 63): n + 1 + r = 63 { by omega }
+    priv theorem more_space(n, r: ℕ, e: n + Succ(r) = 63): n + 1 + r = 63 { by omega }
 
     theorem valid_fed(
         full: List<List<BitVec(8)>>, tail: List<BitVec(8)>, room: ℕ, b: BitVec(8),
@@ -684,7 +685,7 @@ namespace Sha2Feed {
 
     theorem message_empty(bs: List<BitVec(8)>): empty().bytes(bs).message() = bs { message_bytes(bs, empty()) }
 
-    theorem below(n, r: ℕ, e: n + r = 63): n < 64 { by omega }
+    priv theorem below(n, r: ℕ, e: n + r = 63): n < 64 { by omega }
 
     theorem tail_lt(f: Sha2Feed, ok: f.Valid()): f.tail.len() < 64 { below(f.tail.len(), f.room, ok.snd) }
 
@@ -702,7 +703,7 @@ namespace Sha2 {
 }
 
 namespace Sha2 {
-    theorem pad_size(n, z, footer: ℕ): n + Succ(z + footer) = n + 1 + footer + z { by omega }
+    priv theorem pad_size(n, z, footer: ℕ): n + Succ(z + footer) = n + 1 + footer + z { by omega }
 
     theorem len_pad(p: Sha2, m: List<BitVec(8)>):
         p.pad(m).len() = round_up(m.len() + 1 + p.length_bytes(), p.block_bytes())
@@ -742,7 +743,7 @@ namespace Sha2Feed {
     theorem message_append(f: Sha2Feed, xs, ys: List<BitVec(8)>):
         f.bytes(xs).bytes(ys).message() = f.message() ++ xs ++ ys
     {
-        Sha2::chain(cong_fn(message, Sha2::backwards(bytes_append(f, xs, ys))), message_bytes(xs ++ ys, f))
+        cong_fn(message, bytes_append(f, xs, ys).symm).trans(message_bytes(xs ++ ys, f))
     }
 
     theorem finish_append(
@@ -762,12 +763,12 @@ namespace Sha2Feed {
     {
         match chunks generalizing (f) {
             [] => Refl(),
-            [x, ..t] with (ih) => Sha2::chain(bytes_append(f, x, t.flatten()), ih(f.bytes(x))),
+            [x, ..t] with (ih) => bytes_append(f, x, t.flatten()).trans(ih(f.bytes(x))),
         }
     }
 
     theorem message_chunks(chunks: List<List<BitVec(8)>>): chunks.foldl(bytes, empty()).message() = chunks.flatten() {
-        Sha2::chain(cong_fn(message, Sha2::backwards(bytes_flatten(chunks, empty()))), message_empty(chunks.flatten()))
+        cong_fn(message, bytes_flatten(chunks, empty()).symm).trans(message_empty(chunks.flatten()))
     }
 
     theorem digest_chunks(

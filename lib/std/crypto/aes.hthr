@@ -375,7 +375,7 @@ namespace Aes {
 
     fn field → CommRing<u8> { Poly2::ring(0x1b) }
 
-    theorem turn<K: CommRing>(a, b, c: K): c * (a * b) ≈ (a * c) * b { by ring }
+    priv theorem turn<K: CommRing>(a, b, c: K): c * (a * b) ≈ (a * c) * b { by ring }
 
     theorem times_inverse: ∀ b: u8, times(b, inverse(b)) = (if b.eq_bit(0) { 0 } else { 1 }) { each_byte(Refl()) }
 
@@ -387,9 +387,9 @@ namespace Aes {
         }
     }
 
-    theorem two_orders<K: CommRing>(b, p: K): (p * b) * (p * b) ≈ p * (p * (b * b)) { by ring }
+    priv theorem two_orders<K: CommRing>(b, p: K): (p * b) * (p * b) ≈ p * (p * (b * b)) { by ring }
 
-    theorem later_square<K: CommRing>(p, u, v: K): (p * u) * v ≈ (p * v) * u { by ring }
+    priv theorem later_square<K: CommRing>(p, u, v: K): (p * u) * v ≈ (p * v) * u { by ring }
 
     // Before round `k` the product is `by_squares(b, k)`, and times `b^2` it is the square of the square.
     fn Squares(b: u8, k: ℕ, square, product: u8) → Sort {
@@ -478,7 +478,7 @@ namespace Aes {
     }
 
     // One byte of a product of three matrices. It is `(4.8)` twice, in any ring.
-    theorem regroup<K: CommRing>(a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3: K):
+    priv theorem regroup<K: CommRing>(a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3: K):
         a0 * (b0 * c0 + b3 * c1 + b2 * c2 + b1 * c3) + a3 * (b1 * c0 + b0 * c1 + b3 * c2 + b2 * c3) + a2 * (b2 * c0 + b1 * c1 + b0 * c2 + b3 * c3) + a1 * (b3 * c0 + b2 * c1 + b1 * c2 + b0 * c3)
         ≈ (a0 * b0 + a3 * b1 + a2 * b2 + a1 * b3) * c0 + (a3 * b0 + a2 * b1 + a1 * b2 + a0 * b3) * c1 + (a2 * b0 + a1 * b1 + a0 * b2 + a3 * b3) * c2 + (a1 * b0 + a0 * b1 + a3 * b2 + a2 * b3) * c3
     {
@@ -492,7 +492,7 @@ namespace Aes {
         Word::ext(row(a.a0, a.a1, a.a2, a.a3), row(a.a1, a.a2, a.a3, a.a0), row(a.a2, a.a3, a.a0, a.a1), row(a.a3, a.a0, a.a1, a.a2))
     }
 
-    theorem units<K: CommRing>(x, y, z, w: K):
+    priv theorem units<K: CommRing>(x, y, z, w: K):
         (1 * x + 0 * y + 0 * z + 0 * w ≈ x)
             ∧ (0 * x + 1 * y + 0 * z + 0 * w ≈ y)
             ∧ (0 * x + 0 * y + 1 * z + 0 * w ≈ z)
@@ -587,7 +587,7 @@ namespace Aes {
 
     // # The processor's order
 
-    theorem distribute<K: CommRing>(a, b, c, d, x, y, z, w, x', y', z', w': K):
+    priv theorem distribute<K: CommRing>(a, b, c, d, x, y, z, w, x', y', z', w': K):
         a * (x + x') + b * (y + y') + c * (z + z') + d * (w + w') ≈ (a * x + b * y + c * z + d * w) + (a * x' + b * y' + c * z' + d * w')
     {
         by ring

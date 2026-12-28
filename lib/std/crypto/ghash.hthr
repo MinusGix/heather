@@ -286,7 +286,7 @@ namespace Gcm {
 
     fn folded(a: BitVec(128)) → BitVec(128) { swapped(a) ⊕ carryless(half(a, 0), folding) }
 
-    theorem fold_sum<K: CommRing>(x, c, low, high: K):
+    priv theorem fold_sum<K: CommRing>(x, c, low, high: K):
         x * ((high + x * low) + low * c) ≈ (x * x + x * c) * low + x * high
     {
         by ring
@@ -309,13 +309,13 @@ namespace Gcm {
         high ⊕ folded(middle ⊕ folded(low))
     }
 
-    theorem split_high<K: CommRing>(x, h, f: K): (x * x) * (h + f) ≈ (x * x) * h + x * (x * f) { by ring }
+    priv theorem split_high<K: CommRing>(x, h, f: K): (x * x) * (h + f) ≈ (x * x) * h + x * (x * f) { by ring }
 
-    theorem split_middle<K: CommRing>(x, h, m, f: K): (x * x) * h + x * (m + f) ≈ ((x * x) * h + x * m) + x * f {
+    priv theorem split_middle<K: CommRing>(x, h, m, f: K): (x * x) * h + x * (m + f) ≈ ((x * x) * h + x * m) + x * f {
         by ring
     }
 
-    theorem gather<K: CommRing>(x, a0, a1, k0, k1: K):
+    priv theorem gather<K: CommRing>(x, a0, a1, k0, k1: K):
         ((x * x) * (a1 * k1) + x * (a1 * k0 + a0 * k1)) + a0 * k0 ≈ (a0 + x * a1) * (k0 + x * k1)
     {
         by ring

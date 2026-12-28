@@ -33,9 +33,9 @@ namespace Sha256 {
         by bv_decide
     }
 
-    theorem ch(x, y, z: Bits(32)): Words::selectBits(x, y, z) = x.ch(y, z) { by bv_decide }
+    theorem ch(x, y, z: Bits(32)): Words::selectBits(x, y, z) = Sha2::ch(x, y, z) { by bv_decide }
 
-    theorem maj(x, y, z: Bits(32)): Words::majority(x, y, z) = x.maj(y, z) { by bv_decide }
+    theorem maj(x, y, z: Bits(32)): Words::majority(x, y, z) = Sha2::maj(x, y, z) { by bv_decide }
 
     fn plain({ w: ℕ }, s: HashState(w)) → Sha2State(w) { Sha2State::mk(s.a, s.b, s.c, s.d, s.e, s.f, s.g, s.h) }
 

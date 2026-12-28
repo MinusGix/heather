@@ -94,7 +94,7 @@ struct SameBut(k, n: ℕ, s, t: Text) {
 
 theorem SameBut::itself(k, n: ℕ, t: Text): SameBut(k, n, t, t) { SameBut::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()) }
 
-theorem same_texts(s: Text): ∀ t: Text, (∀ j: ℕ, s.get(j) = t.get(j)) → s = t {
+priv theorem same_texts(s: Text): ∀ t: Text, (∀ j: ℕ, s.get(j) = t.get(j)) → s = t {
     match s {
         [] => λ t all => match t {
             [] => Refl(),

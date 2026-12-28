@@ -13,13 +13,6 @@ import std::data::bitvec::core;
 import std::data::bitvec::rotate;
 import std::data::list::list;
 
-// §4.1.2, §4.1.3
-namespace BitVec {
-    fn ch({ n: ℕ }, x, y, z: BitVec(n)) → BitVec(n) { x.band(y).bxor(x.complement().band(z)) }
-
-    fn maj({ n: ℕ }, x, y, z: BitVec(n)) → BitVec(n) { x.band(y).bxor(x.band(z)).bxor(y.band(z)) }
-}
-
 struct Sha2Counts {
     first: ℕ,
     second: ℕ,
@@ -68,18 +61,38 @@ namespace Sha2State {
     fn turn({ n: ℕ }, s: Sha2State(n), t1, t2: BitVec(n)) → Sha2State(n) {
         Sha2State::mk(t1.add(t2), s.a, s.b, s.c, s.d.add(t1), s.e, s.f, s.g)
     }
+
+    theorem ext(
+        { n: ℕ }, { s, t: Sha2State(n) },
+        a: s.a = t.a,
+        b: s.b = t.b,
+        c: s.c = t.c,
+        d: s.d = t.d,
+        e: s.e = t.e,
+        f: s.f = t.f,
+        g: s.g = t.g,
+        h: s.h = t.h,
+    ): s = t {
+        match (s, t) {
+            (Sha2State::mk(..), Sha2State::mk(..)) =>
+                eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(cong_fn(Sha2State::mk, a), b), c), d), e), f), g), h),
+        }
+    }
 }
 
 namespace Sha2 {
+    // §4.1.2, §4.1.3
+    fn ch({ n: ℕ }, x, y, z: BitVec(n)) → BitVec(n) { x.band(y).bxor(x.complement().band(z)) }
+
+    fn maj({ n: ℕ }, x, y, z: BitVec(n)) → BitVec(n) { x.band(y).bxor(x.band(z)).bxor(y.band(z)) }
+
     fn width(p: Sha2) → ℕ { mul(p.bytes_per_word, 8) }
 
     fn rounds(p: Sha2) → ℕ { p.k.len() }
 
-    fn word_bytes(p: Sha2) → ℕ { p.bytes_per_word }
+    fn block_bytes(p: Sha2) → ℕ { mul(16, p.bytes_per_word) }
 
-    fn block_bytes(p: Sha2) → ℕ { mul(16, p.word_bytes()) }
-
-    fn length_bytes(p: Sha2) → ℕ { mul(2, p.word_bytes()) }
+    fn length_bytes(p: Sha2) → ℕ { mul(2, p.bytes_per_word) }
 
     fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::of_nat(or_pad(values.get(i), 0)) }
 
@@ -90,10 +103,10 @@ namespace Sha2 {
     // §6.2.2 step 3
     fn t1(p: Sha2, s: Sha2State(p.width()), k, w: BitVec(p.width())) → BitVec(p.width()) {
         let u := s.h.add(p.big1.big(s.e));
-        u.add(s.e.ch(s.f, s.g)).add(k).add(w)
+        u.add(ch(s.e, s.f, s.g)).add(k).add(w)
     }
 
-    fn t2(p: Sha2, s: Sha2State(p.width())) → BitVec(p.width()) { p.big0.big(s.a).add(s.a.maj(s.b, s.c)) }
+    fn t2(p: Sha2, s: Sha2State(p.width())) → BitVec(p.width()) { p.big0.big(s.a).add(maj(s.a, s.b, s.c)) }
 
     fn round(p: Sha2, s: Sha2State(p.width()), k, w: BitVec(p.width())) → Sha2State(p.width()) {
         s.turn(p.t1(s, k, w), p.t2(s))
@@ -165,7 +178,7 @@ namespace Sha2 {
     }
 
     fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(p.width())> {
-        pieces(p.word_bytes(), div(bytes.len(), p.word_bytes()), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
+        pieces(p.bytes_per_word, div(bytes.len(), p.bytes_per_word), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
     }
 
     fn blocks(p: Sha2, message: List<BitVec(8)>) → List<List<BitVec(p.width())>> {
@@ -185,7 +198,7 @@ namespace Sha2 {
     }
 
     fn spell(p: Sha2, h: Sha2State(p.width())) → List<BitVec(8)> {
-        h.words().take(p.output).foldr(λ (w: BitVec(p.width()), rest: List<BitVec(8)>) => spell_word(p.word_bytes(), w) ++ rest, Nil<BitVec(8)>)
+        h.words().take(p.output).foldr(λ (w: BitVec(p.width()), rest: List<BitVec(8)>) => spell_word(p.bytes_per_word, w) ++ rest, Nil<BitVec(8)>)
     }
 
     fn digest(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> { p.spell(p.hash(message)) }
@@ -224,19 +237,13 @@ namespace Sha2 {
     }
 
     // Composition of proofs of individual stages, without normalizing a full block.
-    theorem chain<A>(implicit x: A, implicit y: A, implicit z: A, a: x = y, b: y = z): x = z { a.trans(b) }
-
-    theorem backwards<A>(implicit x: A, implicit y: A, a: x = y): y = x { a }
-
-    theorem plus_succ(x, y: ℕ): x + Succ(y) = Succ(x + y) { by omega }
-
     theorem extend_add(p: Sha2, first: ℕ, window: List<BitVec(p.width())>, second: ℕ):
         p.extend(first + second, window) = p.extend(second, p.extend(first, window))
     {
         match second {
             0 => cong_fn(λ (i: ℕ) => p.extend(i, window), plus_zero_right(first)),
             k + 1 with (ih) =>
-                chain(cong_fn(λ (i: ℕ) => p.extend(i, window), plus_succ(first, k)), cong_fn(p.push(), ih)),
+                cong_fn(λ (i: ℕ) => p.extend(i, window), (by omega: first + Succ(k) = Succ(first + k))).trans(cong_fn(p.push(), ih)),
         }
     }
 
@@ -246,7 +253,7 @@ namespace Sha2 {
         match second {
             0 => cong_fn(λ (i: ℕ) => iterate(f, from, i, s), plus_zero_right(first)),
             k + 1 with (ih) =>
-                chain(cong_fn(λ (i: ℕ) => iterate(f, from, i, s), plus_succ(first, k)), cong_args(f, backwards(add_assoc(from, first, k)), ih)),
+                cong_fn(λ (i: ℕ) => iterate(f, from, i, s), (by omega: first + Succ(k) = Succ(first + k))).trans(cong_args(f, add_assoc(from, first, k).symm, ih)),
         }
     }
 
@@ -268,8 +275,7 @@ namespace Sha2 {
     {
         match m {
             0 => cong_fn(λ (i: ℕ) => f(i, s), plus_zero_right(from)),
-            k + 1 with (ih) =>
-                cong_args(f, plus_succ(from, k), ih),
+            k + 1 with (ih) => cong_args(f, (by omega: from + Succ(k) = Succ(from + k)), ih),
         }
     }
 
@@ -284,7 +290,7 @@ namespace Sha2 {
         one: p.extend(first, initial) = middle,
         two: p.extend(second, middle) = final,
     ): p.extend(first + second, initial) = final {
-        chain(extend_add(p, first, initial, second), chain(cong_fn(p.extend(second), one), two))
+        extend_add(p, first, initial, second).trans(cong_fn(p.extend(second), one).trans(two))
     }
 
     theorem run_then(
@@ -292,7 +298,7 @@ namespace Sha2 {
         one: p.run(ws, from, first, s) = middle,
         two: p.run(ws, from + first, second, middle) = final,
     ): p.run(ws, from, first + second, s) = final {
-        chain(run_add(p, ws, from, first, s, second), chain(cong_fn(p.run(ws, from + first, second), one), two))
+        run_add(p, ws, from, first, s, second).trans(cong_fn(p.run(ws, from + first, second), one).trans(two))
     }
 
     theorem schedule_of(
@@ -300,7 +306,7 @@ namespace Sha2 {
         more: sub(p.rounds(), 16) = count,
         extended: p.extend(count, block.rev()) = window,
     ): p.schedule(block) = window.rev() {
-        cong_fn(List::rev<BitVec(p.width())>, chain(cong_fn(λ (i: ℕ) => p.extend(i, block.rev()), more), extended))
+        cong_fn(List::rev<BitVec(p.width())>, cong_fn(λ (i: ℕ) => p.extend(i, block.rev()), more).trans(extended))
     }
 
     theorem compress_of(
@@ -309,7 +315,7 @@ namespace Sha2 {
         many: p.rounds() = count,
         ran: p.run(ws, 0, count, h) = final,
     ): p.compress(h, block) = h.plus(final) {
-        cong_fn(λ (t: Sha2State(p.width())) => h.plus(t), chain(cong_fn(λ (w: List<BitVec(p.width())>) => p.run(w, 0, p.rounds(), h), scheduled), chain(cong_fn(λ (i: ℕ) => p.run(ws, 0, i, h), many), ran)))
+        cong_fn(λ (t: Sha2State(p.width())) => h.plus(t), cong_fn(λ (w: List<BitVec(p.width())>) => p.run(w, 0, p.rounds(), h), scheduled).trans(cong_fn(λ (i: ℕ) => p.run(ws, 0, i, h), many).trans(ran)))
     }
 
     theorem hash_of_block(
@@ -317,7 +323,7 @@ namespace Sha2 {
         one: p.blocks(message) = [block],
         compressed: p.compress(p.start(), block) = final,
     ): p.hash(message) = final {
-        chain(cong_fn(λ (bs: List<List<BitVec(p.width())>>) => bs.foldl(p.compress(), p.start()), one), compressed)
+        cong_fn(λ (bs: List<List<BitVec(p.width())>>) => bs.foldl(p.compress(), p.start()), one).trans(compressed)
     }
 
     theorem digest_of(
