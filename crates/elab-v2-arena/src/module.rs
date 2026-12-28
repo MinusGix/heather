@@ -1131,7 +1131,7 @@ impl Module {
                         message: format!(
                             "`{}` relies on unfolding an `interface fn`, which is opaque outside this module",
                             self.title(ast, root),
-                        ).into(),
+                        ),
                         ..Error::from("")
                     })
                 })?;
@@ -1192,7 +1192,7 @@ impl Module {
                     "public declaration `{}` exposes private type `{}`",
                     self.global_name(id),
                     self.global_name(priv_ty),
-                ).into(),
+                ),
                 ..Error::from("")
             }))
         };

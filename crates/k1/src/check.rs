@@ -1,5 +1,7 @@
 use super::*;
 
+type HeadCall = (u32, Vec<L>, Vec<Expr>);
+
 // Avoid unfolding shared terms and freshly allocated monomorphic atoms.
 // Never use recursive Expr equality on untrusted terms.
 fn same_atom(a: &Expr, b: &Expr) -> bool {
@@ -309,7 +311,7 @@ impl Checker<'_> {
         }
         Ok(todo.is_empty())
     }
-    fn head_call(&mut self, mut e: Expr) -> Result<Option<(u32, Vec<L>, Vec<Expr>)>> {
+    fn head_call(&mut self, mut e: Expr) -> Result<Option<HeadCall>> {
         let mut args = vec![];
         loop {
             self.f.tick()?;
@@ -325,7 +327,7 @@ impl Checker<'_> {
             }
         }
     }
-    fn as_made(&mut self, mut e: Expr, want_ctor: Option<u32>) -> Result<Option<(u32, Vec<L>, Vec<Expr>)>> {
+    fn as_made(&mut self, mut e: Expr, want_ctor: Option<u32>) -> Result<Option<HeadCall>> {
         self.f.enter()?;
         let r = (|| loop {
             let Some((id, ls, args)) = self.head_call(e)? else { return Ok(None) };
@@ -427,7 +429,7 @@ impl Checker<'_> {
         }
         let (mut l, mut r) = (a.clone(), b.clone());
         let (mut p, mut q) = (self.head_call(l.clone())?, self.head_call(r.clone())?);
-        let (mut seen_l, mut seen_r): (Vec<(u32, Vec<L>, Vec<Expr>)>, Vec<(u32, Vec<L>, Vec<Expr>)>) = (vec![], vec![]);
+        let (mut seen_l, mut seen_r): (Vec<HeadCall>, Vec<HeadCall>) = (vec![], vec![]);
         let (mut direct_l, mut direct_r) = (false, false);
         let (mut stuck_l, mut stuck_r) = (false, false);
         let (mut changed_l, mut changed_r) = (false, false);
