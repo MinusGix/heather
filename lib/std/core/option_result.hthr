@@ -278,6 +278,23 @@ theorem Option::or_assoc<A>(a, b, c: Option<A>): a.or(b).or(c) = a.or(b.or(c)) {
     }
 }
 
+theorem Option::none_of_or<A>({ o, other: Option<A> }, h: o.or(other) = None): o = None ∧ other = None {
+    match o {
+        None => ⟨Refl(), h⟩,
+        Some(v) => Option::none_ne_some(v, h.symm, _),
+    }
+}
+
+theorem Option::some_of_or<A>(
+    { o, other: Option<A> }, { v: A },
+    h: o.or(other) = Some(v),
+): o = Some(v) ∨ o = None ∧ other = Some(v) {
+    match o {
+        None => Inr(⟨Refl(), h⟩),
+        Some(_) => Inl(h),
+    }
+}
+
 theorem Option::zip_none_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }):
     Option::zip(oa, ob) = None ↔ oa = None ∨ ob = None
 {

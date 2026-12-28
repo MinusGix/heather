@@ -497,7 +497,7 @@ namespace Native {
             by_test_is(_, _, _, _, λ _ => Refl(), λ h => shr_past(x, k, not_below(n, k, h)))
         }
 
-        theorem nothing_left(n, k: ℕ, h: n <= k): rotation_rest(n, k) = 0 { by omega }
+        theorem nothing_left(n, k: ℕ, h: n <= k): n - k = 0 { by omega }
 
         // A turn by the width or more leaves the word as it is.
         theorem ror_past({ n: ℕ }, x: BitVec(n), k: ℕ, h: n <= k): x.rotr(k) = x {

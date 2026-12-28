@@ -1,8 +1,6 @@
 import self::div;
 import self::resize;
 
-fn trunc_extra(m, n: ℕ) → ℕ { sub(m, n) }
-
 namespace BitVec {
     theorem low_bits_repeat_bit(n: ℕ, b: Bool, m: ℕ): truncate(n, m, repeat_bit(b)) = repeat_bit(b, n := n) {
         match n {
@@ -12,7 +10,7 @@ namespace BitVec {
     }
 
     theorem resize_all_ones(n, m: ℕ, fits: n <= m): all_ones(n := m).resize(n) = all_ones {
-        let k := trunc_extra(m, n);
+        let k := m - n;
         J(λ (v: ℕ, h: n + k = v) => all_ones(n := v).resize(n) = all_ones, resize_truncate(n, k, all_ones).trans(low_bits_repeat_bit(n, true, k)), le_add(n, m, fits))
     }
 

@@ -83,20 +83,20 @@ namespace BitVec {
     theorem udiv_by_reciprocal(
         { n: ℕ }, a, d: BitVec(n), m, k: ℕ,
         pos: 0 < d.to_nat(),
-        low: bv_limit(k) <= word_product(m, d.to_nat()),
+        low: bv_limit(k) <= m * d.to_nat(),
         close: Reciprocal::close(a.to_nat(), d.to_nat(), m, k),
     ): a.udiv(d) = of_nat(Reciprocal::shift(a.to_nat(), m, k)) {
         let q := a.udiv(d);
         let t := Reciprocal::shift(a.to_nat(), m, k);
         let e :=
-            shr_eq_div(word_product(a.to_nat(), m), k).trans(Reciprocal::by_mul(a.to_nat(), d.to_nat(), m, bv_limit(k), pos, low, close));
+            shr_eq_div(a.to_nat() * m, k).trans(Reciprocal::by_mul(a.to_nat(), d.to_nat(), m, bv_limit(k), pos, low, close));
         Eq::trans(of_nat_to_nat(q), map_eq(λ (v: ℕ) => of_nat(v, n := n), q.to_nat(), t, to_nat_udiv(a, d, pos).trans((e).symm)))
     }
 
     theorem urem_by_reciprocal(
         { n: ℕ }, a, d: BitVec(n), m, k: ℕ,
         pos: 0 < d.to_nat(),
-        low: bv_limit(k) <= word_product(m, d.to_nat()),
+        low: bv_limit(k) <= m * d.to_nat(),
         close: Reciprocal::close(a.to_nat(), d.to_nat(), m, k),
     ): a.urem(d) = a.sub(d.mul(of_nat(Reciprocal::shift(a.to_nat(), m, k)))) {
         let q := of_nat(Reciprocal::shift(a.to_nat(), m, k), n := n);

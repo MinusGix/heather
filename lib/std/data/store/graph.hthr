@@ -17,7 +17,7 @@ struct GraphNode {
     next: List<Key>,
 }
 
-fn Graph() → Sort { Store<GraphNode> }
+fn Graph → Sort { Store<GraphNode> }
 
 fn bumped(n: GraphNode) → GraphNode { GraphNode::mk(Succ(n.value), n.next) }
 

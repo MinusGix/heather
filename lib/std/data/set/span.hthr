@@ -92,8 +92,6 @@ fn Span::minus_spans(ss, ts: List<Span>) → List<Span> {
 
 fn SpanSet::minus as ∖(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::minus_spans(a.spans, b.spans)) }
 
-fn SpanSet::diff(a, b: SpanSet) → SpanSet { a.minus(b) }
-
 fn SpanSet::is_empty(a: SpanSet) → Bool { a.spans.all(λ (s: Span) => leb(s.len, 0)) }
 
 fn SpanSet::within(a, b: SpanSet) → Bool { a.minus(b).is_empty() }
@@ -108,49 +106,49 @@ theorem Span::union_has(a, b: SpanSet, x: ℕ): a.union(b).has(x) = Bool::or(a.h
 
 fn Span::union_law → SetUnion<SpanSet, ℕ>(SpanSet::has, SpanSet::union) { SetUnion::mk(Span::union_has) }
 
-theorem Span::cut_middle:
+priv theorem Span::cut_middle:
     SpanSet::of(Span::mk(1, 5)).minus(SpanSet::of(Span::mk(2, 2))) = SpanSet::mk([Span::mk(1, 1), Span::mk(4, 2)])
 {
     Refl()
 }
 
-theorem Span::adjacent: SpanSet::of(Span::mk(2, 3)).disjoint(SpanSet::of(Span::mk(5, 1))) { Refl() }
+priv theorem Span::adjacent: SpanSet::of(Span::mk(2, 3)).disjoint(SpanSet::of(Span::mk(5, 1))) { Refl() }
 
-theorem Span::overlap: SpanSet::of(Span::mk(2, 3)).disjoint(SpanSet::of(Span::mk(4, 2))) = false { Refl() }
+priv theorem Span::overlap: SpanSet::of(Span::mk(2, 3)).disjoint(SpanSet::of(Span::mk(4, 2))) = false { Refl() }
 
-theorem Span::union_covers:
+priv theorem Span::union_covers:
     SpanSet::of(Span::mk(1, 4)).within(SpanSet::of(Span::mk(1, 2)).union(SpanSet::of(Span::mk(3, 2))))
 {
     Refl()
 }
 
 // Translate the executable half-open test to arithmetic bounds.
-theorem Span::both_parts(a, b: Bool): Bool::and(a, b) → (a = true) × (b = true) {
+priv theorem Span::both_parts(a, b: Bool): Bool::and(a, b) → (a = true) × (b = true) {
     match a {
         false => λ (h: false = true) => impossible_ft(h),
         true => λ (h: b = true) => (Refl(), h),
     }
 }
 
-theorem Span::both_intro(a, b: Bool, p: a = true, q: b = true): Bool::and(a, b) { by rw(p, q) }
+priv theorem Span::both_intro(a, b: Bool, p: a = true, q: b = true): Bool::and(a, b) { by rw(p, q) }
 
-theorem Span::either_parts(a, b: Bool): Bool::or(a, b) → a = true ∨ b = true {
+priv theorem Span::either_parts(a, b: Bool): Bool::or(a, b) → a = true ∨ b = true {
     match a {
         true => λ (h: true = true) => Inl(h),
         false => λ (h: b = true) => Inr(h),
     }
 }
 
-theorem Span::either_l(a, b: Bool, p: a = true): Bool::or(a, b) { by rw(p) }
+priv theorem Span::either_l(a, b: Bool, p: a = true): Bool::or(a, b) { by rw(p) }
 
-theorem Span::either_r(a, b: Bool): b = true → Bool::or(a, b) {
+priv theorem Span::either_r(a, b: Bool): b = true → Bool::or(a, b) {
     match a {
         true => λ (p: b = true) => Refl(),
         false => λ (p: b = true) => p,
     }
 }
 
-theorem Span::bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
+priv theorem Span::bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
     match a {
         true => λ (p: true = true → b = true, q: b = true → true = true) => p(Refl()),
         false => match b {
@@ -172,15 +170,15 @@ theorem Span::has_high(s: Span, x: ℕ, h: s.has(x)): x < s.end() {
     le_of_leb(Succ(x), s.end(), Span::both_parts(leb(s.base, x), leb(Succ(x), s.end()), h).snd)
 }
 
-theorem Span::pos_of_bounds(a, n, x: ℕ, lo: a <= x, hi: x < a + n): 0 < n { by omega }
+priv theorem Span::pos_of_bounds(a, n, x: ℕ, lo: a <= x, hi: x < a + n): 0 < n { by omega }
 
-theorem Span::end_pos(a, n: ℕ, p: 0 < n): a < a + n { by omega }
+priv theorem Span::end_pos(a, n: ℕ, p: 0 < n): a < a + n { by omega }
 
-theorem Span::last_low(a, n, l: ℕ, p: 0 < n, eq: l + 1 = a + n): a <= l { by omega }
+priv theorem Span::last_low(a, n, l: ℕ, p: 0 < n, eq: l + 1 = a + n): a <= l { by omega }
 
-theorem Span::last_high(e, l: ℕ, eq: l + 1 = e): l < e { by omega }
+priv theorem Span::last_high(e, l: ℕ, eq: l + 1 = e): l < e { by omega }
 
-theorem Span::bound(e, l, b: ℕ, eq: l + 1 = e, h: l < b): e <= b { by omega }
+priv theorem Span::bound(e, l, b: ℕ, eq: l + 1 = e, h: l < b): e <= b { by omega }
 
 theorem Span::nonempty(s: Span, x: ℕ, h: s.has(x)): 0 < s.len {
     let lo := s.has_low(x, h);

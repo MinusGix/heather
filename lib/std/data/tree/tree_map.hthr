@@ -177,14 +177,7 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
 
 // # The entry with the smallest key
 
-fn List::first<A>(xs: List<A>) → Option<A> {
-    match xs {
-        [] => None,
-        [x, .._] => Some(x),
-    }
-}
-
-theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (xs ++ [x, ..ys]).first() = xs.first().or(Some(x)) {
+theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (xs ++ [x, ..ys]).head() = xs.head().or(Some(x)) {
     match xs {
         [] => Refl(),
         [_, .._] => Refl(),
@@ -198,7 +191,7 @@ fn Tree::first<K, V, M>(t: Tree<K, V, M>) → Option<K × V> {
     }
 }
 
-theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.entries().first() {
+theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.entries().head() {
     match t {
         leaf => Refl(),
         node(_, _, l, k, v, r) with (left, _) => {
@@ -208,7 +201,7 @@ theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.
     }
 }
 
-theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = [] {
+theorem List::first_none<A>({ xs: List<A> }, none: xs.head() = None): xs = [] {
     match xs {
         [] => Refl(),
         [x, .._] => Option::none_ne_some(x, none, _),
@@ -218,7 +211,7 @@ theorem List::first_none<A>({ xs: List<A> }, none: xs.first() = None): xs = [] {
 theorem List::first_entry<K: Compare, V>(
     xs: List<K × V>, { k: K }, { v: V },
     h: InOrder(xs),
-    first: xs.first() = Some((k, v)),
+    first: xs.head() = Some((k, v)),
 ): xs.lookup(k) = Some(v) ∧ (∀ a: K, ∀ w: V, xs.lookup(a) = Some(w) → k <= a) {
     match xs {
         [] => Option::none_ne_some((k, v), first, _),
@@ -239,7 +232,7 @@ theorem List::first_entry<K: Compare, V>(
 namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     fn first(m: SummaryMap<K, V, M>) → Option<K × V> { m.tree.first() }
 
-    theorem first_entry(m: SummaryMap<K, V, M>): m.first() = m.entries().first() { Tree::first_eq(m.tree) }
+    theorem first_entry(m: SummaryMap<K, V, M>): m.first() = m.entries().head() { Tree::first_eq(m.tree) }
 
     theorem first_none({ m: SummaryMap<K, V, M> }, none: m.first() = None, a: K): m.get(a) = None {
         rw(first_entry(m)) in none;

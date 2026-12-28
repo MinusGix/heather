@@ -68,21 +68,17 @@ fn SparseSet::remove(s: SparseSet, x: ℕ) → SparseSet {
 }
 
 namespace SparseSet {
-    theorem and_false_r(b: Bool): (b && false) = false { Bool::and_false_r(b) }
-
     theorem clear_absent(s: SparseSet, x: ℕ): s.clear().has(x) = false {
         have h := Bool::and_false_r(leb(Succ(x), s.cap));
         by rw(h)
     }
-
-    theorem zero_bound(n: ℕ): 0 <= n { by omega }
 
     theorem uninit_valid(
         cap: ℕ, d, p: List<ℕ>,
         hd: d.len() = cap,
         hp: p.len() = cap,
     ): SparseValid(from_uninit(cap, d, p)) {
-        SparseValid::mk(hd, hp, zero_bound(cap), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)))
+        SparseValid::mk(hd, hp, by omega, λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)))
     }
 
     theorem empty_valid(cap: ℕ): SparseValid(empty(cap)) {

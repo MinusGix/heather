@@ -8,7 +8,8 @@
 //
 // A search looks at the word once: it clears the bits that don't count, and then counts
 // the zeros at one end.
-import std::word;
+import std::core::option;
+import std::num::operators;
 import std::num::facts;
 import std::core::condition;
 import self::bits;

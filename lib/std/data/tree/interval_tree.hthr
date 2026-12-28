@@ -51,6 +51,8 @@ namespace Interval {
 
 inst fn Interval::setoid → Setoid<Interval> { Setoid::eq }
 
+instance Exact<Interval> { eq_of_same := λ _ _ h => h }
+
 inst fn Interval::order → Order<Interval> { Order::along(λ i => (i.lo, i.hi), ends_injective, λ _ _ h => h) }
 
 inst fn Interval::compare → Compare<Interval> { Compare::along(λ i => (i.lo, i.hi), ends_injective, λ _ _ h => h) }

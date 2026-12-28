@@ -177,8 +177,6 @@ fn EDecision::spec<Op, R, D>(
     }
 }
 
-theorem EGraph::identity<A>(a: A): a = a { Refl() }
-
 theorem EDecision::compare_cost_spec<Op, R, D>(
     b: EGraph<Op, R>, guards: List<UfEdge<D>>, x, y: EChoice<Op>,
     safe: b.guards_hold(guards),
@@ -189,7 +187,7 @@ theorem EDecision::compare_cost_spec<Op, R, D>(
 {
     match cheap {
         true =>
-            λ (h: leb(Succ(y.cost), x.cost)) => (b.identity, (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
+            λ (h: leb(Succ(y.cost), x.cost)) => (Refl(), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
         false =>
             λ (h: leb(Succ(y.cost), x.cost) = false) => (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).no(h)), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())),
     }
@@ -214,7 +212,7 @@ theorem EDecision::judge_spec<Op, R, D>(
     match hit {
         None =>
             λ (p: b.violated(guards) = None<UfEdge<D>>) => EDecision::compare_terms_spec(b, guards, old, next, b.clear_guards(guards, p)),
-        Some(h) => λ (p: b.violated(guards) = Some(h)) => (b.identity, b.violated_sound(guards, h, p)),
+        Some(h) => λ (p: b.violated(guards) = Some(h)) => (Refl(), b.violated_sound(guards, h, p)),
     }
 }
 

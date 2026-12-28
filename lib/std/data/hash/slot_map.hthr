@@ -257,7 +257,7 @@ theorem SlotMap::chain<A>(implicit a: A, implicit b: A, implicit c: A, h: a = b,
 theorem back<A>(implicit a: A, implicit b: A, h: a = b): b = a { h }
 
 theorem no_vacant<A>(g, j: ℕ, v: A, p: Vacant<A>(g) = Occupied(j, v)): Empty {
-    no_index(0, J(λ (n: ℕ, h: 1 = n) => 1 <= n, same_limit(1), cong_fn(occupancy<A>, back(p))))
+    no_index(0, J(λ (n: ℕ, h: 1 = n) => 1 <= n, le_refl(1), cong_fn(occupancy<A>, back(p))))
 }
 
 theorem entry_unique<A>(
@@ -294,7 +294,7 @@ theorem SlotMap::not_has_clear<A>(s: SlotMap<A>, k: SlotKey, h: s.clear().Has(k)
     let w := mem_map_inv(s.entries, clear_entry<A>, e, nth_mem(s.clear().entries, k.idx, e, h.proof));
     let z :=
         SlotMap::chain(back(cong_fn(λ (a: SlotEntry<A>) => occupancy(a) + 0, w.proof.snd)), clear_zero(w.witness, 0));
-    generation_clash(0, 1, same_limit(1), back(z))
+    generation_clash(0, 1, le_refl(1), back(z))
 }
 
 theorem gen_older(a, b, c: ℕ, p: a < b, h: b <= c): a < c { by omega }
@@ -303,7 +303,7 @@ theorem gen_next(a: ℕ): a <= Succ(a) { by omega }
 
 theorem clear_mono<A>(e: SlotEntry<A>): e.gen() <= clear_entry(e).gen() {
     match e {
-        Vacant(g) => same_limit(g),
+        Vacant(g) => le_refl(g),
         Occupied(g, v) => gen_next(g),
     }
 }
@@ -342,7 +342,7 @@ theorem retired_read<A>(s: SlotMap<A>, k: SlotKey, h: s.Has(k)):
 }
 
 theorem SlotMap::remove_makes_stale<A>(s: SlotMap<A>, k: SlotKey, h: s.Has(k)): s.remove(k).Stale(k) {
-    ⟨Vacant<A>(Succ(k.generation)), (retired_read(s, k, h), same_limit(Succ(k.generation)))⟩
+    ⟨Vacant<A>(Succ(k.generation)), (retired_read(s, k, h), le_refl(Succ(k.generation)))⟩
 }
 
 theorem data_choose_self<A>(b: Bool, x: A): Bool::select(b, x, x) = x {
@@ -687,7 +687,7 @@ fn SlotMap::alloc_go<A>(
             let e := Occupied(0, v);
             let xs := s.entries ++ [e];
             let i := s.entries.len();
-            PoolStep::mk(SlotMap::mk(xs), SlotKey::mk(i, 0), [], (Triv, (λ (j: ℕ, m: Empty) => false_elim(m), SlotMap::chain(next_eq(h.snd.snd), back(count_occ_snoc_occ(s.entries, 0, v))))), Allocation::mk(Inl(nth_past_none(s.entries, i, same_limit(i))), nth_snoc_here(s.entries, e), nth_snoc_other(s.entries, e)))
+            PoolStep::mk(SlotMap::mk(xs), SlotKey::mk(i, 0), [], (Triv, (λ (j: ℕ, m: Empty) => false_elim(m), SlotMap::chain(next_eq(h.snd.snd), back(count_occ_snoc_occ(s.entries, 0, v))))), Allocation::mk(Inl(nth_past_none(s.entries, i, le_refl(i))), nth_snoc_here(s.entries, e), nth_snoc_other(s.entries, e)))
         },
         [i, ..t] => {
             let w := h.snd.fst(i, mem_head(i, t));

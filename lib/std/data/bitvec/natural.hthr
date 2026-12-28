@@ -5,7 +5,6 @@ import self::resize;
 import self::div;
 import self::facts;
 import self::signed;
-import std::core;
 import std::num::nat;
 import std::num::facts;
 import std::num::natural;

@@ -1,4 +1,5 @@
 import self::list_setoid;
+import self::finite;
 
 fn ImageWitness<A, B>(xs: List<A>, f: A → B, b: B) → Sort { ∃ a: A, Mem(a, xs) × (f(a) = b) }
 
@@ -20,9 +21,9 @@ theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A �
     λ (b: B) => Iff::mk(mem_image_transport(xs, ys, f, h, b), mem_image_transport(ys, xs, f, same_members_sym(xs, ys, h), b))
 }
 
-fn set_image<A>(f: A → A, xs: List<A>) → List<A> { xs.map(f) }
-
-fn list_operations<A> → SetOperations<List<A>, A> { SetOperations::mk([], set_image<A>, Mem<A>, λ (x: A) => [x]) }
+fn list_operations<A> → SetOperations<List<A>, A> {
+    SetOperations::mk([], λ (f: A → A, xs: List<A>) => xs.map(f), Mem<A>, λ (x: A) => [x])
+}
 
 theorem set_singleton_iff<A>(a, b: A): Mem(a, [b]) ↔ a = b {
     ⟨

@@ -2,7 +2,6 @@
 import std::core::condition;
 import std::data::list::sum;
 import std::data::map::key::{ Keyed };
-import std::data::hash::smaller;
 import self::ctrl;
 import self::probe;
 

@@ -22,9 +22,9 @@ struct SetElement<S, A>(member: A → S → Sort, collection: S) {
     belongs: member(value, collection),
 }
 
-theorem set_or_comm<P, Q>: P ∨ Q ↔ Q ∨ P { ⟨or_swap<P, Q>, or_swap<Q, P>⟩ }
+priv theorem set_or_comm<P, Q>: P ∨ Q ↔ Q ∨ P { ⟨or_swap<P, Q>, or_swap<Q, P>⟩ }
 
-theorem set_or_idem<P>: P ∨ P ↔ P {
+priv theorem set_or_idem<P>: P ∨ P ↔ P {
     ⟨
         λ (h: P ∨ P) => match h {
             Inl(p) => p,
@@ -34,7 +34,7 @@ theorem set_or_idem<P>: P ∨ P ↔ P {
     ⟩
 }
 
-theorem set_or_assoc<P, Q, R>: (P ∨ Q) ∨ R ↔ P ∨ Q ∨ R {
+priv theorem set_or_assoc<P, Q, R>: (P ∨ Q) ∨ R ↔ P ∨ Q ∨ R {
     ⟨
         λ (h: (P ∨ Q) ∨ R) => match h {
             Inl(pq) => match pq {

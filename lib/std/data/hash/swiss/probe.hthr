@@ -1,7 +1,6 @@
 // Probe permutations, scan specifications, and insertion search for Swiss tables.
 import std::core::condition;
 import std::data::list::sum;
-import std::data::hash::smaller;
 import self::ctrl;
 
 // Hashing and the probe permutation are parameters of the physical model.

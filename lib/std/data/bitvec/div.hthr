@@ -114,8 +114,6 @@ namespace BitVec {
     }
 }
 
-fn word_product(x, y: ℕ) → ℕ { mul(x, y) }
-
 theorem word_succ_value(x, y, d: ℕ, h: x + 1 = d, p: Succ(y) = d): x = y { by omega }
 
 theorem word_ones_value(x, n: ℕ, h: x + 1 = pow(2, n), p: Succ(ones(n)) = pow(2, n)): x = ones(n) {
@@ -124,7 +122,7 @@ theorem word_ones_value(x, n: ℕ, h: x + 1 = pow(2, n), p: Succ(ones(n)) = pow(
 
 namespace BitVec {
     theorem udiv_urem_to_nat({ n: ℕ }, a, d: BitVec(n)):
-        a.to_nat() = word_product(a.udiv(d).to_nat(), d.to_nat()) + a.urem(d).to_nat()
+        a.to_nat() = a.udiv(d).to_nat() * d.to_nat() + a.urem(d).to_nat()
     {
         udivrem_spec(a, d).left.symm
     }
@@ -459,9 +457,9 @@ namespace BitVec {
     }
 
     theorem udiv_urem_value({ n: ℕ }, a, d: BitVec(n), c: ℕ, value: d.to_nat() = c):
-        a.to_nat() = word_product(a.udiv(d).to_nat(), c) + a.urem(d).to_nat()
+        a.to_nat() = a.udiv(d).to_nat() * c + a.urem(d).to_nat()
     {
-        udiv_urem_to_nat(a, d).trans(cong_fn(λ (v: ℕ) => word_product(a.udiv(d).to_nat(), v) + a.urem(d).to_nat(), value))
+        udiv_urem_to_nat(a, d).trans(cong_fn(λ (v: ℕ) => a.udiv(d).to_nat() * v + a.urem(d).to_nat(), value))
     }
 
     theorem to_nat_urem_lt_value(
@@ -475,8 +473,8 @@ namespace BitVec {
     theorem to_nat_udiv_mul_le_value(
         { n: ℕ }, a, d: BitVec(n), c: ℕ,
         value: d.to_nat() = c,
-    ): word_product(a.udiv(d).to_nat(), c) <= a.to_nat() {
-        let t := word_product(a.udiv(d).to_nat(), c);
+    ): a.udiv(d).to_nat() * c <= a.to_nat() {
+        let t := a.udiv(d).to_nat() * c;
         let r := a.urem(d).to_nat();
         le_cast(t, t, t + r, a.to_nat(), Refl(), udiv_urem_value(a, d, c, value).symm, le_add_l(t, r))
     }
@@ -485,8 +483,8 @@ namespace BitVec {
         { n: ℕ }, a, d: BitVec(n), c: ℕ,
         value: d.to_nat() = c,
         pos: 0 < c,
-    ): a.to_nat() < word_product(a.udiv(d).to_nat(), c) + c {
-        word_remainder_upper(a.to_nat(), word_product(a.udiv(d).to_nat(), c), a.urem(d).to_nat(), c, udiv_urem_value(a, d, c, value), to_nat_urem_lt_value(a, d, c, value, pos))
+    ): a.to_nat() < a.udiv(d).to_nat() * c + c {
+        word_remainder_upper(a.to_nat(), a.udiv(d).to_nat() * c, a.urem(d).to_nat(), c, udiv_urem_value(a, d, c, value), to_nat_urem_lt_value(a, d, c, value, pos))
     }
 
     theorem snoc_false_to_nat({ n: ℕ }, x: BitVec(n)): x.snoc(false).to_nat() = x.to_nat() {

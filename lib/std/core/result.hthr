@@ -70,6 +70,25 @@ theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B):
     Refl()
 }
 
+theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y {
+    cong_fn(λ r => r.fold(λ v => v, λ _ => x), h)
+}
+
+theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y {
+    cong_fn(λ r => r.fold(λ _ => x, λ e => e), h)
+}
+
+theorem Result::ok_ne_err<A, E>({ x: A }, { e: E }, h: Ok<A, E>(x) = Err(e)): Empty {
+    J(
+        λ (r: Result<A, E>, _: Ok<A, E>(x) = r) => match r {
+            Ok(_) => Unit,
+            Err(_) => Empty,
+        },
+        Triv,
+        h,
+    )
+}
+
 inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::bind(r, f)) }
 
 inst fn pointed_result<E>() → Pointed(λ A => Result<A, E>) { Pointed::mk(λ A x => Ok<A, E>(x)) }

@@ -1,7 +1,6 @@
 // What a sign does to a word of any width: `neg`, `sign_bit`, `Bool::select`, `magnitude`
 // and `sresize` as numbers. `omega` knows the facts that are registered here, and uses them
 // where the first word in them occurs.
-import std::core;
 import std::num::nat;
 import self::core;
 import self::div;
@@ -210,7 +209,7 @@ namespace BitVec {
 
     // The low bits of a negated word depend only on the low bits of the word.
     theorem resize_neg(n, m: ℕ, fits: n <= m, x: BitVec(m)): x.neg().resize(n) = x.resize(n).neg() {
-        (J(λ (v: ℕ, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
+        (J(λ (v: ℕ, e: n + (m - n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, m - n, y), le_add(n, m, fits)))(x)
     }
 
     // Copies of the sign change nothing about the number.

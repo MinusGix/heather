@@ -83,10 +83,6 @@ namespace BitVec {
     }
 }
 
-fn bv_product(a, b: ℕ) → ℕ { mul(a, b) }
-
-fn bv_extra(m, n: ℕ) → ℕ { sub(m, n) }
-
 namespace BitVec {
     fn low_bits(n, extra: ℕ, x: BitVec(n + extra)) → BitVec(n) { take_low(n, extra, x) }
 
@@ -108,10 +104,8 @@ namespace BitVec {
         to_nat_inj(x.resize(n), y, to_nat_of_nat_mod(n, x.to_nat()).trans(cong_fn(reduce, h).trans((p).trans(cong_fn(reduce, e).trans((g).symm)))))
     }
 
-    theorem to_nat_mul_mod({ n: ℕ }, a, b: BitVec(n)):
-        a.mul(b).to_nat() = mod(bv_product(a.to_nat(), b.to_nat()), bv_limit(n))
-    {
-        to_nat_of_nat_mod(n, bv_product(a.to_nat(), b.to_nat()))
+    theorem to_nat_mul_mod({ n: ℕ }, a, b: BitVec(n)): a.mul(b).to_nat() = mod(a.to_nat() * b.to_nat(), bv_limit(n)) {
+        to_nat_of_nat_mod(n, a.to_nat() * b.to_nat())
     }
 
     theorem resize_add(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).add(b.resize(m)).resize(n) = a.add(b) {
@@ -123,7 +117,7 @@ namespace BitVec {
     theorem resize_mul(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).mul(b.resize(m)).resize(n) = a.mul(b) {
         let x := a.resize(m);
         let y := b.resize(m);
-        resize_residue(n, m, fits, x.mul(y), a.mul(b), bv_product(x.to_nat(), y.to_nat()), bv_product(a.to_nat(), b.to_nat()), to_nat_mul_mod(x, y), cong_args(bv_product, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_mul_mod(a, b))
+        resize_residue(n, m, fits, x.mul(y), a.mul(b), x.to_nat() * y.to_nat(), a.to_nat() * b.to_nat(), to_nat_mul_mod(x, y), cong_args(λ (i, j: ℕ) => i * j, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b)), to_nat_mul_mod(a, b))
     }
 
     theorem resize_shift_left(n, m: ℕ, fits: n <= m, a: BitVec(n), count: ℕ):
@@ -173,7 +167,7 @@ namespace BitVec {
     }
 
     theorem resize_sub(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).sub(b.resize(m)).resize(n) = a.sub(b) {
-        let k := bv_extra(m, n);
+        let k := m - n;
         J(λ (v: ℕ, e: n + k = v) => a.resize(v).sub(b.resize(v)).resize(n) = a.sub(b), resize_sub_extra(n, k, a, b), le_add(n, m, fits))
     }
 }

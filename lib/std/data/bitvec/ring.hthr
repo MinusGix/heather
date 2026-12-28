@@ -112,17 +112,13 @@ namespace BitVec {
     }
 
     fn word_add(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.add(b) }
-}
 
-theorem word_succ_eq(k: ℕ): Succ(k) = k + 1 { by omega }
-
-namespace BitVec {
     theorem of_nat_add(n, a, b: ℕ): of_nat(a + b, n := n) = add(of_nat(a), of_nat(b)) {
         word_rep_equal(word_rep_const(n, a + b), word_rep_add(word_rep_const(n, a), word_rep_const(n, b), n := n, a := of_nat(a, n := n), b := of_nat(b, n := n), x := a, y := b), Refl(), n := n, a := of_nat(a + b, n := n), b := of_nat(a, n := n).add(of_nat(b)), x := a + b, y := a + b)
     }
 
     theorem of_nat_succ(n, k: ℕ): of_nat(Succ(k), n := n) = add(of_nat(k), of_nat(1)) {
-        map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(of_nat_add(n, k, 1))
+        map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, by omega).trans(of_nat_add(n, k, 1))
     }
 
     inst fn comm_ring(implicit n: ℕ) → CommRing<BitVec(n)> {
@@ -180,11 +176,7 @@ namespace BitVec {
             inv_r: λ a => add_neg(a),
         }
     }
-}
 
-fn bv_cast_product(a, b: ℕ) → ℕ { mul(a, b) }
-
-namespace BitVec {
     theorem eq_neg_of_add({ n: ℕ }, x, y: BitVec(n), h: x.add(y) = of_nat(0)): x = y.neg() {
         add_group(n := n).inv_unique(y, x, add_comm(y, x).trans(h))
     }
@@ -196,8 +188,8 @@ namespace BitVec {
         Eq::trans(add_zero(y), map_eq(word_add(n, y), of_nat(0), zero, of_nat_zero(n)).trans(sub_add_cancel(x, zero)))
     }
 
-    theorem of_nat_mul(n, a, b: ℕ): of_nat(bv_cast_product(a, b), n := n) = mul(of_nat(a), of_nat(b)) {
-        word_rep_equal(word_rep_const(n, bv_cast_product(a, b)), word_rep_mul(word_rep_const(n, a), word_rep_const(n, b), n := n, a := of_nat(a, n := n), b := of_nat(b, n := n), x := a, y := b), Refl(), n := n, a := of_nat(bv_cast_product(a, b), n := n), b := of_nat(a, n := n).mul(of_nat(b)), x := bv_cast_product(a, b), y := bv_cast_product(a, b))
+    theorem of_nat_mul(n, a, b: ℕ): of_nat(a * b, n := n) = mul(of_nat(a), of_nat(b)) {
+        word_rep_equal(word_rep_const(n, a * b), word_rep_mul(word_rep_const(n, a), word_rep_const(n, b), n := n, a := of_nat(a, n := n), b := of_nat(b, n := n), x := a, y := b), Refl(), n := n, a := of_nat(a * b, n := n), b := of_nat(a, n := n).mul(of_nat(b)), x := a * b, y := a * b)
     }
 
     theorem complement_eq_neg({ n: ℕ }, x: BitVec(n)): x.complement() = x.add(of_nat(1)).neg() {
@@ -214,7 +206,7 @@ namespace BitVec {
     theorem of_int_neg_succ(n, k: ℕ): of_int(NegSucc(k), n := n) = complement(of_nat(k)) {
         let x := of_nat(k, n := n);
         let y := x.add(of_nat(1));
-        let h := map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(of_nat_add(n, k, 1));
+        let h := map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, by omega).trans(of_nat_add(n, k, 1));
         map_eq(λ (w: BitVec(n)) => w.neg(), of_nat(Succ(k)), y, h).trans(complement_eq_neg(x).symm)
     }
 }

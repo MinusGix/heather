@@ -203,8 +203,6 @@ namespace BitVec {
 }
 
 // The destination width can truncate the source or extend it.
-fn bit_index_after(i, m: ℕ) → ℕ { sub(i, m) }
-
 namespace BitVec {
     fn choose_bit(c, a, b: Bool) → Bool {
         match c {
@@ -220,7 +218,7 @@ namespace BitVec {
     }
 
     fn join_bits({ m1, m2, n: ℕ }, lo: BitVec(m1), hi: BitVec(m2)) → BitVec(n) {
-        tabulate(n, λ (i: ℕ) => choose_bit(leb(Succ(i), m1), lo.bit_at(i), hi.bit_at(bit_index_after(i, m1))))
+        tabulate(n, λ (i: ℕ) => choose_bit(leb(Succ(i), m1), lo.bit_at(i), hi.bit_at(i - m1)))
     }
 
     theorem bit_at_bits_from(m, n: ℕ, x: BitVec(m), skip, i: ℕ, h: i < n):
@@ -671,17 +669,11 @@ namespace BitVec {
     }
 }
 
-fn unshift_index(i, k: ℕ) → ℕ { sub(i, k) }
-
 namespace BitVec {
-    theorem mask_not_set(): ! true = false { Refl() }
-
-    theorem mask_not_clear(): ! false = true { Refl() }
-
     theorem bit_at_shift_left_ge(n: ℕ, x: BitVec(n), k, i: ℕ, h: i < n, p: k <= i):
-        x.shift_left(k).bit_at(i) = x.bit_at(unshift_index(i, k))
+        x.shift_left(k).bit_at(i) = x.bit_at(std::num::nat::sub(i, k))
     {
-        let j := unshift_index(i, k);
+        let j := std::num::nat::sub(i, k);
         let e := le_add(k, i, p);
         let q := lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
         shift_read_cong(n, x.shift_left(k), i, k + j, (e).symm).trans(bit_at_shift_left_add(n, x, k, j, q))
@@ -700,16 +692,16 @@ namespace BitVec {
                 Inl(p) => {
                     let d := leb_true(Succ(i), k, p);
                     let e := bit_at_shift_left_lt(n, y, k, i, h, p);
-                    let u := mask_not_set;
+                    have u: ! true = false := Refl();
                     let f := Bool::and_false_r(x.bit_at(i));
                     by rw(a, b, c, d, e, u, f)
                 },
                 Inr(p) => {
                     let d := leb_false(Succ(i), k, nat_lift_le(k, i, p));
                     let e := bit_at_shift_left_ge(n, y, k, i, h, p);
-                    let f := bit_at_shift_right(n, x, k, unshift_index(i, k));
-                    let g := shift_read_cong(n, x, k + unshift_index(i, k), i, le_add(k, i, p));
-                    let u := mask_not_clear;
+                    let f := bit_at_shift_right(n, x, k, std::num::nat::sub(i, k));
+                    let g := shift_read_cong(n, x, k + std::num::nat::sub(i, k), i, le_add(k, i, p));
+                    have u: ! false = true := Refl();
                     let j := Bool::and_true_r(x.bit_at(i));
                     by rw(a, b, c, d, e, f, g, u, j)
                 },

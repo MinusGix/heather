@@ -24,10 +24,6 @@ fn u32 → Sort { BitVec(32) }
 fn u64 → Sort { BitVec(64) }
 
 namespace BitVec {
-    fn nil() → BitVec(0) { BNil }
-
-    fn cons_bit({ n: ℕ }, b: Bool, x: BitVec(n)) → BitVec(Succ(n)) { BCons(n, b, x) }
-
     fn head_bit({ n: ℕ }, x: BitVec(Succ(n))) → Bool {
         match x {
             BCons(_, b, _) => b,
@@ -237,9 +233,7 @@ namespace BitVec {
 
     fn sub({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { a.ripple_sub(b) }
 
-    fn ripple_neg({ n: ℕ }, a: BitVec(n)) → BitVec(n) { zero(n := n).sub(a) }
-
-    fn neg({ n: ℕ }, a: BitVec(n)) → BitVec(n) { a.ripple_neg() }
+    fn neg({ n: ℕ }, a: BitVec(n)) → BitVec(n) { zero(n := n).sub(a) }
 
     fn increment({ n: ℕ }, a: BitVec(n)) → BitVec(n) { a.add(one) }
 
@@ -366,18 +360,6 @@ namespace BitVec {
         x.concat(repeat_bit(x.sign_bit(), n := extra))
     }
 
-    fn widen_8_16(x: BitVec(8)) → BitVec(16) { zero_extend(8, x) }
-
-    fn widen_8_32(x: BitVec(8)) → BitVec(32) { zero_extend(24, x) }
-
-    fn widen_8_64(x: BitVec(8)) → BitVec(64) { zero_extend(56, x) }
-
-    fn widen_16_32(x: BitVec(16)) → BitVec(32) { zero_extend(16, x) }
-
-    fn widen_16_64(x: BitVec(16)) → BitVec(64) { zero_extend(48, x) }
-
-    fn widen_32_64(x: BitVec(32)) → BitVec(64) { zero_extend(32, x) }
-
     fn signed_overflow_add({ n: ℕ }, a, b: BitVec(n)) → Bool {
         a.sign_bit().same(b.sign_bit()) && a.sign_bit().xor(a.add(b).sign_bit())
     }
@@ -402,7 +384,7 @@ namespace BitVec {
 
     fn from_bits({ n: ℕ }, bits: [Bool; n]) → BitVec(n) { tabulate(n, λ (j: ℕ) => bits.get_or(j, false)) }
 
-    theorem nil_eq_from_bits(): BNil = from_bits(Array::empty) { Refl() }
+    theorem nil_eq_from_bits: BNil = from_bits(Array::empty) { Refl() }
 
     fn last_index(n: ℕ) → DataFin(Succ(n)) {
         match n {
@@ -463,8 +445,6 @@ namespace BitVec {
 }
 
 namespace BitVec {
-    fn bool_eq(a, b: Bool) → Bool { a.same(b) }
-
     theorem split_concat_low(n, m: ℕ, lo: BitVec(n), hi: BitVec(m)): split(n, m, lo.concat(hi)).fst = lo {
         take_low_concat(lo, hi)
     }

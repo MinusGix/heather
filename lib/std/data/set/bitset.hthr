@@ -189,17 +189,17 @@ struct Position(x: ℕ) {
     rebuild: block_start(block) + offset = x,
 }
 
-theorem BitSet::zero_limit(): 0 < 64 { by omega }
+priv theorem BitSet::zero_limit: 0 < 64 { by omega }
 
-theorem block_next(x, a, b: ℕ, h: a + b = x): a + Succ(b) = Succ(x) { by omega }
+priv theorem block_next(x, a, b: ℕ, h: a + b = x): a + Succ(b) = Succ(x) { by omega }
 
-theorem block_wrap(x, a, b: ℕ, h: a + b = x, e: Succ(b) = 64): a + 64 + 0 = Succ(x) { by omega }
+priv theorem block_wrap(x, a, b: ℕ, h: a + b = x, e: Succ(b) = 64): a + 64 + 0 = Succ(x) { by omega }
 
-theorem offset_end(b: ℕ, h: b + 0 = 63): Succ(b) = 64 { by omega }
+priv theorem offset_end(b: ℕ, h: b + 0 = 63): Succ(b) = 64 { by omega }
 
-theorem offset_step(b, n: ℕ, h: b + Succ(n) = 63): Succ(b) + n = 63 { by omega }
+priv theorem offset_step(b, n: ℕ, h: b + Succ(n) = 63): Succ(b) + n = 63 { by omega }
 
-theorem offset_bound(b, n: ℕ, h: b + Succ(n) = 63): Succ(b) < 64 { by omega }
+priv theorem offset_bound(b, n: ℕ, h: b + Succ(n) = 63): Succ(b) < 64 { by omega }
 
 // Count down the remaining lanes. This avoids comparing the entire growing
 // offset against 64 at every successor during kernel evaluation.
@@ -259,16 +259,12 @@ fn BitSet::has as ∈(s: BitSet, x: ℕ) → Bool {
 
 fn BitSet::Has(s: BitSet, x: ℕ) → Sort { s.has(x) }
 
-fn BitSet::Mem(x: ℕ, s: BitSet) → Sort { s.Has(x) }
-
 fn BitSet::has_dec(s: BitSet, x: ℕ) → s.Has(x) ∨ (s.Has(x) → Empty) { data_decide_true(s.has(x)) }
 
 fn BitSet::insert(s: BitSet, x: ℕ) → BitSet {
     let p := position(x);
     BitSet::mk(BitWords::or_at(s.words, p.block, BitVec::single_bit(64, p.offset)))
 }
-
-fn BitSet::adjoin(x: ℕ, s: BitSet) → BitSet { s.insert(x) }
 
 fn BitSet::remove(s: BitSet, x: ℕ) → BitSet {
     let p := position(x);
@@ -281,8 +277,6 @@ fn BitSet::inter as ∩(s, t: BitSet) → BitSet { BitSet::mk(BitWords::inter(s.
 
 fn BitSet::minus as ∖(s, t: BitSet) → BitSet { BitSet::mk(BitWords::minus(s.words, t.words)) }
 
-fn BitSet::diff(s, t: BitSet) → BitSet { s.minus(t) }
-
 theorem BitSet::has_empty(x: ℕ): BitSet::empty().has(x) = false { BitVec::bit_at_zero(64, position(x).offset) }
 
 theorem BitSet::not_has_empty(x: ℕ, h: BitSet::empty().Has(x)): Empty {
@@ -291,7 +285,7 @@ theorem BitSet::not_has_empty(x: ℕ, h: BitSet::empty().Has(x)): Empty {
 
 theorem BitSet::not_has_clear(s: BitSet, x: ℕ, h: s.clear().Has(x)): Empty { BitSet::not_has_empty(x, h) }
 
-theorem bool_or_true_r(b: Bool): (b || true) = true {
+priv theorem bool_or_true_r(b: Bool): (b || true) = true {
     match b {
         true => Refl(),
         false => Refl(),
@@ -401,18 +395,18 @@ theorem count_lt_empty(n: ℕ): count_lt(BitSet::empty(), n) = 0 {
     }
 }
 
-theorem lift_bound(n, k: ℕ, h: n <= k): Succ(n) <= Succ(k) { by omega }
+priv theorem lift_bound(n, k: ℕ, h: n <= k): Succ(n) <= Succ(k) { by omega }
 
-theorem widen(n, k: ℕ, h: n <= k): n <= Succ(k) { by omega }
+priv theorem widen(n, k: ℕ, h: n <= k): n <= Succ(k) { by omega }
 
-theorem tally_bound(b: Bool, n, k: ℕ, h: n <= k): tally(b, n) <= Succ(k) {
+priv theorem tally_bound(b: Bool, n, k: ℕ, h: n <= k): tally(b, n) <= Succ(k) {
     match b {
         true => lift_bound(n, k, h),
         false => widen(n, k, h),
     }
 }
 
-theorem bottom(): 0 <= 0 { by omega }
+priv theorem bottom: 0 <= 0 { by omega }
 
 theorem count_lt_le_bound(s: BitSet, n: ℕ): count_lt(s, n) <= n {
     match n {
@@ -421,9 +415,9 @@ theorem count_lt_le_bound(s: BitSet, n: ℕ): count_lt(s, n) <= n {
     }
 }
 
-theorem data_smaller(i, k: ℕ, h: i < k): i < Succ(k) { by omega }
+priv theorem data_smaller(i, k: ℕ, h: i < k): i < Succ(k) { by omega }
 
-theorem last_index(k: ℕ): k < Succ(k) { by omega }
+priv theorem last_index(k: ℕ): k < Succ(k) { by omega }
 
 theorem count_lt_congr(s, t: BitSet, n: ℕ): (∀ i < n, s.has(i) = t.has(i)) → count_lt(s, n) = count_lt(t, n) {
     match n {
@@ -433,15 +427,15 @@ theorem count_lt_congr(s, t: BitSet, n: ℕ): (∀ i < n, s.has(i) = t.has(i)) �
     }
 }
 
-theorem BitSet::lt_ne(a, b: ℕ, h: a < b, e: a = b): Empty { by omega }
+priv theorem BitSet::lt_ne(a, b: ℕ, h: a < b, e: a = b): Empty { by omega }
 
-theorem BitSet::prefix(i, x, k: ℕ, h: i < k, p: k <= x, e: i = x): Empty { by omega }
+priv theorem BitSet::prefix(i, x, k: ℕ, h: i < k, p: k <= x, e: i = x): Empty { by omega }
 
-theorem same_limit(k: ℕ): k <= k { by omega }
+priv theorem same_limit(k: ℕ): k <= k { by omega }
 
-theorem BitSet::before(x, k: ℕ, h: x < Succ(k), p: (x = k) → Empty): x < k { by omega }
+priv theorem BitSet::before(x, k: ℕ, h: x < Succ(k), p: (x = k) → Empty): x < k { by omega }
 
-theorem plus_step(n: ℕ): Succ(n) = n + 1 { by omega }
+priv theorem plus_step(n: ℕ): Succ(n) = n + 1 { by omega }
 
 theorem tally_step(b: Bool, n: ℕ): tally(b, Succ(n)) = Succ(tally(b, n)) {
     match b {
