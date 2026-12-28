@@ -806,6 +806,8 @@ std::text::regex::line_search::SearchTable::length
 std::text::regex::line_search::SearchTable::next
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
+std::text::regex::line_search::next_by_table
+std::text::regex::line_search::next_by_table_right
 std::text::regex::marks::Marks::takes_letter
 std::text::regex::near::few_walks::loop_eq
 std::text::regex::near::few_walks_find
