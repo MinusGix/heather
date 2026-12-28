@@ -100,7 +100,7 @@ fn a_c_program_links_and_calls_proved_code() {
     let buffers = format!("{ROOT}/lib/native/examples/buffers.hthr");
     let said = at.ok(&["build", &buffers, "--export", "sum", "--export", "memchr", "--export", "memcmp", "--export", "lower_bound",
         "--obj", "found.o", "--header", "found.h", "--proof", "found.hthr"]);
-    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("and the header matches the exports. C's semantics aren't proved"), "{said}");
+    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("and the header matches the C99/System V ABI."), "{said}");
 
     at.write("caller.c", CALLER);
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {

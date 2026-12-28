@@ -307,7 +307,7 @@ pub(in crate::build) fn report(made: &Output, count: usize) -> String {
     let these = if count == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
     let tested = if made.tested.is_empty() { String::new() } else { format!("\nTested at each call, which stops the program if it doesn't hold:{}", made.tested) };
     let assumed = if made.assumed.is_empty() { String::new() } else { format!("\nAssumed about the caller:{}", made.assumed) };
-    format!("{TARGET}\nProved: {these}, for all arguments, and the header matches the exports. C's semantics aren't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the system.{tested}{assumed}")
+    format!("{TARGET}\nProved: {these}, for all arguments, and the header matches the C99/System V ABI.\ndocs/trust-base.md lists what is assumed about the C compiler, the linker and the system.{tested}{assumed}")
 }
 
 impl Answer {

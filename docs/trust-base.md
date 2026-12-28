@@ -341,7 +341,7 @@ processor and the system, and on these:
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
-- **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs (see [ELF object files and executables](native/elf-design.md) for the roadmap to move header emission into Heather and prove it against a model of C).
+- **The C compiler follows the C99 and System V AMD64 ABI.** Heather itself writes the `.h` header ([`header.hthr`](../lib/native/object/header.hthr)), pins its bytes in `--proof` (`header_right`), and proves `header_abi_sound` ([`c_abi/sound.hthr`](../lib/native/c_abi/sound.hthr)) showing that every emitted declaration lowers under ISO C99 struct/union/enum layout and System V AMD64 psABI §3.2.3 rules to `Native::plain_convention`. Rust code only supplies the source names/signatures and constructor names in `header_entries`, and C/C++ integration tests cross-check real `cc`/`c++` compilers (see [ELF object files and executables](native/elf-design.md)).
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
   `--proof` you can read the theorem, check it again, and compare its bytes with the file.
 
@@ -376,8 +376,7 @@ assumptions. They use no axioms. They rest on:
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
 - **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
-  place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says, a stack placed
-  at or above 2^46 (`high: pow(2, 46) <= stack.low` in `Linux::Begins` in [`Start.hthr`](../lib/x86/Thread/Start.hthr)), and its arguments
+  place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says, a stack disjoint from the image segments in the lower half of canonical addresses (`<= 2^47`, with **no** assumption on where the stack sits), and its arguments (`argc >= 0`, including empty `argv` via `execve(path, {NULL}, envp)`)
   ([a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
   It does **not** assume that file descriptors `0`, `1` and `2` are open at `execve`: `Process::open_at_start: InitialFds`
   allows any subset of `{0, 1, 2}` to be open (`Process::numbers` assumes only `open(2)` fresh-descriptor allocation and that
@@ -393,9 +392,9 @@ assumptions. They use no axioms. They rest on:
   `Thread/Linux`), for programs that make some (requiring CPU `syscall` support). It changes only what the call says, and may never
   come back.
 - **For programs that ask for memory** (`mmap` with `MAP_FIXED_NOREPLACE`, bounded by x86-64 4-level `TASK_SIZE_MAX = 2^47 - 4096`
-  in [`Linux.hthr`](../lib/x86/Thread/Linux.hthr)): if Linux answers with the address, then
-  these bytes are there, they can be read and written, and nobody else has them. Nothing is said about what is in
-  them. Combined with the universal `stack.low >= 2^46` assumption in `Begins`, heap memory from 2^36 on (32 TiB at most) stays below the stack,
+  in [`Linux.hthr`](../lib/x86/Thread/Linux.hthr)): if Linux answers with the requested address, then
+  these bytes are there, they can be read and written, nobody else has them, and none of them overlapped any existing mapping (`Linux::Returned.fresh`, matching `mmap(2)` `MAP_FIXED_NOREPLACE`). Nothing is said about what is in
+  them. Disjointness from the stack and image segments follows dynamically from `MAP_FIXED_NOREPLACE` rather than from any stack-address assumption,
   and the OOM specification (`Out_of_room` in [`growing/right.hthr`](../lib/std/memory/memory/growing/right.hthr)) requires either an actual
   frontier `mmap` refusal, address-space exhaustion, or ≥193 doubling-bounded frontier refusals (ruling out degenerate tiny-`mmap` exhaustion).
 
@@ -418,9 +417,9 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 2. The consistency proof stops below `Sort(3)`.
 3. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
-4. Compiled programs rely on the x86/Linux model assumptions above (`Shows`, `Linux::Begins` with
-   `stack.low >= 2^46`, `Undisturbed`, `Heeds`), and functions on `Nat` are refused rather than compiled.
-5. The tests run the small kernel on `std` and `k1`, but not on `native`, `x86` and
+4. Compiled programs rely on the x86/Linux model assumptions above (`Shows`, `Linux::Begins`,
+   `Undisturbed`, `Heeds`), and functions on `Nat` are refused rather than compiled.
+5. The tests run the small kernel on `std`, `k1`, the ELF64 format/writer specs, and the C99/System V AMD64 ABI layout/classification model, but not on full `native`, `x86`, and
    `std/cost/native`, and it leaves some proofs about words unfinished.
 6. The two kernels share their universe-level code.
 7. Cached checks (`--cache`, `.k1s`/`.k1t`) and compiled build artifacts (`.k1b`) trust what is in
