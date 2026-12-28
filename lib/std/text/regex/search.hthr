@@ -651,15 +651,15 @@ theorem found_there<S>(
     found: Found(d, xs.window(from.to_nat(), n.to_nat()), stop.to_nat() - from.to_nat()),
     there: stop.to_nat() <= xs.len(),
 ):
-    d.wanted(xs.window(from.to_nat(), n.to_nat())) = [xs.window(line_start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))]
+    d.wanted(xs.window(from.to_nat(), n.to_nat())) = [xs.window(Line::start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))]
 {
     let ⟨before, line, rest, whole, place, some, first, one, fresh⟩ := found;
     have text := len_window(xs, from.to_nat(), n.to_nat(), fits);
     have parts: xs.window(from.to_nat(), n.to_nat()).len() = before.len() + (line.len() + rest.len()) :=
         cong_fn(λ t => t.len(), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => before.len() + k, len_append(line, rest))));
     have stops: stop.to_nat() = from.to_nat() + before.len() + line.len() := by omega;
-    have ⟨the_line, after⟩ := parts_there(xs, from.to_nat(), n.to_nat(), before, line, rest, whole, by omega);
-    have start := line_start_is(
+    have ⟨the_line, after⟩ := List::window_parts(xs, from.to_nat(), n.to_nat(), before, line, rest, whole, by omega);
+    have start := Line::start_is(
         before,
         line,
         xs,
@@ -722,7 +722,7 @@ theorem next_line<S>(
     there: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() <= xs.len(),
 ):
     let stop := find_line(t.class, t.next, start, xs, n, from, fits);
-    d.wanted(xs.window(from.to_nat(), n.to_nat())) = if stop = from { [] } else { [xs.window(line_start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))] }
+    d.wanted(xs.window(from.to_nat(), n.to_nat())) = if stop = from { [] } else { [xs.window(Line::start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))] }
 {
     have ⟨after, next⟩ := find_line_finds(right, start, first, xs, n, from, fits, inside);
     if none: find_line(t.class, t.next, start, xs, n, from, fits) = from {

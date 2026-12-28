@@ -136,14 +136,14 @@ theorem once_iff<A: DecEq>({ xs: List<A> }, { x: A }): x ∈ once(xs) ↔ x ∈ 
 generate decidable_eq(Pattern);
 
 // What is under way, and what stands behind the place if one of them looks there.
-struct Open {
+struct Pattern::Open {
     behind: Side,
     paths: List<Pattern>,
 }
 
-generate decidable_eq(Open);
+generate decidable_eq(Pattern::Open);
 
-namespace Open {
+namespace Pattern::Open {
     fn at(behind: Side, paths: List<Pattern>) → Open {
         Open { behind: if paths.any(Pattern::looks) { behind } else { Nothing }, paths: paths }
     }

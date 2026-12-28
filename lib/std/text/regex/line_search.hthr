@@ -37,12 +37,12 @@ namespace SearchTable {
         if small: text.len() < 2 ^ 64 {
             let stop := t.stop(text, small);
             if there: stop.to_nat() <= text.len() {
-                if stop = 0 { None } else { Some((text.window(line_start(text, 0, stop, there).to_nat(), stop.to_nat()), text.window(stop.to_nat(), text.len()))) }
+                if stop = 0 { None } else { Some((text.window(Line::start(text, 0, stop, there).to_nat(), stop.to_nat()), text.window(stop.to_nat(), text.len()))) }
             } else {
-                first_line(d.fits, text)
+                LineSearch::first_line(d.fits, text)
             }
         } else {
-            first_line(d.fits, text)
+            LineSearch::first_line(d.fits, text)
         }
     }
 
@@ -52,7 +52,7 @@ namespace SearchTable {
         there: t.stop(text, small).to_nat() <= text.len(),
     ):
         let stop := t.stop(text, small);
-        text.fitting(d.fits) = if stop = 0 { [] } else { [text.window(line_start(text, 0, stop, there).to_nat(), stop.to_nat()), ..Text::fitting(text.window(stop.to_nat(), text.len()), d.fits)] }
+        text.fitting(d.fits) = if stop = 0 { [] } else { [text.window(Line::start(text, 0, stop, there).to_nat(), stop.to_nat()), ..Text::fitting(text.window(stop.to_nat(), text.len()), d.fits)] }
     {
         have found :=
             next_line(t.right, t.start, t.first, text, BitVec::of_nat(text.len()), 0, fits(text, small), by omega, there);
@@ -72,10 +72,10 @@ namespace SearchTable {
                 rw(t.stop_right(text, small, there));
                 if t.stop(text, small) = 0 { Refl() } else { Refl() }
             } else {
-                first_line_right(d.fits, text)
+                LineSearch::first_line_right(d.fits, text)
             }
         } else {
-            first_line_right(d.fits, text)
+            LineSearch::first_line_right(d.fits, text)
         }
     }
 
