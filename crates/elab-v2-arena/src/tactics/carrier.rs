@@ -9,6 +9,13 @@ impl Elab<'_, '_> {
         constant(goal).is_some_and(|id| Some(id) == self.module.known("Rat::Same"))
     }
 
+    pub(super) fn explicit_rat(&self, expected: Local) -> bool {
+        let (crate::solve::Node::Global(same, _), args) = self.a.head_args(expected) else { return false };
+        if Some(same) != self.module.known("Rat::Same") || args.len() != 2 { return false }
+        self.module.known("Rat::mk").is_some_and(|mk|
+            args.iter().all(|&x| matches!(self.a.head_args(x).0, crate::solve::Node::Global(id, _) if id == mk)))
+    }
+
     pub(super) fn rat_ids(&self) -> Result<RatIds> {
         let id = |name| self.module.known(name).ok_or_else(|| err(format!("missing Rat operation {name}")));
         Ok(RatIds { same: id("Rat::Same")?, mk_rat: id("Rat::mk")?, int: id("Int")?,
@@ -51,13 +58,7 @@ impl Elab<'_, '_> {
             // fractions, including modules with no symbolic Rat laws.
             let explicit = self.module.known("Rat::mk").is_some_and(|mk|
                 goal.spine().1.iter().all(|x| constant(x) == Some(mk)));
-            if !explicit {
-                let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
-                let simp = Simp::in_context(&self.state().env, levels, &ctx);
-                return simp.with_names(&goal, |s, g| s.rat_algebra(g, name != "abel", |n| self.module.known(n)))
-                    .map(Some).map_err(|e| err(format!("{name} failed on Rat::Same: {e:?}")));
-            }
-            if !matches!(name, "ring" | "abel") {
+            if explicit && !matches!(name, "ring" | "abel") {
                 return self.tactic("ring", expected, args, d).map(Some);
             }
         }

@@ -1,6 +1,6 @@
 import self::creal_interval;
 import std::num::creal_lipschitz;
-import std::num::rat::field;
+import std::num::rat;
 
 // The bound starts at a specified index, independent of the precision.
 struct Series {

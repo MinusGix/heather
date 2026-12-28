@@ -1,6 +1,6 @@
 // Rounding a rational number down to a multiple of `1 / 2^n`, so that long calculations
 // don't carry ever larger denominators.
-export import self::field;
+export import std::num::rat;
 import std::num::int;
 import std::algebra::bound;
 

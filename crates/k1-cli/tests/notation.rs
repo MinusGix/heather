@@ -8,7 +8,7 @@ fn mathematics_is_written_as_in_a_book() {
     assert!(ok, "{text}");
 }
 
-const IMPORTS: &str = "import std::algebra::bound; import std::num::rat::field; import std::data::bitvec::ring; import std::word; import std::tactic::arith::ring;\n";
+const IMPORTS: &str = "import std::algebra::bound; import std::num::rat; import std::data::bitvec::ring; import std::word; import std::tactic::arith::ring;\n";
 
 /// Each source, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[

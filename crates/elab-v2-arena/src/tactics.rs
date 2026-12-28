@@ -12,7 +12,6 @@ pub(super) mod facts;
 pub(super) mod grind;
 mod carrier;
 mod ground;
-mod linear;
 mod ordered;
 mod read;
 pub(super) mod reading;
@@ -773,9 +772,6 @@ impl Elab<'_, '_> {
         if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
             return Ok(proof);
         }
-        if name == "linarith" && args.is_empty() && let Some(proof) = self.rat_linarith(expected)? {
-            return Ok(proof);
-        }
         if name == "ring" && let Some(proof) = self.relation_ring(expected, args, d)? {
             return Ok(proof);
         }
@@ -792,7 +788,7 @@ impl Elab<'_, '_> {
         }
         if name == "ring" && args.is_empty() {
             let goal = self.a.beta(expected)?;
-            if self.sums_of(goal)?.is_some() {
+            if !self.explicit_rat(goal) && self.sums_of(goal)?.is_some() {
                 return Err(err("`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves equations that change the order of a sum"))
             }
         }

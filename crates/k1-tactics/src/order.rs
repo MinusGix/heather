@@ -12,9 +12,6 @@ enum Rel {
 fn v(i: u32) -> Expr {
     Var(i).expr()
 }
-fn c(i: u32) -> Expr {
-    Const(i, vec![]).expr()
-}
 
 /// Operations and proof terms specialized to one ordered carrier in the
 /// caller's telescope. Translating an inequality takes x, y, z, then x ≤ y.
@@ -117,41 +114,7 @@ fn certificate(target: &[i32], strict: bool, rows: &[(Vec<i32>, bool)]) -> Optio
 }
 
 
-// For setoid carriers, changing the right endpoint of an inequality
-// requires explicit congruence for that relation instead of J.
-struct OrderCongruence {
-    eq: abel::RelationLemmas,
-    le: Expr,
-    lt: Expr,
-}
-
 impl Simp<'_> {
-    /// Rational addition respects Rat::Same, not identity of unreduced fractions.
-    pub fn rat_linarith(&self, goal: &Expr, lookup: impl Fn(&str) -> Option<u32>) -> Result<Expr> {
-        let (algebra, eq) = Self::rat_laws(&lookup)?;
-        let law = |name| lookup(name).map(c).ok_or(Error::Expected("rational order law"));
-        let o = OrderLemmas {
-            carrier: eq.ty.clone(),
-            algebra,
-            le: law("Rat::Le")?,
-            lt: law("Rat::Lt")?,
-            le_refl: law("rle_refl")?,
-            le_trans: law("rle_trans")?,
-            le_add: law("radd_le_mono_r")?,
-            le_add_left: law("radd_le_mono_l")?,
-            le_cancel: law("add_le_cancel_r")?,
-            lt_le: law("rle_of_lt")?,
-            lt_add: law("add_lt_mono_r")?,
-            lt_add_left: law("add_lt_mono_l")?,
-            lt_cancel: law("lt_of_add_lt_add_r")?,
-            lt_of_lt_le: law("rlt_of_lt_of_le")?,
-            lt_of_le_lt: law("rlt_of_le_of_lt")?,
-            le_antisymm: law("le_antisymm")?,
-        };
-        let respects = OrderCongruence { eq, le: law("rle_respects")?, lt: law("rlt_respects")? };
-        self.linear(goal, &o, Some(&respects))
-    }
-
     fn ordered_relation(&self, t: &Expr, o: &OrderLemmas) -> Result<Option<(Rel, Expr, Expr)>> {
         if let Id(a, x, y) = &**t {
             return Ok(self.convertible(a, &o.carrier)?
@@ -170,10 +133,6 @@ impl Simp<'_> {
     /// Search for an additive combination of local bounds proving the goal.
     /// Recheck the entire proof against the original goal after cancellation.
     pub fn linarith(&self, goal: &Expr, o: &OrderLemmas) -> Result<Expr> {
-        self.linear(goal, o, None)
-    }
-
-    fn linear(&self, goal: &Expr, o: &OrderLemmas, setoid: Option<&OrderCongruence>) -> Result<Expr> {
         let (rel, x, y) = self.ordered_relation(goal, o)?.ok_or(Error::Expected("order"))?;
         let mut bounds = vec![];
         for (i, dom) in self.ctx.iter().rev().enumerate() {
@@ -196,7 +155,7 @@ impl Simp<'_> {
         }
         // Search in declaration order for stable certificates and sums.
         bounds.reverse();
-        let solve = |a: &Expr, b: &Expr| self.linear_bound(o, setoid, &bounds, a, b, rel == Rel::Lt);
+        let solve = |a: &Expr, b: &Expr| self.linear_bound(o, &bounds, a, b, rel == Rel::Lt);
         let p = solve(&x, &y)?;
         let proof = if rel == Rel::Eq {
             let q = solve(&y, &x)?;
@@ -206,7 +165,7 @@ impl Simp<'_> {
         Ok(proof)
     }
 
-    fn linear_bound(&self, o: &OrderLemmas, setoid: Option<&OrderCongruence>, bounds: &[Inequality],
+    fn linear_bound(&self, o: &OrderLemmas, bounds: &[Inequality],
         x: &Expr, y: &Expr, strict: bool) -> Result<Expr> {
         if !strict && x == y { return Ok(o.le_refl.app(x.clone())); }
         let mut atoms = HashMap::default();
@@ -236,13 +195,6 @@ impl Simp<'_> {
             else { a.plus(o, b) }
         });
         let rewrite = |bound: Inequality, rhs: Expr| -> Result<Expr> {
-            if let Some(r) = setoid {
-                let goal = r.eq.relation.apps([bound.y.clone(), rhs.clone()]);
-                let eq = self.algebra_with_relation(&goal, &o.algebra, None, Some(&r.eq))?;
-                let respects = if strict { &r.lt } else { &r.le };
-                return Ok(respects.apps([bound.x.clone(), bound.x.clone(), bound.y, rhs,
-                    r.eq.refl.app(bound.x), eq, bound.proof]));
-            }
             let eq = self.abel(&Id(o.carrier.clone(), bound.y.clone(), rhs).expr(), &o.algebra)?;
             let rel = if strict { &o.lt } else { &o.le };
             eliminate(o.carrier.clone(), bound.y,

@@ -1,6 +1,6 @@
 // Fractions in lowest terms. `Rat` doesn't reduce, so in a long computation the numbers get longer and longer. `x.reduced` is the
 // same number, written as short as possible.
-export import std::num::rat::field;
+export import std::num::rat;
 import self::coprime;
 import std::num::int;
 import std::core;

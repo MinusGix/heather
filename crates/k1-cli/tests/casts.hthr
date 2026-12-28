@@ -6,7 +6,7 @@ import std::float::dyadic;
 import std::num;
 import std::num::creal::field;
 import std::num::natural;
-import std::num::rat::field;
+import std::num::rat;
 import std::number::modular;
 import std::tactic;
 

@@ -96,7 +96,13 @@ impl Elab<'_, '_> {
         };
         match self.unfolding(&mut r, |el, r| el.ring_proof(r, left, right, args, d)?) {
             Some(proof) => Ok(Some(proof)),
-            None => Err(failed),
+            None => {
+                // Explicit `Rat::mk(...)` literals are cross-multiplied by `rat_ring`.
+                if args.is_empty() && self.explicit_rat(expected) {
+                    return Ok(None);
+                }
+                Err(failed)
+            }
         }
     }
 

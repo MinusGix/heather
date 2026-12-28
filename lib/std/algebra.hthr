@@ -13,7 +13,7 @@ export import self::algebra::pcm_share;
 export import self::algebra::field;
 export import self::algebra::bound;
 export import self::num::int;
-export import self::num::rat::field;
+export import self::num::rat;
 
 // These compute: the sum of the first four naturals, and the second derivative
 // at zero of `exp(2 * x) * exp(3 * x)`.

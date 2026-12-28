@@ -22,6 +22,8 @@ const ORDER: &str = "std::algebra::order";
 const FIELD: &str = "std::algebra::field";
 const LAWS: &[(&str, &str)] = &[
     (ORDER, "Order::le_of_lt"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),
+    (ORDER, "Order::lt_of_lt_of_same"), (ORDER, "Order::lt_of_same_of_lt"),
+    (ORDER, "Order::le_of_le_of_same"), (ORDER, "Order::le_of_same_of_le"),
     (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
     (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
     (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
@@ -36,7 +38,7 @@ pub(super) struct Order {
     /// The instances with their classes: an ordered ring, or a `Setoid` and an
     /// `Order` for a type without `+`.
     classes: Vec<(Local, Local)>,
-    lt: Local, le: Local, pub same: Local,
+    pub lt: Local, pub le: Local, pub same: Local,
     /// Which of these a relation is, for those seen so far.
     pub seen: HashMap<Local, Option<Relation>>,
 }
@@ -107,16 +109,8 @@ impl Elab<'_, '_> {
         self.a.tick(depth)?;
         let goal = self.a.beta(goal)?;
         if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
-        if let Some((relation, ..)) = self.sides(goal)? {
-            if let Some(o) = self.order_of(relation)? { return Ok(Some(o)) }
-            // `std::num::rat::*` proves `Rat::Le`/`Rat::Lt` via `rat_linarith` before `Rat::field` exists;
-            // don't unfold them into `Int::Le`/`Int::Lt` where cross-multiplied terms aren't linear.
-            if let S::Global(id, _) = self.a.head_args(relation).0
-                && ["Rat::Le", "Rat::Lt"].iter().any(|name| self.module.known(name) == Some(id))
-            {
-                return Ok(None)
-            }
-        }
+        if let Some((relation, ..)) = self.sides(goal)?
+            && let Some(o) = self.order_of(relation)? { return Ok(Some(o)) }
         if let Some((_, parts)) = self.both(goal) {
             for part in parts { if let Some(o) = self.goal_order(part, depth + 1)? { return Ok(Some(o)) } }
             return Ok(None)
@@ -215,7 +209,7 @@ impl Elab<'_, '_> {
     }
 
     /// The type that has this relation as its order.
-    fn order_of(&mut self, relation: Local) -> Result<Option<Order>> {
+    pub(super) fn order_of(&mut self, relation: Local) -> Result<Option<Order>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
         if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;

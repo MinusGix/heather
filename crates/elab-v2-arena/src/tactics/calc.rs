@@ -406,7 +406,11 @@ proved: {claim}").into());
                     Ok((self.project(law, ty, field)?.0, *self.a.head_args(ty).1.last().unwrap()))
                 }
                 None => {
-                    let found = self.of_setoid(own, relations)?;
+                    let found = match self.of_setoid(own, relations)? {
+                        Some(found) => Some(found),
+                        None if class == "Trans" => self.of_order(relations)?,
+                        None => None,
+                    };
                     // The relation that they give was a hole in the class.
                     if let (Some((_, relation)), Some(&hole)) = (found, self.a.head_args(ty).1.last()) { self.a.attempt(self.module, hole, relation, false)?; }
                     found.ok_or(Some(ty))
@@ -429,6 +433,28 @@ proved: {claim}").into());
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => Ok(None),
         }
+    }
+
+    /// The law of the `Order` instance whose `<`, `<=` and `≈` these two relations are.
+    fn of_order(&mut self, relations: &[(E, u32)]) -> Result<Option<(E, E)>> {
+        use super::ordered::Relation::*;
+        let [(first, _), (second, _)] = *relations else { return Ok(None) };
+        if self.module.library("std::algebra::order", "Order::le_of_same_of_le").is_none() { return Ok(None) }
+        let order = match self.order_of(first)? { Some(o) => Some(o), None => self.order_of(second)? };
+        let Some(mut o) = order else { return Ok(None) };
+        let (Some(a), Some(b)) = (self.relation(&mut o, first)?, self.relation(&mut o, second)?) else { return Ok(None) };
+        let (law, result) = match (a, b) {
+            (Lt, Lt) => (self.order_field(&o, "lt_trans")?.0, o.lt),
+            (Lt, Le) => (self.order_law(&o, "lt_of_lt_of_le", &[])?.0, o.lt),
+            (Le, Lt) => (self.order_law(&o, "lt_of_le_of_lt", &[])?.0, o.lt),
+            (Le, Le) => (self.order_field(&o, "le_trans")?.0, o.le),
+            (Lt, Same) => (self.order_law(&o, "lt_of_lt_of_same", &[])?.0, o.lt),
+            (Same, Lt) => (self.order_law(&o, "lt_of_same_of_lt", &[])?.0, o.lt),
+            (Le, Same) => (self.order_law(&o, "le_of_le_of_same", &[])?.0, o.le),
+            (Same, Le) => (self.order_law(&o, "le_of_same_of_le", &[])?.0, o.le),
+            (Same, Same) => return Ok(None),
+        };
+        Ok(Some((law, result)))
     }
 
     /// The class at these relations, with a hole for each one that is left.

@@ -5,7 +5,6 @@ import std::algebra::binomial;
 import std::word;
 import std::num::int;
 import std::num::rat;
-import std::num::rat::field;
 import std::data::bitvec::ring;
 import std::tactic::arith::ring;
 

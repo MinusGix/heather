@@ -1,6 +1,6 @@
 // The real numbers are an ordered field.
 export import std::num::creal;
-export import std::num::rat::field;
+export import std::num::rat;
 export import std::algebra::field;
 import std::algebra::field::laws;
 import std::num::nat::{ sub };

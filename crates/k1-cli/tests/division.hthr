@@ -1,7 +1,7 @@
 // `x⁻¹` and `x / y`, as in docs/language/division-design.md, and the proofs
 // that a call finds by itself.
 import std::algebra::field;
-import std::num::rat::field;
+import std::num::rat;
 import std::number::field;
 
 section<K: OrderedField> {

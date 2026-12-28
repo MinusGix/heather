@@ -39,7 +39,7 @@ fn the_library_has_them() {
 fn an_instance_with_a_mistake_has_one_message() {
     let grids = "import std::algebra::field;
 import std::data::list::list;
-import std::num::rat::field;
+import std::num::rat;
 import std::number::fractions;
 
 struct Grid<K, m: ℕ, n: ℕ> { rows: List<List<K>> }

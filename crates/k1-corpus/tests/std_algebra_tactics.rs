@@ -36,7 +36,7 @@ fn check() {
     let mut env = Env::default();
     let mut scopes = scopes::Scopes::default();
     for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
-    let imports = ["std::algebra::ordered_ring", "std::num::int", "std::num::rat::field"].map(str::to_owned);
+    let imports = ["std::algebra::ordered_ring", "std::num::int", "std::num::rat"].map(str::to_owned);
     let start = Instant::now();
     replay(
         &mut module,

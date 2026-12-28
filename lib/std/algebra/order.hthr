@@ -70,6 +70,14 @@ namespace Order<K: Order> {
         })
     }
 
+    theorem lt_of_lt_of_same({ x, y, z: K }, h: x < y, same: y ≈ z): x < z { K.lt_congr(h, K.refl(x), same) }
+
+    theorem lt_of_same_of_lt({ x, y, z: K }, same: x ≈ y, h: y < z): x < z { K.lt_congr(h, K.symm(same), K.refl(z)) }
+
+    theorem le_of_le_of_same({ x, y, z: K }, h: x <= y, same: y ≈ z): x <= z { K.le_congr(h, K.refl(x), same) }
+
+    theorem le_of_same_of_le({ x, y, z: K }, same: x ≈ y, h: y <= z): x <= z { K.le_congr(h, K.symm(same), K.refl(z)) }
+
     // The steps that `calc` can put after each other.
     instance Trans<K>(K.lt, K.lt, K.lt) { rel_chain := K.lt_trans }
 
@@ -79,13 +87,13 @@ namespace Order<K: Order> {
 
     instance Trans<K>(K.le, K.le, K.le) { rel_chain := K.le_trans }
 
-    instance Trans<K>(K.lt, K.same, K.lt) { rel_chain := λ x y z h same => K.lt_congr(h, K.refl(x), same) }
+    instance Trans<K>(K.lt, K.same, K.lt) { rel_chain := K.lt_of_lt_of_same }
 
-    instance Trans<K>(K.same, K.lt, K.lt) { rel_chain := λ x y z same h => K.lt_congr(h, K.symm(same), K.refl(z)) }
+    instance Trans<K>(K.same, K.lt, K.lt) { rel_chain := K.lt_of_same_of_lt }
 
-    instance Trans<K>(K.le, K.same, K.le) { rel_chain := λ x y z h same => K.le_congr(h, K.refl(x), same) }
+    instance Trans<K>(K.le, K.same, K.le) { rel_chain := K.le_of_le_of_same }
 
-    instance Trans<K>(K.same, K.le, K.le) { rel_chain := λ x y z same h => K.le_congr(h, K.symm(same), K.refl(z)) }
+    instance Trans<K>(K.same, K.le, K.le) { rel_chain := K.le_of_same_of_le }
 }
 
 register rw Order::lt_congr;

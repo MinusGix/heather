@@ -1,6 +1,6 @@
 export import self::analysis::real::complete;
 export import self::analysis::nearby;
-export import self::num::rat::field;
+export import self::num::rat;
 export import self::analysis::sequence;
 export import self::analysis::supremum;
 export import self::analysis::continuous;

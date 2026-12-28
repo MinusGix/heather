@@ -1,6 +1,7 @@
 // Unreduced signed fractions: carrier, operations, equivalence, order, and core field axioms.
-import std::num::int;
-import std::core::relation::laws;
+export import std::num::int;
+export import std::algebra::field;
+import std::core::relation::props;
 
 // Unreduced signed fractions. The denominator is one plus the stored index.
 struct Rat as ℚ {
@@ -19,6 +20,8 @@ fn Rat::Le(x, y: Rat) → Sort { cross(x, y) <= cross(y, x) }
 fn Rat::Lt(x, y: Rat) → Sort { cross(x, y) < cross(y, x) }
 
 fn Rat::of_int as ↑(n: Int) → Rat { Rat::mk(n, 0) }
+
+fn Rat::of_nat as ↑(n: ℕ) → Rat { Rat::of_int(OfNat(n)) }
 
 fn rzero() → Rat { Rat::of_int(0) }
 
@@ -426,9 +429,15 @@ theorem rmul_add_distr(x, y, z: Rat): Rat::Same(rmul(x, radd(y, z)), radd(rmul(x
     )
 }
 
-theorem radd_mul_distr(a, b, c: Rat): Rat::Same(rmul(radd(a, b), c), radd(rmul(a, c), rmul(b, c))) { by ring }
-
-theorem radd_neg_cancel_r(x, y: Rat): Rat::Same(radd(radd(x, y), rneg(y)), x) { by abel }
+theorem radd_mul_distr(a, b, c: Rat): Rat::Same(rmul(radd(a, b), c), radd(rmul(a, c), rmul(b, c))) {
+    same_scaled(
+        rmul(radd(a, b), c),
+        radd(rmul(a, c), rmul(b, c)),
+        rd(c),
+        (by ring: (a.num * c.num) * (rd(b) * rd(c)) + (b.num * c.num) * (rd(a) * rd(c)) = ((a.num * rd(b) + b.num * rd(a)) * c.num) * rd(c)),
+        (by ring: (rd(a) * rd(c)) * (rd(b) * rd(c)) = ((rd(a) * rd(b)) * rd(c)) * rd(c)),
+    )
+}
 
 // Order transitivity, monotonicity, and `calc` instances.
 theorem extend_order(x, y, z: Rat, h: Rat::Le(x, y)): cross(x, z) * rd(y) <= cross(y, z) * rd(x) {
@@ -483,35 +492,6 @@ theorem rlt_trans(x, y, z: Rat, h: Rat::Lt(x, y), g: Rat::Lt(y, z)): Rat::Lt(x, 
     rlt_of_lt_of_le(x, y, z, h, rle_of_lt(y, z, g))
 }
 
-// What two steps of `calc` give together.
-inst fn rat_same_same() → RelTransitive<Rat>(Rat::Same) { RelTransitive::mk(same_trans) }
-
-inst fn rat_same_back() → Symmetric<Rat>(Rat::Same) { Symmetric::mk(same_sym) }
-
-inst fn rat_same_le() → Trans<Rat>(Rat::Same, Rat::Le, Rat::Le) {
-    Trans::mk(λ x y z h g => rle_respects(y, x, z, z, same_sym(x, y, h), same_refl(z), g))
-}
-
-inst fn rat_le_same() → Trans<Rat>(Rat::Le, Rat::Same, Rat::Le) {
-    Trans::mk(λ x y z h g => rle_respects(x, x, y, z, same_refl(x), g, h))
-}
-
-inst fn rat_same_lt() → Trans<Rat>(Rat::Same, Rat::Lt, Rat::Lt) {
-    Trans::mk(λ x y z h g => rlt_respects(y, x, z, z, same_sym(x, y, h), same_refl(z), g))
-}
-
-inst fn rat_lt_same() → Trans<Rat>(Rat::Lt, Rat::Same, Rat::Lt) {
-    Trans::mk(λ x y z h g => rlt_respects(x, x, y, z, same_refl(x), g, h))
-}
-
-inst fn rat_le_le() → RelTransitive<Rat>(Rat::Le) { RelTransitive::mk(rle_trans) }
-
-inst fn rat_lt_lt() → RelTransitive<Rat>(Rat::Lt) { RelTransitive::mk(rlt_trans) }
-
-inst fn rat_le_lt() → Trans<Rat>(Rat::Le, Rat::Lt, Rat::Lt) { Trans::mk(rlt_of_le_of_lt) }
-
-inst fn rat_lt_le() → Trans<Rat>(Rat::Lt, Rat::Le, Rat::Lt) { Trans::mk(rlt_of_lt_of_le) }
-
 theorem lt_cotrans(x, y, z: Rat, h: Rat::Lt(x, y)): Rat::Lt(x, z) ∨ Rat::Lt(z, y) {
     match rle_dec(z, x) {
         Inl(p) => Inr(rlt_of_le_of_lt(z, x, y, p, h)),
@@ -541,12 +521,17 @@ theorem radd_le_mono(a, b, c, d: Rat, h: Rat::Le(a, b), g: Rat::Le(c, d)): Rat::
     rle_trans(radd(a, c), radd(b, c), radd(b, d), radd_le_mono_r(a, b, c, h), radd_le_mono_l(c, d, b, g))
 }
 
-theorem add_le_cancel_r(x, y, z: Rat, h: Rat::Le(radd(x, z), radd(y, z))): Rat::Le(x, y) {
-    rle_respects(rsub(radd(x, z), z), x, rsub(radd(y, z), z), y, radd_neg_cancel_r(x, z), radd_neg_cancel_r(y, z), radd_le_mono_r(radd(x, z), radd(y, z), rneg(z), h))
-}
-
 theorem add_lt_mono_r(x, y, z: Rat, h: Rat::Lt(x, y)): Rat::Lt(radd(x, z), radd(y, z)) {
-    rlt_of_not_le(radd(x, z), radd(y, z), λ (g: Rat::Le(radd(y, z), radd(x, z))) => not_le_of_lt(x, y, h, add_le_cancel_r(y, x, z, g)))
+    have zz: 0 < rd(z) * rd(z) := Int::ordered_ring.mul_pos(rd_pos(z), rd_pos(z));
+    have diff: 0 < (cross(y, x) - cross(x, y)) * (rd(z) * rd(z)) := Int::ordered_ring.mul_pos(by linarith(h), zz);
+    have lhs: cross(radd(x, z), radd(y, z)) <= cross(x, y) * (rd(z) * rd(z)) + cross(z, z) * (rd(x) * rd(y)) :=
+        Int::ordered_ring.le_of_same(cross_sum(x, z, y, z));
+    have rhs: cross(y, x) * (rd(z) * rd(z)) + cross(z, z) * (rd(y) * rd(x)) <= cross(radd(y, z), radd(x, z)) :=
+        Int::ordered_ring.le_of_same(Eq::symm(cross_sum(y, z, x, z)));
+    have mid: cross(z, z) * (rd(x) * rd(y)) <= cross(z, z) * (rd(y) * rd(x)) :=
+        Int::ordered_ring.le_of_same(by ring);
+    have goal: cross(radd(x, z), radd(y, z)) < cross(radd(y, z), radd(x, z)) := by linarith(diff, lhs, rhs, mid);
+    goal
 }
 
 theorem add_lt_mono_l(x, y, z: Rat, h: Rat::Lt(x, y)): Rat::Lt(radd(z, x), radd(z, y)) {
@@ -560,10 +545,6 @@ theorem add_lt_mono(a, b, c, d: Rat, h: Rat::Lt(a, b), g: Rat::Le(c, d)): Rat::L
 theorem lt_of_add_lt_add_r(x, y, z: Rat, h: Rat::Lt(radd(x, z), radd(y, z))): Rat::Lt(x, y) {
     rlt_of_not_le(x, y, λ (p: Rat::Le(y, x)) => not_le_of_lt(radd(x, z), radd(y, z), h, radd_le_mono_r(y, x, z, p)))
 }
-
-theorem neg_le(x, y: Rat, h: Rat::Le(x, y)): Rat::Le(rneg(y), rneg(x)) { by linarith }
-
-theorem neg_lt(x, y: Rat, h: Rat::Lt(x, y)): Rat::Lt(rneg(y), rneg(x)) { by linarith }
 
 // Sign tests cancel the unit denominator. All other denominators are positive.
 theorem zero_lt_one(): Positive(rone()) { le_refl(1) }
@@ -692,3 +673,122 @@ theorem mul_inv(x: Rat, h: Apart(x, rzero())): Rat::Same(rmul(x, inv(x, h)), ron
 theorem inv_mul(x: Rat, h: Apart(x, rzero())): Rat::Same(rmul(inv(x, h), x), rone()) {
     same_trans(rmul(inv(x, h), x), rmul(x, inv(x, h)), rone(), rmul_comm(inv(x, h), x), mul_inv(x, h))
 }
+
+theorem Rat::of_nat_succ(n: ℕ): Rat::Same(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
+    same_trans(_, _, _, of_int_add(OfNat(1), OfNat(n)), radd_comm(rone(), Rat::of_nat(n)))
+}
+
+inst fn Rat::field → OrderedField<Rat> {
+    OrderedField {
+        zero: rzero(),
+        one: rone(),
+        add: radd,
+        neg: rneg,
+        mul: rmul,
+        same: Rat::Same,
+        lt: Rat::Lt,
+        le: Rat::Le,
+        apart: Apart,
+        inv: λ x _ => x.recip(),
+        refl: same_refl,
+        symm: λ x y h => same_sym(x, y, h),
+        trans: λ x y z h g => same_trans(x, y, z, h, g),
+        of_nat: Rat::of_nat,
+        of_nat_zero: same_refl(rzero()),
+        of_nat_succ: Rat::of_nat_succ,
+        add_congr: λ x x2 y y2 h g => radd_respects(x, x2, y, y2, h, g),
+        add_assoc: radd_assoc,
+        add_comm: radd_comm,
+        zero_add: rzero_add,
+        mul_congr: λ x x2 y y2 h g => rmul_respects(x, x2, y, y2, h, g),
+        mul_assoc: rmul_assoc,
+        one_mul: rone_mul,
+        mul_one: rmul_one,
+        zero_mul: rzero_mul,
+        mul_zero: rmul_zero,
+        add_mul: radd_mul_distr,
+        mul_add: rmul_add_distr,
+        add_neg: radd_neg,
+        mul_comm: rmul_comm,
+        lt_congr: λ x x2 y y2 h hx hy => rlt_respects(x, x2, y, y2, hx, hy, h),
+        lt_irrefl: rlt_irrefl,
+        lt_trans: λ x y z h g => rlt_trans(x, y, z, h, g),
+        lt_split: λ x y h z => lt_cotrans(x, y, z, h),
+        le_of_not_lt: λ x y h => rle_of_not_lt(y, x, h),
+        not_lt_of_le: λ x y h => not_lt_of_le(x, y, h),
+        le_refl: rle_refl,
+        le_trans: λ x y z h g => rle_trans(x, y, z, h, g),
+        le_of_same: λ x y h => le_of_same(x, y, h),
+        le_antisymm: λ x y h g => le_antisymm(x, y, h, g),
+        zero_lt_one: zero_lt_one,
+        add_lt: λ x y h z => add_lt_mono_r(x, y, z, h),
+        mul_pos: λ x y hx hy => rmul_pos(x, y, hx, hy),
+        pos_of_mul_pos: λ x y hx h => rpos_of_mul_pos(x, y, hx, h),
+        apart_irrefl: apart_irrefl,
+        apart_symm: apart_sym,
+        apart_cotrans: λ x y h z => match h {
+            Inl(xy) => match lt_cotrans(x, y, z, xy) {
+                Inl(xz) => Inl(Inl(xz)),
+                Inr(zy) => Inr(Inl(zy)),
+            },
+            Inr(yx) => match lt_cotrans(y, x, z, yx) {
+                Inl(yz) => Inr(Inr(yz)),
+                Inr(zx) => Inl(Inr(zx)),
+            },
+        },
+        apart_congr: λ x x2 y y2 h hx hy => match h {
+            Inl(xy) => Inl(rlt_respects(x, x2, y, y2, hx, hy, xy)),
+            Inr(yx) => Inr(rlt_respects(y, y2, x, x2, hy, hx, yx)),
+        },
+        tight: λ x y h => same_of_not_lt(x, y, λ xy => h(Inl(xy)), λ yx => h(Inr(yx))),
+        mul_inv: λ x h => mul_recip(x, nonzero_of_apart(x, h)),
+        one_apart_zero: Inr(zero_lt_one),
+        mul_apart_left: λ x y h => match rlt_trichotomy(x, rzero()) {
+            Inl(lt) => Inl(lt),
+            Inr(Inl(zero)) =>
+                false_elim(nonzero_of_apart(rmul(x, y), h, same_trans(rmul(x, y), rmul(rzero(), y), rzero(), rmul_respects(x, rzero(), y, y, zero, same_refl(y)), rzero_mul(y)))),
+            Inr(Inr(gt)) => Inr(gt),
+        },
+        apart_of_lt: λ x y h => Inl(h),
+        lt_of_apart: λ x y h => h,
+    }
+}
+
+inst fn Rat::same_decide({ x, y: Rat }) → Decide<x ≈ y> { @Int::eq_decide(cross(x, y), cross(y, x)) }
+
+inst fn Rat::le_decide({ x, y: Rat }) → Decide<x <= y> { @Int::le_decide(cross(x, y), cross(y, x)) }
+
+inst fn Rat::lt_decide({ x, y: Rat }) → Decide<x < y> { @Int::le_decide(cross(x, y).succ(), cross(y, x)) }
+
+theorem Rat::apart_reflects(x, y: Rat): Reflects(x # y, Bool::not(same_bool(x, y))) {
+    match eq_b: same_bool(x, y) {
+        true => ⟨
+            λ no => impossible_ft(no),
+            λ _ h => match h {
+                Inl(lt) => not_le_of_lt(x, y, lt, le_of_same(y, x, same_sym(x, y, same_of_bool(x, y, eq_b)))),
+                Inr(gt) => not_le_of_lt(y, x, gt, le_of_same(x, y, same_of_bool(x, y, eq_b))),
+            },
+        ⟩,
+        false => ⟨
+            λ _ => match rlt_trichotomy(x, y) {
+                Inl(lt) => Inl(lt),
+                Inr(Inl(same)) => false_elim(not_same_of_bool(x, y, eq_b, same)),
+                Inr(Inr(gt)) => Inr(gt),
+            },
+            λ no => impossible_tf(no),
+        ⟩,
+    }
+}
+
+inst fn Rat::apart_decide({ x, y: Rat }) → Decide<x # y> {
+    let b := Bool::not(same_bool(x, y));
+    Decide::mk(dec_of_reflects(b, Rat::apart_reflects(x, y)), b, Rat::apart_reflects(x, y))
+}
+
+theorem radd_neg_cancel_r(x, y: Rat): (x + y) + -y ≈ x { by ring }
+
+theorem add_le_cancel_r(x, y, z: Rat, h: x + z <= y + z): x <= y { by linarith }
+
+theorem neg_le(x, y: Rat, h: x <= y): -y <= -x { by linarith }
+
+theorem neg_lt(x, y: Rat, h: x < y): -y < -x { by linarith }

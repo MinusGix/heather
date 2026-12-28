@@ -2,7 +2,7 @@
 export import std::analysis::real::complete;
 export import std::analysis::calculus::integral;
 export import std::analysis::calculus::mean_value;
-export import std::num::rat::field;
+export import std::num::rat;
 
 // The integral of a derivative is what the function gains. That the derivative
 // is continuous need not be said, since here a derivative always is.

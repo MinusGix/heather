@@ -11,7 +11,7 @@ fn division_finds_out_that_a_number_is_apart_from_zero() {
 
 #[test]
 fn a_refusal_says_which_number_could_be_zero() {
-    wrong_refusals("zero", "import std::num::rat::field;\n", &[
+    wrong_refusals("zero", "import std::num::rat;\n", &[
         ("fn f<K: OrderedField>(x, y: K) → K { x / y }", "error: nothing here says that `y` is above or below 0\n"),
         ("theorem t<K: OrderedField>(x, y: K, h: ¬(y ≈ 0)): x / y ≈ x / y { K.refl(_) }", "nothing here says that `y` is above or below 0\n"),
         ("fn f<K: OrderedField>(a, b, c: K, ha: 0 < a, hb: 0 <= b) → K { c / (a * b) }",
