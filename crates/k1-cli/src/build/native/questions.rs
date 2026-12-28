@@ -240,18 +240,20 @@ impl Questions {
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let term = asked(&path, &signature);
         let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(client, module, "", &term, said(e)) + advice)))?;
+        let odd = || refuse("the reader's answer isn't code");
+        let code_idx = trial.find("Proof::code").ok_or_else(odd)?;
+        let guard_idx = trial.find("Proof::guard").ok_or_else(odd)?;
         // issues/native-reader-long-functions.md
-        if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
+        if trial.body(code_idx).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
-        if trial.body(0).is_some_and(|body| takes_blocks(&trial, body)) { return Err(refuse(NO_HEAP)) }
-        let odd = || refuse("the reader's answer isn't code");
-        self.learn(&trial, 0);
-        let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
-        let number = trial.body(0).and_then(number);
-        let (tested, open) = trial.body(1).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
-        let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, 1, GUARD_NEEDS).ok_or_else(odd)? }) } else { None };
-        let shape = trial.body(0).and_then(|body| shape(&trial, body)).filter(|shape| shape.passed.len() == params.len())
+        if trial.body(code_idx).is_some_and(|body| takes_blocks(&trial, body)) { return Err(refuse(NO_HEAP)) }
+        self.learn(&trial, code_idx);
+        let (calls, remarks) = (code.callees(&mut trial, code_idx, NEEDS).ok_or_else(odd)?, trial.remarks());
+        let number = trial.body(code_idx).and_then(number);
+        let (tested, open) = trial.body(guard_idx).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
+        let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, guard_idx, GUARD_NEEDS).ok_or_else(odd)? }) } else { None };
+        let shape = trial.body(code_idx).and_then(|body| shape(&trial, body)).filter(|shape| shape.passed.len() == params.len())
             .ok_or_else(|| refuse("it isn't clear what a call passes"))?;
         // What isn't passed is a precondition, and that speaks of what is.
         if let Some((_, text)) = params.iter().zip(&shape.passed).find_map(|(p, how)| matches!(how, Passed::Nothing { closed: true }).then_some(p)) {
@@ -376,8 +378,10 @@ impl Questions {
             declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {tables}, doors, [{}], {}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
-        let first = trial.len() - these.len();
-        let most: Vec<_> = routines.iter().enumerate().map(|(i, r)| (first + i, self.most_of(code, r))).collect();
+        let most: Vec<_> = routines.iter().enumerate().map(|(i, r)| {
+            let idx = trial.find(&format!("Proof::outcome_{i}")).ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
+            Ok((idx, self.most_of(code, r)))
+        }).collect::<io::Result<_>>()?;
         let answers = trial.numbers(&most);
         for (&k, answer) in these.iter().zip(answers) {
             let routine = &code.routines[k];

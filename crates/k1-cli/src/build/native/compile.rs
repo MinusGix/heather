@@ -167,8 +167,9 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
     routines::choosing(workspace, questions, probe, |questions, client| {
         if let Some(name) = wishes.without {
             let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules).len() + 1) }}\n", questions.rules)))?;
-            let last = trial.len() - 1;
-            if text(&mut trial, last).map_err(io::Error::other)? == text(&mut trial, last - 1).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
+            let fewer = trial.find("Proof::fewer").ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
+            let all = trial.find("Proof::all").ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
+            if text(&mut trial, all).map_err(io::Error::other)? == text(&mut trial, fewer).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
         }
         // First let the kernel work out what the bytes are.
         let mut code = Code::default();
@@ -189,11 +190,12 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             outcomes += "    fn program_outcome → Nat { Elf::program_outcome(all, export, facts, given) }\n";
         }
         let mut trial = ask(client, "put the file together", &questions.question(&format!("{definitions}{outcomes}")))?;
-        let last = trial.len();
-        let mut outcome = |back| text(&mut trial, last - back).map_err(io::Error::other);
-        let program = given.map(|_| outcome(1)).transpose()?;
-        let more = usize::from(program.is_some());
-        let (stacks, object) = (outcome(2 + more)?, outcome(1 + more)?);
+        let mut outcome = |name| {
+            let idx = trial.find(name).ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
+            text(&mut trial, idx).map_err(io::Error::other)
+        };
+        let program = given.map(|_| outcome("Proof::program_outcome")).transpose()?;
+        let (stacks, object) = (outcome("Proof::exports_outcome")?, outcome("Proof::file_outcome")?);
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
         if program.as_ref().is_some_and(Vec::is_empty) { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
         let mut stacks = &stacks[..];

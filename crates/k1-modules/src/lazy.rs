@@ -922,6 +922,11 @@ impl Elaborated<'_> {
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize { self.output.len() }
 
+    /// The declaration with this name, if any.
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.rows.iter().position(|(n, ..)| n == name)
+    }
+
     /// The body of declaration `i`, if it is a definition.
     pub fn body(&self, i: usize) -> Option<&Expr> {
         match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
