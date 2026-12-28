@@ -36,6 +36,7 @@ import self::convention;
 import self::does;
 import self::ins;
 import self::later;
+import self::waits;
 import self::words;
 import self::facts;
 import self::high;
@@ -49,21 +50,48 @@ import self::lanes::held::{ Native::Spread::Shows, Native::Spread::ShowsMasks };
 namespace Native {
     // ## Memory that comes later
 
-    // All that could ever come.
-    fn later_range → Range { Range::mk(later_start, 8 * Space::most) }
-
     // The program can get some.
     fn Grows(at_: ℕ → Range) → Sort { at_(Lent::memory.area()).start = later_start }
+
+    // Whenever the routine can grow memory, every byte Linux has given so far is outside `own`.
+    fn ClearAreas(own: Rights, at_: ℕ → Range, o: World) → Sort { Grows(at_) → ClearGiven(own, o) }
+
+    namespace ClearAreas {
+        theorem none({ own: Rights }, at_: ℕ → Range, { o: World }, empty: o.given = []): ClearAreas(own, at_, o) {
+            λ _ => ClearGiven::none(empty)
+        }
+
+        theorem no_grow({ own: Rights }, at_: ℕ → Range, o: World, never: Grows(at_) → Empty): ClearAreas(own, at_, o) {
+            λ grows => false_elim(never(grows))
+        }
+
+        theorem same_given(
+            { own: Rights }, at_: ℕ → Range, { o, p: World },
+            same: o.given = p.given,
+            h: ClearAreas(own, at_, o),
+        ): ClearAreas(own, at_, p) {
+            λ grows => ClearGiven::same_given(same, h(grows))
+        }
+
+        theorem rename(
+            { own: Rights }, at_, at': ℕ → Range, { o: World },
+            same: at'(Lent::memory.area()).start = at_(Lent::memory.area()).start,
+            h: ClearAreas(own, at_, o),
+        ): ClearAreas(own, at', o) {
+            λ grows => h(same.symm.trans(grows))
+        }
+    }
 
     // From `m` to `m'` nothing happened to the thing `k`.
     struct KeptThing(at_: ℕ → Range, k: Lent, m, m': Memory) {
         thing: m'.world.thing(k.about()) = m.world.thing(k.about()),
-        bytes: k = Lent::memory → Grows(at_) → m'.bytes.Agree(m.bytes, later_range),
+        given: k = Lent::memory → m'.world.given = m.world.given,
+        bytes: k = Lent::memory → Grows(at_) → (a: Linear) → CameLater(m.world, a) → m'.bytes(a) = m.bytes(a),
         came: (a: Linear) → CameLater(m.world, a) → CameLater(m'.world, a),
     }
 
     theorem KeptThing::none(at_: ℕ → Range, k: Lent, m: Memory): KeptThing(at_, k, m, m) {
-        KeptThing::mk(Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
+        KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
     }
 
     theorem KeptThing::then(
@@ -71,7 +99,7 @@ namespace Native {
         h: KeptThing(at_, k, a, b),
         g: KeptThing(at_, k, b, c),
     ): KeptThing(at_, k, a, c) {
-        KeptThing::mk(g.thing.trans(h.thing), λ is_ grows x in_ => g.bytes(is_, grows, x, in_).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
+        KeptThing::mk(g.thing.trans(h.thing), λ is_ => g.given(is_).trans(h.given(is_)), λ is_ grows x in_ => g.bytes(is_, grows, x, h.came(x, in_)).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
     }
 
     // ## The program's memory
@@ -82,13 +110,7 @@ namespace Native {
     //
     // The memory that Linux gives a program later has no area here, since nobody has it at the
     // start. If the program can get some, then the empty area with its number starts where that
-    // memory will start. Everything else is somewhere else (`clear`).
-    struct Clear(own: Rights, f: Frame(own), at_: ℕ → Range) {
-        areas: (i: ℕ) → at_(i).Apart(later_range),
-        frame: frame_range(f).Apart(later_range),
-        code: (a: Linear) → later_range.Has(a) → own.code(a) = None,
-    }
-
+    // memory will start, and `MAP_FIXED_NOREPLACE` keeps newly mapped bytes outside `own`.
     struct Areas(own: Rights, f: Frame(own), may: ℕ → Bool) {
         at_: ℕ → Range,
         apart: (i, j: ℕ) → same(i, j) = false → may(i) → at_(i).Apart(at_(j)),
@@ -98,7 +120,6 @@ namespace Native {
         few: constants.len() < pow(2, 64),
         full: at_(0).size = constants.len(),
         fixed: (a: Linear) → at_(0).Has(a) → own.writes(a) → Empty,
-        clear: Grows(at_) → Clear(own, f, at_),
     }
 
     fn home_of({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may)) → Linear { A.at_(0).start }
@@ -252,9 +273,12 @@ namespace Native {
 
     // Nothing changed but buffers and things that the routine may change.
     struct OnlyMay(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), m, m': Memory) {
-        bytes: (a: Linear) → ((i: ℕ) → may(i) → A.at_(i).Has(a) → Empty) → (Grows(A.at_) → later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a),
+        bytes: (a: Linear) → ((i: ℕ) → may(i) → A.at_(i).Has(a) → Empty) → (Grows(A.at_) → CameLater(m'.world, a) → Empty) → m'.bytes(a) = m.bytes(a),
         things: (k: Lent) → may(k.area()) = false → KeptThing(A.at_, k, m, m'),
         others: (i: About) → Unlent(i) → m'.world.thing(i) = m.world.thing(i),
+        earlier: Earlier(m.world, m'.world),
+        came: (a: Linear) → CameLater(m.world, a) → CameLater(m'.world, a),
+        clear: ClearAreas(own, A.at_, m.world) → ClearAreas(own, A.at_, m'.world),
     }
 
     // Of the buffers with numbers below `next`, only those in `areas` changed. And nothing
@@ -284,9 +308,10 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
         areas: List<ℕ>, m, m': Memory,
         mem: Wrote(own, f, may, A, who, next, areas, m, m'),
+        clear: ClearAreas(own, A.at_, m.world),
         h: Stocked(A, m.bytes),
     ): Stocked(A, m'.bytes) {
-        λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => A.clear(grows).areas(0, _, in_stock(A, _, Range::at(_, _, i, small)), has)).trans(h(i, small))
+        λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => ClearGiven::not_readable(mem.outside.clear(clear)(grows), _, has, A.reads(0).fst(_, in_stock(A, _, Range::at(_, _, i, small))))).trans(h(i, small))
     }
 
     theorem kept_under(
@@ -295,16 +320,7 @@ namespace Native {
         { k: Lent }, { m, m': Memory },
         h: KeptThing(A.at_, k, m, m'),
     ): KeptThing(under(A, who), k, m, m') {
-        KeptThing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
-    }
-
-    theorem words_inside(
-        { n: ℕ },
-        few: n <= Space::most,
-        a: Linear,
-        h: Range::mk(later_start, 8 * n).Has(a),
-    ): later_range.Has(a) {
-        lt_of_lt_of_le(_, _, _, h, (by omega: 8 * n <= 8 * Space::most))
+        KeptThing::mk(h.thing, h.given, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
     }
 
     // So the program has the same of it.
@@ -315,7 +331,7 @@ namespace Native {
     ): Lent::Lies(at_, k)(v)(m') {
         match k {
             memory =>
-                SpaceLies::mk(h.grows, kept.thing.trans(h.thing), h.most, lies_same(Width::w64, m.bytes, m'.bytes, _, _, v.words, h.there, λ a in_ => kept.bytes(Refl(), h.grows, a, words_inside(h.most, a, in_))), λ a in_ => kept.came(a, h.came(a, in_))),
+                SpaceLies::mk(h.grows, kept.thing.trans(h.thing), h.most, lies_same(Width::w64, m.bytes, m'.bytes, _, _, v.words, h.there, λ a in_ => kept.bytes(Refl(), h.grows, a, h.came(a, in_))), λ a in_ => kept.came(a, h.came(a, in_))),
             output => kept.thing.trans(h),
             input => kept.thing.trans(h),
             errors => kept.thing.trans(h),
@@ -627,6 +643,7 @@ namespace Native {
         older: (k: ℕ) → NotOld(next, now, or_gone(ds.get(k))),
         stocked: Stocked(A, s.mem.bytes),
         common: Common(next, who),
+        clear: ClearAreas(own, A.at_, s.mem.world),
     }
 
     // ## Versions
@@ -876,7 +893,7 @@ namespace Native {
         at_: Below(n, s.at, s'.at),
         mem: Wrote(own, f, may, A, who, next, areas, s.mem, s'.mem),
     ): Rel(own, f, may, A, who, next, m, ts, ds, now', e, s') {
-        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(ds.get(k)), h.older(k), s, s', at_, mem, h.shows(k, v, p), h.common.memory), λ k => older_later(next, next, le_refl(next), now, now', newer_le(now, now', areas, newer), _, h.older(k)), stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.stocked), h.common)
+        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(ds.get(k)), h.older(k), s, s', at_, mem, h.shows(k, v, p), h.common.memory), λ k => older_later(next, next, le_refl(next), now, now', newer_le(now, now', areas, newer), _, h.older(k)), stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.clear, h.stocked), h.common, mem.outside.clear(h.clear))
     }
 
     // The numbers below `next` mean the same as before.
@@ -943,7 +960,7 @@ namespace Native {
         more: next <= next',
         same_: SameBelow(next, who, who'),
     ): Rel(own, f, may, A, who', next', n, ts, ds, now, e, s) {
-        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)))
+        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)), h.clear)
     }
 
     theorem old_pushed(
@@ -988,6 +1005,7 @@ namespace Native {
             λ k => old_pushed(next, now, ds, d, old, h.older, k),
             h.stocked,
             h.common,
+            h.clear,
         )
     }
 

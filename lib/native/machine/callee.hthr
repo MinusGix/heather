@@ -370,11 +370,6 @@ namespace Native {
             A.few,
             chain(map_eq(λ (r: Range) => r.size, _, _, zero_), A.full),
             λ a has => A.fixed(a, eq_subst_r(λ (r: Range) => r.Has(a), zero_, has)),
-            λ grows => {
-                let far :=
-                    A.clear(chain(map_eq(λ (r: Range) => r.start, _, _, flip(common_there(A, who, areas, wrote, fit))), grows));
-                Clear::mk(λ i => way_both(λ r => r.Apart(later_range), _, _, λ _ => far.areas(_), λ a bad _ => not_nowhere(a, bad)), λ a x => far.frame(a, inside(a, x)), far.code)
-            },
         )
     }
 

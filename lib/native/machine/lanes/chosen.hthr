@@ -326,6 +326,7 @@ namespace Native::Spread {
         now: Versions, { can: ℕ → Bool }, { touch: ℕ → List<ℕ> },
         stores: Stores(may, who, next, can, touch),
         m: ℕ, w: Width, v: Vals(lanes_take(m, LaneOp::store_lanes(w))), at_: ℕ → Desc, s: Mach,
+        clear: ClearAreas(own, A.at_, s.mem.world),
         h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::store_lanes(w)))(v)(at_)(s),
         olds: ∀ j: ℕ, NotOld(next, now, at_(j)),
         fine: LanesFine(m, LaneOp::store_lanes(w))(v),
@@ -342,7 +343,7 @@ namespace Native::Spread {
         let x := both_true(_, _, i.snd);
         let b := buf_of(at_(0));
         let low := buffer_known(next, now, at_(0), to.fst, olds(0));
-        stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, v.snd.fst.to_nat(), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
+        stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, v.snd.fst.to_nat(), m, v.snd.snd.fst, s, clear, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
     }
 
     theorem choose_pairs_right(
@@ -607,6 +608,7 @@ namespace Native::Spread {
         now: Versions, { can: ℕ → Bool }, { touch: ℕ → List<ℕ> },
         stores: Stores(may, who, next, can, touch),
         m: ℕ, o: LaneOp, v: Vals(lanes_take(m, o)), at_: ℕ → Desc, s: Mach,
+        clear: ClearAreas(own, A.at_, s.mem.world),
         h: ArgsShown(under(A, who), n, lanes_take(m, o))(v)(at_)(s),
         olds: ∀ j: ℕ, NotOld(next, now, at_(j)),
         fine: LanesFine(m, o)(v),
@@ -618,7 +620,8 @@ namespace Native::Spread {
             each_lane(k, w) => choose_each_right(A, who, next, n, now, m, k, w, v, at_, s, h, ok),
             every_lane(w) => choose_every_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
             load_lanes(w) => choose_load_right(A, who, next, n, now, m, w, v, at_, s, h, fine, ok),
-            store_lanes(w) => choose_store_right(A, who, next, n, now, stores, m, w, v, at_, s, h, olds, fine, ok),
+            store_lanes(w) =>
+                choose_store_right(A, who, next, n, now, stores, m, w, v, at_, s, clear, h, olds, fine, ok),
             pair_lanes(w) => choose_pairs_right(A, who, next, n, now, m, w, v, at_, s, h, ok),
             long_products => choose_long_right(A, who, next, n, now, m, v, at_, s, h, ok),
             shorter_lanes(from, to) => choose_shorter_right(A, who, next, n, now, m, from, to, v, at_, s, h, ok),

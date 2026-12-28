@@ -1167,6 +1167,19 @@ namespace Native {
 
     // How many rounds there are depends on the values, and not on what else is in the
     // words.
+    fn AfterRound(
+        us: List<Ty>,
+        outs: Ways,
+        round: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
+        r: Left(outs),
+        x: Vals(us) ∨ Left(outs),
+    ) → Sort {
+        match x {
+            Inl(v_) => Rounds<Vals(us), Left(outs)>(round, v_, r),
+            Inr(r_) => r_ = r,
+        }
+    }
+
     theorem again(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, m: Machine<WordStep, Ask, Mach>, A: Areas(own, f, may),
         few: ℕ, who: ℕ → ℕ, next: ℕ,
@@ -1175,15 +1188,15 @@ namespace Native {
         sub_: (i: ℕ) → within(i, only_below(next, areas_in(mark_at(less)(0)))) → within(i, wrote),
         ways: ℕ → Way, names: Names,
         reach: (l: ℕ) → Reaches(few, names, next, n, ways(l)),
-        s: Mach, round: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
-        each: (v: Vals(us)) → (x: Vals(us) ∨ Left(outs)) → (u: Mach) → (q: RoundStarts(own, f, may, A, few, who, next, us, v, n, to, wrote, s, u)) → round(v, x) → Leaves(m, A, few, q.who_, next + buffers_in(us), body, less, [us, ..outs], x, with_way(Way::mk(n, next, to), ways), u),
-        v: Vals(us), r: Left(outs),
+        s: Mach, round: Vals(us) → Vals(us) ∨ Left(outs) → Sort, r: Left(outs),
+        each: (v: Vals(us)) → (x: Vals(us) ∨ Left(outs)) → (u: Mach) → (q: RoundStarts(own, f, may, A, few, who, next, us, v, n, to, wrote, s, u)) → round(v, x) → AfterRound(us, outs, round, r, x) → Leaves(m, A, few, q.who_, next + buffers_in(us), body, less, [us, ..outs], x, with_way(Way::mk(n, next, to), ways), u),
+        v: Vals(us),
         h: Rounds<Vals(us), Left(outs)>(round, v, r),
     ):
         ∃ k: ℕ, (u: Mach) → RoundStarts(own, f, may, A, few, who, next, us, v, n, to, wrote, s, u) → Turns(Ends(m, body), Lands(A, few, who, next, outs, r, ways, marks_after(wrote, marks_below(next, marks_out(less))), s), k)(u)
     {
         let more := at_most_more(next, buffers_in(us));
-        match h {
+        match h generalizing (each) {
             last(v_, r_, now_) => ⟨1, λ u g => ends_weaken(
                 m,
                 body,
@@ -1197,21 +1210,24 @@ namespace Native {
                     },
                 },
                 u,
-                each(v_, Inr(r_), u, g, now_),
+                each(v_, Inr(r_), u, g, now_, Refl()),
             )⟩,
-            next(v_, w_, r_, now_, _) with (ih) => ⟨Succ(ih.witness), λ u g => ends_weaken(
-                m,
-                body,
-                _,
-                _,
-                λ l => match l {
-                    0 =>
-                        λ t e => ih.proof(t, RoundStarts::mk(e.who_, same_then(next, next, le_refl(next), _, _, _, g.same_, e.same_), e.means, below_then(_, _, _, _, g.at_, e.at_), wrote_again(A, who, next, wrote, _, _, _, g.mem, wrote_more(A, who, next, only_below(next, areas_in(mark_at(less)(0))), wrote, _, _, sub_, wrote_below(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, first), g.same_, _, _, _, wrote_in(A, g.who_, next + buffers_in(us), _, _, _, e.mem)))), e.there)),
-                    l + 1 => λ t e => match e.there {},
-                },
-                u,
-                each(v_, Inl(w_), u, g, now_),
-            )⟩,
+            next(v_, w_, r_, now_, rest) with (ih) => {
+                let ih := ih(each);
+                ⟨Succ(ih.witness), λ u g => ends_weaken(
+                    m,
+                    body,
+                    _,
+                    _,
+                    λ l => match l {
+                        0 =>
+                            λ t e => ih.proof(t, RoundStarts::mk(e.who_, same_then(next, next, le_refl(next), _, _, _, g.same_, e.same_), e.means, below_then(_, _, _, _, g.at_, e.at_), wrote_again(A, who, next, wrote, _, _, _, g.mem, wrote_more(A, who, next, only_below(next, areas_in(mark_at(less)(0))), wrote, _, _, sub_, wrote_below(A, who, next, g.who_, next + buffers_in(us), more, le_trans(_, _, _, g.means.all, first), g.same_, _, _, _, wrote_in(A, g.who_, next + buffers_in(us), _, _, _, e.mem)))), e.there)),
+                        l + 1 => λ t e => match e.there {},
+                    },
+                    u,
+                    each(v_, Inl(w_), u, g, now_, rest),
+                )⟩
+            },
         }
     }
 

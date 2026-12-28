@@ -61,6 +61,14 @@ namespace Linux {
         }
     }
 
+    // Whether the byte at `la` is newly mapped by a `MAP_FIXED_NOREPLACE` request (`fresh`).
+    fn Fills::fresh_at(f: Fills, g: Gprs, answer: Bits(64), la: Linear) → Bool {
+        match f {
+            fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), word(g, size).to_nat(), la),
+            _ => false,
+        }
+    }
+
     // Memory that can be read and written (3), for this process only, not from a file, and only where nothing is
     // yet (MAP_PRIVATE, MAP_ANONYMOUS and MAP_FIXED_NOREPLACE), at a page-aligned canonical lower-half address
     // within x86-64 4-level `TASK_SIZE_MAX` (`2^47 - 4096`, excluding the top guard page) with a positive
@@ -154,14 +162,16 @@ namespace Linux {
 
     fn service(number: Bits(64)) → Option<Service> { find(number, services) }
 
-    // A thread that asked at `v` for `s` may be back at `w`.
-    record Returned(s: Service, v, w: View) {
+    // A thread that asked at `v` for `s`, with rights `own`, may be back at `w`.
+    record Returned(own: Rights, s: Service, v, w: View) {
         returns: s.returns,
         rip: w.rip = v.rip + bv(2, 64),
         gpr: (g: Gpr) → SysCall::spoils(g) = false → beq(g, Gpr::rax) = false → w.gpr.get(g) = v.gpr.get(g),
         vec: w.vec = v.vec,
         kept: w.kept = v.kept,
         mem: (la: Linear) → s.fills.changes(v.gpr, w.gpr.rax, la) = false → w.mem(la) = v.mem(la),
+        // MAP_FIXED_NOREPLACE (mmap(2)): fresh memory succeeds only where nothing was mapped yet.
+        fresh: (la: Linear) → s.fills.fresh_at(v.gpr, w.gpr.rax, la) → ¬own.Owned(la),
     }
 
     // It is one of the calls above, and what Linux may fill is the thread's to write.

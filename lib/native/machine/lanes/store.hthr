@@ -217,18 +217,20 @@ namespace Native::Spread {
         can: may(who(a)),
         others: ∀ j < next, within(j, ws) = false → same(who(a), who(j)) = false,
         m, m': Memory,
+        clear: ClearAreas(own, A.at_, m.world),
         world: m'.world = m.world,
         out_: ∀ la: Linear, (A.at_(who(a)).Has(la) → Empty) → m'.bytes(la) = m.bytes(la),
     ): Wrote(own, f, may, A, who, next, ws, m, m') {
         have kept: ∀ k: Lent, KeptThing(A.at_, k, m, m') :=
-            λ k => KeptThing::mk(cong_fn(λ (w: World) => w.thing(k.about()), world), λ _ grows la in_ => out_(la, λ bad => A.clear(grows).areas(who(a), la, bad, in_)), λ la had => eq_subst_r(λ (w: World) => CameLater(w, la), world, had));
-        Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ i _ => cong_fn(λ (w: World) => w.thing(i), world)))
+            λ k => KeptThing::mk(cong_fn(λ (w: World) => w.thing(k.about()), world), λ _ => cong_fn(λ (w: World) => w.given, world), λ _ grows la in_ => out_(la, λ bad => ClearGiven::not_readable(clear(grows), la, in_, A.reads(who(a)).fst(la, bad))), λ la had => eq_subst_r(λ (w: World) => CameLater(w, la), world, had));
+        Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ i _ => cong_fn(λ (w: World) => w.thing(i), world), eq_subst_l(λ (w: World) => Earlier(m.world, w), world, earlier_self(m.world)), λ la had => eq_subst_r(λ (w: World) => CameLater(w, la), world, had), λ c => ClearAreas::same_given(A.at_, cong_fn(λ (w: World) => w.given, world.symm), c)))
     }
 
     theorem stored_right(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next, n: ℕ,
         now: Versions, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, i: Arg, a: Registers, xs: List<BitVec(bits(w))>,
         k, m: ℕ, x: Lanes<Bits(bits(w)), m>, s: Mach,
+        clear: ClearAreas(own, A.at_, s.mem.world),
         h: ∀ at': ℕ → Bits(64), Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
         is_: BitVec::to_nat(arg_value(s, i)) = k,
         there: k + m <= xs.len(),
@@ -254,7 +256,7 @@ namespace Native::Spread {
         have done: Partly(w, area, p, xs, k, m, x, m, s, t) :=
             eq_subst_r(λ (d: ℕ) => Partly(w, area, p, xs, k, m, x, d, s, t), whole, r.partly);
         ChosenRight::mk(
-            Ran::mk(r.fine, le_refl(n), λ j _ => cong_fn(λ (at': ℕ → Bits(64)) => at'(j), done.words), wrote_lanes(A, who, next, b.area, ws, can, others, s.mem, t.mem, done.world, done.elsewhere)),
+            Ran::mk(r.fine, le_refl(n), λ j _ => cong_fn(λ (at': ℕ → Bits(64)) => at'(j), done.words), wrote_lanes(A, who, next, b.area, ws, can, others, s.mem, t.mem, clear, done.world, done.elsewhere)),
             λ at' below => {
                 have old: Below(n, s.at, at') :=
                     eq_subst_r(λ (from_: ℕ → Bits(64)) => Below(n, from_, at'), done.words, below);

@@ -321,7 +321,7 @@ namespace Native {
                         Stopped(given),
                         on_wait(on, given, start.any_filled),
                         on_fail(on, given, start.any_filled),
-                        λ asked ok_eq o' w4 stand' _ ask' others' at4 => {
+                        λ asked ok_eq o' w4 stand' empty' ask' others' at4 => {
                             let Q :=
                                 λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
                             have w4_at: w4.rip = bv(search_start(r, res), 64) := at4.rip.trans(done_is_search);
@@ -336,6 +336,7 @@ namespace Native {
                                     fine_.fixed,
                                     o',
                                     stand',
+                                    empty',
                                     Stopped(given),
                                     after(o_std),
                                     λ m => {
@@ -365,6 +366,7 @@ namespace Native {
                             o_std,
                             o_init,
                             Standing::start(given),
+                            Refl(),
                             AlikeWorld::start(init, About::together, given),
                             Stopped(given),
                             asked_only(given),

@@ -62,6 +62,8 @@ import self::handed;
 import self::encoded;
 import self::target;
 import self::arrives;
+import self::waits;
+import self::world_goes;
 import self::x86;
 
 namespace Native {
@@ -98,6 +100,181 @@ namespace Native {
         Given::each(λ c => of_regs(c.convention()), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 
+    // ## Pure-world behavior of hand-written routines
+
+    fn LinuxCall::lent(k: LinuxCall) → Lent {
+        match k {
+            write(to) => to.lent(),
+            receive => Lent::input,
+            open => Lent::disk,
+            fetch => Lent::disk,
+            close => Lent::disk,
+            more => Lent::memory,
+        }
+    }
+
+    fn LinuxCall::back_homes(k: LinuxCall) → Homes {
+        match k {
+            write(_) => [],
+            receive => [Maybe::mk([first_own], [])],
+            open => [],
+            fetch => [Maybe::mk([first_own], [])],
+            close => [],
+            more => [],
+        }
+    }
+
+    theorem linux_back_zero(k: LinuxCall): k.summary().back(0) = Some(k.back_homes()) {
+        match k {
+            write(_) => Refl(),
+            receive => Refl(),
+            open => Refl(),
+            fetch => Refl(),
+            close => Refl(),
+            more => Refl(),
+        }
+    }
+
+    theorem not_in_head(x: ℕ, xs: List<ℕ>, y: ℕ, no: changing([x, ..xs])(y) = false): same(x, y) = false {
+        match bool_dec(same(x, y)) {
+            Inl(yes) =>
+                false_elim(impossible_tf(Eq::trans(Bool::or_true_iff(same(x, y), within(y, xs)).mpr(Inl(yes)).symm, no))),
+            Inr(f) => f,
+        }
+    }
+
+    theorem linux_not_mine(
+        k: LinuxCall, j: Lent,
+        no: changing(k.summary().wrote)(j.area()) = false,
+    ): same(k.lent().area(), j.area()) = false {
+        match k generalizing (no) {
+            write(to) => not_in_head(to.lent().area(), [], j.area(), no),
+            receive => not_in_head(Lent::input.area(), [first_own], j.area(), no),
+            open => not_in_head(Lent::disk.area(), [], j.area(), no),
+            fetch => not_in_head(Lent::disk.area(), [first_own], j.area(), no),
+            close => not_in_head(Lent::disk.area(), [], j.area(), no),
+            more => not_in_head(Lent::memory.area(), [], j.area(), no),
+        }
+    }
+
+    theorem linux_refused_world(
+        k: LinuxCall, vs: Vals(k.params()), o: World,
+        vw: ValsWorld(k.params())(vs)(o),
+    ): LeftWorld(k.ways())(k.refused()(vs))(o) {
+        match k generalizing (vs, vw) {
+            write(_) => ((), (vw.fst, ())),
+            receive => ((), (vw.fst, ((), ()))),
+            open => ((), (vw.fst, ())),
+            fetch => ((), (vw.fst, ((), ()))),
+            close => ((), (vw.fst, ())),
+            more => ((), (vw.fst, ())),
+        }
+    }
+
+    theorem linux_answered_world(
+        k: LinuxCall, vs: Vals(k.params()), o: World,
+        vw: ValsWorld(k.params())(vs)(o),
+    ): LeftWorld(k.ways())(k.answered()(vs))(o.ask(k.lent().about(), k.request()(vs))) {
+        let r := k.request()(vs);
+        match k generalizing (vs, vw) {
+            write(to) => match to generalizing (vs, vw) {
+                output =>
+                    ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::output).request()(vs)).snd, _, _, vw.fst), ())),
+                errors =>
+                    ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::errors).request()(vs)).snd, _, _, vw.fst), ())),
+            },
+            receive =>
+                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::receive.request()(vs)).snd, _, _, vw.fst), ((), ()))),
+            open => ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::open.request()(vs)).snd, _, _, vw.fst), ())),
+            fetch =>
+                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::fetch.request()(vs)).snd, _, _, vw.fst), ((), ()))),
+            close =>
+                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::close.request()(vs)).snd, _, _, vw.fst), ())),
+            more => ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::more.request()(vs)).snd, _, _, vw.fst), ())),
+        }
+    }
+
+    theorem linux_done_world(
+        k: LinuxCall, vs: Vals(k.params()), o: World,
+        vw: ValsWorld(k.params())(vs)(o),
+    ): WorldReturned(λ _ => k.summary(), Given::asks(k).routine(), k.done()(vs), o) {
+        have by_allowed: (b: Bool) → k.allowed()(vs) = b → WorldReturned(
+            λ _ => k.summary(),
+            Given::asks(k).routine(),
+            match b {
+                true => k.answered()(vs),
+                false => k.refused()(vs),
+            },
+            o,
+        ) := λ b => match b {
+            true => λ _ => {
+                let req := k.request()(vs);
+                let p := o.ask(k.lent().about(), req);
+                have way0: way_of(k.ways())(k.answered()(vs)) = 0 := match k generalizing (vs) {
+                    write(_) => Refl(),
+                    receive => Refl(),
+                    open => Refl(),
+                    fetch => Refl(),
+                    close => Refl(),
+                    more => Refl(),
+                };
+                WorldReturned::mk(
+                    p,
+                    k.back_homes(),
+                    eq_subst_l(λ (j: ℕ) => k.summary().back(j) = Some(k.back_homes()), way0, linux_back_zero(k)),
+                    WorldCame::mk(
+                        linux_answered_world(k, vs, o, vw),
+                        WorldOnlyMay::mk(
+                            earlier_ask(o, k.lent().about(), req),
+                            λ j no => other_things(k.lent(), o, req, j, linux_not_mine(k, j, no)),
+                            unlent_things(k.lent(), o, req),
+                        ),
+                    ),
+                )
+            },
+            false => λ _ => {
+                have way0: way_of(k.ways())(k.refused()(vs)) = 0 := match k generalizing (vs) {
+                    write(_) => Refl(),
+                    receive => Refl(),
+                    open => Refl(),
+                    fetch => Refl(),
+                    close => Refl(),
+                    more => Refl(),
+                };
+                WorldReturned::mk(
+                    o,
+                    k.back_homes(),
+                    eq_subst_l(λ (j: ℕ) => k.summary().back(j) = Some(k.back_homes()), way0, linux_back_zero(k)),
+                    WorldCame::mk(linux_refused_world(k, vs, o, vw), WorldOnlyMay::none(_, o)),
+                )
+            },
+        };
+        by_allowed(k.allowed()(vs), Refl())
+    }
+
+    theorem given_world(
+        c: Given, vs: Vals(c.params()), r: Left(c.ways()),
+        does: c.does()(vs) = Some(r),
+        o: World,
+        vw: ValsWorld(c.params())(vs)(o),
+    ): WorldReturned(λ _ => c.summary(), c.routine(), r, o) {
+        match c generalizing (vs, r, does, vw) {
+            Given::asks(k) => {
+                have by_duty: (b: Bool) → k.duty()(vs) = b → (match b {
+                    true => Some(k.done()(vs)),
+                    false => None,
+                }) = Some(r) → WorldReturned(λ _ => k.summary(), Given::asks(k).routine(), r, o) := λ b => match b {
+                    true =>
+                        λ _ eq => J(λ (r: Left(k.ways())) _ => WorldReturned(λ _ => k.summary(), Given::asks(k).routine(), r, o), linux_done_world(k, vs, o, vw), Option::some_inj(_, _, eq)),
+                    false => λ _ no => false_elim(none_is_some(_, no)),
+                };
+                by_duty(k.duty()(vs), Refl(), does)
+            },
+            Given::copy =>
+                J(λ (r: Left(Given::copy.ways())) _ => WorldReturned(λ _ => Given::copy.summary(), Given::copy.routine(), r, o), WorldReturned::mk(o, [Maybe::mk([first_own], [])], Refl(), WorldCame::mk(((), ()), WorldOnlyMay::none(_, o))), Option::some_inj(_, _, does)),
+        }
+    }
+
     // ## Seen from a routine that calls
 
     // A routine that is called with these arguments comes back with `r`, and can be called: it
@@ -105,6 +282,7 @@ namespace Native {
     // can keep to.
     struct CanCall(own: Rights, base: Linear, o: Layout, below: ℕ, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
         serves: Serves(own, o, below, base, after_bytes(base, o.start(g)), g, vs, r),
+        world: (ow: World) → ValsWorld(g.params)(vs)(ow) → WorldReturned(o.sums, g, r, ow),
         low: Rights::Sound(own) → Low(after_bytes(base, o.start(g))),
         regs: of_regs(o.conv(g)),
     }
@@ -118,6 +296,19 @@ namespace Native {
     ): Low(la) {
         let first := λ (c: Given) => own.Holds(la, c.bytes()) → Low(la);
         Given::each(first, λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), λ h => sound.low(la, Inr((_, h.fst))), c)(h)
+    }
+
+    theorem WorldReturned::same_summary(
+        sums, sums': Routine → Summary, g: Routine, r: Left(g.ways), o: World,
+        same: sums(g) = sums'(g),
+        h: WorldReturned(sums, g, r, o),
+    ): WorldReturned(sums', g, r, o) {
+        WorldReturned::mk(
+            h.p,
+            h.homes,
+            eq_subst_r(λ (s: Summary) => s.back(way_of(g.ways)(r)) = Some(h.homes), same, h.known),
+            eq_subst_r(λ (s: Summary) => WorldCame(changing(s.wrote), g.ways, r, o, h.p), same, h.came),
+        )
     }
 
     theorem given_reached(
@@ -134,6 +325,11 @@ namespace Native {
             given_serves(own, h.offers, c, o.start(f), o.constants, o.asks, h.asks, words, base, h.there, vs, r, does);
         have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) :=
             J(λ (v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ (s: Summary) _ => Here(c.convention(), s, o.slots(f), o.asks), J(λ (n: ℕ) _ => Here(c.convention(), c.summary(), n, o.asks), there, h.slots.symm), h.sums.symm), h.conv.symm);
-        CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ (v: Convention) => of_regs(v), h.conv, given_regs(c)))
+        CanCall::mk(
+            serves,
+            λ ow vw => WorldReturned::same_summary(λ _ => c.summary(), o.sums, f, r, ow, h.sums.symm, given_world(c, vs, r, does, ow, vw)),
+            λ sound => given_low(own, sound, _, c, h.there),
+            eq_subst_l(λ (v: Convention) => of_regs(v), h.conv, given_regs(c)),
+        )
     }
 }

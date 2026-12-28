@@ -292,9 +292,10 @@ namespace Linux {
     }
 
     // The thread is back behind its SYSCALL, with this answer.
-    theorem is_behind({ v, w: View }, call: Service, back: Returned(call, v, w)):
-        View::Alike(w, behind(v, call, between(call, v, w), spoilt(w)))
-    {
+    theorem is_behind(
+        { own: Rights }, { v, w: View }, call: Service,
+        back: Returned(own, call, v, w),
+    ): View::Alike(w, behind(v, call, between(call, v, w), spoilt(w))) {
         View::Alike(gpr = same_gprs(v.gpr, w.gpr, back.gpr), flags = Refl(), rip = back.rip, vec = back.vec, kept = back.kept, mem = laid(call.fills, v, w, back.mem))
     }
 

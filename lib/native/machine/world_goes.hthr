@@ -1,0 +1,1462 @@
+// Pure-world semantics of `Native::Code`: what a routine asks of the outside world,
+// independent of registers, stack layout, or memory bytes. Used to establish `Stopped`
+// (`WorldOnTheWay`) for calls where a real run may wait for an answer, without relying
+// on `MAP_FIXED_NOREPLACE` for future replies.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import std::world::thing;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::outside;
+import self::arrives;
+import self::waits;
+import self::frame;
+import self::convention;
+import self::words;
+import self::select;
+import self::shows;
+import self::chosen;
+import self::landed;
+import self::names;
+import self::renamed;
+import self::routine;
+
+namespace Native {
+    // ## Things in a world
+
+    fn Lent::thing_of(k: Lent) → k.Val() → Thing {
+        match k {
+            memory => λ v => v.linux,
+            output => λ v => v,
+            input => λ v => v,
+            errors => λ v => v,
+            disk => λ v => v,
+            clock => λ v => v,
+        }
+    }
+
+    // A value agrees with the world `o` on any outside thing it names.
+    fn ValWorld(t: Ty) → Val(t) → World → Sort {
+        match t {
+            thing(k) => λ v o => o.thing(k.about()) = k.thing_of()(v),
+            _ => λ _ _ => Unit,
+        }
+    }
+
+    fn ValsWorld(us: List<Ty>) → Vals(us) → World → Sort {
+        match us {
+            [] => λ _ _ => Unit,
+            [u, .._] with (rest) => λ vs o => ValWorld(u)(vs.fst)(o) × rest(vs.snd, o),
+        }
+    }
+
+    fn LeftWorld(outs: Ways) → Left(outs) → World → Sort {
+        match outs {
+            [] => λ r _ => False,
+            [us, .._] with (rest) => λ r o => match r {
+                Inl(v) => ValsWorld(us)(v)(o),
+                Inr(r) => rest(r, o),
+            },
+        }
+    }
+
+    fn LeftWorldAt(outs: Ways) → Left(outs) → ℕ → World → Sort {
+        match outs {
+            [] => λ _ _ _ => False,
+            [us, .._] with (rest) => λ r l o => match l {
+                0 => match r {
+                    Inl(v) => ValsWorld(us)(v)(o),
+                    Inr(_) => False,
+                },
+                l + 1 => match r {
+                    Inl(_) => False,
+                    Inr(r) => rest(r, l, o),
+                },
+            },
+        }
+    }
+
+    fn way_of(os: Ways) → Left(os) → ℕ {
+        match os {
+            [] => λ r => false_elim(r),
+            [_, .._] with (rest) => λ r => match r {
+                Inl(_) => 0,
+                Inr(r') => Succ(rest(r')),
+            },
+        }
+    }
+
+    theorem way_of_small(os: Ways): (r: Left(os)) → way_of(os)(r) < os.len() {
+        match os {
+            [] => λ r => false_elim(r),
+            [_, .._] with (ih) => λ r => match r {
+                Inl(_) => by omega,
+                Inr(r') => next_below(_, _, ih(r')),
+            },
+        }
+    }
+
+    theorem left_world_at_way(os: Ways):
+        (r: Left(os)) → (o: World) → LeftWorld(os)(r)(o) → LeftWorldAt(os)(r)(way_of(os)(r))(o)
+    {
+        match os {
+            [] => λ r _ _ => false_elim(r),
+            [_, .._] with (ih) => λ r o h => match r generalizing (h) {
+                Inl(_) => h,
+                Inr(r') => ih(r', o, h),
+            },
+        }
+    }
+
+    theorem left_world_way_eq(os: Ways):
+        (r: Left(os)) → (l: ℕ) → (o: World) → LeftWorldAt(os)(r)(l)(o) → l = way_of(os)(r)
+    {
+        match os {
+            [] => λ r _ _ _ => false_elim(r),
+            [_, .._] with (ih) => λ r l o h => match l generalizing (h) {
+                0 => match r generalizing (h) {
+                    Inl(_) => Refl(),
+                    Inr(_) => match h {},
+                },
+                l + 1 => match r generalizing (h) {
+                    Inl(_) => match h {},
+                    Inr(r') => map_eq(λ (j: ℕ) => Succ(j), _, _, ih(r', l, o, h)),
+                },
+            },
+        }
+    }
+
+    theorem left_world_at_forget(outs: Ways):
+        (r: Left(outs)) → (l: ℕ) → (o: World) → LeftWorldAt(outs)(r)(l)(o) → LeftWorld(outs)(r)(o)
+    {
+        match outs {
+            [] => λ _ _ _ h => h,
+            [us, .._] with (ih) => λ r l o h => match l {
+                0 => match r {
+                    Inl(v) => h,
+                    Inr(_) => match h {},
+                },
+                l + 1 => match r {
+                    Inl(_) => match h {},
+                    Inr(r) => ih(r, l, o, h),
+                },
+            },
+        }
+    }
+
+    theorem left_world_at_leave(
+        { outs: Ways }, { us: List<Ty> }, l: In<List<Ty>>(outs, us), v: Vals(us), o: World,
+        h: ValsWorld(us)(v)(o),
+    ): LeftWorldAt(outs)(leave(outs, us, l)(v))(label_number(l))(o) {
+        match l generalizing (v) {
+            here(_, _) => h,
+            there(_, _, _, _) with (ih) => ih(v, h),
+        }
+    }
+
+    theorem lent_lies_world(
+        at_: ℕ → Range, k: Lent, v: k.Val(), m: Memory,
+        h: Lent::Lies(at_, k)(v)(m),
+    ): m.world.thing(k.about()) = k.thing_of()(v) {
+        match k {
+            memory => h.thing,
+            output => h,
+            input => h,
+            errors => h,
+            disk => h,
+            clock => h,
+        }
+    }
+
+    theorem params_at_world(area: ℕ → Range, us: List<Ty>):
+        (vs: Vals(us))
+            → (base: ℕ)
+            → (areas: List<ℕ>)
+            → (s: Mach)
+            → ParamsAt(area, us)(vs)(base)(areas)(s)
+            → ValsWorld(us)(vs)(s.mem.world)
+    {
+        match us {
+            [] => λ _ _ _ _ _ => (),
+            [u, .._] with (ih) => λ vs base areas s h => (
+                match u {
+                    thing(k) => lent_lies_world(area, k, vs.fst, s.mem, h.fst.snd),
+                    _ => (),
+                },
+                ih(vs.snd, base + words_in(u), later_areas(u, areas), s, h.snd),
+            ),
+        }
+    }
+
+    // ## Pure-world transitions
+
+    // From `o` to `p`, only things allowed by `may` changed, and `o` is earlier than `p`.
+    struct WorldOnlyMay(may: ℕ → Bool, o, p: World) {
+        earlier: Earlier(o, p),
+        kept: (k: Lent) → may(k.area()) = false → p.thing(k.about()) = o.thing(k.about()),
+        others: (i: About) → Unlent(i) → p.thing(i) = o.thing(i),
+    }
+
+    theorem WorldOnlyMay::none(may: ℕ → Bool, o: World): WorldOnlyMay(may, o, o) {
+        WorldOnlyMay::mk(earlier_self(o), λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    theorem WorldOnlyMay::then(
+        { may: ℕ → Bool }, { a, b, c: World },
+        h: WorldOnlyMay(may, a, b),
+        g: WorldOnlyMay(may, b, c),
+    ): WorldOnlyMay(may, a, c) {
+        WorldOnlyMay::mk(earlier_then(a, b, c, h.earlier, g.earlier), λ k no => g.kept(k, no).trans(h.kept(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)))
+    }
+
+    // What a routine accomplishes on the outside world, independent of memory layout.
+    struct WorldCame(may: ℕ → Bool, ways: Ways, r: Left(ways), o, p: World) {
+        results: LeftWorld(ways)(r)(p),
+        world: WorldOnlyMay(may, o, p),
+    }
+
+    // `o'` is on the way to an end `p` that satisfies `WorldCame`.
+    fn WorldOnTheWay(may: ℕ → Bool, ways: Ways, r: Left(ways), o: World) → World → Sort {
+        λ o' => ∃ p: World, Earlier(o', p) × WorldCame(may, ways, r, o, p)
+    }
+
+    // What a routine in `D` accomplishes on the outside world, including that its exit way is known in `sums`.
+    struct WorldReturned(sums: Routine → Summary, g: Routine, r: Left(g.ways), o: World) {
+        p: World,
+        homes: Homes,
+        known: sums(g).back(way_of(g.ways)(r)) = Some(homes),
+        came: WorldCame(changing(sums(g).wrote), g.ways, r, o, p),
+    }
+
+    // Every routine in `D` has a pure-world witness matching `sums`.
+    fn WorldDoes(D: native::code::Native::Does, sums: Routine → Summary) → Sort {
+        (g: Routine) → (vs: Vals(g.params)) → (x: Left(g.ways)) → D(g, vs, x) → (o: World) → ValsWorld(g.params)(vs)(o) → WorldReturned(sums, g, x, o)
+    }
+
+    // Only things in `areas` (and allowed by `may`) changed from `o` to `p`.
+    struct WorldWrote(may: ℕ → Bool, areas: List<ℕ>, o, p: World) {
+        things: (k: Lent) → within(k.area(), areas) = false → p.thing(k.about()) = o.thing(k.about()),
+        outside: WorldOnlyMay(may, o, p),
+    }
+
+    fn WorldWroteTo(may: ℕ → Bool, mark: Option<List<ℕ>>, o, p: World) → Sort {
+        match mark {
+            None => Empty,
+            Some(ws) => WorldWrote(may, ws, o, p),
+        }
+    }
+
+    theorem only_to_world(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { m, m': Memory },
+        h: OnlyMay(own, f, may, A, m, m'),
+    ): WorldOnlyMay(may, m.world, m'.world) {
+        WorldOnlyMay::mk(h.earlier, λ k no => h.things(k, no).thing, h.others)
+    }
+
+    theorem wrote_to_world(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { who: ℕ → ℕ }, { next: ℕ },
+        { areas: List<ℕ> }, { m, m': Memory },
+        h: Wrote(own, f, may, A, who, next, areas, m, m'),
+    ): WorldWrote(may, areas, m.world, m'.world) {
+        WorldWrote::mk(λ k out => h.things(k, out).thing, only_to_world(h.outside))
+    }
+
+    theorem wrote_to_world_to(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { who: ℕ → ℕ }, { next: ℕ },
+        mark: Option<List<ℕ>>, { m, m': Memory },
+        h: WroteTo(A, who, next, mark, m, m'),
+    ): WorldWroteTo(may, mark, m.world, m'.world) {
+        match mark generalizing (h) {
+            None => h,
+            Some(_) => wrote_to_world(h),
+        }
+    }
+
+    fn StopsAfter(may: ℕ → Bool, outs: Ways, r: Left(outs), ms: Marks, o: World, Stopped: World → Sort) → Sort {
+        (p: World) → (l: ℕ) → LeftWorldAt(outs)(r)(l)(p) → WorldWroteTo(may, mark_at(ms)(l), o, p) → (o': World) → Earlier(o', p) → Stopped(o')
+    }
+
+    theorem world_wrote_none(may: ℕ → Bool, areas: List<ℕ>, o: World): WorldWrote(may, areas, o, o) {
+        WorldWrote::mk(λ _ _ => Refl(), WorldOnlyMay::none(may, o))
+    }
+
+    theorem world_wrote_more(
+        { may: ℕ → Bool }, xs, ys: List<ℕ>, { a, b: World },
+        sub_: (i: ℕ) → within(i, xs) → within(i, ys),
+        h: WorldWrote(may, xs, a, b),
+    ): WorldWrote(may, ys, a, b) {
+        WorldWrote::mk(λ k out => h.things(k, not_true(_, λ on => { rw(sub_(k.area(), on)) in out; impossible_tf(out) })), h.outside)
+    }
+
+    theorem world_wrote_then(
+        { may: ℕ → Bool }, xs, ys: List<ℕ>, { a, b, c: World },
+        h: WorldWrote(may, xs, a, b),
+        g: WorldWrote(may, ys, b, c),
+    ): WorldWrote(may, xs ++ ys, a, c) {
+        WorldWrote::mk(
+            λ k out => {
+                let two := neither(_, _, within_append(k.area(), xs, ys).symm.trans(out));
+                g.things(k, two.snd).trans(h.things(k, two.fst))
+            },
+            WorldOnlyMay::then(h.outside, g.outside),
+        )
+    }
+
+    theorem world_wrote_again(
+        { may: ℕ → Bool }, xs: List<ℕ>, { a, b, c: World },
+        h: WorldWrote(may, xs, a, b),
+        g: WorldWrote(may, xs, b, c),
+    ): WorldWrote(may, xs, a, c) {
+        WorldWrote::mk(λ k out => g.things(k, out).trans(h.things(k, out)), WorldOnlyMay::then(h.outside, g.outside))
+    }
+
+    theorem world_wrote_below(
+        { may: ℕ → Bool }, next: ℕ,
+        all: first_own <= next,
+        ws: List<ℕ>, { a, b: World },
+        h: WorldWrote(may, ws, a, b),
+    ): WorldWrote(may, only_below(next, ws), a, b) {
+        WorldWrote::mk(
+            λ k out => {
+                rw(below_out(next, k.area(), ws, lt_of_lt_of_le(_, _, _, lent_area(k), all))) in out;
+                h.things(k, out)
+            },
+            h.outside,
+        )
+    }
+
+    theorem world_wrote_nothing(
+        may: ℕ → Bool, l: ℕ, o, p: World,
+        h: WorldWrote(may, [], o, p),
+    ): WorldWroteTo(may, mark_at(mark_only(l))(l), o, p) {
+        match l {
+            0 => h,
+            _ + 1 with (ih) => ih,
+        }
+    }
+
+    theorem world_wrote_after(
+        { may: ℕ → Bool }, ws: List<ℕ>, { a, b, c: World },
+        h: WorldWrote(may, ws, a, b),
+        ms: Marks,
+    ): (l: ℕ) → WorldWroteTo(may, mark_at(ms)(l), b, c) → WorldWroteTo(may, mark_at(marks_after(ws, ms))(l), a, c) {
+        match ms {
+            [] => λ _ bad => bad,
+            [o, .._] with (ih) => λ l g => match l {
+                0 => match o {
+                    None => g,
+                    Some(more) => world_wrote_then(ws, more, h, g),
+                },
+                l + 1 => ih(l, g),
+            },
+        }
+    }
+
+    theorem world_wrote_inner({ may: ℕ → Bool }, next: ℕ, all: first_own <= next, { a, b: World }, ms: Marks):
+        (l: ℕ) → WorldWroteTo(may, mark_at(ms)(l), a, b) → WorldWroteTo(may, mark_at(marks_below(next, ms))(l), a, b)
+    {
+        match ms {
+            [] => λ _ bad => bad,
+            [o, .._] with (ih) => λ l g => match l {
+                0 => match o {
+                    None => g,
+                    Some(ws) => world_wrote_below(next, all, ws, g),
+                },
+                l + 1 => ih(l, g),
+            },
+        }
+    }
+
+    theorem world_wrote_first({ may: ℕ → Bool }, { a, b: World }, as_: Marks):
+        (bs: Marks)
+            → (l: ℕ)
+            → WorldWroteTo(may, mark_at(as_)(l), a, b)
+            → WorldWroteTo(may, mark_at(marks_either(as_)(bs))(l), a, b)
+    {
+        match as_ {
+            [] => λ _ _ bad => match bad {},
+            [x, ..more] with (ih) => λ bs => match bs {
+                [] => λ _ h => h,
+                [y, ..bs] => λ l h => match l {
+                    0 => match x {
+                        None => match h {},
+                        Some(xs) => match y {
+                            None => h,
+                            Some(ys) => world_wrote_more(xs, xs ++ ys, λ i on => in_left(i, xs, ys, on), h),
+                        },
+                    },
+                    l + 1 => ih(bs, l, h),
+                },
+            },
+        }
+    }
+
+    theorem world_wrote_second({ may: ℕ → Bool }, { a, b: World }, as_: Marks):
+        (bs: Marks)
+            → (l: ℕ)
+            → WorldWroteTo(may, mark_at(bs)(l), a, b)
+            → WorldWroteTo(may, mark_at(marks_either(as_)(bs))(l), a, b)
+    {
+        match as_ {
+            [] => λ _ _ h => h,
+            [x, ..more] with (ih) => λ bs => match bs {
+                [] => λ _ bad => match bad {},
+                [y, ..bs] => λ l h => match l {
+                    0 => match y {
+                        None => match h {},
+                        Some(ys) => match x {
+                            None => h,
+                            Some(xs) => world_wrote_more(ys, xs ++ ys, λ i on => in_right(i, xs, ys, on), h),
+                        },
+                    },
+                    l + 1 => ih(bs, l, h),
+                },
+            },
+        }
+    }
+
+    theorem world_wrote_out(
+        { may: ℕ → Bool }, { a, b: World }, ms: Marks, l: ℕ,
+        h: WorldWroteTo(may, mark_at(ms)(Succ(l)), a, b),
+    ): WorldWroteTo(may, mark_at(marks_out(ms))(l), a, b) {
+        match ms {
+            [] => h,
+            [_, .._] => h,
+        }
+    }
+
+    theorem world_wrote_in(
+        { may: ℕ → Bool }, { a, b: World }, o: Option<List<ℕ>>,
+        h: WorldWroteTo(may, o, a, b),
+    ): WorldWrote(may, areas_in(o), a, b) {
+        match o {
+            None => match h {},
+            Some(_) => h,
+        }
+    }
+
+    theorem world_wrote_through(
+        { may: ℕ → Bool }, { a, b, c: World }, o: Option<List<ℕ>>,
+        h: WorldWroteTo(may, o, a, b),
+        ms: Marks, l: ℕ,
+        g: WorldWroteTo(may, mark_at(ms)(l), b, c),
+    ): WorldWroteTo(may, mark_at(marks_then(o, ms))(l), a, c) {
+        match o {
+            None => match h {},
+            Some(ws) => world_wrote_after(ws, h, ms)(l, g),
+        }
+    }
+
+    theorem world_wrote_to_only(
+        { may: ℕ → Bool }, { o, p: World }, { mark: Option<List<ℕ>> },
+        h: WorldWroteTo(may, mark, o, p),
+    ): WorldOnlyMay(may, o, p) {
+        match mark {
+            None => match h {},
+            Some(_) => h.outside,
+        }
+    }
+
+    // ## Descriptions in a world
+
+    fn WorldShows(t: Ty) → Val(t) → Desc → World → Sort {
+        match t {
+            bit => λ v d _ => match d {
+                known(b) => b = v,
+                _ => Unit,
+            },
+            thing(j) => λ v d o => match d {
+                thing(k, _) => (k = j) × (o.thing(j.about()) = j.thing_of()(v)),
+                gone => Unit,
+                _ => Empty,
+            },
+            _ => λ _ _ _ => Unit,
+        }
+    }
+
+    fn ThingOld(now: Versions, d: Desc) → Sort {
+        match d {
+            thing(k, version) => version <= version_of(now, k.area()),
+            _ => Unit,
+        }
+    }
+
+    struct WorldRel(ts: Scope, ds: Table<Desc>, now: Versions, e: Env(ts), o: World) {
+        size: ds.size = ts.size,
+        shows: (k: ℕ) → (v: Value) → e.vals.get(k) = Some(v) → WorldShows(v.ty)(v.val)(desc_at(ds, now, k))(o),
+        older: (k: ℕ) → ThingOld(now, or_gone(ds.get(k))),
+    }
+
+    theorem not_old_thing(next: ℕ, now: Versions, d: Desc, h: NotOld(next, now, d)): ThingOld(now, d) {
+        match d {
+            thing(_, _) => h,
+            _ => (),
+        }
+    }
+
+    theorem shows_to_world(
+        area: ℕ → Range, t: Ty, val: Val(t), d: Desc, s: Mach,
+        sh: Shows(area, t)(val)(d)(s),
+    ): WorldShows(t)(val)(d)(s.mem.world) {
+        match t generalizing (val, sh) {
+            bit => match d generalizing (sh) {
+                known(_) => sh,
+                _ => (),
+            },
+            thing(j) => match d generalizing (sh) {
+                thing(_, _) => (sh.fst, lent_lies_world(area, j, val, s.mem, sh.snd)),
+                gone => (),
+                _ => sh,
+            },
+            _ => (),
+        }
+    }
+
+    theorem rel_to_world(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { who: ℕ → ℕ }, { next: ℕ },
+        { n: ℕ }, { ts: Scope }, { ds: Table<Desc> }, { now: Versions }, { e: Env(ts) }, { s: Mach },
+        h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s),
+    ): WorldRel(ts, ds, now, e, s.mem.world) {
+        WorldRel::mk(
+            h.size,
+            λ k v p => shows_to_world(under(A, who), v.ty, v.val, desc_at(ds, now, k), s, h.shows(k, v, p)(s.at, λ _ _ => Refl())),
+            λ k => not_old_thing(next, now, _, h.older(k)),
+        )
+    }
+
+    theorem world_gone_shows(t: Ty, v: Val(t), o: World): WorldShows(t)(v)(Desc::gone)(o) {
+        match t {
+            bit => (),
+            thing(_) => (),
+            _ => (),
+        }
+    }
+
+    theorem world_shown_fresh(
+        t: Ty, v: Val(t), d: Desc, now: Versions, o: World,
+        h: WorldShows(t)(v)(d)(o),
+    ): WorldShows(t)(v)(fresh_desc(now, d))(o) {
+        match d {
+            buffer(b) => match t {
+                bit => match same(b.version, version_of(now, b.area)) {
+                    true => (),
+                    false => (),
+                },
+                thing(_) => false_elim(h),
+                _ => (),
+            },
+            thing(k, version) => match bool_dec(same(version, version_of(now, k.area()))) {
+                Inl(yes) =>
+                    eq_subst_l(λ (c: Bool) => WorldShows(t)(v)(way(c, Desc::thing(k, version), Desc::gone))(o), yes, h),
+                Inr(no) =>
+                    eq_subst_l(λ (c: Bool) => WorldShows(t)(v)(way(c, Desc::thing(k, version), Desc::gone))(o), no, world_gone_shows(t, v, o)),
+            },
+            _ => h,
+        }
+    }
+
+    theorem world_desc_later(
+        { may: ℕ → Bool }, now, now': Versions, areas: List<ℕ>,
+        newer: Newer(now, now', areas),
+        t: Ty, v: Val(t), d: Desc,
+        old: ThingOld(now, d),
+        o, p: World,
+        mem: WorldWrote(may, areas, o, p),
+        h: WorldShows(t)(v)(fresh_desc(now, d))(o),
+    ): WorldShows(t)(v)(fresh_desc(now', d))(p) {
+        match d {
+            buffer(b) => match t {
+                bit => match same(b.version, version_of(now', b.area)) {
+                    true => (),
+                    false => (),
+                },
+                thing(_) => match bool_dec(same(b.version, version_of(now, b.area))) {
+                    Inl(yes) =>
+                        false_elim(eq_subst_r(λ (c: Bool) => WorldShows(Ty::thing(_))(v)(way(c, Desc::buffer(b), Desc::changed(b.size)))(o), yes, h)),
+                    Inr(no) =>
+                        false_elim(eq_subst_r(λ (c: Bool) => WorldShows(Ty::thing(_))(v)(way(c, Desc::buffer(b), Desc::changed(b.size)))(o), no, h)),
+                },
+                _ => (),
+            },
+            thing(j, version) => match bool_dec(same(version, version_of(now', j.area()))) {
+                Inl(yes) => {
+                    let g := still_older(now, now', areas, newer, j.area(), version, old, yes);
+                    have was: WorldShows(t)(v)(Desc::thing(j, version))(o) :=
+                        eq_subst_r(λ (c: Bool) => WorldShows(t)(v)(way(c, Desc::thing(j, version), Desc::gone))(o), g.snd, h);
+                    eq_subst_l(λ (c: Bool) => WorldShows(t)(v)(way(c, Desc::thing(j, version), Desc::gone))(p), yes, match t {
+                        thing(k) =>
+                            (was.fst, eq_subst_r(λ (j: Lent) => p.thing(j.about()) = o.thing(j.about()), was.fst, mem.things(j, g.fst)).trans(was.snd)),
+                        _ => was,
+                    })
+                },
+                Inr(no) =>
+                    eq_subst_l(λ (c: Bool) => WorldShows(t)(v)(way(c, Desc::thing(j, version), Desc::gone))(p), no, world_gone_shows(t, v, p)),
+            },
+            word(_) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            narrow(_, _) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            known(_) => match t {
+                bit => h,
+                thing(_) => h,
+                _ => (),
+            },
+            asked(_) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            held(_) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            changed(_) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            lanes(_, _) => match t {
+                bit => (),
+                thing(_) => h,
+                _ => (),
+            },
+            gone => world_gone_shows(t, v, p),
+        }
+    }
+
+    theorem thing_old_later(
+        now, now': Versions,
+        later: (i: ℕ) → version_of(now, i) <= version_of(now', i),
+        d: Desc,
+        old: ThingOld(now, d),
+    ): ThingOld(now', d) {
+        match d {
+            thing(k, _) => le_trans(_, _, _, old, later(k.area())),
+            _ => (),
+        }
+    }
+
+    theorem world_rel_later(
+        { may: ℕ → Bool }, { ts: Scope }, { ds: Table<Desc> }, { now: Versions }, { e: Env(ts) }, { o: World },
+        h: WorldRel(ts, ds, now, e, o),
+        now': Versions, areas: List<ℕ>,
+        newer: Newer(now, now', areas),
+        p: World,
+        mem: WorldWrote(may, areas, o, p),
+    ): WorldRel(ts, ds, now', e, p) {
+        WorldRel::mk(h.size, λ k v q => world_desc_later(now, now', areas, newer, v.ty, v.val, or_gone(ds.get(k)), h.older(k), o, p, mem, h.shows(k, v, q)), λ k => thing_old_later(now, now', newer_le(now, now', areas, newer), _, h.older(k)))
+    }
+
+    theorem thing_old_pushed(
+        now: Versions, ds: Table<Desc>, d: Desc,
+        old: ThingOld(now, d),
+        before: (k: ℕ) → ThingOld(now, or_gone(ds.get(k))),
+        k: ℕ,
+    ): ThingOld(now, or_gone(ds.push(d).get(k))) {
+        have by_: ((o: Option<Desc>) → ds.push(d).get(k) = o → ThingOld(now, or_gone(o))) := λ o => match o {
+            None => λ _ => (),
+            Some(x) => λ p => match split(k, ds.size, Table::get_below(ds.push(d), k, x, p)) {
+                before(under) =>
+                    eq_subst_r(λ (o: Option<Desc>) => ThingOld(now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
+                last(at_end) =>
+                    eq_subst_r(λ (d: Desc) => ThingOld(now, d), Option::some_inj(_, _, Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+            },
+        };
+        by_(_, Refl())
+    }
+
+    theorem world_rel_push(
+        { ts: Scope }, { ds: Table<Desc> }, { now: Versions }, { e: Env(ts) }, { o: World },
+        h: WorldRel(ts, ds, now, e, o),
+        t: Ty, v: Val(t), d: Desc,
+        new: WorldShows(t)(v)(d)(o),
+        old: ThingOld(now, d),
+    ): WorldRel(ts.push(t), ds.push(d), now, push(e, v), o) {
+        let sizes: ds.size = e.vals.size := Eq::trans(h.size, env_size(e));
+        WorldRel::mk(
+            map_eq(λ (n: ℕ) => n + 1, _, _, h.size),
+            λ k w p => match split(k, e.vals.size, Table::get_below(e.vals.push(Value::mk(t, v)), k, w, p)) {
+                before(lt) =>
+                    eq_subst_l(λ (q: Option<Desc>) => WorldShows(w.ty)(w.val)(fresh_desc(now, or_gone(q)))(o), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
+                last(at_end) => {
+                    let is_ :=
+                        Option::some_inj(_, _, Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
+                    eq_subst_r(λ (w: Value) => WorldShows(w.ty)(w.val)(desc_at(ds.push(d), now, k))(o), is_, eq_subst_l(λ (q: Option<Desc>) => WorldShows(t)(v)(fresh_desc(now, or_gone(q)))(o), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), world_shown_fresh(t, v, d, now, o, new)))
+                },
+            },
+            λ k => thing_old_pushed(now, ds, d, old, h.older, k),
+        )
+    }
+
+    theorem world_param_shows(t: Ty, v: Val(t), base: ℕ, areas: List<ℕ>, now: Versions, o: World, h: ValWorld(t)(v)(o)):
+        WorldShows(t)(v)(param_desc(t, base, areas, now))(o) × ThingOld(now, param_desc(t, base, areas, now))
+    {
+        match t {
+            word(_) => ((), ()),
+            bit => ((), ()),
+            owning(_) => ((), ()),
+            buffer(_) => ((), ()),
+            thing(_) => ((Refl(), h), le_refl(_)),
+            lanes(_, k) => match k {
+                word(_) => ((), ()),
+                bit => ((), ()),
+            },
+        }
+    }
+
+    theorem world_rel_params(now: Versions, o: World, us: List<Ty>):
+        (ts: Scope)
+            → (ds: Table<Desc>)
+            → (base: ℕ)
+            → (areas: List<ℕ>)
+            → (e: Env(ts))
+            → (vs: Vals(us))
+            → WorldRel(ts, ds, now, e, o)
+            → ValsWorld(us)(vs)(o)
+            → WorldRel(Table::push_all(us)(ts), push_params(us, now)(ds, base, areas), now, push_vals(us)(ts, e, vs), o)
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ h _ => h,
+            [u, .._] with (ih) => λ ts ds base areas e vs h g => {
+                let p := world_param_shows(u, vs.fst, base, areas, now, o, g.fst);
+                ih(ts.push(u), ds.push(param_desc(u, base, areas, now)), base + words_in(u), later_areas(u, areas), push(e, vs.fst), vs.snd, world_rel_push(h, u, vs.fst, _, p.fst, p.snd), g.snd)
+            },
+        }
+    }
+
+    theorem world_nothing_yet(o: World): WorldRel(Table::empty, Table::empty, [], no_values, o) {
+        WorldRel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ k => eq_subst_r(λ q => ThingOld([], or_gone(q)), Table::get_empty(k).symm, ()))
+    }
+
+    fn WorldArgs(us: List<Ty>) → Vals(us) → (ℕ → Desc) → World → Sort {
+        match us {
+            [] => λ _ _ _ => Unit,
+            [u, .._] with (rest) =>
+                λ vs at_ o => WorldShows(u)(vs.fst)(at_(0))(o) × rest(vs.snd, λ j => at_(Succ(j)), o),
+        }
+    }
+
+    theorem world_args_shown(
+        { ts: Scope }, { ds: Table<Desc> }, { now: Versions }, { e: Env(ts) }, { o: World },
+        h: WorldRel(ts, ds, now, e, o),
+        us: List<Ty>,
+    ): (xs: Places(ts, us)) → WorldArgs(us)(read(us, e)(xs))(place_descs(us, ds, now)(xs))(o) {
+        match us {
+            [] => λ _ => (),
+            [u, .._] with (ih) =>
+                λ xs => (h.shows(xs.fst.n, Value::mk(u, look(e, xs.fst)), look_held(e, xs.fst)), ih(xs.snd)),
+        }
+    }
+
+    theorem fresh_thing_old(now: Versions, d: Desc, old: ThingOld(now, d)): ThingOld(now, fresh_desc(now, d)) {
+        match d {
+            buffer(b) => match same(b.version, version_of(now, b.area)) {
+                true => (),
+                false => (),
+            },
+            thing(k, version) => match bool_dec(same(version, version_of(now, k.area()))) {
+                Inl(yes) =>
+                    eq_subst_l(λ (c: Bool) => ThingOld(now, way(c, Desc::thing(k, version), Desc::gone)), yes, old),
+                Inr(no) =>
+                    eq_subst_l(λ (c: Bool) => ThingOld(now, way(c, Desc::thing(k, version), Desc::gone)), no, ()),
+            },
+            _ => (),
+        }
+    }
+
+    theorem world_places_old(
+        now: Versions, { ts: Scope }, ds: Table<Desc>,
+        known: (k: ℕ) → ThingOld(now, desc_at(ds, now, k)),
+        us: List<Ty>,
+    ): (xs: Places(ts, us)) → (i: ℕ) → ThingOld(now, place_descs(us, ds, now)(xs)(i)) {
+        match us {
+            [] => λ _ _ => (),
+            [_, .._] with (ih) => λ xs i => match i {
+                0 => known(xs.fst.n),
+                i + 1 => ih(xs.snd, i),
+            },
+        }
+    }
+
+    theorem world_all_old(
+        { ts: Scope }, { ds: Table<Desc> }, { now: Versions }, { e: Env(ts) }, { o: World },
+        h: WorldRel(ts, ds, now, e, o),
+        us: List<Ty>,
+    ): (xs: Places(ts, us)) → (i: ℕ) → ThingOld(now, place_descs(us, ds, now)(xs)(i)) {
+        world_places_old(now, ds, λ k => fresh_thing_old(now, _, h.older(k)), us)
+    }
+
+    theorem world_thing_is(
+        j: Lent, v: j.Val(), d: Desc, o: World,
+        ok: is_thing(d),
+        h: WorldShows(Ty::thing(j))(v)(d)(o),
+    ): o.thing(j.about()) = j.thing_of()(v) {
+        match d {
+            thing(_, _) => h.snd,
+            _ => impossible_ft(ok),
+        }
+    }
+
+    theorem world_send_vals(us: List<Ty>):
+        (vs: Vals(us))
+            → (at_: ℕ → Desc)
+            → (base, n: ℕ)
+            → (o: World)
+            → WorldArgs(us)(vs)(at_)(o)
+            → send(us)(at_, base, n).ok
+            → ValsWorld(us)(vs)(o)
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ _ => (),
+            [u, .._] with (ih) => λ vs at_ base n o h ok => match u {
+                word(_) => ((), ih(vs.snd, λ j => at_(Succ(j)), base + 1, n, o, h.snd, both_true(_, _, ok).snd)),
+                bit =>
+                    ((), ih(vs.snd, λ j => at_(Succ(j)), base + 1, settle(at_(0), n).next, o, h.snd, both_true(_, _, ok).snd)),
+                owning(_) => false_elim(impossible_ft(ok)),
+                buffer(_) => ((), ih(vs.snd, λ j => at_(Succ(j)), base + 2, n, o, h.snd, both_true(_, _, ok).snd)),
+                thing(j) => {
+                    let b := both_true(_, _, ok);
+                    (world_thing_is(j, vs.fst, at_(0), o, b.fst, h.fst), ih(vs.snd, λ j => at_(Succ(j)), base + 0, n, o, h.snd, b.snd))
+                },
+                lanes(m, k) => match k {
+                    word(w) =>
+                        ((), ih(vs.snd, λ j => at_(Succ(j)), base + 2 * registers_for(m, w), n, o, h.snd, both_true(_, _, ok).snd)),
+                    bit =>
+                        ((), ih(vs.snd, λ j => at_(Succ(j)), base + 2 * registers_for(m, answer_width(m)), answers_sent(m, at_(0), n).next, o, h.snd, both_true(_, _, ok).snd)),
+                },
+            },
+        }
+    }
+
+    // ## Operations and calls in a world
+
+    theorem is_word_not_thing(now: Versions, d: Desc, ok: is_word(d)): ThingOld(now, d) {
+        match d {
+            word(_) => (),
+            narrow(_, _) => (),
+            _ => impossible_ft(ok),
+        }
+    }
+
+    theorem world_choose_lanes(
+        can: ℕ → Bool, touch: ℕ → List<ℕ>, m: ℕ, o: LaneOp, at_: ℕ → Desc, now: Versions, n: ℕ,
+        v: Vals(lanes_take(m, o)), e_o: World,
+    ):
+        WorldShows(lanes_give(m, o))(lanes_compute(m, o)(v))(choose_lanes(can, touch, m, o, at_, now, n).desc)(e_o) × ThingOld(bump_all(now, choose_lanes(can, touch, m, o, at_, now, n).wrote), choose_lanes(can, touch, m, o, at_, now, n).desc)
+    {
+        match o {
+            each_lane(_, _) => ((), ()),
+            every_lane(_) => ((), ()),
+            load_lanes(_) => ((), ()),
+            store_lanes(_) => ((), ()),
+            pair_lanes(_) => ((), ()),
+            long_products => ((), ()),
+            shorter_lanes(_, _) => ((), ()),
+            shift_lanes(k, c, w) => match Spread::shift_recipe(k, c, w) {
+                None => ((), ()),
+                Some(_) => ((), ()),
+            },
+            lane_at(_, _) => ((), ()),
+            gather_lanes(_) => ((), ()),
+            fold_lanes(k, w) => match Spread::adds_up(k, w) {
+                None => ((), ()),
+                Some(_) => ((), ()),
+            },
+            compare_lanes(k, w) => match Spread::compare_recipe(k, w) {
+                None => ((), ()),
+                Some(_) => ((), ()),
+            },
+            logic_lanes(_) => ((), ()),
+            invert_lanes => ((), ()),
+            any_lane => ((), ()),
+            lane_bits(_) => ((), ()),
+            mask_lanes(_) => ((), ()),
+        }
+    }
+
+    theorem world_choose_op(
+        ahead: Bool, can: ℕ → Bool, touch: ℕ → List<ℕ>, o: Op, at_: ℕ → Desc, now: Versions, n: ℕ, v: Vals(takes(o)),
+        e_o: World,
+        h: WorldArgs(takes(o))(v)(at_)(e_o),
+        olds: (i: ℕ) → ThingOld(now, at_(i)),
+        ok: choose_op(ahead, can, touch, o, at_, now, n).ok,
+    ):
+        WorldShows(gives(o))(compute(o)(v))(choose_op(ahead, can, touch, o, at_, now, n).desc)(e_o) × ThingOld(bump_all(now, choose_op(ahead, can, touch, o, at_, now, n).wrote), choose_op(ahead, can, touch, o, at_, now, n).desc)
+    {
+        match o {
+            word(w, c) => match in_instruction(w, c) {
+                true => ((), ()),
+                false => ((), ()),
+            },
+            flag(_) => (Refl(), ()),
+            data(_, _) => ((), ()),
+            arith(k, _) => match k {
+                times => ((), ()),
+                _ => ((), ()),
+            },
+            unary(k, w) => match k {
+                flip_bits => ((), ()),
+                negate => ((), ()),
+                _ => match w {
+                    w8 => ((), ()),
+                    w16 => ((), ()),
+                    w32 => ((), ()),
+                    w64 => ((), ()),
+                },
+            },
+            compare(_, _) => ((), ()),
+            shift(_, _) => ((), ()),
+            divide(_, w) => match w {
+                w8 => ((), ()),
+                w16 => ((), ()),
+                w32 => ((), ()),
+                w64 => ((), ()),
+            },
+            high_product => ((), ()),
+            logic(_) => ((), ()),
+            invert => {
+                have inv: ((d: Desc) → WorldShows(Ty::bit)(v.fst)(d)(e_o) → WorldShows(Ty::bit)(v.fst.not())(invert_desc(d))(e_o) × ThingOld(now, invert_desc(d))) := λ d h0 => match d generalizing (h0) {
+                    known(_) => (map_eq(Bool::not, _, _, h0), ()),
+                    _ => ((), ()),
+                };
+                inv(at_(0), h.fst)
+            },
+            owning(_) => false_elim(impossible_ft(ok)),
+            known => (Refl(), ()),
+            random => (h.fst, olds(0)),
+            select(_) => {
+                have sel: ((d: Desc) → ThingOld(bump_all(now, select_word(d, word_arg(at_(1)), word_arg(at_(2)), n).wrote), select_word(d, word_arg(at_(1)), word_arg(at_(2)), n).desc)) := λ d => match d {
+                    known(_) => (),
+                    _ => (),
+                };
+                ((), sel(at_(0)))
+            },
+            resize(a, w) => match must_clear(a, w, at_(0)) {
+                true => ((), ()),
+                false => ((), is_word_not_thing(now, at_(0), ok)),
+            },
+            signed_resize(a, w) => match narrower(a, w) {
+                true => ((), ()),
+                false => ((), is_word_not_thing(now, at_(0), ok)),
+            },
+            word_of_bit(_) => ((), ()),
+            bit_of_word(_) => ((), ()),
+            load(_) => match ahead {
+                true => ((), ()),
+                false => ((), ()),
+            },
+            store(_) => match ahead {
+                true => ((), ()),
+                false => ((), ()),
+            },
+            size(_) => ((), ()),
+            prefix(_) => ((), ()),
+            load_item(_) => ((), ()),
+            store_item(_) => ((), ()),
+            peek(_) => ((), ()),
+            poke(_) => {
+                let b := both_true(_, _, both_true(_, _, ok).fst);
+                ((Refl(), world_thing_is(Lent::memory, v.fst, at_(0), e_o, b.fst, h.fst)), le_refl(_))
+            },
+            run_of(_) => ((), ()),
+            suffix(_) => ((), ()),
+            lanes(m, o) => world_choose_lanes(can, touch, m, o, at_, now, n, v, e_o),
+        }
+    }
+
+    // For a lent thing `k`, its area number is unchanged by `numbered(areas)`.
+    theorem lent_numbered(k: Lent, areas: List<ℕ>): nth_place(numbered(areas))(k.area()) = k.area() {
+        match k {
+            output => Refl(),
+            input => Refl(),
+            errors => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            memory => Refl(),
+        }
+    }
+
+    // If `all_may_through` allows `wrote`, then any lent thing not allowed by `may` is not in `wrote`.
+    theorem world_thing_may(
+        few: ℕ, may: ℕ → Bool, names: Names, areas: List<ℕ>,
+        all: first_own <= few,
+        k: Lent,
+        no: may(k.area()) = false,
+        wrote: List<ℕ>,
+        ok: all_may_through(few, may, names, numbered(areas), wrote),
+    ): within(k.area(), wrote) = false {
+        match wrote {
+            [] => Refl(),
+            [i, ..rest] with (ih) => {
+                let b := both_true(_, _, ok);
+                match eq_: same(i, k.area()) {
+                    true => {
+                        have eq_i: i = k.area() := same_sound(i, k.area(), eq_);
+                        have at_i: nth_place(numbered(areas))(i) = k.area() :=
+                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                        have low_k: leb(few, k.area()) = false :=
+                            leb_false(few, k.area(), lt_of_lt_of_le(_, _, _, lent_area(k), all));
+                        have ok_k: may_through(few, may, names, k.area()) :=
+                            eq_subst_r(λ (j: ℕ) => may_through(few, may, names, j), at_i, b.fst);
+                        have head_ok: way(leb(few, k.area()), true, may(k.area())) := both_true(_, _, ok_k).fst;
+                        rw(low_k, no) in head_ok;
+                        impossible_ft(head_ok)
+                    },
+                    false => ih(b.snd),
+                }
+            },
+        }
+    }
+
+    // If a lent thing is not in `all_contacts(names, numbered(areas), wrote)`, it is not in `wrote`.
+    theorem world_thing_out(
+        names: Names, areas: List<ℕ>, k: Lent, wrote: List<ℕ>,
+        out: within(k.area(), all_contacts(names, numbered(areas), wrote)) = false,
+    ): within(k.area(), wrote) = false {
+        match wrote {
+            [] => Refl(),
+            [i, ..rest] with (ih) => {
+                let two :=
+                    neither(_, _, within_append(k.area(), contacts(names, nth_place(numbered(areas))(i)), all_contacts(names, numbered(areas), rest)).symm.trans(out));
+                match eq_: same(i, k.area()) {
+                    true => {
+                        have eq_i: i = k.area() := same_sound(i, k.area(), eq_);
+                        have at_i: nth_place(numbered(areas))(i) = k.area() :=
+                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                        have head: within(k.area(), contacts(names, k.area())) = false :=
+                            eq_subst_r(λ (j: ℕ) => within(k.area(), contacts(names, j)) = false, at_i, two.fst);
+                        rw(contacts, within, same_self(k.area())) in head;
+                        impossible_tf(head)
+                    },
+                    false => ih(two.snd),
+                }
+            },
+        }
+    }
+
+    theorem world_call_wrote(
+        few: ℕ, may: ℕ → Bool, names: Names, areas, wrote: List<ℕ>,
+        all: first_own <= few,
+        ok: all_may_through(few, may, names, numbered(areas), wrote),
+        { o, p: World },
+        h: WorldOnlyMay(changing(wrote), o, p),
+    ): WorldWrote(may, all_contacts(names, numbered(areas), wrote), o, p) {
+        WorldWrote::mk(
+            λ k out => h.kept(k, world_thing_out(names, areas, k, wrote, out)),
+            WorldOnlyMay::mk(h.earlier, λ k no => h.kept(k, world_thing_may(few, may, names, areas, all, k, no, wrote, ok)), h.others),
+        )
+    }
+
+    // ## Leaving to a label in a world
+
+    fn WorldLeaves(may: ℕ → Bool, outs: Ways, r: Left(outs), ms: Marks, o: World) → Sort {
+        ∃ p: World, ∃ l: ℕ, LeftWorldAt(outs)(r)(l)(p) × WorldWroteTo(may, mark_at(ms)(l), o, p)
+    }
+
+    theorem world_seen_right(
+        { may: ℕ → Bool }, { outs: Ways }, { r: Left(outs) }, { o, p: World }, x: Option<Exit>, mark: Option<List<ℕ>>,
+        h: WorldWroteTo(may, mark, o, p),
+        then: Picked,
+        ok: Good(if_seen(x, mark, then)),
+        goes: Good(then) → WorldLeaves(may, outs, r, then.wrote, p),
+    ): WorldLeaves(may, outs, r, if_seen(x, mark, then).wrote, p) {
+        match x generalizing (ok) {
+            None => match mark generalizing (h, ok) {
+                None => match h {},
+                Some(_) => false_elim(impossible_ft(ok.fits)),
+            },
+            Some(_) => goes(ok),
+        }
+    }
+
+    theorem world_take_routes(
+        { may: ℕ → Bool }, { outs: Ways }, names: Names, next: ℕ, areas: List<ℕ>, tag, base, n: ℕ, ways: ℕ → Way,
+        p: World, os: Ways,
+    ):
+        (ls: Routes(outs, os))
+            → (k: ℕ)
+            → (back: ℕ → Option<Homes>)
+            → (x: Left(os))
+            → (homes: Homes)
+            → back(way_of(os)(x)) = Some(homes)
+            → LeftWorld(os)(x)(p)
+            → WorldLeaves(may, outs, route(outs, os)(ls, x), take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways).wrote, p)
+    {
+        match os {
+            [] => λ _ _ _ x _ _ _ => false_elim(x),
+            [us, ..rest] with (ih) => λ ls k back x homes known lw => match x generalizing (known, lw) {
+                Inl(v) => match rest generalizing (ls) {
+                    [] =>
+                        eq_subst_l(λ (o: Option<Homes>) => WorldLeaves(may, outs, leave(outs, us, ls.fst)(v), one_route(names, next, areas, us, ls.fst, base, n, ways, o).wrote, p), known, ⟨p, label_number(ls.fst), (left_world_at_leave(ls.fst, v, p, lw), world_wrote_nothing(may, label_number(ls.fst), p, p, world_wrote_none(may, [], p)))⟩),
+                    [_, .._] => {
+                        have one_leaves: WorldLeaves(may, outs, leave(outs, us, ls.fst)(v), one_route(names, next, areas, us, ls.fst, base, n, ways, back(0)).wrote, p) :=
+                            eq_subst_l(λ (o: Option<Homes>) => WorldLeaves(may, outs, leave(outs, us, ls.fst)(v), one_route(names, next, areas, us, ls.fst, base, n, ways, o).wrote, p), known, ⟨p, label_number(ls.fst), (left_world_at_leave(ls.fst, v, p, lw), world_wrote_nothing(may, label_number(ls.fst), p, p, world_wrote_none(may, [], p)))⟩);
+                        ⟨one_leaves.witness, one_leaves.proof.witness, (one_leaves.proof.proof.fst, world_wrote_first(one_route(names, next, areas, us, ls.fst, base, n, ways, back(0)).wrote)(_, _, one_leaves.proof.proof.snd))⟩
+                    },
+                },
+                Inr(x') => match rest generalizing (ls, x', known, lw) {
+                    [] => false_elim(x'),
+                    [_, .._] => {
+                        let more := ih(ls.snd, Succ(k), λ j => back(Succ(j)), x', homes, known, lw);
+                        ⟨more.witness, more.proof.witness, (more.proof.proof.fst, world_wrote_second(one_route(names, next, areas, us, ls.fst, base, n, ways, back(0)).wrote)(_, _, more.proof.proof.snd))⟩
+                    },
+                },
+            },
+        }
+    }
+
+    theorem world_wrote_two_left(
+        { may: ℕ → Bool }, area: ℕ → Range, d: Desc, a, b: Picked, x: Bool, s: Mach,
+        sh: Shows(area, Ty::bit)(x)(d)(s),
+        yes: x = true,
+        { o, p: World }, l: ℕ,
+        h: WorldWroteTo(may, mark_at(a.wrote)(l), o, p),
+    ): WorldWroteTo(may, mark_at(two_ways(d, a, b).wrote)(l), o, p) {
+        match d generalizing (sh) {
+            known(c) => match c generalizing (sh) {
+                true => h,
+                false => false_elim(impossible_ft(Eq::trans(sh, yes))),
+            },
+            _ => world_wrote_first(a.wrote)(b.wrote, l, h),
+        }
+    }
+
+    theorem world_wrote_two_right(
+        { may: ℕ → Bool }, area: ℕ → Range, d: Desc, a, b: Picked, x: Bool, s: Mach,
+        sh: Shows(area, Ty::bit)(x)(d)(s),
+        no: x = false,
+        { o, p: World }, l: ℕ,
+        h: WorldWroteTo(may, mark_at(b.wrote)(l), o, p),
+    ): WorldWroteTo(may, mark_at(two_ways(d, a, b).wrote)(l), o, p) {
+        match d generalizing (sh) {
+            known(c) => match c generalizing (sh) {
+                true => false_elim(impossible_tf(Eq::trans(sh, no))),
+                false => h,
+            },
+            _ => world_wrote_second(a.wrote)(b.wrote, l, h),
+        }
+    }
+
+    // ## Running rounds in a world
+
+    theorem goes_world_rounds(
+        { may: ℕ → Bool }, { outs: Ways }, { ts: Scope }, { us: List<Ty> }, k: ℕ,
+        all: first_own <= k,
+        ds: Table<Desc>, now: Versions, n: ℕ, wrote: List<ℕ>, body_wrote: Marks,
+        sub_: (i: ℕ) → within(i, only_below(k, areas_in(mark_at(body_wrote)(0)))) → within(i, wrote),
+        e: Env(ts), o: World,
+        h: WorldRel(ts, ds, now, e, o),
+        round: Vals(us) → Vals(us) ∨ Left(outs) → Sort,
+        step: (v: Vals(us)) → (x: Vals(us) ∨ Left(outs)) → (u: World) → WorldRel(Table::push_all(us)(ts), push_params(us, bump_all(now, wrote))(ds, n, own_areas(us)(k)), bump_all(now, wrote), push_vals(us)(ts, e, v), u) → round(v, x) → WorldLeaves(may, [us, ..outs], x, body_wrote, u),
+        v: Vals(us), r: Left(outs),
+        g: Rounds<Vals(us), Left(outs)>(round, v, r),
+    ):
+        (u: World)
+            → WorldWrote(may, wrote, o, u)
+            → ValsWorld(us)(v)(u)
+            → ∃ p: World, Earlier(u, p) × (∃ l: ℕ, LeftWorldAt(outs)(r)(l)(p) × WorldWroteTo(may, mark_at(marks_after(wrote, marks_below(k, marks_out(body_wrote))))(l), o, p))
+    {
+        let later := bump_all(now, wrote);
+        let own_ := own_areas(us)(k);
+        match g {
+            last(v, r, one) => λ u w_u vw => {
+                let h_u :=
+                    world_rel_params(later, u, us)(ts, ds, n, own_, e, v, world_rel_later(h, later, wrote, bump_all_newer(now, wrote), u, w_u), vw);
+                match step(v, Inr(r), u, h_u, one) {
+                    ⟨p, l_pair⟩ => match l_pair {
+                        ⟨l, pair⟩ => match l generalizing (pair) {
+                            0 => match pair.fst {},
+                            l + 1 =>
+                                ⟨p, (world_wrote_to_only(pair.snd).earlier, ⟨l, (pair.fst, world_wrote_after(wrote, w_u, marks_below(k, marks_out(body_wrote)))(l, world_wrote_inner(k, all, marks_out(body_wrote))(l, world_wrote_out(body_wrote, l, pair.snd))))⟩)⟩,
+                        },
+                    },
+                }
+            },
+            next(v, v', r, one, _) with (ih) => λ u w_u vw => {
+                let h_u :=
+                    world_rel_params(later, u, us)(ts, ds, n, own_, e, v, world_rel_later(h, later, wrote, bump_all_newer(now, wrote), u, w_u), vw);
+                match step(v, Inl(v'), u, h_u, one) {
+                    ⟨p, l_pair⟩ => match l_pair {
+                        ⟨l, pair⟩ => match l generalizing (pair) {
+                            0 => {
+                                let w_step :=
+                                    world_wrote_more(only_below(k, areas_in(mark_at(body_wrote)(0))), wrote, sub_, world_wrote_below(k, all, areas_in(mark_at(body_wrote)(0)), world_wrote_in(mark_at(body_wrote)(0), pair.snd)));
+                                let res := ih(p, world_wrote_again(wrote, w_u, w_step), pair.fst);
+                                ⟨res.witness, (earlier_then(u, p, res.witness, world_wrote_to_only(pair.snd).earlier, res.proof.fst), res.proof.snd)⟩
+                            },
+                            _ + 1 => match pair.fst {},
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    // ## Whole code in a world
+
+    theorem goes_world(
+        may: ℕ → Bool, few: ℕ,
+        all_few: first_own <= few,
+        D: native::code::Native::Does, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        all_const: List<BitVec(8)>, { outs: Ways }, { ts: Scope }, c: Native::Code(outs, ts),
+    ):
+        (ahead: Ahead)
+            → (n, k: ℕ)
+            → (names: Names)
+            → (ds: Table<Desc>)
+            → (now: Versions)
+            → (ways: ℕ → Way)
+            → (e: Env(ts))
+            → (r: Left(outs))
+            → (o: World)
+            → Good(select_code(sums, few, may, all_const, c)(ahead, n, k, names, ds, now, ways))
+            → few <= k
+            → WorldRel(ts, ds, now, e, o)
+            → Goes(D, outs, ts, c)(e, r)
+            → WorldLeaves(may, outs, r, select_code(sums, few, may, all_const, c)(ahead, n, k, names, ds, now, ways).wrote, o)
+    {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ahead n k names ds now ways e r o ok first h g => {
+                let at_ := place_descs(us, ds, now)(xs);
+                let s_ok := both_true(_, _, ok.ok).fst;
+                have vw: ValsWorld(us)(read(us, e)(xs))(o) :=
+                    world_send_vals(us)(read(us, e)(xs), at_, ways(label_number(l)).base, n, o, world_args_shown(h, us)(xs), s_ok);
+                ⟨o, label_number(l), (eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(label_number(l))(o), g, left_world_at_leave(l, _, o, vw)), world_wrote_nothing(may, label_number(l), o, o, world_wrote_none(may, [], o)))⟩
+            },
+            set(outs, ts, op, xs, next_code) with (rest) => λ ahead n k names ds now ways e r o ok first h g => {
+                let at_ := place_descs(takes(op), ds, now)(xs);
+                let x :=
+                    choose_op(is_ahead(ahead, op, spot_of(op)(xs)), may_through(few, not_table, names), contacts(names), op, at_, now, n);
+                let then :=
+                    λ (n': ℕ) (ds': Table<Desc>) (now': Versions) => select_code(sums, few, may, all_const, next_code)(ahead, n', k, names, ds', now', ways);
+                have by_c: ((c_val: Option<Constant>) → constant_of(op) = c_val → Good(needs(store_may(few, may, names, op, at_(0)), with_op(c_val, x, all_const, n, ds, now, then))) → WorldLeaves(may, outs, r, with_op(c_val, x, all_const, n, ds, now, then).wrote, o)) := λ c_val c_opt ok' => match c_val generalizing (c_opt, ok') {
+                    None => {
+                        let b := both_true(_, _, ok'.ok);
+                        let fits := both_true(_, _, ok'.fits);
+                        let ch :=
+                            world_choose_op(is_ahead(ahead, op, spot_of(op)(xs)), may_through(few, not_table, names), contacts(names), op, at_, now, n, read(takes(op), e)(xs), o, world_args_shown(h, takes(op))(xs), world_all_old(h, takes(op))(xs), b.fst);
+                        let h' :=
+                            world_rel_push(world_rel_later(h, bump_all(now, x.wrote), x.wrote, bump_all_newer(now, x.wrote), o, world_wrote_none(may, x.wrote, o)), gives(op), _, x.desc, ch.fst, ch.snd);
+                        let res :=
+                            rest(ahead, x.next, k, names, ds.push(x.desc), bump_all(now, x.wrote), ways, push(e, compute(op)(read(takes(op), e)(xs))), r, o, Good::mk(b.snd, fits.snd), first, h', g.snd);
+                        ⟨res.witness, res.proof.witness, (res.proof.proof.fst, world_wrote_after(x.wrote, world_wrote_none(may, x.wrote, o), _)(_, res.proof.proof.snd))⟩
+                    },
+                    Some(cn) => {
+                        have by_f: ((found: Option<ℕ>) → Good(needs(store_may(few, may, names, op, at_(0)), at_constant(found, cn, n, ds, now, then))) → WorldLeaves(may, outs, r, at_constant(found, cn, n, ds, now, then).wrote, o)) := λ found ok'' => match found generalizing (ok'') {
+                            None => false_elim(impossible_ft(ok''.ok)),
+                            Some(_) => {
+                                let fits := both_true(_, _, ok''.fits);
+                                have show_c: WorldShows(gives(op))(compute(op)(read(takes(op), e)(xs)))(constant_desc(cn, now, n))(o) := match op {
+                                    data(_, _) => (),
+                                    _ => Option::none_ne_some(cn, c_opt, _),
+                                };
+                                let h' := world_rel_push(h, gives(op), _, constant_desc(cn, now, n), show_c, ());
+                                let res :=
+                                    rest(ahead, Succ(n), k, names, ds.push(constant_desc(cn, now, n)), now, ways, push(e, compute(op)(read(takes(op), e)(xs))), r, o, Good::mk(ok''.ok, fits.snd), first, h', g.snd);
+                                ⟨res.witness, res.proof.witness, (res.proof.proof.fst, world_wrote_after([], world_wrote_none(may, [], o), _)(_, res.proof.proof.snd))⟩
+                            },
+                        };
+                        by_f(find_bytes(cn.bytes, all_const), ok')
+                    },
+                };
+                by_c(constant_of(op), Refl(), ok)
+            },
+            branch(outs, ts, x, first_c, second_c) with (left_, right_) => λ ahead n k names ds now ways e r o ok first h g => {
+                let a_p := select_code(sums, few, may, all_const, first_c)(ahead, n, k, names, ds, now, ways);
+                let b_p := select_code(sums, few, may, all_const, second_c)(ahead, n, k, names, ds, now, ways);
+                have by_d: ((d: Desc) → WorldShows(Ty::bit)(look(e, x))(d)(o) → Good(two_ways(d, a_p, b_p)) → WorldLeaves(may, outs, r, two_ways(d, a_p, b_p).wrote, o)) := λ d bit_sh ok' => match d generalizing (bit_sh, ok') {
+                    known(b) => match b generalizing (bit_sh, ok') {
+                        true =>
+                            left_(ahead, n, k, names, ds, now, ways, e, r, o, ok', first, h, taken_yes(_, _, _, Eq::symm(bit_sh), g)),
+                        false =>
+                            right_(ahead, n, k, names, ds, now, ways, e, r, o, ok', first, h, taken_no(_, _, _, Eq::symm(bit_sh), g)),
+                    },
+                    _ => {
+                        let b_ok := both_true(_, _, both_true(_, _, ok'.ok).snd);
+                        let b_fits := both_true(_, _, ok'.fits);
+                        match is: look(e, x) generalizing (g) {
+                            true => {
+                                let res :=
+                                    left_(ahead, n, k, names, ds, now, ways, e, r, o, Good::mk(b_ok.fst, b_fits.fst), first, h, g);
+                                ⟨res.witness, res.proof.witness, (res.proof.proof.fst, world_wrote_first(a_p.wrote)(b_p.wrote, _, res.proof.proof.snd))⟩
+                            },
+                            false => {
+                                let res :=
+                                    right_(ahead, n, k, names, ds, now, ways, e, r, o, Good::mk(b_ok.snd, b_fits.snd), first, h, g);
+                                ⟨res.witness, res.proof.witness, (res.proof.proof.fst, world_wrote_second(a_p.wrote)(b_p.wrote, _, res.proof.proof.snd))⟩
+                            },
+                        }
+                    },
+                };
+                by_d(desc_at(ds, now, x.n), h.shows(x.n, Value::mk(Ty::bit, look(e, x)), look_held(e, x)), ok)
+            },
+            block(outs, ts, us, first_, _) with (one, two) => λ ahead n k names ds now ways e r o ok first h g => {
+                let m := after_params(us)(n);
+                let next := k + buffers_in(us);
+                let more_k := at_most_more(k, buffers_in(us));
+                let x := exit_to(see(sums, first_)(ds, names, k))(0);
+                let to := names_with(names, k, homes_of(x));
+                let a :=
+                    select_code(sums, few, may, all_const, first_)(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways));
+                let mark := mark_at(a.wrote)(0);
+                let b := good_two(a, if_seen(x, mark, _), ok.ok, ok.fits);
+                let wrote := only_below(k, areas_in(mark));
+                let later := bump_all(now, wrote);
+                let all_k := le_trans(_, _, _, all_few, first);
+                match g {
+                    ⟨y, gy⟩ => match one(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways), e, y, o, b.fst, first, h, gy.fst) {
+                        ⟨p1, r1⟩ => match r1 {
+                            ⟨l, pair1⟩ => match l generalizing (pair1) {
+                                0 => match y generalizing (gy, pair1) {
+                                    Inl(v) => {
+                                        let w1 := pair1.snd;
+                                        let w1_below :=
+                                            world_wrote_below(k, all_k, areas_in(mark), world_wrote_in(mark, w1));
+                                        let h' :=
+                                            world_rel_params(later, p1, us)(ts, ds, n, own_areas(us)(k), e, v, world_rel_later(h, later, wrote, bump_all_newer(now, wrote), p1, w1_below), pair1.fst);
+                                        let res2 :=
+                                            world_seen_right(x, mark, w1, _, b.snd, λ fine => two(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, p1, fine, le_trans(_, _, _, first, more_k), h', gy.snd));
+                                        ⟨res2.witness, res2.proof.witness, (res2.proof.proof.fst, world_wrote_second(marks_out(a.wrote))(_, _, world_wrote_through(mark, w1, marks_below(k, _), _, world_wrote_inner(k, all_k, _)(_, res2.proof.proof.snd))))⟩
+                                    },
+                                    Inr(_) => match pair1.fst {},
+                                },
+                                l + 1 => match y generalizing (gy, pair1) {
+                                    Inl(_) => match pair1.fst {},
+                                    Inr(y') =>
+                                        ⟨p1, l, (eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(l)(p1), gy.snd, pair1.fst), world_wrote_first(marks_out(a.wrote))(_, l, world_wrote_out(a.wrote, l, pair1.snd)))⟩,
+                                },
+                            },
+                        },
+                    },
+                }
+            },
+            repeat(outs, ts, us, begin_, body) with (again_) => λ ahead n k names ds now ways e r o ok first h g => {
+                let b := both_true(_, _, ok.ok);
+                let d := both_true(_, _, ok.fits);
+                let t := both_true(_, _, d.fst);
+                let m := after_params(us)(n);
+                let next := k + buffers_in(us);
+                let more_k := at_most_more(k, buffers_in(us));
+                let own_ := own_areas(us)(k);
+                let at_ := place_descs(us, ds, now)(begin_);
+                let sent := sent_areas(us)(at_);
+                let look :=
+                    look_around(k, buffers_in(us), λ homes => see(sums, body)(push_params(us, [])(ds, 0, own_), names_with(names, k, homes), next), most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0));
+                let to := names_with(names, k, look.fst);
+                let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
+                let later := bump_all(now, wrote);
+                let all_k := le_trans(_, _, _, all_few, first);
+                let vw :=
+                    world_send_vals(us)(read(us, e)(begin_), at_, n, m, o, world_args_shown(h, us)(begin_), b.fst);
+                let res :=
+                    goes_world_rounds(k, all_k, ds, now, n, wrote, _, all_within_right(_, _, t.snd), e, o, h, _, λ v x u h_u q => again_(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, Good::mk(b.snd, d.snd), le_trans(_, _, _, first, more_k), h_u, q), read(us, e)(begin_), r, g)(o, world_wrote_none(may, wrote, o), vw);
+                ⟨res.witness, res.proof.snd⟩
+            },
+            call(outs, ts, callee, xs, ls) => λ ahead n k names ds now ways e r o ok first h g => {
+                let us := callee.params;
+                let it := sums(callee);
+                let at_ := place_descs(us, ds, now)(xs);
+                let sent := sent_areas(us)(at_);
+                let x := send(us)(at_, n, after_params(us)(n));
+                let b := both_true(_, _, ok.ok);
+                let given_ := both_true(_, _, ok.fits);
+                let vw :=
+                    world_send_vals(us)(read(us, e)(xs), at_, n, after_params(us)(n), o, world_args_shown(h, us)(xs), b.fst);
+                let called := WD(callee, read(us, e)(xs), g.witness, g.proof.fst, o, vw);
+                let w_call := world_call_wrote(few, may, names, sent, it.wrote, all_few, given_.fst, called.came.world);
+                let routed :=
+                    world_take_routes(names, k, numbered(sent), x.next, x.next + results_from(callee.ways), x.next + results_count(callee), ways, called.p, callee.ways)(ls, 0, it.back, g.witness, called.homes, called.known, called.came.results);
+                ⟨routed.witness, routed.proof.witness, (eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(routed.proof.witness)(routed.witness), g.proof.snd, routed.proof.proof.fst), world_wrote_after(all_contacts(names, numbered(sent), it.wrote), w_call, _)(_, routed.proof.proof.snd))⟩
+            },
+        }
+    }
+
+    // ## Whole routine in a world
+
+    theorem world_returns_some(
+        o: Option<Homes>, mark: Option<List<ℕ>>,
+        ok: (match o {
+            None => is_none(mark),
+            Some(_) => true,
+        }) = true,
+        ws: List<ℕ>,
+        is_: mark = Some(ws),
+    ): ∃ homes: Homes, o = Some(homes) {
+        match o {
+            None => impossible_ft(eq_subst_r(λ (o: Option<List<ℕ>>) => is_none(o), is_, ok)),
+            Some(homes) => ⟨homes, Refl()⟩,
+        }
+    }
+
+    theorem world_as_told(n: ℕ):
+        (told: ℕ → Option<Homes>)
+            → (marks: ℕ → Option<List<ℕ>>)
+            → as_told(n)(told, marks) = true
+            → ∀ l < n, (ws: List<ℕ>) → marks(l) = Some(ws) → ∃ homes: Homes, told(l) = Some(homes)
+    {
+        match n {
+            0 => λ _ _ _ l small _ _ => false_elim(below_zero(l, small)),
+            n + 1 with (ih) => λ told marks ok l small ws is_ => {
+                let b := both_true(_, _, ok);
+                match l {
+                    0 => world_returns_some(told(0), marks(0), b.fst, ws, is_),
+                    l + 1 =>
+                        ih(λ l => told(Succ(l)), λ l => marks(Succ(l)), b.snd, l, below_pred(l, n, small), ws, is_),
+                }
+            },
+        }
+    }
+
+    theorem world_mark_there(
+        { may: ℕ → Bool }, o: Option<List<ℕ>>, a, b: World,
+        h: WorldWroteTo(may, o, a, b),
+    ): ∃ ws: List<ℕ>, o = Some(ws) {
+        match o {
+            None => false_elim(h),
+            Some(ws) => ⟨ws, Refl()⟩,
+        }
+    }
+
+    theorem world_select_all(
+        may: ℕ → Bool, D: native::code::Native::Does, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all_const: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways,
+        code: Native::Code(ways, Table::of_list(params)), vs: Vals(params), r: Left(ways), o: World,
+        ok: Good(select_all(sums, may, told, all_const, x, params, ways, code)),
+        vw: ValsWorld(params)(vs)(o),
+        goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
+    ): (∃ p: World, WorldCame(may, ways, r, o, p)) × (∃ homes: Homes, told(way_of(ways)(r)) = Some(homes)) {
+        let few := few_of(params);
+        let n := x.out + most_words(ways);
+        let back := ways_back(x.out, few, told);
+        let h0 :=
+            world_rel_params([], o, params)(Table::empty, Table::empty, x.first, own_areas(params)(first_own), no_values, vs, world_nothing_yet(o), vw);
+        let res :=
+            goes_world(may, few, at_most_more(first_own, buffers_in(params)), D, sums, WD, all_const, code)(no_access, n, few, [], param_descs(x, params), [], back, start(params, vs), r, o, Good::mk(ok.ok, both_true(_, _, ok.fits).fst), le_refl(few), h0, goes);
+        let l := res.proof.witness;
+        let eq_l := left_world_way_eq(ways)(r, l, res.witness, res.proof.proof.fst);
+        let ws :=
+            world_mark_there(mark_at(select_all(sums, may, told, all_const, x, params, ways, code).wrote)(l), o, res.witness, res.proof.proof.snd);
+        let homes :=
+            world_as_told(ways.len())(told, mark_at(select_all(sums, may, told, all_const, x, params, ways, code).wrote), both_true(_, _, ok.fits).snd, way_of(ways)(r), way_of_small(ways)(r), ws.witness, eq_subst_r(λ (j: ℕ) => mark_at(select_all(sums, may, told, all_const, x, params, ways, code).wrote)(j) = Some(ws.witness), eq_l, ws.proof));
+        (⟨res.witness, WorldCame::mk(left_world_at_forget(ways)(r, l, res.witness, res.proof.proof.fst), world_wrote_to_only(res.proof.proof.snd))⟩, homes)
+    }
+}

@@ -87,21 +87,24 @@ import self::offsets;
 import self::select;
 import self::arrives;
 import self::target;
+import self::waits;
+import self::world_goes;
 import self::x86;
 
 namespace Native {
     // What goes well with this range goes well without saying so.
     theorem Walk::on_part(
-        { own: Rights }, r: Range, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
-        h: Walk(own.with_range(r), asks, Q, o, v),
+        { own: Rights }, r: Range, { asks: Bool }, { Stopped: World → Sort }, { Q: World → Views }, { o: World },
+        { v: View },
+        h: Walk(own.with_range(r), asks, Stopped, Q, o, v),
         came: AllCame(o, r),
-    ): Walk(own, asks, Q, o, v) {
+    ): Walk(own, asks, Stopped, Q, o, v) {
         match h generalizing (came) {
             there(o, v, h) => Walk::there(o, v, h),
             by_itself(o, v, K, some, gets, _) with (later) =>
                 Walk::by_itself(o, v, K, some, Eventually::with_more(part_within(r, o, came), gets), λ w k => later(w, k)(came)),
-            asks_for(o, v, i, may, call, back, about, stays, _) with (later) =>
-                Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, λ u => later(u)(λ a in_ => CameLater::still(o, i, _, a, came(a, in_)))),
+            asks_for(o, v, i, may, call, back, about, stays, waits, _) with (later) =>
+                Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, waits, λ fresh u => later(λ la g => Within::unmapped(part_within(r, o, came), la, fresh(la, g)), u)(λ a in_ => CameLater::still(o, i, _, a, came(a, in_)))),
         }
     }
 
@@ -129,18 +132,18 @@ namespace Native {
         { own: Rights },
         { f: Frame(own) },
         { may: ℕ → Bool },
+        { o: World },
         A: Areas(own, f, may),
-        grows: Grows(A.at_),
+        clear: ClearGiven(own, o),
         r: Range,
-        inside: r.Inside(later_range),
+        came: AllCame(o, r),
         sound: Rights::Sound(own.with_range(r)),
         may': ℕ → Bool,
         no: may'(0) = false,
     ) → Areas(own.with_range(r), part_frame(f, r, sound), may') {
-        let far := A.clear(grows);
         let g := part_frame(f, r, sound);
         have mine: CanWrite(g, r) :=
-            (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), λ a on_stack in_ => far.frame(a, on_stack, inside(a, in_)));
+            (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), λ a on_stack in_ => ClearGiven::not_frame(f, clear, a, came(a, in_), on_stack));
         have none_read: CanRead(g, nowhere) :=
             (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
         have none_write: CanWrite(g, nowhere) :=
@@ -151,7 +154,7 @@ namespace Native {
                 0 => impossible_ft(Eq::trans(no, can)),
                 i + 1 => match j generalizing (other) {
                     0 =>
-                        buffer_or_none(λ (q: Range) => q.Apart(A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => far.areas(0)(a, bad, inside(a, in_)), λ a in_ _ => not_nowhere(a, in_)),
+                        buffer_or_none(λ (q: Range) => q.Apart(A.at_(0)), r, _, same(Succ(i), first_own), λ a in_ bad => ClearGiven::not_readable(clear, a, came(a, in_), A.reads(0).fst(a, bad)), λ a in_ _ => not_nowhere(a, in_)),
                     j + 1 =>
                         one_apart(r, _, _, same(Succ(i), first_own), same(Succ(j), first_own), not_nowhere, not_nowhere, both_first(Succ(i), Succ(j), other)),
                 },
@@ -170,10 +173,9 @@ namespace Native {
             A.few,
             A.full,
             λ a in_ writes => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
-                Inl(yes) => far.areas(0)(a, in_, inside(a, le_of_leb(_, _, yes))),
+                Inl(yes) => ClearGiven::not_readable(clear, a, came(a, le_of_leb(_, _, yes)), A.reads(0).fst(a, in_)),
                 Inr(none) => A.fixed(a, in_, or_first(_, _, none, writes)),
             },
-            λ grows => false_elim(nowhere_grows(grows)),
         )
     }
 
@@ -646,7 +648,7 @@ namespace Native {
         have before: Lies(Width::w64, w.mem, space_range(sl.space.words), later_start, sl.space.words) :=
             eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, space_range(sl.space.words), later_start, sl.space.words), h.mem, h.lies.there);
         have all: SpaceLies(A.at_, Space { words: ys, linux: sl.space.linux }, t) :=
-            SpaceLies::mk(h.lies.grows, kept.thing.trans(h.lies.thing), eq_subst_r(λ (k: ℕ) => k <= Space::most, size, h.lies.most), run_left(item, w.mem, t.bytes, sl.space.words, sl.start.to_nat(), sl.len.to_nat(), sl.in_bounds, h.lies.most, before, p, xs, long, now, λ a _ out => others(a, out)), λ a in_ => kept.came(a, h.lies.came(a, eq_subst_l(λ (k: ℕ) => Range::mk(later_start, 8 * k).Has(a), size, in_))));
+            SpaceLies::mk(h.lies.grows, kept.thing.trans(h.lies.thing), eq_subst_r(λ (k: ℕ) => k <= Space::most, size, h.lies.most), run_left(item, w.mem, t.bytes, sl.space.words, sl.start.to_nat(), sl.len.to_nat(), sl.in_bounds, h.lies.most, before, p, xs, long, now, others), λ a in_ => kept.came(a, h.lies.came(a, eq_subst_l(λ (k: ℕ) => Range::mk(later_start, 8 * k).Has(a), size, in_))));
         eq_subst_r(λ (s: Space) => SpaceLies(A.at_, s, t), sl.put_eq(xs, long), all)
     }
 
@@ -658,6 +660,67 @@ namespace Native {
         (vs.fst, (vs.snd.fst, (vs.snd.snd.fst, ())))
     }
 
+    theorem world_values_out(s: Space, start: u64, us: List<Ty>):
+        (v: Vals(us))
+            → (p: World)
+            → p.thing(About::memory) = s.linux
+            → ValsWorld(us)(v)(p)
+            → ValsWorld(way_out(us))(values_out(s, start, us)(v))(p)
+    {
+        match us {
+            [] => λ _ _ _ _ => (),
+            [u, .._] with (ih) => λ v p mem h => match u generalizing (v, h) {
+                buffer(w) => (mem.trans(Space::with_run_linux(s, w, start, v.fst).symm), ()),
+                word(_) => ((), ih(v.snd, p, mem, h.snd)),
+                bit => ((), ih(v.snd, p, mem, h.snd)),
+                thing(_) => (h.fst, ih(v.snd, p, mem, h.snd)),
+                owning(_) => ((), ih(v.snd, p, mem, h.snd)),
+                lanes(_, _) => ((), ih(v.snd, p, mem, h.snd)),
+            },
+        }
+    }
+
+    theorem world_outcome_out(s: Space, start: u64, ways: Ways):
+        (r: Left(ways))
+            → (p: World)
+            → p.thing(About::memory) = s.linux
+            → LeftWorld(ways)(r)(p)
+            → LeftWorld(ways_out(ways))(outcome_out(s, start, ways)(r))(p)
+    {
+        match ways {
+            [] => λ r _ _ _ => false_elim(r),
+            [us, .._] with (ih) => λ r p mem h => match r generalizing (h) {
+                Inl(v) => world_values_out(s, start, us)(v, p, mem, h),
+                Inr(r') => ih(r', p, mem, h),
+            },
+        }
+    }
+
+    theorem world_entrance_came(
+        e: Entrance, told_: Summary,
+        told: ToldRight(e, told_),
+        s: Space, start: u64, r: Left(e.ways), o_, p: World,
+        mem: o_.thing(About::memory) = s.linux,
+        wc: WorldCame(changing(told_.wrote), e.ways, r, o_, p),
+    ): WorldCame(changing(entrance_summary(e).wrote), ways_out(e.ways), outcome_out(s, start, e.ways)(r), o_, p) {
+        have p_mem: p.thing(About::memory) = s.linux :=
+            wc.world.kept(Lent::memory, not_changing(e, told_, told, _, Refl())).trans(mem);
+        WorldCame::mk(
+            world_outcome_out(s, start, e.ways)(r, p, p_mem, wc.results),
+            WorldOnlyMay::mk(wc.world.earlier, λ k _ => wc.world.kept(k, not_changing(e, told_, told, _, no_thing(k))), wc.world.others),
+        )
+    }
+
+    theorem world_entrance_on_way(
+        e: Entrance, told_: Summary,
+        told: ToldRight(e, told_),
+        s: Space, start: u64, r: Left(e.ways), o_, o': World,
+        mem: o_.thing(About::memory) = s.linux,
+        h: WorldOnTheWay(changing(told_.wrote), e.ways, r, o_)(o'),
+    ): WorldOnTheWay(changing(entrance_summary(e).wrote), ways_out(e.ways), outcome_out(s, start, e.ways)(r), o_)(o') {
+        ⟨h.witness, (h.proof.fst, world_entrance_came(e, told_, told, s, start, r, o_, h.witness, mem, h.proof.snd))⟩
+    }
+
     // The caller's state after the routine has come back is the routine's.
     theorem came_out(
         { own: Rights }, f: Frame(own), o: Layout, e: Entrance,
@@ -667,12 +730,12 @@ namespace Native {
         A: Areas(own, f, changing(entrance_summary(e).wrote)), regs: ℕ → Bits(64), x, w: View, o_: World,
         vs: Vals(e.params()),
         h: There(own, f, changing(entrance_summary(e).wrote), A, e.item, o.slots(e.inside()), o.conv(e.inside()), regs, x, w, o_, first_three(e.rest, vs)),
+        clear: ClearGiven(own, o_), came_all: AllCame(o_, meant(e.item, first_three(e.rest, vs))),
         sound: Rights::Sound(own.with_range(meant(e.item, first_three(e.rest, vs)))),
-        inside: meant(e.item, first_three(e.rest, vs)).Inside(later_range),
         no: changing(o.sums(e.inside()).wrote)(0) = false, r: Left(e.ways),
         long: left_as_long((vs.snd.snd.fst: u64).to_nat(), e.ways)(r),
         to: Linear, z: View, l: ℕ, t: Mach,
-        c: Came(own.with_range(meant(e.item, first_three(e.rest, vs))), part_frame(f, meant(e.item, first_three(e.rest, vs)), sound), o.slots(e.inside()), changing(o.sums(e.inside()).wrote), part_areas(A, h.lies.grows, meant(e.item, first_three(e.rest, vs)), inside, sound, changing(o.sums(e.inside()).wrote), no), few_of(e.inside().params), o.conv(e.inside()), e.ways, o.sums(e.inside()).back, r, entered(part_frame(f, meant(e.item, first_three(e.rest, vs)), sound), words_at(w), Memory::mk(w.mem, o_)), to, z, l, t),
+        c: Came(own.with_range(meant(e.item, first_three(e.rest, vs))), part_frame(f, meant(e.item, first_three(e.rest, vs)), sound), o.slots(e.inside()), changing(o.sums(e.inside()).wrote), part_areas(A, clear, meant(e.item, first_three(e.rest, vs)), came_all, sound, changing(o.sums(e.inside()).wrote), no), few_of(e.inside().params), o.conv(e.inside()), e.ways, o.sums(e.inside()).back, r, entered(part_frame(f, meant(e.item, first_three(e.rest, vs)), sound), words_at(w), Memory::mk(w.mem, o_)), to, z, l, t),
     ):
         Came(own, f, o.slots(e.inside()), changing(entrance_summary(e).wrote), A, few_of(e.params()), o.conv(e.inside()), ways_out(e.ways), entrance_summary(e).back, outcome_out(vs.fst, vs.snd.fst, e.ways)(r), entered(f, regs, Memory::mk(x.mem, o_)), to, z, l, t)
     {
@@ -684,7 +747,7 @@ namespace Native {
         let part := meant(e.item, three);
         let few := few_of(e.params());
         let few' := few_of(g.params);
-        let B := part_areas(A, h.lies.grows, part, inside, sound, changing(told_.wrote), no);
+        let B := part_areas(A, clear, part, came_all, sound, changing(told_.wrote), no);
         let W := first_words(all_inside(n, v.results), t);
         have same_bytes: ∀ a: Linear, (part.Has(a) → Empty) → t.mem.bytes(a) = w.mem(a) :=
             λ a out => c.mem.bytes(a, λ i on bad => out(eq_subst_r(λ (i: ℕ) => B.at_(i).Has(a), told.only(i, on), bad)), λ grows _ => nowhere_grows(grows));
@@ -698,18 +761,19 @@ namespace Native {
                 eq_subst_r(λ (q: Range) => Lies(e.item, t.mem.bytes, q, p, xs), there, lies);
             have kept := c.mem.things(Lent::memory, not_changing(e, told_, told, _, Refl()));
             have all: SpaceLies(A.at_, vs.fst.with_run(e.item, vs.snd.fst)(xs), t.mem) :=
-                memory_after(A, e.item, n, v, regs, x, w, o_, three, h, t.mem, p, xs, size, now, same_bytes, KeptThing::mk(kept.thing, λ _ grows => false_elim(nowhere_grows(grows)), kept.came));
+                memory_after(A, e.item, n, v, regs, x, w, o_, three, h, t.mem, p, xs, size, now, same_bytes, KeptThing::mk(kept.thing, kept.given, λ _ grows => false_elim(nowhere_grows(grows)), kept.came));
             SpaceLies::mk(all.grows, all.thing, all.most, all.there, all.came)
         };
         have ways_fine: all_ways(e.item, e.ways) := Bool::and_true_split(_, _, fine).right;
         have none: buffers_in(nth_way(ways_out(e.ways))(l)) = 0 :=
             Eq::trans(map_eq(λ (us: List<Ty>) => buffers_in(us), _, _, nth_out(e.ways)(l)), no_buffers_out(_));
         Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row, c.home.up), λ i => i, AsTold::mk([], Refl(), nothing_new(few, _, first_some(_), none)), label_comes(e.item, under(A, λ i => i), under(B, c.who_), vs.fst, vs.snd.fst, (vs.snd.snd.fst: u64).to_nat(), few, few', W, e.ways, ways_fine)(r, l, back, long, c.results), λ many => c.way_(Eq::trans(Eq::symm(as_many_ways(e.ways)), many)), λ i small => Eq::trans(c.kept(i, small), same_place(f, part, sound, n, v, h.slots, regs, x, w, _, h.had, h.turned_, h.mem, o_, o_, _, nth_given(v.over, v.kept, both_true(_, _, both_true(_, _, fits.regs).snd).snd, i), fits.kept(i))), OnlyMay::mk(
-            λ a out far => Eq::trans(same_bytes(a, λ in_ => far(h.lies.grows, inside(a, in_))), map_eq(λ (m: Bytewise) => m(a), _, _, h.mem)),
+            λ a out far => Eq::trans(same_bytes(a, λ in_ => far(h.lies.grows, c.mem.came(a, came_all(a, in_)))), map_eq(λ (m: Bytewise) => m(a), _, _, h.mem)),
             λ k stays => {
                 have kept := c.mem.things(k, not_changing(e, told_, told, _, no_thing(k)));
                 KeptThing::mk(
                     kept.thing,
+                    kept.given,
                     λ is_ _ a _ => {
                         have none: ∀ i: ℕ, changing(told_.wrote)(i) = false :=
                             λ i => changes_none(e, told_, told, eq_subst_r(λ (k: Lent) => changing(entrance_summary(e).wrote)(k.area()) = false, is_, stays), i);
@@ -719,6 +783,9 @@ namespace Native {
                 )
             },
             λ i un => c.mem.others(i, un),
+            c.mem.earlier,
+            c.mem.came,
+            λ cl grows => ClearGiven::same_given(c.mem.things(Lent::memory, not_changing(e, told_, told, _, Refl())).given(Refl()).symm, cl(grows)),
         ))
     }
 
@@ -735,7 +802,7 @@ namespace Native {
         through: ThroughAs(D, e, vs, y, r),
         serves: (q: Range) → Serves(own.with_range(q), o, below, base, to_g, e.inside(), (vs.fst.run(e.item, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd), r),
     ): Serves(own, entrance_layout(o, e), below, base, at_, e.outside(), vs, y) {
-        λ f may_ slots enough A has to regs o_ x arr given => {
+        λ f may_ slots enough A has to regs o_ x arr given clear => {
             let g := e.inside();
             let v := o.conv(g);
             let n := o.slots(g);
@@ -744,12 +811,12 @@ namespace Native {
             let may' := changing(o.sums(g).wrote);
             have lies: SpaceLies(A.at_, vs.fst, Memory::mk(x.mem, o_)) := given.fst.snd;
             have in_all: part.Inside(space_range((vs.fst: Space).words)) := meant_in(e.item, three, through.there);
-            have inside: part.Inside(later_range) := λ a in_ => words_inside(lies.most, a, in_all(a, in_));
+            have came_part: AllCame(o_, part) := λ a in_ => lies.came(a, in_all(a, in_));
             have sound: Rights::Sound(own.with_range(part)) :=
-                part_sound(part, f.sound, λ a in_ => later_low(a, inside(a, in_)), λ a in_ => A.clear(lies.grows).code(a, inside(a, in_)));
+                part_sound(part, f.sound, λ a in_ => space_low((vs.fst: Space).words.len(), lies.most, a, in_all(a, in_)), λ a in_ => ClearGiven::no_code(clear(lies.grows), a, came_part(a, in_)));
             have no: may'(0) = false := not_changing(e, _, told, 0, Refl());
             let g' := part_frame(f, part, sound);
-            let B := part_areas(A, lies.grows, part, inside, sound, may', no);
+            let B := part_areas(A, clear(lies.grows), part, came_part, sound, may', no);
             let address := part_start(e.item, x.gpr.rdi.to_nat());
             Arrives::runs(entered(f, regs, Memory::mk(x.mem, o_)), x, ⟨x with { rip = to_g, gpr = turned_regs(x.gpr, address) }, Turned::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())⟩, turned(f.sound, e.item, x, at_, by_, to_g, arr.at_, lines, goes, low), λ w t => {
                 have sp: w.gpr.rsp = x.gpr.rsp := map_eq(λ (g: Gprs) => g.rsp, _, _, t.gpr);
@@ -760,11 +827,13 @@ namespace Native {
                 have here: There(own, f, changing(entrance_summary(e).wrote), A, e.item, n, v, regs, x, w, o_, three) :=
                     There::mk(slots, arr.regs, t.gpr, t.mem, lies, through.there);
                 let walk :=
-                    serves(part)(g', may_, slots, enough, B, HasConstants::mk(has.same_, has.home), to, words_at(w), o_, w, arrived, given');
-                Walk::then(Walk::on_part(part, walk, λ a in_ => lies.came(a, in_all(a, in_))), λ o' z found => match found {
+                    serves(part)(g', may_, slots, enough, B, HasConstants::mk(has.same_, has.home), to, words_at(w), o_, w, arrived, given', ClearAreas::no_grow(B.at_, o_, nowhere_grows));
+                let lifted :=
+                    Walk::allow(λ o' w_way => eq_subst_r(λ (y: Left(ways_out(e.ways))) => WorldOnTheWay(changing(entrance_summary(e).wrote), ways_out(e.ways), y, o_)(o'), through.is_, world_entrance_on_way(e, o.sums(g), told, vs.fst, vs.snd.fst, r, o_, o', lies.thing, w_way)), Walk::on_part(part, walk, came_part));
+                Walk::then(lifted, λ o' z found => match found {
                     ⟨t2, back⟩ => match back.snd {
                         ⟨l, c⟩ =>
-                            Walk::there(o', z, ⟨t2, (back.fst, ⟨l, eq_subst_r(λ (y: Left(ways_out(e.ways))) => Came(own, f, n, changing(entrance_summary(e).wrote), A, few_of(e.params()), v, ways_out(e.ways), entrance_summary(e).back, y, entered(f, regs, Memory::mk(x.mem, o_)), to, z, l, t2), through.is_, came_out(f, o, e, fine, fits, told, A, regs, x, w, o_, vs, here, sound, inside, no, r, through.long, to, z, l, t2, c))⟩)⟩),
+                            Walk::there(o', z, ⟨t2, (back.fst, ⟨l, eq_subst_r(λ (y: Left(ways_out(e.ways))) => Came(own, f, n, changing(entrance_summary(e).wrote), A, few_of(e.params()), v, ways_out(e.ways), entrance_summary(e).back, y, entered(f, regs, Memory::mk(x.mem, o_)), to, z, l, t2), through.is_, came_out(f, o, e, fine, fits, told, A, regs, x, w, o_, vs, here, clear(lies.grows), came_part, sound, no, r, through.long, to, z, l, t2, c))⟩)⟩),
                     },
                 })
             })
