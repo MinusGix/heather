@@ -34,15 +34,17 @@ struct LiftedEntry {
     inner_body: K,
 }
 
+/// Exact dedup map keyed by structural hash `(hash(norm_ty), hash(norm_body))`
+/// -> candidate `(norm_ty, norm_body, lifted_thm_id)` buckets.
+type LiftCache = HashMap<(u64, u64), Vec<(K, K, u32)>>;
+
 /// Stateful proof lifter scoped to one elaborated `fn` root (and its loops).
 pub(crate) struct Lifter {
     next_id: u32,
     univ_params: u16,
     levels: Vec<LevelId>,
-    /// Exact dedup map keyed by structural hash `(hash(norm_ty), hash(norm_body))`
-    /// -> candidate `(norm_ty, norm_body, lifted_thm_id)` buckets, avoiding
-    /// expensive `db.export` tree allocations.
-    cache: HashMap<(u64, u64), Vec<(K, K, u32)>>,
+    /// Exact dedup cache avoiding expensive `db.export` tree allocations.
+    cache: LiftCache,
     /// Types of extra declarations not yet committed to `module.db` (loops and
     /// earlier lifted theorems of this root).
     extra_types: HashMap<u32, K>,
