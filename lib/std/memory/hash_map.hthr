@@ -440,16 +440,7 @@ namespace HashMap<K: Hash + Compare, V> {
         Key::Step {
             kept: λ _ => Unit,
             value: λ a w => if a = k { v } else { w },
-            same: λ a w _ h => {
-                rw(get_insert(m, k, v, a));
-                if eq: a = k {
-                    rw(Condition::taken(eq), Condition::taken(eq));
-                    Refl()
-                } else {
-                    rw(Condition::skipped(eq), Condition::skipped(eq));
-                    h
-                }
-            },
+            same: λ a w _ h => { rw(get_insert(m, k, v, a)); if eq: a = k { Refl() } else { h } },
         }
     }
 

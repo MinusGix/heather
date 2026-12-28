@@ -57,6 +57,20 @@ struct Rule {
 struct Signature {
     add: u32, mul: u32, le: u32, lt: u32,
     or: Option<u32>, and: Option<u32>,
+    bool_ty: Option<u32>, bool_false: Option<u32>, bool_true: Option<u32>,
+    is_true: Option<u32>, bool_not: Option<u32>, bool_and: Option<u32>, bool_or: Option<u32>,
+    also: Option<u32>, unless: Option<u32>,
+}
+
+/// How a `Bool` expression reflects into a proposition or smaller `Bool`s.
+enum BitShape {
+    Literal(bool),
+    Decided(E, E, L),
+    Not(E),
+    And(E, E),
+    Or(E, E),
+    Also(E, E),
+    Unless(E, E),
 }
 
 /// A term with nothing in the place of each proof in bars.
@@ -67,17 +81,81 @@ fn without_proofs(t: &E) -> E {
 
 fn never(t: &E) -> bool { matches!(&**t, Empty(l) if *l == L::zero()) }
 
+fn has_case(t: &E) -> bool {
+    if matches!(**t, Const(CASE, _)) { return true }
+    let mut found = false;
+    let _ = t.map(&mut found, |found, x, _| { if !*found && has_case(x) { *found = true } Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    found
+}
+
+/// Prove `b = true` from `not_false : (b = false) → Empty(0)` via `Bool::rec`.
+fn eq_true_of_not_false(module: &super::super::Module, signature: Signature, b: &E, not_false: E) -> Option<E> {
+    let bool_id = signature.bool_ty?;
+    let tru = signature.bool_const(true)?;
+    let fls = signature.bool_const(false)?;
+    let family = module.families.get(&bool_id)?;
+    let bool_ty = Const(bool_id, vec![]).expr();
+    let bool_rec = Const(family.rec, vec![L::zero()]).expr();
+    let base_first = family.two_valued(false) == family.first_ctor;
+    let motive = Lam(bool_ty.clone(), Pi(
+        Pi(Id(bool_ty.clone(), var(0), fls.clone()).expr(), Empty(L::zero()).expr()).expr(),
+        Id(bool_ty.clone(), var(1), tru.clone()).expr(),
+    ).expr()).expr();
+    let target = Id(bool_ty.clone(), fls.clone(), tru.clone()).expr();
+    let arm_false = Lam(
+        Pi(Id(bool_ty.clone(), fls.clone(), fls.clone()).expr(), Empty(L::zero()).expr()).expr(),
+        ElimEmpty(Lam(Empty(L::zero()).expr(), target).expr(), var(0).app(Refl(bool_ty.clone(), fls.clone()).expr())).expr(),
+    ).expr();
+    let arm_true = Lam(
+        Pi(Id(bool_ty.clone(), tru.clone(), fls.clone()).expr(), Empty(L::zero()).expr()).expr(),
+        Refl(bool_ty.clone(), tru.clone()).expr(),
+    ).expr();
+    let (arm0, arm1) = if base_first { (arm_false, arm_true) } else { (arm_true, arm_false) };
+    Some(bool_rec.apps([motive, arm0, arm1, b.clone(), not_false]))
+}
+
 impl Signature {
     fn of(module: &super::super::Module) -> Option<Self> {
         let [add, mul, le, lt] = module.operations()?;
         let [or, and] = ["Or", "And"].map(|name| module.library("std::core::logic", name));
-        Some(Self { add, mul, le, lt, or, and })
+        let bool_ty = module.library("std::core::bool", "Bool");
+        let (bool_false, bool_true) = bool_ty
+            .and_then(|id| module.families.get(&id))
+            .filter(|f| f.ctors.len() == 2)
+            .map_or((None, None), |f| (Some(f.two_valued(false)), Some(f.two_valued(true))));
+        let [is_true, bool_not, bool_and, bool_or] = ["Bool::IsTrue", "Bool::not", "Bool::and", "Bool::or"]
+            .map(|name| module.library("std::core::bool", name));
+        let [also, unless] = ["Condition::also", "Condition::unless"]
+            .map(|name| module.library("std::core::condition", name));
+        Some(Self { add, mul, le, lt, or, and, bool_ty, bool_false, bool_true, is_true, bool_not, bool_and, bool_or, also, unless })
+    }
+
+    fn unary<'a>(&self, t: &'a E, id: Option<u32>) -> Option<&'a E> {
+        let App(f, x) = &**t else { return None };
+        (id.is_some() && matches!(**f, Const(i, _) if Some(i) == id)).then_some(x)
     }
 
     fn pair<'a>(&self, t: &'a E, id: Option<u32>) -> Option<(&'a E, &'a E)> {
         let App(f, q) = &**t else { return None };
         let App(f, p) = &**f else { return None };
         (id.is_some() && matches!(**f, Const(i, _) if Some(i) == id)).then_some((p, q))
+    }
+
+    fn bool_lit(&self, t: &E) -> Option<bool> {
+        let Const(id, _) = **t else { return None };
+        if self.bool_true == Some(id) { Some(true) } else if self.bool_false == Some(id) { Some(false) } else { None }
+    }
+
+    fn bool_const(&self, yes: bool) -> Option<E> {
+        Some(Const(if yes { self.bool_true? } else { self.bool_false? }, vec![]).expr())
+    }
+
+    /// Extract `(bit, expected_bool, flipped)` from `Id(Bool, lhs, rhs)` when one side is `true`/`false`.
+    fn bool_eq<'a>(&self, t: &'a E) -> Option<(&'a E, bool, bool)> {
+        let Id(ty, lhs, rhs) = &**t else { return None };
+        if self.bool_ty.is_none() || !matches!(**ty, Const(id, _) if Some(id) == self.bool_ty) { return None }
+        if let Some(yes) = self.bool_lit(rhs) { Some((lhs, yes, false)) }
+        else { self.bool_lit(lhs).map(|yes| (rhs, yes, true)) }
     }
 
     /// The numbers in a claim, or nothing if it isn't one.
@@ -219,6 +297,7 @@ pub(in crate) struct Read {
     assumed: Vec<Reading>,
     /// The goal, for another try of the same one.
     wanted: Option<E>,
+    saw_bool: bool,
 }
 
 /// Numbers for the unknowns.
@@ -238,12 +317,15 @@ struct Problem<'a> {
     cases: usize,
     how: How,
     goal_level: Option<L>,
+    saw_bool: bool,
 }
 
 /// What to try. Each needs more work than the one before it, and most proofs
 /// need none of it.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct How {
+    /// Reflect `Bool` / `Decide` hypotheses (`b = true`, `Bool::IsTrue(b)`, etc.).
+    bools: bool,
     /// Use every assumption, not only those that share an unknown with the goal.
     all: bool,
     /// Compute with large literals, and not only with their order. The small
@@ -530,12 +612,22 @@ impl Problem<'_> {
     }
 
     /// Take apart what is assumed.
-    fn read(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &Elab<'_, '_>) -> Result<bool> {
+    fn read(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &mut Elab<'_, '_>) -> Result<bool> {
         self.read_at(claim, proof, out, el, &mut vec![], 0)
     }
 
-    fn read_at(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &Elab<'_, '_>, seen: &mut Vec<E>, depth: usize) -> Result<bool> {
+    fn read_at(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &mut Elab<'_, '_>, seen: &mut Vec<E>, depth: usize) -> Result<bool> {
         if depth >= READ_DEPTH { return Ok(false) }
+        // Catch `Bool::IsTrue(b)` before `stated` unfolds it to a `Bool::rec` over `Unit`/`Empty`.
+        let whole = el.beta(claim, false, self.domains)?;
+        if let Some(b) = self.signature.unary(&whole, self.signature.is_true) {
+            if !self.how.bools { self.saw_bool = true; return Ok(false) }
+            if let (Some(bool_id), Some(tru), Some(law)) = (self.signature.bool_ty, self.signature.bool_const(true), self.module.library("std::core::bool", "eq_true_of_is_true")) {
+                let eq_claim = Id(Const(bool_id, vec![]).expr(), b.clone(), tru).expr();
+                let eq_proof = self.at_zero(law).apps([b.clone(), proof.clone()]);
+                return self.read_at(&eq_claim, &eq_proof, out, el, seen, depth + 1)
+            }
+        }
         let stated = el.stated(claim, self.domains)?;
         if !seen.contains(&stated) && let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
             seen.push(stated);
@@ -543,7 +635,6 @@ impl Problem<'_> {
             seen.pop();
             return res
         }
-        let whole = el.beta(claim, false, self.domains)?;
         if let Some((p, q)) = self.signature.pair(&whole, self.signature.and) {
             let Const(_, ls) = &**whole.spine().0 else { return Ok(false) };
             let mut found = false;
@@ -563,10 +654,26 @@ impl Problem<'_> {
             out.choices.push(Choice { claim: whole.clone(), proof: proof.clone(), sides: sides.into() });
             return Ok(true)
         }
-        if let Some(parts) = self.denied(&stated, proof, el)? {
+        if let Some(parts) = self.denied(&whole, &stated, proof, el)? {
             let mut found = false;
             for (claim, proof) in parts { found |= self.read_at(&claim, &proof, out, el, seen, depth + 1)?; }
             return Ok(found)
+        }
+        if let Some((bit, yes, flipped)) = self.signature.bool_eq(&stated) && !seen.contains(&stated) {
+            if !self.how.bools { self.saw_bool = true; return Ok(false) }
+            let Some(bool_id) = self.signature.bool_ty else { return Ok(false) };
+            let bool_ty = Const(bool_id, vec![]).expr();
+            let norm_proof = if flipped {
+                let Some(symm) = self.module.library("std::core::logic", "Eq::symm") else { return Ok(false) };
+                let Some(lit) = self.signature.bool_const(yes) else { return Ok(false) };
+                self.at_zero(symm).apps([bool_ty.clone(), lit, bit.clone(), proof.clone()])
+            } else { proof.clone() };
+            if let Some(shape) = el.classify_bit(bit, self.signature, self.domains)? {
+                seen.push(stated.clone());
+                let res = self.read_bool_shape(shape, yes, &bool_ty, &norm_proof, out, el, seen, depth + 1);
+                seen.pop();
+                return res
+            }
         }
         let Some(claim) = self.relation(&whole, el)? else { return Ok(false) };
         mentioned(&claim, &mut out.unknowns);
@@ -574,10 +681,129 @@ impl Problem<'_> {
         Ok(true)
     }
 
-    /// What `¬(P ∨ Q)`, `¬(P ∧ Q)` and `¬¬P` say without the `¬` outside.
-    fn denied(&self, claim: &E, proof: &E, el: &Elab<'_, '_>) -> Result<Option<Vec<(E, E)>>> {
+    #[allow(clippy::too_many_arguments)]
+    fn read_bool_shape(
+        &mut self, shape: BitShape, yes: bool, bool_ty: &E, proof: &E,
+        out: &mut Reading, el: &mut Elab<'_, '_>, seen: &mut Vec<E>, depth: usize,
+    ) -> Result<bool> {
+        let Some(tru) = self.signature.bool_const(true) else { return Ok(false) };
+        let Some(fls) = self.signature.bool_const(false) else { return Ok(false) };
+        let eq_bool = |x: &E, v: bool| Id(bool_ty.clone(), x.clone(), if v { tru.clone() } else { fls.clone() }).expr();
+        let bool_law = |name| self.module.library("std::core::bool", name).map(|id| self.at_zero(id));
+        match shape {
+            BitShape::Literal(v) if v != yes => {
+                let name = if v { "impossible_tf" } else { "impossible_ft" };
+                let Some(id) = self.module.library("std::core::bool", name) else { return Ok(false) };
+                let empty = Empty(L::zero()).expr();
+                let absurd = self.at_zero(id).apps([empty.clone(), proof.clone()]);
+                out.known.push(Known { claim: empty, proof: absurd });
+                Ok(true)
+            }
+            BitShape::Literal(_) => Ok(false),
+            BitShape::Decided(claim, dec, lvl) => {
+                let name = if yes { "decide_bit_true" } else { "decide_bit_false" };
+                let Some(id) = self.module.library("std::core::bool", name) else { return Ok(false) };
+                let reflected_proof = self.at_level(id, &lvl).apps([claim.clone(), dec, proof.clone()]);
+                let reflected_claim = if yes { claim } else { Pi(claim, Empty(L::zero()).expr()).expr() };
+                self.read_at(&reflected_claim, &reflected_proof, out, el, seen, depth)
+            }
+            BitShape::Not(a) => {
+                let Some(law) = bool_law(if yes { "Bool::not_true_split" } else { "Bool::not_false_split" }) else { return Ok(false) };
+                let p = law.apps([a.clone(), proof.clone()]);
+                self.read_at(&eq_bool(&a, !yes), &p, out, el, seen, depth)
+            }
+            BitShape::And(a, b) => {
+                if yes {
+                    let (Some(and_id), Some(law)) = (self.signature.and, bool_law("Bool::and_true_split")) else { return Ok(false) };
+                    let c = self.at_zero(and_id).apps([eq_bool(&a, true), eq_bool(&b, true)]);
+                    let p = law.apps([a, b, proof.clone()]);
+                    self.read_at(&c, &p, out, el, seen, depth)
+                } else {
+                    let (Some(or_id), Some(law)) = (self.signature.or, bool_law("Bool::and_false_split")) else { return Ok(false) };
+                    let c = self.at_zero(or_id).apps([eq_bool(&a, false), eq_bool(&b, false)]);
+                    let p = law.apps([a, b, proof.clone()]);
+                    self.read_at(&c, &p, out, el, seen, depth)
+                }
+            }
+            BitShape::Or(a, b) => {
+                if yes {
+                    let (Some(or_id), Some(law)) = (self.signature.or, bool_law("Bool::or_true_split")) else { return Ok(false) };
+                    let c = self.at_zero(or_id).apps([eq_bool(&a, true), eq_bool(&b, true)]);
+                    let p = law.apps([a, b, proof.clone()]);
+                    self.read_at(&c, &p, out, el, seen, depth)
+                } else {
+                    let (Some(and_id), Some(law)) = (self.signature.and, bool_law("Bool::or_false_split")) else { return Ok(false) };
+                    let c = self.at_zero(and_id).apps([eq_bool(&a, false), eq_bool(&b, false)]);
+                    let p = law.apps([a, b, proof.clone()]);
+                    self.read_at(&c, &p, out, el, seen, depth)
+                }
+            }
+            BitShape::Also(a, then) if yes => {
+                let Some(left_law) = self.module.library("std::core::condition", "Condition::also_left").map(|id| self.at_zero(id)) else { return Ok(false) };
+                let right_law = self.module.library("std::core::condition", "Condition::also_right").map(|id| self.at_zero(id));
+                let left_p = left_law.apps([a.clone(), then.clone(), proof.clone()]);
+                let mut found = self.read_at(&eq_bool(&a, true), &left_p, out, el, seen, depth)?;
+                if !has_case(proof) && let Some(right_law) = right_law {
+                    let right_p = right_law.apps([a, then.clone(), proof.clone()]);
+                    let right_b = el.beta(&then.app(left_p), false, self.domains)?;
+                    found |= self.read_at(&eq_bool(&right_b, true), &right_p, out, el, seen, depth)?;
+                }
+                Ok(found)
+            }
+            BitShape::Unless(a, then) if !yes => {
+                let Some(left_law) = self.module.library("std::core::condition", "Condition::unless_left").map(|id| self.at_zero(id)) else { return Ok(false) };
+                let right_law = self.module.library("std::core::condition", "Condition::unless_right").map(|id| self.at_zero(id));
+                let left_p = left_law.apps([a.clone(), then.clone(), proof.clone()]);
+                let mut found = self.read_at(&eq_bool(&a, false), &left_p, out, el, seen, depth)?;
+                if !has_case(proof) && let Some(right_law) = right_law {
+                    let right_p = right_law.apps([a, then.clone(), proof.clone()]);
+                    let right_b = el.beta(&then.app(left_p), false, self.domains)?;
+                    found |= self.read_at(&eq_bool(&right_b, false), &right_p, out, el, seen, depth)?;
+                }
+                Ok(found)
+            }
+            BitShape::Also(..) | BitShape::Unless(..) => Ok(false),
+        }
+    }
+
+    /// What `¬(P ∨ Q)`, `¬(P ∧ Q)`, `¬¬P`, and negated `Bool` claims say without the `¬` outside.
+    fn denied(&mut self, whole: &E, claim: &E, proof: &E, el: &Elab<'_, '_>) -> Result<Option<Vec<(E, E)>>> {
+        // Catch `¬Bool::IsTrue(b)` before `Bool::IsTrue` unfolds.
+        if let Some(raw_inner) = self.negated_shallow(whole, el)? {
+            let raw_inner = el.beta(&raw_inner, false, self.domains)?;
+            if let Some(b) = self.signature.unary(&raw_inner, self.signature.is_true) {
+                if !self.how.bools { self.saw_bool = true; return Ok(None) }
+                if let (Some(bool_id), Some(fls), Some(law)) = (self.signature.bool_ty, self.signature.bool_const(false), self.module.library("std::core::bool", "eq_false_of_not_is_true")) {
+                    let eq_claim = Id(Const(bool_id, vec![]).expr(), b.clone(), fls).expr();
+                    let eq_proof = self.at_zero(law).apps([b.clone(), proof.clone()]);
+                    return Ok(Some(vec![(eq_claim, eq_proof)]))
+                }
+            }
+        }
         let Some(inner) = self.negated(claim, el)? else { return Ok(None) };
         let inner = el.beta(&inner, false, self.domains)?;
+        // `¬(b = true)` -> `b = false`; `¬(b = false)` -> `b = true` (including flipped).
+        if let Some((b, yes, flipped)) = self.signature.bool_eq(&inner) {
+            if !self.how.bools { self.saw_bool = true; return Ok(None) }
+            if let (Some(bool_id), Some(tru), Some(fls)) = (self.signature.bool_ty, self.signature.bool_const(true), self.signature.bool_const(false)) {
+                let bool_ty = Const(bool_id, vec![]).expr();
+                let norm_proof = if flipped {
+                    let Some(symm) = self.module.library("std::core::logic", "Eq::symm") else { return Ok(None) };
+                    let lit = if yes { tru.clone() } else { fls.clone() };
+                    // λ (e: b = lit) => proof(Eq::symm(Bool, b, lit, e))
+                    let dom = Id(bool_ty.clone(), b.clone(), lit.clone()).expr();
+                    let sym = self.at_zero(symm).apps([bool_ty.clone(), up(b, 1)?, lit, var(0)]);
+                    Lam(dom, up(proof, 1)?.app(sym)).expr()
+                } else { proof.clone() };
+                if yes {
+                    if let Some(law) = self.module.library("std::core::bool", "Bool::eq_false_of_not_true") {
+                        return Ok(Some(vec![(Id(bool_ty, b.clone(), fls).expr(), self.at_zero(law).apps([b.clone(), norm_proof]))]))
+                    }
+                } else if let Some(p) = eq_true_of_not_false(self.module, self.signature, b, norm_proof) {
+                    return Ok(Some(vec![(Id(bool_ty, b.clone(), tru).expr(), p)]))
+                }
+            }
+        }
         let not = |p: &E| Pi(p.clone(), Empty(L::zero()).expr()).expr();
         let law = |name| self.module.library("std::core::condition", name).map(|id| self.at_zero(id));
         if let Some((p, q)) = self.signature.pair(&inner, self.signature.or) {
@@ -596,6 +822,19 @@ impl Problem<'_> {
         Ok(None)
     }
 
+    /// `P`, for `¬P` without unfolding `P` itself.
+    fn negated_shallow(&self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
+        if let Some(not_id) = self.module.library("std::core::logic", "Not")
+            && let Some(p) = self.signature.unary(t, Some(not_id))
+        {
+            return Ok(Some(p.clone()))
+        }
+        Ok(match &**t {
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) => Some(p.clone()),
+            _ => None,
+        })
+    }
+
     /// `P`, for `¬P`.
     fn negated(&self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
         let t = el.beta(t, true, self.domains)?;
@@ -607,10 +846,15 @@ impl Problem<'_> {
 
     fn at_zero(&self, id: u32) -> E { Const(id, vec![L::zero(); usize::from(self.module.arity(id))]).expr() }
 
-    /// The instance of `Decide` for a claim about numbers.
+    fn at_level(&self, id: u32, level: &L) -> E { Const(id, vec![level.clone(); usize::from(self.module.arity(id))]).expr() }
+
+    /// The instance of `Decide` for a claim about numbers or booleans.
     fn decision(&self, claim: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
         let known = |home: &str, name: &str| self.module.library(home, name).map(|id| self.at_zero(id));
         let whole = el.beta(claim, false, self.domains)?;
+        if let Some(b) = self.signature.unary(&whole, self.signature.is_true) {
+            return Ok(known("std::core::bool", "Decide::bool_dec").map(|law| law.app(b.clone())))
+        }
         for (id, name) in [(self.signature.and, "Decide::and_dec"), (self.signature.or, "Decide::or_dec")] {
             let Some((p, q)) = self.signature.pair(&whole, id) else { continue };
             let (Some(law), Some(a), Some(b)) = (known("std::core::bool", name), self.decision(p, el)?, self.decision(q, el)?) else { return Ok(None) };
@@ -626,6 +870,10 @@ impl Problem<'_> {
         if let Some((a, b)) = self.signature.pair(&t, Some(self.signature.lt)) { return numbers(&Succ(a.clone()).expr(), b, "Nat::le_decide") }
         match &*t {
             Id(ty, a, b) if matches!(**ty, Nat) || matches!(*el.beta(ty, true, self.domains)?, Nat) => numbers(a, b, "Nat::eq_decide"),
+            Id(ty, a, b) if self.signature.bool_ty.is_some()
+                && (matches!(**ty, Const(id, _) if Some(id) == self.signature.bool_ty)
+                    || matches!(*el.beta(ty, true, self.domains)?, Const(id, _) if Some(id) == self.signature.bool_ty)) =>
+                Ok(known("std::core::bool", "Decide::eq_dec").map(|law| law.apps([a.clone(), b.clone()]))),
             _ => Ok(None),
         }
     }
@@ -855,12 +1103,11 @@ fn needed(f: &E, telescope: &[E], goal: &E, args: Vec<E>) -> k::Result<(E, E, Ve
 
 /// A proof read outside of a case, `under` earlier ones and its own binder.
 fn placed(t: &E, under: usize) -> k::Result<E> {
-    fn case(t: &E) -> k::Result<E> {
-        if matches!(**t, Const(CASE, _)) { return Ok(var(0)) }
-        if !matches!(**t, App(..)) { return Ok(t.clone()) }
-        Ok(t.map(&mut (), |_, x, _| case(x), |_, l| Ok(l.clone()))?.expr())
+    fn case(t: &E, depth: usize) -> k::Result<E> {
+        if matches!(**t, Const(CASE, _)) { return Ok(var(depth)) }
+        Ok(t.map(&mut (), |_, x, d| case(x, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
     }
-    case(&up(t, under + 1)?)
+    case(&up(t, under + 1)?, 0)
 }
 
 /// The unknowns in a relation, in order.
@@ -893,6 +1140,13 @@ fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
     Ok(Some((fuel.replace(&claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
 }
 
+fn is_atomic_nat(signature: Signature, t: &E) -> bool {
+    match &**t {
+        Id(ty, ..) => matches!(**ty, Nat),
+        _ => signature.pair(t, Some(signature.le)).is_some() || signature.pair(t, Some(signature.lt)).is_some(),
+    }
+}
+
 impl Elab<'_, '_> {
     /// Prove a goal that needs to know more about its terms than arithmetic.
     pub(super) fn omega_facts(&mut self, goal: &E) -> Result<E> {
@@ -907,23 +1161,352 @@ impl Elab<'_, '_> {
             rules.push(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
         }
         let domains = self.domains()?;
-        // An equality of words is one of the numbers they hold.
-        let shown = self.stated(goal, &domains)?;
-        for rule in rules.iter().filter(|r| r.kind == Use::Goal) {
-            if let Some((claim, proof)) = applied(rule, &shown, None)? {
-                let known = self.with_facts(&claim, &rules, signature, &domains)?;
-                return Ok(proof.app(known))
+        self.solve_goal(goal, &rules, signature, &domains, 0)
+    }
+
+    /// Push a local assumption onto both `domains` and `self.ctx` while `f` runs.
+    fn under_domain<T>(
+        &mut self, domains: &[E], dom: E, f: impl FnOnce(&mut Self, &[E]) -> Result<T>,
+    ) -> Result<T> {
+        let local = self.a.proof(self.module, &dom, &mut Default::default(), 0)?;
+        let mut inner = domains.to_vec();
+        inner.push(dom);
+        self.ctx.push((None, local));
+        let res = f(self, &inner);
+        self.ctx.pop();
+        res
+    }
+
+    fn const_at(&self, id: u32, level: &L) -> E {
+        Const(id, vec![level.clone(); usize::from(self.module.arity(id))]).expr()
+    }
+
+    /// `P`, for `¬P` without unfolding `P` itself.
+    fn shallow_negation(&self, t: &E, signature: Signature) -> Result<Option<E>> {
+        if let Some(not_id) = self.module.library("std::core::logic", "Not")
+            && let Some(p) = signature.unary(t, Some(not_id))
+        {
+            return Ok(Some(p.clone()))
+        }
+        Ok(match &**t {
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta(e, true, &[])?) => Some(p.clone()),
+            _ => None,
+        })
+    }
+
+    /// Fast path and `std::num::nat`-only fallback for `leb`/`same` without requiring `std::core::condition`.
+    fn decide_nat_bit(&self, bit: &E, signature: Signature) -> Option<(E, E, L)> {
+        let leb = self.module.library("std::num::nat", "leb");
+        if let Some((a, b)) = signature.pair(bit, leb) {
+            let claim = Const(signature.le, vec![]).expr().apps([a.clone(), b.clone()]);
+            if let Some(inst) = self.module.library("std::core::condition", "Nat::le_decide") {
+                return Some((claim, self.const_at(inst, &L::zero()).apps([a.clone(), b.clone()]), L::zero()))
+            }
+            let decide_id = self.module.library("std::core::bool", "Decide")?;
+            let mk = self.module.families.get(&decide_id)?.first_ctor;
+            let dec_fn = self.module.library("std::num::nat", "le_decb")?;
+            let refl_fn = self.module.library("std::num::nat", "leb_reflects")?;
+            let dec = self.const_at(mk, &L::zero()).apps([
+                claim.clone(),
+                self.const_at(dec_fn, &L::zero()).apps([a.clone(), b.clone()]),
+                bit.clone(),
+                self.const_at(refl_fn, &L::zero()).apps([a.clone(), b.clone()]),
+            ]);
+            return Some((claim, dec, L::zero()))
+        }
+        let same = self.module.library("std::num::nat", "same");
+        if let Some((a, b)) = signature.pair(bit, same) {
+            let claim = Id(Nat.expr(), a.clone(), b.clone()).expr();
+            if let Some(inst) = self.module.library("std::core::condition", "Nat::eq_decide") {
+                return Some((claim, self.const_at(inst, &L::zero()).apps([a.clone(), b.clone()]), L::zero()))
+            }
+            let decide_id = self.module.library("std::core::bool", "Decide")?;
+            let mk = self.module.families.get(&decide_id)?.first_ctor;
+            let dec_fn = self.module.library("std::num::nat", "eq_dec")?;
+            let refl_fn = self.module.library("std::num::nat", "same_reflects")?;
+            let dec = self.const_at(mk, &L::zero()).apps([
+                claim.clone(),
+                self.const_at(dec_fn, &L::zero()).apps([a.clone(), b.clone()]),
+                bit.clone(),
+                self.const_at(refl_fn, &L::zero()).apps([a.clone(), b.clone()]),
+            ]);
+            return Some((claim, dec, L::zero()))
+        }
+        None
+    }
+
+    fn classify_bit(&mut self, bit: &E, signature: Signature, domains: &[E]) -> Result<Option<BitShape>> {
+        self.classify_bit_at(bit, signature, domains, true)
+    }
+
+    fn classify_bit_at(&mut self, bit: &E, signature: Signature, domains: &[E], can_canon: bool) -> Result<Option<BitShape>> {
+        let bit = self.beta(bit, false, domains)?;
+        if let Some(v) = signature.bool_lit(&bit) { return Ok(Some(BitShape::Literal(v))) }
+        if let Some(a) = signature.unary(&bit, signature.bool_not) { return Ok(Some(BitShape::Not(a.clone()))) }
+        if let Some((a, b)) = signature.pair(&bit, signature.bool_and) { return Ok(Some(BitShape::And(a.clone(), b.clone()))) }
+        if let Some((a, b)) = signature.pair(&bit, signature.bool_or) { return Ok(Some(BitShape::Or(a.clone(), b.clone()))) }
+        if let Some((a, then)) = signature.pair(&bit, signature.also) { return Ok(Some(BitShape::Also(a.clone(), then.clone()))) }
+        if let Some((a, then)) = signature.pair(&bit, signature.unless) { return Ok(Some(BitShape::Unless(a.clone(), then.clone()))) }
+        if let Some((claim, dec, lvl)) = self.decide_nat_bit(&bit, signature) {
+            return Ok(Some(BitShape::Decided(claim, dec, lvl)))
+        }
+        let Const(head_id, _) = **bit.spine().0 else { return Ok(None) };
+        if !self.module.may_classify_bit(head_id) { return Ok(None) }
+        enum Found { Decided(E, E, L), Canon(E), None }
+        let found = self.peeked(|el| {
+            let local_bit = el.a.proof(el.module, &bit, &mut Default::default(), 0)?;
+            let mut hit = el.decided_by(local_bit, 0)?;
+            let mut canon = local_bit;
+            if hit.is_none() && can_canon {
+                canon = el.canonical_bit(local_bit, 0)?;
+                if canon != local_bit { hit = el.decided_by(canon, 0)?; }
+            }
+            if let Some((claim_local, dec_local)) = hit {
+                let level_id = el.carrier_level(claim_local, 0)?;
+                el.a.levels.settle(level_id)?;
+                let lvl = el.a.levels.tactic_level(level_id)?;
+                let claim = el.kernel_term(claim_local)?;
+                let dec = el.kernel_term(dec_local)?;
+                return Ok(Found::Decided(claim, dec, lvl))
+            }
+            if can_canon && canon != local_bit {
+                let canon_k = el.kernel_term(canon)?;
+                return Ok(Found::Canon(canon_k))
+            }
+            Ok(Found::None)
+        });
+        match found {
+            Ok(Found::Decided(claim, dec, lvl)) => {
+                // Skip trivial circular reflections (`b = true` or `Bool::IsTrue(b)`).
+                if signature.unary(&claim, signature.is_true) == Some(&bit)
+                    || matches!(&*claim, Id(_, l, r) if l == &bit && signature.bool_lit(r) == Some(true))
+                {
+                    return Ok(None)
+                }
+                Ok(Some(BitShape::Decided(claim, dec, lvl)))
+            }
+            Ok(Found::Canon(canon_k)) => self.classify_bit_at(&canon_k, signature, domains, false),
+            Ok(Found::None) => Ok(None),
+            Err(e) if e.is_resource_error() || e.wants_more() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn solve_bool_shape(
+        &mut self, shape: BitShape, bit: &E, yes: bool, bool_ty: &E,
+        rules: &[Rule], signature: Signature, domains: &[E], depth: usize,
+    ) -> Result<E> {
+        let tru = signature.bool_const(true).ok_or_else(|| err("omega: missing Bool::true"))?;
+        let fls = signature.bool_const(false).ok_or_else(|| err("omega: missing Bool::false"))?;
+        let eq_bool = |x: &E, v: bool| Id(bool_ty.clone(), x.clone(), if v { tru.clone() } else { fls.clone() }).expr();
+        match shape {
+            BitShape::Literal(v) if v == yes => Ok(Refl(bool_ty.clone(), bit.clone()).expr()),
+            BitShape::Literal(_) => {
+                let target = eq_bool(bit, yes);
+                let absurd = self.with_facts(&Empty(L::zero()).expr(), rules, signature, domains)?;
+                Ok(ElimEmpty(Lam(Empty(L::zero()).expr(), up(&target, 1)?).expr(), absurd).expr())
+            }
+            BitShape::Decided(claim, dec, lvl) => {
+                if yes {
+                    if signature.pair(&claim, signature.or).is_some()
+                        && eq_true_of_not_false(self.module, signature, bit, var(0)).is_some()
+                    {
+                        let hyp = eq_bool(bit, false);
+                        let absurd = self.under_domain(domains, hyp.clone(), |el, inner| {
+                            el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth)
+                        })?;
+                        return eq_true_of_not_false(self.module, signature, bit, Lam(hyp, absurd).expr())
+                            .ok_or_else(|| err("omega: missing Bool recursor"))
+                    }
+                    let id = self.module.library("std::core::bool", "decide_bit_of")
+                        .ok_or_else(|| err("omega: missing decide_bit_of"))?;
+                    let p = self.solve_goal(&claim, rules, signature, domains, depth)?;
+                    Ok(self.const_at(id, &lvl).apps([claim, dec, p]))
+                } else {
+                    let id = self.module.library("std::core::bool", "decide_bit_of_not")
+                        .ok_or_else(|| err("omega: missing decide_bit_of_not"))?;
+                    let neg = Pi(claim.clone(), Empty(L::zero()).expr()).expr();
+                    let np = self.solve_goal(&neg, rules, signature, domains, depth)?;
+                    Ok(self.const_at(id, &lvl).apps([claim, dec, np]))
+                }
+            }
+            BitShape::Not(a) => {
+                let not_id = signature.bool_not.ok_or_else(|| err("omega: missing Bool::not"))?;
+                let symm_id = self.module.library("std::core::logic", "Eq::symm")
+                    .ok_or_else(|| err("omega: missing Eq::symm"))?;
+                let pa = self.solve_goal(&eq_bool(&a, !yes), rules, signature, domains, depth)?;
+                let (from, to) = if yes { (fls, tru) } else { (tru, fls) };
+                let symm = self.const_at(symm_id, &L::zero()).apps([bool_ty.clone(), a, from.clone(), pa]);
+                let motive = Lam(bool_ty.clone(), Lam(
+                    Id(bool_ty.clone(), from, var(0)).expr(),
+                    Id(bool_ty.clone(), Const(not_id, vec![]).expr().app(var(1)), to.clone()).expr(),
+                ).expr()).expr();
+                Ok(J(motive, Refl(bool_ty.clone(), to).expr(), symm).expr())
+            }
+            BitShape::And(a, b) if yes => {
+                let law = self.module.library("std::core::bool", "Bool::and_true_of")
+                    .ok_or_else(|| err("omega: missing Bool::and_true_of"))?;
+                let pa = self.solve_goal(&eq_bool(&a, true), rules, signature, domains, depth)?;
+                let pb = self.solve_goal(&eq_bool(&b, true), rules, signature, domains, depth)?;
+                Ok(self.const_at(law, &L::zero()).apps([a, b, pa, pb]))
+            }
+            BitShape::And(..) => {
+                let law = self.module.library("std::core::bool", "Bool::eq_false_of_not_true")
+                    .ok_or_else(|| err("omega: missing Bool::eq_false_of_not_true"))?;
+                let hyp = eq_bool(bit, true);
+                let absurd = self.under_domain(domains, hyp.clone(), |el, inner| {
+                    el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth)
+                })?;
+                Ok(self.const_at(law, &L::zero()).apps([bit.clone(), Lam(hyp, absurd).expr()]))
+            }
+            BitShape::Or(a, b) if !yes => {
+                let law = self.module.library("std::core::bool", "Bool::or_false_of")
+                    .ok_or_else(|| err("omega: missing Bool::or_false_of"))?;
+                let pa = self.solve_goal(&eq_bool(&a, false), rules, signature, domains, depth)?;
+                let pb = self.solve_goal(&eq_bool(&b, false), rules, signature, domains, depth)?;
+                Ok(self.const_at(law, &L::zero()).apps([a, b, pa, pb]))
+            }
+            BitShape::Or(..) => {
+                let hyp = eq_bool(bit, false);
+                let absurd = self.under_domain(domains, hyp.clone(), |el, inner| {
+                    el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth)
+                })?;
+                eq_true_of_not_false(self.module, signature, bit, Lam(hyp, absurd).expr())
+                    .ok_or_else(|| err("omega: missing Bool recursor"))
+            }
+            BitShape::Also(a, then) if yes => {
+                let law = self.module.library("std::core::condition", "Condition::also_yes")
+                    .ok_or_else(|| err("omega: missing Condition::also_yes"))?;
+                let h = self.solve_goal(&eq_bool(&a, true), rules, signature, domains, depth)?;
+                let right_b = self.beta(&then.app(h.clone()), false, domains)?;
+                let holds = self.solve_goal(&eq_bool(&right_b, true), rules, signature, domains, depth)?;
+                Ok(self.const_at(law, &L::zero()).apps([a, then, h, holds]))
+            }
+            BitShape::Also(..) => {
+                let law = self.module.library("std::core::bool", "Bool::eq_false_of_not_true")
+                    .ok_or_else(|| err("omega: missing Bool::eq_false_of_not_true"))?;
+                let hyp = eq_bool(bit, true);
+                let absurd = self.under_domain(domains, hyp.clone(), |el, inner| {
+                    el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth)
+                })?;
+                Ok(self.const_at(law, &L::zero()).apps([bit.clone(), Lam(hyp, absurd).expr()]))
+            }
+            BitShape::Unless(..) if yes => {
+                let hyp = eq_bool(bit, false);
+                let absurd = self.under_domain(domains, hyp.clone(), |el, inner| {
+                    el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth)
+                })?;
+                eq_true_of_not_false(self.module, signature, bit, Lam(hyp, absurd).expr())
+                    .ok_or_else(|| err("omega: missing Bool recursor"))
+            }
+            BitShape::Unless(..) => Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)")),
+        }
+    }
+
+    fn solve_goal(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], depth: usize) -> Result<E> {
+        if depth >= READ_DEPTH {
+            let shown = self.stated(goal, domains)?;
+            return self.with_facts(&shown, rules, signature, domains)
+        }
+        let whole = self.beta(goal, false, domains)?;
+        // Catch `Bool::IsTrue(b)` before `stated` unfolds it to a `Bool::rec` over `Unit`/`Empty`.
+        if let Some(b) = signature.unary(&whole, signature.is_true)
+            && let (Some(bool_id), Some(tru), Some(law)) = (signature.bool_ty, signature.bool_const(true), self.module.library("std::core::bool", "Bool::is_true_of_eq"))
+        {
+            let eq_goal = Id(Const(bool_id, vec![]).expr(), b.clone(), tru).expr();
+            let eq_proof = self.solve_goal(&eq_goal, rules, signature, domains, depth + 1)?;
+            return Ok(self.const_at(law, &L::zero()).apps([b.clone(), eq_proof]))
+        }
+        if let Some((p, q)) = signature.pair(&whole, signature.and)
+            && let Some(and_id) = signature.and
+            && let Some(family) = self.module.families.get(&and_id)
+            && let Const(_, ls) = &**whole.spine().0
+        {
+            let pa = self.solve_goal(p, rules, signature, domains, depth + 1)?;
+            let pb = self.solve_goal(q, rules, signature, domains, depth + 1)?;
+            return Ok(Const(family.first_ctor, ls.clone()).expr().apps([p.clone(), q.clone(), pa, pb]))
+        }
+        // Catch `¬Bool::IsTrue(b)` before `stated` unfolds `Bool::IsTrue`.
+        if let Some(p) = self.shallow_negation(&whole, signature)? {
+            let p_whole = self.beta(&p, false, domains)?;
+            if signature.unary(&p_whole, signature.is_true).is_some() {
+                let absurd = self.under_domain(domains, p.clone(), |el, inner| {
+                    el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth + 1)
+                })?;
+                return Ok(Lam(p, absurd).expr())
             }
         }
-        // To refute something, assume it.
-        if let Pi(p, e) = &*shown && never(e) && rules.iter().any(|r| r.kind == Use::Assumption || r.kind == Use::Goal)
-            && !signature.numbers(&self.beta(p, true, &domains)?, &mut vec![])
+        let shown = self.stated(goal, domains)?;
+        // Reflect `Id(Bool, ...)` before `Use::Goal` rules (which can match any `Bool` equality,
+        // e.g. `bit_equal_if`), falling back to `Use::Goal` if reflection does not apply or fails.
+        let mut bool_err = None;
+        if let Id(ty, lhs, rhs) = &*shown && signature.bool_ty.is_some()
+            && matches!(**ty, Const(id, _) if Some(id) == signature.bool_ty)
         {
-            let mut domains = domains;
-            domains.push(p.clone());
-            return Ok(Lam(p.clone(), self.with_facts(e, &rules, signature, &domains)?).expr())
+            if let (Some(a), Some(b)) = (signature.bool_lit(lhs), signature.bool_lit(rhs)) {
+                if a == b { return Ok(Refl(ty.clone(), lhs.clone()).expr()) }
+                match self.with_facts(&Empty(L::zero()).expr(), rules, signature, domains) {
+                    Ok(absurd) => return Ok(ElimEmpty(Lam(Empty(L::zero()).expr(), up(&shown, 1)?).expr(), absurd).expr()),
+                    Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                    Err(e) => bool_err = Some(e),
+                }
+            } else if let Some((bit, yes, flipped)) = signature.bool_eq(&shown)
+                && let Some(shape) = self.classify_bit(bit, signature, domains)?
+            {
+                match self.solve_bool_shape(shape, bit, yes, ty, rules, signature, domains, depth + 1) {
+                    Ok(proof) => {
+                        if !flipped { return Ok(proof) }
+                        if let Some(symm) = self.module.library("std::core::logic", "Eq::symm")
+                            && let Some(lit) = signature.bool_const(yes)
+                        {
+                            return Ok(self.const_at(symm, &L::zero()).apps([ty.clone(), bit.clone(), lit, proof]))
+                        }
+                    }
+                    Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                    Err(e) => bool_err = Some(e),
+                }
+            }
         }
-        self.with_facts(&shown, &rules, signature, &domains)
+        // An equality of words is one of the numbers they hold.
+        for rule in rules.iter().filter(|r| r.kind == Use::Goal) {
+            if let Some((claim, proof)) = applied(rule, &shown, None)? {
+                match self.solve_goal(&claim, rules, signature, domains, depth + 1) {
+                    Ok(known) => return Ok(proof.app(known)),
+                    Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                    Err(e) => return Err(bool_err.unwrap_or(e)),
+                }
+            }
+        }
+        if let Some(e) = bool_err { return Err(e) }
+        // To refute a compound, `Bool`, or rule-handled proposition, assume it and prove `Empty`.
+        let neg_hyp = if let Some(p) = self.shallow_negation(&whole, signature)? {
+            Some(p)
+        } else if let Pi(p, e) = &*shown && never(e) {
+            Some(p.clone())
+        } else {
+            None
+        };
+        if let Some(p) = neg_hyp {
+            let p_beta = self.beta(&p, true, domains)?;
+            if !is_atomic_nat(signature, &p_beta) {
+                let p_whole = self.beta(&p, false, domains)?;
+                let p_stated = self.stated(&p, domains)?;
+                let worth_refuting = signature.pair(&p_whole, signature.and).is_some()
+                    || signature.pair(&p_whole, signature.or).is_some()
+                    || signature.unary(&p_whole, signature.is_true).is_some()
+                    || signature.bool_eq(&p_stated).is_some()
+                    || self.shallow_negation(&p_whole, signature)?.is_some()
+                    || rules.iter().any(|r| r.kind == Use::Assumption || r.kind == Use::Goal);
+                if worth_refuting {
+                    let absurd = self.under_domain(domains, p.clone(), |el, inner| {
+                        el.solve_goal(&Empty(L::zero()).expr(), rules, signature, inner, depth + 1)
+                    })?;
+                    return Ok(Lam(p, absurd).expr())
+                }
+            }
+        }
+        self.with_facts(&shown, rules, signature, domains)
     }
 
     /// A proposition without names for it or for the type of an equality.
@@ -941,14 +1524,26 @@ impl Elab<'_, '_> {
         let (mut how, mut more, mut read) = (How::default(), How::default(), None);
         let mut found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         if self.one_try { return found }
+        let retryable = |r: &Result<E>| r.as_ref().is_err_and(|e| !e.wants_more());
         // A fact can link the others to the goal, and numbers that break them
         // are no counterexample. Neither are numbers for which a literal would
         // have another value.
-        if more.all && found.is_err() {
+        if more.all && retryable(&found) {
             how.all = true;
             found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         }
-        if more.exact && found.is_err() {
+        if more.bools && retryable(&found) {
+            how.bools = true;
+            how.all = false;
+            more.all = false;
+            read = None;
+            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
+            if more.all && retryable(&found) {
+                how.all = true;
+                found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
+            }
+        }
+        if more.exact && retryable(&found) {
             how.exact = true;
             found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         }
@@ -961,7 +1556,7 @@ impl Elab<'_, '_> {
     fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], how: How, more: &mut How, read: &mut Option<Read>) -> Result<E> {
         // Many guesses are tried in the same place. A term there can hold large
         // proofs, and reading `a[j] < a[i]` can take longer than all the rest.
-        let around = (self.guessing_kept && read.is_none()).then(|| (domains.to_vec(), self.a.levels.tactic_params()));
+        let around = (!how.bools && self.guessing_kept && read.is_none()).then(|| (domains.to_vec(), self.a.levels.tactic_params()));
         if let Some(around) = &around { *read = self.read_before.borrow().as_ref().filter(|r| r.around.as_ref() == Some(around)).cloned(); }
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
@@ -970,19 +1565,20 @@ impl Elab<'_, '_> {
             Some((b, n)) if matches!(**b, NatLit(2)) => if let NatLit(n) = **n { Some(n) } else { None },
             _ => None,
         };
-        let el = &*self;
-        let laws = el.state().omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
-        let env = &el.state().env;
+        let module = self.module;
+        let state = module.tactics.as_ref().unwrap();
+        let laws = state.omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
+        let env = &state.env;
         let fields = signature.and.map_or([None; 2], |id| [0, 1].map(|i| {
             (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
                 .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
         }));
-        let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
-            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how, goal_level: None };
+        let mut p = Problem { laws, env, signature, rules, domains, universes: self.a.levels.tactic_params(),
+            unknowns: vec![], values: vec![], module, fields, cases: 0, how, goal_level: None, saw_bool: false };
         let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
         // Read every assumption, and keep those that share an unknown with
         // the goal, directly or through others.
-        let read_all = |p: &mut Problem<'_>| -> Result<Vec<Reading>> {
+        let read_all = |p: &mut Problem<'_>, el: &mut Self| -> Result<Vec<Reading>> {
             let mut assumed = vec![];
             for (level, t) in domains.iter().enumerate() {
                 if matches!(**t, Nat | Sort(_)) { continue }
@@ -993,19 +1589,19 @@ impl Elab<'_, '_> {
             Ok(assumed)
         };
         let (mut assumed, wanted) = if let Some(read) = read {
-            (p.unknowns, p.values) = (read.unknowns.clone(), read.values.clone());
-            let wanted = match &read.wanted { Some(x) => x.clone(), None => p.relation(goal, el)?.ok_or_else(unsupported)? };
+            (p.unknowns, p.values, p.saw_bool) = (read.unknowns.clone(), read.values.clone(), read.saw_bool);
+            let wanted = match &read.wanted { Some(x) => x.clone(), None => p.relation(goal, self)?.ok_or_else(unsupported)? };
             (read.assumed.clone(), wanted)
         } else if let Some(around) = around {
-            let assumed = read_all(&mut p)?;
-            *el.read_before.borrow_mut() = Some(Read { around: Some(around), unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: None });
-            let wanted = p.relation(goal, el)?.ok_or_else(unsupported)?;
+            let assumed = read_all(&mut p, self)?;
+            *self.read_before.borrow_mut() = Some(Read { around: Some(around), unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: None, saw_bool: p.saw_bool });
+            let wanted = p.relation(goal, self)?.ok_or_else(unsupported)?;
             (assumed, wanted)
         } else {
-            let wanted = p.relation(goal, el)?.ok_or_else(unsupported)?;
-            (read_all(&mut p)?, wanted)
+            let wanted = p.relation(goal, self)?.ok_or_else(unsupported)?;
+            (read_all(&mut p, self)?, wanted)
         };
-        *read = Some(Read { around: None, unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: Some(wanted.clone()) });
+        *read = Some(Read { around: None, unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: Some(wanted.clone()), saw_bool: p.saw_bool });
         let (mut known, mut choices) = (vec![], vec![]);
         let (mut live, mut next) = (vec![], 0);
         mentioned(&wanted, &mut live);
@@ -1025,7 +1621,7 @@ impl Elab<'_, '_> {
                 for rule in rules.iter().filter(|r| r.kind == Use::Term) {
                     let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
                     let mut r = Reading::default();
-                    p.read(&claim, &proof, &mut r, el)?;
+                    p.read(&claim, &proof, &mut r, self)?;
                     known.append(&mut r.known);
                     choices.append(&mut r.choices);
                     for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
@@ -1043,6 +1639,7 @@ impl Elab<'_, '_> {
         let j = u64::from((8 * most).ilog2());
         let mut last: Option<(Vec<u64>, E, E)> = None;
         more.exact = p.unknowns.iter().any(|u| u.literal.is_some());
+        more.bools = !how.bools && p.saw_bool;
         for (n, i) in large {
             let (here, term) = (Const(FIRST - i as u32, vec![]).expr(), p.unknowns[i].term.clone());
             if how.exact && n.len() <= 2 {
@@ -1078,15 +1675,15 @@ impl Elab<'_, '_> {
             Err(Failure::Other(e)) => Err(e),
             Err(Failure::Fits(values)) => {
                 more.all = !assumed.is_empty();
-                let goal = el.tactic_term(goal);
+                let goal = self.tactic_term(goal);
                 let mut wrong = vec![];
                 for &(i, x) in &values {
                     let term = &p.unknowns[i].term;
-                    if !p.fits(term, x, &values)? { wrong.push(el.tactic_term(term)) }
+                    if !p.fits(term, x, &values)? { wrong.push(self.tactic_term(term)) }
                 }
                 if !wrong.is_empty() { return Err(err(format!("omega: unproved: {goal}. It can't work out {} from the other numbers", wrong.join(", ")))) }
                 let values = values.iter().filter(|(i, _)| p.unknowns[*i].literal.is_none())
-                    .map(|(i, x)| format!("{} = {x}", el.tactic_term(&p.unknowns[*i].term))).collect::<Vec<_>>().join(", ");
+                    .map(|(i, x)| format!("{} = {x}", self.tactic_term(&p.unknowns[*i].term))).collect::<Vec<_>>().join(", ");
                 Err(if values.is_empty() { err(format!("omega: unproved: {goal}")) }
                     else { err(format!("omega: counterexample to {goal} [{values}]")) })
             }

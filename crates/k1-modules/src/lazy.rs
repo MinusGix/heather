@@ -185,7 +185,9 @@ impl Needs {
         if measured { Module::condition_names(|t| tokens.contains(t)).for_each(&mut add); }
         // What a function that lends returns.
         if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
-        let helpers = arithmetic || measured || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+        // `if x = y` on `Nat` uses `Nat::eq_decide`, which pulls in `#nat/0`.
+        let if_eq = tokens.contains("if") && ["=", "==", "!="].iter().any(|t| tokens.contains(t));
+        let helpers = arithmetic || measured || if_eq || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
         let registered: HashSet<_> = view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).collect();
         let tactics = mentioned.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
         Self { names, operators, declared, tactics, tables, grind: uses("grind"), helpers }
@@ -414,6 +416,7 @@ impl<'a> Index<'a> {
         let mut seed = |name: &str| wanted.extend(self.named(name));
         let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| mentioned.contains(name));
         if facts { Module::library_names().for_each(|name| seed(&name)); }
+        if mentioned.contains("omega") { Module::omega_bool_names().for_each(&mut seed); }
         if mentioned.contains("bv_decide") { Module::bv_names().for_each(&mut seed); }
         for name in &mentioned { seed(name); }
         for name in rows { seed(name); }

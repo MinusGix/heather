@@ -1011,7 +1011,7 @@ impl Elab<'_, '_> {
                     let matched = self.tried(|el| {
                         let (e, _) = el.known_call(BOOL, lemma, &[(decision, decide_ty), (proof, written)])?;
                         ensure(el.a.unsolved(proof)? == 0 && el.a.unsolved(e)? == 0, "open condition")?;
-                        Ok(el.a.zonk(e)?)
+                        el.a.zonk(e)
                     })?;
                     let e = match matched {
                         Ok(e) => e,

@@ -149,6 +149,9 @@ const REFUSED: &[(&str, &[&str])] = &[
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),
+    // Reflected `Decide` bits fail with arithmetic counterexamples.
+    ("theorem t(a, b: Nat): leb(a, b) = true { by omega }", &["omega: counterexample to a <= b"]),
+    ("theorem t(a, b: Nat, h: leb(a, b) = true): a < b { by omega }", &["omega: counterexample to a < b"]),
 ];
 
 #[test]
@@ -159,3 +162,21 @@ fn a_refusal_says_what_is_left_to_prove() {
         for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }
     }
 }
+
+#[test]
+fn omega_reflects_nat_bits_without_condition() {
+    let sources = [
+        "import std::num::nat;\n\
+         theorem leb_h(a, b: ℕ, h: leb(a, b) = true): a <= b { by omega }\n\
+         theorem leb_g(a, b: ℕ, h: a <= b): leb(a, b) = true { by omega }\n\
+         theorem same_h(a, b: ℕ, h: same(a, b) = false): a != b { by omega }\n\
+         theorem same_g(a, b: ℕ, h: a = b): same(a, b) = true { by omega }\n\
+         theorem or_taut(x, y: ℕ): Bool::or(leb(x, y), leb(y, x)) = true { by omega }\n".to_owned(),
+        "import std::std;\nimport std::finite::compare;\n\
+         theorem cmp_eq(a, b: ℕ, h: Compare::is_eq(a, b) = true): Compare::is_eq(b, a) = true { by omega }\n".to_owned(),
+    ];
+    for (ok, text) in check("omega_decide_bits", &sources) {
+        assert!(ok, "{text}");
+    }
+}
+
