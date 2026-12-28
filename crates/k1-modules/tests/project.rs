@@ -2087,3 +2087,54 @@ fn private_type_in_public_signature_rejected() {
     assert!(err.to_string().contains("exposes private type"), "{err}");
 }
 
+#[test]
+fn opaque_fn_stays_opaque_with_eq_and_replay() {
+    let c = Cache::new();
+    let base = "opaque fn answer -> Nat { 42 }
+        opaque fn bump(n: Nat) -> Nat { Succ(Succ(n)) }
+        opaque fn id_op<A>(x: A) -> A { x }
+        priv opaque fn hidden(n: Nat) -> Nat { Succ(n) }
+        theorem answer_is: answer = 42 { answer_eq }
+        theorem bump_is(n: Nat): bump(n) = Succ(Succ(n)) { bump_eq(n) }
+        theorem bump_rw(n: Nat): bump(n) = Succ(Succ(n)) { rw(bump); Refl() }
+        theorem id_is<A>(x: A): id_op(x) = x { id_op_eq(x) }
+        theorem hidden_is(n: Nat): hidden(n) = Succ(n) { hidden_eq(n) }";
+    let app = "import base;
+        theorem app_answer: answer = 42 { answer_eq }
+        theorem app_bump_rw(n: Nat): bump(n) = Succ(Succ(n)) { rw(bump); Refl() }
+        theorem app_poly(n: Nat): id_op(n) = n { id_op_eq(n) }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    // Statements read back cleanly for both owner and importer.
+    let stmts = b.statements().unwrap();
+    assert!(stmts.read_back("base").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    assert!(stmts.read_back("app").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    // Replay-preserving opacity: even in flat k1 replay, `answer` does NOT reduce to `42`.
+    let linked = b.link(["base", "app"]).unwrap();
+    let mut env = heather_k1::Env::default();
+    for d in &linked.decls { env.add(d, 10_000_000).unwrap(); }
+    let answer_id = linked.symbols.iter().position(|s| s.module == "base" && s.name == "answer").unwrap() as u32;
+    assert_eq!(
+        env.def_eq(0, &heather_k1::Node::Const(answer_id, vec![]).expr(), &heather_k1::Node::NatLit(42).expr(), 100_000),
+        Ok(false),
+        "opaque fn must stay opaque in flat k1 replay"
+    );
+    // Formatting preserves `opaque fn` and `priv opaque fn`.
+    let formatted = heather_syntax_v2::format_source("opaque fn a -> Nat { 1 }\npriv opaque fn b(n: Nat) -> Nat { n }\n").unwrap();
+    assert!(formatted.contains("opaque fn a"), "{formatted}");
+    assert!(formatted.contains("priv opaque fn b"), "{formatted}");
+    // Negative controls: Refl fails in owner and importer; priv opaque fn & its _eq stay private.
+    assert!(build(&c.0, &[("owner_bad", "opaque fn c -> Nat { 42 } theorem no: c = 42 { Refl() }")]).is_err());
+    assert!(build(&c.0, &[("base", base), ("imp_bad", "import base; theorem no: bump(0) = 2 { Refl() }")]).is_err());
+    let priv_err = build(&c.0, &[("base", base), ("p1", "import base; fn f(n: Nat) -> Nat { hidden(n) }")]).unwrap_err();
+    assert!(priv_err.to_string().contains("private"), "{priv_err}");
+    let priv_eq_err = build(&c.0, &[("base", base), ("p2", "import base; theorem t(n: Nat): n = n { let _ := hidden_eq(n); Refl() }")]).unwrap_err();
+    assert!(priv_eq_err.to_string().contains("private"), "{priv_eq_err}");
+    let inst_err = build(&c.0, &[("inst_bad", "class C<A> { x: A } opaque inst fn c_nat -> C<Nat> { C { x: 0 } }")]).unwrap_err();
+    assert!(inst_err.to_string().contains("`fn` after `opaque`"), "{inst_err}");
+    let dec_err = build(&c.0, &[("dec_bad", "opaque fn f(n: Nat) -> Nat decreases n { n }")]).unwrap_err();
+    assert!(dec_err.to_string().contains("decreases"), "{dec_err}");
+}
+
+

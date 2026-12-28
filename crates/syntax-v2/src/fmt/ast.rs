@@ -13,6 +13,7 @@ struct Annotations<'a> {
     forms: HashMap<DeclId, &'a Surface>,
     modifiers: HashMap<DeclId, Name>,
     props: HashSet<DeclId>,
+    opaque_fns: HashSet<DeclId>,
     decreases: HashMap<DeclId, ExprId>,
     bindings: HashSet<ExprId>,
     actions: HashMap<ExprId, ExprId>,
@@ -33,6 +34,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
             match *entry {
                 Modifier(id, name) => { a.modifiers.insert(id, name); }
                 Prop(id) => { a.props.insert(id); }
+                OpaqueFn(id) => { a.opaque_fns.insert(id); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
                 Calculation(id) => { a.calculations.insert(id); }
@@ -220,6 +222,7 @@ impl<'a> Printer<'a> {
         if d.public { self.text("export "); }
         if let Some(&name) = self.notes.modifiers.get(&id) { self.name(name); self.text(" "); }
         if self.notes.props.contains(&id) { self.text("prop "); }
+        if self.notes.opaque_fns.contains(&id) { self.text("opaque "); }
         if d.instance && !matches!(form, Some(Surface::Instance(_))) { self.text("inst "); }
         match &d.item {
             Register(table, path) => {

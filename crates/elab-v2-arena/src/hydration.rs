@@ -93,6 +93,8 @@ pub struct Form {
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
+    /// Whether it is `opaque fn` (never unfolded automatically; uses its `_eq`).
+    pub opaque: bool,
     /// How far after a function the equation comes that a measure gives it.
     pub equation: Option<u32>,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
@@ -355,7 +357,7 @@ impl Module {
             m.record_params(id..id + 1, arity);
             m.count = id as usize + 1;
             m.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
-            if let Decl::Def(_, body) = decl { m.unfolds(id, body); }
+            if let Decl::Def(_, body) = decl && !form.opaque { m.unfolds(id, body); }
             let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
             let modes = m.calling(form, ty);
             if form.instance {

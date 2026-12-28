@@ -43,6 +43,15 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 return self.error("`inductive` or `struct` after `prop`");
             }
         }
+        let opaque = !register && !export && !instance && !prop
+            && modifier.is_none_or(|m| self.ast[m.kind] == "priv")
+            && self.kind() == Ident && self.word() == "opaque";
+        if opaque {
+            self.bump();
+            if self.kind() != Fn {
+                return self.error("`fn` after `opaque`");
+            }
+        }
         let id = DeclId(self.ast.decls.len() as u32);
         if let Some(m) = modifier {
             let valid = match self.ast[m.kind] {
@@ -57,6 +66,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.ast.syntax.push(Surface::Modifier(id, m));
         }
         if prop { self.ast.syntax.push(Surface::Prop(id)); }
+        if opaque { self.ast.syntax.push(Surface::OpaqueFn(id)); }
         let item = match self.kind() {
             Import | Ident if imports && (export || (!public && self.kind() == Import)) => {
                 self.import(id)?

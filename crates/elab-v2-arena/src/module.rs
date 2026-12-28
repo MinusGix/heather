@@ -665,8 +665,12 @@ impl Module {
             accept(block);
             return Ok(());
         }
+        let opaque = matches!(item, Item::Fn(..)) && ast.is_opaque(root);
         // An axiom with a measure is a theorem whose proof was left out.
         if !matches!(item, Item::Axiom(..)) && let Some(measure) = decreases::measure_for(ast, root) {
+            if opaque {
+                return Err(Box::<Error>::from("`opaque fn` cannot have `decreases`").at(ast[measure].span));
+            }
             return match item {
                 Item::Fn(h, t, b) | Item::Theorem(h, t, b) => {
                     self.decreases_fn(ast, root, h, *t, *b, measure, accept, scratch)
@@ -684,7 +688,13 @@ impl Module {
         let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
             else if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
+        if self.written.get_mut().is_none() {
+            self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+            if opaque {
+                self.fresh(&format!("{name}#def")).map_err(|e| e.at(h.name.span))?;
+                self.fresh(&format!("{name}_eq")).map_err(|e| e.at(h.name.span))?;
+            }
+        }
         arena.levels.bind(ast, &[h])?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
@@ -795,30 +805,63 @@ impl Module {
             let loops = self.export_loops(&named, arena, memo, univ_params)?;
             let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
-            let mut ty = export(ty)?;
-            let mut body = body.map(export).transpose()?;
+            let raw_ty = export(ty)?;
+            let raw_body = body.map(export).transpose()?;
+            let mut ty = raw_ty;
+            let mut body = raw_body;
+            let mut doms = Vec::with_capacity(ctx.len());
             // Export each domain independently of the depth of the telescope.
             for &(_, dom) in ctx.iter().rev() {
                 let dom = arena.zonk(dom)?;
                 let dom = arena.export(self, dom, memo, 0)?;
+                doms.push(dom);
                 ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
                 if let Some(x) = body {
                     body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
             }
-            Ok((ty, body, defaults, loops))
+            doms.reverse();
+            let opaque_def = if opaque {
+                let rb = raw_body.expect("opaque fn body");
+                let b = body.expect("opaque fn body");
+                let k = doms.len();
+                let db = self.db.get_mut();
+                let mut lhs_open = db.var(k as u32)?;
+                for j in 0..k {
+                    let v = db.var((k - 1 - j) as u32)?;
+                    lhs_open = db.make(k1_arena::Tag::App, &[lhs_open, v])?;
+                }
+                let mut eq_ty_open = db.make(k1_arena::Tag::Id, &[raw_ty, lhs_open, rb])?;
+                let mut refl_proof = db.make(k1_arena::Tag::Refl, &[raw_ty, rb])?;
+                for &dom in doms.iter().rev() {
+                    eq_ty_open = db.make(k1_arena::Tag::Pi, &[dom, eq_ty_open])?;
+                    refl_proof = db.make(k1_arena::Tag::Lam, &[dom, refl_proof])?;
+                }
+                let sigma_ty = db.make(k1_arena::Tag::Sigma, &[ty, eq_ty_open])?;
+                let pair_body = db.make(k1_arena::Tag::Pair, &[sigma_ty, b, refl_proof])?;
+                Some((Decl::Theorem(sigma_ty, pair_body), raw_ty, rb, doms))
+            } else {
+                None
+            };
+            Ok((ty, body, defaults, loops, opaque_def))
         })();
-        let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
-            Ok(pair) => pair,
+        let (ty, body, defaults, loops, opaque_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+            Ok(tuple) => tuple,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
                 return Err(e);
             }
         };
-        let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-            Some(b) => Decl::Theorem(ty, b),
-            None => Decl::Axiom(ty),
+        let (decl, opaque_parts) = match opaque_def {
+            Some((def_decl, raw_ty, raw_body, doms)) => (def_decl, Some((raw_ty, raw_body, doms))),
+            None => (
+                match body {
+                    Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+                    Some(b) => Decl::Theorem(ty, b),
+                    None => Decl::Axiom(ty),
+                },
+                None,
+            ),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
@@ -840,6 +883,51 @@ impl Module {
                 } else { REJECTED };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
+        if let Some((raw_ty, raw_body, doms)) = opaque_parts {
+            let (f_decl, eq_decl) = (|| -> k::Result<(Decl, Decl)> {
+                let db = self.db.get_mut();
+                let levels: Vec<_> = (0..univ_params).map(|i| db.intern_level(&k::LevelExpr::param(i))).collect::<k::Result<_>>()?;
+                let def_ref = db.constant(id, &levels)?;
+                let fst = db.make(k1_arena::Tag::Fst, &[def_ref])?;
+                let f_decl = Decl::Def(ty, fst);
+                let f_id = db.add(univ_params, f_decl, GAS)?;
+                let f_ref = db.constant(f_id, &levels)?;
+                let k = doms.len();
+                let mut lhs = f_ref;
+                for j in 0..k {
+                    let v = db.var((k - 1 - j) as u32)?;
+                    lhs = db.make(k1_arena::Tag::App, &[lhs, v])?;
+                }
+                let mut eq_ty = db.make(k1_arena::Tag::Id, &[raw_ty, lhs, raw_body])?;
+                for &dom in doms.iter().rev() {
+                    eq_ty = db.make(k1_arena::Tag::Pi, &[dom, eq_ty])?;
+                }
+                let snd = db.make(k1_arena::Tag::Snd, &[def_ref])?;
+                let eq_decl = Decl::Theorem(eq_ty, snd);
+                let eq_id = db.add(univ_params, eq_decl, GAS)?;
+                debug_assert_eq!(f_id, id + 1);
+                debug_assert_eq!(eq_id, id + 2);
+                Ok((f_decl, eq_decl))
+            })().map_err(|e| Error::kernel(e, REJECTED).at(ast[t].span))?;
+            let (def_id, f_id, eq_id) = (id, id + 1, id + 2);
+            if univ_params != 0 { self.record_params(def_id..eq_id + 1, univ_params); }
+            self.count = eq_id as usize + 1;
+            self.register_loops(def_id, univ_params, named);
+            let modes = decreases::modes(ast, h);
+            self.register(&format!("{name}#def"), def_id, vec![]);
+            self.private.insert(def_id);
+            self.register(&name, f_id, modes.clone());
+            self.declare_notation(ast, h, f_id)?;
+            if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
+            if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            self.called.insert(f_id, Called::of(ast, h));
+            self.register(&format!("{name}_eq"), eq_id, modes);
+            self.equations.insert(f_id, eq_id);
+            accept(checked);
+            accept(Checked::Term(CheckedTerm { decl: f_decl, univ_params }));
+            accept(Checked::Term(CheckedTerm { decl: eq_decl, univ_params }));
+            return Ok(());
+        }
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }

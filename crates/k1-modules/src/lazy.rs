@@ -496,16 +496,24 @@ impl<'a> Index<'a> {
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
                 m.import_block(slot, form, block, |i| seg.learned.get(&(r.local + i)), &mut global).map_err(invalid)
             }
-            Shape::Terms(form, measured) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
+            Shape::Terms(form, kind) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
                 let learned = seg.learned.get(&local);
                 let left = r.width - j;
-                // After a function with a measure come `f#agrees` and `f_eq`.
-                let main = left == if *measured { 3 } else { 1 };
-                let equation = (*measured && main && sig.reducible()).then_some(2);
+                // After a measured function come `f#agrees` and `f_eq`; after an opaque function comes `f_eq`.
+                let (main, eq_offset) = match kind {
+                    TermsKind::Plain => (left == 1, None),
+                    TermsKind::Opaque => (left == 2, Some(1)),
+                    TermsKind::Measured => (left == 3, Some(2)),
+                };
+                let equation = eq_offset.filter(|_| main && sig.reducible());
                 let slot = slot + j as u32;
-                let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
-                    Form { lends: None, notation: None, called: None, ..form.clone() }
+                let form = if main {
+                    Form { equation, ..form.clone() }
+                } else if left == 1 {
+                    Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() }
+                } else if *kind == TermsKind::Opaque && left == 3 {
+                    Form { private: true, ..Form::default() }
                 } else {
                     // Only a loop has parameters there.
                     Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }

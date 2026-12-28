@@ -210,11 +210,14 @@ impl Filter {
     }
 }
 
+/// Shape of a non-block, non-mutual declaration's emitted rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TermsKind { Plain, Opaque, Measured }
+
 /// How to import a root from its checked declarations.
 enum Shape {
-    /// The form is that of the last one. With the flag that is the equation of a
-    /// function with a measure, and the form is also that of the function.
-    Terms(Form, bool),
+    /// The form is that of the main function (and its `_eq` when `Opaque` or `Measured`).
+    Terms(Form, TermsKind),
     Block(BlockForm),
     /// Functions or theorems that call each other, with a form for each row.
     Together(Vec<Form>),
@@ -322,8 +325,8 @@ impl<'a> Unit<'a> {
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
         // What callers see of a header besides the type, as in the name and the
         // default of a parameter.
-        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, h: &s::Header, lends: Option<&Lends>| {
-            let mut facts = vec![tag, public as u8, instance as u8, hidden as u8];
+        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>| {
+            let mut facts = vec![tag, public as u8, instance as u8, hidden as u8, opaque as u8];
             // Defaults refer to universes by name, callers supply them by position.
             facts.extend((h.universes.len() as u64).to_le_bytes());
             for u in &h.universes { field(&mut facts, ast[u.kind].as_bytes()); }
@@ -346,9 +349,9 @@ impl<'a> Unit<'a> {
             digest(&facts)
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
-        let form_of = |h: &s::Header, function: bool, lends, instance, private| {
+        let form_of = |h: &s::Header, function: bool, lends, instance, private, opaque| {
             let params = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect();
-            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
+            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, opaque, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
         };
         for &id in &ast.roots {
             let (scope, id) = leaf(&ast, id);
@@ -386,7 +389,7 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
-                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, false));
+                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, TermsKind::Plain));
                     widths.push(1);
                     derives.push(req);
                     continue
@@ -399,17 +402,18 @@ impl<'a> Unit<'a> {
                     let mut members = vec![];
                     for &id in ids {
                         let (decl, modifier) = (&ast[id], Module::modifier(&ast, id));
+                        if ast.is_opaque(id) { return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`")) }
                         let hidden = modifier == Some("priv");
                         let (h, tag, lends) = match &decl.kind.item {
                             Item::Fn(h, result, _) => (h, if modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
                             Item::Theorem(h, ..) => (h, 2, None),
                             _ => return Err(refuse(decl.span, "unsupported declaration")),
                         };
-                        let facts = headed(tag, decl.kind.public, false, hidden, h, lends.as_ref());
+                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref());
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden)));
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden, false)));
                     }
                     let (theorem, count) = (members[0].1 == 2, members.len() as u32);
                     // What they share is hidden if all of them are.
@@ -495,8 +499,13 @@ impl<'a> Unit<'a> {
                 // Another declaration before it is no reason for another name.
                 format!("$instance{}", rows.iter().filter(|row| row.0.starts_with("$instance")).count())
             } else { format!("{scope}{}", ast[h.name.kind]) };
+            let opaque = matches!(decl.kind.item, Item::Fn(..)) && ast.is_opaque(id);
+            let measured = ast.has_equation(id);
+            if opaque && measured {
+                return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`"));
+            }
             if hidden { private.insert(name.clone()); }
-            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, h, lends.as_ref());
+            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref());
             // The loops in a function are declarations of their own.
             let before = rows.len();
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
@@ -507,10 +516,10 @@ impl<'a> Unit<'a> {
                 }
             }
             let loops = rows.len() - before;
-            let measured = ast.has_equation(id);
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
+            let kind = if measured { TermsKind::Measured } else if opaque { TermsKind::Opaque } else { TermsKind::Plain };
+            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden, opaque), kind));
             if measured {
                 if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -522,6 +531,13 @@ impl<'a> Unit<'a> {
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}#agrees"), 2, facts));
+                rows.push((format!("{name}_eq"), 2, facts));
+            } else if opaque {
+                private.insert(format!("{name}#def"));
+                if hidden { private.insert(format!("{name}_eq")); }
+                widths.push(loops + 3);
+                rows.push((format!("{name}#def"), 2, facts));
+                rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
                 widths.push(loops + 1);
