@@ -83,20 +83,20 @@ namespace ByteTable {
 // # Kinds of letters
 
 // Where the first item is for which `f` holds, or the length if there is none.
-priv fn place_by<A>(xs: List<A>, f: A → Bool) → ℕ {
+fn ByteTable::place_by<A>(xs: List<A>, f: A → Bool) → ℕ {
     match xs {
         [] => 0,
-        [x, ..rest] => if f(x) { 0 } else { Succ(place_by(rest, f)) },
+        [x, ..rest] => if f(x) { 0 } else { Succ(ByteTable::place_by(rest, f)) },
     }
 }
 
 priv theorem place_by_holds<A>(xs: List<A>, f: A → Bool):
-    (∃ x ∈ xs, f(x)) → ∃ x: A, xs.get(place_by(xs, f)) = Some(x) ∧ f(x)
+    (∃ x ∈ xs, f(x)) → ∃ x: A, xs.get(ByteTable::place_by(xs, f)) = Some(x) ∧ f(x)
 {
     match xs {
         [] => λ none => match none.proof.left {},
         [x, ..rest] with (ih) => λ some => {
-            rw(place_by);
+            rw(ByteTable::place_by);
             if here: f(x) {
                 ⟨x, Refl(), here⟩
             } else {
@@ -109,7 +109,9 @@ priv theorem place_by_holds<A>(xs: List<A>, f: A → Bool):
     }
 }
 
-priv theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs): xs.get(place_by(xs, λ y => y == x)) = Some(x) {
+priv theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs):
+    xs.get(ByteTable::place_by(xs, λ y => y == x)) = Some(x)
+{
     let ⟨y, there, same⟩ := place_by_holds(xs, λ y => y == x, ⟨x, m, decide_bit_of(DecEq::decides, Refl())⟩);
     have same: y = x := Condition::yes(DecEq::decides, same);
     rw(same) in there;
@@ -381,11 +383,11 @@ theorem List::nth_rows<A>(
 
 // The letter whose key is that of `b` stands where that key does.
 priv theorem place_of_key(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, there: ∃ c ∈ letters, key(c) = key(b)):
-    ∃ c: ℕ, letters.get(place_by(letters.map(key), λ k => k == key(b))) = Some(c) ∧ key(c) = key(b)
+    ∃ c: ℕ, letters.get(ByteTable::place_by(letters.map(key), λ k => k == key(b))) = Some(c) ∧ key(c) = key(b)
 {
     let ⟨c, m, same⟩ := there;
     have found := place_of(letters.map(key), key(b), Mem::map.mpr(⟨c, m, same⟩));
-    let i := place_by(letters.map(key), λ k => k == key(b));
+    let i := ByteTable::place_by(letters.map(key), λ k => k == key(b));
     have is := nth_map(letters, key, i).symm.trans(found);
     match letters.get(i) {
         None => by ground(is, Option::map),
@@ -399,7 +401,7 @@ namespace ByteTable {
         let keys := letters.map(key);
         List::tabulate(256, λ b => {
             let own := key(b);
-            BitVec::of_nat(place_by(keys, λ k => k == own))
+            BitVec::of_nat(ByteTable::place_by(keys, λ k => k == own))
         })
     }
 
@@ -408,7 +410,7 @@ namespace ByteTable {
     }
 
     priv theorem nth_classes(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, small: b < 256):
-        classes(key, letters).get(b) = Some(BitVec::of_nat(place_by(letters.map(key), λ k => k == key(b))))
+        classes(key, letters).get(b) = Some(BitVec::of_nat(ByteTable::place_by(letters.map(key), λ k => k == key(b))))
     {
         List::nth_tabulate(256, _, b, small)
     }
@@ -416,7 +418,7 @@ namespace ByteTable {
     fn row<S: DecEq>(d: Dfa<S>, letters: List<ℕ>, all: List<S>, s: S) → List<u16> {
         letters.map(λ c => {
             let to := d.step(s, c);
-            BitVec::of_nat(place_by(all, λ q => q == to) * letters.len())
+            BitVec::of_nat(ByteTable::place_by(all, λ q => q == to) * letters.len())
         })
     }
 
@@ -448,7 +450,7 @@ namespace ByteTable {
                 have near := nth_some_below(place);
                 have low := nth_some_below(spot);
                 have fine: d.step(s, c) = d.step(s, b.to_nat()) := tells.same(s, c, b.to_nat(), fine(s, m), like);
-                have class: of(d, key, letters, all).class_of(b.to_nat()) = place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
+                have class: of(d, key, letters, all).class_of(b.to_nat()) = ByteTable::place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
                     rw(class_of, of, nth_classes(key, letters, b.to_nat(), b.to_nat_lt_pow));
                     BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(_, _, _, near, few))
                 };
@@ -457,13 +459,13 @@ namespace ByteTable {
                     rw(-is);
                     len_map(letters, _)
                 };
-                have within: Succ(place_by(all, λ q => q == d.step(s, c))) * letters.len() <= all.len() * letters.len() :=
+                have within: Succ(ByteTable::place_by(all, λ q => q == d.step(s, c))) * letters.len() <= all.len() * letters.len() :=
                     Nat::mul_le(low, le_refl(_));
-                have next: Succ(place_by(all, λ q => q == d.step(s, c))) * letters.len() = place_by(all, λ q => q == d.step(s, c)) * letters.len() + letters.len() :=
+                have next: Succ(ByteTable::place_by(all, λ q => q == d.step(s, c))) * letters.len() = ByteTable::place_by(all, λ q => q == d.step(s, c)) * letters.len() + letters.len() :=
                     by ring;
                 rw(class, -fine);
                 ⟨
-                    BitVec::of_nat(place_by(all, λ q => q == d.step(s, c)) * letters.len()),
+                    BitVec::of_nat(ByteTable::place_by(all, λ q => q == d.step(s, c)) * letters.len()),
                     {
                         List::nth_rows(all.map(row(d, letters, all)), letters.len(), even, i, _, near, row(d, letters, all, s), nth_map_some(_, there)).trans(nth_map_some(_, place))
                     },
