@@ -28,6 +28,7 @@
 // of them apart from their spans are in `list_path.hthr`.
 import std::core::logic;
 import std::core::option;
+import std::core::relation::setoid;
 import std::data::list::list;
 import self::location;
 
@@ -495,6 +496,13 @@ theorem PathSame::then<S, V>(
     f: PathSame<S, V>(q, r),
 ): PathSame<S, V>(p, r) {
     PathSame::mk(λ s => e.gets(s).trans(f.gets(s)), λ s v => e.sets(s, v).trans(f.sets(s, v)))
+}
+
+instance<S: Type, V: Type> Setoid<Path<S, V>> {
+    same := λ p q => PathSame<S, V>(p, q),
+    refl := PathSame::same,
+    symm := PathSame::symm,
+    trans := PathSame::then,
 }
 
 theorem PathLaws::respects<S, V>(

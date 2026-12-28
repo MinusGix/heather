@@ -13,6 +13,7 @@ export import self::text::edit_row;
 export import self::text::edit_row_is;
 export import self::text::utf8;
 export import self::text::utf8_check;
+export import self::text::show;
 export import self::text::regex::utf8;
 
 // "a+" is one or more.

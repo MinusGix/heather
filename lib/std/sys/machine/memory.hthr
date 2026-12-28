@@ -18,6 +18,7 @@
 // through an explicit packing (`lib/std/bitvec/bitvec_bytes.hthr`). Stores are
 // functions, so two memories agree pointwise (`Agrees`), not by `=`.
 import std::core::loop;
+import std::core::relation::setoid;
 import self::list_path;
 import std::core::result;
 import std::data::bitvec::bytes;
@@ -813,7 +814,16 @@ namespace Memory {
     ): Agrees<A, C>(m, o) {
         Agrees::mk(no.space.trans(mn.space), no.perms.trans(mn.perms), λ x => no.cells(x).trans(mn.cells(x)))
     }
+}
 
+instance<A: Type, C: Type> Setoid<Memory<A, C>> {
+    same := λ m n => Agrees<A, C>(m, n),
+    refl := Memory::agrees_refl,
+    symm := λ m n h => Memory::agrees_symm(m, n, h),
+    trans := λ m n o h g => Memory::agrees_trans(m, n, o, h, g),
+}
+
+namespace Memory {
     theorem agrees_set<A, C>(
         m, n: Memory<A, C>,
         agree: Agrees<A, C>(m, n),

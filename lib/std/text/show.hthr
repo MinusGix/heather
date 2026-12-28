@@ -6,6 +6,7 @@
 // stands any expression whose type has an instance of `Show`. A brace is written twice, `{{`.
 export import std::world::text;
 import std::text::decimal;
+import std::text::utf8;
 import std::num;
 import std::tactic::ground;
 
@@ -14,6 +15,10 @@ class Show<A> {
 }
 
 instance Show<Text> { shown := λ t => t }
+
+instance Show<Char> { shown := Utf8::encode_char }
+
+instance Show<String> { shown := Utf8::encode }
 
 instance Show<ℕ> { shown := Nat::decimal }
 

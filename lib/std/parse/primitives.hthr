@@ -3,6 +3,7 @@ import self::combinators;
 import self::contracts;
 import self::core;
 import std::core;
+import std::core::equality;
 import std::core::option;
 import std::data::list::list;
 import std::data::list::mem;
@@ -41,10 +42,15 @@ namespace Parser<T> {
     fn whole<A>(p: Parser<T, A>, text: List<T>) → Result<A, Failure(text)> { p.before(end()).parse(text) }
 }
 
+namespace Parser<T: DecEq> {
+    // The next item, if it equals `item`. `expected` is what a message calls it.
+    fn exact(item: T, expected: String) → Parser<T, T> { one_of(λ x => x == item, expected) }
+}
+
 // # What they promise
 
 namespace Parser<T> {
-    theorem recognize_sound<A>(pick: T → Option<A>, expected: String):
+    theorem recognize_sound<A>({ pick: T → Option<A> }, { expected: String }):
         recognize(pick, expected).Sound(λ before a after => ∃ x: T, before = [x, ..after] ∧ pick(x) = Some(a))
     {
         λ text begin => {
@@ -60,9 +66,8 @@ namespace Parser<T> {
     }
 
     theorem recognize_reads<A>(
-        { pick: T → Option<A> }, { expected: String }, { x: T }, { a: A },
+        { pick: T → Option<A> }, { expected: String }, { x: T }, { a: A }, { more: List<T> },
         picked: pick(x) = Some(a),
-        more: List<T>,
     ): recognize(pick, expected).Reads([x], a, more) {
         λ _ begin here => {
             have ⟨item, later⟩ := Cursor::rest_iff.mp(here);
@@ -86,10 +91,10 @@ namespace Parser<T> {
         }
     }
 
-    theorem one_only({ takes: T → Bool }, expected: String):
+    theorem one_only({ takes: T → Bool }, { expected: String }):
         one_of(takes, expected).Only(λ word x => word = [x] ∧ takes(x))
     {
-        Sound::mono(recognize_sound(_, expected), λ _ x _ h => {
+        Sound::mono(recognize_sound, λ _ x _ h => {
             have ⟨y, same, picked⟩ := h;
             match taken: takes(y) {
                 true => ⟨[y], same, by ground(picked, taken), by ground(picked, taken)⟩,
@@ -99,11 +104,10 @@ namespace Parser<T> {
     }
 
     theorem one_reads(
-        { takes: T → Bool }, { expected: String }, { x: T },
+        { takes: T → Bool }, { expected: String }, { x: T }, { more: List<T> },
         h: takes(x),
-        more: List<T>,
     ): one_of(takes, expected).Reads([x], x, more) {
-        recognize_reads(by rw(h), more)
+        recognize_reads(by rw(h))
     }
 
     theorem one_refuses(
@@ -112,7 +116,34 @@ namespace Parser<T> {
     ): one_of(takes, expected).Refuses(more) {
         recognize_refuses(λ x _ same => by ground(no, same, List::starts))
     }
+}
 
+namespace Parser<T: DecEq> {
+    theorem exact_only({ item: T }, { expected: String }):
+        exact(item, expected).Only(λ word x => word = [item] ∧ x = item)
+    {
+        Only::mono(one_only, λ _ x ⟨same, eq⟩ => {
+            have h: x = item := T.eq_reflects(x, item).left(eq);
+            rw(h) in same;
+            ⟨same, h⟩
+        })
+    }
+
+    theorem exact_reads(
+        { item: T }, { expected: String }, { more: List<T> },
+    ): exact(item, expected).Reads([item], item, more) {
+        one_reads(DecEq::cases(item, item, λ b => b = true, λ _ => Refl(), λ ne => false_elim(ne(Refl()))))
+    }
+
+    theorem exact_refuses(
+        { item: T }, { expected: String }, { more: List<T> },
+        no: ¬more.starts(λ x => x == item),
+    ): exact(item, expected).Refuses(more) {
+        one_refuses(no)
+    }
+}
+
+namespace Parser<T> {
     // The whole text is read if `p` reads it and stops at its end.
     theorem whole_ok<A>({ p: Parser<T, A> }, { text: List<T> }, { a: A }):
         p.whole(text) = Ok(a)
