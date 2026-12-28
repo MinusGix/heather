@@ -14,7 +14,7 @@ namespace BvDecide {
         bv_sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
     }
 
-    fn int_less(a, b: Int) → Bool { ileb(isucc(a), b) }
+    fn int_less(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }
 
     theorem both_negative(d, e: ℕ): int_less(NegSucc(d), NegSucc(e)) = leb(Succ(e), d) {
         match d {

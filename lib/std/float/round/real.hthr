@@ -126,7 +126,7 @@ fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
 }
 
 fn real_round_cell(F: Format, x: CReal, h: Int, k: ℕ) → Sort {
-    CReal::Le(CReal::of_rat(radd(fgrid(F, h), inv_pow2(k))), x) ∧ CReal::Le(x, CReal::of_rat(rsub(fgrid(F, iadd(h, OfNat(1))), inv_pow2(k))))
+    CReal::Le(CReal::of_rat(radd(fgrid(F, h), inv_pow2(k))), x) ∧ CReal::Le(x, CReal::of_rat(rsub(fgrid(F, h + OfNat(1)), inv_pow2(k))))
 }
 
 struct OffGrid(F: Format, x: CReal) {
@@ -164,7 +164,7 @@ fn Round::apart_tries(F: Format, e: Enclosed, n, p, step: ℕ, h: Narrows(e, n, 
     Succ(h(off.k).index)
 }
 
-fn gap_bits(F: Format) → ℕ { isub(qmin(F), OfNat(1)).neg_part() }
+fn gap_bits(F: Format) → ℕ { (qmin(F) - OfNat(1)).neg_part() }
 
 fn faithful_tries(F: Format, e: Enclosed, n, p, step: ℕ, h: Narrows(e, n, p, step)) → ℕ { Succ(h(gap_bits(F)).index) }
 
@@ -211,7 +211,7 @@ theorem sign_order(n, m: Bool): NatReflects::<n = true ∨ m = false>(n || ! m) 
 theorem float_agree_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Same(F, a, b)>(float_agree(F, a, b)) {
     match a {
         FFin(f) => match b {
-            FFin(g) => isame_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            FFin(g) => Int::eq_bool_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
             Inf(_, _) => negative(λ (e: Empty) => e),
             NaN(_) => negative(λ (e: Empty) => e),
         },
@@ -235,7 +235,7 @@ theorem float_agree_of_same(F: Format, a, b: Float(F), h: float_Same(F, a, b)): 
 theorem float_le_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Le(F, a, b)>(float_le_bool(F, a, b)) {
     match a {
         FFin(f) => match b {
-            FFin(g) => ileb_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            FFin(g) => Int::le_bool_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
             Inf(m, _) => sign_positive(m),
             NaN(_) => negative(λ (e: Empty) => e),
         },
@@ -369,25 +369,21 @@ theorem rounds_real_unique_non_even(
 // Distinct nearest magnitudes cannot have another representable
 // magnitude between them. Classify the possible adjacent pairs.
 fn mag_gap(F: Format, a, b: Finite(F)) → Sort {
-    (c: Finite(F)) → Int::Lt(Eft::mag(F, a), Eft::mag(F, c)) → Int::Lt(Eft::mag(F, c), Eft::mag(F, b)) → Empty
+    (c: Finite(F)) → Eft::mag(F, a) < Eft::mag(F, c) → Eft::mag(F, c) < Eft::mag(F, b) → Empty
 }
 
 theorem tie_scale_lt(a, b, k: ℕ, pos: 0 < k, p: a < b): mul(a, k) < mul(b, k) {
     lt_cast(mul(k, a), mul(a, k), mul(k, b), mul(b, k), mul_comm(k, a), mul_comm(k, b), mul_lt_mono_l(k, a, b, pos, p))
 }
 
-theorem tie_mag_lt(
-    F: Format, a, b: Finite(F),
-    e: a.bexp = b.bexp,
-    h: a.mag < b.mag,
-): Int::Lt(Eft::mag(F, a), Eft::mag(F, b)) {
+theorem tie_mag_lt(F: Format, a, b: Finite(F), e: a.bexp = b.bexp, h: a.mag < b.mag): Eft::mag(F, a) < Eft::mag(F, b) {
     tie_scale_lt(finite_units(F, a), finite_units(F, b), 2, two_positive, lt_cast(finite_units(F, a), finite_units(F, a), mul(b.mag, pow(2, a.bexp)), finite_units(F, b), Refl(), cong_fn(λ (j: ℕ) => mul(b.mag, pow(2, j)), e), tie_scale_lt(a.mag, b.mag, pow(2, a.bexp), pow_two_pos(a.bexp), h)))
 }
 
 theorem tie_mag_small(
     F: Format, a, b: Finite(F),
     e: a.bexp = b.bexp,
-    h: Int::Lt(Eft::mag(F, a), Eft::mag(F, b)),
+    h: Eft::mag(F, a) < Eft::mag(F, b),
 ): a.mag < b.mag {
     lt_of_mul_lt_mul_r(a.mag, b.mag, pow(2, a.bexp), lt_cast(finite_units(F, a), finite_units(F, a), finite_units(F, b), mul(b.mag, pow(2, a.bexp)), Refl(), cong_fn(λ (j: ℕ) => mul(b.mag, pow(2, j)), (e).symm), lt_of_mul_lt_mul_r(finite_units(F, a), finite_units(F, b), 2, h)))
 }
@@ -459,14 +455,14 @@ theorem tie_carry_parity(
 
 theorem tie_parity(
     F: Format, a, b: Finite(F),
-    lt: Int::Lt(Eft::mag(F, a), Eft::mag(F, b)),
+    lt: Eft::mag(F, a) < Eft::mag(F, b),
     gap: mag_gap(F, a, b),
 ): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
     match lt_trichotomy(a.bexp, b.bexp) {
         Inl(l) => tie_carry_parity(F, a, b, l, gap),
         Inr(rest) => match rest {
             Inl(e) => tie_step_parity(F, a, b, e, tie_mag_small(F, a, b, e, lt), gap),
-            Inr(l) => false_elim(lt_asymm(Eft::mag(F, a), Eft::mag(F, b), lt, Eft::mag_lt(F, b, a, l))),
+            Inr(l) => false_elim(by linarith(Eft::mag_lt(F, b, a, l))),
         },
     }
 }
@@ -490,13 +486,16 @@ theorem tie_pos_parity(
     let v := Finite::half_grid(F, b);
     let l := tie_nn(F, a, p);
     let r := tie_nn(F, b, q);
-    let mg := λ (c: Finite(F), ac: Int::Lt(x, Eft::mag(F, c)), cb: Int::Lt(Eft::mag(F, c), y)) => {
+    let mg := λ (c: Finite(F), ac: x < Eft::mag(F, c), cb: Eft::mag(F, c) < y) => {
         let z := Eft::mag(F, c);
         let h := Eft::mag_rep(F, c);
         let w := Finite::half_grid(F, h.witness);
-        gap(h.witness, lt_of_H_lt(F, a, h.witness, lt_respects(x, u, z, w, l.symm, h.proof.symm, ac)), lt_of_H_lt(F, h.witness, b, lt_respects(z, w, y, v, h.proof.symm, r.symm, cb)))
+        have h1: u < w := { rw(l, h.proof); ac };
+        have h2: w < v := { rw(h.proof, r); cb };
+        gap(h.witness, lt_of_H_lt(F, a, h.witness, h1), lt_of_H_lt(F, h.witness, b, h2))
     };
-    tie_parity(F, a, b, lt_respects(u, x, v, y, l, r, half_grid_lt_of_lt(F, a, b, lt)), mg)
+    have xy: x < y := { rw(-l, -r); half_grid_lt_of_lt(F, a, b, lt) };
+    tie_parity(F, a, b, xy, mg)
 }
 
 theorem tie_pos_impossible(
@@ -994,9 +993,10 @@ theorem feven_mag_order(
     p: NonNeg(fval(F, a)),
     q: NonNeg(fval(F, b)),
     h: Finite::Le(F, a, b),
-    l: Int::Lt(Eft::mag(F, b), Eft::mag(F, a)),
+    l: Eft::mag(F, b) < Eft::mag(F, a),
 ): Empty {
-    fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt_respects(Eft::mag(F, b), Finite::half_grid(F, b), Eft::mag(F, a), Finite::half_grid(F, a), tie_nn(F, b, q).symm, tie_nn(F, a, p).symm, l)))
+    have lt: Finite::half_grid(F, b) < Finite::half_grid(F, a) := { rw(tie_nn(F, b, q), tie_nn(F, a, p)); l };
+    fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt))
 }
 
 theorem feven_nn(
@@ -1725,23 +1725,25 @@ theorem GridCell::next_H(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     g: Finite(F),
-    l: Int::Lt(OfNat(GridCell::H(k, b)), Finite::half_grid(F, g)),
-): Int::Le(OfNat(GridCell::H(Succ(k), b)), Finite::half_grid(F, g)) {
+    l: OfNat(GridCell::H(k, b)) < Finite::half_grid(F, g),
+): OfNat(GridCell::H(Succ(k), b)) <= Finite::half_grid(F, g) {
     let d := Finite::mk::<F>(false, k, b, ok);
     let L := OfNat(GridCell::H(k, b));
     let R := OfNat(GridCell::H(Succ(k), b));
     let v := Eft::mag(F, g);
     let h := Finite::half_grid(F, g);
-    let a :=
-        half_grid_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_of_nat(GridCell::H(k, b)), ile_of_lt(L, h, l)));
-    let t := lt_respects(L, L, h, v, Refl(), a, l);
-    let ge := le_of_not_lt(g.bexp, b, λ (p: g.bexp < b) => lt_asymm(L, v, t, Eft::mag_lt(F, g, d, p)));
+    let a := half_grid_of_nonneg(F, g, by linarith(zero_le_of_nat(GridCell::H(k, b))));
+    have t: L < v := { rw(-a); l };
+    let ge := le_of_not_lt(g.bexp, b, λ (p: g.bexp < b) => by linarith(t, Eft::mag_lt(F, g, d, p)));
     let j := mul(g.mag, pow(2, sub(g.bexp, b)));
     let s := pow(2, b);
     let e := units_split(F, g, b, ge);
     let p := lt_of_mul_lt_mul_r(mul(k, s), finite_units(F, g), 2, t);
     let q := lt_of_mul_lt_mul_r(k, j, s, lt_cast(mul(k, s), mul(k, s), finite_units(F, g), mul(j, s), Refl(), e, p));
-    le_respects(R, R, v, h, Refl(), a.symm, mul_le_mono_r(2, mul(Succ(k), s), finite_units(F, g), le_cast(mul(Succ(k), s), mul(Succ(k), s), mul(j, s), finite_units(F, g), Refl(), (e).symm, mul_le_mono_r(s, Succ(k), j, q))))
+    have rv: R <= v :=
+        mul_le_mono_r(2, mul(Succ(k), s), finite_units(F, g), le_cast(mul(Succ(k), s), mul(Succ(k), s), mul(j, s), finite_units(F, g), Refl(), (e).symm, mul_le_mono_r(s, Succ(k), j, q)));
+    rw(a);
+    rv
 }
 
 theorem GridCell::H_lt(k, b: ℕ): GridCell::H(k, b) < GridCell::H(Succ(k), b) {
@@ -1753,9 +1755,8 @@ theorem GridCell::adjacent(
     e: Finite::half_grid(F, u) = OfNat(GridCell::H(Succ(k), b)),
 ): IsNextUp(F, Finite::mk(false, k, b, ok), Some(u)) {
     let d := Finite::mk::<F>(false, k, b, ok);
-    let a := OfNat(GridCell::H(k, b));
-    let c := OfNat(GridCell::H(Succ(k), b));
-    ⟨lt_of_H_lt(F, d, u, lt_respects(a, a, c, Finite::half_grid(F, u), Refl(), e.symm, GridCell::H_lt(k, b))), λ (g: Finite(F), l: Finite::Lt(F, d, g)) => le_of_H_le(F, u, g, le_respects(c, Finite::half_grid(F, u), Finite::half_grid(F, g), Finite::half_grid(F, g), e.symm, Refl(), GridCell::next_H(F, k, b, ok, g, half_grid_lt_of_lt(F, d, g, l))))⟩
+    have lt_du: Finite::half_grid(F, d) < Finite::half_grid(F, u) := { rw(e); GridCell::H_lt(k, b) };
+    ⟨lt_of_H_lt(F, d, u, lt_du), λ (g: Finite(F), l: Finite::Lt(F, d, g)) => le_of_H_le(F, u, g, { rw(e); GridCell::next_H(F, k, b, ok, g, half_grid_lt_of_lt(F, d, g, l)) })⟩
 }
 
 theorem GridCell::H_dbl(k, b: ℕ): GridCell::H(k, b) = mul(k + k, pow(2, b)) {
@@ -2033,7 +2034,7 @@ theorem Round::at_correct(F: Format): RoundAtCorrect(F) { Round::at_of_cell(F, R
 theorem Round::signed_evidence(
     F: Format, m: Mode, x: Rat, n: Bool, h: ℕ, st: Bool,
     a: SignedApprox(F, x, n, h, st),
-): RoundAtEvidence(F, m, x, n, h, isub(qmin(F), OfNat(1)), st) {
+): RoundAtEvidence(F, m, x, n, h, qmin(F) - OfNat(1), st) {
     Round::signed_of_at(F, Round::at_correct(F), m, x, n, h, st, a)
 }
 
@@ -2053,7 +2054,7 @@ theorem Round::real_correct(
 }
 
 theorem Round::signed_as_at(F: Format, m: Mode, n: Bool, h: ℕ, st: Bool):
-    round_signed(F, m, n, h, st) = round_at(F, m, n, h, isub(qmin(F), OfNat(1)), st)
+    round_signed(F, m, n, h, st) = round_at(F, m, n, h, qmin(F) - OfNat(1), st)
 {
     Refl()
 }

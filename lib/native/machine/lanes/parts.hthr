@@ -82,7 +82,7 @@ namespace Native::Spread {
         }
     }
 
-    theorem less_than_is(a, b: Int): blt(a, b) = ileb(isucc(a), b) {
+    theorem less_than_is(a, b: Int): blt(a, b) = Int::le_bool(a.succ(), b) {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => not_at_most(n, m),

@@ -501,59 +501,65 @@ theorem grid_witness(
     ⟨n, h⟩
 }
 
-theorem on_grid_zero(c: ℕ): OnGrid(c, OfNat(0)) { grid_witness(c, OfNat(0), 0, Inl(isame_refl(OfNat(0)))) }
+theorem on_grid_zero(c: ℕ): OnGrid(c, OfNat(0)) { grid_witness(c, OfNat(0), 0, Inl(Refl())) }
 
 theorem grid_multiple(c: ℕ, z: Int, h: OnGrid(c, z)): GridMultiple(c, z) {
     let n := h.witness;
     match h.proof {
         Inl(p) => ⟨OfNat(n), p⟩,
-        Inr(p) => ⟨Int::neg_of_nat(n), p.trans(mul_neg_l(OfNat(n), dpow(Succ(c))).symm)⟩,
+        Inr(p) => {
+            have hp: z = -OfNat(mul(n, pow(2, Succ(c)))) := p;
+            have goal: z = (-OfNat(n)) * OfNat(pow(2, Succ(c))) := by ring(hp);
+            ⟨Int::neg_of_nat(n), goal⟩
+        },
     }
 }
 
 theorem scale_on_grid(c: ℕ, n: Int): OnGrid(c, dscale(n, Succ(c))) {
     match n {
-        OfNat(k) => grid_witness(c, dscale(OfNat(k), Succ(c)), k, Inl(isame_refl(dscale(OfNat(k), Succ(c))))),
-        NegSucc(k) =>
-            grid_witness(c, dscale(NegSucc(k), Succ(c)), Succ(k), Inr(mul_neg_l(OfNat(Succ(k)), dpow(Succ(c))))),
+        OfNat(k) => grid_witness(c, dscale(OfNat(k), Succ(c)), k, Inl(Refl())),
+        NegSucc(k) => grid_witness(c, dscale(NegSucc(k), Succ(c)), Succ(k), Inr(by ring)),
     }
 }
 
 theorem grid_cast(c: ℕ, a, b: Int, e: a = b, h: OnGrid(c, a)): OnGrid(c, b) { rw(-e); h }
 
-theorem on_grid_neg(c: ℕ, z: Int, m: OnGrid(c, z)): OnGrid(c, int_neg(z)) {
+theorem on_grid_neg(c: ℕ, z: Int, m: OnGrid(c, z)): OnGrid(c, -z) {
     let n := m.witness;
     match m.proof {
-        Inl(p) => grid_witness(c, int_neg(z), n, Inr(cong_fn(int_neg, p))),
-        Inr(p) =>
-            grid_witness(c, int_neg(z), n, Inl(cong_fn(int_neg, p).trans(neg_neg_of_nat(mul(n, pow(2, Succ(c))))))),
+        Inl(p) => {
+            have goal: -z = -OfNat(mul(n, pow(2, Succ(c)))) := by ring(p);
+            grid_witness(c, -z, n, Inr(goal))
+        },
+        Inr(p) => {
+            have hp: z = -OfNat(mul(n, pow(2, Succ(c)))) := p;
+            grid_witness(c, -z, n, Inl(by ring(hp)))
+        },
     }
 }
 
-theorem on_grid_add(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, iadd(z1, z2)) {
+theorem on_grid_add(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, z1 + z2) {
     let a := grid_multiple(c, z1, m1);
     let b := grid_multiple(c, z2, m2);
-    let n := iadd(a.witness, b.witness);
-    grid_cast(c, dscale(n, Succ(c)), iadd(z1, z2), iadd_mul_distr(a.witness, b.witness, dpow(Succ(c))).trans(add_respects(z1, dscale(a.witness, Succ(c)), z2, dscale(b.witness, Succ(c)), a.proof, b.proof).symm), scale_on_grid(c, n))
+    let n := a.witness + b.witness;
+    grid_cast(c, dscale(n, Succ(c)), z1 + z2, by ring(a.proof, b.proof), scale_on_grid(c, n))
 }
 
-theorem on_grid_sub(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, isub(z1, z2)) {
-    on_grid_add(c, z1, int_neg(z2), m1, on_grid_neg(c, z2, m2))
+theorem on_grid_sub(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, z1 - z2) {
+    on_grid_add(c, z1, -z2, m1, on_grid_neg(c, z2, m2))
 }
 
-theorem on_grid_diff(c, n1, n2: ℕ): OnGrid(c, isub(OfNat(mul(n1, pow(2, Succ(c)))), OfNat(mul(n2, pow(2, Succ(c)))))) {
+theorem on_grid_diff(c, n1, n2: ℕ): OnGrid(c, OfNat(mul(n1, pow(2, Succ(c)))) - OfNat(mul(n2, pow(2, Succ(c))))) {
     on_grid_sub(c, dscale(OfNat(n1), Succ(c)), dscale(OfNat(n2), Succ(c)), scale_on_grid(c, OfNat(n1)), scale_on_grid(c, OfNat(n2)))
 }
 
-theorem on_grid_nonneg(
-    c: ℕ, z: Int,
-    m: OnGrid(c, z),
-    nn: Int::Le(OfNat(0), z),
-): ∃ n: ℕ, z = OfNat(mul(n, pow(2, Succ(c)))) {
+theorem on_grid_nonneg(c: ℕ, z: Int, m: OnGrid(c, z), nn: 0 <= z): ∃ n: ℕ, z = OfNat(mul(n, pow(2, Succ(c)))) {
     match m.proof {
         Inl(p) => ⟨m.witness, p⟩,
-        Inr(p) =>
-            ⟨0, ile_antisym(z, OfNat(0), le_respects(Int::neg_of_nat(mul(m.witness, pow(2, Succ(c)))), z, OfNat(0), OfNat(0), p.symm, Refl(), neg_of_nat_le_zero(mul(m.witness, pow(2, Succ(c))))), nn)⟩,
+        Inr(p) => {
+            have lo: z <= 0 := { rw(p); neg_of_nat_le_zero(mul(m.witness, pow(2, Succ(c)))) };
+            ⟨0, Int::ordered_ring.le_antisymm(lo, nn)⟩
+        },
     }
 }
 
@@ -569,10 +575,10 @@ theorem Eft::bool_cases(b: Bool): b = false ∨ b = true {
 
 theorem sign_cases(F: Format, x: Finite(F)): x.neg = false ∨ x.neg { Eft::bool_cases(x.neg) }
 
-theorem signed_value_cases(s: Bool, n: ℕ): of_sign(s, n) = OfNat(n) ∨ of_sign(s, n) = Int::neg_of_nat(n) {
+theorem signed_value_cases(s: Bool, n: ℕ): Int::of_sign(s, n) = OfNat(n) ∨ Int::of_sign(s, n) = Int::neg_of_nat(n) {
     match s {
-        false => Inl(isame_refl(OfNat(n))),
-        true => Inr(isame_refl(Int::neg_of_nat(n))),
+        false => Inl(Refl()),
+        true => Inr(Refl()),
     }
 }
 
@@ -580,28 +586,27 @@ theorem signed_cases(F: Format, x: Finite(F)): fsigned(F, x) = OfNat(x.mag) ∨ 
     signed_value_cases(x.neg, x.mag)
 }
 
-theorem negative_zero(n: ℕ): Int::Le(OfNat(0), Int::neg_of_nat(n)) → Int::neg_of_nat(n) = OfNat(n) {
+theorem negative_zero(n: ℕ): 0 <= Int::neg_of_nat(n) → Int::neg_of_nat(n) = OfNat(n) {
     match n {
         0 => λ h => Refl(),
         k + 1 => λ h => false_elim(h),
     }
 }
 
-theorem sign_nonneg(s: Bool, n: ℕ): Int::Le(OfNat(0), of_sign(s, n)) → of_sign(s, n) = OfNat(n) {
+theorem sign_nonneg(s: Bool, n: ℕ): 0 <= Int::of_sign(s, n) → Int::of_sign(s, n) = OfNat(n) {
     match s {
         false => λ h => Refl(),
         true => negative_zero(n),
     }
 }
 
-theorem half_grid_of_nonneg(
-    F: Format, g: Finite(F),
-    nn: Int::Le(OfNat(0), Finite::half_grid(F, g)),
-): Finite::half_grid(F, g) = OfNat(mul(finite_units(F, g), 2)) {
+theorem half_grid_of_nonneg(F: Format, g: Finite(F), nn: 0 <= Finite::half_grid(F, g)):
+    Finite::half_grid(F, g) = OfNat(mul(finite_units(F, g), 2))
+{
     sign_nonneg(g.neg, mul(finite_units(F, g), 2), nn)
 }
 
-theorem half_grid_of_neg(F: Format, g: Finite(F)): Finite::half_grid(F, fneg(F, g)) = int_neg(Finite::half_grid(F, g)) {
+theorem half_grid_of_neg(F: Format, g: Finite(F)): Finite::half_grid(F, fneg(F, g)) = -Finite::half_grid(F, g) {
     fsigned_neg(g.neg, mul(finite_units(F, g), 2))
 }
 
@@ -624,28 +629,28 @@ theorem half_grid_on_grid(F: Format, f: Finite(F), c: ℕ, le: c <= f.bexp): OnG
     }
 }
 
-theorem grid_sub(F: Format, m, n: Int): Rat::Same(fgrid(F, isub(m, n)), rsub(fgrid(F, m), fgrid(F, n))) {
-    let e := isub(qmin(F), OfNat(1));
-    same_trans(fgrid(F, isub(m, n)), radd(fgrid(F, m), fgrid(F, int_neg(n))), rsub(fgrid(F, m), fgrid(F, n)), drat_add_exp(m, int_neg(n), e), radd_respects(fgrid(F, m), fgrid(F, m), fgrid(F, int_neg(n)), rneg(fgrid(F, n)), same_refl(fgrid(F, m)), drat_neg(Dyadic::mk(n, e))))
+theorem grid_sub(F: Format, m, n: Int): Rat::Same(fgrid(F, m - n), rsub(fgrid(F, m), fgrid(F, n))) {
+    let e := qmin(F) - OfNat(1);
+    same_trans(fgrid(F, m - n), radd(fgrid(F, m), fgrid(F, -n)), rsub(fgrid(F, m), fgrid(F, n)), drat_add_exp(m, -n, e), radd_respects(fgrid(F, m), fgrid(F, m), fgrid(F, -n), rneg(fgrid(F, n)), same_refl(fgrid(F, m)), drat_neg(Dyadic::mk(n, e))))
 }
 
 theorem val_of_diff(
     F: Format, x, y, f: Finite(F),
-    h: Finite::half_grid(F, f) = isub(Finite::half_grid(F, x), Finite::half_grid(F, y)),
+    h: Finite::half_grid(F, f) = Finite::half_grid(F, x) - Finite::half_grid(F, y),
 ): Rat::Same(fval(F, f), rsub(fval(F, x), fval(F, y))) {
     let m := Finite::half_grid(F, x);
     let n := Finite::half_grid(F, y);
-    same_trans(fval(F, f), fgrid(F, isub(m, n)), rsub(fval(F, x), fval(F, y)), val_of_H(F, f, isub(m, n), h), same_trans(fgrid(F, isub(m, n)), rsub(fgrid(F, m), fgrid(F, n)), rsub(fval(F, x), fval(F, y)), grid_sub(F, m, n), rsub_respects(fgrid(F, m), fval(F, x), fgrid(F, n), fval(F, y), same_sym(fval(F, x), fgrid(F, m), eft_val_grid(F, x)), same_sym(fval(F, y), fgrid(F, n), eft_val_grid(F, y)))))
+    same_trans(fval(F, f), fgrid(F, m - n), rsub(fval(F, x), fval(F, y)), val_of_H(F, f, m - n, h), same_trans(fgrid(F, m - n), rsub(fgrid(F, m), fgrid(F, n)), rsub(fval(F, x), fval(F, y)), grid_sub(F, m, n), rsub_respects(fgrid(F, m), fval(F, x), fgrid(F, n), fval(F, y), same_sym(fval(F, x), fgrid(F, m), eft_val_grid(F, x)), same_sym(fval(F, y), fgrid(F, n), eft_val_grid(F, y)))))
 }
 
 theorem double_grid(F: Format, x: Finite(F)):
-    Rat::Same(radd(fval(F, x), fval(F, x)), fgrid(F, iadd(Finite::half_grid(F, x), Finite::half_grid(F, x))))
+    Rat::Same(radd(fval(F, x), fval(F, x)), fgrid(F, Finite::half_grid(F, x) + Finite::half_grid(F, x)))
 {
     let m := Finite::half_grid(F, x);
     let v := fval(F, x);
     let g := fgrid(F, m);
     let h := eft_val_grid(F, x);
-    same_trans(radd(v, v), radd(g, g), fgrid(F, iadd(m, m)), radd_respects(v, g, v, g, h, h), same_sym(fgrid(F, iadd(m, m)), radd(g, g), drat_add_exp(m, m, isub(qmin(F), OfNat(1)))))
+    same_trans(radd(v, v), radd(g, g), fgrid(F, m + m), radd_respects(v, g, v, g, h, h), same_sym(fgrid(F, m + m), radd(g, g), drat_add_exp(m, m, qmin(F) - OfNat(1))))
 }
 
 // Normalize a small significand by moving down one binade at a time.
@@ -732,86 +737,82 @@ theorem rep_below(
 theorem rep_grid_nonneg(
     F: Format, g: Finite(F), z: Int,
     m: OnGrid(g.bexp, z),
-    nn: Int::Le(OfNat(0), z),
-    hi: Int::Le(z, OfNat(mul(finite_units(F, g), 2))),
+    nn: 0 <= z,
+    hi: z <= OfNat(mul(finite_units(F, g), 2)),
 ): HRep(F, z) {
     let a := on_grid_nonneg(g.bexp, z, m, nn);
     let h := mul(a.witness, pow(2, Succ(g.bexp)));
     let u := mul(finite_units(F, g), 2);
-    Eft::reindex(F, OfNat(h), z, a.proof, rep_below(F, g, h, a.witness, Refl(), le_respects(z, OfNat(h), OfNat(u), OfNat(u), a.proof, Refl(), hi)))
+    have hu: OfNat(h) <= OfNat(u) := { rw(-a.proof); hi };
+    Eft::reindex(F, OfNat(h), z, a.proof, rep_below(F, g, h, a.witness, Refl(), hu))
 }
 
-theorem neg_exists(F: Format, z: Int, h: HRep(F, z)): HRep(F, int_neg(z)) {
-    ⟨fneg(F, h.witness), half_grid_of_neg(F, h.witness).trans(cong_fn(int_neg, h.proof))⟩
+theorem neg_exists(F: Format, z: Int, h: HRep(F, z)): HRep(F, -z) {
+    ⟨fneg(F, h.witness), half_grid_of_neg(F, h.witness).trans(cong_fn(Int::neg, h.proof))⟩
 }
 
 theorem rep_on_grid(
     F: Format, g: Finite(F), z: Int,
     m: OnGrid(g.bexp, z),
-    hi: Int::Le(z, OfNat(mul(finite_units(F, g), 2))),
-    lo: Int::Le(int_neg(z), OfNat(mul(finite_units(F, g), 2))),
+    hi: z <= OfNat(mul(finite_units(F, g), 2)),
+    lo: -z <= OfNat(mul(finite_units(F, g), 2)),
 ): HRep(F, z) {
-    match ile_total(OfNat(0), z) {
+    match Int::le_total(0, z) {
         Inl(p) => rep_grid_nonneg(F, g, z, m, p, hi),
         Inr(p) =>
-            Eft::reindex(F, int_neg(int_neg(z)), z, neg_neg(z), neg_exists(F, int_neg(z), rep_grid_nonneg(F, g, int_neg(z), on_grid_neg(g.bexp, z, m), le_neg(z, OfNat(0), p), lo))),
+            Eft::reindex(F, -(-z), z, by ring, neg_exists(F, -z, rep_grid_nonneg(F, g, -z, on_grid_neg(g.bexp, z, m), by linarith, lo))),
     }
 }
 
-theorem Eft::diff_nn(a, b: Int, ge: Int::Le(b, a)): Int::Le(OfNat(0), isub(a, b)) {
-    le_respects(isub(b, b), OfNat(0), isub(a, b), isub(a, b), add_neg(b), Refl(), iadd_le_mono_r(b, a, int_neg(b), ge))
-}
+theorem Eft::diff_nn(a, b: Int, ge: b <= a): 0 <= a - b { by linarith }
 
-theorem Eft::diff_le(a, b: Int, hi: Int::Le(a, iadd(b, b))): Int::Le(isub(a, b), b) {
-    le_respects(isub(a, b), isub(a, b), isub(iadd(b, b), b), b, Refl(), add_neg_cancel_r(b, b), iadd_le_mono_r(a, iadd(b, b), int_neg(b), hi))
-}
+theorem Eft::diff_le(a, b: Int, hi: a <= b + b): a - b <= b { by linarith }
 
-theorem Eft::neg_diff(a, b: Int): int_neg(isub(b, a)) = isub(a, b) {
-    neg_add(b, int_neg(a)).trans(cong_fn(iadd(int_neg(b)), neg_neg(a)).trans(iadd_comm(int_neg(b), a)))
-}
+theorem Eft::neg_diff(a, b: Int): -(b - a) = a - b { by ring }
 
 // With y <= x <= 2y the difference is nonnegative and fits in either
 // magnitude. Use the finer of the two grids so both inputs are multiples.
 theorem sterbenz_ge(
     F: Format, x, y: Finite(F),
-    ge: Int::Le(Finite::half_grid(F, y), Finite::half_grid(F, x)),
-    hi: Int::Le(Finite::half_grid(F, x), iadd(Finite::half_grid(F, y), Finite::half_grid(F, y))),
-): HRep(F, isub(Finite::half_grid(F, x), Finite::half_grid(F, y))) {
+    ge: Finite::half_grid(F, y) <= Finite::half_grid(F, x),
+    hi: Finite::half_grid(F, x) <= Finite::half_grid(F, y) + Finite::half_grid(F, y),
+): HRep(F, Finite::half_grid(F, x) - Finite::half_grid(F, y)) {
     let a := Finite::half_grid(F, x);
     let b := Finite::half_grid(F, y);
-    let z := isub(a, b);
-    let nn := Eft::diff_nn(a, b, ge);
-    let d := Eft::diff_le(a, b, hi);
-    let ny := ile_trans(OfNat(0), z, b, nn, d);
-    let nx := ile_trans(OfNat(0), b, a, ny, ge);
+    let z := a - b;
+    have nn: 0 <= z := by linarith;
+    have d: z <= b := by linarith;
+    have ny: 0 <= b := by linarith;
+    have nx: 0 <= a := by linarith;
     match le_total(x.bexp, y.bexp) {
         Inl(p) =>
-            rep_grid_nonneg(F, x, z, on_grid_sub(x.bexp, a, b, half_grid_on_grid(F, x, x.bexp, le_refl(x.bexp)), half_grid_on_grid(F, y, x.bexp, p)), nn, le_respects(z, z, a, OfNat(mul(finite_units(F, x), 2)), Refl(), half_grid_of_nonneg(F, x, nx), ile_trans(z, b, a, d, ge))),
+            rep_grid_nonneg(F, x, z, on_grid_sub(x.bexp, a, b, half_grid_on_grid(F, x, x.bexp, le_refl(x.bexp)), half_grid_on_grid(F, y, x.bexp, p)), nn, { rw(-half_grid_of_nonneg(F, x, nx)); by linarith }),
         Inr(p) =>
-            rep_grid_nonneg(F, y, z, on_grid_sub(y.bexp, a, b, half_grid_on_grid(F, x, y.bexp, p), half_grid_on_grid(F, y, y.bexp, le_refl(y.bexp))), nn, le_respects(z, z, b, OfNat(mul(finite_units(F, y), 2)), Refl(), half_grid_of_nonneg(F, y, ny), d)),
+            rep_grid_nonneg(F, y, z, on_grid_sub(y.bexp, a, b, half_grid_on_grid(F, x, y.bexp, p), half_grid_on_grid(F, y, y.bexp, le_refl(y.bexp))), nn, { rw(-half_grid_of_nonneg(F, y, ny)); d }),
     }
 }
 
 theorem sterbenz_H(
     F: Format, x, y: Finite(F),
-    lo: Int::Le(Finite::half_grid(F, y), iadd(Finite::half_grid(F, x), Finite::half_grid(F, x))),
-    hi: Int::Le(Finite::half_grid(F, x), iadd(Finite::half_grid(F, y), Finite::half_grid(F, y))),
-): HRep(F, isub(Finite::half_grid(F, x), Finite::half_grid(F, y))) {
+    lo: Finite::half_grid(F, y) <= Finite::half_grid(F, x) + Finite::half_grid(F, x),
+    hi: Finite::half_grid(F, x) <= Finite::half_grid(F, y) + Finite::half_grid(F, y),
+): HRep(F, Finite::half_grid(F, x) - Finite::half_grid(F, y)) {
     let a := Finite::half_grid(F, x);
     let b := Finite::half_grid(F, y);
-    match ile_total(b, a) {
+    match Int::le_total(b, a) {
         Inl(p) => sterbenz_ge(F, x, y, p, hi),
         Inr(p) =>
-            Eft::reindex(F, int_neg(isub(b, a)), isub(a, b), Eft::neg_diff(a, b), neg_exists(F, isub(b, a), sterbenz_ge(F, y, x, p, lo))),
+            Eft::reindex(F, -(b - a), a - b, by ring, neg_exists(F, b - a, sterbenz_ge(F, y, x, p, lo))),
     }
 }
 
-theorem Eft::double_bound_H(F: Format, x, y: Finite(F), h: Rat::Le(fval(F, x), radd(fval(F, y), fval(F, y)))):
-    Int::Le(Finite::half_grid(F, x), iadd(Finite::half_grid(F, y), Finite::half_grid(F, y)))
-{
+theorem Eft::double_bound_H(
+    F: Format, x, y: Finite(F),
+    h: Rat::Le(fval(F, x), radd(fval(F, y), fval(F, y))),
+): Finite::half_grid(F, x) <= Finite::half_grid(F, y) + Finite::half_grid(F, y) {
     let a := Finite::half_grid(F, x);
     let b := Finite::half_grid(F, y);
-    dmant_le_of_le(a, iadd(b, b), isub(qmin(F), OfNat(1)), rle_respects(fval(F, x), fgrid(F, a), radd(fval(F, y), fval(F, y)), fgrid(F, iadd(b, b)), eft_val_grid(F, x), double_grid(F, y), h))
+    dmant_le_of_le(a, b + b, qmin(F) - OfNat(1), rle_respects(fval(F, x), fgrid(F, a), radd(fval(F, y), fval(F, y)), fgrid(F, b + b), eft_val_grid(F, x), double_grid(F, y), h))
 }
 
 theorem sterbenz_rep(
@@ -928,7 +929,7 @@ theorem nearest_of_rounds(F: Format, x: Rat, s: Finite(F), even: Bool):
 theorem Eft::grid_upper(
     F: Format, d: Finite(F), X: Int, x: Rat,
     ex: Rat::Same(x, fgrid(F, X)),
-    le: Int::Le(X, Finite::half_grid(F, d)),
+    le: X <= Finite::half_grid(F, d),
 ): Rat::Le(x, fval(F, d)) {
     le_of_same_of_le(x, fgrid(F, X), fval(F, d), ex, le_of_same_r(fgrid(F, X), fgrid(F, Finite::half_grid(F, d)), fval(F, d), eft_val_grid(F, d), fgrid_le(F, X, Finite::half_grid(F, d), le)))
 }
@@ -936,7 +937,7 @@ theorem Eft::grid_upper(
 theorem le_max_of_grid(
     F: Format, x: Rat, X: Int,
     ex: Rat::Same(x, fgrid(F, X)),
-    le: Int::Le(X, Finite::half_grid(F, max_finite(F))),
+    le: X <= Finite::half_grid(F, max_finite(F)),
 ): Rat::Le(x, fval(F, max_finite(F))) {
     Eft::grid_upper(F, max_finite(F), X, x, ex, le)
 }
@@ -944,9 +945,9 @@ theorem le_max_of_grid(
 theorem near_ge(
     F: Format, s, d: Finite(F), X: Int, x: Rat,
     ex: Rat::Same(x, fgrid(F, X)),
-    le: Int::Le(Finite::half_grid(F, d), X),
+    le: Finite::half_grid(F, d) <= X,
     near: Round::Nearest(F, x, s),
-): Int::Le(Finite::half_grid(F, d), Finite::half_grid(F, s)) {
+): Finite::half_grid(F, d) <= Finite::half_grid(F, s) {
     let p :=
         le_of_same_of_le(fval(F, d), fgrid(F, Finite::half_grid(F, d)), x, eft_val_grid(F, d), le_of_same_r(fgrid(F, Finite::half_grid(F, d)), fgrid(F, X), x, ex, fgrid_le(F, Finite::half_grid(F, d), X, le)));
     match nearest_faithful(F, x, s, near) {
@@ -958,9 +959,9 @@ theorem near_ge(
 theorem near_le(
     F: Format, s, d: Finite(F), X: Int, x: Rat,
     ex: Rat::Same(x, fgrid(F, X)),
-    le: Int::Le(X, Finite::half_grid(F, d)),
+    le: X <= Finite::half_grid(F, d),
     near: Round::Nearest(F, x, s),
-): Int::Le(Finite::half_grid(F, s), Finite::half_grid(F, d)) {
+): Finite::half_grid(F, s) <= Finite::half_grid(F, d) {
     let p := Eft::grid_upper(F, d, X, x, ex, le);
     match nearest_faithful(F, x, s, near) {
         Inl(h) => half_grid_le_of_le(F, s, d, rle_trans(fval(F, s), x, fval(F, d), h.left, p)),
@@ -974,10 +975,9 @@ theorem near_exact_H(
     fh: Finite::half_grid(F, f) = X,
     near: Round::Nearest(F, x, s),
 ): Finite::half_grid(F, s) = X {
-    let a := Finite::half_grid(F, f);
-    let l := le_respects(a, X, a, a, fh, Refl(), ile_refl(a));
-    let r := le_respects(a, a, a, X, Refl(), fh, ile_refl(a));
-    ile_antisym(Finite::half_grid(F, s), a, near_le(F, s, f, X, x, ex, l, near), near_ge(F, s, f, X, x, ex, r, near)).trans(fh)
+    have l: X <= Finite::half_grid(F, f) := { rw(fh); Int::ordered_ring.le_refl(X) };
+    have r: Finite::half_grid(F, f) <= X := { rw(fh); Int::ordered_ring.le_refl(X) };
+    Int::ordered_ring.le_antisymm(near_le(F, s, f, X, x, ex, l, near), near_ge(F, s, f, X, x, ex, r, near)).trans(fh)
 }
 
 theorem near_exact_rep(
@@ -1001,7 +1001,7 @@ theorem Eft::normal_mag(a, b, h, m: ℕ, p: a < b, q: b = 0 ∨ h <= m): h <= m 
     }
 }
 
-theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Int::Lt(Eft::mag(F, s), Eft::mag(F, g)) {
+theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Eft::mag(F, s) < Eft::mag(F, g) {
     let a := pow(2, s.bexp);
     let t := ftop(F);
     let u := finite_units(F, s);
@@ -1015,16 +1015,15 @@ theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Int::Lt(
     lt_cast(mul(2, u), mul(u, 2), mul(2, v), mul(v, 2), mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(Succ(u), mul(fhalf(F), pow(2, Succ(s.bexp))), v, l, r)))
 }
 
-theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) {
-    ⟨g with { neg = false }, isame_refl(Eft::mag(F, g))⟩
-}
+theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) { ⟨g with { neg = false }, Refl()⟩ }
 
-theorem Eft::mag_upper(F: Format, g: Finite(F)): Int::Le(Finite::half_grid(F, g), Eft::mag(F, g)) {
+theorem Eft::mag_upper(F: Format, g: Finite(F)): Finite::half_grid(F, g) <= Eft::mag(F, g) {
     fsigned_le(g.neg, mul(finite_units(F, g), 2))
 }
 
-theorem Eft::mag_lower(F: Format, g: Finite(F)): Int::Le(int_neg(Finite::half_grid(F, g)), Eft::mag(F, g)) {
-    le_respects(Finite::half_grid(F, fneg(F, g)), int_neg(Finite::half_grid(F, g)), Eft::mag(F, g), Eft::mag(F, g), half_grid_of_neg(F, g), Refl(), Eft::mag_upper(F, fneg(F, g)))
+theorem Eft::mag_lower(F: Format, g: Finite(F)): -Finite::half_grid(F, g) <= Eft::mag(F, g) {
+    rw(-half_grid_of_neg(F, g));
+    Eft::mag_upper(F, fneg(F, g))
 }
 
 theorem Eft::near_grid(
@@ -1041,24 +1040,23 @@ theorem Eft::near_grid(
             let S := Finite::half_grid(F, s);
             let d := Eft::mag_rep(F, g);
             let n := neg_exists(F, u, d);
-            let lt := Eft::mag_lt(F, s, g, fine);
-            let hi: (Int::Le(X, u)) := match ile_total(X, u) {
+            have lt: v < u := Eft::mag_lt(F, s, g, fine);
+            have hi: X <= u := match Int::le_total(X, u) {
                 Inl(p) => p,
                 Inr(p) => {
-                    let h :=
-                        near_ge(F, s, d.witness, X, x, ex, le_respects(u, Finite::half_grid(F, d.witness), X, X, d.proof.symm, Refl(), p), near);
-                    false_elim(not_lt_of_ge(u, v, ile_trans(u, S, v, le_respects(Finite::half_grid(F, d.witness), u, S, S, d.proof, Refl(), h), Eft::mag_upper(F, s)), lt))
+                    have hd: Finite::half_grid(F, d.witness) <= X := { rw(d.proof); p };
+                    have h: Finite::half_grid(F, d.witness) <= S := near_ge(F, s, d.witness, X, x, ex, hd, near);
+                    rw(d.proof) in h;
+                    false_elim(by linarith(Eft::mag_upper(F, s)))
                 },
             };
-            let lo: (Int::Le(int_neg(X), u)) := match ile_total(int_neg(u), X) {
-                Inl(p) =>
-                    le_respects(int_neg(X), int_neg(X), int_neg(int_neg(u)), u, Refl(), neg_neg(u), le_neg(int_neg(u), X, p)),
+            have lo: -X <= u := match Int::le_total(-u, X) {
+                Inl(p) => by linarith,
                 Inr(p) => {
-                    let h :=
-                        near_le(F, s, n.witness, X, x, ex, le_respects(X, X, int_neg(u), Finite::half_grid(F, n.witness), Refl(), n.proof.symm, p), near);
-                    let k :=
-                        le_neg(S, int_neg(u), le_respects(S, S, Finite::half_grid(F, n.witness), int_neg(u), Refl(), n.proof, h));
-                    false_elim(not_lt_of_ge(u, v, ile_trans(u, int_neg(S), v, le_respects(int_neg(int_neg(u)), u, int_neg(S), int_neg(S), neg_neg(u), Refl(), k), Eft::mag_lower(F, s)), lt))
+                    have hn: X <= Finite::half_grid(F, n.witness) := { rw(n.proof); p };
+                    have h: S <= Finite::half_grid(F, n.witness) := near_le(F, s, n.witness, X, x, ex, hn, near);
+                    rw(n.proof) in h;
+                    false_elim(by linarith(Eft::mag_lower(F, s)))
                 },
             };
             grid_cast(g.bexp, X, S, near_exact_rep(F, s, X, x, ex, rep_on_grid(F, g, X, grid, hi, lo), near), grid)
@@ -1094,11 +1092,11 @@ theorem Eft::small_rep(
     let bound := rle_trans(x.abs(), fval(F, g).abs(), b, small, Eft::abs_upper(F, g));
     let hi :=
         le_of_grid_le(F, X, u, le_of_same_of_le(a, x, b, same_sym(x, a, ex), rle_trans(x, x.abs(), b, rle_abs(x), bound)));
-    let n := fgrid(F, int_neg(X));
+    let n := fgrid(F, -X);
     let en :=
-        same_trans(n, rneg(a), rneg(x), drat_neg(Dyadic::mk(X, isub(qmin(F), OfNat(1)))), rneg_respects(a, x, same_sym(x, a, ex)));
+        same_trans(n, rneg(a), rneg(x), drat_neg(Dyadic::mk(X, qmin(F) - OfNat(1))), rneg_respects(a, x, same_sym(x, a, ex)));
     let lo :=
-        le_of_grid_le(F, int_neg(X), u, le_of_same_of_le(n, rneg(x), b, en, rle_trans(rneg(x), x.abs(), b, rneg_le_abs(x), bound)));
+        le_of_grid_le(F, -X, u, le_of_same_of_le(n, rneg(x), b, en, rle_trans(rneg(x), x.abs(), b, rneg_le_abs(x), bound)));
     let h := rep_on_grid(F, g, X, grid, hi, lo);
     ⟨h.witness, same_trans(fval(F, h.witness), a, x, val_of_H(F, h.witness, X, h.proof), same_sym(x, a, ex))⟩
 }
@@ -1111,7 +1109,7 @@ theorem Eft::near_err_rep(
     small: Rat::Le(rsub(x, fval(F, s)).abs(), fval(F, g).abs()),
 ): Eft::rep(F, rsub(x, fval(F, s))) {
     let S := Finite::half_grid(F, s);
-    let z := isub(X, S);
+    let z := X - S;
     let y := fval(F, s);
     let d := rsub(x, y);
     let m := on_grid_sub(g.bexp, X, S, grid, Eft::near_grid(F, g, s, X, x, ex, grid, near));
@@ -1137,12 +1135,12 @@ theorem Eft::err_rep(
 }
 
 theorem Eft::sum_grid(F: Format, a, b: Finite(F)):
-    Rat::Same(radd(fval(F, a), fval(F, b)), fgrid(F, iadd(Finite::half_grid(F, a), Finite::half_grid(F, b))))
+    Rat::Same(radd(fval(F, a), fval(F, b)), fgrid(F, Finite::half_grid(F, a) + Finite::half_grid(F, b)))
 {
     let m := Finite::half_grid(F, a);
     let n := Finite::half_grid(F, b);
     let v := radd(fgrid(F, m), fgrid(F, n));
-    same_trans(radd(fval(F, a), fval(F, b)), v, fgrid(F, iadd(m, n)), radd_respects(fval(F, a), fgrid(F, m), fval(F, b), fgrid(F, n), eft_val_grid(F, a), eft_val_grid(F, b)), same_sym(fgrid(F, iadd(m, n)), v, fgrid_add(F, m, n)))
+    same_trans(radd(fval(F, a), fval(F, b)), v, fgrid(F, m + n), radd_respects(fval(F, a), fgrid(F, m), fval(F, b), fgrid(F, n), eft_val_grid(F, a), eft_val_grid(F, b)), same_sym(fgrid(F, m + n), v, fgrid_add(F, m, n)))
 }
 
 // The error is no larger than either operand. The operand with finer
@@ -1158,9 +1156,9 @@ theorem add_err_rep(
     let ex := Eft::sum_grid(F, a, b);
     match le_total(a.bexp, b.bexp) {
         Inl(h) =>
-            Eft::err_rep(F, a, s, b, iadd(A, B), radd(u, v), ex, on_grid_add(a.bexp, A, B, half_grid_on_grid(F, a, a.bexp, le_refl(a.bexp)), half_grid_on_grid(F, b, a.bexp, h)), near, radd_neg_cancel_r(u, v)),
+            Eft::err_rep(F, a, s, b, A + B, radd(u, v), ex, on_grid_add(a.bexp, A, B, half_grid_on_grid(F, a, a.bexp, le_refl(a.bexp)), half_grid_on_grid(F, b, a.bexp, h)), near, radd_neg_cancel_r(u, v)),
         Inr(h) =>
-            Eft::err_rep(F, b, s, a, iadd(A, B), radd(u, v), ex, on_grid_add(b.bexp, A, B, half_grid_on_grid(F, a, b.bexp, h), half_grid_on_grid(F, b, b.bexp, le_refl(b.bexp))), near, add_sub_cancel_l(u, v)),
+            Eft::err_rep(F, b, s, a, A + B, radd(u, v), ex, on_grid_add(b.bexp, A, B, half_grid_on_grid(F, a, b.bexp, h), half_grid_on_grid(F, b, b.bexp, le_refl(b.bexp))), near, add_sub_cancel_l(u, v)),
     }
 }
 
@@ -1287,31 +1285,31 @@ theorem two_sum_exact(
 // TwoProduct with a single fused residual. The exponent condition puts
 // the unrounded product on the grid of g. Only a magnitude bound on the
 // rounding error is needed, independently of the mode used by the FMA.
-theorem prod_grid(F: Format, a, b, g: Finite(F), h: iadd(fq(F, a), fq(F, b)) = fq(F, g)):
-    Rat::Same(rmul(fval(F, a), fval(F, b)), fgrid(F, dscale(imul(fsigned(F, a), fsigned(F, b)), Succ(g.bexp))))
+theorem prod_grid(F: Format, a, b, g: Finite(F), h: fq(F, a) + fq(F, b) = fq(F, g)):
+    Rat::Same(rmul(fval(F, a), fval(F, b)), fgrid(F, dscale(fsigned(F, a) * fsigned(F, b), Succ(g.bexp))))
 {
     let x := rmul(fval(F, a), fval(F, b));
     let y := drat(dmul(fdyadic(F, a), fdyadic(F, b)));
-    let m := imul(fsigned(F, a), fsigned(F, b));
+    let m := fsigned(F, a) * fsigned(F, b);
     let z := fgrid(F, dscale(m, Succ(g.bexp)));
     let p :=
-        dalign_at(m, isub(qmin(F), OfNat(1)), Succ(g.bexp), iadd(fq(F, a), fq(F, b)), grid_exponent(qmin(F), g.bexp).trans(h.symm));
+        dalign_at(m, qmin(F) - OfNat(1), Succ(g.bexp), fq(F, a) + fq(F, b), grid_exponent(qmin(F), g.bexp).trans(h.symm));
     same_sym(z, x, same_trans(z, y, x, p, drat_mul(fdyadic(F, a), fdyadic(F, b))))
 }
 
 theorem mul_error(
     F: Format, a, b, p, g: Finite(F),
-    h: iadd(fq(F, a), fq(F, b)) = fq(F, g),
+    h: fq(F, a) + fq(F, b) = fq(F, g),
     near: Round::Nearest(F, rmul(fval(F, a), fval(F, b)), p),
     small: Rat::Le(rsub(rmul(fval(F, a), fval(F, b)), fval(F, p)).abs(), fval(F, g).abs()),
 ): Eft::rep(F, rsub(rmul(fval(F, a), fval(F, b)), fval(F, p))) {
-    let m := imul(fsigned(F, a), fsigned(F, b));
+    let m := fsigned(F, a) * fsigned(F, b);
     Eft::near_err_rep(F, g, p, dscale(m, Succ(g.bexp)), rmul(fval(F, a), fval(F, b)), prod_grid(F, a, b, g, h), scale_on_grid(g.bexp, m), near, small)
 }
 
 theorem two_product_exact(
     F: Format, a, b, p, g, e: Finite(F), m: Mode,
-    h: iadd(fq(F, a), fq(F, b)) = fq(F, g),
+    h: fq(F, a) + fq(F, b) = fq(F, g),
     near: Round::Nearest(F, rmul(fval(F, a), fval(F, b)), p),
     small: Rat::Le(rsub(rmul(fval(F, a), fval(F, b)), fval(F, p)).abs(), fval(F, g).abs()),
     fma: RoundsTo(F, m, radd(rmul(fval(F, a), fval(F, b)), fval(F, fneg(F, p))), FFin(e)),
@@ -1336,7 +1334,7 @@ theorem Eft::coarsen(m, c, b: ℕ, h: b <= c): OnGrid(b, OfNat(mul(m, pow(2, Suc
 theorem Eft::fit(
     F: Format, m, c: ℕ,
     fit: m < ftop(F),
-    bound: Int::Le(OfNat(mul(m, pow(2, Succ(c)))), Finite::half_grid(F, max_finite(F))),
+    bound: OfNat(mul(m, pow(2, Succ(c)))) <= Finite::half_grid(F, max_finite(F)),
 ): HRep(F, OfNat(mul(m, pow(2, Succ(c))))) {
     match lt_or_ge(c, F.span) {
         Inl(p) => Eft::normalize(F, c, m, fit, le_of_lt(c, F.span, p), λ h => false_elim(Eft::drop(c, F.span, p, h))),
@@ -1359,7 +1357,7 @@ theorem Eft::div_bound(u, v, t: ℕ, hu: u < t, hv: v < t, pt: 0 < t): div(mul(u
 theorem Eft::truncate(
     F: Format, q, c: ℕ,
     fit: q < ftop(F),
-    bound: Int::Le(OfNat(mul(mul(q, ftop(F)), pow(2, Succ(c)))), Finite::half_grid(F, max_finite(F))),
+    bound: OfNat(mul(mul(q, ftop(F)), pow(2, Succ(c)))) <= Finite::half_grid(F, max_finite(F)),
 ): HRep(F, OfNat(mul(mul(q, ftop(F)), pow(2, Succ(c))))) {
     let t := ftop(F);
     let b := fprec(F) + c;
@@ -1371,7 +1369,8 @@ theorem Eft::truncate(
     let y := OfNat(mul(q, pow(2, Succ(b))));
     let d := cong_ofnat(mul(mul(q, t), pow(2, Succ(c))), mul(q, pow(2, Succ(b))), e);
     let z := Finite::half_grid(F, max_finite(F));
-    Eft::reindex(F, y, x, d, Eft::fit(F, q, b, fit, le_respects(x, y, z, z, d, Refl(), bound)))
+    have hy: y <= z := { rw(-d); bound };
+    Eft::reindex(F, y, x, d, Eft::fit(F, q, b, fit, hy))
 }
 
 // Split the exact product into two floats *before* rounding. The high
@@ -1419,9 +1418,9 @@ theorem Eft::split_pos(
     let ez :=
         same_trans(x, fgrid(F, OfNat(mul(k, p))), fgrid(F, z), ex, val_grid_congr(F, OfNat(mul(k, p)), z, cong_ofnat(mul(k, p), u + v, (e).symm)));
     let m := max_finite(F);
-    let h :=
+    have h: z <= Finite::half_grid(F, m) :=
         le_of_grid_le(F, z, Finite::half_grid(F, m), rle_respects(x, fgrid(F, z), fval(F, m), fgrid(F, Finite::half_grid(F, m)), ez, eft_val_grid(F, m), range));
-    Eft::split_grid(F, x, u, v, ez, Eft::truncate(F, q, c, fit, ile_trans(OfNat(u), z, Finite::half_grid(F, m), le_add_l(u, v), h)), Eft::fit(F, r, c, mod_lt(k, t, pow_two_pos(fprec(F))), ile_trans(OfNat(v), z, Finite::half_grid(F, m), le_add_r(u, v), h)))
+    Eft::split_grid(F, x, u, v, ez, Eft::truncate(F, q, c, fit, by linarith(Int::of_nat_le(u, u + v, le_add_l(u, v)))), Eft::fit(F, r, c, mod_lt(k, t, pow_two_pos(fprec(F))), by linarith(Int::of_nat_le(v, u + v, le_add_r(u, v)))))
 }
 
 theorem Eft::split_flip(
@@ -1459,9 +1458,9 @@ theorem Eft::split_signed(
         Inl(p) =>
             Eft::split_pos(F, x, k, c, fit, same_trans(x, fgrid(F, a), fgrid(F, b), ex, val_grid_congr(F, a, b, cong_fn(λ (z: Int) => dscale(z, Succ(c)), p.right))), rle_trans(x, x.abs(), y, rle_abs(x), range)),
         Inr(p) => {
-            let e := cong_fn(λ (z: Int) => dscale(z, Succ(c)), p.right).trans(mul_neg_l(m, dpow(Succ(c))));
+            have e: b = -a := by ring(p.right);
             let t :=
-                same_trans(fgrid(F, b), fgrid(F, int_neg(a)), rneg(fgrid(F, a)), val_grid_congr(F, b, int_neg(a), e), drat_neg(Dyadic::mk(a, isub(qmin(F), OfNat(1)))));
+                same_trans(fgrid(F, b), fgrid(F, -a), rneg(fgrid(F, a)), val_grid_congr(F, b, -a, e), drat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))));
             let z :=
                 same_trans(rneg(x), rneg(fgrid(F, a)), fgrid(F, b), rneg_respects(x, fgrid(F, a), ex), same_sym(fgrid(F, b), rneg(fgrid(F, a)), t));
             Eft::split_neg(F, x, Eft::split_pos(F, rneg(x), k, c, fit, z, rle_trans(rneg(x), x.abs(), y, rneg_le_abs(x), range)))
@@ -1469,27 +1468,27 @@ theorem Eft::split_signed(
     }
 }
 
-theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div(imul(fsigned(F, a), fsigned(F, b)).nat_abs(), ftop(F)) < ftop(F) {
+theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div((fsigned(F, a) * fsigned(F, b)).nat_abs(), ftop(F)) < ftop(F) {
     let u := fsigned(F, a);
     let v := fsigned(F, b);
     let k := mul(a.mag, b.mag);
     let e :=
         nat_abs_mul(u, v).trans(cong_fn(λ (z: ℕ) => mul(z, v.nat_abs()), nat_abs_of_sign(a.neg, a.mag)).trans(cong_fn(mul(a.mag), nat_abs_of_sign(b.neg, b.mag))));
     let t := ftop(F);
-    lt_cast(div(k, t), div(imul(u, v).nat_abs(), t), t, t, cong_fn(λ (z: ℕ) => div(z, t), (e).symm), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
+    lt_cast(div(k, t), div((u * v).nat_abs(), t), t, t, cong_fn(λ (z: ℕ) => div(z, t), (e).symm), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
 }
 
 theorem Eft::mul_split(
     F: Format, a, b: Finite(F), c: ℕ,
-    h: iadd(fq(F, a), fq(F, b)) = iadd(qmin(F), OfNat(c)),
+    h: fq(F, a) + fq(F, b) = qmin(F) + OfNat(c),
     range: Rat::Le(rmul(fval(F, a), fval(F, b)).abs(), fval(F, max_finite(F))),
 ): EftSplit(F, rmul(fval(F, a), fval(F, b))) {
     let x := rmul(fval(F, a), fval(F, b));
     let y := drat(dmul(fdyadic(F, a), fdyadic(F, b)));
-    let m := imul(fsigned(F, a), fsigned(F, b));
+    let m := fsigned(F, a) * fsigned(F, b);
     let z := fgrid(F, dscale(m, Succ(c)));
     let p :=
-        dalign_at(m, isub(qmin(F), OfNat(1)), Succ(c), iadd(fq(F, a), fq(F, b)), grid_exponent(qmin(F), c).trans(h.symm));
+        dalign_at(m, qmin(F) - OfNat(1), Succ(c), fq(F, a) + fq(F, b), grid_exponent(qmin(F), c).trans(h.symm));
     Eft::split_signed(F, x, m, c, Eft::mul_fit(F, a, b), same_sym(z, x, same_trans(z, y, x, p, drat_mul(fdyadic(F, a), fdyadic(F, b)))), range)
 }
 
@@ -1515,7 +1514,7 @@ theorem Eft::split_error(
 
 theorem mul_error_in_range(
     F: Format, a, b, p: Finite(F), c: ℕ,
-    h: iadd(fq(F, a), fq(F, b)) = iadd(qmin(F), OfNat(c)),
+    h: fq(F, a) + fq(F, b) = qmin(F) + OfNat(c),
     range: Rat::Le(rmul(fval(F, a), fval(F, b)).abs(), fval(F, max_finite(F))),
     near: Round::Nearest(F, rmul(fval(F, a), fval(F, b)), p),
 ): Eft::rep(F, rsub(rmul(fval(F, a), fval(F, b)), fval(F, p))) {
@@ -1537,7 +1536,7 @@ theorem Eft::exact_transport(
 // mode. The exponent condition rules out underflow of the low part.
 theorem two_product(
     F: Format, a, b, p: Finite(F), c: ℕ, m: Mode,
-    h: iadd(fq(F, a), fq(F, b)) = iadd(qmin(F), OfNat(c)),
+    h: fq(F, a) + fq(F, b) = qmin(F) + OfNat(c),
     range: Rat::Le(rmul(fval(F, a), fval(F, b)).abs(), fval(F, max_finite(F))),
     near: Round::Nearest(F, rmul(fval(F, a), fval(F, b)), p),
     o: Float(F),
@@ -1555,7 +1554,7 @@ theorem two_product(
 
 theorem two_product_in_range(
     F: Format, a, b, p, e: Finite(F), c: ℕ, m: Mode,
-    h: iadd(fq(F, a), fq(F, b)) = iadd(qmin(F), OfNat(c)),
+    h: fq(F, a) + fq(F, b) = qmin(F) + OfNat(c),
     range: Rat::Le(rmul(fval(F, a), fval(F, b)).abs(), fval(F, max_finite(F))),
     near: Round::Nearest(F, rmul(fval(F, a), fval(F, b)), p),
     fma: RoundsTo(F, m, radd(rmul(fval(F, a), fval(F, b)), fval(F, fneg(F, p))), FFin(e)),
@@ -1566,7 +1565,7 @@ theorem two_product_in_range(
 // A nearest rounding preserves every representable lower and upper
 // bound. Work in half-units so this property can be reflected at zero.
 fn Eft::bounds(F: Format, x, s: Int) → Sort {
-    ∀ d: Int, HRep(F, d) → (Int::Le(d, x) → Int::Le(d, s)) ∧ (Int::Le(x, d) → Int::Le(s, d))
+    ∀ d: Int, HRep(F, d) → (d <= x → d <= s) ∧ (x <= d → s <= d)
 }
 
 theorem Eft::bounds_of_near(
@@ -1574,31 +1573,42 @@ theorem Eft::bounds_of_near(
     e: Rat::Same(y, fgrid(F, x)),
     h: Round::Nearest(F, y, s),
 ): Eft::bounds(F, x, Finite::half_grid(F, s)) {
-    let z := Finite::half_grid(F, s);
     λ (d: Int, r: HRep(F, d)) => {
-        let u := Finite::half_grid(F, r.witness);
-        let p := r.proof.symm;
-        And::mk(λ (a: Int::Le(d, x)) => le_respects(u, d, z, z, r.proof, Refl(), near_ge(F, s, r.witness, x, y, e, le_respects(d, u, x, x, p, Refl(), a), h)), λ (a: Int::Le(x, d)) => le_respects(z, z, u, d, Refl(), r.proof, near_le(F, s, r.witness, x, y, e, le_respects(x, x, d, u, Refl(), p, a), h)))
+        And::mk(
+            λ (a: d <= x) => {
+                have ha: Finite::half_grid(F, r.witness) <= x := { rw(r.proof); a };
+                have hs: Finite::half_grid(F, r.witness) <= Finite::half_grid(F, s) :=
+                    near_ge(F, s, r.witness, x, y, e, ha, h);
+                rw(r.proof) in hs;
+                hs
+            },
+            λ (a: x <= d) => {
+                have ha: x <= Finite::half_grid(F, r.witness) := { rw(r.proof); a };
+                have hs: Finite::half_grid(F, s) <= Finite::half_grid(F, r.witness) :=
+                    near_le(F, s, r.witness, x, y, e, ha, h);
+                rw(r.proof) in hs;
+                hs
+            },
+        )
     }
 }
 
-theorem Eft::flip_bounds(F: Format, x, s: Int, h: Eft::bounds(F, x, s)): Eft::bounds(F, int_neg(x), int_neg(s)) {
+theorem Eft::flip_bounds(F: Format, x, s: Int, h: Eft::bounds(F, x, s)): Eft::bounds(F, -x, -s) {
     λ (d: Int, r: HRep(F, d)) => {
-        let n := int_neg(d);
-        let p := h(n, neg_exists(F, d, r));
-        And::mk(λ (a: Int::Le(d, int_neg(x))) => le_respects(int_neg(n), d, int_neg(s), int_neg(s), neg_neg(d), Refl(), le_neg(s, n, p.right(le_respects(int_neg(int_neg(x)), x, n, n, neg_neg(x), Refl(), le_neg(d, int_neg(x), a))))), λ (a: Int::Le(int_neg(x), d)) => le_respects(int_neg(s), int_neg(s), int_neg(n), d, Refl(), neg_neg(d), le_neg(n, s, p.left(le_respects(n, n, int_neg(int_neg(x)), x, Refl(), neg_neg(x), le_neg(int_neg(x), d, a))))))
+        let p := h(-d, neg_exists(F, d, r));
+        And::mk(λ (a: d <= -x) => by linarith(p.right(by linarith)), λ (a: -x <= d) => by linarith(p.left(by linarith)))
     }
 }
 
 theorem Eft::bound_cast(F: Format, x, y, s: Int, e: x = y, h: Eft::bounds(F, x, s)): Eft::bounds(F, y, s) { rw(-e); h }
 
 theorem Eft::bound_exact(F: Format, x, s: Int, r: HRep(F, x), h: Eft::bounds(F, x, s)): s = x {
-    ile_antisym(s, x, h(x, r).right(ile_refl(x)), h(x, r).left(ile_refl(x)))
+    Int::ordered_ring.le_antisymm(h(x, r).right(Int::ordered_ring.le_refl(x)), h(x, r).left(Int::ordered_ring.le_refl(x)))
 }
 
-theorem Eft::rep_max(F: Format, x: Int, h: HRep(F, x)): Int::Le(x, Finite::half_grid(F, max_finite(F))) {
-    let m := Finite::half_grid(F, max_finite(F));
-    le_respects(Finite::half_grid(F, h.witness), x, m, m, h.proof, Refl(), half_grid_le_max(F, h.witness))
+theorem Eft::rep_max(F: Format, x: Int, h: HRep(F, x)): x <= Finite::half_grid(F, max_finite(F)) {
+    rw(-h.proof);
+    half_grid_le_max(F, h.witness)
 }
 
 theorem Eft::rep_grid(F: Format, x: Int, h: HRep(F, x)): OnGrid(0, x) {
@@ -1609,36 +1619,39 @@ theorem Eft::ster(
     F: Format, a, b: Int,
     ra: HRep(F, a),
     rb: HRep(F, b),
-    lo: Int::Le(b, iadd(a, a)),
-    hi: Int::Le(a, iadd(b, b)),
-): HRep(F, isub(a, b)) {
-    let x := Finite::half_grid(F, ra.witness);
-    let y := Finite::half_grid(F, rb.witness);
-    let p := ra.proof.symm;
-    let q := rb.proof.symm;
-    let h :=
-        sterbenz_H(F, ra.witness, rb.witness, le_respects(b, y, iadd(a, a), iadd(x, x), q, add_respects(a, x, a, x, p, p), lo), le_respects(a, x, iadd(b, b), iadd(y, y), p, add_respects(b, y, b, y, q, q), hi));
-    Eft::reindex(F, isub(x, y), isub(a, b), add_respects(x, a, int_neg(y), int_neg(b), ra.proof, cong_fn(int_neg, rb.proof)), h)
+    lo: b <= a + a,
+    hi: a <= b + b,
+): HRep(F, a - b) {
+    have hlo: Finite::half_grid(F, rb.witness) <= Finite::half_grid(F, ra.witness) + Finite::half_grid(F, ra.witness) := {
+        rw(ra.proof, rb.proof);
+        lo
+    };
+    have hhi: Finite::half_grid(F, ra.witness) <= Finite::half_grid(F, rb.witness) + Finite::half_grid(F, rb.witness) := {
+        rw(ra.proof, rb.proof);
+        hi
+    };
+    let h := sterbenz_H(F, ra.witness, rb.witness, hlo, hhi);
+    Eft::reindex(F, Finite::half_grid(F, ra.witness) - Finite::half_grid(F, rb.witness), a - b, by ring(ra.proof, rb.proof), h)
 }
 
 theorem Eft::double_rep(
     F: Format, a: Int,
     r: HRep(F, a),
-    nn: Int::Le(OfNat(0), a),
-    bound: Int::Le(iadd(a, a), Finite::half_grid(F, max_finite(F))),
-): HRep(F, iadd(a, a)) {
+    nn: 0 <= a,
+    bound: a + a <= Finite::half_grid(F, max_finite(F)),
+): HRep(F, a + a) {
     let f := r.witness;
     let b := f.bexp;
     let p := pow(2, Succ(b));
     let n := mul(finite_units(F, f), 2);
-    let e :=
-        r.proof.symm.trans(half_grid_of_nonneg(F, f, le_respects(OfNat(0), OfNat(0), a, Finite::half_grid(F, f), Refl(), r.proof.symm, nn)));
+    have hnn: 0 <= Finite::half_grid(F, f) := { rw(r.proof); nn };
+    have e: a = OfNat(n) := r.proof.symm.trans(half_grid_of_nonneg(F, f, hnn));
     let q :=
         mul_two(n).symm.trans(cong_fn(λ (z: ℕ) => mul(z, 2), mul_assoc(f.mag, pow(2, b), 2)).trans(mul_assoc(f.mag, p, 2)));
     let u := mul(f.mag, pow(2, Succ(Succ(b))));
-    let t := add_respects(a, OfNat(n), a, OfNat(n), e, e).trans(cong_ofnat(n + n, u, q));
-    let M := Finite::half_grid(F, max_finite(F));
-    Eft::reindex(F, OfNat(u), iadd(a, a), t, Eft::fit(F, f.mag, Succ(b), canonical_elim(F, f.mag, b, f.ok).left, le_respects(iadd(a, a), OfNat(u), M, M, t, Refl(), bound)))
+    have t: a + a = OfNat(u) := by ring(e, cong_ofnat(n + n, u, q));
+    have hu: OfNat(u) <= Finite::half_grid(F, max_finite(F)) := { rw(-t); bound };
+    Eft::reindex(F, OfNat(u), a + a, t.symm, Eft::fit(F, f.mag, Succ(b), canonical_elim(F, f.mag, b, f.ok).left, hu))
 }
 
 theorem Eft::double_upper(
@@ -1646,34 +1659,30 @@ theorem Eft::double_upper(
     h: Eft::bounds(F, x, s),
     rs: HRep(F, s),
     ra: HRep(F, a),
-    nn: Int::Le(OfNat(0), a),
-    le: Int::Le(x, iadd(a, a)),
-): Int::Le(s, iadd(a, a)) {
+    nn: 0 <= a,
+    le: x <= a + a,
+): s <= a + a {
     let M := Finite::half_grid(F, max_finite(F));
-    match ile_total(iadd(a, a), M) {
-        Inl(p) => h(iadd(a, a), Eft::double_rep(F, a, ra, nn, p)).right(le),
-        Inr(p) => ile_trans(s, M, iadd(a, a), Eft::rep_max(F, s, rs), p),
+    match Int::le_total(a + a, M) {
+        Inl(p) => h(a + a, Eft::double_rep(F, a, ra, nn, p)).right(le),
+        Inr(p) => by linarith(Eft::rep_max(F, s, rs)),
     }
 }
 
-theorem Eft::twice(a: Int): imul(a, OfNat(2)) = iadd(a, a) {
-    mul_ofnat_succ(a, 1).trans(cong_fn(λ (z: Int) => iadd(z, a), mul_one(a)))
-}
+theorem Eft::twice(a: Int): a * OfNat(2) = a + a { by ring }
 
-theorem Eft::half_le(a, b: Int, h: Int::Le(iadd(a, a), iadd(b, b))): Int::Le(a, b) {
-    mul_le_cancel_pos_r(a, b, OfNat(2), two_positive, le_respects(iadd(a, a), imul(a, OfNat(2)), iadd(b, b), imul(b, OfNat(2)), Eft::twice(a).symm, Eft::twice(b).symm, h))
-}
+theorem Eft::half_le(a, b: Int, h: a + a <= b + b): a <= b { by linarith }
 
-theorem Eft::dup(a, b: Int, h: Int::Le(a, b)): Int::Le(iadd(a, a), iadd(b, b)) { iadd_le_mono(a, b, a, b, h, h) }
+theorem Eft::dup(a, b: Int, h: a <= b): a + a <= b + b { by linarith }
 
 // A lower bound by half a float is preserved too. In the bottom
 // binade the half need not be representable. There the input itself
 // is representable whenever it is smaller than the bound's numerator.
 theorem Eft::half_rep(
     F: Format, f: Finite(F),
-    nn: Int::Le(OfNat(0), Finite::half_grid(F, f)),
+    nn: 0 <= Finite::half_grid(F, f),
     pos: 1 <= f.bexp,
-): ∃ u: Int, HRep(F, u) ∧ iadd(u, u) = Finite::half_grid(F, f) {
+): ∃ u: Int, HRep(F, u) ∧ u + u = Finite::half_grid(F, f) {
     let b := f.bexp;
     let c := b.pred();
     let k := mul(f.mag, pow(2, Succ(c)));
@@ -1693,15 +1702,18 @@ theorem Eft::half_normal(
     grid: OnGrid(0, x),
     f: Finite(F),
     fe: Finite::half_grid(F, f) = a,
-    p: Int::Le(OfNat(0), Finite::half_grid(F, f)),
-    pos: 1 <= f.bexp, nn: Int::Le(OfNat(0), a),
-    le: Int::Le(a, iadd(x, x)),
-): Int::Le(a, iadd(s, s)) {
+    p: 0 <= Finite::half_grid(F, f),
+    pos: 1 <= f.bexp, nn: 0 <= a,
+    le: a <= x + x,
+): a <= s + s {
     let r := Eft::half_rep(F, f, p, pos);
     let v := r.witness;
-    let e := r.proof.right.trans(fe);
-    let l := Eft::half_le(v, x, le_respects(a, iadd(v, v), iadd(x, x), iadd(x, x), e.symm, Refl(), le));
-    le_respects(iadd(v, v), a, iadd(s, s), iadd(s, s), e, Refl(), Eft::dup(v, s, h(v, r.proof.left).left(l)))
+    have e: v + v = a := r.proof.right.trans(fe);
+    rw(-e) in le;
+    have l: v <= x := by linarith;
+    have hs: v <= s := h(v, r.proof.left).left(l);
+    rw(-e);
+    by linarith
 }
 
 theorem Eft::half_low(
@@ -1710,20 +1722,21 @@ theorem Eft::half_low(
     grid: OnGrid(0, x),
     f: Finite(F),
     fe: Finite::half_grid(F, f) = a,
-    p: Int::Le(OfNat(0), Finite::half_grid(F, f)),
+    p: 0 <= Finite::half_grid(F, f),
     low: f.bexp <= 0,
-    xa: Int::Le(x, a),
-    nn: Int::Le(OfNat(0), a),
-    le: Int::Le(a, iadd(x, x)),
-): Int::Le(a, iadd(s, s)) {
-    let z := OfNat(0);
+    xa: x <= a,
+    nn: 0 <= a,
+    le: a <= x + x,
+): a <= s + s {
     let gx := J(λ b q => OnGrid(b, x), grid, le_antisym(0, f.bexp, fzero_le(f.bexp), low));
     let cap := Eft::mag(F, f);
-    let e := fe.symm.trans(half_grid_of_nonneg(F, f, p));
-    let nx := Eft::half_le(z, x, ile_trans(z, a, iadd(x, x), nn, le));
-    let r := rep_grid_nonneg(F, f, x, gx, nx, le_respects(x, x, a, cap, Refl(), e, xa));
-    let q := Eft::bound_exact(F, x, s, r, h).symm;
-    le_respects(a, a, iadd(x, x), iadd(s, s), Refl(), add_respects(x, s, x, s, q, q), le)
+    have e: a = cap := fe.symm.trans(half_grid_of_nonneg(F, f, p));
+    have nx: 0 <= x := by linarith;
+    have xc: x <= cap := { rw(-e); xa };
+    let r := rep_grid_nonneg(F, f, x, gx, nx, xc);
+    have q: s = x := Eft::bound_exact(F, x, s, r, h);
+    rw(q);
+    le
 }
 
 theorem Eft::half_lower(
@@ -1731,71 +1744,54 @@ theorem Eft::half_lower(
     h: Eft::bounds(F, x, s),
     grid: OnGrid(0, x),
     ra: HRep(F, a),
-    nn: Int::Le(OfNat(0), a),
-    le: Int::Le(a, iadd(x, x)),
-): Int::Le(a, iadd(s, s)) {
+    nn: 0 <= a,
+    le: a <= x + x,
+): a <= s + s {
     let f := ra.witness;
-    let u := Finite::half_grid(F, f);
-    let z := OfNat(0);
-    let p := le_respects(z, z, a, u, Refl(), ra.proof.symm, nn);
+    have p: 0 <= Finite::half_grid(F, f) := { rw(ra.proof); nn };
     match lt_or_ge(0, f.bexp) {
         Inl(pos) => { Eft::half_normal(F, x, s, a, h, grid, f, ra.proof, p, pos, nn, le) },
-        Inr(low) => match ile_total(a, x) {
+        Inr(low) => match Int::le_total(a, x) {
             Inl(ax) => {
-                let t := h(a, ra).left(ax);
-                le_respects(iadd(a, z), a, iadd(s, s), iadd(s, s), add_zero(a), Refl(), iadd_le_mono(a, s, z, s, t, ile_trans(z, a, s, nn, t)))
+                have t: a <= s := h(a, ra).left(ax);
+                by linarith
             },
             Inr(xa) => { Eft::half_low(F, x, s, a, h, grid, f, ra.proof, p, low, xa, nn, le) },
         },
     }
 }
 
-theorem Eft::add_lower(a, b: Int, nn: Int::Le(OfNat(0), b)): Int::Le(a, iadd(a, b)) {
-    le_respects(iadd(a, OfNat(0)), a, iadd(a, b), iadd(a, b), add_zero(a), Refl(), iadd_le_mono_l(OfNat(0), b, a, nn))
-}
+theorem Eft::add_lower(a, b: Int, nn: 0 <= b): a <= a + b { by linarith }
 
-theorem Eft::sub_upper(a, b: Int, nn: Int::Le(OfNat(0), b)): Int::Le(isub(a, b), a) {
-    le_respects(isub(a, b), isub(a, b), iadd(a, OfNat(0)), a, Refl(), add_zero(a), iadd_le_mono_l(int_neg(b), OfNat(0), a, le_neg(OfNat(0), b, nn)))
-}
+theorem Eft::sub_upper(a, b: Int, nn: 0 <= b): a - b <= a { by linarith }
 
-theorem Eft::sub_half(a, b: Int, p: Int::Le(iadd(b, b), a)): Int::Le(a, iadd(isub(a, b), isub(a, b))) {
-    let d := isub(a, b);
-    let h :=
-        le_respects(isub(iadd(b, b), b), b, d, d, add_neg_cancel_r(b, b), Refl(), iadd_le_mono_r(iadd(b, b), a, int_neg(b), p));
-    le_respects(iadd(d, b), a, iadd(d, d), iadd(d, d), add_neg_cancel_l(a, b), Refl(), iadd_le_mono_l(b, d, d, h))
-}
+theorem Eft::sub_half(a, b: Int, p: b + b <= a): a <= (a - b) + (a - b) { by linarith }
 
-theorem Eft::sub_nonneg(a, b: Int, n: Int::Le(b, OfNat(0))): Int::Le(a, isub(a, b)) {
-    Eft::add_lower(a, int_neg(b), le_neg(b, OfNat(0), n))
-}
+theorem Eft::sub_nonneg(a, b: Int, n: b <= 0): a <= a - b { by linarith }
 
-theorem Eft::le_double(a, b: Int, nn: Int::Le(OfNat(0), b), h: Int::Le(a, b)): Int::Le(a, iadd(b, b)) {
-    ile_trans(a, b, iadd(b, b), h, Eft::add_lower(b, b, nn))
-}
+theorem Eft::le_double(a, b: Int, nn: 0 <= b, h: a <= b): a <= b + b { by linarith }
 
 // Keep both conclusions. The first is the FastTwoSum subtraction for
 // the larger input. The second handles Knuth's order when the larger
 // input is first. This lets one magnitude comparison cover either order.
-fn Eft::pair(F: Format, a, s, t: Int) → Sort { HRep(F, isub(s, t)) ∧ HRep(F, isub(a, t)) }
+fn Eft::pair(F: Format, a, s, t: Int) → Sort { HRep(F, s - t) ∧ HRep(F, a - t) }
 
 fn Eft::guard(F: Format, a, b, s: Int) → Sort {
-    HRep(F, isub(s, a)) ∧ ∀ t: Int, HRep(F, t) → Eft::bounds(F, isub(s, b), t) → Eft::pair(F, a, s, t)
+    HRep(F, s - a) ∧ ∀ t: Int, HRep(F, t) → Eft::bounds(F, s - b, t) → Eft::pair(F, a, s, t)
 }
 
 theorem Eft::guard_exact(
     F: Format, a, b, s: Int,
     ra: HRep(F, a),
     rb: HRep(F, b),
-    e: s = iadd(a, b),
+    e: s = a + b,
 ): Eft::guard(F, a, b, s) {
-    let p := cong_fn(λ (x: Int) => isub(x, a), e.trans(iadd_comm(a, b))).trans(add_neg_cancel_r(b, a));
-    let d := Eft::reindex(F, b, isub(s, a), p, rb);
-    let q := cong_fn(λ (x: Int) => isub(x, b), e).trans(add_neg_cancel_r(a, b));
-    ⟨d, λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, isub(s, b), t)) => {
-        let h := Eft::bound_exact(F, a, t, ra, Eft::bound_cast(F, isub(s, b), a, t, q, ht)).symm;
+    let d := Eft::reindex(F, b, s - a, by ring(e), rb);
+    ⟨d, λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, s - b, t)) => {
+        have h: t = a := Eft::bound_exact(F, a, t, ra, Eft::bound_cast(F, s - b, a, t, by ring(e), ht));
         let z := fzero(F, false);
-        let e0 := add_neg(a).symm.trans(cong_fn(isub(a), h));
-        ⟨Eft::reindex(F, isub(s, a), isub(s, t), cong_fn(isub(s), h), d), z, e0⟩
+        have e0: Finite::half_grid(F, z) = a - t := by ring(h);
+        ⟨Eft::reindex(F, s - a, s - t, by ring(h), d), z, e0⟩
     }⟩
 }
 
@@ -1804,26 +1800,26 @@ theorem Eft::guard_plus(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    na: Int::Le(OfNat(0), a), nb: Int::Le(OfNat(0), b),
-    ba: Int::Le(b, a),
-    bound: Int::Le(iadd(a, b), Finite::half_grid(F, max_finite(F))),
-    h: Eft::bounds(F, iadd(a, b), s),
+    na: 0 <= a, nb: 0 <= b,
+    ba: b <= a,
+    bound: a + b <= Finite::half_grid(F, max_finite(F)),
+    h: Eft::bounds(F, a + b, s),
 ): Eft::guard(F, a, b, s) {
-    let x := iadd(a, b);
-    let y := isub(s, b);
-    let l := h(a, ra).left(Eft::add_lower(a, b, nb));
-    let u := Eft::double_upper(F, x, s, a, h, rs, ra, na, iadd_le_mono_l(b, a, a, ba));
-    let bl := iadd_le_mono_r(b, a, b, ba);
-    let db := Eft::double_rep(F, b, rb, nb, ile_trans(iadd(b, b), x, Finite::half_grid(F, max_finite(F)), bl, bound));
-    let bs := h(iadd(b, b), db).left(bl);
-    let ns := ile_trans(OfNat(0), a, s, na, l);
+    let x := a + b;
+    let y := s - b;
+    have l: a <= s := h(a, ra).left(by linarith);
+    have u: s <= a + a := Eft::double_upper(F, x, s, a, h, rs, ra, na, by linarith);
+    have bl: b + b <= x := by linarith;
+    let db := Eft::double_rep(F, b, rb, nb, by linarith);
+    have bs: b + b <= s := h(b + b, db).left(bl);
+    have ns: 0 <= s := by linarith;
     let grid := on_grid_sub(0, s, b, Eft::rep_grid(F, s, rs), Eft::rep_grid(F, b, rb));
-    let sub := Eft::ster(F, s, a, rs, ra, Eft::le_double(a, s, ns, l), u);
+    let sub := Eft::ster(F, s, a, rs, ra, by linarith, u);
     ⟨sub, λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, y, t)) => {
-        let ts := ht(s, rs).right(Eft::sub_upper(s, b, nb));
-        let st := Eft::half_lower(F, y, t, s, ht, grid, rs, ns, Eft::sub_half(s, b, bs));
-        let d := Eft::ster(F, s, t, rs, rt, Eft::le_double(t, s, ns, ts), st);
-        ⟨d, Eft::ster(F, a, t, ra, rt, ile_trans(t, s, iadd(a, a), ts, u), ile_trans(a, s, iadd(t, t), l, st))⟩
+        have ts: t <= s := ht(s, rs).right(by linarith);
+        have st: s <= t + t := Eft::half_lower(F, y, t, s, ht, grid, rs, ns, by linarith);
+        let d := Eft::ster(F, s, t, rs, rt, by linarith, st);
+        ⟨d, Eft::ster(F, a, t, ra, rt, by linarith, by linarith)⟩
     }⟩
 }
 
@@ -1832,23 +1828,22 @@ theorem Eft::guard_minus(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    na: Int::Le(OfNat(0), a), nb: Int::Le(b, OfNat(0)),
-    ba: Int::Le(int_neg(b), a),
-    h: Eft::bounds(F, iadd(a, b), s),
+    na: 0 <= a, nb: b <= 0,
+    ba: -b <= a,
+    h: Eft::bounds(F, a + b, s),
 ): Eft::guard(F, a, b, s) {
-    have v: HRep(F, int_neg(b)) := neg_exists(F, b, rb);
-    have back: isub(a, int_neg(b)) = iadd(a, b) := cong_fn(iadd(a), neg_neg(b));
-    match ile_total(a, iadd(int_neg(b), int_neg(b))) {
+    have v: HRep(F, -b) := neg_exists(F, b, rb);
+    have back: a - (-b) = a + b := by ring;
+    match Int::le_total(a, (-b) + (-b)) {
         Inl(big) =>
-            Eft::guard_exact(F, a, b, s, ra, rb, Eft::bound_exact(F, iadd(a, b), s, Eft::reindex(F, _, _, back, Eft::ster(F, a, int_neg(b), ra, v, by linarith, big)), h)),
+            Eft::guard_exact(F, a, b, s, ra, rb, Eft::bound_exact(F, a + b, s, Eft::reindex(F, _, _, back, Eft::ster(F, a, -b, ra, v, by linarith, big)), h)),
         Inr(small) => {
-            have sa: Int::Le(s, a) := h(a, ra).right(by linarith);
-            have l: Int::Le(a, iadd(s, s)) :=
-                Eft::half_lower(F, iadd(a, b), s, a, h, on_grid_add(0, a, b, Eft::rep_grid(F, a, ra), Eft::rep_grid(F, b, rb)), ra, na, by linarith);
-            ⟨Eft::ster(F, s, a, rs, ra, l, by linarith), λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, isub(s, b), t)) => {
-                have st: Int::Le(s, t) := ht(s, rs).left(by linarith);
-                have ts: Int::Le(t, iadd(s, s)) :=
-                    Eft::double_upper(F, isub(s, b), t, s, ht, rt, rs, by linarith, by linarith);
+            have sa: s <= a := h(a, ra).right(by linarith);
+            have l: a <= s + s :=
+                Eft::half_lower(F, a + b, s, a, h, on_grid_add(0, a, b, Eft::rep_grid(F, a, ra), Eft::rep_grid(F, b, rb)), ra, na, by linarith);
+            ⟨Eft::ster(F, s, a, rs, ra, l, by linarith), λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, s - b, t)) => {
+                have st: s <= t := ht(s, rs).left(by linarith);
+                have ts: t <= s + s := Eft::double_upper(F, s - b, t, s, ht, rt, rs, by linarith, by linarith);
                 ⟨Eft::ster(F, s, t, rs, rt, ts, by linarith), Eft::ster(F, a, t, ra, rt, by linarith, by linarith)⟩
             }⟩
         },
@@ -1860,33 +1855,25 @@ theorem Eft::guard_pos(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    na: Int::Le(OfNat(0), a),
-    ba: Int::Le(b.abs(), a),
-    bound: Int::Le(iadd(a, b), Finite::half_grid(F, max_finite(F))),
-    h: Eft::bounds(F, iadd(a, b), s),
+    na: 0 <= a,
+    ba: b.abs() <= a,
+    bound: a + b <= Finite::half_grid(F, max_finite(F)),
+    h: Eft::bounds(F, a + b, s),
 ): Eft::guard(F, a, b, s) {
-    match ile_total(OfNat(0), b) {
-        Inl(p) => Eft::guard_plus(F, a, b, s, ra, rb, rs, na, p, ile_trans(b, b.abs(), a, le_abs(b), ba), bound, h),
-        Inr(p) =>
-            Eft::guard_minus(F, a, b, s, ra, rb, rs, na, p, ile_trans(int_neg(b), b.abs(), a, neg_le_abs(b), ba), h),
+    match Int::le_total(0, b) {
+        Inl(p) => Eft::guard_plus(F, a, b, s, ra, rb, rs, na, p, by linarith(le_abs(b)), bound, h),
+        Inr(p) => Eft::guard_minus(F, a, b, s, ra, rb, rs, na, p, by linarith(neg_le_abs(b)), h),
     }
 }
 
-theorem Eft::unflip_diff(F: Format, a, b: Int, r: HRep(F, isub(int_neg(a), int_neg(b)))): HRep(F, isub(a, b)) {
-    let d := isub(int_neg(a), int_neg(b));
-    let e :=
-        neg_add(int_neg(a), int_neg(int_neg(b))).trans(add_respects(int_neg(int_neg(a)), a, int_neg(int_neg(int_neg(b))), int_neg(b), neg_neg(a), neg_neg(int_neg(b))));
-    Eft::reindex(F, int_neg(d), isub(a, b), e, neg_exists(F, d, r))
+theorem Eft::unflip_diff(F: Format, a, b: Int, r: HRep(F, (-a) - (-b))): HRep(F, a - b) {
+    Eft::reindex(F, -((-a) - (-b)), a - b, by ring, neg_exists(F, (-a) - (-b), r))
 }
 
-theorem Eft::unflip_guard(
-    F: Format, a, b, s: Int,
-    g: Eft::guard(F, int_neg(a), int_neg(b), int_neg(s)),
-): Eft::guard(F, a, b, s) {
-    ⟨Eft::unflip_diff(F, s, a, g.left), λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, isub(s, b), t)) => {
-        let h :=
-            Eft::bound_cast(F, int_neg(isub(s, b)), isub(int_neg(s), int_neg(b)), int_neg(t), neg_add(s, int_neg(b)), Eft::flip_bounds(F, isub(s, b), t, ht));
-        let w := g.right(int_neg(t), neg_exists(F, t, rt), h);
+theorem Eft::unflip_guard(F: Format, a, b, s: Int, g: Eft::guard(F, -a, -b, -s)): Eft::guard(F, a, b, s) {
+    ⟨Eft::unflip_diff(F, s, a, g.left), λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, s - b, t)) => {
+        let h := Eft::bound_cast(F, -(s - b), (-s) - (-b), -t, by ring, Eft::flip_bounds(F, s - b, t, ht));
+        let w := g.right(-t, neg_exists(F, t, rt), h);
         ⟨Eft::unflip_diff(F, s, t, w.left), Eft::unflip_diff(F, a, t, w.right)⟩
     }⟩
 }
@@ -1896,70 +1883,70 @@ theorem Eft::guard_ge(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    ba: Int::Le(b.abs(), a.abs()),
-    bound: Int::Le(iadd(a, b).abs(), Finite::half_grid(F, max_finite(F))),
-    h: Eft::bounds(F, iadd(a, b), s),
+    ba: b.abs() <= a.abs(),
+    bound: (a + b).abs() <= Finite::half_grid(F, max_finite(F)),
+    h: Eft::bounds(F, a + b, s),
 ): Eft::guard(F, a, b, s) {
-    let x := iadd(a, b);
+    let x := a + b;
     let m := Finite::half_grid(F, max_finite(F));
     match abs_cases(a) {
         Inl(p) =>
-            Eft::guard_pos(F, a, b, s, ra, rb, rs, p.left, le_respects(b.abs(), b.abs(), a.abs(), a, Refl(), p.right, ba), ile_trans(x, x.abs(), m, le_abs(x), bound), h),
+            Eft::guard_pos(F, a, b, s, ra, rb, rs, p.left, { rw(-p.right); ba }, by linarith(le_abs(x)), h),
         Inr(p) => {
-            let u := int_neg(a);
-            let v := int_neg(b);
-            let z := int_neg(s);
-            let w := iadd(u, v);
-            let e := neg_add(a, b);
-            let nn := le_neg(a, OfNat(0), ile_of_lt(a, OfNat(0), p.left));
-            let l := le_respects(b.abs(), v.abs(), a.abs(), u, abs_neg(b).symm, p.right, ba);
-            let q :=
-                le_respects(int_neg(x), w, m, m, e, Refl(), ile_trans(int_neg(x), x.abs(), m, neg_le_abs(x), bound));
-            let n := Eft::bound_cast(F, int_neg(x), w, z, e, Eft::flip_bounds(F, x, s, h));
+            let u := -a;
+            let v := -b;
+            let z := -s;
+            let w := u + v;
+            have e: -x = w := by ring;
+            have nn: 0 <= u := by linarith(p.left);
+            have l: v.abs() <= u := { rw(abs_neg(b), -p.right); ba };
+            have q: w <= m := { rw(-e); by linarith(neg_le_abs(x)) };
+            let n := Eft::bound_cast(F, -x, w, z, e, Eft::flip_bounds(F, x, s, h));
             Eft::unflip_guard(F, a, b, s, Eft::guard_pos(F, u, v, z, neg_exists(F, a, ra), neg_exists(F, b, rb), neg_exists(F, s, rs), nn, l, q, n))
         },
     }
 }
 
-theorem Eft::H_self(F: Format, a: Finite(F)): HRep(F, Finite::half_grid(F, a)) {
-    ⟨a, isame_refl(Finite::half_grid(F, a))⟩
-}
+theorem Eft::H_self(F: Format, a: Finite(F)): HRep(F, Finite::half_grid(F, a)) { ⟨a, Refl()⟩ }
 
 theorem Eft::grid_range(
     F: Format, x: Rat, z: Int,
     ex: Rat::Same(x, fgrid(F, z)),
     range: Rat::Le(x.abs(), fval(F, max_finite(F))),
-): Int::Le(z.abs(), Finite::half_grid(F, max_finite(F))) {
+): z.abs() <= Finite::half_grid(F, max_finite(F)) {
     let m := max_finite(F);
     let u := fval(F, m);
     let v := Finite::half_grid(F, m);
     let p := eft_val_grid(F, m);
     match abs_cases(z) {
-        Inl(q) =>
-            le_respects(z, z.abs(), v, v, q.right.symm, Refl(), le_of_grid_le(F, z, v, rle_respects(x, fgrid(F, z), u, fgrid(F, v), ex, p, rle_trans(x, x.abs(), u, rle_abs(x), range)))),
+        Inl(q) => {
+            rw(q.right);
+            le_of_grid_le(F, z, v, rle_respects(x, fgrid(F, z), u, fgrid(F, v), ex, p, rle_trans(x, x.abs(), u, rle_abs(x), range)))
+        },
         Inr(q) => {
-            let n := int_neg(z);
+            let n := -z;
             let e :=
-                same_trans(rneg(x), rneg(fgrid(F, z)), fgrid(F, n), rneg_respects(x, fgrid(F, z), ex), same_sym(fgrid(F, n), rneg(fgrid(F, z)), drat_neg(Dyadic::mk(z, isub(qmin(F), OfNat(1))))));
-            le_respects(n, z.abs(), v, v, q.right.symm, Refl(), le_of_grid_le(F, n, v, rle_respects(rneg(x), fgrid(F, n), u, fgrid(F, v), e, p, rle_trans(rneg(x), x.abs(), u, rneg_le_abs(x), range))))
+                same_trans(rneg(x), rneg(fgrid(F, z)), fgrid(F, n), rneg_respects(x, fgrid(F, z), ex), same_sym(fgrid(F, n), rneg(fgrid(F, z)), drat_neg(Dyadic::mk(z, qmin(F) - OfNat(1)))));
+            rw(q.right);
+            le_of_grid_le(F, n, v, rle_respects(rneg(x), fgrid(F, n), u, fgrid(F, v), e, p, rle_trans(rneg(x), x.abs(), u, rneg_le_abs(x), range)))
         },
     }
 }
 
 theorem Eft::difference_grid(F: Format, s, b: Finite(F)):
-    Rat::Same(rsub(fval(F, s), fval(F, b)), fgrid(F, isub(Finite::half_grid(F, s), Finite::half_grid(F, b))))
+    Rat::Same(rsub(fval(F, s), fval(F, b)), fgrid(F, Finite::half_grid(F, s) - Finite::half_grid(F, b)))
 {
     let u := fval(F, s);
     let v := fval(F, b);
     let x := Finite::half_grid(F, s);
     let y := Finite::half_grid(F, b);
     let g := rsub(fgrid(F, x), fgrid(F, y));
-    same_trans(rsub(u, v), g, fgrid(F, isub(x, y)), rsub_respects(u, fgrid(F, x), v, fgrid(F, y), eft_val_grid(F, s), eft_val_grid(F, b)), same_sym(fgrid(F, isub(x, y)), g, grid_sub(F, x, y)))
+    same_trans(rsub(u, v), g, fgrid(F, x - y), rsub_respects(u, fgrid(F, x), v, fgrid(F, y), eft_val_grid(F, s), eft_val_grid(F, b)), same_sym(fgrid(F, x - y), g, grid_sub(F, x, y)))
 }
 
 theorem Eft::diff_rep(
     F: Format, s, b: Finite(F),
-    h: HRep(F, isub(Finite::half_grid(F, s), Finite::half_grid(F, b))),
+    h: HRep(F, Finite::half_grid(F, s) - Finite::half_grid(F, b)),
 ): Eft::rep(F, rsub(fval(F, s), fval(F, b))) {
     ⟨h.witness, val_of_diff(F, s, b, h.witness, h.proof)⟩
 }
@@ -1981,7 +1968,7 @@ theorem Eft::middle_swap(
     F: Format, a, b, s, t: Finite(F),
     hs: Round::Nearest(F, radd(fval(F, a), fval(F, b)), s),
     ht: Round::Nearest(F, rsub(fval(F, s), fval(F, b)), t),
-    r: HRep(F, isub(Finite::half_grid(F, s), Finite::half_grid(F, b))),
+    r: HRep(F, Finite::half_grid(F, s) - Finite::half_grid(F, b)),
 ): Eft::middle(F, a, s, t) {
     let x := fval(F, a);
     let y := fval(F, b);
@@ -2012,25 +1999,24 @@ theorem two_sum_middle(
     let T := Finite::half_grid(F, t);
     let x := radd(fval(F, a), fval(F, b));
     let y := rsub(fval(F, s), fval(F, b));
-    let X := iadd(A, B);
-    let Y := isub(S, B);
+    let X := A + B;
+    let Y := S - B;
     let ex := Eft::sum_grid(F, a, b);
     let h := Eft::bounds_of_near(F, X, x, s, ex, hs);
     let u := Eft::grid_range(F, x, X, ex, range);
     let ra := Eft::H_self(F, a);
     let rb := Eft::H_self(F, b);
     let rs := Eft::H_self(F, s);
-    match ile_total(B.abs(), A.abs()) {
+    match Int::le_total(B.abs(), A.abs()) {
         Inl(p) => {
             let g := Eft::guard_ge(F, A, B, S, ra, rb, rs, p, u, h);
             let k := Eft::bounds_of_near(F, Y, y, t, Eft::difference_grid(F, s, b), ht);
             Eft::middle_of_pair(F, a, s, t, g.right(T, Eft::H_self(F, t), k))
         },
         Inr(p) => {
-            let Z := iadd(B, A);
-            let e := iadd_comm(A, B);
-            let m := Finite::half_grid(F, max_finite(F));
-            let v := le_respects(X.abs(), Z.abs(), m, m, cong_fn(Int::abs, e), Refl(), u);
+            let Z := B + A;
+            have e: X = Z := by ring;
+            have v: Z.abs() <= Finite::half_grid(F, max_finite(F)) := { rw(-e); u };
             let g := Eft::guard_ge(F, B, A, S, rb, ra, rs, p, v, Eft::bound_cast(F, X, Z, S, e, h));
             Eft::middle_swap(F, a, b, s, t, hs, ht, g.left)
         },
@@ -2090,19 +2076,18 @@ theorem Eft::fast_pos(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    na: Int::Le(OfNat(0), a),
-    ba: Int::Le(b.abs(), a),
-    h: Eft::bounds(F, iadd(a, b), s),
-): HRep(F, isub(s, a)) {
-    match ile_total(OfNat(0), b) {
+    na: 0 <= a,
+    ba: b.abs() <= a,
+    h: Eft::bounds(F, a + b, s),
+): HRep(F, s - a) {
+    match Int::le_total(0, b) {
         Inl(nb) => {
-            let p := ile_trans(b, b.abs(), a, le_abs(b), ba);
-            let l := h(a, ra).left(Eft::add_lower(a, b, nb));
-            let u := Eft::double_upper(F, iadd(a, b), s, a, h, rs, ra, na, iadd_le_mono_l(b, a, a, p));
-            Eft::ster(F, s, a, rs, ra, Eft::le_double(a, s, ile_trans(OfNat(0), a, s, na, l), l), u)
+            have p: b <= a := by linarith(le_abs(b));
+            have l: a <= s := h(a, ra).left(by linarith);
+            have u: s <= a + a := Eft::double_upper(F, a + b, s, a, h, rs, ra, na, by linarith);
+            Eft::ster(F, s, a, rs, ra, by linarith, u)
         },
-        Inr(nb) =>
-            Eft::guard_minus(F, a, b, s, ra, rb, rs, na, nb, ile_trans(int_neg(b), b.abs(), a, neg_le_abs(b), ba), h).left,
+        Inr(nb) => Eft::guard_minus(F, a, b, s, ra, rb, rs, na, nb, by linarith(neg_le_abs(b)), h).left,
     }
 }
 
@@ -2111,20 +2096,19 @@ theorem fast_two_sum_H(
     ra: HRep(F, a),
     rb: HRep(F, b),
     rs: HRep(F, s),
-    ba: Int::Le(b.abs(), a.abs()),
-    h: Eft::bounds(F, iadd(a, b), s),
-): HRep(F, isub(s, a)) {
+    ba: b.abs() <= a.abs(),
+    h: Eft::bounds(F, a + b, s),
+): HRep(F, s - a) {
     match abs_cases(a) {
-        Inl(p) =>
-            Eft::fast_pos(F, a, b, s, ra, rb, rs, p.left, le_respects(b.abs(), b.abs(), a.abs(), a, Refl(), p.right, ba), h),
+        Inl(p) => Eft::fast_pos(F, a, b, s, ra, rb, rs, p.left, { rw(-p.right); ba }, h),
         Inr(p) => {
-            let u := int_neg(a);
-            let v := int_neg(b);
-            let z := int_neg(s);
-            let x := iadd(a, b);
-            let nn := le_neg(a, OfNat(0), ile_of_lt(a, OfNat(0), p.left));
-            let l := le_respects(b.abs(), v.abs(), a.abs(), u, abs_neg(b).symm, p.right, ba);
-            let n := Eft::bound_cast(F, int_neg(x), iadd(u, v), z, neg_add(a, b), Eft::flip_bounds(F, x, s, h));
+            let u := -a;
+            let v := -b;
+            let z := -s;
+            let x := a + b;
+            have nn: 0 <= u := by linarith(p.left);
+            have l: v.abs() <= u := { rw(abs_neg(b), -p.right); ba };
+            let n := Eft::bound_cast(F, -x, u + v, z, by ring, Eft::flip_bounds(F, x, s, h));
             Eft::unflip_diff(F, s, a, Eft::fast_pos(F, u, v, z, neg_exists(F, a, ra), neg_exists(F, b, rb), neg_exists(F, s, rs), nn, l, n))
         },
     }
@@ -2138,11 +2122,11 @@ theorem Eft::abs_grid(F: Format, a: Int): Rat::Same(fgrid(F, a).abs(), fgrid(F, 
         Inl(p) =>
             same_trans(x.abs(), x, y, rabs_of_nonneg(x, le_of_same_of_le(rzero(), z, x, same_sym(z, rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), a, p.left))), val_grid_congr(F, a, a.abs(), p.right)),
         Inr(p) => {
-            let m := int_neg(a);
+            let m := -a;
             let nx :=
-                le_of_le_of_same(x, z, rzero(), fgrid_le(F, a, OfNat(0), ile_of_lt(a, OfNat(0), p.left)), fgrid_zero(F));
+                le_of_le_of_same(x, z, rzero(), fgrid_le(F, a, OfNat(0), Order::le_of_lt::<Int>(p.left)), fgrid_zero(F));
             let e :=
-                same_trans(y, fgrid(F, m), rneg(x), val_grid_congr(F, a.abs(), m, p.right), drat_neg(Dyadic::mk(a, isub(qmin(F), OfNat(1)))));
+                same_trans(y, fgrid(F, m), rneg(x), val_grid_congr(F, a.abs(), m, p.right), drat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))));
             same_trans(x.abs(), rneg(x), y, abs_of_nonpos(x, nx), same_sym(y, rneg(x), e))
         },
     }
@@ -2168,7 +2152,7 @@ theorem fast_two_sum_rep(
     let y := fval(F, b);
     let l :=
         le_of_grid_le(F, B.abs(), A.abs(), rle_respects(y.abs(), fgrid(F, B.abs()), x.abs(), fgrid(F, A.abs()), Eft::abs_val_grid(F, b), Eft::abs_val_grid(F, a), le));
-    let h := Eft::bounds_of_near(F, iadd(A, B), radd(x, y), s, Eft::sum_grid(F, a, b), near);
+    let h := Eft::bounds_of_near(F, A + B, radd(x, y), s, Eft::sum_grid(F, a, b), near);
     Eft::diff_rep(F, s, a, fast_two_sum_H(F, A, B, Finite::half_grid(F, s), Eft::H_self(F, a), Eft::H_self(F, b), Eft::H_self(F, s), l, h))
 }
 

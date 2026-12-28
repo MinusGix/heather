@@ -29,11 +29,11 @@ theorem mode_conj_involutive(m: Mode): mode_conj(mode_conj(m)) = m {
 }
 
 // Half of the least quantum is the common unit of all midpoint comparisons.
-fn fgrid(F: Format, m: Int) → Rat { drat(Dyadic::mk(m, isub(qmin(F), OfNat(1)))) }
+fn fgrid(F: Format, m: Int) → Rat { drat(Dyadic::mk(m, qmin(F) - OfNat(1))) }
 
 fn finite_units(F: Format, x: Finite(F)) → ℕ { mul(x.mag, pow(2, x.bexp)) }
 
-fn Finite::half_grid(F: Format, x: Finite(F)) → Int { of_sign(x.neg, mul(finite_units(F, x), 2)) }
+fn Finite::half_grid(F: Format, x: Finite(F)) → Int { Int::of_sign(x.neg, mul(finite_units(F, x), 2)) }
 
 fn Round::Approx(F: Format, x: Rat, h: ℕ, st: Bool) → Sort {
     match st {
@@ -289,11 +289,11 @@ fn scale2_lost(m, u, dn: ℕ) → Bool { scale2_lost_at(m, u, dn, scale2(m, u, d
 fn fbinade_of(F: Format, m: ℕ, e: Int) → ℕ {
     match m {
         0 => 0,
-        _ + 1 => isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)).pos_part(),
+        _ + 1 => (((e + OfNat(m.width())) - OfNat(fprec(F))) - qmin(F)).pos_part(),
     }
 }
 
-fn shift_of(F: Format, m: ℕ, e: Int) → Int { isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, m, e)))) }
+fn shift_of(F: Format, m: ℕ, e: Int) → Int { e - ((qmin(F) - OfNat(1)) + OfNat(fbinade_of(F, m, e))) }
 
 fn count_of(F: Format, m: ℕ, e: Int) → ℕ { scale2(m, shift_of(F, m, e).pos_part(), shift_of(F, m, e).neg_part()) }
 
@@ -314,15 +314,15 @@ fn round_at(F: Format, mode: Mode, neg: Bool, m: ℕ, e: Int, sticky: Bool) → 
 
 // The half-quantum grid is already fine enough for every binade.
 // Share the count and sticky-bit implementation with round_at.
-fn round_h(F: Format, mode: Mode, h: ℕ, st: Bool) → Float(F) { round_mag(F, mode, h, isub(qmin(F), OfNat(1)), st) }
+fn round_h(F: Format, mode: Mode, h: ℕ, st: Bool) → Float(F) { round_mag(F, mode, h, qmin(F) - OfNat(1), st) }
 
 fn round_signed(F: Format, mode: Mode, neg: Bool, h: ℕ, st: Bool) → Float(F) {
-    round_at(F, mode, neg, h, isub(qmin(F), OfNat(1)), st)
+    round_at(F, mode, neg, h, qmin(F) - OfNat(1), st)
 }
 
-fn dy_up(F: Format, e: Int) → ℕ { isub(e, isub(qmin(F), OfNat(1))).pos_part() }
+fn dy_up(F: Format, e: Int) → ℕ { (e - (qmin(F) - OfNat(1))).pos_part() }
 
-fn dy_dn(F: Format, e: Int) → ℕ { isub(e, isub(qmin(F), OfNat(1))).neg_part() }
+fn dy_dn(F: Format, e: Int) → ℕ { (e - (qmin(F) - OfNat(1))).neg_part() }
 
 fn dy_h(F: Format, n: ℕ, e: Int) → ℕ { shr(mul(n, pow(2, dy_up(F, e))), dy_dn(F, e)) }
 
@@ -334,9 +334,9 @@ fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) {
     round_at(F, mode, dsign_or(d, false), d.mant.nat_abs(), d.exp, false)
 }
 
-fn rat_p(F: Format) → ℕ { pow(2, isub(qmin(F), OfNat(1)).pos_part()) }
+fn rat_p(F: Format) → ℕ { pow(2, (qmin(F) - OfNat(1)).pos_part()) }
 
-fn rat_q(F: Format) → ℕ { pow(2, isub(qmin(F), OfNat(1)).neg_part()) }
+fn rat_q(F: Format) → ℕ { pow(2, (qmin(F) - OfNat(1)).neg_part()) }
 
 fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(x.num.nat_abs(), rat_q(F)), mul(x.den(), rat_p(F))) }
 
@@ -375,25 +375,29 @@ fn IsNextDown(F: Format, f: Finite(F), o: Option<Finite(F)>) → Sort {
 }
 
 // Moving the significand to the common half-unit grid is exact.
-theorem eft_signed_scale(s: Bool, m, b: ℕ): dscale(of_sign(s, m), Succ(b)) = of_sign(s, mul(mul(m, pow(2, b)), 2)) {
+theorem eft_signed_scale(s: Bool, m, b: ℕ):
+    dscale(Int::of_sign(s, m), Succ(b)) = Int::of_sign(s, mul(mul(m, pow(2, b)), 2))
+{
     let v := mul(m, pow(2, Succ(b)));
     let w := mul(mul(m, pow(2, b)), 2);
     let h := mul_assoc(m, pow(2, b), 2).symm;
     match s {
         false => cong_of(OfNat, v, w, h),
-        true => mul_neg_l(OfNat(m), dpow(Succ(b))).trans(cong_of(Int::neg_of_nat, v, w, h)),
+        true => {
+            have goal: (-OfNat(m)) * OfNat(pow(2, Succ(b))) = -OfNat(w) := by ring(cong_of(OfNat, v, w, h));
+            goal
+        },
     }
 }
 
 theorem eft_succ(b: ℕ): Succ(b) = 1 + b { by omega }
 
-theorem grid_exponent(q: Int, b: ℕ): iadd(isub(q, OfNat(1)), OfNat(Succ(b))) = iadd(q, OfNat(b)) {
-    let e := isub(q, OfNat(1));
-    cong_fn(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))).trans(Eq::trans(iadd_assoc(e, OfNat(1), OfNat(b)), cong_fn(λ (z: Int) => iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
+theorem grid_exponent(q: Int, b: ℕ): (q - OfNat(1)) + OfNat(Succ(b)) = q + OfNat(b) {
+    by ring(cong_of(OfNat, Succ(b), 1 + b, eft_succ(b)))
 }
 
 theorem val_of_H(F: Format, f: Finite(F), D: Int, e: Finite::half_grid(F, f) = D): Rat::Same(fval(F, f), fgrid(F, D)) {
-    let a := isub(qmin(F), OfNat(1));
+    let a := qmin(F) - OfNat(1);
     let m := fsigned(F, f);
     let b := f.bexp;
     let h := eft_signed_scale(f.neg, f.mag, b).trans(e);
@@ -406,27 +410,27 @@ theorem eft_val_grid(F: Format, f: Finite(F)): Rat::Same(fval(F, f), fgrid(F, Fi
 }
 
 // Order and addition can be checked on the half-unit coordinates.
-theorem fgrid_le(F: Format, a, b: Int, h: Int::Le(a, b)): Rat::Le(fgrid(F, a), fgrid(F, b)) {
-    dle_of_mant_le(a, b, isub(qmin(F), OfNat(1)), h)
+theorem fgrid_le(F: Format, a, b: Int, h: a <= b): Rat::Le(fgrid(F, a), fgrid(F, b)) {
+    dle_of_mant_le(a, b, qmin(F) - OfNat(1), h)
 }
 
-theorem fgrid_lt(F: Format, a, b: Int, h: Int::Lt(a, b)): Rat::Lt(fgrid(F, a), fgrid(F, b)) {
-    dlt_of_mant_lt(a, b, isub(qmin(F), OfNat(1)), h)
+theorem fgrid_lt(F: Format, a, b: Int, h: a < b): Rat::Lt(fgrid(F, a), fgrid(F, b)) {
+    dlt_of_mant_lt(a, b, qmin(F) - OfNat(1), h)
 }
 
-theorem le_of_grid_le(F: Format, a, b: Int, h: Rat::Le(fgrid(F, a), fgrid(F, b))): Int::Le(a, b) {
-    dmant_le_of_le(a, b, isub(qmin(F), OfNat(1)), h)
+theorem le_of_grid_le(F: Format, a, b: Int, h: Rat::Le(fgrid(F, a), fgrid(F, b))): a <= b {
+    dmant_le_of_le(a, b, qmin(F) - OfNat(1), h)
 }
 
-theorem lt_of_grid_lt(F: Format, a, b: Int, h: Rat::Lt(fgrid(F, a), fgrid(F, b))): Int::Lt(a, b) {
-    dmant_lt_of_lt(a, b, isub(qmin(F), OfNat(1)), h)
+theorem lt_of_grid_lt(F: Format, a, b: Int, h: Rat::Lt(fgrid(F, a), fgrid(F, b))): a < b {
+    dmant_lt_of_lt(a, b, qmin(F) - OfNat(1), h)
 }
 
-theorem fgrid_add(F: Format, a, b: Int): Rat::Same(fgrid(F, iadd(a, b)), radd(fgrid(F, a), fgrid(F, b))) {
-    drat_add_exp(a, b, isub(qmin(F), OfNat(1)))
+theorem fgrid_add(F: Format, a, b: Int): Rat::Same(fgrid(F, a + b), radd(fgrid(F, a), fgrid(F, b))) {
+    drat_add_exp(a, b, qmin(F) - OfNat(1))
 }
 
-theorem fgrid_zero(F: Format): Rat::Same(fgrid(F, OfNat(0)), rzero()) { dzero_mant(isub(qmin(F), OfNat(1))) }
+theorem fgrid_zero(F: Format): Rat::Same(fgrid(F, OfNat(0)), rzero()) { dzero_mant(qmin(F) - OfNat(1)) }
 
 theorem fzero_val(F: Format, n: Bool): Rat::Same(fval(F, fzero(F, n)), rzero()) { fzero_dyadic(F, n) }
 
@@ -553,27 +557,29 @@ theorem nearest_away_self(F: Format, f: Finite(F)): Round::NearestAway(F, fval(F
 
 theorem le_of_H_le(
     F: Format, f, g: Finite(F),
-    h: Int::Le(Finite::half_grid(F, f), Finite::half_grid(F, g)),
+    h: Finite::half_grid(F, f) <= Finite::half_grid(F, g),
 ): Finite::Le(F, f, g) {
     le_of_same_of_le(fval(F, f), fgrid(F, Finite::half_grid(F, f)), fval(F, g), eft_val_grid(F, f), le_of_same_r(fgrid(F, Finite::half_grid(F, f)), fgrid(F, Finite::half_grid(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_le(F, Finite::half_grid(F, f), Finite::half_grid(F, g), h)))
 }
 
-theorem half_grid_le_of_le(F: Format, f, g: Finite(F), h: Finite::Le(F, f, g)):
-    Int::Le(Finite::half_grid(F, f), Finite::half_grid(F, g))
-{
+theorem half_grid_le_of_le(
+    F: Format, f, g: Finite(F),
+    h: Finite::Le(F, f, g),
+): Finite::half_grid(F, f) <= Finite::half_grid(F, g) {
     le_of_grid_le(F, Finite::half_grid(F, f), Finite::half_grid(F, g), rle_respects(fval(F, f), fgrid(F, Finite::half_grid(F, f)), fval(F, g), fgrid(F, Finite::half_grid(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h))
 }
 
 theorem lt_of_H_lt(
     F: Format, f, g: Finite(F),
-    h: Int::Lt(Finite::half_grid(F, f), Finite::half_grid(F, g)),
+    h: Finite::half_grid(F, f) < Finite::half_grid(F, g),
 ): Finite::Lt(F, f, g) {
     lt_of_same_l(fval(F, f), fgrid(F, Finite::half_grid(F, f)), fval(F, g), eft_val_grid(F, f), lt_of_same_r(fgrid(F, Finite::half_grid(F, f)), fgrid(F, Finite::half_grid(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_lt(F, Finite::half_grid(F, f), Finite::half_grid(F, g), h)))
 }
 
-theorem half_grid_lt_of_lt(F: Format, f, g: Finite(F), h: Finite::Lt(F, f, g)):
-    Int::Lt(Finite::half_grid(F, f), Finite::half_grid(F, g))
-{
+theorem half_grid_lt_of_lt(
+    F: Format, f, g: Finite(F),
+    h: Finite::Lt(F, f, g),
+): Finite::half_grid(F, f) < Finite::half_grid(F, g) {
     lt_of_grid_lt(F, Finite::half_grid(F, f), Finite::half_grid(F, g), rlt_respects(fval(F, f), fgrid(F, Finite::half_grid(F, f)), fval(F, g), fgrid(F, Finite::half_grid(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h))
 }
 
@@ -612,17 +618,21 @@ theorem units_le_max(F: Format, f: Finite(F)): finite_units(F, f) <= finite_unit
     }
 }
 
-theorem fsigned_le(s: Bool, n: ℕ): Int::Le(of_sign(s, n), OfNat(n)) {
+theorem fsigned_le(s: Bool, n: ℕ): Int::of_sign(s, n) <= OfNat(n) {
     match s {
-        false => ile_refl(OfNat(n)),
-        true => ile_trans(Int::neg_of_nat(n), OfNat(0), OfNat(n), neg_of_nat_le_zero(n), zero_le_of_nat(n)),
+        false => Int::ordered_ring.le_refl(OfNat(n)),
+        true => {
+            have goal: -OfNat(n) <= OfNat(n) := by linarith(neg_of_nat_le_zero(n), zero_le_of_nat(n));
+            goal
+        },
     }
 }
 
-theorem half_grid_le_max(F: Format, f: Finite(F)):
-    Int::Le(Finite::half_grid(F, f), Finite::half_grid(F, max_finite(F)))
-{
-    ile_trans(Finite::half_grid(F, f), OfNat(mul(finite_units(F, f), 2)), Finite::half_grid(F, max_finite(F)), fsigned_le(f.neg, mul(finite_units(F, f), 2)), mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f)))
+theorem half_grid_le_max(F: Format, f: Finite(F)): Finite::half_grid(F, f) <= Finite::half_grid(F, max_finite(F)) {
+    have a := fsigned_le(f.neg, mul(finite_units(F, f), 2));
+    have b: OfNat(mul(finite_units(F, f), 2)) <= OfNat(mul(finite_units(F, max_finite(F)), 2)) :=
+        mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f));
+    by linarith
 }
 
 theorem fval_le_max(F: Format, f: Finite(F)): Finite::Le(F, f, max_finite(F)) {
@@ -633,12 +643,12 @@ theorem fmax_ovf(m, k: ℕ, hk: 0 < k): mul(mul(m, k), 2) < mul(Succ(m + m), k) 
     lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k), mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => mul(v, k), mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
 }
 
-theorem max_H_lt_ovf(F: Format): Int::Lt(Finite::half_grid(F, max_finite(F)), OfNat(ovf_h(F))) {
+theorem max_H_lt_ovf(F: Format): Finite::half_grid(F, max_finite(F)) < OfNat(ovf_h(F)) {
     fmax_ovf(max_mag(F), pow(2, F.span), pow_two_pos(F.span))
 }
 
 theorem lt_ovf(F: Format, f: Finite(F)): Rat::Lt(fval(F, f), ovf(F)) {
-    lt_of_same_l(fval(F, f), fgrid(F, Finite::half_grid(F, f)), ovf(F), eft_val_grid(F, f), fgrid_lt(F, Finite::half_grid(F, f), OfNat(ovf_h(F)), lt_of_le_of_lt(Finite::half_grid(F, f), Finite::half_grid(F, max_finite(F)), OfNat(ovf_h(F)), half_grid_le_max(F, f), max_H_lt_ovf(F))))
+    lt_of_same_l(fval(F, f), fgrid(F, Finite::half_grid(F, f)), ovf(F), eft_val_grid(F, f), fgrid_lt(F, Finite::half_grid(F, f), OfNat(ovf_h(F)), by linarith(half_grid_le_max(F, f), max_H_lt_ovf(F))))
 }
 
 theorem ovf_pos(F: Format): Positive(ovf(F)) {
@@ -670,11 +680,8 @@ theorem rounds_exact(F: Format, mode: Mode, f: Finite(F)): RoundsTo(F, mode, fva
 
 // Align the exact input and two consecutive grid points at a common
 // exponent. The shift remainder determines whether both bounds are strict.
-theorem grid_align_exp(e, g: Int): iadd(isub(g, OfNat(isub(e, g).neg_part())), OfNat(isub(e, g).pos_part())) = e {
-    let t := isub(e, g);
-    let p := OfNat(t.pos_part());
-    let n := OfNat(t.neg_part());
-    dswap(g, int_neg(n), p).trans(iadd_assoc(g, p, int_neg(n)).trans(Eq::trans(cong_fn(iadd(g), pos_sub_neg(t)), iadd_comm(g, t).trans(add_neg_cancel_l(e, g)))))
+theorem grid_align_exp(e, g: Int): (g - OfNat((e - g).neg_part())) + OfNat((e - g).pos_part()) = e {
+    by ring(pos_sub_neg(e - g))
 }
 
 theorem grid_bracket(
@@ -701,15 +708,15 @@ theorem dy_approx(
     F: Format, x: Rat, n: ℕ, e: Int,
     value: Rat::Same(drat(Dyadic::mk(OfNat(n), e)), x),
 ): Round::Approx(F, x, dy_h(F, n, e), dy_st(F, n, e)) {
-    let g := isub(qmin(F), OfNat(1));
+    let g := qmin(F) - OfNat(1);
     let u := dy_up(F, e);
     let d := dy_dn(F, e);
-    let k := isub(g, OfNat(d));
+    let k := g - OfNat(d);
     let m := mul(n, pow(2, u));
     let h := dy_h(F, n, e);
     let a := mul(h, pow(2, d));
     let b := mul(Succ(h), pow(2, d));
-    let at := add_neg_cancel_l(g, OfNat(d));
+    have at: k + OfNat(d) = g := by ring;
     grid_bracket(F, x, h, a, m, b, k, dalign_at(OfNat(h), k, d, g, at), same_trans(drat(Dyadic::mk(OfNat(m), k)), drat(Dyadic::mk(OfNat(n), e)), x, dalign_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value), dalign_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
 }
 

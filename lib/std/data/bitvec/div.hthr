@@ -184,8 +184,8 @@ theorem sign_fit_diff(x, p, z: ℕ, e: z = 0, l: 0 < x, h: x < p): mod(bv_diff(z
     cong_fn(λ (v: ℕ) => mod(bv_diff(v, p, x), p), e).trans(mod_of_lt(sub(p, x), p, bv_difference_limit(x, p, l, h)))
 }
 
-theorem sign_abs_cast(a: Int, s: Bool, x: ℕ, e: a = of_sign(s, x)): a.nat_abs() = x {
-    map_eq(Int::nat_abs, a, of_sign(s, x), e).trans(nat_abs_of_sign(s, x))
+theorem sign_abs_cast(a: Int, s: Bool, x: ℕ, e: a = Int::of_sign(s, x)): a.nat_abs() = x {
+    map_eq(Int::nat_abs, a, Int::of_sign(s, x), e).trans(nat_abs_of_sign(s, x))
 }
 
 namespace BitVec {
@@ -219,12 +219,12 @@ namespace BitVec {
         map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x.neg(), magnitude_large(k, x, p)).trans(neg_to_nat(x, le_trans(1, bv_limit(k), x.to_nat(), pow_two_pos(k), p)))
     }
 
-    theorem to_int_of_sign(k: ℕ, x: BitVec(Succ(k))): x.to_int() = of_sign(x.sign_bit(), x.magnitude().to_nat()) {
+    theorem to_int_of_sign(k: ℕ, x: BitVec(Succ(k))): x.to_int() = Int::of_sign(x.sign_bit(), x.magnitude().to_nat()) {
         match lt_or_ge(x.to_nat(), bv_limit(k)) {
             Inl(p) =>
-                Eq::trans(to_int_small(k, x, p), cong_args(of_sign, sign_bit_small(k, x, p), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x, magnitude_small(k, x, p)))),
+                Eq::trans(to_int_small(k, x, p), cong_args(Int::of_sign, sign_bit_small(k, x, p), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x, magnitude_small(k, x, p)))),
             Inr(p) =>
-                Eq::trans(to_int_large(k, x, p), cong_args(of_sign, sign_bit_large(k, x, p), magnitude_high(k, x, p))),
+                Eq::trans(to_int_large(k, x, p), cong_args(Int::of_sign, sign_bit_large(k, x, p), magnitude_high(k, x, p))),
         }
     }
 
@@ -290,7 +290,7 @@ namespace BitVec {
     }
 
     theorem to_int_negate_when(k: ℕ, s: Bool, x: BitVec(Succ(k))):
-        SignedMagnitude(s, x.to_nat(), bv_limit(k)) → select(s, x.neg(), x).to_int() = of_sign(s, x.to_nat())
+        SignedMagnitude(s, x.to_nat(), bv_limit(k)) → select(s, x.neg(), x).to_int() = Int::of_sign(s, x.to_nat())
     {
         match s {
             true => λ h => to_int_neg_le(k, x, h.left),
@@ -299,7 +299,7 @@ namespace BitVec {
     }
 
     theorem srem_to_int(k: ℕ, a, d: BitVec(Succ(k))):
-        a.srem(d).to_int() = of_sign(a.sign_bit(), a.magnitude().urem(d.magnitude()).to_nat())
+        a.srem(d).to_int() = Int::of_sign(a.sign_bit(), a.magnitude().urem(d.magnitude()).to_nat())
     {
         to_int_negate_when(k, a.sign_bit(), a.magnitude().urem(d.magnitude()), sign_fit_smaller(a.sign_bit(), a.magnitude().to_nat(), a.magnitude().urem(d.magnitude()).to_nat(), bv_limit(k), magnitude_fits(k, a), to_nat_urem_le(a.magnitude(), d.magnitude())))
     }
@@ -331,7 +331,7 @@ theorem sign_quot_small(
     fit: SignedMagnitude(sa, a, h),
     sp: Spec(a, d, DivMod::mk(q, r)),
     pd: 0 < d, ph: 0 < h,
-    away: of_sign(sa, a) = Int::neg_of_nat(h) ∧ of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
+    away: Int::of_sign(sa, a) = Int::neg_of_nat(h) ∧ Int::of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
     e: sa.xor(sd) = false,
 ): q < h {
     lt_of_not_le(q, h, λ (g: h <= q) => {
@@ -341,7 +341,7 @@ theorem sign_quot_small(
         let neg := sign_is_negative(sa, a, h, fit, ha);
         let negd := Bool::xor_false_value(sa, sd, e).symm.trans(neg);
         let unit := le_antisym(d, 1, divisor_le_one(a, d, q, r, sp, aq, lt_of_lt_of_le(0, h, q, ph, g)), pd);
-        away(⟨cong_args(of_sign, neg, ah), cong_args(of_sign, negd, unit)⟩)
+        away(⟨cong_args(Int::of_sign, neg, ah), cong_args(Int::of_sign, negd, unit)⟩)
     })
 }
 
@@ -350,31 +350,22 @@ theorem sign_quot_fit(
     fit: SignedMagnitude(sa, a, h),
     sp: Spec(a, d, DivMod::mk(q, r)),
     pd: 0 < d, ph: 0 < h,
-    away: of_sign(sa, a) = Int::neg_of_nat(h) ∧ of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
+    away: Int::of_sign(sa, a) = Int::neg_of_nat(h) ∧ Int::of_sign(sd, d) = Int::neg_of_nat(1) → Empty,
 ): SignedMagnitude(sa.xor(sd), q, h) {
     ⟨le_trans(q, a, h, quot_le(a, d, q, r, sp, pd), fit.left), sign_quot_small(sa, sd, a, d, q, r, h, fit, sp, pd, ph, away)⟩
-}
-
-theorem word_xor_sign(a, b: Bool): a.xor(b) = sign_xor(a, b) {
-    match a {
-        false => Refl(),
-        true => match b {
-            false => Refl(),
-            true => Refl(),
-        },
-    }
 }
 
 theorem sign_reconstruct(
     sa, sd: Bool, a, d, q, r: ℕ,
     h: mul(q, d) + r = a,
     x, y, z, t: Int,
-    ea: x = of_sign(sa, a),
-    ed: y = of_sign(sd, d),
-    eq: z = of_sign(sa.xor(sd), q),
-    er: t = of_sign(sa, r),
-): x = iadd(imul(z, y), t) {
-    ea.trans(of_sign_mul_add(sa, sd, q, d, r, a, h).trans(cong_args(iadd, cong_args(imul, eq.trans(map_eq(λ (s: Bool) => of_sign(s, q), sa.xor(sd), sign_xor(sa, sd), word_xor_sign(sa, sd))), ed), er).symm))
+    ea: x = Int::of_sign(sa, a),
+    ed: y = Int::of_sign(sd, d),
+    eq: z = Int::of_sign(sa.xor(sd), q),
+    er: t = Int::of_sign(sa, r),
+): x = z * y + t {
+    rw(ea, ed, eq, er);
+    of_sign_mul_add(sa, sd, q, d, r, a, h)
 }
 
 namespace BitVec {
@@ -391,7 +382,7 @@ namespace BitVec {
     }
 
     theorem sdiv_to_int(k: ℕ, a, d: BitVec(Succ(k)), nz: d = zero → Empty, away: NoSignedOverflow(k, a, d)):
-        a.sdiv(d).to_int() = of_sign(a.sign_bit().xor(d.sign_bit()), a.magnitude().udiv(d.magnitude()).to_nat())
+        a.sdiv(d).to_int() = Int::of_sign(a.sign_bit().xor(d.sign_bit()), a.magnitude().udiv(d.magnitude()).to_nat())
     {
         to_int_negate_when(k, a.sign_bit().xor(d.sign_bit()), a.magnitude().udiv(d.magnitude()), sdiv_fits(k, a, d, nz, away))
     }
@@ -400,7 +391,7 @@ namespace BitVec {
         k: ℕ, a, d: BitVec(Succ(k)),
         nz: d = zero → Empty,
         away: NoSignedOverflow(k, a, d),
-    ): a.to_int() = iadd(imul(a.sdiv(d).to_int(), d.to_int()), a.srem(d).to_int()) {
+    ): a.to_int() = a.sdiv(d).to_int() * d.to_int() + a.srem(d).to_int() {
         let ma := a.magnitude();
         let md := d.magnitude();
         sign_reconstruct(a.sign_bit(), d.sign_bit(), ma.to_nat(), md.to_nat(), ma.udiv(md).to_nat(), ma.urem(md).to_nat(), udivrem_spec(ma, md).left, a.to_int(), d.to_int(), a.sdiv(d).to_int(), a.srem(d).to_int(), to_int_of_sign(k, a), to_int_of_sign(k, d), sdiv_to_int(k, a, d, nz, away), srem_to_int(k, a, d))
@@ -408,36 +399,38 @@ namespace BitVec {
 }
 
 namespace BitVec {
-    theorem srem_nonneg(
-        k: ℕ, a, d: BitVec(Succ(k)),
-        h: Int::Le(OfNat(0), a.to_int()),
-    ): Int::Le(OfNat(0), a.srem(d).to_int()) {
+    theorem srem_nonneg(k: ℕ, a, d: BitVec(Succ(k)), h: 0 <= a.to_int()): 0 <= a.srem(d).to_int() {
         let r := a.magnitude().urem(d.magnitude()).to_nat();
         match lt_or_ge(a.to_nat(), bv_limit(k)) {
             Inl(p) => {
                 let e :=
-                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => of_sign(b, r), a.sign_bit(), false, sign_bit_small(k, a, p)));
-                J(λ (z: Int, g: OfNat(r) = z) => Int::Le(OfNat(0), z), zero_le_of_nat(r), e.symm)
+                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => Int::of_sign(b, r), a.sign_bit(), false, sign_bit_small(k, a, p)));
+                rw(e);
+                zero_le_of_nat(r)
             },
             Inr(p) => {
                 let t := bv_magnitude(a.to_nat(), bv_limit(Succ(k)));
-                false_elim(not_lt_of_ge(OfNat(0), Int::neg_of_nat(t), J(λ (z: Int, g: a.to_int() = z) => Int::Le(OfNat(0), z), h, to_int_large(k, a, p)), neg_of_nat_lt_zero(t, bv_difference_pos(a.to_nat(), bv_limit(Succ(k)), to_nat_lt_pow(a)))))
+                rw(to_int_large(k, a, p)) in h;
+                have lt: Int::neg_of_nat(t) < 0 :=
+                    neg_of_nat_lt_zero(t, bv_difference_pos(a.to_nat(), bv_limit(Succ(k)), to_nat_lt_pow(a)));
+                false_elim(by linarith)
             },
         }
     }
 
-    theorem srem_nonpos(
-        k: ℕ, a, d: BitVec(Succ(k)),
-        h: Int::Lt(a.to_int(), OfNat(0)),
-    ): Int::Le(a.srem(d).to_int(), OfNat(0)) {
+    theorem srem_nonpos(k: ℕ, a, d: BitVec(Succ(k)), h: a.to_int() < 0): a.srem(d).to_int() <= 0 {
         let r := a.magnitude().urem(d.magnitude()).to_nat();
         match lt_or_ge(a.to_nat(), bv_limit(k)) {
-            Inl(p) =>
-                false_elim(not_lt_of_ge(OfNat(0), OfNat(a.to_nat()), zero_le_of_nat(a.to_nat()), J(λ (z: Int, g: a.to_int() = z) => Int::Lt(z, OfNat(0)), h, to_int_small(k, a, p)))),
+            Inl(p) => {
+                rw(to_int_small(k, a, p)) in h;
+                have ge: 0 <= OfNat(a.to_nat()) := zero_le_of_nat(a.to_nat());
+                false_elim(by linarith)
+            },
             Inr(p) => {
                 let e :=
-                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => of_sign(b, r), a.sign_bit(), true, sign_bit_large(k, a, p)));
-                J(λ (z: Int, g: Int::neg_of_nat(r) = z) => Int::Le(z, OfNat(0)), neg_of_nat_le_zero(r), e.symm)
+                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => Int::of_sign(b, r), a.sign_bit(), true, sign_bit_large(k, a, p)));
+                rw(e);
+                neg_of_nat_le_zero(r)
             },
         }
     }

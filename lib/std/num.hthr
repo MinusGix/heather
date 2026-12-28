@@ -8,14 +8,14 @@ fn nat_product() → Bool { same(mul(7, 6), 42) }
 
 fn nat_root() → Bool { same(isqrt(9), 3) }
 
-fn int_product() → Bool { isame(iadd(imul(NegSucc(3), OfNat(5)), OfNat(7)), NegSucc(12)) }
+fn int_product() → Bool { Int::eq_bool(NegSucc(3) * OfNat(5) + OfNat(7), NegSucc(12)) }
 
-fn int_remainder() → Bool { isame(imod(NegSucc(4), OfNat(3)), OfNat(1)) }
+fn int_remainder() → Bool { Int::eq_bool(NegSucc(4) % OfNat(3), OfNat(1)) }
 
 fn bounded_sum() → Bool { same(add_checked(id_nat, all_nat, arithmetic_nat(), 8, 5, Squash::mk(Triv)), 13) }
 
 fn bounded_clamp() → Bool {
-    isame(clamp(id_int, all_int, arithmetic_int(), NegSucc(6), NegSucc(2), OfNat(4)), NegSucc(2))
+    Int::eq_bool(clamp(id_int, all_int, arithmetic_int(), NegSucc(6), NegSucc(2), OfNat(4)), NegSucc(2))
 }
 
 fn rational_sum() → Bool { same_bool(radd(inv_succ(1), inv_succ(2)), Rat::mk(OfNat(5), 5)) }

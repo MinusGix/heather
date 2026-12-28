@@ -66,8 +66,8 @@ namespace Sign {
         match z {
             finite(false, _) => Sign::saturate(m, OfNat(pow(2, m)), sign),
             infinity(false) => Sign::saturate(m, OfNat(pow(2, m)), sign),
-            finite(true, _) => Sign::saturate(m, int_neg(OfNat(pow(2, m))), sign),
-            infinity(true) => Sign::saturate(m, int_neg(OfNat(pow(2, m))), sign),
+            finite(true, _) => Sign::saturate(m, Int::neg(OfNat(pow(2, m))), sign),
+            infinity(true) => Sign::saturate(m, Int::neg(OfNat(pow(2, m))), sign),
             nan(_) => bv(0, m),
         }
     }

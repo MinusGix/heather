@@ -63,7 +63,7 @@ theorem unit_minus(u, q: Rat): Rat::Same(rmul(rsub(rone(), u), q), rsub(q, rmul(
 theorem twice_factor(a: Rat): Rat::Same(radd(a, a), rmul(Rat::of_int(OfNat(2)), a)) {
     calc {
         Rat::Same(radd(a, a), rmul(radd(rone(), rone()), a)) := by ring,
-        Rat::Same(_, rmul(Rat::of_int(iadd(OfNat(1), OfNat(1))), a)) :=
+        Rat::Same(_, rmul(Rat::of_int(OfNat(1) + OfNat(1)), a)) :=
             mul_same_r(_, _, a, same_sym(_, _, of_int_add(OfNat(1), OfNat(1)))),
     }
 }
@@ -181,10 +181,10 @@ theorem strict_double(x, y: Rat, h: Rat::Lt(radd(x, x), radd(y, y))): Rat::Lt(x,
 }
 
 // Absolute value and triangle estimates.
-theorem rle_abs(x: Rat): Rat::Le(x, x.abs()) { imul_le_mono_r(x.num, x.num.abs(), rd(x), le_abs(x.num), rd_nonneg(x)) }
+theorem rle_abs(x: Rat): Rat::Le(x, x.abs()) { OrderedRing::mul_le::<Int>(le_abs(x.num), rd_nonneg(x)) }
 
 theorem rneg_le_abs(x: Rat): Rat::Le(rneg(x), x.abs()) {
-    imul_le_mono_r(int_neg(x.num), x.num.abs(), rd(x), neg_le_abs(x.num), rd_nonneg(x))
+    OrderedRing::mul_le::<Int>(neg_le_abs(x.num), rd_nonneg(x))
 }
 
 theorem rabs_of_nonneg(x: Rat, h: NonNeg(x)): Rat::Same(x.abs(), x) {
@@ -610,7 +610,7 @@ theorem npow_add(x: Rat, m, n: ℕ): Rat::Same(npow(x, m + n), rmul(npow(x, m), 
         0 =>
             J(λ (k: ℕ, e: m = k) => Rat::Same(npow(x, k), rmul(npow(x, m), rone())), same_sym(rmul(npow(x, m), rone()), npow(x, m), rmul_one(npow(x, m))), plus_zero_right(m).symm),
         j + 1 with (ih) =>
-            J(λ (k: ℕ, e: Succ(m + j) = k) => Rat::Same(npow(x, k), rmul(npow(x, m), npow(x, Succ(j)))), same_trans(npow(x, Succ(m + j)), rmul(rmul(npow(x, m), npow(x, j)), x), rmul(npow(x, m), npow(x, Succ(j))), mul_same_r(npow(x, m + j), rmul(npow(x, m), npow(x, j)), x, ih), rmul_assoc(npow(x, m), npow(x, j), x)), plus_succ(m, j).symm),
+            J(λ (k: ℕ, e: Succ(m + j) = k) => Rat::Same(npow(x, k), rmul(npow(x, m), npow(x, Succ(j)))), same_trans(npow(x, Succ(m + j)), rmul(rmul(npow(x, m), npow(x, j)), x), rmul(npow(x, m), npow(x, Succ(j))), mul_same_r(npow(x, m + j), rmul(npow(x, m), npow(x, j)), x, ih), rmul_assoc(npow(x, m), npow(x, j), x)), (by omega: m + Succ(j) = Succ(m + j)).symm),
     }
 }
 
@@ -872,18 +872,21 @@ theorem div_mul_div(a, b, c, d: Rat, h: Apart(b, rzero()), g: Apart(d, rzero()))
     }
 }
 
-theorem num_pos_of_same(x, y: Rat, h: Rat::Same(x, y), p: Int::Lt(OfNat(0), x.num)): Int::Lt(OfNat(0), y.num) {
+theorem num_pos_of_same(x, y: Rat, h: Rat::Same(x, y), p: 0 < x.num): 0 < y.num {
     num_pos(y, rlt_respects(rzero(), rzero(), x, y, Refl(), h, positive_num(x, p)))
 }
 
-theorem num_neg_of_same(x, y: Rat, h: Rat::Same(x, y), p: Int::Lt(x.num, OfNat(0))): Int::Lt(y.num, OfNat(0)) {
-    num_neg(y, rlt_respects(x, y, rzero(), rzero(), h, Refl(), lt_respects(x.num, cross(x, rzero()), OfNat(0), OfNat(0), mul_one(x.num).symm, Refl(), p)))
+theorem num_neg_of_same(x, y: Rat, h: Rat::Same(x, y), p: x.num < 0): y.num < 0 {
+    have neg: x.num * 1 < 0 * rd(x) := by linarith;
+    num_neg(y, rlt_respects(x, y, rzero(), rzero(), h, Refl(), neg))
 }
 
 // The zero case needs no choice of an apartness witness.
 theorem recip_zero(a: Int, d: ℕ, h: Rat::Same(Rat::mk(a, d), rzero())): Rat::Same(recip_parts(a, d), rzero()) {
-    let e: a = OfNat(0) := Eq::trans(mul_one(a), h);
-    J(λ (v: Int, p: OfNat(0) = v) => Rat::Same(recip_parts(v, d), rzero()), same_refl(rzero()), e.symm)
+    have ha: a * 1 = 0 * OfNat(Succ(d)) := h;
+    have e: a = 0 := by ring(ha);
+    rw(e);
+    same_refl(rzero())
 }
 
 theorem recip_parts_respects(
@@ -904,24 +907,24 @@ theorem recip_respects(x, y: Rat, h: Rat::Same(x, y)): Rat::Same(x.recip(), y.re
     recip_parts_respects(x.num, x.denominator_index, y.num, y.denominator_index, h)
 }
 
-theorem recip_parts_nonneg(a: Int, d: ℕ): Int::Le(OfNat(0), a) → NonNeg(recip_parts(a, d)) {
+theorem recip_parts_nonneg(a: Int, d: ℕ): 0 <= a → NonNeg(recip_parts(a, d)) {
     match a {
         OfNat(n) => match n {
-            0 => λ (h: 0 <= 0) => rle_refl(rzero()),
-            k + 1 => λ (h: 0 <= Succ(k)) => nonneg(mul(Succ(d), 1)),
+            0 => λ (_: (0: ℕ) <= 0) => rle_refl(rzero()),
+            k + 1 => λ (_: 0 <= Succ(k)) => nonneg(mul(Succ(d), 1)),
         },
         NegSucc(k) => λ (h: Empty) => ElimEmpty(λ (e: Empty) => NonNeg(Rat::mk(NegSucc(d), k)), h),
     }
 }
 
-theorem recip_parts_nonpos(a: Int, d: ℕ): Int::Le(a, OfNat(0)) → Rat::Le(recip_parts(a, d), rzero()) {
+theorem recip_parts_nonpos(a: Int, d: ℕ): a <= 0 → Rat::Le(recip_parts(a, d), rzero()) {
     match a {
         OfNat(n) => match n {
-            0 => λ (h: 0 <= 0) => rle_refl(rzero()),
+            0 => λ (_: (0: ℕ) <= 0) => rle_refl(rzero()),
             k + 1 =>
                 λ (h: Succ(k) <= 0) => ElimEmpty(λ (e: Empty) => Rat::Le(Rat::mk(OfNat(Succ(d)), k), rzero()), nat_succ_not_le_zero(k, h)),
         },
-        NegSucc(k) => λ (h: Unit) => neg_le(rzero(), Rat::mk(OfNat(Succ(d)), k), nonneg(mul(Succ(d), 1))),
+        NegSucc(k) => λ (_: Unit) => neg_le(rzero(), Rat::mk(OfNat(Succ(d)), k), nonneg(mul(Succ(d), 1))),
     }
 }
 
@@ -930,10 +933,11 @@ theorem recip_nonneg(x: Rat, h: NonNeg(x)): NonNeg(x.recip()) {
 }
 
 theorem recip_nonpos(x: Rat, h: Rat::Le(x, rzero())): Rat::Le(x.recip(), rzero()) {
-    recip_parts_nonpos(x.num, x.denominator_index, le_respects(cross(x, rzero()), x.num, OfNat(0), OfNat(0), mul_one(x.num), Refl(), h))
+    have le: x.num * 1 <= 0 * rd(x) := h;
+    recip_parts_nonpos(x.num, x.denominator_index, by linarith)
 }
 
-theorem recip_odd(a: Int, d: ℕ): Rat::Same(recip_parts(int_neg(a), d), rneg(recip_parts(a, d))) {
+theorem recip_odd(a: Int, d: ℕ): Rat::Same(recip_parts(-a, d), rneg(recip_parts(a, d))) {
     match a {
         OfNat(n) => match n {
             0 => Refl(),
@@ -1049,7 +1053,7 @@ theorem int_separation(n: Int, u: Rat, h: NonNeg(u)):
 {
     match n {
         OfNat(m) => match m {
-            0 => Inl(isame_refl(OfNat(0))),
+            0 => Inl(Refl()),
             k + 1 =>
                 Inr(Inl(le_of_same_of_le(u, rmul(rone(), u), rmul(Rat::of_int(OfNat(Succ(k))), u), same_sym(rmul(rone(), u), u, rone_mul(u)), rmul_le_mono_r(rone(), Rat::of_int(OfNat(Succ(k))), u, of_int_le(OfNat(1), OfNat(Succ(k)), nat_lift_le(0, k, nonneg(k))), h)))),
         },

@@ -176,17 +176,17 @@ instance OrderBottom<ℕ> {
 }
 
 instance JoinSemilattice<Int> {
-    join := imax,
-    le_join_left := ile_max_l,
-    le_join_right := ile_max_r,
-    join_le := λ x y z h g => imax_le(x, y, z, h, g),
+    join := Int::max,
+    le_join_left := Int::le_max_l,
+    le_join_right := Int::le_max_r,
+    join_le := λ x y z h g => Int::max_le(x, y, z, h, g),
 }
 
 instance MeetSemilattice<Int> {
-    meet := imin,
-    meet_le_left := imin_le_l,
-    meet_le_right := imin_le_r,
-    le_meet := λ x y z h g => ile_min(x, y, z, h, g),
+    meet := Int::min,
+    meet_le_left := Int::min_le_l,
+    meet_le_right := Int::min_le_r,
+    le_meet := λ x y z h g => Int::le_min(x, y, z, h, g),
 }
 
 // What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.

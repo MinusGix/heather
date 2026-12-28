@@ -153,11 +153,11 @@ namespace BitVec {
     }
 
     fn signed_le_dec({ n: ℕ }, x, y: BitVec(n)) → x.signed_le(y) ∨ (x.signed_le(y) → Empty) {
-        ile_dec(x.to_int(), y.to_int())
+        Int::le_dec(x.to_int(), y.to_int())
     }
 
     fn signed_lt_dec({ n: ℕ }, x, y: BitVec(n)) → x.signed_lt(y) ∨ (x.signed_lt(y) → Empty) {
-        ile_dec(isucc(x.to_int()), y.to_int())
+        Int::le_dec(x.to_int().succ(), y.to_int())
     }
 
     fn iterate_increment({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) {

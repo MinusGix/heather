@@ -228,35 +228,35 @@ namespace BitVec {
         }
     }
 
-    theorem of_int_add(n: ℕ, a, b: Int): of_int(iadd(a, b), n := n) = add(of_int(a), of_int(b)) {
+    theorem of_int_add(n: ℕ, a, b: Int): of_int(a + b, n := n) = add(of_int(a), of_int(b)) {
         let f := Ring::of_int<BitVec(n)>;
         calc {
-            of_int(iadd(a, b)) = f(iadd(a, b)) := of_int_eq(n, iadd(a, b)),
+            of_int(a + b) = f(a + b) := of_int_eq(n, a + b),
             _ = f(a).add(f(b)) := Ring::of_int_add<BitVec(n)>(a, b),
             _ = add(of_int(a), of_int(b)) := cong_args(word_add(n), of_int_eq(n, a), of_int_eq(n, b)),
         }
     }
 
-    theorem of_int_mul(n: ℕ, a, b: Int): of_int(imul(a, b), n := n) = mul(of_int(a), of_int(b)) {
+    theorem of_int_mul(n: ℕ, a, b: Int): of_int(a * b, n := n) = mul(of_int(a), of_int(b)) {
         let f := Ring::of_int<BitVec(n)>;
         calc {
-            of_int(imul(a, b)) = f(imul(a, b)) := of_int_eq(n, imul(a, b)),
+            of_int(a * b) = f(a * b) := of_int_eq(n, a * b),
             _ = f(a).mul(f(b)) := Ring::of_int_mul<BitVec(n)>(a, b),
             _ = mul(of_int(a), of_int(b)) := cong_args(word_mul(n), of_int_eq(n, a), of_int_eq(n, b)),
         }
     }
 
-    theorem of_int_neg(n: ℕ, a: Int): of_int(int_neg(a), n := n) = neg(of_int(a)) {
-        let x := of_int(int_neg(a), n := n);
+    theorem of_int_neg(n: ℕ, a: Int): of_int(-a, n := n) = neg(of_int(a)) {
+        let x := of_int(-a, n := n);
         let y := of_int(a, n := n);
-        let z := iadd(int_neg(a), a);
-        eq_neg_of_add(x, y, Eq::trans(of_int_add(n, int_neg(a), a), map_eq(λ (v: Int) => of_int(v, n := n), z, OfNat(0), neg_add_self(a))))
+        let z := -a + a;
+        eq_neg_of_add(x, y, Eq::trans(of_int_add(n, -a, a), map_eq(λ (v: Int) => of_int(v, n := n), z, 0, by ring)))
     }
 
-    theorem of_int_sub(n: ℕ, a, b: Int): of_int(isub(a, b), n := n) = sub(of_int(a), of_int(b)) {
+    theorem of_int_sub(n: ℕ, a, b: Int): of_int(a - b, n := n) = sub(of_int(a), of_int(b)) {
         let x := of_int(a, n := n);
         let y := of_int(b, n := n);
-        of_int_add(n, a, int_neg(b)).trans(map_eq(word_add(n, x), of_int(int_neg(b)), y.neg(), of_int_neg(n, b)).trans(sub_eq_add_neg(x, y).symm))
+        of_int_add(n, a, -b).trans(map_eq(word_add(n, x), of_int(-b), y.neg(), of_int_neg(n, b)).trans(sub_eq_add_neg(x, y).symm))
     }
 }
 

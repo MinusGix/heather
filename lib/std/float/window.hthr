@@ -1,7 +1,7 @@
 import self::round::core;
 
 // Keep c + 1 consecutive binades, beginning j steps above emin.
-fn fwindow(F: Format, j, c: ℕ) → Format { F with { emin = iadd(F.emin, OfNat(j)), span = c } }
+fn fwindow(F: Format, j, c: ℕ) → Format { F with { emin = F.emin + OfNat(j), span = c } }
 
 fn flead(F: Format, b: ℕ, le: b <= F.span) → Finite(F) {
     Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), leb_complete(fhalf(F), fhalf(F), le_refl(fhalf(F)))), max_mag_bounds(F).left))
@@ -52,16 +52,12 @@ fn widen_float(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) �
     }
 }
 
-theorem Window::add_swap(a, b, c: Int): iadd(iadd(a, b), c) = iadd(iadd(a, c), b) {
-    iadd_assoc(a, b, c).trans(cong_fn(iadd(a), iadd_comm(b, c)).trans(iadd_assoc(a, c, b).symm))
-}
+theorem Window::add_swap(a, b, c: Int): (a + b) + c = (a + c) + b { by ring }
 
-theorem window_qmin(F: Format, j, c: ℕ): qmin(fwindow(F, j, c)) = iadd(qmin(F), OfNat(j)) {
-    Window::add_swap(F.emin, OfNat(j), int_neg(OfNat(F.frac)))
-}
+theorem window_qmin(F: Format, j, c: ℕ): qmin(fwindow(F, j, c)) = qmin(F) + OfNat(j) { by ring }
 
-theorem window_q(F: Format, j, c, b: ℕ): iadd(qmin(fwindow(F, j, c)), OfNat(b)) = iadd(qmin(F), OfNat(b + j)) {
-    cong_fn(λ (v: Int) => iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(Window::add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))))
+theorem window_q(F: Format, j, c, b: ℕ): qmin(fwindow(F, j, c)) + OfNat(b) = qmin(F) + OfNat(b + j) {
+    by ring(window_qmin(F, j, c))
 }
 
 theorem Window::same(m, e, k: Int, h: e = k): Rat::Same(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(m, k))) {
@@ -80,7 +76,7 @@ theorem Window::down_val(
     jb: j <= g.bexp,
     ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ): Rat::Same(fval(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fval(F, g)) {
-    Window::same(fsigned(F, g), fq(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(iadd(qmin(F)), cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
+    Window::same(fsigned(F, g), fq(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(λ (x: Int) => qmin(F) + x, cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
 }
 
 theorem lead_ok(F: Format, b: ℕ, p: b <= F.span): Truth(canonical(F, fhalf(F), b)) { flead(F, b, p).ok }
@@ -116,10 +112,9 @@ theorem units_lt_lead(
 }
 
 theorem Window::grid(F: Format, j, c: ℕ, n: Int): Rat::Same(fgrid(fwindow(F, j, c), n), fgrid(F, dscale(n, j))) {
-    let q := isub(qmin(F), OfNat(1));
-    let w := isub(qmin(fwindow(F, j, c)), OfNat(1));
-    let eq :=
-        Window::add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(cong_fn(λ (v: Int) => isub(v, OfNat(1)), window_qmin(F, j, c).symm));
+    let q := qmin(F) - OfNat(1);
+    let w := qmin(fwindow(F, j, c)) - OfNat(1);
+    have eq: q + OfNat(j) = w := by ring(window_qmin(F, j, c));
     same_sym(fgrid(F, dscale(n, j)), fgrid(fwindow(F, j, c), n), dalign_at(n, q, j, w, eq))
 }
 

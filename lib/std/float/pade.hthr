@@ -71,20 +71,20 @@ struct PadeInts {
 }
 
 fn PadeInts::step(r: PadeInts, u, v: Int, m: ℕ) → PadeInts {
-    let a := imul(OfNat(mul(4, m) + 6), v);
-    let b := imul(u, u);
-    PadeInts::mk(r.p1, r.q1, iadd(imul(a, r.p1), imul(b, r.p0)), iadd(imul(a, r.q1), imul(b, r.q0)))
+    let a := OfNat(mul(4, m) + 6) * v;
+    let b := u * u;
+    PadeInts::mk(r.p1, r.q1, a * r.p1 + b * r.p0, a * r.q1 + b * r.q0)
 }
 
 fn PadeInts::of(u, v: Int, n: ℕ) → PadeInts {
-    let t := imul(OfNat(2), v);
+    let t := OfNat(2) * v;
     match n {
-        0 => PadeInts::mk(OfNat(1), OfNat(1), iadd(t, u), isub(t, u)),
+        0 => PadeInts::mk(OfNat(1), OfNat(1), t + u, t - u),
         m + 1 with (ih) => ih.step(u, v, m),
     }
 }
 
-fn PadeInts::cas(r: PadeInts) → Int { isub(imul(r.p0, r.q1), imul(r.p1, r.q0)) }
+fn PadeInts::cas(r: PadeInts) → Int { r.p0 * r.q1 - r.p1 * r.q0 }
 
 fn Pade::tau(x, v: Rat, n: ℕ) → Rat { rmul(npow(v, n), Pade::sign(x, n)) }
 

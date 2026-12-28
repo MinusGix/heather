@@ -159,15 +159,15 @@ namespace BitVec {
 
     fn unsigned_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_nat() < b.to_nat() }
 
-    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Le(a.to_int(), b.to_int()) }
+    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_int() <= b.to_int() }
 
-    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Lt(a.to_int(), b.to_int()) }
+    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_int() < b.to_int() }
 
     fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.to_nat()), b.to_nat()) }
 
     fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(a.to_nat(), b.to_nat()) }
 
-    fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { ileb(isucc(a.to_int()), b.to_int()) }
+    fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Int::le_bool(a.to_int().succ(), b.to_int()) }
 
     fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { same(a.to_nat(), b.to_nat()) }
 

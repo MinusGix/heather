@@ -19,11 +19,11 @@ namespace NormNum {
 
     theorem nat_not_lt(n, m: ℕ, h: nat_ltb(n, m) = false): n < m → False { not_le_of_leb(1 + n, m, h) }
 
-    fn int_ltb(a, b: Int) → Bool { ileb(isucc(a), b) }
+    fn int_ltb(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }
 
-    theorem int_lt(a, b: Int, h: int_ltb(a, b)): Int::Lt(a, b) { ile_of_leb(isucc(a), b, h) }
+    theorem int_lt(a, b: Int, h: int_ltb(a, b)): a < b { Int::le_of_bool(a.succ(), b, h) }
 
-    theorem int_not_lt(a, b: Int, h: int_ltb(a, b) = false): Int::Lt(a, b) → False { inot_le_of_leb(isucc(a), b, h) }
+    theorem int_not_lt(a, b: Int, h: int_ltb(a, b) = false): a < b → False { Int::not_le_of_bool(a.succ(), b, h) }
 }
 
 // One alternative requires every verdict to have the requested value.
@@ -395,11 +395,11 @@ namespace NormNum {
 
     theorem nat_neg_example(): 5 < 5 → False { nat_not_lt(5, 5, false_eq) }
 
-    theorem int_example(): Int::Lt(iadd(NegSucc(2), OfNat(1)), OfNat(0)) {
-        int_lt(iadd(NegSucc(2), OfNat(1)), OfNat(0), true_eq)
+    theorem int_example(): NegSucc(2) + OfNat(1) < 0 {
+        int_lt(NegSucc(2) + OfNat(1), 0, true_eq)
     }
 
-    theorem int_neg_example(): Int::Lt(OfNat(0), NegSucc(0)) → False { int_not_lt(OfNat(0), NegSucc(0), false_eq) }
+    theorem int_neg_example(): 0 < NegSucc(0) → False { int_not_lt(0, NegSucc(0), false_eq) }
 
     theorem rat_example(): Rat::Same(inv_succ(1), Rat::mk(OfNat(2), 3)) {
         same_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), true_eq)

@@ -14,7 +14,7 @@ struct RatHom<A>(f: A → Rat, eq, lt, le: A → A → Sort, plus, times: A → 
     reflect_lt: (x, y: A) → Rat::Lt(f(x), f(y)) → lt(x, y),
 }
 
-fn of_int_hom() → RatHom<Int>(Rat::of_int, Int::Same, Int::Lt, Int::Le, iadd, imul, int_neg, OfNat(0), OfNat(1)) {
+fn of_int_hom() → RatHom<Int>(Rat::of_int, λ a b => a = b, Int::Lt, Int::Le, Int::add, Int::mul, Int::neg, 0, 1) {
     RatHom::mk(of_int_respects, same_refl(rzero()), same_refl(rone()), of_int_add, of_int_mul, of_int_neg, of_int_le, of_int_lt, le_of_of_int_le, lt_of_of_int_lt)
 }
 

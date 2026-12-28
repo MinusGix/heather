@@ -26,7 +26,7 @@ theorem inv_pow2_le_inv_succ(n: ℕ): Rat::Le(inv_pow2(n), inv_succ(n)) {
 theorem scale_unit(l, a, b: ℕ, e: mul(l, Succ(b)) = Succ(a)):
     Rat::Same(rmul(Rat::of_int(OfNat(l)), inv_succ(a)), inv_succ(b))
 {
-    cong_ofnat(mul(mul(l, 1), Succ(b)), mul(1, mul(1, Succ(a))), cong_fn(λ (x: ℕ) => mul(x, Succ(b)), times_one(l)).trans((e).trans(mul_left_one(mul(1, Succ(a))).trans(mul_left_one(Succ(a))).symm)))
+    cong_ofnat(mul(mul(l, 1), Succ(b)), mul(1, mul(1, Succ(a))), by ring(e))
 }
 
 theorem scale_inv_succ(l, k: ℕ):
@@ -36,7 +36,7 @@ theorem scale_inv_succ(l, k: ℕ):
 }
 
 theorem succ_mul_inv_succ(k: ℕ): Rat::Same(rmul(Rat::of_int(OfNat(Succ(k))), inv_succ(k)), rone()) {
-    scale_unit(Succ(k), k, 0, times_one(Succ(k)))
+    scale_unit(Succ(k), k, 0, by ring)
 }
 
 theorem scale_inv_pow2(b, n: ℕ): Rat::Same(rmul(Rat::of_int(OfNat(pow(2, b))), inv_pow2(n + b)), inv_pow2(n)) {
@@ -74,7 +74,7 @@ theorem inv_succ_half_lt(n: ℕ): Rat::Lt(inv_succ(finer(n)), inv_succ(n)) {
 theorem inv_succ_cancel(n: ℕ): Rat::Same(rmul(inv_succ(n), radd(Rat::of_int(OfNat(n)), rone())), rone()) {
     have step: Rat::Same(radd(Rat::of_int(OfNat(n)), rone()), Rat::of_int(OfNat(Succ(n)))) := calc {
         Rat::Same(radd(Rat::of_int(OfNat(n)), rone()), Rat::of_int(OfNat(n + 1))) := same_sym(_, _, of_int_add(OfNat(n), OfNat(1))),
-        Rat::Same(_, Rat::of_int(OfNat(Succ(n)))) := of_int_respects(OfNat(n + 1), OfNat(Succ(n)), add_one(OfNat(n))),
+        Rat::Same(_, Rat::of_int(OfNat(Succ(n)))) := of_int_respects(OfNat(n + 1), OfNat(Succ(n)), Int::add_one(OfNat(n))),
     };
     calc {
         Rat::Same(rmul(inv_succ(n), radd(Rat::of_int(OfNat(n)), rone())), rmul(inv_succ(n), Rat::of_int(OfNat(Succ(n))))) :=
@@ -142,7 +142,7 @@ theorem abs_le_nat_abs(x: Rat): Rat::Le(x.abs(), Rat::of_int(OfNat(x.num.nat_abs
 theorem ceil_step(a, d, t, r: ℕ, e: t + r = a, h: r < d): a <= d + t { by omega }
 
 theorem ceil_le(a, d, q, r: ℕ, e: mul(q, d) + r = a, h: r < d): mul(a, 1) <= mul(Succ(q), d) {
-    le_cast(a, mul(a, 1), d + mul(q, d), mul(Succ(q), d), times_one(a).symm, Refl(), ceil_step(a, d, mul(q, d), r, e, h))
+    le_cast(a, mul(a, 1), d + mul(q, d), mul(Succ(q), d), (by ring: a = mul(a, 1)), Refl(), ceil_step(a, d, mul(q, d), r, e, h))
 }
 
 theorem abs_le_abs_ceil(x: Rat): Rat::Le(x.abs(), Rat::of_int(OfNat(abs_ceil(x)))) {
@@ -175,7 +175,12 @@ theorem scaled_small(
 }
 
 theorem small_step(x: Rat, h: Positive(x)): Rat::Lt(inv_succ(x.den()), x) {
-    ilt_of_lt_of_le(imul(OfNat(1), rd(x)), imul(OfNat(1), OfNat(Succ(x.den()))), imul(x.num, OfNat(Succ(x.den()))), imul_lt_mono_l(rd(x), OfNat(Succ(x.den())), OfNat(1), le_refl(Succ(x.den())), le_refl(1)), imul_le_mono_r(OfNat(1), x.num, OfNat(Succ(x.den())), num_pos(x, h), nonneg(Succ(x.den()))))
+    have one_le: (1: Int) <= x.num := num_pos(x, h);
+    have mul_le: 1 * OfNat(Succ(x.den())) <= x.num * OfNat(Succ(x.den())) :=
+        OrderedRing::mul_le::<Int>(one_le, zero_le_of_nat(Succ(x.den())));
+    have step: rd(x) < OfNat(Succ(x.den())) := le_refl(Succ(x.den()));
+    have goal: 1 * rd(x) < x.num * OfNat(Succ(x.den())) := by linarith;
+    goal
 }
 
 struct NatWitness(p: ℕ → Sort) {

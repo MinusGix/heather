@@ -64,7 +64,7 @@ theorem p3109_cut_ok(P, n: ℕ): Succ(p3109_cut(pow(2, P.pred()), n)) <= pow(2, 
 fn p3109(K, P: ℕ, s: Signedness, d: Domain) → Format {
     let h := pow(2, P.pred());
     let n := p3109_top_code(K, s, d);
-    Format::mk(P.pred(), isub(OfNat(1), OfNat(p3109_bias(K, P, s))), div(n, h).pred(), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
+    Format::mk(P.pred(), OfNat(1) - OfNat(p3109_bias(K, P, s)), div(n, h).pred(), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
 }
 
 fn binary8p1se() → Format { p3109(8, 1, Signed, ExtendedDomain) }

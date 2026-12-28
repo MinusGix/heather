@@ -1,5 +1,5 @@
 // The K1 project loader exposes the transitive import closure.
-// IntDivMod disambiguates the two legacy DivMod types.
+// Int::DivMod is namespaced under Int to stay distinct from Nat's DivMod.
 export import self::nat;
 export import self::int;
 export import self::rat;

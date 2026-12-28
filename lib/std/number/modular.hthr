@@ -22,7 +22,7 @@ namespace Mod {
     fn of({ n: ℕ }, a: Int) → Mod(n) { ⟨a % OfNat(n), Squash::mk(Int::mod_mod(a, n))⟩ }
 
     theorem value_mod({ n: ℕ }, x: Mod(n)): x.value % OfNat(n) = x.value {
-        Squash::recover_with(x.reduced, nat_decide_bit(_, isame_reflects(_, _)))
+        Squash::recover_with(x.reduced, nat_decide_bit(_, Int::eq_bool_reflects(_, _)))
     }
 
     theorem of_value({ n: ℕ }, x: Mod(n)): of(x.value) = x { ext(value_mod(x)) }
@@ -76,7 +76,7 @@ namespace Mod {
         let b := y.value;
         let c := z.value;
         rw(-of_value(x), -of_value(y), -of_value(z), of_add(n, a, b), of_add(n, b, c), of_add(n, a + b, c), of_add(n, a, b + c));
-        by rw(iadd_assoc(a, b, c))
+        by rw(Int::add_assoc(a, b, c))
     }
 
     theorem mul_assoc({ n: ℕ }, x, y, z: Mod(n)): x.mul(y).mul(z) = x.mul(y.mul(z)) {
@@ -84,7 +84,7 @@ namespace Mod {
         let b := y.value;
         let c := z.value;
         rw(-of_value(x), -of_value(y), -of_value(z), of_mul(n, a, b), of_mul(n, b, c), of_mul(n, a * b, c), of_mul(n, a, b * c));
-        by rw(imul_assoc(a, b, c))
+        by rw(Int::mul_assoc(a, b, c))
     }
 
     theorem mul_add({ n: ℕ }, x, y, z: Mod(n)): x.mul(y.add(z)) = x.mul(y).add(x.mul(z)) {
@@ -92,7 +92,7 @@ namespace Mod {
         let b := y.value;
         let c := z.value;
         rw(-of_value(x), -of_value(y), -of_value(z), of_add(n, b, c), of_mul(n, a, b + c), of_mul(n, a, b), of_mul(n, a, c), of_add(n, a * b, a * c));
-        by rw(imul_add_distr(a, b, c))
+        by rw(Int::mul_add(a, b, c))
     }
 
     theorem add_comm({ n: ℕ }, x, y: Mod(n)): x.add(y) = y.add(x) { of_eq(0, by ring) }
@@ -106,22 +106,22 @@ namespace Mod {
 
     theorem zero_add({ n: ℕ }, x: Mod(n)): add(of(0), x) = x {
         rw(-of_value(x), of_add(n, 0, x.value));
-        by rw(std::num::int::zero_add(x.value))
+        by rw(Int::zero_add(x.value))
     }
 
     theorem one_mul({ n: ℕ }, x: Mod(n)): mul(of(1), x) = x {
         rw(-of_value(x), of_mul(n, 1, x.value));
-        by rw(std::num::int::one_mul(x.value))
+        by rw(Int::one_mul(x.value))
     }
 
     theorem zero_mul({ n: ℕ }, x: Mod(n)): mul(of(0), x) = of(0) {
         rw(-of_value(x), of_mul(n, 0, x.value));
-        by rw(std::num::int::zero_mul(x.value))
+        by rw(Int::zero_mul(x.value))
     }
 
     theorem add_neg({ n: ℕ }, x: Mod(n)): x.add(x.neg()) = of(0) {
         rw(-of_value(x), of_neg(n, x.value), of_add(n, x.value, -x.value));
-        by rw(std::num::int::add_neg(x.value))
+        by rw(Int::add_neg(x.value))
     }
 
     inst fn comm_ring(implicit n: ℕ) → CommRing<Mod(n)> {
@@ -137,7 +137,7 @@ namespace Mod {
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat,
             of_nat_zero: Refl(),
-            of_nat_succ: λ k => { rw(of_add(n, OfNat(k), 1), iadd_comm(OfNat(k), 1)); Refl() },
+            of_nat_succ: λ k => { rw(of_add(n, OfNat(k), 1), Int::add_comm(OfNat(k), 1)); Refl() },
             add_congr: λ x x2 y y2 h g => by rw(h, g),
             add_assoc: λ x y z => add_assoc(x, y, z),
             add_comm: λ x y => add_comm(x, y),
@@ -196,10 +196,10 @@ namespace Mod {
 instance<n: ℕ> Exact<Mod(n)> { eq_of_same := λ x y h => h }
 
 inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) → Decide<x = y> {
-    have reflects: Reflects((x = y), isame(x.value, y.value)) :=
-        ⟨λ yes => Mod::ext(isame_reflects(x.value, y.value).yes(yes)), λ no same => ?no⟩;
-    ?no := isame_reflects(x.value, y.value).no(no, by rw(same));
-    Decide::mk(dec_of_reflects(isame(x.value, y.value), reflects), isame(x.value, y.value), reflects)
+    have reflects: Reflects((x = y), Int::eq_bool(x.value, y.value)) :=
+        ⟨λ yes => Mod::ext(Int::eq_bool_reflects(x.value, y.value).yes(yes)), λ no same => ?no⟩;
+    ?no := Int::eq_bool_reflects(x.value, y.value).no(no, by rw(same));
+    Decide::mk(dec_of_reflects(Int::eq_bool(x.value, y.value), reflects), Int::eq_bool(x.value, y.value), reflects)
 }
 
 namespace Mod {

@@ -15,9 +15,9 @@ struct HexFloat {
     exp: Int,
 }
 
-fn decimal_lit(mant, up, down: ℕ) → Decimal { Decimal::mk(mant, isub(OfNat(up), OfNat(down))) }
+fn decimal_lit(mant, up, down: ℕ) → Decimal { Decimal::mk(mant, OfNat(up) - OfNat(down)) }
 
-fn hex_lit(mant, up, down: ℕ) → HexFloat { HexFloat::mk(mant, isub(OfNat(up), OfNat(down))) }
+fn hex_lit(mant, up, down: ℕ) → HexFloat { HexFloat::mk(mant, OfNat(up) - OfNat(down)) }
 
 theorem ten_positive(): 1 <= 10 { by omega }
 

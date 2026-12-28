@@ -49,7 +49,7 @@ fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), fval(F, b).recip
 fn fdiv(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
     match b.mag {
         0 => FFin(fzero(F, a.neg.xor(b.neg))),
-        _ + 1 => Round::quot(F, m, a.neg.xor(b.neg), a.mag, b.mag, isub(fq(F, a), fq(F, b))),
+        _ + 1 => Round::quot(F, m, a.neg.xor(b.neg), a.mag, b.mag, fq(F, a) - fq(F, b)),
     }
 }
 
@@ -57,7 +57,7 @@ fn fconvert(F: Format, a: Finite(F), G: Format, m: Mode) → Float(G) { Round::e
 
 // The integer square root at exponent c brackets the true square root.
 // When sticky, require at least one extra bit or fall back to the half-unit grid.
-fn root_exp(F: Format, a: Finite(F), c: Int) → Int { isub(isub(fq(F, a), c), c) }
+fn root_exp(F: Format, a: Finite(F), c: Int) → Int { (fq(F, a) - c) - c }
 
 fn root_n(F: Format, a: Finite(F), c: Int) → ℕ { mul(a.mag, pow_sq(2, root_exp(F, a, c).pos_part())) }
 
@@ -67,22 +67,22 @@ fn root_lost(F: Format, a: Finite(F), c: Int, k: ℕ) → Bool {
     ! leb(root_n(F, a, c), mul(mul(k, k), pow_sq(2, root_exp(F, a, c).neg_part())))
 }
 
-fn Float::sqrt_h(F: Format, a: Finite(F)) → ℕ { root_m(F, a, ipred(qmin(F))) }
+fn Float::sqrt_h(F: Format, a: Finite(F)) → ℕ { root_m(F, a, qmin(F).pred()) }
 
-fn Float::sqrt_st(F: Format, a: Finite(F)) → Bool { root_lost(F, a, ipred(qmin(F)), Float::sqrt_h(F, a)) }
+fn Float::sqrt_st(F: Format, a: Finite(F)) → Bool { root_lost(F, a, qmin(F).pred(), Float::sqrt_h(F, a)) }
 
 fn Float::sqrt_grid(F: Format, a: Finite(F), m: Mode) → Float(F) {
-    round_at(F, m, false, Float::sqrt_h(F, a), ipred(qmin(F)), Float::sqrt_st(F, a))
+    round_at(F, m, false, Float::sqrt_h(F, a), qmin(F).pred(), Float::sqrt_st(F, a))
 }
 
 fn Float::sqrt_fine(F: Format, a: Finite(F)) → Int {
-    ishr(isub(fq(F, a), OfNat(sub(1 + (fprec(F) + fprec(F)), a.mag.width()))), 1)
+    Int::shr(fq(F, a) - OfNat(sub(1 + (fprec(F) + fprec(F)), a.mag.width())), 1)
 }
 
 fn root_wide(F: Format, k: ℕ, st: Bool) → Bool { ! st || leb(pow_sq(2, fprec(F)), k) }
 
 fn Float::sqrt_at(F: Format, a: Finite(F), m: Mode, c: Int, k: ℕ, st: Bool) → Float(F) {
-    match ileb(ipred(qmin(F)), c) && root_wide(F, k, st) {
+    match Int::le_bool(qmin(F).pred(), c) && root_wide(F, k, st) {
         false => Float::sqrt_grid(F, a, m),
         true => round_at(F, m, false, k, c, st),
     }

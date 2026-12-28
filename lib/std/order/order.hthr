@@ -16,7 +16,12 @@ inst fn nat_linear_order() → Relation::LinearOrder<ℕ>(Le) {
 }
 
 inst fn int_linear_order() → Relation::LinearOrder<Int>(Int::Le) {
-    Relation::LinearOrder { rel_refl: ile_refl, rel_trans: ile_trans, rel_antisym: ile_antisym, rel_total: ile_total }
+    Relation::LinearOrder {
+        rel_refl: λ x => by linarith,
+        rel_trans: λ x y z h g => by linarith,
+        rel_antisym: λ x y h g => Int::ordered_ring.le_antisymm(h, g),
+        rel_total: Int::le_total,
+    }
 }
 
 fn eq_then_rel<A>(r: A → A → Sort) → Trans<A>(RelId<A>, r, r) {

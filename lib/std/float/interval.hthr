@@ -453,7 +453,7 @@ theorem DyadicInterval::recip_has(I: DyadicInterval, p: ℕ, x: Rat): I.has(x) �
 }
 
 theorem DyadicInterval::fraction(q: Rat): Rat::Same(rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q) {
-    same_of_parts(rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q, mul_one(q.num), mul_left_one(q.den()))
+    same_of_parts(rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q, by ring, mul_left_one(q.den()))
 }
 
 fn MulEnclosure(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval) → Sort {

@@ -31,7 +31,7 @@ FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::fol
              ("X86.Std.BitVec", "ofInt"): "BitVec::of_int", ("X86.Std.BitVec", "allOnes"): "BitVec::allOnes",
              ("X86.Std.Nat", "ble"): "Nat::ble", ("X86.Std.Nat", "blt"): "Nat::blt",
              ("X86.Std.Int", "ble"): "Int::ble", ("X86.Std.Int", "blt"): "Int::blt",
-             ("X86.Std.Int", "negOfNat"): "Int::neg_of_nat", ("X86.Std.Int", "natAbs"): "natAbs", ("X86.Std.Int", "toNat"): "toNat", ("X86.Std.Int", "neg"): "int_neg",
+             ("X86.Std.Int", "negOfNat"): "Int::neg_of_nat", ("X86.Std.Int", "natAbs"): "natAbs", ("X86.Std.Int", "toNat"): "toNat", ("X86.Std.Int", "neg"): "Int::neg",
              ("std.List", "reverse"): "List::reverse", ("X86.Std.Nat", "log2"): "Nat::log2",
              ("X86.Std.Nat", "sqrt"): "Nat::sqrt", ("Prim.Native.Nat", "bit_xor"): "Nat::xor",
              ("X86.Std.Fin", "first"): "Fin::first", ("X86.Std.Fin", "succ"): "Fin::succ",

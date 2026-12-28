@@ -134,10 +134,10 @@ theorem atanh_small(x, m, k: ℕ, h: x + x <= 1 + m): Rat::Le(atanh_ratio(x, m, 
 }
 
 fn atanh2(a, b: ℕ, small: atanh_X(a, b) + atanh_X(a, b) <= 1 + atanh_m(a, b)) → Series {
-    let z := isub(OfNat(a), OfNat(b));
+    let z := OfNat(a) - OfNat(b);
     let x := atanh_X(a, b);
     let m := atanh_m(a, b);
-    Series::mk(rmul(Rat::of_int(iadd(z, z)), inv_succ((a + b).pred())), atanh_ratio(x, m), 0, λ (k: ℕ, h: 0 <= k) => atanh_small(x, m, k, small))
+    Series::mk(rmul(Rat::of_int(z + z), inv_succ((a + b).pred())), atanh_ratio(x, m), 0, λ (k: ℕ, h: 0 <= k) => atanh_small(x, m, k, small))
 }
 
 struct Binade {

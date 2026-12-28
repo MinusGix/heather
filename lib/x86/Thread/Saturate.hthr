@@ -38,7 +38,7 @@ namespace Saturate {
         }
     }
 
-    theorem ble_of_le(a, b: Int, h: Int::Le(a, b)): ble(a, b) {
+    theorem ble_of_le(a, b: Int, h: a <= b): ble(a, b) {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => leb_true(m, n, h),
@@ -51,18 +51,14 @@ namespace Saturate {
         }
     }
 
-    theorem clamp_inside(
-        low, high, v: Int,
-        up: Int::Le(low, v),
-        down: Int::Le(v, high),
-    ): Lanes::clamp(low, high, v) = v {
+    theorem clamp_inside(low, high, v: Int, up: low <= v, down: v <= high): Lanes::clamp(low, high, v) = v {
         cong_fn(λ (b: Bool) => if ! b { low } else if blt(high, v) { high } else { v }, ble_of_le(low, v, up)).trans(cong_fn(λ (b: Bool) => if ! b { high } else { v }, ble_of_le(v, high, down)))
     }
 
     // `high` is what the model computes for the greatest value.
     theorem stays(k: ℕ, x: Bits(Succ(k)), high: Int, is_: high = OfNat(ones(k))):
-        BitVec::bv_int(Succ(k), Lanes::clamp(int_neg(OfNat(bv_limit(k))), high, x.to_int())) = x
+        BitVec::bv_int(Succ(k), Lanes::clamp(-OfNat(bv_limit(k)), high, x.to_int())) = x
     {
-        cong_fn(BitVec::bv_int(Succ(k)), clamp_inside(_, _, _, BitVec::to_int_ge(k, x), eq_subst_l(λ (h: Int) => Int::Le(BitVec::to_int(x), h), is_, word_upper(BitVec::to_int(x), k, BitVec::to_int_lt(k, x))))).trans(of_int_toInt(k, x))
+        cong_fn(BitVec::bv_int(Succ(k)), clamp_inside(_, _, _, BitVec::to_int_ge(k, x), eq_subst_l(λ (h: Int) => BitVec::to_int(x) <= h, is_, word_upper(BitVec::to_int(x), k, BitVec::to_int_lt(k, x))))).trans(of_int_toInt(k, x))
     }
 }

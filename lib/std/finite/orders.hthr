@@ -114,15 +114,7 @@ inst fn Bool::compare → Compare<Bool> {
     Compare::testing(Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h), λ x y => Decide::eq_dec)
 }
 
-inst fn Int::compare → Compare<Int> {
-    Compare::of(λ a b => match ile_dec(b, a) {
-        Inr(no) => Inl(ilt_of_not_le(a, b, no)),
-        Inl(ge) => match ile_dec(a, b) {
-            Inl(le) => Inr(Inl(ile_antisym(a, b, le, ge))),
-            Inr(no) => Inr(Inr(ilt_of_not_le(b, a, no))),
-        },
-    })
-}
+inst fn Int::compare → Compare<Int> { Compare::of(Int::lt_trichotomy) }
 
 inst fn BitVec::order({ n: ℕ }) → Order<BitVec(n)> { Order::along(BitVec::to_nat, BitVec::to_nat_inj, λ _ _ h => h) }
 

@@ -42,7 +42,7 @@ namespace Lanes {
     fn clamp(low, high, v: Int) → Int { if blt(v, low) { low } else if blt(high, v) { high } else { v } }
 
     fn saturateSigned(w: ℕ, v: Int) → Bits(w) {
-        Bits::ofInt(w, clamp(int_neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v))
+        Bits::ofInt(w, clamp(Int::neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v))
     }
 
     fn saturateUnsigned(w: ℕ, v: Int) → Bits(w) { Bits::ofInt(w, clamp(OfNat(0), OfNat(pow(2, w) - 1), v)) }

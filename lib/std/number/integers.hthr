@@ -9,44 +9,40 @@ export import std::algebra::ring::naturals;
 
 theorem rounds_down: (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1 { ⟨Refl(), Refl()⟩ }
 
-theorem Int::parts_of_step(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)): b * iquot(s) + irem(s) = a {
+theorem Int::parts_of_step(a, b: Int, s: Int::DivMod, h: DivModEquation(a, b, s)): b * s.quotient + s.remainder = a {
     match s {
-        IntDivMod::mk(q, r) => {
+        Int::DivMod::mk(q, r) => {
             have parts: q * b + r = a := h;
             by ring(parts)
         },
     }
 }
 
-theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= irem(s) ∧ irem(s) < b.abs() {
+theorem Int::bounds_of_step(b: Int, s: Int::DivMod, h: DivModBounds(b, s)): 0 <= s.remainder ∧ s.remainder < b.abs() {
     match s {
-        IntDivMod::mk(q, r) => h,
+        Int::DivMod::mk(q, r) => h,
     }
 }
 
 namespace Int {
-    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { of_nat_lt_iff(m, n).mp(h) }
-
-    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) { Refl() }
-
     theorem of_nat_div_add_mod(a, b: ℕ): OfNat(b) * OfNat(a / b) + OfNat(a % b) = OfNat(a) {
-        have parts: OfNat((a / b) * b + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
+        have parts: OfNat((a / b) * b + a % b) = OfNat(a) := by rw(std::num::nat::div_mul_add_mod(a, b));
         by ring(parts)
     }
 
     theorem div_add_mod(a, b: Int): b * (a / b) + a % b = a {
-        parts_of_step(a, b, idivmod(a, b), divmod_reconstruct(a, b))
+        parts_of_step(a, b, divmod(a, b), divmod_reconstruct(a, b))
     }
 
     theorem mod_bounds(a: Int, { b: Int }, pos: 0 < b): 0 <= a % b ∧ a % b < b {
-        have some: b = 0 → Empty := λ none => { rw(none) in pos; ilt_irrefl(0, pos) };
+        have some: b = 0 → Empty := λ none => { rw(none) in pos; by linarith };
         have same: b.abs() = b := abs_of_nonneg(b, by linarith);
-        have bounds: 0 <= a % b ∧ a % b < b.abs() := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
+        have bounds: 0 <= a % b ∧ a % b < b.abs() := bounds_of_step(b, divmod(a, b), divmod_bounds(a, b, some));
         rw(same) in bounds;
         bounds
     }
 
-    theorem add_one_le({ a, b: Int }, h: a < b): a + 1 <= b { rw(add_one(a)); h }
+    theorem add_one_le({ a, b: Int }, h: a < b): a + 1 <= b { rw(Int::add_one(a)); h }
 
     theorem mul_le({ a, b, c: Int }, h: a <= b, pos: 0 <= c): c * a <= c * b {
         by linarith(OrderedRing::mul_le::<Int>(h, pos))
@@ -54,7 +50,7 @@ namespace Int {
 
     // The only multiple of `n` between `-n` and `n` is zero.
     theorem small_multiple({ n, k: Int }, pos: 0 < n, low: -n < n * k, high: n * k < n): k = 0 {
-        match ilt_trichotomy(k, 0) {
+        match Int::lt_trichotomy(k, 0) {
             Inl(down) => {
                 have far: n * (k + 1) <= n * 0 := mul_le(add_one_le(down), by linarith);
                 false_elim(by linarith)
@@ -109,7 +105,7 @@ namespace Int {
 
     theorem mod_of_nat(a, n: ℕ): OfNat(a) % OfNat(n) = OfNat(a % n) {
         match n {
-            0 => by rw(mod_zero(a)),
+            0 => by rw(std::num::nat::mod_zero(a)),
             m + 1 => Refl(),
         }
     }
@@ -117,7 +113,7 @@ namespace Int {
 
 // Numbers have the same remainder when they differ by a multiple, also a negative one.
 theorem Nat::mod_eq({ a, b, n: ℕ }, k: Int, h: OfNat(a) = OfNat(b) + OfNat(n) * k): a % n = b % n {
-    ofnat_inj(a % n, b % n, calc {
+    Int::of_nat_inj(a % n, b % n, calc {
         OfNat(a % n) = OfNat(a) % OfNat(n) := by rw(Int::mod_of_nat(a, n)),
         _ = OfNat(b) % OfNat(n) := Int::mod_eq(k, h),
         _ = OfNat(b % n) := Int::mod_of_nat(b, n),

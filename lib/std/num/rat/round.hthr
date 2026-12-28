@@ -4,9 +4,9 @@ export import self::field;
 import std::num::int;
 import std::algebra::bound;
 
-fn Rat::round_step(q: Rat, n: ℕ) → IntDivMod { idivmod(imul(q.num, OfNat(pow(2, n))), OfNat(q.den())) }
+fn Rat::round_step(q: Rat, n: ℕ) → Int::DivMod { Int::divmod(q.num * OfNat(pow(2, n)), OfNat(q.den())) }
 
-fn Rat::round(q: Rat, n: ℕ) → Rat { Rat::of_int(iquot(q.round_step(n))) * inv_pow2(n) }
+fn Rat::round(q: Rat, n: ℕ) → Rat { Rat::of_int(q.round_step(n).quotient) * inv_pow2(n) }
 
 // `q` is `num / d`, `i` is `1 / p`, and `a` is the quotient of `num * p` by `d`.
 theorem Rat::round_bound<K: OrderedField>(
@@ -29,34 +29,34 @@ theorem Rat::round_bound<K: OrderedField>(
 
 theorem Rat::times_den(q: Rat): q * Rat::of_nat(q.den()) ≈ Rat::of_int(q.num) {
     have parts: q ≈ Rat::of_int(q.num) * inv_succ(q.denominator_index) :=
-        same_of_parts(_, _, std::num::int::mul_one(q.num).symm, (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
+        same_of_parts(_, _, Int::mul_one(q.num).symm, (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
     by ring(parts, succ_mul_inv_succ(q.denominator_index))
 }
 
-theorem Rat::step_bounds(b: Int, s: IntDivMod, h: DivModBounds(b, s)):
-    0 <= Rat::of_int(irem(s)) ∧ Rat::of_int(irem(s)) <= Rat::of_int(b.abs())
+theorem Rat::step_bounds(b: Int, s: Int::DivMod, h: DivModBounds(b, s)):
+    0 <= Rat::of_int(s.remainder) ∧ Rat::of_int(s.remainder) <= Rat::of_int(b.abs())
 {
     match s {
-        IntDivMod::mk(k, r) => ⟨of_int_le(_, _, h.left), rle_of_lt(_, _, of_int_lt(_, _, h.right))⟩,
+        Int::DivMod::mk(k, r) => ⟨of_int_le(_, _, h.left), rle_of_lt(_, _, of_int_lt(_, _, h.right))⟩,
     }
 }
 
-theorem Rat::step_parts(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)):
-    Rat::of_int(iquot(s)) * Rat::of_int(b) + Rat::of_int(irem(s)) ≈ Rat::of_int(a)
+theorem Rat::step_parts(a, b: Int, s: Int::DivMod, h: DivModEquation(a, b, s)):
+    Rat::of_int(s.quotient) * Rat::of_int(b) + Rat::of_int(s.remainder) ≈ Rat::of_int(a)
 {
     match s {
-        IntDivMod::mk(k, r) => {
-            have sum: iadd(imul(k, b), r) = a := h;
-            by linarith(of_int_add(imul(k, b), r), of_int_mul(k, b), of_int_respects(_, _, sum))
+        Int::DivMod::mk(k, r) => {
+            have sum: k * b + r = a := h;
+            by linarith(of_int_add(k * b, r), of_int_mul(k, b), of_int_respects(_, _, sum))
         },
     }
 }
 
 theorem Rat::round_near(q: Rat, n: ℕ): |q - q.round(n)| <= inv_pow2(n) {
     let d := q.denominator_index;
-    let whole := imul(q.num, OfNat(pow(2, n)));
+    let whole := q.num * OfNat(pow(2, n));
     have ⟨low, high⟩ := step_bounds(OfNat(Succ(d)), q.round_step(n), divmod_positive_bounds(whole, d));
-    have parts: Rat::of_int(iquot(q.round_step(n))) * Rat::of_nat(q.den()) + Rat::of_int(irem(q.round_step(n))) ≈ Rat::of_int(q.num) * Rat::of_nat(pow(2, n)) :=
+    have parts: Rat::of_int(q.round_step(n).quotient) * Rat::of_nat(q.den()) + Rat::of_int(q.round_step(n).remainder) ≈ Rat::of_int(q.num) * Rat::of_nat(pow(2, n)) :=
         same_trans(_, _, _, step_parts(whole, OfNat(q.den()), q.round_step(n), divmod_reconstruct(_, _)), of_int_mul(_, _));
     have power: Rat::of_nat(pow(2, n)) * inv_pow2(n) ≈ 1 := scale_inv_pow2(n, 0);
     round_bound(of_int_lt(OfNat(0), OfNat(q.den()), of_nat_lt_iff(0, q.den()).mp(by omega)), inv_pow2_pos(n), times_den(q), power, parts, low, high)
