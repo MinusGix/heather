@@ -40,7 +40,6 @@ fn an_instance_with_a_mistake_has_one_message() {
     let grids = "import std::algebra::field;
 import std::data::list::list;
 import std::num::rat;
-import std::number::fractions;
 
 struct Grid<K, m: ℕ, n: ℕ> { rows: List<List<K>> }
 
@@ -62,7 +61,7 @@ fn shown<K: Field + Decidable(#) + Short>({ m, n: ℕ }, A: Grid<K, m, n>, b: Li
     ];
     let found = check("literal-instances", &sources);
     assert!(found[0].0, "{}", found[0].1);
-    for ((ok, text), at) in found[1..].iter().zip([":15:59: error: type mismatch\n", ":15:59: error: type mismatch\n", ":15:31: error: type mismatch\n"]) {
+    for ((ok, text), at) in found[1..].iter().zip([":14:59: error: type mismatch\n", ":14:59: error: type mismatch\n", ":14:31: error: type mismatch\n"]) {
         assert!(!ok && text.contains(at) && text.matches("error: ").count() == 1 && !text.contains("panicked"), "{text}");
     }
 }
