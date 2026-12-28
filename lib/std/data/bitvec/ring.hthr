@@ -157,7 +157,7 @@ namespace BitVec {
     }
 
     // `≈` on words is `=`, and then on matrices of words too.
-    instance<n: ℕ> Discrete<BitVec(n)> { eq_of_same := λ x y h => h }
+    instance<n: ℕ> Exact<BitVec(n)> { eq_of_same := λ x y h => h }
 
     inst fn mul_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_mul(n)) {
         CommMonoid::of_eq(word_mul(n), of_nat(1), λ a b c => mul_assoc(a, b, c), λ a => one_mul(a), λ a b => mul_comm(a, b))

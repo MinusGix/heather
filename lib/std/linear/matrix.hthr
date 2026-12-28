@@ -150,7 +150,7 @@ theorem Matrix::entry_congr<K: Setoid>(
 // So `rw(h)` with `h: A ≈ B` changes `A[i, j]`.
 register rw Matrix::entry_congr;
 
-theorem Matrix::eq_of_same<K: Setoid + Discrete>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A = B {
+theorem Matrix::eq_of_same<K: Exact>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): A = B {
     Matrix::ext(λ i j row column => K.eq_of_same(h(i, j, row, column)))
 }
 

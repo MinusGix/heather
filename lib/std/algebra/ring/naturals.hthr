@@ -36,4 +36,4 @@ instance CommSemiring<ℕ> { mul_comm := mul_comm }
 
 inst fn Nat::short → Short<ℕ> { Short { short: λ n => ⟨n, Refl()⟩ } }
 
-instance Discrete<ℕ> { eq_of_same := λ m n h => h }
+instance Exact<ℕ> { eq_of_same := λ m n h => h }

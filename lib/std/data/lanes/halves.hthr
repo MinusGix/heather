@@ -26,21 +26,21 @@ namespace Lanes({ n: Nat }) {
     // The upper half goes onto the lower one.
     fn halved<A>(op: A → A → A, x: Lanes<A, n + n>) → Lanes<A, n> { both(op, x.lower(), x.upper()) }
 
-    theorem together_halved<A: Setoid + Discrete>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>):
+    theorem together_halved<A: Exact>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>):
         together(op, laws.unit, halved(op, x)) = together(op, laws.unit, x)
     {
         Eq::trans(A.eq_of_same(CommMonoid::of_pairwise(laws, _, _, Eq::trans(x.lower().full, x.upper().full))), A.eq_of_same(CommMonoid::of_append(laws, x.items.take(n), x.items.drop(n))).symm.trans(cong_fn(laws.total(), take_append_drop(x.items, n))))
     }
 
     // `n` items of a list and those after them.
-    theorem together_split<A: Setoid + Discrete>(
+    theorem together_split<A: Exact>(
         { op: A → A → A }, laws: CommMonoid<A>(op), xs: List<A>, i: ℕ, there: i + n <= xs.len(),
     ): op(together(op, laws.unit, load(xs, i, n, there)), laws.total(xs.drop(i + n))) = laws.total(xs.drop(i)) {
         cong_fn(λ ys => op(laws.total(xs.drop(i).take(n)), laws.total(ys)), drop_drop(xs, i, n).symm).trans(A.eq_of_same(CommMonoid::of_append(laws, xs.drop(i).take(n), xs.drop(i).drop(n))).symm.trans(cong_fn(laws.total(), take_append_drop(xs.drop(i), n))))
     }
 
     // The next `n` items go onto the lanes so far.
-    theorem together_next<A: Setoid + Discrete>(
+    theorem together_next<A: Exact>(
         { op: A → A → A }, laws: CommMonoid<A>(op), so_far: Lanes<A, n>, xs: List<A>, i: ℕ, there: i + n <= xs.len(),
     ):
         op(together(op, laws.unit, both(op, so_far, load(xs, i, n, there))), laws.total(xs.drop(i + n))) = op(together(op, laws.unit, so_far), laws.total(xs.drop(i)))
@@ -59,7 +59,7 @@ namespace Lanes({ n: Nat }) {
 }
 
 // One lane is what is left.
-theorem Lanes::together_one<A: Setoid + Discrete>(
+theorem Lanes::together_one<A: Exact>(
     { op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, 1>, a: A,
     first: x.items.get(0) = Some(a),
 ): Lanes::together(op, laws.unit, x) = a {

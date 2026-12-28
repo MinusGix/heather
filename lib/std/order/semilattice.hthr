@@ -193,7 +193,7 @@ instance MeetSemilattice<Int> {
 namespace FinSet<A: Compare> {
     inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
 
-    instance Discrete<FinSet<A>> { eq_of_same := λ s t h => h }
+    instance Exact<FinSet<A>> { eq_of_same := λ s t h => h }
 
     instance PartialOrder<FinSet<A>> {
         le := FinSet::le,

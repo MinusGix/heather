@@ -134,8 +134,9 @@ theorem Table::same_le<V: Compare, L: OrderBottom + Decidable(<=)>(s: FinSet<V>,
 
 // If values below `top` can grow at most `room` times, then tables with such values
 // on `s` can grow at most as often as the rooms add up to.
-theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=) + Discrete>(
+theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=)>(
     s: FinSet<V>, { top: L }, room: L → ℕ,
+    room_congr: ∀ x, y: L, x ≈ y → room(x) = room(y),
     less: ∀ x, y: L, y <= top → x <= y → ¬(y <= x) → room(y) < room(x),
     { x, y: Table<V, L> },
     within: y <= Table::of(s, λ _ => top),
@@ -156,7 +157,7 @@ theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=)
             };
             have low: (∀ b ∈ s, y.at(b) <= top) := λ b m => { rw(-(Table::at_in(λ _ => top, m))); within(b) };
             have each: (∀ b ∈ s.elems, room(y.at(b)) <= room(x.at(b))) := λ b m => if back: y.at(b) <= x.at(b) {
-                rw(L.eq_of_same(L.le_antisymm(back, h(b))));
+                rw(room_congr(_, _, L.le_antisymm(back, h(b))));
                 by omega
             } else {
                 have next: room(y.at(b)) < room(x.at(b)) :=
@@ -174,7 +175,7 @@ struct Flow<V: Compare, L: Preorder> {
     mono: ∀ a: V, Monotone(pass(a)),
 }
 
-namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=) + Discrete> {
+namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=)> {
     // What `x` says about the nodes after `a`, together.
     fn after(flow: Flow<V, L>, x: V → L, a: V) → L { flow.graph.next(a).elems.joined(x) }
 
@@ -268,12 +269,13 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=) + Di
         flow: Flow<V, L>, { top: L },
         closed: ∀ a ∈ flow.graph.nodes, flow.pass(a, top) <= top,
         room: L → ℕ,
+        room_congr: ∀ x, y: L, x ≈ y → room(x) = room(y),
         less: ∀ x, y: L, y <= top → x <= y → ¬(y <= x) → room(y) < room(x),
         n: ℕ,
         enough: ∑ _ ∈ flow.graph.nodes, room(L.bottom) <= n,
         a: V,
         here: a ∈ flow.graph.nodes,
-    ): flow.pass(a, flow.after(flow.solve(n).at, a)) = flow.solve(n).at(a) {
+    ): flow.pass(a, flow.after(flow.solve(n).at, a)) ≈ flow.solve(n).at(a) {
         let nodes := flow.graph.nodes;
         have solution: flow.step(Table::of(nodes, λ _ => top)) <= Table::of(nodes, λ _ => top) := λ a => if here: a ∈ nodes {
             rw(flow.step_in(_, here), Table::at_in(λ _ => top, here));
@@ -283,12 +285,12 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=) + Di
             L.bottom_le(_)
         };
         let both :=
-            settle::fixed_below(flow.step_mono, solution, λ x => ∑ a ∈ nodes, room(x.at(a)), λ x y => Table::room_lt(nodes, room, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
+            settle::fixed_below(flow.step_mono, solution, λ x => ∑ a ∈ nodes, room(x.at(a)), λ x y => Table::room_lt(nodes, room, room_congr, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
         let low := both.left(a);
         let high := both.right(a);
         rw(flow.step_in(_, here)) in low;
         rw(flow.step_in(_, here)) in high;
-        L.eq_of_same(L.le_antisymm(low, high))
+        L.le_antisymm(low, high)
     }
 
     // A table that comes from elsewhere, from a guess or a faster algorithm, is a

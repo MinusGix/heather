@@ -118,7 +118,7 @@ theorem one_by_one_both<S, S'>(n: ℕ, one: (j: ℕ) → j < n → S → S, one'
 }
 
 // `n` more values, added one by one or all at once.
-theorem one_by_one_add<A: Setoid + Discrete>(
+theorem one_by_one_add<A: Exact>(
     { op: A → A → A }, laws: CommMonoid<A>(op), { n: ℕ }, value: (j: ℕ) → j < n → A, b: Lanes<A, n>,
     gives: ∀ j: ℕ, ∀ less: j < n, b.items.get(j) = Some(value(j, less)),
     s: A,
@@ -155,7 +155,7 @@ namespace Rounds({ n, m: Nat }) {
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
-    theorem gathered<A: Setoid + Discrete>(
+    theorem gathered<A: Exact>(
         { t: ℕ }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>,
         keeps: ∀ x: Lanes<A, n>, laws.total(gather(x).items) = laws.total(x.items),
         { value: (i: ℕ) → i < m → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> },
@@ -385,7 +385,7 @@ struct Widened<S>(n, m: ℕ, one: (i: ℕ) → S → i < m → S, s: S) {
 
 namespace Widened({ n, m: Nat }) {
     // `total := op(total, value(i))`, with `t` totals side by side.
-    fn gathered<A: Setoid + Discrete>(
+    fn gathered<A: Exact>(
         { t: ℕ },
         { op: A → A → A },
         laws: CommMonoid<A>(op),
@@ -399,7 +399,7 @@ namespace Widened({ n, m: Nat }) {
         Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, laws.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, laws.unit), cong_fn(op(s), A.eq_of_same(CommMonoid::of_units(laws, t))).trans(A.eq_of_same(laws.unit_r(s))))
     }
 
-    fn add<A: Setoid + Discrete>(
+    fn add<A: Exact>(
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
         { value: (i: ℕ) → i < m → A },
@@ -411,7 +411,7 @@ namespace Widened({ n, m: Nat }) {
     }
 
     // `n` totals, each of `g` neighbours.
-    fn groups<A: Setoid + Discrete>(
+    fn groups<A: Exact>(
         { g: ℕ },
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),

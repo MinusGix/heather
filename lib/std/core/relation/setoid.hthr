@@ -13,7 +13,7 @@ class Setoid<A> {
 }
 
 // A type where `≈` is `=`.
-class Discrete<A: Setoid> {
+class Exact<A: Setoid> {
     eq_of_same: ∀ { x, y: A }, x ≈ y → x = y,
 }
 
@@ -36,7 +36,7 @@ fn Setoid::eq<A> → Setoid<A> {
 
 inst fn Bool::setoid → Setoid<Bool> { Setoid::eq }
 
-instance Discrete<Bool> { eq_of_same := λ x y h => h }
+instance Exact<Bool> { eq_of_same := λ x y h => h }
 
 instance<A: Setoid, B: Setoid> Setoid<A × B> {
     same := λ p q => p.fst ≈ q.fst ∧ p.snd ≈ q.snd,
@@ -45,7 +45,7 @@ instance<A: Setoid, B: Setoid> Setoid<A × B> {
     trans := λ p q r h g => ⟨A.trans(h.left, g.left), B.trans(h.right, g.right)⟩,
 }
 
-instance<A: Setoid + Discrete, B: Setoid + Discrete> Discrete<A × B> {
+instance<A: Exact, B: Exact> Exact<A × B> {
     eq_of_same := λ p q h => Pair::ext(p, q, A.eq_of_same(h.left), B.eq_of_same(h.right)),
 }
 

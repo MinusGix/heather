@@ -82,7 +82,7 @@ namespace Lanes {
 // `op` is how the loop collects, and `value` or `f` what it adds. Heather finds both by looking at the loop,
 // and then the laws of `op`, if somebody has stated them.
 namespace Loop {
-    theorem count_in_lanes<A: Setoid + Discrete>(
+    theorem count_in_lanes<A: Exact>(
         n, m: ℕ, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A }, start: A,
         fits: m < pow(2, 64),
     ):
@@ -91,7 +91,7 @@ namespace Loop {
         count_widened(some, fits, Widened::add(Gives::of(n, m, value), start))
     }
 
-    theorem each_in_lanes<A, B: Setoid + Discrete>(
+    theorem each_in_lanes<A, B: Exact>(
         n: ℕ, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
         fits: xs.len() < pow(2, 64),
     ):
@@ -101,7 +101,7 @@ namespace Loop {
     }
 
     // `here` and `there` are the loop's own proofs that the place is in both lists.
-    theorem both_in_lanes<A, B, C: Setoid + Discrete>(
+    theorem both_in_lanes<A, B, C: Exact>(
         n, m: ℕ, some: 0 < n, { op: C → C → C }, inst laws: CommMonoid<C>(op), { f: A → B → C }, xs: List<A>,
         ys: List<B>, start: C, p: m <= xs.len(), q: m <= ys.len(), { here: ∀ i < m, i < xs.len() },
         { there: ∀ i < m, i < ys.len() }, fits: m < pow(2, 64),
@@ -115,7 +115,7 @@ namespace Loop {
         count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
     }
 
-    theorem each_in_groups<A, B: Setoid + Discrete>(
+    theorem each_in_groups<A, B: Exact>(
         n, g: ℕ, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
         fits: xs.len() < pow(2, 64),
     ):

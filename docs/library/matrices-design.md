@@ -56,7 +56,7 @@ one in memory. What changed:
 | `Aᵀ`, a column | nothing is computed | copies, until a program can look at a part of a matrix in place. A row is a slice of the block |
 
 **`≈` and `=`.** `A ≈ B` says that the entries are `≈`. The laws are stated with it, since they hold for every `K`, also for fractions and real numbers, where equal numbers can be written in two ways. If `≈` of `K` is `=`, as for
-`ℕ`, `Int`, words and `Mod(n)` (`Discrete<K>`), then `Matrix::eq_of_same` makes `A = B` of it. So `matmul_32(to, a, b) = a * b` is a theorem.
+`ℕ`, `Int`, words and `Mod(n)` (`Exact<K>`), then `Matrix::eq_of_same` makes `A = B` of it. So `matmul_32(to, a, b) = a * b` is a theorem.
 
 **Why not a function that the compiler keeps as a table?** Then nobody sees in the source when a matrix is computed: `(A * B)[0, 0]` could be one sum or `m * p` of them. And `A = B` still can't be proved.
 
@@ -249,6 +249,6 @@ rule theorem Matrix::mul_by_loops(A: Matrix<K, m, n>, B: Matrix<K, n, p>): A * B
 ```
 
 `rule theorem` exists for operations on words ([the compiler's design](../native/compiler-design.md)). The same way serves matrices with a known shape: `Matrix::mul_diagonal` in [diagonal.hthr](../../lib/std/linear/diagonal.hthr) says
-`A * B ≈ A.scale_rows(B)` if `A` is diagonal, which takes `n` times fewer products. A rule with `=` needs `Discrete<K>`. For fractions, both sides are the same numbers and can be written differently.
+`A * B ≈ A.scale_rows(B)` if `A` is diagonal, which takes `n` times fewer products. A rule with `=` needs `Exact<K>`. For fractions, both sides are the same numbers and can be written differently.
 
 Questions 234 to 236 in [questions.md](../questions.md) are about this page.

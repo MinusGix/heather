@@ -168,7 +168,7 @@ namespace Multiset<A: Compare> {
         ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a)))
     }
 
-    instance Discrete<Multiset<A>> { eq_of_same := λ m n h => h }
+    instance Exact<Multiset<A>> { eq_of_same := λ m n h => h }
 
     instance PartialOrder<Multiset<A>> {
         le := le,

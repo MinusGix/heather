@@ -350,6 +350,6 @@ instance<A: Setoid> Setoid<List<A>> {
     trans := λ xs ys zs h g => Forall2::trans(h, g, λ _ _ _ e1 e2 => A.trans(e1, e2)),
 }
 
-instance<A: Setoid + Discrete> Discrete<List<A>> {
+instance<A: Exact> Exact<List<A>> {
     eq_of_same := λ xs ys h => Forall2::eq_iff.mp(Forall2::mono(h, λ _ _ e => A.eq_of_same(e))),
 }

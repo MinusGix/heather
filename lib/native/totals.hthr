@@ -28,7 +28,7 @@ namespace Native {
     }
 
     // The reader finds `laws` as an instance. Without one, it says so.
-    theorem foldr_loops<A: Setoid + Discrete>(
+    theorem foldr_loops<A: Exact>(
         op: A → A → A,
         inst laws: CommMonoid<A>(op),
         xs: List<A>, s: A,

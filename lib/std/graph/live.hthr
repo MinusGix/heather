@@ -55,6 +55,7 @@ namespace Code<V: Compare, R: Compare> {
         code.flow().solve_eq(
             λ a here => FinSet::union_le(List::le_joined(_, code.reads, a, List::has_iff_mem(_, a).mp(here)), FinSet::diff_le(all, _)),
             λ s => (all ∖ s).size(),
+            λ _ _ h => by rw(h),
             λ s t => FinSet::left_lt,
             _,
             enough,

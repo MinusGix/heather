@@ -52,7 +52,7 @@ namespace Lanes {
     }
 }
 
-namespace Below<A: Setoid + Discrete>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, value: (i: Nat) → i < m → A) {
+namespace Below<A: Exact>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op), { m: Nat }, value: (i: Nat) → i < m → A) {
     // What the places before `k` add up to.
     fn below(k: ℕ, h: k <= m) → A {
         match k generalizing (h) {
@@ -133,7 +133,7 @@ namespace Below<A: Setoid + Discrete>({ op as ⋄: A → A → A }, laws: CommMo
 }
 
 namespace Lanes {
-    theorem gathered_below<A: Setoid + Discrete>(
+    theorem gathered_below<A: Exact>(
         n, t, m: ℕ, { op as ⋄: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>,
         keeps: ∀ x: Lanes<A, n>, laws.total(gather(x).items) = laws.total(x.items),
         value: (i: ℕ) → i < m → A, block: (i: ℕ) → i + n <= m → Lanes<A, n>,
@@ -174,7 +174,7 @@ namespace Lanes {
         last(by omega).trans(Below::same(laws, value, parts, _, _))
     }
 
-    theorem fold_below<A: Setoid + Discrete>(
+    theorem fold_below<A: Exact>(
         n, m: ℕ, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: ℕ) → i < m → A,
         block: (i: ℕ) → i + n <= m → Lanes<A, n>,
         gives: Gives(n, m, value, block),
@@ -182,7 +182,7 @@ namespace Lanes {
         gathered_below(n, n, m, laws, λ x => x, λ _ => Refl(), value, block, gives)
     }
 
-    theorem groups_below<A: Setoid + Discrete>(
+    theorem groups_below<A: Exact>(
         n, g, m: ℕ, { op: A → A → A }, laws: CommMonoid<A>(op), value: (i: ℕ) → i < m → A,
         block: (i: ℕ) → i + n * g <= m → Lanes<A, n * g>,
         gives: Gives(n * g, m, value, block),
@@ -191,7 +191,7 @@ namespace Lanes {
     }
 }
 
-theorem Below::of_loop<A: Setoid + Discrete>(
+theorem Below::of_loop<A: Exact>(
     { op as ⋄: A → A → A }, laws: CommMonoid<A>(op), m: ℕ, value: (i: ℕ) → i < m → A, start: A,
 ):
     Loop::count(m, λ i total h => total ⋄ value(i, h)).run((0, start)) = start ⋄ Below::below(laws, value, m, le_refl(m))
@@ -212,7 +212,7 @@ theorem Below::of_loop<A: Setoid + Discrete>(
 
 // The same as the plain loop, for every `n` and every operation that may be grouped and ordered as
 // one likes. Heather finds `laws` by itself.
-theorem Lanes::fold_same<A: Setoid + Discrete>(
+theorem Lanes::fold_same<A: Exact>(
     n, m: ℕ, op as ⋄: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A },
     { block: (i: ℕ) → i + n <= m → Lanes<A, n> },
     gives: Gives(n, m, value, block),
@@ -223,7 +223,7 @@ theorem Lanes::fold_same<A: Setoid + Discrete>(
     cong_fn(op(start), Lanes::fold_below(n, m, laws, value, block, gives)).trans(Below::of_loop(laws, m, value, start).symm)
 }
 
-theorem Lanes::fold_groups_same<A: Setoid + Discrete>(
+theorem Lanes::fold_groups_same<A: Exact>(
     n, g, m: ℕ, op as ⋄: A → A → A, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A },
     { block: (i: ℕ) → i + n * g <= m → Lanes<A, n * g> },
     gives: Gives(n * g, m, value, block),
@@ -240,7 +240,7 @@ namespace Lanes {
         fold(n, xs.len(), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n, there)))
     }
 
-    theorem fold_list_same<A, B: Setoid + Discrete>(
+    theorem fold_list_same<A, B: Exact>(
         n: ℕ, op as ⋄: B → B → B, inst laws: CommMonoid<B>(op), f: A → B, xs: List<A>, start: B,
     ): start ⋄ fold_list(n, op, laws.unit, f, xs) = Loop::each(λ x total => total ⋄ f(x)).run((xs, start)) {
         fold_same(n, xs.len(), op, Gives::each(f, Gives::load(n, xs.len(), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
@@ -250,7 +250,7 @@ namespace Lanes {
         fold_groups(n, g, xs.len(), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there)))
     }
 
-    theorem fold_list_groups_same<A, B: Setoid + Discrete>(
+    theorem fold_list_groups_same<A, B: Exact>(
         n, g: ℕ, op as ⋄: B → B → B, inst laws: CommMonoid<B>(op), f: A → B, xs: List<A>, start: B,
     ): start ⋄ fold_list_groups(n, g, op, laws.unit, f, xs) = Loop::each(λ x total => total ⋄ f(x)).run((xs, start)) {
         fold_groups_same(n, g, xs.len(), op, Gives::each(f, Gives::load(n * g, xs.len(), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)

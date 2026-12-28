@@ -2,7 +2,7 @@
 //
 // The operation is a parameter so one carrier can have several monoids (such as `+` and `*` on `ℕ`,
 // or `&`, `|`, `⊕`, `min`, `max` on words). When a caller needs propositional `=`, it asks for
-// `Discrete<A>` alongside `Setoid<A>`.
+// `Exact<A>`.
 export import std::core::relation::setoid;
 import std::algebra::ring::naturals;
 import std::core::option;
@@ -87,8 +87,8 @@ namespace Group<A: Setoid>({ op as ⋄: A → A → A }, g: Group<A>(op)) {
     theorem inv_inv(x: A): g.inv(g.inv(x)) ≈ x { A.symm(g.inv_unique(g.inv(x), x, g.inv_l(x))) }
 }
 
-// Construct monoids directly from `=` laws on a discrete carrier.
-fn Monoid::of_eq<A: Setoid + Discrete>(
+// Construct monoids directly from `=` laws on an exact carrier.
+fn Monoid::of_eq<A: Exact>(
     op as ⋄: A → A → A,
     unit: A,
     assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),
@@ -104,7 +104,7 @@ fn Monoid::of_eq<A: Setoid + Discrete>(
     }
 }
 
-fn CommMonoid::of_eq<A: Setoid + Discrete>(
+fn CommMonoid::of_eq<A: Exact>(
     op as ⋄: A → A → A,
     unit: A,
     assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),

@@ -187,7 +187,7 @@ namespace SInt {
 
     inst fn setoid(implicit n: ℕ) → Setoid<SInt(n)> { Setoid::eq }
 
-    instance<n: ℕ> Discrete<SInt(n)> { eq_of_same := λ x y h => h }
+    instance<n: ℕ> Exact<SInt(n)> { eq_of_same := λ x y h => h }
 
     inst fn add_monoid(implicit n: ℕ) → CommMonoid<SInt(n)>(word_add(n)) {
         CommMonoid::of_eq(word_add(n), of_nat(0), add_assoc(n), zero_add(n), add_comm(n))
