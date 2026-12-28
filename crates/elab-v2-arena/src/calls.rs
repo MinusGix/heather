@@ -24,7 +24,7 @@ impl Arena {
     pub(super) fn unlike(&mut self, module: &Module, mut x: E, mut y: E, d: usize) -> Result<Option<(E, E)>> {
         while let (Some((i, l)), Some((j, r))) = (self.call(module, x)?, self.call(module, y)?) {
             (x, y) = (l, r);
-            if i == j && self.try_arguments(module, x, y, d)? { return Ok(None); }
+            if i == j && self.same_head_levels(x, y)? && self.try_arguments(module, x, y, d)? { return Ok(None); }
             // Keep a fast operation whole, so that the kernel can evaluate it.
             if module.db.borrow().shortcut(i.max(j)) { break; }
             if i >= j { x = self.unfold(module, x)?; }
@@ -36,6 +36,19 @@ impl Arena {
         if let ((Rec(i, _), xs), (Rec(j, _), ys)) = (self.head_args(x), self.head_args(y))
             && i == j && xs.len() == ys.len() && self.try_arguments(module, x, y, d)? { return Ok(None); }
         Ok(Some((x, y)))
+    }
+
+    /// Whether the universe arguments of two calls of one definition already
+    /// agree. When they differ (for example an unused open universe parameter),
+    /// let `unlike` unfold the definition instead of aborting an enclosing
+    /// congruence check with `UNDECIDED`.
+    fn same_head_levels(&mut self, x: E, y: E) -> Result<bool> {
+        let (Global(_, l), Global(_, r)) = (self.head_of(x), self.head_of(y)) else { return Ok(false) };
+        match self.levels.agree(l, r) {
+            Ok(()) => Ok(true),
+            Err(e) if e.message == UNDECIDED => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// An operation of a known instance is the function that the instance
@@ -258,4 +271,63 @@ impl Arena {
         for (i, pair) in xs.into_iter().zip(ys).enumerate() { self.compare_argument(module, f, i, pair, d, defer)?; }
         Ok(true)
     }
+}
+
+#[test]
+fn congruence_unfolds_inner_def_with_unused_open_universe() -> Result<()> {
+    let mut module = Module::default();
+    let ast = s::parse_file(
+        "fn carry<A>(P: A -> Sort, a, b: A, p: a == b, h: P(a)) -> P(b) { J(λ (x: A, _: a == x) => P(x), h, p) }
+         fn outer(x: Nat) -> Nat { match x { 0 => 0, Succ(k) => Succ(outer(k)) } }
+         inductive Box<A> { mk(x: A) }
+         fn make_box<A>(x: A) -> Box<A> { Box::mk(x) }
+         fn outer_box<A>(b: Box<A>) -> Box<A> { b }"
+    );
+    module.extend_with(&ast, drop)?;
+    let carry = module.names.get("carry").unwrap();
+    let outer = module.names.get("outer").unwrap();
+    let make_box = module.names.get("make_box").unwrap();
+    let outer_box = module.names.get("outer_box").unwrap();
+
+    let mut a = Arena::default();
+    a.reset();
+    let nat = a.put(Nat)?;
+    let p_fn = a.put(Lam(nat, nat))?;
+    let zero = a.put(Zero)?;
+    let refl = a.put(Refl(nat, zero))?;
+
+    // `carry` has two universe parameters (`A: Sort u`, `P: A -> Sort v`) whose
+    // `J` body does not mention them. Two calls with distinct open universe
+    // lists must not abort congruence on enclosing `outer(...)`.
+    let l1 = a.levels.fresh_args(module.arity(carry))?;
+    let l2 = a.levels.fresh_args(module.arity(carry))?;
+    assert!(a.levels.agree(l1, l2).is_err());
+    let c1 = a.put(Global(carry, l1))?;
+    let c1 = a.apply(c1, &[nat, p_fn, zero, zero, refl, zero])?;
+    let c2 = a.put(Global(carry, l2))?;
+    let c2 = a.apply(c2, &[nat, p_fn, zero, zero, refl, zero])?;
+    let o = a.put(Global(outer, 0))?;
+    let call1 = a.put(App(o, c1))?;
+    let call2 = a.put(App(o, c2))?;
+    assert!(a.try_arguments(&module, call1, call2, 0)?);
+    // `try_arguments` must not have unified the open universes.
+    assert!(a.levels.agree(l1, l2).is_err());
+
+    // Conversely, when the inner definition's body actually mentions the open
+    // universe (here `Box::mk@{u1}` vs `Box::mk@{u2}`), `try_arguments` must
+    // still refuse to equate the calls and leave the universes open.
+    let ls1 = a.levels.fresh_args(module.arity(make_box))?;
+    let ls2 = a.levels.fresh_args(module.arity(make_box))?;
+    let b1 = a.put(Global(make_box, ls1))?;
+    let b1 = a.apply(b1, &[nat, zero])?;
+    let b2 = a.put(Global(make_box, ls2))?;
+    let b2 = a.apply(b2, &[nat, zero])?;
+    let ls_ob = a.levels.fresh_args(module.arity(outer_box))?;
+    let ob = a.put(Global(outer_box, ls_ob))?;
+    let ob = a.put(App(ob, nat))?;
+    let o1 = a.put(App(ob, b1))?;
+    let o2 = a.put(App(ob, b2))?;
+    assert!(!a.try_arguments(&module, o1, o2, 0)?);
+    assert!(a.levels.agree(ls1, ls2).is_err());
+    Ok(())
 }
