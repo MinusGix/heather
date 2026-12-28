@@ -2,7 +2,6 @@
 import self::nat;
 import self::facts;
 import std::core::condition;
-import std::core::loop;
 
 // `b` and `a % b` have the same common divisors as `a` and `b`, and are smaller.
 fn gcd(a, b: ℕ) → ℕ decreases b {
@@ -51,20 +50,11 @@ namespace gcd {
         base: ∀ a: ℕ, P(a, 0),
         step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b),
         a, b: ℕ,
-    ): P(a, b) {
-        let claim: ℕ → Sort := λ n => ∀ a: ℕ, P(a, n);
-        let all := measure_induction(
-            λ (n: ℕ) => n,
-            claim,
-            λ n smaller a => match n {
-                0 => base(a),
-                k + 1 => step(a, Succ(k), by omega, smaller(a % Succ(k), by omega, Succ(k))),
-            },
-            Succ(b),
-            b,
-            by omega,
-        );
-        all(a)
+    ): P(a, b) decreases b {
+        match b {
+            0 => base(a),
+            k + 1 => step(a, Succ(k), by omega, euclid(P, base, step, Succ(k), a % Succ(k))),
+        }
     }
 
     theorem divides(a, b: ℕ): gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b {
