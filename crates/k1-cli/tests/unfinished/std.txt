@@ -3,8 +3,10 @@ std::crypto::aes::Aes::after_one_more
 std::crypto::aes::Aes::cipher::loop_eq
 std::crypto::aes::Aes::cipher_is
 std::crypto::aes::Aes::eq_inv_cipher::loop_eq
+std::crypto::aes::Aes::eq_inv_cipher_by
 std::crypto::aes::Aes::eq_inv_cipher_is
 std::crypto::aes::Aes::eq_inv_round_is
+std::crypto::aes::Aes::eq_key_middle
 std::crypto::aes::Aes::example_128
 std::crypto::aes::Aes::example_192
 std::crypto::aes::Aes::example_256
@@ -47,6 +49,7 @@ std::crypto::ghash::Gcm::up_shifted
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
+std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_schedule::Sha2::next_four_is
@@ -70,6 +73,10 @@ std::data::lanes::first::Loop::search_in_lanes
 std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::large_blocks_same
+std::data::lanes::word::Loop::both_in_lanes
+std::data::lanes::word::Loop::count_in_lanes
+std::data::lanes::word::Loop::each_in_groups
+std::data::lanes::word::Loop::each_in_lanes
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
@@ -175,11 +182,9 @@ std::memory::heap::bits::low_six
 std::memory::heap::contents::Pages::take_kept
 std::memory::heap::examples::both_need_three
 std::memory::heap::examples::four_pages
-std::memory::heap::examples::four_pages#proof/enough
 std::memory::heap::examples::lucky
-std::memory::heap::examples::region3#proof/fits
+std::memory::heap::examples::region3
 std::memory::heap::examples::scattered
-std::memory::heap::examples::scattered#proof/fits
 std::memory::heap::examples::scattered_are
 std::memory::heap::examples::scattered_refused
 std::memory::heap::examples::some_blocks_are
@@ -285,6 +290,7 @@ std::memory::memory::growing::Room::take_long
 std::memory::memory::growing::adding::Growing::add_large_right
 std::memory::memory::growing::adding::Growing::add_right
 std::memory::memory::growing::adding::Growing::new_piece_right
+std::memory::memory::growing::adding::Growing::set_table_right
 std::memory::memory::growing::adding::Growing::set_up_right
 std::memory::memory::growing::adding::Growing::try_size_right
 std::memory::memory::growing::adding::added_right
@@ -299,6 +305,7 @@ std::memory::memory::growing::adding::too_long
 std::memory::memory::growing::adding::too_many
 std::memory::memory::growing::examples::none_at_all
 std::memory::memory::growing::first_low
+std::memory::memory::growing::giving::Growing::give_to_right
 std::memory::memory::growing::held::Growing::at_is
 std::memory::memory::growing::held::Growing::put_is
 std::memory::memory::growing::held::HasPieces::pieces
@@ -348,9 +355,7 @@ std::memory::rounds::Loop::words_rule
 std::memory::store::examples::it_grows
 std::memory::store::examples::it_is_busy
 std::memory::store::examples::three_pages
-std::memory::store::examples::three_pages#proof/fits
 std::memory::store::examples::two_pages
-std::memory::store::examples::two_pages#proof/fits
 std::memory::store::fixed::last_step
 std::memory::store::fixed::linux_server
 std::memory::store::fixed::linux_server_right
@@ -359,7 +364,7 @@ std::memory::store::fixed::new_room
 std::memory::store::fixed::own_pages
 std::memory::store::fixed::region256
 std::memory::store::fixed::shelves
-std::memory::store::fixed::shelving256#proof/enough
+std::memory::store::fixed::shelving256
 std::memory::store::fixed::words256
 std::memory::store::growing::Store::new
 std::memory::store::growing::Store::open
@@ -385,7 +390,6 @@ std::memory::vec::enough::sixteen_pages
 std::memory::vec::examples::places_are
 std::memory::vec::examples::six_are
 std::memory::vec::examples::three_pages
-std::memory::vec::examples::three_pages#proof/fits
 std::memory::vec::right::Lies::new
 std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
@@ -522,6 +526,7 @@ std::text::edit_row_is::kitten
 std::text::find::in_a_rose
 std::text::letter_pairs::LetterPairs::next_after
 std::text::letter_pairs::LetterPairs::next_stays
+std::text::letter_pairs::LetterPairs::skip_stays
 std::text::letter_test::any_case
 std::text::letter_test::digits
 std::text::letter_test::everything
@@ -546,6 +551,8 @@ std::text::regex::chars::Utf8::low_six
 std::text::regex::chars::Utf8::one_byte
 std::text::regex::chars::Utf8::three_bytes
 std::text::regex::chars::Utf8::two_bytes
+std::text::regex::core::Regex::parse_digits
+std::text::regex::core::Regex::parse_others
 std::text::regex::grep::count_lines_is
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
@@ -631,6 +638,7 @@ std::world::blocks::Text::half_a_rose
 std::world::blocks::Text::some_line
 std::world::blocks::Text::split_then
 std::world::console::cut_parts
+std::world::copy_lines::copy_lines::tells
 std::world::disk::OpenedFile::end
 std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
