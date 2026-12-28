@@ -75,7 +75,7 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
         s: Marked<P × V, n>, i: ℕ, old: Option<V>, p: P, v: V,
         past: ¬(i < n),
     ): Marked::write(s, i, old, p, v) = s {
-        Bool::if_skipped(Condition::off(past))
+        if h: i < n { false_elim(past(h)) } else { Refl() }
     }
 
     theorem list_stored(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V):
@@ -214,7 +214,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
             λ (i: u64) => i.to_nat() + t.slots.to_go(p, i.to_nat()) = all,
             λ (i: u64) => i.to_nat() = all,
             λ i on so_far => r.seek_goes(t, same, i, h, k, home, all, so_far, _, Condition::also_right(on)),
-            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => Condition::on(less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
+            λ i stop so_far => r.seek_ends(t, same, i, h, k, home, all, so_far, _, _, stop, λ less => decide_bit_of(Nat::le_decide, less), λ _ _ => r.before_again(t, same, i, h, k, home, _, _)),
             h - 1, cong_fn(λ (j: ℕ) => j + t.slots.to_go(p, j), one_back(h, home)),
         ).trans(t.slots.seek_finds(p).symm)
     }

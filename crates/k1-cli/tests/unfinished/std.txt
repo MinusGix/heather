@@ -319,7 +319,6 @@ std::memory::heap::away::Pages::some_away_is
 std::memory::heap::away::over_page
 std::memory::heap::bits::first_set_right
 std::memory::heap::bits::low_six
-std::memory::heap::bits::one_round
 std::memory::heap::contents::Pages::take_kept
 std::memory::heap::counting::count_set_is
 std::memory::heap::counting::no_words

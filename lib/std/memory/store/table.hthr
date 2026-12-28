@@ -148,9 +148,9 @@ theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0))
         } else {
             if same: there == h {
                 if low: key < k {
-                    Inl(⟨Condition::on(low), Inr(⟨by rw(same), low⟩)⟩)
+                    Inl(⟨decide_bit_of(Nat::le_decide, low), Inr(⟨by rw(same), low⟩)⟩)
                 } else {
-                    Inr(⟨Condition::off(low), λ e => match e {
+                    Inr(⟨decide_bit_of_not(Nat::le_decide, low), λ e => match e {
                         Inl(before) => later_home(some, less, before),
                         Inr(⟨_, before⟩) => low(before),
                     }⟩)

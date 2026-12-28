@@ -181,17 +181,15 @@ theorem one_round(
     word: (i: u64) → i < count → u64, i: u64,
     none: NoneBefore(word, i),
 ): Keeps(word, i, find_from(count, word, i)) {
-    Bool::if_rule(
-        _,
-        _,
-        _,
-        Keeps(word, i),
-        λ h => {
-            let low := Condition::yes(Nat::le_decide, h);
-            Condition::either(Keeps(word, i), λ zero => goes_on(word, i, low, none, zero), λ some => ends(fits, word, i, low, some))
-        },
-        λ h => ends_past(word, i, Condition::no(Nat::le_decide, h), none),
-    )
+    if low: i < count {
+        if zero: word(i, low) = 0 {
+            goes_on(word, i, low, none, zero)
+        } else {
+            ends(fits, word, i, low, zero)
+        }
+    } else {
+        ends_past(word, i, low, none)
+    }
 }
 
 theorem first_set_right(

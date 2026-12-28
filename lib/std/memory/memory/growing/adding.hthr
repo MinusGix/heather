@@ -278,7 +278,11 @@ theorem Growing::set_table_right(
     yes: is_piece(start, count, h.long),
 ): TableSet(h, start.to_nat(), count, Growing::set_table(h, start, count)) {
     rw(Growing::set_table);
-    Bool::if_both(is_piece(start, count, h.long), λ y => Growing::new_piece(h, start, count, piece_there(y)), λ _ => h, λ after => TableSet(h, start.to_nat(), count, after), λ y => h.new_piece_right(start, count, few, piece_there(y)), λ no => false_elim(clash(Eq::trans(no, yes))))
+    if y: _ {
+        h.new_piece_right(start, count, few, _)
+    } else {
+        false_elim(clash(Eq::trans(y, yes)))
+    }
 }
 
 // # The list of the pieces

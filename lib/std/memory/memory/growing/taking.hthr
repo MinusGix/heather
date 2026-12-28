@@ -191,7 +191,11 @@ theorem Growing::take_from_right(
     TookFrom(h, ps, i, p, n.to_nat(), Growing::take_from(h, start, p.count, n).fst, Growing::take_from(h, start, p.count, n).snd)
 {
     rw(Growing::take_from);
-    Bool::if_both(is_piece(start, p.count, h.long), λ y => placed(start, Growing::on_piece(h, start, p.count, n, piece_there(y))), λ _ => (None, h), λ res => TookFrom(h, ps, i, p, n.to_nat(), res.fst, res.snd), λ y => h.on_piece_right(ps, held, i, p, at, start, is, fits, n, piece_there(y)), λ no => false_elim(clash(Eq::trans(no, yes))))
+    if y: _ {
+        h.on_piece_right(ps, held, i, p, at, start, is, fits, n, _)
+    } else {
+        false_elim(clash(Eq::trans(y, yes)))
+    }
 }
 
 // # From any piece
