@@ -11,6 +11,7 @@ import self::examples::calls;
 import self::examples::crc32;
 import self::examples::decided;
 import self::examples::division;
+import self::examples::executable;
 import self::examples::lending;
 import self::examples::loops;
 import self::examples::machine;

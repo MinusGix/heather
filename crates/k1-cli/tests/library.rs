@@ -251,3 +251,28 @@ fn shifts_in_the_small_kernel() {
     let unfinished: Vec<_> = ids("unfinished").into_iter().chain(ids("dependent")).filter(|&id| id >= first).collect();
     assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }
+
+/// The ELF64 object and executable specifications and writer-round-trip proofs,
+/// checked in the small kernel with zero unfinished declarations.
+#[test]
+fn elf_format_in_the_small_kernel() {
+    heather_k1::nesting::deep(|| {
+        let modules = [
+            "native/object/constants",
+            "native/object/format",
+            "native/object/write",
+            "native/executable/format",
+        ];
+        let build = build(&modules, &[]);
+        for (area, names) in [
+            ("native::object::write", "Elf::object_reads"),
+            ("native::executable::format", "Elf::written_reads Elf::program_reads"),
+        ] {
+            let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.as_str() == area)
+                .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
+            let missing: Vec<_> = names.split_whitespace().filter(|name| !proved.contains(name)).collect();
+            assert!(missing.is_empty(), "{area} no longer proves {missing:?}");
+        }
+        replay("elf", &build, &["std"], ALL_STEPS);
+    })
+}

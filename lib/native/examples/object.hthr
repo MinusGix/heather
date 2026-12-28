@@ -43,14 +43,38 @@ namespace Elf {
     // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
     theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
 
-    // `.text` is the row at 192, its kind is at 196 and its flags are at 200. A section with
-    // relocations has kind 4. The format has them, but `read` doesn't know what they say yet.
+    // `e_shoff` is at bytes 40..48 (currently 64). It must be >= 64 and 8-byte aligned.
+    theorem unaligned_section_table: read(with_byte(two_file, 40, 65)) = None { Refl() }
+
+    theorem table_inside_header: read(with_byte(two_file, 40, 56)) = None { Refl() }
+
+    // `.symtab` has its row at 128 and `sh_offset` at 152 (currently 384 = 0x180). Moving it
+    // to 256 (0x100) puts its payload inside the section header table (64..384).
+    theorem section_overlaps_table: read(with_byte(with_byte(two_file, 152, 0), 153, 1)) = None { Refl() }
+
+    // `.text` is the row at 192: `sh_type` at 196, `sh_flags` at 200, `sh_link` at 232,
+    // `sh_addralign` at 240, and `sh_entsize` at 248.
     theorem relocations: read(with_byte(two_file, 196, 4)) = None { Refl() }
 
     theorem writable_code: read(with_byte(two_file, 200, 7)) = None { Refl() }
 
-    // `zero` has its row at 456: its value is at 464, and its size at 472.
+    theorem bad_section_align: read(with_byte(two_file, 240, 3)) = None { Refl() }
+
+    theorem nonzero_code_link: read(with_byte(two_file, 232, 1)) = None { Refl() }
+
+    theorem nonzero_code_entsize: read(with_byte(two_file, 248, 8)) = None { Refl() }
+
+    // `.strtab` starts at byte 487; the gABI requires `.strtab[0] == 0`.
+    theorem nonzero_strtab_first: read(with_byte(two_file, 487, 0x41)) = None { Refl() }
+
+    // `zero` has its row at 456: `st_name` at 456, `st_shndx` at 462, `st_value` at 464,
+    // and `st_size` at 472.
     theorem past_the_end: read(with_byte(two_file, 472, 4)) = None { Refl() }
+
+    theorem empty_global_name: read(with_byte(two_file, 456, 0)) = None { Refl() }
+
+    // Section 3 is `.strtab` (`Use::none`), not a loaded section.
+    theorem global_in_unloaded_section: read(with_byte(two_file, 462, 3)) = None { Refl() }
 
     // `inside::one` has its row at 408, and byte 412 says what it is and who can use it. The table
     // of symbols has its row at 128, and at 172 the number of those that are only for people,
@@ -85,6 +109,8 @@ namespace Elf {
 
     theorem zero_in_name: object([195], [], [Named::mk(b"on\0e", What::function, 0, 1)]) = None { Refl() }
 
+    theorem empty_name: object([195], [], [Named::mk(b"", What::function, 0, 1)]) = None { Refl() }
+
     theorem outside: object([195], [], [Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
 
     // ## A symbol at the wrong place
@@ -93,7 +119,7 @@ namespace Elf {
     fn crossed_file → List<u8> { with_byte(two_file, 464, 0) }
 
     fn crossed → Object {
-        Object::mk([Section::mk(b".symtab", Use::none, crossed_file.drop(384).take(96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, [])], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)])
+        Object::mk([Section::mk(symtab_name, Use::none, 8, crossed_file.drop(384).take(96)), Section::mk(text_name, Use::code, 64, two_code), Section::mk(strtab_name, Use::none, 1, file_names(inside_two, two_functions)), Section::mk(stack_name, Use::none, 1, [])], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)])
     }
 
     theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
@@ -111,7 +137,17 @@ namespace Elf {
     }
 
     theorem crossed_linked: Linked(crossed_file, crossed_rights, λ _ => page) {
-        Linked::mk(crossed, crossed_read, λ _ => page, λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), code_section(two_code, _, _, k)(s, is_, use_), loaded_at(page, two_code, le_of_leb(4104, pow(2, 47), Refl()))), crossed_symbols)
+        let room := le_of_leb(4104, pow(2, 47), Refl());
+        Linked::mk(
+            crossed,
+            crossed_read,
+            rights_at_sound(page, two_code, room),
+            λ _ => page,
+            λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), code_section(two_code, _, _, k)(s, is_, use_).snd.fst, loaded_at(page, two_code, room)),
+            λ k s is_ use_ => Inr(eq_subst_l(λ (a: ℕ) => mod(BitVec::to_nat(page), a) = 0, code_section(two_code, _, _, k)(s, is_, use_).snd.snd, Refl())),
+            λ j k s t ne is_j is_k u_j u_k => false_elim(ne(code_section(two_code, _, _, j)(s, is_j, u_j).fst.trans(code_section(two_code, _, _, k)(t, is_k, u_k).fst.symm))),
+            crossed_symbols,
+        )
     }
 
     // So what `code_there` says isn't true of every file that has the code in it.
