@@ -300,3 +300,22 @@ theorem Option::zip_none_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }):
 {
     Option::map2_none_iff
 }
+
+theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y {
+    cong_fn(λ (r: Result<A, E>) => Result::fold(r, λ (v: A) => v, λ (_: E) => x), h)
+}
+
+theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y {
+    cong_fn(λ (r: Result<A, E>) => Result::fold(r, λ (_: A) => x, λ (e: E) => e), h)
+}
+
+theorem Result::ok_ne_err<A, E>({ x: A }, { e: E }, h: Ok<A, E>(x) = Err(e)): Empty {
+    J(
+        λ (r: Result<A, E>, _: Ok<A, E>(x) = r) => match r {
+            Ok(_) => Unit,
+            Err(_) => Empty,
+        },
+        Triv,
+        h,
+    )
+}
