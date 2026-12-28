@@ -81,8 +81,8 @@ pub(crate) struct Lifter {
     scope_trie: HashMap<(usize, K), usize>,
     walk_memo: HashMap<(K, usize, bool, bool, Option<usize>), K>,
     walk_steps: usize,
-    /// DAG memoization for `has_irr_target`: `(expr, in_loop) -> bool`.
-    irr_target_memo: HashMap<(K, bool), bool>,
+    /// DAG memoization for `has_irr_target`: `(expr, in_loop, has_cache) -> bool`.
+    irr_target_memo: HashMap<(K, bool, bool), bool>,
     /// Per-constant cache: `(cid, in_loop) -> takes an irrelevant proof param`.
     const_irr_memo: HashMap<(u32, bool), bool>,
     /// Memoized `beta_drop_dead` results across lifts in one declaration.
@@ -359,7 +359,8 @@ impl Lifter {
     /// mode (or reuse when `!self.create`). Skips pure type DAGs like deeply
     /// nested `ElimNat` motives in O(1) without pushing binders.
     fn has_irr_target(&mut self, module: &Module, db: &KDb, expr: K) -> bool {
-        let key = (expr, self.in_loop);
+        let has_cache = !self.cache.is_empty();
+        let key = (expr, self.in_loop, has_cache);
         if let Some(&cached) = self.irr_target_memo.get(&key) {
             return cached;
         }
@@ -367,7 +368,7 @@ impl Lifter {
         let res = match node.tag {
             Tag::Var | Tag::Const | Tag::Sort | Tag::Unit | Tag::Triv | Tag::Empty
             | Tag::SEmpty | Tag::Nat | Tag::Zero | Tag::NatLit | Tag::NatBig => false,
-            Tag::MkSquash => self.in_loop,
+            Tag::MkSquash => self.in_loop || has_cache,
             Tag::Pair => {
                 let [sigma_ty, a, b] = kids3(node);
                 let irr_sigma = db.view(sigma_ty).is_some_and(|s| {
@@ -509,6 +510,12 @@ impl Lifter {
                 if self.in_loop || !self.create {
                     let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
                     self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true)?
+                } else if !self.cache.is_empty() {
+                    let prev_create = std::mem::replace(&mut self.create, false);
+                    let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
+                    let res = self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true);
+                    self.create = prev_create;
+                    res?
                 } else {
                     expr2
                 }
