@@ -45,7 +45,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,626 lines of Rust | 6,451 lines of Rust |
+| Size, without tests and command-line tools | 2,667 lines of Rust | 6,451 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | [two](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 

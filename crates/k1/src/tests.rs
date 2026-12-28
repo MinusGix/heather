@@ -1284,8 +1284,9 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
 #[test]
 fn equal_spellings_with_universes_are_not_evaluated() {
     let mut env = Env::default();
-    // `count.{u}` counts its argument down.
-    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(var(0)))), var(0)).expr());
+    // `count.{u}` counts its argument down while mentioning `u` in its step body.
+    let step = lam(nat(), lam(nat(), lam(Unit(L::param(0)).expr(), succ(var(1))).app(Triv(L::param(0)).expr())));
+    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), step, var(0)).expr());
     add(&mut env, Decl::Def { univ_params: 1, ty: pi(nat(), nat()), body: count, reducible: true });
     add(&mut env, axiom(pi(nat(), ty())));
     let at = |level: L| con(1).app(Const(0, vec![level]).expr().app(lit(100_000)));
