@@ -250,7 +250,7 @@ actually standard data structures in disguise.
 | Hardware widths, N-bit container lowering, width tables, word modes | [std::data::bitvec::width](../../lib/std/data/bitvec/width.hthr) (`Width`, `container`, `pack_u`/`pack_s`, `ByWidth<F>`, `WidthMap<A>`, `WordMode`) |
 | Typed word & packed-item memory slice (`Space::has_run`/`run`/`with_run`) | [native::slice](../../lib/native/slice.hthr) (`SpaceSlice(w)`: `items`, `put`, `sub`, `see`, `on`, `enters`) |
 | Identity-arg native forwarding & `Given` syscall wrappers | [native::forward](../../lib/native/forward.hthr) (`Places::identity`, `Routes::identity`, `Code::forward`, `NativeCode::forward`, `NativeCode::forward_given`) |
-| Point-updated `ℕ → Option<V>` (`with_block`, `plans_after`) | `MapModel` / `override` ([std::data::vec::view](../../lib/std/data/vec/view.hthr)) |
+| Point-updated finite map (`with_block`, `plans_after`) | [std::data::map::nat_map](../../lib/std/data/map/nat_map.hthr) (`NatMap::insert` / `lookup`) |
 | Squashed in-bounds list index | [std::data::list::index](../../lib/std/data/list/index.hthr) (`Index(xs)`) |
 | Native optimizer pass composition & abstract-domain combinators | [native::optimize::pass](../../lib/native/optimize/pass.hthr) (`RoutinePass`, `ProgramPass`, `GuardedPass`), [native::optimize::property](../../lib/native/optimize/property.hthr) (`Property::unit`, `Property::pair`, `Reduction`, `Property::reduced_pair`), and `register rule <thm>;` |
 

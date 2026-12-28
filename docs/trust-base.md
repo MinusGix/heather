@@ -203,7 +203,7 @@ and compiled binary or object outputs (`.k1b`) in the cache
 ([`answers.rs`](../crates/k1-modules/src/answers.rs)). On a `.k1b` cache hit,
 `heather build` returns the previously written bytes without re-opening or re-checking
 the compiler proof in the kernel, and currently fingerprints the `heather` executable
-by `(size, mtime)` ([`build/native.rs`](../crates/k1-cli/src/build/native.rs)), which
+by `(size, mtime)` ([`build/native/mod.rs`](../crates/k1-cli/src/build/native/mod.rs)), which
 can collide on reproducible stores (such as NixOS `/nix/store`) where mtimes are
 pinned. For a result that matters, omit `--cache` (or use `--proof` with a fresh
 check and `heather replay`).

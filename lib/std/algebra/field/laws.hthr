@@ -188,7 +188,7 @@ fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
         mul_inv: K.mul_inv,
         one_apart_zero: Inr(K.zero_lt_one),
         mul_apart_left: λ x y h => {
-            have hu: R.same(R.mul(x, R.mul(y, K.inv(x * y, h))), R.one) :=
+            have hu: (x * (y * K.inv(x * y, h))) ≈ R.one :=
                 R.trans(R.symm(R.mul_assoc(x, y, K.inv(x * y, h))), K.mul_inv(x * y, h));
             OrderedRing::apart_of_unit<K, R>(hu)
         },
