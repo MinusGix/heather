@@ -263,7 +263,7 @@ namespace Native {
 
     // The same address, seen from the start of the slots and from the start of the part.
     theorem from_low({ own: Rights }, f: Frame(own), j, i: ℕ):
-        slot_at(f, j).add(BitVec::of_nat(i)) = f.low.add(BitVec::of_nat(8 * (f.under + j) + i))
+        slot_at(f, j) + BitVec::of_nat(i) = f.low + BitVec::of_nat(8 * (f.under + j) + i)
     {
         Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ (n: ℕ) => f.low.add(BitVec::of_nat(n)), _, _, same_far(f.under, j, i)))))
     }

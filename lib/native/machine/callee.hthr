@@ -86,7 +86,7 @@ namespace Native {
         Linear::plus_plus(f.low, 8 * sub(f.under, Succ(n)), 8 * (Succ(n) + i)).trans(map_eq(λ (m: ℕ) => f.low.add(BitVec::of_nat(m)), _, _, slots_shift(n, f.under, i, room)).trans(Eq::trans(Linear::plus_plus(f.low, 8 * f.under, 8 * i), map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * i)), _, _, f.starts.symm))))
     }
 
-    theorem no_slot(a: Linear): a.add(BitVec::of_nat(8 * 0)) = a { by bv_decide }
+    theorem no_slot(a: Linear): a + BitVec::of_nat(8 * 0) = a { by bv_decide }
 
     theorem inner_top(
         { own: Rights }, f: Frame(own), n, k: ℕ, room: Succ(n) <= f.under, few: k <= f.slots,
@@ -94,7 +94,7 @@ namespace Native {
         Eq::trans(map_eq(slot_at(inner(f, n, k, room, few)), _, _, no_step(Succ(n))), slots_meet(f, n, k, room, few, 0).trans(no_slot(f.sp)))
     }
 
-    theorem back_down(x, y: Bits(64), h: y.add(BitVec::of_nat(8)) = x): x.add(BitVec::neg(BitVec::of_nat(8))) = y {
+    theorem back_down(x, y: Bits(64), h: y + BitVec::of_nat(8) = x): x + -BitVec::of_nat(8) = y {
         by bv_decide
     }
 

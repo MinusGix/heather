@@ -554,7 +554,7 @@ namespace Native {
     theorem far_sum_right(
         o: AluOp, size: Size, y: Arg, k: Bits(32), a: Bits(64), s: Mach,
         is_: far_sum(o, size, y) = Some(k),
-    ): a.add(signed_far(k)) = put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)) {
+    ): a + signed_far(k) = put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)) {
         match y {
             at_(_) => false_elim(none_is_some(k, is_)),
             imm(c) => match size {
@@ -667,7 +667,7 @@ namespace Native {
     }
 
     theorem sum_is_address(o: AluOp, size: Size, a, b: Bits(64), h: whole_sum(o, size)):
-        a.add(Act::scaled(b, Scale::x1)).add(signed_far(BitVec::of_nat(0))) = alu_value(o, size, a, b)
+        a + Act::scaled(b, Scale::x1) + signed_far(BitVec::of_nat(0)) = alu_value(o, size, a, b)
     {
         match o {
             add => match size {

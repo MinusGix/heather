@@ -424,7 +424,7 @@ namespace Native {
 
     // The jump gets there.
     theorem jump_there(base: Linear, k, n, to: ℕ):
-        after_bytes(after_bytes(base, k), n).add(from_to(k, n, to)) = after_bytes(base, to)
+        after_bytes(after_bytes(base, k), n) + from_to(k, n, to) = after_bytes(base, to)
     {
         rw(after_two(base, k, n), after_bytes, from_to, BitVec::add_assoc, BitVec::add_comm(BitVec::of_nat(k + n), _), BitVec::sub_add_cancel);
         Refl()

@@ -427,16 +427,14 @@ namespace Native {
 
     // ## Elements
 
-    theorem joined_offset(p: Linear, k, j: ℕ):
-        p.add(BitVec::of_nat(k)).add(BitVec::of_nat(j)) = p.add(BitVec::of_nat(k + j))
-    {
+    theorem joined_offset(p: Linear, k, j: ℕ): p + BitVec::of_nat(k) + BitVec::of_nat(j) = p + BitVec::of_nat(k + j) {
         Linear::plus_plus(p, k, j)
     }
 
     theorem same_offset(
         p: Linear, j, k: ℕ,
         x: j < pow(2, 64), y: k < pow(2, 64),
-        h: p.add(BitVec::of_nat(j)) = p.add(BitVec::of_nat(k)),
+        h: p + BitVec::of_nat(j) = p + BitVec::of_nat(k),
     ): j = k {
         Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
     }
@@ -460,7 +458,7 @@ namespace Native {
     }
 
     theorem reached(w: Width, p: Bits(64), i: ℕ, a: Linear):
-        p.add(BitVec::of_nat(bytes_of(w) * i + Bits::toNat(a.sub(element(w, p, i).start)))) = a
+        p + BitVec::of_nat(bytes_of(w) * i + Bits::toNat(a - element(w, p, i).start)) = a
     {
         Eq::trans(joined_offset(p, _, _), Linear::reach(element(w, p, i).start, a))
     }

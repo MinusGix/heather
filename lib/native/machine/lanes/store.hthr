@@ -12,7 +12,7 @@ namespace Native::Spread {
     // ## One register
 
     theorem next_place(w: Width, p: Bits(64), i, j: ℕ):
-        word_place(w, p, i).add(BitVec::of_nat(bytes_of(w) * j)) = word_place(w, p, i + j)
+        word_place(w, p, i) + BitVec::of_nat(bytes_of(w) * j) = word_place(w, p, i + j)
     {
         Linear::plus_plus(p, mul(bytes_of(w), i), mul(bytes_of(w), j)).trans(cong_fn(λ a => p.add(BitVec::of_nat(a)), mul_add_distr(bytes_of(w), i, j).symm))
     }

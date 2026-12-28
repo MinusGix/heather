@@ -117,7 +117,7 @@ namespace Native {
         own: Rights,
         sound: Rights::Sound(own),
         sp: Linear, v: View, la: Linear, n: ℕ,
-        top: sp.add(BitVec::of_nat(8 * n)) = v.gpr.rsp,
+        top: sp + BitVec::of_nat(8 * n) = v.gpr.rsp,
         at_: v.rip = la,
         there: Lines(own, la, lines_of(stack_by(AluOp::sub, n))),
     ): Eventually(own, λ w => Resized(v, w, sp) × (w.rip = past_lines(la, lines_of(stack_by(AluOp::sub, n)))), v) {
@@ -200,9 +200,7 @@ namespace Native {
     // ## The return address
 
     // It is right above the `n` slots of the routine's own, in the slot `n` of its frame.
-    theorem next_slot({ own: Rights }, f: Frame(own), n: ℕ):
-        slot_at(f, n).add(BitVec::of_nat(8)) = slot_at(f, Succ(n))
-    {
+    theorem next_slot({ own: Rights }, f: Frame(own), n: ℕ): slot_at(f, n) + BitVec::of_nat(8) = slot_at(f, Succ(n)) {
         Linear::plus_plus(f.sp, 8 * n, 8).trans(map_eq(λ (k: ℕ) => f.sp.add(BitVec::of_nat(k)), _, _, (by omega: 8 * n + 8 = 8 * Succ(n))))
     }
 

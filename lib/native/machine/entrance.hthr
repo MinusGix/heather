@@ -190,7 +190,7 @@ namespace Native {
     }
 
     theorem turned_address(item: Width, start: Bits(64)):
-        later_start.add(Act::scaled(start, scale_of(item))).add(BitVec::of_nat(0)) = part_start(item, start.to_nat())
+        later_start + Act::scaled(start, scale_of(item)) + BitVec::of_nat(0) = part_start(item, start.to_nat())
     {
         BitVec::add_zero(_).trans(map_eq(λ (x: Bits(64)) => later_start.add(x), _, _, scaled_is(item, start)))
     }
@@ -219,7 +219,7 @@ namespace Native {
         item: Width, x: View, la, by_, to: Linear,
         at_: x.rip = la,
         there: Lines(own, la, entrance_lines(item, by_)),
-        goes: past_lines(la, entrance_lines(item, by_)).add(by_) = to,
+        goes: past_lines(la, entrance_lines(item, by_)) + by_ = to,
         low: Low(to),
     ): Eventually(own, λ w => Turned(x, w, to, part_start(item, x.gpr.rdi.to_nat())), x) {
         let two := lines_append(own, la, lines_of(entrance_code(item)), [jmp_line(by_)], there);
@@ -729,7 +729,7 @@ namespace Native {
         fits: Enters(o.conv(e.inside())),
         told: ToldRight(e, o.sums(e.inside())),
         lines: Lines(own, at_, entrance_lines(e.item, by_)),
-        goes: past_lines(at_, entrance_lines(e.item, by_)).add(by_) = to_g,
+        goes: past_lines(at_, entrance_lines(e.item, by_)) + by_ = to_g,
         low: Low(to_g),
         vs: Vals(e.params()), y: Left(ways_out(e.ways)), r: Left(e.ways),
         through: ThroughAs(D, e, vs, y, r),

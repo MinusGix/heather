@@ -328,7 +328,7 @@ namespace Native {
         h: Holds(own, f, s, v),
         d: ℕ, by_, to: Bits(64),
         below_: d < 15,
-        is_: v.rip.add(by_) = to,
+        is_: v.rip + by_ = to,
     ): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))), s.set(d, to)) {
         λ u => Does::bind(_, _, v, _, ((), eq_subst_l(λ (x: Bits(64)) => Does(own, Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)), v, λ _ w => Holds(own, f, s.set(d, to), w)), Does::moved_is(v.rip, by_).trans(is_), write_reg(h, Size::b64, d, below_, _, _, λ w g => g))))
     }

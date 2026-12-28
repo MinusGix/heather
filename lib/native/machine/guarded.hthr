@@ -269,7 +269,7 @@ namespace Native {
         serves: ServesAlone(own, o, below, home, gbase, guard_of(name, f_), vs, answered(b)),
         room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + n,
         there: Lines(own, base, [call_line(by_)]),
-        goes: past_lines(base, [call_line(by_)]).add(by_) = gbase,
+        goes: past_lines(base, [call_line(by_)]) + by_ = gbase,
         low: Low(gbase),
         low_on: Low(past_lines(base, [call_line(by_)])),
         given: GivenInside(A, n, v, f_.params, vs, entered(f, regs, bare(x.mem))),

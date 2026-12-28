@@ -240,7 +240,7 @@ namespace SendAll {
         fits(x, t, some, whole)
     }
 
-    theorem is_four(x: Bits(64), four: x.neg() = bv(4, 64)): x = bv(4, 64).neg() {
+    theorem is_four(x: Bits(64), four: -x = bv(4, 64)): x = -bv(4, 64) {
         by rw(-BitVec::neg_neg(x), four)
     }
 

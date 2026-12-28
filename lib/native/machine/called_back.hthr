@@ -131,7 +131,7 @@ namespace Native {
 
     theorem call_does(
         own: Rights, v: View, pc, by_, to: Linear,
-        goes: pc.add(by_) = to,
+        goes: pc + by_ = to,
         low: Low(to),
         room: own.Writes(Range::mk(v.down(), 8)),
         u: Undefined,
@@ -145,7 +145,7 @@ namespace Native {
         Q: Views, v: View, la, by_, to: Linear,
         at_: v.rip = la,
         there: Lines(own, la, [call_line(by_)]),
-        goes: past_lines(la, [call_line(by_)]).add(by_) = to,
+        goes: past_lines(la, [call_line(by_)]) + by_ = to,
         low: Low(to),
         room: own.Writes(Range::mk(v.down(), 8)),
         h: Q(v.called(past_lines(la, [call_line(by_)]), to)),
@@ -167,7 +167,7 @@ namespace Native {
         s: Mach, v: View, la, by_, to: Linear,
         at_: v.rip = la,
         there: Lines(own, la, [call_line(by_)]),
-        goes: past_lines(la, [call_line(by_)]).add(by_) = to,
+        goes: past_lines(la, [call_line(by_)]) + by_ = to,
         low: Low(to),
         room: own.Writes(Range::mk(v.down(), 8)),
         h: Arrives(own, asks, world, R, s, v.called(past_lines(la, [call_line(by_)]), to)),
@@ -398,7 +398,7 @@ namespace Native {
     theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= sub(u, Succ(n)) { by omega }
 
     theorem call_goes(base: Linear, here, k, to: ℕ):
-        past_lines(after_bytes(after_bytes(base, here), k), [call_line(from_to(here + k, 5, to))]).add(from_to(here + k, 5, to)) = after_bytes(base, to)
+        past_lines(after_bytes(after_bytes(base, here), k), [call_line(from_to(here + k, 5, to))]) + from_to(here + k, 5, to) = after_bytes(base, to)
     {
         map_eq(λ (a: Linear) => after_bytes(a, 5).add(from_to(here + k, 5, to)), _, _, after_two(base, here, k)).trans(jump_there(base, here + k, 5, to))
     }

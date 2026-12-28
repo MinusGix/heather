@@ -330,7 +330,7 @@ namespace Native {
 
     // Where it is, it jumps to the routine.
     theorem entrance_goes(item: Width, base: Linear, at_, to: ℕ):
-        past_lines(after_bytes(base, at_), entrance_lines(item, jump_from(at_, to))).add(jump_from(at_, to)) = after_bytes(base, to)
+        past_lines(after_bytes(base, at_), entrance_lines(item, jump_from(at_, to))) + jump_from(at_, to) = after_bytes(base, to)
     {
         map_eq(λ (a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(item, _, _).trans(map_eq(λ (a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
     }
