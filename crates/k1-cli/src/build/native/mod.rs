@@ -1,8 +1,9 @@
 //! `heather build` with the compiler that is written in Heather. The kernel
 //! runs that compiler, and nothing here has to be right for the proof: this
 //! writes a Heather module that says what the file is, and the kernel checks
-//! it. The C99 header is emitted and structurally checked against the exports
-//! in Heather (`lib/native/object/header.hthr`); C's semantics themselves aren't proved.
+//! it. The C99 header is emitted and proved against Heather's C99/SysV ABI
+//! model (`lib/native/object/header.hthr`, `lib/native/c_abi/sound.hthr`);
+//! real C compiler conformance remains in the trust base.
 pub(crate) mod program;
 mod routines;
 mod with_memory;
@@ -36,7 +37,7 @@ const QUESTIONS: &str = "the questions";
 
 /// The modules that a proof is written with, and then those for an object file.
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "copies"], &["native", "machine", "names"]];
-const OBJECT: [&[&str]; 8] = [&["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const OBJECT: [&[&str]; 9] = [&["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];

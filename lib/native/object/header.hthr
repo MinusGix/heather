@@ -23,6 +23,8 @@ import native::machine::routine;
 import native::machine::convention;
 import native::machine::facts;
 import native::machine::handed;
+import native::c_abi::types;
+import native::c_abi::layout;
 import self::placed;
 import self::guarded;
 
@@ -241,15 +243,26 @@ namespace Native::Header {
         }
     }
 
-    // C99 type spelling used in return types, structs, and word/buffer parameters.
-    fn c_type(t: Ty) → List<u8> {
-        match t {
-            bit => b"bool",
-            word(w) => b"uint" ++ Native::bits(w).decimal() ++ b"_t",
-            buffer(w) => b"uint" ++ Native::bits(w).decimal() ++ b"_t *",
-            _ => b"uint64_t",
+    fn c_int_width(w: Width) → CAbi::CIntWidth {
+        match w {
+            w8 => CAbi::CIntWidth::w8,
+            w16 => CAbi::CIntWidth::w16,
+            w32 => CAbi::CIntWidth::w32,
+            w64 => CAbi::CIntWidth::w64,
         }
     }
+
+    fn c_scalar_of_ty(t: Ty) → CAbi::CScalar {
+        match t {
+            bit => CAbi::CScalar::bool_,
+            word(w) => CAbi::CScalar::uint(c_int_width(w)),
+            buffer(w) => CAbi::CScalar::ptr(false, c_int_width(w)),
+            _ => CAbi::CScalar::uint(CAbi::CIntWidth::w64),
+        }
+    }
+
+    // C99 type spelling used in return types, structs, and word/buffer parameters.
+    fn c_type(t: Ty) → List<u8> { CAbi::print_scalar_type(c_scalar_of_ty(t)) }
 
     // Number of 64-bit System V AMD64 ABI words occupied by `t`.
     fn c_words(t: Ty) → ℕ { words_in(t) }
@@ -481,6 +494,72 @@ namespace Native::Header {
         }
     }
 
+    fn c_union_members(ways: Ways, ctor_names: List<List<u8>>, i: ℕ, taken: List<List<u8>>) → List<CAbi::CUnionField> {
+        match ways {
+            [] => [],
+            [w, ..w_rest] => match ctor_names {
+                [] => [],
+                [cname, ..c_rest] => match w {
+                    [] => c_union_members(w_rest, c_rest, i + 1, taken),
+                    [t, .._] => {
+                        let (field, taken') := c_name(cname, i, taken);
+                        [CAbi::CUnionField::scalar(field, c_scalar_of_ty(t)), ..c_union_members(w_rest, c_rest, i + 1, taken')]
+                    },
+                },
+            },
+        }
+    }
+
+    // Typed C99 return type and optional `struct <name>_result` declaration.
+    struct CResultDecl {
+        ret: CAbi::CType,
+        struct_decl: Option<CAbi::CStructDecl>,
+    }
+
+    fn build_result_decl(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → CResultDecl {
+        let struct_name := export_name ++ b"_result";
+        let own := CAbi::CType::struct_ref(struct_name);
+        match ways {
+            [] => CResultDecl::mk(CAbi::CType::void, None),
+            [w] => match w {
+                [] => CResultDecl::mk(CAbi::CType::void, None),
+                [t] => match t {
+                    buffer(wd) => CResultDecl::mk(
+                        own,
+                        Some(CAbi::CStructDecl::mk(struct_name, CAbi::buffer_result_fields(c_int_width(wd)))),
+                    ),
+                    other => CResultDecl::mk(c_scalar_of_ty(other).to_ctype(), None),
+                },
+                [a, b] => CResultDecl::mk(
+                    own,
+                    Some(
+                        CAbi::CStructDecl::mk(
+                            struct_name,
+                            CAbi::padded_pair_fields(c_scalar_of_ty(a), c_scalar_of_ty(b)),
+                        ),
+                    ),
+                ),
+                _ => CResultDecl::mk(CAbi::CType::void, None),
+            },
+            [_, _, .._] => match distinct_way_tys(ways) {
+                [] => CResultDecl::mk(CAbi::CType::uint(CAbi::CIntWidth::w64), None),
+                [t] => CResultDecl::mk(
+                    own,
+                    Some(CAbi::CStructDecl::mk(struct_name, CAbi::tagged_scalar_fields(c_scalar_of_ty(t)))),
+                ),
+                [_, _, .._] => CResultDecl::mk(
+                    own,
+                    Some(
+                        CAbi::CStructDecl::mk(
+                            struct_name,
+                            CAbi::tagged_union_fields(c_union_members(ways, ctor_names, 0, [])),
+                        ),
+                    ),
+                ),
+            },
+        }
+    }
+
     // C return type spelling and optional `struct <name>_result { ... };\n` definition.
     struct ResultDecl {
         c_ret: List<u8>,
@@ -488,41 +567,19 @@ namespace Native::Header {
     }
 
     fn emit_result(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → ResultDecl {
-        let own := b"struct " ++ export_name ++ b"_result";
-        match ways {
-            [w] => match w {
-                [] => ResultDecl::mk(b"void", b""),
-                [t] => match t {
-                    buffer(wd) => {
-                        let fields := b"    " ++ c_type(Ty::buffer(wd)) ++ b"items;\n    uint64_t length;\n";
-                        ResultDecl::mk(own, own ++ b" {\n" ++ fields ++ b"};\n")
-                    },
-                    other => ResultDecl::mk(c_type(other), b""),
-                },
-                [a, b] => {
-                    let fields := emit_whole_field(a, b"first") ++ b"    " ++ c_type(b) ++ b" second;\n";
-                    ResultDecl::mk(own, own ++ b" {\n" ++ fields ++ b"};\n")
-                },
-                _ => ResultDecl::mk(b"void", b""),
+        let res := build_result_decl(export_name, ways, ctor_names);
+        ResultDecl::mk(
+            CAbi::print_type(res.ret),
+            match res.struct_decl {
+                None => b"",
+                Some(sd) => CAbi::print_struct_decl(sd),
             },
-            _ => match distinct_way_tys(ways) {
-                [] => ResultDecl::mk(b"uint64_t", b""),
-                [t] => {
-                    let fields := b"    uint64_t way;\n    " ++ c_type(t) ++ b" value;\n";
-                    ResultDecl::mk(own, own ++ b" {\n" ++ fields ++ b"};\n")
-                },
-                [_, _, .._] => {
-                    let members := emit_union_members(ways, ctor_names, 0, []);
-                    let fields := b"    uint64_t way;\n    union {" ++ members ++ b" } value;\n";
-                    ResultDecl::mk(own, own ++ b" {\n" ++ fields ++ b"};\n")
-                },
-            },
-        }
+        )
     }
 
     struct ParamState {
         taken: List<List<u8>>,
-        args: List<List<u8>>,
+        params: List<CAbi::CParam>,
         assumed: List<List<u8>>,
         buffers: List<List<u8>>,
         changed: List<List<u8>>,
@@ -534,7 +591,7 @@ namespace Native::Header {
         match t {
             bit => ParamState {
                 taken: taken1,
-                args: st.args ++ [b"uint64_t " ++ name],
+                params: st.params ++ [CAbi::CParam::mk(name, CAbi::CType::uint(CAbi::CIntWidth::w64))],
                 assumed: st.assumed ++ [name ++ b" is 0 or 1"],
                 buffers: st.buffers,
                 changed: st.changed,
@@ -542,7 +599,7 @@ namespace Native::Header {
             },
             word(w) => ParamState {
                 taken: taken1,
-                args: st.args ++ [c_type(Ty::word(w)) ++ b" " ++ name],
+                params: st.params ++ [CAbi::CParam::mk(name, CAbi::CType::uint(c_int_width(w)))],
                 assumed: st.assumed,
                 buffers: st.buffers,
                 changed: st.changed,
@@ -552,12 +609,14 @@ namespace Native::Header {
                 let writes := changing(wrote)(first_own + st.buf_count);
                 let (length, taken2) := c_name(name ++ b"_length", param_idx, taken1);
                 let rw_note := if writes { b" and written" } else { b"" };
-                let ptr_qual := if writes { b"" } else { b"const " };
                 let assume_line :=
                     name ++ b" points to " ++ length ++ b" items that can be read" ++ rw_note ++ b", or " ++ length ++ b" is 0";
                 ParamState {
                     taken: taken2,
-                    args: st.args ++ [ptr_qual ++ c_type(Ty::buffer(w)) ++ name, b"uint64_t " ++ length],
+                    params: st.params ++ [
+                        CAbi::CParam::mk(name, CAbi::CType::ptr(! writes, c_int_width(w))),
+                        CAbi::CParam::mk(length, CAbi::CType::uint(CAbi::CIntWidth::w64)),
+                    ],
                     assumed: st.assumed ++ [assume_line],
                     buffers: st.buffers ++ [name],
                     changed: if writes { st.changed ++ [name] } else { st.changed },
@@ -689,13 +748,36 @@ namespace Native::Header {
     // Whether the verified compiler reports any buffer pairs that could alias a modified buffer.
     fn has_mixable(all: Contents, e: Export) → Bool { ! mixable(file_layout(all), e.f).is_nil() }
 
-    fn emit_declaration(entry: ExportEntry) → List<u8> {
+    fn build_enum_decl(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → Option<CAbi::CEnumDecl> {
+        if many_ways(ways) {
+            Some(CAbi::CEnumDecl::mk(ctor_full_names(export_name, ways, ctor_names)))
+        } else {
+            None
+        }
+    }
+
+    fn decl_of_entry_with(entry: ExportEntry, res: CResultDecl, params: List<CAbi::CParam>) → CAbi::CExportDecl {
+        let e := entry.export;
+        CAbi::CExportDecl::mk(
+            build_enum_decl(e.name, e.f.ways, entry.doc.ctor_names),
+            res.struct_decl,
+            CAbi::CFnDecl::mk(e.name, res.ret, params),
+        )
+    }
+
+    // Typed C99 declaration AST (`enum`, `struct`, and function prototype) emitted for `entry`.
+    fn decl_of_entry(entry: ExportEntry) → CAbi::CExportDecl {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        decl_of_entry_with(entry, res, st.params)
+    }
+
+    fn emit_doc_comment_with(entry: ExportEntry, has_struct: Bool, st: ParamState) → List<u8> {
         let e := entry.export;
         let f := e.f;
         let doc := entry.doc;
-        let res := emit_result(e.name, f.ways, doc.ctor_names);
-        let empty_st := ParamState::mk([], [], [], [], [], 0);
-        let st := process_params(entry.facts.wrote, doc.params, 0, empty_st);
         let (claim_tested, claim_assumed) := collect_claims(doc.params, entry.tested, entry.open);
         let aliases := alias_notes(st.buffers, st.changed, []);
         let (alias_tested, alias_assumed) := match e.separate {
@@ -711,10 +793,10 @@ namespace Native::Header {
         let ref_notes := by_ref_notes(doc.params);
         let ctors := ctor_full_names(e.name, f.ways, doc.ctor_names);
         let way_notes := if many_ways(f.ways) {
-            let lead := if res.struct_def.is_nil() { b"Returns" } else { b"`way` is" };
+            let lead := if has_struct { b"`way` is" } else { b"Returns" };
             let line1 := lead ++ b" one of these: " ++ join_bytes(ctors, b", ") ++ b".";
             let without := empty_way_ctors(ctors, f.ways);
-            let line2 := if ! res.struct_def.is_nil() && ! without.is_nil() {
+            let line2 := if has_struct && ! without.is_nil() {
                 [b"With " ++ join_bytes(without, b" or ") ++ b" there is no value, and the field can hold anything."]
             } else {
                 []
@@ -746,16 +828,25 @@ namespace Native::Header {
         let notes :=
             [doc.signature] ++ change_notes ++ ref_notes ++ way_notes ++ [stack_note] ++ libc_notes ++ tested_notes ++ assumed_notes;
         let comment_body := notes.flat_map(λ n => b" * " ++ escape_comment(n) ++ b"\n");
-        let args := match st.args {
-            [] => b"void",
-            [_, .._] => join_bytes(st.args, b", "),
-        };
-        let enum_decl := if many_ways(f.ways) {
-            b"enum { " ++ join_bytes(ctors, b", ") ++ b" };\n"
-        } else {
-            b""
-        };
-        b"\n/*\n" ++ comment_body ++ b" */\n" ++ enum_decl ++ res.struct_def ++ res.c_ret ++ b" " ++ e.name ++ b"(" ++ args ++ b");\n"
+        b"\n/*\n" ++ comment_body ++ b" */\n"
+    }
+
+    // Documentation comment block preceding `decl_of_entry(entry)` in the emitted `.h` file.
+    fn emit_doc_comment(entry: ExportEntry) → List<u8> {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        emit_doc_comment_with(entry, res.struct_decl.is_some(), st)
+    }
+
+    fn emit_declaration(entry: ExportEntry) → List<u8> {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        emit_doc_comment_with(entry, res.struct_decl.is_some(), st)
+            ++ CAbi::print_export_decl(decl_of_entry_with(entry, res, st.params))
     }
 
     fn header_preamble → List<u8> {

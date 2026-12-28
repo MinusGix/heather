@@ -132,8 +132,8 @@ fn a_c_program_links_and_calls_proved_code() {
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
 
-    // The proof also pins the C99 header bytes and proves structural validity against the exports.
-    assert!(proof.contains("theorem header_right:") && proof.contains("theorem header_valid:"), "{proof}");
+    // The proof also pins the C99 header bytes and proves structural and C99/SysV ABI soundness against the exports.
+    assert!(proof.contains("theorem header_right:") && proof.contains("theorem header_valid:") && proof.contains("theorem header_abi_sound:"), "{proof}");
     let (h_start, h_end) = (proof.find("fn header →").unwrap(), proof.find("theorem header_right").unwrap());
     let h_bytes: Vec<_> = proof[h_start..h_end].match_indices("\\x").map(|(i, _)| h_start + i + 2).collect();
     let header_bytes: Vec<_> = h_bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();

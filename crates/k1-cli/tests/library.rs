@@ -252,8 +252,9 @@ fn shifts_in_the_small_kernel() {
     assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }
 
-/// The ELF64 object and executable specifications and writer-round-trip proofs,
-/// checked in the small kernel with zero unfinished declarations.
+/// The ELF64 object/executable specifications, writer-round-trip proofs, and
+/// C99/System V AMD64 ABI layout and classification proofs, checked in the small
+/// kernel with zero unfinished declarations.
 #[test]
 fn elf_format_in_the_small_kernel() {
     heather_k1::nesting::deep(|| {
@@ -262,11 +263,16 @@ fn elf_format_in_the_small_kernel() {
             "native/object/format",
             "native/object/write",
             "native/executable/format",
+            "native/c_abi/types",
+            "native/c_abi/layout",
+            "native/c_abi/sysv",
         ];
         let build = build(&modules, &[]);
         for (area, names) in [
             ("native::object::write", "Elf::object_reads"),
             ("native::executable::format", "Elf::written_reads Elf::program_reads"),
+            ("native::c_abi::layout", "Native::CAbi::padded_pair_layout Native::CAbi::buffer_result_layout Native::CAbi::tagged_union_layout"),
+            ("native::c_abi::sysv", "Native::CAbi::padded_pair_sysv_return Native::CAbi::lower_params_eq_system_v_prefix"),
         ] {
             let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.as_str() == area)
                 .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
