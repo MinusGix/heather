@@ -105,7 +105,9 @@ namespace Paths {
     }
 
     fn add_all(self: &mut Paths, names: List<Text>) {
-        for name in names { self.add(name); }
+        for name in names {
+            self.add(name);
+        }
     }
 
     // The path at `at` once more, now as the one of a folder.
