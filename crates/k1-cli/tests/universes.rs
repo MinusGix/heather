@@ -97,17 +97,12 @@ fn highest(decls: &[Decl]) -> u64 {
 fn the_library_needs_no_sort_3() {
     heather_k1::nesting::deep(|| {
         let lib = Path::new(LIB);
-        // `c0` imports its own modules by name, as a separate project.
-        let c0 = lib.join("c0");
-        let highest = [lib, &c0].map(|root| {
-            let mut entries = vec![];
-            modules(root.into(), &mut entries);
-            if root != c0 { entries.retain(|path| !path.starts_with(&c0)) }
-            entries.sort();
-            let sources = files::discover_all(&entries.iter().map(|p| p.as_path()).collect::<Vec<_>>(), root).unwrap();
-            let build = build_files(&lib.join("../target/k1-cache"), &sources).unwrap();
-            highest(&build.link(build.batches.iter().flatten().map(String::as_str)).unwrap().decls)
-        });
-        assert_eq!(highest, [2, 1], "docs/trust-base.md says how high the library goes");
+        let mut entries = vec![];
+        modules(lib.into(), &mut entries);
+        entries.sort();
+        let sources = files::discover_all(&entries.iter().map(|p| p.as_path()).collect::<Vec<_>>(), lib).unwrap();
+        let build = build_files(&lib.join("../target/k1-cache"), &sources).unwrap();
+        let highest = highest(&build.link(build.batches.iter().flatten().map(String::as_str)).unwrap().decls);
+        assert_eq!(highest, 2, "docs/trust-base.md says how high the library goes");
     })
 }

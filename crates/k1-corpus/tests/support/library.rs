@@ -36,7 +36,11 @@ pub fn load(entry: &str) -> (Module, Env) {
             .unwrap_or_else(|e| panic!("{}", files::diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)));
     }
     let bytes = wire::encode(&decls).unwrap();
-    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    let limits = wire::Limits::default();
+    let mut env = Env::default();
+    for decl in wire::decode_within(&bytes, limits).unwrap() {
+        env.add(&decl, limits.fuel).unwrap();
+    }
     assert_eq!(env.len(), module.env().len());
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{entry}: {} files, {} globals, {} bytes", sources.len(), env.len(), bytes.len());

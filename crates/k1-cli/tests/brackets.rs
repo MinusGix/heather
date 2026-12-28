@@ -35,7 +35,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // In its own definition.
     ("fn List::total(xs: List<ℕ>) → ℕ { match xs { [] => 0, [x, ..xs] => x + xs.total } }", &["`total` is a function: write `xs.total()`"]),
     ("fn Nat::halves(n: ℕ) → ℕ decreases n { if h: n < 2 { 0 } else { (n - 2).halves + 1 } }", &["`halves` is a function: write `(n - 2).halves()`"]),
-    ("theorem List::fine(xs: List<ℕ>): xs = xs { match xs { [] => Refl(), [x, ..xs] => cong(λ xs => [x, ..xs], _, _, xs.fine()) } }",
+    ("theorem List::fine(xs: List<ℕ>): xs = xs { match xs { [] => Refl(), [x, ..xs] => cong_fn(λ xs => [x, ..xs], xs.fine()) } }",
         &["`fine` is a theorem, and a proof isn't computed: write `xs.fine`"]),
     // The parameters of a namespace belong to each declaration in it, and are told once.
     ("namespace Two(t: Point()) { fn first → ℕ { 1 } fn second → ℕ { 2 } }", &["`Point` is a value and takes nothing: write `Point`"]),

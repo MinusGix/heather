@@ -359,7 +359,7 @@ fn of_known(k: Known) → u64 { 1 }
     assert_eq!(Command::new(home.0.join("hello/target/hello")).output().unwrap().stdout, b"three\n");
 }
 
-/// A run asks the compiler six questions: what the function takes, once more to keep it for all later ones,
+/// A run asks the compiler seven questions: what routines it calls, what the function takes, once more to keep it for all later ones,
 /// what comes before the code, the code, the file, and the proof. Each starts from what the ones before it have
 /// loaded. If this fails, a question loads again what is there, or a definition that the
 /// compiler computes with brings more along, such as a proof: see
@@ -376,12 +376,12 @@ fn run_loads_an_import_once() {
         (ok, count("load imports", ""), count("kernel", "imports"))
     };
     let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
-    assert!(ok && questions == 6, "{questions} questions");
+    assert!(ok && questions == 7, "{questions} questions");
     assert!(all < 12_000, "{all} imports for the kernel");
-    // It is refused after the first question, which is about the function and not yet about x86. The question imports
-    // the module `runs`, and that should load no constructor called `runs`.
+    // It is refused after the first two questions (routine discovery and reading the function), before x86. The second
+    // imports the module `runs`, and that should load no constructor called `runs`.
     let (ok, questions, some) = run(&["main::sum", "ten"]);
-    assert!(!ok && questions == 1, "{questions} questions");
+    assert!(!ok && questions == 2, "{questions} questions");
     assert!(some < 2_000, "{some} imports for the kernel");
 }
 

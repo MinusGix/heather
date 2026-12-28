@@ -63,13 +63,21 @@ fn snapshot(source: &str) -> Option<Vec<String>> { parse_decl(source).ok().map(|
 fn idle(source: &str) -> Vec<String> {
     let Some(tree) = snapshot(source) else { return vec![format!("not a declaration: {source}")] };
     let mut found = vec![];
-    for token in lex(source) {
+    let tokens = lex(source);
+    for (i, token) in tokens.iter().enumerate() {
         let (from, to) = (token.span.start as usize, token.span.end as usize);
         // Separators at the end of a list, or between members, are optional.
+        // In `calc`, `_ <rel> b` is the formatted spelling of `<rel> b`, so check
+        // that changing `_` to another identifier produces a different tree.
+        let calc_lhs = token.kind == Kind::Hole && source[..from].contains("calc") && tokens.get(i + 1).is_some_and(|next| {
+            matches!(next.kind, Kind::Assign | Kind::Eq | Kind::Ne | Kind::Le | Kind::Ge | Kind::Lt | Kind::Gt | Kind::Approx | Kind::Divides | Kind::Iff | Kind::Arrow)
+                || matches!(&source[next.span.start as usize..next.span.end as usize], "⊆" | "#")
+        });
         let others: &[&str] = match token.kind {
             Kind::Eof | Kind::Comma | Kind::Semi => continue,
             Kind::Ident => &["", "other"],
             Kind::Nat => &["", "77"],
+            Kind::Hole if calc_lhs => &["other"],
             _ => &[""],
         };
         for new in others {

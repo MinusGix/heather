@@ -75,7 +75,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
     Case { import: "std/data/list/language.hthr", ..case("rw below a binder", 4, |n| format!("theorem below(xs, ys: List<Nat>, P: Nat → Nat → Sort, p: Nat → Bool, h: ∀ a: Nat, {0} ∧ ∀ b: Nat, b ∈ xs ∨ b ∈ ys → P(a, b)): ∀ a: Nat, {0} ∧ ∀ b ∈ xs ++ ys, P(a, b) {{ rw(Mem::append); h }}",
         join(n, " ∧ ", |i| format!("a + {i} ∈ xs.filter(p)")))) },
     Case { import: "std/algebra/ordered_ring.hthr", ..case("signs in a sum", 4, |n| format!("theorem small<K: OrderedRing>({{ e: K }}, h: 0 < e): 0 < {} {{ by positivity }}", join(n, " + ", |i| format!("e * (e + {i})")))) },
-    Case { import: "std/algebra/field.hthr", issue: Some(("small-kernel-opens-structures-first", &[2])), ..case("signs of quotients", 4, |n| format!("theorem small<F: OrderedField>({{ e: F }}, h: 0 < e): 0 < e{} {{ by positivity }}", " / 2".repeat(n))) },
+    Case { import: "std/algebra/field.hthr", ..case("signs of quotients", 4, |n| format!("theorem small<F: OrderedField>({{ e: F }}, h: 0 < e): 0 < e{} {{ by positivity }}", " / 2".repeat(n))) },
     case("rw", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by rw({}) }}",
         join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)), join(n, ", ", |i| format!("h{i}")))),
     case("simp", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by simp({}) }}",

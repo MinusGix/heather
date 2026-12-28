@@ -1034,8 +1034,9 @@ fn aggregate_imports_when() {
     let mut seen = (0, 0);
     for (name, module) in &b.modules {
         let source = fs::read_to_string(cache_path(&c, name)).unwrap();
-        let lines = |word| source.lines().filter(|line| line.trim_start().starts_with(word)).count();
-        let (instances, entries) = (lines("inst "), lines("register "));
+        let ast = heather_syntax_v2::parse_file(&source);
+        let instances = ast.decls.iter().filter(|d| d.kind.instance).count();
+        let entries = ast.decls.iter().filter(|d| matches!(d.kind.item, heather_syntax_v2::Item::Register(..))).count();
         let rows = &module.registry_delta;
         assert!(rows.instances.len() >= instances && rows.entries.len() >= entries, "{name}: {instances} {entries} {rows:?}");
         seen = (seen.0 + instances, seen.1 + entries);
@@ -1306,12 +1307,12 @@ fn inherited_dictionary_import() {
 fn import_bool_taut() {
     let cache = Cache::new();
     let run = |proof| std_project(&cache, "use_it", &format!("import std::tactic::sat::bool_taut; {proof}"));
-    let theorem = "theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }";
+    let theorem = "theorem commute(a,b: Bool): Bool::and(a,b) == Bool::and(b,a) { by bool_taut() }";
     let b = run(theorem);
     assert_eq!(b.modules["use_it"].registry_view.table("tactic").len(), 1);
     b.verify_project_k1(10_000_000).unwrap();
     checked(&run(theorem), &[]);
-    checked(&run("theorem idem(a: Bool): both(a,a) == a { by bool_taut() }"), &["use_it"]);
+    checked(&run("theorem idem(a: Bool): Bool::and(a,a) == a { by bool_taut() }"), &["use_it"]);
 }
 
 #[test]

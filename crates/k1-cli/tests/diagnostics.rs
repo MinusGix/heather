@@ -278,7 +278,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         theorem middle({{ x, y, z, w: K }}, a: x < w, h: x < y, g: y < z, b: x < z): x < z {{ K.lt_trans }}
         theorem all_of_it({{ x, y: K }}, h: 0 < x, near: ∀ z: K, 0 < z → z < y): x < y {{ near }}
         theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }}
-        fn inverse(x: K, h: x < 0 ∨ 0 < x) → K {{ K.inv(x, _) }}
+        fn inverse(x: K, h: x # 0) → K {{ K.inv(x, _) }}
     }}
     // Any proof will do in a theorem.
     theorem two(n: Nat, a, b: 0 < n): 0 < n + 1 {{ both_sides }}
@@ -601,10 +601,10 @@ fn ownership_words_are_refused() {
         "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ Pair::mk(xs, xs) }}"));
     for word in ["owned", "runtime"] {
         let (ok, text) = twice(&format!("{word} "));
-        assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: `{word} fn` is not supported: ownership is not checked yet. Write `fn`")), "{text}");
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: expected declaration, found `{word}`")), "{text}");
         // Also with a measure, and in a namespace.
         let (ok, text) = run(&format!("namespace A {{\n{word} fn f(n: Nat) → Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}\n}}"));
-        assert!(!ok && text.starts_with(&format!("main.hthr:2:1: error: `{word} fn` is not supported")), "{text}");
+        assert!(!ok && text.starts_with(&format!("main.hthr:2:1: error: expected declaration, found `{word}`")), "{text}");
     }
     let (ok, text) = twice("");
     assert!(ok, "{text}");
@@ -925,9 +925,9 @@ fn a_check_shows_every_error() {
         &format!("main.hthr:3:20: error: {refl}"),
         "main.hthr:4:12: error: unknown name `missing`",
         "main.hthr:5:18: error: unknown name `nothing`",
-        "main.hthr:9:37: error: unknown name `absent`",
+        "main.hthr:9:37: error: name `absent` is private or not exported here. Its full path is `std::core::fintype::absent`",
         "main.hthr:11:20: error: unknown name `nowhere`",
-        "main.hthr:14:10: error: unexpected primitive arguments",
+        "main.hthr:14:39: error: unknown name `unheard`",
         "main.hthr:16:48: error: unsolved hole `?one`",
         "main.hthr:16:54: error: unsolved hole `?two`",
         // What only uses something with an error is no error. A theorem still says the same.
