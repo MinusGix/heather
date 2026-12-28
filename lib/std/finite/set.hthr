@@ -18,6 +18,7 @@ import std::core::condition;
 import std::core::loop;
 import std::data::list::mem;
 import std::num::operators;
+import std::order::semilattice;
 import std::tactic::ground;
 
 struct FinSet<A: Compare> {
@@ -284,6 +285,25 @@ namespace FinSet<A: Compare> {
             FinSet::le_refl(t)
         },
         le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
+    }
+
+    instance JoinSemilattice<FinSet<A>> {
+        join := union,
+        le_join_left := le_union_left,
+        le_join_right := le_union_right,
+        join_le := λ s t u h g => union_le(h, g),
+    }
+
+    instance MeetSemilattice<FinSet<A>> {
+        meet := inter,
+        meet_le_left := inter_le_left,
+        meet_le_right := inter_le_right,
+        le_meet := λ s t u h g => le_inter(h, g),
+    }
+
+    instance OrderBottom<FinSet<A>> {
+        bottom := [],
+        bottom_le := empty_le,
     }
 
     // To prove `P(s)` for every set, prove it for the empty one, and that one new

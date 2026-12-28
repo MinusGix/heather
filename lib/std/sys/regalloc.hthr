@@ -15,8 +15,7 @@
 // - nothing goes to memory if at most `k` values live at any one time (`no_spill`). So if any
 //   choice of places does without memory, this one does too (`spills_only_if_needed`).
 import std::data::list::range;
-import std::data::vec::sorting;
-import std::data::vec::sorting::{ Sorted };
+import std::order::sorted;
 import std::data::set::bitset;
 import std::data::tree::bit_tree;
 import std::data::tree::interval_tree;
@@ -114,11 +113,7 @@ namespace Scan {
     }
 }
 
-fn LeStart(a, b: LiveRange) → Sort { a.iv.lo <= b.iv.lo }
-
-fn start_dec → Decidable<LiveRange>(LeStart) { λ a b => Decide::of(le_decb(a.iv.lo, b.iv.lo)) }
-
-fn by_start(xs: List<LiveRange>) → List<LiveRange> { InsertionSort::sort(LeStart, start_dec, xs) }
+fn by_start(xs: List<LiveRange>) → List<LiveRange> { xs.sort_by(λ r => r.iv.lo) }
 
 fn regalloc(k: ℕ, xs: List<LiveRange>) → List<AllocEntry> { Scan::start(k).run(by_start(xs)).entries() }
 
@@ -645,12 +640,12 @@ namespace Scan {
     }
 
     theorem right_run({ k: ℕ }, xs: List<LiveRange>):
-        ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → Sorted(xs, LeStart) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → ∃ then: ℕ, Right(k, then, s.run(xs))
+        ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → SortedBy(λ r => r.iv.lo, xs) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → ∃ then: ℕ, Right(k, then, s.run(xs))
     {
         match xs {
             [] => λ now s h _ _ => ⟨now, h⟩,
             [x, ..t] with (ih) =>
-                λ now s h sorted later => ih(x.iv.lo, _, right_place(right_expire(h, later(x, Inl(Refl()))).left), sorted.snd, λ y m => Sorted::below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m)),
+                λ now s h sorted later => ih(x.iv.lo, _, right_place(right_expire(h, later(x, Inl(Refl()))).left), sorted.snd, sorted.fst),
         }
     }
 }
@@ -711,11 +706,11 @@ namespace Scan {
 }
 
 theorem by_start_perm(xs: List<LiveRange>): Perm(LiveRange, xs, by_start(xs)) {
-    InsertionSort::perm(LeStart, start_dec, xs)
+    List::perm_sort_by(xs, λ r => r.iv.lo)
 }
 
-theorem by_start_sorted(xs: List<LiveRange>): Sorted(by_start(xs), LeStart) {
-    InsertionSort::sorted(LeStart, start_dec, Total::mk(λ a b => le_total(a.iv.lo, b.iv.lo)), xs)
+theorem by_start_sorted(xs: List<LiveRange>): SortedBy(λ r => r.iv.lo, by_start(xs)) {
+    List::sorted_sort_by(xs, λ r => r.iv.lo)
 }
 
 // # What the result promises
@@ -830,7 +825,7 @@ namespace Scan {
         proper: ∀ x: LiveRange, Mem(x, all) → x.iv.lo <= x.iv.hi,
         xs: List<LiveRange>,
     ):
-        ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → Sorted(xs, LeStart) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → Perm(LiveRange, AllocEntry::ranges(s.entries()) ++ xs, all) → AllocEntry::InRegisters(s.done) → AllocEntry::InRegisters(s.run(xs).done)
+        ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → SortedBy(λ r => r.iv.lo, xs) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → Perm(LiveRange, AllocEntry::ranges(s.entries()) ++ xs, all) → AllocEntry::InRegisters(s.done) → AllocEntry::InRegisters(s.run(xs).done)
     {
         match xs {
             [] => λ _ s _ _ _ _ h => h,
@@ -853,7 +848,7 @@ namespace Scan {
                 };
                 have next: Perm(LiveRange, AllocEntry::ranges(here.place(x).entries()) ++ t, all) :=
                     PTrans(_, _, _, perm_append_l(_, _, t, ranges_place(here, x)), PTrans(_, _, _, perm_middle(x, _, t), same));
-                ih(x.iv.lo, here.place(x), right_place(right), sorted.snd, λ y m => Sorted::below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m), next, placed)
+                ih(x.iv.lo, here.place(x), right_place(right), sorted.snd, sorted.fst, next, placed)
             },
         }
     }

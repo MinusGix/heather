@@ -1,7 +1,7 @@
 import std::algebra::algebra;
 import self::nat;
 import self::ring;
-import std::finite::compare;
+import std::order::compare;
 import std::num::facts;
 import std::order::order;
 

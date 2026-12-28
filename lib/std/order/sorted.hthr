@@ -1,0 +1,369 @@
+// Lists in order. Every list has one sorted permutation, `sort(xs)`, so two
+// lists with the same elements become equal once they are sorted. Multisets,
+// finite sets and finite maps are built on this. Key-based sorting (`sort_by`,
+// `SortedBy`) orders lists of arbitrary elements by a comparable key.
+export import self::compare;
+export import std::core::perm;
+import std::core::condition;
+import std::tactic::ground;
+
+// How often `a` occurs in a list.
+fn List::count<A: Compare>(xs: List<A>, a: A) → ℕ {
+    match xs {
+        [] => 0,
+        [x, ..t] with (ih) => (if a = x { 1 } else { 0 }) + ih,
+    }
+}
+
+namespace List<A: Compare> {
+    theorem mem_iff_count(xs: List<A>, a: A): a ∈ xs ↔ 0 < xs.count(a) {
+        match xs {
+            [] => by ground(),
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x)),
+        }
+    }
+
+    theorem count_self(x: A, t: List<A>): [x, ..t].count(x) = 1 + t.count(x) { by ground(A.eq_bit(x, x)) }
+
+    theorem count_append(xs, ys: List<A>, a: A): (xs ++ ys).count(a) = xs.count(a) + ys.count(a) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => by ground(ih),
+        }
+    }
+
+    theorem count_filter(xs: List<A>, p: A → Bool, a: A): xs.filter(p).count(a) = (if p(a) { xs.count(a) } else { 0 }) {
+        match xs {
+            [] => by ground(),
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x)),
+        }
+    }
+
+    theorem count_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys), a: A): xs.count(a) = ys.count(a) {
+        match p {
+            PNil => Refl(),
+            PCons(x, s, t, _) with (ih) => by ground(ih),
+            PSwap(x, y, t) => by ground(),
+            PTrans(s, t, u, _, _) with (first, second) => first.trans(second),
+        }
+    }
+}
+
+// `xs.remove(x)` leaves out the first `x`, and `xs.remove_each(ys)` one
+// for each element of `ys`.
+fn List::remove<A: Compare>(xs: List<A>, x: A) → List<A> {
+    match xs {
+        [] => [],
+        [y, ..t] with (ih) => if x = y { t } else { [y, ..ih] },
+    }
+}
+
+fn List::remove_each<A: Compare>(xs, ys: List<A>) → List<A> {
+    match ys {
+        [] => xs,
+        [y, ..t] with (ih) => ih.remove(y),
+    }
+}
+
+namespace List<A: Compare> {
+    theorem count_remove(xs: List<A>, x, a: A): xs.remove(x).count(a) = xs.count(a) - (if a = x { 1 } else { 0 }) {
+        match xs {
+            [] => by ground(),
+            [y, ..t] with (ih) => by ground(List::remove, ih, A.eq_bit(a, x), A.eq_bit(a, y), A.eq_bit(x, y)),
+        }
+    }
+
+    theorem count_remove_each(xs, ys: List<A>, a: A): xs.remove_each(ys).count(a) = xs.count(a) - ys.count(a) {
+        match ys {
+            [] => by omega,
+            [y, ..t] with (ih) => {
+                have both: (∀ c, m, n: ℕ, c - m - n = c - (n + m)) := λ c m n => by omega;
+                rw(count_remove(xs.remove_each(t), y, a), ih);
+                both(_, _, _)
+            },
+        }
+    }
+}
+
+// Each element is at most the ones after it.
+fn Sorted<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.le) }
+
+namespace Sorted<A: Compare> {
+    theorem head_le({ x, y: A }, { t: List<A> }, h: Sorted([x, ..t]), m: y ∈ [x, ..t]): x <= y {
+        match m {
+            Inl(e) => { rw(e); A.le_refl(x) },
+            Inr(m) => h.fst(y, m),
+        }
+    }
+
+    theorem unique(xs, ys: List<A>): Sorted(xs) → Sorted(ys) → (∀ a: A, xs.count(a) = ys.count(a)) → xs = ys {
+        match (xs, ys) {
+            ([], []) => λ _ _ _ => Refl(),
+            ([], [y, ..t]) => λ _ _ same => by ground(same(y), List::count_self(y, t)),
+            ([x, ..s], []) => λ _ _ same => by ground(same(x), List::count_self(x, s)),
+            ([x, ..s], [y, ..t]) => λ hx hy same => {
+                have x_in: x ∈ [y, ..t] :=
+                    List::mem_iff_count([y, ..t], x).mpr(by ground(same(x), List::count_self(x, s)));
+                have y_in: y ∈ [x, ..s] :=
+                    List::mem_iff_count([x, ..s], y).mpr(by ground(same(y), List::count_self(y, t)));
+                have e: x = y := A.eq_of_le(head_le(hx, y_in), head_le(hy, x_in));
+                rw(e) in same;
+                rw(e, unique(s, t, hx.snd, hy.snd, λ a => by ground(same(a))));
+                Refl()
+            },
+        }
+    }
+}
+
+// Puts `x` in front of the first element that is not below it.
+fn List::insert<A: Compare>(xs: List<A>, x: A) → List<A> {
+    match xs {
+        [] => [x],
+        [y, ..t] with (ih) => if x <= y { [x, y, ..t] } else { [y, ..ih] },
+    }
+}
+
+fn List::sort<A: Compare>(xs: List<A>) → List<A> {
+    match xs {
+        [] => [],
+        [x, ..t] with (ih) => ih.insert(x),
+    }
+}
+
+namespace List<A: Compare> {
+    theorem count_insert(xs: List<A>, x, a: A): xs.insert(x).count(a) = [x, ..xs].count(a) {
+        match xs {
+            [] => Refl(),
+            [y, ..t] with (ih) => by ground(List::insert, ih),
+        }
+    }
+
+    theorem mem_insert(xs: List<A>, x, a: A): a ∈ xs.insert(x) → a = x ∨ a ∈ xs {
+        match xs {
+            [] => λ h => h,
+            [y, ..t] with (ih) => by ground(List::insert, ih),
+        }
+    }
+
+    theorem insert_le({ x, y: A }, h: x <= y, t: List<A>): [y, ..t].insert(x) = [x, y, ..t] { Condition::taken(h) }
+
+    theorem insert_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert(x) = [y, ..t.insert(x)] {
+        Condition::skipped(A.not_le_of_lt(h))
+    }
+
+    theorem sorted_insert(xs: List<A>, x: A): Sorted(xs) → Sorted(xs.insert(x)) {
+        match xs {
+            [] => λ h => ⟨λ y none => match none {}, Triv⟩,
+            [y, ..t] with (ih) => λ h => match A.le_or_lt(x, y) {
+                Inl(le) => { rw(insert_le(le, t)); ⟨λ z m => A.le_trans(le, Sorted::head_le(h, m)), h⟩ },
+                Inr(lt) => {
+                    rw(insert_gt(lt, t));
+                    ⟨
+                        λ z m => match mem_insert(t, x, z, m) {
+                            Inl(e) => { rw(e); A.le_of_lt(lt) },
+                            Inr(m) => h.fst(z, m),
+                        },
+                        ih(h.snd),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem count_sort(xs: List<A>, a: A): xs.sort().count(a) = xs.count(a) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => { rw(count_insert(t.sort(), x)); by ground(ih) },
+        }
+    }
+
+    theorem sorted_sort(xs: List<A>): Sorted(xs.sort()) {
+        match xs {
+            [] => Triv,
+            [x, ..t] with (ih) => sorted_insert(t.sort(), x, ih),
+        }
+    }
+
+    theorem perm_insert(xs: List<A>, x: A): Perm(A, [x, ..xs], xs.insert(x)) {
+        match xs {
+            [] => perm_refl([x]),
+            [y, ..t] with (ih) => match A.le_or_lt(x, y) {
+                Inl(le) => { rw(insert_le(le, t)); perm_refl([x, y, ..t]) },
+                Inr(lt) => {
+                    rw(insert_gt(lt, t));
+                    PTrans([x, y, ..t], [y, x, ..t], [y, ..t.insert(x)], PSwap(x, y, t), PCons(y, [x, ..t], t.insert(x), ih))
+                },
+            },
+        }
+    }
+
+    theorem perm_sort(xs: List<A>): Perm(A, xs, xs.sort()) {
+        match xs {
+            [] => PNil,
+            [x, ..t] with (ih) =>
+                PTrans([x, ..t], [x, ..t.sort()], t.sort().insert(x), PCons(x, t, t.sort(), ih), perm_insert(t.sort(), x)),
+        }
+    }
+
+    // A list has one sorted permutation.
+    theorem sort_unique({ xs, ys: List<A> }, p: Perm(A, xs, ys), h: Sorted(ys)): xs.sort() = ys {
+        Sorted::unique(xs.sort(), ys, sorted_sort(xs), h, λ a => { rw(count_sort); count_perm(p, a) })
+    }
+
+    theorem sort_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys)): xs.sort() = ys.sort() {
+        sort_unique(PTrans(xs, ys, ys.sort(), p, perm_sort(ys)), sorted_sort(ys))
+    }
+
+    theorem perm_of_count({ xs, ys: List<A> }, same: ∀ a: A, xs.count(a) = ys.count(a)): Perm(A, xs, ys) {
+        have e: xs.sort() = ys.sort() := Sorted::unique(xs.sort(), ys.sort(), sorted_sort(xs), sorted_sort(ys), λ a => {
+            rw(count_sort, count_sort);
+            same(a)
+        });
+        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); perm_sym(ys, ys.sort(), perm_sort(ys)) })
+    }
+
+    fn eq_dec(xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
+        match (xs, ys) {
+            ([], []) => Inl(Refl()),
+            ([], [y, ..t]) => Inr(λ e => by ground()),
+            ([x, ..s], []) => Inr(λ e => by ground()),
+            ([x, ..s], [y, ..t]) => match (A.eq_decide(x, y).dec, eq_dec(s, t)) {
+                (Inl(e), Inl(h)) => Inl(by rw(e, h)),
+                (Inr(no), _) => Inr(λ h => by ground()),
+                (_, Inr(no)) => Inr(λ h => by ground()),
+            },
+        }
+    }
+}
+
+namespace Sorted<A: Compare> {
+    fn dec(xs: List<A>) → Sorted(xs) ∨ ¬Sorted(xs) {
+        match List::eq_dec(xs.sort(), xs) {
+            Inl(e) => Inl({ rw(-e); List::sorted_sort(xs) }),
+            Inr(no) => Inr(λ h => no(List::sort_unique(perm_refl(xs), h))),
+        }
+    }
+
+    // A hidden proof that a list is sorted can be found again.
+    theorem recover({ xs: List<A> }, h: ∥Sorted(xs)∥): Sorted(xs) { Squash::recover_with(h, dec(xs)) }
+}
+
+// # Sorting by a key
+
+// Each element's key is at most the keys of the elements after it.
+fn SortedBy<A, K: Order>(key: A → K, xs: List<A>) → Sort { Pairwise(xs, λ x y => key(x) <= key(y)) }
+
+namespace SortedBy<A, K: Order> {
+    theorem head_le(
+        { key: A → K }, { x, y: A }, { t: List<A> },
+        h: SortedBy(key, [x, ..t]),
+        m: y ∈ [x, ..t],
+    ): key(x) <= key(y) {
+        match m {
+            Inl(e) => { rw(e); K.le_refl(key(x)) },
+            Inr(m) => h.fst(y, m),
+        }
+    }
+}
+
+// Puts `x` in front of the first element whose key is not below `key(x)`.
+fn List::insert_by<A, K: Compare>(xs: List<A>, key: A → K, x: A) → List<A> {
+    match xs {
+        [] => [x],
+        [y, ..t] with (ih) => if key(x) <= key(y) { [x, y, ..t] } else { [y, ..ih] },
+    }
+}
+
+fn List::sort_by<A, K: Compare>(xs: List<A>, key: A → K) → List<A> {
+    match xs {
+        [] => [],
+        [x, ..t] with (ih) => ih.insert_by(key, x),
+    }
+}
+
+namespace List<A, K: Compare> {
+    theorem insert_by_le(
+        key: A → K, { x, y: A },
+        h: key(x) <= key(y),
+        { t: List<A> },
+    ): [y, ..t].insert_by(key, x) = [x, y, ..t] {
+        Condition::taken(h)
+    }
+
+    theorem insert_by_gt(
+        key: A → K, { x, y: A },
+        h: key(y) < key(x),
+        { t: List<A> },
+    ): [y, ..t].insert_by(key, x) = [y, ..t.insert_by(key, x)] {
+        Condition::skipped(K.not_le_of_lt(h))
+    }
+
+    theorem mem_insert_by({ xs: List<A> }, { key: A → K }, { x, a: A }, m: a ∈ xs.insert_by(key, x)): a = x ∨ a ∈ xs {
+        match xs generalizing (m) {
+            [] => m,
+            [y, ..t] with (ih) => match K.le_or_lt(key(x), key(y)) {
+                Inl(le) => { rw(insert_by_le(key, le)) in m; m },
+                Inr(lt) => {
+                    rw(insert_by_gt(key, lt)) in m;
+                    match m {
+                        Inl(e) => Inr(Inl(e)),
+                        Inr(mt) => match ih(mt) {
+                            Inl(e) => Inl(e),
+                            Inr(in_t) => Inr(Inr(in_t)),
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem sorted_insert_by(
+        { xs: List<A> }, { key: A → K }, x: A,
+        h: SortedBy(key, xs),
+    ): SortedBy(key, xs.insert_by(key, x)) {
+        match xs generalizing (h) {
+            [] => ⟨λ y none => match none {}, Triv⟩,
+            [y, ..t] with (ih) => match K.le_or_lt(key(x), key(y)) {
+                Inl(le) => { rw(insert_by_le(key, le)); ⟨λ z m => K.le_trans(le, SortedBy::head_le(h, m)), h⟩ },
+                Inr(lt) => {
+                    rw(insert_by_gt(key, lt));
+                    ⟨
+                        λ z m => match mem_insert_by(m) {
+                            Inl(e) => { rw(e); K.le_of_lt(lt) },
+                            Inr(m) => h.fst(z, m),
+                        },
+                        ih(h.snd),
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem sorted_sort_by(xs: List<A>, key: A → K): SortedBy(key, xs.sort_by(key)) {
+        match xs {
+            [] => Triv,
+            [x, ..t] with (ih) => sorted_insert_by(x, ih),
+        }
+    }
+
+    theorem perm_insert_by(xs: List<A>, key: A → K, x: A): Perm(A, [x, ..xs], xs.insert_by(key, x)) {
+        match xs {
+            [] => perm_refl([x]),
+            [y, ..t] with (ih) => match K.le_or_lt(key(x), key(y)) {
+                Inl(le) => { rw(insert_by_le(key, le)); perm_refl([x, y, ..t]) },
+                Inr(lt) => {
+                    rw(insert_by_gt(key, lt));
+                    PTrans([x, y, ..t], [y, x, ..t], [y, ..t.insert_by(key, x)], PSwap(x, y, t), PCons(y, [x, ..t], t.insert_by(key, x), ih))
+                },
+            },
+        }
+    }
+
+    theorem perm_sort_by(xs: List<A>, key: A → K): Perm(A, xs, xs.sort_by(key)) {
+        match xs {
+            [] => PNil,
+            [x, ..t] with (ih) =>
+                PTrans([x, ..t], [x, ..t.sort_by(key)], t.sort_by(key).insert_by(key, x), PCons(x, t, t.sort_by(key), ih), perm_insert_by(t.sort_by(key), key, x)),
+        }
+    }
+}

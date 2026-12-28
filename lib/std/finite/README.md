@@ -17,9 +17,9 @@ theorem still_there<A: Compare>(s, t: FinSet<A>, a: A, h: s ⊆ t, m: a ∈ s): 
 
 | File | What is there |
 | --- | --- |
-| [compare.hthr](compare.hthr) | `Compare`: a type with an order that can be decided. Elements and keys are of such a type |
-| [orders.hthr](orders.hthr) | Integers, words, `Bool`, pairs and lists can be compared. `Compare::along(f, …)` compares by a number or a name |
-| [sorted.hthr](sorted.hthr) | `xs.count(a)`, `Sorted`, insertion sort, and that a list has one sorted permutation (`List::sort_unique`) |
+| [compare.hthr](compare.hthr) | Re-exports `std::order::compare` (`Compare`: a type with a decidable order) |
+| [orders.hthr](orders.hthr) | Re-exports `std::order::orders` (integers, words, `Bool`, pairs and lists; `Compare::along`) |
+| [sorted.hthr](sorted.hthr) | Re-exports `std::order::sorted` (`xs.count(a)`, `Sorted`, `SortedBy`, `sort`, `sort_by`, `List::sort_unique`) |
 | [multiset.hthr](multiset.hthr) | `Multiset`: `+`, `-`, `<=`, `size`, `filter`, `image`. `Multiset::of(xs) = Multiset::of(ys)` says that `ys` is a permutation of `xs` |
 | [distinct.hthr](distinct.hthr) | Lists in order and without repetitions |
 | [set.hthr](set.hthr) | `FinSet`: `∈`, `∪`, `∩`, `∖`, `⊆`, `size`, `filter`, `image`, `all`, `any`, `find`, and induction |
@@ -86,7 +86,6 @@ New code should use these files. The older ones stay until someone moves what de
 | `data/set/finite.hthr` (laws of an abstract finite set, up to `Iff`), `data/set/dec.hthr` | `set.hthr` |
 | `algebra/finite_fold.hthr`, sums over a list and over a finite type | `sum.hthr`. For a type with a list `d` of its values it is `d.elems.sum(f)` |
 | `occurrences` in `core/perm.hthr` | `List::count` |
-| `Sorted` and insertion in `data/vec/sorting.hthr` | `sorted.hthr` |
 | the pigeonhole and size theorems in `core/fintype_card.hthr` | `counting.hthr` |
 
 Sums from `0` to `n` live in `std::algebra::ring::sums` (`∑ i < n, f(i)`).

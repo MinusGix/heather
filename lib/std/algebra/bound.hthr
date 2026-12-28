@@ -106,3 +106,13 @@ fn Max::of_abs<K: OrderedField>(size: K → K, h: ∀ x, e: K, |x| <= e ↔ size
         max_le: λ x y z hx hy => by linarith(h(x - y, z + z - x - y).mp(by linarith)),
     }
 }
+
+// And the smaller of two is half of `x + y - |x - y|`.
+fn Min::of_abs<K: OrderedField>(size: K → K, h: ∀ x, e: K, |x| <= e ↔ size(x) <= e) → Min<K> {
+    Min {
+        min: λ x y => (x + y - size(x - y)) / 2,
+        min_le_left: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
+        min_le_right: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
+        le_min: λ x y z hx hy => by linarith(h(x - y, x + y - z - z).mp(by linarith)),
+    }
+}

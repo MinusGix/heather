@@ -51,3 +51,5 @@ namespace CReal {
 }
 
 inst fn CReal::max → Max<CReal> { Max::of_abs(cabs, CReal::abs_iff) }
+
+inst fn CReal::min → Min<CReal> { Min::of_abs(cabs, CReal::abs_iff) }

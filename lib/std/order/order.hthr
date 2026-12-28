@@ -8,8 +8,6 @@ class Relation::Preorder<A>(r: A → A → Sort) extends Reflexive<A>(r) as refl
 
 class Relation::PartialOrder<A>(r: A → A → Sort) extends Relation::Preorder<A>(r) as pre, Antisymmetric<A>(r) as antisym {}
 
-class Relation::TotalPreorder<A>(r: A → A → Sort) extends Relation::Preorder<A>(r) as pre, Total<A>(r) as total {}
-
 class Relation::LinearOrder<A>(r: A → A → Sort) extends Relation::PartialOrder<A>(r) as partial, Total<A>(r) as total {}
 
 inst fn Relation::LinearOrder::nat → Relation::LinearOrder<ℕ>(Le) {
