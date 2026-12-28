@@ -5,8 +5,8 @@ use crate::resolve::{PrecomputedInfo, dot_member_at, find_local_binder, path_at,
 use crate::workspace::{FileEntry, WorkspaceSnapshot, canonical_or_raw, qualifier_of};
 use crate::{DeclKind, RefactorError, ResolvedTarget, Usage, UsageKind, UsageReport};
 use heather_elab_v2_arena::{InfoItem, InfoKind, local_occurrences};
-use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info};
-use heather_k1_modules::{Build, build_files, failures, files};
+use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info, collect_file_info_in_opened};
+use heather_k1_modules::{Opened, failures, files, open_files};
 use heather_syntax_v2::{Ast, DeclId, Expr, Item, Kind, Pattern, Span, Surface, in_name, lex, parse_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -258,12 +258,15 @@ pub fn elaborate_candidates_with_extra(
         }
     }
 
-    // Tier 1: Build/load cached `Segment`s for candidate modules + transitive deps
-    // so we can prune non-referencing importers using `Segment.slots` & `Body.constants`!
+    // Tier 1: Open/load cached `Segment`s and parsed `Project` ONCE for candidate
+    // modules + transitive deps, both for `Segment.slots` / `Body.constants`
+    // pruning and so Tier-2 workers share the loaded segments/units without
+    // rediscovering or reparsing upstream dependencies per file.
     let cand_vec: Vec<String> = candidate_modules.iter().cloned().collect();
-    let cached_build: Option<Build> = match snapshot.sources_for(&cand_vec) {
-        Ok(sources) => match build_files(&snapshot.cache, &sources) {
-            Ok(build) => Some(build),
+    let cand_sources = snapshot.sources_for(&cand_vec);
+    let opened: Option<Opened<'_>> = match &cand_sources {
+        Ok(sources) => match open_files(&snapshot.cache, sources) {
+            Ok(opened) => Some(opened),
             Err(io_err) => {
                 let msg = match failures(io_err) {
                     Ok(f) => f.report(),
@@ -287,7 +290,7 @@ pub fn elaborate_candidates_with_extra(
         },
         Err(e) => {
             if !allow_errors {
-                return Err(e);
+                return Err(e.clone());
             }
             warnings.push(format!("workspace discovery warning: {e}"));
             None
@@ -304,7 +307,7 @@ pub fn elaborate_candidates_with_extra(
             continue;
         }
         let Some(entry) = snapshot.module_file(m) else { continue };
-        let keep = match cached_build.as_ref().and_then(|b| b.modules.get(m.as_str())) {
+        let keep = match opened.as_ref().and_then(|o| o.modules.get(m.as_str())) {
             Some(seg) => {
                 segment_mentions_any(seg, &target_syms)
                     || entry_selects_any(snapshot, entry, targets)
@@ -318,8 +321,8 @@ pub fn elaborate_candidates_with_extra(
 
     // Tier 2: Elaborate each surviving candidate with `record_info = true`,
     // dropping the solver arena after every file to stay light on RAM.
-    // Bounded parallelism (up to 4 workers on large stacks) speeds up wide
-    // cross-library renames while keeping output and diagnostics deterministic.
+    // Bounded parallelism (up to 8 workers on large stacks) sharing `opened`
+    // keeps wide cross-library renames fast and deterministic.
     let work_items: Vec<(String, &FileEntry)> = surviving
         .into_iter()
         .filter_map(|m| snapshot.module_file(&m).map(|e| (m, e)))
@@ -337,7 +340,7 @@ pub fn elaborate_candidates_with_extra(
 
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
-        .clamp(1, 4)
+        .clamp(1, 8)
         .min(pending.len());
     if workers > 0 {
         let next = AtomicUsize::new(0);
@@ -350,15 +353,20 @@ pub fn elaborate_candidates_with_extra(
                 }
                 let pos = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&idx) = pending.get(pos) else { break };
-                let (_, entry) = &work_items[idx];
-                let info = collect_file_info(
-                    &snapshot.cache,
-                    &entry.path,
-                    &entry.text,
-                    &snapshot.roots,
-                    &snapshot.overlays,
-                    &Stop::default(),
-                );
+                let (module, entry) = &work_items[idx];
+                let info = opened
+                    .as_ref()
+                    .and_then(|o| collect_file_info_in_opened(o, module, &Stop::default()))
+                    .unwrap_or_else(|| {
+                        collect_file_info(
+                            &snapshot.cache,
+                            &entry.path,
+                            &entry.text,
+                            &snapshot.roots,
+                            &snapshot.overlays,
+                            &Stop::default(),
+                        )
+                    });
                 if !allow_errors && info.has_errors() {
                     aborted.store(true, Ordering::Relaxed);
                     local.push((idx, info));

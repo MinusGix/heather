@@ -313,47 +313,7 @@ pub fn collect_file_info(
     let infos: Vec<_> = roots_list.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
 
     let res = upstream.within(text, &ast, &own, start.scope.as_ref(), None, |_, m, load| {
-        let mut walk = Walk::new(text, &ast, &roots_list, &infos, m, load, stop.clone());
-        let mut items = Vec::new();
-        let mut diagnostics = Vec::new();
-        for (i, info) in infos.iter().enumerate() {
-            if stop.asked() {
-                break;
-            }
-            walk.bool_taut |= info.name == "bool_taut";
-            walk.m.take_warnings();
-            walk.m.set_recording_info(true);
-            let mut answer = walk.root(i, false, stop)?;
-            if let Err(e) = &answer && !e.is_resource_error() && !stop.asked() && walk.m.told_less() {
-                let _ = walk.m.take_info();
-                let again = walk.root(i, true, stop)?;
-                if again.is_err() {
-                    answer = again;
-                }
-            }
-            items.extend(walk.m.take_info());
-            walk.m.set_recording_info(false);
-            let warnings = walk.m.take_warnings();
-            match answer {
-                Ok(_) => {
-                    for w in warnings {
-                        diagnostics.push(Diagnostic {
-                            span: w.span(),
-                            severity: Severity::Error,
-                            message: w.message(text),
-                        });
-                    }
-                }
-                Err(e) => {
-                    let explained = walk.explain(i, &e, stop)?;
-                    diagnostics.extend(explained);
-                    let _ = walk.leave_out(i)?;
-                }
-            }
-        }
-        let mut told = BTreeSet::new();
-        diagnostics.retain(|d| told.insert((d.span.start, d.span.end, d.message.clone())));
-        Ok((items, diagnostics))
+        collect_walk_info(text, &ast, &roots_list, &infos, m, load, stop)
     });
     match res {
         Ok((items, diags)) => {
@@ -366,6 +326,156 @@ pub fn collect_file_info(
     }
     out.diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
     out
+}
+
+/// Fast variant of [`collect_file_info`] that reuses an already-opened
+/// workspace [`Opened`] (`Build` + parsed `Project`) instead of rediscovering,
+/// re-reading, and re-parsing every transitive upstream dependency per file.
+/// Returns `None` if `module_name` or any of its transitive imports is absent
+/// from `opened`.
+pub fn collect_file_info_in_opened(
+    opened: &Opened<'_>,
+    module_name: &str,
+    stop: &Stop,
+) -> Option<FileInfo> {
+    let file = opened.project.0.get(module_name)?;
+    if !opened.build.modules.contains_key(module_name) {
+        return None;
+    }
+    let text = file.source;
+    let mut out = FileInfo::default();
+    if text.len() > u32::MAX as usize {
+        out.diagnostics.push(Diagnostic::error(START, "source exceeds 32-bit span limit"));
+        return Some(out);
+    }
+    out.module_name = module_name.to_owned();
+    let unit = match file.parse() {
+        Ok(u) => u,
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+            return Some(out);
+        }
+    };
+    let order = import_order(&unit.imports, &opened.build.modules);
+    for dep in &order {
+        let dep_file = opened.project.0.get(dep.as_str())?;
+        if !opened.build.modules.contains_key(dep.as_str()) {
+            return None;
+        }
+        if let Err(e) = dep_file.parse() {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+            return Some(out);
+        }
+    }
+    let (slots, deps) = match import_plan(&order, &opened.project, &opened.build.modules) {
+        Ok(x) => x,
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+            return Some(out);
+        }
+    };
+    let (_, view) = match registry_cache::registered(&order, &opened.build.modules, &slots) {
+        Ok(x) => x,
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+            return Some(out);
+        }
+    };
+    out.slots = slots.clone();
+    if stop.asked() {
+        return Some(out);
+    }
+    let mut ast = scoped_ast(text);
+    out.diagnostics.extend(misread(text, &ast));
+    let (roots_list, _) = without_imports(&mut ast, &mut out.diagnostics);
+    let own = all_names(&ast, &roots_list);
+    let mut hidden = vec![];
+    let (scope, _) = visibility_of(
+        &unit.imports,
+        &unit.filters,
+        &unit.import_spans,
+        &own.iter().map(String::as_str).collect(),
+        &opened.build.modules,
+        &slots,
+        &mut hidden,
+    );
+    out.diagnostics.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
+
+    ast.errors.clear();
+    ast.roots.clone_from(&roots_list);
+    let infos: Vec<_> = roots_list.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+
+    let res = (|| -> Result<_> {
+        let index = lazy::Index::new(&deps, &slots, scope.as_ref(), &view)?;
+        Ok(index
+            .within_text(module_name, text, &ast, own.iter().map(String::as_str), None, |_, m, load| {
+                collect_walk_info(text, &ast, &roots_list, &infos, m, load, stop)
+            })?
+            .value)
+    })();
+    match res {
+        Ok((items, diags)) => {
+            out.items = items;
+            out.diagnostics.extend(diags);
+        }
+        Err(e) => {
+            out.diagnostics.push(Diagnostic::error(START, e.to_string()));
+        }
+    }
+    out.diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+    Some(out)
+}
+
+fn collect_walk_info(
+    text: &str,
+    ast: &s::Ast<'_>,
+    roots_list: &[s::DeclId],
+    infos: &[RootInfo],
+    m: &mut Module,
+    load: &mut dyn Load,
+    stop: &Stop,
+) -> Result<(Vec<InfoItem>, Vec<Diagnostic>)> {
+    let mut walk = Walk::new(text, ast, roots_list, infos, m, load, stop.clone());
+    let mut items = Vec::new();
+    let mut diagnostics = Vec::new();
+    for (i, info) in infos.iter().enumerate() {
+        if stop.asked() {
+            break;
+        }
+        walk.bool_taut |= info.name == "bool_taut";
+        walk.m.take_warnings();
+        walk.m.set_recording_info(true);
+        let mut answer = walk.root(i, false, stop)?;
+        if let Err(e) = &answer && !e.is_resource_error() && !stop.asked() && walk.m.told_less() {
+            let _ = walk.m.take_info();
+            let again = walk.root(i, true, stop)?;
+            if again.is_err() {
+                answer = again;
+            }
+        }
+        items.extend(walk.m.take_info());
+        walk.m.set_recording_info(false);
+        let warnings = walk.m.take_warnings();
+        match answer {
+            Ok(_) => {
+                for w in warnings {
+                    diagnostics.push(Diagnostic {
+                        span: w.span(),
+                        severity: Severity::Error,
+                        message: w.message(text),
+                    });
+                }
+            }
+            Err(e) => {
+                let explained = walk.explain(i, &e, stop)?;
+                diagnostics.extend(explained);
+                let _ = walk.leave_out(i)?;
+            }
+        }
+    }
+    let mut told = BTreeSet::new();
+    diagnostics.retain(|d| told.insert((d.span.start, d.span.end, d.message.clone())));
+    Ok((items, diagnostics))
 }
 
 /// Goes on from a checkpoint without the lookup tables for imports. Making
