@@ -205,6 +205,7 @@ pub(super) struct Values {
     pub abandoned: HashSet<(u32, u32)>,
     calls: HashMap<T, Option<Call>>,
     pub(super) unfolded: HashMap<T, T>,
+    pub(super) stuck_proj: HashSet<T>,
 }
 
 impl Values {

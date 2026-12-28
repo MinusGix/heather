@@ -15,10 +15,10 @@ impl Checker<'_> {
     /// Look for a quick yes, and return `None` if there is one. Otherwise
     /// return both terms with projection redexes and head definitions stepped.
     ///
-    /// Same-head argument congruence runs before stepping projections or
-    /// unfolding definitions. Reducible `StructProj` redexes (such as class
-    /// method projections over an instance) step before unfolding any `Def`,
-    /// exposing the projected field without unfolding it.
+    /// Reducible `StructProj` redexes (such as class method projections over an
+    /// instance) step first without unfolding the projected field, avoiding
+    /// comparing unrelated struct fields. Same-head argument congruence then runs
+    /// on definitions (and closed reducible heads before eta-expansion).
     fn is_def(&self, id: u32) -> bool {
         self.db.prefix.get(id as usize).is_some_and(|e| e.body.is_some())
     }
@@ -34,14 +34,6 @@ impl Checker<'_> {
         let (mut l, mut r) = (x, y);
         loop {
             let (p, q) = (self.as_applied(l)?, self.as_applied(r)?);
-            if let (Some(p), Some(q)) = (&p, &q)
-                && p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
-                && (before_eta || self.is_reducible(p.id))
-                && !self.hole_proj_vs_ctor(p, q)?
-                && self.try_arguments(l, r, p, q)?
-            {
-                return Ok(None);
-            }
             let pl = match &p {
                 Some(p) if self.open.is_none() || !self.written_hole(r)? => self.project(l, p)?,
                 _ => None,
@@ -56,9 +48,18 @@ impl Checker<'_> {
                 if self.alike(l, r)? { return Ok(None); }
                 continue;
             }
+            if let (Some(p), Some(q)) = (&p, &q)
+                && p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
+                && (self.is_def(p.id) || (before_eta && self.open.is_none() && self.is_reducible(p.id)))
+                && self.try_arguments(l, r, p, q)?
+            {
+                return Ok(None);
+            }
             let (Some(p), Some(q)) = (p, q) else { break };
+            if self.open.is_some() && (self.written_hole(l)? || self.written_hole(r)?) { break; }
             let (dp, dq) = (self.is_def(p.id), self.is_def(q.id));
             if !dp && !dq { break; }
+            if (!dp && !self.is_reducible(p.id)) || (!dq && !self.is_reducible(q.id)) { break; }
             // Keep a fast operation whole, so that it stays fast.
             if dp && (!dq || p.id >= q.id) {
                 let Some(t) = self.unfold(l, &p)? else { break };
@@ -73,13 +74,6 @@ impl Checker<'_> {
         Ok(Some((l, r)))
     }
 
-    fn hole_proj_vs_ctor(&mut self, p: &Call, q: &Call) -> Result<bool> {
-        if self.open.is_none() { return Ok(false); }
-        let Some(&Kind::StructProj { params, .. }) = self.db.kinds.get(&p.id) else { return Ok(false) };
-        let (Some(&a), Some(&b)) = (p.args.get(params), q.args.get(params)) else { return Ok(false) };
-        Ok(self.written_hole(a)? != self.written_hole(b)?)
-    }
-
     /// Step a saturated `StructProj` whose target unfolds (through `Def`s and
     /// outer `StructProj`s) to its structure constructor, without unfolding the
     /// projected field itself.
@@ -88,8 +82,12 @@ impl Checker<'_> {
             return Ok(None);
         };
         let Some(&target) = call.args.get(params) else { return Ok(None) };
+        if self.vm.stuck_proj.contains(&t) { return Ok(None); }
         if let Some(&u) = self.vm.unfolded.get(&t) { return Ok(Some(u)); }
-        let Some(made) = self.as_made(target, ctor)? else { return Ok(None) };
+        let Some(made) = self.as_made(target, ctor)? else {
+            self.vm.stuck_proj.insert(t);
+            return Ok(None);
+        };
         let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;
         self.f.charge(call.args.len() - params)?;
         for &x in &call.args[params + 1..] { u = self.vm.apply(u, x)?; }
