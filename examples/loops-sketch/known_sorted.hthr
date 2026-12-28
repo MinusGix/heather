@@ -6,7 +6,6 @@
 //
 // A trial of the reader did just that for these two. It isn't built, so here is only what it needs: the functions and the proof.
 import std::core;
-import std::cost::run::{ either_branch };
 import std::core::condition;
 import std::core::loop;
 import std::num;

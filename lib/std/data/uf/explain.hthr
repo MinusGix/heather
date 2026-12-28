@@ -7,7 +7,6 @@
 // to the ends of that bridge.
 export import self::backtrack;
 export import self::classes;
-import std::cost::run;
 import std::cost::union_find;
 import std::data::list::list;
 import std::tactic::ground;
@@ -604,21 +603,18 @@ theorem buf_right_union<R>(
     have there_a: f.inside(a) := leb_true(Succ(a), f.n, low_a);
     have there_b: f.inside(b) := leb_true(Succ(b), f.n, low_b);
     let one := UnionFind::connected_iff(f, low_a, low_b);
-    let good := λ (t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
-    either_branch(
-        Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))),
-        good,
-        λ yes => UfImage::right_join(right, reason, in_a, in_b, λ same => {
+    match yes: Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))) {
+        true => UfImage::right_join(right, reason, in_a, in_b, λ same => {
             let apart := Bool::and_true_split(yes).right;
             rw(one.mpr(same)) in apart;
             by ground(apart)
         }),
-        λ no => {
-            rw(there_a, there_b) in no;
-            have together: f.connected(a, b) := by ground(Bool::not, no);
+        false => {
+            rw(there_a, there_b) in yes;
+            have together: f.connected(a, b) := by ground(Bool::not, yes);
             UfImage::right_known(right, in_a, in_b, one.mp(together))
         },
-    )
+    }
 }
 
 theorem buf_right_push<R>(

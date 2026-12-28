@@ -21,7 +21,6 @@
 import self::log2;
 import self::lower_bound;
 import self::rounds;
-import self::run;
 import std::core;
 import std::core::loop;
 import std::data::list::facts;
@@ -153,9 +152,14 @@ theorem halves_place(k, lo, hi: ℕ, from: lo <= k, to: k <= hi): halves(lo, hi)
     rw(halves);
     if some: lo < hi {
         let m := lo + (hi - lo) / 2;
-        let right :=
-            λ (yes: Bool) => Method::result(if yes { halves(m + 1, hi) } else { halves(lo, m) }, belongs_at(k)) = k;
-        if before: m < k { along(right, goes_before(m, k, before), halves_place(k, m + 1, hi, by omega, to)) } else { along(right, goes_after(m, k, by omega), halves_place(k, lo, m, from, by omega)) }
+        rw(Method::result);
+        if before: m < k {
+            rw(goes_before(m, k, before));
+            halves_place(k, m + 1, hi, by omega, to)
+        } else {
+            rw(goes_after(m, k, by omega));
+            halves_place(k, lo, m, from, by omega)
+        }
     } else {
         (by omega: lo = k)
     }

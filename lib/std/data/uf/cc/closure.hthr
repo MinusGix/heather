@@ -15,7 +15,7 @@ import std::data::uf::explain;
 import std::tactic::ground;
 
 // What follows from the given equalities, if the elements in `apps` are applications.
-inductive Follows<R>(apps: DataNatMap<CCApp>, given: List<UfEdge<R>>): ℕ → ℕ → Sort {
+inductive Follows<R>(apps: NatTrie<CCApp>, given: List<UfEdge<R>>): ℕ → ℕ → Sort {
     Given(e: UfEdge<R>, m: Mem(e, given)): Follows(apps, given, e.a, e.b),
     Same(a: ℕ): Follows(apps, given, a, a),
     Back(a, b: ℕ, h: Follows(apps, given, a, b)): Follows(apps, given, b, a),
@@ -26,7 +26,7 @@ inductive Follows<R>(apps: DataNatMap<CCApp>, given: List<UfEdge<R>>): ℕ → �
 namespace Follows {
     // It holds in every model: an `op` for the applications and values for the elements.
     theorem values<R, A>(
-        { apps: DataNatMap<CCApp> }, { given: List<UfEdge<R>> }, value: ℕ → A, op: A → A → A,
+        { apps: NatTrie<CCApp> }, { given: List<UfEdge<R>> }, value: ℕ → A, op: A → A → A,
         all: ∀ e: UfEdge<R>, Mem(e, given) → value(e.a) = value(e.b),
         model: ∀ i: ℕ, ∀ x: CCApp, apps.get(i) = Some(x) → value(i) = op(value(x.fn_id), value(x.arg)),
         { a, b: ℕ },
@@ -77,7 +77,7 @@ namespace IncrementalCC {
 namespace Follows {
     // More applications and more given equalities.
     theorem more<R>(
-        { apps, wider: DataNatMap<CCApp> }, { given, larger: List<UfEdge<R>> },
+        { apps, wider: NatTrie<CCApp> }, { given, larger: List<UfEdge<R>> },
         all_apps: ∀ i: ℕ, ∀ x: CCApp, apps.get(i) = Some(x) → wider.get(i) = Some(x),
         all_given: ∀ e: UfEdge<R>, Mem(e, given) → Mem(e, larger),
         { a, b: ℕ },
@@ -504,9 +504,9 @@ namespace IncrementalCC {
 // Every step that builds a state keeps it right. So `close_iff` holds for all of them.
 namespace IncrementalCC {
     theorem right_new<R>(atoms: ℕ): Right(atoms, IncrementalCC::new<R>(atoms), [], []) {
-        have none: (∀ i: ℕ, MEmpty<CCApp>.get(i) = None) := λ i => DataNatMap::get_empty<CCApp>(i);
+        have none: (∀ i: ℕ, MEmpty<CCApp>.get(i) = None) := λ i => NatTrie::get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, IncrementalCC::new<R>(atoms).tables.lookup(l, r) = None) := λ l r => {
-            cong_fn(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), DataNatMap::get_empty<DataNatMap<ℕ>>(l)).trans(DataNatMap::get_empty<ℕ>(r))
+            cong_fn(λ (o: Option<NatTrie<ℕ>>) => o.unwrap_or(MEmpty).get(r), NatTrie::get_empty<NatTrie<ℕ>>(l)).trans(NatTrie::get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, IncrementalCC::new<R>(atoms).tables.app(i) = Some(x) → Empty) :=
             λ i x is_x => Option::none_ne_some(Eq::trans(none(i), is_x));

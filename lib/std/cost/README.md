@@ -148,7 +148,6 @@ And what it is made of:
 | [growth](growth.hthr) | `BigO`, `LittleO` and `Theta`, with the factor and the start as numbers that one can compute |
 | [sums](sums.hthr) | arithmetic, geometric and harmonic sums, and sums of logarithms |
 | [log2](log2.hthr) | `n.log2()` and `n.log2_up()`, which are `⌊log₂ n⌋` and `⌈log₂ n⌉` |
-| [run](run.hthr) | taking a run of a function apart at its `if`s |
 
 ## To prove that the result is right
 

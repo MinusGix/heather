@@ -4,7 +4,7 @@ import self::search;
 struct ESession<Op, R> {
     g: EGraph<Op, R>,
     weight: Op → ℕ,
-    table: DataNatMap<EChoice<Op>>,
+    table: NatTrie<EChoice<Op>>,
 }
 
 fn ESession::start<Op, R>(g: EGraph<Op, R>, w: Op → ℕ) → ESession<Op, R> {

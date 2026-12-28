@@ -1,8 +1,8 @@
 // Systems facade: machine memory/layouts and lenses.
 // (See also std::sys::machine for tactic-driven word_repr_find and std::sys::regalloc.)
 export import self::sys::machine::access_frame;
+export import self::sys::machine::array_path;
 export import self::sys::machine::footprint_frame;
 export import self::sys::machine::list_path;
 export import self::sys::machine::part_path;
-export import self::sys::machine::vector_path;
 export import self::sys::machine::word_repr;

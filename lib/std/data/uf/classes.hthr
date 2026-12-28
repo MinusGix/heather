@@ -6,7 +6,6 @@
 //
 // `lib/std/cost/union_find.hthr` has what stays true of the trees (`Forest`), and shows
 // that `uf_find` takes at most `log₂ n` steps.
-import std::cost::run;
 import std::cost::union_find;
 import std::data::uf::union_find;
 import std::tactic::ground;
@@ -100,15 +99,18 @@ namespace UnionFind {
         j: ℕ,
         h: UFRoot(s.link(a, b), j),
     ): UFRoot(s, j) {
-        let good := λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
         have in_a: a < s.parent.len() := { rw(parents); top_a.fst };
         have in_b: b < s.parent.len() := { rw(parents); top_b.fst };
-        (either_branch(same(a, b), good, λ _ h => h, λ no => {
-            have apart: ¬(a = b) := by ground(no, same_reflects(a, b));
-            have linked: good(s.link_distinct(a, b)) :=
-                either_branch(_, good, λ _ h => (h.fst, attach_top(in_a, apart, j, h.snd)), λ _ h => (h.fst, attach_top(in_b, λ e => apart(e), j, h.snd)));
-            linked
-        }))(h)
+        match equal: same(a, b) {
+            true => h,
+            false => {
+                have apart: ¬(a = b) := by ground(equal, same_reflects(a, b));
+                match leb(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
+                    true => (h.fst, attach_top(in_a, apart, j, h.snd)),
+                    false => (h.fst, attach_top(in_b, λ e => apart(e), j, h.snd)),
+                }
+            },
+        }
     }
 
     // What agrees along the links after `uf_union(s, a, b)` agrees in every class of `s`,
@@ -132,7 +134,7 @@ namespace UnionFind {
         let first_step := s.find_compress(a);
         let second_step := first_step.fst.find_compress(b);
         have linked: s.union(a, b) = second_step.fst.link(first_step.snd, second_step.snd) :=
-            either_branch(Bool::and(s.inside(a), s.inside(b)), λ t => t = second_step.fst.link(first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
+            by rw(UnionFind::union, yes);
         rw(linked) in h;
         let ⟨along, ends⟩ := unlink(top_a, top_b, second.parents, value, h);
         have roots: (∀ i < s.n, value(i) = value(s.find(i))) :=
@@ -218,21 +220,23 @@ namespace UnionFind {
         a, b, j: ℕ,
         h: UFRoot(s.union(a, b), j),
     ): UFRoot(s, j) {
-        either_branch(
-            Bool::and(s.inside(a), s.inside(b)),
-            λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
-            λ yes h => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(yes).left);
-                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(yes).right);
-                let first := compress_keeps(forest, in_a);
-                let second := compress_keeps(first, in_b);
-                let stays := compress_top(first, in_b);
-                let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
-                let top_b := stays(_).mpr(compress_finds(first, in_b));
-                compress_top(forest, in_a, j).mp(stays(j).mp(link_top(top_a, top_b, second.parents, j, h)))
+        rw(UnionFind::union) in h;
+        match ha: s.inside(a) {
+            true => match hb: s.inside(b) {
+                true => {
+                    let in_a := leb_reflects(Succ(a), s.n).yes(ha);
+                    let in_b := leb_reflects(Succ(b), s.n).yes(hb);
+                    let first := compress_keeps(forest, in_a);
+                    let second := compress_keeps(first, in_b);
+                    let stays := compress_top(first, in_b);
+                    let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
+                    let top_b := stays(_).mpr(compress_finds(first, in_b));
+                    compress_top(forest, in_a, j).mp(stays(j).mp(link_top(top_a, top_b, second.parents, j, h)))
+                },
+                false => h,
             },
-            λ _ h => h,
-        )(h)
+            false => h,
+        }
     }
 
     // A class that wasn't joined keeps its root.

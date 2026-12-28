@@ -201,7 +201,7 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 
 // `rw` in a goal and in a hypothesis.
 theorem known_after_set(
-    dist: DataNatMap<Nat>, P: Nat → Nat → Sort,
+    dist: NatTrie<Nat>, P: Nat → Nat → Sort,
     known: ∀ v, d: Nat, dist.get(v) = Some(d) → P(v, d),
     u, d: Nat,
     new: P(u, d),

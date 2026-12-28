@@ -5,12 +5,12 @@ import self::extract;
 import self::index;
 
 struct EDelta<Op> {
-    table: DataNatMap<EChoice<Op>>,
+    table: NatTrie<EChoice<Op>>,
     visits: ℕ,
     fallback: Bool,
 }
 
-fn EGraph::carry<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: DataNatMap<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
+fn EGraph::carry<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: NatTrie<EChoice<Op>>) → NatTrie<EChoice<Op>> {
     match ids generalizing (t) {
         [] => t,
         [i, ..rest] with (ih) => match prev.get(g.find(i)) {
@@ -30,11 +30,11 @@ fn EGraph::cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
     }
 }
 
-fn EGraph::changed<Op>(old, next: DataNatMap<EChoice<Op>>, c: ℕ) → Bool {
+fn EGraph::changed<Op>(old, next: NatTrie<EChoice<Op>>, c: ℕ) → Bool {
     EGraph::cost_fell(old.get(c), next.get(c))
 }
 
-fn EGraph::wake<Op, R>(b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>) → List<ℕ> {
+fn EGraph::wake<Op, R>(b: EGraph<Op, R>, ids: List<ℕ>, old, next: NatTrie<EChoice<Op>>) → List<ℕ> {
     b.parents(b.finds(ids).filter(EGraph::changed(old, next)))
 }
 
@@ -43,7 +43,7 @@ fn EGraph::propagate<Op, R>(
     b: EGraph<Op, R>,
     w: Op → ℕ,
     ids: List<ℕ>,
-    t: DataNatMap<EChoice<Op>>,
+    t: NatTrie<EChoice<Op>>,
     visits: ℕ,
 ) → EDelta<Op> {
     match fuel generalizing (ids, t, visits) {
@@ -59,13 +59,13 @@ fn EGraph::propagate<Op, R>(
     }
 }
 
-fn EGraph::update_costs<Op, R>(g, b: EGraph<Op, R>, w: Op → ℕ, prev: DataNatMap<EChoice<Op>>) → EDelta<Op> {
+fn EGraph::update_costs<Op, R>(g, b: EGraph<Op, R>, w: Op → ℕ, prev: NatTrie<EChoice<Op>>) → EDelta<Op> {
     EGraph::propagate(Succ(b.size()), b, w, b.node_ids(), EGraph::carry(g.node_ids(), g, b, prev, prev), 0)
 }
 
-theorem EGraph::no_work<Op, R>(
-    fuel: ℕ, b: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>, visits: ℕ,
-): EGraph::propagate(fuel, b, w, [], t, visits) = EDelta::mk(t, visits, false) {
+theorem EGraph::no_work<Op, R>(fuel: ℕ, b: EGraph<Op, R>, w: Op → ℕ, t: NatTrie<EChoice<Op>>, visits: ℕ):
+    EGraph::propagate(fuel, b, w, [], t, visits) = EDelta::mk(t, visits, false)
+{
     match fuel {
         0 => Refl(),
         k + 1 => Refl(),
@@ -73,7 +73,7 @@ theorem EGraph::no_work<Op, R>(
 }
 
 theorem EGraph::wake_bound<Op, R>(
-    b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>,
+    b: EGraph<Op, R>, ids: List<ℕ>, old, next: NatTrie<EChoice<Op>>,
 ): b.wake(ids, old, next).len() <= b.size() {
     b.parents_bound(b.finds(ids).filter(EGraph::changed(old, next)))
 }
