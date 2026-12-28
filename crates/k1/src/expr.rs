@@ -10,6 +10,7 @@ pub struct Expr(Arc<Data>);
 struct Data {
     node: Node,
     loose: u64,
+    univ_params: bool,
     hash: u64,
 }
 
@@ -190,6 +191,32 @@ impl Node {
             _ => return None,
         }.expr())
     }
+    fn univ_params(&self) -> bool {
+        match self {
+            Var(_) | Nat | Zero | NatLit(_) | NatBig(_) => false,
+            Const(_, ls) => ls.iter().any(|l| !l.const_only()),
+            Sort(l) | Unit(l) | Triv(l) | Empty(l) | SEmpty(l) => !l.const_only(),
+            Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => a.has_univ_params(),
+            Pi(a, b)
+            | Lam(a, b)
+            | Sigma(a, b)
+            | App(a, b)
+            | Refl(a, b)
+            | SRefl(a, b)
+            | MkSquash(a, b)
+            | ElimEmpty(a, b)
+            | ElimSEmpty(a, b) => a.has_univ_params() || b.has_univ_params(),
+            Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) => {
+                a.has_univ_params() || b.has_univ_params() || c.has_univ_params()
+            }
+            ElimNat(a, b, c, d) => {
+                a.has_univ_params()
+                    || b.has_univ_params()
+                    || c.has_univ_params()
+                    || d.has_univ_params()
+            }
+        }
+    }
     pub fn expr(self) -> Expr {
         // Avoid rebuilding nodes or cloning universe vectors for metadata.
         let loose = match &self {
@@ -215,11 +242,13 @@ impl Node {
                 .max(c.loose_bvars())
                 .max(d.loose_bvars()),
         };
+        let univ_params = self.univ_params();
         let mut h = crate::hash::Fixed::default();
         self.hash(&mut h);
         Expr(Arc::new(Data {
             node: self,
             loose,
+            univ_params,
             hash: h.finish(),
         }))
     }
@@ -227,6 +256,9 @@ impl Node {
 impl Expr {
     pub fn loose_bvars(&self) -> u64 {
         self.0.loose
+    }
+    pub fn has_univ_params(&self) -> bool {
+        self.0.univ_params
     }
     pub fn structural_hash(&self) -> u64 {
         self.0.hash
@@ -289,7 +321,7 @@ impl Fuel {
         Ok(())
     }
     pub fn levels(&mut self, e: &Expr, args: &[L]) -> Result<Expr> {
-        if args.is_empty() {
+        if args.is_empty() || !e.has_univ_params() {
             return Ok(e.clone());
         }
         self.enter()?;
@@ -351,5 +383,8 @@ impl Fuel {
 #[cfg(test)]
 impl Expr {
     /// A closed term, as if its hash were `hash`.
-    pub(crate) fn forged(node: Node, hash: u64) -> Self { Expr(Arc::new(Data { node, loose: 0, hash })) }
+    pub(crate) fn forged(node: Node, hash: u64) -> Self {
+        let univ_params = node.univ_params();
+        Expr(Arc::new(Data { node, loose: 0, univ_params, hash }))
+    }
 }
