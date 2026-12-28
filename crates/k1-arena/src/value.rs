@@ -204,7 +204,7 @@ pub(super) struct Values {
     /// Calls whose arguments took too long to compare.
     pub abandoned: HashSet<(u32, u32)>,
     calls: HashMap<T, Option<Call>>,
-    unfolded: HashMap<T, T>,
+    pub(super) unfolded: HashMap<T, T>,
 }
 
 impl Values {
@@ -499,10 +499,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Read a delayed term as a call of a definition that can unfold.
-    pub(super) fn as_call(&mut self, t: T) -> Result<Option<Call>> {
-        Ok(self.as_applied(t)?.filter(|c| self.db.prefix.get(c.id as usize).is_some_and(|c| c.body.is_some())))
-    }
     /// Read a delayed term as a constant and its arguments. This applies
     /// functions written out in place, and evaluates nothing.
     pub(super) fn as_applied(&mut self, t: T) -> Result<Option<Call>> {
@@ -511,10 +507,34 @@ impl Checker<'_> {
         let (mut at, mut args) = (t, vec![]);
         let call = 'found: loop {
             self.f.tick()?;
-            let (mut e, mut env) = match self.vm.thunks[at.0 as usize].src {
+            let Thunk { src, val, .. } = self.vm.thunks[at.0 as usize];
+            let (mut e, mut env) = match src {
                 Src::Term(e, env) => (e, env),
                 Src::Node(App, [f, x, ..]) => { args.push(x); at = f; continue }
-                _ => break None,
+                Src::Done => match val.map(|v| (v, self.vm.val(v))) {
+                    Some((_, Val::Const(id, ls))) => {
+                        args.reverse();
+                        break 'found Some(Call { id, ls, args: args.into() });
+                    }
+                    Some((mut v, Val::App { .. })) => {
+                        while let Val::App { f, x, .. } = self.vm.val(v) {
+                            self.f.tick()?;
+                            args.push(x);
+                            v = f;
+                        }
+                        if let Val::Const(id, ls) = self.vm.val(v) {
+                            args.reverse();
+                            break 'found Some(Call { id, ls, args: args.into() });
+                        }
+                        break 'found None;
+                    }
+                    Some((v, Val::Bind { tag: Lam, body, env, .. })) if !self.vm.short.contains_key(&v) => {
+                        let Some(x) = args.pop() else { break 'found None };
+                        (body, self.vm.extend(env, x)?)
+                    }
+                    _ => break 'found None,
+                },
+                _ => break 'found None,
             };
             loop {
                 self.f.tick()?;
