@@ -137,7 +137,7 @@ struct OffGrid(F: Format, x: CReal) {
 
 fn interval_narrow(I: DyadicInterval, k: ℕ) → Sort {
     match I {
-        Bnd(lo, hi) => drat(hi) - drat(lo) < Rat::inv_pow2(k),
+        Bnd(lo, hi) => hi.to_rat() - lo.to_rat() < Rat::inv_pow2(k),
         Whole => Empty,
     }
 }
@@ -704,16 +704,16 @@ theorem Round::search_sound(
 struct RoundedEndpoints(F: Format, pick: Dyadic → Float(F), x: CReal, r: Float(F)) {
     lo: Dyadic,
     hi: Dyadic,
-    lower: CReal::of_rat(drat(lo)) <= x,
-    upper: x <= CReal::of_rat(drat(hi)),
+    lower: CReal::of_rat(lo.to_rat()) <= x,
+    upper: x <= CReal::of_rat(hi.to_rat()),
     result: r = pick(lo),
     agree: float_Same(F, r, pick(hi)),
 }
 
 theorem Round::box_agree(
     F: Format, pick: Dyadic → Float(F), x: CReal, a, b: Dyadic,
-    l: CReal::of_rat(drat(a)) <= x,
-    u: x <= CReal::of_rat(drat(b)),
+    l: CReal::of_rat(a.to_rat()) <= x,
+    u: x <= CReal::of_rat(b.to_rat()),
     bit: Bool,
 ): float_agree(F, pick(a), pick(b)) = bit → Round::success(F, RoundedEndpoints(F, pick, x), match bit {
     true => Some(pick(a)),
@@ -1164,14 +1164,14 @@ theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: x <= q, u: q <= y, r
 
 theorem rounded_endpoints(
     F: Format, m: Mode, x: CReal, a, b: Dyadic, r: Float(F), pick: Dyadic → Float(F),
-    l: CReal::of_rat(drat(a)) <= x,
-    u: x <= CReal::of_rat(drat(b)),
+    l: CReal::of_rat(a.to_rat()) <= x,
+    u: x <= CReal::of_rat(b.to_rat()),
     result: r = pick(a),
     agree: float_Same(F, r, pick(b)),
-    ok: (d: Dyadic) → RoundsTo(F, m, drat(d), pick(d)),
+    ok: (d: Dyadic) → RoundsTo(F, m, d.to_rat(), pick(d)),
 ): RoundsToReal(F, m, x, r) {
-    let v := drat(a);
-    let w := drat(b);
+    let v := a.to_rat();
+    let w := b.to_rat();
     let h := eq_subst_r(RoundsTo(F, m, v), result.symm, ok(a));
     Around::mk(v, w, l, u, λ (q: Rat, lo: v <= q, hi: q <= w) => rounds_segment(F, m, v, q, w, lo, hi, r, pick(b), agree, h, ok(b)))
 }
@@ -2026,7 +2026,7 @@ theorem Round::signed_evidence(
 
 theorem rounded_box_valid(
     F: Format, m: Mode, x: CReal, r: Float(F), pick: Dyadic → Float(F),
-    ok: (d: Dyadic) → RoundsTo(F, m, drat(d), pick(d)),
+    ok: (d: Dyadic) → RoundsTo(F, m, d.to_rat(), pick(d)),
     w: RoundedEndpoints(F, pick, x, r),
 ): RoundsToReal(F, m, x, r) {
     rounded_endpoints(F, m, x, w.lo, w.hi, r, pick, w.lower, w.upper, w.result, w.agree, ok)

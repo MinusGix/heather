@@ -15,12 +15,12 @@ fn exp_enclose(x: CReal, n, p: ℕ) → DyadicInterval {
 
 fn DyadicInterval::pad(I: DyadicInterval, w: Dyadic) → DyadicInterval {
     match I {
-        Bnd(lo, hi) => Bnd(dsub(lo, w), dadd(hi, w)),
+        Bnd(lo, hi) => Bnd(lo - w, hi + w),
         Whole => Whole,
     }
 }
 
-fn trig_pad(n: ℕ) → Dyadic { dmul(Dyadic::of_int(OfNat(6)), Enclosed::radius(n)) }
+fn trig_pad(n: ℕ) → Dyadic { Dyadic::of_int(6) * Enclosed::radius(n) }
 
 fn sin_enclose(x: CReal, n, p: ℕ) → DyadicInterval { sin_box(x.at(n), p).pad(trig_pad(n)) }
 
@@ -66,22 +66,22 @@ theorem DyadicInterval::span_has(
     }
 }
 
-theorem shifted_lower(a, w: Dyadic, x: CReal, h: CReal::of_rat(drat(a)) <= x):
-    CReal::of_rat(drat(dsub(a, w))) <= x - CReal::of_rat(drat(w))
+theorem shifted_lower(a, w: Dyadic, x: CReal, h: CReal::of_rat(a.to_rat()) <= x):
+    CReal::of_rat((a - w).to_rat()) <= x - CReal::of_rat(w.to_rat())
 {
-    by linarith(CReal::of_rat::congr(drat_sub(a, w)), CReal::of_rat::sub(drat(a), drat(w)), h)
+    by linarith(CReal::of_rat::congr(Dyadic::to_rat_sub(a, w)), CReal::of_rat::sub(a.to_rat(), w.to_rat()), h)
 }
 
-theorem shifted_upper(a, w: Dyadic, x: CReal, h: x <= CReal::of_rat(drat(a))):
-    x + CReal::of_rat(drat(w)) <= CReal::of_rat(drat(dadd(a, w)))
+theorem shifted_upper(a, w: Dyadic, x: CReal, h: x <= CReal::of_rat(a.to_rat())):
+    x + CReal::of_rat(w.to_rat()) <= CReal::of_rat((a + w).to_rat())
 {
-    by linarith(CReal::of_rat::congr(drat_add(a, w)), CReal::of_rat::add(drat(a), drat(w)), h)
+    by linarith(CReal::of_rat::congr(Dyadic::to_rat_add(a, w)), CReal::of_rat::add(a.to_rat(), w.to_rat()), h)
 }
 
 theorem DyadicInterval::pad_has(
     I: DyadicInterval, w: Dyadic, x, y: CReal,
-    h: x - CReal::of_rat(drat(w)) <= y,
-    g: y <= x + CReal::of_rat(drat(w)),
+    h: x - CReal::of_rat(w.to_rat()) <= y,
+    g: y <= x + CReal::of_rat(w.to_rat()),
 ): I.has_real(x) → I.pad(w).has_real(y) {
     match I {
         Whole => λ (p: Unit) => Triv,

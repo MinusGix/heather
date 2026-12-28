@@ -107,7 +107,7 @@ fn fsigned(F: Format, f: Finite(F)) → Int { Int::of_sign(f.neg, f.mag) }
 
 fn fdyadic(F: Format, f: Finite(F)) → Dyadic { Dyadic::mk(fsigned(F, f), fq(F, f)) }
 
-fn fval(F: Format, f: Finite(F)) → Rat { drat(fdyadic(F, f)) }
+fn fval(F: Format, f: Finite(F)) → Rat { fdyadic(F, f).to_rat() }
 
 fn Finite::Same(F: Format, x, y: Finite(F)) → Sort { fval(F, x) ≈ fval(F, y) }
 
@@ -350,19 +350,19 @@ theorem fsigned_neg(n: Bool, m: ℕ): Int::of_sign(! n, m) = -Int::of_sign(n, m)
     }
 }
 
-theorem fdyadic_neg(F: Format, x: Finite(F)): Dyadic::Same(fdyadic(F, fneg(F, x)), dneg(fdyadic(F, x))) {
-    rw(dneg, -fsigned_neg(x.neg, x.mag));
-    dsame_refl(fdyadic(F, fneg(F, x)))
+theorem fdyadic_neg(F: Format, x: Finite(F)): fdyadic(F, fneg(F, x)) ≈ -fdyadic(F, x) {
+    rw(-fsigned_neg(x.neg, x.mag));
+    Dyadic::ordered_ring.refl(fdyadic(F, fneg(F, x)))
 }
 
 theorem fval_neg(F: Format, x: Finite(F)): fval(F, fneg(F, x)) ≈ -fval(F, x) {
-    Rat::field.trans(fdyadic_neg(F, x), drat_neg(fdyadic(F, x)))
+    Rat::field.trans(fdyadic_neg(F, x), Dyadic::to_rat_neg(fdyadic(F, x)))
 }
 
-theorem fzero_dyadic(F: Format, neg: Bool): Dyadic::Same(fdyadic(F, fzero(F, neg)), dzero()) {
+theorem fzero_dyadic(F: Format, neg: Bool): fdyadic(F, fzero(F, neg)) ≈ 0 {
     match neg {
-        false => dzero_mant(fq(F, fzero(F, false))),
-        true => dzero_mant(fq(F, fzero(F, true))),
+        false => Dyadic::zero_mant(fq(F, fzero(F, false))),
+        true => Dyadic::zero_mant(fq(F, fzero(F, true))),
     }
 }
 
@@ -455,8 +455,8 @@ theorem canonical_elim(F: Format, m, b: ℕ, ok: Truth(canonical(F, m, b))):
     ⟨leb_sound(Succ(m), ftop(F), a.left), leb_sound(b, F.span, p.left), fnorm_bounds(b, fhalf(F), m, for_elim(same(b, 0), leb(fhalf(F), m), q.left)), ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(leb(m, max_mag(F)), leb(Succ(b), F.span), q.right), sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)))⟩
 }
 
-theorem fmin_normal_dyadic(F: Format): Dyadic::Same(fdyadic(F, min_normal(F)), Dyadic::mk(OfNat(1), F.emin)) {
-    eq_subst_r(λ (v: Int) => Dyadic::Same(Dyadic::mk(v, fq(F, min_normal(F))), Dyadic::mk(OfNat(1), F.emin)), by ring, dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, by ring))
+theorem fmin_normal_dyadic(F: Format): fdyadic(F, min_normal(F)) ≈ Dyadic::mk(1, F.emin) {
+    eq_subst_r(λ (v: Int) => Dyadic::mk(v, fq(F, min_normal(F))) ≈ Dyadic::mk(1, F.emin), by ring, Dyadic::align_at(1, fq(F, min_normal(F)), F.frac, F.emin, by ring))
 }
 
 theorem one_le_half(F: Format): 1 <= fhalf(F) { fhalf_pos(F) }

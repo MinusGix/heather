@@ -29,7 +29,7 @@ theorem mode_conj_involutive(m: Mode): mode_conj(mode_conj(m)) = m {
 }
 
 // Half of the least quantum is the common unit of all midpoint comparisons.
-fn fgrid(F: Format, m: Int) → Rat { drat(Dyadic::mk(m, qmin(F) - OfNat(1))) }
+fn fgrid(F: Format, m: Int) → Rat { Dyadic::mk(m, qmin(F) - OfNat(1)).to_rat() }
 
 fn finite_units(F: Format, x: Finite(F)) → ℕ { mul(x.mag, pow(2, x.bexp)) }
 
@@ -331,7 +331,7 @@ fn dy_st(F: Format, n: ℕ, e: Int) → Bool {
 }
 
 fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) {
-    round_at(F, mode, dsign_or(d, false), d.mant.nat_abs(), d.exp, false)
+    round_at(F, mode, d.sign_or(false), d.mant.nat_abs(), d.exp, false)
 }
 
 fn rat_p(F: Format) → ℕ { pow(2, (qmin(F) - OfNat(1)).pos_part()) }
@@ -376,7 +376,7 @@ fn IsNextDown(F: Format, f: Finite(F), o: Option<Finite(F)>) → Sort {
 
 // Moving the significand to the common half-unit grid is exact.
 theorem eft_signed_scale(s: Bool, m, b: ℕ):
-    dscale(Int::of_sign(s, m), Succ(b)) = Int::of_sign(s, mul(mul(m, pow(2, b)), 2))
+    Dyadic::scale(Int::of_sign(s, m), Succ(b)) = Int::of_sign(s, mul(mul(m, pow(2, b)), 2))
 {
     let v := mul(m, pow(2, Succ(b)));
     let w := mul(mul(m, pow(2, b)), 2);
@@ -401,7 +401,7 @@ theorem val_of_H(F: Format, f: Finite(F), D: Int, e: Finite::half_grid(F, f) = D
     let m := fsigned(F, f);
     let b := f.bexp;
     let h := eft_signed_scale(f.neg, f.mag, b).trans(e);
-    let p := dalign_at(m, a, Succ(b), fq(F, f), grid_exponent(qmin(F), b));
+    let p := Dyadic::align_at(m, a, Succ(b), fq(F, f), grid_exponent(qmin(F), b));
     J(λ z q => fval(F, f) ≈ fgrid(F, z), Rat::field.symm(p), h)
 }
 
@@ -411,26 +411,26 @@ theorem eft_val_grid(F: Format, f: Finite(F)): fval(F, f) ≈ fgrid(F, Finite::h
 
 // Order and addition can be checked on the half-unit coordinates.
 theorem fgrid_le(F: Format, a, b: Int, h: a <= b): fgrid(F, a) <= fgrid(F, b) {
-    dle_of_mant_le(a, b, qmin(F) - OfNat(1), h)
+    Dyadic::le_of_mant_le(a, b, qmin(F) - OfNat(1), h)
 }
 
 theorem fgrid_lt(F: Format, a, b: Int, h: a < b): fgrid(F, a) < fgrid(F, b) {
-    dlt_of_mant_lt(a, b, qmin(F) - OfNat(1), h)
+    Dyadic::lt_of_mant_lt(a, b, qmin(F) - OfNat(1), h)
 }
 
 theorem le_of_grid_le(F: Format, a, b: Int, h: fgrid(F, a) <= fgrid(F, b)): a <= b {
-    dmant_le_of_le(a, b, qmin(F) - OfNat(1), h)
+    Dyadic::mant_le_of_le(a, b, qmin(F) - OfNat(1), h)
 }
 
 theorem lt_of_grid_lt(F: Format, a, b: Int, h: fgrid(F, a) < fgrid(F, b)): a < b {
-    dmant_lt_of_lt(a, b, qmin(F) - OfNat(1), h)
+    Dyadic::mant_lt_of_lt(a, b, qmin(F) - OfNat(1), h)
 }
 
 theorem fgrid_add(F: Format, a, b: Int): fgrid(F, a + b) ≈ fgrid(F, a) + fgrid(F, b) {
-    drat_add_exp(a, b, qmin(F) - OfNat(1))
+    Dyadic::to_rat_add_exp(a, b, qmin(F) - OfNat(1))
 }
 
-theorem fgrid_zero(F: Format): fgrid(F, OfNat(0)) ≈ 0 { dzero_mant(qmin(F) - OfNat(1)) }
+theorem fgrid_zero(F: Format): fgrid(F, OfNat(0)) ≈ 0 { Dyadic::zero_mant(qmin(F) - OfNat(1)) }
 
 theorem fzero_val(F: Format, n: Bool): fval(F, fzero(F, n)) ≈ 0 { fzero_dyadic(F, n) }
 
@@ -676,24 +676,24 @@ theorem grid_align_exp(e, g: Int): (g - OfNat((e - g).neg_part())) + OfNat((e - 
 
 theorem grid_bracket(
     F: Format, x: Rat, h, a, b, c: ℕ, e: Int,
-    l: drat(Dyadic::mk(OfNat(a), e)) ≈ fgrid(F, OfNat(h)),
-    v: drat(Dyadic::mk(OfNat(b), e)) ≈ x,
-    r: drat(Dyadic::mk(OfNat(c), e)) ≈ fgrid(F, OfNat(Succ(h))),
+    l: Dyadic::mk(OfNat(a), e).to_rat() ≈ fgrid(F, OfNat(h)),
+    v: Dyadic::mk(OfNat(b), e).to_rat() ≈ x,
+    r: Dyadic::mk(OfNat(c), e).to_rat() ≈ fgrid(F, OfNat(Succ(h))),
     lo: a <= b,
     hi: b < c,
     st: Bool,
 ): leb(Succ(a), b) = st → Round::Approx(F, x, h, st) {
     match st {
         false =>
-            λ (p: leb(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => drat(Dyadic::mk(OfNat(j), e)) ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+            λ (p: leb(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => Dyadic::mk(OfNat(j), e).to_rat() ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
         true =>
-            λ (p: leb(Succ(a), b)) => ⟨by linarith(l, v, (dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): drat(Dyadic::mk(OfNat(a), e)) < drat(Dyadic::mk(OfNat(b), e)))), by linarith(v, r, (dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi): drat(Dyadic::mk(OfNat(b), e)) < drat(Dyadic::mk(OfNat(c), e))))⟩,
+            λ (p: leb(Succ(a), b)) => ⟨by linarith(l, v, (Dyadic::lt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): Dyadic::mk(OfNat(a), e).to_rat() < Dyadic::mk(OfNat(b), e).to_rat())), by linarith(v, r, (Dyadic::lt_of_mant_lt(OfNat(b), OfNat(c), e, hi): Dyadic::mk(OfNat(b), e).to_rat() < Dyadic::mk(OfNat(c), e).to_rat()))⟩,
     }
 }
 
 theorem dy_approx(
     F: Format, x: Rat, n: ℕ, e: Int,
-    value: drat(Dyadic::mk(OfNat(n), e)) ≈ x,
+    value: Dyadic::mk(OfNat(n), e).to_rat() ≈ x,
 ): Round::Approx(F, x, dy_h(F, n, e), dy_st(F, n, e)) {
     let g := qmin(F) - OfNat(1);
     let u := dy_up(F, e);
@@ -704,24 +704,24 @@ theorem dy_approx(
     let a := mul(h, pow(2, d));
     let b := mul(Succ(h), pow(2, d));
     have at: k + OfNat(d) = g := by ring;
-    grid_bracket(F, x, h, a, m, b, k, dalign_at(OfNat(h), k, d, g, at), Rat::field.trans(dalign_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value), dalign_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
+    grid_bracket(F, x, h, a, m, b, k, Dyadic::align_at(OfNat(h), k, d, g, at), Rat::field.trans(Dyadic::align_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value), Dyadic::align_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
 }
 
 theorem dy_signed_parts(F: Format, m, e: Int):
-    SignedApprox(F, drat(Dyadic::mk(m, e)), dsign_or(Dyadic::mk(m, e), false), dy_h(F, m.nat_abs(), e), dy_st(F, m.nat_abs(), e))
+    SignedApprox(F, Dyadic::mk(m, e).to_rat(), Dyadic::mk(m, e).sign_or(false), dy_h(F, m.nat_abs(), e), dy_st(F, m.nat_abs(), e))
 {
     match m {
         OfNat(n) => match n {
-            0 => dy_approx(F, drat(Dyadic::mk(OfNat(0), e)), 0, e, Rat::field.refl(_)),
-            j + 1 => dy_approx(F, drat(Dyadic::mk(OfNat(Succ(j)), e)), Succ(j), e, Rat::field.refl(_)),
+            0 => dy_approx(F, Dyadic::mk(OfNat(0), e).to_rat(), 0, e, Rat::field.refl(_)),
+            j + 1 => dy_approx(F, Dyadic::mk(OfNat(Succ(j)), e).to_rat(), Succ(j), e, Rat::field.refl(_)),
         },
         NegSucc(j) =>
-            dy_approx(F, -drat(Dyadic::mk(NegSucc(j), e)), Succ(j), e, drat_neg(Dyadic::mk(NegSucc(j), e))),
+            dy_approx(F, -Dyadic::mk(NegSucc(j), e).to_rat(), Succ(j), e, Dyadic::to_rat_neg(Dyadic::mk(NegSucc(j), e))),
     }
 }
 
 theorem dy_signed_approx(F: Format, d: Dyadic):
-    SignedApprox(F, drat(d), dsign_or(d, false), dy_h(F, d.mant.nat_abs(), d.exp), dy_st(F, d.mant.nat_abs(), d.exp))
+    SignedApprox(F, d.to_rat(), d.sign_or(false), dy_h(F, d.mant.nat_abs(), d.exp), dy_st(F, d.mant.nat_abs(), d.exp))
 {
     dy_signed_parts(F, d.mant, d.exp)
 }

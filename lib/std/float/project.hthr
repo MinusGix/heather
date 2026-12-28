@@ -200,7 +200,7 @@ fn round_dir(F: Format, x: Rat, away: Bool) → Float(F) {
 fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, Round::rat(F, TowardZero, x), fzero(F, false)) }
 
 fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
-    (x.abs() - fval(F, ftrunc(F, x)).abs()) * drat(Dyadic::mk(OfNat(1), OfNat(N) - fq(F, ftrunc(F, x))))
+    (x.abs() - fval(F, ftrunc(F, x)).abs()) * Dyadic::mk(1, OfNat(N) - fq(F, ftrunc(F, x))).to_rat()
 }
 
 fn floor_nat(q: Rat) → ℕ { quot(ldiv(q.num.nat_abs(), q.den())) }

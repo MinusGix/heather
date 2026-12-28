@@ -155,9 +155,9 @@ fn DyadicInterval::widen(T, S: DyadicInterval, p: ℕ) → DyadicInterval {
     match T {
         Bnd(lo, hi) => match S {
             Bnd(a, c) => {
-                let m := dmax(dneg(lo), hi);
-                let d := dadd(m, m);
-                Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p))
+                let m := (-lo).max(hi);
+                let d := m + m;
+                Bnd((a - d).down(p), (c + d).up(p))
             },
             Whole => Whole,
         },
@@ -176,7 +176,7 @@ fn Series::enclose(s: Series, k, p: ℕ) → DyadicInterval {
 
 fn DyadicInterval::small(T: DyadicInterval, p: ℕ) → Bool {
     match T {
-        Bnd(lo, hi) => dleb(dshift(dmax(dneg(lo), hi), OfNat(p)), done()),
+        Bnd(lo, hi) => (-lo).max(hi).shift(OfNat(p)).le_bool(1),
         Whole => true,
     }
 }
@@ -292,40 +292,40 @@ theorem Series::err_small(s: Series, n, j: ℕ, h: s.index(n) <= j): s.err(j) <=
 // Widen by twice the larger absolute endpoint of the next term.
 theorem Series::radius_bound(
     m: Dyadic, x: Rat,
-    p: -x <= drat(m),
-    g: x <= drat(m),
-): x.abs() + x.abs() <= drat(dadd(m, m)) {
-    have q: x.abs() <= drat(m) := Rat::abs_le(x, drat(m), by linarith, g);
-    by linarith(q, drat_add(m, m))
+    p: -x <= m.to_rat(),
+    g: x <= m.to_rat(),
+): x.abs() + x.abs() <= (m + m).to_rat() {
+    have q: x.abs() <= m.to_rat() := Rat::abs_le(x, m.to_rat(), by linarith, g);
+    by linarith(q, Dyadic::to_rat_add(m, m))
 }
 
 theorem Series::widen_bounds(
     s: Series, k, p: ℕ,
     h: s.start <= k,
     a, c, d: Dyadic,
-    e: s.err(k) <= drat(d),
+    e: s.err(k) <= d.to_rat(),
     b: Bnd(a, c).has(s.sum(k)),
-): Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p)).has_real(s.real()) {
+): Bnd((a - d).down(p), (c + d).up(p)).has_real(s.real()) {
     let u := s.sum(k);
     let v := s.err(k);
     let l := u - v;
     let r := u + v;
-    let x := drat(dsub(a, d));
-    let y := drat(dadd(c, d));
-    have lo: x <= l := by linarith(drat_sub(a, d), b.left, e);
-    have hi: r <= y := by linarith(drat_add(c, d), b.right, e);
-    DyadicInterval::real_outward(dsub(a, d), dadd(c, d), p, s.real(), by linarith(CReal::of_rat::le(lo), Series::below(s, k, h)), by linarith(Series::above(s, k, h), CReal::of_rat::le(hi)))
+    let x := (a - d).to_rat();
+    let y := (c + d).to_rat();
+    have lo: x <= l := by linarith(Dyadic::to_rat_sub(a, d), b.left, e);
+    have hi: r <= y := by linarith(Dyadic::to_rat_add(c, d), b.right, e);
+    DyadicInterval::real_outward(a - d, c + d, p, s.real(), by linarith(CReal::of_rat::le(lo), Series::below(s, k, h)), by linarith(Series::above(s, k, h), CReal::of_rat::le(hi)))
 }
 
 theorem Series::widen_max(
     s: Series, k, p: ℕ,
     h: s.start <= k,
     a, c, m: Dyadic,
-    u: -s.term(k) <= drat(m),
-    v: s.term(k) <= drat(m),
+    u: -s.term(k) <= m.to_rat(),
+    v: s.term(k) <= m.to_rat(),
     b: Bnd(a, c).has(s.sum(k)),
-): Bnd(ddown(dsub(a, dadd(m, m)), p), dup(dadd(c, dadd(m, m)), p)).has_real(s.real()) {
-    Series::widen_bounds(s, k, p, h, a, c, dadd(m, m), Series::radius_bound(m, s.term(k), u, v), b)
+): Bnd((a - (m + m)).down(p), (c + (m + m)).up(p)).has_real(s.real()) {
+    Series::widen_bounds(s, k, p, h, a, c, m + m, Series::radius_bound(m, s.term(k), u, v), b)
 }
 
 theorem DyadicInterval::widen_has(s: Series, k, p: ℕ, h: s.start <= k, T, S: DyadicInterval):
@@ -336,9 +336,9 @@ theorem DyadicInterval::widen_has(s: Series, k, p: ℕ, h: s.start <= k, T, S: D
         Bnd(lo, hi) => match S {
             Whole => λ (t: Bnd(lo, hi).has(s.term(k)), b: Unit) => Triv,
             Bnd(a, c) => λ (t: Bnd(lo, hi).has(s.term(k)), b: Bnd(a, c).has(s.sum(k))) => {
-                let m := dmax(dneg(lo), hi);
+                let m := (-lo).max(hi);
                 let x := s.term(k);
-                Series::widen_max(s, k, p, h, a, c, m, dle_max_of(dneg(lo), hi, -x, Inl(by linarith(drat_neg(lo), t.left))), dle_max_of(dneg(lo), hi, x, Inr(t.right)), b)
+                Series::widen_max(s, k, p, h, a, c, m, Dyadic::le_max_of(-lo, hi, -x, Inl(by linarith(Dyadic::to_rat_neg(lo), t.left))), Dyadic::le_max_of(-lo, hi, x, Inr(t.right)), b)
             },
         },
     }

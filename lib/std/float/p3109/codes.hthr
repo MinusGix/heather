@@ -858,7 +858,7 @@ theorem P3109Code::inverse_neg(F: Format, L: P3109Layout(F), s: Signedness, m, b
     match m {
         0 => λ (ok: Truth(canonical(F, 0, b)), fill: P3109Code::fill(F, L, s), d: P3109Code::datum_at(F, s, FFin(Finite::mk(true, 0, b, ok)))) => {
             let f := fzero(F, false);
-            P3109Code::same_cast(F, P3109Code::decode_at(F, L, s, 0), FFin(f), FFin(Finite::mk(true, 0, b, ok)), P3109Code::decode_pos(F, L, s, f, Refl(), fill), dsame_trans(fdyadic(F, f), dzero(), Dyadic::mk(OfNat(0), qmin(F) + OfNat(b)), fzero_dyadic(F, false), dsame_sym(Dyadic::mk(OfNat(0), qmin(F) + OfNat(b)), dzero(), dzero_mant(qmin(F) + OfNat(b)))))
+            P3109Code::same_cast(F, P3109Code::decode_at(F, L, s, 0), FFin(f), FFin(Finite::mk(true, 0, b, ok)), P3109Code::decode_pos(F, L, s, f, Refl(), fill), Dyadic::ordered_ring.trans(fzero_dyadic(F, false), Dyadic::ordered_ring.symm(Dyadic::zero_mant(qmin(F) + OfNat(b)))))
         },
         k + 1 => match s {
             Signed => λ (ok: Truth(canonical(F, Succ(k), b)), fill: P3109Code::fill(F, L, Signed), d: Unit) => {

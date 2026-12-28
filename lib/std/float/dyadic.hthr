@@ -1,4 +1,5 @@
-import std::num::rat;
+export import std::num::rat;
+export import std::algebra::ordered_ring;
 import std::algebra::morphism;
 
 // Unnormalised signed mantissa times two to a signed exponent.
@@ -8,39 +9,43 @@ struct Dyadic {
     exp: Int,
 }
 
-fn dscale(m: Int, n: ℕ) → Int { m * OfNat(pow(2, n)) }
+fn Dyadic::scale(m: Int, n: ℕ) → Int { m * OfNat(std::num::nat::pow(2, n)) }
 
-fn drat as ↑(d: Dyadic) → Rat { Rat::mk(dscale(d.mant, d.exp.pos_part()), pow(2, d.exp.neg_part()).pred()) }
+fn Dyadic::pow(n: ℕ) → Int { OfNat(std::num::nat::pow(2, n)) }
 
-fn Dyadic::Same(a, b: Dyadic) → Sort { drat(a) ≈ drat(b) }
-
-fn Dyadic::Le(a, b: Dyadic) → Sort { drat(a) <= drat(b) }
-
-fn Dyadic::Lt(a, b: Dyadic) → Sort { drat(a) < drat(b) }
-
-fn Dyadic::of_int as ↑(n: Int) → Dyadic { Dyadic::mk(n, OfNat(0)) }
-
-fn dzero() → Dyadic { Dyadic::of_int(OfNat(0)) }
-
-fn done() → Dyadic { Dyadic::of_int(OfNat(1)) }
-
-fn dneg(a: Dyadic) → Dyadic { Dyadic::mk(-a.mant, a.exp) }
-
-fn dadd_at(a, b: Dyadic, e: Int) → Dyadic {
-    Dyadic::mk(dscale(a.mant, e.pos_part()) + dscale(b.mant, e.neg_part()), a.exp - OfNat(e.pos_part()))
+fn Dyadic::to_rat as ↑(d: Dyadic) → Rat {
+    Rat::mk(Dyadic::scale(d.mant, d.exp.pos_part()), std::num::nat::pow(2, d.exp.neg_part()).pred())
 }
 
-fn dadd(a, b: Dyadic) → Dyadic { dadd_at(a, b, a.exp - b.exp) }
+fn Dyadic::of_int as ↑(n: Int) → Dyadic { Dyadic::mk(n, 0) }
 
-fn dmul(a, b: Dyadic) → Dyadic { Dyadic::mk(a.mant * b.mant, a.exp + b.exp) }
+fn Dyadic::of_nat(n: ℕ) → Dyadic { Dyadic::of_int(OfNat(n)) }
 
-fn dsub(a, b: Dyadic) → Dyadic { dadd(a, dneg(b)) }
+fn Dyadic::Same(a, b: Dyadic) → Sort { a.to_rat() ≈ b.to_rat() }
 
-fn dshift(a: Dyadic, k: Int) → Dyadic { Dyadic::mk(a.mant, a.exp + k) }
+fn Dyadic::Le(a, b: Dyadic) → Sort { a.to_rat() <= b.to_rat() }
 
-fn dle_dec(a, b: Dyadic) → Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty) { @Rat::le_decide(drat(a), drat(b)).dec }
+fn Dyadic::Lt(a, b: Dyadic) → Sort { a.to_rat() < b.to_rat() }
 
-fn dsign_or(d: Dyadic, z: Bool) → Bool {
+fn Dyadic::zero() → Dyadic { Dyadic::of_int(0) }
+
+fn Dyadic::one() → Dyadic { Dyadic::of_int(1) }
+
+fn Dyadic::neg(a: Dyadic) → Dyadic { Dyadic::mk(-a.mant, a.exp) }
+
+fn Dyadic::add_at(a, b: Dyadic, e: Int) → Dyadic {
+    Dyadic::mk(Dyadic::scale(a.mant, e.pos_part()) + Dyadic::scale(b.mant, e.neg_part()), a.exp - OfNat(e.pos_part()))
+}
+
+fn Dyadic::add(a, b: Dyadic) → Dyadic { Dyadic::add_at(a, b, a.exp - b.exp) }
+
+fn Dyadic::mul(a, b: Dyadic) → Dyadic { Dyadic::mk(a.mant * b.mant, a.exp + b.exp) }
+
+fn Dyadic::abs(d: Dyadic) → Dyadic { Dyadic::mk(d.mant.abs(), d.exp) }
+
+fn Dyadic::shift(a: Dyadic, k: Int) → Dyadic { Dyadic::mk(a.mant, a.exp + k) }
+
+fn Dyadic::sign_or(d: Dyadic, z: Bool) → Bool {
     match d.mant {
         OfNat(n) => match n {
             0 => z,
@@ -50,726 +55,682 @@ fn dsign_or(d: Dyadic, z: Bool) → Bool {
     }
 }
 
-fn dcut(d: Dyadic, p: ℕ) → ℕ { sub(d.mant.nat_abs().width(), p) }
+fn Dyadic::cut(d: Dyadic, p: ℕ) → ℕ { sub(d.mant.nat_abs().width(), p) }
 
-fn dshr(d: Dyadic, k: ℕ) → Dyadic { Dyadic::mk(Int::shr(d.mant, k), d.exp + OfNat(k)) }
+fn Dyadic::shr(d: Dyadic, k: ℕ) → Dyadic { Dyadic::mk(Int::shr(d.mant, k), d.exp + OfNat(k)) }
 
-fn ddown(d: Dyadic, p: ℕ) → Dyadic { dshr(d, dcut(d, p)) }
+fn Dyadic::down(d: Dyadic, p: ℕ) → Dyadic { d.shr(d.cut(p)) }
 
-fn dup(d: Dyadic, p: ℕ) → Dyadic { dneg(ddown(dneg(d), p)) }
+fn Dyadic::up(d: Dyadic, p: ℕ) → Dyadic { Dyadic::neg(Dyadic::neg(d).down(p)) }
 
-fn drecip_cut(d: Dyadic, p: ℕ) → ℕ { p + d.mant.nat_abs().width() }
+fn Dyadic::recip_cut(d: Dyadic, p: ℕ) → ℕ { p + d.mant.nat_abs().width() }
 
-fn drecip_quot(d: Dyadic, p: ℕ) → ℕ { quot(pow2_div(drecip_cut(d, p), d.mant.nat_abs())) }
+fn Dyadic::recip_quot(d: Dyadic, p: ℕ) → ℕ { quot(pow2_div(d.recip_cut(p), d.mant.nat_abs())) }
 
-fn drecip_down(d: Dyadic, p: ℕ) → Dyadic {
-    Dyadic::mk(OfNat(drecip_quot(d, p)), -d.exp - OfNat(drecip_cut(d, p)))
+fn Dyadic::recip_down(d: Dyadic, p: ℕ) → Dyadic {
+    Dyadic::mk(OfNat(d.recip_quot(p)), -d.exp - OfNat(d.recip_cut(p)))
 }
 
-fn drecip_up(d: Dyadic, p: ℕ) → Dyadic {
-    Dyadic::mk(OfNat(Succ(drecip_quot(d, p))), -d.exp - OfNat(drecip_cut(d, p)))
+fn Dyadic::recip_up(d: Dyadic, p: ℕ) → Dyadic {
+    Dyadic::mk(OfNat(Succ(d.recip_quot(p))), -d.exp - OfNat(d.recip_cut(p)))
 }
 
-fn dmin(a, b: Dyadic) → Dyadic {
-    match dle_dec(a, b) {
+fn Dyadic::min(a, b: Dyadic) → Dyadic {
+    match @Rat::le_decide(a.to_rat(), b.to_rat()).dec {
         Inl(_) => a,
         Inr(_) => b,
     }
 }
 
-fn dmax(a, b: Dyadic) → Dyadic {
-    match dle_dec(a, b) {
+fn Dyadic::max(a, b: Dyadic) → Dyadic {
+    match @Rat::le_decide(a.to_rat(), b.to_rat()).dec {
         Inl(_) => b,
         Inr(_) => a,
     }
 }
 
-fn dleb(a, b: Dyadic) → Bool { drat(a).le_bool(drat(b)) }
+fn Dyadic::le_bool(a, b: Dyadic) → Bool { a.to_rat().le_bool(b.to_rat()) }
 
-fn dltb(a, b: Dyadic) → Bool { drat(a).lt_bool(drat(b)) }
+fn Dyadic::lt_bool(a, b: Dyadic) → Bool { a.to_rat().lt_bool(b.to_rat()) }
 
-fn dnonneg_dec(a: Dyadic) → Dyadic::Le(dzero(), a) ∨ (Dyadic::Le(dzero(), a) → Empty) { dle_dec(dzero(), a) }
+fn Dyadic::floor_rat(q: Rat, p: ℕ) → Dyadic {
+    Dyadic::mk(Dyadic::scale(q.num, p) / OfNat(q.den()), Int::neg_of_nat(p))
+}
 
-fn dfloor_rat(q: Rat, p: ℕ) → Dyadic { Dyadic::mk(dscale(q.num, p) / OfNat(q.den()), Int::neg_of_nat(p)) }
-
-fn dabs(d: Dyadic) → Dyadic { Dyadic::mk(d.mant.abs(), d.exp) }
-
-fn dtrim_steps(k: ℕ) → ℕ → Int → Dyadic {
+fn Dyadic::trim_steps(k: ℕ) → ℕ → Int → Dyadic {
     match k {
         0 => λ (m: ℕ, e: Int) => Dyadic::mk(OfNat(m), e),
         j + 1 with (ih) => λ (m: ℕ, e: Int) => match even_dec(m) {
-            Inl(_) => ih(m.half(), e + OfNat(1)),
+            Inl(_) => ih(m.half(), e + 1),
             Inr(_) => Dyadic::mk(OfNat(m), e),
         },
     }
 }
 
-fn dtrim_nat(k, m: ℕ, e: Int) → Dyadic { dtrim_steps(k, m, e) }
+fn Dyadic::trim_nat(k, m: ℕ, e: Int) → Dyadic { Dyadic::trim_steps(k, m, e) }
 
-fn dtrim(d: Dyadic) → Dyadic {
+fn Dyadic::trim(d: Dyadic) → Dyadic {
     match d.mant {
-        OfNat(m) => dtrim_nat(m.width(), m, d.exp),
-        NegSucc(m) => dneg(dtrim_nat(Succ(m).width(), Succ(m), d.exp)),
+        OfNat(m) => Dyadic::trim_nat(m.width(), m, d.exp),
+        NegSucc(m) => Dyadic::neg(Dyadic::trim_nat(Succ(m).width(), Succ(m), d.exp)),
     }
 }
 
-theorem dsame_refl(a: Dyadic): Dyadic::Same(a, a) { Rat::field.refl(drat(a)) }
+// ## Rational image and exponent alignment
 
-theorem dsame_sym(a, b: Dyadic, h: Dyadic::Same(a, b)): Dyadic::Same(b, a) { Rat::field.symm(h) }
+namespace Dyadic {
+    // Splitting the exponent need not use its canonical positive and negative
+    // parts. The resulting fractions agree by cross multiplication.
+    priv fn dfrac(m: Int, p, q: ℕ) → Rat { Rat::mk(m * pow(p), std::num::nat::pow(2, q).pred()) }
 
-theorem dsame_trans(a, b, c: Dyadic, p: Dyadic::Same(a, b), q: Dyadic::Same(b, c)): Dyadic::Same(a, c) {
-    Rat::field.trans(p, q)
+    priv theorem pow_den(q: ℕ): OfNat(Succ(std::num::nat::pow(2, q).pred())) = pow(q) {
+        cong_ofnat(Succ(std::num::nat::pow(2, q).pred()), std::num::nat::pow(2, q), power_den(q))
+    }
+
+    theorem parts(e: Int): e + OfNat(e.neg_part()) = OfNat(e.pos_part()) { by ring(pos_sub_neg(e)) }
+
+    priv theorem split_balance(e: Int, p, q: ℕ, h: e + OfNat(q) = OfNat(p)): e.pos_part() + q = p + e.neg_part() {
+        Int::of_nat_inj(e.pos_part() + q, p + e.neg_part(), by ring(parts(e), h))
+    }
+
+    priv theorem cross_pow(m: Int, p, q: ℕ):
+        (m * pow(p)) * OfNat(Succ(std::num::nat::pow(2, q).pred())) = m * pow(p + q)
+    {
+        by ring(pow_den(q), Int::of_nat_pow_add(2, p, q))
+    }
+
+    priv theorem to_rat_split(
+        m, e: Int, p, q: ℕ,
+        h: e + OfNat(q) = OfNat(p),
+    ): Dyadic::mk(m, e).to_rat() ≈ dfrac(m, p, q) {
+        cross_pow(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(pow, e.pos_part() + q, p + e.neg_part(), split_balance(e, p, q, h))).trans(cross_pow(m, p, e.neg_part()).symm))
+    }
+
+    priv theorem to_rat_neg_raw(a: Dyadic): neg(a).to_rat() ≈ -a.to_rat() {
+        Rat::same_of_parts(neg(a).to_rat(), -a.to_rat(), by ring, Refl())
+    }
+
+    priv theorem to_rat_int_raw(n: Int): of_int(n).to_rat() ≈ Rat::of_int(n) {
+        Rat::same_of_parts(of_int(n).to_rat(), Rat::of_int(n), by ring, Refl())
+    }
+
+    priv theorem sum_parts(e, f: Int):
+        (e + f) + OfNat(e.neg_part() + f.neg_part()) = OfNat(e.pos_part() + f.pos_part())
+    {
+        by ring(parts(e), parts(f))
+    }
+
+    priv theorem prod_num(m, n: Int, p, q: ℕ): (m * n) * pow(p + q) = scale(m, p) * scale(n, q) {
+        by ring(Int::of_nat_pow_add(2, p, q))
+    }
+
+    priv theorem prod_den(p, q: ℕ):
+        Succ(std::num::nat::pow(2, p + q).pred()) = std::num::nat::mul(Succ(std::num::nat::pow(2, p).pred()), Succ(std::num::nat::pow(2, q).pred()))
+    {
+        Int::of_nat_inj(Succ(std::num::nat::pow(2, p + q).pred()), std::num::nat::mul(Succ(std::num::nat::pow(2, p).pred()), Succ(std::num::nat::pow(2, q).pred())), by ring(pow_den(p + q), Int::of_nat_pow_add(2, p, q), pow_den(p), pow_den(q)))
+    }
+
+    priv theorem to_rat_mul_raw(a, b: Dyadic): mul(a, b).to_rat() ≈ a.to_rat() * b.to_rat() {
+        let p := a.exp.pos_part() + b.exp.pos_part();
+        let q := a.exp.neg_part() + b.exp.neg_part();
+        let m := a.mant * b.mant;
+        Rat::field.trans(to_rat_split(m, a.exp + b.exp, p, q, sum_parts(a.exp, b.exp)), Rat::same_of_parts(dfrac(m, p, q), a.to_rat() * b.to_rat(), prod_num(a.mant, b.mant, a.exp.pos_part(), b.exp.pos_part()), prod_den(a.exp.neg_part(), b.exp.neg_part())))
+    }
+
+    priv theorem align_raw(m, e: Int, k: ℕ): Same(Dyadic::mk(scale(m, k), e), Dyadic::mk(m, e + OfNat(k))) {
+        let s := e.pos_part();
+        let t := e.neg_part();
+        let x := Dyadic::mk(scale(m, k), e);
+        let y := Dyadic::mk(m, e + OfNat(k));
+        let z := dfrac(m, k + s, t);
+        Rat::field.trans(Rat::same_of_parts(x.to_rat(), z, by ring(Int::of_nat_pow_add(2, k, s)), Refl()), Rat::field.symm(to_rat_split(m, y.exp, k + s, t, by ring(parts(e)))))
+    }
+
+    theorem to_rat_add_exp(m, n, e: Int):
+        Dyadic::mk(m + n, e).to_rat() ≈ Dyadic::mk(m, e).to_rat() + Dyadic::mk(n, e).to_rat()
+    {
+        let x := Dyadic::mk(m, e).to_rat();
+        let y := Dyadic::mk(n, e).to_rat();
+        let z := Dyadic::mk(m + n, e).to_rat();
+        Rat::same_scaled(z, x + y, z.den_int(), by ring, Refl())
+    }
+
+    priv theorem common_exp(e, f: Int): (e - OfNat((e - f).pos_part())) + OfNat((e - f).neg_part()) = f {
+        by ring(parts(e - f))
+    }
+
+    priv theorem align_at_raw(m, e: Int, k: ℕ, f: Int, h: e + OfNat(k) = f):
+        Same(Dyadic::mk(scale(m, k), e), Dyadic::mk(m, f))
+    {
+        eq_subst_r(λ (x: Int) => Same(Dyadic::mk(scale(m, k), e), Dyadic::mk(m, x)), h, align_raw(m, e, k))
+    }
+
+    priv theorem to_rat_add_raw(a, b: Dyadic): add(a, b).to_rat() ≈ a.to_rat() + b.to_rat() {
+        let d := a.exp - b.exp;
+        let e := a.exp - OfNat(d.pos_part());
+        let m := scale(a.mant, d.pos_part());
+        let n := scale(b.mant, d.neg_part());
+        by ring(to_rat_add_exp(m, n, e), (align_at_raw(a.mant, e, d.pos_part(), a.exp, by ring): Dyadic::mk(m, e).to_rat() ≈ a.to_rat()), (align_at_raw(b.mant, e, d.neg_part(), b.exp, common_exp(a.exp, b.exp)): Dyadic::mk(n, e).to_rat() ≈ b.to_rat()))
+    }
+
+    priv theorem to_rat_zero_raw: zero().to_rat() ≈ 0 { Refl() }
+
+    priv theorem to_rat_one_raw: one().to_rat() ≈ 1 { Refl() }
+
+    // Backing laws for `OrderedRing<Dyadic>`, kept in opaque private theorems so
+    // `Dyadic::ordered_ring` stays tiny during module hydration.
+    priv theorem of_nat_succ_raw(n: ℕ): Same(of_nat(Succ(n)), add(of_nat(n), one())) {
+        have hs: of_nat(Succ(n)).to_rat() ≈ Rat::of_nat(Succ(n)) := to_rat_int_raw(OfNat(Succ(n)));
+        have hn: of_nat(n).to_rat() ≈ Rat::of_nat(n) := to_rat_int_raw(OfNat(n));
+        (by ring(hs, hn, to_rat_add_raw(of_nat(n), one()), to_rat_one_raw, Rat::of_nat_succ(n)): of_nat(Succ(n)).to_rat() ≈ add(of_nat(n), one()).to_rat())
+    }
+
+    priv theorem add_congr_raw(a, b, c, d: Dyadic, p: Same(a, b), q: Same(c, d)): Same(add(a, c), add(b, d)) {
+        (by ring(to_rat_add_raw(a, c), to_rat_add_raw(b, d), (p: a.to_rat() ≈ b.to_rat()), (q: c.to_rat() ≈ d.to_rat())): add(a, c).to_rat() ≈ add(b, d).to_rat())
+    }
+
+    priv theorem add_assoc_raw(a, b, c: Dyadic): Same(add(add(a, b), c), add(a, add(b, c))) {
+        (by ring(to_rat_add_raw(add(a, b), c), to_rat_add_raw(a, b), to_rat_add_raw(a, add(b, c)), to_rat_add_raw(b, c)): add(add(a, b), c).to_rat() ≈ add(a, add(b, c)).to_rat())
+    }
+
+    priv theorem add_comm_raw(a, b: Dyadic): Same(add(a, b), add(b, a)) {
+        (by ring(to_rat_add_raw(a, b), to_rat_add_raw(b, a)): add(a, b).to_rat() ≈ add(b, a).to_rat())
+    }
+
+    priv theorem zero_add_raw(a: Dyadic): Same(add(zero(), a), a) {
+        (by ring(to_rat_add_raw(zero(), a), to_rat_zero_raw): add(zero(), a).to_rat() ≈ a.to_rat())
+    }
+
+    priv theorem add_neg_raw(a: Dyadic): Same(add(a, neg(a)), zero()) {
+        (by ring(to_rat_add_raw(a, neg(a)), to_rat_neg_raw(a), to_rat_zero_raw): add(a, neg(a)).to_rat() ≈ zero().to_rat())
+    }
+
+    priv theorem mul_congr_raw(a, b, c, d: Dyadic, p: Same(a, b), q: Same(c, d)): Same(mul(a, c), mul(b, d)) {
+        (by ring(to_rat_mul_raw(a, c), to_rat_mul_raw(b, d), (p: a.to_rat() ≈ b.to_rat()), (q: c.to_rat() ≈ d.to_rat())): mul(a, c).to_rat() ≈ mul(b, d).to_rat())
+    }
+
+    priv theorem mul_assoc_raw(a, b, c: Dyadic): Same(mul(mul(a, b), c), mul(a, mul(b, c))) {
+        (by ring(to_rat_mul_raw(mul(a, b), c), to_rat_mul_raw(a, b), to_rat_mul_raw(a, mul(b, c)), to_rat_mul_raw(b, c)): mul(mul(a, b), c).to_rat() ≈ mul(a, mul(b, c)).to_rat())
+    }
+
+    priv theorem one_mul_raw(a: Dyadic): Same(mul(one(), a), a) {
+        (by ring(to_rat_mul_raw(one(), a), to_rat_one_raw): mul(one(), a).to_rat() ≈ a.to_rat())
+    }
+
+    priv theorem mul_one_raw(a: Dyadic): Same(mul(a, one()), a) {
+        (by ring(to_rat_mul_raw(a, one()), to_rat_one_raw): mul(a, one()).to_rat() ≈ a.to_rat())
+    }
+
+    priv theorem zero_mul_raw(a: Dyadic): Same(mul(zero(), a), zero()) {
+        (by ring(to_rat_mul_raw(zero(), a), to_rat_zero_raw): mul(zero(), a).to_rat() ≈ zero().to_rat())
+    }
+
+    priv theorem mul_zero_raw(a: Dyadic): Same(mul(a, zero()), zero()) {
+        (by ring(to_rat_mul_raw(a, zero()), to_rat_zero_raw): mul(a, zero()).to_rat() ≈ zero().to_rat())
+    }
+
+    priv theorem add_mul_raw(a, b, c: Dyadic): Same(mul(add(a, b), c), add(mul(a, c), mul(b, c))) {
+        (by ring(to_rat_mul_raw(add(a, b), c), to_rat_add_raw(a, b), to_rat_add_raw(mul(a, c), mul(b, c)), to_rat_mul_raw(a, c), to_rat_mul_raw(b, c)): mul(add(a, b), c).to_rat() ≈ add(mul(a, c), mul(b, c)).to_rat())
+    }
+
+    priv theorem mul_add_raw(a, b, c: Dyadic): Same(mul(a, add(b, c)), add(mul(a, b), mul(a, c))) {
+        (by ring(to_rat_mul_raw(a, add(b, c)), to_rat_add_raw(b, c), to_rat_add_raw(mul(a, b), mul(a, c)), to_rat_mul_raw(a, b), to_rat_mul_raw(a, c)): mul(a, add(b, c)).to_rat() ≈ add(mul(a, b), mul(a, c)).to_rat())
+    }
+
+    priv theorem mul_comm_raw(a, b: Dyadic): Same(mul(a, b), mul(b, a)) {
+        (by ring(to_rat_mul_raw(a, b), to_rat_mul_raw(b, a)): mul(a, b).to_rat() ≈ mul(b, a).to_rat())
+    }
+
+    priv theorem zero_lt_one_raw: Lt(zero(), one()) { by linarith }
+
+    priv theorem add_lt_raw(a, b: Dyadic, h: Lt(a, b), c: Dyadic): Lt(add(a, c), add(b, c)) {
+        by linarith((h: a.to_rat() < b.to_rat()), to_rat_add_raw(a, c), to_rat_add_raw(b, c))
+    }
+
+    priv theorem mul_pos_raw(a, b: Dyadic, ha: Lt(zero(), a), hb: Lt(zero(), b)): Lt(zero(), mul(a, b)) {
+        by linarith(Rat::field.mul_pos(ha, hb), to_rat_mul_raw(a, b))
+    }
+
+    priv theorem pos_of_mul_pos_raw(a, b: Dyadic, ha: Lt(zero(), a), h: Lt(zero(), mul(a, b))): Lt(zero(), b) {
+        Rat::field.pos_of_mul_pos(ha, by linarith((h: 0 < mul(a, b).to_rat()), to_rat_mul_raw(a, b)))
+    }
 }
 
-theorem dle_refl(a: Dyadic): Dyadic::Le(a, a) { Rat::field.le_refl(drat(a)) }
+// ## Ordered ring, maximum, and decidability instances
 
-theorem dle_antisymm(a, b: Dyadic, p: Dyadic::Le(a, b), q: Dyadic::Le(b, a)): Dyadic::Same(a, b) {
-    Rat::field.le_antisymm(p, q)
+inst fn Dyadic::ordered_ring → OrderedRing<Dyadic> {
+    OrderedRing {
+        zero: Dyadic::zero(),
+        one: Dyadic::one(),
+        add: Dyadic::add,
+        neg: Dyadic::neg,
+        mul: Dyadic::mul,
+        same: Dyadic::Same,
+        lt: Dyadic::Lt,
+        le: Dyadic::Le,
+        refl: λ a => Rat::field.refl(a.to_rat()),
+        symm: λ a b h => Rat::field.symm(h),
+        trans: λ a b c p q => Rat::field.trans(p, q),
+        of_nat: Dyadic::of_nat,
+        of_nat_zero: Rat::field.refl(Dyadic::zero().to_rat()),
+        of_nat_succ: Dyadic::of_nat_succ_raw,
+        add_congr: λ a a2 b b2 p q => Dyadic::add_congr_raw(a, a2, b, b2, p, q),
+        add_assoc: Dyadic::add_assoc_raw,
+        add_comm: Dyadic::add_comm_raw,
+        zero_add: Dyadic::zero_add_raw,
+        mul_congr: λ a a2 b b2 p q => Dyadic::mul_congr_raw(a, a2, b, b2, p, q),
+        mul_assoc: Dyadic::mul_assoc_raw,
+        one_mul: Dyadic::one_mul_raw,
+        mul_one: Dyadic::mul_one_raw,
+        zero_mul: Dyadic::zero_mul_raw,
+        mul_zero: Dyadic::mul_zero_raw,
+        add_mul: Dyadic::add_mul_raw,
+        mul_add: Dyadic::mul_add_raw,
+        add_neg: Dyadic::add_neg_raw,
+        mul_comm: Dyadic::mul_comm_raw,
+        lt_congr: λ a a2 b b2 h ha hb => Rat::field.lt_congr(h, ha, hb),
+        lt_irrefl: λ a => Rat::field.lt_irrefl(a.to_rat()),
+        lt_trans: λ a b c p q => Rat::field.lt_trans(p, q),
+        lt_split: λ a b h c => Rat::field.lt_split(h, c.to_rat()),
+        le_of_not_lt: λ a b h => Rat::field.le_of_not_lt(h),
+        not_lt_of_le: λ a b h => Rat::field.not_lt_of_le(h),
+        le_refl: λ a => Rat::field.le_refl(a.to_rat()),
+        le_trans: λ a b c p q => Rat::field.le_trans(p, q),
+        le_of_same: λ a b h => Rat::field.le_of_same(h),
+        le_antisymm: λ a b p q => Rat::field.le_antisymm(p, q),
+        zero_lt_one: Dyadic::zero_lt_one_raw,
+        add_lt: λ a b h c => Dyadic::add_lt_raw(a, b, h, c),
+        mul_pos: λ a b ha hb => Dyadic::mul_pos_raw(a, b, ha, hb),
+        pos_of_mul_pos: λ a b ha h => Dyadic::pos_of_mul_pos_raw(a, b, ha, h),
+    }
 }
 
-theorem dle_trans(a, b, c: Dyadic, p: Dyadic::Le(a, b), q: Dyadic::Le(b, c)): Dyadic::Le(a, c) {
-    Rat::field.le_trans(p, q)
-}
-
-theorem dlt_trans(a, b, c: Dyadic, p: Dyadic::Lt(a, b), q: Dyadic::Lt(b, c)): Dyadic::Lt(a, c) {
-    Rat::field.lt_trans(p, q)
-}
-
-theorem dlt_irrefl(a: Dyadic): Dyadic::Lt(a, a) → Empty { Rat::field.lt_irrefl(drat(a)) }
-
-theorem dle_of_lt(a, b: Dyadic, p: Dyadic::Lt(a, b)): Dyadic::Le(a, b) { Order::le_of_lt::<Rat>(p) }
-
-theorem dle_of_bool(a, b: Dyadic, p: dleb(a, b)): Dyadic::Le(a, b) { Rat::le_of_bool(drat(a), drat(b), p) }
-
-theorem dlt_of_bool(a, b: Dyadic, p: dltb(a, b)): Dyadic::Lt(a, b) { Rat::lt_of_bool(drat(a), drat(b), p) }
-
-// Splitting the exponent need not use its canonical positive and negative
-// parts. The resulting fractions agree by cross multiplication.
-fn dpow(n: ℕ) → Int { OfNat(pow(2, n)) }
-
-fn dfrac(m: Int, p, q: ℕ) → Rat { Rat::mk(m * dpow(p), pow(2, q).pred()) }
-
-theorem dpow_den(q: ℕ): OfNat(Succ(pow(2, q).pred())) = dpow(q) {
-    cong_ofnat(Succ(pow(2, q).pred()), pow(2, q), power_den(q))
-}
-
-theorem dparts(e: Int): e + OfNat(e.neg_part()) = OfNat(e.pos_part()) {
-    by ring(pos_sub_neg(e))
-}
-
-theorem dswap(x, y, z: Int): (x + y) + z = (x + z) + y { by ring }
-
-theorem dsplit_balance(e: Int, p, q: ℕ, h: e + OfNat(q) = OfNat(p)): e.pos_part() + q = p + e.neg_part() {
-    Int::of_nat_inj(e.pos_part() + q, p + e.neg_part(), by ring(dparts(e), h))
-}
-
-theorem dcross(m: Int, p, q: ℕ): (m * dpow(p)) * OfNat(Succ(pow(2, q).pred())) = m * dpow(p + q) {
-    by ring(dpow_den(q), Int::of_nat_pow_add(2, p, q))
-}
-
-theorem drat_split(m, e: Int, p, q: ℕ, h: e + OfNat(q) = OfNat(p)): drat(Dyadic::mk(m, e)) ≈ dfrac(m, p, q) {
-    dcross(m, e.pos_part(), q).trans(cong_fn(λ (x: Int) => m * x, cong_of(dpow, e.pos_part() + q, p + e.neg_part(), dsplit_balance(e, p, q, h))).trans(dcross(m, p, e.neg_part()).symm))
-}
-
-theorem drat_neg(a: Dyadic): drat(dneg(a)) ≈ -drat(a) {
-    Rat::same_of_parts(drat(dneg(a)), -drat(a), by ring, Refl())
-}
-
-theorem drat_int(n: Int): drat(Dyadic::of_int(n)) ≈ Rat::of_int(n) {
-    Rat::same_of_parts(drat(Dyadic::of_int(n)), Rat::of_int(n), by ring, Refl())
-}
-
-theorem dsum_parts(e, f: Int): (e + f) + OfNat(e.neg_part() + f.neg_part()) = OfNat(e.pos_part() + f.pos_part()) {
-    by ring(dparts(e), dparts(f))
-}
-
-theorem dprod_num(m, n: Int, p, q: ℕ): (m * n) * dpow(p + q) = dscale(m, p) * dscale(n, q) {
-    by ring(Int::of_nat_pow_add(2, p, q))
-}
-
-theorem dprod_den(p, q: ℕ): Succ(pow(2, p + q).pred()) = mul(Succ(pow(2, p).pred()), Succ(pow(2, q).pred())) {
-    Int::of_nat_inj(Succ(pow(2, p + q).pred()), mul(Succ(pow(2, p).pred()), Succ(pow(2, q).pred())), by ring(dpow_den(p + q), Int::of_nat_pow_add(2, p, q), dpow_den(p), dpow_den(q)))
-}
-
-theorem drat_mul(a, b: Dyadic): drat(dmul(a, b)) ≈ drat(a) * drat(b) {
-    let p := a.exp.pos_part() + b.exp.pos_part();
-    let q := a.exp.neg_part() + b.exp.neg_part();
-    let m := a.mant * b.mant;
-    Rat::field.trans(drat_split(m, a.exp + b.exp, p, q, dsum_parts(a.exp, b.exp)), Rat::same_of_parts(dfrac(m, p, q), drat(a) * drat(b), dprod_num(a.mant, b.mant, a.exp.pos_part(), b.exp.pos_part()), dprod_den(a.exp.neg_part(), b.exp.neg_part())))
-}
-
-// Align a mantissa to a finer grid without changing its value.
-theorem dalign(m, e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, e + OfNat(k))) {
-    let s := e.pos_part();
-    let t := e.neg_part();
-    let x := Dyadic::mk(dscale(m, k), e);
-    let y := Dyadic::mk(m, e + OfNat(k));
-    let z := dfrac(m, k + s, t);
-    Rat::field.trans(Rat::same_of_parts(drat(x), z, by ring(Int::of_nat_pow_add(2, k, s)), Refl()), Rat::field.symm(drat_split(m, y.exp, k + s, t, by ring(dparts(e)))))
-}
-
-theorem drat_add_exp(m, n, e: Int): drat(Dyadic::mk(m + n, e)) ≈ drat(Dyadic::mk(m, e)) + drat(Dyadic::mk(n, e)) {
-    let x := drat(Dyadic::mk(m, e));
-    let y := drat(Dyadic::mk(n, e));
-    let z := drat(Dyadic::mk(m + n, e));
-    Rat::same_scaled(z, x + y, z.den_int(), by ring, Refl())
-}
-
-theorem dcommon_exp(e, f: Int): (e - OfNat((e - f).pos_part())) + OfNat((e - f).neg_part()) = f {
-    by ring(dparts(e - f))
-}
-
-theorem dalign_at(m, e: Int, k: ℕ, f: Int, h: e + OfNat(k) = f):
-    Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, f))
-{
-    eq_subst_r(λ (x: Int) => Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, x)), h, dalign(m, e, k))
-}
-
-theorem drat_add(a, b: Dyadic): drat(dadd(a, b)) ≈ drat(a) + drat(b) {
-    let d := a.exp - b.exp;
-    let e := a.exp - OfNat(d.pos_part());
-    let m := dscale(a.mant, d.pos_part());
-    let n := dscale(b.mant, d.neg_part());
-    by ring(drat_add_exp(m, n, e), (dalign_at(a.mant, e, d.pos_part(), a.exp, by ring): drat(Dyadic::mk(m, e)) ≈ drat(a)), (dalign_at(b.mant, e, d.neg_part(), b.exp, dcommon_exp(a.exp, b.exp)): drat(Dyadic::mk(n, e)) ≈ drat(b)))
-}
-
-theorem drat_sub(a, b: Dyadic): drat(dsub(a, b)) ≈ drat(a) - drat(b) {
-    by ring(drat_add(a, dneg(b)), drat_neg(b))
-}
-
-// Transport ring identities across the rational embedding.
-theorem dvia(a: Dyadic, b: Dyadic, x: Rat, y: Rat, p: drat(a) ≈ x, h: x ≈ y, q: drat(b) ≈ y): Dyadic::Same(a, b) {
-    Rat::field.trans(p, Rat::field.trans(h, Rat::field.symm(q)))
-}
-
-theorem dimage_at(a: Dyadic): drat(a) ≈ drat(a) { Rat::field.refl(drat(a)) }
-
-theorem drat_zero(): drat(dzero()) ≈ 0 { Refl() }
-
-theorem drat_one(): drat(done()) ≈ 1 { Refl() }
-
-theorem dneg_respects(a, b: Dyadic, p: Dyadic::Same(a, b)): Dyadic::Same(dneg(a), dneg(b)) {
-    (by ring(drat_neg(a), drat_neg(b), (p: drat(a) ≈ drat(b))): drat(dneg(a)) ≈ drat(dneg(b)))
-}
-
-theorem dadd_respects(
-    a, b, c, d: Dyadic,
-    p: Dyadic::Same(a, b),
-    q: Dyadic::Same(c, d),
-): Dyadic::Same(dadd(a, c), dadd(b, d)) {
-    (by ring(drat_add(a, c), drat_add(b, d), (p: drat(a) ≈ drat(b)), (q: drat(c) ≈ drat(d))): drat(dadd(a, c)) ≈ drat(dadd(b, d)))
-}
-
-theorem dadd_image(a: Dyadic, b: Dyadic, x: Rat, y: Rat, p: drat(a) ≈ x, q: drat(b) ≈ y): drat(dadd(a, b)) ≈ x + y {
-    by ring(drat_add(a, b), p, q)
-}
-
-theorem dmul_respects(
-    a, b, c, d: Dyadic,
-    p: Dyadic::Same(a, b),
-    q: Dyadic::Same(c, d),
-): Dyadic::Same(dmul(a, c), dmul(b, d)) {
-    (by ring(drat_mul(a, c), drat_mul(b, d), (p: drat(a) ≈ drat(b)), (q: drat(c) ≈ drat(d))): drat(dmul(a, c)) ≈ drat(dmul(b, d)))
-}
-
-theorem dmul_image(a: Dyadic, b: Dyadic, x: Rat, y: Rat, p: drat(a) ≈ x, q: drat(b) ≈ y): drat(dmul(a, b)) ≈ x * y {
-    by ring(drat_mul(a, b), p, q)
-}
-
-theorem dadd_comm(a, b: Dyadic): Dyadic::Same(dadd(a, b), dadd(b, a)) {
-    (by ring(drat_add(a, b), drat_add(b, a)): drat(dadd(a, b)) ≈ drat(dadd(b, a)))
-}
-
-theorem dmul_comm(a, b: Dyadic): Dyadic::Same(dmul(a, b), dmul(b, a)) {
-    (by ring(drat_mul(a, b), drat_mul(b, a)): drat(dmul(a, b)) ≈ drat(dmul(b, a)))
-}
-
-theorem dadd_assoc(a, b, c: Dyadic): Dyadic::Same(dadd(dadd(a, b), c), dadd(a, dadd(b, c))) {
-    (by ring(drat_add(dadd(a, b), c), drat_add(a, b), drat_add(a, dadd(b, c)), drat_add(b, c)): drat(dadd(dadd(a, b), c)) ≈ drat(dadd(a, dadd(b, c))))
-}
-
-theorem dmul_assoc(a, b, c: Dyadic): Dyadic::Same(dmul(dmul(a, b), c), dmul(a, dmul(b, c))) {
-    (by ring(drat_mul(dmul(a, b), c), drat_mul(a, b), drat_mul(a, dmul(b, c)), drat_mul(b, c)): drat(dmul(dmul(a, b), c)) ≈ drat(dmul(a, dmul(b, c))))
-}
-
-theorem dzero_add(a: Dyadic): Dyadic::Same(dadd(dzero(), a), a) {
-    (by ring(drat_add(dzero(), a), drat_zero): drat(dadd(dzero(), a)) ≈ drat(a))
-}
-
-theorem dadd_zero(a: Dyadic): Dyadic::Same(dadd(a, dzero()), a) {
-    (by ring(drat_add(a, dzero()), drat_zero): drat(dadd(a, dzero())) ≈ drat(a))
-}
-
-theorem done_mul(a: Dyadic): Dyadic::Same(dmul(done(), a), a) {
-    (by ring(drat_mul(done(), a), drat_one): drat(dmul(done(), a)) ≈ drat(a))
-}
-
-theorem dmul_one(a: Dyadic): Dyadic::Same(dmul(a, done()), a) {
-    (by ring(drat_mul(a, done()), drat_one): drat(dmul(a, done())) ≈ drat(a))
-}
-
-theorem dadd_neg(a: Dyadic): Dyadic::Same(dadd(a, dneg(a)), dzero()) {
-    (by ring(drat_add(a, dneg(a)), drat_neg(a), drat_zero): drat(dadd(a, dneg(a))) ≈ drat(dzero()))
-}
-
-theorem dneg_add_self(a: Dyadic): Dyadic::Same(dadd(dneg(a), a), dzero()) {
-    (by ring(drat_add(dneg(a), a), drat_neg(a), drat_zero): drat(dadd(dneg(a), a)) ≈ drat(dzero()))
-}
-
-theorem dmul_add_distr(a, b, c: Dyadic): Dyadic::Same(dmul(a, dadd(b, c)), dadd(dmul(a, b), dmul(a, c))) {
-    (by ring(drat_mul(a, dadd(b, c)), drat_add(b, c), drat_add(dmul(a, b), dmul(a, c)), drat_mul(a, b), drat_mul(a, c)): drat(dmul(a, dadd(b, c))) ≈ drat(dadd(dmul(a, b), dmul(a, c))))
-}
-
-theorem dadd_mul_distr(a, b, c: Dyadic): Dyadic::Same(dmul(dadd(a, b), c), dadd(dmul(a, c), dmul(b, c))) {
-    (by ring(drat_mul(dadd(a, b), c), drat_add(a, b), drat_add(dmul(a, c), dmul(b, c)), drat_mul(a, c), drat_mul(b, c)): drat(dmul(dadd(a, b), c)) ≈ drat(dadd(dmul(a, c), dmul(b, c))))
-}
-
-theorem dzero_mul(a: Dyadic): Dyadic::Same(dmul(dzero(), a), dzero()) {
-    (by ring(drat_mul(dzero(), a), drat_zero): drat(dmul(dzero(), a)) ≈ drat(dzero()))
-}
-
-theorem dmul_zero(a: Dyadic): Dyadic::Same(dmul(a, dzero()), dzero()) {
-    (by ring(drat_mul(a, dzero()), drat_zero): drat(dmul(a, dzero())) ≈ drat(dzero()))
-}
-
-// Order is reflected at a fixed exponent since both scale factors are positive.
-theorem dle_respects(
-    a, x, b, y: Dyadic,
-    p: Dyadic::Same(a, x),
-    q: Dyadic::Same(b, y),
-    h: Dyadic::Le(a, b),
-): Dyadic::Le(x, y) {
-    Order::le_congr::<Rat>(h, p, q)
-}
-
-theorem dlt_respects(
-    a, x, b, y: Dyadic,
-    p: Dyadic::Same(a, x),
-    q: Dyadic::Same(b, y),
-    h: Dyadic::Lt(a, b),
-): Dyadic::Lt(x, y) {
-    Rat::field.lt_congr(h, p, q)
-}
-
-theorem dle_of_mant_le(m, n, e: Int, h: m <= n): Dyadic::Le(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
-    OrderedRing::mul_le::<Int>(OrderedRing::mul_le::<Int>(h, zero_le_of_nat(pow(2, e.pos_part()))), drat(Dyadic::mk(m, e)).den_int_nonneg)
-}
-
-theorem dlt_of_mant_lt(m, n, e: Int, h: m < n): Dyadic::Lt(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
-    have h1: dscale(m, e.pos_part()) < dscale(n, e.pos_part()) :=
-        by linarith(Int::ordered_ring.mul_pos((by linarith: 0 < n - m), pow_two_pos(e.pos_part())));
-    have goal: dscale(m, e.pos_part()) * drat(Dyadic::mk(m, e)).den_int() < dscale(n, e.pos_part()) * drat(Dyadic::mk(m, e)).den_int() :=
-        by linarith(Int::ordered_ring.mul_pos((by linarith: 0 < dscale(n, e.pos_part()) - dscale(m, e.pos_part())), drat(Dyadic::mk(m, e)).den_int_pos));
-    goal
-}
-
-theorem dmant_le_of_le(m, n, e: Int, h: Dyadic::Le(Dyadic::mk(m, e), Dyadic::mk(n, e))): m <= n {
-    Int::ordered_ring.le_of_not_lt(λ (q: n < m) => Rat::field.not_lt_of_le(h, dlt_of_mant_lt(n, m, e, q)))
-}
-
-theorem dmant_lt_of_lt(m, n, e: Int, h: Dyadic::Lt(Dyadic::mk(m, e), Dyadic::mk(n, e))): m < n {
-    Int::lt_of_not_le(m, n, λ (q: n <= m) => Rat::field.not_lt_of_le(dle_of_mant_le(n, m, e, q), h))
-}
-
-theorem dneg_le(a, b: Dyadic, h: Dyadic::Le(a, b)): Dyadic::Le(dneg(b), dneg(a)) {
-    by linarith(drat_neg(a), drat_neg(b), (h: drat(a) <= drat(b)))
-}
-
-theorem dneg_neg(a: Dyadic): Dyadic::Same(dneg(dneg(a)), a) {
-    Rat::same_of_parts(drat(dneg(dneg(a))), drat(a), by ring, Refl())
-}
-
-theorem dshr_le(d: Dyadic, k: ℕ): Dyadic::Le(dshr(d, k), d) {
-    by linarith((dalign(Int::shr(d.mant, k), d.exp, k): drat(Dyadic::mk(dscale(Int::shr(d.mant, k), k), d.exp)) ≈ drat(dshr(d, k))), (dle_of_mant_le(dscale(Int::shr(d.mant, k), k), d.mant, d.exp, Int::shr_mul_le(d.mant, k)): drat(Dyadic::mk(dscale(Int::shr(d.mant, k), k), d.exp)) <= drat(d)))
-}
-
-theorem ddown_le(d: Dyadic, p: ℕ): Dyadic::Le(ddown(d, p), d) { dshr_le(d, dcut(d, p)) }
-
-theorem dle_up(d: Dyadic, p: ℕ): Dyadic::Le(d, dup(d, p)) {
-    by linarith((dneg_neg(d): drat(dneg(dneg(d))) ≈ drat(d)), (dneg_le(ddown(dneg(d), p), dneg(d), ddown_le(dneg(d), p)): drat(dneg(dneg(d))) <= drat(dup(d, p))))
-}
-
-theorem drat_abs(d: Dyadic): drat(dabs(d)) ≈ drat(d).abs() {
-    Rat::same_of_parts(drat(dabs(d)), drat(d).abs(), abs_mul(d.mant, dpow(d.exp.pos_part())), Refl())
-}
-
-theorem dzero_mant(e: Int): Dyadic::Same(Dyadic::mk(OfNat(0), e), dzero()) {
-    have goal: (0 * dpow(e.pos_part())) * 1 = 0 * drat(Dyadic::mk(0, e)).den_int() := by ring;
-    goal
-}
-
-theorem dmant_zero(d: Dyadic, h: Dyadic::Same(d, dzero())): d.mant = OfNat(0) {
-    let z := Dyadic::mk(OfNat(0), d.exp);
-    let p := dsame_trans(d, dzero(), z, h, dsame_sym(z, dzero(), dzero_mant(d.exp)));
-    Int::ordered_ring.le_antisymm(dmant_le_of_le(d.mant, OfNat(0), d.exp, Rat::field.le_of_same(p)), dmant_le_of_le(OfNat(0), d.mant, d.exp, Rat::field.le_of_same(dsame_sym(d, z, p))))
-}
-
-theorem dsign_or_zero(d: Dyadic, z: Bool, h: Dyadic::Same(d, dzero())): dsign_or(d, z) = z {
-    eq_subst_l(λ (m: Int) => dsign_or(Dyadic::mk(m, d.exp), z) = z, dmant_zero(d, h), Refl())
-}
-
-// Each successful trim step moves a factor of two into the exponent.
-theorem dhalf_shift(m: ℕ, e: Int, h: Even(m)):
-    Dyadic::Same(Dyadic::mk(OfNat(m.half()), e + OfNat(1)), Dyadic::mk(OfNat(m), e))
-{
-    let x := Dyadic::mk(OfNat(m.half()), e + OfNat(1));
-    let y := Dyadic::mk(dscale(OfNat(m.half()), 1), e);
-    let q := mul_two(m.half()).trans(half_add_half(m, h));
-    eq_subst_r(λ (n: ℕ) => Dyadic::Same(x, Dyadic::mk(OfNat(n), e)), q, dsame_sym(y, x, dalign(OfNat(m.half()), e, 1)))
-}
-
-theorem dtrim_step_same(
-    j, m: ℕ, e: Int, choice: Even(m) ∨ (Even(m) → Empty),
-    ih: Dyadic::Same(dtrim_nat(j, m.half(), e + OfNat(1)), Dyadic::mk(OfNat(m.half()), e + OfNat(1))),
-): Dyadic::Same(
-    match choice {
-        Inl(_) => dtrim_nat(j, m.half(), e + OfNat(1)),
+inst fn Dyadic::same_decide({ x, y: Dyadic }) → Decide<x ≈ y> { @Rat::same_decide(x.to_rat(), y.to_rat()) }
+
+inst fn Dyadic::le_decide({ x, y: Dyadic }) → Decide<x <= y> { @Rat::le_decide(x.to_rat(), y.to_rat()) }
+
+inst fn Dyadic::lt_decide({ x, y: Dyadic }) → Decide<x < y> { @Rat::lt_decide(x.to_rat(), y.to_rat()) }
+
+namespace Dyadic {
+    // ## Rational embedding laws
+
+    theorem to_rat_zero: (0: Dyadic).to_rat() ≈ 0 { to_rat_zero_raw }
+
+    theorem to_rat_one: (1: Dyadic).to_rat() ≈ 1 { to_rat_one_raw }
+
+    theorem to_rat_int(n: Int): of_int(n).to_rat() ≈ Rat::of_int(n) { to_rat_int_raw(n) }
+
+    theorem to_rat_neg(a: Dyadic): (-a).to_rat() ≈ -a.to_rat() { to_rat_neg_raw(a) }
+
+    theorem to_rat_add(a, b: Dyadic): (a + b).to_rat() ≈ a.to_rat() + b.to_rat() { to_rat_add_raw(a, b) }
+
+    theorem to_rat_sub(a, b: Dyadic): (a - b).to_rat() ≈ a.to_rat() - b.to_rat() {
+        by ring(to_rat_add(a, -b), to_rat_neg(b))
+    }
+
+    theorem to_rat_mul(a, b: Dyadic): (a * b).to_rat() ≈ a.to_rat() * b.to_rat() { to_rat_mul_raw(a, b) }
+
+    theorem to_rat_abs(d: Dyadic): d.abs().to_rat() ≈ d.to_rat().abs() {
+        Rat::same_of_parts(d.abs().to_rat(), d.to_rat().abs(), abs_mul(d.mant, pow(d.exp.pos_part())), Refl())
+    }
+
+    fn to_rat_hom() → OrderedRingHom<Dyadic, Rat>(to_rat, ordered_ring.same, ordered_ring.lt, ordered_ring.le, ordered_ring.add, ordered_ring.mul, ordered_ring.neg, 0, 1, Rat::field.same, Rat::field.lt, Rat::field.le, Rat::field.add, Rat::field.mul, Rat::field.neg, 0, 1) {
+        OrderedRingHom::mk(λ _ _ h => h, to_rat_zero, to_rat_one, to_rat_add, to_rat_mul, to_rat_neg, λ _ _ h => h, λ _ _ h => h, λ _ _ h => h, λ _ _ h => h)
+    }
+
+    // ## Alignment, mantissa order, shifts, and trimming
+
+    theorem le_of_bool(a, b: Dyadic, p: a.le_bool(b)): a <= b { Rat::le_of_bool(a.to_rat(), b.to_rat(), p) }
+
+    theorem lt_of_bool(a, b: Dyadic, p: a.lt_bool(b)): a < b { Rat::lt_of_bool(a.to_rat(), b.to_rat(), p) }
+
+    theorem lt_of_not_le(a, b: Dyadic, h: b <= a → Empty): a < b { Rat::lt_of_not_le(a.to_rat(), b.to_rat(), h) }
+
+    theorem le_total(a, b: Dyadic): a <= b ∨ b <= a { Rat::le_total(a.to_rat(), b.to_rat()) }
+
+    theorem wlog_le(
+        P: Dyadic → Dyadic → Sort,
+        swap: (a, b: Dyadic) → P(a, b) → P(b, a),
+        step: (a, b: Dyadic) → a <= b → P(a, b),
+        m, n: Dyadic,
+    ): P(m, n) {
+        match le_total(m, n) {
+            Inl(p) => step(m, n, p),
+            Inr(q) => swap(n, m, step(n, m, q)),
+        }
+    }
+
+    theorem align(m, e: Int, k: ℕ): Dyadic::mk(scale(m, k), e) ≈ Dyadic::mk(m, e + OfNat(k)) { align_raw(m, e, k) }
+
+    theorem align_at(m, e: Int, k: ℕ, f: Int, h: e + OfNat(k) = f): Dyadic::mk(scale(m, k), e) ≈ Dyadic::mk(m, f) {
+        align_at_raw(m, e, k, f, h)
+    }
+
+    theorem shift_split(a: Dyadic, k: ℕ): a.shift(OfNat(k)) ≈ Dyadic::mk(scale(a.mant, k), a.exp) {
+        ordered_ring.symm(align(a.mant, a.exp, k))
+    }
+
+    theorem aligned(a, b: Dyadic):
+        Dyadic::mk(scale(a.mant, (a.exp - b.exp).pos_part()), (a + b).exp) ≈ a
+            ∧ Dyadic::mk(scale(b.mant, (a.exp - b.exp).neg_part()), (a + b).exp) ≈ b
+    {
+        let u := (a.exp - b.exp).pos_part();
+        let v := (a.exp - b.exp).neg_part();
+        ⟨align_at(a.mant, (a + b).exp, u, a.exp, by ring), align_at(b.mant, (a + b).exp, v, b.exp, common_exp(a.exp, b.exp))⟩
+    }
+
+    theorem le_of_mant_le(m, n, e: Int, h: m <= n): Dyadic::mk(m, e) <= Dyadic::mk(n, e) {
+        OrderedRing::mul_le::<Int>(OrderedRing::mul_le::<Int>(h, zero_le_of_nat(std::num::nat::pow(2, e.pos_part()))), Dyadic::mk(m, e).to_rat().den_int_nonneg)
+    }
+
+    theorem lt_of_mant_lt(m, n, e: Int, h: m < n): Dyadic::mk(m, e) < Dyadic::mk(n, e) {
+        have h1: scale(m, e.pos_part()) < scale(n, e.pos_part()) :=
+            by linarith(Int::ordered_ring.mul_pos((by linarith: 0 < n - m), pow_two_pos(e.pos_part())));
+        have goal: scale(m, e.pos_part()) * Dyadic::mk(m, e).to_rat().den_int() < scale(n, e.pos_part()) * Dyadic::mk(m, e).to_rat().den_int() :=
+            by linarith(Int::ordered_ring.mul_pos((by linarith: 0 < scale(n, e.pos_part()) - scale(m, e.pos_part())), Dyadic::mk(m, e).to_rat().den_int_pos));
+        goal
+    }
+
+    theorem mant_le_of_le(m, n, e: Int, h: Dyadic::mk(m, e) <= Dyadic::mk(n, e)): m <= n {
+        Int::ordered_ring.le_of_not_lt(λ (q: n < m) => ordered_ring.not_lt_of_le(h, lt_of_mant_lt(n, m, e, q)))
+    }
+
+    theorem mant_lt_of_lt(m, n, e: Int, h: Dyadic::mk(m, e) < Dyadic::mk(n, e)): m < n {
+        Int::lt_of_not_le(m, n, λ (q: n <= m) => ordered_ring.not_lt_of_le(le_of_mant_le(n, m, e, q), h))
+    }
+
+    theorem of_int_le(m, n: Int, h: m <= n): of_int(m) <= of_int(n) { le_of_mant_le(m, n, 0, h) }
+
+    theorem of_int_lt(m, n: Int, h: m < n): of_int(m) < of_int(n) { lt_of_mant_lt(m, n, 0, h) }
+
+    theorem shr_le(d: Dyadic, k: ℕ): d.shr(k) <= d {
+        by linarith(align(Int::shr(d.mant, k), d.exp, k), le_of_mant_le(scale(Int::shr(d.mant, k), k), d.mant, d.exp, Int::shr_mul_le(d.mant, k)))
+    }
+
+    theorem down_le(d: Dyadic, p: ℕ): d.down(p) <= d { shr_le(d, d.cut(p)) }
+
+    theorem le_up(d: Dyadic, p: ℕ): d <= d.up(p) { by linarith(down_le(-d, p)) }
+
+    theorem zero_mant(e: Int): Dyadic::mk(0, e) ≈ 0 {
+        have goal: (0 * pow(e.pos_part())) * 1 = 0 * Dyadic::mk(0, e).to_rat().den_int() := by ring;
+        goal
+    }
+
+    theorem mant_zero(d: Dyadic, h: d ≈ 0): d.mant = 0 {
+        have p: d ≈ Dyadic::mk(0, d.exp) := by linarith(h, zero_mant(d.exp));
+        Int::ordered_ring.le_antisymm(mant_le_of_le(d.mant, 0, d.exp, ordered_ring.le_of_same(p)), mant_le_of_le(0, d.mant, d.exp, ordered_ring.le_of_same(ordered_ring.symm(p))))
+    }
+
+    theorem sign_or_zero(d: Dyadic, z: Bool, h: d ≈ 0): d.sign_or(z) = z {
+        eq_subst_l(λ (m: Int) => Dyadic::mk(m, d.exp).sign_or(z) = z, mant_zero(d, h), Refl())
+    }
+
+    theorem pos_of_mant(m: ℕ, e: Int, h: 0 < m): (0: Dyadic) < Dyadic::mk(OfNat(m), e) {
+        ordered_ring.lt_congr(lt_of_mant_lt(0, OfNat(m), e, h), zero_mant(e), ordered_ring.refl(_))
+    }
+
+    // Each successful trim step moves a factor of two into the exponent.
+    priv theorem half_shift(m: ℕ, e: Int, h: Even(m)): Dyadic::mk(OfNat(m.half()), e + 1) ≈ Dyadic::mk(OfNat(m), e) {
+        let x := Dyadic::mk(OfNat(m.half()), e + 1);
+        let q := mul_two(m.half()).trans(half_add_half(m, h));
+        eq_subst_r(λ (n: ℕ) => x ≈ Dyadic::mk(OfNat(n), e), q, ordered_ring.symm(align(OfNat(m.half()), e, 1)))
+    }
+
+    priv theorem trim_step_same(
+        j, m: ℕ, e: Int, choice: Even(m) ∨ (Even(m) → Empty),
+        ih: trim_nat(j, m.half(), e + 1) ≈ Dyadic::mk(OfNat(m.half()), e + 1),
+    ): match choice {
+        Inl(_) => trim_nat(j, m.half(), e + 1),
         Inr(_) => Dyadic::mk(OfNat(m), e),
-    },
-    Dyadic::mk(OfNat(m), e),
-)
-{
-    match choice {
-        Inl(h) =>
-            dsame_trans(dtrim_nat(j, m.half(), e + OfNat(1)), Dyadic::mk(OfNat(m.half()), e + OfNat(1)), Dyadic::mk(OfNat(m), e), ih, dhalf_shift(m, e, h)),
-        Inr(_) => dsame_refl(Dyadic::mk(OfNat(m), e)),
+    } ≈ Dyadic::mk(OfNat(m), e) {
+        match choice {
+            Inl(h) => ordered_ring.trans(ih, half_shift(m, e, h)),
+            Inr(_) => ordered_ring.refl(Dyadic::mk(OfNat(m), e)),
+        }
     }
-}
 
-theorem dtrim_nat_same(k: ℕ): ∀ m: ℕ, ∀ e: Int, Dyadic::Same(dtrim_nat(k, m, e), Dyadic::mk(OfNat(m), e)) {
-    match k {
-        0 => λ (m: ℕ, e: Int) => dsame_refl(Dyadic::mk(OfNat(m), e)),
-        j + 1 with (ih) => λ (m: ℕ, e: Int) => dtrim_step_same(j, m, e, even_dec(m), ih(m.half(), e + OfNat(1))),
+    priv theorem trim_nat_same(k: ℕ): ∀ m: ℕ, ∀ e: Int, trim_nat(k, m, e) ≈ Dyadic::mk(OfNat(m), e) {
+        match k {
+            0 => λ (m: ℕ, e: Int) => ordered_ring.refl(Dyadic::mk(OfNat(m), e)),
+            j + 1 with (ih) => λ (m: ℕ, e: Int) => trim_step_same(j, m, e, even_dec(m), ih(m.half(), e + 1)),
+        }
     }
-}
 
-theorem dtrim_parts(m: Int, e: Int): Dyadic::Same(dtrim(Dyadic::mk(m, e)), Dyadic::mk(m, e)) {
-    match m {
-        OfNat(n) => dtrim_nat_same(n.width(), n, e),
-        NegSucc(n) =>
-            dneg_respects(dtrim_nat(Succ(n).width(), Succ(n), e), Dyadic::mk(OfNat(Succ(n)), e), dtrim_nat_same(Succ(n).width(), Succ(n), e)),
+    priv theorem trim_parts(m, e: Int): Dyadic::mk(m, e).trim() ≈ Dyadic::mk(m, e) {
+        match m {
+            OfNat(n) => trim_nat_same(n.width(), n, e),
+            NegSucc(n) => {
+                have h: -trim_nat(Succ(n).width(), Succ(n), e) ≈ -Dyadic::mk(OfNat(Succ(n)), e) :=
+                    by ring(trim_nat_same(Succ(n).width(), Succ(n), e));
+                h
+            },
+        }
     }
-}
 
-theorem dtrim_same(d: Dyadic): Dyadic::Same(dtrim(d), d) { dtrim_parts(d.mant, d.exp) }
+    theorem trim_same(d: Dyadic): d.trim() ≈ d { trim_parts(d.mant, d.exp) }
 
-// A quotient and its successor bracket the reciprocal. At the product
-// exponent the mantissa of one is exactly the dividend of pow2_div.
-theorem drecip_scale(e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dpow(k), (-e - OfNat(k)) + e), done()) {
-    let f := (-e - OfNat(k)) + e;
-    eq_subst_r(λ (m: Int) => Dyadic::Same(Dyadic::mk(m, f), done()), by ring, dalign_at(OfNat(1), f, k, OfNat(0), by ring))
-}
+    // ## Reciprocal enclosures
 
-theorem dquot_lo(qm, r, n: ℕ, h: qm + r = n): qm <= n { by omega }
+    // A quotient and its successor bracket the reciprocal. At the product
+    // exponent the mantissa of one is exactly the dividend of pow2_div.
+    priv theorem recip_scale(e: Int, k: ℕ): Dyadic::mk(pow(k), (-e - OfNat(k)) + e) ≈ 1 {
+        let f := (-e - OfNat(k)) + e;
+        eq_subst_r(λ (m: Int) => Dyadic::mk(m, f) ≈ 1, by ring, align_at(1, f, k, 0, by ring))
+    }
 
-theorem dquot_hi(qm, r, m, n: ℕ, h: qm + r = n, g: r < m): n <= m + qm { by omega }
+    priv theorem quot_lo(qm, r, n: ℕ, h: qm + r = n): qm <= n { by omega }
 
-theorem drecip_down_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
-    drat(drecip_down(Dyadic::mk(OfNat(m), e), p)) <= drat(Dyadic::mk(OfNat(m), e)).recip()
-{
-    let d := Dyadic::mk(OfNat(m), e);
-    let k := p + m.width();
-    let q := quot(pow2_div(k, m));
-    let lo := drecip_down(d, p);
-    let prod := dmul(lo, d);
-    let unit := Dyadic::mk(dpow(k), prod.exp);
-    let h := dquot_lo(mul(q, m), rem(pow2_div(k, m)), pow(2, k), pow2_div_parts(k, m));
-    Rat::le_recip_of_mul_le(drat(lo), drat(d), Rat::pos_of_num(drat(d), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(dle_of_mant_le(prod.mant, unit.mant, prod.exp, h), drat_mul(lo, d), drecip_scale(e, k)))
-}
+    priv theorem quot_hi(qm, r, m, n: ℕ, h: qm + r = n, g: r < m): n <= m + qm { by omega }
 
-theorem drecip_up_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
-    drat(Dyadic::mk(OfNat(m), e)).recip() <= drat(drecip_up(Dyadic::mk(OfNat(m), e), p))
-{
-    let d := Dyadic::mk(OfNat(m), e);
-    let k := p + m.width();
-    let q := quot(pow2_div(k, m));
-    let hi := drecip_up(d, p);
-    let prod := dmul(hi, d);
-    let unit := Dyadic::mk(dpow(k), prod.exp);
-    let h := dquot_hi(mul(q, m), rem(pow2_div(k, m)), m, pow(2, k), pow2_div_parts(k, m), pow2_div_rem_lt(k, m, hm));
-    Rat::recip_le_of_one_le_mul(drat(hi), drat(d), Rat::pos_of_num(drat(d), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(dle_of_mant_le(unit.mant, prod.mant, prod.exp, h), drecip_scale(e, k), drat_mul(hi, d)))
-}
+    priv theorem recip_down_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
+        Dyadic::mk(OfNat(m), e).recip_down(p).to_rat() <= Dyadic::mk(OfNat(m), e).to_rat().recip()
+    {
+        let d := Dyadic::mk(OfNat(m), e);
+        let k := p + m.width();
+        let q := quot(pow2_div(k, m));
+        let lo := d.recip_down(p);
+        let prod := lo * d;
+        let unit := Dyadic::mk(pow(k), prod.exp);
+        let h := quot_lo(std::num::nat::mul(q, m), rem(pow2_div(k, m)), std::num::nat::pow(2, k), pow2_div_parts(k, m));
+        Rat::le_recip_of_mul_le(lo.to_rat(), d.to_rat(), Rat::pos_of_num(d.to_rat(), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(le_of_mant_le(prod.mant, unit.mant, prod.exp, h), to_rat_mul(lo, d), recip_scale(e, k)))
+    }
 
-fn DRecipBounds(d: Dyadic, p: ℕ) → Sort {
-    drat(drecip_down(d, p)) <= drat(d).recip() ∧ drat(d).recip() <= drat(drecip_up(d, p))
-}
+    priv theorem recip_up_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
+        Dyadic::mk(OfNat(m), e).to_rat().recip() <= Dyadic::mk(OfNat(m), e).recip_up(p).to_rat()
+    {
+        let d := Dyadic::mk(OfNat(m), e);
+        let k := p + m.width();
+        let q := quot(pow2_div(k, m));
+        let hi := d.recip_up(p);
+        let prod := hi * d;
+        let unit := Dyadic::mk(pow(k), prod.exp);
+        let h :=
+            quot_hi(std::num::nat::mul(q, m), rem(pow2_div(k, m)), m, std::num::nat::pow(2, k), pow2_div_parts(k, m), pow2_div_rem_lt(k, m, hm));
+        Rat::recip_le_of_one_le_mul(hi.to_rat(), d.to_rat(), Rat::pos_of_num(d.to_rat(), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(le_of_mant_le(unit.mant, prod.mant, prod.exp, h), recip_scale(e, k), to_rat_mul(hi, d)))
+    }
 
-theorem drecip_bounds(d: Dyadic, p: ℕ, pos: Dyadic::Lt(dzero(), d)): DRecipBounds(d, p) {
-    let z := Dyadic::mk(OfNat(0), d.exp);
-    let h :=
-        dmant_lt_of_lt(OfNat(0), d.mant, d.exp, dlt_respects(dzero(), z, d, d, dsame_sym(z, dzero(), dzero_mant(d.exp)), dsame_refl(d), pos));
-    let n := d.mant.to_nat();
-    let e := of_nat_to_nat(d.mant, Order::le_of_lt::<Int>(h));
-    let hn := eq_subst_l(λ (m: Int) => 0 < m, e, h);
-    eq_subst_r(λ (m: Int) => DRecipBounds(Dyadic::mk(m, d.exp), p), e, ⟨drecip_down_at(n, d.exp, p, hn), drecip_up_at(n, d.exp, p, hn)⟩)
-}
+    fn RecipBounds(d: Dyadic, p: ℕ) → Sort {
+        d.recip_down(p).to_rat() <= d.to_rat().recip() ∧ d.to_rat().recip() <= d.recip_up(p).to_rat()
+    }
 
-theorem dmin_bounds(a, b: Dyadic, h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty)): Dyadic::Le(
-    match h {
+    theorem recip_bounds(d: Dyadic, p: ℕ, pos: (0: Dyadic) < d): RecipBounds(d, p) {
+        let h :=
+            mant_lt_of_lt(0, d.mant, d.exp, ordered_ring.lt_congr(pos, ordered_ring.symm(zero_mant(d.exp)), ordered_ring.refl(d)));
+        let n := d.mant.to_nat();
+        let e := of_nat_to_nat(d.mant, Order::le_of_lt::<Int>(h));
+        let hn := eq_subst_l(λ (m: Int) => 0 < m, e, h);
+        eq_subst_r(λ (m: Int) => RecipBounds(Dyadic::mk(m, d.exp), p), e, ⟨recip_down_at(n, d.exp, p, hn), recip_up_at(n, d.exp, p, hn)⟩)
+    }
+
+    // ## Min and max bounds
+
+    priv theorem min_bounds(a, b: Dyadic, h: a <= b ∨ (a <= b → Empty)):
+        match h {
+            Inl(_) => a,
+            Inr(_) => b,
+        } <= a ∧ match h {
+            Inl(_) => a,
+            Inr(_) => b,
+        } <= b
+    {
+        match h {
+            Inl(p) => ⟨ordered_ring.le_refl(a), p⟩,
+            Inr(q) => ⟨Order::le_of_lt::<Dyadic>(lt_of_not_le(b, a, q)), ordered_ring.le_refl(b)⟩,
+        }
+    }
+
+    priv theorem max_bounds(a, b: Dyadic, h: a <= b ∨ (a <= b → Empty)):
+        a <= match h {
+            Inl(_) => b,
+            Inr(_) => a,
+        } ∧ b <= match h {
+            Inl(_) => b,
+            Inr(_) => a,
+        }
+    {
+        match h {
+            Inl(p) => ⟨p, ordered_ring.le_refl(b)⟩,
+            Inr(q) => ⟨ordered_ring.le_refl(a), Order::le_of_lt::<Dyadic>(lt_of_not_le(b, a, q))⟩,
+        }
+    }
+
+    theorem min_le_of(a, b: Dyadic, t: Rat, h: a.to_rat() <= t ∨ b.to_rat() <= t): a.min(b).to_rat() <= t {
+        let bounds := min_bounds(a, b, @Rat::le_decide(a.to_rat(), b.to_rat()).dec);
+        match h {
+            Inl(p) => Rat::field.le_trans(bounds.left, p),
+            Inr(q) => Rat::field.le_trans(bounds.right, q),
+        }
+    }
+
+    theorem le_max_of(a, b: Dyadic, t: Rat, h: t <= a.to_rat() ∨ t <= b.to_rat()): t <= a.max(b).to_rat() {
+        let bounds := max_bounds(a, b, @Rat::le_decide(a.to_rat(), b.to_rat()).dec);
+        match h {
+            Inl(p) => Rat::field.le_trans(p, bounds.left),
+            Inr(q) => Rat::field.le_trans(q, bounds.right),
+        }
+    }
+
+    priv theorem min_case(
+        a, b: Dyadic, t: Rat,
+        p: t <= a.to_rat(),
+        q: t <= b.to_rat(),
+        h: a <= b ∨ (a <= b → Empty),
+    ): t <= (match h {
         Inl(_) => a,
         Inr(_) => b,
-    },
-    a,
-) ∧ Dyadic::Le(
-    match h {
-        Inl(_) => a,
-        Inr(_) => b,
-    },
-    b,
-)
-{
-    match h {
-        Inl(p) => ⟨dle_refl(a), p⟩,
-        Inr(q) => ⟨dle_of_lt(b, a, Rat::lt_of_not_le(drat(b), drat(a), q)), dle_refl(b)⟩,
+    }).to_rat() {
+        match h {
+            Inl(_) => p,
+            Inr(_) => q,
+        }
+    }
+
+    priv theorem max_case(
+        a, b: Dyadic, t: Rat,
+        p: a.to_rat() <= t,
+        q: b.to_rat() <= t,
+        h: a <= b ∨ (a <= b → Empty),
+    ): (match h {
+        Inl(_) => b,
+        Inr(_) => a,
+    }).to_rat() <= t {
+        match h {
+            Inl(_) => q,
+            Inr(_) => p,
+        }
+    }
+
+    theorem le_min_of(a, b: Dyadic, t: Rat, p: t <= a.to_rat(), q: t <= b.to_rat()): t <= a.min(b).to_rat() {
+        min_case(a, b, t, p, q, @Rat::le_decide(a.to_rat(), b.to_rat()).dec)
+    }
+
+    theorem max_le_of(a, b: Dyadic, t: Rat, p: a.to_rat() <= t, q: b.to_rat() <= t): a.max(b).to_rat() <= t {
+        max_case(a, b, t, p, q, @Rat::le_decide(a.to_rat(), b.to_rat()).dec)
+    }
+
+    // ## Floor on the 2^-p grid
+
+    // Euclidean remainders keep the same lower bound for both signs of the
+    // rational numerator.
+    fn grid_point(m: Int, p: ℕ) → Dyadic { Dyadic::mk(m, Int::neg_of_nat(p)) }
+
+    fn grid_rat(m: Int, p: ℕ) → Rat { Rat::mk(m, std::num::nat::pow(2, p).pred()) }
+
+    theorem grid_value(m: Int, p: ℕ): grid_point(m, p).to_rat() ≈ grid_rat(m, p) {
+        have neg: Int::neg_of_nat(p) = -OfNat(p) := Refl();
+        Rat::field.trans(to_rat_split(m, Int::neg_of_nat(p), 0, p, by ring(neg)), Rat::same_of_parts(dfrac(m, 0, p), grid_rat(m, p), by ring, Refl()))
+    }
+
+    priv theorem grid_step(m: Int, p: ℕ): grid_rat(m + 1, p) ≈ grid_rat(m, p) + Rat::inv_pow2(p) {
+        let x := grid_rat(m, p);
+        let y := Rat::inv_pow2(p);
+        let z := grid_rat(m + 1, p);
+        Rat::same_scaled(z, x + y, z.den_int(), by ring, Refl())
+    }
+
+    priv fn QuotBounds(a, b, q: Int) → Sort { q * b <= a ∧ a <= (q + 1) * b }
+
+    priv theorem quot_parts(a, b, q, r: Int, h: q * b + r = a, lo: 0 <= r, hi: r < b): QuotBounds(a, b, q) {
+        have e: (q + 1) * b = q * b + b := by ring;
+        rw(-h, e);
+        ⟨by linarith, by linarith⟩
+    }
+
+    priv theorem quot_bounds(a: Int, k: ℕ, s: Int::DivMod):
+        DivModEquation(a, OfNat(Succ(k)), s)
+            → DivModBounds(OfNat(Succ(k)), s)
+            → QuotBounds(a, OfNat(Succ(k)), s.quotient)
+    {
+        match s {
+            Int::DivMod::mk(q, r) =>
+                λ (h: DivModEquation(a, OfNat(Succ(k)), Int::DivMod::mk(q, r)), g: DivModBounds(OfNat(Succ(k)), Int::DivMod::mk(q, r))) => quot_parts(a, OfNat(Succ(k)), q, r, h, g.left, g.right),
+        }
+    }
+
+    theorem floor_rat_close(q: Rat, p: ℕ): (floor_rat(q, p).to_rat() - q).abs() <= Rat::inv_pow2(p) {
+        let a := scale(q.num, p);
+        let b := q.den_int();
+        let m := a / b;
+        let x := grid_rat(m, p);
+        let y := grid_rat(m + 1, p);
+        let z := floor_rat(q, p).to_rat();
+        let nz := ofnat_ne(q.den(), 0, succ_ne_zero(q.denominator_index));
+        let g :=
+            quot_bounds(a, q.denominator_index, Int::divmod(a, b), divmod_reconstruct(a, b), divmod_bounds(a, b, nz));
+        let e := cong_fn(λ (u: Int) => q.num * u, pow_den(p).symm);
+        have lo: x <= q := eq_subst_r(λ (t: Int) => m * b <= t, e, g.left);
+        have hi: q <= y := eq_subst_r(λ (t: Int) => t <= (m + 1) * b, e, g.right);
+        let t := Rat::inv_pow2(p);
+        let h := grid_value(m, p);
+        Rat::dist_le_of_le_add(z, q, t, by linarith(h, lo, Rat::inv_pow2_nonneg(p)), by linarith(hi, grid_step(m, p), h))
+    }
+
+    priv theorem div_one_parts(a: Int, s: Int::DivMod): DivModEquation(a, 1, s) → DivModBounds(1, s) → s.quotient = a {
+        match s {
+            Int::DivMod::mk(q, r) => λ (h: DivModEquation(a, 1, Int::DivMod::mk(q, r)), g: DivModBounds(1, Int::DivMod::mk(q, r))) => {
+                have eq: q * 1 + r = a := h;
+                have h1: r + 1 <= 1 := { rw(Int::add_one(r)); g.right };
+                have zr: r = 0 := Int::ordered_ring.le_antisymm(by linarith, g.left);
+                by ring(eq, zr)
+            },
+        }
+    }
+
+    theorem floor_rat_int(z: Int, p: ℕ): floor_rat(Rat::of_int(z), p).to_rat() ≈ Rat::of_int(z) {
+        let a := scale(z, p);
+        let m := a / 1;
+        let h :=
+            div_one_parts(a, Int::divmod(a, 1), divmod_reconstruct(a, 1), divmod_bounds(a, 1, ofnat_ne(1, 0, succ_ne_zero(0))));
+        have eq: m * 1 = z * OfNat(Succ(std::num::nat::pow(2, p).pred())) := by ring(h, pow_den(p));
+        Rat::field.trans(grid_value(m, p), eq)
     }
 }
 
-theorem dmax_bounds(a, b: Dyadic, h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty)): Dyadic::Le(a, match h {
-    Inl(_) => b,
-    Inr(_) => a,
-}) ∧ Dyadic::Le(b, match h {
-    Inl(_) => b,
-    Inr(_) => a,
-}) {
-    match h {
-        Inl(p) => ⟨p, dle_refl(b)⟩,
-        Inr(q) => ⟨dle_refl(a), dle_of_lt(b, a, Rat::lt_of_not_le(drat(b), drat(a), q))⟩,
+inst fn Dyadic::max_inst → Max<Dyadic> {
+    Max {
+        max: Dyadic::max,
+        le_max_left: λ a b => Dyadic::max_bounds(a, b, @Rat::le_decide(a.to_rat(), b.to_rat()).dec).left,
+        le_max_right: λ a b => Dyadic::max_bounds(a, b, @Rat::le_decide(a.to_rat(), b.to_rat()).dec).right,
+        max_le: λ a b z ha hb => Dyadic::max_le_of(a, b, z.to_rat(), ha, hb),
     }
 }
-
-theorem dmin_le_of(a, b: Dyadic, t: Rat, h: drat(a) <= t ∨ drat(b) <= t): drat(dmin(a, b)) <= t {
-    let bounds := dmin_bounds(a, b, dle_dec(a, b));
-    match h {
-        Inl(p) => Rat::field.le_trans(bounds.left, p),
-        Inr(q) => Rat::field.le_trans(bounds.right, q),
-    }
-}
-
-theorem dle_max_of(a, b: Dyadic, t: Rat, h: t <= drat(a) ∨ t <= drat(b)): t <= drat(dmax(a, b)) {
-    let bounds := dmax_bounds(a, b, dle_dec(a, b));
-    match h {
-        Inl(p) => Rat::field.le_trans(p, bounds.left),
-        Inr(q) => Rat::field.le_trans(q, bounds.right),
-    }
-}
-
-theorem dmin_case(
-    a, b: Dyadic, t: Rat,
-    p: t <= drat(a),
-    q: t <= drat(b),
-    h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty),
-): t <= drat(match h {
-    Inl(_) => a,
-    Inr(_) => b,
-}) {
-    match h {
-        Inl(_) => p,
-        Inr(_) => q,
-    }
-}
-
-theorem dmax_case(
-    a, b: Dyadic, t: Rat,
-    p: drat(a) <= t,
-    q: drat(b) <= t,
-    h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty),
-): drat(match h {
-    Inl(_) => b,
-    Inr(_) => a,
-}) <= t {
-    match h {
-        Inl(_) => q,
-        Inr(_) => p,
-    }
-}
-
-theorem dle_min_of(a, b: Dyadic, t: Rat, p: t <= drat(a), q: t <= drat(b)): t <= drat(dmin(a, b)) {
-    dmin_case(a, b, t, p, q, dle_dec(a, b))
-}
-
-theorem dmax_le_of(a, b: Dyadic, t: Rat, p: drat(a) <= t, q: drat(b) <= t): drat(dmax(a, b)) <= t {
-    dmax_case(a, b, t, p, q, dle_dec(a, b))
-}
-
-// Floor on the 2^-p grid. Euclidean remainders keep the same lower
-// bound for both signs of the rational numerator.
-fn dgrid_point(m: Int, p: ℕ) → Dyadic { Dyadic::mk(m, Int::neg_of_nat(p)) }
-
-fn dgrid_rat(m: Int, p: ℕ) → Rat { Rat::mk(m, pow(2, p).pred()) }
-
-theorem dgrid_value(m: Int, p: ℕ): drat(dgrid_point(m, p)) ≈ dgrid_rat(m, p) {
-    have neg: Int::neg_of_nat(p) = -OfNat(p) := Refl();
-    Rat::field.trans(drat_split(m, Int::neg_of_nat(p), 0, p, by ring(neg)), Rat::same_of_parts(dfrac(m, 0, p), dgrid_rat(m, p), by ring, Refl()))
-}
-
-theorem dgrid_step(m: Int, p: ℕ): dgrid_rat(m + OfNat(1), p) ≈ dgrid_rat(m, p) + Rat::inv_pow2(p) {
-    let x := dgrid_rat(m, p);
-    let y := Rat::inv_pow2(p);
-    let z := dgrid_rat(m + OfNat(1), p);
-    Rat::same_scaled(z, x + y, z.den_int(), by ring, Refl())
-}
-
-fn DQuotBounds(a, b, q: Int) → Sort { q * b <= a ∧ a <= (q + OfNat(1)) * b }
-
-theorem dquot_parts(a, b, q, r: Int, h: q * b + r = a, lo: 0 <= r, hi: r < b): DQuotBounds(a, b, q) {
-    have e: (q + OfNat(1)) * b = q * b + b := by ring;
-    rw(-h, e);
-    ⟨by linarith, by linarith⟩
-}
-
-theorem dquot_bounds(a: Int, k: ℕ, s: Int::DivMod):
-    DivModEquation(a, OfNat(Succ(k)), s) → DivModBounds(OfNat(Succ(k)), s) → DQuotBounds(a, OfNat(Succ(k)), s.quotient)
-{
-    match s {
-        Int::DivMod::mk(q, r) =>
-            λ (h: DivModEquation(a, OfNat(Succ(k)), Int::DivMod::mk(q, r)), g: DivModBounds(OfNat(Succ(k)), Int::DivMod::mk(q, r))) => dquot_parts(a, OfNat(Succ(k)), q, r, h, g.left, g.right),
-    }
-}
-
-theorem dfloor_rat_close(q: Rat, p: ℕ): (drat(dfloor_rat(q, p)) - q).abs() <= Rat::inv_pow2(p) {
-    let a := dscale(q.num, p);
-    let b := q.den_int();
-    let m := a / b;
-    let x := dgrid_rat(m, p);
-    let y := dgrid_rat(m + OfNat(1), p);
-    let z := drat(dfloor_rat(q, p));
-    let nz := ofnat_ne(q.den(), 0, succ_ne_zero(q.denominator_index));
-    let g := dquot_bounds(a, q.denominator_index, Int::divmod(a, b), divmod_reconstruct(a, b), divmod_bounds(a, b, nz));
-    let e := cong_fn(λ (u: Int) => q.num * u, dpow_den(p).symm);
-    have lo: x <= q := eq_subst_r(λ (t: Int) => m * b <= t, e, g.left);
-    have hi: q <= y := eq_subst_r(λ (t: Int) => t <= (m + OfNat(1)) * b, e, g.right);
-    let t := Rat::inv_pow2(p);
-    let h := dgrid_value(m, p);
-    Rat::dist_le_of_le_add(z, q, t, by linarith(h, lo, Rat::inv_pow2_nonneg(p)), by linarith(hi, dgrid_step(m, p), h))
-}
-
-theorem ddiv_one_parts(a: Int, s: Int::DivMod):
-    DivModEquation(a, OfNat(1), s) → DivModBounds(OfNat(1), s) → s.quotient = a
-{
-    match s {
-        Int::DivMod::mk(q, r) => λ (h: DivModEquation(a, OfNat(1), Int::DivMod::mk(q, r)), g: DivModBounds(OfNat(1), Int::DivMod::mk(q, r))) => {
-            have eq: q * 1 + r = a := h;
-            have h1: r + 1 <= 1 := { rw(Int::add_one(r)); g.right };
-            have zr: r = 0 := Int::ordered_ring.le_antisymm(by linarith, g.left);
-            by ring(eq, zr)
-        },
-    }
-}
-
-theorem dfloor_rat_int(z: Int, p: ℕ): drat(dfloor_rat(Rat::of_int(z), p)) ≈ Rat::of_int(z) {
-    let a := dscale(z, p);
-    let m := a / OfNat(1);
-    let h :=
-        ddiv_one_parts(a, Int::divmod(a, OfNat(1)), divmod_reconstruct(a, OfNat(1)), divmod_bounds(a, OfNat(1), ofnat_ne(1, 0, succ_ne_zero(0))));
-    have eq: m * 1 = z * OfNat(Succ(pow(2, p).pred())) := by ring(h, dpow_den(p));
-    Rat::field.trans(dgrid_value(m, p), eq)
-}
-
-// Transfer the comparison and cancellation rules along drat.
-fn drat_hom() → OrderedRingHom<Dyadic, Rat>(drat, Dyadic::Same, Dyadic::Lt, Dyadic::Le, dadd, dmul, dneg, dzero(), done(), Rat::field.same, Rat::field.lt, Rat::field.le, Rat::field.add, Rat::field.mul, Rat::field.neg, 0, 1) {
-    OrderedRingHom::mk(λ (x, y: Dyadic, h: Dyadic::Same(x, y)) => h, drat_zero, drat_one, drat_add, drat_mul, drat_neg, λ (x, y: Dyadic, h: Dyadic::Le(x, y)) => h, λ (x, y: Dyadic, h: Dyadic::Lt(x, y)) => h, λ (x, y: Dyadic, h: drat(x) <= drat(y)) => h, λ (x, y: Dyadic, h: drat(x) < drat(y)) => h)
-}
-
-theorem dsame_of_not_lt(a, b: Dyadic, h: Dyadic::Lt(a, b) → Empty, g: Dyadic::Lt(b, a) → Empty): Dyadic::Same(a, b) {
-    Rat::field.le_antisymm(Rat::field.le_of_not_lt(g), Rat::field.le_of_not_lt(h))
-}
-
-theorem dle_of_not_lt(a, b: Dyadic, h: Dyadic::Lt(b, a) → Empty): Dyadic::Le(a, b) {
-    Rat::field.le_of_not_lt(h)
-}
-
-theorem dlt_of_not_le(a, b: Dyadic, h: Dyadic::Le(b, a) → Empty): Dyadic::Lt(a, b) {
-    Rat::lt_of_not_le(drat(a), drat(b), h)
-}
-
-theorem dnot_lt_of_le(a, b: Dyadic, h: Dyadic::Le(a, b)): Dyadic::Lt(b, a) → Empty { Rat::field.not_lt_of_le(h) }
-
-theorem dlt_cotrans(a, b, c: Dyadic, h: Dyadic::Lt(a, b)): Dyadic::Lt(a, c) ∨ Dyadic::Lt(c, b) {
-    Rat::field.lt_split(h, drat(c))
-}
-
-theorem dle_of_same(a, b: Dyadic, h: Dyadic::Same(a, b)): Dyadic::Le(a, b) { Rat::field.le_of_same(h) }
-
-theorem dle_total(a, b: Dyadic): Dyadic::Le(a, b) ∨ Dyadic::Le(b, a) { Rat::le_total(drat(a), drat(b)) }
-
-theorem dwlog_le(
-    P: Dyadic → Dyadic → Sort,
-    swap: (a, b: Dyadic) → P(a, b) → P(b, a),
-    step: (a, b: Dyadic) → Dyadic::Le(a, b) → P(a, b),
-    m, n: Dyadic,
-): P(m, n) {
-    match dle_total(m, n) {
-        Inl(p) => step(m, n, p),
-        Inr(q) => swap(n, m, step(n, m, q)),
-    }
-}
-
-theorem dlt_of_lt_of_le(a, b, c: Dyadic, h: Dyadic::Lt(a, b), g: Dyadic::Le(b, c)): Dyadic::Lt(a, c) {
-    Order::lt_of_lt_of_le::<Rat>(h, g)
-}
-
-theorem dlt_of_le_of_lt(a, b, c: Dyadic, h: Dyadic::Le(a, b), g: Dyadic::Lt(b, c)): Dyadic::Lt(a, c) {
-    Order::lt_of_le_of_lt::<Rat>(h, g)
-}
-
-theorem drat_shift_split(a: Dyadic, k: ℕ): Dyadic::Same(dshift(a, OfNat(k)), Dyadic::mk(dscale(a.mant, k), a.exp)) {
-    dsame_sym(Dyadic::mk(dscale(a.mant, k), a.exp), dshift(a, OfNat(k)), dalign(a.mant, a.exp, k))
-}
-
-theorem Dyadic::of_int_le(m, n: Int, h: m <= n): Dyadic::Le(Dyadic::of_int(m), Dyadic::of_int(n)) {
-    dle_of_mant_le(m, n, OfNat(0), h)
-}
-
-theorem Dyadic::of_int_lt(m, n: Int, h: m < n): Dyadic::Lt(Dyadic::of_int(m), Dyadic::of_int(n)) {
-    dlt_of_mant_lt(m, n, OfNat(0), h)
-}
-
-theorem daligned(a, b: Dyadic):
-    Dyadic::Same(Dyadic::mk(dscale(a.mant, (a.exp - b.exp).pos_part()), dadd(a, b).exp), a)
-        ∧ Dyadic::Same(Dyadic::mk(dscale(b.mant, (a.exp - b.exp).neg_part()), dadd(a, b).exp), b)
-{
-    let u := (a.exp - b.exp).pos_part();
-    let v := (a.exp - b.exp).neg_part();
-    ⟨dalign_at(a.mant, dadd(a, b).exp, u, a.exp, by ring), dalign_at(b.mant, dadd(a, b).exp, v, b.exp, dcommon_exp(a.exp, b.exp))⟩
-}
-
-theorem dpos_of_mant(m: ℕ, e: Int, h: 0 < m): Dyadic::Lt(dzero(), Dyadic::mk(OfNat(m), e)) {
-    dlt_respects(Dyadic::mk(OfNat(0), e), dzero(), Dyadic::mk(OfNat(m), e), Dyadic::mk(OfNat(m), e), dzero_mant(e), dsame_refl(Dyadic::mk(OfNat(m), e)), dlt_of_mant_lt(OfNat(0), OfNat(m), e, h))
-}
-
-theorem drat_pos(d: Dyadic, h: Dyadic::Lt(dzero(), d)): 0 < drat(d) { h }
-
-theorem drat_nonneg(d: Dyadic, h: Dyadic::Le(dzero(), d)): 0 <= drat(d) { h }
-
-theorem dneg_pos(d: Dyadic, h: Dyadic::Lt(d, dzero())): Dyadic::Lt(dzero(), dneg(d)) {
-    by linarith((h: drat(d) < 0), drat_neg(d))
-}
-
-theorem dadd_lt_mono_r(a, b, c: Dyadic, h: Dyadic::Lt(a, b)): Dyadic::Lt(dadd(a, c), dadd(b, c)) {
-    by linarith((h: drat(a) < drat(b)), drat_add(a, c), drat_add(b, c))
-}
-
-theorem dlt_of_add_lt_add_r(a, b, c: Dyadic, h: Dyadic::Lt(dadd(a, c), dadd(b, c))): Dyadic::Lt(a, b) {
-    by linarith((h: drat(dadd(a, c)) < drat(dadd(b, c))), drat_add(a, c), drat_add(b, c))
-}
-
-theorem dmul_lt_mono_l(
-    a, b, c: Dyadic,
-    h: Dyadic::Lt(a, b),
-    p: Dyadic::Lt(dzero(), c),
-): Dyadic::Lt(dmul(c, a), dmul(c, b)) {
-    have pos: 0 < drat(c) * (drat(b) - drat(a)) := Rat::field.mul_pos(p, by linarith((h: drat(a) < drat(b))));
-    by linarith(pos, (by ring: drat(c) * (drat(b) - drat(a)) ≈ drat(c) * drat(b) - drat(c) * drat(a)), drat_mul(c, a), drat_mul(c, b))
-}
-
-theorem dlt_of_mul_lt_mul_l(
-    a, b, c: Dyadic,
-    p: Dyadic::Lt(dzero(), c),
-    h: Dyadic::Lt(dmul(c, a), dmul(c, b)),
-): Dyadic::Lt(a, b) {
-    have pos: 0 < drat(c) * (drat(b) - drat(a)) :=
-        by linarith((h: drat(dmul(c, a)) < drat(dmul(c, b))), drat_mul(c, a), drat_mul(c, b), (by ring: drat(c) * (drat(b) - drat(a)) ≈ drat(c) * drat(b) - drat(c) * drat(a)));
-    by linarith(Rat::field.pos_of_mul_pos(p, pos))
-}
-
-theorem dzero_lt_one(): Dyadic::Lt(dzero(), done()) { by linarith }

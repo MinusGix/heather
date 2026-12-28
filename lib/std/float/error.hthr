@@ -23,7 +23,7 @@ theorem err_exp_conj(m: Mode, b: ℕ): err_exp(mode_conj(m), b) = err_exp(m, b) 
     }
 }
 
-fn ulp_at(F: Format, x: Rat) → Rat { drat(ulp(F, down(F, rat_h(F, x)))) }
+fn ulp_at(F: Format, x: Rat) → Rat { ulp(F, down(F, rat_h(F, x))).to_rat() }
 
 fn err_at(F: Format, m: Mode, x: Rat) → Rat { fgrid(F, OfNat(pow(2, err_exp(m, down(F, rat_h(F, x)).bexp)))) }
 

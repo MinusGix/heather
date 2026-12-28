@@ -60,9 +60,9 @@ theorem window_q(F: Format, j, c, b: ℕ): qmin(fwindow(F, j, c)) + OfNat(b) = q
     by ring(window_qmin(F, j, c))
 }
 
-theorem Window::same(m, e, k: Int, h: e = k): drat(Dyadic::mk(m, e)) ≈ drat(Dyadic::mk(m, k)) {
+theorem Window::same(m, e, k: Int, h: e = k): Dyadic::mk(m, e).to_rat() ≈ Dyadic::mk(m, k).to_rat() {
     rw(-h);
-    Rat::field.refl(drat(Dyadic::mk(m, e)))
+    Rat::field.refl(Dyadic::mk(m, e).to_rat())
 }
 
 theorem Window::up_val(
@@ -111,11 +111,11 @@ theorem units_lt_lead(
     lt_of_lt_of_le(mul(m, pow(2, b)), mul(fhalf(F), pow(2, 1 + b)), mul(fhalf(F), pow(2, k)), lt_cast(mul(pow(2, b), m), mul(m, pow(2, b)), mul(pow(2, b), ftop(F)), mul(fhalf(F), pow(2, 1 + b)), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
-theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, dscale(n, j)) {
+theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, Dyadic::scale(n, j)) {
     let q := qmin(F) - OfNat(1);
     let w := qmin(fwindow(F, j, c)) - OfNat(1);
     have eq: q + OfNat(j) = w := by ring(window_qmin(F, j, c));
-    Rat::field.symm(dalign_at(n, q, j, w, eq))
+    Rat::field.symm(Dyadic::align_at(n, q, j, w, eq))
 }
 
 fn Window::threshold(F: Format, b: ℕ) → ℕ { mul(1 + (max_mag(F) + max_mag(F)), pow(2, b)) }

@@ -471,7 +471,7 @@ theorem two_product_residual(
 
 // Signed multiples of the spacing at exponent c. Using an integer
 // coefficient lets the grid laws share the distributivity proof.
-fn GridMultiple(c: ℕ, z: Int) → Sort { ∃ n: Int, z = dscale(n, Succ(c)) }
+fn GridMultiple(c: ℕ, z: Int) → Sort { ∃ n: Int, z = Dyadic::scale(n, Succ(c)) }
 
 theorem grid_witness(
     c: ℕ, z: Int, n: ℕ,
@@ -494,10 +494,10 @@ theorem grid_multiple(c: ℕ, z: Int, h: OnGrid(c, z)): GridMultiple(c, z) {
     }
 }
 
-theorem scale_on_grid(c: ℕ, n: Int): OnGrid(c, dscale(n, Succ(c))) {
+theorem scale_on_grid(c: ℕ, n: Int): OnGrid(c, Dyadic::scale(n, Succ(c))) {
     match n {
-        OfNat(k) => grid_witness(c, dscale(OfNat(k), Succ(c)), k, Inl(Refl())),
-        NegSucc(k) => grid_witness(c, dscale(NegSucc(k), Succ(c)), Succ(k), Inr(by ring)),
+        OfNat(k) => grid_witness(c, Dyadic::scale(OfNat(k), Succ(c)), k, Inl(Refl())),
+        NegSucc(k) => grid_witness(c, Dyadic::scale(NegSucc(k), Succ(c)), Succ(k), Inr(by ring)),
     }
 }
 
@@ -521,7 +521,7 @@ theorem on_grid_add(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): 
     let a := grid_multiple(c, z1, m1);
     let b := grid_multiple(c, z2, m2);
     let n := a.witness + b.witness;
-    grid_cast(c, dscale(n, Succ(c)), z1 + z2, by ring(a.proof, b.proof), scale_on_grid(c, n))
+    grid_cast(c, Dyadic::scale(n, Succ(c)), z1 + z2, by ring(a.proof, b.proof), scale_on_grid(c, n))
 }
 
 theorem on_grid_sub(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): OnGrid(c, z1 - z2) {
@@ -529,7 +529,7 @@ theorem on_grid_sub(c: ℕ, z1, z2: Int, m1: OnGrid(c, z1), m2: OnGrid(c, z2)): 
 }
 
 theorem on_grid_diff(c, n1, n2: ℕ): OnGrid(c, OfNat(mul(n1, pow(2, Succ(c)))) - OfNat(mul(n2, pow(2, Succ(c))))) {
-    on_grid_sub(c, dscale(OfNat(n1), Succ(c)), dscale(OfNat(n2), Succ(c)), scale_on_grid(c, OfNat(n1)), scale_on_grid(c, OfNat(n2)))
+    on_grid_sub(c, Dyadic::scale(OfNat(n1), Succ(c)), Dyadic::scale(OfNat(n2), Succ(c)), scale_on_grid(c, OfNat(n1)), scale_on_grid(c, OfNat(n2)))
 }
 
 theorem on_grid_nonneg(c: ℕ, z: Int, m: OnGrid(c, z), nn: 0 <= z): ∃ n: ℕ, z = OfNat(mul(n, pow(2, Succ(c)))) {
@@ -610,7 +610,7 @@ theorem half_grid_on_grid(F: Format, f: Finite(F), c: ℕ, le: c <= f.bexp): OnG
 
 theorem grid_sub(F: Format, m, n: Int): fgrid(F, m - n) ≈ fgrid(F, m) - fgrid(F, n) {
     let e := qmin(F) - OfNat(1);
-    by ring(drat_add_exp(m, -n, e), drat_neg(Dyadic::mk(n, e)))
+    by ring(Dyadic::to_rat_add_exp(m, -n, e), Dyadic::to_rat_neg(Dyadic::mk(n, e)))
 }
 
 theorem val_of_diff(
@@ -626,7 +626,7 @@ theorem double_grid(F: Format, x: Finite(F)):
     fval(F, x) + fval(F, x) ≈ fgrid(F, Finite::half_grid(F, x) + Finite::half_grid(F, x))
 {
     let m := Finite::half_grid(F, x);
-    by ring(eft_val_grid(F, x), drat_add_exp(m, m, qmin(F) - OfNat(1)))
+    by ring(eft_val_grid(F, x), Dyadic::to_rat_add_exp(m, m, qmin(F) - OfNat(1)))
 }
 
 // Normalize a small significand by moving down one binade at a time.
@@ -787,7 +787,7 @@ theorem Eft::double_bound_H(F: Format, x, y: Finite(F), h: fval(F, x) <= fval(F,
 {
     let a := Finite::half_grid(F, x);
     let b := Finite::half_grid(F, y);
-    dmant_le_of_le(a, b + b, qmin(F) - OfNat(1), by linarith(eft_val_grid(F, x), double_grid(F, y), h))
+    le_of_grid_le(F, a, b + b, by linarith(eft_val_grid(F, x), double_grid(F, y), h))
 }
 
 theorem sterbenz_rep(
@@ -1060,7 +1060,7 @@ theorem Eft::small_rep(
     let bound := Rat::field.le_trans(small, Eft::abs_upper(F, g));
     let hi := le_of_grid_le(F, X, u, by linarith(ex, Rat::le_abs(x), bound));
     let lo :=
-        le_of_grid_le(F, -X, u, by linarith(drat_neg(Dyadic::mk(X, qmin(F) - OfNat(1))), ex, Rat::neg_le_abs(x), bound));
+        le_of_grid_le(F, -X, u, by linarith(Dyadic::to_rat_neg(Dyadic::mk(X, qmin(F) - OfNat(1))), ex, Rat::neg_le_abs(x), bound));
     let h := rep_on_grid(F, g, X, grid, hi, lo);
     ⟨h.witness, Rat::field.trans(val_of_H(F, h.witness, X, h.proof), Rat::field.symm(ex))⟩
 }
@@ -1220,12 +1220,12 @@ theorem two_sum_exact(
 // the unrounded product on the grid of g. Only a magnitude bound on the
 // rounding error is needed, independently of the mode used by the FMA.
 theorem prod_grid(F: Format, a, b, g: Finite(F), h: fq(F, a) + fq(F, b) = fq(F, g)):
-    fval(F, a) * fval(F, b) ≈ fgrid(F, dscale(fsigned(F, a) * fsigned(F, b), Succ(g.bexp)))
+    fval(F, a) * fval(F, b) ≈ fgrid(F, Dyadic::scale(fsigned(F, a) * fsigned(F, b), Succ(g.bexp)))
 {
     let m := fsigned(F, a) * fsigned(F, b);
     let p :=
-        dalign_at(m, qmin(F) - OfNat(1), Succ(g.bexp), fq(F, a) + fq(F, b), grid_exponent(qmin(F), g.bexp).trans(h.symm));
-    Rat::field.symm(Rat::field.trans(p, drat_mul(fdyadic(F, a), fdyadic(F, b))))
+        Dyadic::align_at(m, qmin(F) - OfNat(1), Succ(g.bexp), fq(F, a) + fq(F, b), grid_exponent(qmin(F), g.bexp).trans(h.symm));
+    Rat::field.symm(Rat::field.trans(p, Dyadic::to_rat_mul(fdyadic(F, a), fdyadic(F, b))))
 }
 
 theorem mul_error(
@@ -1235,7 +1235,7 @@ theorem mul_error(
     small: (fval(F, a) * fval(F, b) - fval(F, p)).abs() <= fval(F, g).abs(),
 ): Eft::rep(F, fval(F, a) * fval(F, b) - fval(F, p)) {
     let m := fsigned(F, a) * fsigned(F, b);
-    Eft::near_err_rep(F, g, p, dscale(m, Succ(g.bexp)), fval(F, a) * fval(F, b), prod_grid(F, a, b, g, h), scale_on_grid(g.bexp, m), near, small)
+    Eft::near_err_rep(F, g, p, Dyadic::scale(m, Succ(g.bexp)), fval(F, a) * fval(F, b), prod_grid(F, a, b, g, h), scale_on_grid(g.bexp, m), near, small)
 }
 
 theorem two_product_exact(
@@ -1360,20 +1360,20 @@ theorem Eft::split_neg(F: Format, x: Rat, h: EftSplit(F, -x)): EftSplit(F, x) {
 theorem Eft::split_signed(
     F: Format, x: Rat, m: Int, c: ℕ,
     fit: div(m.nat_abs(), ftop(F)) < ftop(F),
-    ex: x ≈ fgrid(F, dscale(m, Succ(c))),
+    ex: x ≈ fgrid(F, Dyadic::scale(m, Succ(c))),
     range: x.abs() <= fval(F, max_finite(F)),
 ): EftSplit(F, x) {
     let k := m.nat_abs();
-    let a := dscale(m, Succ(c));
-    let b := dscale(m.abs(), Succ(c));
+    let a := Dyadic::scale(m, Succ(c));
+    let b := Dyadic::scale(m.abs(), Succ(c));
     let y := fval(F, max_finite(F));
     match abs_cases(m) {
         Inl(p) =>
-            Eft::split_pos(F, x, k, c, fit, Rat::field.trans(ex, val_grid_congr(F, a, b, cong_fn(λ (z: Int) => dscale(z, Succ(c)), p.right))), Rat::field.le_trans(Rat::le_abs(x), range)),
+            Eft::split_pos(F, x, k, c, fit, Rat::field.trans(ex, val_grid_congr(F, a, b, cong_fn(λ (z: Int) => Dyadic::scale(z, Succ(c)), p.right))), Rat::field.le_trans(Rat::le_abs(x), range)),
         Inr(p) => {
             have e: b = -a := by ring(p.right);
             have z: -x ≈ fgrid(F, b) :=
-                by ring(ex, val_grid_congr(F, b, -a, e), drat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))));
+                by ring(ex, val_grid_congr(F, b, -a, e), Dyadic::to_rat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))));
             Eft::split_neg(F, x, Eft::split_pos(F, -x, k, c, fit, z, Rat::field.le_trans(Rat::neg_le_abs(x), range)))
         },
     }
@@ -1397,8 +1397,8 @@ theorem Eft::mul_split(
     let x := fval(F, a) * fval(F, b);
     let m := fsigned(F, a) * fsigned(F, b);
     let p :=
-        dalign_at(m, qmin(F) - OfNat(1), Succ(c), fq(F, a) + fq(F, b), grid_exponent(qmin(F), c).trans(h.symm));
-    Eft::split_signed(F, x, m, c, Eft::mul_fit(F, a, b), Rat::field.symm(Rat::field.trans(p, drat_mul(fdyadic(F, a), fdyadic(F, b)))), range)
+        Dyadic::align_at(m, qmin(F) - OfNat(1), Succ(c), fq(F, a) + fq(F, b), grid_exponent(qmin(F), c).trans(h.symm));
+    Eft::split_signed(F, x, m, c, Eft::mul_fit(F, a, b), Rat::field.symm(Rat::field.trans(p, Dyadic::to_rat_mul(fdyadic(F, a), fdyadic(F, b)))), range)
 }
 
 // Reduce a product error to the nearest addition error of its split.
@@ -1827,7 +1827,7 @@ theorem Eft::grid_range(
         Inl(q) => { rw(q.right); le_of_grid_le(F, z, v, by linarith(ex, p, Rat::le_abs(x), range)) },
         Inr(q) => {
             rw(q.right);
-            le_of_grid_le(F, -z, v, by linarith(ex, drat_neg(Dyadic::mk(z, qmin(F) - OfNat(1))), p, Rat::neg_le_abs(x), range))
+            le_of_grid_le(F, -z, v, by linarith(ex, Dyadic::to_rat_neg(Dyadic::mk(z, qmin(F) - OfNat(1))), p, Rat::neg_le_abs(x), range))
         },
     }
 }
@@ -2012,7 +2012,7 @@ theorem Eft::abs_grid(F: Format, a: Int): fgrid(F, a).abs() ≈ fgrid(F, a.abs()
             Rat::field.trans(Rat::abs_of_nonneg(x, by linarith(fgrid_zero(F), fgrid_le(F, OfNat(0), a, p.left))), val_grid_congr(F, a, a.abs(), p.right)),
         Inr(p) => {
             have nx: x <= 0 := by linarith(fgrid_le(F, a, OfNat(0), Order::le_of_lt::<Int>(p.left)), fgrid_zero(F));
-            by ring(Rat::abs_of_nonpos(x, nx), val_grid_congr(F, a.abs(), -a, p.right), drat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))))
+            by ring(Rat::abs_of_nonpos(x, nx), val_grid_congr(F, a.abs(), -a, p.right), Dyadic::to_rat_neg(Dyadic::mk(a, qmin(F) - OfNat(1))))
         },
     }
 }
