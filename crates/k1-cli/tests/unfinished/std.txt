@@ -112,8 +112,7 @@ std::data::bitvec::width::WordMode::items_per_word_mul
 std::data::bitvec::width::WordMode::items_per_word_pos
 std::data::bitvec::width::WordMode::items_per_word_self
 std::data::bitvec::width::WordMode::sample_ops
-std::data::hash::robin_hood::RobinHoodMap::backshift
-std::data::hash::robin_hood::RobinHoodMap::full
+std::data::hash::xor_filter::XorFilter::sample_auto_builds
 # std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
 std::data::lanes::Bytes::add_by_same
 std::data::lanes::Bytes::copy_sum::loop_eq
@@ -154,7 +153,6 @@ std::data::map::examples::merged
 std::data::map::examples::missing
 std::data::map::examples::size
 std::data::map::examples::starts
-std::data::map::prefix::TrieMap::to_map_starting_with
 std::data::map::route::path_of_a_million
 std::data::tier2::Tier2::congruence
 std::data::tier2::Tier2::range_sum
@@ -312,8 +310,6 @@ std::memory::heap::away::Pages::away_past
 std::memory::heap::away::Pages::count_away_is
 std::memory::heap::away::Pages::put_away_is
 std::memory::heap::away::Pages::some_away_is
-std::memory::heap::away::over_here
-std::memory::heap::away::over_none
 std::memory::heap::away::over_page
 std::memory::heap::bits::first_set_right
 std::memory::heap::bits::low_six
@@ -342,7 +338,6 @@ std::memory::heap::in_place::Pages::set_word
 std::memory::heap::in_place::Pages::word
 std::memory::heap::in_place::Pages::word_set
 std::memory::heap::in_place::State::answer_says
-std::memory::heap::in_place::State::give_says
 std::memory::heap::in_place::State::large_none
 std::memory::heap::in_place::State::none_far
 std::memory::heap::in_place::State::word_is
@@ -396,8 +391,6 @@ std::memory::heap::right::Pages::page_for_right
 std::memory::heap::right::Pages::page_in_is
 std::memory::heap::right::Pages::place_for_right
 std::memory::heap::right::Pages::place_in_is
-std::memory::heap::right::Pages::put_row_rest
-std::memory::heap::right::Pages::put_row_top
 std::memory::heap::right::Pages::settle_right
 std::memory::heap::right::Pages::some_used_is
 std::memory::heap::right::Pages::take_right
