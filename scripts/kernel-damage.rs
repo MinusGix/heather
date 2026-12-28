@@ -24,7 +24,7 @@ const PLACES: [&str; 9] = ["anywhere", "a universe", "a variable under binders",
 /// Shared terms are met once for each use, and a term can have billions of uses.
 const LOOK: usize = 20_000;
 
-struct Walk<'a> { env: &'a Env, place: usize, left: usize, seen: usize, wanted: Option<usize>, rng: &'a mut Rng, spare: &'a Expr }
+struct Walk<'a> { env: &'a Draft, place: usize, left: usize, seen: usize, wanted: Option<usize>, rng: &'a mut Rng, spare: &'a Expr }
 impl Walk<'_> {
     /// The part of a node to change, if the node is such a place. 0 is the node itself.
     fn part(&self, e: &Expr, depth: u32) -> Option<usize> {
@@ -97,7 +97,7 @@ impl Walk<'_> {
         }
     }
 }
-fn damage(env: &Env, e: &Expr, place: usize, rng: &mut Rng, spare: &Expr) -> Option<Expr> {
+fn damage(env: &Draft, e: &Expr, place: usize, rng: &mut Rng, spare: &Expr) -> Option<Expr> {
     let mut walk = Walk { env, place, left: LOOK, seen: 0, wanted: None, rng, spare };
     walk.go(e, 0);
     if walk.seen == 0 { return None }
@@ -109,10 +109,10 @@ fn damage(env: &Env, e: &Expr, place: usize, rng: &mut Rng, spare: &Expr) -> Opt
 
 /// Checks a declaration after all of the library.
 #[cfg(not(feature = "fast"))]
-struct Judge<'a>(&'a Env);
+struct Judge<'a>(&'a Draft);
 #[cfg(not(feature = "fast"))]
 impl<'a> Judge<'a> {
-    fn library(env: &'a Env, _: &[Decl]) -> Self { Judge(env) }
+    fn library(env: &'a Draft, _: &[Decl]) -> Self { Judge(env) }
     fn another(&self) -> Self { Judge(self.0) }
     fn says(&mut self, d: &Decl, fuel: u64) -> Result<()> { self.0.check_decl(d, fuel).map(|_| ()) }
 }
@@ -121,7 +121,7 @@ struct Judge(k1_arena::Arena);
 #[cfg(feature = "fast")]
 impl Judge {
     /// The definitions are checked, and of a theorem only the statement.
-    fn library(_: &Env, decls: &[Decl]) -> Self {
+    fn library(_: &Draft, decls: &[Decl]) -> Self {
         let statements: Vec<_> = decls.iter().map(|d| match d {
             Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
             d => d.clone(),
