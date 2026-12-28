@@ -110,7 +110,7 @@ namespace Native::Owning::InHeap {
         low: k <= last_in(w),
     ): item_in(w, with_item(w, word, k, x), k) = x {
         have ⟨at_, fits⟩ := below_is(w, k, low);
-        BitVec::ext_bit_at(bits(w), _, _, λ t low_t => item_bit(w, _, k, t, low_t).trans(bit_there(bits(w), word, all_ones(w), below(w, k).to_nat(), x, ones_low(w), t, low_t, eq_subst_r(λ (s: ℕ) => s + bits(w) <= 64, at_, fits))))
+        BitVec::ext_bit_at(λ t low_t => item_bit(w, _, k, t, low_t).trans(bit_there(bits(w), word, all_ones(w), below(w, k).to_nat(), x, ones_low(w), t, low_t, eq_subst_r(λ (s: ℕ) => s + bits(w) <= 64, at_, fits))))
     }
 
     // **All others are as before.**
@@ -131,8 +131,8 @@ namespace Native::Owning::InHeap {
     ): item_in(w, with_item(w, word, k, x), j) = item_in(w, word, j) {
         have ⟨at_, fits⟩ := below_is(w, k, low);
         have ⟨at2, fits2⟩ := below_is(w, j, low2);
-        have ways := apart_places(j.to_nat(), k.to_nat(), bits(w), λ e => other(BitVec::to_nat_inj(_, _, e)));
-        BitVec::ext_bit_at(bits(w), _, _, λ t low_t => {
+        have ways := apart_places(j.to_nat(), k.to_nat(), bits(w), λ e => other(BitVec::to_nat_inj(e)));
+        BitVec::ext_bit_at(λ t low_t => {
             let s := below(w, k).to_nat();
             let i := below(w, j).to_nat() + t;
             have same_: with_item(w, word, k, x).bit_at(i) = word.bit_at(i) := if before: i < s {
@@ -211,7 +211,7 @@ namespace Native::Owning::InHeap {
     {
         have r := rest_is(w, i);
         match w {
-            _ => ⟨by omega, BitVec::to_nat_inj(_, _, r.trans(small_word(i.to_nat() % per(w), by omega).symm))⟩,
+            _ => ⟨by omega, BitVec::to_nat_inj(r.trans(small_word(i.to_nat() % per(w), by omega).symm))⟩,
         }
     }
 
@@ -336,7 +336,7 @@ namespace Native::Owning::InHeap {
     // ## Whole words
 
     theorem whole_words_in(n: u64): words_in(Width::w64, n) = n {
-        BitVec::to_nat_inj(_, _, words_in_is(Width::w64, n))
+        BitVec::to_nat_inj(words_in_is(Width::w64, n))
     }
 
     theorem whole_item(word, k: u64): item_in(Width::w64, word, k) = word { by bv_decide }

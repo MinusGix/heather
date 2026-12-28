@@ -399,7 +399,7 @@ namespace Native::Owning::InHeap {
         match ways {
             [] => λ no => false_elim(no),
             [us, ..rest] with (ih) => λ (r: Vals(us) ∨ Left(rest)) => {
-                let both := Bool::and_true_split(_, _, ok);
+                let both := Bool::and_true_split(ok);
                 match r {
                     Inl(v) => since_out(k, a, s, start, held, item, us, both.left)(v),
                     Inr(y) => ih(both.right)(y),
@@ -417,7 +417,7 @@ namespace Native::Owning::InHeap {
             λ f v x => AllSince(k, a, listed(f.params)(v)) → AllSince(k, a, returned(f.ways)(x).snd),
             λ e name is_ v x h all => {
                 let t := entrance_types(name, e.params(), native::entrance::Native::ways_out(e.ways), e, is_);
-                carry(λ (x: Left(native::entrance::Native::ways_out(e.ways))) => AllSince(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.item, e.ways, Bool::and_true_split(_, _, t.fine).right)(h.witness))
+                carry(λ (x: Left(native::entrance::Native::ways_out(e.ways))) => AllSince(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.item, e.ways, Bool::and_true_split(t.fine).right)(h.witness))
             },
             f,
         )(v, x, h)

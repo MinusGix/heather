@@ -132,17 +132,17 @@ namespace BvDecide {
     }
 
     theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {
-        BitVec::ext_bit_at(n, x.shift_left(p), BitVec::zero, λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(i, n, p, q, h)).trans(BitVec::bit_at_zero(n, i).symm))
+        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(i, n, p, q, h)).trans(BitVec::bit_at_zero(n, i).symm))
     }
 
     theorem gone_right(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_right(p) = BitVec::zero {
-        BitVec::ext_bit_at(n, x.shift_right(p), BitVec::zero, λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm)))
+        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm)))
     }
 
     theorem only_sign(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p):
         x.arithmetic_shift_right(p) = BitVec::repeat_bit(x.sign_bit())
     {
-        BitVec::ext_bit_at(n, x.arithmetic_shift_right(p), BitVec::repeat_bit(x.sign_bit()), λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm)))
+        BitVec::ext_bit_at(λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm)))
     }
 
     theorem settled(

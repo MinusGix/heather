@@ -77,7 +77,7 @@ namespace AsmLine {
     }
 
     theorem encoded_right(features: List<Feature>, l: AsmLine, h: encoded(features, l)): RightWith(features, l) {
-        let both := Bool::and_true_split(_, _, h);
+        let both := Bool::and_true_split(h);
         RightWith(some = le_of_leb(1, l.size(), both.left), decodes = λ cpu apx has => RoundTrip::portableEncodingsDecode(Portable::baseline(Mode::long64, features), _, l.instr, l.bytes, extends(features, cpu, apx, has), List::member_of(l.bytes, _, both.right)))
     }
 }

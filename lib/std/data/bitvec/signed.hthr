@@ -186,7 +186,7 @@ namespace BitVec {
         let v := of_int(Int::neg_of_nat(d), n := n);
         let e := to_nat_of_nat(n, d, bv_difference_limit(a, p, lo, hi));
         let r := to_nat_sub_mod(z, b).trans(bv_negate_formula(z.to_nat(), a, b.to_nat(), p, to_nat_zero(n), e, hi));
-        map_eq(λ (i: Int) => of_int(i, n := n), Int::sub_nat_nat(a, p), Int::neg_of_nat(d), bv_sub_negative(a, p, hi)).trans(of_int_negative(n, d, bv_difference_pos(a, p, hi)).trans(to_nat_inj(b.neg(), x, r)))
+        map_eq(λ (i: Int) => of_int(i, n := n), Int::sub_nat_nat(a, p), Int::neg_of_nat(d), bv_sub_negative(a, p, hi)).trans(of_int_negative(n, d, bv_difference_pos(a, p, hi)).trans(to_nat_inj(r)))
     }
 
     theorem of_int_to_int(k: ℕ, x: BitVec(Succ(k))): of_int(x.to_int(), n := Succ(k)) = x {

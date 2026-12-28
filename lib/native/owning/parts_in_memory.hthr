@@ -155,7 +155,7 @@ namespace Native::Owning::InHeap {
         match olds {
             [] => λ _ _ no => Option::none_ne_some(no),
             [z, ..rest] with (ih) => λ all i => {
-                have b := Bool::and_true_split(new_part(C, G, z).is_some(), all_new(C, G, rest), all);
+                have b := Bool::and_true_split(all);
                 let y := new_part(C, G, z).unwrap(b.left);
                 have e: new_part(C, G, z) = Some(y) := new_part(C, G, z).unwrap_is(b.left);
                 match i {
@@ -197,10 +197,10 @@ namespace Native::Owning::InHeap {
         match ns {
             [] => λ _ no => impossible_tf(no.symm),
             [m, ..ns] with (ih) => λ all in_ => {
-                have b := Bool::and_true_split(_, _, all);
+                have b := Bool::and_true_split(all);
                 match in_cons(m, ns, n, in_) {
                     Inl(here) => {
-                        have no := Bool::or_false_split(_, _, Bool::not_true_split(_, b.left));
+                        have no := Bool::or_false_split(Bool::not_true_split(_, b.left));
                         rw(here);
                         (no_plan(_)(no.left), no.right)
                     },
@@ -250,8 +250,8 @@ namespace Native::Owning::InHeap {
     ): StepOf(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
         let news := with_heap_parts(C, G, more, olds);
         let q := program_of(news);
-        have a := Bool::and_true_split(all_new(C, G, olds), _, yes);
-        have b := Bool::and_true_split(own_names(news), stay_outside(G, news, asked_numbers), a.right);
+        have a := Bool::and_true_split(yes);
+        have b := Bool::and_true_split(a.right);
         StepOf::mk(
             λ f c is => {
                 let t := new_there(C, G, olds, Part::mk(f, c))(a.left, _, part_right(olds, f, c, is));

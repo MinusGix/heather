@@ -12,7 +12,7 @@ namespace Places {
     // ### Stores
 
     theorem same_adr(a, b: Adr, h: eq_adr(a, b)): a = b {
-        have two := Bool::and_true_split(_, _, h);
+        have two := Bool::and_true_split(h);
         cong_args(λ (x, y: ℕ) => Adr::mk(x, y), same_sound(_, _, two.left), same_sound(_, _, two.right))
     }
 
@@ -480,14 +480,14 @@ namespace Places {
                 f.know(x, y),
                 a,
                 b,
-                λ t => match Bool::or_true_split(_, _, t) {
+                λ t => match Bool::or_true_split(t) {
                     Inl(t) => {
-                        let ⟨i, two⟩ := Bool::and_true_split(_, _, t);
-                        let ⟨reg_, j⟩ := Bool::and_true_split(_, _, two);
+                        let ⟨i, two⟩ := Bool::and_true_split(t);
+                        let ⟨reg_, j⟩ := Bool::and_true_split(two);
                         far(a, b, was_reg(s, d, x, a, i, h), spot_holds(s, n, y, b, reg_, j, g))
                     },
                     Inr(t) => {
-                        let ⟨i, j⟩ := Bool::and_true_split(_, _, t);
+                        let ⟨i, j⟩ := Bool::and_true_split(t);
                         apart_flip(far(b, a, spot_reg(s, d, y, b, j, g), { rw(name_eq(n, x, i)); h }))
                     },
                 },
@@ -650,7 +650,7 @@ namespace Places {
             λ n => match n {
                 reg(_) => λ _ h => h,
                 root(j) =>
-                    λ old h => Bool::and_true_split(_, _, side_false(_, _, _, older(j, old)).symm.trans(h)).right,
+                    λ old h => Bool::and_true_split(side_false(_, _, _, older(j, old)).symm.trans(h)).right,
             },
             λ a b c d => match a {
                 reg(_) => λ _ h => h,
@@ -666,7 +666,7 @@ namespace Places {
                     match is_all_of(k, f, r, j) {
                         true => may,
                         false =>
-                            or_right(_, _, is_in(w, r, p, points(at_r), j, u), Bool::and_true_split(_, _, may).left),
+                            or_right(_, _, is_in(w, r, p, points(at_r), j, u), Bool::and_true_split(may).left),
                     }
                 };
                 { rw(-is_); w.facts.live(x, ok) }
@@ -679,8 +679,8 @@ namespace Places {
                 })
             },
             λ i j c e a b ok no one two => {
-                let ⟨old, sides⟩ := Bool::and_true_split(_, _, ok);
-                let ⟨left, right⟩ := Bool::and_true_split(_, _, sides);
+                let ⟨old, sides⟩ := Bool::and_true_split(ok);
+                let ⟨left, right⟩ := Bool::and_true_split(sides);
                 by_path(
                     c,
                     p,

@@ -138,7 +138,7 @@ theorem Now::moved<M: Remembers>(
     rw(VecAt::move_to);
     let ds := bs.with (b.to_nat(), Some(f.found));
     if some: v.room != 0 {
-        have room: ¬(v.room.to_nat() = 0) := λ none => some(BitVec::to_nat_inj(_, _, none));
+        have room: ¬(v.room.to_nat() = 0) := λ none => some(BitVec::to_nat_inj(none));
         let old := l.items.block(room);
         have apart: ¬(v.start.to_nat() = b.to_nat()) :=
             λ same => Option::none_ne_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
@@ -209,7 +209,7 @@ theorem VecAt::more_room(v: VecAt, small: v.room.to_nat() + v.room.to_nat() < po
         have zero: v.room.to_nat() = 0 := cong_fn(λ (x: u64) => x.to_nat(), none);
         by omega
     } else {
-        have some: ¬(v.room.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(_, _, is));
+        have some: ¬(v.room.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(is));
         by omega
     }
 }
@@ -224,7 +224,7 @@ theorem In::small<M: Remembers>(
         have zero: v.room.to_nat() = 0 := cong_fn(λ (x: u64) => x.to_nat(), none);
         by omega
     } else {
-        let old := l.items.block(λ is => none(BitVec::to_nat_inj(_, _, is)));
+        let old := l.items.block(λ is => none(BitVec::to_nat_inj(is)));
         eq_subst_l(λ (n: ℕ) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
     }
 }
@@ -293,7 +293,7 @@ theorem Now::give_back<M: Remembers>(
 ): GivenBack(s, bs, v, VecAt::give_back(v, h)) {
     rw(VecAt::give_back);
     if some: v.room != 0 {
-        have room: ¬(v.room.to_nat() = 0) := λ none => some(BitVec::to_nat_inj(_, _, none));
+        have room: ¬(v.room.to_nat() = 0) := λ none => some(BitVec::to_nat_inj(none));
         let old := l.items.block(room);
         GivenBack::mk(_, bs.with (v.start.to_nat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ (b: ℕ) => (bs.with (v.start.to_nat(), None))(b) = None, mine.right, bs.here(v.start.to_nat(), None)), λ b not => bs.other(v.start.to_nat(), _, λ is => not(⟨room, is⟩)))
     } else {

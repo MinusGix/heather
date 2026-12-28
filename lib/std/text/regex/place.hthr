@@ -46,7 +46,7 @@ theorem this_line_stops(
 theorem codes_plain({ t: Text }, none: ¬(Text::newline() ∈ t)): ¬(10 ∈ Regex::byte_codes(t)) {
     λ m => {
         let ⟨c, there, same⟩ := Mem::map.mp(m);
-        have newline: c = Text::newline() := BitVec::to_nat_inj(c, Text::newline(), same);
+        have newline: c = Text::newline() := BitVec::to_nat_inj(same);
         rw(newline) in there;
         none(there)
     }

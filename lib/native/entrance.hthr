@@ -281,11 +281,9 @@ namespace Native {
         match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
             false => Option::none_ne_some(h),
             true => {
-                have two :=
-                    Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
-                have head := Bool::and_true_split(leb(pow(2, 64), name), e.fine(), two.left);
-                have types :=
-                    Bool::and_true_split(same_all(same_ty, e.params())(params).is_some(), same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), two.right);
+                have two := Bool::and_true_split(a := leb(pow(2, 64), name) && e.fine(), yes);
+                have head := Bool::and_true_split(two.left);
+                have types := Bool::and_true_split(two.right);
                 rw(-Option::some_inj(h));
                 HasTypes::mk(Option::unwrap(_, types.left), Option::unwrap(_, types.right), head.right)
             },
@@ -324,9 +322,8 @@ namespace Native {
         match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
             false => Option::none_ne_some(h),
             true => {
-                have two :=
-                    Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
-                Bool::and_true_split(leb(pow(2, 64), name), e.fine(), two.left).left
+                have two := Bool::and_true_split(a := leb(pow(2, 64), name) && e.fine(), yes);
+                Bool::and_true_split(two.left).left
             },
         }
     }

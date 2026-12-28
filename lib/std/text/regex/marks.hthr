@@ -163,7 +163,7 @@ namespace Marks {
         a: Place,
         begins: p.Begins(a),
     ): m.Seen(a.ahead) {
-        have ⟨one, two⟩ := Bool::and_true_iff(_, _).mp(all);
+        have ⟨one, two⟩ := Bool::and_true_iff.mp(all);
         let ⟨b, goes⟩ := begins;
         have starts := p.begins_right(a, b, goes).left;
         let ⟨c, first, one⟩ := takes_letter(one, starts);

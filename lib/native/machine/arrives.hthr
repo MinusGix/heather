@@ -72,7 +72,7 @@ namespace Native {
         others: (x: Bits(64)) → 3 <= x.to_nat() → About::together(o.numbers.file(x)) = About::disk,
     }
 
-    theorem same_bits(x, y: Bits(64), h: beq(x, y)): x = y { BitVec::to_nat_inj(x, y, same_sound(_, _, h)) }
+    theorem same_bits(x, y: Bits(64), h: beq(x, y)): x = y { BitVec::to_nat_inj(same_sound(_, _, h)) }
 
     theorem together_large(n: ℕ, h: 3 <= n): About::together(Some(n)) = About::disk {
         match n {

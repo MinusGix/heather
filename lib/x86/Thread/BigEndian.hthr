@@ -34,9 +34,9 @@ namespace BigEndian {
         match n generalizing (all) {
             0 => λ i h => false_elim(by omega),
             k + 1 with (ih) => λ i h => if last: i = k {
-                cong_fn(holds, last).trans(Bool::and_true_split(_, _, all).right)
+                cong_fn(holds, last).trans(Bool::and_true_split(all).right)
             } else {
-                ih(Bool::and_true_split(_, _, all).left, i, by omega)
+                ih(Bool::and_true_split(all).left, i, by omega)
             },
         }
     }
@@ -132,7 +132,7 @@ namespace BigEndian {
     }
 
     theorem loaded_byte(bs: List<Byte>, j: ℕ, h: j < 16): Bits::ofBytes(128, bs).lane(8, j) = bs.getD(j, bv(0, 8)) {
-        BitVec::ext_bit_at(8, _, _, λ b below => Lanes::lane_bit(Bits::ofBytes(128, bs), 8, j, b, below).trans(Bits::ofBytes_bit(128, bs, j, b, below, Lanes::fits(128, 8, j, b, h, below))))
+        BitVec::ext_bit_at(λ b below => Lanes::lane_bit(Bits::ofBytes(128, bs), 8, j, b, below).trans(Bits::ofBytes_bit(128, bs, j, b, below, Lanes::fits(128, 8, j, b, h, below))))
     }
 
     // # Bytes in memory

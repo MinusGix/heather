@@ -199,7 +199,7 @@ namespace RegexTable {
     }
 
     theorem check_accepts({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): T.dfa().run(w) ↔ r.Denotes(w) {
-        have ⟨first, rows⟩ := Bool::and_true_iff(_, _).mp(ok);
+        have ⟨first, rows⟩ := Bool::and_true_iff.mp(ok);
         T.dfa().residual(T.Accepts, end_iff(rows), step_iff(rows), w, 0).trans(accepts_iff(first, w)).trans(r.simplify_same(w))
     }
 }

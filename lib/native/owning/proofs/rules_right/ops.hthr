@@ -497,9 +497,9 @@ namespace Places {
         there: There(s.tree, p),
         h: is_all_of(k, f, a, i),
     ): p = [i] {
-        let ⟨near, others⟩ := Bool::and_true_split(_, _, h);
+        let ⟨near, others⟩ := Bool::and_true_split(h);
         let ⟨j, low, under⟩ := under_root(w.lies, p, there);
-        match Bool::or_true_split(_, _, every_one(k, λ j => same(j, i) || not_in(f, a, j), others, j, low)) {
+        match Bool::or_true_split(every_one(k, λ j => same(j, i) || not_in(f, a, j), others, j, low)) {
             Inl(e) =>
                 at_or_below(
                     p,

@@ -288,7 +288,7 @@ theorem State::give_says(
     long: ws.len() = n.to_nat(),
 ): s.give(b.to_nat(), ws.len()).room = Room::give(s.room, b, n) {
     have ⟨m, there, size⟩ := s.size_of_block(b.to_nat(), ws, had);
-    have is: m = n := BitVec::to_nat_inj(_, _, size.symm.trans(long));
+    have is: m = n := BitVec::to_nat_inj(size.symm.trans(long));
     rw(size);
     s.give_is(b.to_nat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => {
         have eq: Room::give(s.room, as_word(b.to_nat()), m) = Room::give(s.room, b, n) :=

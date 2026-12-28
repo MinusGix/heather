@@ -44,7 +44,7 @@ namespace Native::Spread {
         x, y: Bits(128), w, j: ℕ,
         inside: w * j + w <= 128,
     ): Lanes::zipLanes(64, f(64), x, y).lane(w, j) = f(w, x.lane(w, j), y.lane(w, j)) {
-        BitVec::ext_bit_at(w, _, _, λ b less => Lanes::lane_bit(_, w, j, b, less).trans(bitwise_bit(h, x, y, w * j + b, by omega).trans(h(w, _, _, b).trans(cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less))).symm)))
+        BitVec::ext_bit_at(λ b less => Lanes::lane_bit(_, w, j, b, less).trans(bitwise_bit(h, x, y, w * j + b, by omega).trans(h(w, _, _, b).trans(cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less))).symm)))
     }
 
     theorem lane_end(w: Width, j: ℕ, less: j < 128 / bits(w)): bits(w) * j + bits(w) <= 128 {

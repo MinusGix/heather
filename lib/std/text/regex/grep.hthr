@@ -197,7 +197,7 @@ namespace Pattern {
     }
 
     theorem only_ten({ c: ℕ }, h: Regex::in_range(10, 10, c)): c = 10 {
-        have ⟨least, most⟩ := Bool::and_true_iff(_, _).mp(h);
+        have ⟨least, most⟩ := Bool::and_true_iff.mp(h);
         have least := le_of_leb(_, _, least);
         have most := le_of_leb(_, _, most);
         by omega
@@ -208,7 +208,7 @@ namespace Pattern {
         p: Pattern, { c, e: ℕ },
         like: p.or_newline().alike(c, e),
     ): (c = 10 ↔ e = 10) ∧ p.alike(c, e) {
-        have ⟨ten, like⟩ := Bool::and_true_iff(_, _).mp(like);
+        have ⟨ten, like⟩ := Bool::and_true_iff.mp(like);
         have same: Regex::in_range(10, 10, c) = Regex::in_range(10, 10, e) := Bool::same_sound(_, _, ten);
         ⟨⟨λ ten => only_ten(by rw(-same, ten)), λ ten => only_ten(by rw(same, ten))⟩, like⟩
     }

@@ -900,9 +900,9 @@ namespace Native {
 
     // It isn't the slot of a word.
     theorem word_apart(up, n, m, p, k: ℕ, h: usable(up, n, m, p), small: k < n, e: p = 15 + (up + k)): Empty {
-        match Bool::or_true_split(_, _, h) {
+        match Bool::or_true_split(h) {
             Inl(r) => reg_apart(up, p, k, reg_ok(p, r), e),
-            Inr(r) => match Bool::or_true_split(_, _, both_true(_, _, r).fst) {
+            Inr(r) => match Bool::or_true_split(both_true(_, _, r).fst) {
                 Inl(below_) => {
                     have less: Succ(p) <= 15 + up := le_of_leb(_, _, below_);
                     by omega

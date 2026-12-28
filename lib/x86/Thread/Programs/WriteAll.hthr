@@ -150,7 +150,7 @@ namespace WriteAll {
 
     theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.to_nat() {
         have real: ¬(x.to_nat() = 0) := λ zero => {
-            have zero: x = bv(0, 64) := BitVec::to_nat_inj(x, bv(0, 64), zero);
+            have zero: x = bv(0, 64) := BitVec::to_nat_inj(zero);
             impossible_tf(map_eq(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
         };
         by omega

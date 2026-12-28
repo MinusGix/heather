@@ -177,10 +177,10 @@ namespace Word {
     }
 
     theorem differ_known(n: ℕ, x, y: BitVec(n), h: x = y → Empty): x.to_nat() = y.to_nat() → Empty {
-        λ (e: x.to_nat() = y.to_nat()) => h(BitVec::to_nat_inj(x, y, e))
+        λ (e: x.to_nat() = y.to_nat()) => h(BitVec::to_nat_inj(e))
     }
 
-    theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(x, y, h) }
+    theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(h) }
 }
 
 register omega Word::below;

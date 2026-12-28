@@ -62,7 +62,7 @@ theorem by_halves(
     low: (i: ℕ) → Lt(i, 128) → a.bit(i) = b.bit(i),
     high: (k, j: ℕ) → k = 128 + j → Lt(k, 256) → a.bit(k) = b.bit(k),
 ): a = b {
-    BitVec::ext_bit_at(256, a, b, λ i h => match lt_or_ge(i, 128) {
+    BitVec::ext_bit_at(λ i h => match lt_or_ge(i, 128) {
         Inl(l) => low(i, l),
         Inr(g) => high(i, i - 128, split_at(128, i, g), h),
     })
@@ -83,7 +83,7 @@ namespace Ymm {
     fn Held(r: Bits(512), y: Ymm) → Sort { Bits::zext(256, r) = y.bits() }
 
     theorem low_of(y: Ymm): Bits::zext(128, y.bits()) = y.low() {
-        BitVec::ext_bit_at(128, _, _, λ i h => Bits::zext_bit(128, y.bits(), i, h).trans(bits_low(y, i, h)))
+        BitVec::ext_bit_at(λ i h => Bits::zext_bit(128, y.bits(), i, h).trans(bits_low(y, i, h)))
     }
 
     // The low `n` bits.
@@ -196,6 +196,6 @@ namespace Ymm {
         Held(stored_in(r, wide, kept(keep, r).splice(0, x)), whole(x))
     {
         let to := kept(keep, r).splice(0, x);
-        BitVec::ext_bit_at(256, _, x, λ i in' => Bits::zext_bit(256, stored_in(r, wide, to), i, in').trans(stored_bit(r, wide, to, i, in').trans(spliced_low(kept(keep, r), x, i, in', within_512(i, in')))))
+        BitVec::ext_bit_at(λ i in' => Bits::zext_bit(256, stored_in(r, wide, to), i, in').trans(stored_bit(r, wide, to, i, in').trans(spliced_low(kept(keep, r), x, i, in', within_512(i, in')))))
     }
 }

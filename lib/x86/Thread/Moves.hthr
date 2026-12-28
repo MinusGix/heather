@@ -473,7 +473,7 @@ namespace Loading {
         below: Lt(i, count),
         none: (x: MovePart) → Member<_>(x, qs) → x.move = i → x.isStore,
     ): values.getD(i, bv(0, w)) = job.word(i) {
-        BitVec::ext_bit_at(w, _, _, λ k lt => {
+        BitVec::ext_bit_at(λ k lt => {
             let c := in_byte(k);
             have fits: Lt(8 * c.byte + c.bit, 8 * job.bytes) := { rw(wide, c.is) in lt; lt };
             have right: Bits::bit(values.getD(i, bv(0, w)), 8 * c.byte + c.bit) = job.word(i).bit(8 * c.byte + c.bit) := match h(i, below, c.byte, byte_in(c.byte, c.bit, job.bytes, fits), c.bit, c.small) {

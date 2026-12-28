@@ -510,7 +510,7 @@ namespace Native::Optimize {
     ): has_line(i, ls) → NoneAt(g, m, ls) → Empty {
         match ls {
             [] => λ h _ => impossible_ft(h),
-            [l, .._] with (ih) => λ h a => match Bool::or_true_split(i.same(l), _, h) {
+            [l, .._] with (ih) => λ h a => match Bool::or_true_split(h) {
                 Inl(e) => a.fst(carry(λ (l: Line) => IsAt(g, l, m), _, _, line_same_right(i, l, e), at_)),
                 Inr(h) => ih(h, a.snd),
             },
@@ -525,7 +525,7 @@ namespace Native::Optimize {
         match s {
             but(ls) => λ q a e => none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
             only(l) =>
-                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::to_nat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
+                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::to_nat_inj(a.proof.snd.trans(e)), a.proof.fst), q),
             none => λ _ a _ => a,
         }
     }
@@ -545,7 +545,7 @@ namespace Native::Optimize {
         match ss {
             [] => λ _ _ => (),
             [s, .._] with (ih) => λ q a => {
-                let q := Bool::and_true_split(_, _, q);
+                let q := Bool::and_true_split(q);
                 let r := a.fst(_, at_b);
                 (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.to_nat(), x, λ m => skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
             },

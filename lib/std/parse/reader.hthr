@@ -713,7 +713,7 @@ namespace Reader<T> {
                                     },
                                 };
                             have apart_next: Apart(either_of(f', only_if(d, g')), either_of(g, only_if(e, f))) := λ x h1 h2 => {
-                                have hf': f'(x) := match Bool::or_true_iff(_, _).mp(h1) {
+                                have hf': f'(x) := match Bool::or_true_iff.mp(h1) {
                                     Inl(y) => y,
                                     Inr(n) => by ground(n, solid, only_if),
                                 };

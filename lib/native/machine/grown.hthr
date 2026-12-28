@@ -65,7 +65,7 @@ namespace Native {
         m: Bytewise, a: Linear, bytes: List<BitVec(8)>,
         h: ∀ q < 8, m(a.add(BitVec::of_nat(q))) = laid_at(bytes, q),
     ): m.word(64, 8, a) = little(bytes, 8) {
-        BitVec::ext_bit_at(64, m.word(64, 8, a), little(bytes, 8), λ i small => {
+        BitVec::ext_bit_at(λ i small => {
             let split_ := of_byte(i, small);
             let q := split_.witness;
             let b := split_.proof.witness;

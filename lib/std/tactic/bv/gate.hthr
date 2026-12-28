@@ -199,8 +199,8 @@ namespace BvDecide {
 
     theorem both_ways_use(f: Bool → Bool, h: both_ways(f), a: Bool): f(a) {
         match a {
-            false => Bool::and_true_split(f(false), f(true), h).left,
-            true => Bool::and_true_split(f(false), f(true), h).right,
+            false => Bool::and_true_split(h).left,
+            true => Bool::and_true_split(h).right,
         }
     }
 
@@ -368,7 +368,7 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
         r: AllFalse(P, value, s.bor(t)),
     ): AllFalse(P, value, t) {
-        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(s.bit_at(i).or(), t.bit_at(i), true, h).trans(Bool::or_true_iff(s.bit_at(i), true).mpr(Inr(Refl())))))
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(s.bit_at(i).or(), t.bit_at(i), true, h).trans(Bool::or_true_iff.mpr(Inr(Refl())))))
     }
 
     theorem union_sound(P: Problem, value: ℕ → ℕ → Bool, x, y: Option<Literals(P)>, A, B: Sort):

@@ -202,7 +202,7 @@ namespace Graph<V: Compare> {
 
     theorem has_one_way(g: Graph<V>, a, b: V): (a, b) ∈ g.one_way() ↔ g.edge(a, b) ∧ a <= b {
         rw(FinSet::has_filter(g.edges, λ p => V.is_le(p.fst, p.snd), (a, b)));
-        let parts := Bool::and_true_iff(g.edge(a, b), V.is_le(a, b));
+        let parts := Bool::and_true_iff(a := g.edge(a, b), b := V.is_le(a, b));
         ⟨
             λ h => {
                 let ⟨edge, up⟩ := parts.mp(h);

@@ -79,7 +79,7 @@ namespace Bits {
         half: w = 8 * h,
         l: Lt(j, h),
     ): x.lane(w, i).lane(8, j) = x.lane(8, (h * i) + j) {
-        BitVec::ext_bit_at(8, _, _, λ b s => {
+        BitVec::ext_bit_at(λ b s => {
             have inside: Lt(8 * j + b, w) := bit_inside(h, j, b, w, half, l, s);
             have at: (w * i) + (8 * j + b) = 8 * ((h * i) + j) + b := { rw(half); lane_index(h, i, j, b) };
             have eq: x.lane(w, i).lane(8, j).bit(b) = x.lane(8, (h * i) + j).bit(b) :=
@@ -110,7 +110,7 @@ namespace Bytewise {
     ): Bits::zext(n, m.word(w, h, second).append(m.word(w, h, la))) = m.word(n, t, la) {
         let hi := m.word(w, h, second);
         let lo := m.word(w, h, la);
-        BitVec::ext_bit_at(n, _, m.word(n, t, la), λ i lt => {
+        BitVec::ext_bit_at(λ i lt => {
             let c := in_byte(i);
             let j := c.byte;
             let b := c.bit;

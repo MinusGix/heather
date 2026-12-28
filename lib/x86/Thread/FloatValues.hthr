@@ -64,7 +64,7 @@ namespace Lanes {
         h: Lt(j, k),
         room: Le(w * k, n),
     ): setLanes(y, List::range(k).zip(List::map(List::range(k), f))).lane(w, j) = f(j) {
-        BitVec::ext_bit_at(w, _, _, λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(List::range(k), f))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room))))
+        BitVec::ext_bit_at(λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(List::range(k), f))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room))))
     }
 
     // What reads the lowest lane as a number takes it from the bottom of the register.
@@ -73,7 +73,7 @@ namespace Lanes {
         room: Le(w, n),
     ): Bits::zext(w, setLanes(y, [(0, x)])) = x {
         have start: y.splice(w * 0, x) = y.splice(0, x) := map_eq(λ (t: ℕ) => y.splice(t, x), _, _, nothing(w));
-        eq_subst_r(λ (z: Bits(n)) => Bits::zext(w, z) = x, start, BitVec::ext_bit_at(w, _, _, λ i small => Bits::zext_bit(w, y.splice(0, x), i, small).trans(map_eq(y.splice(0, x).bit(), _, _, from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(λ (t: ℕ) => Lt(t, n), from_zero(i), lt_of_lt_of_le(i, w, n, small, room)))))))
+        eq_subst_r(λ (z: Bits(n)) => Bits::zext(w, z) = x, start, BitVec::ext_bit_at(λ i small => Bits::zext_bit(w, y.splice(0, x), i, small).trans(map_eq(y.splice(0, x).bit(), _, _, from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(λ (t: ℕ) => Lt(t, n), from_zero(i), lt_of_lt_of_le(i, w, n, small, room)))))))
     }
 }
 

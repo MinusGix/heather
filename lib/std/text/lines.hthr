@@ -184,7 +184,7 @@ theorem line_start_is(
     apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ (i: u64) => from.to_nat() + before.len() <= i.to_nat() ∧ i.to_nat() < stop.to_nat(), λ (i: u64) => i.to_nat() = from.to_nat() + before.len());
     ?start := ⟨by omega, by omega⟩;
     ?keeps := λ i more so_far => {
-        have ⟨after, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have ⟨after, _⟩ := Bool::and_true_iff.mp(Condition::also_left(_, _, more));
         have after := le_of_leb(_, _, after);
         have less: (i - 1).to_nat() = i.to_nat() - 1 := by omega;
         have other := BitVec::ne_of_eq_bit(_, _, _, data_flip_yes(_, Condition::also_right(_, _, more)));
@@ -211,7 +211,7 @@ theorem line_start_is(
             have there := same(before.len() + j, by omega);
             rw(at_.symm, nth_append_r(before, line, j), at_nth(xs, (i - 1).to_nat(), by omega)) in there;
             have ⟨_, ten⟩ :=
-                Condition::also_fails(_, _, stops, Bool::and_true_iff(_, _).mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
+                Condition::also_fails(_, _, stops, Bool::and_true_iff.mpr(⟨leb_true(_, _, by omega), leb_true(_, _, by omega)⟩));
             have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
             false_elim(one(j, by omega, there.symm.trans(cong_fn(λ c => Some(c), ten))))
         } else {

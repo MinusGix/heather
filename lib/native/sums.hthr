@@ -635,7 +635,7 @@ namespace Native {
                     }) = leb(l.worth() + a, r.worth() + b) := λ c => match c {
                         true => λ e _ => compares_right(l, r, a, b, h, g, e),
                         false => λ _ light => {
-                            let both := Bool::and_true_split(_, _, light);
+                            let both := Bool::and_true_split(light);
                             Terms::at_most_is(l, a, r, b, h, g, le_of_leb(_, _, both.left), le_of_leb(_, _, both.right))
                         },
                     };

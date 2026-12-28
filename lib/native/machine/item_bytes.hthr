@@ -92,7 +92,7 @@ namespace Native {
     theorem item_loaded(w: Width, m: Bytewise, la: Linear, k: u64, low: k <= Owning::InHeap::last_in(w)):
         m.word(bits(w), bytes_of(w), item_place(w, la, k.to_nat())) = Owning::InHeap::item_in(w, m.word(64, 8, la), k)
     {
-        BitVec::ext_bit_at(bits(w), _, _, λ t small => {
+        BitVec::ext_bit_at(λ t small => {
             let at_ := in_byte(w, t, small);
             let p := bytes_of(w) * k.to_nat() + at_.q;
             have inside: p < 8 := in_the_word(_, _, _, at_.low, wide_enough(w, k, low));
@@ -154,7 +154,7 @@ namespace Native {
         w: Width, a, b: u64,
         h: (k: u64) → k <= Owning::InHeap::last_in(w) → Owning::InHeap::item_in(w, a, k) = Owning::InHeap::item_in(w, b, k),
     ): a = b {
-        BitVec::ext_bit_at(64, a, b, λ i low => {
+        BitVec::ext_bit_at(λ i low => {
             let at_ := in_item(w, i, low);
             let same_ := map_eq(λ (x: BitVec(bits(w))) => x.bit_at(at_.t), _, _, h(at_.k, at_.low));
             have here: (x: u64) → x.bit_at(i) = Owning::InHeap::item_in(w, x, at_.k).bit_at(at_.t) :=
@@ -216,7 +216,7 @@ namespace Native {
                 small_place(_, _, 8, wide_enough(w, k, low_k));
             let ⟨j_low, j_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * j.to_nat(), bytes_of(w), fits_j, in_j);
             let ⟨k_low, k_high⟩ := Offsets::offset_in(a, la, bytes_of(w) * k.to_nat(), bytes_of(w), fits_k, in_k);
-            other(BitVec::to_nat_inj(j, k, same_multiple(bytes_of(w), j.to_nat(), k.to_nat(), _, j_low, j_high, k_low, k_high)))
+            other(BitVec::to_nat_inj(same_multiple(bytes_of(w), j.to_nat(), k.to_nat(), _, j_low, j_high, k_low, k_high)))
         }
     }
 
@@ -230,7 +230,7 @@ namespace Native {
         let old := m.word(64, 8, la);
         same_items(w, _, _, λ j low_j => item_loaded(w, m', la, j, low_j).symm.trans(match eq_dec(j.to_nat(), k.to_nat()) {
             Inl(e) => {
-                have is_: j = k := BitVec::to_nat_inj(j, k, e);
+                have is_: j = k := BitVec::to_nat_inj(e);
                 eq_subst_l(λ (j: u64) => m'.word(bits(w), bytes_of(w), item_place(w, la, j.to_nat())) = Owning::InHeap::item_in(w, Owning::InHeap::with_item(w, old, k, x), j), is_.symm, Bytewise::word_written(m, bits(w), bytes_of(w), item_place(w, la, k.to_nat()), x, eight_bits(w), few_bytes_of(w)).trans(Owning::InHeap::item_put(w, old, k, x, low).symm))
             },
             Inr(no) =>

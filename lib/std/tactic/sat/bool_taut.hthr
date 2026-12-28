@@ -112,7 +112,7 @@ theorem bool_check_sound(n: ℕ, env: ℕ → Bool, l, r: BExpr): bool_check(n, 
             let b := set_bit(env, m, false);
             let x := bool_check(m, a, l, r);
             let y := bool_check(m, b, l, r);
-            pick_branch(m, env, l, r, ih(a, Bool::and_true_split(x, y, ok).left), ih(b, Bool::and_true_split(x, y, ok).right), env(m), Refl())
+            pick_branch(m, env, l, r, ih(a, Bool::and_true_split(ok).left), ih(b, Bool::and_true_split(ok).right), env(m), Refl())
         },
     }
 }

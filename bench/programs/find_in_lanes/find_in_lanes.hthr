@@ -112,5 +112,5 @@ theorem find_in_lanes_finds(
 theorem find_in_lanes_is_the_loop(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
     find_in_lanes(xs, n, c, fits) = one_by_one(xs, n, c, fits)
 {
-    BitVec::to_nat_inj(_, _, First::unique(_, _, find_in_lanes_finds(xs, n, c, fits), one_by_one_finds(xs, n, c, fits)))
+    BitVec::to_nat_inj(First::unique(_, _, find_in_lanes_finds(xs, n, c, fits), one_by_one_finds(xs, n, c, fits)))
 }

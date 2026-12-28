@@ -154,7 +154,7 @@ namespace Bytewise {
         x: Bool,
     ): m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(la + bv(j, 64)) = m(la + bv(j, 64)).setBit(b, x) {
         let old := m.word(w, n, la);
-        write_in(m, n, la, old.setBit(8 * j + b, x), j, h, small).trans(BitVec::ext_bit_at(8, _, _, λ c l => {
+        write_in(m, n, la, old.setBit(8 * j + b, x), j, h, small).trans(BitVec::ext_bit_at(λ c l => {
             have fits: Lt(8 * j + c, w) := eq_subst_r(λ (k: ℕ) => Lt(8 * j + c, k), wide, byte_before(j, n, c, h, l));
             have same: beq(8 * j + c, 8 * j + b) = beq(c, b) := alike_after(8 * j, c, b);
             Bits::lane_bit(old.setBit(8 * j + b, x), j, c, l).trans(Bits::setBit_at(old, 8 * j + b, x, 8 * j + c, fits).trans(map_eq(λ (k: Bool) => if k { x } else { old.bit(8 * j + c) }, _, _, same).trans(map_eq(λ (k: Bool) => if beq(c, b) { x } else { k }, _, _, word_bit(m, w, n, la, wide, j, c, h, l)).trans(Bits::setBit_at(m(la + bv(j, 64)), b, x, c, l).symm))))
@@ -175,7 +175,7 @@ namespace Bytewise {
         have by_place: (c: Bool) → blt(d, n) = c → (if c { old.setBit(8 * j + b, x).lane(8, d) } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => {
                 have in_: Lt(d, n) := le_of_leb(Succ(d), n, e);
-                BitVec::ext_bit_at(8, _, _, λ c l => {
+                BitVec::ext_bit_at(λ c l => {
                     have fits: Lt(8 * d + c, w) :=
                         eq_subst_r(λ (k: ℕ) => Lt(8 * d + c, k), wide, byte_before(d, n, c, in_, l));
                     have away: beq(8 * d + c, 8 * j + b) = false :=

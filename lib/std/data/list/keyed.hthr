@@ -248,7 +248,7 @@ namespace UniqueKeys {
                         Refl()
                     },
                 ⟩;
-                Bool::and_true_iff(_, _).trans(iff_and_congr(head, ih))
+                Bool::and_true_iff(a := _, b := _).trans(iff_and_congr(head, ih))
             },
         }
     }

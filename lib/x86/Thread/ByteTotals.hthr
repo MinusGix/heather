@@ -58,7 +58,7 @@ namespace ByteTotals {
 
     theorem none(i: ℕ): part(bv(0, 64), i) = 0 {
         have lane: Bits::lane(bv(0, 64), 8, i) = bv(0, 8) :=
-            BitVec::ext_bit_at(8, _, bv(0, 8), λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_of_nat_zero(64, _), BitVec::bit_at_of_nat_zero(8, b))));
+            BitVec::ext_bit_at(λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_of_nat_zero(64, _), BitVec::bit_at_of_nat_zero(8, b))));
         Eq::trans(cong_fn(λ v => v.to_nat(), lane), by omega)
     }
 
@@ -137,7 +137,7 @@ namespace ByteTotals {
 
     theorem no_bytes(m, j, i: ℕ): part(Bits::lane(bv(0, m), 64, j), i) = 0 {
         have lane: Bits::lane(bv(0, m), 64, j) = bv(0, 64) :=
-            BitVec::ext_bit_at(64, _, bv(0, 64), λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_of_nat_zero(m, _).trans(BitVec::bit_at_of_nat_zero(64, b).symm)));
+            BitVec::ext_bit_at(λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_of_nat_zero(m, _).trans(BitVec::bit_at_of_nat_zero(64, b).symm)));
         cong_fn(λ x => part(x, i), lane).trans(none(i))
     }
 

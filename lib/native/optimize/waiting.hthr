@@ -500,11 +500,11 @@ namespace Native::Optimize {
     ): Places::has(n, ns) → Places::has(n, still(waits, ns)) {
         match ns {
             [] => λ a => a,
-            [m, ..ns] with (ih) => λ a => match Bool::or_true_split(same(n, m), _, a) {
+            [m, ..ns] with (ih) => λ a => match Bool::or_true_split(a) {
                 Inl(e) =>
-                    carry(λ (b: Bool) => Places::has(n, one_of(b, [m, ..still(waits, ns)], still(waits, ns))), true, _, Eq::symm(Eq::trans(cong_fn(flag_in(waits), same_sound(n, m, e)), h)), Bool::or_true_iff(same(n, m), _).mpr(Inl(e))),
+                    carry(λ (b: Bool) => Places::has(n, one_of(b, [m, ..still(waits, ns)], still(waits, ns))), true, _, Eq::symm(Eq::trans(cong_fn(flag_in(waits), same_sound(n, m, e)), h)), Bool::or_true_iff.mpr(Inl(e))),
                 Inr(b) =>
-                    one_of_is(λ (ns: List<ℕ>) => Places::has(n, ns), flag_in(waits, m), _, _, Bool::or_true_iff(same(n, m), _).mpr(Inr(ih(b))), ih(b)),
+                    one_of_is(λ (ns: List<ℕ>) => Places::has(n, ns), flag_in(waits, m), _, _, Bool::or_true_iff.mpr(Inr(ih(b))), ih(b)),
             },
         }
     }
@@ -523,7 +523,7 @@ namespace Native::Optimize {
             [m, ..ns] with (ih) => λ a h => {
                 let go: (b: Bool) → leb(k, m) = b → one_of(b, true, any_from(k, ns)) = false → n < k := λ b => match b {
                     true => λ _ a => impossible_ft(a),
-                    false => λ q a => match Bool::or_true_split(same(n, m), _, h) {
+                    false => λ q a => match Bool::or_true_split(h) {
                         Inl(e) => match lt_or_ge(n, k) {
                             Inl(low) => low,
                             Inr(high) =>
@@ -884,7 +884,7 @@ namespace Native::Optimize {
                     Inl(e) =>
                         ih(_, low2, Inr(carry(λ (m: ℕ) => number_in(told_one(to, m, number_in(now, m)), n) = number_in(now, n), n, m, e, told_one_here(to, n, _, low)))),
                     Inr(no) => ih(_, low2, match a {
-                        Inl(h) => match Bool::or_true_split(same(n, m), _, h) {
+                        Inl(h) => match Bool::or_true_split(h) {
                             Inl(e) => false_elim(no(same_sound(n, m, e))),
                             Inr(h) => Inl(h),
                         },

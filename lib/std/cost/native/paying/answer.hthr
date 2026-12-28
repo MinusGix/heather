@@ -82,11 +82,11 @@ namespace Native {
             jump(_, _, _, _, _) => λ _ _ _ h => h,
             set(_, _, _, _, _) with (rest) => λ none e r h => (h.fst, rest(none, _, r, h.snd)),
             branch(_, _, _, _, _) with (yes, no) => λ none e r => {
-                let ⟨one, two⟩ := Bool::and_true_split(_, _, none);
+                let ⟨one, two⟩ := Bool::and_true_split(none);
                 same_taken(_, yes(one, e, r), no(two, e, r))
             },
             block(_, _, _, _, _) with (first, then) => λ none e r h => {
-                let ⟨one, two⟩ := Bool::and_true_split(_, _, none);
+                let ⟨one, two⟩ := Bool::and_true_split(none);
                 ⟨h.witness, (first(one, e, _, h.proof.fst), same_after(h.witness, r, λ v => then(two, _, r), h.proof.snd))⟩
             },
             repeat(_, _, _, _, _) with (body) => λ none e r h => same_rounds(λ s x => body(none, _, x), h),

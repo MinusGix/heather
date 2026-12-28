@@ -226,7 +226,7 @@ namespace Native {
         wide: w = 8 * n,
         few: n <= 8,
     ): m.word(w, n, la) = Bits::zext(w, m.word(64, 8, la)) {
-        BitVec::ext_bit_at(w, _, _, λ i g => {
+        BitVec::ext_bit_at(λ i g => {
             let c := in_byte(i);
             have b: c.byte < n := byte_inside(i, c.byte, c.bit, w, n, c.is, g, wide);
             have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ (k: ℕ) => k < w, c.is, g);

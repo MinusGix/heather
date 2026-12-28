@@ -357,11 +357,11 @@ namespace Touched {
 
 namespace Held {
     theorem left({ a, b: Touched }, { v, w: View }, h: Held(a, v, w)): Held(a.and(b), v, w) {
-        Held(gpr = λ r k => h.gpr(r, Gprs::among_left(a.regs, b.regs, _, k)), flags = λ k => h.flags(Bool::or_false_split(a.flags, b.flags, k).left), rip = h.rip, mem = λ k => h.mem(Bool::or_false_split(a.mem, b.mem, k).left), vec = λ x k => h.vec(x, Vecs::among_left(a.vecs, b.vecs, _, k)), kept = h.kept)
+        Held(gpr = λ r k => h.gpr(r, Gprs::among_left(a.regs, b.regs, _, k)), flags = λ k => h.flags(Bool::or_false_split(k).left), rip = h.rip, mem = λ k => h.mem(Bool::or_false_split(k).left), vec = λ x k => h.vec(x, Vecs::among_left(a.vecs, b.vecs, _, k)), kept = h.kept)
     }
 
     theorem right({ a, b: Touched }, { v, w: View }, h: Held(b, v, w)): Held(a.and(b), v, w) {
-        Held(gpr = λ r k => h.gpr(r, Gprs::among_right(a.regs, b.regs, _, k)), flags = λ k => h.flags(Bool::or_false_split(a.flags, b.flags, k).right), rip = h.rip, mem = λ k => h.mem(Bool::or_false_split(a.mem, b.mem, k).right), vec = λ x k => h.vec(x, Vecs::among_right(a.vecs, b.vecs, _, k)), kept = h.kept)
+        Held(gpr = λ r k => h.gpr(r, Gprs::among_right(a.regs, b.regs, _, k)), flags = λ k => h.flags(Bool::or_false_split(k).right), rip = h.rip, mem = λ k => h.mem(Bool::or_false_split(k).right), vec = λ x k => h.vec(x, Vecs::among_right(a.vecs, b.vecs, _, k)), kept = h.kept)
     }
 }
 

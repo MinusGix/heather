@@ -274,7 +274,7 @@ theorem lines_end_full(t: Text): lines_end(t) != 0 → Text::Full(t.take(lines_e
     apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ (i: u64) => i.to_nat() <= all.to_nat(), λ (i: u64) => i != 0 → Text::Full(t.take(i.to_nat())));
     ?start := le_refl(_);
     ?keeps := λ i more so_far => {
-        have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have ⟨some, _⟩ := Bool::and_true_iff.mp(Condition::also_left(_, _, more));
         have some := le_of_leb(_, _, some);
         have less: (i - 1).to_nat() = i.to_nat() - 1 := by omega;
         rw(less);
@@ -283,7 +283,7 @@ theorem lines_end_full(t: Text): lines_end(t) != 0 → Text::Full(t.take(lines_e
     ?done := λ i stop so_far some => {
         have some: 0 < i.to_nat() := by omega;
         have ⟨_, ten⟩ :=
-            Condition::also_fails(_, _, stop, Bool::and_true_iff(_, _).mpr(⟨leb_true(_, _, some), leb_true(_, _, so_far)⟩));
+            Condition::also_fails(_, _, stop, Bool::and_true_iff.mpr(⟨leb_true(_, _, some), leb_true(_, _, so_far)⟩));
         have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
         have less: (i - 1).to_nat() + 1 = i.to_nat() := by omega;
         have there: t.get((i - 1).to_nat()) = Some(10) :=
@@ -398,7 +398,7 @@ theorem lines_end_inside(t: Text): lines_end(t).to_nat() <= t.len() {
     apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ (i: u64) => i.to_nat() <= all.to_nat(), λ (i: u64) => i.to_nat() <= t.len());
     ?start := le_refl(_);
     ?keeps := λ i more so_far => {
-        have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have ⟨some, _⟩ := Bool::and_true_iff.mp(Condition::also_left(_, _, more));
         have some := le_of_leb(_, _, some);
         have less: (i - 1).to_nat() = i.to_nat() - 1 := by omega;
         rw(less);

@@ -55,7 +55,7 @@ namespace Native {
     ): s.at(p) = arg_value(w, a) {
         match hs {
             [] => impossible_ft(h),
-            [e, ..hs] => match Bool::or_true_split(_, _, h) {
+            [e, ..hs] => match Bool::or_true_split(h) {
                 Inl(g) => {
                     let b := both_true(_, _, g);
                     map_eq(s.at, p, e.fst, same_sound(e.fst, p, b.fst)).trans(k.fst.trans(map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
@@ -162,7 +162,7 @@ namespace Native {
         match hs {
             [] => (),
             [h, ..hs] => way_known(_, h, _, _, t, renewed_known(hs, d, p, x, w, s, t, k.snd, g), λ no => {
-                let b := Bool::or_false_split(_, _, no);
+                let b := Bool::or_false_split(no);
                 g.others(h.fst, ne_of_same(p, h.fst, b.left)).trans(k.fst.trans(owns_other(h.snd, d, x, w, b.right).symm))
             }),
         }

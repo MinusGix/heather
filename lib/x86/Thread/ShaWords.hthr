@@ -38,7 +38,7 @@ namespace Bits {
         inside: w * i + w <= m,
         room: w * j + w <= r,
     ): slice(hi.append(lo), s, r).lane(w, j) = lo.lane(w, i) {
-        BitVec::ext_bit_at(w, _, _, λ b h => {
+        BitVec::ext_bit_at(λ b h => {
             let both := hi.append(lo);
             Lanes::lane_bit(slice(both, s, r), w, j, b, h).trans(slice_bit(both, s, r, w * j + b, by omega).trans(cong_fn(bit(both), (by omega: s + (w * j + b) = w * i + b)).trans(append_low(hi, lo, w * i + b, by omega).trans(Lanes::lane_bit(lo, w, i, b, h).symm))))
         })
@@ -51,7 +51,7 @@ namespace Bits {
         inside: w * i + w <= n,
         room: w * j + w <= r,
     ): slice(hi.append(lo), s, r).lane(w, j) = hi.lane(w, i) {
-        BitVec::ext_bit_at(w, _, _, λ b h => {
+        BitVec::ext_bit_at(λ b h => {
             let both := hi.append(lo);
             Lanes::lane_bit(slice(both, s, r), w, j, b, h).trans(slice_bit(both, s, r, w * j + b, by omega).trans(cong_fn(bit(both), (by omega: s + (w * j + b) = m + (w * i + b))).trans(append_high(hi, lo, w * i + b, by omega, by omega).trans(Lanes::lane_bit(hi, w, i, b, h).symm))))
         })

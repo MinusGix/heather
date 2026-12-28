@@ -373,7 +373,7 @@ namespace Native {
     ): has_entrance(e, way(has_entrance(x, es), es, [x, ..es])) {
         match has_entrance(x, es) {
             true => h,
-            false => Bool::or_true_iff(_, _).mpr(Inr(h)),
+            false => Bool::or_true_iff.mpr(Inr(h)),
         }
     }
 
@@ -381,7 +381,7 @@ namespace Native {
         match bool_dec(has_entrance(e, es)) {
             Inl(yes) => eq_subst_l(λ (b: Bool) => has_entrance(e, way(b, es, [e, ..es])), yes, yes),
             Inr(no) =>
-                eq_subst_l(λ (b: Bool) => has_entrance(e, way(b, es, [e, ..es])), no, Bool::or_true_iff(_, _).mpr(Inl(same_entrance_self(e)))),
+                eq_subst_l(λ (b: Bool) => has_entrance(e, way(b, es, [e, ..es])), no, Bool::or_true_iff.mpr(Inl(same_entrance_self(e)))),
         }
     }
 

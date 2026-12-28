@@ -148,7 +148,7 @@ namespace Automaton {
             [first, ..rest] with (ih) => λ up => match rest {
                 [] => ⟨λ _ m => match m {}, ()⟩,
                 [second, ..more] => {
-                    have ⟨less, later⟩ := Bool::and_true_iff(_, _).mp(up);
+                    have ⟨less, later⟩ := Bool::and_true_iff.mp(up);
                     have later := ih(later);
                     ⟨
                         λ y m => {
@@ -276,7 +276,7 @@ namespace Automaton {
         have there := mem_map(c, Kind::signs_outside_ascii.chars, λ c => c.code, there);
         have there: c.code ∈ signs.map(λ s => s.to_nat()) := { rw(-signs_are_these); there };
         have ⟨s, known, is⟩ := mem_map_inv(_, _, _, there);
-        have is: s = x := BitVec::to_nat_inj(s, x, is.trans(same.symm));
+        have is: s = x := BitVec::to_nat_inj(is.trans(same.symm));
         have ⟨j, low, at⟩ := mem_to_nth(signs, s, known);
         rw(is) in at;
         have low: j < 19 := low;

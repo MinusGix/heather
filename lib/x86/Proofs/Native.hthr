@@ -95,7 +95,7 @@ namespace Native {
         by ground()
     }
 
-    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(x, y, h) }
+    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(h) }
 
     theorem toNat_lt({ n: ℕ }, x: BitVec(n)): Lt(x.to_nat(), pow(2, n)) { BitVec::to_nat_lt_pow(x) }
 
@@ -146,6 +146,6 @@ namespace Native {
 
 namespace Ground {
     theorem word_apart({ n: ℕ }, x, y: BitVec(n), h: beq(x, y) = false): x.to_nat() = y.to_nat() → Empty {
-        λ e => by ground(h, BitVec::to_nat_inj(x, y, e))
+        λ e => by ground(h, BitVec::to_nat_inj(e))
     }
 }

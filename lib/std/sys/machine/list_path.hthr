@@ -113,7 +113,7 @@ theorem Span::covers(s: Span, k: ℕ, lo: s.base <= k, hi: k < s.base + s.len): 
 }
 
 theorem Span::bounds(s: Span, k: ℕ, h: s.has(k)): s.base <= k ∧ k < s.base + s.len {
-    let e := Bool::and_true_split(leb(s.base, k), leb(Succ(k), s.base + s.len), h);
+    let e := Bool::and_true_split(h);
     ⟨le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right)⟩
 }
 

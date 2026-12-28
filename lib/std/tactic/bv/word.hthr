@@ -347,7 +347,7 @@ namespace BvDecide {
         match n {
             0 => λ h i p => false_elim(nat_succ_not_le_zero(i, p)),
             k + 1 with (ih) => λ h i p => {
-                let parts := Bool::and_true_split(agree_at(f, g, k), equal_bits(f(k), g(k)), h);
+                let parts := Bool::and_true_split(h);
                 match lt_or_ge(i, k) {
                     Inl(q) => ih(parts.left, i, q),
                     Inr(q) =>
@@ -366,7 +366,7 @@ namespace BvDecide {
     }
 
     theorem equal_is_agreement(n: ℕ, x, y: BitVec(n)): x.eq_bit(y) = agree_at(bit(n, x), bit(n, y), n) {
-        same_truth(x.eq_bit(y), agree_at(bit(n, x), bit(n, y), n), λ h => J(λ (v: BitVec(n), e: x = v) => agree_at(bit(n, x), bit(n, v), n), agree_self(bit(n, x), n), BitVec::eq_of_eq_bit(n, x, y, h)), λ h => J(λ (v: BitVec(n), e: x = v) => x.eq_bit(v), same_self(x.to_nat()), BitVec::ext_bit_at(n, x, y, agree_below(bit(n, x), bit(n, y), n, h))))
+        same_truth(x.eq_bit(y), agree_at(bit(n, x), bit(n, y), n), λ h => J(λ (v: BitVec(n), e: x = v) => agree_at(bit(n, x), bit(n, v), n), agree_self(bit(n, x), n), BitVec::eq_of_eq_bit(n, x, y, h)), λ h => J(λ (v: BitVec(n), e: x = v) => x.eq_bit(v), same_self(x.to_nat()), BitVec::ext_bit_at(agree_below(bit(n, x), bit(n, y), n, h))))
     }
 
     theorem equal_is(

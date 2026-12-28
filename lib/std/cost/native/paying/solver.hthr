@@ -260,7 +260,7 @@ namespace Native {
     ): AllEntries(env, env(x.number), es) → one_leads(x, rest, asks, es) → x.low(rest, env) {
         match es {
             [] => λ _ no => impossible_ft(no),
-            [e, .._] with (ih) => λ all h => match Bool::or_true_split(_, _, h) {
+            [e, .._] with (ih) => λ all h => match Bool::or_true_split(h) {
                 Inr(other) => ih(all.right, other),
                 Inl(this) => match is: asked_next(x, rest, e) {
                     None => impossible_ft(this),
@@ -290,10 +290,10 @@ namespace Native {
             true => {
                 rw(same_sound(page.number, x.number, here)) in all;
                 rw(same_sound(page.number, x.number, here)) in limits;
-                whole(match Bool::or_true_split(_, _, h) {
+                whole(match Bool::or_true_split(h) {
                     Inl(entry) => one_leads_right(env, x, rest, _, right(far), page.entries, all, entry),
                     Inr(limit) =>
-                        one_leads_right(env, x, rest, _, right(false), page.limits, limits, Bool::and_true_split(_, _, limit).right),
+                        one_leads_right(env, x, rest, _, right(false), page.limits, limits, Bool::and_true_split(limit).right),
                 })
             },
         }
@@ -606,7 +606,7 @@ namespace Native {
     ): denied(book, new) → AllHold(env, new) → Empty {
         match new {
             [] => λ no => impossible_ft(no),
-            [f, .._] with (ih) => λ h hold => match Bool::or_true_split(_, _, h) {
+            [f, .._] with (ih) => λ h hold => match Bool::or_true_split(h) {
                 Inl(this) =>
                     not_both(_, _, _, _, minus_sum_is(env, just(1), f), knows_right(env, book, _, all, this), hold.left),
                 Inr(later) => ih(later, hold.right),

@@ -98,7 +98,7 @@ namespace Native::Optimize {
         let j2 := j.snd;
         match k {
             equal => decided_right(_, _, _, λ t => impossible_ft(t), λ t => {
-                let differ: (x.to_nat() = y.to_nat() → Empty) := match Bool::or_true_split(_, _, t) {
+                let differ: (x.to_nat() = y.to_nat() → Empty) := match Bool::or_true_split(t) {
                     Inl(t) => {
                         let h := yes_le(_, _, t);
                         by omega
@@ -739,11 +739,11 @@ namespace Native::Optimize {
             quotient => λ t => nonzero(n, y, b, j, t),
             remainder => λ t => nonzero(n, y, b, j, t),
             signed_quotient => λ t => {
-                let s := Bool::and_true_split(_, _, t);
+                let s := Bool::and_true_split(t);
                 (nonzero(n, y, b, j, s.left), not_last(n, x, y, b, j, s.right, s.left))
             },
             signed_remainder => λ t => {
-                let s := Bool::and_true_split(_, _, t);
+                let s := Bool::and_true_split(t);
                 (nonzero(n, y, b, j, s.left), not_last(n, x, y, b, j, s.right, s.left))
             },
         }

@@ -358,7 +358,7 @@ namespace State<M: Moves, count: u64> {
             have ⟨k, here, long⟩ := s.size_of_block(b, xs, had);
             have ⟨n, now, too⟩ := t.size_of_block(b, xs, is.trans(had));
             have one: k = m := Option::some_inj(here.symm.trans(there));
-            have two: n = k := BitVec::to_nat_inj(n, k, too.symm.trans(long));
+            have two: n = k := BitVec::to_nat_inj(too.symm.trans(long));
             by rw(now, two, one)
         };
         match o: s.size_at(b) {

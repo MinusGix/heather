@@ -170,7 +170,7 @@ theorem Rest::next(
 {
     have now := r(n, Refl());
     rw(Loop::words_next(print_primes::loop(limit), Refl(), n, (out, Vec::mk(xs)), low)) in now;
-    have number: (∀ j: u64, j.to_nat() = Succ(n.to_nat()) → j = n + 1) := λ j is => BitVec::to_nat_inj(_, _, by omega);
+    have number: (∀ j: u64, j.to_nat() = Succ(n.to_nat()) → j = n + 1) := λ j is => BitVec::to_nat_inj(by omega);
     ⟨
         λ yes j is => {
             rw(number(j, is));
@@ -212,7 +212,7 @@ theorem Along::start<M: Remembers>(
     limit: u64, out: Output,
 ): Along(s, limit, out, 0, h, out, VecAt::none, true) {
     Going::mk([], Lies::new(now), le_refl(0), λ i none => {
-        have is: i = 0 := BitVec::to_nat_inj(_, _, none);
+        have is: i = 0 := BitVec::to_nat_inj(none);
         rw(is);
         Refl()
     })

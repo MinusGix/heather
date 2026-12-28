@@ -492,7 +492,7 @@ namespace Native {
                 λ shown => rest(K, k, _, _, _, Q, noted_push(e, _, _, noted_after(e, h, o)(xs, shown), Note::of_holds(e, h, o)(xs)), ok, λ r on => to(r, Reached::into(out(args, e, _, more_pushed(e, _)), _)(_, r, on))),
             ),
             branch(outs, ts, c, a, b) with (yes, no) => λ K k notes facts e Q h ok to => {
-                let both := Bool::and_true_split(_, _, ok);
+                let both := Bool::and_true_split(ok);
                 let test := Note::holds(e, h, c);
                 ⟨λ is => yes(_, _, _, _, e, Q, noted_facts(h, _, test.yes(is_true(_, is))), both.left, λ r on => to(r, Reached::left(_, outs)(_, _, r, on))), λ is => {
                     rw(others_says(args, outs, ts, a)(_, _, _, _));
@@ -500,7 +500,7 @@ namespace Native {
                 }⟩
             },
             block(outs, ts, us, a, b) with (first, then) => λ K k notes facts e Q h ok to => {
-                let both := Bool::and_true_split(_, _, ok);
+                let both := Bool::and_true_split(ok);
                 first(_, _, _, _, e, _, h, both.left, λ x => match x {
                     Inl(v) => λ on => {
                         rw(others_says(args, _, _, a)(_, _, _, _));
@@ -510,7 +510,7 @@ namespace Native {
                 })
             },
             repeat(outs, ts, us, start, b) with (body) => λ K k notes facts e Q h ok to => {
-                let both := Bool::and_true_split(_, _, ok);
+                let both := Bool::and_true_split(ok);
                 let way := way_right(args, us, ts.size, _, _, _, is_the_one(_, _, both.left));
                 ⟨way.few(_, tops_right(e, h, us)(start)), every_from(us)(_, λ s => body(K, k, _, _, push_vals(us)(ts, e, s), _, noted_push_all(us, args)(ts, _, _, e, _, s, h, blank_fits(_, us)(s)), both.right, λ x => match x {
                     Inl(t) => λ on => way.fewer(_, push_vals(us)(ts, e, s), s, t, stand_pushed(us)(ts, e, s), on),

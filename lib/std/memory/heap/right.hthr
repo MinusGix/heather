@@ -855,12 +855,12 @@ theorem none_is(o: Option<ℕ>): o.is_none() → o = None {
 theorem open_parts(live: Blocks, c, p: ℕ, yes: is_open(live, c, p)):
     kind(live, p) = Some(c) ∧ leb(1, places(live, c, p))
 {
-    have ⟨class, room⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨class, room⟩ := Bool::and_true_split(yes);
     ⟨class_is(_, c, class), room⟩
 }
 
 theorem free_parts(first: ℕ, live: Blocks, p: ℕ, yes: is_free(first, live, p)): first <= p ∧ kind(live, p) = None {
-    have ⟨low, none⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨low, none⟩ := Bool::and_true_split(yes);
     ⟨le_of_leb(_, _, low), none_is(_, none)⟩
 }
 
@@ -986,7 +986,7 @@ namespace Pages({ count: u64 }) {
         have is: (512 * p + j).to_nat() = 512 * p.to_nat() + j.to_nat() :=
             place_number(count, p, j, s.region.fits, page.high, small);
         have ⟨page_is, word_is⟩ := parts_512(p.to_nat(), j.to_nat(), small);
-        have ⟨starts, unused⟩ := Bool::and_true_split(_, _, open);
+        have ⟨starts, unused⟩ := Bool::and_true_split(open);
         rw(is);
         page.place(
             _,

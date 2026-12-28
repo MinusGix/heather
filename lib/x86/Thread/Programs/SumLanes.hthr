@@ -456,7 +456,7 @@ namespace SumLanes {
             },
             λ more => {
                 have apart: ¬(i = count(v)) :=
-                    λ e => Compare::unequal(s.rcx, v.gpr.rsi, more, BitVec::to_nat_inj(s.rcx, v.gpr.rsi, e));
+                    λ e => Compare::unequal(s.rcx, v.gpr.rsi, more, BitVec::to_nat_inj(e));
                 have inside: i < count(v) := by omega;
                 have there: i < words(v).len() := by omega;
                 have fewer: sub(k, 1) < k := by omega;

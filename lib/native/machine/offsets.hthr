@@ -34,7 +34,7 @@ namespace Offsets {
     // Two addresses that are as far behind `q` are the same.
     theorem same_offset(a, b, q: u64, same: (a - q).to_nat() = (b - q).to_nat()): a = b {
         have is: a.to_nat() = b.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // `i` is so far behind `start`. The files with the machine have another `-` for numbers.
@@ -54,7 +54,7 @@ namespace Offsets {
         have is_last := past_is(n, 1, by omega);
         have k_is := of_small(8 * past(n, 1) + 7, by omega);
         have is: p.to_nat() = q.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // The same, byte by byte.
@@ -67,7 +67,7 @@ namespace Offsets {
         have is_last := past_is(n, 1, by omega);
         have k_is := of_small(past(n, 1), by omega);
         have is: p.to_nat() = q.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // Item `i` of `b` bytes and the `n` items from `j` on have a byte in common.

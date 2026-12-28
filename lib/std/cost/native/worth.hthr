@@ -236,7 +236,7 @@ namespace Native {
                 ⟨⟨⟨le_max_l(_, _), one.left⟩, two.left⟩, ⟨⟨le_max_r(_, _), one.right⟩, two.right⟩⟩
             },
             call(_, _, _, _, _) =>
-                λ x y => ⟨λ h => Bool::or_true_iff(x, y).mpr(Inl(h)), λ h => Bool::or_true_iff(x, y).mpr(Inr(h))⟩,
+                λ x y => ⟨λ h => Bool::or_true_iff.mpr(Inl(h)), λ h => Bool::or_true_iff.mpr(Inr(h))⟩,
         }
     }
 
@@ -252,9 +252,9 @@ namespace Native {
                 λ x y u v h g => ⟨first(_, _, _, _, h.left, g.left), then(_, _, _, _, h.right, g.right)⟩,
             repeat(_, _, _, _, _) with (body) =>
                 λ x y u v h g => ⟨⟨max_le(_, _, _, le_trans(_, _, _, h.left.left, le_max_l(_, _)), le_trans(_, _, _, g.left.left, le_max_r(_, _))), body(_, _, _, _, h.left.right, g.left.right)⟩, body(_, _, _, _, h.right, g.right)⟩,
-            call(_, _, _, _, _) => λ x y u v h g so => match Bool::or_true_split(x, y, so) {
-                Inl(is) => Bool::or_true_iff(u, v).mpr(Inl(h(is))),
-                Inr(is) => Bool::or_true_iff(u, v).mpr(Inr(g(is))),
+            call(_, _, _, _, _) => λ x y u v h g so => match Bool::or_true_split(so) {
+                Inl(is) => Bool::or_true_iff.mpr(Inl(h(is))),
+                Inr(is) => Bool::or_true_iff.mpr(Inr(g(is))),
             },
         }
     }
@@ -266,21 +266,21 @@ namespace Native {
             jump(_, _, _, _, _) => λ x y h none => Refl(),
             set(_, _, _, _, _) with (rest) => rest,
             branch(_, _, _, _, _) with (yes, no) => λ x y h none => {
-                let split := Bool::and_true_split(_, _, none);
-                Bool::and_true_iff(_, _).mpr(⟨yes(_, _, h.left, split.left), no(_, _, h.right, split.right)⟩)
+                let split := Bool::and_true_split(none);
+                Bool::and_true_iff.mpr(⟨yes(_, _, h.left, split.left), no(_, _, h.right, split.right)⟩)
             },
             block(_, _, _, _, _) with (first, then) => λ x y h none => {
-                let split := Bool::and_true_split(_, _, none);
-                Bool::and_true_iff(_, _).mpr(⟨first(_, _, h.left, split.left), then(_, _, h.right, split.right)⟩)
+                let split := Bool::and_true_split(none);
+                Bool::and_true_iff.mpr(⟨first(_, _, h.left, split.left), then(_, _, h.right, split.right)⟩)
             },
             repeat(_, _, _, _, _) with (body) => λ x y h none => {
-                let split := Bool::and_true_split(_, _, none);
-                let round := Bool::and_true_split(_, _, split.left);
+                let split := Bool::and_true_split(none);
+                let round := Bool::and_true_split(split.left);
                 let dear := same_sound(_, _, round.left);
                 let cheap := h.left.left;
                 have cheap: x.fst.once = 0 := by omega;
-                Bool::and_true_iff(_, _).mpr(⟨
-                    Bool::and_true_iff(_, _).mpr(⟨
+                Bool::and_true_iff.mpr(⟨
+                    Bool::and_true_iff.mpr(⟨
                         { rw(cheap); Refl() },
                         body(_, _, h.left.right, round.right),
                     ⟩),
@@ -301,20 +301,20 @@ namespace Native {
             jump(_, _, _, _, _) => λ x none K m => Refl(),
             set(_, _, _, _, _) with (rest) => rest,
             branch(outs, ts, _, a, b) with (yes, no) => λ x none K m => {
-                let split := Bool::and_true_split(_, _, none);
+                let split := Bool::and_true_split(none);
                 let one := yes(x.fst, split.left, _, m);
                 let two := no(x.snd, split.right, K, others(outs, ts, a)(_, m));
                 both_nothing(_, _, one, two)
             },
             block(outs, ts, us, a, b) with (first, then) => λ x none K m => {
-                let split := Bool::and_true_split(_, _, none);
+                let split := Bool::and_true_split(none);
                 let one := first(x.fst, split.left, _, m);
                 let two := then(x.snd, split.right, K, others(_, _, a)(_, m));
                 both_nothing(_, _, one, two)
             },
             repeat(outs, ts, us, _, b) with (body) => λ x none K m => {
-                let split := Bool::and_true_split(_, _, none);
-                let round := Bool::and_true_split(_, _, split.left);
+                let split := Bool::and_true_split(none);
+                let round := Bool::and_true_split(split.left);
                 let once := same_sound(_, _, round.left);
                 match m {
                     rounds(most, _, m) =>

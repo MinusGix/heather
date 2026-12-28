@@ -100,7 +100,7 @@ namespace Native {
             holds: λ _ _ => ⟨(by omega: 0 <= n.to_nat()), λ _ i some => ⟨
                 λ below => {
                     let some := is_below(some);
-                    let next := next_number(i, n, some, is_below(Bool::and_true_split(_, _, below).left));
+                    let next := next_number(i, n, some, is_below(Bool::and_true_split(below).left));
                     have step: i.to_nat() - 2 + 2 = i.to_nat() := after_two(i, some);
                     ⟨λ _ => ⟨Nat::div_mono(_, sub_le(_, _)), λ _ j inside => ⟨λ room => crossing_goes_on(i, j, n, step, some, is_below(inside), is_below(room)), λ _ _ => next⟩⟩, λ _ => next⟩
                 },

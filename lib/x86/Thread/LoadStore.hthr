@@ -70,7 +70,7 @@ theorem each_map<A, B>(f: A → B, P: B → Sort, xs: List<A>, h: Each(λ x => P
 }
 
 namespace Linear {
-    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::to_nat_inj(a, b, same_sound(_, _, h)) }
+    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::to_nat_inj(same_sound(_, _, h)) }
 
     theorem same_self(a: Linear): beq(a, a) { self_nat(BitVec::to_nat(a)) }
 }
@@ -92,7 +92,7 @@ namespace Stored {
     }
 
     theorem lane_up({ w: ℕ }, v: Bits(w), k, i: ℕ): (v >>(8 * k)).lane(8, i) = v.lane(8, k + i) {
-        BitVec::ext_bit_at(8, _, _, λ b h => Bits::lane_bit(v >>(8 * k), i, b, h).trans(Bits::shr_bit(v, 8 * k, 8 * i + b).trans(map_eq(λ (x: ℕ) => v.bit_at(x), _, _, byte_up(k, i, b)).trans(Bits::lane_bit(v, k + i, b, h).symm))))
+        BitVec::ext_bit_at(λ b h => Bits::lane_bit(v >>(8 * k), i, b, h).trans(Bits::shr_bit(v, 8 * k, 8 * i + b).trans(map_eq(λ (x: ℕ) => v.bit_at(x), _, _, byte_up(k, i, b)).trans(Bits::lane_bit(v, k + i, b, h).symm))))
     }
 
     // Each byte of the list `s` is the byte that `want` has at its address.

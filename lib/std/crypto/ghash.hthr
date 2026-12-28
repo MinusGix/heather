@@ -33,7 +33,7 @@ namespace Gcm {
 
     // Down and up again only loses the lowest bit, which `up(r)` is.
     theorem down_up(v: BitVec(128)): Poly2::when(v.bit_at(0), BitVec::one) ⊕ v.shift_right_one().shift_left_one() = v {
-        BitVec::ext_bit_at(128, _, _, λ i h => {
+        BitVec::ext_bit_at(λ i h => {
             let lowest := Poly2::bit_of_when_one(v.bit_at(0), i, h);
             let others := Poly2::bit_shifted(v.shift_right_one(), i, h);
             BitVec::bit_at_bxor(128, _, _, i).trans(eq_congr(cong_fn(Bool::xor, lowest), others).trans(match i {
@@ -190,7 +190,7 @@ namespace Gcm {
 
     theorem carryless_is(a, b: BitVec(64)): carryless(a, b) = product(wide(a), wide(b)) {
         have fits: Poly2::reduce(modulus, a) = wide(a) :=
-            BitVec::ext_bit_at(128, _, _, λ i h => Poly2::bit_reduced(modulus, a, le_of_leb(64, 128, Refl()), i, h).trans(BitVec::bit_at_resize(a, 128, i, h).symm));
+            BitVec::ext_bit_at(λ i h => Poly2::bit_reduced(modulus, a, le_of_leb(64, 128, Refl()), i, h).trans(BitVec::bit_at_resize(a, 128, i, h).symm));
         have longer: Poly2::times(modulus, wide(a), b) = product(wide(a), wide(b)) :=
             Poly2::times_same(modulus, wide(a), b, wide(b), λ i => Poly2::bit_resized(128, b, le_of_leb(64, 128, Refl()), i));
         Poly2::reduce_same(modulus, _).symm.trans(Poly2::reduce_product(128, modulus, a, b, le_refl(128)).trans(cong_fn(λ u => Poly2::times(modulus, u, b), fits).trans(longer)))
@@ -246,7 +246,7 @@ namespace Gcm {
         { a: BitVec(128) }, { low, high: BitVec(64) },
         h: Halves(a, low, high),
     ): a = wide(low) ⊕ product(x64, wide(high)) {
-        BitVec::ext_bit_at(128, _, _, λ i there => Eq::trans(BitVec::bit_at_bxor(128, _, _, i), Eq::trans(eq_congr(cong_fn(Bool::xor, wide_bit(low, i)), above(high, i, there)), if far: 64 <= i {
+        BitVec::ext_bit_at(λ i there => Eq::trans(BitVec::bit_at_bxor(128, _, _, i), Eq::trans(eq_congr(cong_fn(Bool::xor, wide_bit(low, i)), above(high, i, there)), if far: 64 <= i {
             Eq::trans(eq_congr(cong_fn(Bool::xor, BitVec::bit_at_ge(64, low, i, far)), wide_bit(high, _)), Eq::trans(h.upper(sub(i, 64), by omega).symm, cong_fn(a.bit_at(), by omega)))
         } else {
             Eq::trans(Bool::xor_false_r(_), h.lower(i, by omega))
@@ -274,8 +274,8 @@ namespace Gcm {
         { a: BitVec(128) }, { low, high: BitVec(64) },
         h: Halves(a, low, high),
     ): (half(a, 0) = low) ∧ (half(a, 1) = high) {
-        ⟨BitVec::ext_bit_at(64, _, _, λ i below => BitVec::bit_at_bits_from(128, 64, a, 0, i, below).trans(h.lower(i, below))),
-            BitVec::ext_bit_at(64, _, _, λ i below => BitVec::bit_at_bits_from(128, 64, a, 64, i, below).trans(h.upper(i, below)))⟩
+        ⟨BitVec::ext_bit_at(λ i below => BitVec::bit_at_bits_from(128, 64, a, 0, i, below).trans(h.lower(i, below))),
+            BitVec::ext_bit_at(λ i below => BitVec::bit_at_bits_from(128, 64, a, 64, i, below).trans(h.upper(i, below)))⟩
     }
 
     // # Without a remainder

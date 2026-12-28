@@ -37,13 +37,13 @@ namespace Poly2 {
     // # Adding
 
     theorem add_zero({ w: ℕ }, a: BitVec(w)): a ⊕ 0 = a {
-        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_of_nat_zero(w, i)).trans(Bool::xor_false_r(_))))
+        BitVec::ext_bit_at(λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_of_nat_zero(w, i)).trans(Bool::xor_false_r(_))))
     }
 
     theorem zero_add({ w: ℕ }, a: BitVec(w)): 0 ⊕ a = a { BitVec::bxor_comm(w, 0, a).trans(add_zero(a)) }
 
     theorem add_self({ w: ℕ }, a: BitVec(w)): a ⊕ a = 0 {
-        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_of_nat_zero(w, i).symm)))
+        BitVec::ext_bit_at(λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_of_nat_zero(w, i).symm)))
     }
 
     // The proofs add a term that may be 0, instead of asking whether to add it.
@@ -103,7 +103,7 @@ namespace Poly2 {
     }) { BitVec::bit_at_tabulate(w, _, i, h) }
 
     theorem shift_add({ w: ℕ }, u, v: BitVec(w)): (u ⊕ v).shift_left_one() = u.shift_left_one() ⊕ v.shift_left_one() {
-        BitVec::ext_bit_at(w, _, _, λ i h => {
+        BitVec::ext_bit_at(λ i h => {
             have bits: (u ⊕ v).shift_left_one().bit_at(i) = u.shift_left_one().bit_at(i).xor(v.shift_left_one().bit_at(i)) := {
                 rw(bit_shifted(u ⊕ v, i, h), bit_shifted(u, i, h), bit_shifted(v, i, h));
                 match i {
@@ -116,7 +116,7 @@ namespace Poly2 {
     }
 
     theorem shift_zero({ w: ℕ }): BitVec::shift_left_one((0: BitVec(w))) = 0 {
-        BitVec::ext_bit_at(w, _, _, λ i h => bit_shifted(_, i, h).trans(match i {
+        BitVec::ext_bit_at(λ i h => bit_shifted(_, i, h).trans(match i {
             0 => Refl(),
             k + 1 => BitVec::bit_at_of_nat_zero(w, k),
         }).trans(BitVec::bit_at_of_nat_zero(w, i).symm))
@@ -266,7 +266,7 @@ namespace Poly2 {
     }
 
     theorem reduce_same({ w: ℕ }, low, b: BitVec(w)): reduce(low, b) = b {
-        BitVec::ext_bit_at(w, _, _, λ i h => bit_reduced(low, b, le_refl(w), i, h))
+        BitVec::ext_bit_at(λ i h => bit_reduced(low, b, le_refl(w), i, h))
     }
 
     // # The whole product, and its remainder

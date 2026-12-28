@@ -15,7 +15,7 @@ namespace BvDecide {
         h: WordIs(value, n, x, w),
         g: WordIs(value, n, y, w),
     ): x = y {
-        BitVec::ext_bit_at(n, x, y, λ i p => h(i, p).trans(g(i, p).symm))
+        BitVec::ext_bit_at(λ i p => h(i, p).trans(g(i, p).symm))
     }
 
     theorem one_bit(value: ℕ → ℕ → Bool, a, b: Bool, w: Wire, h: BitIs(value, a, w), g: BitIs(value, b, w)): a = b {
@@ -121,7 +121,7 @@ namespace BvDecide {
         turn: (a, b: Bool) → f(a, b) = f(b, a),
         x, y: BitVec(n),
     ): BitVec::zip_with(f, x, y) = BitVec::zip_with(f, y, x) {
-        BitVec::ext_bit_at(n, BitVec::zip_with(f, x, y), BitVec::zip_with(f, y, x), λ i p => BitVec::bit_at_zip(n, f, x, y, i, p).trans(turn(x.bit_at(i), y.bit_at(i)).trans(BitVec::bit_at_zip(n, f, y, x, i, p).symm)))
+        BitVec::ext_bit_at(λ i p => BitVec::bit_at_zip(n, f, x, y, i, p).trans(turn(x.bit_at(i), y.bit_at(i)).trans(BitVec::bit_at_zip(n, f, y, x, i, p).symm)))
     }
 
     theorem turn_and(a, b: Bool): (a && b) = (b && a) { Bool::and_comm(a, b) }

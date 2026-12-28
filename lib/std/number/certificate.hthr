@@ -114,14 +114,14 @@ theorem Prime::by_reason(
     { n, a: ℕ }, { primes: List<ℕ> },
     reason: Prime::reason(known, n, a, primes),
 ): Prime(n) {
-    let ⟨four, each⟩ := Bool::and_true_iff(_, _).mp(reason);
-    let ⟨three, round⟩ := Bool::and_true_iff(_, _).mp(four);
-    let ⟨two, enough⟩ := Bool::and_true_iff(_, _).mp(three);
-    let ⟨large, part⟩ := Bool::and_true_iff(_, _).mp(two);
+    let ⟨four, each⟩ := Bool::and_true_iff.mp(reason);
+    let ⟨three, round⟩ := Bool::and_true_iff.mp(four);
+    let ⟨two, enough⟩ := Bool::and_true_iff.mp(three);
+    let ⟨large, part⟩ := Bool::and_true_iff.mp(two);
     have every: (∀ q ∈ primes, Prime(q) ∧ Coprime(Semiring::fast_pow((↑a: Mod(n)), (n - 1) / q).remainder() - 1, n)) := λ q here => {
-        let ⟨prime, apart⟩ := Bool::and_true_iff(_, _).mp(List::all_iff.mp(each)(q, here));
+        let ⟨prime, apart⟩ := Bool::and_true_iff.mp(List::all_iff.mp(each)(q, here));
         ⟨
-            match Bool::or_true_iff(_, _).mp(prime) {
+            match Bool::or_true_iff.mp(prime) {
                 Inl(before) => all(q, before),
                 Inr(small) => Prime::by_test(small),
             },
@@ -152,8 +152,8 @@ theorem Prime::by_reasons(
     match steps generalizing (p) {
         [] => impossible_ft(here),
         [step, ..rest] with (ih) => {
-            let ⟨before, reason⟩ := Bool::and_true_iff(_, _).mp(h);
-            match Bool::or_true_iff(_, _).mp(here) {
+            let ⟨before, reason⟩ := Bool::and_true_iff.mp(h);
+            match Bool::or_true_iff.mp(here) {
                 Inl(first) => {
                     rw(-Condition::yes(Nat::eq_decide, first));
                     Prime::by_reason(λ q earlier => ih(before, q, earlier), reason)
@@ -167,7 +167,7 @@ theorem Prime::by_reasons(
 fn Prime::certified(steps: List<ℕ × ℕ × List<ℕ>>, n: ℕ) → Bool { Prime::reasons(steps) && Prime::listed(steps, n) }
 
 theorem Prime::by_certificate({ n: ℕ }, steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::certified(steps, n)): Prime(n) {
-    let ⟨right, here⟩ := Bool::and_true_iff(_, _).mp(h);
+    let ⟨right, here⟩ := Bool::and_true_iff.mp(h);
     Prime::by_reasons(steps, right, n, here)
 }
 

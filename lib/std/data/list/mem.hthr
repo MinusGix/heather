@@ -168,7 +168,7 @@ namespace List {
         match xs {
             [] => ⟨λ _ => List::each_nil, λ _ => Refl()⟩,
             [_, .._] with (ih) =>
-                Bool::and_true_iff(_, _).trans(iff_and_congr(Iff::refl, ih)).trans(List::each_cons.symm),
+                Bool::and_true_iff(a := _, b := _).trans(iff_and_congr(Iff::refl, ih)).trans(List::each_cons.symm),
         }
     }
 
@@ -176,7 +176,7 @@ namespace List {
         match xs {
             [] => by ground,
             [_, .._] with (ih) => ⟨
-                λ h => match Bool::or_true_iff(_, _).mp(h) {
+                λ h => match Bool::or_true_iff.mp(h) {
                     Inl(h) => ⟨_, Inl(Refl()), h⟩,
                     Inr(h) => match ih.mp(h) {
                         ⟨x, m, h⟩ => ⟨x, Inr(m), h⟩,

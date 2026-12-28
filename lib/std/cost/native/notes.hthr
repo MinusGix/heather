@@ -188,7 +188,7 @@ namespace Native {
                 literal(_) => λ no => impossible_ft(no),
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(x, y) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), g(y, both.right));
                     Refl()
                 },
@@ -200,7 +200,7 @@ namespace Native {
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(x, y) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), g(y, both.right));
                     Refl()
                 },
@@ -212,7 +212,7 @@ namespace Native {
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
                 over_top(x, k) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), same_sound(j, k, both.right));
                     Refl()
                 },
@@ -460,8 +460,8 @@ namespace Native {
     fn same_step(x, y: Step) → Bool { same(x.from, y.from) && same(x.far, y.far) && same_end(x.end, y.end) }
 
     theorem same_step_is(x, y: Step, h: same_step(x, y)): x = y {
-        let ⟨both, end⟩ := Bool::and_true_split(_, _, h);
-        let ⟨from, far⟩ := Bool::and_true_split(_, _, both);
+        let ⟨both, end⟩ := Bool::and_true_split(h);
+        let ⟨from, far⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Step::mk(a, b, c), Step::mk(d, e, f)) => {
                 have from: a = d := same_sound(_, _, from);
@@ -476,7 +476,7 @@ namespace Native {
     fn same_two(x, y: ℕ × ℕ) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
 
     theorem same_two_is(x, y: ℕ × ℕ, h: same_two(x, y)): x = y {
-        let both := Bool::and_true_split(_, _, h);
+        let both := Bool::and_true_split(h);
         both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
     }
 
@@ -485,8 +485,8 @@ namespace Native {
     }
 
     theorem same_difference_is(x, y: Difference, h: same_difference(x, y)): x = y {
-        let ⟨both, bits⟩ := Bool::and_true_split(_, _, h);
-        let ⟨whole, less⟩ := Bool::and_true_split(_, _, both);
+        let ⟨both, bits⟩ := Bool::and_true_split(h);
+        let ⟨whole, less⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Difference::mk(a, b, c), Difference::mk(d, e, f)) => {
                 have whole: a = d := same_sound(_, _, whole);

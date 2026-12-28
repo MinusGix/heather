@@ -73,7 +73,7 @@ theorem letters_plain(t: Text, plain: t.cut() = None): letters(t) = Regex::byte_
             if newline: c = Text::newline() {
                 by ground(plain, newline)
             } else {
-                have other: ¬(c.to_nat() = 10) := λ same => newline(BitVec::to_nat_inj(c, Text::newline(), same));
+                have other: ¬(c.to_nat() = 10) := λ same => newline(BitVec::to_nat_inj(same));
                 match open: Text::cut(rest) {
                     None => by ground(ih(open), other, letters, Regex::byte_codes),
                     Some(_) => by ground(plain, newline),
@@ -190,7 +190,7 @@ theorem reads_next<S>(
     have place := p.place;
     rw(Dfa::search);
     if newline: c.to_nat() = 10 {
-        have newline: c = 10 := BitVec::to_nat_inj(c, 10, newline);
+        have newline: c = 10 := BitVec::to_nat_inj(newline);
         have ran: d.run(Regex::byte_codes(p.line)) = d.accept(q) := cong_fn(d.accept, state.symm);
         have line := wanted_line(d, p.line, after, p.plain);
         rw(newline) in whole;
@@ -269,7 +269,7 @@ theorem row_is_none<S>(
     have wide := right.wide;
     let ⟨i, there, place, _⟩ := here;
     match i {
-        0 => ⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(row, 0, by omega)⟩,
+        0 => ⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(by omega)⟩,
         j + 1 => ⟨
             λ zero => {
                 have none: row.to_nat() = 0 := cong_fn(λ r => r.to_nat(), zero);
@@ -358,7 +358,7 @@ theorem walk_ends<S>(
         } else {
             {
                 have within := so_far.inside;
-                Inr(BitVec::to_nat_inj(_, _, by omega))
+                Inr(BitVec::to_nat_inj(by omega))
             }
         }
     }⟩;
@@ -732,7 +732,7 @@ theorem next_line<S>(
         next
     } else {
         have some: 0 < find_line(t.class, t.next, start, xs, n, from, fits).to_nat() - from.to_nat() := {
-            if same: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() = from.to_nat() { false_elim(none(BitVec::to_nat_inj(_, _, same))) } else { by omega }
+            if same: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() = from.to_nat() { false_elim(none(BitVec::to_nat_inj(same))) } else { by omega }
         };
         found_there(xs, n, from, _, fits, inside, next.found(some), there)
     }

@@ -105,7 +105,7 @@ theorem below_words(n: u64): n.to_nat() < pow(2, 64) { by omega }
 
 theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.to_nat() + b.to_nat() { by omega }
 
-theorem is_zero(n: u64, none: n.to_nat() = 0): n = 0 { BitVec::to_nat_inj(_, _, none) }
+theorem is_zero(n: u64, none: n.to_nat() = 0): n = 0 { BitVec::to_nat_inj(none) }
 
 theorem sum_none(a, b: u64, none: a.to_nat() + b.to_nat() = 0): a = 0 ∧ b = 0 {
     ⟨is_zero(a, by omega), is_zero(b, by omega)⟩

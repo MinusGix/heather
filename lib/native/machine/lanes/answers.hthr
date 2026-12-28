@@ -36,7 +36,7 @@ namespace Native::Spread {
         hi, lo: Bits(128), w, j: ℕ,
         inside: w * j + w <= 128,
     ): Bits::lane(hi.append(lo), w, j) = lo.lane(w, j) {
-        BitVec::ext_bit_at(w, _, _, λ b less => Lanes::lane_bit(hi.append(lo), w, j, b, less).trans(Bits::append_low(hi, lo, w * j + b, by omega).trans(Lanes::lane_bit(lo, w, j, b, less).symm)))
+        BitVec::ext_bit_at(λ b less => Lanes::lane_bit(hi.append(lo), w, j, b, less).trans(Bits::append_low(hi, lo, w * j + b, by omega).trans(Lanes::lane_bit(lo, w, j, b, less).symm)))
     }
 
     theorem high_piece(
@@ -44,7 +44,7 @@ namespace Native::Spread {
         at_: w * i = 128 + w * j,
         inside: w * j + w <= 128,
     ): Bits::lane(hi.append(lo), w, i) = hi.lane(w, j) {
-        BitVec::ext_bit_at(w, _, _, λ b less => Eq::trans(Lanes::lane_bit(hi.append(lo), w, i, b, less), cong_fn(Bits::bit(hi.append(lo)), (by omega: w * i + b = 128 + (w * j + b))).trans(Bits::append_high(hi, lo, w * j + b, by omega, by omega).trans(Lanes::lane_bit(hi, w, j, b, less).symm))))
+        BitVec::ext_bit_at(λ b less => Eq::trans(Lanes::lane_bit(hi.append(lo), w, i, b, less), cong_fn(Bits::bit(hi.append(lo)), (by omega: w * i + b = 128 + (w * j + b))).trans(Bits::append_high(hi, lo, w * j + b, by omega, by omega).trans(Lanes::lane_bit(hi, w, j, b, less).symm))))
     }
 
     // What is left of a lane of the two registers, seen as one after the other.
@@ -310,7 +310,7 @@ namespace Native::Spread {
         w: Width,
         all: n <= mul(q, 16),
     ): low_part(w, v) = x.bits() {
-        BitVec::ext_bit_at(bits(w), _, _, λ i less => {
+        BitVec::ext_bit_at(λ i less => {
             have small: i < 64 := lt_of_lt_of_le(i, bits(w), 64, less, no_more_than(w));
             Eq::trans(low_bit(w, v, i, less), Eq::trans(
                 match lt_or_ge(i, mul(q, 16)) {

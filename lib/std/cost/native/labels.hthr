@@ -361,7 +361,7 @@ namespace Native {
         h: Fact(leaving(args, e), x),
         is: in_scope(ts.size, x),
     ): Fact(seen(args, e), x) {
-        let both := Bool::and_true_split(_, _, is);
+        let both := Bool::and_true_split(is);
         ⟨⟨le_of_leb(_, _, both.left), le_of_leb(_, _, both.right)⟩, h.right⟩
     }
 

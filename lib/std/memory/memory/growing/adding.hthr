@@ -571,7 +571,7 @@ theorem held_aligned(
     rw(held.end) in m;
     have q: (long >> 9).to_nat() = long.to_nat() / 512 := by omega;
     have p: ((long >> 9) << 9).to_nat() = (long >> 9).to_nat() * 512 := by omega;
-    BitVec::to_nat_inj(_, _, by omega)
+    BitVec::to_nat_inj(by omega)
 }
 
 theorem Growing::add_pages_right(
@@ -812,7 +812,7 @@ theorem size_round_right(
                     Inl(ref1) => Inl(ref1),
                     Inr(inv) => Inr(λ least_fits => {
                         have ⟨c0, c1, c2, c3, _⟩ := inv(least_fits);
-                        have eq_s: size = least := BitVec::to_nat_inj(size, least, by omega);
+                        have eq_s: size = least := BitVec::to_nat_inj(by omega);
                         ⟨c0, c1, c2, c3, Inl(eq_s)⟩
                     }),
                 };

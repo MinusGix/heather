@@ -140,7 +140,7 @@ namespace Native {
         wide: w = 8 * n,
         h: ∀ j < n, m(la.add(BitVec::of_nat(j))) = Bits::lane(x, 8, j),
     ): m.word(w, n, la) = x {
-        BitVec::ext_bit_at(w, _, _, λ i g => {
+        BitVec::ext_bit_at(λ i g => {
             let c := in_byte(i);
             have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ (k: ℕ) => k < w, c.is, g);
             have inside: c.byte < n :=
@@ -209,7 +209,7 @@ namespace Native {
                     let b := both_true(_, _, h);
                     let more := ih(ys, b.snd);
                     PartOf::mk(one_more_fits(_, _, more.fits), λ i g => match i {
-                        0 => BitVec::to_nat_inj(x, y, same_sound(_, _, b.fst)),
+                        0 => BitVec::to_nat_inj(same_sound(_, _, b.fst)),
                         i + 1 => more.same_(i, less_before(i, xs.len(), g)),
                     })
                 },

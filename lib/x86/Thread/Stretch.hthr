@@ -60,8 +60,8 @@ namespace Rights {
         match gone {
             None => h,
             Some(r) => match h {
-                Inl(reads) => Inl(Bool::and_true_split(_, _, reads).left),
-                Inr(writes) => Inr(Bool::and_true_split(_, _, writes).left),
+                Inl(reads) => Inl(Bool::and_true_split(reads).left),
+                Inr(writes) => Inr(Bool::and_true_split(writes).left),
             },
         }
     }
@@ -72,7 +72,7 @@ namespace Rights {
     ): own.writes(la) {
         match gone {
             None => h,
-            Some(r) => Bool::and_true_split(_, _, h).left,
+            Some(r) => Bool::and_true_split(h).left,
         }
     }
 
@@ -142,7 +142,7 @@ namespace Label {
     theorem leaves_is({ n: ℕ }, { j: Fin(n) }, { l: Label(n) }, h: leaves(j, l)): LeavesUser(j, l) {
         match l {
             processor(k, e) => {
-                let ⟨same, event⟩ := Bool::and_true_split(_, _, h);
+                let ⟨same, event⟩ := Bool::and_true_split(h);
                 let it := leaves_event(event);
                 (it.fst, (map_eq(λ (k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)).trans(map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
             },
@@ -294,7 +294,7 @@ namespace BetweenCalls {
         match is: beq(s, Succ(t)) {
             true => Inl(same_nat(_, _, is)),
             false => {
-                let ⟨still, no⟩ := Bool::and_true_split(_, _, h);
+                let ⟨still, no⟩ := Bool::and_true_split(h);
                 Inr(⟨still, Bool::not_true_split(_, no)⟩)
             },
         }

@@ -67,7 +67,7 @@ namespace Pair<A: Compare, B: Compare> {
             bit: eq_bit(p, q),
             reflects: ⟨
                 λ yes => {
-                    let ⟨ef, es⟩ := Bool::and_true_iff(_, _).mp(yes);
+                    let ⟨ef, es⟩ := Bool::and_true_iff.mp(yes);
                     Pair::ext(p, q, A.eq_decide(p.fst, q.fst).reflects.left(ef), B.eq_decide(p.snd, q.snd).reflects.left(es))
                 },
                 λ no e => {
@@ -75,7 +75,7 @@ namespace Pair<A: Compare, B: Compare> {
                         decide_bit_of(A.eq_decide(p.fst, q.fst), cong_fn(λ r => r.fst, e));
                     have es: B.eq_decide(p.snd, q.snd).bit :=
                         decide_bit_of(B.eq_decide(p.snd, q.snd), cong_fn(λ r => r.snd, e));
-                    impossible_tf(Bool::and_true_iff(_, _).mpr(⟨ef, es⟩).symm.trans(no))
+                    impossible_tf(Bool::and_true_iff.mpr(⟨ef, es⟩).symm.trans(no))
                 },
             ⟩,
         }

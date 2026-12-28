@@ -286,7 +286,7 @@ namespace Bytewise {
         ps: List<Piece>,
         h: Cover(place, la, n, ps),
     ): List::foldl(List::map(ps, m.part(w, la)), λ a b => a | b, bv(0, w)) = m.word(w, n, la) {
-        BitVec::ext_bit_at(w, _, m.word(w, n, la), λ i lt => {
+        BitVec::ext_bit_at(λ i lt => {
             let c := in_byte(i);
             have fits: Lt(8 * c.byte + c.bit, w) := eq_subst_r(λ (i: ℕ) => Lt(i, w), c.is, lt);
             have inside: Lt(c.byte, n) :=

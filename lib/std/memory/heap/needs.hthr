@@ -371,7 +371,7 @@ theorem nothing_open(
     { count: ℕ }, { live: Blocks }, { c: ℕ },
     no: NoOpen(count, live, c),
 ): free_of(count, live, c) = 0 {
-    sum_none(count, _, λ p low => match Bool::and_false_split(_, _, no(p, low)) {
+    sum_none(count, _, λ p low => match Bool::and_false_split(no(p, low)) {
         Inl(not) => place_no(live, c, p, not),
         Inr(none) => {
             have zero: places(live, c, p) = 0 := match zero_or_more(places(live, c, p)) {

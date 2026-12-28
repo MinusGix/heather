@@ -64,7 +64,7 @@ namespace Native::Spread {
     theorem ones_lane(n, w, j: ℕ, h: j < n / w):
         Bits::lane((BitVec::all_ones: Bits(n)), w, j) = BitVec::all_ones(n := w)
     {
-        BitVec::ext_bit_at(w, _, _, λ i less => Lanes::lane_bit((BitVec::all_ones: Bits(n)), w, j, i, less).trans(BitVec::bit_at_all_ones(n, w * j + i)(Lanes::fits(n, w, j, i, h, less)).trans(BitVec::bit_at_all_ones(w, i)(less).symm)))
+        BitVec::ext_bit_at(λ i less => Lanes::lane_bit((BitVec::all_ones: Bits(n)), w, j, i, less).trans(BitVec::bit_at_all_ones(n, w * j + i)(Lanes::fits(n, w, j, i, h, less)).trans(BitVec::bit_at_all_ones(w, i)(less).symm)))
     }
 
     // They come from comparing a register with itself.
@@ -162,7 +162,7 @@ namespace Native::Spread {
                 true => {
                     have low: low_part(Width::w32, v) = low_part(Width::w32, BitVec::of_nat(0)) :=
                         BitVec::eq_of_eq_bit(32, low_part(Width::w32, v), low_part(Width::w32, BitVec::of_nat(0)), g);
-                    have all: v = bv(0, 64) := BitVec::ext_bit_at(64, _, _, λ i less => Eq::trans(
+                    have all: v = bv(0, 64) := BitVec::ext_bit_at(λ i less => Eq::trans(
                         match lt_or_ge(i, 32) {
                             Inl(under) =>
                                 low_bit(Width::w32, v, i, under).symm.trans(cong_fn(λ (y: Bits(32)) => y.bit(i), low).trans(low_bit(Width::w32, BitVec::of_nat(0), i, under).trans(BitVec::bit_at_of_nat_zero(64, i)))),

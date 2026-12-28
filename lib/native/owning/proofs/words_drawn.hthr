@@ -13,7 +13,7 @@ namespace Native::Owning {
     }
 
     theorem low_digit(n, k: ℕ, x: BitVec(n)): BitVec::of_nat(x.to_nat() + k * bv_limit(n), n := n) = x {
-        BitVec::to_nat_inj(_, _, BitVec::to_nat_of_nat_mod(n, _).trans(one_digit(n, k, x).right))
+        BitVec::to_nat_inj(BitVec::to_nat_of_nat_mod(n, _).trans(one_digit(n, k, x).right))
     }
 
     theorem has_word(m, b: ℕ, h: m < b): 1 <= b { by omega }

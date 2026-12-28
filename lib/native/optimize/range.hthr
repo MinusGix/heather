@@ -220,7 +220,7 @@ namespace Native::Optimize {
     }
 
     theorem xor_as_or(n: ℕ, x, y: BitVec(n)): (x | y) & (x & y).complement() = x.bxor(y) {
-        BitVec::ext_bit_at(n, _, _, λ i h => {
+        BitVec::ext_bit_at(λ i h => {
             let a := BitVec::bit_at_band(n, x | y, (x & y).complement(), i);
             let b := BitVec::bit_at_bor(n, x, y, i);
             let c := BitVec::bit_at_complement(n, x & y, i, h);
@@ -405,7 +405,7 @@ namespace Native::Optimize {
 
     theorem not_zero(n: ℕ, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.to_nat() {
         let go: (y.to_nat() = 0 → Empty) :=
-            λ e => BitVec::ne_of_eq_bit(n, y, BitVec::zero, h)(BitVec::to_nat_inj(_, _, e.trans(BitVec::to_nat_zero(n).symm)));
+            λ e => BitVec::ne_of_eq_bit(n, y, BitVec::zero, h)(BitVec::to_nat_inj(e.trans(BitVec::to_nat_zero(n).symm)));
         by omega
     }
 

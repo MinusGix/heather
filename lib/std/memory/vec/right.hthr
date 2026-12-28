@@ -252,7 +252,7 @@ theorem VecAt::moved_new<M: Remembers>(
     have no_items: v.len.to_nat() = 0 := size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), empty));
     rw(copy_none(h1, v.start, b, v.len, no_items));
     if some: v.room != 0 {
-        false_elim(some(BitVec::to_nat_inj(_, _, none)))
+        false_elim(some(BitVec::to_nat_inj(none)))
     } else {
         have items: InBlock(bs.with (b.to_nat(), Some(f.found)), b.to_nat(), 4, xs) := InBlock::mk(
             f.found,
@@ -468,7 +468,7 @@ theorem Lies::see<M: Remembers, R>(
             0 => {
                 have none: xs = [] := items;
                 have zero: v.len = 0 :=
-                    BitVec::to_nat_inj(_, _, size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), none)));
+                    BitVec::to_nat_inj(size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), none)));
                 rw(VecAt::see, zero, none);
                 M.nothing(h, v.start, R, f)
             },

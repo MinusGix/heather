@@ -223,15 +223,15 @@ namespace Marked {
                         by ground(ends, ends)
                     },
                 },
-                λ h => match Bool::or_true_iff(_, _).mp(h) {
+                λ h => match Bool::or_true_iff.mp(h) {
                     Inl(ends) => Inr(g.mpr(ends)),
                     Inr(both) => {
-                        have ⟨ends, stays⟩ := Bool::and_true_iff(_, _).mp(both);
+                        have ⟨ends, stays⟩ := Bool::and_true_iff.mp(both);
                         Inl(⟨a, f.mpr(ends), stays_iff(q.pattern(), a).mpr(stays)⟩)
                     },
                 },
             ⟩,
-            Alt(_, _) with (f, g) => iff_or_congr(f, g).trans(Bool::or_true_iff(_, _).symm),
+            Alt(_, _) with (f, g) => iff_or_congr(f, g).trans(Bool::or_true_iff(a := _, b := _).symm),
             Star(p) with (f) => ⟨
                 λ ⟨m, x, y⟩ => {
                     have same :=
@@ -296,8 +296,8 @@ namespace Marked {
             }⟩,
             Letter(lo, hi, _) => λ enters b => ⟨
                 λ ⟨marked, same⟩ => {
-                    have ⟨both, high⟩ := Bool::and_true_iff(_, _).mp(marked);
-                    have ⟨can, low⟩ := Bool::and_true_iff(_, _).mp(both);
+                    have ⟨both, high⟩ := Bool::and_true_iff.mp(marked);
+                    have ⟨can, low⟩ := Bool::and_true_iff.mp(both);
                     rw(same);
                     have less: rest.len() < Succ(rest.len()) := by omega;
                     ⟨less, Inr(⟨can, [c], ⟨Refl(), Refl()⟩, c, Refl(), by ground(low), by ground(high)⟩)⟩
@@ -335,10 +335,10 @@ namespace Marked {
                             have ⟨before, y⟩ := g(on, b).mp(y);
                             ⟨before, match y {
                                 Inl(from) => Inl(Inr(from)),
-                                Inr(⟨can, goes⟩) => match Bool::or_true_iff(_, _).mp(can) {
+                                Inr(⟨can, goes⟩) => match Bool::or_true_iff.mp(can) {
                                     Inl(ends) => Inl(Inl(⟨a, p.ends_iff(a).mpr(ends), goes⟩)),
                                     Inr(both) => {
-                                        have ⟨can, stays⟩ := Bool::and_true_iff(_, _).mp(both);
+                                        have ⟨can, stays⟩ := Bool::and_true_iff.mp(both);
                                         Inr(⟨can, a, stays_iff(p.pattern(), a).mpr(stays), goes⟩)
                                     },
                                 },
@@ -353,7 +353,7 @@ namespace Marked {
                                 Inl(same) => {
                                     rw(same) in x;
                                     rw(same) in y;
-                                    first(Bool::or_true_iff(_, _).mpr(Inl(p.ends_iff(a).mp(x))), y)
+                                    first(Bool::or_true_iff.mpr(Inl(p.ends_iff(a).mp(x))), y)
                                 },
                                 Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inl(x)⟩), { rw(same_q); y }⟩),
                             },
@@ -363,7 +363,7 @@ namespace Marked {
                                     rw(same) in x;
                                     rw(same) in y;
                                     have stays := stays_iff(p.pattern(), a).mp(x);
-                                    first(Bool::or_true_iff(_, _).mpr(Inr(Bool::and_true_iff(_, _).mpr(⟨can, stays⟩))), y)
+                                    first(Bool::or_true_iff.mpr(Inr(Bool::and_true_iff.mpr(⟨can, stays⟩))), y)
                                 },
                                 Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inr(⟨can, x⟩)⟩), { rw(same_q); y }⟩),
                             },
@@ -403,7 +403,7 @@ namespace Marked {
                                     let ⟨n, run⟩ := y;
                                     ⟨Succ(n), m, goes, run⟩
                                 };
-                                match Bool::or_true_iff(_, _).mp(can) {
+                                match Bool::or_true_iff.mp(can) {
                                     Inl(can) => Inr(⟨can, whole⟩),
                                     Inr(ends) => Inl(⟨a, p.ends_iff(a).mpr(ends), whole⟩),
                                 }
@@ -421,11 +421,11 @@ namespace Marked {
                                 Inl(same) => {
                                     rw(same) in x;
                                     rw(same) in y;
-                                    first(Bool::or_true_iff(_, _).mpr(Inr(p.ends_iff(a).mp(x))), y)
+                                    first(Bool::or_true_iff.mpr(Inr(p.ends_iff(a).mp(x))), y)
                                 },
                                 Inr(later) => ⟨m, f(_, m).mpr(⟨later, Inl(x)⟩), { rw(same_p); y }⟩,
                             },
-                            Inr(⟨can, y⟩) => first(Bool::or_true_iff(_, _).mpr(Inl(can)), y),
+                            Inr(⟨can, y⟩) => first(Bool::or_true_iff.mpr(Inl(can)), y),
                         }
                     },
                 ⟩
@@ -698,7 +698,7 @@ namespace Marked {
         Marks::at(a.side(), t).done(a.letter()) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a)
     {
         rw(Marks::done_is);
-        Bool::or_true_iff(_, _).trans(iff_or_congr(t.ends_iff(a).symm, stays_iff(t.pattern(), a).symm))
+        Bool::or_true_iff(a := _, b := _).trans(iff_or_congr(t.ends_iff(a).symm, stays_iff(t.pattern(), a).symm))
     }
 
     // What a match can still do: go on from a mark, or begin here, or begin later.

@@ -109,7 +109,7 @@ theorem same_word(
 }
 
 theorem only_next(i, j, count: u64, low: i < count, before: j < i + 1, late: i.to_nat() <= j.to_nat()): i = j {
-    BitVec::to_nat_inj(i, j, by omega)
+    BitVec::to_nat_inj(by omega)
 }
 
 // What the loop knows before it looks at word `i`.

@@ -70,7 +70,7 @@ namespace Lanes {
     theorem all({ n: ℕ }, w, k: ℕ, whole: w * k = n, old, x: Bits(n)):
         setLanes(old, List::map(List::range(k), λ i => (i, x.lane(w, i)))) = x
     {
-        BitVec::ext_bit_at(n, _, x, λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ (t: ℕ) => Lt(i, w * t), from_zero(k), eq_subst_r(λ (t: ℕ) => Lt(i, t), whole, h)), h))
+        BitVec::ext_bit_at(λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ (t: ℕ) => Lt(i, w * t), from_zero(k), eq_subst_r(λ (t: ℕ) => Lt(i, t), whole, h)), h))
     }
 
     // The lanes of a vector register make up the register.

@@ -474,11 +474,11 @@ namespace Native {
         { P: Apart → Sort }, { x: Apart }, { xs: List<Apart> },
         all: All(P, Some([x, ..xs])),
     ): All(P, Some(xs)) {
-        λ y is => all(y, Bool::or_true_iff(_, _).mpr(Inr(is)))
+        λ y is => all(y, Bool::or_true_iff.mpr(Inr(is)))
     }
 
     theorem in_front({ P: Apart → Sort }, { x: Apart }, { xs: List<Apart> }, all: All(P, Some([x, ..xs]))): P(x) {
-        all(x, Bool::or_true_iff(_, _).mpr(Inl(same_fact_self(x))))
+        all(x, Bool::or_true_iff.mpr(Inl(same_fact_self(x))))
     }
 
     theorem first_top_is(most: ℕ → Option<Top>, n: ℕ, xs: List<Apart>, t: Top):
@@ -489,11 +489,11 @@ namespace Native {
             [x, ..xs] with (ih) => λ h => match either_top_is(_, _, t, h) {
                 Inl(here) => {
                     let ⟨is, top⟩ := if_some_is(_, _, t, here);
-                    ⟨x, ⟨Bool::or_true_iff(_, _).mpr(Inl(same_fact_self(x))), ⟨same_sound(_, _, is), top⟩⟩⟩
+                    ⟨x, ⟨Bool::or_true_iff.mpr(Inl(same_fact_self(x))), ⟨same_sound(_, _, is), top⟩⟩⟩
                 },
                 Inr(later) => {
                     let ⟨y, ⟨among, rest⟩⟩ := ih(later);
-                    ⟨y, ⟨Bool::or_true_iff(_, _).mpr(Inr(among)), rest⟩⟩
+                    ⟨y, ⟨Bool::or_true_iff.mpr(Inr(among)), rest⟩⟩
                 },
             },
         }
@@ -552,10 +552,10 @@ namespace Native {
     ): All(Fact(seen(args, e)), Some(xs)) → enough(notes, xs, n, d) → d <= a.fst {
         match xs {
             [] => λ _ no => impossible_ft(no),
-            [x, ..xs] with (ih) => λ all is => match Bool::or_true_split(_, _, is) {
+            [x, ..xs] with (ih) => λ all is => match Bool::or_true_split(is) {
                 Inr(later) => ih(in_more(all), later),
                 Inl(here) => {
-                    let ⟨is_n, some⟩ := Bool::and_true_split(_, _, here);
+                    let ⟨is_n, some⟩ := Bool::and_true_split(here);
                     let ⟨i, ⟨known, large⟩⟩ := at_least_is(_, _, _, some);
                     let fact := in_front(all);
                     let ⟨low, there⟩ := held_there(e, x.low, fact.left.left);
@@ -592,8 +592,8 @@ namespace Native {
                 None => Option::none_ne_some(is),
                 Some(m) => {
                     let ⟨ok, top⟩ := if_some_is(_, _, t, is);
-                    let ⟨two, there⟩ := Bool::and_true_split(_, _, ok);
-                    let ⟨word, large⟩ := Bool::and_true_split(_, _, two);
+                    let ⟨two, there⟩ := Bool::and_true_split(ok);
+                    let ⟨word, large⟩ := Bool::and_true_split(two);
                     let left := Note::at_holds(e, h, n, b, at).links.minus(m, links);
                     let ⟨whole, at_whole⟩ := held_there(e, m.whole, left.inside);
                     let ⟨fits, rest⟩ := left.is(whole, at_whole);

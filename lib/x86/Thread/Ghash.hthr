@@ -39,7 +39,7 @@ import std::data::list::pointwise;
 namespace Ghash {
     // Two vectors are the same if their four words are.
     theorem same_words(x, y: Bits(128), same: ∀ j < 4, x.lane(32, j) = y.lane(32, j)): x = y {
-        BitVec::ext_bit_at(128, _, _, λ i h => {
+        BitVec::ext_bit_at(λ i h => {
             let j := std::num::nat::div(i, 32);
             let b := std::num::nat::mod(i, 32);
             have parts: mul(j, 32) + b = i := std::num::nat::div_mul_add_mod(i, 32);
@@ -52,7 +52,7 @@ namespace Ghash {
     }
 
     theorem half_is(x: Bits(128), i: ℕ): x.lane(64, i) = Gcm::half(x, i) {
-        BitVec::ext_bit_at(64, _, _, λ b h => Lanes::lane_bit(x, 64, i, b, h).trans(BitVec::bit_at_bits_from(128, 64, x, mul(64, i), b, h).symm))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(x, 64, i, b, h).trans(BitVec::bit_at_bits_from(128, 64, x, mul(64, i), b, h).symm))
     }
 
     // # PCLMULQDQ

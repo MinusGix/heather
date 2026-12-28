@@ -27,7 +27,7 @@ namespace Places {
 
     theorem and_parts_(a, b: Bool): (a && b) = true → (a = true) × (b = true) {
         λ h => {
-            have p := Bool::and_true_split(a, b, h);
+            have p := Bool::and_true_split(h);
             (p.left, p.right)
         }
     }
@@ -48,7 +48,7 @@ namespace Places {
             [x, ..xs] with (ih) => match ys {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
-                    have two := Bool::and_true_split(_, _, h);
+                    have two := Bool::and_true_split(h);
                     cong_cons(x, y, xs, ys, same_sound(x, y, two.left), ih(ys, two.right))
                 },
             },
@@ -360,7 +360,7 @@ namespace Places {
         match n {
             0 => λ _ j h => match below_zero(j, h) {},
             n + 1 with (ih) => λ g j h => {
-                have two := Bool::and_true_split(_, _, g);
+                have two := Bool::and_true_split(g);
                 match same_or_less(j, n, h) {
                     Inl(low) => ih(two.left, j, low),
                     Inr(e) => cong_fn(f, e).trans(two.right),

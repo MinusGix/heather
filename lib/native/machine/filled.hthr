@@ -30,7 +30,7 @@ namespace Native {
     // ## The whole buffer
 
     theorem byte_word(m: Bytewise, a: Linear): m.word(8, 1, a) = m(a) {
-        BitVec::ext_bit_at(8, m.word(8, 1, a), m(a), λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())).trans(map_eq(λ (a: Linear) => m(a).bit(i), _, _, Linear::plus_zero(a))))
+        BitVec::ext_bit_at(λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())).trans(map_eq(λ (a: Linear) => m(a).bit(i), _, _, Linear::plus_zero(a))))
     }
 
     theorem one_each(n, m: ℕ, h: 1 * n < m): n < m { by omega }

@@ -146,7 +146,7 @@ namespace BitVec {
     }
 
     theorem urem_zero({ n: ℕ }, a: BitVec(n)): a.urem(zero) = a {
-        to_nat_inj(a.urem(zero), a, to_nat_urem(a, zero).trans(cong_fn(mod(a.to_nat()), to_nat_zero(n)).trans(mod_zero(a.to_nat()))))
+        to_nat_inj(to_nat_urem(a, zero).trans(cong_fn(mod(a.to_nat()), to_nat_zero(n)).trans(mod_zero(a.to_nat()))))
     }
 
     theorem udiv_zero_value({ n: ℕ }, a, d: BitVec(n), e: d.to_nat() = 0): a.udiv(d).to_nat() = ones(n) {
@@ -154,7 +154,7 @@ namespace BitVec {
     }
 
     theorem udiv_zero({ n: ℕ }, a: BitVec(n)): a.udiv(zero) = all_ones {
-        to_nat_inj(a.udiv(zero), all_ones, udiv_zero_value(a, zero, to_nat_zero(n)).trans(word_ones_value(all_ones(n := n).to_nat(), n, to_nat_all_ones(n), ones_succ_pow(n)).symm))
+        to_nat_inj(udiv_zero_value(a, zero, to_nat_zero(n)).trans(word_ones_value(all_ones(n := n).to_nat(), n, to_nat_all_ones(n), ones_succ_pow(n)).symm))
     }
 }
 
@@ -305,7 +305,7 @@ namespace BitVec {
     theorem magnitude_pos(k: ℕ, x: BitVec(Succ(k)), nz: x = zero → Empty): 0 < x.magnitude().to_nat() {
         match lt_or_ge(x.to_nat(), bv_limit(k)) {
             Inl(p) =>
-                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, (e).trans(to_nat_zero(Succ(k)).symm))))),
+                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj((e).trans(to_nat_zero(Succ(k)).symm))))),
             Inr(p) =>
                 lt_cast(0, 0, bv_magnitude(x.to_nat(), bv_limit(Succ(k))), x.magnitude().to_nat(), Refl(), magnitude_high(k, x, p).symm, bv_difference_pos(x.to_nat(), bv_limit(Succ(k)), to_nat_lt_pow(x))),
         }
@@ -439,7 +439,7 @@ theorem word_remainder_upper(x, q, r, c: ℕ, h: x = q + r, p: r < c): x < q + c
 
 namespace BitVec {
     theorem to_nat_pos({ n: ℕ }, x: BitVec(n), nz: x = zero → Empty): 0 < x.to_nat() {
-        pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj(x, zero, (e).trans(to_nat_zero(n).symm))))
+        pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj((e).trans(to_nat_zero(n).symm))))
     }
 
     theorem large_positive(k: ℕ, x: BitVec(Succ(k)), h: bv_limit(k) <= x.to_nat()): 0 < x.to_nat() {
@@ -497,7 +497,7 @@ namespace BitVec {
     theorem init_to_nat(n: ℕ, x: BitVec(Succ(n)), h: x.to_nat() < bv_limit(n)): x.init().to_nat() = x.to_nat() {
         let y := of_nat(x.to_nat(), n := n);
         let e := to_nat_of_nat(n, x.to_nat(), h);
-        let p := to_nat_inj(x, y.snoc(false), snoc_false_to_nat(y).trans(e).symm);
+        let p := to_nat_inj(snoc_false_to_nat(y).trans(e).symm);
         map_eq(λ (v: BitVec(Succ(n))) => v.init().to_nat(), x, y.snoc(false), p).trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), y.snoc(false).init(), y, init_snoc(y, false)).trans(e))
     }
 }

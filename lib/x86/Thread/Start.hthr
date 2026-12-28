@@ -466,7 +466,7 @@ theorem Range::Only::finds(
 ): own.without(r).Finds(own, mem, mem') {
     λ la may => match may {
         Inl(reads) => {
-            let ⟨may, far⟩ := Bool::and_true_split(_, _, reads);
+            let ⟨may, far⟩ := Bool::and_true_split(reads);
             ⟨
                 match one: own.reads(la) {
                     true => Inl(one),
@@ -504,7 +504,7 @@ theorem Linux::Begins::given_finds(
 ): stack.given().Finds(program.rights(stack).without(v.below(n)), v.mem, v.mem) {
     λ la may => match may {
         Inl(may) => {
-            let ⟨after, before⟩ := Bool::and_true_split(_, _, may);
+            let ⟨after, before⟩ := Bool::and_true_split(may);
             have after := le_of_leb(_, _, after);
             have covers: stack.covers(la) :=
                 both_true(leb_true(_, _, le_trans(_, _, _, from_start(stack.low, stack.below), after)), before);

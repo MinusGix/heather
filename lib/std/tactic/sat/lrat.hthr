@@ -346,8 +346,8 @@ theorem check_sound(f: NatMap<List<ℕ>>, v: ℕ → Bool, steps: List<Step>): H
         [s, ..t] with (ih) => λ (hf: Holds(f, v), ok: check(f, [s, ..t])) => {
             let more := check(extend_db(f, s), t);
             let done := finish_clause(s.clause, more);
-            let yes := justified_sound(f, v, hf, s, Bool::and_true_split(justified(f, s), done, ok).left);
-            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes), finish_sound(s.clause, v, more, yes, Bool::and_true_split(justified(f, s), done, ok).right))
+            let yes := justified_sound(f, v, hf, s, Bool::and_true_split(ok).left);
+            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes), finish_sound(s.clause, v, more, yes, Bool::and_true_split(ok).right))
         },
     }
 }
@@ -358,7 +358,7 @@ theorem holds_formula_from(cs: List<List<ℕ>>, v: ℕ → Bool, k: ℕ, f: NatM
     match cs generalizing (k, f) {
         [] => λ (hf: Holds(f, v), ok: true = true) => hf,
         [c, ..t] with (ih) =>
-            λ (hf: Holds(f, v), ok: all_true([c, ..t], v)) => ih(1 + k, put(f, k, c), holds_set(f, v, hf, k, c, Bool::and_true_split(clause_true(c, v), all_true(t, v), ok).left), Bool::and_true_split(clause_true(c, v), all_true(t, v), ok).right),
+            λ (hf: Holds(f, v), ok: all_true([c, ..t], v)) => ih(1 + k, put(f, k, c), holds_set(f, v, hf, k, c, Bool::and_true_split(ok).left), Bool::and_true_split(ok).right),
     }
 }
 
@@ -392,8 +392,8 @@ theorem adds_sound(f: NatMap<List<ℕ>>, v: ℕ → Bool, steps: List<Step>):
         [] => λ (hf: Holds(f, v), ok: true = true) => hf,
         [s, ..t] with (ih) => λ (hf: Holds(f, v), ok: adds(f, [s, ..t])) => {
             let more := adds(extend_db(f, s), t);
-            let yes := justified_sound(f, v, hf, s, Bool::and_true_split(justified(f, s), more, ok).left);
-            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes), Bool::and_true_split(justified(f, s), more, ok).right)
+            let yes := justified_sound(f, v, hf, s, Bool::and_true_split(ok).left);
+            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes), Bool::and_true_split(ok).right)
         },
     }
 }
@@ -438,9 +438,9 @@ theorem reaches_build(
         let z := all_true(cert_append(chunk, rest), v);
         let ok := all_true_append(chunk, rest, v).symm.trans(all);
         have hg: Holds(formula_from(chunk, k, f), v) :=
-            holds_formula_from(chunk, v, k, f, hf, Bool::and_true_split(x, y, ok).left);
+            holds_formula_from(chunk, v, k, f, hf, Bool::and_true_split(ok).left);
         rw(built) in hg;
-        r(v, hg, Bool::and_true_split(x, y, ok).right)
+        r(v, hg, Bool::and_true_split(ok).right)
     }
 }
 
@@ -487,7 +487,7 @@ theorem reaches_drop(
         let x := all_true(chunk, v);
         let y := all_true(rest, v);
         let z := all_true(cert_append(chunk, rest), v);
-        r(v, hf, Bool::and_true_split(x, y, all_true_append(chunk, rest, v).symm.trans(all)).right)
+        r(v, hf, Bool::and_true_split(all_true_append(chunk, rest, v).symm.trans(all)).right)
     }
 }
 

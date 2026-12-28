@@ -68,7 +68,7 @@ theorem all_below_holds(n: ℕ, test: ℕ → Bool): all_below(n, test) → ∀ 
     match n {
         0 => λ _ i no => by omega,
         m + 1 with (ih) => λ all i low => {
-            have ⟨last, rest⟩ := Bool::and_true_split(test(m), all_below(m, test), all);
+            have ⟨last, rest⟩ := Bool::and_true_split(all);
             if is: i = m {
                 rw(is);
                 last
@@ -107,7 +107,7 @@ theorem size_word_is(c: u64, h: c.to_nat() < 17): size_word(c).to_nat() = size(c
 theorem size_low(c: ℕ, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {
     have both: (leb(1, size(c)) && leb(size(c), 512)) = true :=
         all_below_holds(17, λ c => leb(1, size(c)) && leb(size(c), 512), Refl(), c, h);
-    have ⟨some, small⟩ := Bool::and_true_split(_, _, both);
+    have ⟨some, small⟩ := Bool::and_true_split(both);
     ⟨le_of_leb(_, _, some), le_of_leb(_, _, small)⟩
 }
 

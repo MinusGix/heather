@@ -93,7 +93,7 @@ theorem one_at_least_is(n: u64): one_at_least(n).to_nat() = one_or(n.to_nat()) {
         rw(Condition::taken(zero));
         Refl()
     } else {
-        have some: ¬(n.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(_, _, is));
+        have some: ¬(n.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(is));
         rw(Condition::skipped(some));
         Refl()
     }

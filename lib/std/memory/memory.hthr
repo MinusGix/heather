@@ -175,7 +175,7 @@ theorem copied_right<M: Remembers>(
 }
 
 theorem copy_none<M: Memory>(h: M, from, to, n: u64, none: n.to_nat() = 0): copy_words(h, from, to, n) = h {
-    have is: n = 0 := BitVec::to_nat_inj(_, _, none);
+    have is: n = 0 := BitVec::to_nat_inj(none);
     rw(is);
     Refl()
 }

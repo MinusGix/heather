@@ -106,8 +106,8 @@ namespace SparseSet {
         (x < s.cap) × (read(s.sparse, x) < s.n) × (read(s.dense, read(s.sparse, x)) = x)
     {
         let idx := read(s.sparse, x);
-        have p12 := Bool::and_true_split(leb(Succ(x), s.cap) && leb(Succ(idx), s.n), same(read(s.dense, idx), x), h);
-        have p1 := Bool::and_true_split(leb(Succ(x), s.cap), leb(Succ(idx), s.n), p12.left);
+        have p12 := Bool::and_true_split(h);
+        have p1 := Bool::and_true_split(p12.left);
         (leb_reflects(Succ(x), s.cap).yes(p1.left), (leb_reflects(Succ(idx), s.n).yes(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
     }
 

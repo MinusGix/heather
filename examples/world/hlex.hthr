@@ -401,7 +401,7 @@ theorem step_newline_zero(s: u8, small: s.to_nat() < 242): Automaton::step(s, 10
     have at_two: row.get(2) = Some(0) :=
         Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(_, _, _, row_there)));
     have lengths: ∀ row ∈ Automaton::rows, row.len() = 64 :=
-        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff(_, _).mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
+        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff.mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
     rw(Automaton::step);
     rw(Automaton::table_at(Automaton::column_table, 10, lt_10_256, column_of_newline));
     have low: (s.resize(64) << 6 | ((2: u8) & 63).resize(64): u64) < 16384 := by bv_decide;

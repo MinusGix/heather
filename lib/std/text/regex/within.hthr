@@ -472,12 +472,12 @@ namespace Regex {
         match r {
             Range(lo, hi) => λ _ => { rw(deriv_simp); if _ { Refl() } else { Refl() } },
             Seq(a, b) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(deriv_simp);
                 if _ { alt_alike(seq_alike(f(h), k), g(k)) } else { seq_alike(f(h), k) }
             },
             Alt(_, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 alt_alike(f(h), g(k))
             },
             Star(_) with (f) => λ h => seq_alike(f(h), h),
@@ -505,9 +505,9 @@ namespace Regex {
         match r {
             Range(lo, hi) => λ same => { rw(alike, same((lo, hi), Inl(Refl()))); Bool::same_self(_) },
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
             _ => λ _ => Refl(),
         }
@@ -621,12 +621,12 @@ namespace Pattern {
             },
             At(_) => λ _ => Refl(),
             Seq(p, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(next, f(h), g(k), p.stays_alike(h));
                 Refl()
             },
             Alt(_, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(next, f(h), g(k));
                 Refl()
             },
@@ -635,7 +635,7 @@ namespace Pattern {
     }
 
     theorem seq_alike({ p, q: Pattern }, { c, e: ℕ }, f: p.alike(c, e), g: q.alike(c, e)): p.seq(q).alike(c, e) {
-        have both: Pattern::Seq(p, q).alike(c, e) := Bool::and_true_iff(_, _).mpr(⟨f, g⟩);
+        have both: Pattern::Seq(p, q).alike(c, e) := Bool::and_true_iff.mpr(⟨f, g⟩);
         match p {
             Plain(r) => {
                 rw(seq);
@@ -664,14 +664,14 @@ namespace Pattern {
             },
             At(_) => λ _ m => match m {},
             Seq(_, _) with (f, g) => λ q m h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 match seq_next.mp(m) {
                     Inl(⟨w, m, is⟩) => { rw(-is); seq_alike(f(_, m, h), k) },
                     Inr(⟨_, m⟩) => g(_, m, k),
                 }
             },
             Alt(_, _) with (f, g) => λ q m h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 match Mem::append.mp(m) {
                     Inl(m) => f(_, m, h),
                     Inr(m) => g(_, m, k),
@@ -708,9 +708,9 @@ namespace Pattern {
             Plain(r) => r.ranges_alike,
             At(_) => λ same => same_side_iff.mpr({ rw(Side::of, any_same(word_letters, same)); Refl() }),
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
         }
     }

@@ -84,7 +84,7 @@ namespace Native::Optimize::Reciprocal {
         { n: ℕ }, x, d: BitVec(n), q: BitVec(64),
         value: q.to_nat() = x.udiv(d).to_nat(),
     ): x.udiv(d) = q.resize(n) {
-        BitVec::to_nat_inj(_, _, value.symm.trans(BitVec::to_nat_of_nat(n, _, carry(λ (v: ℕ) => v < pow(2, n), _, _, value.symm, BitVec::to_nat_lt_pow(_))).symm))
+        BitVec::to_nat_inj(value.symm.trans(BitVec::to_nat_of_nat(n, _, carry(λ (v: ℕ) => v < pow(2, n), _, _, value.symm, BitVec::to_nat_lt_pow(_))).symm))
     }
 
     theorem divided(

@@ -134,7 +134,7 @@ namespace Native {
     }
 
     theorem zero_word({ n: ℕ }, x: BitVec(n), h: x.to_nat() = 0): x = BitVec::zero {
-        BitVec::to_nat_inj(_, _, h.trans(BitVec::to_nat_zero(n).symm))
+        BitVec::to_nat_inj(h.trans(BitVec::to_nat_zero(n).symm))
     }
 
     theorem low_counted(m: Memory, w: Width, x: BitVec(bits(w))):

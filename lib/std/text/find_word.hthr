@@ -96,7 +96,7 @@ namespace WordPlaces {
                     },
                 ⟩
             } else {
-                have same: j = m := BitVec::to_nat_inj(_, _, by omega);
+                have same: j = m := BitVec::to_nat_inj(by omega);
                 rw(same);
                 rw(same) in so_far;
                 ⟨λ _ => so_far.right, λ _ => same_self(_)⟩

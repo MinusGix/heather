@@ -12,7 +12,7 @@ namespace BitVec {
                 let z := zero(n := Succ(k));
                 let h := map_eq(λ (v: BitVec(Succ(k))) => v.head_bit(), BCons(k, b, t).bor(y), z, e);
                 let p := map_eq(λ (v: BitVec(Succ(k))) => v.tail_bits(), BCons(k, b, t).bor(y), z, e);
-                cong_args(BCons(k), Bool::or_false_split(b, y.head_bit(), h).left, ih(y.tail_bits(), p))
+                cong_args(BCons(k), Bool::or_false_split(h).left, ih(y.tail_bits(), p))
             },
         }
     }
@@ -114,7 +114,7 @@ namespace BitVec::ZeroMask {
                 0 =>
                     λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), width_forced(k, t, succ_inj(0, k, h).symm)),
                 j + 1 => λ h p => {
-                    let parts := Bool::and_true_split(! b, prefix(t, j), p);
+                    let parts := Bool::and_true_split(p);
                     cong_args(BCons(k), Bool::not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
                 },
             },
@@ -147,7 +147,7 @@ namespace BitVec::ZeroMask {
         nz: ¬(y = BitVec::zero(n := Succ(k))),
     ): bit_for(k, y) = BitVec::zero(n := Succ(k)) {
         let z := BitVec::zero(n := Succ(k));
-        BitVec::ext_bit_at(Succ(k), bit_for(k, y), z, λ i h => bit_at_nz(k, y, nz, i).trans(BitVec::bit_at_zero(Succ(k), i).symm))
+        BitVec::ext_bit_at(λ i h => bit_at_nz(k, y, nz, i).trans(BitVec::bit_at_zero(Succ(k), i).symm))
     }
 
     theorem guarded_unchanged(

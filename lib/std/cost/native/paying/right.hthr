@@ -156,7 +156,7 @@ namespace Native {
         match xs {
             [] => λ h => ⟨Refl(), h⟩,
             [x, .._] with (ih) => λ h => {
-                let ⟨one, more⟩ := Bool::and_true_split(_, _, h);
+                let ⟨one, more⟩ := Bool::and_true_split(h);
                 let ⟨here, there⟩ := ih(more);
                 ⟨Bool::and_true_of(_, _, one, here), there⟩
             },
@@ -284,7 +284,7 @@ namespace Native {
         all: AllTrue(env, book),
         hold: AllHold(env, new),
     ): Empty {
-        match Bool::or_true_split(_, _, h) {
+        match Bool::or_true_split(h) {
             Inl(plain) => hopeless_right(env, new, plain, hold),
             Inr(no) => denied_right(env, book, all, new, no, hold),
         }

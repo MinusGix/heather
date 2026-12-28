@@ -546,7 +546,7 @@ instance JoinSemilattice<BitSet> {
     le_join_right := λ s t x h => { rw(s.has_union(t, x), h); bool_or_true_r(s.has(x)) },
     join_le := λ s t u hs ht x m => {
         rw(s.has_union(t, x)) in m;
-        match Bool::or_true_iff(s.has(x), t.has(x)).mp(m) {
+        match Bool::or_true_iff.mp(m) {
             Inl(p) => hs(x, p),
             Inr(q) => ht(x, q),
         }
@@ -555,8 +555,8 @@ instance JoinSemilattice<BitSet> {
 
 instance MeetSemilattice<BitSet> {
     meet := BitSet::inter,
-    meet_le_left := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(s.has(x), t.has(x), m).left },
-    meet_le_right := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(s.has(x), t.has(x), m).right },
+    meet_le_left := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(m).left },
+    meet_le_right := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(m).right },
     le_meet := λ s t u hs ht x m => { rw(s.has_inter(t, x), hs(x, m), ht(x, m)); Refl() },
 }
 

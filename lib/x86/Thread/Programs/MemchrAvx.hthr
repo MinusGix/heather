@@ -291,7 +291,7 @@ namespace MemchrAvx {
                     have first: LowestBit(32, found, Lanes::trailingZeros(found)) := Bits::test_some(found, some);
                     let t := Lanes::trailingZeros(found);
                     have here: v.mem(p' + bv(i + t, 64)) = Memchr::byte(v) :=
-                        BitVec::to_nat_inj(_, _, same_sound(_, _, low_mask_is(v, i, old, t, first.inside).symm.trans(first.set)));
+                        BitVec::to_nat_inj(same_sound(_, _, low_mask_is(v, i, old, t, first.inside).symm.trans(first.set)));
                     (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
                 },
                 λ miss => {

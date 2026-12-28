@@ -61,7 +61,7 @@ namespace Native::Spread {
         e: Bits::zext(c, a) = Bits::zext(c, b),
         inside: w * j + w <= c,
     ): a.lane(w, j) = b.lane(w, j) {
-        BitVec::ext_bit_at(w, _, _, λ i less => {
+        BitVec::ext_bit_at(λ i less => {
             have low: w * j + i < c := by omega;
             Eq::trans(Lanes::lane_bit(a, w, j, i, less), Eq::trans(Bits::zext_bit(c, a, w * j + i, low), Eq::trans(cong_fn(λ (v: Bits(c)) => v.bit(w * j + i), e), Eq::trans(Bits::zext_bit(c, b, w * j + i, low), Lanes::lane_bit(b, w, j, i, less)))))
         })

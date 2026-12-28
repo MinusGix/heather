@@ -63,7 +63,7 @@ namespace Native::Optimize::Reciprocal {
             carry(λ (v: ℕ) => v < pow(2, l), _, _, low.symm, div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
         have right: (high_half(x >> z, m) >> j).to_nat() = div(X, d.to_nat()) :=
             high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(cong_fn(λ (v: ℕ) => div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(cong_fn(div(X), two.symm)))));
-        BitVec::to_nat_inj(_, _, BitVec::to_nat_udiv(x, d, some).trans(right.symm))
+        BitVec::to_nat_inj(BitVec::to_nat_udiv(x, d, some).trans(right.symm))
     }
 
     // The factor is `r + 2^n`, which is a bit too long for a word. The sum of `x` and the
@@ -104,7 +104,7 @@ namespace Native::Optimize::Reciprocal {
         };
         have right: ((((x - t) >> one.to_nat()) + t) >> j).to_nat() = div(X, d.to_nat()) :=
             BitVec::to_nat_shift_right(n, _, j).trans(cong_fn(λ (v: ℕ) => div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(cong_fn(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.to_nat(), M, n, n + 1 + j, g, BitVec::to_nat_lt_pow(x))))));
-        BitVec::to_nat_inj(_, _, BitVec::to_nat_udiv(x, d, g.some).trans(right.symm))
+        BitVec::to_nat_inj(BitVec::to_nat_udiv(x, d, g.some).trans(right.symm))
     }
 
     // ## Expressions

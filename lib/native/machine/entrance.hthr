@@ -321,7 +321,7 @@ namespace Native {
         match us {
             [] => λ _ _ _ _ _ _ _ _ _ => (),
             [u, ..us] with (ih) => {
-                have two := Bool::and_true_split(_, _, plain_);
+                have two := Bool::and_true_split(plain_);
                 have here: is_plain(u) := two.left;
                 have more: all_plain(us) := two.right;
                 λ vs b b' areas areas' s s' same_ h => {
@@ -433,7 +433,7 @@ namespace Native {
         };
         have shown: BufShows(B.at_, e.item, Buf::mk(Arg::at_(b), Arg::at_(b + 1), first_own, 0), space.run(e.item, start, count), s') :=
             eq_subst_r(λ (xs: List<BitVec(bits(e.item))>) => BufShows(B.at_, e.item, Buf::mk(Arg::at_(b), Arg::at_(b + 1), first_own, 0), xs, s'), run_.symm, BufShows::mk(size, in_place));
-        have plain_: all_plain(e.rest) := Bool::and_true_split(_, _, fine).left;
+        have plain_: all_plain(e.rest) := Bool::and_true_split(fine).left;
         (shown, plain_there(A.at_, B.at_, e.rest, plain_)(vs.snd.snd.snd, ((b + 0) + 1) + 1, b + 2, _, _, s, s', λ j => Eq::trans(map_eq(s'.at, _, _, two_and(b, j)), Eq::trans(same_(Succ(j)), map_eq(s.at, _, _, two_ones(b, j).symm))), given.snd.snd.snd))
     }
 
@@ -458,7 +458,7 @@ namespace Native {
                 bit => λ vs base long h => (h.fst, ih(fine, back)(vs.snd, base + 1, long, h.snd)),
                 buffer(w) => match us {
                     [] => {
-                        have both := Bool::and_true_split(_, _, fine);
+                        have both := Bool::and_true_split(fine);
                         let is_ := same_from(same_width(item, w), both.left);
                         λ vs base long h => {
                             have gives: ∀ p: Bits(64), ∀ xs: List<BitVec(bits(w))>, xs.len() = n → Lies(w, t.mem.bytes, area'(few'), p, xs) → SpaceLies(area, space.with_run(w, start)(xs), t.mem) :=
@@ -466,7 +466,7 @@ namespace Native {
                             ((Refl(), gives(_, vs.fst, long.fst, h.fst.lies)), ())
                         }
                     },
-                    [_, .._] => impossible_ft(Bool::and_true_split(_, _, fine).right),
+                    [_, .._] => impossible_ft(Bool::and_true_split(fine).right),
                 },
                 thing(_) => impossible_ft(fine),
                 owning(_) => impossible_ft(fine),
@@ -489,7 +489,7 @@ namespace Native {
         match ways {
             [] => λ r _ _ _ _ => false_elim(r),
             [us, ..rest] with (ih) => {
-                have two := Bool::and_true_split(_, _, fine);
+                have two := Bool::and_true_split(fine);
                 λ r l back long h => match l {
                     0 => match r {
                         Inl(v) =>
@@ -701,7 +701,7 @@ namespace Native {
                 memory_after(A, e.item, n, v, regs, x, w, o_, three, h, t.mem, p, xs, size, now, same_bytes, KeptThing::mk(kept.thing, λ _ grows => false_elim(nowhere_grows(grows)), kept.came));
             SpaceLies::mk(all.grows, all.thing, all.most, all.there, all.came)
         };
-        have ways_fine: all_ways(e.item, e.ways) := Bool::and_true_split(_, _, fine).right;
+        have ways_fine: all_ways(e.item, e.ways) := Bool::and_true_split(fine).right;
         have none: buffers_in(nth_way(ways_out(e.ways))(l)) = 0 :=
             Eq::trans(map_eq(λ (us: List<Ty>) => buffers_in(us), _, _, nth_out(e.ways)(l)), no_buffers_out(_));
         Came::mk(Home::mk(c.home.rip, c.home.sp, c.home.regs, c.home.slots, c.home.mem, c.home.kept, c.home.row, c.home.up), λ i => i, AsTold::mk([], Refl(), nothing_new(few, _, first_some(_), none)), label_comes(e.item, under(A, λ i => i), under(B, c.who_), vs.fst, vs.snd.fst, (vs.snd.snd.fst: u64).to_nat(), few, few', W, e.ways, ways_fine)(r, l, back, long, c.results), λ many => c.way_(Eq::trans(Eq::symm(as_many_ways(e.ways)), many)), λ i small => Eq::trans(c.kept(i, small), same_place(f, part, sound, n, v, h.slots, regs, x, w, _, h.had, h.turned_, h.mem, o_, o_, _, nth_given(v.over, v.kept, both_true(_, _, both_true(_, _, fits.regs).snd).snd, i), fits.kept(i))), OnlyMay::mk(

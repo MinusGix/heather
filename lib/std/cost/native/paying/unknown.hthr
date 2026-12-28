@@ -99,7 +99,7 @@ namespace Native {
                 let ⟨rest_facts, rest_later⟩ := ih(h.right);
                 match now: touched(x.once, new) && facts.knows(x.once) {
                     true =>
-                        ⟨told_the_book_true(env, [x.then], _, ⟨h.left(knows_right(env, facts, x.once, all, Bool::and_true_split(_, _, now).right)), ()⟩, rest_facts), rest_later⟩,
+                        ⟨told_the_book_true(env, [x.then], _, ⟨h.left(knows_right(env, facts, x.once, all, Bool::and_true_split(now).right)), ()⟩, rest_facts), rest_later⟩,
                     false => ⟨rest_facts, ⟨h.left, rest_later⟩⟩,
                 }
             },

@@ -108,7 +108,7 @@ namespace Native::Spread {
         x, y: Bits(n),
         each_: ∀ j < h, x.lane(w, j) = y.lane(w, j),
     ): x = y {
-        BitVec::ext_bit_at(n, x, y, λ i less => {
+        BitVec::ext_bit_at(λ i less => {
             let j := div(i, w);
             let b := mod(i, w);
             have some: 0 < w := match w {

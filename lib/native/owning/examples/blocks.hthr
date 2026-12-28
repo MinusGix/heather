@@ -459,7 +459,7 @@ namespace Native::Owning::Blocks {
         match ps {
             [] => λ _ takes no => Option::none_ne_some(no),
             [q, ..rest] with (ih) => λ n takes => {
-                let two := Bool::and_true_split(_, _, small);
+                let two := Bool::and_true_split(small);
                 have by_side: (b: Bool) → same(q.self_.name, n) = b → Bool::select(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
                     true =>
                         λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),

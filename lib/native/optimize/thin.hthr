@@ -668,7 +668,7 @@ namespace Native::Optimize {
                         Some(m) => λ gives_ => {
                             let on: (c: Bool) → (same(m, k) || same(m, n)) = c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) := λ c => match c {
                                 false => λ _ _ => (),
-                                true => λ q was => match Bool::or_true_split(same(m, k), _, q) {
+                                true => λ q was => match Bool::or_true_split(q) {
                                     Inl(e) =>
                                         Eq::trans(was, cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, k, e)).trans(f.fst)))),
                                     Inr(e) =>

@@ -41,7 +41,7 @@ namespace BvDecide {
     }
 
     theorem no_bits_of_zero(m: ℕ, w: BitVec(m), h: w.to_nat() = 0, i: ℕ): w.bit_at(i) = false {
-        map_eq(λ (v: BitVec(m)) => v.bit_at(i), w, BitVec::zero(n := m), BitVec::to_nat_inj(w, BitVec::zero(n := m), h.trans(BitVec::to_nat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i))
+        map_eq(λ (v: BitVec(m)) => v.bit_at(i), w, BitVec::zero(n := m), BitVec::to_nat_inj(h.trans(BitVec::to_nat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i))
     }
 
     theorem covered_bit(m: ℕ, a, b: BitVec(m), h: covered(a, b), i: ℕ, t: a.bit_at(i)): b.bit_at(i) {

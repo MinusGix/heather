@@ -498,7 +498,7 @@ namespace Native {
             },
             _,
             _,
-            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(_, _, fine).left, _)),
+            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(fine).left, _)),
         ).trans(map_eq(
             λ (o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),

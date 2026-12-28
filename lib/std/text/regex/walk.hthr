@@ -233,7 +233,7 @@ theorem Answer::row_is<S>(
     let ⟨i, there, place, _⟩ := here;
     match i {
         0 =>
-            ⟨⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(row, 0, by omega)⟩, Inr(Inl(Option::some_inj(there).symm))⟩,
+            ⟨⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(by omega)⟩, Inr(Inl(Option::some_inj(there).symm))⟩,
         1 => {
             have no: a = No := Option::some_inj(there).symm;
             ⟨

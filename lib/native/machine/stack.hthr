@@ -201,7 +201,7 @@ namespace Native {
     ): (s.top() <= a.to_nat()) × (a.to_nat() < s.end()) {
         match h {
             Inl(reads) => {
-                let ⟨from, to⟩ := Bool::and_true_split(_, _, reads);
+                let ⟨from, to⟩ := Bool::and_true_split(reads);
                 (le_of_leb(_, _, from), le_of_leb(_, _, to))
             },
             Inr(none) => impossible_ft(none),
@@ -268,7 +268,7 @@ namespace Native {
         match t {
             [] => λ p h _ => h.fst.snd,
             [b, ..t] with (ih) => λ p h whole => {
-                let no := Bool::or_false_split(_, _, whole);
+                let no := Bool::or_false_split(whole);
                 ((h.fst.snd, λ zero => impossible_ft(Eq::trans(no.left, map_eq(λ (b: Byte) => beq(b, bv(0, 8)), _, _, zero).trans(Compare::same_zero(8))))), ih(p + bv(1, 64), h.snd, no.right))
             },
         }
@@ -292,7 +292,7 @@ namespace Native {
         have wide: a.to_nat() < pow(2, 64) := BitVec::to_nat_lt_pow(a);
         have sum: sp.to_nat() + d = a.to_nat() := by omega;
         have there: sp + bv(d, 64) = a :=
-            BitVec::to_nat_inj(_, _, Linear::toNat_plus(sp, d, eq_subst_l(λ (n: ℕ) => n < pow(2, 64), sum, wide)).trans(sum));
+            BitVec::to_nat_inj(Linear::toNat_plus(sp, d, eq_subst_l(λ (n: ℕ) => n < pow(2, 64), sum, wide)).trans(sum));
         Eq::trans(map_eq(λ (a: Linear) => Bits::toNat(a - sp), _, _, there), Linear::between(sp, d, by omega))
     }
 

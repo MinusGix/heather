@@ -21,7 +21,7 @@ namespace BitVec {
         }
     }
 
-    theorem ext_bit_at(n: ℕ, x, y: BitVec(n), h: ∀ i < n, x.bit_at(i) = y.bit_at(i)): x = y {
+    theorem ext_bit_at({ n: ℕ }, { x, y: BitVec(n) }, h: ∀ i < n, x.bit_at(i) = y.bit_at(i)): x = y {
         let f := λ (i: ℕ) => x.bit_at(i);
         let g := λ (i: ℕ) => y.bit_at(i);
         Eq::trans(tabulate_bits(n, x), tabulate_eq(n, f, g, h).trans(tabulate_bits(n, y)))
@@ -230,7 +230,7 @@ namespace BitVec {
     theorem bits_from_zero(n: ℕ, x: BitVec(n)): bits_from(x, 0, n := n) = x { tabulate_bits(n, x) }
 
     theorem bits_from_shift(n: ℕ, x: BitVec(n), k: ℕ): bits_from(x, k, n := n) = x.shift_right(k) {
-        ext_bit_at(n, bits_from(x, k, n := n), x.shift_right(k), λ i h => bit_at_bits_from(n, n, x, k, i, h).trans(bit_at_shift_right(n, x, k, i).symm))
+        ext_bit_at(λ i h => bit_at_bits_from(n, n, x, k, i, h).trans(bit_at_shift_right(n, x, k, i).symm))
     }
 }
 
@@ -313,7 +313,7 @@ namespace BitVec {
         assoc: (a: Bool) → (b: Bool) → (c: Bool) → f(f(a, b), c) = f(a, f(b, c)),
         x, y, z: BitVec(n),
     ): zip_with(f, zip_with(f, x, y), z) = zip_with(f, x, zip_with(f, y, z)) {
-        ext_bit_at(n, zip_with(f, zip_with(f, x, y), z), zip_with(f, x, zip_with(f, y, z)), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_zip(n, f, zip_with(f, x, y), z, i, h);
             let b := bit_at_zip(n, f, x, zip_with(f, y, z), i, h);
             let c := bit_at_zip(n, f, x, y, i, h);
@@ -454,7 +454,7 @@ namespace BitVec {
     }
 
     theorem band_comm(n: ℕ, x, y: BitVec(n)): x.band(y) = y.band(x) {
-        ext_bit_at(n, x.band(y), y.band(x), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, y, i);
             let b := bit_at_band(n, y, x, i);
             let c := Bool::and_comm(x.bit_at(i), y.bit_at(i));
@@ -463,7 +463,7 @@ namespace BitVec {
     }
 
     theorem bxor_comm(n: ℕ, x, y: BitVec(n)): x.bxor(y) = y.bxor(x) {
-        ext_bit_at(n, x.bxor(y), y.bxor(x), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bxor(n, x, y, i);
             let b := bit_at_bxor(n, y, x, i);
             let c := xor_bit_comm(x.bit_at(i), y.bit_at(i));
@@ -472,7 +472,7 @@ namespace BitVec {
     }
 
     theorem band_bor_distrib(n: ℕ, x, y, z: BitVec(n)): x.band(y.bor(z)) = x.band(y).bor(x.band(z)) {
-        ext_bit_at(n, x.band(y.bor(z)), x.band(y).bor(x.band(z)), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, y.bor(z), i);
             let b := bit_at_bor(n, x.band(y), x.band(z), i);
             let c := bit_at_bor(n, y, z, i);
@@ -484,7 +484,7 @@ namespace BitVec {
     }
 
     theorem band_bxor_distrib(n: ℕ, x, y, z: BitVec(n)): x.band(y.bxor(z)) = x.band(y).bxor(x.band(z)) {
-        ext_bit_at(n, x.band(y.bxor(z)), x.band(y).bxor(x.band(z)), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, y.bxor(z), i);
             let b := bit_at_bxor(n, x.band(y), x.band(z), i);
             let c := bit_at_bxor(n, y, z, i);
@@ -496,7 +496,7 @@ namespace BitVec {
     }
 
     theorem band_self(n: ℕ, x: BitVec(n)): x.band(x) = x {
-        ext_bit_at(n, x.band(x), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, x, i);
             let b := Bool::and_self(x.bit_at(i));
             by rw(a, b)
@@ -504,7 +504,7 @@ namespace BitVec {
     }
 
     theorem bor_self(n: ℕ, x: BitVec(n)): x.bor(x) = x {
-        ext_bit_at(n, x.bor(x), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bor(n, x, x, i);
             let b := or_bit_self(x.bit_at(i));
             by rw(a, b)
@@ -512,7 +512,7 @@ namespace BitVec {
     }
 
     theorem xor_self(n: ℕ, x: BitVec(n)): x.bxor(x) = zero(n := n) {
-        ext_bit_at(n, x.bxor(x), zero(n := n), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bxor(n, x, x, i);
             let b := xor_bit_self(x.bit_at(i));
             let c := bit_at_zero(n, i);
@@ -521,7 +521,7 @@ namespace BitVec {
     }
 
     theorem band_zero_r(n: ℕ, x: BitVec(n)): x.band(zero(n := n)) = zero(n := n) {
-        ext_bit_at(n, x.band(zero(n := n)), zero(n := n), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, zero(n := n), i);
             let b := bit_at_zero(n, i);
             let c := Bool::and_false_r(x.bit_at(i));
@@ -534,7 +534,7 @@ namespace BitVec {
     }
 
     theorem bor_zero_r(n: ℕ, x: BitVec(n)): x.bor(zero(n := n)) = x {
-        ext_bit_at(n, x.bor(zero(n := n)), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bor(n, x, zero(n := n), i);
             let b := bit_at_zero(n, i);
             let c := Bool::or_false_r(x.bit_at(i));
@@ -547,7 +547,7 @@ namespace BitVec {
     }
 
     theorem bxor_zero_r(n: ℕ, x: BitVec(n)): x.bxor(zero(n := n)) = x {
-        ext_bit_at(n, x.bxor(zero(n := n)), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bxor(n, x, zero(n := n), i);
             let b := bit_at_zero(n, i);
             let c := Bool::xor_false_r(x.bit_at(i));
@@ -560,7 +560,7 @@ namespace BitVec {
     }
 
     theorem complement_complement(n: ℕ, x: BitVec(n)): x.complement().complement() = x {
-        ext_bit_at(n, x.complement().complement(), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_complement(n, x.complement(), i, h);
             let b := bit_at_complement(n, x, i, h);
             let c := Bool::not_not(x.bit_at(i));
@@ -569,7 +569,7 @@ namespace BitVec {
     }
 
     theorem band_complement_zero(n: ℕ, x: BitVec(n)): x.band(x.complement()) = zero(n := n) {
-        ext_bit_at(n, x.band(x.complement()), zero(n := n), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, x.complement(), i);
             let b := bit_at_complement(n, x, i, h);
             let c := and_bit_complement(x.bit_at(i));
@@ -579,7 +579,7 @@ namespace BitVec {
     }
 
     theorem band_all_ones_r(n: ℕ, x: BitVec(n)): x.band(all_ones(n := n)) = x {
-        ext_bit_at(n, x.band(all_ones(n := n)), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, all_ones(n := n), i);
             let b := bit_at_all_ones(n, i, h);
             let c := Bool::and_true_r(x.bit_at(i));
@@ -588,7 +588,7 @@ namespace BitVec {
     }
 
     theorem bxor_all_ones(n: ℕ, x: BitVec(n)): x.bxor(all_ones(n := n)) = x.complement() {
-        ext_bit_at(n, x.bxor(all_ones(n := n)), x.complement(), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bxor(n, x, all_ones(n := n), i);
             let b := bit_at_all_ones(n, i, h);
             let c := Bool::xor_true_r(x.bit_at(i));
@@ -600,7 +600,7 @@ namespace BitVec {
 
 namespace BitVec {
     theorem eq_zero_of_bits_false(n: ℕ, x: BitVec(n), bits: ∀ i < n, x.bit_at(i) = false): x = zero(n := n) {
-        ext_bit_at(n, x, zero(n := n), λ i h => bits(i, h).trans(bit_at_zero(n, i).symm))
+        ext_bit_at(λ i h => bits(i, h).trans(bit_at_zero(n, i).symm))
     }
 
     theorem bit_at_lt_of_true(n: ℕ, x: BitVec(n), i: ℕ, h: x.bit_at(i)): i < n {
@@ -644,7 +644,7 @@ namespace BitVec {
     }
 
     theorem mask_ge_zero(n: ℕ): mask_ge(n, 0) = all_ones(n := n) {
-        ext_bit_at(n, mask_ge(n, 0), all_ones(n := n), λ i h => bit_at_mask_ge_ge(n, 0, i, h, nonneg(i)).trans(bit_at_all_ones(n, i, h).symm))
+        ext_bit_at(λ i h => bit_at_mask_ge_ge(n, 0, i, h, nonneg(i)).trans(bit_at_all_ones(n, i, h).symm))
     }
 
     theorem split_bit(a, b: Bool): (a && ! b || a && b) = a {
@@ -658,7 +658,7 @@ namespace BitVec {
     }
 
     theorem band_complement_bor_band(n: ℕ, x, y: BitVec(n)): x.band(y.complement()).bor(x.band(y)) = x {
-        ext_bit_at(n, x.band(y.complement()).bor(x.band(y)), x, λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_bor(n, x.band(y.complement()), x.band(y), i);
             let b := bit_at_band(n, x, y.complement(), i);
             let c := bit_at_band(n, x, y, i);
@@ -684,7 +684,7 @@ namespace BitVec {
     {
         let m := low_mask(k, n := n);
         let y := x.shift_right(k);
-        ext_bit_at(n, y.shift_left(k), x.band(m.complement()), λ i h => {
+        ext_bit_at(λ i h => {
             let a := bit_at_band(n, x, m.complement(), i);
             let b := bit_at_complement(n, m, i, h);
             let c := bit_at_low_mask(n, k, i, h);
@@ -771,7 +771,7 @@ namespace BitVec {
     }
 
     theorem band_low_mask_of_lt(n, k: ℕ, x: BitVec(n), h: x.to_nat() < bv_limit(k)): x.band(low_mask(k, n := n)) = x {
-        to_nat_inj(x.band(low_mask(k, n := n)), x, to_nat_band_low_mask(n, k, x).trans(mod_of_lt(x.to_nat(), bv_limit(k), h)))
+        to_nat_inj(to_nat_band_low_mask(n, k, x).trans(mod_of_lt(x.to_nat(), bv_limit(k), h)))
     }
 }
 

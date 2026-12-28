@@ -349,7 +349,7 @@ namespace Pattern {
                 },
                 λ h => match h {
                     Inl(⟨same, both⟩) => {
-                        have ⟨stays, too⟩ := Bool::and_true_iff(_, _).mp(both);
+                        have ⟨stays, too⟩ := Bool::and_true_iff.mp(both);
                         ⟨a, f(a).mpr(Inl(⟨Refl(), stays⟩)), g(b).mpr(Inl(⟨same, too⟩))⟩
                     },
                     Inr(⟨x, m, goes⟩) => match seq_next.mp(m) {
@@ -374,7 +374,7 @@ namespace Pattern {
                     },
                 },
                 λ h => match h {
-                    Inl(⟨same, either⟩) => match Bool::or_true_iff(_, _).mp(either) {
+                    Inl(⟨same, either⟩) => match Bool::or_true_iff.mp(either) {
                         Inl(stays) => Inl(f(b).mpr(Inl(⟨same, stays⟩))),
                         Inr(stays) => Inr(g(b).mpr(Inl(⟨same, stays⟩))),
                     },

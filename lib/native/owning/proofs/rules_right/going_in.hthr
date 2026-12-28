@@ -480,8 +480,8 @@ namespace Places {
     {
         match v {
             part(p, b, l) => λ h => {
-                let ⟨one, two⟩ := Bool::and_true_split(_, _, h);
-                let ⟨two, three⟩ := Bool::and_true_split(_, _, two);
+                let ⟨one, two⟩ := Bool::and_true_split(h);
+                let ⟨two, three⟩ := Bool::and_true_split(two);
                 ⟨b, ⟨l, (cong_fn(λ (p: Path) => Cell::part(p, b, l), eq_path_sound(p, q, one)), (std::num::nat::le_of_leb(_, _, two), std::num::nat::le_of_leb(_, _, three)))⟩⟩
             },
             _ => λ h => impossible_ft(h),
@@ -941,7 +941,7 @@ namespace Places {
     theorem cell_of(v: Cell, i: ℕ): has_cell(v, i) → Points(v, [i, ..place_of(v)]) {
         match v {
             part(q, a, m) => λ h => {
-                let ⟨low, high⟩ := Bool::and_true_split(_, _, h);
+                let ⟨low, high⟩ := Bool::and_true_split(h);
                 let is_ := le_add(a, i, le_of_leb(a, i, low));
                 ⟨sub(i, a), (rest_low(a, sub(i, a), i, m, is_, le_of_leb(_, _, high)), cong_fn(λ (i: ℕ) => [i, ..q], is_))⟩
             },
@@ -1549,7 +1549,7 @@ namespace Places {
                     let b := place_of_cell(w, c, ok_, z, q, j, two, g);
                     let ok := from_some(_, false, _, a.a, a.arg_).symm.trans(ok);
                     let ok := from_some(_, false, _, b.a, b.arg_).symm.trans(ok);
-                    let ⟨one_, ok⟩ := Bool::and_true_split(_, _, ok);
+                    let ⟨one_, ok⟩ := Bool::and_true_split(ok);
                     let ok :=
                         or_right(_, _, a.maybe, every_one(k, λ i => not_in(f, a.a, i) || every(k, λ j => not_in(f, b.a, j) || f.split(i, j)), ok, a.i, a.low));
                     let ok :=

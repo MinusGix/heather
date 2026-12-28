@@ -88,8 +88,8 @@ namespace Quick {
         intel_: base.cpu.vendor = Vendor::intel, few: base.allSegments = false, is_: calm(f),
         v: Vendor, s: Bool, valid: Form::valid(base, f),
     ): Form::valid(Portable::vary(base, v, s), f) {
-        have ⟨first, needs⟩ := Bool::and_true_split(_, _, is_);
-        have ⟨track, conditions⟩ := Bool::and_true_split(_, _, first);
+        have ⟨first, needs⟩ := Bool::and_true_split(is_);
+        have ⟨track, conditions⟩ := Bool::and_true_split(first);
         have still: f.operands.noTrack = false := by ground(track);
         have above: Above(f, Portable::vary(base, v, s), base) :=
             Above(more = Portable::extends_vary(base, v, base.cpu.vendor, s, base.allSegments), vendor = Sum::inr((intel_, (Portable::all_more(no_vendor, λ x => bne(x, When::intel), f.variant.conditions, not_intel, conditions), ([Slots::Slot::split], Portable::all_more(calm_need, Need::steady([Slots::Slot::split]), f.operands.needs, steady_need, needs))))), segments = Sum::inr((few, still)));

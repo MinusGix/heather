@@ -88,7 +88,7 @@ namespace Native::Optimize {
             _ + 1 with (ih) => λ ns v => match ns {
                 [] => λ a _ => false_elim(a),
                 [m, ..ns] => λ a q => {
-                    let s := Bool::and_true_split(_, _, q);
+                    let s := Bool::and_true_split(q);
                     (is_true_right(_, v.fst)(s.left, known_bit_right(p, g, vals, G, h, m, v.fst, a.fst)), ih(ns, v.snd, a.snd, s.right))
                 },
             },

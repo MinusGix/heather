@@ -185,9 +185,9 @@ namespace Pattern {
     }
 
     theorem near_right(p: Pattern, has: p.has_near()): p.cut().Tables(p.near()) {
-        have ⟨has, whole⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, on⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨marks, back⟩ := Bool::and_true_iff(_, _).mp(has);
+        have ⟨has, whole⟩ := Bool::and_true_iff.mp(has);
+        have ⟨has, on⟩ := Bool::and_true_iff.mp(has);
+        have ⟨marks, back⟩ := Bool::and_true_iff.mp(has);
         have line := p.cut().pattern().table_searches(whole);
         have narrow: p.cut().pattern().table().width <= 256 := line.narrow;
         Cut::Tables { goes_back: p.cut().before.back().side_table_is(back), goes_on: p.cut().after.side_table_is(on), seen: Marks::seen(p.cut().after, marks), line: line, first: small_word(_, by omega) }

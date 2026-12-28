@@ -676,9 +676,9 @@ theorem Fits::first(
     let later := Steps::fit(stored || s.stores(), rest);
     let untorn := ! (Steps::tears(rest) && s.reads());
     let k :=
-        Bool::and_true_split(! (stored && s.faults()), ! (Steps::savesFlags(rest) && s.looks()) && (untorn && later), h);
-    let l := Bool::and_true_split(! (Steps::savesFlags(rest) && s.looks()), untorn && later, k.right);
-    let j := Bool::and_true_split(untorn, later, l.right);
+        Bool::and_true_split(h);
+    let l := Bool::and_true_split(k.right);
+    let j := Bool::and_true_split(l.right);
     Fits(early = not_true(_, k.left), unseen = λ saves => eq_subst_r(λ (b: Bool) => (b && s.looks()) = false, saves, not_true(_, l.left)), unread = λ tears => eq_subst_r(λ (b: Bool) => (b && s.reads()) = false, tears, not_true(_, j.left)), rest = j.right)
 }
 

@@ -279,11 +279,11 @@ namespace AesRounds {
     }
 
     theorem low_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 0) = low {
-        BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_low(high, low, b, h))))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(high.append(low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_low(high, low, b, h))))
     }
 
     theorem high_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 1) = high {
-        BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_high(high, low, b, h, by omega))))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(high.append(low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_high(high, low, b, h, by omega))))
     }
 
     theorem sub_word_is(x: Bits(32)): column(Aes::subBytes(x)) = Aes::sub_word(column(x)) {

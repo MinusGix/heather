@@ -243,7 +243,7 @@ namespace Native {
                     let says :=
                         seen_right(params, us, knows_nothing(b), worth_just(b, 0), arguments_mean(params, v, b, agree).left, here.values, here.spent);
                     have kept :=
-                        rule_follows(says, Rule { low: [(1, spent)], high: xs }, seen.facts, here.facts, Bool::and_true_split(_, _, fits).left);
+                        rule_follows(says, Rule { low: [(1, spent)], high: xs }, seen.facts, here.facts, Bool::and_true_split(fits).left);
                     let same: ReadAs(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
                         ReadAs { arguments: reads.arguments, answer: reads.answer, one: Refl() };
                     not_more(t, _, _, kept, linear_is(same, bound, xs, is))

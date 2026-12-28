@@ -158,7 +158,7 @@ namespace Bytewise {
         wide: w = 8 * n,
         small: Le(n, pow(2, 64)),
     ): m.write(n, la, x).word(w, n, la) = x {
-        BitVec::ext_bit_at(w, _, _, λ i g => {
+        BitVec::ext_bit_at(λ i g => {
             let c := in_byte(i);
             let m' := m.write(n, la, x);
             have fits: Lt(8 * c.byte + c.bit, w) := eq_subst_r(λ (k: ℕ) => Lt(k, w), c.is, g);

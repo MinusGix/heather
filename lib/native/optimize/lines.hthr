@@ -76,7 +76,7 @@ namespace Native::Optimize {
         b: Line::Gives(g, m, v),
         h: l.apart(m),
     ): Empty {
-        let s := Bool::and_true_split(_, _, h);
+        let s := Bool::and_true_split(h);
         let no: l.step = m.step → Empty :=
             λ e => impossible_ft(Eq::trans(Eq::symm(cong_fn(Bool::not, Eq::trans(cong_fn(l.step.eq_bit(), e), same_word_bit(l.step)))), s.right));
         let go: (x, y: Option<ℕ>) → l.base = x → m.base = y → same_base(x, y) → Empty := λ x y => match x {
@@ -118,7 +118,7 @@ namespace Native::Optimize {
     }
 
     theorem line_same_right(l, m: Line, h: l.same(m)): l = m {
-        let s := Bool::and_true_split(_, _, h);
+        let s := Bool::and_true_split(h);
         cong_args(Line::mk, same_base_right(_, _, s.left), BitVec::eq_of_eq_bit(64, _, _, s.right))
     }
 

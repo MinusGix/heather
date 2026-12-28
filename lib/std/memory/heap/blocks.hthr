@@ -476,7 +476,7 @@ theorem Added::given(
 }
 
 theorem begins_parts(c, j: ℕ, at: begins(c, j)): j % size(c) = 0 ∧ j + size(c) <= 512 {
-    have ⟨whole, room⟩ := Bool::and_true_split(_, _, at);
+    have ⟨whole, room⟩ := Bool::and_true_split(at);
     ⟨same_sound(_, _, whole), le_of_leb(_, _, room)⟩
 }
 
