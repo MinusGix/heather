@@ -850,7 +850,7 @@ impl Elab<'_, '_> {
         let mut found = None;
         misses.lasting = self.a.term_count();
         let fits = self.undoing(|fits| !matches!(fits, Ok(true)), |el| {
-            let rule = el.rule_of(i, goal, reverse, misses, d)?;
+            let Some(rule) = el.rule_of_in(i, goal, reverse, misses, true, d)? else { return Ok(false) };
             let fits = el.a.has_part(rule.from, goal)?;
             found = Some(rule);
             Ok(fits)
@@ -860,6 +860,10 @@ impl Elab<'_, '_> {
 
     /// The rule, for the first place in the goal that it fits.
     fn rule_of(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, d: usize) -> Result<Rule> {
+        Ok(self.rule_of_in(i, goal, reverse, misses, false, d)?.expect("non-optional rule_of"))
+    }
+
+    fn rule_of_in(&mut self, i: Source, goal: Local, reverse: bool, misses: &mut Misses, try_if: bool, d: usize) -> Result<Option<Rule>> {
         let (span, (mut proof, mut ty)) = match i {
             Source::Written(i) => (self.ast[i].span, self.infer(i, d)?),
             Source::Equation(id, i) => (self.ast[i].span, self.global(id, None)?),
@@ -869,6 +873,10 @@ impl Elab<'_, '_> {
             ty = self.a.zonk(ty)?;
             ty = self.a.beta(ty)?;
             let S::Pi(dom, rest) = self.a.get(ty) else { break };
+            if !self.a.depends_on(rest, 0, d)? {
+                let cod = self.a.whnf(self.module, rest, d)?;
+                if matches!(self.a.get(cod), S::Empty(_)) { break }
+            }
             let x = self.implicit(dom)?;
             proof = self.a.put(S::App(proof, x))?;
             ty = self.a.sub(rest, x)?;
@@ -894,6 +902,9 @@ impl Elab<'_, '_> {
             ty = self.a.beta(inside)?;
         }
         let Some((relation, mut from, mut to)) = found else {
+            if try_if && !reverse {
+                return self.condition_rule(proof, written, goal, d);
+            }
             if self.is_iff(written) && self.module.library(SETOID, "Setoid::statements").is_none() {
                 return Err(err("`rw` along `↔` needs `import std::core::relation::setoid;`").at(span))
             }
@@ -952,7 +963,119 @@ impl Elab<'_, '_> {
                 None => { let setoid = self.setoid_of(relation)?; self.turn(setoid, to, from, proof)? }
             };
         }
-        Ok(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation: equation.map(|t| self.a.zonk(t)).transpose()? })
+        Ok(Some(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation: equation.map(|t| self.a.zonk(t)).transpose()? }))
+    }
+
+    /// Rewrite an `if` (`Bool::rec`, plain or dependent) in `goal` using a proof of
+    /// its condition (`h: P`) or its negation (`h: ¬P` / `h: a != b`).
+    fn condition_rule(&mut self, proof: Local, written: Local, goal: Local, d: usize) -> Result<Option<Rule>> {
+        const BOOL: &str = "std::core::bool";
+        if matches!(self.a.get(written), S::Meta(_)) { return Ok(None) }
+        let Some(bool_id) = self.module.library(BOOL, "Bool") else { return Ok(None) };
+        let mut places = vec![];
+        self.a.places(goal, &mut places)?;
+        let ifs: Vec<Local> = places.into_iter().filter(|&p| {
+            let (head, args) = self.a.head_args(p);
+            matches!(head, S::Rec(rec_id, _) if self.module.recursors.get(&rec_id) == Some(&bool_id))
+                && (args.len() == 4 || (args.len() == 5 && matches!(self.a.get(args[4]), S::Refl(..))))
+        }).collect();
+        if ifs.is_empty() { return Ok(None) }
+        if self.module.library(BOOL, "decide_bit_of").is_none() || self.module.library(BOOL, "decide_bit_of_not").is_none() {
+            return Ok(None)
+        }
+        let bool_ty = self.global(bool_id, None)?.0;
+        let base_first = self.state_shape(bool_ty, false)?.base_first;
+        let not_id = self.module.library(BOOL, "Bool::not");
+        for if_term in ifs {
+            let (S::Rec(rec_id, ls), args) = self.a.head_args(if_term) else { continue };
+            let (bit, dependent) = (args[3], args.len() == 5);
+            let mut probes = vec![(bit, false)];
+            if let Some(nid) = not_id
+                && let (S::Global(gid, _), nargs) = self.a.head_args(bit)
+                && gid == nid && nargs.len() == 1
+            {
+                probes.push((nargs[0], true));
+            }
+            for (test_bit, is_neg) in probes {
+                let decided = match self.decided_by(test_bit, d)? {
+                    Some(found) => Some(found),
+                    None => {
+                        let plain = self.a.plain(self.module, test_bit, d)?;
+                        let canon = self.canonical_bit(plain, d)?;
+                        if canon != test_bit { self.decided_by(canon, d)? } else { None }
+                    }
+                };
+                let Some((claim, decision)) = decided else { continue };
+                let decide_ty = self.decided((claim, claim))?.1;
+                for (lemma, lit) in [("decide_bit_of", true), ("decide_bit_of_not", false)] {
+                    let matched = self.tried(|el| {
+                        let (e, _) = el.known_call(BOOL, lemma, &[(decision, decide_ty), (proof, written)])?;
+                        ensure(el.a.unsolved(proof)? == 0 && el.a.unsolved(e)? == 0, "open condition")?;
+                        Ok(el.a.zonk(e)?)
+                    })?;
+                    let e = match matched {
+                        Ok(e) => e,
+                        Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                        Err(_) => continue,
+                    };
+                    let taken = if is_neg { !lit } else { lit };
+                    let S::Lam(_, mut mbody) = self.a.get(args[0]) else { continue };
+                    let arm_ty = if dependent {
+                        let S::Pi(_, inner) = self.a.get(mbody) else { continue };
+                        mbody = self.a.sub(inner, args[4])?;
+                        self.a.sub(mbody, bit)?
+                    } else {
+                        self.a.sub(mbody, bit)?
+                    };
+                    let e_bit = if !is_neg { e } else {
+                        let [b1, b2] = [self.a.shift(bool_ty, 1)?, self.a.shift(bool_ty, 2)?];
+                        let [tb1, bit2] = [self.a.shift(test_bit, 1)?, self.a.shift(bit, 2)?];
+                        let (v0, v1) = (self.a.put(S::Var(0))?, self.a.put(S::Var(1))?);
+                        let eq_dom = self.a.put(S::Id(b1, tb1, v0))?;
+                        let not_fn = self.global(not_id.unwrap(), None)?.0;
+                        let not_fn2 = self.a.shift(not_fn, 2)?;
+                        let not_w = self.a.put(S::App(not_fn2, v1))?;
+                        let body = self.a.put(S::Id(b2, bit2, not_w))?;
+                        let motive = self.a.put(S::Lam(eq_dom, body))?;
+                        let motive = self.a.put(S::Lam(bool_ty, motive))?;
+                        let refl = self.a.put(S::Refl(bool_ty, bit))?;
+                        self.a.put(S::J(motive, refl, e))?
+                    };
+                    let (yes_arm, no_arm) = if base_first { (args[2], args[1]) } else { (args[1], args[2]) };
+                    let chosen = if taken { yes_arm } else { no_arm };
+                    let branch = if dependent {
+                        let applied = self.a.put(S::App(chosen, e_bit))?;
+                        self.a.beta(applied)?
+                    } else { chosen };
+                    let [b1, bit1] = [self.a.shift(bool_ty, 1)?, self.a.shift(bit, 1)?];
+                    let [arm_ty2, if_term2] = [self.a.shift(arm_ty, 2)?, self.a.shift(if_term, 2)?];
+                    let [m2, a0_2, a1_2] = [self.a.shift(args[0], 2)?, self.a.shift(args[1], 2)?, self.a.shift(args[2], 2)?];
+                    let (v0, v1) = (self.a.put(S::Var(0))?, self.a.put(S::Var(1))?);
+                    let eq_dom = self.a.put(S::Id(b1, bit1, v0))?;
+                    let rec = self.a.put(S::Rec(rec_id, ls))?;
+                    let rec_w = if dependent {
+                        self.a.apply(rec, &[m2, a0_2, a1_2, v1, v0])?
+                    } else {
+                        self.a.apply(rec, &[m2, a0_2, a1_2, v1])?
+                    };
+                    let body = self.a.put(S::Id(arm_ty2, if_term2, rec_w))?;
+                    let j_motive = self.a.put(S::Lam(eq_dom, body))?;
+                    let j_motive = self.a.put(S::Lam(bool_ty, j_motive))?;
+                    let refl = self.a.put(S::Refl(arm_ty, if_term))?;
+                    let eq_proof = self.a.put(S::J(j_motive, refl, e_bit))?;
+                    let eq_ty = self.a.put(S::Id(arm_ty, if_term, branch))?;
+                    let relation = self.sides(eq_ty)?.expect("Id has sides").0;
+                    return Ok(Some(Rule {
+                        relation: self.a.zonk(relation)?,
+                        from: self.a.zonk(if_term)?,
+                        to: self.a.zonk(branch)?,
+                        proof: self.a.zonk(eq_proof)?,
+                        equation: Some(self.a.zonk(arm_ty)?),
+                    }))
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Compare the rule with this place, which has to answer all that this asks, unless

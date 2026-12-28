@@ -423,7 +423,7 @@ namespace Places::Short {
     // `x(l)` is its row for our names.
     fn beside_results(w, end: Rows, x: ℕ → Row) → View {
         let n := w.size;
-        View::mk(λ a => (if n <= a { there(row_at(end, a - n)) } else { there(row_at(w, a)) }) = true, λ a => (if n <= a { usable(row_at(end, a - n)) } else { usable(row_at(w, a)) }), λ a => (if n <= a { is_mine(row_at(end, a - n)) } else { is_mine(row_at(w, a)) }), λ a => (if n <= a { kind_in(x(a - n)) } else { kind_in(row_at(w, a)) }), λ a b => (if n <= a { if n <= b { pair_of(end, a - n, b - n) } else { about(near_of(x(a - n)), b) } } else { if n <= b { flipped(about(near_of(x(b - n)), a)) } else { pair_of(w, a, b) } }), λ a => (if n <= a { from_of(x(a - n)) } else { from_of(row_at(w, a)) }))
+        View::mk(λ a => (if n <= a { there(row_at(end, a - n)) } else { there(row_at(w, a)) }), λ a => (if n <= a { usable(row_at(end, a - n)) } else { usable(row_at(w, a)) }), λ a => (if n <= a { is_mine(row_at(end, a - n)) } else { is_mine(row_at(w, a)) }), λ a => (if n <= a { kind_in(x(a - n)) } else { kind_in(row_at(w, a)) }), λ a b => (if n <= a { if n <= b { pair_of(end, a - n, b - n) } else { about(near_of(x(a - n)), b) } } else { if n <= b { flipped(about(near_of(x(b - n)), a)) } else { pair_of(w, a, b) } }), λ a => (if n <= a { from_of(x(a - n)) } else { from_of(row_at(w, a)) }))
     }
 
     fn out_as(n: ℕ, gave: List<ℕ × ℕ>) → ℕ → ℕ {

@@ -788,10 +788,8 @@ namespace Places::Short {
             [e, ..gave] with (ih) => λ h => {
                 rw(about, each, about_entries, near_entry, of_name, called);
                 if yes: e.fst = i {
-                    rw(Condition::taken(yes));
                     allowed_left(_, _)
                 } else {
-                    rw(Condition::skipped(yes));
                     allowed_more(quiet(), ih(match h {
                         Inl(p) => match yes(p) {},
                         Inr(h) => h,

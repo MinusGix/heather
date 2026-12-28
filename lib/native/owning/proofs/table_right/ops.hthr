@@ -784,15 +784,12 @@ namespace Places::Short {
         have all: about(renew(j, s, near), n) = either(of_name(Rev::mk(j), s, n), about(dropped, n)) := {
             rw(renew);
             match q: nothing_in(s) {
-                true => {
-                    rw(of_name, nothing_quiet(s, q));
-                    if h: j = n { rw(Condition::taken(h)); Refl() } else { rw(Condition::skipped(h)); Refl() }
-                },
+                true => { rw(of_name, nothing_quiet(s, q)); if h: j = n { Refl() } else { Refl() } },
                 false => about_insert(j, s, dropped, n),
             }
         };
         rw(all, of_name, about_drop_key(j, near, n));
-        if h: j = n { rw(Condition::taken(h)); quiet_last(s) } else { rw(Condition::skipped(h)); Refl() }
+        if h: j = n { quiet_last(s) } else { Refl() }
     }
 
     // The row `r` was `r0`, and only what it says of `j` may be new.

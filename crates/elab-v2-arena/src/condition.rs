@@ -76,6 +76,7 @@ impl Module {
             "BitVec::to_nat", "BitVec::of_nat", "Word::literal_value", "Int::Le", "Rat::Same",
             "Condition::not_left", "Condition::not_right", "Condition::not_both", "Condition::not_not",
             "Nat::le_decide", "Nat::eq_decide", "Decide::not_dec", "Decide::and_dec", "Decide::or_dec",
+            "decide_bit_of", "decide_bit_of_not", "Bool::not",
         ].map(str::to_owned))
     }
 }
@@ -469,6 +470,37 @@ impl Elab<'_, '_> {
         Ok(claim)
     }
 
+    /// Canonicalize a condition bit by reducing concrete class projections and
+    /// wrapper helpers applied to concrete class instances (e.g. `Compare::is_eq`
+    /// on `Nat::comparable` -> `same`), while leaving generic class variables alone.
+    pub(super) fn canonical_bit(&mut self, mut bit: E, d: usize) -> Result<E> {
+        for _ in 0..4 {
+            let next = self.opened(bit, d)?;
+            if next != bit { bit = next; continue }
+            let (Global(id, _), args) = self.a.head_args(bit) else { break };
+            if !matches!(self.module.definitions.get(id as usize), Some(Some(_))) { break }
+            let mut has_class_instance = false;
+            for &arg in &args {
+                let built = self.a.whnf(self.module, arg, d)?;
+                if let (Global(ctor, _), _) = self.a.head_args(built)
+                    && let Some(of) = self.module.built_by(ctor)
+                    && self.module.families.get(&of).is_some_and(|f| f.class)
+                {
+                    has_class_instance = true;
+                    break;
+                }
+            }
+            if !has_class_instance { break }
+            let unfolded = self.a.unfold(self.module, bit)?;
+            if unfolded == bit { break }
+            let unfolded = self.a.beta(unfolded)?;
+            let reduced = self.opened(unfolded, d)?;
+            if reduced == unfolded { break }
+            bit = reduced;
+        }
+        Ok(bit)
+    }
+
     /// The condition that an instance of `Decide` decides. `goal` is its type.
     pub(super) fn by_instance(&mut self, claim: E, decision: E, goal: E, d: usize) -> Result<Condition> {
         let (mut bit, bool) = self.project(decision, goal, "bit")?;
@@ -476,7 +508,7 @@ impl Elab<'_, '_> {
         // Show the comparison that an instance uses, not the way to it.
         let built = self.a.whnf(self.module, decision, d)?;
         if let (Global(id, _), fields) = self.a.head_args(built) && self.module.built_by(id).is_some()
-            && let [.., _, found, _] = fields[..] { bit = found }
+            && let [.., _, found, _] = fields[..] { bit = self.canonical_bit(found, d)? }
         Ok(Condition { bit, bool, shape: Shape::Claim, claim: Some((claim, decision)) })
     }
 
@@ -751,6 +783,45 @@ impl Elab<'_, '_> {
         let c = self.condition(cond, d)?;
         let arm = |i| move |el: &mut Self, _: bool, goal: E| el.check(i, goal, d);
         if let Some(goal) = expected {
+            // When a proposition is expected and both arms are `Bool` values, keep the `if`
+            // `Bool`-valued and coerce once at the outer boundary: `(if c { a } else { b }) = true`.
+            let goal_whnf = self.a.whnf(self.module, goal, d)?;
+            if matches!(self.a.get(goal_whnf), Sort(_)) && let Some(bool_id) = self.module.library(BOOL, "Bool") {
+                let outer = self.ctx.len();
+                let probed = self.tried(|el| {
+                    let mut infer_bool = |idx: Index, yes_side: bool| -> Result<(E, E)> {
+                        let wants = el.wants_facts(idx);
+                        let mut arm_ty = None;
+                        let val = el.side(&c, yes_side, wants, name, E::NAT, &mut |el, _, _| {
+                            let (x, t) = el.infer(idx, d)?;
+                            let mut t = el.a.zonk(t)?;
+                            for _ in outer..el.ctx.len() {
+                                ensure(!el.a.depends_on(t, 0, d)?, "dependent")?;
+                                t = el.a.sub(t, E::NAT)?;
+                            }
+                            arm_ty = Some(t);
+                            Ok(x)
+                        })?;
+                        let t = el.a.whnf(el.module, arm_ty.unwrap(), d)?;
+                        ensure(matches!(el.a.get(t), Global(id, _) if id == bool_id), "not bool")?;
+                        Ok((val, t))
+                    };
+                    let (first, bool_ty) = infer_bool(yes, true)?;
+                    let (second, _) = infer_bool(no, false)?;
+                    let choice = el.chosen(&c, bool_ty, [first, second], d)?;
+                    let tru = el.truth(bool_ty, true)?;
+                    let claim = el.a.put(Id(bool_ty, choice, tru))?;
+                    let level = el.carrier_level(claim, d)?;
+                    let sort = el.a.put(Sort(level))?;
+                    el.equate(sort, goal_whnf)?;
+                    Ok(claim)
+                })?;
+                match probed {
+                    Ok(claim) => return Ok((claim, goal)),
+                    Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
+                    Err(_) => {}
+                }
+            }
             // A goal about a function with the same test computes in each arm.
             let shown = self.a.zonk(goal)?;
             let shown = self.written_out(shown, c.bit, d)?;
@@ -947,7 +1018,7 @@ impl Elab<'_, '_> {
     }
 
     /// The proposition that a bit decides, with the instance that says so.
-    fn decided_by(&mut self, bit: E, d: usize) -> Result<Option<(E, E)>> {
+    pub(super) fn decided_by(&mut self, bit: E, d: usize) -> Result<Option<(E, E)>> {
         let Some(class) = self.module.library(BOOL, "Decide") else { return Ok(None) };
         let (head, args) = self.a.head_args(bit);
         let Global(id_of_bit, _) = head else { return Ok(None) };
@@ -1033,6 +1104,18 @@ impl Elab<'_, '_> {
         Ok(found)
     }
 
+    /// Whether an eliminator's scrutinee `b` matches `old`, after reducing plain
+    /// projections and concrete class fields/helpers.
+    pub(super) fn same_scrutinee(&mut self, b: E, old: E, d: usize) -> Result<bool> {
+        if self.a.alike(b, old)? { return Ok(true) }
+        let pb = self.a.plain(self.module, b, d)?;
+        let ob = self.canonical_bit(pb, d)?;
+        if ob != b && self.a.alike(ob, old)? { return Ok(true) }
+        let po = self.a.plain(self.module, old, d)?;
+        let oo = self.canonical_bit(po, d)?;
+        Ok(oo != old && self.a.alike(ob, oo)?)
+    }
+
     /// Put another term for each eliminator applied to this value. It gets the
     /// eliminator, and for arms with facts the equation that they are given.
     /// With a `change`, what comes after the new term still has its type.
@@ -1042,9 +1125,9 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         let node = match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, old)? =>
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.same_scrutinee(b, old, d)? =>
                 return with(self, f, Some(change.map_or(refl, |c| c.same))),
-            App(f, b) if self.splits_on(f) && self.a.alike(b, old)? => return with(self, f, None),
+            App(f, b) if self.splits_on(f) && self.same_scrutinee(b, old, d)? => return with(self, f, None),
             App(f, a) => {
                 let f2 = self.replaced(f, old, change, with, d + 1)?;
                 let mut a2 = self.replaced(a, old, change, with, d + 1)?;

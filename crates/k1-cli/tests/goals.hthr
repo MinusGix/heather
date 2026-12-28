@@ -1066,3 +1066,60 @@ theorem by_their_names: over(b = 1, a = 2) = 21 { Refl() }
 theorem from_afar(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c {
     std::num::nat::le_trans(m = b, n = a, k = c, q = g, p = h)
 }
+
+// # Rewriting `if` directly with a condition proof, `Sort`-slot `Bool` `if`, and projected guards
+
+theorem larger_direct_rw(a, b: ℕ, h: a <= b): larger(a, b) + 1 = b + 1 { rw(larger, h); Refl() }
+
+theorem larger_unfold_rw(a, b: ℕ, h: a <= b): larger(a, b) = b { by rw(h) }
+
+theorem larger_neg_rw(a, b: ℕ, h: ¬(a <= b)): larger(a, b) = a { rw(larger, h); Refl() }
+
+theorem rw_ne_on_eq(a, b, x, y: ℕ, h: a != b): (if a = b { x } else { y }) = y { rw(h); Refl() }
+
+theorem rw_ne_on_ne(a, b, x, y: ℕ, h: a != b): (if a != b { x } else { y }) = x { rw(h); Refl() }
+
+theorem rw_pos_on_not(a, b, x, y: ℕ, h: a <= b): (if ! (a <= b) { x } else { y }) = y { rw(h); Refl() }
+
+theorem rw_if_in_hyp(a, b, x, y: ℕ, h: a <= b, p: (if a <= b { x } else { y }) = 7): x = 7 { rw(h) in p; p }
+
+theorem rw_if_quantified(k, x, y: ℕ, all: ∀ n: ℕ, n < n + 1): (if k < k + 1 { x } else { y }) = x { rw(all); Refl() }
+
+theorem rw_dep_if(n: ℕ, h: ¬(n = 0)): down(n) = Succ(down(n - 1)) { rw(down, h); Refl() }
+
+theorem rw_inside_a_match(n: ℕ, few: n < 3): {
+    let a: Option<ℕ> × ℕ := (Some(n), 3);
+    let b := match a.fst {
+        Some(n) => if n < a.snd { n } else { 3 },
+        None => 0,
+    };
+    b = n
+} { rw(few); Refl() }
+
+struct BoolView {
+    here_: ℕ → Sort,
+}
+
+fn mk_bool_view(n: ℕ, f, g: ℕ → Bool) → BoolView { BoolView::mk(λ a => if n <= a { f(a) } else { g(a) }) }
+
+theorem bool_view_at_new(n, a: ℕ, h: n <= a, f, g: ℕ → Bool, p: f(a) = true): mk_bool_view(n, f, g).here_(a) {
+    have eq: (if n <= a { f(a) } else { g(a) }) = f(a) := by rw(h);
+    eq.trans(p)
+}
+
+theorem mixed_sort_bool_if(n: ℕ): (if n = 0 { n = 0 } else { true }) {
+    if h: n = 0 { h } else { Refl() }
+}
+
+struct BoxedNat<A> {
+    val: A,
+}
+
+fn of_boxed(k: BoxedNat<ℕ>, s, n: ℕ) → ℕ { if k.val = n { s } else { 0 } }
+
+theorem boxed_if_multi(j, s, n: ℕ):
+    of_boxed(BoxedNat::mk(j), s, n) + (if j = n { 1 } else { 2 }) = (if j = n { s + 1 } else { 2 })
+{
+    rw(of_boxed);
+    if h: j = n { Refl() } else { Refl() }
+}
