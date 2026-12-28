@@ -45,9 +45,9 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
+| Size, without tests and command-line tools | 2,626 lines of Rust | 6,451 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | [one](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [two](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -224,8 +224,8 @@ what you trust, and every one belongs in this table.
 | Stopping `(4034 + x) / 256` with an unknown `x` after one step | going down 4034 steps, each of which waits for the next | the kernel checks that a step gives no answer before it has the last one; comparing takes the same single steps; tests with unknown `x` | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
-| Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |
-| Comparing fields of an eta structure directly (`as_made` in [`calls.rs`](../crates/k1-arena/src/calls.rs), used in `same_struct` in [`judge.rs`](../crates/k1-arena/src/judge.rs)) | applying each structure projection and reducing `proj (ctor args...)` | `as_made` only unfolds definitions until the structure's constructor is at the head and extracts argument `params + j`, falling back to projections otherwise; code review and tests | in use |
+| Comparing the arguments of two calls before unfolding them, including stepping structure projections (`unlike` / `project` in [`calls.rs`](../crates/k1-arena/src/calls.rs)) | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function, and stepping a saturated `StructProj` on a constructor extracts the field without unfolding it; a "no" decides nothing; tests where each argument, field or universe differs | in use |
+| Comparing fields of an eta structure directly (`as_made` in [`calls.rs`](../crates/k1-arena/src/calls.rs), used in `same_struct` in [`judge.rs`](../crates/k1-arena/src/judge.rs)) | applying each structure projection and reducing `proj (ctor args...)` | `as_made` only unfolds definitions and steps structure projections until the structure's constructor is at the head and extracts argument `params + j`, falling back to projections otherwise; code review and tests | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
 | Remembering the inferred type of an open term across contexts ([`judge.rs`](../crates/k1-arena/src/judge.rs)) | re-inferring the term under each binder it doesn't mention | keyed by `(node, env_from(n.innermost()))` using `Node::free`, which fixes every free variable the term mentions; cross-checked on the library by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Remembering an open call across contexts ([`value.rs`](../crates/k1-arena/src/value.rs)) | building and evaluating the call again under each binder it doesn't mention | keyed by `(node, outside(env, n.innermost()))`, dropping only inner entries the call cannot mention; cross-checked by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
@@ -240,7 +240,7 @@ what you trust, and every one belongs in this table.
    accept a
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
-5. The small kernel doesn't get it.
+5. The small kernel doesn't get arithmetic, word, or caching shortcuts (it keeps only the two syntactic/congruence checks below).
 
 ### The shortcut in the small kernel
 
@@ -254,6 +254,15 @@ terms for the same, the kernel would accept a false proof, so you do trust it. A
 "no" decides nothing. The hashes in it are there for speed: two numbers with the same
 hash can be found in a few seconds, so equal hashes never decide either. The tests in
 `crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
+
+Alongside `same`, `same_calls` in `crates/k1/src/check.rs` applies congruence before opening
+structures or unfolding head definitions: after cheap β, `StructProj`/`Rec` ι, and single-step δ
+reductions, if both sides meet at the same constant with equal universe levels and equal arguments
+(checked at the constant's exact telescope domains), it answers yes without unfolding the call
+body. Like `same`, a "no" or trial-fuel exhaustion decides nothing and falls back to ordinary
+reduction; it uses no caches or hashes, mirrors the formally verified strategy in
+[`lean/k1/K1/Checker.lean`](../lean/k1/K1/Checker.lean), and is covered by negative tests in
+`crates/k1/src/tests.rs` and `scripts/kernel-mutants`.
 
 **After a change to a kernel,** two scripts test it beyond the ordinary tests. `scripts/kernel-damage --base COMMIT`
 damages the library in many places and compares what the small kernel says with and without the change, or with `--fast` the

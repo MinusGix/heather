@@ -110,7 +110,7 @@ impl Checker<'_> {
     }
 
     /// Only saturated eliminators can fire. No rule for a bare Corec.
-    fn iota(
+    pub(super) fn iota(
         &mut self,
         id: u32,
         ls: &[L],
