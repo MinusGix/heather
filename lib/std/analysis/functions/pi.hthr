@@ -14,15 +14,6 @@ theorem HasDeriv::nonneg_right<K: OrderedField + Archimedean>(
     K.le_trans(start, hf.mono(hx, λ t ht => hp(t, ht.left)))
 }
 
-theorem HasDeriv::pow<K: OrderedField + Archimedean>(n: ℕ):
-    HasDeriv<K>(λ x => x ^ Succ(n), λ x => K.of_nat(Succ(n)) * x ^ n)
-{
-    match n {
-        0 => HasDeriv::id.congr(λ x => by ring, λ x => by ring),
-        m + 1 with (ih) => ih.mul(HasDeriv::id).congr(λ x => K.refl(_), λ x => by ring),
-    }
-}
-
 // Each estimate gives the next one: the derivative of the difference is the difference before.
 theorem sin::le_self<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): sin(x) <= x {
     let gap: HasDeriv<K>(λ t => t - sin(t), λ t => 1 - cos(t)) := HasDeriv::id.sub(sin::deriv);

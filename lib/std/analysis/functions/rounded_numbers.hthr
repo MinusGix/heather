@@ -12,7 +12,7 @@ struct Rounded(x: CReal, p: ℕ) {
 
 // `x` is near `v * u` and `y` near `w * u`, and `z` is `v * w * u` rounded. Then `x * y` is
 // near `z * u`, since `x * y - v * u * (w * u)` is `(x - v * u) * y + v * u * (y - w * u)`.
-theorem Bound::product_near<K: OrderedField>(
+priv theorem Bound::product_near<K: OrderedField>(
     { x, y, u, v, w, z, o, r, m, n, b, e: K },
     hu: 0 <= u,
     hx: |x - v * u| <= o * u,
@@ -46,35 +46,37 @@ namespace CReal::of_rat {
 
 // The algebra of the theorems below, for any numbers.
 namespace Bound<K: OrderedField>({ x, y, a, b, c, d, e, f, g, m, n, o, r, u, v, w: K }) {
-    theorem whole_product(near: |a - c| <= 1, ha: a ≈ b * u, hb: b ≈ v * w): |v * w * u - c| <= 1 {
+    priv theorem whole_product(near: |a - c| <= 1, ha: a ≈ b * u, hb: b ≈ v * w): |v * w * u - c| <= 1 {
         by linarith(near, (by ring(ha, hb): a ≈ v * w * u))
     }
 
-    theorem scaled_near(
+    priv theorem scaled_near(
         near: |x - v * u| <= o * u, hw: w ≈ v * u, ha: a ≈ b * u, hb: b ≈ o, small: a <= e,
     ): |x - w| <= e {
         by linarith(near, hw, small, (by ring(ha, hb): a ≈ o * u))
     }
 
-    theorem moved(near: |x - w| <= e, h: x ≈ y): |y - w| <= e { by linarith }
+    priv theorem moved(near: |x - w| <= e, h: x ≈ y): |y - w| <= e { by linarith }
 
-    theorem twice_rounded(near: |x - a| <= u, new: |a - b| <= u, hb: b ≈ v * u): |x - v * u| <= 2 * u { by linarith }
+    priv theorem twice_rounded(near: |x - a| <= u, new: |a - b| <= u, hb: b ≈ v * u): |x - v * u| <= 2 * u {
+        by linarith
+    }
 
-    theorem sum_near(
+    priv theorem sum_near(
         hx: |x - v * u| <= o * u, hy: |y - w * u| <= r * u, hc: c ≈ v + w, he: e ≈ o + r,
     ): |x + y - c * u| <= e * u {
         by linarith(hx, hy, (by ring(hc): c * u ≈ v * u + w * u), (by ring(he): e * u ≈ o * u + r * u))
     }
 
-    theorem neg_near(hx: |x - v * u| <= o * u, hc: c ≈ -v): |-x - c * u| <= o * u {
+    priv theorem neg_near(hx: |x - v * u| <= o * u, hc: c ≈ -v): |-x - c * u| <= o * u {
         by linarith(hx, (by ring(hc): c * u ≈ -(v * u)))
     }
 
-    theorem one_near(ha: a ≈ 1, hb: a ≈ v * u, ho: o ≈ 0): |1 - v * u| <= o * u {
+    priv theorem one_near(ha: a ≈ 1, hb: a ≈ v * u, ho: o ≈ 0): |1 - v * u| <= o * u {
         by linarith(ha, hb, (by ring(ho): o * u ≈ 0))
     }
 
-    theorem lost(
+    priv theorem lost(
         small: a <= e, ha: a ≈ b * u, hb: b ≈ c + d, hc: c ≈ v * f, hf: f ≈ w + g, hd: d ≈ x * g, hv: v ≈ o, hw: w ≈ n,
         hg: g ≈ r, hx: x ≈ m,
     ): (o * (n + r) + m * r) * u <= e {
@@ -83,11 +85,11 @@ namespace Bound<K: OrderedField>({ x, y, a, b, c, d, e, f, g, m, n, o, r, u, v, 
 }
 
 // How far a product is off, if its factors are off by `o` and `r`, and at most `m` and `n`.
-fn lost(o, r, m, n: ℕ, u: Rat) → Rat {
+priv fn lost(o, r, m, n: ℕ, u: Rat) → Rat {
     (Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r)) + Rat::of_nat(m) * Rat::of_nat(r)) * u
 }
 
-theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
+priv theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
     (CReal::field.of_nat(o) * (CReal::field.of_nat(n) + CReal::field.of_nat(r)) + CReal::field.of_nat(m) * CReal::field.of_nat(r)) * CReal::of_rat(u) <= CReal::field.of_nat(Rat::abs_ceil(lost(o, r, m, n, u)))
 {
     let a := Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r));

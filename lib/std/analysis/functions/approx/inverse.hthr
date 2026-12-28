@@ -31,7 +31,7 @@ fn CReal::away(x: CReal, slow: CAway(x), tries: ℕ) → ℕ → CAway(x) {
     }
 }
 
-theorem inverse_unique<K: OrderedField>(
+priv theorem inverse_unique<K: OrderedField>(
     { x, y, i, j, p: K },
     same: x ≈ y,
     hi: x * i ≈ 1,

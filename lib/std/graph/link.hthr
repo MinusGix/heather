@@ -16,19 +16,19 @@ struct Link<V> {
 }
 
 // `x`, or `u` if it is `v`.
-fn joined<V: Compare>(u, v, x: V) → V { if x = v { u } else { x } }
+fn Link::joined<V: Compare>(u, v, x: V) → V { if x = v { u } else { x } }
 
-theorem joined_iff<V: Compare>(u, v, x, y: V):
-    joined(u, v, x) = joined(u, v, y) ↔ x = y ∨ (x = u ∧ y = v) ∨ (x = v ∧ y = u)
+priv theorem joined_iff<V: Compare>(u, v, x, y: V):
+    Link::joined(u, v, x) = Link::joined(u, v, y) ↔ x = y ∨ (x = u ∧ y = v) ∨ (x = v ∧ y = u)
 {
-    by ground(joined, V.eq_bit(x, v), V.eq_bit(y, v))
+    by ground(Link::joined, V.eq_bit(x, v), V.eq_bit(y, v))
 }
 
 // One node of the part of the graph that `x` is in. An edge from `a` to `b` gives the part of `b` the label of `a`.
 fn List::label<V: Compare>(f: List<Link<V>>, x: V) → V {
     match f generalizing (x) {
         [] => x,
-        [e, .._] with (label) => joined(label(e.a), label(e.b), label(x)),
+        [e, .._] with (label) => Link::joined(label(e.a), label(e.b), label(x)),
     }
 }
 

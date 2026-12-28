@@ -52,8 +52,8 @@ theorem means({ x, y: CReal }, hx: 0 <= x, hy: 0 <= y): 2 * (sqrt(x) * sqrt(y)) 
 theorem twice(x: CReal): exp(2 * x) ≈ exp(x) ^ 2 {
     calc {
         exp(2 * x) ≈ exp(x + x) := exp::congr(by ring),
-        ≈ exp(x) * exp(x) := exp::add(x, x),
-        ≈ exp(x) ^ 2 := by ring,
+        _ ≈ exp(x) * exp(x) := exp::add(x, x),
+        _ ≈ exp(x) ^ 2 := by ring,
     }
 }
 theorem log_of_quotient({ x, y: CReal }, hx: 0 < x, hy: 0 < y): log(x / y) ≈ log(x) - log(y) { log::div(hx, hy) }
@@ -84,7 +84,7 @@ theorem e_or_pi: power<CReal>(pi, exp(1), pi::pos) < exp(pi) { approx::lt(Refl()
 ```
 
 `approx(x, n)` works for whatever is made of rational numbers, `+ - * /`, `exp`, `log`, `sqrt`, `sin`, `cos`,
-`pi`, `power`, `max` and `cabs`. Its theorem is `approx::near(x, n): |x - ofRat(approx(x, n))| <= ofRat(inv_pow2(n))`.
+`pi`, `power`, `max` and `cabs`. Its theorem is `approx::near(x, n): |x - CReal::of_rat(approx(x, n))| <= CReal::of_rat(Rat::inv_pow2(n))`.
 
 A thousand binary places of `pi` are no trouble in a proof, and neither are `exp(100)` and `cos(1000)`.
 How far each function gets is in [this issue](../../../../issues/interval-log-and-reduction.md).

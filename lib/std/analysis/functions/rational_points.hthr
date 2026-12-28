@@ -165,16 +165,7 @@ theorem exp_sum::eq_real(
     SeqConverges::unique(sums.congr(same, CReal::field.refl(_)), CReal::limit_at(x))
 }
 
-theorem Nat::le_twice(n: ℕ): n <= mul(n, 2) {
-    match n {
-        0 => by omega,
-        m + 1 with (ih) => by omega,
-    }
-}
-
-theorem Series::twice_index(s: Series, n: ℕ): n <= mul(s.index(n), 2) {
-    le_trans(_, _, _, (by omega: n <= s.index(n)), Nat::le_twice(_))
-}
+theorem Series::twice_index(s: Series, n: ℕ): n <= mul(s.index(n), 2) { by omega }
 
 theorem exp::at_rat(q: Rat): exp(CReal::of_rat(q)) ≈ exp_rat(q) {
     exp_sum::eq_real(_, Series::index(exp_series(q)), λ n => by omega, λ n => RatMap::exp_sums(CReal::of_rat::map, q, _))

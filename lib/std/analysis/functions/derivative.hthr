@@ -147,7 +147,7 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
 }
 
 // A line through a point has one slope: `a` and `b` are both nearly `d / h`.
-theorem slope_le<K: OrderedField>(
+priv theorem slope_le<K: OrderedField>(
     { a, b, d, e, h: K },
     hh: 0 < h,
     ha: |d - a * h| <= e / 2 * h,
@@ -184,6 +184,15 @@ theorem HasDeriv::unique<K: OrderedField + Archimedean>(
     x: K,
 ): p(x) ≈ q(x) {
     K.le_antisymm(hf.slopes_le(hg, x), hg.slopes_le(hf, x))
+}
+
+theorem HasDeriv::pow<K: OrderedField + Archimedean>(n: ℕ):
+    HasDeriv<K>(λ x => x ^ Succ(n), λ x => K.of_nat(Succ(n)) * x ^ n)
+{
+    match n {
+        0 => HasDeriv::id.congr(λ x => by ring, λ x => by ring),
+        m + 1 with (ih) => ih.mul(HasDeriv::id).congr(λ x => K.refl(_), λ x => by ring),
+    }
 }
 
 // The same for functions that aren't defined everywhere, such as `log`: on `d`, `f`

@@ -232,7 +232,7 @@ namespace Reaches<V: Compare> {
 // Whether `a` dominates `b`, as a test.
 inst fn Dominates::test<V: Compare>({ g: Graph<V> }, { s, a, b: V }) → Decide<Dominates(g, s, a, b)> {
     let same := Dominates::iff_cut(g, s, a, b);
-    Decide::along(⟨same.mpr, same.mp⟩, Decide::or_dec)
+    Decide::along(same.symm, Decide::or_dec)
 }
 
 // The nearest of the other nodes that dominate `b`.

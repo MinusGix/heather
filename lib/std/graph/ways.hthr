@@ -1,6 +1,6 @@
 // The way between two nodes over chosen edges, for a graph whose nodes are the numbers below `n`.
 //
-//     buf_explain(f.ways(n), x, y)
+//     f.ways(n).explain(x, y)
 //
 // is the list of the edges in `f` that lead from `x` to `y`, if there is a way at all (`way`, `way_iff`).
 // The union-find joins the ends of each edge and remembers what the edge costs as the reason. With
