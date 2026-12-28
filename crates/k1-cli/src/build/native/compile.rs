@@ -389,12 +389,12 @@ pub(super) fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
     let call = |e: &Expr| {
         let (head, args) = e.spine();
         let Node::Const(id, _) = &**head else { return None };
-        Some((*id, trial.import(*id)?.name.as_str(), args))
+        Some((trial.import(*id)?.name.as_str(), args))
     };
     let items = |mut e: Expr| -> Option<Vec<Expr>> {
         let mut out = Vec::new();
         loop {
-            let (_, name, args) = call(&e)?;
+            let (name, args) = call(&e)?;
             if name == "Nil" || name == "List::Nil" { return Some(out) }
             let [_, head, tail] = &args[..] else { return None };
             out.push(head.clone());
@@ -402,30 +402,26 @@ pub(super) fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
         }
     };
     let types = |e: &Expr| items(e.clone())?.iter().map(|t| {
-        let (_, name, args) = call(t)?;
-        let bits = || Some(match call(args.first()?)?.1.rsplit("::").next()? { "w8" => 8, "w16" => 16, "w32" => 32, "w64" => 64, _ => return None });
+        let (name, args) = call(t)?;
+        let bits = || Some(match call(args.first()?)?.0.rsplit("::").next()? { "w8" => 8, "w16" => 16, "w32" => 32, "w64" => 64, _ => return None });
         Some(match name.rsplit("::").next()? { "bit" => Type::Bit, "word" => Type::Word(bits()?), "buffer" => Type::Buffer(bits()?), _ => return None })
     }).collect::<Option<Vec<_>>>();
-    let (_, _, parts) = call(body)?;
-    let (mut how, mut passed) = (parts.get(3)?.clone(), Vec::new());
+    let (_, parts) = call(body)?;
+    let (mut how, mut passed, mut ctx) = (parts.get(3)?.clone(), Vec::new(), Vec::new());
     loop {
-        let (_, name, args) = call(&how)?;
+        let (name, args) = call(&how)?;
         let rest = match name.rsplit("::").next()? {
             "takes" => { passed.push(Passed::These(types(&args[1])?)); &args[6] }
             "knows" => { passed.push(Passed::Nothing { closed: args[0].loose_bvars() == 0 }); &args[4] }
             _ => {
                 let ways = items(args[1].clone())?.iter().map(types).collect::<Option<Vec<_>>>()?;
-                // The constructors follow their type.
-                let result = call(&args[0]).map(|c| c.0);
-                let many = ways.len() > 1;
-                let names = (1..=ways.len() as u32).map(|i| {
-                    let of = result.filter(|_| many).and_then(|id| trial.import(id + i));
-                    of.map_or(String::new(), |s| s.name.rsplit("::").next().unwrap().to_owned())
-                });
-                return Some(Shape { passed, ways: names.zip(ways).collect() })
+                let ctors = if ways.len() > 1 { trial.constructors_of_in(&ctx, &args[0]) } else { None };
+                let names = ctors.filter(|names| names.len() == ways.len()).unwrap_or_else(|| vec![String::new(); ways.len()]);
+                return Some(Shape { passed, ways: names.into_iter().zip(ways).collect() })
             }
         };
-        let Node::Lam(_, inner) = &**rest else { return None };
+        let Node::Lam(dom, inner) = &**rest else { return None };
+        ctx.push(dom.clone());
         how = inner.clone();
     }
 }

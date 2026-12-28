@@ -363,6 +363,83 @@ fn the_header_fits_the_code() {
     at.run("./caller", &[]);
 }
 
+/// Multi-constructor return types through transparent, parameterized, and qualified type aliases,
+/// with unrelated declarations immediately following each alias.
+const ALIASES: &str = r#"
+fn Found → Sort { Option<u64> }
+fn unrelated → u64 { 0 }
+fn another → u64 { 1 }
+
+fn lookup(x: u64) → Found { if x == 0 { None } else { Some(x + 1) } }
+
+fn Maybe(A: Sort) → Sort { Option<A> }
+fn decoy → u64 { 2 }
+fn other_decoy → u64 { 3 }
+
+fn maybe_byte(x: u8) → Maybe(u8) { if x == 0 { None } else { Some(x) } }
+
+namespace Kinds {
+    inductive Tag { empty, small(value: u8), large(value: u32) }
+}
+fn TagAlias → Sort { Kinds::Tag }
+fn stray → u64 { 4 }
+
+fn tagged(x: u32) → TagAlias {
+    if x == 0 { Kinds::Tag::empty } else {
+        if x < 256 { Kinds::Tag::small(x.resize(8)) } else { Kinds::Tag::large(x) }
+    }
+}
+"#;
+const ALIASES_CALLER: &str = r#"
+#include "aliases.h"
+#include <stdio.h>
+#define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+int main(void) {
+    struct lookup_result a = lookup(0);
+    CHECK(a.way == lookup_None);
+    a = lookup(41);
+    CHECK(a.way == lookup_Some && a.value == 42);
+
+    struct maybe_byte_result b = maybe_byte(0);
+    CHECK(b.way == maybe_byte_None);
+    b = maybe_byte(7);
+    CHECK(b.way == maybe_byte_Some && b.value == 7);
+
+    struct tagged_result t = tagged(0);
+    CHECK(t.way == tagged_empty);
+    t = tagged(200);
+    CHECK(t.way == tagged_small && t.value.small == 200);
+    t = tagged(4000000000u);
+    CHECK(t.way == tagged_large && t.value.large == 4000000000u);
+    return 0;
+}
+"#;
+
+#[test]
+fn type_aliases_keep_constructor_names_in_the_header() {
+    let at = Place::new("aliases");
+    at.write("aliases.hthr", &format!("{IMPORTS}{ALIASES}"));
+    let exports = ["lookup", "maybe_byte", "tagged"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "aliases.hthr", "--obj", "aliases.o", "--header", "aliases.h"], &exports[..]].concat());
+    let header = at.read("aliases.h");
+    for part in [
+        "enum { lookup_None, lookup_Some };",
+        "enum { maybe_byte_None, maybe_byte_Some };",
+        "enum { tagged_empty, tagged_small, tagged_large };",
+    ] {
+        assert!(header.contains(part), "{part}\n{header}");
+    }
+    for wrong in ["unrelated", "another", "decoy", "stray"] {
+        assert!(!header.contains(wrong), "header leaked `{wrong}`:\n{header}");
+    }
+    at.write("caller.c", ALIASES_CALLER);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "aliases.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
 /// Preconditions that are tested: with all six registers in use, in a function that calls
 /// itself, with a call of another function, and one after another. Buffers that change are
 /// tested, too. The last two functions have something that isn't tested.
