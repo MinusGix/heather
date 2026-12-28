@@ -26,7 +26,6 @@
 //
 // Paths into a list (an element, a window) and the decider that finds two
 // of them apart from their spans are in `list_path.hthr`.
-import std::core::relation::setoid;
 import std::core::logic;
 import std::core::option;
 import std::data::list::list;
@@ -496,13 +495,6 @@ theorem PathSame::then<S, V>(
     f: PathSame<S, V>(q, r),
 ): PathSame<S, V>(p, r) {
     PathSame::mk(λ s => e.gets(s).trans(f.gets(s)), λ s v => e.sets(s, v).trans(f.sets(s, v)))
-}
-
-instance<S, V> Setoid<Path<S, V>> {
-    same := PathSame<S, V>,
-    refl := PathSame::same<S, V>,
-    symm := λ p q e => PathSame::symm(e),
-    trans := λ p q r e f => PathSame::then(e, f),
 }
 
 theorem PathLaws::respects<S, V>(

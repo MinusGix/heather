@@ -17,7 +17,6 @@
 // Cells are any `C`; a byte memory is `Memory<A, BitVec(8)>`, and words go
 // through an explicit packing (`lib/std/bitvec/bitvec_bytes.hthr`). Stores are
 // functions, so two memories agree pointwise (`Agrees`), not by `=`.
-import std::core::relation::setoid;
 import std::core::loop;
 import self::list_path;
 import std::core::result;
@@ -99,13 +98,6 @@ struct Agrees<A, C>(m, n: Memory<A, C>) {
     space: n.space = m.space,
     perms: n.perms = m.perms,
     cells: ∀ x: A, n.cells(x) = m.cells(x),
-}
-
-instance<A, C> Setoid<Memory<A, C>> {
-    same := Agrees<A, C>,
-    refl := λ m => Agrees::mk(Refl(), Refl(), λ _ => Refl()),
-    symm := λ m n h => Agrees::mk(h.space.symm, h.perms.symm, λ x => h.cells(x).symm),
-    trans := λ m n k h p => Agrees::mk(p.space.trans(h.space), p.perms.trans(h.perms), λ x => p.cells(x).trans(h.cells(x))),
 }
 
 namespace Space {

@@ -422,9 +422,9 @@ namespace RingBuffer {
         len_update(r.buf, Wrap::add(r.head, r.size, r.buf.len()), λ _ => v)
     }
 
-    theorem at_push_back_last<A>(
-        r: RingBuffer<A>, v: A, h: r.size < r.cap(),
-    ): r.push_back(v, h).at(r.size, by omega) = v {
+    theorem at_push_back_last<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()):
+        r.push_back(v, h).at(r.size, le_refl(Succ(r.size))) = v
+    {
         let idx := Wrap::add(r.head, r.size, r.buf.len());
         let buf := r.buf.update(idx, λ _ => v);
         have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
@@ -442,9 +442,9 @@ namespace RingBuffer {
 
     theorem below_ne(i, n: ℕ, h: i < n, e: i = n): False { by omega }
 
-    theorem at_push_back_prior<A>(
-        r: RingBuffer<A>, v: A, i: ℕ, h: r.size < r.cap(), p: i < r.size,
-    ): r.push_back(v, h).at(i, by omega) = r.at(i, p) {
+    theorem at_push_back_prior<A>(r: RingBuffer<A>, v: A, i: ℕ, h: r.size < r.cap(), p: i < r.size):
+        r.push_back(v, h).at(i, le_succ_r(Succ(i), r.size, p)) = r.at(i, p)
+    {
         let idx := Wrap::add(r.head, r.size, r.buf.len());
         let slot := Wrap::add(r.head, i, r.buf.len());
         let buf := r.buf.update(idx, λ _ => v);

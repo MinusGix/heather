@@ -185,18 +185,18 @@ fn Matrix::det_alternating<K: CommRing, n: ℕ> → Alternating<K, n, n>(Matrix:
 
 // # Moving rows
 
-priv fn swap(p, i: ℕ) → ℕ { if i = p { Succ(p) } else { if i = Succ(p) { p } else { i } } }
+fn Matrix::swap_index(p, i: ℕ) → ℕ { if i = p { Succ(p) } else { if i = Succ(p) { p } else { i } } }
 
-priv theorem swap_inside({ m, p, i: ℕ }, inside: Succ(p) < m, row: i < m): swap(p, i) < m {
-    by ground(swap, inside, row)
+theorem Matrix::swap_index_inside({ m, p, i: ℕ }, inside: Succ(p) < m, row: i < m): Matrix::swap_index(p, i) < m {
+    by ground(Matrix::swap_index, inside, row)
 }
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // Rows `p` and `p + 1` change places.
     fn swapped(A: Matrix<K, m, n>, p: ℕ, inside: Succ(p) < m) → Matrix<K, m, n> {
         Matrix::build(λ i j row column => {
-            have there := swap_inside(inside, row);
-            A[swap(p, i), j]
+            have there := Matrix::swap_index_inside(inside, row);
+            A[Matrix::swap_index(p, i), j]
         })
     }
 
@@ -204,8 +204,8 @@ namespace Matrix<K>({ m, n: ℕ }) {
         { A: Matrix<K, m, n> }, { p, i, j: ℕ }, { inside: Succ(p) < m }, { row: i < m }, { column: j < n },
     ):
         (A.swapped(p, inside))[i, j] = {
-            have there := swap_inside(inside, row);
-            A[swap(p, i), j]
+            have there := Matrix::swap_index_inside(inside, row);
+            A[Matrix::swap_index(p, i), j]
         }
     {
         Matrix::build_at.trans(Refl())
@@ -286,14 +286,14 @@ theorem Alternating::exchange<K: CommRing>(
     have after: D(two(y, x)) ≈ D(A.swapped(p, inside)) := h.congr(λ i j row column => {
         rw(two_at, Matrix::row_at, Matrix::row_at, Matrix::swapped_at);
         if at_p: i = p {
-            have moved: swap(p, i) = Succ(p) := by ground(swap, at_p);
+            have moved: Matrix::swap_index(p, i) = Succ(p) := by ground(Matrix::swap_index, at_p);
             by rw(moved)
         } else {
             if at_q: i = q {
-                have moved: swap(p, i) = p := by ground(swap, at_q);
+                have moved: Matrix::swap_index(p, i) = p := by ground(Matrix::swap_index, at_q);
                 by rw(moved)
             } else {
-                have moved: swap(p, i) = i := by ground(swap, at_p, at_q);
+                have moved: Matrix::swap_index(p, i) = i := by ground(Matrix::swap_index, at_p, at_q);
                 by rw(moved)
             }
         }
@@ -321,8 +321,8 @@ theorem Alternating::equal_below<K: CommRing>(
         } else {
             have low: r < m := by omega;
             have gone: D(A.swapped(r, inside)) ≈ 0 := ih(A.swapped(r, inside), by omega, low, λ j column => {
-                have at_p: swap(r, p) = p := by ground(swap, order, beside);
-                have at_r: swap(r, r) = Succ(r) := by ground(swap);
+                have at_p: Matrix::swap_index(r, p) = p := by ground(Matrix::swap_index, order, beside);
+                have at_r: Matrix::swap_index(r, r) = Succ(r) := by ground(Matrix::swap_index);
                 rw(Matrix::swapped_at, Matrix::swapped_at, at_p, at_r);
                 same(j, column)
             });
@@ -373,8 +373,8 @@ theorem Alternating::bring_to_top<K: CommRing>(
         q + 1 with (ih) => {
             have before := ih(A.swapped(q, inside), by omega, λ i j row column there => {
                 rw(Matrix::swapped_at);
-                have moved: Alternating::to_top(Succ(q), i) = swap(q, Alternating::to_top(q, i)) :=
-                    by ground(Alternating::to_top, swap, skip);
+                have moved: Alternating::to_top(Succ(q), i) = Matrix::swap_index(q, Alternating::to_top(q, i)) :=
+                    by ground(Alternating::to_top, Matrix::swap_index, skip);
                 K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(moved))
             });
             by ring(before, h.exchange(A, q, inside))
