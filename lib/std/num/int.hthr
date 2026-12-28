@@ -230,7 +230,7 @@ namespace Int {
         }
     }
 
-    theorem lt_trichotomy(a, b: Int): Int::Lt(a, b) ∨ a = b ∨ Int::Lt(b, a) {
+    fn lt_trichotomy(a, b: Int) → Int::Lt(a, b) ∨ a = b ∨ Int::Lt(b, a) {
         match le_dec(b, a) {
             Inr(h) => Inl(lt_of_not_le(a, b, h)),
             Inl(h) => match le_dec(a, b) {
