@@ -263,6 +263,7 @@ pub(crate) enum Shown {
 /// over the parameters of the instance and then the operands.
 pub(crate) struct Meaning {
     pub(crate) symbol: &'static str,
+    pub(crate) arity: u16,
     pub(crate) params: usize,
     pub(crate) operands: usize,
     pub(crate) term: E,
@@ -304,6 +305,10 @@ pub(crate) struct Printer<'a> {
     /// What [Printer::matches_part] found for `at.fst` and `at.snd`, with the types of the
     /// two and the place of `at`.
     pub(crate) halves: Vec<(usize, usize, [E; 2], E)>,
+    /// Universe parameters bound by [Printer::matches_part] for the current pattern.
+    pub(crate) level_found: Vec<Option<k::LevelExpr>>,
+    /// Compound pattern level checks deferred until matching finishes.
+    pub(crate) level_checks: Vec<(k::LevelExpr, k::LevelExpr)>,
     /// Unnamed proofs bound by `∀ x < n, …`, each with its scope slot and whether
     /// it appeared outside a direct call argument position.
     pub(crate) unnamed_proofs: Vec<(usize, bool)>,
@@ -569,5 +574,50 @@ mod tests {
         let zero_text = Printer::new(&m, &mut a, None, vec![]).show(z, LENGTH);
         assert!(!sum_text.contains('+'), "Ring::add without `as +` printed as `+`: {sum_text}");
         assert_ne!(zero_text, "0", "Ring::zero without `as 0` printed as `0`: {zero_text}");
+    }
+
+    #[test]
+    fn monomorphic_instance_does_not_print_polymorphic_notation() {
+        let m = load("
+            class Eqv<A> {
+                same as ≈: A -> A -> Sort,
+            }
+            struct Wrap<A> { val: A }
+            struct Agrees<A>(x, y: Wrap<A>) { eq: x.val == y.val }
+            instance<A: Type> Eqv<Wrap<A>> {
+                same := λ x y => Agrees(x, y),
+            }
+            struct Poly<A> { val: A }
+            axiom SamePoly<A>(x, y: Poly<A>): Sort;
+            instance<A> Eqv<Poly<A>> {
+                same := SamePoly,
+            }
+            theorem mono_wrap<A: Type>(x, y: Wrap<A>): Agrees(x, y) -> Agrees(x, y) { λ h => h }
+            theorem poly_wrap<A>(x, y: Wrap<A>): Agrees(x, y) -> Agrees(x, y) { λ h => h }
+            theorem poly_ok<A>(x, y: Poly<A>): SamePoly(x, y) -> SamePoly(x, y) { λ h => h }
+        ");
+        assert_eq!(m.arity(m.lookup("mono_wrap").unwrap()), 0);
+        assert_eq!(m.arity(m.lookup("poly_wrap").unwrap()), 1);
+        assert_eq!(m.arity(m.lookup("poly_ok").unwrap()), 1);
+        let show_decl = |name: &str| {
+            let id = m.lookup(name).unwrap();
+            let ty = m.arena().decl_type(id).unwrap();
+            let arity = m.arity(id);
+            let mut a = Arena::default();
+            a.reset();
+            a.levels.assume(arity);
+            let args = (0..arity).map(|k| a.levels.put(k::LevelExpr::param(k)).unwrap()).collect();
+            let ls = a.levels.list(args).unwrap();
+            let ty = a.import(&m, ty, ls, 0).unwrap();
+            let mut p = Printer::new(&m, &mut a, None, vec![]);
+            p.statement = true;
+            p.show(ty, LENGTH)
+        };
+        let mono = show_decl("mono_wrap");
+        let poly = show_decl("poly_wrap");
+        let ok = show_decl("poly_ok");
+        assert!(mono.contains('≈'), "monomorphic Wrap<A: Type> should print `≈`: {mono}");
+        assert!(!poly.contains('≈'), "polymorphic Wrap<A> must not print `≈` from Type-only instance: {poly}");
+        assert!(ok.contains('≈'), "polymorphic Poly<A> should print `≈` from polymorphic instance: {ok}");
     }
 }

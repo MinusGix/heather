@@ -86,6 +86,7 @@ impl Levels {
         }
         Ok(count)
     }
+    pub fn expr(&self, id: u32) -> &L { &self.exprs[id as usize] }
     pub fn args(&self, id: u32) -> &[u32] {
         if id == 0 { &[] } else { &self.lists[id as usize - 1] }
     }

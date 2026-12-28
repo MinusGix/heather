@@ -4,7 +4,7 @@ use super::*;
 
 impl<'a> Printer<'a> {
     pub(crate) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![], unnamed_proofs: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![], level_found: vec![], level_checks: vec![], unnamed_proofs: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
