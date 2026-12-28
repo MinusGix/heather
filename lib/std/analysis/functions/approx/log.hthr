@@ -102,18 +102,18 @@ theorem log::next<K: OrderedField + Archimedean + CauchyComplete>(
 
 // Some `1/2^m` below `x`, found by looking at better and better approximations of `x`. If
 // `tries` of them don't tell, the proof of `0 < x` does.
-fn Approx::below({ x: CReal }, way: Approx(x), h: 0 < x, tries: ℕ) → ℕ → ∃ m: ℕ, CReal::of_rat(inv_pow2(m)) <= x {
+fn Approx::below({ x: CReal }, way: Approx(x), h: 0 < x, tries: ℕ) → ℕ → ∃ m: ℕ, CReal::of_rat(Rat::inv_pow2(m)) <= x {
     match tries {
         0 => λ _ => ⟨CReal::small_pow2(h).witness, Order::le_of_lt<CReal>(CReal::small_pow2(h).proof)⟩,
-        t + 1 with (later) => λ m => match rle_dec(inv_pow2(m) + inv_pow2(m), way.at(m)) {
+        t + 1 with (later) => λ m => match @Rat::le_decide(Rat::inv_pow2(m) + Rat::inv_pow2(m), way.at(m)).dec {
             Inl(above) =>
-                ⟨m, by linarith(way.near(m), CReal::of_rat::le(above), CReal::of_rat::add(inv_pow2(m), inv_pow2(m)))⟩,
+                ⟨m, by linarith(way.near(m), CReal::of_rat::le(above), CReal::of_rat::add(Rat::inv_pow2(m), Rat::inv_pow2(m)))⟩,
             Inr(_) => later(m + 1),
         },
     }
 }
 
-theorem CReal::two_pow(n: ℕ): (2: CReal) ^ n * CReal::of_rat(inv_pow2(n)) ≈ 1 {
+theorem CReal::two_pow(n: ℕ): (2: CReal) ^ n * CReal::of_rat(Rat::inv_pow2(n)) ≈ 1 {
     match n {
         0 => by ring(CReal::of_rat::one),
         j + 1 with (ih) => by ring(ih, CReal::halves_succ(j)),
@@ -195,8 +195,8 @@ theorem CReal::of_rat::step(p, s, u: Rat):
     Bound::step_value(sub(p + s, 1 + (u + (u + u))), add(p, s), add(1, u + (u + u)), add(u, u + u), add(u, u), one)
 }
 
-theorem CReal::half_or_less({ n: ℕ }, hn: 0 < n): 2 * CReal::of_rat(inv_pow2(n)) <= 1 {
-    by linarith(CReal::of_rat::le(inv_pow2_antitone(1, n, hn)), CReal::halves_succ(0), CReal::of_rat::one)
+theorem CReal::half_or_less({ n: ℕ }, hn: 0 < n): 2 * CReal::of_rat(Rat::inv_pow2(n)) <= 1 {
+    by linarith(CReal::of_rat::le(Rat::inv_pow2_antitone(1, n, hn)), CReal::halves_succ(0), CReal::of_rat::one)
 }
 
 // The next approximation of `log(z)`: `p + s - (1 + 3 * u)` with `s` near `z * exp(-p)`.
@@ -209,9 +209,9 @@ fn log::next_digits(
     p: Digits(log(z, hz), n),
 ) → Digits(log(z, hz), n + n) {
     let k := Succ(Succ(n + n));
-    let m := rneg(p.value);
+    let m := -p.value;
     let s := way(m).digits(k);
-    let u := inv_pow2(k);
+    let u := Rat::inv_pow2(k);
     Digits {
         value: p.value + s.value - (1 + (u + (u + u))),
         near: next_place(hz, CReal::half_or_less(hn), p.near, s.near, CReal::of_rat::neg(p.value), CReal::of_rat::step(p.value, s.value, u), CReal::halves_succ(Succ(n + n)), CReal::halves_succ(n + n), CReal::pow2_add(n, n)),
@@ -219,7 +219,7 @@ fn log::next_digits(
 }
 
 fn log::first({ z: CReal }, h: NearOne(z)) → Digits(log(z, h.pos), 1) {
-    Digits { value: rneg(inv_pow2(1)), near: near_half(h, CReal::field.trans(CReal::halves_succ(0), CReal::of_rat::one), CReal::of_rat::neg(inv_pow2(1))) }
+    Digits { value: -Rat::inv_pow2(1), near: near_half(h, CReal::field.trans(CReal::halves_succ(0), CReal::of_rat::one), CReal::of_rat::neg(Rat::inv_pow2(1))) }
 }
 
 // Two powers of `2` that bring `x` near `1`.
@@ -242,21 +242,21 @@ theorem Bound::large_product<K: OrderedField>(
 
 theorem CReal::times_large(
     { x: CReal }, { m: ℕ },
-    h: CReal::of_rat(inv_pow2(m)) <= x,
+    h: CReal::of_rat(Rat::inv_pow2(m)) <= x,
 ): 32 <= x * CReal::field.of_nat(pow(2, 5 + m)) {
     Bound::large_product(h, by positivity, CReal::two_pow(m), CReal::field.trans(of_nat_pow_two(5 + m), by ring))
 }
 
 theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - CReal::of_rat(q)| <= 1, large: 32 <= y):
-    4 * CReal::field.of_nat(pow(2, abs_ceil(q).width())) <= 9 * y
-        ∧ y <= CReal::field.of_nat(pow(2, abs_ceil(q).width()))
+    4 * CReal::field.of_nat(pow(2, Rat::abs_ceil(q).width())) <= 9 * y
+        ∧ y <= CReal::field.of_nat(pow(2, Rat::abs_ceil(q).width()))
 {
     let K := CReal::field;
-    have ⟨k, whole⟩ := (⟨quot(ldiv(q.num.nat_abs(), q.den())), Refl()⟩: ∃ k: ℕ, Succ(k) = abs_ceil(q));
+    have ⟨k, whole⟩ := (⟨quot(ldiv(q.num.nat_abs(), q.den())), Refl()⟩: ∃ k: ℕ, Succ(k) = Rat::abs_ceil(q));
     let n := Succ(k);
     have above: CReal::of_rat(q.abs()) <= K.of_nat(n) := {
         rw(whole);
-        Order::le_congr(CReal::of_rat::le(abs_le_abs_ceil(q)), K.refl(_), CReal::of_rat::of_nat(_))
+        Order::le_congr(CReal::of_rat::le(Rat::abs_le_abs_ceil(q)), K.refl(_), CReal::of_rat::of_nat(_))
     };
     have close: K.of_nat(n) <= CReal::of_rat(q.abs()) + 1 := {
         rw(whole);
@@ -273,7 +273,7 @@ fn Approx::Scale::of(
     large: 32 <= x * CReal::field.of_nat(pow(2, up)),
 ) → Approx::Scale(x) {
     let powers := power_above(y.near(0).wider(CReal::pow2_le_one(0)), large);
-    Approx::Scale { up: up, down: abs_ceil(y.at(0)).width(), low: powers.left, high: powers.right }
+    Approx::Scale { up: up, down: Rat::abs_ceil(y.at(0)).width(), low: powers.left, high: powers.right }
 }
 
 fn Approx::scale({ x: CReal }, way: Approx(x), h: 0 < x) → Approx::Scale(x) {
@@ -281,7 +281,7 @@ fn Approx::scale({ x: CReal }, way: Approx(x), h: 0 < x) → Approx::Scale(x) {
     Scale::of(5 + small.witness, Approx::mul(wx = way, wy = Approx::numeral), CReal::times_large(small.proof))
 }
 
-fn Approx::Scale::factor({ x: CReal }, s: Approx::Scale(x)) → Rat { Rat::of_nat(pow(2, s.up)) * inv_pow2(s.down) }
+fn Approx::Scale::factor({ x: CReal }, s: Approx::Scale(x)) → Rat { Rat::of_nat(pow(2, s.up)) * Rat::inv_pow2(s.down) }
 
 // `x * u / w` is near `1`, for `i = 1 / w`.
 theorem Bound::scaled<K: OrderedField>(
@@ -297,7 +297,7 @@ theorem Bound::scaled<K: OrderedField>(
     ⟨NearOne { low: lower, high: upper }, by ring(one, hz)⟩
 }
 
-theorem CReal::pow_two(n: ℕ): CReal::field.of_nat(pow(2, n)) * CReal::of_rat(inv_pow2(n)) ≈ 1 {
+theorem CReal::pow_two(n: ℕ): CReal::field.of_nat(pow(2, n)) * CReal::of_rat(Rat::inv_pow2(n)) ≈ 1 {
     CReal::field.trans(CReal::field.mul_congr(of_nat_pow_two(n), CReal::field.refl(_)), CReal::two_pow(n))
 }
 
@@ -311,7 +311,7 @@ theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, 
 
 fn log::two → Approx(log_of_two) {
     Approx::doubling(
-        Digits { value: inv_pow2(1), near: two_near(CReal::field.trans(CReal::halves_succ(0), CReal::of_rat::one)) },
+        Digits { value: Rat::inv_pow2(1), near: two_near(CReal::field.trans(CReal::halves_succ(0), CReal::of_rat::one)) },
         next_digits(_, λ p => Approx::mul(wx = Approx::numeral, wy = Approx::of_exp(wx = Approx::rational))),
     )
 }
@@ -322,7 +322,7 @@ fn log::near_one({ z: CReal }, way: Approx(z), h: NearOne(z)) → Approx(log(z, 
 }
 
 theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)):
-    CReal::of_rat(s.factor()) ≈ CReal::field.of_nat(pow(2, s.up)) * CReal::of_rat(inv_pow2(s.down))
+    CReal::of_rat(s.factor()) ≈ CReal::field.of_nat(pow(2, s.up)) * CReal::of_rat(Rat::inv_pow2(s.down))
 {
     CReal::field.trans(CReal::of_rat::mul(_, _), CReal::field.mul_congr(CReal::of_rat::of_nat(_), CReal::field.refl(_)))
 }

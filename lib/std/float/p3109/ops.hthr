@@ -28,15 +28,15 @@ inductive Sign3 {
 }
 
 fn rat_sign3(x: Rat) → Sign3 {
-    match le_bool(x, rzero()) {
-        true => select(le_bool(rzero(), x), Zero3, Neg3),
+    match x.le_bool(0) {
+        true => select(Rat::le_bool(0, x), Zero3, Neg3),
         false => Pos3,
     }
 }
 
 fn XReal::neg(a: XReal) → XReal {
     match a {
-        XFin(x) => XFin(rneg(x)),
+        XFin(x) => XFin(-x),
         XPosInf => XNegInf,
         XNegInf => XPosInf,
         XNaN => XNaN,
@@ -68,7 +68,7 @@ fn XReal::add(a, b: XReal) → XReal {
             XFin(_) => XNegInf,
         },
         XFin(x) => match b {
-            XFin(y) => XFin(radd(x, y)),
+            XFin(y) => XFin(x + y),
             XPosInf => XPosInf,
             XNegInf => XNegInf,
             XNaN => XNaN,
@@ -105,7 +105,7 @@ fn XReal::mul(a, b: XReal) → XReal {
             XNaN => XNaN,
             XPosInf => XReal::inf_times(false, rat_sign3(x)),
             XNegInf => XReal::inf_times(true, rat_sign3(x)),
-            XFin(y) => XFin(rmul(x, y)),
+            XFin(y) => XFin(x * y),
         },
     }
 }
@@ -117,13 +117,13 @@ fn XReal::div(a, b: XReal) → XReal {
             XNaN => XNaN,
             XPosInf => XNaN,
             XNegInf => XNaN,
-            XFin(_) => XFin(rzero()),
+            XFin(_) => XFin(0),
         },
         XNegInf => match a {
             XNaN => XNaN,
             XPosInf => XNaN,
             XNegInf => XNaN,
-            XFin(_) => XFin(rzero()),
+            XFin(_) => XFin(0),
         },
         XFin(y) => match rat_sign3(y) {
             Zero3 => XNaN,
@@ -131,13 +131,13 @@ fn XReal::div(a, b: XReal) → XReal {
                 XNaN => XNaN,
                 XPosInf => XPosInf,
                 XNegInf => XNegInf,
-                XFin(x) => XFin(rmul(x, y.recip())),
+                XFin(x) => XFin(x * y.recip()),
             },
             Neg3 => match a {
                 XNaN => XNaN,
                 XPosInf => XNegInf,
                 XNegInf => XPosInf,
-                XFin(x) => XFin(rmul(x, y.recip())),
+                XFin(x) => XFin(x * y.recip()),
             },
         },
     }
@@ -145,9 +145,9 @@ fn XReal::div(a, b: XReal) → XReal {
 
 fn XReal::fma(a, b, c: XReal) → XReal { a.mul(b).add(c) }
 
-theorem XReal::div_zero(a: XReal): a.div(XFin(rzero())) = XNaN { Refl() }
+theorem XReal::div_zero(a: XReal): a.div(XFin(0)) = XNaN { Refl() }
 
-theorem XReal::mul_inf_zero(n: Bool): XReal::inf(n).mul(XFin(rzero())) = XNaN {
+theorem XReal::mul_inf_zero(n: Bool): XReal::inf(n).mul(XFin(0)) = XNaN {
     match n {
         false => Refl(),
         true => Refl(),
@@ -356,17 +356,13 @@ theorem P3109::convert_finite(
 
 theorem P3109::add_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-):
-    P3109::add(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, radd(fval(G, a), fval(H, b)))
-{
+): P3109::add(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, fval(G, a) + fval(H, b)) {
     Refl()
 }
 
 theorem P3109::mul_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-):
-    P3109::mul(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, rmul(fval(G, a), fval(H, b)))
-{
+): P3109::mul(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, fval(G, a) * fval(H, b)) {
     Refl()
 }
 
@@ -374,7 +370,7 @@ theorem P3109::fma_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H),
     c: Finite(K),
 ):
-    P3109::fma(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b), K, FFin(c)) = fproject(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c)))
+    P3109::fma(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b), K, FFin(c)) = fproject(F, m, sat, fval(G, a) * fval(H, b) + fval(K, c))
 {
     Refl()
 }
@@ -387,8 +383,8 @@ fn DatumOf(F: Format, s: Signedness, a: Float(F)) → Sort {
     }
 }
 
-theorem max_finite_nonneg(F: Format): NonNeg(fval(F, max_finite(F))) {
-    rle_of_lt(rzero(), fval(F, max_finite(F)), dpos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)))
+theorem max_finite_nonneg(F: Format): 0 <= fval(F, max_finite(F)) {
+    Order::le_of_lt::<Rat>(dpos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)))
 }
 
 theorem sat_inf_pick_unsigned(
@@ -459,7 +455,7 @@ theorem P3109Code::unsigned_mant(neg: Bool, m: ℕ): 0 <= Int::of_sign(neg, m) �
 
 theorem P3109Code::unsigned_of_nonneg(F: Format, r: Float(F)): Float::NonNeg(F, r) → float_unsigned(F, r) {
     match r {
-        FFin(f) => λ (h: NonNeg(fval(F, f))) => {
+        FFin(f) => λ (h: 0 <= fval(F, f)) => {
             let e := fq(F, f);
             let z := Dyadic::mk(OfNat(0), e);
             P3109Code::unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e, dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
@@ -735,9 +731,12 @@ theorem Quot::fraction(n, j: ℕ): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNa
     let x := Rat::mk(OfNat(n), j);
     let d := OfNat(Succ(j));
     let y := Rat::of_int(OfNat(n));
-    let p := rmul(x, Rat::of_int(d));
+    let p := x * Rat::of_int(d);
     have den: d * 1 = 1 * d := by ring;
-    same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), Rat::of_int(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), den)), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
+    have h1 := drat_int(d);
+    have h2 := Rat::same_scaled(y, p, d, Refl(), den);
+    have h3 := drat_int(OfNat(n));
+    (by ring(h1, h2, h3): x * dnat_at(Succ(j), OfNat(0)) ≈ dnat_at(n, OfNat(0) + OfNat(0)))
 }
 
 theorem Quot::rat_parts(a: Int, j: ℕ):
@@ -758,7 +757,7 @@ theorem Quot::rat(x: Rat): SignedQuot(x, ris_neg(x), x.num.nat_abs(), x.den(), O
 theorem Round::rat_rule(F: Format, m: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, m, x, P)):
     QuotientEvidence(F, m, P, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0))
 {
-    Round::quot_correct(F, m, x, P, law, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0), OfNat(0), rd_pos(x), Quot::rat(x))
+    Round::quot_correct(F, m, x, P, law, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0), OfNat(0), x.den_int_pos, Quot::rat(x))
 }
 
 theorem Round::rat_correct(F: Format, m: Mode, x: Rat):
@@ -803,15 +802,13 @@ theorem P3109::add_projects(
     F: Format,
     hn: Truth(has_nan(F.specials)),
     m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-): ArithmeticResult(F, m, sat, radd(fval(G, a), fval(H, b))) {
-    fproject_correct(F, m, sat, radd(fval(G, a), fval(H, b)))
+): ArithmeticResult(F, m, sat, fval(G, a) + fval(H, b)) {
+    fproject_correct(F, m, sat, fval(G, a) + fval(H, b))
 }
 
 theorem P3109::sub_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-):
-    P3109::sub(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, radd(fval(G, a), rneg(fval(H, b))))
-{
+): P3109::sub(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, fval(G, a) + -fval(H, b)) {
     Refl()
 }
 
@@ -819,29 +816,29 @@ theorem P3109::sub_projects(
     F: Format,
     hn: Truth(has_nan(F.specials)),
     m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-): ArithmeticResult(F, m, sat, radd(fval(G, a), rneg(fval(H, b)))) {
-    fproject_correct(F, m, sat, radd(fval(G, a), rneg(fval(H, b))))
+): ArithmeticResult(F, m, sat, fval(G, a) + -fval(H, b)) {
+    fproject_correct(F, m, sat, fval(G, a) + -fval(H, b))
 }
 
 theorem P3109::mul_projects(
     F: Format,
     hn: Truth(has_nan(F.specials)),
     m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-): ArithmeticResult(F, m, sat, rmul(fval(G, a), fval(H, b))) {
-    fproject_correct(F, m, sat, rmul(fval(G, a), fval(H, b)))
+): ArithmeticResult(F, m, sat, fval(G, a) * fval(H, b)) {
+    fproject_correct(F, m, sat, fval(G, a) * fval(H, b))
 }
 
 theorem P3109::fma_projects(
     F: Format,
     hn: Truth(has_nan(F.specials)),
     m: Mode, sat: Saturation, G, H, K: Format, a: Finite(G), b: Finite(H), c: Finite(K),
-): ArithmeticResult(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) {
-    fproject_correct(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c)))
+): ArithmeticResult(F, m, sat, fval(G, a) * fval(H, b) + fval(K, c)) {
+    fproject_correct(F, m, sat, fval(G, a) * fval(H, b) + fval(K, c))
 }
 
 theorem P3109::neg_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G),
-): P3109::neg(F, Signed, hn, RMode(m), sat, G, FFin(a)) = fproject(F, m, sat, rneg(fval(G, a))) {
+): P3109::neg(F, Signed, hn, RMode(m), sat, G, FFin(a)) = fproject(F, m, sat, -fval(G, a)) {
     Refl()
 }
 
@@ -849,8 +846,8 @@ theorem P3109::neg_projects(
     F: Format,
     hn: Truth(has_nan(F.specials)),
     m: Mode, sat: Saturation, G: Format, a: Finite(G),
-): ArithmeticResult(F, m, sat, rneg(fval(G, a))) {
-    fproject_correct(F, m, sat, rneg(fval(G, a)))
+): ArithmeticResult(F, m, sat, -fval(G, a)) {
+    fproject_correct(F, m, sat, -fval(G, a))
 }
 
 theorem P3109::abs_finite(
@@ -869,32 +866,32 @@ theorem P3109::abs_projects(
 
 theorem XReal::div_neg(x, y: Rat, b: Bool): (b = true → Empty) → (match select(b, Zero3, Neg3) {
     Zero3 => XNaN,
-    Pos3 => XFin(rmul(x, y.recip())),
-    Neg3 => XFin(rmul(x, y.recip())),
-}) = XFin(rmul(x, y.recip())) {
+    Pos3 => XFin(x * y.recip()),
+    Neg3 => XFin(x * y.recip()),
+}) = XFin(x * y.recip()) {
     match b {
         false => λ (h: false = true → Empty) => Refl(),
         true => λ (h: true = true → Empty) => false_elim(h(Refl())),
     }
 }
 
-theorem XReal::div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → Rat::Le(y, rzero())) → (match (match b {
-    true => select(le_bool(rzero(), y), Zero3, Neg3),
+theorem XReal::div_nonzero(x, y: Rat, nz: ¬(y ≈ 0), b: Bool): (b = true → y <= 0) → (match (match b {
+    true => select(Rat::le_bool(0, y), Zero3, Neg3),
     false => Pos3,
 }) {
     Zero3 => XNaN,
-    Pos3 => XFin(rmul(x, y.recip())),
-    Neg3 => XFin(rmul(x, y.recip())),
-}) = XFin(rmul(x, y.recip())) {
+    Pos3 => XFin(x * y.recip()),
+    Neg3 => XFin(x * y.recip()),
+}) = XFin(x * y.recip()) {
     match b {
-        false => λ (h: false = true → Rat::Le(y, rzero())) => Refl(),
+        false => λ (h: false = true → y <= 0) => Refl(),
         true =>
-            λ (h: true = true → Rat::Le(y, rzero())) => XReal::div_neg(x, y, le_bool(rzero(), y), λ (p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
+            λ (h: true = true → y <= 0) => XReal::div_neg(x, y, Rat::le_bool(0, y), λ (p: Rat::le_bool(0, y)) => nz(Rat::field.le_antisymm(h(Refl()), Rat::le_of_bool(0, y, p)))),
     }
 }
 
-theorem XReal::div_finite(x, y: Rat, nz: Nonzero(y)): XFin(x).div(XFin(y)) = XFin(rmul(x, y.recip())) {
-    XReal::div_nonzero(x, y, nz, le_bool(y, rzero()), le_of_bool(y, rzero()))
+theorem XReal::div_finite(x, y: Rat, nz: ¬(y ≈ 0)): XFin(x).div(XFin(y)) = XFin(x * y.recip()) {
+    XReal::div_nonzero(x, y, nz, y.le_bool(0), Rat::le_of_bool(y, 0))
 }
 
 theorem P3109::div_expanded(
@@ -907,16 +904,16 @@ theorem P3109::div_expanded(
 
 theorem P3109::div_finite(
     F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-    nz: Nonzero(fval(H, b)),
+    nz: ¬(fval(H, b) ≈ 0),
 ):
-    P3109::div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, rmul(fval(G, a), fval(H, b).recip()))
+    P3109::div(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b)) = fproject(F, m, sat, fval(G, a) * fval(H, b).recip())
 {
     by rw(P3109::div_expanded(F, hn, m, sat, G, H, a, b), XReal::div_finite(fval(G, a), fval(H, b), nz))
 }
 
 theorem P3109::div_projects(
     F: Format, m: Mode, sat: Saturation, G, H: Format, a: Finite(G), b: Finite(H),
-    nz: Nonzero(fval(H, b)),
-): ArithmeticResult(F, m, sat, rmul(fval(G, a), fval(H, b).recip())) {
-    fproject_correct(F, m, sat, rmul(fval(G, a), fval(H, b).recip()))
+    nz: ¬(fval(H, b) ≈ 0),
+): ArithmeticResult(F, m, sat, fval(G, a) * fval(H, b).recip()) {
+    fproject_correct(F, m, sat, fval(G, a) * fval(H, b).recip())
 }

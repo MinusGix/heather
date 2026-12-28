@@ -3,6 +3,7 @@ export import self::int::core;
 export import self::operators;
 export import std::algebra::ordered_ring;
 import std::algebra::short;
+import std::core::equality;
 import std::core::relation::props;
 
 // ## Order and boolean tests
@@ -388,10 +389,7 @@ inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }
 instance Exact<Int> { eq_of_same := λ x y h => h }
 
 // `if x = y { … }`, `if x <= y { … }` and `if x < y { … }`.
-inst fn Int::eq_decide({ x, y: Int }) → Decide<x = y> {
-    let test := Int::eq_bool_reflects(x, y);
-    Decide::mk(nat_decide_bit(Int::eq_bool(x, y), test), Int::eq_bool(x, y), ⟨test.yes, test.no⟩)
-}
+inst fn Int::eq_decide({ x, y: Int }) → Decide<x = y> { DecEq::decides }
 
 inst fn Int::le_decide({ x, y: Int }) → Decide<x <= y> {
     let test := Int::le_bool_reflects(x, y);

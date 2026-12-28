@@ -8,7 +8,7 @@ inst fn CReal::complete → CauchyComplete<CReal> {
     CauchyComplete {
         cauchy_limit: λ xs h => {
             have cauchy: CReal::CauchySeq(xs) := λ k => {
-                let ⟨j, near⟩ := h(CReal::of_rat(inv_pow2(k)), CReal::pow2_pos(k));
+                let ⟨j, near⟩ := h(CReal::of_rat(Rat::inv_pow2(k)), CReal::pow2_pos(k));
                 ⟨j, λ m n hm hn => CReal::near_iff(_, _, _).mpr(near(m, n, hm, hn))⟩
             };
             let ⟨x, limit⟩ := CReal::cauchy_complete(xs, cauchy);
@@ -36,7 +36,7 @@ namespace CReal {
     theorem abs_neg(x: CReal): cabs(-x) ≈ cabs(x) {
         calc {
             cabs(-x) ≈ cabs(real_neg(x)) := abs_congr(neg_eq(x)),
-            _ ≈ cabs(x) := same_iff(_, _).mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => same_trans(_, _, _, abs_respects(_, _, cneg_at(x, n)), rabs_neg(x.at(n))))),
+            _ ≈ cabs(x) := same_iff(_, _).mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => Rat::field.trans(Rat::abs_congr(cneg_at(x, n)), Rat::abs_neg(x.at(n))))),
         }
     }
 

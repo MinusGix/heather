@@ -5,19 +5,19 @@ export import std::algebra::bound;
 // The number `x` to `n` binary places.
 struct Digits(x: CReal, n: ℕ) {
     value: Rat,
-    near: |x - CReal::of_rat(value)| <= CReal::of_rat(inv_pow2(n)),
+    near: |x - CReal::of_rat(value)| <= CReal::of_rat(Rat::inv_pow2(n)),
 }
 
 // `|x| <= e` says the same as `x.abs() <= e`, for the function that computes.
 theorem Rat::abs_iff(x, e: Rat): |x| <= e ↔ x.abs() <= e {
-    ⟨λ h => abs_le(x, e, h.left, h.right), λ h => ⟨by linarith(h, neg_abs_le(x)), by linarith(h, rle_abs(x))⟩⟩
+    ⟨λ h => Rat::abs_le(x, e, h.left, h.right), λ h => ⟨by linarith(h, Rat::neg_abs_le(x)), by linarith(h, Rat::le_abs(x))⟩⟩
 }
 
-theorem Rat::small_pow2({ k, m: ℕ }, h: 2 * k < m): inv_pow2(m) < inv_succ(k) {
+theorem Rat::small_pow2({ k, m: ℕ }, h: 2 * k < m): Rat::inv_pow2(m) < Rat::inv_succ(k) {
     calc {
-        inv_pow2(m) <= inv_succ(m) := inv_pow2_le_inv_succ(m),
-        _ <= inv_succ(finer(k)) := inv_succ_antitone(finer(k), m, by omega),
-        _ < inv_succ(k) := inv_succ_half_lt(k),
+        Rat::inv_pow2(m) <= Rat::inv_succ(m) := Rat::inv_pow2_le_inv_succ(m),
+        _ <= Rat::inv_succ(Rat::finer(k)) := Rat::inv_succ_antitone(Rat::finer(k), m, by omega),
+        _ < Rat::inv_succ(k) := Rat::inv_succ_half_lt(k),
     }
 }
 
@@ -54,37 +54,37 @@ namespace CReal::of_rat {
     }
 }
 
-theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= inv_pow2(m) + inv_pow2(n) {
+theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= Rat::inv_pow2(m) + Rat::inv_pow2(n) {
     Rat::abs_iff(_, _).mpr(x.regular(m, n))
 }
 
 // A rational bound of all approximations, up to their own error, is one of `x`.
-theorem CReal::le_rat({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, x.at(m) <= q + inv_pow2(m)): x <= CReal::of_rat(q) {
+theorem CReal::le_rat({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, x.at(m) <= q + Rat::inv_pow2(m)): x <= CReal::of_rat(q) {
     CReal::le_iff(_, _).mpr(λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
     })
 }
 
-theorem CReal::rat_le({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, q - inv_pow2(m) <= x.at(m)): CReal::of_rat(q) <= x {
+theorem CReal::rat_le({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, q - Rat::inv_pow2(m) <= x.at(m)): CReal::of_rat(q) <= x {
     CReal::le_iff(_, _).mpr(λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
     })
 }
 
-theorem CReal::near_at(x: CReal, n: ℕ): |x - CReal::of_rat(x.at(n))| <= CReal::of_rat(inv_pow2(n)) {
-    have low: CReal::of_rat(x.at(n) - inv_pow2(n)) <= x := rat_le(λ m => by linarith(near(x, m, n)));
-    have high: x <= CReal::of_rat(x.at(n) + inv_pow2(n)) := le_rat(λ m => by linarith(near(x, m, n)));
+theorem CReal::near_at(x: CReal, n: ℕ): |x - CReal::of_rat(x.at(n))| <= CReal::of_rat(Rat::inv_pow2(n)) {
+    have low: CReal::of_rat(x.at(n) - Rat::inv_pow2(n)) <= x := rat_le(λ m => by linarith(near(x, m, n)));
+    have high: x <= CReal::of_rat(x.at(n) + Rat::inv_pow2(n)) := le_rat(λ m => by linarith(near(x, m, n)));
     Bound::of_ends(Order::le_congr(low, CReal::of_rat::sub(_, _), CReal::field.refl(x)), Order::le_congr(high, CReal::field.refl(x), CReal::of_rat::add(_, _)))
 }
 
 inst fn CReal::archimedean → Archimedean<CReal> {
     Archimedean {
         below_nat: λ x => {
-            let ⟨n, above⟩ := std::num::rat::grid::archimedean(x.at(0) + inv_pow2(0));
-            have high: x <= CReal::of_rat(x.at(0) + inv_pow2(0)) :=
-                by linarith(CReal::near_at(x, 0), CReal::of_rat::add(x.at(0), inv_pow2(0)));
+            let ⟨n, above⟩ := Rat::archimedean.below_nat(x.at(0) + Rat::inv_pow2(0));
+            have high: x <= CReal::of_rat(x.at(0) + Rat::inv_pow2(0)) :=
+                by linarith(CReal::near_at(x, 0), CReal::of_rat::add(x.at(0), Rat::inv_pow2(0)));
             ⟨n, by linarith(high, CReal::of_rat::lt(above), CReal::of_rat::of_nat(n))⟩
         },
     }
@@ -96,13 +96,13 @@ theorem CReal::between({ x, y: CReal }, h: x < y): ∃ q: Rat, x < CReal::of_rat
     ⟨q, CReal::lt_iff(_, _).mpr(low), CReal::lt_iff(_, _).mpr(high)⟩
 }
 
-theorem CReal::pow2_pos(n: ℕ): 0 < CReal::of_rat(inv_pow2(n)) {
-    CReal::field.lt_congr(CReal::of_rat::lt(inv_pow2_pos(n)), CReal::of_rat::zero, CReal::field.refl(_))
+theorem CReal::pow2_pos(n: ℕ): 0 < CReal::of_rat(Rat::inv_pow2(n)) {
+    CReal::field.lt_congr(CReal::of_rat::lt(Rat::inv_pow2_pos(n)), CReal::of_rat::zero, CReal::field.refl(_))
 }
 
-theorem CReal::small_pow2({ e: CReal }, he: 0 < e): ∃ n: ℕ, CReal::of_rat(inv_pow2(n)) < e {
+theorem CReal::small_pow2({ e: CReal }, he: 0 < e): ∃ n: ℕ, CReal::of_rat(Rat::inv_pow2(n)) < e {
     let ⟨q, low, high⟩ := CReal::between(he);
-    let ⟨n, small⟩ := archimedean_inv_pow2(q, CReal::of_rat::lt_of_lt(by linarith(low, CReal::of_rat::zero)));
+    let ⟨n, small⟩ := Rat::archimedean_inv_pow2(q, CReal::of_rat::lt_of_lt(by linarith(low, CReal::of_rat::zero)));
     ⟨n, by linarith(CReal::of_rat::lt(small), high)⟩
 }
 
@@ -112,12 +112,12 @@ theorem CReal::near_iff(x, y: CReal, r: Rat): Near(x, y, r) ↔ |x - y| <= CReal
         λ h => Bound::of_close(λ e he => {
             let ⟨d, pos, total⟩ := OrderedField::quarter(he);
             let ⟨n, small⟩ := CReal::small_pow2(pos);
-            have close: |CReal::of_rat(x.at(n)) - CReal::of_rat(y.at(n))| <= CReal::of_rat(r + (inv_pow2(n) + inv_pow2(n))) :=
+            have close: |CReal::of_rat(x.at(n)) - CReal::of_rat(y.at(n))| <= CReal::of_rat(r + (Rat::inv_pow2(n) + Rat::inv_pow2(n))) :=
                 CReal::of_rat::near(Rat::abs_iff(_, _).mpr(h(n, n)));
             let near :=
-                Bound::of_near(CReal::near_at(x, n), CReal::near_at(y, n), close, CReal::of_rat::add_two(r, inv_pow2(n), inv_pow2(n)));
+                Bound::of_near(CReal::near_at(x, n), CReal::near_at(y, n), close, CReal::of_rat::add_two(r, Rat::inv_pow2(n), Rat::inv_pow2(n)));
             near.weaken(CReal::field.refl(_), by linarith(total, small))
         }),
-        λ h m n => Rat::abs_iff(_, _).mp(CReal::of_rat::near_of(Bound::near(CReal::near_at(x, m), CReal::near_at(y, n), h, CReal::of_rat::add_two(r, inv_pow2(m), inv_pow2(n))))),
+        λ h m n => Rat::abs_iff(_, _).mp(CReal::of_rat::near_of(Bound::near(CReal::near_at(x, m), CReal::near_at(y, n), h, CReal::of_rat::add_two(r, Rat::inv_pow2(m), Rat::inv_pow2(n))))),
     ⟩
 }

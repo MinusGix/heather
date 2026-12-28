@@ -49,12 +49,12 @@ fn check() {
         theorem ld_nat(x, y: Nat): x + y == y + x { by abel }
         theorem ld_int(x, y: Int): (x + y) - y == x { by ring }
         theorem ld_int_mul(x, y: Int): x * y == y * x { by ring }
-        theorem ld_rat(x, y: Rat): Rat::Same(radd(x, y), radd(y, x)) { by abel }
-        theorem ld_rat_mul(x, y: Rat): Rat::Same(rmul(x, y), rmul(y, x)) { by ring }
+        theorem ld_rat(x, y: Rat): x + y ≈ y + x { by abel }
+        theorem ld_rat_mul(x, y: Rat): x * y ≈ y * x { by ring }
         theorem ld_nat_order(x, y, z: Nat, h: x <= y, k: y < z): x < z { by linarith }
         theorem ld_int_order(x, y, z: Int, h: x <= y, k: y < z): x < z { linarith() }
-        theorem ld_rat_order(x, y, z: Rat, h: Rat::Le(x, y), k: Rat::Lt(y, z)): Rat::Lt(x, z) { by linarith }
-        theorem ld_rat_bound(x, y, z: Rat, p: Rat::Le(x, y)): Rat::Le(rsub(z, y), rsub(z, x)) { by linarith }
+        theorem ld_rat_order(x, y, z: Rat, h: x <= y, k: y < z): x < z { by linarith }
+        theorem ld_rat_bound(x, y, z: Rat, p: x <= y): z - y <= z - x { by linarith }
         theorem ld_int_bound(x, y, z: Int, p: x <= y): z - y <= z - x { by linarith }
     "#,
         &imports,
@@ -65,7 +65,7 @@ fn check() {
     );
     for bad in [
         "theorem ld_false(x, y: Int): x * y == x + y { by ring }",
-        "theorem ld_false(x, y: Rat): Rat::Same(radd(x, y), x) { by abel }",
+        "theorem ld_false(x, y: Rat): x + y ≈ x { by abel }",
         "theorem ld_false(x, y: Int, h: x <= y): y < x { by linarith }",
     ] {
         let ast = parse_file(bad);

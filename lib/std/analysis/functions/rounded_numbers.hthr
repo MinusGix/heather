@@ -7,7 +7,7 @@ import std::num::rat::round;
 struct Rounded(x: CReal, p: ℕ) {
     count: Rat,
     off: ℕ,
-    near: |x - CReal::of_rat(count) * CReal::of_rat(inv_pow2(p))| <= CReal::field.of_nat(off) * CReal::of_rat(inv_pow2(p)),
+    near: |x - CReal::of_rat(count) * CReal::of_rat(Rat::inv_pow2(p))| <= CReal::field.of_nat(off) * CReal::of_rat(Rat::inv_pow2(p)),
 }
 
 // `x` is near `v * u` and `y` near `w * u`, and `z` is `v * w * u` rounded. Then `x * y` is
@@ -33,9 +33,9 @@ theorem Bound::product_near<K: OrderedField>(
 }
 
 namespace CReal::of_rat {
-    theorem abs_ceil_near(q: Rat): |CReal::of_rat(q)| <= CReal::field.of_nat(abs_ceil(q)) {
-        have whole: |q| <= Rat::of_nat(abs_ceil(q)) := Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(q));
-        ⟨by linarith(le(whole.left), neg(Rat::of_nat(abs_ceil(q))), of_nat(abs_ceil(q))), by linarith(le(whole.right), of_nat(abs_ceil(q)))⟩
+    theorem abs_ceil_near(q: Rat): |CReal::of_rat(q)| <= CReal::field.of_nat(Rat::abs_ceil(q)) {
+        have whole: |q| <= Rat::of_nat(Rat::abs_ceil(q)) := Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(q));
+        ⟨by linarith(le(whole.left), neg(Rat::of_nat(Rat::abs_ceil(q))), of_nat(Rat::abs_ceil(q))), by linarith(le(whole.right), of_nat(Rat::abs_ceil(q)))⟩
     }
 
     // `q` rounded to a whole number.
@@ -88,7 +88,7 @@ fn lost(o, r, m, n: ℕ, u: Rat) → Rat {
 }
 
 theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
-    (CReal::field.of_nat(o) * (CReal::field.of_nat(n) + CReal::field.of_nat(r)) + CReal::field.of_nat(m) * CReal::field.of_nat(r)) * CReal::of_rat(u) <= CReal::field.of_nat(abs_ceil(lost(o, r, m, n, u)))
+    (CReal::field.of_nat(o) * (CReal::field.of_nat(n) + CReal::field.of_nat(r)) + CReal::field.of_nat(m) * CReal::field.of_nat(r)) * CReal::of_rat(u) <= CReal::field.of_nat(Rat::abs_ceil(lost(o, r, m, n, u)))
 {
     let a := Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r));
     let b := Rat::of_nat(m) * Rat::of_nat(r);
@@ -127,14 +127,14 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
 
     fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
         let count := Rat::of_int(d.value.round_step(p).quotient);
-        Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, CReal::of_rat::near(Rat::round_near(d.value, p)), CReal::of_rat::mul(count, inv_pow2(p))) }
+        Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, CReal::of_rat::near(Rat::round_near(d.value, p)), CReal::of_rat::mul(count, Rat::inv_pow2(p))) }
     }
 
     // `n` places of `x`, if so many are known.
     fn digits({ n: ℕ }, a: Rounded(x, p), slow: Digits(x, n)) → Digits(x, n) {
-        match rle_dec(Rat::of_nat(a.off) * inv_pow2(p), inv_pow2(n)) {
+        match @Rat::le_decide(Rat::of_nat(a.off) * Rat::inv_pow2(p), Rat::inv_pow2(n)).dec {
             Inl(small) =>
-                Digits { value: a.count * inv_pow2(p), near: CReal::of_rat::near_scaled(a.near, CReal::of_rat::le(small)) },
+                Digits { value: a.count * Rat::inv_pow2(p), near: CReal::of_rat::near_scaled(a.near, CReal::of_rat::le(small)) },
             Inr(_) => slow,
         }
     }
@@ -144,7 +144,7 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
         Rounded {
             count: whole,
             off: 0,
-            near: Bound::one_near(CReal::field.trans(CReal::of_rat::congr(scale_inv_pow2(p, 0)), CReal::of_rat::one), CReal::of_rat::mul(whole, inv_pow2(p)), CReal::field.of_nat_zero),
+            near: Bound::one_near(CReal::field.trans(CReal::of_rat::congr(Rat::scale_inv_pow2(p, 0)), CReal::of_rat::one), CReal::of_rat::mul(whole, Rat::inv_pow2(p)), CReal::field.of_nat_zero),
         }
     }
 
@@ -157,8 +157,8 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
     }
 
     fn mul(a: Rounded(x, p), b: Rounded(y, p)) → Rounded(x * y, p) {
-        let u := inv_pow2(p);
-        let off := abs_ceil(lost(a.off, b.off, abs_ceil(a.count), abs_ceil(b.count), u));
+        let u := Rat::inv_pow2(p);
+        let off := Rat::abs_ceil(lost(a.off, b.off, Rat::abs_ceil(a.count), Rat::abs_ceil(b.count), u));
         Rounded {
             count: (a.count * b.count * u).round(0),
             off: Succ(off),

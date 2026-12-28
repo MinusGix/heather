@@ -25,5 +25,5 @@ namespace NamesTests {
 
     theorem simplify(z: Word): Succ([z].len()) = 2 { by simp(one(z)) }
 
-    theorem linear(f: Type → Rat, x: Rat, h: Rat::Lt(f(Word), x)): Rat::Lt(f(Address), x) { by linarith }
+    theorem linear(f: Type → Rat, x: Rat, h: f(Word) < x): f(Address) < x { by linarith }
 }

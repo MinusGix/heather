@@ -1157,7 +1157,7 @@ fn Matrix::find_det<K: Field + Decidable(#) + Short>({ n: ℕ }, A: Matrix<K, n,
 theorem Matrix::det_hilbert: Matrix::hilbert(10).det() ≈ 1 / 46206893947914691316295628839036278726983680000000000 {
     let found := Matrix::hilbert(10).find_det();
     calc {
-        Matrix::hilbert(10).det() ≈ found.witness := same_sym(_, _, found.proof),
+        Matrix::hilbert(10).det() ≈ found.witness := Rat::field.symm(found.proof),
         _ ≈ 1 / 46206893947914691316295628839036278726983680000000000 := Refl(),
     }
 }

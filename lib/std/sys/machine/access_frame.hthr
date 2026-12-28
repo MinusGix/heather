@@ -33,7 +33,7 @@ namespace Access {
         composed: whole(t).join(g).Valid(),
         x: ℕ,
         inside: t.has(x),
-    ): ¬Positive(g.at(x).amount) {
+    ): ¬(0 < g.at(x).amount) {
         λ pos => Share::whole_meets_share(g.at(x), pos, J(λ (b: Bool, h: t.has(x) = b) => pick(b, Share::whole()).join(g.at(x)).Valid(), composed(x), inside))
     }
 
@@ -55,7 +55,7 @@ namespace Access {
 struct AccessAgreesOn<A, C>(space: Space<A>, top: ℕ, nb: Numbering<A>(space, top), g: Access, m, n: Memory<A, C>) {
     same_space: n.space = m.space,
     same_perms: n.perms = m.perms,
-    cells: ∀ x: A, Positive(g.at(nb.number(x)).amount) → n.get(x) = m.get(x),
+    cells: ∀ x: A, 0 < g.at(nb.number(x)).amount → n.get(x) = m.get(x),
 }
 
 namespace Access {
@@ -119,13 +119,8 @@ namespace Held {
 
     theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) { Span::of_has(s, k).trans(h) }
 
-    theorem at_positive(
-        t: Span, q: Share,
-        pos: Positive(q.amount),
-        k: ℕ,
-        inside: t.has(k),
-    ): Positive(at(t, q).at(k).amount) {
-        J(λ (b: Bool, e: true = b) => Positive(Access::pick(b, q).amount), pos, singleton(t, k, inside).symm)
+    theorem at_positive(t: Span, q: Share, pos: 0 < q.amount, k: ℕ, inside: t.has(k)): 0 < at(t, q).at(k).amount {
+        J(λ (b: Bool, e: true = b) => 0 < Access::pick(b, q).amount, pos, singleton(t, k, inside).symm)
     }
 
     theorem own_excludes(
@@ -133,12 +128,12 @@ namespace Held {
         composed: own(sp).join(f).Valid(),
         k: ℕ,
         h: sp.has(k),
-    ): ¬Positive(f.at(k).amount) {
+    ): ¬(0 < f.at(k).amount) {
         Access::whole_excludes(SpanSet::of(sp), f, composed, k, singleton(sp, k, h))
     }
 
     // Lists agree wherever the frame holds a positive share.
-    fn Agree<A>(f: Held, xs, ys: List<A>) → Sort { ∀ k: ℕ, Positive(f.at(k).amount) → xs.get(k) = ys.get(k) }
+    fn Agree<A>(f: Held, xs, ys: List<A>) → Sort { ∀ k: ℕ, 0 < f.at(k).amount → xs.get(k) = ys.get(k) }
 
     fn Local<A>(f: Held, Q: List<A> → Sort) → Sort {
         (xs, ys: List<A>) → xs.len() = ys.len() → f.Agree(xs, ys) → Q(xs) → Q(ys)
@@ -172,7 +167,7 @@ namespace Held {
 
     theorem local_of_span<A>(
         t: Span, q: Share,
-        pos: Positive(q.amount),
+        pos: 0 < q.amount,
         Q: List<A> → Sort,
         reads: (xs, ys: List<A>) → xs.len() = ys.len() → xs.Agree(ys, t) → Q(xs) → Q(ys),
     ): at(t, q).Local(Q) {
@@ -184,7 +179,7 @@ namespace Held {
         { p: Path<List<A>, V> }, { sp: Span },
         pin: PathIn<A, V>(p, sp),
         t: Span, q: Share,
-        pos: Positive(q.amount),
+        pos: 0 < q.amount,
         composed: own(sp).join(at(t, q)).Valid(),
         Q: List<A> → Sort,
         reads: (xs, ys: List<A>) → xs.len() = ys.len() → xs.Agree(ys, t) → Q(xs) → Q(ys),
@@ -199,7 +194,7 @@ namespace Held {
         pin: PathIn<A, V>(p, sp),
         rin: PathIn<A, W>(r, sq),
         q: Share,
-        pos: Positive(q.amount),
+        pos: 0 < q.amount,
         composed: own(sp).join(at(sq, q)).Valid(),
     ): PathApart<List<A>, V, W>(p, r) {
         PathIn::apart(pin, rin, λ k hp hq => own_excludes(sp, at(sq, q), composed, k, hp, at_positive(sq, q, pos, k, hq)))
@@ -262,7 +257,7 @@ namespace Held {
 
     theorem keys_apart_of_valid<V>(
         k1, k2: Key, q: Share,
-        pos: Positive(q.amount),
+        pos: 0 < q.amount,
         composed: own(Span::mk(k1.index, 1)).join(key(k2, q)).Valid(),
     ): PathApart<SlotMap<V>, V, V>(Store::key_path<V>(k1), Store::key_path<V>(k2)) {
         let d := apart_of_valid(Store::entry_in<V>(k1), Store::entry_in<V>(k2), q, pos, composed);
@@ -271,7 +266,7 @@ namespace Held {
 
     theorem inside_apart_of_valid<V, B, C>(
         k1, k2: Key, q: Share,
-        pos: Positive(q.amount),
+        pos: 0 < q.amount,
         composed: own(Span::mk(k1.index, 1)).join(key(k2, q)).Valid(),
         q1: Path<V, B>, q2: Path<V, C>,
     ): PathApart<SlotMap<V>, B, C>(Store::key_then(k1, q1), Store::key_then(k2, q2)) {

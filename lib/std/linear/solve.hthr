@@ -411,7 +411,7 @@ fn Matrix::parallel → Solved<Rat, 2, 2>([[1, 1], [2, 2]], [1, 3]) { Matrix::so
 theorem Matrix::parallel_answer: Matrix::parallel.impossible_by([-2, 1]) { Refl() }
 
 // Hilbert's matrix has the entries `1 / (i + j + 1)`. The fractions on the way stay short because `solve` reduces them.
-fn Matrix::hilbert(n: ℕ) → Matrix<Rat, n, n> { Matrix::build(λ i j _ _ => inv_succ(i + j)) }
+fn Matrix::hilbert(n: ℕ) → Matrix<Rat, n, n> { Matrix::build(λ i j _ _ => Rat::inv_succ(i + j)) }
 
 fn Matrix::hilbert_system → Solved<Rat, 10, 10>(Matrix::hilbert(10), Vector::build(λ _ _ => 1)) { Matrix::solve(_, _) }
 

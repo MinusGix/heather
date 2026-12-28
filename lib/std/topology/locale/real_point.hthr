@@ -9,10 +9,10 @@ theorem CReal::below_both(
     x: CReal, p, q: Rat,
     hp: CReal::Lt(CReal::of_rat(p), x),
     hq: CReal::Lt(CReal::of_rat(q), x),
-): ∃ m: Rat, (Rat::Le(p, m) ∧ Rat::Le(q, m)) ∧ CReal::Lt(CReal::of_rat(m), x) {
-    match rle_total(p, q) {
-        Inl(h) => ⟨q, ⟨h, rle_refl(q)⟩, hq⟩,
-        Inr(h) => ⟨p, ⟨rle_refl(p), h⟩, hp⟩,
+): ∃ m: Rat, (p <= m ∧ q <= m) ∧ CReal::Lt(CReal::of_rat(m), x) {
+    match Rat::le_total(p, q) {
+        Inl(h) => ⟨q, ⟨h, Rat::field.le_refl(q)⟩, hq⟩,
+        Inr(h) => ⟨p, ⟨Rat::field.le_refl(p), h⟩, hp⟩,
     }
 }
 
@@ -20,20 +20,20 @@ theorem CReal::above_both(
     x: CReal, p, q: Rat,
     hp: CReal::Lt(x, CReal::of_rat(p)),
     hq: CReal::Lt(x, CReal::of_rat(q)),
-): ∃ m: Rat, (Rat::Le(m, p) ∧ Rat::Le(m, q)) ∧ CReal::Lt(x, CReal::of_rat(m)) {
-    match rle_total(p, q) {
-        Inl(h) => ⟨p, ⟨rle_refl(p), h⟩, hp⟩,
-        Inr(h) => ⟨q, ⟨h, rle_refl(q)⟩, hq⟩,
+): ∃ m: Rat, (m <= p ∧ m <= q) ∧ CReal::Lt(x, CReal::of_rat(m)) {
+    match Rat::le_total(p, q) {
+        Inl(h) => ⟨p, ⟨Rat::field.le_refl(p), h⟩, hp⟩,
+        Inr(h) => ⟨q, ⟨h, Rat::field.le_refl(q)⟩, hq⟩,
     }
 }
 
 theorem CReal::rat_above(x: CReal): ∃ p: Rat, CReal::Lt(x, CReal::of_rat(p)) {
-    ⟨radd(bound_rat(x), rone()), cgap(x, CReal::of_rat(radd(bound_rat(x), rone())), 0, 0, λ n p => radd_le_mono_r(x.at(n), bound_rat(x), rone(), rle_trans(x.at(n), x.at(n).abs(), bound_rat(x), rle_abs(x.at(n)), sample_bound(x, n))))⟩
+    ⟨bound_rat(x) + 1, cgap(x, CReal::of_rat(bound_rat(x) + 1), 0, 0, λ n p => by linarith(Rat::le_abs(x.at(n)), sample_bound(x, n)))⟩
 }
 
 theorem CReal::rat_below(x: CReal): ∃ p: Rat, CReal::Lt(CReal::of_rat(p), x) {
     let b := CReal::rat_above(real_neg(x));
-    ⟨rneg(b.witness), point_le_lt(CReal::of_rat(rneg(b.witness)), real_neg(CReal::of_rat(b.witness)), x, of_rat_neg(b.witness).left, point_lt_le(real_neg(CReal::of_rat(b.witness)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(b.witness), b.proof), cneg_neg(x).left))⟩
+    ⟨-b.witness, point_le_lt(CReal::of_rat(-b.witness), real_neg(CReal::of_rat(b.witness)), x, of_rat_neg(b.witness).left, point_lt_le(real_neg(CReal::of_rat(b.witness)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(b.witness), b.proof), cneg_neg(x).left))⟩
 }
 
 theorem CReal::in_split(x: CReal, a: QInterval, k: RealAxiom, ha: x.In(a)):
@@ -46,12 +46,14 @@ theorem CReal::in_split(x: CReal, a: QInterval, k: RealAxiom, ha: x.In(a)):
             ⟨QInterval::mk(p.witness, q.witness), ⟨⟨lt_of_of_rat_lt(a.lo, p.witness, p.proof.left), lt_of_of_rat_lt(p.witness, q.witness, clt_trans(CReal::of_rat(p.witness), x, CReal::of_rat(q.witness), p.proof.right, q.proof.left))⟩, lt_of_of_rat_lt(q.witness, a.hi, q.proof.right)⟩, p.proof.right, q.proof.left⟩
         },
         Split(r, s, rs) => match point_cotrans(CReal::of_rat(r), CReal::of_rat(s), x, of_rat_lt(r, s, rs)) {
-            Inl(above) => match rle_total(a.lo, r) {
-                Inl(h) => ⟨QInterval::mk(r, a.hi), ⟨⟨h, rle_refl(a.hi)⟩, Inr(rle_refl(r))⟩, above, ha.right⟩,
+            Inl(above) => match Rat::le_total(a.lo, r) {
+                Inl(h) =>
+                    ⟨QInterval::mk(r, a.hi), ⟨⟨h, Rat::field.le_refl(a.hi)⟩, Inr(Rat::field.le_refl(r))⟩, above, ha.right⟩,
                 Inr(h) => ⟨a, ⟨QInterval::le_refl(a), Inr(h)⟩, ha⟩,
             },
-            Inr(below) => match rle_total(s, a.hi) {
-                Inl(h) => ⟨QInterval::mk(a.lo, s), ⟨⟨rle_refl(a.lo), h⟩, Inl(rle_refl(s))⟩, ha.left, below⟩,
+            Inr(below) => match Rat::le_total(s, a.hi) {
+                Inl(h) =>
+                    ⟨QInterval::mk(a.lo, s), ⟨⟨Rat::field.le_refl(a.lo), h⟩, Inl(Rat::field.le_refl(s))⟩, ha.left, below⟩,
                 Inr(h) => ⟨a, ⟨QInterval::le_refl(a), Inl(h)⟩, ha⟩,
             },
         },
@@ -111,7 +113,7 @@ theorem CReal::point_separates(x, y: CReal, h: CReal::Lt(x, y)): ∃ a: QInterva
 }
 
 theorem CReal::in_neg(x: CReal, a: QInterval, h: real_neg(x).In(a)): x.In(a.neg()) {
-    ⟨point_le_lt(CReal::of_rat(rneg(a.hi)), real_neg(CReal::of_rat(a.hi)), x, of_rat_neg(a.hi).left, point_lt_le(real_neg(CReal::of_rat(a.hi)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(a.hi), h.right), cneg_neg(x).left)), point_lt_le(x, real_neg(CReal::of_rat(a.lo)), CReal::of_rat(rneg(a.lo)), point_le_lt(x, real_neg(real_neg(x)), real_neg(CReal::of_rat(a.lo)), cneg_neg(x).right, cneg_lt(CReal::of_rat(a.lo), real_neg(x), h.left)), of_rat_neg(a.lo).right)⟩
+    ⟨point_le_lt(CReal::of_rat(-a.hi), real_neg(CReal::of_rat(a.hi)), x, of_rat_neg(a.hi).left, point_lt_le(real_neg(CReal::of_rat(a.hi)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(a.hi), h.right), cneg_neg(x).left)), point_lt_le(x, real_neg(CReal::of_rat(a.lo)), CReal::of_rat(-a.lo), point_le_lt(x, real_neg(real_neg(x)), real_neg(CReal::of_rat(a.lo)), cneg_neg(x).right, cneg_lt(CReal::of_rat(a.lo), real_neg(x), h.left)), of_rat_neg(a.lo).right)⟩
 }
 
 theorem CReal::neg_in(x: CReal, a: QInterval, h: x.In(a.neg())): real_neg(x).In(a) {

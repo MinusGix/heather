@@ -19,18 +19,20 @@ theorem CReal::pos_of_mul_pos(
     h: CReal::Lt(czero(), cmul(x, y)),
 ): CReal::Lt(czero(), y) {
     let p := cmul_data(x, y);
-    have ⟨l, bound_l⟩ := (⟨abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, real_bound(x) = Succ(l));
-    cgap(czero(), y, mul(l, Succ(h.k)) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
+    have ⟨l, bound_l⟩ := (⟨Rat::abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, real_bound(x) = Succ(l));
+    cgap(czero(), y, l * Succ(h.k) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
         have ⟨n, at_i⟩ := (⟨sub(i, p.shift + 1), by omega⟩: ∃ n: ℕ, Succ(n) + p.shift = i);
-        have below: Rat::Le(x.at(i), Rat::of_int(OfNat(Succ(l)))) := {
+        have below: x.at(i) <= Rat::of_nat(Succ(l)) := {
             rw(-bound_l);
-            rle_trans(_, _, _, rle_abs(x.at(i)), sample_bound(x, i))
+            Rat::field.le_trans(Rat::le_abs(x.at(i)), sample_bound(x, i))
         };
-        have product: Rat::Same(p.value.at(n), rmul(x.at(i), y.at(i))) := { rw(-at_i); p.law(n) };
-        have high: Rat::Le(inv_succ(h.k), rmul(x.at(i), y.at(i))) :=
-            rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
-        have low: std::num::rat::core::Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);
-        le_of_same_of_le(_, _, _, rzero_add(_), le_of_mul_le_bounded(_, _, h.k, l, low, below, high))
+        have product: p.value.at(n) ≈ x.at(i) * y.at(i) := { rw(-at_i); p.law(n) };
+        have high: Rat::inv_succ(h.k) <= x.at(i) * y.at(i) :=
+            by linarith(product, cpositive_sample(p.value, h, n, by omega));
+        have low: 0 < x.at(i) := clt_sample(czero(), x, hx, i, by omega);
+        have hres: Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i) :=
+            Rat::le_of_mul_le_bounded(x.at(i), y.at(i), h.k, l, low, below, high);
+        (by linarith(hres): 0 + Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i))
     })
 }
 

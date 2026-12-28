@@ -401,12 +401,12 @@ namespace NormNum {
 
     theorem int_neg_example(): 0 < NegSucc(0) → False { int_not_lt(0, NegSucc(0), false_eq) }
 
-    theorem rat_example(): Rat::Same(inv_succ(1), Rat::mk(OfNat(2), 3)) {
-        same_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), true_eq)
+    theorem rat_example(): Rat::inv_succ(1) ≈ Rat::mk(OfNat(2), 3) {
+        Rat::same_of_bool(Rat::inv_succ(1), Rat::mk(OfNat(2), 3), true_eq)
     }
 
-    theorem not_apart_example(): Apart(inv_succ(1), Rat::mk(OfNat(2), 3)) → False {
-        not_apart_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), false_eq, false_eq)
+    theorem not_apart_example(): Rat::inv_succ(1) # Rat::mk(OfNat(2), 3) → False {
+        Rat::not_apart_of_bool(Rat::inv_succ(1), Rat::mk(OfNat(2), 3), false_eq, false_eq)
     }
 
     // Two ways to prove apartness. A stuck first alternative must not hide a

@@ -84,7 +84,7 @@ theorem Bound::rounded_ends<K: OrderedField>(
 }
 
 theorem Rat::of_nat_add(m, n: ℕ): Rat::of_nat(m + n) ≈ Rat::of_nat(m) + Rat::of_nat(n) {
-    of_int_add(OfNat(m), OfNat(n))
+    Rat::of_int_add(OfNat(m), OfNat(n))
 }
 
 theorem CReal::near_of_between(
@@ -117,8 +117,8 @@ struct RoundedSum(s: Series, p: ℕ) {
     sum: Rat,
     off: ℕ,
     total: ℕ,
-    near_term: |s.term(count) - term * inv_pow2(p)| <= Rat::of_nat(off) * inv_pow2(p),
-    near_sum: |s.sum(count) - sum * inv_pow2(p)| <= Rat::of_nat(total) * inv_pow2(p),
+    near_term: |s.term(count) - term * Rat::inv_pow2(p)| <= Rat::of_nat(off) * Rat::inv_pow2(p),
+    near_sum: |s.sum(count) - sum * Rat::inv_pow2(p)| <= Rat::of_nat(total) * Rat::inv_pow2(p),
 }
 
 namespace RoundedSum({ s: Series }, { p: ℕ }) {
@@ -129,21 +129,21 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
             sum: 0,
             off: 1,
             total: 0,
-            near_term: Bound::rounded_start(e = Rat::of_nat(1), inv_pow2_nonneg(p), scale_inv_pow2(p, 0), Rat::floor_near(_), same_refl(_)),
-            near_sum: Bound::rounded_empty(a = s.sum(0), s = 0, e = Rat::of_nat(0), u = inv_pow2(p), same_refl(_), same_refl(_), same_refl(_)),
+            near_term: Bound::rounded_start(e = Rat::of_nat(1), Rat::inv_pow2_nonneg(p), Rat::scale_inv_pow2(p, 0), Rat::floor_near(_), Rat::field.refl(_)),
+            near_sum: Bound::rounded_empty(a = s.sum(0), s = 0, e = Rat::of_nat(0), u = Rat::inv_pow2(p), Rat::field.refl(_), Rat::field.refl(_), Rat::field.refl(_)),
         }
     }
 
     fn next(b: RoundedSum(s, p)) → RoundedSum(s, p) {
         let r := s.ratio(b.count);
-        let grown := abs_ceil(Rat::of_nat(b.off) * r);
+        let grown := Rat::abs_ceil(Rat::of_nat(b.off) * r);
         RoundedSum {
             count: Succ(b.count),
             term: (b.term * r).round(0),
             sum: b.sum + b.term,
             off: Succ(grown),
             total: b.total + b.off,
-            near_term: Bound::rounded_product(b = Rat::of_nat(grown), e = Rat::of_nat(Succ(grown)), inv_pow2_nonneg(p), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(_)), Rat::floor_near(_), Rat::of_nat_succ(_)),
+            near_term: Bound::rounded_product(b = Rat::of_nat(grown), e = Rat::of_nat(Succ(grown)), Rat::inv_pow2_nonneg(p), b.near_term, Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(_)), Rat::floor_near(_), Rat::of_nat_succ(_)),
             near_sum: Bound::rounded_sum(c = Rat::of_nat(b.total), d = Rat::of_nat(b.off), e = Rat::of_nat(b.total + b.off), b.near_sum, b.near_term, Rat::of_nat_add(_, _)),
         }
     }
@@ -151,16 +151,16 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     // The error of the sum so far, in multiples of `1/2^p`, if the bound of the rest of the
     // series already holds.
     fn error(b: RoundedSum(s, p)) → ℕ {
-        let last := abs_ceil(b.term) + b.off;
+        let last := Rat::abs_ceil(b.term) + b.off;
         last + last + b.total
     }
 
     theorem near(b: RoundedSum(s, p), late: s.start <= b.count):
-        |s.real() - CReal::of_rat(b.sum * inv_pow2(p))| <= CReal::of_rat(Rat::of_nat(b.error()) * inv_pow2(p))
+        |s.real() - CReal::of_rat(b.sum * Rat::inv_pow2(p))| <= CReal::of_rat(Rat::of_nat(b.error()) * Rat::inv_pow2(p))
     {
-        let last := abs_ceil(b.term) + b.off;
-        have term: s.term(b.count).abs() <= Rat::of_nat(last) * inv_pow2(p) :=
-            Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), Rat::of_nat_add(_, _)));
+        let last := Rat::abs_ceil(b.term) + b.off;
+        have term: s.term(b.count).abs() <= Rat::of_nat(last) * Rat::inv_pow2(p) :=
+            Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(Rat::abs_le_abs_ceil(b.term)), Rat::inv_pow2_nonneg(p), Rat::of_nat_add(_, _)));
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Rat::of_nat_add(last + last, b.total), Rat::of_nat_add(last, last));
         have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(b.error()), b.near_sum, term, count);
@@ -171,7 +171,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     fn run(tries: ℕ) → RoundedSum(s, p) → RoundedSum(s, p) {
         match tries {
             0 => λ b => b,
-            j + 1 with (go) => λ b => match lt_bool(1, b.term.abs()) {
+            j + 1 with (go) => λ b => match Rat::lt_bool(1, b.term.abs()) {
                 true => go(b.next()),
                 false => b,
             },
@@ -189,8 +189,8 @@ fn RoundedSum::pick(
     slow: Digits(x, n),
 ) → Digits(x, n) {
     match nat_le_dec(s.start, b.count) {
-        Inl(late) => match rle_dec(Rat::of_nat(b.error()) * inv_pow2(p), inv_pow2(n)) {
-            Inl(small) => Digits { value: b.sum * inv_pow2(p), near: CReal::near_wider(h, near(b, late), small) },
+        Inl(late) => match @Rat::le_decide(Rat::of_nat(b.error()) * Rat::inv_pow2(p), Rat::inv_pow2(n)).dec {
+            Inl(small) => Digits { value: b.sum * Rat::inv_pow2(p), near: CReal::near_wider(h, near(b, late), small) },
             Inr(_) => slow,
         },
         Inr(_) => slow,

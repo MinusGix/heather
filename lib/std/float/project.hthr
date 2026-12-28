@@ -33,14 +33,14 @@ fn max_even_bit(F: Format) → Bool { same(low_bit(lsb(F, max_mag(F), F.span)), 
 fn max_val(F: Format) → Rat { fval(F, max_finite(F)) }
 
 fn threshold(F: Format, even: Bool, x, y: Rat) → Bool {
-    le_bool(x, y) && (! (even && max_even_bit(F)) || lt_bool(x, y))
+    x.le_bool(y) && (! (even && max_even_bit(F)) || x.lt_bool(y))
 }
 
 fn over_up_bit(F: Format, mode: Mode, x: Rat) → Bool {
     match mode {
         NearestEven => threshold(F, true, ovf(F), x),
         NearestAway => threshold(F, false, ovf(F), x),
-        TowardPos => lt_bool(max_val(F), x),
+        TowardPos => max_val(F).lt_bool(x),
         TowardNeg => false,
         TowardZero => false,
     }
@@ -48,10 +48,10 @@ fn over_up_bit(F: Format, mode: Mode, x: Rat) → Bool {
 
 fn over_down_bit(F: Format, mode: Mode, x: Rat) → Bool {
     match mode {
-        NearestEven => threshold(F, true, x, rneg(ovf(F))),
-        NearestAway => threshold(F, false, x, rneg(ovf(F))),
+        NearestEven => threshold(F, true, x, -ovf(F)),
+        NearestAway => threshold(F, false, x, -ovf(F)),
         TowardPos => false,
-        TowardNeg => lt_bool(x, rneg(max_val(F))),
+        TowardNeg => x.lt_bool(-max_val(F)),
         TowardZero => false,
     }
 }
@@ -134,7 +134,7 @@ fn unsigned_fin(
     mode: Mode,
     sat: Saturation,
     f: Finite(F),
-    d: NonNeg(fval(F, f)) ∨ (NonNeg(fval(F, f)) → Empty),
+    d: 0 <= fval(F, f) ∨ (0 <= fval(F, f) → Empty),
 ) → Float(F) {
     match d {
         Inl(_) => FFin(f),
@@ -144,7 +144,7 @@ fn unsigned_fin(
 
 fn unsigned_of(F: Format, mode: Mode, sat: Saturation, r: Float(F)) → Float(F) {
     match r {
-        FFin(f) => unsigned_fin(F, mode, sat, f, rle_dec(rzero(), fval(F, f))),
+        FFin(f) => unsigned_fin(F, mode, sat, f, @Rat::le_decide(0, fval(F, f)).dec),
         Inf(n, h) => match n {
             false => Inf(false, h),
             true => unsigned_low(F, mode, sat),
@@ -159,14 +159,14 @@ fn fproject_unsigned(F: Format, mode: Mode, sat: Saturation, x: Rat) → Float(F
 
 fn Float::NonNeg(F: Format, r: Float(F)) → Sort {
     match r {
-        FFin(f) => std::num::rat::core::NonNeg(fval(F, f)),
+        FFin(f) => 0 <= fval(F, f),
         Inf(n, _) => n = false,
         NaN(_) => Unit,
     }
 }
 
 fn away_mode(x: Rat) → Mode {
-    match rle_dec(rzero(), x) {
+    match @Rat::le_decide(0, x).dec {
         Inl(_) => TowardPos,
         Inr(_) => TowardNeg,
     }
@@ -175,7 +175,7 @@ fn away_mode(x: Rat) → Mode {
 fn round_odd_fin(F: Format, x: Rat, f: Finite(F)) → Float(F) {
     match even_dec(lsb(F, f.mag, f.bexp)) {
         Inr(_) => FFin(f),
-        Inl(_) => match same_dec(fval(F, f), x) {
+        Inl(_) => match @Rat::same_decide(fval(F, f), x).dec {
             Inl(_) => FFin(f),
             Inr(_) => Round::rat(F, away_mode(x), x),
         },
@@ -200,7 +200,7 @@ fn round_dir(F: Format, x: Rat, away: Bool) → Float(F) {
 fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, Round::rat(F, TowardZero, x), fzero(F, false)) }
 
 fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
-    rmul(rsub(x.abs(), fval(F, ftrunc(F, x)).abs()), drat(Dyadic::mk(OfNat(1), OfNat(N) - fq(F, ftrunc(F, x)))))
+    (x.abs() - fval(F, ftrunc(F, x)).abs()) * drat(Dyadic::mk(OfNat(1), OfNat(N) - fq(F, ftrunc(F, x))))
 }
 
 fn floor_nat(q: Rat) → ℕ { quot(ldiv(q.num.nat_abs(), q.den())) }
@@ -247,18 +247,18 @@ fn count_away(k, M, n: ℕ) → ℕ {
 
 fn next_top(F: Format) → Rat { fgrid(F, OfNat(mul(mul(Succ(max_mag(F)), pow(2, F.span)), 2))) }
 
-fn OverDir(F: Format, x: Rat, away: Bool) → Sort { Rat::Le(next_top(F), x) ∨ Rat::Lt(max_val(F), x) ∧ Truth(away) }
+fn OverDir(F: Format, x: Rat, away: Bool) → Sort { next_top(F) <= x ∨ max_val(F) < x ∧ Truth(away) }
 
 fn UnderDir(F: Format, x: Rat, away: Bool) → Sort {
-    Rat::Le(x, rneg(next_top(F))) ∨ Rat::Lt(x, rneg(max_val(F))) ∧ Truth(away)
+    x <= -next_top(F) ∨ x < -max_val(F) ∧ Truth(away)
 }
 
-fn over_dir_bit(F: Format, x: Rat, away: Bool) → Bool { le_bool(next_top(F), x) || lt_bool(max_val(F), x) && away }
+fn over_dir_bit(F: Format, x: Rat, away: Bool) → Bool { next_top(F).le_bool(x) || max_val(F).lt_bool(x) && away }
 
 fn fproject_dir_at(F: Format, sat: Saturation, x: Rat, away: Bool, r: Float(F)) → Float(F) {
     match over_dir_bit(F, x, away) {
         true => sat_up(F, sat),
-        false => match over_dir_bit(F, rneg(x), away) {
+        false => match over_dir_bit(F, -x, away) {
             true => sat_down(F, sat),
             false => r,
         },
@@ -281,9 +281,11 @@ fn fproject_sr_c(F: Format, sat: Saturation, x: Rat, N, R: ℕ) → Float(F) { f
 
 // Overflow comparisons respect the rational setoid. The nearest-even
 // threshold is strict exactly when the last significand wins the tie.
-theorem sat_le_reflects(x, y: Rat): Reflects(Rat::Le(x, y), le_bool(x, y)) { ⟨le_of_bool(x, y), not_le_of_bool(x, y)⟩ }
+theorem sat_le_reflects(x, y: Rat): Reflects(x <= y, x.le_bool(y)) {
+    ⟨Rat::le_of_bool(x, y), Rat::not_le_of_bool(x, y)⟩
+}
 
-theorem sat_lt_reflects(x, y: Rat): Reflects(Rat::Lt(x, y), lt_bool(x, y)) { ⟨lt_of_bool(x, y), not_lt_of_bool(x, y)⟩ }
+theorem sat_lt_reflects(x, y: Rat): Reflects(x < y, x.lt_bool(y)) { ⟨Rat::lt_of_bool(x, y), Rat::not_lt_of_bool(x, y)⟩ }
 
 theorem sat_truth_reflects(b: Bool): Reflects(Truth(b), b) {
     match b {
@@ -301,36 +303,33 @@ theorem tie_stays_reflects(F: Format, even: Bool): Reflects(TieStays(F, even), e
 }
 
 theorem threshold_reflects(F: Format, even: Bool, x, y: Rat):
-    Reflects(Rat::Le(x, y) ∧ (TieStays(F, even) → Rat::Lt(x, y)), threshold(F, even, x, y))
+    Reflects(x <= y ∧ (TieStays(F, even) → x < y), threshold(F, even, x, y))
 {
-    reflects_and(le_bool(x, y), ! (even && max_even_bit(F)) || lt_bool(x, y), sat_le_reflects(x, y), reflects_imp(even && max_even_bit(F), lt_bool(x, y), tie_stays_reflects(F, even), sat_lt_reflects(x, y)))
+    reflects_and(x.le_bool(y), ! (even && max_even_bit(F)) || x.lt_bool(y), sat_le_reflects(x, y), reflects_imp(even && max_even_bit(F), x.lt_bool(y), tie_stays_reflects(F, even), sat_lt_reflects(x, y)))
 }
 
-theorem exceeds_of_max_lt(F: Format, x: Rat, p: Rat::Lt(max_val(F), x)): Exceeds(F, x) {
-    λ (g: Finite(F)) => rlt_of_le_of_lt(fval(F, g), max_val(F), x, fval_le_max(F, g), p)
+theorem exceeds_of_max_lt(F: Format, x: Rat, p: max_val(F) < x): Exceeds(F, x) {
+    λ (g: Finite(F)) => by linarith((fval_le_max(F, g): fval(F, g) <= max_val(F)), p)
 }
 
-theorem exceeds_reflects(F: Format, x: Rat): Reflects(Exceeds(F, x), lt_bool(max_val(F), x)) {
-    reflects_iff(lt_bool(max_val(F), x), sat_lt_reflects(max_val(F), x), exceeds_of_max_lt(F, x), λ (h: Exceeds(F, x)) => h(max_finite(F)))
+theorem exceeds_reflects(F: Format, x: Rat): Reflects(Exceeds(F, x), max_val(F).lt_bool(x)) {
+    reflects_iff(max_val(F).lt_bool(x), sat_lt_reflects(max_val(F), x), exceeds_of_max_lt(F, x), λ (h: Exceeds(F, x)) => h(max_finite(F)))
 }
 
-theorem neg_max_le(F: Format, g: Finite(F)): Rat::Le(rneg(max_val(F)), fval(F, g)) {
-    let y := fval(F, g);
-    let z := fval(F, fneg(F, g));
-    let p := le_of_same_of_le(rneg(y), z, max_val(F), same_sym(z, rneg(y), fval_neg(F, g)), fval_le_max(F, fneg(F, g)));
-    le_of_le_of_same(rneg(max_val(F)), rneg(rneg(y)), y, neg_le(rneg(y), max_val(F), p), rneg_neg(y))
+theorem neg_max_le(F: Format, g: Finite(F)): -max_val(F) <= fval(F, g) {
+    by linarith(fval_neg(F, g), (fval_le_max(F, fneg(F, g)): fval(F, fneg(F, g)) <= max_val(F)))
 }
 
-theorem undercuts_of_lt_neg_max(F: Format, x: Rat, p: Rat::Lt(x, rneg(max_val(F)))): Undercuts(F, x) {
-    λ (g: Finite(F)) => rlt_of_lt_of_le(x, rneg(max_val(F)), fval(F, g), p, neg_max_le(F, g))
+theorem undercuts_of_lt_neg_max(F: Format, x: Rat, p: x < -max_val(F)): Undercuts(F, x) {
+    λ (g: Finite(F)) => by linarith(p, neg_max_le(F, g))
 }
 
-theorem lt_neg_max_of_undercuts(F: Format, x: Rat, p: Undercuts(F, x)): Rat::Lt(x, rneg(max_val(F))) {
-    rlt_respects(x, x, fval(F, fneg(F, max_finite(F))), rneg(max_val(F)), same_refl(x), fval_neg(F, max_finite(F)), p(fneg(F, max_finite(F))))
+theorem lt_neg_max_of_undercuts(F: Format, x: Rat, p: Undercuts(F, x)): x < -max_val(F) {
+    by linarith(fval_neg(F, max_finite(F)), p(fneg(F, max_finite(F))))
 }
 
-theorem undercuts_reflects(F: Format, x: Rat): Reflects(Undercuts(F, x), lt_bool(x, rneg(max_val(F)))) {
-    reflects_iff(lt_bool(x, rneg(max_val(F))), sat_lt_reflects(x, rneg(max_val(F))), undercuts_of_lt_neg_max(F, x), lt_neg_max_of_undercuts(F, x))
+theorem undercuts_reflects(F: Format, x: Rat): Reflects(Undercuts(F, x), x.lt_bool(-max_val(F))) {
+    reflects_iff(x.lt_bool(-max_val(F)), sat_lt_reflects(x, -max_val(F)), undercuts_of_lt_neg_max(F, x), lt_neg_max_of_undercuts(F, x))
 }
 
 theorem over_up_reflects(F: Format, mode: Mode, x: Rat): Reflects(OverUp(F, mode, x), over_up_bit(F, mode, x)) {
@@ -345,8 +344,8 @@ theorem over_up_reflects(F: Format, mode: Mode, x: Rat): Reflects(OverUp(F, mode
 
 theorem over_down_reflects(F: Format, mode: Mode, x: Rat): Reflects(OverDown(F, mode, x), over_down_bit(F, mode, x)) {
     match mode {
-        NearestEven => threshold_reflects(F, true, x, rneg(ovf(F))),
-        NearestAway => threshold_reflects(F, false, x, rneg(ovf(F))),
+        NearestEven => threshold_reflects(F, true, x, -ovf(F)),
+        NearestAway => threshold_reflects(F, false, x, -ovf(F)),
         TowardPos => sat_truth_reflects(false),
         TowardNeg => undercuts_reflects(F, x),
         TowardZero => sat_truth_reflects(false),
@@ -391,11 +390,11 @@ theorem fproject_finite(F: Format, mode: Mode, sat: Saturation, f: Finite(F)):
 }
 
 theorem exceeds_dec(F: Format, x: Rat): Exceeds(F, x) ∨ (Exceeds(F, x) → Empty) {
-    dec_of_reflects(lt_bool(max_val(F), x), exceeds_reflects(F, x))
+    dec_of_reflects(max_val(F).lt_bool(x), exceeds_reflects(F, x))
 }
 
 theorem undercuts_dec(F: Format, x: Rat): Undercuts(F, x) ∨ (Undercuts(F, x) → Empty) {
-    dec_of_reflects(lt_bool(x, rneg(max_val(F))), undercuts_reflects(F, x))
+    dec_of_reflects(x.lt_bool(-max_val(F)), undercuts_reflects(F, x))
 }
 
 theorem over_dec(F: Format, even: Bool, x: Rat): Over(F, even, x) ∨ (Over(F, even, x) → Empty) {
@@ -403,7 +402,7 @@ theorem over_dec(F: Format, even: Bool, x: Rat): Over(F, even, x) ∨ (Over(F, e
 }
 
 theorem under_dec(F: Format, even: Bool, x: Rat): FloatUnder(F, even, x) ∨ (FloatUnder(F, even, x) → Empty) {
-    dec_of_reflects(threshold(F, even, x, rneg(ovf(F))), threshold_reflects(F, even, x, rneg(ovf(F))))
+    dec_of_reflects(threshold(F, even, x, -ovf(F)), threshold_reflects(F, even, x, -ovf(F)))
 }
 
 theorem over_up_dec(F: Format, mode: Mode, x: Rat): OverUp(F, mode, x) ∨ (OverUp(F, mode, x) → Empty) {
@@ -438,24 +437,22 @@ theorem inf_over_down(
     }
 }
 
-theorem max_lt_ovf(F: Format): Rat::Lt(max_val(F), ovf(F)) { lt_ovf(F, max_finite(F)) }
+theorem max_lt_ovf(F: Format): max_val(F) < ovf(F) { lt_ovf(F, max_finite(F)) }
 
-theorem max_lt_of_over(F: Format, mode: Mode, x: Rat): OverUp(F, mode, x) → Rat::Lt(max_val(F), x) {
+theorem max_lt_of_over(F: Format, mode: Mode, x: Rat): OverUp(F, mode, x) → max_val(F) < x {
     match mode {
-        NearestEven => λ (h: Over(F, true, x)) => rlt_of_lt_of_le(max_val(F), ovf(F), x, max_lt_ovf(F), h.left),
-        NearestAway => λ (h: Over(F, false, x)) => rlt_of_lt_of_le(max_val(F), ovf(F), x, max_lt_ovf(F), h.left),
+        NearestEven => λ (h: Over(F, true, x)) => by linarith(max_lt_ovf(F), h.left),
+        NearestAway => λ (h: Over(F, false, x)) => by linarith(max_lt_ovf(F), h.left),
         TowardPos => λ (h: Exceeds(F, x)) => h(max_finite(F)),
         TowardNeg => λ (h: Empty) => false_elim(h),
         TowardZero => λ (h: Empty) => false_elim(h),
     }
 }
 
-theorem lt_min_of_over(F: Format, mode: Mode, x: Rat): OverDown(F, mode, x) → Rat::Lt(x, rneg(max_val(F))) {
+theorem lt_min_of_over(F: Format, mode: Mode, x: Rat): OverDown(F, mode, x) → x < -max_val(F) {
     match mode {
-        NearestEven =>
-            λ (h: FloatUnder(F, true, x)) => rlt_of_le_of_lt(x, rneg(ovf(F)), rneg(max_val(F)), h.left, neg_lt(max_val(F), ovf(F), max_lt_ovf(F))),
-        NearestAway =>
-            λ (h: FloatUnder(F, false, x)) => rlt_of_le_of_lt(x, rneg(ovf(F)), rneg(max_val(F)), h.left, neg_lt(max_val(F), ovf(F), max_lt_ovf(F))),
+        NearestEven => λ (h: FloatUnder(F, true, x)) => by linarith(h.left, max_lt_ovf(F)),
+        NearestAway => λ (h: FloatUnder(F, false, x)) => by linarith(h.left, max_lt_ovf(F)),
         TowardPos => λ (h: Empty) => false_elim(h),
         TowardNeg => lt_neg_max_of_undercuts(F, x),
         TowardZero => λ (h: Empty) => false_elim(h),
@@ -464,27 +461,26 @@ theorem lt_min_of_over(F: Format, mode: Mode, x: Rat): OverDown(F, mode, x) → 
 
 theorem fin_range(
     F: Format, mode: Mode, x: Rat,
-    lo: Rat::Le(rneg(max_val(F)), x),
-    hi: Rat::Le(x, max_val(F)),
+    lo: -max_val(F) <= x,
+    hi: x <= max_val(F),
 ): (OverUp(F, mode, x) → Empty) ∧ (OverDown(F, mode, x) → Empty) {
-    ⟨λ (u: OverUp(F, mode, x)) => not_le_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, u), hi), λ (d: OverDown(F, mode, x)) => not_le_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, d), lo)⟩
+    ⟨λ (u: OverUp(F, mode, x)) => by linarith(max_lt_of_over(F, mode, x, u)), λ (d: OverDown(F, mode, x)) => by linarith(lt_min_of_over(F, mode, x, d))⟩
 }
 
 theorem max_below_of_over(F: Format, mode: Mode, x: Rat, h: OverUp(F, mode, x)): Round::Below(F, x, max_finite(F)) {
-    ⟨rle_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, h)), λ (g: Finite(F), p: Rat::Le(fval(F, g), x)) => fval_le_max(F, g)⟩
+    ⟨Order::le_of_lt::<Rat>(max_lt_of_over(F, mode, x, h)), λ (g: Finite(F), p: fval(F, g) <= x) => fval_le_max(F, g)⟩
 }
 
 theorem min_above_of_over(
     F: Format, mode: Mode, x: Rat,
     h: OverDown(F, mode, x),
 ): Round::Above(F, x, fneg(F, max_finite(F))) {
-    let z := fval(F, fneg(F, max_finite(F)));
     let e := fval_neg(F, max_finite(F));
-    ⟨le_of_same_r(x, rneg(max_val(F)), z, e, rle_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, h))), λ (g: Finite(F), p: Rat::Le(x, fval(F, g))) => le_of_same_of_le(z, rneg(max_val(F)), fval(F, g), e, neg_max_le(F, g))⟩
+    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => by linarith(e, neg_max_le(F, g))⟩
 }
 
-theorem fzero_nonneg(F: Format): NonNeg(fval(F, fzero(F, false))) {
-    le_of_same(rzero(), fval(F, fzero(F, false)), same_sym(fval(F, fzero(F, false)), rzero(), fzero_val(F, false)))
+theorem fzero_nonneg(F: Format): 0 <= fval(F, fzero(F, false)) {
+    Rat::field.le_of_same(Rat::field.symm(fzero_val(F, false)))
 }
 
 theorem nan_or_zero_at_nonneg(
@@ -519,7 +515,7 @@ theorem unsigned_low_nonneg(F: Format, mode: Mode, sat: Saturation): Float::NonN
 }
 
 theorem unsigned_fin_nonneg(
-    F: Format, mode: Mode, sat: Saturation, f: Finite(F), d: NonNeg(fval(F, f)) ∨ (NonNeg(fval(F, f)) → Empty),
+    F: Format, mode: Mode, sat: Saturation, f: Finite(F), d: 0 <= fval(F, f) ∨ (0 <= fval(F, f) → Empty),
 ): Float::NonNeg(F, unsigned_fin(F, mode, sat, f, d)) {
     match d {
         Inl(h) => h,
@@ -540,15 +536,15 @@ theorem unsigned_of_nonneg(
     F: Format, mode: Mode, sat: Saturation, r: Float(F),
 ): Float::NonNeg(F, unsigned_of(F, mode, sat, r)) {
     match r {
-        FFin(f) => unsigned_fin_nonneg(F, mode, sat, f, rle_dec(rzero(), fval(F, f))),
+        FFin(f) => unsigned_fin_nonneg(F, mode, sat, f, @Rat::le_decide(0, fval(F, f)).dec),
         Inf(n, h) => unsigned_inf_nonneg(F, mode, sat, n, h),
         NaN(_) => Triv,
     }
 }
 
 theorem unsigned_fin_keep(
-    F: Format, mode: Mode, sat: Saturation, f: Finite(F), d: NonNeg(fval(F, f)) ∨ (NonNeg(fval(F, f)) → Empty),
-    h: NonNeg(fval(F, f)),
+    F: Format, mode: Mode, sat: Saturation, f: Finite(F), d: 0 <= fval(F, f) ∨ (0 <= fval(F, f) → Empty),
+    h: 0 <= fval(F, f),
 ): unsigned_fin(F, mode, sat, f, d) = FFin(f) {
     match d {
         Inl(_) => Refl(),
@@ -558,9 +554,9 @@ theorem unsigned_fin_keep(
 
 theorem unsigned_of_keep(
     F: Format, mode: Mode, sat: Saturation, f: Finite(F),
-    h: NonNeg(fval(F, f)),
+    h: 0 <= fval(F, f),
 ): unsigned_of(F, mode, sat, FFin(f)) = FFin(f) {
-    unsigned_fin_keep(F, mode, sat, f, rle_dec(rzero(), fval(F, f)), h)
+    unsigned_fin_keep(F, mode, sat, f, @Rat::le_decide(0, fval(F, f)).dec, h)
 }
 
 theorem project_unsigned_nonneg(F: Format, mode: Mode, sat: Saturation, x: Rat):
@@ -610,8 +606,8 @@ theorem fproject_keep(
 
 theorem fproject_in_range(
     F: Format, mode: Mode, sat: Saturation, x: Rat, r: Float(F),
-    lo: Rat::Le(rneg(max_val(F)), x),
-    hi: Rat::Le(x, max_val(F)),
+    lo: -max_val(F) <= x,
+    hi: x <= max_val(F),
 ): fproject_at(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r) = r {
     let h := fin_range(F, mode, x, lo, hi);
     fproject_keep(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r, reflects_false_iff(over_up_bit(F, mode, x), over_up_reflects(F, mode, x)).mpr(h.left), reflects_false_iff(over_down_bit(F, mode, x), over_down_reflects(F, mode, x)).mpr(h.right))

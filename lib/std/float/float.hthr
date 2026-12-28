@@ -109,14 +109,14 @@ fn fdyadic(F: Format, f: Finite(F)) → Dyadic { Dyadic::mk(fsigned(F, f), fq(F,
 
 fn fval(F: Format, f: Finite(F)) → Rat { drat(fdyadic(F, f)) }
 
-fn Finite::Same(F: Format, x, y: Finite(F)) → Sort { Rat::Same(fval(F, x), fval(F, y)) }
+fn Finite::Same(F: Format, x, y: Finite(F)) → Sort { fval(F, x) ≈ fval(F, y) }
 
-fn Finite::Le(F: Format, x, y: Finite(F)) → Sort { Rat::Le(fval(F, x), fval(F, y)) }
+fn Finite::Le(F: Format, x, y: Finite(F)) → Sort { fval(F, x) <= fval(F, y) }
 
-fn Finite::Lt(F: Format, x, y: Finite(F)) → Sort { Rat::Lt(fval(F, x), fval(F, y)) }
+fn Finite::Lt(F: Format, x, y: Finite(F)) → Sort { fval(F, x) < fval(F, y) }
 
 fn fle_dec(F: Format, x, y: Finite(F)) → Finite::Le(F, x, y) ∨ (Finite::Le(F, x, y) → Empty) {
-    rle_dec(fval(F, x), fval(F, y))
+    @Rat::le_decide(fval(F, x), fval(F, y)).dec
 }
 
 fn fneg(F: Format, x: Finite(F)) → Finite(F) { x with { neg = ! x.neg } }
@@ -255,10 +255,10 @@ fn finite_checked(F: Format, neg: Bool, m, b: ℕ) → Option<Finite(F)> {
     }
 }
 
-theorem fsame_refl(F: Format, x: Finite(F)): Finite::Same(F, x, x) { same_refl(fval(F, x)) }
+theorem fsame_refl(F: Format, x: Finite(F)): Finite::Same(F, x, x) { Rat::field.refl(fval(F, x)) }
 
 theorem fsame_sym(F: Format, x, y: Finite(F), h: Finite::Same(F, x, y)): Finite::Same(F, y, x) {
-    same_sym(fval(F, x), fval(F, y), h)
+    Rat::field.symm(h)
 }
 
 theorem fsame_trans(
@@ -266,13 +266,13 @@ theorem fsame_trans(
     p: Finite::Same(F, x, y),
     q: Finite::Same(F, y, z),
 ): Finite::Same(F, x, z) {
-    same_trans(fval(F, x), fval(F, y), fval(F, z), p, q)
+    Rat::field.trans(p, q)
 }
 
-theorem flt_irrefl(F: Format, x: Finite(F)): Finite::Lt(F, x, x) → Empty { rlt_irrefl(fval(F, x)) }
+theorem flt_irrefl(F: Format, x: Finite(F)): Finite::Lt(F, x, x) → Empty { Rat::field.lt_irrefl(fval(F, x)) }
 
 theorem flt_trans(F: Format, x, y, z: Finite(F), p: Finite::Lt(F, x, y), q: Finite::Lt(F, y, z)): Finite::Lt(F, x, z) {
-    rlt_trans(fval(F, x), fval(F, y), fval(F, z), p, q)
+    Rat::field.lt_trans(p, q)
 }
 
 theorem flt_respects(
@@ -281,7 +281,7 @@ theorem flt_respects(
     q: Finite::Same(F, y, b),
     h: Finite::Lt(F, x, y),
 ): Finite::Lt(F, a, b) {
-    rlt_respects(fval(F, x), fval(F, a), fval(F, y), fval(F, b), p, q, h)
+    Rat::field.lt_congr(h, p, q)
 }
 
 theorem fsame_of_not_lt(
@@ -289,37 +289,37 @@ theorem fsame_of_not_lt(
     p: Finite::Lt(F, x, y) → Empty,
     q: Finite::Lt(F, y, x) → Empty,
 ): Finite::Same(F, x, y) {
-    same_of_not_lt(fval(F, x), fval(F, y), p, q)
+    Rat::field.le_antisymm(Rat::field.le_of_not_lt(q), Rat::field.le_of_not_lt(p))
 }
 
 theorem fle_of_not_lt(F: Format, x, y: Finite(F), h: Finite::Lt(F, x, y) → Empty): Finite::Le(F, y, x) {
-    rle_of_not_lt(fval(F, x), fval(F, y), h)
+    Rat::field.le_of_not_lt(h)
 }
 
 theorem fnot_lt_of_le(F: Format, x, y: Finite(F), p: Finite::Le(F, x, y)): Finite::Lt(F, y, x) → Empty {
-    not_lt_of_le(fval(F, x), fval(F, y), p)
+    Rat::field.not_lt_of_le(p)
 }
 
 theorem flt_cotrans(F: Format, x, y, z: Finite(F), h: Finite::Lt(F, x, y)): Finite::Lt(F, x, z) ∨ Finite::Lt(F, z, y) {
-    lt_cotrans(fval(F, x), fval(F, y), fval(F, z), h)
+    Rat::field.lt_split(h, fval(F, z))
 }
 
-theorem fle_refl(F: Format, x: Finite(F)): Finite::Le(F, x, x) { rle_refl(fval(F, x)) }
+theorem fle_refl(F: Format, x: Finite(F)): Finite::Le(F, x, x) { Rat::field.le_refl(fval(F, x)) }
 
 theorem fle_of_same(F: Format, x, y: Finite(F), h: Finite::Same(F, x, y)): Finite::Le(F, x, y) {
-    le_of_same(fval(F, x), fval(F, y), h)
+    Rat::field.le_of_same(h)
 }
 
 theorem fle_of_lt(F: Format, x, y: Finite(F), h: Finite::Lt(F, x, y)): Finite::Le(F, x, y) {
-    rle_of_lt(fval(F, x), fval(F, y), h)
+    Order::le_of_lt::<Rat>(h)
 }
 
 theorem fle_trans(F: Format, x, y, z: Finite(F), p: Finite::Le(F, x, y), q: Finite::Le(F, y, z)): Finite::Le(F, x, z) {
-    rle_trans(fval(F, x), fval(F, y), fval(F, z), p, q)
+    Rat::field.le_trans(p, q)
 }
 
 theorem fle_total(F: Format, x, y: Finite(F)): Finite::Le(F, x, y) ∨ Finite::Le(F, y, x) {
-    rle_total(fval(F, x), fval(F, y))
+    Rat::le_total(fval(F, x), fval(F, y))
 }
 
 theorem flt_of_lt_of_le(
@@ -327,7 +327,7 @@ theorem flt_of_lt_of_le(
     p: Finite::Lt(F, x, y),
     q: Finite::Le(F, y, z),
 ): Finite::Lt(F, x, z) {
-    rlt_of_lt_of_le(fval(F, x), fval(F, y), fval(F, z), p, q)
+    Order::lt_of_lt_of_le::<Rat>(p, q)
 }
 
 theorem flt_of_le_of_lt(
@@ -335,7 +335,7 @@ theorem flt_of_le_of_lt(
     p: Finite::Le(F, x, y),
     q: Finite::Lt(F, y, z),
 ): Finite::Lt(F, x, z) {
-    rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q)
+    Order::lt_of_le_of_lt::<Rat>(p, q)
 }
 
 theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) = x { rw(fneg, Bool::not_not(x.neg)); Refl() }
@@ -355,8 +355,8 @@ theorem fdyadic_neg(F: Format, x: Finite(F)): Dyadic::Same(fdyadic(F, fneg(F, x)
     dsame_refl(fdyadic(F, fneg(F, x)))
 }
 
-theorem fval_neg(F: Format, x: Finite(F)): Rat::Same(fval(F, fneg(F, x)), rneg(fval(F, x))) {
-    same_trans(fval(F, fneg(F, x)), drat(dneg(fdyadic(F, x))), rneg(fval(F, x)), fdyadic_neg(F, x), drat_neg(fdyadic(F, x)))
+theorem fval_neg(F: Format, x: Finite(F)): fval(F, fneg(F, x)) ≈ -fval(F, x) {
+    Rat::field.trans(fdyadic_neg(F, x), drat_neg(fdyadic(F, x)))
 }
 
 theorem fzero_dyadic(F: Format, neg: Bool): Dyadic::Same(fdyadic(F, fzero(F, neg)), dzero()) {

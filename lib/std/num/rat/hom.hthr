@@ -2,22 +2,22 @@
 import self::core;
 
 struct RatHom<A>(f: A → Rat, eq, lt, le: A → A → Sort, plus, times: A → A → A, minus: A → A, z, u: A) {
-    respects: ∀ x, y: A, eq(x, y) → Rat::Same(f(x), f(y)),
-    zero_law: Rat::Same(f(z), rzero()),
-    one_law: Rat::Same(f(u), rone()),
-    add_law: ∀ x, y: A, Rat::Same(f(plus(x, y)), radd(f(x), f(y))),
-    mul_law: ∀ x, y: A, Rat::Same(f(times(x, y)), rmul(f(x), f(y))),
-    neg_law: ∀ x: A, Rat::Same(f(minus(x)), rneg(f(x))),
-    map_le: (x, y: A) → le(x, y) → Rat::Le(f(x), f(y)),
-    map_lt: (x, y: A) → lt(x, y) → Rat::Lt(f(x), f(y)),
-    reflect_le: ∀ x, y: A, Rat::Le(f(x), f(y)) → le(x, y),
-    reflect_lt: (x, y: A) → Rat::Lt(f(x), f(y)) → lt(x, y),
+    respects: ∀ x, y: A, eq(x, y) → f(x) ≈ f(y),
+    zero_law: f(z) ≈ 0,
+    one_law: f(u) ≈ 1,
+    add_law: ∀ x, y: A, f(plus(x, y)) ≈ f(x) + f(y),
+    mul_law: ∀ x, y: A, f(times(x, y)) ≈ f(x) * f(y),
+    neg_law: ∀ x: A, f(minus(x)) ≈ -f(x),
+    map_le: (x, y: A) → le(x, y) → f(x) <= f(y),
+    map_lt: (x, y: A) → lt(x, y) → f(x) < f(y),
+    reflect_le: ∀ x, y: A, f(x) <= f(y) → le(x, y),
+    reflect_lt: (x, y: A) → f(x) < f(y) → lt(x, y),
 }
 
 fn of_int_hom() → RatHom<Int>(Rat::of_int, λ a b => a = b, Int::Lt, Int::Le, Int::add, Int::mul, Int::neg, 0, 1) {
-    RatHom::mk(of_int_respects, same_refl(rzero()), same_refl(rone()), of_int_add, of_int_mul, of_int_neg, of_int_le, of_int_lt, le_of_of_int_le, lt_of_of_int_lt)
+    RatHom::mk(Rat::of_int_respects, Rat::field.refl(0), Rat::field.refl(1), Rat::of_int_add, Rat::of_int_mul, Rat::of_int_neg, Rat::of_int_le, Rat::of_int_lt, Rat::le_of_of_int_le, Rat::lt_of_of_int_lt)
 }
 
-fn id_hom() → RatHom<Rat>(id, Rat::Same, Rat::Lt, Rat::Le, radd, rmul, rneg, rzero(), rone()) {
-    RatHom::mk(λ (x, y: Rat, p: Rat::Same(x, y)) => p, same_refl(rzero()), same_refl(rone()), λ (x, y: Rat) => same_refl(radd(x, y)), λ (x, y: Rat) => same_refl(rmul(x, y)), λ (x: Rat) => same_refl(rneg(x)), λ (x, y: Rat, p: Rat::Le(x, y)) => p, λ (x, y: Rat, p: Rat::Lt(x, y)) => p, λ (x, y: Rat, p: Rat::Le(x, y)) => p, λ (x, y: Rat, p: Rat::Lt(x, y)) => p)
+fn id_hom() → RatHom<Rat>(λ q => q, Rat::Same, Rat::Lt, Rat::Le, Rat::add, Rat::mul, Rat::neg, 0, 1) {
+    RatHom::mk(λ x y p => p, Rat::field.refl(0), Rat::field.refl(1), λ x y => Rat::field.refl(x + y), λ x y => Rat::field.refl(x * y), λ x => Rat::field.refl(-x), λ x y p => p, λ x y p => p, λ x y p => p, λ x y p => p)
 }

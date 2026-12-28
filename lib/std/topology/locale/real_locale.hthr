@@ -9,29 +9,29 @@ struct QInterval {
     hi: Rat,
 }
 
-fn QInterval::Le(a, b: QInterval) → Sort { Rat::Le(b.lo, a.lo) ∧ Rat::Le(a.hi, b.hi) }
+fn QInterval::Le(a, b: QInterval) → Sort { b.lo <= a.lo ∧ a.hi <= b.hi }
 
-theorem QInterval::le_refl(a: QInterval): a.Le(a) { ⟨rle_refl(a.lo), rle_refl(a.hi)⟩ }
+theorem QInterval::le_refl(a: QInterval): a.Le(a) { ⟨Rat::field.le_refl(a.lo), Rat::field.le_refl(a.hi)⟩ }
 
 theorem QInterval::le_trans(a, b, c: QInterval, h: a.Le(b), g: b.Le(c)): a.Le(c) {
-    ⟨rle_trans(c.lo, b.lo, a.lo, g.left, h.left), rle_trans(a.hi, b.hi, c.hi, h.right, g.right)⟩
+    ⟨by linarith(g.left, h.left), by linarith(h.right, g.right)⟩
 }
 
 inst fn interval_preorder() → Relation::Preorder<QInterval>(QInterval::Le) {
     Relation::Preorder { rel_refl: QInterval::le_refl, rel_trans: QInterval::le_trans }
 }
 
-fn QInterval::Holds(a: QInterval, x: Rat) → Sort { Rat::Lt(a.lo, x) ∧ Rat::Lt(x, a.hi) }
+fn QInterval::Holds(a: QInterval, x: Rat) → Sort { a.lo < x ∧ x < a.hi }
 
 inductive RealAxiom {
     Shrink,
-    Split(r: Rat, s: Rat, h: Rat::Lt(r, s)),
+    Split(r: Rat, s: Rat, h: r < s),
 }
 
 fn RealAxiom::open(a: QInterval, k: RealAxiom) → Opens<QInterval> {
     match k {
-        Shrink => Opens::mk(λ c => (Rat::Lt(a.lo, c.lo) ∧ Rat::Lt(c.lo, c.hi)) ∧ Rat::Lt(c.hi, a.hi)),
-        Split(r, s, _) => Opens::mk(λ c => c.Le(a) ∧ (Rat::Le(c.hi, s) ∨ Rat::Le(r, c.lo))),
+        Shrink => Opens::mk(λ c => (a.lo < c.lo ∧ c.lo < c.hi) ∧ c.hi < a.hi),
+        Split(r, s, _) => Opens::mk(λ c => c.Le(a) ∧ (c.hi <= s ∨ r <= c.lo)),
     }
 }
 
@@ -40,7 +40,7 @@ fn RealLine::axioms(a: QInterval) → Sort { RealAxiom }
 theorem RealAxiom::localised(): Cover::Localised(QInterval::Le, RealLine::axioms, RealAxiom::open) {
     λ a b k hba => match k {
         Shrink =>
-            ⟨Shrink, λ x hx => ⟨⟨rle_of_lt(b.lo, x.lo, hx.left.left), rle_of_lt(x.hi, b.hi, hx.right)⟩, x, ⟨⟨rlt_of_le_of_lt(a.lo, b.lo, x.lo, hba.left, hx.left.left), hx.left.right⟩, rlt_of_lt_of_le(x.hi, b.hi, a.hi, hx.right, hba.right)⟩, QInterval::le_refl(x)⟩⟩,
+            ⟨Shrink, λ x hx => ⟨⟨by linarith(hx.left.left), by linarith(hx.right)⟩, x, ⟨⟨by linarith(hba.left, hx.left.left), hx.left.right⟩, by linarith(hx.right, hba.right)⟩, QInterval::le_refl(x)⟩⟩,
         Split(r, s, h) =>
             ⟨Split(r, s, h), λ x hx => ⟨hx.left, x, ⟨QInterval::le_trans(x, b, a, hx.left, hba), hx.right⟩, QInterval::le_refl(x)⟩⟩,
     }
@@ -81,13 +81,13 @@ fn RealLine::cover_axiom(
     Axiom(a, k, f)
 }
 
-theorem RealLine::empty(u: Opens<QInterval>, a: QInterval, h: Rat::Le(a.hi, a.lo)): RealLine::Cov(u, a) {
-    RealLine::cover_axiom(u, a, Shrink, λ e => false_elim(not_lt_of_le(a.hi, a.lo, h, rlt_trans(a.lo, e.witness.hi, a.hi, rlt_trans(a.lo, e.witness.lo, e.witness.hi, e.proof.left.left, e.proof.left.right), e.proof.right))))
+theorem RealLine::empty(u: Opens<QInterval>, a: QInterval, h: a.hi <= a.lo): RealLine::Cov(u, a) {
+    RealLine::cover_axiom(u, a, Shrink, λ e => false_elim(by linarith(h, e.proof.left.left, e.proof.left.right, e.proof.right)))
 }
 
 theorem RealLine::glue(
     u: Opens<QInterval>, p, r, s, q: Rat,
-    h: Rat::Lt(r, s),
+    h: r < s,
     left: RealLine::Cov(u, QInterval::mk(p, s)),
     right: RealLine::Cov(u, QInterval::mk(r, q)),
 ): RealLine::Cov(u, QInterval::mk(p, q)) {
@@ -150,7 +150,7 @@ theorem RealLine::has_member(l: List<QInterval>, u: Opens<QInterval>, x: Rat):
 }
 
 fn RealLine::FinSub(u: Opens<QInterval>, lo, hi: Rat) → Sort {
-    ∃ l: List<QInterval>, RealLine::AllIn(l, u) ∧ (x: Rat) → Rat::Lt(lo, x) → Rat::Lt(x, hi) → RealLine::Has(l, x)
+    ∃ l: List<QInterval>, RealLine::AllIn(l, u) ∧ (x: Rat) → lo < x → x < hi → RealLine::Has(l, x)
 }
 
 fn finite_subcover(
@@ -158,18 +158,18 @@ fn finite_subcover(
     lo, hi: Rat,
     l: List<QInterval>,
     all: RealLine::AllIn(l, u),
-    h: (x: Rat) → Rat::Lt(lo, x) → Rat::Lt(x, hi) → RealLine::Has(l, x),
-) → ∃ m: List<QInterval>, RealLine::AllIn(m, u) ∧ (x: Rat) → Rat::Lt(lo, x) → Rat::Lt(x, hi) → RealLine::Has(m, x) {
+    h: (x: Rat) → lo < x → x < hi → RealLine::Has(l, x),
+) → ∃ m: List<QInterval>, RealLine::AllIn(m, u) ∧ (x: Rat) → lo < x → x < hi → RealLine::Has(m, x) {
     ⟨l, all, h⟩
 }
 
 theorem RealLine::fin_glue(
     u: Opens<QInterval>, lo, t0, t1, hi: Rat,
-    h: Rat::Lt(t0, t1),
+    h: t0 < t1,
     left: RealLine::FinSub(u, lo, t1),
     right: RealLine::FinSub(u, t0, hi),
 ): RealLine::FinSub(u, lo, hi) {
-    finite_subcover(u, lo, hi, left.witness ++ right.witness, RealLine::all_append(left.witness, right.witness, u, left.proof.left, right.proof.left), λ x hl hh => match lt_cotrans(t0, t1, x, h) {
+    finite_subcover(u, lo, hi, left.witness ++ right.witness, RealLine::all_append(left.witness, right.witness, u, left.proof.left, right.proof.left), λ x hl hh => match Rat::field.lt_split(h, x) {
         Inl(above) => RealLine::has_append_r(left.witness, right.witness, x, right.proof.right(x, above, hh)),
         Inr(below) => RealLine::has_append_l(left.witness, right.witness, x, left.proof.right(x, hl, below)),
     })
@@ -177,38 +177,35 @@ theorem RealLine::fin_glue(
 
 // A strictly interior interval is covered by finitely many members of u.
 theorem RealLine::compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
-    ((e: Exists<QInterval>(RealAxiom::open(a, k).has)) → (lo, hi: Rat) → Rat::Lt(e.witness.lo, lo) → Rat::Lt(hi, e.witness.hi) → RealLine::FinSub(u, lo, hi))
+    ((e: Exists<QInterval>(RealAxiom::open(a, k).has)) → (lo, hi: Rat) → e.witness.lo < lo → hi < e.witness.hi → RealLine::FinSub(u, lo, hi))
         → (lo, hi: Rat)
-        → Rat::Lt(a.lo, lo)
-        → Rat::Lt(hi, a.hi)
+        → a.lo < lo
+        → hi < a.hi
         → RealLine::FinSub(u, lo, hi)
 {
     match k {
-        Shrink => λ ih lo hi hl hh => match rle_dec(hi, lo) {
-            Inl(none) =>
-                finite_subcover(u, lo, hi, [], Triv, λ x xl xh => not_lt_of_le(hi, lo, none, rlt_trans(lo, x, hi, xl, xh))),
-            Inr(some) => {
-                let p := mid(a.lo, lo);
-                let q := mid(hi, a.hi);
-                let inside: (RealAxiom::open(a, Shrink).has(QInterval::mk(p, q))) :=
-                    ⟨⟨lt_mid(a.lo, lo, hl), rlt_trans(p, lo, q, mid_lt(a.lo, lo, hl), rlt_trans(lo, hi, q, rlt_of_not_le(lo, hi, some), lt_mid(hi, a.hi, hh)))⟩, mid_lt(hi, a.hi, hh)⟩;
-                ih(⟨QInterval::mk(p, q), inside⟩, lo, hi, mid_lt(a.lo, lo, hl), lt_mid(hi, a.hi, hh))
-            },
+        Shrink => λ ih lo hi hl hh => if none: hi <= lo {
+            finite_subcover(u, lo, hi, [], Triv, λ x xl xh => false_elim(by linarith(none, xl, xh)))
+        } else {
+            let p := Rat::mid(a.lo, lo);
+            let q := Rat::mid(hi, a.hi);
+            have lo_lt_hi: lo < hi := Rat::lt_of_not_le(lo, hi, none);
+            let inside: (RealAxiom::open(a, Shrink).has(QInterval::mk(p, q))) :=
+                ⟨⟨Rat::lt_mid(a.lo, lo, hl), by linarith(Rat::mid_lt(a.lo, lo, hl), lo_lt_hi, Rat::lt_mid(hi, a.hi, hh))⟩, Rat::mid_lt(hi, a.hi, hh)⟩;
+            ih(⟨QInterval::mk(p, q), inside⟩, lo, hi, Rat::mid_lt(a.lo, lo, hl), Rat::lt_mid(hi, a.hi, hh))
         },
-        Split(r, s, rs) => λ ih lo hi hl hh => match rle_dec(a.hi, s) {
-            Inl(low) => ih(⟨a, QInterval::le_refl(a), Inl(low)⟩, lo, hi, hl, hh),
-            Inr(nlow) => match rle_dec(r, a.lo) {
-                Inl(high) => ih(⟨a, QInterval::le_refl(a), Inr(high)⟩, lo, hi, hl, hh),
-                Inr(nhigh) => {
-                    let t1 := mid(r, s);
-                    let t0 := mid(r, t1);
-                    let left :=
-                        ih(⟨QInterval::mk(a.lo, s), ⟨rle_refl(a.lo), rle_of_lt(s, a.hi, rlt_of_not_le(s, a.hi, nlow))⟩, Inl(rle_refl(s))⟩, lo, t1, hl, mid_lt(r, s, rs));
-                    let right :=
-                        ih(⟨QInterval::mk(r, a.hi), ⟨rle_of_lt(a.lo, r, rlt_of_not_le(a.lo, r, nhigh)), rle_refl(a.hi)⟩, Inr(rle_refl(r))⟩, t0, hi, lt_mid(r, t1, lt_mid(r, s, rs)), hh);
-                    RealLine::fin_glue(u, lo, t0, t1, hi, mid_lt(r, t1, lt_mid(r, s, rs)), left, right)
-                },
-            },
+        Split(r, s, rs) => λ ih lo hi hl hh => if low: a.hi <= s {
+            ih(⟨a, QInterval::le_refl(a), Inl(low)⟩, lo, hi, hl, hh)
+        } else if high: r <= a.lo {
+            ih(⟨a, QInterval::le_refl(a), Inr(high)⟩, lo, hi, hl, hh)
+        } else {
+            let t1 := Rat::mid(r, s);
+            let t0 := Rat::mid(r, t1);
+            let left :=
+                ih(⟨QInterval::mk(a.lo, s), ⟨Rat::field.le_refl(a.lo), by linarith(Rat::lt_of_not_le(s, a.hi, low))⟩, Inl(Rat::field.le_refl(s))⟩, lo, t1, hl, Rat::mid_lt(r, s, rs));
+            let right :=
+                ih(⟨QInterval::mk(r, a.hi), ⟨by linarith(Rat::lt_of_not_le(a.lo, r, high)), Rat::field.le_refl(a.hi)⟩, Inr(Rat::field.le_refl(r))⟩, t0, hi, Rat::lt_mid(r, t1, Rat::lt_mid(r, s, rs)), hh);
+            RealLine::fin_glue(u, lo, t0, t1, hi, Rat::mid_lt(r, t1, Rat::lt_mid(r, s, rs)), left, right)
         },
     }
 }
@@ -216,12 +213,11 @@ theorem RealLine::compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
 theorem RealLine::compact(
     u: Opens<QInterval>, a: QInterval,
     c: Cover(QInterval, QInterval::Le, RealLine::axioms, RealAxiom::open, u, a),
-): (lo, hi: Rat) → Rat::Lt(a.lo, lo) → Rat::Lt(hi, a.hi) → RealLine::FinSub(u, lo, hi) {
+): (lo, hi: Rat) → a.lo < lo → hi < a.hi → RealLine::FinSub(u, lo, hi) {
     match c {
         Here(b, h) =>
-            λ lo hi hl hh => finite_subcover(u, lo, hi, [b], ⟨h, Triv⟩, λ x xl xh => Inl(⟨rlt_trans(b.lo, lo, x, hl, xl), rlt_trans(x, hi, b.hi, xh, hh)⟩)),
-        Down(d, b, h, c1) with (ih) =>
-            λ lo hi hl hh => ih(lo, hi, rlt_of_le_of_lt(b.lo, d.lo, lo, h.left, hl), rlt_of_lt_of_le(hi, d.hi, b.hi, hh, h.right)),
+            λ lo hi hl hh => finite_subcover(u, lo, hi, [b], ⟨h, Triv⟩, λ x xl xh => Inl(⟨by linarith, by linarith⟩)),
+        Down(d, b, h, c1) with (ih) => λ lo hi hl hh => ih(lo, hi, by linarith(h.left, hl), by linarith(hh, h.right)),
         Axiom(b, k, f) with (ih) => RealLine::compact_step(u, b, k, ih),
     }
 }
@@ -233,14 +229,14 @@ theorem RealLine::cover_holds(
     h: a.Holds(x),
 ): ∃ b: QInterval, u.has(b) ∧ b.Holds(x) {
     let fin :=
-        RealLine::compact(u, a, c, mid(a.lo, x), mid(x, a.hi), lt_mid(a.lo, x, h.left), mid_lt(x, a.hi, h.right));
-    RealLine::has_member(fin.witness, u, x, fin.proof.left, fin.proof.right(x, mid_lt(a.lo, x, h.left), lt_mid(x, a.hi, h.right)))
+        RealLine::compact(u, a, c, Rat::mid(a.lo, x), Rat::mid(x, a.hi), Rat::lt_mid(a.lo, x, h.left), Rat::mid_lt(x, a.hi, h.right));
+    RealLine::has_member(fin.witness, u, x, fin.proof.left, fin.proof.right(x, Rat::mid_lt(a.lo, x, h.left), Rat::lt_mid(x, a.hi, h.right)))
 }
 
-theorem RealLine::nontrivial(a: QInterval, h: Rat::Lt(a.lo, a.hi)):
+theorem RealLine::nontrivial(a: QInterval, h: a.lo < a.hi):
     RealLine::Cov(SupLattice::bot(Opens::sup<QInterval>), a) → Empty
 {
-    λ c => RealLine::cover_holds(SupLattice::bot(Opens::sup<QInterval>), a, c, mid(a.lo, a.hi), ⟨lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)⟩).proof.left.witness
+    λ c => RealLine::cover_holds(SupLattice::bot(Opens::sup<QInterval>), a, c, Rat::mid(a.lo, a.hi), ⟨Rat::lt_mid(a.lo, a.hi, h), Rat::mid_lt(a.lo, a.hi, h)⟩).proof.left.witness
 }
 
 theorem RealLine::basic_holds(
@@ -250,80 +246,64 @@ theorem RealLine::basic_holds(
     h: a.Holds(x),
 ): b.Holds(x) {
     let m := RealLine::cover_holds(FormalTopology::basic(QInterval::Le, b), a, c, x, h);
-    ⟨rlt_of_le_of_lt(b.lo, m.witness.lo, x, m.proof.left.left, m.proof.right.left), rlt_of_lt_of_le(x, m.witness.hi, b.hi, m.proof.right.right, m.proof.left.right)⟩
+    ⟨by linarith(m.proof.left.left, m.proof.right.left), by linarith(m.proof.right.right, m.proof.left.right)⟩
 }
 
-theorem RealLine::lower_witness(
-    a, b: QInterval,
-    h: Rat::Lt(a.lo, a.hi),
-    gap: Rat::Lt(a.lo, b.lo),
-): ∃ x: Rat, a.Holds(x) ∧ Rat::Le(x, b.lo) {
-    match rle_dec(b.lo, a.hi) {
-        Inl(inside) =>
-            ⟨mid(a.lo, b.lo), ⟨lt_mid(a.lo, b.lo, gap), rlt_of_lt_of_le(mid(a.lo, b.lo), b.lo, a.hi, mid_lt(a.lo, b.lo, gap), inside)⟩, rle_of_lt(mid(a.lo, b.lo), b.lo, mid_lt(a.lo, b.lo, gap))⟩,
-        Inr(outside) =>
-            ⟨mid(a.lo, a.hi), ⟨lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)⟩, rle_of_lt(mid(a.lo, a.hi), b.lo, rlt_trans(mid(a.lo, a.hi), a.hi, b.lo, mid_lt(a.lo, a.hi, h), rlt_of_not_le(a.hi, b.lo, outside)))⟩,
+theorem RealLine::lower_witness(a, b: QInterval, h: a.lo < a.hi, gap: a.lo < b.lo): ∃ x: Rat, a.Holds(x) ∧ x <= b.lo {
+    if inside: b.lo <= a.hi {
+        ⟨Rat::mid(a.lo, b.lo), ⟨Rat::lt_mid(a.lo, b.lo, gap), by linarith(Rat::mid_lt(a.lo, b.lo, gap))⟩, by linarith(Rat::mid_lt(a.lo, b.lo, gap))⟩
+    } else {
+        ⟨Rat::mid(a.lo, a.hi), ⟨Rat::lt_mid(a.lo, a.hi, h), Rat::mid_lt(a.lo, a.hi, h)⟩, by linarith(Rat::mid_lt(a.lo, a.hi, h), Rat::lt_of_not_le(a.hi, b.lo, inside))⟩
     }
 }
 
-theorem RealLine::upper_witness(
-    a, b: QInterval,
-    h: Rat::Lt(a.lo, a.hi),
-    gap: Rat::Lt(b.hi, a.hi),
-): ∃ x: Rat, a.Holds(x) ∧ Rat::Le(b.hi, x) {
-    match rle_dec(a.lo, b.hi) {
-        Inl(inside) =>
-            ⟨mid(b.hi, a.hi), ⟨rlt_of_le_of_lt(a.lo, b.hi, mid(b.hi, a.hi), inside, lt_mid(b.hi, a.hi, gap)), mid_lt(b.hi, a.hi, gap)⟩, rle_of_lt(b.hi, mid(b.hi, a.hi), lt_mid(b.hi, a.hi, gap))⟩,
-        Inr(outside) =>
-            ⟨mid(a.lo, a.hi), ⟨lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)⟩, rle_of_lt(b.hi, mid(a.lo, a.hi), rlt_trans(b.hi, a.lo, mid(a.lo, a.hi), rlt_of_not_le(b.hi, a.lo, outside), lt_mid(a.lo, a.hi, h)))⟩,
+theorem RealLine::upper_witness(a, b: QInterval, h: a.lo < a.hi, gap: b.hi < a.hi): ∃ x: Rat, a.Holds(x) ∧ b.hi <= x {
+    if inside: a.lo <= b.hi {
+        ⟨Rat::mid(b.hi, a.hi), ⟨by linarith(Rat::lt_mid(b.hi, a.hi, gap)), Rat::mid_lt(b.hi, a.hi, gap)⟩, by linarith(Rat::lt_mid(b.hi, a.hi, gap))⟩
+    } else {
+        ⟨Rat::mid(a.lo, a.hi), ⟨Rat::lt_mid(a.lo, a.hi, h), Rat::mid_lt(a.lo, a.hi, h)⟩, by linarith(Rat::lt_of_not_le(b.hi, a.lo, inside), Rat::lt_mid(a.lo, a.hi, h))⟩
     }
 }
 
 theorem RealLine::basic_reflects(
     a, b: QInterval,
-    h: Rat::Lt(a.lo, a.hi),
+    h: a.lo < a.hi,
     c: RealLine::Cov(FormalTopology::basic(QInterval::Le, b), a),
 ): a.Le(b) {
-    let lo: (Rat::Le(b.lo, a.lo)) := match rle_dec(b.lo, a.lo) {
-        Inl(ok) => ok,
-        Inr(no) => {
-            let gap := rlt_of_not_le(a.lo, b.lo, no);
-            let x := RealLine::lower_witness(a, b, h, gap);
-            let m := RealLine::basic_holds(a, b, c, x.witness, x.proof.left);
-            false_elim(not_lt_of_le(x.witness, b.lo, x.proof.right, m.left))
-        },
+    let lo: b.lo <= a.lo := if ok: b.lo <= a.lo {
+        ok
+    } else {
+        let x := RealLine::lower_witness(a, b, h, Rat::lt_of_not_le(a.lo, b.lo, ok));
+        let m := RealLine::basic_holds(a, b, c, x.witness, x.proof.left);
+        false_elim(by linarith(x.proof.right, m.left))
     };
-    let hi: (Rat::Le(a.hi, b.hi)) := match rle_dec(a.hi, b.hi) {
-        Inl(ok) => ok,
-        Inr(no) => {
-            let gap := rlt_of_not_le(b.hi, a.hi, no);
-            let x := RealLine::upper_witness(a, b, h, gap);
-            let m := RealLine::basic_holds(a, b, c, x.witness, x.proof.left);
-            false_elim(not_lt_of_le(b.hi, x.witness, x.proof.right, m.right))
-        },
+    let hi: a.hi <= b.hi := if ok: a.hi <= b.hi {
+        ok
+    } else {
+        let x := RealLine::upper_witness(a, b, h, Rat::lt_of_not_le(b.hi, a.hi, ok));
+        let m := RealLine::basic_holds(a, b, c, x.witness, x.proof.left);
+        false_elim(by linarith(x.proof.right, m.right))
     };
     ⟨lo, hi⟩
 }
 
-fn QInterval::neg(a: QInterval) → QInterval { QInterval::mk(rneg(a.hi), rneg(a.lo)) }
+fn QInterval::neg(a: QInterval) → QInterval { QInterval::mk(-a.hi, -a.lo) }
 
 theorem QInterval::neg_mono(a, b: QInterval, h: a.Le(b)): a.neg().Le(b.neg()) {
-    ⟨neg_le(a.hi, b.hi, h.right), neg_le(b.lo, a.lo, h.left)⟩
+    ⟨by linarith(h.right), by linarith(h.left)⟩
 }
 
-theorem QInterval::neg_neg_le(a: QInterval): a.neg().neg().Le(a) {
-    ⟨le_of_same(a.lo, rneg(rneg(a.lo)), same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo))), le_of_same(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi))⟩
-}
+theorem QInterval::neg_neg_le(a: QInterval): a.neg().neg().Le(a) { ⟨by linarith, by linarith⟩ }
 
-theorem QInterval::le_neg_neg(a: QInterval): a.Le(a.neg().neg()) {
-    ⟨le_of_same(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)), le_of_same(a.hi, rneg(rneg(a.hi)), same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)))⟩
-}
+theorem QInterval::le_neg_neg(a: QInterval): a.Le(a.neg().neg()) { ⟨by linarith, by linarith⟩ }
 
 theorem QInterval::neg_le_of_le_neg(c, a: QInterval, h: c.Le(a.neg())): c.neg().Le(a) {
     QInterval::le_trans(c.neg(), a.neg().neg(), a, QInterval::neg_mono(c, a.neg(), h), QInterval::neg_neg_le(a))
 }
 
 fn RealLine::neg_basic(a: QInterval) → Opens<QInterval> { FormalTopology::basic(QInterval::Le, a.neg()) }
+
+theorem QInterval::neg_lt({ x, y: Rat }, h: x < y): -y < -x { by linarith }
 
 theorem RealLine::neg_models(a: QInterval, k: RealAxiom):
     (c: QInterval)
@@ -333,20 +313,20 @@ theorem RealLine::neg_models(a: QInterval, k: RealAxiom):
     match k {
         Shrink => λ c hc => RealLine::cover_axiom(Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Shrink)), c, Shrink, λ e => {
             let d := e.witness;
-            let p1 :=
-                lt_of_same_l(a.lo, rneg(rneg(a.lo)), rneg(d.hi), same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)), neg_lt(d.hi, rneg(a.lo), rlt_of_lt_of_le(d.hi, c.hi, rneg(a.lo), e.proof.right, hc.right)));
-            let p2 := neg_lt(d.lo, d.hi, e.proof.left.right);
-            let p3 :=
-                lt_of_same_r(rneg(d.lo), rneg(rneg(a.hi)), a.hi, same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)), neg_lt(rneg(a.hi), d.lo, rlt_of_le_of_lt(rneg(a.hi), c.lo, d.lo, hc.left, e.proof.left.left)));
-            cover_here(QInterval::Le, RealLine::axioms, RealAxiom::open, Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Shrink)), d, ⟨⟨d.neg(), ⟨p1, p2⟩, p3⟩, QInterval::le_neg_neg(d)⟩)
+            have h1: a.lo < -d.hi :=
+                Rat::field.lt_congr(QInterval::neg_lt(Order::lt_of_lt_of_le::<Rat>(e.proof.right, hc.right)), Ring::neg_neg::<Rat>(a.lo), Rat::field.refl(-d.hi));
+            have h2: -d.hi < -d.lo := QInterval::neg_lt(e.proof.left.right);
+            have h3: -d.lo < a.hi :=
+                Order::lt_of_lt_of_same::<Rat>(QInterval::neg_lt(Order::lt_of_le_of_lt::<Rat>(hc.left, e.proof.left.left)), Ring::neg_neg::<Rat>(a.hi));
+            cover_here(QInterval::Le, RealLine::axioms, RealAxiom::open, Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Shrink)), d, ⟨⟨d.neg(), ⟨h1, h2⟩, h3⟩, QInterval::le_neg_neg(d)⟩)
         }),
-        Split(r, s, rs) => λ c hc => RealLine::cover_axiom(Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Split(r, s, rs))), c, Split(rneg(s), rneg(r), neg_lt(r, s, rs)), λ e => {
+        Split(r, s, rs) => λ c hc => RealLine::cover_axiom(Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Split(r, s, rs))), c, Split(-s, -r, QInterval::neg_lt(rs)), λ e => {
             let d := e.witness;
             let inside := QInterval::neg_le_of_le_neg(d, a, QInterval::le_trans(d, c, a.neg(), e.proof.left, hc));
-            let side: (Rat::Le(rneg(d.lo), s) ∨ Rat::Le(r, rneg(d.hi))) := match e.proof.right {
+            let side: (-d.lo <= s ∨ r <= -d.hi) := match e.proof.right {
                 Inl(h) =>
-                    Inr(le_of_same_of_le(r, rneg(rneg(r)), rneg(d.hi), same_sym(rneg(rneg(r)), r, rneg_neg(r)), neg_le(d.hi, rneg(r), h))),
-                Inr(h) => Inl(le_of_le_of_same(rneg(d.lo), rneg(rneg(s)), s, neg_le(rneg(s), d.lo, h), rneg_neg(s))),
+                    Inr(Order::le_congr::<Rat>(OrderedRing::neg_le::<Rat>(h), Ring::neg_neg::<Rat>(r), Rat::field.refl(-d.hi))),
+                Inr(h) => Inl(Order::le_of_le_of_same::<Rat>(OrderedRing::neg_le::<Rat>(h), Ring::neg_neg::<Rat>(s))),
             };
             cover_here(QInterval::Le, RealLine::axioms, RealAxiom::open, Cover::extend(Opens::sup<QInterval>, RealLine::neg_basic, RealAxiom::open(a, Split(r, s, rs))), d, ⟨⟨d.neg(), inside, side⟩, QInterval::le_neg_neg(d)⟩)
         }),

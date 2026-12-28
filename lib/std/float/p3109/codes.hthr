@@ -407,7 +407,7 @@ fn SameDatum(F: Format, a, b: Float(F)) → Sort {
 
 theorem datum_refl(F: Format, a: Float(F)): SameDatum(F, a, a) {
     match a {
-        FFin(f) => same_refl(fval(F, f)),
+        FFin(f) => Rat::field.refl(fval(F, f)),
         Inf(_, _) => Refl(),
         NaN(_) => Triv,
     }

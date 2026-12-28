@@ -7,7 +7,7 @@ import std::float::eft;
 fn float_agree(F: Format, a, b: Float(F)) → Bool {
     match a {
         FFin(f) => match b {
-            FFin(g) => same_bool(fval(F, f), fval(F, g)),
+            FFin(g) => Rat::same_bool(fval(F, f), fval(F, g)),
             Inf(_, _) => false,
             NaN(_) => false,
         },
@@ -23,7 +23,7 @@ fn float_agree(F: Format, a, b: Float(F)) → Bool {
 fn float_le_bool(F: Format, a, b: Float(F)) → Bool {
     match a {
         FFin(f) => match b {
-            FFin(g) => le_bool(fval(F, f), fval(F, g)),
+            FFin(g) => Rat::le_bool(fval(F, f), fval(F, g)),
             Inf(m, _) => ! m,
             NaN(_) => false,
         },
@@ -41,7 +41,7 @@ struct Around(x: CReal, P: Rat → Sort) {
     hi: Rat,
     lower: CReal::Le(CReal::of_rat(lo), x),
     upper: CReal::Le(x, CReal::of_rat(hi)),
-    holds: (q: Rat) → Rat::Le(lo, q) → Rat::Le(q, hi) → P(q),
+    holds: (q: Rat) → lo <= q → q <= hi → P(q),
 }
 
 theorem Around::rat(q: Rat, P: Rat → Sort, h: Around(CReal::of_rat(q), P)): P(q) {
@@ -126,7 +126,7 @@ fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
 }
 
 fn real_round_cell(F: Format, x: CReal, h: Int, k: ℕ) → Sort {
-    CReal::Le(CReal::of_rat(radd(fgrid(F, h), inv_pow2(k))), x) ∧ CReal::Le(x, CReal::of_rat(rsub(fgrid(F, h + OfNat(1)), inv_pow2(k))))
+    CReal::Le(CReal::of_rat(fgrid(F, h) + Rat::inv_pow2(k)), x) ∧ CReal::Le(x, CReal::of_rat(fgrid(F, h + OfNat(1)) - Rat::inv_pow2(k)))
 }
 
 struct OffGrid(F: Format, x: CReal) {
@@ -137,7 +137,7 @@ struct OffGrid(F: Format, x: CReal) {
 
 fn interval_narrow(I: DyadicInterval, k: ℕ) → Sort {
     match I {
-        Bnd(lo, hi) => Rat::Lt(rsub(drat(hi), drat(lo)), inv_pow2(k)),
+        Bnd(lo, hi) => drat(hi) - drat(lo) < Rat::inv_pow2(k),
         Whole => Empty,
     }
 }
@@ -211,7 +211,7 @@ theorem sign_order(n, m: Bool): NatReflects::<n = true ∨ m = false>(n || ! m) 
 theorem float_agree_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Same(F, a, b)>(float_agree(F, a, b)) {
     match a {
         FFin(f) => match b {
-            FFin(g) => Int::eq_bool_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            FFin(g) => Int::eq_bool_reflects(Rat::cross(fval(F, f), fval(F, g)), Rat::cross(fval(F, g), fval(F, f))),
             Inf(_, _) => negative(λ (e: Empty) => e),
             NaN(_) => negative(λ (e: Empty) => e),
         },
@@ -235,7 +235,7 @@ theorem float_agree_of_same(F: Format, a, b: Float(F), h: float_Same(F, a, b)): 
 theorem float_le_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Le(F, a, b)>(float_le_bool(F, a, b)) {
     match a {
         FFin(f) => match b {
-            FFin(g) => Int::le_bool_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            FFin(g) => Int::le_bool_reflects(Rat::cross(fval(F, f), fval(F, g)), Rat::cross(fval(F, g), fval(F, f))),
             Inf(m, _) => sign_positive(m),
             NaN(_) => negative(λ (e: Empty) => e),
         },
@@ -260,10 +260,10 @@ theorem float_le_bool_of_le(F: Format, a, b: Float(F), h: float_Le(F, a, b)): fl
 // interval containing the real. Cuts only compare rational endpoints.
 theorem Around::of_rat(
     q: Rat, P: Rat → Sort,
-    resp: (a, b: Rat) → Rat::Same(a, b) → P(b) → P(a),
+    resp: (a, b: Rat) → a ≈ b → P(b) → P(a),
     h: P(q),
 ): Around(CReal::of_rat(q), P) {
-    Around::mk(q, q, cle_refl(CReal::of_rat(q)), cle_refl(CReal::of_rat(q)), λ (a: Rat, l: Rat::Le(q, a), u: Rat::Le(a, q)) => resp(a, q, le_antisymm(a, q, u, l), h))
+    Around::mk(q, q, cle_refl(CReal::of_rat(q)), cle_refl(CReal::of_rat(q)), λ (a: Rat, l: q <= a, u: a <= q) => resp(a, q, Rat::field.le_antisymm(u, l), h))
 }
 
 theorem Around::respects(x, y: CReal, e: RealSame(x, y), P: Rat → Sort, h: Around(x, P)): Around(y, P) {
@@ -271,19 +271,19 @@ theorem Around::respects(x, y: CReal, e: RealSame(x, y), P: Rat → Sort, h: Aro
 }
 
 theorem Around::mono(x: CReal, P, Q: Rat → Sort, f: (q: Rat) → P(q) → Q(q), h: Around(x, P)): Around(x, Q) {
-    Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: Rat::Le(h.lo, q), u: Rat::Le(q, h.hi)) => f(q, h.holds(q, l, u)))
+    Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: h.lo <= q, u: q <= h.hi) => f(q, h.holds(q, l, u)))
 }
 
 theorem Around::above(
     x: CReal, P: Rat → Sort, b: Rat,
     hb: CReal::Le(CReal::of_rat(b), x),
     h: Around(x, P),
-): Around(x, λ (q: Rat) => Rat::Le(b, q) ∧ P(q)) {
-    match rle_total(h.lo, b) {
+): Around(x, λ (q: Rat) => b <= q ∧ P(q)) {
+    match Rat::le_total(h.lo, b) {
         Inl(p) =>
-            Around::mk(b, h.hi, hb, h.upper, λ (q: Rat, l: Rat::Le(b, q), u: Rat::Le(q, h.hi)) => ⟨l, h.holds(q, rle_trans(h.lo, b, q, p, l), u)⟩),
+            Around::mk(b, h.hi, hb, h.upper, λ (q: Rat, l: b <= q, u: q <= h.hi) => ⟨l, h.holds(q, by linarith(p, l), u)⟩),
         Inr(p) =>
-            Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: Rat::Le(h.lo, q), u: Rat::Le(q, h.hi)) => ⟨rle_trans(b, h.lo, q, p, l), h.holds(q, l, u)⟩),
+            Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: h.lo <= q, u: q <= h.hi) => ⟨by linarith(p, l), h.holds(q, l, u)⟩),
     }
 }
 
@@ -291,22 +291,22 @@ theorem Around::below(
     x: CReal, P: Rat → Sort, b: Rat,
     hb: CReal::Le(x, CReal::of_rat(b)),
     h: Around(x, P),
-): Around(x, λ (q: Rat) => Rat::Le(q, b) ∧ P(q)) {
-    match rle_total(h.hi, b) {
+): Around(x, λ (q: Rat) => q <= b ∧ P(q)) {
+    match Rat::le_total(h.hi, b) {
         Inl(p) =>
-            Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: Rat::Le(h.lo, q), u: Rat::Le(q, h.hi)) => ⟨rle_trans(q, h.hi, b, u, p), h.holds(q, l, u)⟩),
+            Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: h.lo <= q, u: q <= h.hi) => ⟨by linarith(u, p), h.holds(q, l, u)⟩),
         Inr(p) =>
-            Around::mk(h.lo, b, h.lower, hb, λ (q: Rat, l: Rat::Le(h.lo, q), u: Rat::Le(q, b)) => ⟨u, h.holds(q, l, rle_trans(q, b, h.hi, u, p))⟩),
+            Around::mk(h.lo, b, h.lower, hb, λ (q: Rat, l: h.lo <= q, u: q <= b) => ⟨u, h.holds(q, l, by linarith(u, p))⟩),
     }
 }
 
-theorem Around::cross(x: CReal, P, Q: Rat → Sort, h: Around(x, P), g: Around(x, Q)): Rat::Le(h.lo, g.hi) {
+theorem Around::cross(x: CReal, P, Q: Rat → Sort, h: Around(x, P), g: Around(x, Q)): h.lo <= g.hi {
     le_of_of_rat_le(h.lo, g.hi, cle_trans(CReal::of_rat(h.lo), x, CReal::of_rat(g.hi), h.lower, g.upper))
 }
 
 theorem Around::ends(x: CReal, P: Rat → Sort, h: Around(x, P)): P(h.lo) ∧ P(h.hi) {
     let p := Around::cross(x, P, P, h, h);
-    ⟨h.holds(h.lo, rle_refl(h.lo), p), h.holds(h.hi, p, rle_refl(h.hi))⟩
+    ⟨h.holds(h.lo, Rat::field.le_refl(h.lo), p), h.holds(h.hi, p, Rat::field.le_refl(h.hi))⟩
 }
 
 theorem Around::meet(
@@ -314,7 +314,7 @@ theorem Around::meet(
     h: Around(x, P),
     g: Around(x, Q),
 ): RatWitness(λ (q: Rat) => P(q) ∧ Q(q)) {
-    match rle_total(h.lo, g.lo) {
+    match Rat::le_total(h.lo, g.lo) {
         Inl(p) => RatWitness::mk(g.lo, ⟨h.holds(g.lo, p, Around::cross(x, Q, P, g, h)), Around::ends(x, Q, g).left⟩),
         Inr(p) => RatWitness::mk(h.lo, ⟨Around::ends(x, P, h).left, g.holds(h.lo, p, Around::cross(x, P, Q, h, g))⟩),
     }
@@ -342,7 +342,7 @@ theorem rounds_real_mono(
     let l := CReal::of_rat(a.lo);
     let u := CReal::of_rat(b.hi);
     let le := le_of_of_rat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
-    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => rlt_of_not_le(a.lo, b.hi, λ (h: Rat::Le(b.hi, a.lo)) => cle_trans(y, u, x, b.upper, cle_trans(u, l, x, of_rat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
+    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => Rat::lt_of_not_le(a.lo, b.hi, λ (h: b.hi <= a.lo) => cle_trans(y, u, x, b.upper, cle_trans(u, l, x, of_rat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
 }
 
 theorem rounds_real_mono_lt(
@@ -469,14 +469,14 @@ theorem tie_parity(
 
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { (c: Finite(F)) → Finite::Lt(F, a, c) → Finite::Lt(F, c, b) → Empty }
 
-theorem tie_nn(F: Format, a: Finite(F), nn: NonNeg(fval(F, a))): Finite::half_grid(F, a) = Eft::mag(F, a) {
-    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, le_of_same_of_le(fval(F, fzero(F, false)), rzero(), fval(F, a), fzero_val(F, false), nn)))
+theorem tie_nn(F: Format, a: Finite(F), nn: 0 <= fval(F, a)): Finite::half_grid(F, a) = Eft::mag(F, a) {
+    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, by linarith(fzero_val(F, false), nn)))
 }
 
 theorem tie_pos_parity(
     F: Format, a, b: Finite(F),
-    p: NonNeg(fval(F, a)),
-    q: NonNeg(fval(F, b)),
+    p: 0 <= fval(F, a),
+    q: 0 <= fval(F, b),
     lt: Finite::Lt(F, a, b),
     gap: tie_gap(F, a, b),
 ): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
@@ -500,8 +500,8 @@ theorem tie_pos_parity(
 
 theorem tie_pos_impossible(
     F: Format, a, b: Finite(F),
-    p: NonNeg(fval(F, a)),
-    q: NonNeg(fval(F, b)),
+    p: 0 <= fval(F, a),
+    q: 0 <= fval(F, b),
     lt: Finite::Lt(F, a, b),
     gap: tie_gap(F, a, b),
     ea: Finite::Even(F, a),
@@ -511,15 +511,15 @@ theorem tie_pos_impossible(
 }
 
 theorem tie_flip_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)): Finite::Lt(F, fneg(F, b), fneg(F, a)) {
-    lt_of_same_l(fval(F, fneg(F, b)), rneg(fval(F, b)), fval(F, fneg(F, a)), fval_neg(F, b), lt_of_same_r(rneg(fval(F, b)), rneg(fval(F, a)), fval(F, fneg(F, a)), fval_neg(F, a), neg_lt(fval(F, a), fval(F, b), h)))
+    (by linarith(fval_neg(F, b), fval_neg(F, a), (h: fval(F, a) < fval(F, b))): fval(F, fneg(F, b)) < fval(F, fneg(F, a)))
 }
 
 theorem tie_flip_gap(F: Format, a, b: Finite(F), gap: tie_gap(F, a, b)): tie_gap(F, fneg(F, b), fneg(F, a)) {
     λ (c: Finite(F), l: Finite::Lt(F, fneg(F, b), c), r: Finite::Lt(F, c, fneg(F, a))) => gap(fneg(F, c), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, v, fneg(F, c)), fneg_neg(F, a), tie_flip_lt(F, c, fneg(F, a), r)), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, fneg(F, c), v), fneg_neg(F, b), tie_flip_lt(F, fneg(F, b), c, l)))
 }
 
-theorem tie_flip_nn(F: Format, a: Finite(F), p: Rat::Le(fval(F, a), rzero())): NonNeg(fval(F, fneg(F, a))) {
-    le_of_same_r(rzero(), rneg(fval(F, a)), fval(F, fneg(F, a)), fval_neg(F, a), neg_le(fval(F, a), rzero(), p))
+theorem tie_flip_nn(F: Format, a: Finite(F), p: fval(F, a) <= 0): 0 <= fval(F, fneg(F, a)) {
+    by linarith(fval_neg(F, a), p)
 }
 
 theorem nearest_gap(
@@ -527,11 +527,11 @@ theorem nearest_gap(
     na: Round::Nearest(F, x, a),
     nb: Round::Nearest(F, x, b),
 ): tie_gap(F, a, b) {
-    λ (c: Finite(F), l: Finite::Lt(F, a, c), r: Finite::Lt(F, c, b)) => match rle_total(fval(F, c), x) {
+    λ (c: Finite(F), l: Finite::Lt(F, a, c), r: Finite::Lt(F, c, b)) => match Rat::le_total(fval(F, c), x) {
         Inl(p) =>
-            fnot_lt_of_le(F, c, a, below_of_nearest(F, x, a, na, rle_trans(fval(F, a), fval(F, c), x, fle_of_lt(F, a, c, l), p)).right(c, p), l),
+            fnot_lt_of_le(F, c, a, below_of_nearest(F, x, a, na, by linarith((l: fval(F, a) < fval(F, c)), p)).right(c, p), l),
         Inr(p) =>
-            fnot_lt_of_le(F, b, c, above_of_nearest(F, x, b, nb, rle_trans(x, fval(F, c), fval(F, b), p, fle_of_lt(F, c, b, r))).right(c, p), r),
+            fnot_lt_of_le(F, b, c, above_of_nearest(F, x, b, nb, by linarith(p, (r: fval(F, c) < fval(F, b)))).right(c, p), r),
     }
 }
 
@@ -559,7 +559,7 @@ theorem nearest_even_no_lt(
     let gap := nearest_gap(F, x, a, b, na.left, nb.left);
     let fa := nearest_faithful(F, x, a, na.left);
     let fb := nearest_faithful(F, x, b, nb.left);
-    match rle_total(rzero(), x) {
+    match Rat::le_total(0, x) {
         Inl(p) =>
             tie_pos_impossible(F, a, b, faithful_nonneg(F, x, a, p, fa), faithful_nonneg(F, x, b, p, fb), lt, gap, ea, eb),
         Inr(p) =>
@@ -577,24 +577,24 @@ theorem nearest_even_same(
 
 theorem nearest_even_respects(
     F: Format, x, y: Rat,
-    e: Rat::Same(x, y),
+    e: x ≈ y,
     f: Finite(F),
     h: Round::NearestEven(F, x, f),
 ): Round::NearestEven(F, y, f) {
-    ⟨nearest_respects(F, x, y, e, f, h.left), λ (g: Finite(F), n: Round::Nearest(F, y, g)) => h.right(g, nearest_respects(F, y, x, same_sym(x, y, e), g, n))⟩
+    ⟨nearest_respects(F, x, y, e, f, h.left), λ (g: Finite(F), n: Round::Nearest(F, y, g)) => h.right(g, nearest_respects(F, y, x, Rat::field.symm(e), g, n))⟩
 }
 
 theorem nearest_even_mono(
     F: Format, x, y: Rat,
-    xy: Rat::Le(x, y),
+    xy: x <= y,
     f, g: Finite(F),
     a: Round::NearestEven(F, x, f),
     b: Round::NearestEven(F, y, g),
 ): Finite::Le(F, f, g) {
-    fle_of_not_lt(F, g, f, λ (lt: Finite::Lt(F, g, f)) => nearest_even_no_lt(F, y, g, f, b, nearest_even_respects(F, x, y, le_antisymm(x, y, xy, nearest_cross(F, x, y, f, g, a.left, b.left, lt)), f, a), lt))
+    fle_of_not_lt(F, g, f, λ (lt: Finite::Lt(F, g, f)) => nearest_even_no_lt(F, y, g, f, b, nearest_even_respects(F, x, y, Rat::field.le_antisymm(xy, nearest_cross(F, x, y, f, g, a.left, b.left, lt)), f, a), lt))
 }
 
-theorem rounds_fin_le(F: Format, mode: Mode, x, y: Rat, xy: Rat::Le(x, y), f, g: Finite(F)):
+theorem rounds_fin_le(F: Format, mode: Mode, x, y: Rat, xy: x <= y, f, g: Finite(F)):
     RoundsTo(F, mode, x, FFin(f)) → RoundsTo(F, mode, y, FFin(g)) → Finite::Le(F, f, g)
 {
     match mode {
@@ -610,11 +610,9 @@ theorem rounds_fin_le(F: Format, mode: Mode, x, y: Rat, xy: Rat::Le(x, y), f, g:
 
 // A finite result cannot lie beyond a rounded infinity. At an exact
 // overflow midpoint the strict inequality comes from the tie policy.
-theorem rounds_le(
-    F: Format, m: Mode, x, y: Rat,
-    xy: Rat::Le(x, y),
-    r, s: Float(F),
-): RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s) {
+theorem rounds_le(F: Format, m: Mode, x, y: Rat, xy: x <= y, r, s: Float(F)):
+    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s)
+{
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
         FFin(f) => λ (a: RoundsTo(F, m, x, FFin(f))) => match s {
@@ -649,7 +647,7 @@ theorem rounds_unique(
     a: RoundsTo(F, m, x, r),
     b: RoundsTo(F, m, x, s),
 ): float_Same(F, r, s) {
-    float_le_antisymm(F, r, s, rounds_le(F, m, x, x, rle_refl(x), r, s, a, b), rounds_le(F, m, x, x, rle_refl(x), s, r, b, a))
+    float_le_antisymm(F, r, s, rounds_le(F, m, x, x, Rat::field.le_refl(x), r, s, a, b), rounds_le(F, m, x, x, Rat::field.le_refl(x), s, r, b, a))
 }
 
 theorem rounds_real_le(
@@ -777,7 +775,7 @@ theorem tie_pick_even(
 // nearest-even value, even at a binade change with zero fraction bits.
 theorem tie_cell_even(
     F: Format, x: Rat, d, u: Finite(F),
-    p: NonNeg(x),
+    p: 0 <= x,
     lt: Finite::Lt(F, d, u),
     nd: Round::Nearest(F, x, d),
     nu: Round::Nearest(F, x, u),
@@ -785,13 +783,16 @@ theorem tie_cell_even(
     let par :=
         tie_pos_parity(F, d, u, faithful_nonneg(F, x, d, p, nearest_faithful(F, x, d, nd)), faithful_nonneg(F, x, u, p, nearest_faithful(F, x, u, nu)), lt, nearest_gap(F, x, d, u, nd, nu));
     let v := fval(F, u);
-    let hi := rle_of_not_lt(v, x, λ (h: Rat::Lt(v, x)) => {
-        let vu := rle_of_lt(v, x, h);
-        let vd := rle_trans(fval(F, d), v, x, fle_of_lt(F, d, u, lt), vu);
-        fnot_lt_of_le(F, u, d, below_of_nearest(F, x, d, nd, vd).right(u, vu), lt)
-    });
-    let small :=
-        lt_of_same_l(x.abs(), x, ovf(F), rabs_of_nonneg(x, p), rlt_of_le_of_lt(x, v, ovf(F), hi, lt_ovf(F, u)));
+    have hi: x <= v := match @Rat::le_decide(x, v).dec {
+        Inl(q) => q,
+        Inr(no) => {
+            have h: v < x := Rat::lt_of_not_le(v, x, no);
+            have vu: v <= x := Order::le_of_lt::<Rat>(h);
+            have vd: fval(F, d) <= x := by linarith((lt: fval(F, d) < v), vu);
+            false_elim(fnot_lt_of_le(F, u, d, below_of_nearest(F, x, d, nd, vd).right(u, vu), lt))
+        },
+    };
+    have small: x.abs() < ovf(F) := by linarith(Rat::abs_of_nonneg(x, p), hi, lt_ovf(F, u));
     tie_pick_even(F, x, d, u, nd, nu, par, λ (has: Truth(has_inf(F.specials))) => Inl(small), same(low_bit(lsb(F, d.mag, d.bexp)), 0), Refl())
 }
 
@@ -800,26 +801,24 @@ theorem tie_cell_even(
 theorem nearest_move(
     F: Format, f: Finite(F), x, q: Rat,
     a: Round::Nearest(F, x, f),
-    e: Rat::Same(radd(fdist(F, f, q), rsub(q, x).abs()), fdist(F, f, x)),
+    e: fdist(F, f, q) + (q - x).abs() ≈ fdist(F, f, x),
 ): Round::Nearest(F, q, f) {
-    let w := rsub(q, x).abs();
-    λ (g: Finite(F)) => add_le_cancel_r(fdist(F, f, q), fdist(F, g, q), w, le_of_same_of_le(radd(fdist(F, f, q), w), fdist(F, f, x), radd(fdist(F, g, q), w), e, rle_trans(fdist(F, f, x), fdist(F, g, x), radd(fdist(F, g, q), w), a(g), dist_triangle(fval(F, g), q, x))))
+    λ (g: Finite(F)) => by linarith(e, a(g), Rat::dist_triangle(fval(F, g), q, x))
 }
 
 theorem nearest_segment(
     F: Format, f: Finite(F), x, q, y: Rat,
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: Round::Nearest(F, x, f),
     b: Round::Nearest(F, y, f),
 ): Round::Nearest(F, q, f) {
     let v := fval(F, f);
-    let d := fdist(F, f, q);
-    match rle_total(q, v) {
+    match Rat::le_total(q, v) {
         Inl(p) =>
-            nearest_move(F, f, x, q, a, same_trans(radd(d, rsub(q, x).abs()), radd(rsub(v, q), rsub(q, x)), fdist(F, f, x), radd_respects(d, rsub(v, q), rsub(q, x).abs(), rsub(q, x), right_distance(q, v, p), right_distance(x, q, l)), same_trans(radd(rsub(v, q), rsub(q, x)), rsub(v, x), fdist(F, f, x), sub_add_sub(v, q, x), same_sym(fdist(F, f, x), rsub(v, x), right_distance(x, v, rle_trans(x, q, v, l, p)))))),
+            nearest_move(F, f, x, q, a, by ring(Rat::right_distance(q, v, p), Rat::right_distance(x, q, l), Rat::right_distance(x, v, by linarith(l, p)))),
         Inr(p) =>
-            nearest_move(F, f, y, q, b, same_trans(radd(d, rsub(q, y).abs()), radd(rsub(q, v), rsub(y, q)), fdist(F, f, y), radd_respects(d, rsub(q, v), rsub(q, y).abs(), rsub(y, q), left_distance(q, v, p), left_distance(y, q, u)), same_trans(radd(rsub(q, v), rsub(y, q)), radd(rsub(y, q), rsub(q, v)), fdist(F, f, y), radd_comm(rsub(q, v), rsub(y, q)), same_trans(radd(rsub(y, q), rsub(q, v)), rsub(y, v), fdist(F, f, y), sub_add_sub(y, q, v), same_sym(fdist(F, f, y), rsub(y, v), left_distance(y, v, rle_trans(v, q, y, p, u))))))),
+            nearest_move(F, f, y, q, b, by ring(Rat::left_distance(q, v, p), Rat::left_distance(y, q, u), Rat::left_distance(y, v, by linarith(p, u)))),
     }
 }
 
@@ -827,35 +826,35 @@ theorem nearest_segment(
 // tied at one endpoint. This handles closed endpoints without an epsilon.
 theorem nearest_segment_tie(
     F: Format, f, g: Finite(F), x, q, y: Rat,
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: Round::Nearest(F, x, f),
     b: Round::Nearest(F, y, f),
     h: Round::Nearest(F, q, g),
 ): Finite::Same(F, g, f) ∨ Round::Nearest(F, x, g) ∨ Round::Nearest(F, y, g) {
-    match rlt_trichotomy(fval(F, g), fval(F, f)) {
+    match Rat::lt_trichotomy(fval(F, g), fval(F, f)) {
         Inl(p) =>
-            Inr(Inl(nearest_respects(F, q, x, le_antisymm(q, x, nearest_cross(F, x, q, f, g, a, h, p), l), g, h))),
+            Inr(Inl(nearest_respects(F, q, x, Rat::field.le_antisymm(nearest_cross(F, x, q, f, g, a, h, p), l), g, h))),
         Inr(t) => match t {
             Inl(e) => Inl(e),
             Inr(p) =>
-                Inr(Inr(nearest_respects(F, q, y, le_antisymm(q, y, u, nearest_cross(F, q, y, g, f, h, b, p)), g, h))),
+                Inr(Inr(nearest_respects(F, q, y, Rat::field.le_antisymm(u, nearest_cross(F, q, y, g, f, h, b, p)), g, h))),
         },
     }
 }
 
-theorem fits_smaller(F: Format, even: Bool, x, q: Rat, p: Rat::Le(q.abs(), x.abs()), h: Round::Fits(F, even, x)):
-    Truth(has_inf(F.specials)) → Rat::Lt(q.abs(), ovf(F)) ∨ TieStays(F, even) ∧ Rat::Same(q.abs(), ovf(F))
+theorem fits_smaller(F: Format, even: Bool, x, q: Rat, p: q.abs() <= x.abs(), h: Round::Fits(F, even, x)):
+    Truth(has_inf(F.specials)) → q.abs() < ovf(F) ∨ TieStays(F, even) ∧ q.abs() ≈ ovf(F)
 {
     λ (has: Truth(has_inf(F.specials))) => match h(has) {
-        Inl(t) => Inl(rlt_of_le_of_lt(q.abs(), x.abs(), ovf(F), p, t)),
-        Inr(t) => match rle_total(ovf(F), q.abs()) {
+        Inl(t) => Inl(by linarith(p, t)),
+        Inr(t) => match Rat::le_total(ovf(F), q.abs()) {
             Inl(s) =>
-                Inr(⟨t.left, le_antisymm(q.abs(), ovf(F), le_of_le_of_same(q.abs(), x.abs(), ovf(F), p, t.right), s)⟩),
-            Inr(s) => match same_dec(q.abs(), ovf(F)) {
+                Inr(⟨t.left, Rat::field.le_antisymm(by linarith(p, t.right), s)⟩),
+            Inr(s) => match @Rat::same_decide(q.abs(), ovf(F)).dec {
                 Inl(e) => Inr(⟨t.left, e⟩),
                 Inr(n) =>
-                    Inl(rlt_of_not_le(q.abs(), ovf(F), λ (v: Rat::Le(ovf(F), q.abs())) => n(le_antisymm(q.abs(), ovf(F), s, v)))),
+                    Inl(Rat::lt_of_not_le(q.abs(), ovf(F), λ (v: ovf(F) <= q.abs()) => n(Rat::field.le_antisymm(s, v)))),
             },
         },
     }
@@ -863,16 +862,16 @@ theorem fits_smaller(F: Format, even: Bool, x, q: Rat, p: Rat::Le(q.abs(), x.abs
 
 theorem fits_segment(
     F: Format, even: Bool, x, q, y: Rat,
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: Round::Fits(F, even, x),
     b: Round::Fits(F, even, y),
 ): Round::Fits(F, even, q) {
-    match rle_total(rzero(), q) {
+    match Rat::le_total(0, q) {
         Inl(p) =>
-            fits_smaller(F, even, y, q, le_of_same_of_le(q.abs(), q, y.abs(), rabs_of_nonneg(q, p), rle_trans(q, y, y.abs(), u, rle_abs(y))), b),
+            fits_smaller(F, even, y, q, by linarith(Rat::abs_of_nonneg(q, p), u, Rat::le_abs(y)), b),
         Inr(p) =>
-            fits_smaller(F, even, x, q, le_of_same_of_le(q.abs(), rneg(q), x.abs(), abs_of_nonpos(q, p), rle_trans(rneg(q), rneg(x), x.abs(), neg_le(x, q, l), rneg_le_abs(x))), a),
+            fits_smaller(F, even, x, q, by linarith(Rat::abs_of_nonpos(q, p), l, Rat::neg_le_abs(x)), a),
     }
 }
 
@@ -881,7 +880,7 @@ theorem below_same_value(
     e: Finite::Same(F, f, g),
     a: Round::Below(F, x, f),
 ): Round::Below(F, x, g) {
-    ⟨le_of_same_of_le(fval(F, g), fval(F, f), x, fsame_sym(F, f, g, e), a.left), λ (h: Finite(F), p: Rat::Le(fval(F, h), x)) => fle_trans(F, h, f, g, a.right(h, p), fle_of_same(F, f, g, e))⟩
+    ⟨by linarith((e: fval(F, f) ≈ fval(F, g)), a.left), λ (h: Finite(F), p: fval(F, h) <= x) => fle_trans(F, h, f, g, a.right(h, p), fle_of_same(F, f, g, e))⟩
 }
 
 theorem above_same_value(
@@ -889,7 +888,7 @@ theorem above_same_value(
     e: Finite::Same(F, f, g),
     a: Round::Above(F, x, f),
 ): Round::Above(F, x, g) {
-    ⟨le_of_le_of_same(x, fval(F, f), fval(F, g), a.left, e), λ (h: Finite(F), p: Rat::Le(x, fval(F, h))) => fle_trans(F, g, f, h, fle_of_same(F, g, f, fsame_sym(F, f, g, e)), a.right(h, p))⟩
+    ⟨by linarith(a.left, (e: fval(F, f) ≈ fval(F, g))), λ (h: Finite(F), p: x <= fval(F, h)) => fle_trans(F, g, f, h, fle_of_same(F, g, f, fsame_sym(F, f, g, e)), a.right(h, p))⟩
 }
 
 theorem nearest_same_value(
@@ -899,47 +898,47 @@ theorem nearest_same_value(
 ): Round::Nearest(F, x, g) {
     let v := fval(F, f);
     let w := fval(F, g);
-    λ (h: Finite(F)) => le_of_same_of_le(fdist(F, g, x), fdist(F, f, x), fdist(F, h, x), abs_respects(rsub(w, x), rsub(v, x), rsub_respects(w, v, x, x, fsame_sym(F, f, g, e), same_refl(x))), a(h))
+    λ (h: Finite(F)) => by linarith(Rat::abs_congr((by ring((e: v ≈ w)): w - x ≈ v - x)), a(h))
 }
 
 theorem above_segment(
     F: Format, x, q: Rat, f: Finite(F),
-    l: Rat::Le(x, q),
-    p: Rat::Le(q, fval(F, f)),
+    l: x <= q,
+    p: q <= fval(F, f),
     a: RoundsTo(F, TowardPos, x, FFin(f)),
 ): Round::Above(F, q, f) {
     match a {
-        Inl(h) => ⟨p, λ (g: Finite(F), t: Rat::Le(q, fval(F, g))) => h.right(g, rle_trans(x, q, fval(F, g), l, t))⟩,
-        Inr(h) => false_elim(not_le_of_lt(fval(F, f), x, h.right.right(f), rle_trans(x, q, fval(F, f), l, p))),
+        Inl(h) => ⟨p, λ (g: Finite(F), t: q <= fval(F, g)) => h.right(g, by linarith(l, t))⟩,
+        Inr(h) => false_elim(by linarith(h.right.right(f), l, p)),
     }
 }
 
 theorem below_segment(
     F: Format, q, y: Rat, f: Finite(F),
-    u: Rat::Le(q, y),
-    p: Rat::Le(fval(F, f), q),
+    u: q <= y,
+    p: fval(F, f) <= q,
     b: RoundsTo(F, TowardNeg, y, FFin(f)),
 ): Round::Below(F, q, f) {
     match b {
-        Inl(h) => ⟨p, λ (g: Finite(F), t: Rat::Le(fval(F, g), q)) => h.right(g, rle_trans(fval(F, g), q, y, t, u))⟩,
-        Inr(h) => false_elim(not_le_of_lt(y, fval(F, f), h.right.right(f), rle_trans(fval(F, f), q, y, p, u))),
+        Inl(h) => ⟨p, λ (g: Finite(F), t: fval(F, g) <= q) => h.right(g, by linarith(t, u))⟩,
+        Inr(h) => false_elim(by linarith(h.right.right(f), p, u)),
     }
 }
 
 theorem positive_segment(
     F: Format, x, q, y: Rat, f: Finite(F),
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: RoundsTo(F, TowardPos, x, FFin(f)),
     b: RoundsTo(F, TowardPos, y, FFin(f)),
 ): RoundsTo(F, TowardPos, q, FFin(f)) {
     let v := fval(F, f);
-    match rlt_trichotomy(v, q) {
+    match Rat::lt_trichotomy(v, q) {
         Inl(p) => match b {
-            Inl(h) => false_elim(not_le_of_lt(v, q, p, rle_trans(q, y, v, u, h.left))),
+            Inl(h) => false_elim(by linarith(p, u, h.left)),
             Inr(h) => {
-                let top := λ (g: Finite(F)) => h.right.left.right(g, rle_of_lt(fval(F, g), y, h.right.right(g)));
-                Inr(⟨h.left, ⟨rle_of_lt(v, q, p), λ (g: Finite(F), t: Rat::Le(fval(F, g), q)) => top(g)⟩, λ (g: Finite(F)) => rlt_of_le_of_lt(fval(F, g), v, q, top(g), p)⟩)
+                let top := λ (g: Finite(F)) => h.right.left.right(g, Order::le_of_lt::<Rat>(h.right.right(g)));
+                Inr(⟨h.left, ⟨Order::le_of_lt::<Rat>(p), λ (g: Finite(F), t: fval(F, g) <= q) => top(g)⟩, λ (g: Finite(F)) => by linarith((top(g): fval(F, g) <= v), p)⟩)
             },
         },
         Inr(t) => Inl(above_segment(
@@ -948,10 +947,10 @@ theorem positive_segment(
             q,
             f,
             l,
-            rle_of_not_lt(v, q, λ (p: Rat::Lt(v, q)) => match t {
-                Inl(e) => not_le_of_lt(v, q, p, le_of_same(q, v, same_sym(v, q, e))),
-                Inr(h) => not_le_of_lt(v, q, p, rle_of_lt(q, v, h)),
-            }),
+            match t {
+                Inl(e) => Rat::field.le_of_same(Rat::field.symm(e)),
+                Inr(h) => Order::le_of_lt::<Rat>(h),
+            },
             a,
         )),
     }
@@ -959,18 +958,18 @@ theorem positive_segment(
 
 theorem negative_segment(
     F: Format, x, q, y: Rat, f: Finite(F),
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: RoundsTo(F, TowardNeg, x, FFin(f)),
     b: RoundsTo(F, TowardNeg, y, FFin(f)),
 ): RoundsTo(F, TowardNeg, q, FFin(f)) {
     let v := fval(F, f);
-    match rlt_trichotomy(q, v) {
+    match Rat::lt_trichotomy(q, v) {
         Inl(p) => match a {
-            Inl(h) => false_elim(not_le_of_lt(q, v, p, rle_trans(v, x, q, h.left, l))),
+            Inl(h) => false_elim(by linarith(p, h.left, l)),
             Inr(h) => {
-                let bot := λ (g: Finite(F)) => h.right.left.right(g, rle_of_lt(x, fval(F, g), h.right.right(g)));
-                Inr(⟨h.left, ⟨rle_of_lt(q, v, p), λ (g: Finite(F), t: Rat::Le(q, fval(F, g))) => bot(g)⟩, λ (g: Finite(F)) => rlt_of_lt_of_le(q, v, fval(F, g), p, bot(g))⟩)
+                let bot := λ (g: Finite(F)) => h.right.left.right(g, Order::le_of_lt::<Rat>(h.right.right(g)));
+                Inr(⟨h.left, ⟨Order::le_of_lt::<Rat>(p), λ (g: Finite(F), t: q <= fval(F, g)) => bot(g)⟩, λ (g: Finite(F)) => by linarith(p, (bot(g): v <= fval(F, g)))⟩)
             },
         },
         Inr(t) => Inl(below_segment(
@@ -979,10 +978,10 @@ theorem negative_segment(
             y,
             f,
             u,
-            rle_of_not_lt(q, v, λ (p: Rat::Lt(q, v)) => match t {
-                Inl(e) => not_le_of_lt(q, v, p, le_of_same(v, q, same_sym(q, v, e))),
-                Inr(h) => not_le_of_lt(q, v, p, rle_of_lt(v, q, h)),
-            }),
+            match t {
+                Inl(e) => Rat::field.le_of_same(Rat::field.symm(e)),
+                Inr(h) => Order::le_of_lt::<Rat>(h),
+            },
             b,
         )),
     }
@@ -990,8 +989,8 @@ theorem negative_segment(
 
 theorem feven_mag_order(
     F: Format, a, b: Finite(F),
-    p: NonNeg(fval(F, a)),
-    q: NonNeg(fval(F, b)),
+    p: 0 <= fval(F, a),
+    q: 0 <= fval(F, b),
     h: Finite::Le(F, a, b),
     l: Eft::mag(F, b) < Eft::mag(F, a),
 ): Empty {
@@ -1001,8 +1000,8 @@ theorem feven_mag_order(
 
 theorem feven_nn(
     F: Format, a, b: Finite(F),
-    p: NonNeg(fval(F, a)),
-    q: NonNeg(fval(F, b)),
+    p: 0 <= fval(F, a),
+    q: 0 <= fval(F, b),
     h: Finite::Le(F, a, b),
     j: Finite::Le(F, b, a),
     e: Finite::Even(F, a),
@@ -1019,10 +1018,10 @@ theorem feven_nn(
 theorem feven_same(F: Format, f, g: Finite(F), h: Finite::Same(F, f, g), e: Finite::Even(F, f)): Finite::Even(F, g) {
     let u := fle_of_same(F, f, g, h);
     let v := fle_of_same(F, g, f, fsame_sym(F, f, g, h));
-    match rle_total(rzero(), fval(F, f)) {
-        Inl(p) => feven_nn(F, f, g, p, rle_trans(rzero(), fval(F, f), fval(F, g), p, u), u, v, e),
+    match Rat::le_total(0, fval(F, f)) {
+        Inl(p) => feven_nn(F, f, g, p, by linarith(p, (u: fval(F, f) <= fval(F, g))), u, v, e),
         Inr(p) =>
-            feven_nn(F, fneg(F, f), fneg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, rle_trans(fval(F, g), fval(F, f), rzero(), v, p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
+            feven_nn(F, fneg(F, f), fneg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, by linarith((v: fval(F, g) <= fval(F, f)), p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
     }
 }
 
@@ -1042,7 +1041,7 @@ theorem rounds_fin_same(
             a.right,
         ⟩,
         NearestAway =>
-            λ (a: RoundsTo(F, NearestAway, x, FFin(f))) => ⟨⟨near(a.left.left), λ (h: Finite(F), p: Round::Nearest(F, x, h)) => le_of_le_of_same(fval(F, h).abs(), fval(F, f).abs(), fval(F, g).abs(), a.left.right(h, p), abs_respects(fval(F, f), fval(F, g), e))⟩, a.right⟩,
+            λ (a: RoundsTo(F, NearestAway, x, FFin(f))) => ⟨⟨near(a.left.left), λ (h: Finite(F), p: Round::Nearest(F, x, h)) => by linarith(a.left.right(h, p), Rat::abs_congr((e: fval(F, f) ≈ fval(F, g))))⟩, a.right⟩,
         TowardPos => λ (a: RoundsTo(F, TowardPos, x, FFin(f))) => match a {
             Inl(t) => Inl(hi(t)),
             Inr(t) => Inr(⟨t.left, lo(t.right.left), t.right.right⟩),
@@ -1052,38 +1051,37 @@ theorem rounds_fin_same(
             Inr(t) => Inr(⟨t.left, hi(t.right.left), t.right.right⟩),
         },
         TowardZero =>
-            λ (a: RoundsTo(F, TowardZero, x, FFin(f))) => ⟨λ (p: NonNeg(x)) => lo(a.left(p)), λ (p: Rat::Le(x, rzero())) => hi(a.right(p))⟩,
+            λ (a: RoundsTo(F, TowardZero, x, FFin(f))) => ⟨λ (p: 0 <= x) => lo(a.left(p)), λ (p: x <= 0) => hi(a.right(p))⟩,
     }
 }
 
 theorem zero_segment(
     F: Format, x, q, y: Rat, f: Finite(F),
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     a: RoundsTo(F, TowardZero, x, FFin(f)),
     b: RoundsTo(F, TowardZero, y, FFin(f)),
 ): RoundsTo(F, TowardZero, q, FFin(f)) {
-    let z := rzero();
     let v := fval(F, f);
     ⟨
-        λ (p: NonNeg(q)) => {
-            let h: Rat::Le(v, q) := match rle_total(z, x) {
-                Inl(t) => rle_trans(v, x, q, a.left(t).left, l),
-                Inr(t) => rle_trans(v, z, q, faithful_nonpos(F, x, f, t, Inr(a.right(t))), p),
+        λ (p: 0 <= q) => {
+            have h: v <= q := match Rat::le_total(0, x) {
+                Inl(t) => by linarith(a.left(t).left, l),
+                Inr(t) => by linarith(faithful_nonpos(F, x, f, t, Inr(a.right(t))), p),
             };
-            below_segment(F, q, y, f, u, h, Inl(b.left(rle_trans(z, q, y, p, u))))
+            below_segment(F, q, y, f, u, h, Inl(b.left(by linarith(p, u))))
         },
-        λ (p: Rat::Le(q, z)) => {
-            let h: Rat::Le(q, v) := match rle_total(y, z) {
-                Inl(t) => rle_trans(q, y, v, u, b.right(t).left),
-                Inr(t) => rle_trans(q, z, v, p, faithful_nonneg(F, y, f, t, Inl(b.left(t)))),
+        λ (p: q <= 0) => {
+            have h: q <= v := match Rat::le_total(y, 0) {
+                Inl(t) => by linarith(u, b.right(t).left),
+                Inr(t) => by linarith(p, faithful_nonneg(F, y, f, t, Inl(b.left(t)))),
             };
-            above_segment(F, x, q, f, l, h, Inl(a.right(rle_trans(x, q, z, l, p))))
+            above_segment(F, x, q, f, l, h, Inl(a.right(by linarith(l, p))))
         },
     ⟩
 }
 
-theorem rounds_fin_segment(F: Format, m: Mode, x, q, y: Rat, f: Finite(F), l: Rat::Le(x, q), u: Rat::Le(q, y)):
+theorem rounds_fin_segment(F: Format, m: Mode, x, q, y: Rat, f: Finite(F), l: x <= q, u: q <= y):
     RoundsTo(F, m, x, FFin(f)) → RoundsTo(F, m, y, FFin(f)) → RoundsTo(F, m, q, FFin(f))
 {
     match m {
@@ -1099,7 +1097,7 @@ theorem rounds_fin_segment(F: Format, m: Mode, x, q, y: Rat, f: Finite(F), l: Ra
         ⟩,
         NearestAway => λ (a: RoundsTo(F, NearestAway, x, FFin(f)), b: RoundsTo(F, NearestAway, y, FFin(f))) => ⟨
             ⟨nearest_segment(F, f, x, q, y, l, u, a.left.left, b.left.left), λ (g: Finite(F), h: Round::Nearest(F, q, g)) => match nearest_segment_tie(F, f, g, x, q, y, l, u, a.left.left, b.left.left, h) {
-                Inl(e) => le_of_same(fval(F, g).abs(), fval(F, f).abs(), abs_respects(fval(F, g), fval(F, f), e)),
+                Inl(e) => Rat::field.le_of_same(Rat::abs_congr((e: fval(F, g) ≈ fval(F, f)))),
                 Inr(t) => match t {
                     Inl(p) => a.left.right(g, p),
                     Inr(p) => b.left.right(g, p),
@@ -1113,22 +1111,18 @@ theorem rounds_fin_segment(F: Format, m: Mode, x, q, y: Rat, f: Finite(F), l: Ra
     }
 }
 
-theorem over_segment(F: Format, bit: Bool, x, q: Rat, l: Rat::Le(x, q), a: Over(F, bit, x)): Over(F, bit, q) {
-    ⟨rle_trans(ovf(F), x, q, a.left, l), λ (t: TieStays(F, bit)) => rlt_of_lt_of_le(ovf(F), x, q, a.right(t), l)⟩
+theorem over_segment(F: Format, bit: Bool, x, q: Rat, l: x <= q, a: Over(F, bit, x)): Over(F, bit, q) {
+    ⟨by linarith(a.left, l), λ (t: TieStays(F, bit)) => by linarith(a.right(t), l)⟩
 }
 
-theorem under_segment(
-    F: Format, bit: Bool, q, y: Rat,
-    u: Rat::Le(q, y),
-    b: FloatUnder(F, bit, y),
-): FloatUnder(F, bit, q) {
-    ⟨rle_trans(q, y, rneg(ovf(F)), u, b.left), λ (t: TieStays(F, bit)) => rlt_of_le_of_lt(q, y, rneg(ovf(F)), u, b.right(t))⟩
+theorem under_segment(F: Format, bit: Bool, q, y: Rat, u: q <= y, b: FloatUnder(F, bit, y)): FloatUnder(F, bit, q) {
+    ⟨by linarith(u, b.left), λ (t: TieStays(F, bit)) => by linarith(u, b.right(t))⟩
 }
 
 theorem inf_segment(
     F: Format, m: Mode, x, q, y: Rat,
-    l: Rat::Le(x, q),
-    u: Rat::Le(q, y),
+    l: x <= q,
+    u: q <= y,
     n: Bool, h, k: Truth(has_inf(F.specials)),
 ): RoundsTo(F, m, x, Inf(n, h)) → RoundsTo(F, m, y, Inf(n, k)) → RoundsTo(F, m, q, Inf(n, h)) {
     match n {
@@ -1152,7 +1146,7 @@ theorem inf_segment(
 }
 
 // Every rounding fibre is convex, including saturation and signed zero.
-theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: Rat::Le(x, q), u: Rat::Le(q, y), r, s: Float(F)):
+theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: x <= q, u: q <= y, r, s: Float(F)):
     float_Same(F, r, s) → RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → RoundsTo(F, m, q, r)
 {
     match r {
@@ -1183,29 +1177,29 @@ theorem rounded_endpoints(
     let v := drat(a);
     let w := drat(b);
     let h := eq_subst_r(RoundsTo(F, m, v), result.symm, ok(a));
-    Around::mk(v, w, l, u, λ (q: Rat, lo: Rat::Le(v, q), hi: Rat::Le(q, w)) => rounds_segment(F, m, v, q, w, lo, hi, r, pick(b), agree, h, ok(b)))
+    Around::mk(v, w, l, u, λ (q: Rat, lo: v <= q, hi: q <= w) => rounds_segment(F, m, v, q, w, lo, hi, r, pick(b), agree, h, ok(b)))
 }
 
 fn FiniteRegion(F: Format, x, c: Rat, d, u: Finite(F), bit: ℕ, st: Bool) → Sort {
     match bit {
         0 => match st {
-            false => Rat::Same(x, fval(F, d)),
-            true => Rat::Lt(fval(F, d), x) ∧ Rat::Lt(x, c),
+            false => x ≈ fval(F, d),
+            true => fval(F, d) < x ∧ x < c,
         },
         _ + 1 => match st {
-            false => Rat::Same(x, c),
-            true => Rat::Lt(c, x) ∧ Rat::Lt(x, fval(F, u)),
+            false => x ≈ c,
+            true => c < x ∧ x < fval(F, u),
         },
     }
 }
 
 theorem in_cell_exact(
     F: Format, m: Mode, x: Rat, d: Finite(F), o: Option<Finite(F)>,
-    h: Rat::Same(x, fval(F, d)),
+    h: x ≈ fval(F, d),
 ): RoundsTo(F, m, x, in_cell(F, m, d, o, 0, false)) {
     let a := fval(F, d);
-    let l := le_of_same(a, x, same_sym(x, a, h));
-    let r := le_of_same(x, a, h);
+    let l := Rat::field.le_of_same(Rat::field.symm(h));
+    let r := Rat::field.le_of_same(h);
     let g :=
         λ (mode: Mode) => rounds_fin_segment(F, mode, a, x, a, d, l, r, rounds_exact(F, mode, d), rounds_exact(F, mode, d));
     match m {
@@ -1220,12 +1214,20 @@ theorem in_cell_exact(
 theorem finite_bracket(
     F: Format, x: Rat, d, u: Finite(F),
     adj: IsNextUp(F, d, Some(u)),
-    l: Rat::Lt(fval(F, d), x),
-    r: Rat::Lt(x, fval(F, u)),
+    l: fval(F, d) < x,
+    r: x < fval(F, u),
 ): Round::Below(F, x, d) ∧ Round::Above(F, x, u) {
     let a := fval(F, d);
     let b := fval(F, u);
-    ⟨⟨rle_of_lt(a, x, l), λ (g: Finite(F), h: Rat::Le(fval(F, g), x)) => rle_of_not_lt(a, fval(F, g), λ (p: Finite::Lt(F, d, g)) => not_le_of_lt(x, b, r, rle_trans(b, fval(F, g), x, adj.right(g, p), h)))⟩, rle_of_lt(x, b, r), λ (g: Finite(F), h: Rat::Le(x, fval(F, g))) => adj.right(g, rlt_of_lt_of_le(a, x, fval(F, g), l, h))⟩
+    ⟨
+        ⟨Order::le_of_lt::<Rat>(l), λ (g: Finite(F), h: fval(F, g) <= x) => match @Rat::le_decide(fval(F, g), a).dec {
+            Inl(q) => q,
+            Inr(no) =>
+                false_elim(by linarith(r, (adj.right(g, Rat::lt_of_not_le(a, fval(F, g), no)): b <= fval(F, g)), h)),
+        }⟩,
+        Order::le_of_lt::<Rat>(r),
+        λ (g: Finite(F), h: x <= fval(F, g)) => adj.right(g, by linarith(l, h)),
+    ⟩
 }
 
 // Every competitor is below x or above x. On either side the
@@ -1234,43 +1236,43 @@ theorem finite_minimum(
     F: Format, x: Rat, d, u, f: Finite(F),
     lo: Round::Below(F, x, d),
     hi: Round::Above(F, x, u),
-    l: Rat::Le(fdist(F, f, x), fdist(F, d, x)),
-    r: Rat::Le(fdist(F, f, x), fdist(F, u, x)),
+    l: fdist(F, f, x) <= fdist(F, d, x),
+    r: fdist(F, f, x) <= fdist(F, u, x),
 ): Round::Nearest(F, x, f) {
-    λ (g: Finite(F)) => match rle_total(fval(F, g), x) {
+    λ (g: Finite(F)) => match Rat::le_total(fval(F, g), x) {
         Inl(h) =>
-            rle_trans(fdist(F, f, x), fdist(F, d, x), fdist(F, g, x), l, dist_le_of_below(x, fval(F, g), fval(F, d), lo.right(g, h), lo.left)),
+            by linarith(l, Rat::dist_le_of_below(x, fval(F, g), fval(F, d), lo.right(g, h), lo.left)),
         Inr(h) =>
-            rle_trans(fdist(F, f, x), fdist(F, u, x), fdist(F, g, x), r, dist_le_of_above(x, fval(F, g), fval(F, u), hi.left, hi.right(g, h))),
+            by linarith(r, Rat::dist_le_of_above(x, fval(F, g), fval(F, u), hi.left, hi.right(g, h))),
     }
 }
 
 theorem finite_fits(
     F: Format, x: Rat, u: Finite(F),
-    p: NonNeg(x),
+    p: 0 <= x,
     hi: Round::Above(F, x, u),
     even: Bool,
 ): Round::Fits(F, even, x) {
-    λ (has: Truth(has_inf(F.specials))) => Inl(lt_of_same_l(x.abs(), x, ovf(F), rabs_of_nonneg(x, p), rlt_of_le_of_lt(x, fval(F, u), ovf(F), hi.left, lt_ovf(F, u))))
+    λ (has: Truth(has_inf(F.specials))) => Inl(by linarith(Rat::abs_of_nonneg(x, p), hi.left, lt_ovf(F, u)))
 }
 
 theorem finite_away_up(
     F: Format, x: Rat, u: Finite(F),
-    p: NonNeg(x),
+    p: 0 <= x,
     hi: Round::Above(F, x, u),
     n: Round::Nearest(F, x, u),
 ): RoundsTo(F, NearestAway, x, FFin(u)) {
     let b := fval(F, u);
-    let q := rle_trans(rzero(), x, b, p, hi.left);
+    have q: 0 <= b := by linarith(p, hi.left);
     ⟨
         ⟨n, λ (g: Finite(F), h: Round::Nearest(F, x, g)) => {
             let v := fval(F, g);
             let t := nearest_faithful(F, x, g, h);
-            let w: Rat::Le(v, b) := match t {
-                Inl(l) => rle_trans(v, x, b, l.left, hi.left),
+            have w: v <= b := match t {
+                Inl(l) => by linarith(l.left, hi.left),
                 Inr(r) => r.right(u, hi.left),
             };
-            rle_respects(v, v.abs(), b, b.abs(), same_sym(v.abs(), v, rabs_of_nonneg(v, faithful_nonneg(F, x, g, p, t))), same_sym(b.abs(), b, rabs_of_nonneg(b, q)), w)
+            by linarith(Rat::abs_of_nonneg(v, faithful_nonneg(F, x, g, p, t)), Rat::abs_of_nonneg(b, q), w)
         }⟩,
         finite_fits(F, x, u, p, hi, false),
     ⟩
@@ -1280,14 +1282,14 @@ theorem finite_unique_down(
     F: Format, x: Rat, d, u: Finite(F),
     lo: Round::Below(F, x, d),
     hi: Round::Above(F, x, u),
-    lt: Rat::Lt(fdist(F, d, x), fdist(F, u, x)),
+    lt: fdist(F, d, x) < fdist(F, u, x),
     g: Finite(F),
     h: Round::Nearest(F, x, g),
 ): Finite::Same(F, g, d) {
     match nearest_faithful(F, x, g, h) {
         Inl(l) => below_unique(F, x, g, d, l, lo),
         Inr(r) =>
-            false_elim(not_le_of_lt(fdist(F, d, x), fdist(F, u, x), lt, rle_trans(fdist(F, u, x), fdist(F, g, x), fdist(F, d, x), dist_le_of_above(x, fval(F, g), fval(F, u), hi.left, hi.right(g, r.left)), h(d)))),
+            false_elim(by linarith(lt, Rat::dist_le_of_above(x, fval(F, g), fval(F, u), hi.left, hi.right(g, r.left)), h(d))),
     }
 }
 
@@ -1295,20 +1297,20 @@ theorem finite_unique_up(
     F: Format, x: Rat, d, u: Finite(F),
     lo: Round::Below(F, x, d),
     hi: Round::Above(F, x, u),
-    lt: Rat::Lt(fdist(F, u, x), fdist(F, d, x)),
+    lt: fdist(F, u, x) < fdist(F, d, x),
     g: Finite(F),
     h: Round::Nearest(F, x, g),
 ): Finite::Same(F, g, u) {
     match nearest_faithful(F, x, g, h) {
         Inr(r) => above_unique(F, x, g, u, r, hi),
         Inl(l) =>
-            false_elim(not_le_of_lt(fdist(F, u, x), fdist(F, d, x), lt, rle_trans(fdist(F, d, x), fdist(F, g, x), fdist(F, u, x), dist_le_of_below(x, fval(F, g), fval(F, d), lo.right(g, l.left), lo.left), h(u)))),
+            false_elim(by linarith(lt, Rat::dist_le_of_below(x, fval(F, g), fval(F, d), lo.right(g, l.left), lo.left), h(u))),
     }
 }
 
 theorem finite_finish(
     F: Format, m: Mode, x: Rat, d, u: Finite(F), bit: ℕ, st: Bool,
-    p: Positive(x),
+    p: 0 < x,
     lo: Round::Below(F, x, d),
     hi: RoundsTo(F, TowardPos, x, up_cell(F, d, Some(u), bit, st)),
     ev: RoundsTo(F, NearestEven, x, near_cell(F, d, Some(u), bit, st, true)),
@@ -1320,52 +1322,50 @@ theorem finite_finish(
         TowardNeg => Inl(lo),
         TowardPos => hi,
         TowardZero =>
-            ⟨λ (h: NonNeg(x)) => lo, λ (q: Rat::Le(x, rzero())) => false_elim(not_le_of_lt(rzero(), x, p, q))⟩,
+            ⟨λ (h: 0 <= x) => lo, λ (q: x <= 0) => false_elim(by linarith(p, q))⟩,
     }
 }
 
 theorem finite_lower(
     F: Format, m: Mode, x, c: Rat, d, u: Finite(F),
     adj: IsNextUp(F, d, Some(u)),
-    nn: NonNeg(fval(F, d)),
-    center: Rat::Same(radd(c, c), radd(fval(F, d), fval(F, u))),
-    l: Rat::Lt(fval(F, d), x),
-    r: Rat::Lt(x, c),
+    nn: 0 <= fval(F, d),
+    center: c + c ≈ fval(F, d) + fval(F, u),
+    l: fval(F, d) < x,
+    r: x < c,
 ): RoundsTo(F, m, x, in_cell(F, m, d, Some(u), 0, true)) {
     let a := fval(F, d);
     let b := fval(F, u);
-    let h := finite_bracket(F, x, d, u, adj, l, rlt_trans(x, c, b, r, lt_of_twice(a, b, c, adj.left, center).right));
-    let p := rlt_of_le_of_lt(rzero(), a, x, nn, l);
-    let q := rle_of_lt(rzero(), x, p);
+    let h := finite_bracket(F, x, d, u, adj, l, by linarith(r, (adj.left: a < b), center));
+    have p: 0 < x := by linarith(nn, l);
+    have q: 0 <= x := Order::le_of_lt::<Rat>(p);
     let v := fdist(F, d, x);
     let w := fdist(F, u, x);
-    let lt :=
-        rlt_respects(rsub(x, a), v, rsub(b, x), w, same_sym(v, rsub(x, a), dist_below(F, x, d, h.left.left)), same_sym(w, rsub(b, x), dist_above(F, x, u, h.right.left)), sub_lt_sub_of_lt_mid(x, c, a, b, r, center));
-    let n := finite_minimum(F, x, d, u, d, h.left, h.right, rle_refl(v), rle_of_lt(v, w, lt));
+    have lt: v < w := by linarith(dist_below(F, x, d, h.left.left), dist_above(F, x, u, h.right.left), r, center);
+    let n := finite_minimum(F, x, d, u, d, h.left, h.right, Rat::field.le_refl(v), Order::le_of_lt::<Rat>(lt));
     let unique := finite_unique_down(F, x, d, u, h.left, h.right, lt);
-    finite_finish(F, m, x, d, u, 0, true, p, h.left, Inl(h.right), ⟨⟨n, λ (g: Finite(F), ng: Round::Nearest(F, x, g)) => Inl(unique(g, ng))⟩, finite_fits(F, x, u, q, h.right, true)⟩, ⟨⟨n, λ (g: Finite(F), ng: Round::Nearest(F, x, g)) => le_of_same(fval(F, g).abs(), a.abs(), abs_respects(fval(F, g), a, unique(g, ng)))⟩, finite_fits(F, x, u, q, h.right, false)⟩)
+    finite_finish(F, m, x, d, u, 0, true, p, h.left, Inl(h.right), ⟨⟨n, λ (g: Finite(F), ng: Round::Nearest(F, x, g)) => Inl(unique(g, ng))⟩, finite_fits(F, x, u, q, h.right, true)⟩, ⟨⟨n, λ (g: Finite(F), ng: Round::Nearest(F, x, g)) => Rat::field.le_of_same(Rat::abs_congr((unique(g, ng): fval(F, g) ≈ a)))⟩, finite_fits(F, x, u, q, h.right, false)⟩)
 }
 
 theorem finite_upper(
     F: Format, m: Mode, x, c: Rat, d, u: Finite(F),
     adj: IsNextUp(F, d, Some(u)),
-    nn: NonNeg(fval(F, d)),
-    center: Rat::Same(radd(c, c), radd(fval(F, d), fval(F, u))),
+    nn: 0 <= fval(F, d),
+    center: c + c ≈ fval(F, d) + fval(F, u),
     i: ℕ,
-    l: Rat::Lt(c, x),
-    r: Rat::Lt(x, fval(F, u)),
+    l: c < x,
+    r: x < fval(F, u),
 ): RoundsTo(F, m, x, in_cell(F, m, d, Some(u), Succ(i), true)) {
     let a := fval(F, d);
     let b := fval(F, u);
-    let ax := rlt_trans(a, c, x, lt_of_twice(a, b, c, adj.left, center).left, l);
+    have ax: a < x := by linarith((adj.left: a < b), center, l);
     let h := finite_bracket(F, x, d, u, adj, ax, r);
-    let p := rlt_of_le_of_lt(rzero(), a, x, nn, ax);
-    let q := rle_of_lt(rzero(), x, p);
+    have p: 0 < x := by linarith(nn, ax);
+    have q: 0 <= x := Order::le_of_lt::<Rat>(p);
     let v := fdist(F, d, x);
     let w := fdist(F, u, x);
-    let lt :=
-        rlt_respects(rsub(b, x), w, rsub(x, a), v, same_sym(w, rsub(b, x), dist_above(F, x, u, h.right.left)), same_sym(v, rsub(x, a), dist_below(F, x, d, h.left.left)), sub_lt_sub_of_mid_lt(x, c, a, b, l, center));
-    let n := finite_minimum(F, x, d, u, u, h.left, h.right, rle_of_lt(w, v, lt), rle_refl(w));
+    have lt: w < v := by linarith(dist_above(F, x, u, h.right.left), dist_below(F, x, d, h.left.left), l, center);
+    let n := finite_minimum(F, x, d, u, u, h.left, h.right, Order::le_of_lt::<Rat>(lt), Rat::field.le_refl(w));
     let unique := finite_unique_up(F, x, d, u, h.left, h.right, lt);
     finite_finish(F, m, x, d, u, Succ(i), true, p, h.left, Inl(h.right), ⟨⟨n, λ (g: Finite(F), ng: Round::Nearest(F, x, g)) => Inl(unique(g, ng))⟩, finite_fits(F, x, u, q, h.right, true)⟩, finite_away_up(F, x, u, q, h.right, n))
 }
@@ -1373,34 +1373,31 @@ theorem finite_upper(
 theorem finite_tie(
     F: Format, m: Mode, x, c: Rat, d, u: Finite(F),
     adj: IsNextUp(F, d, Some(u)),
-    nn: NonNeg(fval(F, d)),
-    center: Rat::Same(radd(c, c), radd(fval(F, d), fval(F, u))),
+    nn: 0 <= fval(F, d),
+    center: c + c ≈ fval(F, d) + fval(F, u),
     i: ℕ,
-    e: Rat::Same(x, c),
+    e: x ≈ c,
 ): RoundsTo(F, m, x, in_cell(F, m, d, Some(u), Succ(i), false)) {
     let a := fval(F, d);
     let b := fval(F, u);
-    let t := lt_of_twice(a, b, c, adj.left, center);
-    let ax := lt_of_same_r(a, c, x, e, t.left);
-    let h := finite_bracket(F, x, d, u, adj, ax, lt_of_same_l(x, c, b, e, t.right));
-    let p := rlt_of_le_of_lt(rzero(), a, x, nn, ax);
-    let q := rle_of_lt(rzero(), x, p);
+    have ax: a < x := by linarith((adj.left: a < b), center, e);
+    let h := finite_bracket(F, x, d, u, adj, ax, by linarith((adj.left: a < b), center, e));
+    have p: 0 < x := by linarith(nn, ax);
+    have q: 0 <= x := Order::le_of_lt::<Rat>(p);
     let v := fdist(F, d, x);
     let w := fdist(F, u, x);
-    let l := same_sym(v, rsub(x, a), dist_below(F, x, d, h.left.left));
-    let r := same_sym(w, rsub(b, x), dist_above(F, x, u, h.right.left));
-    let nd :=
-        finite_minimum(F, x, d, u, d, h.left, h.right, rle_refl(v), rle_respects(rsub(x, a), v, rsub(b, x), w, l, r, sub_le_sub_of_le_mid(x, c, a, b, le_of_same(x, c, e), center)));
-    let nu :=
-        finite_minimum(F, x, d, u, u, h.left, h.right, rle_respects(rsub(b, x), w, rsub(x, a), v, r, l, sub_le_sub_of_mid_le(x, c, a, b, le_of_same(c, x, same_sym(x, c, e)), center)), rle_refl(w));
+    let db := dist_below(F, x, d, h.left.left);
+    let da := dist_above(F, x, u, h.right.left);
+    let nd := finite_minimum(F, x, d, u, d, h.left, h.right, Rat::field.le_refl(v), by linarith(db, da, e, center));
+    let nu := finite_minimum(F, x, d, u, u, h.left, h.right, by linarith(da, db, e, center), Rat::field.le_refl(w));
     finite_finish(F, m, x, d, u, Succ(i), false, p, h.left, Inl(h.right), tie_cell_even(F, x, d, u, q, adj.left, nd, nu), finite_away_up(F, x, u, q, h.right, nu))
 }
 
 theorem finite_cell_correct(
     F: Format, m: Mode, x, c: Rat, d, u: Finite(F),
     adj: IsNextUp(F, d, Some(u)),
-    nn: NonNeg(fval(F, d)),
-    center: Rat::Same(radd(c, c), radd(fval(F, d), fval(F, u))),
+    nn: 0 <= fval(F, d),
+    center: c + c ≈ fval(F, d) + fval(F, u),
     bit: ℕ, st: Bool,
 ): FiniteRegion(F, x, c, d, u, bit, st) → RoundsTo(F, m, x, in_cell(F, m, d, Some(u), bit, st)) {
     match bit {
@@ -1422,31 +1419,30 @@ theorem finite_cell_correct(
 fn LastRegion(F: Format, x: Rat, bit: ℕ, st: Bool) → Sort {
     match bit {
         0 => match st {
-            false => Rat::Same(x, fval(F, max_finite(F))),
-            true => Rat::Lt(fval(F, max_finite(F)), x) ∧ Rat::Lt(x, ovf(F)),
+            false => x ≈ fval(F, max_finite(F)),
+            true => fval(F, max_finite(F)) < x ∧ x < ovf(F),
         },
         _ + 1 => match st {
-            false => Rat::Same(x, ovf(F)),
-            true => Rat::Lt(ovf(F), x),
+            false => x ≈ ovf(F),
+            true => ovf(F) < x,
         },
     }
 }
 
-theorem last_exceeds(F: Format, x: Rat, h: Rat::Lt(fval(F, max_finite(F)), x)): Exceeds(F, x) {
-    λ (g: Finite(F)) => rlt_of_le_of_lt(fval(F, g), fval(F, max_finite(F)), x, fval_le_max(F, g), h)
+theorem last_exceeds(F: Format, x: Rat, h: fval(F, max_finite(F)) < x): Exceeds(F, x) {
+    λ (g: Finite(F)) => by linarith(fval_le_max(F, g), h)
 }
 
-theorem last_positive(F: Format, x: Rat, h: Exceeds(F, x)): Positive(x) {
-    let v := fval(F, fzero(F, false));
-    rlt_respects(v, rzero(), x, x, fzero_val(F, false), same_refl(x), h(fzero(F, false)))
+theorem last_positive(F: Format, x: Rat, h: Exceeds(F, x)): 0 < x {
+    by linarith(fzero_val(F, false), h(fzero(F, false)))
 }
 
 theorem last_below(F: Format, x: Rat, h: Exceeds(F, x)): Round::Below(F, x, max_finite(F)) {
-    ⟨rle_of_lt(fval(F, max_finite(F)), x, h(max_finite(F))), λ (g: Finite(F), p: Rat::Le(fval(F, g), x)) => fval_le_max(F, g)⟩
+    ⟨Order::le_of_lt::<Rat>(h(max_finite(F))), λ (g: Finite(F), p: fval(F, g) <= x) => fval_le_max(F, g)⟩
 }
 
 theorem last_nearest(F: Format, x: Rat, h: Exceeds(F, x)): Round::Nearest(F, x, max_finite(F)) {
-    λ (g: Finite(F)) => dist_le_of_below(x, fval(F, g), fval(F, max_finite(F)), fval_le_max(F, g), last_below(F, x, h).left)
+    λ (g: Finite(F)) => Rat::dist_le_of_below(x, fval(F, g), fval(F, max_finite(F)), fval_le_max(F, g), last_below(F, x, h).left)
 }
 
 theorem last_unique(
@@ -1455,7 +1451,7 @@ theorem last_unique(
     g: Finite(F),
     n: Round::Nearest(F, x, g),
 ): Finite::Same(F, g, max_finite(F)) {
-    same_of_dist_below(x, fval(F, g), fval(F, max_finite(F)), fval_le_max(F, g), last_below(F, x, h).left, n(max_finite(F)))
+    Rat::same_of_dist_below(x, fval(F, g), fval(F, max_finite(F)), fval_le_max(F, g), last_below(F, x, h).left, n(max_finite(F)))
 }
 
 theorem last_even(
@@ -1471,11 +1467,11 @@ theorem last_away(
     h: Exceeds(F, x),
     p: Round::Fits(F, false, x),
 ): RoundsTo(F, NearestAway, x, FFin(max_finite(F))) {
-    ⟨⟨last_nearest(F, x, h), λ (g: Finite(F), n: Round::Nearest(F, x, g)) => le_of_same(fval(F, g).abs(), fval(F, max_finite(F)).abs(), abs_respects(fval(F, g), fval(F, max_finite(F)), last_unique(F, x, h, g, n)))⟩, p⟩
+    ⟨⟨last_nearest(F, x, h), λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Rat::field.le_of_same(Rat::abs_congr((last_unique(F, x, h, g, n): fval(F, g) ≈ fval(F, max_finite(F)))))⟩, p⟩
 }
 
 theorem last_zero(F: Format, x: Rat, h: Exceeds(F, x)): RoundsTo(F, TowardZero, x, FFin(max_finite(F))) {
-    ⟨λ (p: NonNeg(x)) => last_below(F, x, h), λ (p: Rat::Le(x, rzero())) => false_elim(not_lt_of_le(x, rzero(), p, last_positive(F, x, h)))⟩
+    ⟨λ (p: 0 <= x) => last_below(F, x, h), λ (p: x <= 0) => false_elim(by linarith(p, last_positive(F, x, h)))⟩
 }
 
 theorem last_overflow_case(
@@ -1509,12 +1505,12 @@ theorem last_over_away(F: Format, x: Rat, h: Exceeds(F, x), g: Over(F, false, x)
     last_overflow_case(F, NearestAway, x, λ (p: Truth(has_inf(F.specials))) => g, λ (q: Truth(has_inf(F.specials)) → Empty) => last_away(F, x, h, λ (p: Truth(has_inf(F.specials))) => false_elim(q(p))), ftruth_dec(has_inf(F.specials)))
 }
 
-theorem last_over_exceeds(F: Format, x: Rat, h: Rat::Le(ovf(F), x)): Exceeds(F, x) {
-    λ (g: Finite(F)) => rlt_of_lt_of_le(fval(F, g), ovf(F), x, lt_ovf(F, g), h)
+theorem last_over_exceeds(F: Format, x: Rat, h: ovf(F) <= x): Exceeds(F, x) {
+    λ (g: Finite(F)) => by linarith(lt_ovf(F, g), h)
 }
 
-theorem past_cell_correct(F: Format, m: Mode, x: Rat, h: Rat::Lt(ovf(F), x)): RoundsTo(F, m, x, past_cell(F, m)) {
-    let g := rle_of_lt(ovf(F), x, h);
+theorem past_cell_correct(F: Format, m: Mode, x: Rat, h: ovf(F) < x): RoundsTo(F, m, x, past_cell(F, m)) {
+    let g := Order::le_of_lt::<Rat>(h);
     let p := last_over_exceeds(F, x, g);
     match m {
         NearestEven => last_over_even(F, x, p, ⟨g, λ (t: TieStays(F, true)) => h⟩),
@@ -1527,12 +1523,12 @@ theorem past_cell_correct(F: Format, m: Mode, x: Rat, h: Rat::Lt(ovf(F), x)): Ro
 
 theorem last_cell_low(
     F: Format, m: Mode, x: Rat,
-    l: Rat::Lt(fval(F, max_finite(F)), x),
-    u: Rat::Lt(x, ovf(F)),
+    l: fval(F, max_finite(F)) < x,
+    u: x < ovf(F),
 ): RoundsTo(F, m, x, in_cell(F, m, max_finite(F), None, 0, true)) {
     let h := last_exceeds(F, x, l);
-    let t := rabs_of_nonneg(x, rle_of_lt(rzero(), x, last_positive(F, x, h)));
-    let p := rlt_of_le_of_lt(x.abs(), x, ovf(F), le_of_same(x.abs(), x, t), u);
+    let t := Rat::abs_of_nonneg(x, Order::le_of_lt::<Rat>(last_positive(F, x, h)));
+    have p: x.abs() < ovf(F) := by linarith(t, u);
     match m {
         NearestEven => last_even(F, x, h, λ (q: Truth(has_inf(F.specials))) => Inl(p)),
         NearestAway => last_away(F, x, h, λ (q: Truth(has_inf(F.specials))) => Inl(p)),
@@ -1557,20 +1553,20 @@ theorem last_even_pick(F: Format, x: Rat, t: Bool):
 
 theorem last_even_tie(
     F: Format, x: Rat,
-    e: Rat::Same(x, ovf(F)),
-    l: Rat::Le(ovf(F), x),
+    e: x ≈ ovf(F),
+    l: ovf(F) <= x,
     h: Exceeds(F, x),
 ): RoundsTo(F, NearestEven, x, tie_cell(F, max_finite(F), None, true)) {
     let k := low_bit(lsb(F, max_mag(F), F.span));
     let t := same(k, 0);
-    let a := rabs_of_nonneg(x, rle_of_lt(rzero(), x, last_positive(F, x, h)));
-    last_even_pick(F, x, t, λ (p: t = true) => last_even(F, x, h, λ (q: Truth(has_inf(F.specials))) => Inr(And::mk(And::mk(Triv, same_sound(k, 0, p)), same_trans(x.abs(), x, ovf(F), a, e)))), λ (p: t = false) => last_over_even(F, x, h, ⟨l, λ (q: TieStays(F, true)) => false_elim(ne_of_same(k, 0, p, q.right))⟩))
+    let a := Rat::abs_of_nonneg(x, Order::le_of_lt::<Rat>(last_positive(F, x, h)));
+    last_even_pick(F, x, t, λ (p: t = true) => last_even(F, x, h, λ (q: Truth(has_inf(F.specials))) => Inr(And::mk(And::mk(Triv, same_sound(k, 0, p)), Rat::field.trans(a, e)))), λ (p: t = false) => last_over_even(F, x, h, ⟨l, λ (q: TieStays(F, true)) => false_elim(ne_of_same(k, 0, p, q.right))⟩))
 }
 
-theorem last_cell_tie(F: Format, m: Mode, x: Rat, j: ℕ, e: Rat::Same(x, ovf(F))):
+theorem last_cell_tie(F: Format, m: Mode, x: Rat, j: ℕ, e: x ≈ ovf(F)):
     RoundsTo(F, m, x, in_cell(F, m, max_finite(F), None, Succ(j), false))
 {
-    let l := le_of_same(ovf(F), x, same_sym(x, ovf(F), e));
+    let l := Rat::field.le_of_same(Rat::field.symm(e));
     let h := last_over_exceeds(F, x, l);
     match m {
         NearestEven => last_even_tie(F, x, e, l, h),
@@ -1581,7 +1577,7 @@ theorem last_cell_tie(F: Format, m: Mode, x: Rat, j: ℕ, e: Rat::Same(x, ovf(F)
     }
 }
 
-theorem last_cell_high(F: Format, m: Mode, x: Rat, j: ℕ, h: Rat::Lt(ovf(F), x)):
+theorem last_cell_high(F: Format, m: Mode, x: Rat, j: ℕ, h: ovf(F) < x):
     RoundsTo(F, m, x, in_cell(F, m, max_finite(F), None, Succ(j), true))
 {
     match m {
@@ -1766,37 +1762,35 @@ theorem GridCell::H_dbl(k, b: ℕ): GridCell::H(k, b) = mul(k + k, pow(2, b)) {
 theorem GridCell::val(
     F: Format, k, b: ℕ, f: Finite(F),
     e: Finite::half_grid(F, f) = OfNat(GridCell::H(k, b)),
-): Rat::Same(fval(F, f), GridCell::end(F, b, k + k)) {
+): fval(F, f) ≈ GridCell::end(F, b, k + k) {
     val_of_H(F, f, OfNat(mul(k + k, pow(2, b))), e.trans(cong_of(OfNat, GridCell::H(k, b), mul(k + k, pow(2, b)), GridCell::H_dbl(k, b))))
 }
 
-theorem GridCell::end_lt(F: Format, b, n: ℕ): Rat::Lt(GridCell::end(F, b, n), GridCell::end(F, b, Succ(n))) {
+theorem GridCell::end_lt(F: Format, b, n: ℕ): GridCell::end(F, b, n) < GridCell::end(F, b, Succ(n)) {
     fgrid_lt(F, OfNat(mul(n, pow(2, b))), OfNat(mul(Succ(n), pow(2, b))), tie_scale_lt(n, Succ(n), pow(2, b), pow_two_pos(b), le_refl(Succ(n))))
 }
 
-theorem GridCell::end_nn(F: Format, b, n: ℕ): NonNeg(GridCell::end(F, b, n)) {
-    le_of_same_of_le(rzero(), fgrid(F, OfNat(0)), GridCell::end(F, b, n), same_sym(fgrid(F, OfNat(0)), rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_of_nat(mul(n, pow(2, b)))))
+theorem GridCell::end_nn(F: Format, b, n: ℕ): 0 <= GridCell::end(F, b, n) {
+    by linarith(fgrid_zero(F), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_of_nat(mul(n, pow(2, b)))))
 }
 
 theorem GridCell::sum(F: Format, b, j, k: ℕ):
-    Rat::Same(GridCell::end(F, b, j + k), radd(GridCell::end(F, b, j), GridCell::end(F, b, k)))
+    GridCell::end(F, b, j + k) ≈ GridCell::end(F, b, j) + GridCell::end(F, b, k)
 {
     let s := pow(2, b);
     let a := OfNat(mul(j, s));
     let c := OfNat(mul(k, s));
-    eq_subst_r(λ (n: ℕ) => Rat::Same(fgrid(F, OfNat(n)), radd(fgrid(F, a), fgrid(F, c))), add_mul_distr(j, k, s).symm, fgrid_add(F, a, c))
+    eq_subst_r(λ (n: ℕ) => fgrid(F, OfNat(n)) ≈ fgrid(F, a) + fgrid(F, c), add_mul_distr(j, k, s).symm, fgrid_add(F, a, c))
 }
 
 theorem GridCell::center_arith(n: ℕ): Succ(n) + Succ(n) = n + Succ(Succ(n)) { by omega }
 
 theorem GridCell::center(F: Format, b, n: ℕ):
-    Rat::Same(radd(GridCell::end(F, b, Succ(n)), GridCell::end(F, b, Succ(n))), radd(GridCell::end(F, b, n), GridCell::end(F, b, Succ(Succ(n)))))
+    GridCell::end(F, b, Succ(n)) + GridCell::end(F, b, Succ(n)) ≈ GridCell::end(F, b, n) + GridCell::end(F, b, Succ(Succ(n)))
 {
     let a := GridCell::end(F, b, n);
-    let c := GridCell::end(F, b, Succ(n));
     let d := GridCell::end(F, b, Succ(Succ(n)));
-    let s := GridCell::end(F, b, Succ(n) + Succ(n));
-    same_trans(radd(c, c), s, radd(a, d), same_sym(s, radd(c, c), GridCell::sum(F, b, Succ(n), Succ(n))), eq_subst_r(λ (j: ℕ) => Rat::Same(GridCell::end(F, b, j), radd(a, d)), GridCell::center_arith(n).symm, GridCell::sum(F, b, n, Succ(Succ(n)))))
+    by ring(GridCell::sum(F, b, Succ(n), Succ(n)), eq_subst_r(λ (j: ℕ) => GridCell::end(F, b, j) ≈ a + d, GridCell::center_arith(n).symm, GridCell::sum(F, b, n, Succ(Succ(n)))))
 }
 
 // Split the half-ulp cell using its low bit. The lower endpoint and
@@ -1810,55 +1804,51 @@ theorem GridCell::dbl_succ(k: ℕ): Succ(k) + Succ(k) = Succ(Succ(k + k)) { by o
 theorem GridCell::upper_val(
     F: Format, k, b: ℕ, u: Finite(F),
     e: Finite::half_grid(F, u) = OfNat(GridCell::H(Succ(k), b)),
-): Rat::Same(fval(F, u), GridCell::end(F, b, Succ(Succ(k + k)))) {
-    eq_subst_r(λ (j: ℕ) => Rat::Same(fval(F, u), GridCell::end(F, b, j)), GridCell::dbl_succ(k), GridCell::val(F, Succ(k), b, u, e))
+): fval(F, u) ≈ GridCell::end(F, b, Succ(Succ(k + k))) {
+    eq_subst_r(λ (j: ℕ) => fval(F, u) ≈ GridCell::end(F, b, j), GridCell::dbl_succ(k), GridCell::val(F, Succ(k), b, u, e))
 }
 
 theorem GridCell::mid_value(
     F: Format, b, n: ℕ, d, u: Finite(F),
-    a: Rat::Same(fval(F, d), GridCell::end(F, b, n)),
-    z: Rat::Same(fval(F, u), GridCell::end(F, b, Succ(Succ(n)))),
-): Rat::Same(radd(GridCell::end(F, b, Succ(n)), GridCell::end(F, b, Succ(n))), radd(fval(F, d), fval(F, u))) {
-    let l := GridCell::end(F, b, n);
-    let c := GridCell::end(F, b, Succ(n));
-    let r := GridCell::end(F, b, Succ(Succ(n)));
-    same_trans(radd(c, c), radd(l, r), radd(fval(F, d), fval(F, u)), GridCell::center(F, b, n), radd_respects(l, fval(F, d), r, fval(F, u), same_sym(fval(F, d), l, a), same_sym(fval(F, u), r, z)))
+    a: fval(F, d) ≈ GridCell::end(F, b, n),
+    z: fval(F, u) ≈ GridCell::end(F, b, Succ(Succ(n))),
+): GridCell::end(F, b, Succ(n)) + GridCell::end(F, b, Succ(n)) ≈ fval(F, d) + fval(F, u) {
+    by ring(GridCell::center(F, b, n), a, z)
 }
 
 theorem GridCell::first(
     F: Format, b, n: ℕ, x: Rat, d: Finite(F),
-    a: Rat::Same(fval(F, d), GridCell::end(F, b, n)),
+    a: fval(F, d) ≈ GridCell::end(F, b, n),
     st: Bool,
 ): GridCell(F, x, b, n, st) → match st {
-    false => Rat::Same(x, fval(F, d)),
-    true => Rat::Lt(fval(F, d), x) ∧ Rat::Lt(x, GridCell::end(F, b, Succ(n))),
+    false => x ≈ fval(F, d),
+    true => fval(F, d) < x ∧ x < GridCell::end(F, b, Succ(n)),
 } {
     let l := GridCell::end(F, b, n);
     match st {
-        false => λ (p: Rat::Same(x, l)) => same_trans(x, l, fval(F, d), p, same_sym(fval(F, d), l, a)),
-        true => λ (p: GridCell(F, x, b, n, true)) => ⟨lt_of_same_l(fval(F, d), l, x, a, p.left), p.right⟩,
+        false => λ (p: x ≈ l) => Rat::field.trans(p, Rat::field.symm(a)),
+        true => λ (p: GridCell(F, x, b, n, true)) => ⟨by linarith(a, p.left), p.right⟩,
     }
 }
 
 theorem GridCell::second(
     F: Format, b, n: ℕ, x: Rat, u: Finite(F),
-    z: Rat::Same(fval(F, u), GridCell::end(F, b, Succ(n))),
+    z: fval(F, u) ≈ GridCell::end(F, b, Succ(n)),
     st: Bool,
 ): GridCell(F, x, b, n, st) → match st {
-    false => Rat::Same(x, GridCell::end(F, b, n)),
-    true => Rat::Lt(GridCell::end(F, b, n), x) ∧ Rat::Lt(x, fval(F, u)),
+    false => x ≈ GridCell::end(F, b, n),
+    true => GridCell::end(F, b, n) < x ∧ x < fval(F, u),
 } {
-    let r := GridCell::end(F, b, Succ(n));
     match st {
-        false => λ (p: Rat::Same(x, GridCell::end(F, b, n))) => p,
-        true => λ (p: GridCell(F, x, b, n, true)) => ⟨p.left, lt_of_same_r(x, r, fval(F, u), z, p.right)⟩,
+        false => λ (p: x ≈ GridCell::end(F, b, n)) => p,
+        true => λ (p: GridCell(F, x, b, n, true)) => ⟨p.left, by linarith(z, p.right)⟩,
     }
 }
 
 theorem GridCell::finite_region(
     F: Format, k, b, n: ℕ, x: Rat, d, u: Finite(F),
-    a: Rat::Same(fval(F, d), GridCell::end(F, b, k + k)),
-    z: Rat::Same(fval(F, u), GridCell::end(F, b, Succ(Succ(k + k)))),
+    a: fval(F, d) ≈ GridCell::end(F, b, k + k),
+    z: fval(F, u) ≈ GridCell::end(F, b, Succ(Succ(k + k))),
     st: Bool,
     p: GridCell(F, x, b, n, st),
     bit: ℕ,
@@ -1874,11 +1864,11 @@ theorem GridCell::finite_region(
 theorem GridCell::past_mid(
     F: Format, x: Rat, st: Bool,
 ): GridCell(F, x, F.span, Succ(max_mag(F) + max_mag(F)), st) → match st {
-    false => Rat::Same(x, ovf(F)),
-    true => Rat::Lt(ovf(F), x),
+    false => x ≈ ovf(F),
+    true => ovf(F) < x,
 } {
     match st {
-        false => λ (p: Rat::Same(x, ovf(F))) => p,
+        false => λ (p: x ≈ ovf(F)) => p,
         true => λ (p: GridCell(F, x, F.span, Succ(max_mag(F) + max_mag(F)), true)) => p.left,
     }
 }
@@ -1937,12 +1927,12 @@ theorem GridCell::large_count(
 }
 
 theorem GridCell::left_le(F: Format, x: Rat, b, n: ℕ, st: Bool):
-    GridCell(F, x, b, n, st) → Rat::Le(GridCell::end(F, b, n), x)
+    GridCell(F, x, b, n, st) → GridCell::end(F, b, n) <= x
 {
     let v := GridCell::end(F, b, n);
     match st {
-        false => λ (a: Rat::Same(x, v)) => le_of_same(v, x, same_sym(x, v, a)),
-        true => λ (a: GridCell(F, x, b, n, true)) => rle_of_lt(v, x, a.left),
+        false => λ (a: x ≈ v) => Rat::field.le_of_same(Rat::field.symm(a)),
+        true => λ (a: GridCell(F, x, b, n, true)) => Order::le_of_lt::<Rat>(a.left),
     }
 }
 
@@ -1952,8 +1942,8 @@ theorem GridCell::outside(
     hi: n.half() < ftop(F),
     no: Truth(canonical(F, n.half(), b)) → Empty,
     a: GridCell(F, x, b, n, st),
-): Rat::Lt(ovf(F), x) {
-    rlt_of_lt_of_le(ovf(F), GridCell::end(F, b, n), x, fgrid_lt(F, OfNat(ovf_h(F)), OfNat(mul(n, pow(2, b))), GridCell::large_count(F, b, n, GridCell::large_units(F, n.half(), b, low, hi, no))), GridCell::left_le(F, x, b, n, st, a))
+): ovf(F) < x {
+    by linarith(fgrid_lt(F, OfNat(ovf_h(F)), OfNat(mul(n, pow(2, b))), GridCell::large_count(F, b, n, GridCell::large_units(F, n.half(), b, low, hi, no))), GridCell::left_le(F, x, b, n, st, a))
 }
 
 theorem GridCell::finite_result(
@@ -1968,7 +1958,7 @@ theorem GridCell::finite_result(
     let c := GridCell::end(F, b, Succ(k + k));
     let a := GridCell::val(F, k, b, d, Refl());
     let z := GridCell::upper_val(F, k, b, u, e);
-    finite_cell_correct(F, m, x, c, d, u, GridCell::adjacent(F, k, b, ok, u, e), le_of_same_r(rzero(), l, fval(F, d), a, GridCell::end_nn(F, b, k + k)), GridCell::mid_value(F, b, k + k, d, u, a, z), low_bit(n), st, GridCell::finite_region(F, k, b, n, x, d, u, a, z, st, p, low_bit(n), half_parts(n), low_bound(n)))
+    finite_cell_correct(F, m, x, c, d, u, GridCell::adjacent(F, k, b, ok, u, e), by linarith(a, GridCell::end_nn(F, b, k + k)), GridCell::mid_value(F, b, k + k, d, u, a, z), low_bit(n), st, GridCell::finite_region(F, k, b, n, x, d, u, a, z, st, p, low_bit(n), half_parts(n), low_bound(n)))
 }
 
 theorem GridCell::last_result(

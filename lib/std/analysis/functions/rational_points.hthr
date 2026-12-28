@@ -52,13 +52,15 @@ namespace exp_term<K: OrderedField>(x: K) {
 }
 
 namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
-    theorem share(n: ℕ): K.of_nat(Succ(n)) * f(inv_succ(n)) ≈ 1 {
-        by ring(hf.mul(Rat::of_nat(Succ(n)), inv_succ(n)), hf.congr(succ_mul_inv_succ(n)), hf.of_nat(Succ(n)), hf.one)
+    theorem share(n: ℕ): K.of_nat(Succ(n)) * f(Rat::inv_succ(n)) ≈ 1 {
+        by ring(hf.mul(Rat::of_nat(Succ(n)), Rat::inv_succ(n)), hf.congr(Rat::succ_mul_inv_succ(n)), hf.of_nat(Succ(n)), hf.one)
     }
 
     // The term after `x^n/n!` is `x/(n+1)` times as large.
-    theorem next({ q, t: Rat }, n: ℕ, h: exp_term(n, f(q)) ≈ f(t)): exp_term(Succ(n), f(q)) ≈ f(t * (q * inv_succ(n))) {
-        by ring(exp_term::step(x = f(q), n), h, share(hf, n), hf.mul(t, q * inv_succ(n)), hf.mul(q, inv_succ(n)))
+    theorem next({ q, t: Rat }, n: ℕ, h: exp_term(n, f(q)) ≈ f(t)):
+        exp_term(Succ(n), f(q)) ≈ f(t * (q * Rat::inv_succ(n)))
+    {
+        by ring(exp_term::step(x = f(q), n), h, share(hf, n), hf.mul(t, q * Rat::inv_succ(n)), hf.mul(q, Rat::inv_succ(n)))
     }
 
     // Two terms further, with the sign turned.
@@ -66,8 +68,8 @@ namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
         { q, t: Rat }, { a: K }, { n, d: ℕ },
         hd: K.of_nat(Succ(d)) ≈ K.of_nat(Succ(n)) * K.of_nat(Succ(Succ(n))),
         h: a * exp_term(n, f(q)) ≈ f(t),
-    ): -a * exp_term(Succ(Succ(n)), f(q)) ≈ f(t * (-(q * q) * inv_succ(d))) {
-        let i := inv_succ(d);
+    ): -a * exp_term(Succ(Succ(n)), f(q)) ≈ f(t * (-(q * q) * Rat::inv_succ(d))) {
+        let i := Rat::inv_succ(d);
         by ring(exp_term::step(x = f(q), n), exp_term::step(x = f(q), Succ(n)), h, hd, share(hf, d), hf.mul(t, -(q * q) * i), hf.mul(-(q * q), i), hf.neg(q * q), hf.mul(q, q))
     }
 
@@ -145,7 +147,7 @@ theorem CReal::of_rat::map: RatMap(CReal::of_rat) {
 theorem CReal::limit_at(x: CReal): SeqConverges(λ n => CReal::of_rat(x.at(n)), x) {
     λ e he => {
         have ⟨k, small⟩ := CReal::small_pow2(he);
-        ⟨k, λ n hn => by linarith(CReal::near_at(x, n), CReal::of_rat::le(inv_pow2_antitone(k, n, hn)), small)⟩
+        ⟨k, λ n hn => by linarith(CReal::near_at(x, n), CReal::of_rat::le(Rat::inv_pow2_antitone(k, n, hn)), small)⟩
     }
 }
 

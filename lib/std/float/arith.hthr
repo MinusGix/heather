@@ -44,7 +44,7 @@ fn ffma(F: Format, a, b, c: Finite(F), m: Mode) → Float(F) {
     Round::sum(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), fdyadic(F, c), sum_zero_neg(m, a.neg.xor(b.neg), c.neg))
 }
 
-fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), fval(F, b).recip()) }
+fn fquot(F: Format, a, b: Finite(F)) → Rat { fval(F, a) * fval(F, b).recip() }
 
 fn fdiv(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
     match b.mag {
@@ -104,12 +104,12 @@ fn fsqrt(F: Format, a: Finite(F), m: Mode, nan: Truth(has_nan(F.specials))) → 
     }
 }
 
-fn sq_at(k, c: Int) → Rat { rmul(drat(Dyadic::mk(k, c)), drat(Dyadic::mk(k, c))) }
+fn sq_at(k, c: Int) → Rat { drat(Dyadic::mk(k, c)) * drat(Dyadic::mk(k, c)) }
 
 fn RootBrackets(x: Rat, k: ℕ, c: Int, sticky: Bool) → Sort {
     match sticky {
-        false => Rat::Same(x, sq_at(OfNat(k), c)),
-        true => Rat::Lt(sq_at(OfNat(k), c), x) ∧ Rat::Lt(x, sq_at(OfNat(1 + k), c)),
+        false => x ≈ sq_at(OfNat(k), c),
+        true => sq_at(OfNat(k), c) < x ∧ x < sq_at(OfNat(1 + k), c),
     }
 }
 

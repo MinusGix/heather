@@ -4,10 +4,12 @@ import std::analysis::sequence;
 // Dyadic radii give a countable family of entourages. In this concrete
 // construction all errors are estimates on regular rational approximations.
 fn CReal::CauchySeq(xs: ℕ → CReal) → Sort {
-    ∀ k: ℕ, ∃ i: ℕ, (∀ m, n: ℕ, i <= m → i <= n → Near(xs(m), xs(n), inv_pow2(k)))
+    ∀ k: ℕ, ∃ i: ℕ, (∀ m, n: ℕ, i <= m → i <= n → Near(xs(m), xs(n), Rat::inv_pow2(k)))
 }
 
-fn CReal::Converges(xs: ℕ → CReal, x: CReal) → Sort { ∀ k: ℕ, ∃ i: ℕ, (∀ n: ℕ, i <= n → Near(xs(n), x, inv_pow2(k))) }
+fn CReal::Converges(xs: ℕ → CReal, x: CReal) → Sort {
+    ∀ k: ℕ, ∃ i: ℕ, (∀ n: ℕ, i <= n → Near(xs(n), x, Rat::inv_pow2(k)))
+}
 
 fn CReal::cauchy_index(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k: ℕ) → ℕ { hc(k).witness }
 
@@ -15,7 +17,7 @@ theorem CReal::cauchy_index_spec(
     xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k, m, n: ℕ,
     hm: CReal::cauchy_index(xs, hc, k) <= m,
     hn: CReal::cauchy_index(xs, hc, k) <= n,
-): Near(xs(m), xs(n), inv_pow2(k)) {
+): Near(xs(m), xs(n), Rat::inv_pow2(k)) {
     hc(k).proof(m, n, hm, hn)
 }
 
@@ -31,7 +33,7 @@ theorem CReal::cauchy_regular(xs: ℕ → CReal, hc: CReal::CauchySeq(xs)):
     λ (m, n: ℕ) => {
         let i := CReal::cauchy_index(xs, hc, m);
         let j := CReal::cauchy_index(xs, hc, n);
-        near_join(xs(i), xs(i + j), xs(j), inv_pow2(m), inv_pow2(n), hc(m).proof(i, i + j, le_refl(i), le_add_l(i, j)), hc(n).proof(i + j, j, le_add_r(i, j), le_refl(j)))
+        near_join(xs(i), xs(i + j), xs(j), Rat::inv_pow2(m), Rat::inv_pow2(n), hc(m).proof(i, i + j, le_refl(i), le_add_l(i, j)), hc(n).proof(i + j, j, le_add_r(i, j), le_refl(j)))
     }
 }
 
@@ -42,8 +44,8 @@ theorem CReal::cauchy_complete(xs: ℕ → CReal, hc: CReal::CauchySeq(xs)): Exi
     ⟨x, λ (k: ℕ) => {
         let j := k + 1;
         let i := CReal::cauchy_index(xs, hc, j);
-        let d := inv_pow2(j);
-        ⟨i, λ (n: ℕ, hn: i <= n) => near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k)))⟩
+        let d := Rat::inv_pow2(j);
+        ⟨i, λ (n: ℕ, hn: i <= n) => near_widen(xs(n), x, d + d, Rat::inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), Rat::field.le_of_same(Rat::inv_pow2_half(k)))⟩
     }⟩
 }
 
@@ -52,13 +54,13 @@ theorem CReal::converges_unique(
     hx: CReal::Converges(xs, x),
     hy: CReal::Converges(xs, y),
 ): RealSame(x, y) {
-    real_equal(x, y, near_closed(x, y, rzero(), λ (k: ℕ) => {
-        let j := finer(k);
+    real_equal(x, y, near_closed(x, y, 0, λ (k: ℕ) => {
+        let j := Rat::finer(k);
         let a := hx(j);
         let b := hy(j);
         let n := a.witness + b.witness;
-        let d := inv_pow2(j);
-        near_widen(x, y, errsum(j, j), radd(rzero(), inv_succ(k)), near_join(x, xs(n), y, d, d, near_flip(xs(n), x, d, a.proof(n, le_add_l(a.witness, b.witness))), b.proof(n, le_add_r(a.witness, b.witness))), le_of_same_r(errsum(j, j), inv_succ(k), radd(rzero(), inv_succ(k)), rzero_add(inv_succ(k)), tail_error(k, j, le_refl(j))))
+        let d := Rat::inv_pow2(j);
+        near_widen(x, y, errsum(j, j), 0 + Rat::inv_succ(k), near_join(x, xs(n), y, d, d, near_flip(xs(n), x, d, a.proof(n, le_add_l(a.witness, b.witness))), b.proof(n, le_add_r(a.witness, b.witness))), by linarith(tail_error(k, j, le_refl(j))))
     }))
 }
 

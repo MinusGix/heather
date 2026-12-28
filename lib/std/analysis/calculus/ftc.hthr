@@ -97,7 +97,7 @@ theorem derivative_of_integral<K: OrderedField + Archimedean + CauchyComplete + 
 
 // `embed` sends points that are close enough to reals that are close.
 fn EmbedsClose<K: OrderedField>(embed: K → CReal) → Sort {
-    ∀ i: ℕ, ∃ e: K, 0 < e ∧ (∀ x, y: K, |x - y| <= e → Near(embed(x), embed(y), inv_pow2(i)))
+    ∀ i: ℕ, ∃ e: K, 0 < e ∧ (∀ x, y: K, |x - y| <= e → Near(embed(x), embed(y), Rat::inv_pow2(i)))
 }
 
 // The numbers in `K` need not be complete. Their sums still have a limit in
@@ -121,8 +121,8 @@ theorem integral_in_creal<K: OrderedField + Archimedean>(
 }
 
 theorem Rat::embeds_close: EmbedsClose(CReal::of_rat) {
-    λ i => ⟨inv_pow2(i), inv_pow2_pos(i), λ x y h m n =>
-        rle_trans(rsub(x, y).abs(), inv_pow2(i), _, abs_le(rsub(x, y), inv_pow2(i), h.left, h.right), OrderedRing::le_add(inv_pow2(i), err_nonneg(m, n)))⟩
+    λ i => ⟨Rat::inv_pow2(i), Rat::inv_pow2_pos(i), λ x y h m n =>
+        by linarith(Rat::abs_le(x - y, Rat::inv_pow2(i), h.left, h.right), err_nonneg(m, n))⟩
 }
 
 theorem Rat::integral(

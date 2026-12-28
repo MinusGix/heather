@@ -18,7 +18,7 @@ fn bounded_clamp() → Bool {
     Int::eq_bool(clamp(id_int, all_int, arithmetic_int(), NegSucc(6), NegSucc(2), OfNat(4)), NegSucc(2))
 }
 
-fn rational_sum() → Bool { same_bool(radd(inv_succ(1), inv_succ(2)), Rat::mk(OfNat(5), 5)) }
+fn rational_sum() → Bool { Rat::same_bool(Rat::inv_succ(1) + Rat::inv_succ(2), Rat::mk(OfNat(5), 5)) }
 
 theorem check_product(): mul(2, 3) = 6 { Refl() }
 
@@ -46,6 +46,6 @@ fn word_wrap() → Bool {
     same(wrap_inc(project(below(pow(2, 3))), below(pow(2, 3)), word_ops(3), restrict(below(pow(2, 3)), 3, Squash::mk(fits_three)), 2, Squash::mk(fits_one), Squash::mk(fits_four)).value, 0)
 }
 
-fn rational_midpoint() → Bool { same_bool(mid(rzero(), Rat::of_int(OfNat(1))), inv_succ(1)) }
+fn rational_midpoint() → Bool { Rat::same_bool(Rat::mid(0, 1), Rat::inv_succ(1)) }
 
-fn rational_recip_zero() → Bool { same_bool(rzero().recip(), rzero()) }
+fn rational_recip_zero() → Bool { Rat::same_bool((0: Rat).recip(), 0) }

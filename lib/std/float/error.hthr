@@ -47,9 +47,9 @@ theorem u_den_pos(F: Format, m: Mode): 0 < u_den(F, m) {
     }
 }
 
-fn unit_roundoff(F: Format, m: Mode) → Rat { inv_succ(u_den(F, m).pred()) }
+fn unit_roundoff(F: Format, m: Mode) → Rat { Rat::inv_succ(u_den(F, m).pred()) }
 
-theorem unit_roundoff_pos(F: Format, m: Mode): Positive(unit_roundoff(F, m)) { inv_succ_pos(u_den(F, m).pred()) }
+theorem unit_roundoff_pos(F: Format, m: Mode): 0 < unit_roundoff(F, m) { Rat::inv_succ_pos(u_den(F, m).pred()) }
 
 theorem unit_roundoff_den(F: Format, m: Mode): unit_roundoff(F, m).den() = u_den(F, m) {
     pred_recover(u_den(F, m), u_den_pos(F, m))
@@ -59,7 +59,7 @@ fn eta(F: Format, m: Mode) → Rat { fgrid(F, OfNat(pow(2, err_exp(m, 0)))) }
 
 fn gamma(F: Format, m: Mode, n: ℕ) → Rat { Rat::mk(OfNat(n), sub(u_den(F, m), Succ(n))) }
 
-theorem gamma_nonneg(F: Format, m: Mode, n: ℕ): NonNeg(gamma(F, m, n)) { nonneg(mul(n, 1)) }
+theorem gamma_nonneg(F: Format, m: Mode, n: ℕ): 0 <= gamma(F, m, n) { nonneg(mul(n, 1)) }
 
 theorem gamma_den_sum(d, n, r: ℕ, e: r + Succ(n) = d): Succ(r) + n = d { by omega }
 
@@ -69,26 +69,26 @@ theorem gamma_den(F: Format, m: Mode, n: ℕ, h: n < u_den(F, m)): gamma(F, m, n
 
 fn prod_one_add(ds: List<Rat>) → Rat {
     match ds {
-        [] => rone(),
-        [d, ..t] with (ih) => rmul(ih, radd(rone(), d)),
+        [] => 1,
+        [d, ..t] with (ih) => ih * (1 + d),
     }
 }
 
 fn AllAbsLe(ds: List<Rat>, u: Rat) → Sort {
     match ds {
         [] => Unit,
-        [d, ..t] with (ih) => Rat::Le(d.abs(), u) ∧ ih,
+        [d, ..t] with (ih) => d.abs() <= u ∧ ih,
     }
 }
 
-theorem slopes_nonneg_abs(d: Rat, h: Rat::Le(d.abs(), rone())): NonNeg(radd(rone(), d)) {
-    le_of_same_of_le(rzero(), radd(rone(), rneg(rone())), radd(rone(), d), same_sym(radd(rone(), rneg(rone())), rzero(), radd_neg(rone())), radd_le_mono_l(rneg(rone()), d, rone(), rle_trans(rneg(rone()), rneg(d.abs()), d, neg_le(d.abs(), rone(), h), neg_abs_le(d))))
+theorem slopes_nonneg_abs(d: Rat, h: d.abs() <= 1): 0 <= 1 + d {
+    by linarith(Rat::neg_abs_le(d))
 }
 
-theorem prod_one_add_nonneg(ds: List<Rat>, u: Rat, h: Rat::Le(u, rone())): AllAbsLe(ds, u) → NonNeg(prod_one_add(ds)) {
+theorem prod_one_add_nonneg(ds: List<Rat>, u: Rat, h: u <= 1): AllAbsLe(ds, u) → 0 <= prod_one_add(ds) {
     match ds {
-        [] => λ (p: Unit) => of_nat_nonneg(1),
+        [] => λ (p: Unit) => by linarith,
         [d, ..t] with (ih) =>
-            λ (p: AllAbsLe([d, ..t], u)) => rmul_nonneg(prod_one_add(t), radd(rone(), d), ih(p.right), slopes_nonneg_abs(d, rle_trans(d.abs(), u, rone(), p.left, h))),
+            λ (p: AllAbsLe([d, ..t], u)) => OrderedRing::mul_nonneg::<Rat>(ih(p.right), slopes_nonneg_abs(d, Rat::field.le_trans(p.left, h))),
     }
 }

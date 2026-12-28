@@ -40,7 +40,7 @@ fn log_fin(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
 }
 
 fn log_pos(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
-    match same_bool(fval(F, f), rone()) {
+    match fval(F, f).same_bool(1) {
         true => Some(FFin(fzero(F, false))),
         false => log_fin(F, m, f, tries),
     }

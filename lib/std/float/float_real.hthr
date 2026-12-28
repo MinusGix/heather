@@ -28,19 +28,19 @@ theorem Finite::to_real_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)):
 }
 
 theorem Finite::to_real_add(F: Format, a, b: Finite(F)):
-    RealSame(CReal::of_rat(radd(fval(F, a), fval(F, b))), cadd(Finite::to_real(F, a), Finite::to_real(F, b)))
+    RealSame(CReal::of_rat(fval(F, a) + fval(F, b)), cadd(Finite::to_real(F, a), Finite::to_real(F, b)))
 {
     of_rat_add(fval(F, a), fval(F, b))
 }
 
 theorem Finite::to_real_sub(F: Format, a, b: Finite(F)):
-    RealSame(CReal::of_rat(rsub(fval(F, a), fval(F, b))), csub(Finite::to_real(F, a), Finite::to_real(F, b)))
+    RealSame(CReal::of_rat(fval(F, a) - fval(F, b)), csub(Finite::to_real(F, a), Finite::to_real(F, b)))
 {
     of_rat_sub(fval(F, a), fval(F, b))
 }
 
 theorem Finite::to_real_mul(F: Format, a, b: Finite(F)):
-    RealSame(CReal::of_rat(rmul(fval(F, a), fval(F, b))), cmul(Finite::to_real(F, a), Finite::to_real(F, b)))
+    RealSame(CReal::of_rat(fval(F, a) * fval(F, b)), cmul(Finite::to_real(F, a), Finite::to_real(F, b)))
 {
     of_rat_mul(fval(F, a), fval(F, b))
 }
