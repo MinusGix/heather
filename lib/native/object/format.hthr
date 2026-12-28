@@ -7,7 +7,7 @@
 //
 // The numbers and the order of the fields are from the ELF gABI, chapters "Object Files",
 // "Sections" and "Symbol Table", and from the x86-64 psABI for the machine's number.
-// docs/native/compiler-design.md, section 12, explains the design.
+// docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain the design.
 import std::core;
 import std::num;
 import std::num::nat;

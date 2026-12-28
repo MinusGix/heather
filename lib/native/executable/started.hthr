@@ -1,6 +1,6 @@
 // What Linux does when it starts a program: the only thing that is assumed about it before the
 // first system call.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain it.
 import std::core;
 import std::num::nat;
 import std::data::bitvec::core;

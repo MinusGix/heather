@@ -341,7 +341,7 @@ processor and the system, and on these:
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
-- **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
+- **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs (see [ELF object files and executables](native/elf-design.md) for the roadmap to move header emission into Heather and prove it against a model of C).
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
   `--proof` you can read the theorem, check it again, and compare its bytes with the file.
 
@@ -356,7 +356,7 @@ file, the program gets to the system call that writes the function's result, or 
 - **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
   and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
 - **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
-- **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
+- **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest ([ELF object files and executables](native/elf-design.md) describes unifying `heather run` onto `Standalone` to move this I/O into proved Heather and reduce loader assumptions).
 
 **A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
 in the same order for each of the output and the errors, and then for its end with the status that `main` returns. It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say

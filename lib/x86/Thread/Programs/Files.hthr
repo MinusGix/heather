@@ -3,6 +3,7 @@
 // `Elf::read_program` says what a file puts in memory. If Linux gives a program of such a file what
 // `Linux::Begins` says, then it does what `Elf::Started` says of the file too. So there is one assumption
 // about the start of a program, whether its proof goes by views or by system calls. This file is ours.
+// docs/native/elf-design.md explains the ELF64 design and roadmap.
 import native::executable::format;
 import native::executable::started;
 import native::object::format;

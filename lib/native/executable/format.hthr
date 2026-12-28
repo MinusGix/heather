@@ -6,7 +6,7 @@
 //
 // The numbers and the order of the fields are from the ELF gABI, chapter "Program Loading",
 // and from what Linux adds for the stack.
-// docs/native/compiler-design.md, section 12, explains the design.
+// docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain the design.
 import std::core;
 import std::core::loop::{ chain, flip, map_eq };
 import std::num;

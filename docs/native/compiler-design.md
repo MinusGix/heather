@@ -2841,7 +2841,7 @@ about 250 bytes. All examples but `divided_often` are below that. So there is no
 
 ### The object file
 
-**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. What Minus decided, and the open questions, are at the end of this section.
+**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. For a full overview of the ELF64 formalization (relocatable objects, static executables, correctness gaps, missing features, loader portability, Rust trust gaps, external test suites, and `k1` replay), see [ELF object files and executables](elf-design.md). What Minus decided, and the open questions, are at the end of this section.
 
 `heather build` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
 

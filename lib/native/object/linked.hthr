@@ -1,5 +1,5 @@
 // What a linker and a loader make of an object file, and where a function's code is then.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain it.
 import std::core;
 import std::core::loop;
 import std::num::nat;
