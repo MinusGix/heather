@@ -70,17 +70,6 @@ namespace Native {
         ∀ p: Program, p(f) = Some(c') → Within(Returns(Program::with (p, f, c)), Returns(p))
     }
 
-    theorem program_with_self(p: Program, r: Routine, c: Body(r)): Program::with (p, r, c)(r) = Some(c) {
-        rw(Program::with);
-        have name_eq: same(r.name, r.name) = true := same_self(r.name);
-        have params_eq: same_all(same_ty, r.params)(r.params) = Some(Refl()) :=
-            same_all_self(same_ty, same_ty_self, r.params);
-        have ways_eq: same_all(same_all(same_ty), r.ways)(r.ways) = Some(Refl()) :=
-            same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), r.ways);
-        rw(name_eq, params_eq, ways_eq, moved);
-        Refl()
-    }
-
     theorem moved_at(
         p: Program, name: ℕ, a, b: List<Ty>, u, w: Ways, pa: Option<(a = b)>, qu: Option<(u = w)>,
         c, c': Code(u, Table::of_list(a)),
@@ -129,56 +118,69 @@ namespace Native {
         }
     }
 
-    theorem program_with_at(
-        p: Program, r: Routine, c, c': Body(r),
-        found: p(r) = Some(c'),
-        P: (f: Routine) → Option<Body(f)> → Option<Body(f)> → Sort,
-        same_case: (f: Routine) → P(f, p(f), p(f)),
-        here_case: P(r, Some(c), Some(c')),
-        f: Routine,
-    ): P(f, Program::with (p, r, c)(f), p(f)) {
-        rw(Program::with);
-        match same_name: same(r.name, f.name) {
-            false => same_case(f),
-            true => {
-                have eq_name: r.name = f.name := same_sound(_, _, same_name);
-                J(
-                    λ (fn_: ℕ, _: r.name = fn_) => P(
-                        Routine::mk(fn_, f.params, f.ways),
-                        match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
-                            None => p(Routine::mk(fn_, f.params, f.ways)),
-                            Some(c) => Some(c),
-                        },
-                        p(Routine::mk(fn_, f.params, f.ways)),
-                    ),
-                    moved_at(p, r.name, r.params, f.params, r.ways, f.ways, _, _, c, c', found, P, same_case, here_case),
-                    eq_name,
-                )
-            },
+    namespace Program {
+        theorem with_self(p: Program, r: Routine, c: Body(r)): Program::with (p, r, c)(r) = Some(c) {
+            rw(Program::with);
+            have name_eq: same(r.name, r.name) = true := same_self(r.name);
+            have params_eq: same_all(same_ty, r.params)(r.params) = Some(Refl()) :=
+                same_all_self(same_ty, same_ty_self, r.params);
+            have ways_eq: same_all(same_all(same_ty), r.ways)(r.ways) = Some(Refl()) :=
+                same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), r.ways);
+            rw(name_eq, params_eq, ways_eq, moved);
+            Refl()
         }
-    }
 
-    theorem program_with_same(
-        p: Program, r: Routine, c: Body(r),
-        found: p(r) = Some(c),
-        f: Routine,
-    ): Program::with (p, r, c)(f) = p(f) {
-        program_with_at(p, r, c, c, found, λ _ a b => a = b, λ _ => Refl(), Refl(), f)
-    }
-
-    theorem program_with_overwrite(p: Program, r: Routine, c0, c1: Body(r), f: Routine):
-        Program::with (Program::with (p, r, c1), r, c0)(f) = Program::with (p, r, c0)(f)
-    {
-        rw(Program::with);
-        match same(r.name, f.name) {
-            false => Refl(),
-            true => match same_all(same_ty, r.params)(f.params) {
-                None => Refl(),
-                Some(_) => match same_all(same_all(same_ty), r.ways)(f.ways) {
-                    None => Refl(),
-                    Some(_) => Refl(),
+        theorem with_at(
+            p: Program, r: Routine, c, c': Body(r),
+            found: p(r) = Some(c'),
+            P: (f: Routine) → Option<Body(f)> → Option<Body(f)> → Sort,
+            same_case: (f: Routine) → P(f, p(f), p(f)),
+            here_case: P(r, Some(c), Some(c')),
+            f: Routine,
+        ): P(f, Program::with (p, r, c)(f), p(f)) {
+            rw(Program::with);
+            match same_name: same(r.name, f.name) {
+                false => same_case(f),
+                true => {
+                    have eq_name: r.name = f.name := same_sound(_, _, same_name);
+                    J(
+                        λ (fn_: ℕ, _: r.name = fn_) => P(
+                            Routine::mk(fn_, f.params, f.ways),
+                            match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
+                                None => p(Routine::mk(fn_, f.params, f.ways)),
+                                Some(c) => Some(c),
+                            },
+                            p(Routine::mk(fn_, f.params, f.ways)),
+                        ),
+                        moved_at(p, r.name, r.params, f.params, r.ways, f.ways, _, _, c, c', found, P, same_case, here_case),
+                        eq_name,
+                    )
                 },
-            },
+            }
+        }
+
+        theorem with_same(
+            p: Program, r: Routine, c: Body(r),
+            found: p(r) = Some(c),
+            f: Routine,
+        ): Program::with (p, r, c)(f) = p(f) {
+            with_at(p, r, c, c, found, λ _ a b => a = b, λ _ => Refl(), Refl(), f)
+        }
+
+        theorem with_overwrite(p: Program, r: Routine, c0, c1: Body(r), f: Routine):
+            Program::with (Program::with (p, r, c1), r, c0)(f) = Program::with (p, r, c0)(f)
+        {
+            rw(Program::with);
+            match same(r.name, f.name) {
+                false => Refl(),
+                true => match same_all(same_ty, r.params)(f.params) {
+                    None => Refl(),
+                    Some(_) => match same_all(same_all(same_ty), r.ways)(f.ways) {
+                        None => Refl(),
+                        Some(_) => Refl(),
+                    },
+                },
+            }
         }
     }
 
@@ -199,7 +201,7 @@ namespace Native {
     }
 
     theorem Refines::refl(f: Routine, c: Body(f)): Refines(f, c, c) {
-        λ p found => returns_ext(Program::with (p, f, c), p, program_with_same(p, f, c, found))
+        λ p found => returns_ext(Program::with (p, f, c), p, Program::with_same(p, f, c, found))
     }
 
     theorem Refines::trans(
@@ -209,7 +211,7 @@ namespace Native {
     ): Refines(f, a, c) {
         λ p found g v x h => {
             let p1 := Program::with (p, f, b);
-            bc(p, found, g, v, x, ab(p1, program_with_self(p, f, b), g, v, x, returns_ext(Program::with (p, f, a), Program::with (p1, f, a), λ r => program_with_overwrite(p, f, a, b, r).symm)(g, v, x, h)))
+            bc(p, found, g, v, x, ab(p1, Program::with_self(p, f, b), g, v, x, returns_ext(Program::with (p, f, a), Program::with (p1, f, a), λ r => Program::with_overwrite(p, f, a, b, r).symm)(g, v, x, h)))
         }
     }
 
@@ -242,7 +244,7 @@ namespace Native {
             c,
             λ p => n.needs(Program::with (p, n.routine, n.code)),
             λ p found needs =>
-                implements_within(n.how)(_, _, refines(p, found, n.routine), f, n.right(Program::with (p, n.routine, n.code), program_with_self(p, n.routine, n.code), needs)),
+                implements_within(n.how)(_, _, refines(p, found, n.routine), f, n.right(Program::with (p, n.routine, n.code), Program::with_self(p, n.routine, n.code), needs)),
         )
     }
 

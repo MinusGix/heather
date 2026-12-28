@@ -65,21 +65,23 @@ namespace Native {
         }
     }
 
-    fn known_places({ ts: Scope }, known: Table<Known>, us: List<Ty>) → Places(ts, us) → EachKnown(us) {
-        match us {
-            [] => λ _ => (),
-            [_, .._] with (rest) => λ xs => (known_at(known, xs.fst.n), rest(xs.snd)),
+    namespace Known {
+        fn places({ ts: Scope }, known: Table<Known>, us: List<Ty>) → Places(ts, us) → EachKnown(us) {
+            match us {
+                [] => λ _ => (),
+                [_, .._] with (rest) => λ xs => (at(known, xs.fst.n), rest(xs.snd)),
+            }
         }
-    }
 
-    theorem known_places_mean(
-        { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
-        h: Knows(ts, env, known, e),
-        us: List<Ty>,
-    ): ∀ xs: Places(ts, us), AllMean(env, us)(known_places(known, us)(xs), read(us, e)(xs)) {
-        match us {
-            [] => λ _ => (),
-            [_, .._] with (ih) => λ xs => ⟨knows_look(h, xs.fst), ih(xs.snd)⟩,
+        theorem places_mean(
+            { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
+            h: Knows(ts, env, known, e),
+            us: List<Ty>,
+        ): ∀ xs: Places(ts, us), AllMean(env, us)(places(known, us)(xs), read(us, e)(xs)) {
+            match us {
+                [] => λ _ => (),
+                [_, .._] with (ih) => λ xs => ⟨knows_look(h, xs.fst), ih(xs.snd)⟩,
+            }
         }
     }
 
@@ -258,20 +260,22 @@ namespace Native {
 
     // ## In a loop
 
-    fn known_sum_at(k: Known) → Option<Balance> {
-        match k {
-            sum(p) => Some(p),
-            _ => None,
+    namespace Known {
+        fn sum_at(k: Known) → Option<Balance> {
+            match k {
+                sum(p) => Some(p),
+                _ => None,
+            }
         }
-    }
 
-    theorem known_sum_means({ env: Open }, k: Known, a: ℕ, h: k.means(env, a)):
-        ∀ p: Balance, known_sum_at(k) = Some(p) → Worth(env, p, a)
-    {
-        match k {
-            sum(q) => λ p is => { rw(-(Option::some_inj(_, _, is))); h },
-            test(_, _) => λ p no => Option::none_ne_some(p, no, _),
-            nothing => λ p no => Option::none_ne_some(p, no, _),
+        theorem sum_means({ env: Open }, k: Known, a: ℕ, h: k.means(env, a)):
+            ∀ p: Balance, sum_at(k) = Some(p) → Worth(env, p, a)
+        {
+            match k {
+                sum(q) => λ p is => { rw(-(Option::some_inj(_, _, is))); h },
+                test(_, _) => λ p no => Option::none_ne_some(p, no, _),
+                nothing => λ p no => Option::none_ne_some(p, no, _),
+            }
         }
     }
 
@@ -285,9 +289,9 @@ namespace Native {
         so_far: Balance,
     ) → Source → Option<Balance> {
         λ s => match s {
-            first(k) => known_sum_at(nth_known(us)(start, k)),
-            now(k) => known_sum_at(nth_known(vs)(ks, k)),
-            place(n) => known_sum_at(known_at(known, n)),
+            first(k) => Known::sum_at(nth_known(us)(start, k)),
+            now(k) => Known::sum_at(nth_known(vs)(ks, k)),
+            place(n) => Known::sum_at(Known::at(known, n)),
             spent_before => Some(before),
             spent => Some(so_far),
             constant => Some(just(1)),
@@ -324,7 +328,7 @@ namespace Native {
         { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
         h: Knows(ts, env, known, e),
         n: ℕ,
-    ): ∀ p: Balance, known_sum_at(known_at(known, n)) = Some(p) → Worth(env, p, held_number(e, n)) {
+    ): ∀ p: Balance, Known::sum_at(Known::at(known, n)) = Some(p) → Worth(env, p, held_number(e, n)) {
         rw(held_number);
         match there: held(e, n) {
             None => match below_or_ge(n, ts.size) {
@@ -334,11 +338,11 @@ namespace Native {
                 },
                 Inr(over) => {
                     rw(-(h.size)) in over;
-                    rw(known_at, Table::get_above(known, n, over));
+                    rw(Known::at, Table::get_above(known, n, over));
                     λ p no => Option::none_ne_some(p, no, _)
                 },
             },
-            Some(a) => known_sum_means(_, _, h.each(n, a, there)),
+            Some(a) => Known::sum_means(_, _, h.each(n, a, there)),
         }
     }
 
@@ -355,8 +359,8 @@ namespace Native {
         spent_is: Worth(env, so_far, t),
     ): Says(env, seen_at(us, vs, known, before, start, ks, so_far), values_at(us, vs, e, b, v0, v, t)) {
         λ s => match s {
-            first(k) => known_sum_means(_, _, nth_means(env, us)(start, v0, starts, k)),
-            now(k) => known_sum_means(_, _, nth_means(env, vs)(ks, v, now_, k)),
+            first(k) => Known::sum_means(_, _, nth_means(env, us)(start, v0, starts, k)),
+            now(k) => Known::sum_means(_, _, nth_means(env, vs)(ks, v, now_, k)),
             place(n) => place_means(h, n),
             spent_before => λ p is => { rw(-(Option::some_inj(_, _, is))); before_is },
             spent => λ p is => { rw(-(Option::some_inj(_, _, is))); spent_is },

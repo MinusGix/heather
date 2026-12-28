@@ -64,75 +64,77 @@ namespace Native {
 
     // Each of the `n` rounds moves a byte down to its place. The loop for that counts its steps
     // `k` up to `i`, and `i` is below `n`.
-    theorem sort_time:
-        sort::native.time_le(operations, λ xs n _ => 17 * n.to_nat() * n.to_nat() + 10 * n.to_nat() + 1)
-    {
-        sort::native.time_counted(Refl())
-    }
+    namespace InsertionSort {
+        theorem time: sort::native.time_le(operations, λ xs n _ => 17 * n.to_nat() * n.to_nat() + 10 * n.to_nat() + 1) {
+            sort::native.time_counted(Refl())
+        }
 
-    // With other prices it counts something else. Here a comparison of two bytes costs 1, and
-    // everything else nothing.
-    fn byte_comparisons → Prices {
-        Prices {
-            op: λ o => match o {
-                compare(_, w) => match w {
-                    w8 => 1,
+        // With other prices it counts something else. Here a comparison of two bytes costs 1, and
+        // everything else nothing.
+        fn byte_comparisons → Prices {
+            Prices {
+                op: λ o => match o {
+                    compare(_, w) => match w {
+                        w8 => 1,
+                        _ => 0,
+                    },
                     _ => 0,
                 },
-                _ => 0,
-            },
-            test: 0,
-            call: 0
+                test: 0,
+                call: 0
+            }
         }
-    }
 
-    theorem sort_comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => n.to_nat() * n.to_nat() + n.to_nat()) {
-        sort::native.time_counted(Refl())
+        theorem comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => n.to_nat() * n.to_nat() + n.to_nat()) {
+            sort::native.time_counted(Refl())
+        }
+
+        // ## Why the bounds are numbers
+
+        // "There is a `c` with time at most `c`" is true of insertion sort, and of every program on
+        // words that always ends: `n` is at most 2⁶⁴. So `O(1)` says nothing here, and `O(n²)` doesn't either.
+        // Only the number does.
+        priv theorem grows(m, n: ℕ, h: m <= n): 17 * m * m + 10 * m + 1 <= 17 * n * n + 10 * n + 1 {
+            have squares: 17 * m * m <= 17 * n * n := mul_le_mono(_, _, _, _, (by omega: 17 * m <= 17 * n), h);
+            by omega
+        }
+
+        theorem constant: sort::native.time_le(operations, λ _ _ _ => 17 * 2 ^ 64 * 2 ^ 64 + 10 * 2 ^ 64 + 1) {
+            sort::native.time_at_most(time, λ xs n _ => grows(n.to_nat(), _, by omega))
+        }
     }
 
     // The end can be computed from the arguments.
-    fn up_to_half(n: u64) → u64 {
-        let mut sum: u64 := 0;
-        let mut i: u64 := 0;
-        while i < n / 2 {
-            sum := sum + i;
-            i := i + 1;
+    namespace UpTo {
+        fn half(n: u64) → u64 {
+            let mut sum: u64 := 0;
+            let mut i: u64 := 0;
+            while i < n / 2 {
+                sum := sum + i;
+                i := i + 1;
+            }
+            sum
         }
-        sum
-    }
 
-    fn up_to_half::native → Native(up_to_half) { by read }
+        fn half::native → Native(half) { by read }
 
-    theorem up_to_half_time: up_to_half::native.time_le(operations, λ n => 4 * (n.to_nat() / 2) + 2) {
-        up_to_half::native.time_counted(Refl())
-    }
-
-    fn up_to_product(n, m: u64) → u64 {
-        let mut sum: u64 := 0;
-        for i in n * m {
-            sum := sum + i;
+        theorem half_time: half::native.time_le(operations, λ n => 4 * (n.to_nat() / 2) + 2) {
+            half::native.time_counted(Refl())
         }
-        sum
-    }
 
-    fn up_to_product::native → Native(up_to_product) { by read }
+        fn product(n, m: u64) → u64 {
+            let mut sum: u64 := 0;
+            for i in n * m {
+                sum := sum + i;
+            }
+            sum
+        }
 
-    theorem up_to_product_time: up_to_product::native.time_le(operations, λ n m => 3 * n.to_nat() * m.to_nat() + 2) {
-        up_to_product::native.time_counted(Refl())
-    }
+        fn product::native → Native(product) { by read }
 
-    // ## Why the bounds are numbers
-
-    // "There is a `c` with time at most `c`" is true of insertion sort, and of every program on
-    // words that always ends: `n` is at most 2⁶⁴. So `O(1)` says nothing here, and `O(n²)` doesn't either.
-    // Only the number does.
-    theorem sort_grows(m, n: ℕ, h: m <= n): 17 * m * m + 10 * m + 1 <= 17 * n * n + 10 * n + 1 {
-        have squares: 17 * m * m <= 17 * n * n := mul_le_mono(_, _, _, _, (by omega: 17 * m <= 17 * n), h);
-        by omega
-    }
-
-    theorem sort_constant: sort::native.time_le(operations, λ _ _ _ => 17 * 2 ^ 64 * 2 ^ 64 + 10 * 2 ^ 64 + 1) {
-        sort::native.time_at_most(sort_time, λ xs n _ => sort_grows(n.to_nat(), _, by omega))
+        theorem product_time: product::native.time_le(operations, λ n m => 3 * n.to_nat() * m.to_nat() + 2) {
+            product::native.time_counted(Refl())
+        }
     }
 
     // ## Half as much is left

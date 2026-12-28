@@ -90,7 +90,7 @@ namespace Native {
                     λ k g e a y v h => Optimize::sum_rounds_right(D, E, ih.same, k, name, ps, w, g, c, e, ih.rounds(k, g, e), a, y, v, h);
                 SummedOne::mk(
                     λ f v x =>
-                        program_with_at(
+                        Program::with_at(
                             p, r, c, Optimize::summed_word(name, ps, w, c), found,
                             λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(D, f, a, v, x) → RunsOnce(E, f, b, v, x),
                             λ f v x => once_within(D, E, ih.same, f, p(f), v, x),
@@ -104,7 +104,7 @@ namespace Native {
                             λ t z => goes_within(E, RunsTo(p, Succ(d)), runs_next(p, d), [[Ty::word(w), ..ps], ..[[Ty::word(w)]]], Optimize::in_loop(ps, w), Optimize::sum_rounds(k, name, ps, w, c))(push_vals([Ty::word(w), ..ps])(Optimize::before_loop(ps, w), e, t), z),
                             (a, v),
                             Inl((arith_of(k, a, y), ())),
-                            in_rounds(k, g, e, a, y, v, along(λ o => RunsOnce(D, r, o, v, Inl((y, ()))), program_with_self(p, r, c), h)),
+                            in_rounds(k, g, e, a, y, v, along(λ o => RunsOnce(D, r, o, v, Inl((y, ()))), Program::with_self(p, r, c), h)),
                         ),
                 )
             },
@@ -152,7 +152,7 @@ namespace Native {
                     λ e v x h => Optimize::routine_rounds(D, E, ih.same, r, c, e, ih.rounds(e), v, x, h);
                 LoopedOne::mk(
                     λ f v x =>
-                        program_with_at(
+                        Program::with_at(
                             p, r, c, Optimize::looped(r, c), found,
                             λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(D, f, a, v, x) → RunsOnce(E, f, b, v, x),
                             λ f v x => once_within(D, E, ih.same, f, p(f), v, x),
@@ -165,7 +165,7 @@ namespace Native {
                             Optimize::Round(RunsTo(p, Succ(d)), r, c, e),
                             λ s y => goes_within(E, RunsTo(p, Succ(d)), runs_next(p, d), [r.params, ..r.ways], _, Optimize::round_code(r, c))(push_vals(r.params)(Table::of_list(r.params), e, s), y),
                             v, x,
-                            in_rounds(e, v, x, along(λ o => RunsOnce(D, r, o, v, x), program_with_self(p, r, c), h)),
+                            in_rounds(e, v, x, along(λ o => RunsOnce(D, r, o, v, x), Program::with_self(p, r, c), h)),
                         ),
                 )
             },
@@ -184,7 +184,7 @@ namespace Native {
         match depth {
             0 => λ _ _ _ h => h,
             d + 1 with (ih) => λ f v x =>
-                program_with_at(
+                Program::with_at(
                     p, r, c, Optimize::walked_code(t, r)(c), found,
                     λ f a b => ∀ v: Vals(f.params), ∀ x: Left(f.ways), RunsOnce(RunsTo(Program::with (p, r, c), d), f, a, v, x) → RunsOnce(RunsTo(p, d), f, b, v, x),
                     λ f v x => once_within(RunsTo(Program::with (p, r, c), d), RunsTo(p, d), ih, f, p(f), v, x),

@@ -524,7 +524,7 @@ namespace Native {
         }
     }
 
-    theorem page_true(
+    theorem Page::cons_true(
         env: Open, page: Page, e: Entry,
         h: e.low(env(page.number), env),
         all: AllEntries(env, env(page.number), page.entries),
@@ -544,17 +544,17 @@ namespace Native {
         book: Book,
     ): AllTrue(env, book) → AllTrue(env, written(n, e, book)) {
         match book {
-            [] => λ _ => page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [], ()),
+            [] => λ _ => Page::cons_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [], ()),
             [page, ..older] with (ih) => λ all => {
                 rw(written);
                 match not_newer: leb(page.number, n) {
                     false => ⟨all.left, ⟨all.right.left, ih(all.right.right)⟩⟩,
                     true => match not_older: leb(n, page.number) {
                         false =>
-                            page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [page, ..older], all),
+                            Page::cons_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [page, ..older], all),
                         true => {
                             rw(-(same_number(_, _, le_of_leb(_, _, not_newer), le_of_leb(_, _, not_older)))) in h;
-                            page_true(env, page, e, h, all.left, all.right.left, older, all.right.right)
+                            Page::cons_true(env, page, e, h, all.left, all.right.left, older, all.right.right)
                         },
                     },
                 }
@@ -649,7 +649,7 @@ namespace Native {
         }
     }
 
-    fn page_of(n: ℕ, book: Book) → List<Entry> {
+    fn Page::of(n: ℕ, book: Book) → List<Entry> {
         match book {
             [] => [],
             [page, .._] with (rest) => if same(page.number, n) { page.entries } else { rest },
@@ -660,7 +660,7 @@ namespace Native {
         match f.parts {
             [] => [],
             [x, ..parts] =>
-                all_cancelled(x, Balance { parts: parts, plus: f.plus, minus: f.minus }, page_of(x.number, book)),
+                all_cancelled(x, Balance { parts: parts, plus: f.plus, minus: f.minus }, Page::of(x.number, book)),
         }
     }
 
@@ -672,11 +672,13 @@ namespace Native {
         }
     }
 
-    theorem page_of_true(env: Open, n: ℕ, book: Book): AllTrue(env, book) → AllEntries(env, env(n), page_of(n, book)) {
+    theorem Page::of_true(env: Open, n: ℕ, book: Book):
+        AllTrue(env, book) → AllEntries(env, env(n), Page::of(n, book))
+    {
         match book {
             [] => λ _ => (),
             [page, .._] with (ih) => λ all => {
-                rw(page_of);
+                rw(Page::of);
                 match here: same(page.number, n) {
                     false => ih(all.right.right),
                     true => {
@@ -757,7 +759,7 @@ namespace Native {
         match parts {
             [] => (),
             [x, .._] =>
-                all_cancelled_hold(env, x, _, taken_out(_, _, _, _, _, _, h), _, page_of_true(env, _, book, all)),
+                all_cancelled_hold(env, x, _, taken_out(_, _, _, _, _, _, h), _, Page::of_true(env, _, book, all)),
         }
     }
 

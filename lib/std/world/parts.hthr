@@ -70,7 +70,7 @@ theorem Joins::given<W: Write>(
 }
 
 theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) {
-    Joins::given(joins, writes_number(w, n), decimal_is_digits(n.to_nat()).left)
+    Joins::given(joins, writes_number(w, n), decimal::is_digits(n.to_nat()).left)
 }
 
 theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty {

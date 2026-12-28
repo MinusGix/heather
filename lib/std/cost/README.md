@@ -100,7 +100,7 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 
 **The optimizer's code:** `time_le` is about the code as it is read. That also has a comparison for each thing that the source proves and nothing tests, such as `i - k < n` in the sort. The optimizer learns from them and drops them. `sort::native.better()` is a `Native(sort)` carrying the optimizer's refinement proof, so `sort::native.better().time_le(...)` bounds it directly; `code_time_le` takes any code `c` together with a `Refines` proof tying `c` to the function.
 
-**Another model:** `operations` is a value of `Prices`, and one can write others. `sort_comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
+**Another model:** `operations` is a value of `Prices`, and one can write others. `InsertionSort::comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
 
 | File | |
 | --- | --- |

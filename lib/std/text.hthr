@@ -30,14 +30,16 @@ priv theorem longest_digit_prefix:
 priv theorem decimal_zero: 0.decimal() = [digit(0)] { Refl() }
 
 // Literals. A string holds characters, and `b"…"` is a list of bytes.
-priv fn literal_escapes → String { "a \"b\" \\ \u{1F600} 'c'" }
+namespace Literal {
+    priv fn escapes → String { "a \"b\" \\ \u{1F600} 'c'" }
 
-priv theorem literal_append: "Hel" ++ "lo" = "Hello" { Refl() }
+    priv theorem append: "Hel" ++ "lo" = "Hello" { Refl() }
 
-priv theorem literal_empty: "" = String::mk([]) { Refl() }
+    priv theorem empty: "" = String::mk([]) { Refl() }
 
-priv theorem literal_escapes_len: literal_escapes.len() = 13 { Refl() }
+    priv theorem escapes_len: escapes.len() = 13 { Refl() }
 
-priv theorem literal_char: 'é'.code = 233 { Refl() }
+    priv theorem char: 'é'.code = 233 { Refl() }
 
-priv theorem literal_bytes: b"A\xff\n" = [b'A', BitVec::of_nat(255), BitVec::of_nat(10)] { Refl() }
+    priv theorem bytes: b"A\xff\n" = [b'A', BitVec::of_nat(255), BitVec::of_nat(10)] { Refl() }
+}

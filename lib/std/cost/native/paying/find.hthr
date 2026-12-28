@@ -306,7 +306,7 @@ namespace Native {
                 None => [],
                 Some(before) => match number_of(before(now(k))) {
                     None => [],
-                    Some(n) => tops_on(k, s, stops, places, page_of(n, s.facts)),
+                    Some(n) => tops_on(k, s, stops, places, Page::of(n, s.facts)),
                 },
             },
         }
@@ -476,7 +476,7 @@ namespace Native {
             0 => λ _ => None,
             _ + 1 with (later) => λ p => match newest_open(m, p.parts) {
                 None => Some(p),
-                Some(x) => best_of(x, p, later, page_of(x.number, facts)),
+                Some(x) => best_of(x, p, later, Page::of(x.number, facts)),
             },
         }
     }

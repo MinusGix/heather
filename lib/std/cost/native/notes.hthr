@@ -579,25 +579,27 @@ namespace Native {
         }
     }
 
-    fn note_at(notes: Table<Note>, n: ℕ) → Note { notes.get(n).unwrap_or(only_most(None)) }
+    namespace Note {
+        fn at(notes: Table<Note>, n: ℕ) → Note { notes.get(n).unwrap_or(only_most(None)) }
 
-    theorem note_at_holds(
-        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
-        h: Noted(ts, args, notes, facts, e),
-        n: ℕ, a: Number,
-        at: held(e, n) = Some(a),
-    ): Holds(seen(args, e), note_at(notes, n), a.fst) {
-        match is: notes.get(n) {
-            None => nothing_known(_),
-            Some(note) => h.each(n, a, at, note, is),
+        theorem at_holds(
+            { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+            h: Noted(ts, args, notes, facts, e),
+            n: ℕ, a: Number,
+            at_: held(e, n) = Some(a),
+        ): Holds(seen(args, e), at(notes, n), a.fst) {
+            match is: notes.get(n) {
+                None => nothing_known(_),
+                Some(note) => h.each(n, a, at_, note, is),
+            }
         }
-    }
 
-    theorem note_holds(
-        { ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
-        h: Noted(ts, args, notes, facts, e),
-        x: Place(ts, t),
-    ): Holds(seen(args, e), note_at(notes, x.n), as_number(t)(look(e, x))) {
-        note_at_holds(e, h, x.n, _, held_look(e, x))
+        theorem holds(
+            { ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+            h: Noted(ts, args, notes, facts, e),
+            x: Place(ts, t),
+        ): Holds(seen(args, e), at(notes, x.n), as_number(t)(look(e, x))) {
+            at_holds(e, h, x.n, _, held_look(e, x))
+        }
     }
 }

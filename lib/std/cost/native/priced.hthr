@@ -144,9 +144,9 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => λ notes facts => true,
             set(_, _, o, xs, _) with (rest) =>
-                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+                λ notes facts => rest(notes.push(Note::of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(_, _, c, _, _) with (yes, no) => λ notes facts => {
-                let test := note_at(notes, c.n);
+                let test := Note::at(notes, c.n);
                 yes(notes, facts.together(test.yes)) && no(notes, facts.together(test.no))
             },
             block(_, ts, us, a, _) with (first, then) => λ notes facts => {
@@ -231,9 +231,9 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => λ notes facts x => None,
             set(_, _, o, xs, _) with (rest) =>
-                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+                λ notes facts => rest(notes.push(Note::of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(_, _, c, _, _) with (yes, no) => λ notes facts x => {
-                let test := note_at(notes, c.n);
+                let test := Note::at(notes, c.n);
                 sum_top(yes(notes, facts.together(test.yes), x.fst), no(notes, facts.together(test.no), x.snd))
             },
             block(_, ts, us, a, _) with (first, then) => λ notes facts x => {

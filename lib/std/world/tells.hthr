@@ -58,10 +58,10 @@ theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = 
     match k generalizing (n) {
         0 => {
             have small: n < 10 := small;
-            by rw(decimal_one(small), mod_of_lt(n, 10, small))
+            by rw(decimal::one(small), mod_of_lt(n, 10, small))
         },
         j + 1 with (ih) => if big: 10 <= n {
-            rw(Digits::last(j, n, big), decimal_more(big));
+            rw(Digits::last(j, n, big), decimal::more(big));
             have more := tenfold(Succ(j));
             have less: n / 10 < 10 ^ Succ(j) := by omega;
             by rw(ih(n / 10, less))

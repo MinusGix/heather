@@ -196,7 +196,7 @@ namespace Native {
         { ts: Scope },
     ) → Places(ts, takes(o)) → Option<List<Balance> × List<Later>> {
         match o {
-            arith(k, w) => λ xs => told(k, bits(w), known_at(known, xs.fst.n), known_at(known, xs.snd.fst.n), n),
+            arith(k, w) => λ xs => told(k, bits(w), Known::at(known, xs.fst.n), Known::at(known, xs.snd.fst.n), n),
             resize(_, _) => λ _ => Some(([], [])),
             _ => λ _ => None,
         }
@@ -214,7 +214,7 @@ namespace Native {
     }
 
     fn step_of(known: Table<Known>, facts: Book, o: Op, n: ℕ, { ts: Scope }) → Places(ts, takes(o)) → Outcome {
-        λ xs => step_with(known_of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
+        λ xs => step_with(Known::of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
     }
 
     struct OutcomeRight(env: Open, s: Outcome, a: ℕ) {
@@ -289,6 +289,6 @@ namespace Native {
             rw(-is);
             worth_open(env, n)
         };
-        step_with_right(_, gives(o), _, n, _, known_of_right(all, h, o, xs, fine), open, told_of_right(h, o, n, xs, open))
+        step_with_right(_, gives(o), _, n, _, Known::of_right(all, h, o, xs, fine), open, told_of_right(h, o, n, xs, open))
     }
 }
