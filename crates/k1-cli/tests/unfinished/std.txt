@@ -985,9 +985,9 @@ std::world::disk::Thing::asked_less
 std::world::each_file::EachFile::gives_from
 std::world::each_file::EachFile::round
 std::world::error::Error::known
-std::world::error::says_another
-std::world::error::says_missing
-std::world::error::says_number
+std::world::error::Error::says_another
+std::world::error::Error::says_missing
+std::world::error::Error::says_number
 std::world::files::Files::finds
 std::world::in_bytes::InBytes::write_append
 std::world::input::StandardInput::end
