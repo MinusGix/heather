@@ -16,6 +16,15 @@ const MIN_LIFT_NODES: usize = 9;
 /// opaque-theorem call before we consider it non-trivial.
 const TRIVIAL_ARG_NODES: usize = 5;
 
+/// Maximum `walk` visits inside a single non-loop `fn` body so huge tactic-
+/// generated proof terms cannot cause quadratic blowup during export.
+const MAX_FN_WALK_STEPS: usize = 200_000;
+
+/// Maximum number of captured local binders for a newly lifted subproof inside
+/// a non-loop `fn`: closing over dozens of binders makes the lifted signature
+/// more expensive for the kernel to re-check than keeping the subproof inline.
+const MAX_FN_LIFT_CTX: usize = 24;
+
 /// A proof theorem lifted during this declaration, kept for both exact cache
 /// reuse and first-order pattern matching in `loop_eq` statements.
 struct LiftedEntry {
@@ -30,8 +39,10 @@ pub(crate) struct Lifter {
     next_id: u32,
     univ_params: u16,
     levels: Vec<LevelId>,
-    /// Exact dedup map: `(lifted_ty, lifted_body) -> lifted_thm_id`.
-    cache: HashMap<(k::Expr, k::Expr), u32>,
+    /// Exact dedup map keyed by structural hash `(hash(norm_ty), hash(norm_body))`
+    /// -> candidate `(norm_ty, norm_body, lifted_thm_id)` buckets, avoiding
+    /// expensive `db.export` tree allocations.
+    cache: HashMap<(u64, u64), Vec<(K, K, u32)>>,
     /// Types of extra declarations not yet committed to `module.db` (loops and
     /// earlier lifted theorems of this root).
     extra_types: HashMap<u32, K>,
@@ -69,10 +80,13 @@ pub(crate) struct Lifter {
     next_scope: usize,
     scope_trie: HashMap<(usize, K), usize>,
     walk_memo: HashMap<(K, usize, bool, bool, Option<usize>), K>,
+    walk_steps: usize,
     /// DAG memoization for `has_irr_target`: `(expr, in_loop) -> bool`.
     irr_target_memo: HashMap<(K, bool), bool>,
     /// Per-constant cache: `(cid, in_loop) -> takes an irrelevant proof param`.
     const_irr_memo: HashMap<(u32, bool), bool>,
+    /// Memoized `beta_drop_dead` results across lifts in one declaration.
+    clean_memo: HashMap<K, K>,
 }
 
 impl Lifter {
@@ -102,8 +116,10 @@ impl Lifter {
             next_scope: 1,
             scope_trie: HashMap::default(),
             walk_memo: HashMap::default(),
+            walk_steps: 0,
             irr_target_memo: HashMap::default(),
             const_irr_memo: HashMap::default(),
+            clean_memo: HashMap::default(),
         })
     }
 
@@ -183,6 +199,7 @@ impl Lifter {
         self.next_scope = 1;
         self.scope_trie.clear();
         self.walk_memo.clear();
+        self.walk_steps = 0;
     }
 
     fn fresh_name(&mut self, hint: Option<&str>) -> String {
@@ -402,6 +419,12 @@ impl Lifter {
         let key = (expr, scope, self.create, self.only_irrelevant, self.max_ctx);
         if let Some(&cached) = self.walk_memo.get(&key) {
             return Ok(cached);
+        }
+        if self.create && !self.in_loop {
+            if self.walk_steps >= MAX_FN_WALK_STEPS {
+                return Ok(expr);
+            }
+            self.walk_steps += 1;
         }
         let out = match node.tag {
             Tag::Pi | Tag::Sigma => {
@@ -832,41 +855,78 @@ impl Lifter {
             used
         };
         let raw_used = used_of(db, arg, dom, &self.ctx);
-        let arg_clean = beta_drop_dead(db, arg);
-        let dom_clean = beta_drop_dead(db, dom);
-        let ctx_clean: Vec<K> = self.ctx.iter().map(|&d| beta_drop_dead(db, d)).collect();
-        let clean_used = used_of(db, arg_clean, dom_clean, &ctx_clean);
-        let dropped_any = (0..ctx_len).any(|i| raw_used[i] && !clean_used[i]);
-        let (arg, dom, used, ctx_for_close): (K, K, Vec<bool>, &[K]) = if dropped_any {
-            // Only swap `dom` if `dom` itself still mentioned a dropped binder.
-            let mut dom_used = vec![false; ctx_len];
-            collect_free_vars(db, dom, ctx_len, &mut dom_used);
-            let dom_final = if (0..ctx_len).any(|i| dom_used[i] && !clean_used[i]) {
-                dom_clean
+        let arg_clean = self.clean_dead(db, arg);
+        let dom_clean = self.clean_dead(db, dom);
+        let mut any_clean_change = arg_clean != arg || dom_clean != dom;
+        let mut ctx_clean: Vec<K> = Vec::new();
+        for pos in 0..ctx_len {
+            if raw_used[pos] {
+                let d = self.ctx[pos];
+                let dc = self.clean_dead(db, d);
+                if dc != d {
+                    if ctx_clean.is_empty() {
+                        ctx_clean = self.ctx.clone();
+                    }
+                    ctx_clean[pos] = dc;
+                    any_clean_change = true;
+                }
+            }
+        }
+        let (arg, dom, used, ctx_for_close): (K, K, Vec<bool>, &[K]) = if any_clean_change {
+            let ctx_slice: &[K] = if ctx_clean.is_empty() { &self.ctx } else { &ctx_clean };
+            let clean_used = used_of(db, arg_clean, dom_clean, ctx_slice);
+            let dropped_any = (0..ctx_len).any(|i| raw_used[i] && !clean_used[i]);
+            if dropped_any {
+                // Only swap `dom` if `dom` itself still mentioned a dropped binder.
+                let mut dom_used = vec![false; ctx_len];
+                collect_free_vars(db, dom, ctx_len, &mut dom_used);
+                let dom_final = if (0..ctx_len).any(|i| dom_used[i] && !clean_used[i]) {
+                    dom_clean
+                } else {
+                    dom
+                };
+                (arg_clean, dom_final, clean_used, ctx_slice)
             } else {
-                dom
-            };
-            (arg_clean, dom_final, clean_used, &ctx_clean)
+                (arg, dom, raw_used, &self.ctx)
+            }
         } else {
             (arg, dom, raw_used, &self.ctx)
         };
         let kept: Vec<usize> = (0..ctx_len).filter(|&i| used[i]).collect();
+
+        if self.create && !self.in_loop && hint.is_none() && kept.len() > MAX_FN_LIFT_CTX {
+            return Ok(None);
+        }
+        if self.create && let Some(limit) = self.max_ctx && kept.iter().any(|&p| p >= limit) {
+            return Ok(None);
+        }
 
         // Check exact cache match first (works in both create and reuse-only mode).
         // Beta/projection-normalize the key so duplicate class dictionaries whose
         // binder domains differ only by reducing `same(x, y)` share one theorem.
         let (lifted_ty, lifted_body, inner_ty, inner_body) =
             close_over_kept(db, ctx_for_close, arg, dom, &kept)?;
+
+        if self.create && !self.in_loop && hint.is_none() && kept.len() > 8 {
+            let ty_nodes = node_count_capped(db, lifted_ty, 1024);
+            if ty_nodes > 512 && node_count_at_most(db, arg, ty_nodes / 2) {
+                return Ok(None);
+            }
+        }
+
         let norm_ty = norm_for_key(module, db, lifted_ty);
         let norm_body = norm_for_key(module, db, lifted_body);
-        let cache_key = (
-            db.export(norm_ty).map_err(|_| "arena overflow")?,
-            db.export(norm_body).map_err(|_| "arena overflow")?,
-        );
+        let h_ty = db.structural_hash(norm_ty).unwrap_or(0);
+        let h_body = db.structural_hash(norm_body).unwrap_or(0);
+        let cache_key = (h_ty, h_body);
 
-        if let Some(&thm_id) = self.cache.get(&cache_key) {
-            let call = self.apply_kept(db, thm_id, &kept)?;
-            return Ok(Some(call));
+        if let Some(bucket) = self.cache.get(&cache_key) {
+            for &(prev_ty, prev_body, thm_id) in bucket {
+                if db.equal(prev_ty, norm_ty) && db.equal(prev_body, norm_body) {
+                    let call = self.apply_kept(db, thm_id, &kept)?;
+                    return Ok(Some(call));
+                }
+            }
         }
 
         // In reuse-only mode (`loop_eq`), also try first-order pattern matching
@@ -884,16 +944,11 @@ impl Lifter {
             return Ok(None);
         }
 
-        // Respect `max_ctx` restriction for packed loops.
-        if let Some(limit) = self.max_ctx && kept.iter().any(|&p| p >= limit) {
-            return Ok(None);
-        }
-
         // Allocate a new lifted theorem.
         let thm_id = self.next_id;
         self.next_id += 1;
         let name = self.fresh_name(hint);
-        self.cache.insert(cache_key, thm_id);
+        self.cache.entry(cache_key).or_default().push((norm_ty, norm_body, thm_id));
         self.extra_types.insert(thm_id, lifted_ty);
         self.lifted_ids.insert(thm_id);
         self.loop_entries.push(LiftedEntry {
@@ -905,6 +960,16 @@ impl Lifter {
         self.emitted.push((name, Decl::Theorem(lifted_ty, lifted_body)));
         let call = self.apply_kept(db, thm_id, &kept)?;
         Ok(Some(call))
+    }
+
+    fn clean_dead(&mut self, db: &mut KDb, expr: K) -> K {
+        if let Some(&cached) = self.clean_memo.get(&expr) {
+            return cached;
+        }
+        let cleaned = beta_drop_dead(db, expr);
+        self.clean_memo.insert(expr, cleaned);
+        self.clean_memo.insert(cleaned, cleaned);
+        cleaned
     }
 
     fn apply_kept(&self, db: &mut KDb, thm_id: u32, kept: &[usize]) -> Result<K> {
@@ -1035,8 +1100,9 @@ fn is_safe_have_body(db: &KDb, body: K) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PropPos {
-    /// Head of uninstantiated parameter type is a `prop` field of this struct
-    /// (e.g. `Category::eqv`, `HSetoid::rel`, `Setoid::same`).
+    /// Either the field itself is marked `prop` (e.g. `NativeCode::right`), or
+    /// the head of its uninstantiated parameter type is a type-valued `prop`
+    /// field of this struct (e.g. `Category::eqv`, `HSetoid::rel`, `Setoid::same`).
     Guaranteed,
     /// Head of uninstantiated parameter type is a generic type parameter
     /// (e.g. `P` in `Or::Inl<P, Q>(x: P)` or `A` in `Option::Some<A>(x: A)`).
@@ -1046,6 +1112,12 @@ enum PropPos {
 }
 
 fn raw_prop_pos(db: &KDb, mut raw_dom: K, idx: usize, ctor_family: Option<&nominal::Family>) -> PropPos {
+    if let Some(fam) = ctor_family
+        && let Some(field) = idx.checked_sub(fam.params.len())
+        && fam.prop_fields.contains(&field)
+    {
+        return PropPos::Guaranteed;
+    }
     let mut pi_depth = 0u32;
     for _ in 0..32 {
         let Some(node) = db.view(raw_dom) else { return PropPos::Concrete };
@@ -1245,18 +1317,24 @@ fn is_atomic(tag: Tag) -> bool {
     )
 }
 
-/// Returns true iff the DAG rooted at `root` has at most `limit` unique nodes.
-fn node_count_at_most(db: &KDb, root: K, limit: usize) -> bool {
+/// Returns the number of unique DAG nodes reachable from `root`, stopping once
+/// `limit` is reached.
+fn node_count_capped(db: &KDb, root: K, limit: usize) -> usize {
     let mut seen = HashSet::default();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
         if !seen.insert(id) { continue }
-        if seen.len() > limit { return false }
+        if seen.len() >= limit { return limit }
         if let Some(node) = db.view(id) {
             stack.extend(node.children());
         }
     }
-    true
+    seen.len()
+}
+
+/// Returns true iff the DAG rooted at `root` has at most `limit` unique nodes.
+fn node_count_at_most(db: &KDb, root: K, limit: usize) -> bool {
+    node_count_capped(db, root, limit.saturating_add(1)) <= limit
 }
 
 fn collect_free_vars(db: &KDb, root: K, ctx_len: usize, used: &mut [bool]) {

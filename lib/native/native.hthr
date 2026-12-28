@@ -52,7 +52,7 @@ namespace Native {
         how: Passing(A, routine.params, routine.ways),
         code: Code(routine.ways, Table::of_list(routine.params)),
         needs: Program → Sort,
-        right: (p: Program) → p(routine) = Some(code) → needs(p) → Implements(how)(f, λ v r => Returns(p)(routine, v, r)),
+        prop right: (p: Program) → p(routine) = Some(code) → needs(p) → Implements(how)(f, λ v r => Returns(p)(routine, v, r)),
     }
 
     // `p` has this code, and all that it needs. The `needs` of code are a `Linked`
