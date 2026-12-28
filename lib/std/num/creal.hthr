@@ -163,25 +163,22 @@ priv theorem creal_neg_regular(x: CReal, m, n: ℕ): (-x.at(m) - -x.at(n)).abs()
 fn CReal::neg(x: CReal) → CReal { CReal::mk(λ n => -x.at(n), creal_neg_regular(x)) }
 
 // Addition pays for the two error contributions by sampling one bit later.
-priv fn csum_at(x, y: CReal, n: ℕ) → Rat { x.at(Succ(n)) + y.at(Succ(n)) }
-
-priv theorem csum_close(
-    x, a, y, b: CReal,
-    h: CReal::BishopSame(x, a),
-    g: CReal::BishopSame(y, b),
-    m, n: ℕ,
-): (csum_at(x, y, m) - csum_at(a, b, n)).abs() <= CReal::errsum(m, n) {
+priv theorem csum_close(x, a, y, b: CReal, h: CReal::BishopSame(x, a), g: CReal::BishopSame(y, b), m, n: ℕ):
+    ((x.at(Succ(m)) + y.at(Succ(m))) - (a.at(Succ(n)) + b.at(Succ(n)))).abs() <= CReal::errsum(m, n)
+{
     let i := Succ(m);
     let j := Succ(n);
     let e := CReal::errsum(i, j);
     by linarith(Rat::dist_add_le(x.at(i), y.at(i), a.at(j), b.at(j), e, e, h(i, j), g(i, j)), CReal::error_pair(m, n))
 }
 
-priv theorem cadd_regular(x, y: CReal, m, n: ℕ): (csum_at(x, y, m) - csum_at(x, y, n)).abs() <= CReal::errsum(m, n) {
+priv theorem cadd_regular(x, y: CReal, m, n: ℕ):
+    ((x.at(Succ(m)) + y.at(Succ(m))) - (x.at(Succ(n)) + y.at(Succ(n)))).abs() <= CReal::errsum(m, n)
+{
     csum_close(x, x, y, y, x.regular, y.regular, m, n)
 }
 
-fn CReal::add(x, y: CReal) → CReal { CReal::mk(csum_at(x, y), cadd_regular(x, y)) }
+fn CReal::add(x, y: CReal) → CReal { CReal::mk(λ n => x.at(Succ(n)) + y.at(Succ(n)), cadd_regular(x, y)) }
 
 priv theorem cabs_regular(x: CReal, m, n: ℕ): (x.at(m).abs() - x.at(n).abs()).abs() <= CReal::errsum(m, n) {
     Rat::field.le_trans(Rat::abs_sub_abs_le(x.at(m), x.at(n)), x.regular(m, n))
@@ -191,10 +188,6 @@ fn CReal::abs(x: CReal) → CReal { CReal::mk(λ n => x.at(n).abs(), cabs_regula
 
 // Multiplication uses a common bound on both sets of samples.
 priv fn cmul_bound(x, y: CReal) → Rat { x.bound_rat() + y.bound_rat() }
-
-priv fn cproduct_at(x, y: CReal, b: Rat, n: ℕ) → Rat {
-    x.at(Succ(n) + Rat::abs_ceil(b).width()) * y.at(Succ(n) + Rat::abs_ceil(b).width())
-}
 
 priv theorem cmul_far(
     x, y, u, v: CReal,
@@ -216,18 +209,20 @@ priv theorem cmul_far(
     by linarith(Rat::dist_mul_le(x.at(i), y.at(i), u.at(j), v.at(j), b, e, l(i), r(j), t0(i, j), a(i, j)), h, CReal::error_pair(m, n))
 }
 
-priv theorem cmul_regular(
-    x, y: CReal, b: Rat,
-    z: 0 <= b,
-    l: CReal::Inside(x, b),
-    r: CReal::Inside(y, b),
-    m, n: ℕ,
-): (cproduct_at(x, y, b, m) - cproduct_at(x, y, b, n)).abs() <= CReal::errsum(m, n) {
+priv theorem cmul_regular(x, y: CReal, b: Rat, z: 0 <= b, l: CReal::Inside(x, b), r: CReal::Inside(y, b), m, n: ℕ):
+    (x.at(Succ(m) + Rat::abs_ceil(b).width()) * y.at(Succ(m) + Rat::abs_ceil(b).width()) - x.at(Succ(n) + Rat::abs_ceil(b).width()) * y.at(Succ(n) + Rat::abs_ceil(b).width())).abs() <= CReal::errsum(m, n)
+{
     cmul_far(x, y, x, y, x.regular, y.regular, b, z, l, r, Succ(m) + Rat::abs_ceil(b).width(), Succ(n) + Rat::abs_ceil(b).width(), m, n, le_refl(Succ(m) + Rat::abs_ceil(b).width()), le_refl(Succ(n) + Rat::abs_ceil(b).width()))
 }
 
-priv fn cmul_bounded(x, y: CReal, b: Rat, z: 0 <= b, l: CReal::Inside(x, b), r: CReal::Inside(y, b)) → CReal {
-    CReal::mk(cproduct_at(x, y, b), cmul_regular(x, y, b, z, l, r))
+priv theorem cmul_total_regular(x, y: CReal, m, n: ℕ):
+    (x.at(Succ(m) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()) * y.at(Succ(m) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()) - x.at(Succ(n) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()) * y.at(Succ(n) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width())).abs() <= CReal::errsum(m, n)
+{
+    cmul_regular(x, y, x.bound_rat() + y.bound_rat(), by linarith(x.bound_rat_nonneg, y.bound_rat_nonneg), CReal::shared_samples(x, y), λ j => by linarith(CReal::shared_samples(y, x, j)), m, n)
+}
+
+fn CReal::mul(x, y: CReal) → CReal {
+    CReal::mk(λ n => x.at(Succ(n) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()) * y.at(Succ(n) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()), cmul_total_regular(x, y))
 }
 
 priv fn CProductSamples(x, y, p: CReal, c: ℕ) → Sort {
@@ -240,21 +235,9 @@ priv struct CProductData(x, y: CReal) {
     law: CProductSamples(x, y, value, shift),
 }
 
-priv fn cproduct_data(
-    x, y: CReal,
-    b: Rat,
-    z: 0 <= b,
-    l: CReal::Inside(x, b),
-    r: CReal::Inside(y, b),
-) → CProductData(x, y) {
-    CProductData::mk(cmul_bounded(x, y, b, z, l, r), Rat::abs_ceil(b).width(), λ i => Rat::field.refl(cproduct_at(x, y, b, i)))
-}
-
 priv fn cmul_data(x, y: CReal) → CProductData(x, y) {
-    cproduct_data(x, y, cmul_bound(x, y), by linarith(x.bound_rat_nonneg, y.bound_rat_nonneg), CReal::shared_samples(x, y), λ j => by linarith(CReal::shared_samples(y, x, j)))
+    CProductData::mk(CReal::mul(x, y), Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width(), λ i => Rat::field.refl(x.at(Succ(i) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width()) * y.at(Succ(i) + Rat::abs_ceil(x.bound_rat() + y.bound_rat()).width())))
 }
-
-fn CReal::mul(x, y: CReal) → CReal { cmul_data(x, y).value }
 
 // On a tail separated from zero the reciprocal has Lipschitz constant
 // (k+1)^2. The initial segment need never be inspected.
@@ -267,18 +250,16 @@ fn CReal::away_of_apart(x: CReal, h: CReal::Apart(x, CReal::zero())) → CReal::
     }
 }
 
-priv fn cinv_scale(k: ℕ) → Rat { Rat::of_nat(Succ(k) * Succ(k)) }
-
 priv theorem cinv_far(
     x: CReal, k, s: ℕ,
     low: (j: ℕ) → s <= j → Rat::inv_succ(k) <= x.at(j).abs(),
     i, j, m, n: ℕ,
     p: s <= i,
     q: s <= j,
-    u: m + Rat::abs_ceil(cinv_scale(k)).width() <= i,
-    v: n + Rat::abs_ceil(cinv_scale(k)).width() <= j,
+    u: m + Rat::abs_ceil(Rat::of_nat(Succ(k) * Succ(k))).width() <= i,
+    v: n + Rat::abs_ceil(Rat::of_nat(Succ(k) * Succ(k))).width() <= j,
 ): (x.at(i).recip() - x.at(j).recip()).abs() <= CReal::errsum(m, n) {
-    Rat::field.le_trans(Rat::dist_recip_le(x.at(i), x.at(j), k, k, low(i, p), low(j, q)), CReal::scaled_pair(cinv_scale(k), nonneg(Succ(k) * Succ(k) * 1), x.at(i), x.at(j), i, j, m, n, x.regular(i, j), u, v))
+    Rat::field.le_trans(Rat::dist_recip_le(x.at(i), x.at(j), k, k, low(i, p), low(j, q)), CReal::scaled_pair(Rat::of_nat(Succ(k) * Succ(k)), nonneg(Succ(k) * Succ(k) * 1), x.at(i), x.at(j), i, j, m, n, x.regular(i, j), u, v))
 }
 
 priv theorem cinv_shift(
@@ -289,21 +270,15 @@ priv theorem cinv_shift(
     far(m + c + s, n + c + s, m, n, le_add_r(m + c, s), le_add_r(n + c, s), le_add_l(m + c, s), le_add_l(n + c, s))
 }
 
-priv fn cinv_seq(a: ℕ → Rat, c, s, i: ℕ) → Rat { a(i + c + s).recip() }
-
-priv fn cinv_from_tail(
-    a: ℕ → Rat,
-    c, s: ℕ,
-    far: (i, j, m, n: ℕ) → s <= i → s <= j → m + c <= i → n + c <= j → (a(i).recip() - a(j).recip()).abs() <= CReal::errsum(m, n),
-) → CReal {
-    CReal::mk(cinv_seq(a, c, s), cinv_shift(a, c, s, far))
+priv theorem cinv_away_regular(x: CReal, w: CReal::Away(x), m, n: ℕ):
+    (x.at(m + Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width() + w.start).recip() - x.at(n + Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width() + w.start).recip()).abs() <= CReal::errsum(m, n)
+{
+    cinv_shift(x.at, Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width(), w.start, cinv_far(x, w.k, w.start, w.lower), m, n)
 }
 
-priv fn cinv_regular(x: CReal, k, s: ℕ, low: (j: ℕ) → s <= j → Rat::inv_succ(k) <= x.at(j).abs()) → CReal {
-    cinv_from_tail(x.at, Rat::abs_ceil(cinv_scale(k)).width(), s, cinv_far(x, k, s, low))
+fn CReal::inv_away(x: CReal, w: CReal::Away(x)) → CReal {
+    CReal::mk(λ i => x.at(i + Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width() + w.start).recip(), cinv_away_regular(x, w))
 }
-
-fn CReal::inv_away(x: CReal, w: CReal::Away(x)) → CReal { cinv_regular(x, w.k, w.start, w.lower) }
 
 fn CReal::inv(x: CReal, h: CReal::Apart(x, CReal::zero())) → CReal { x.inv_away(x.away_of_apart(h)) }
 
@@ -323,15 +298,15 @@ priv theorem cnext(n: ℕ): n <= Succ(n) { by omega }
 fn CReal::step(x: CReal) → CReal { x.resample(λ j => Succ(j), cnext) }
 
 // Regular families converge to a diagonal at one extra bit of precision.
-priv fn cdiag(a: ℕ → CReal, n: ℕ) → Rat { a(Succ(n)).at(Succ(n)) }
-
 priv theorem clim_regular(a: ℕ → CReal, h: CReal::Regular(a), m, n: ℕ):
-    (cdiag(a, m) - cdiag(a, n)).abs() <= CReal::errsum(m, n)
+    (a(Succ(m)).at(Succ(m)) - a(Succ(n)).at(Succ(n))).abs() <= CReal::errsum(m, n)
 {
     by linarith(h(Succ(m), Succ(n), Succ(m), Succ(n)), CReal::error_pair(m, n))
 }
 
-fn CReal::lim(a: ℕ → CReal, h: CReal::Regular(a)) → CReal { CReal::mk(cdiag(a), clim_regular(a, h)) }
+fn CReal::lim(a: ℕ → CReal, h: CReal::Regular(a)) → CReal {
+    CReal::mk(λ n => a(Succ(n)).at(Succ(n)), clim_regular(a, h))
+}
 
 // Dyadic square root enclosures from the rational library.
 priv theorem csqrt_rat_regular(q: Rat, m, n: ℕ):
@@ -345,8 +320,6 @@ fn CReal::sqrt_rat(q: Rat) → CReal { CReal::mk(λ n => Rat::root_floor(q, Succ
 // Halving the error in a root costs two bits of the radicand. Reserve
 // another half-step for the dyadic floor. This computes sqrt(|x|).
 priv fn csqrt_index(m: ℕ) → ℕ { Succ(m) + Succ(m) }
-
-priv fn csqrt_term(x: CReal, m: ℕ) → Rat { Rat::root_floor(x.at(csqrt_index(m)), Succ(m)) }
 
 priv theorem csqrt_budget(m, n: ℕ): CReal::errsum(m + m, n + n) <= CReal::errsum(m, n).square() {
     by linarith(Rat::inv_pow2_double(m), Rat::inv_pow2_double(n), Rat::sum_squares(Rat::inv_pow2(m), Rat::inv_pow2(n), Rat::inv_pow2_nonneg(m), Rat::inv_pow2_nonneg(n)))
@@ -364,27 +337,28 @@ priv theorem csqrt_below(a, b: Rat, m, n: ℕ, h: (a - b).abs() <= CReal::errsum
 
 priv theorem csqrt_bound(
     a, b: Rat, m, n: ℕ,
-    h: (a - b).abs() <= CReal::errsum(csqrt_index(m), csqrt_index(n)),
+    h: (a - b).abs() <= CReal::errsum(Succ(m) + Succ(m), Succ(n) + Succ(n)),
 ): Rat::root_floor(a, Succ(m)) <= Rat::root_floor(b, Succ(n)) + CReal::errsum(m, n) {
     by linarith(csqrt_below(a, b, Succ(m), Succ(n), h), CReal::error_pair(m, n))
 }
 
-priv theorem csqrt_close(
-    x, y: CReal,
-    h: CReal::BishopSame(x, y),
-    g: CReal::BishopSame(y, x),
-    m, n: ℕ,
-): (csqrt_term(x, m) - csqrt_term(y, n)).abs() <= CReal::errsum(m, n) {
-    let i := csqrt_index(m);
-    let j := csqrt_index(n);
-    Rat::dist_le_of_le_add(csqrt_term(x, m), csqrt_term(y, n), CReal::errsum(m, n), csqrt_bound(x.at(i), y.at(j), m, n, h(i, j)), by linarith(csqrt_bound(y.at(j), x.at(i), n, m, g(j, i))))
+priv theorem csqrt_close(x, y: CReal, h: CReal::BishopSame(x, y), g: CReal::BishopSame(y, x), m, n: ℕ):
+    (Rat::root_floor(x.at(Succ(m) + Succ(m)), Succ(m)) - Rat::root_floor(y.at(Succ(n) + Succ(n)), Succ(n))).abs() <= CReal::errsum(m, n)
+{
+    let i := Succ(m) + Succ(m);
+    let j := Succ(n) + Succ(n);
+    Rat::dist_le_of_le_add(Rat::root_floor(x.at(i), Succ(m)), Rat::root_floor(y.at(j), Succ(n)), CReal::errsum(m, n), csqrt_bound(x.at(i), y.at(j), m, n, h(i, j)), by linarith(csqrt_bound(y.at(j), x.at(i), n, m, g(j, i))))
 }
 
-priv theorem csqrt_regular(x: CReal, m, n: ℕ): (csqrt_term(x, m) - csqrt_term(x, n)).abs() <= CReal::errsum(m, n) {
+priv theorem csqrt_regular(x: CReal, m, n: ℕ):
+    (Rat::root_floor(x.at(Succ(m) + Succ(m)), Succ(m)) - Rat::root_floor(x.at(Succ(n) + Succ(n)), Succ(n))).abs() <= CReal::errsum(m, n)
+{
     csqrt_close(x, x, x.regular, x.regular, m, n)
 }
 
-fn CReal::sqrt(x: CReal) → CReal { CReal::mk(csqrt_term(x), csqrt_regular(x)) }
+fn CReal::sqrt(x: CReal) → CReal {
+    CReal::mk(λ m => Rat::root_floor(x.at(Succ(m) + Succ(m)), Succ(m)), csqrt_regular(x))
+}
 
 // ## Proximity calculus on regular sequences
 
@@ -938,7 +912,7 @@ namespace CReal {
     }
 
     priv theorem mul_inv_away_raw(x: CReal, w: Away(x), p: CProductData(x, x.inv_away(w))): Same(p.value, one()) {
-        let c := Rat::abs_ceil(cinv_scale(w.k)).width();
+        let c := Rat::abs_ceil(Rat::of_nat(Succ(w.k) * Succ(w.k))).width();
         let s := w.start;
         let y := x.inv_away(w);
         let f := λ (n: ℕ) => n + c + s;
