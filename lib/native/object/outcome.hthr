@@ -3,6 +3,7 @@
 import std::core;
 import std::core::loop::{ map_eq };
 import std::core::logic;
+import std::core::result::{ Ok, Err };
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
@@ -40,6 +41,7 @@ import self::write;
 import self::placed;
 import self::exported;
 import self::guarded;
+import self::header;
 
 namespace Native {
     // ## Why there is no code
@@ -252,5 +254,26 @@ namespace Native {
     // Nothing if `object` refuses the functions.
     fn file_outcome(all: Contents, es: List<Export>) → ℕ {
         answer(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), []))
+    }
+
+    fn header_error_bytes(err: Header::HeaderError) → List<u8> {
+        match err {
+            invalid_ident(name) => [as_byte(0), as_byte(1), ..name],
+            reserved_name(name) => [as_byte(0), as_byte(2), ..name],
+            libc_name(name) => [as_byte(0), as_byte(3), ..name],
+            duplicate_name(name) => [as_byte(0), as_byte(4), ..name],
+            param_mismatch(name) => [as_byte(0), as_byte(5), ..name],
+            ctor_mismatch(name) => [as_byte(0), as_byte(6), ..name],
+            return_too_wide(name, words, many) =>
+                [as_byte(0), as_byte(7), as_byte(if many { 1 } else { 0 }), ..Bytes::write_le(8)(words) ++ name],
+        }
+    }
+
+    // A one and the C99 header bytes, or a zero, error tag, and details if the header refuses the exports.
+    fn header_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Header::emit_contents_header(all, entries) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
     }
 }

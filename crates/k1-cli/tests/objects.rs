@@ -100,7 +100,7 @@ fn a_c_program_links_and_calls_proved_code() {
     let buffers = format!("{ROOT}/lib/native/examples/buffers.hthr");
     let said = at.ok(&["build", &buffers, "--export", "sum", "--export", "memchr", "--export", "memcmp", "--export", "lower_bound",
         "--obj", "found.o", "--header", "found.h", "--proof", "found.hthr"]);
-    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("The header isn't proved"), "{said}");
+    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("and the header matches the exports. C's semantics aren't proved"), "{said}");
 
     at.write("caller.c", CALLER);
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
@@ -131,6 +131,18 @@ fn a_c_program_links_and_calls_proved_code() {
     at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
+
+    // The proof also pins the C99 header bytes and proves structural validity against the exports.
+    assert!(proof.contains("theorem header_right:") && proof.contains("theorem header_valid:"), "{proof}");
+    let (h_start, h_end) = (proof.find("fn header →").unwrap(), proof.find("theorem header_right").unwrap());
+    let h_bytes: Vec<_> = proof[h_start..h_end].match_indices("\\x").map(|(i, _)| h_start + i + 2).collect();
+    let header_bytes: Vec<_> = h_bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
+    assert_eq!(header_bytes, fs::read(at.0.join("found.h")).unwrap());
+    let h_byte = h_bytes[0];
+    let flipped = u8::from_str_radix(&proof[h_byte..h_byte + 2], 16).unwrap() ^ 1;
+    at.write("wrong_header.hthr", &format!("{}{flipped:02x}{}", &proof[..h_byte], &proof[h_byte + 2..]));
+    let (good, said) = at.heather(&["check", "wrong_header.hthr"]);
+    assert!(!good && said.contains("theorem header_right: "), "{said}");
 }
 
 /// One function for each form that a header can have.
