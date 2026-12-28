@@ -590,16 +590,9 @@ struct Folder<D> {
     raw: D,
 }
 
-priv fn File::of<F>(opened: Result<F, Error>) → Result<File<F>, Error> {
-    match opened {
-        Ok(file) => Ok(File { raw: file }),
-        Err(why) => Err(why),
-    }
-}
-
 fn Folder::got<D, F>(self: &mut Folder<D>, answer: Result<F, Error> × D) → Result<File<F>, Error> {
     self.raw := answer.snd;
-    File::of(answer.fst)
+    answer.fst.map(λ file => File { raw: file })
 }
 
 fn Folder::open_raw<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File<F>, Error> {
@@ -734,7 +727,7 @@ theorem Folder::starts_empty<F: TakesPart, D: Renames<F>>(disk: Folder<D>, name:
     Fresh(Folder::draft(disk, name).fst)
 {
     let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
-    rw(Folder::draft, Folder::got, File::of);
+    rw(Folder::draft, Folder::got, Result::map);
     match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) {
         (made, _) => match made {
             Ok(_) => empty,
