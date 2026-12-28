@@ -70,8 +70,6 @@ namespace Open {
         empty: ∀ why: Error, p.trouble = Some(why) → p.used = 0,
     }
 
-    theorem not_none({ P: Sort }, { why: Error }, no: None = Some(why)): P { Option::none_ne_some(_, no, _) }
-
     // Which buffer it is.
     fn as_buffer<W>(p: Open<W>) → Buffered<W> {
         Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: p.trouble }
@@ -97,13 +95,6 @@ namespace Open {
         }
     }
 
-    theorem take_none(page: Text): page.take(0) = b"" {
-        match page {
-            [] => Refl(),
-            [_, .._] => Refl(),
-        }
-    }
-
     // The page is full with this byte, and goes out.
     theorem sends_same<W: Write>(
         inner: W, page, waiting: Text, c: u8,
@@ -123,7 +114,7 @@ namespace Open {
         };
         have full: ¬waiting.len() + [c].len() < Buffered::page := by omega;
         rw(Buffered::write_full(inner, waiting, [c], full), whole, drop_whole([c], _, fits));
-        have none := take_none(page);
+        have none := take_zero(page);
         have zero: (0: u64).to_nat() < 4096 := by omega;
         match W.write(inner, page.take(4096)) {
             (Err(why), after) =>
@@ -158,7 +149,7 @@ namespace Open {
             have short: waiting.len() + [c].len() < Buffered::page := by omega;
             have joined: page.take((p.used + 1).to_nat()) = waiting ++ [c] := { rw(next); grown };
             rw(Buffered::write_short(p.inner, waiting, [c], short));
-            ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => not_none(no))⟩
+            ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => Option::none_ne_some(_, no, _))⟩
         } else {
             have last: p.used.to_nat() + 1 = 4096 := by omega;
             rw(last) in grown;
@@ -327,7 +318,7 @@ namespace Open {
         rw(flush, Buffered::flush, Buffered::send, as_buffer, fine);
         match W.write(p.inner, p.page.take(p.used.to_nat())) {
             (answer, after) =>
-                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: answer.err() }, _, _, take_none(p.page)), Fits::mk(fits.long, zero, λ _ _ => Refl())⟩,
+                ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: answer.err() }, _, _, take_zero(p.page)), Fits::mk(fits.long, zero, λ _ _ => Refl())⟩,
         }
     }
 
@@ -338,7 +329,7 @@ namespace Open {
         broken: p.trouble = Some(why),
     ): Same(flush(p), Buffered::flush(p.as_buffer())) {
         have empty := fits.empty(why, broken);
-        have none: p.page.take(p.used.to_nat()) = b"" := { rw(empty); take_none(p.page) };
+        have none: p.page.take(p.used.to_nat()) = b"" := { rw(empty); take_zero(p.page) };
         rw(flush, Buffered::flush, Buffered::send, as_buffer, broken);
         ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: trouble }, _, _, broken).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, _, _, none)), fits⟩
     }
@@ -566,7 +557,7 @@ namespace Paged {
     theorem open_fits<W>(p: Paged<W>, long: 4106 <= p.room.len()): Open::Fits(p.open()) {
         have zero: (0: u64).to_nat() < 4096 := by omega;
         rw(open);
-        if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Open::not_none(no)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
+        if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Option::none_ne_some(_, no, _)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
     }
 
     // Which buffer it is.
@@ -592,7 +583,7 @@ namespace Paged {
         have empty := fits.empty(why, broken);
         have none: shut(p).room.take(p.used.to_nat()) = p.page.take(p.used.to_nat()) := {
             rw(empty);
-            Open::take_none(shut(p).room).trans(Open::take_none(p.page).symm)
+            take_zero(shut(p).room).trans(take_zero(p.page).symm)
         };
         map_eq(λ open => open.as_buffer(), _, _, open_troubled(p, fits.long, why, broken, empty)).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, _, _, none))
     }

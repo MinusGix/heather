@@ -17,7 +17,7 @@ namespace Access {
 
     fn join(f, g: Access) → Access { Access::mk(λ (x: ℕ) => f.at(x).join(g.at(x))) }
 
-    fn Same(f, g: Access) → Sort { ∀ x: ℕ, f.at(x).Same(g.at(x)) }
+    fn Same(f, g: Access) → Sort { ∀ x: ℕ, f.at(x) ≈ g.at(x) }
 
     instance Setoid<Access> {
         same := Same,
@@ -40,7 +40,7 @@ namespace Access {
     theorem frame_valid(
         t: SpanSet, P: Access → Sort, r: Access,
         ok: r.Valid(),
-        h: Sep<Access>(join, λ (f: Access) => f.Same(whole(t)), P, r),
+        h: Sep<Access>(join, λ (f: Access) => f ≈ whole(t), P, r),
     ): whole(t).join(h.right).Valid() {
         λ (x: ℕ) => {
             let a := h.left.at(x);
@@ -93,7 +93,7 @@ namespace Access {
         inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Access → Sort, r: Access,
         ok: r.Valid(),
-        h: Sep<Access>(join, λ (f: Access) => f.Same(whole(t)), P, r), Q: Memory<A, C> → Sort,
+        h: Sep<Access>(join, λ (f: Access) => f ≈ whole(t), P, r), Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, h.right, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
@@ -108,14 +108,6 @@ namespace Held {
     fn at(s: Span, q: Share) → Held { Access::mk(λ (x: ℕ) => Access::pick(SpanSet::of(s).has(x), q)) }
 
     fn own(s: Span) → Held { at(s, Share::whole()) }
-
-    fn join(f, g: Held) → Held { f.join(g) }
-
-    fn Same(f, g: Held) → Sort { f.Same(g) }
-
-    fn Valid(f: Held) → Sort { f.Valid() }
-
-    fn access(f: Held) → Access { f }
 
     theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) { Span::of_has(s, k).trans(h) }
 
@@ -157,7 +149,7 @@ namespace Held {
         pin: PathIn<A, V>(p, sp),
         P: Held → Sort, r: Held,
         ok: r.Valid(),
-        h: Sep<Held>(join, λ (g: Held) => g.Same(own(sp)), P, r), Q: List<A> → Sort,
+        h: Sep<Held>(Access::join, λ (g: Held) => g ≈ own(sp), P, r), Q: List<A> → Sort,
         local: h.right.Local(Q),
         xs: List<A>, v: V,
         holds: Q(xs),
@@ -210,10 +202,10 @@ namespace Held {
         f: Held,
         composed: own(s).join(f).Valid(),
         Q: Memory<A, C> → Sort,
-        local: Access::Local(space, top, nb, f.access(), Q),
+        local: Access::Local(space, top, nb, f, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        Access::store_keeps(space, top, nb, m, sp, a, cs, fits, SpanSet::of(s), λ y hin => singleton(s, y, inside(y, hin)), f.access(), composed, Q, local, holds)
+        Access::store_keeps(space, top, nb, m, sp, a, cs, fits, SpanSet::of(s), λ y hin => singleton(s, y, inside(y, hin)), f, composed, Q, local, holds)
     }
 }
 

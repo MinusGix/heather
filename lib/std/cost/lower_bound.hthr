@@ -14,7 +14,6 @@
 import self::growth;
 import self::log2;
 import self::rounds;
-import self::run;
 import std::algebra;
 import std::core;
 import std::core::loop;

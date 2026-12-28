@@ -21,7 +21,7 @@ inductive Answer<S>(block: S → ℕ → Option<List<u64>>, Took: S → ℕ → 
 //
 // `Took` and `Refused` are what a heap says about a yes and a no. Here nothing is said about
 // when it may refuse.
-record Heap<S> {
+struct Heap<S> {
     block: S → ℕ → Option<List<u64>>,
     Took: S → ℕ → S → Sort,
     Refused: S → ℕ → Sort,
@@ -48,7 +48,7 @@ inductive Heard<S>(h: Heap<S>, s0: S): List<Ask> → S → Sort {
 
 // When a heap refuses. `Little(s, log)` says that from `s` on there is too little for all that
 // `log` asks for. Then it may say no, and otherwise it doesn't.
-record Limit<S>(h: Heap<S>) {
+struct Limit<S>(h: Heap<S>) {
     Little: S → List<Ask> → Sort,
     refused: ∀ s0: S, ∀ log: List<Ask>, ∀ s: S, Heard(h, s0, log, s) → ∀ n: ℕ, h.Refused(s, n) → Little(s0, [Ask::took(n), ..log]),
     longer: ∀ s: S, ∀ log, more: List<Ask>, Little(s, log) → Little(s, more ++ log),

@@ -53,15 +53,19 @@ namespace Native {
         formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty, arguments(f.params)(0)))
     }
 
-    theorem at_most_itself({ m, n: ℕ }, h: n = m): m <= n { by omega }
-
     theorem arguments_fit(V: View, us: List<Ty>):
         ∀ v: Vals(us), ∀ n: ℕ, (∀ m: ℕ, V.args(m + n) = numbers(us)(v)(m)) → Fit(V, us)(arguments(us)(n), v)
     {
         match us {
             [] => λ _ _ _ => (),
             [_, .._] with (ih) =>
-                λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(cong_fn(λ (t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0)))), ih(v.snd, Succ(n), λ m => cong_fn(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m))))⟩,
+                λ v n h => ⟨
+                    only_most_holds(_, _, λ t is => {
+                        have eq := cong_fn(λ (t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0));
+                        by omega
+                    }),
+                    ih(v.snd, Succ(n), λ m => cong_fn(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m)))),
+                ⟩,
         }
     }
 

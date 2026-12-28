@@ -570,26 +570,4 @@ namespace Stored {
             cong_fn(bytes.put_window(at), exact_be_bytes(k, bytes.drop(at).take(k), size)).trans(cong_fn(λ (n: ℕ) => bytes.put_window(at, bytes.drop(at).take(n)), window_width(at, k).symm).trans(put_window_window(bytes, at, at + k)));
         cong_fn(λ (u: [BitVec(8); k]) => bytes.put_window(at, u.value), BitVec::bytes_be_of_bytes_be(k, w)).trans(put_changed(bytes, at, v.value, r, f, ok, room).trans(cong_fn(λ (bs: List<BitVec(8)>) => bs.update(at + r, f), restore)))
     }
-
-    // Specialize the law at the type level so checking its signature
-    // does not evaluate a 32-bit read from a symbolic buffer.
-    fn replace_be_byte(k: ℕ, bytes: List<BitVec(8)>, at, r: ℕ, b: BitVec(8)) → List<BitVec(8)> {
-        be_bytes(k).put(bytes, at, BitVec::with_byte_be(k, be_bytes(k).get(bytes, at), r, b))
-    }
-
-    theorem replace_be_byte_eq(
-        k: ℕ, bytes: List<BitVec(8)>, at, r: ℕ, b: BitVec(8),
-        below: r < k,
-        fits: at + k <= bytes.len(),
-    ): replace_be_byte(k, bytes, at, r, b) = bytes.update(at + r, λ (x: BitVec(8)) => b) {
-        be_put_with_byte(k, bytes, at, r, b, below, fits)
-    }
-
-    theorem u32_be_put_with_byte(
-        bytes: List<BitVec(8)>, at, r: ℕ, b: BitVec(8),
-        below: r < 4,
-        fits: at + 4 <= bytes.len(),
-    ): replace_be_byte(4, bytes, at, r, b) = bytes.update(at + r, λ (x: BitVec(8)) => b) {
-        replace_be_byte_eq(4, bytes, at, r, b, below, fits)
-    }
 }

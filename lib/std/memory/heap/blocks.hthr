@@ -1,5 +1,6 @@
 // What is in use in a heap, without its words: for each address, the size that was asked
 // for if a block begins there.
+import std::core::option_result;
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -11,18 +12,11 @@ fn Blocks → Type { ℕ → Option<u64> }
 
 fn kind_of(n: u64) → ℕ { class_of(n).to_nat() }
 
-fn or_else<A>(o, rest: Option<A>) → Option<A> {
-    match o {
-        None => rest,
-        Some(a) => Some(a),
-    }
-}
-
 // The last of `n` that is there.
 fn some_of<A>(n: ℕ, f: ℕ → Option<A>) → Option<A> {
     match n {
         0 => None,
-        m + 1 with (rest) => or_else(f(m), rest),
+        m + 1 with (rest) => f(m).or(rest),
     }
 }
 

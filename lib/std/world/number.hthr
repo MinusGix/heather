@@ -1,9 +1,7 @@
 // The number that somebody types.
 import self::text;
-import self::lines;
 import std::data::bitvec::byte;
 import std::text::decimal;
-import std::data::list::mem;
 import std::tactic::ground;
 
 // A line without its end.
@@ -20,11 +18,11 @@ fn number(line: Text) → Option<ℕ> {
     if ! digits.is_nil() && digits.all(BitVec::is_digit) { Some(decimal_value(digits)) } else { None }
 }
 
-theorem number_seven: number(b"7\n") = Some(7) { Refl() }
+priv theorem number_seven: number(b"7\n") = Some(7) { Refl() }
 
-theorem number_maybe: number(b"seven\n") = None { Refl() }
+priv theorem number_maybe: number(b"seven\n") = None { Refl() }
 
-theorem number_empty: number(b"\n") = None { Refl() }
+priv theorem number_empty: number(b"\n") = None { Refl() }
 
 theorem before_newline_digits(ds: Text, all: ds.all(BitVec::is_digit)): before_newline(ds ++ b"\n") = ds {
     match ds {

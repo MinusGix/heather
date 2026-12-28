@@ -6,7 +6,7 @@
 //     m.get(3)             // Some(31)
 //     m.remove(3)          // Some(31)
 //
-// It means the finite map `m.map()`, and `map_insert`, `map_remove`, `get_map` and
+// It means the finite map `m.to_map()`, and `map_insert`, `map_remove`, `get_map` and
 // `map_new` say what each operation does with it.
 //
 // Its size follows from the number of entries: it is the smallest one of 3, 6, 12, 24, …
@@ -136,8 +136,6 @@ namespace HashMap<K: Hash + Compare, V> {
     fn new → HashMap<K, V> {
         HashMap { level: 0, table: Table::new(Level::some_home(0)), tight: Squash::mk(Tight::first(_)) }
     }
-
-    fn empty → HashMap<K, V> { new }
 
     fn size(self: HashMap<K, V>) → ℕ { self.table.count }
 

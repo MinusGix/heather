@@ -422,7 +422,7 @@ namespace Shelves<L, count: u64, last: u64> {
         }
     }
 
-    fn at_word(s: Shelves<L, count, last>, x: ℕ) → Option<Spot> { spot_at(count.to_nat(), last.to_nat(), x) }
+    fn at_word(s: Shelves<L, count, last>, x: ℕ) → Option<Spot> { Spot::at(count.to_nat(), last.to_nat(), x) }
 
     fn seen(s: Shelves<L, count, last>) → Places {
         Places::mk(512 * count.to_nat(), λ x => s.held_by(s.at_word(x)), λ x => s.words_by(s.at_word(x)), in_places(count.to_nat(), last.to_nat(), number_at(s.held)))
@@ -432,16 +432,16 @@ namespace Shelves<L, count: u64, last: u64> {
         s: Shelves<L, count, last>, t: Spot,
         there: t.There(count.to_nat(), last.to_nat()),
     ): s.seen().held(t.word(count.to_nat())) = number_at(s.held, t.index(count.to_nat())) {
-        have eq: s.held_by(spot_at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = number_at(s.held, t.index(count.to_nat())) :=
-            by rw(spot_at_is(t, there));
+        have eq: s.held_by(Spot::at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = number_at(s.held, t.index(count.to_nat())) :=
+            by rw(Spot::at_is(t, there));
         eq
     }
 
     theorem words_here(s: Shelves<L, count, last>, t: Spot, there: t.There(count.to_nat(), last.to_nat())):
         s.seen().words(t.word(count.to_nat())) = s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat())))
     {
-        have eq: s.words_by(spot_at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat()))) :=
-            by rw(spot_at_is(t, there));
+        have eq: s.words_by(Spot::at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat()))) :=
+            by rw(Spot::at_is(t, there));
         eq
     }
 
@@ -453,7 +453,7 @@ namespace Shelves<L, count: u64, last: u64> {
             None => { rw(Shelves::seen, is, Shelves::held_by) in held; match (by omega: False) {} },
             Some(t) => {
                 rw(Shelves::seen, is, Shelves::held_by) in held;
-                have ⟨there, word⟩ := spot_at_some(is);
+                have ⟨there, word⟩ := Spot::at_some(is);
                 ⟨t, there, word, held⟩
             },
         }
@@ -507,11 +507,11 @@ namespace Shelves<L, count: u64, last: u64> {
         Besides {
             begin: Refl(),
             held: λ x not => {
-                have eq: after.held_by(spot_at(count.to_nat(), last.to_nat(), x)) = s.held_by(spot_at(count.to_nat(), last.to_nat(), x)) := match is: spot_at(count.to_nat(), last.to_nat(), x) {
+                have eq: after.held_by(Spot::at(count.to_nat(), last.to_nat(), x)) = s.held_by(Spot::at(count.to_nat(), last.to_nat(), x)) := match is: Spot::at(count.to_nat(), last.to_nat(), x) {
                     None => Refl(),
                     Some(u) => {
                         have pair: u.There(count.to_nat(), last.to_nat()) ∧ x = u.word(count.to_nat()) :=
-                            spot_at_some(is);
+                            Spot::at_some(is);
                         have ⟨at, word⟩ := pair;
                         table(u, at, λ same => not(by rw(word, same)))
                     },
@@ -519,11 +519,11 @@ namespace Shelves<L, count: u64, last: u64> {
                 eq
             },
             words: λ x not => {
-                have eq: after.words_by(spot_at(count.to_nat(), last.to_nat(), x)) = s.words_by(spot_at(count.to_nat(), last.to_nat(), x)) := match is: spot_at(count.to_nat(), last.to_nat(), x) {
+                have eq: after.words_by(Spot::at(count.to_nat(), last.to_nat(), x)) = s.words_by(Spot::at(count.to_nat(), last.to_nat(), x)) := match is: Spot::at(count.to_nat(), last.to_nat(), x) {
                     None => Refl(),
                     Some(u) => {
                         have pair: u.There(count.to_nat(), last.to_nat()) ∧ x = u.word(count.to_nat()) :=
-                            spot_at_some(is);
+                            Spot::at_some(is);
                         have ⟨at, word⟩ := pair;
                         have other: ¬(u = t) := λ same => not(by rw(word, same));
                         have few := s.not_more(u, at);
@@ -982,7 +982,7 @@ namespace Shelves<L, count: u64, last: u64> {
                 Wrote::mk(SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()), take_zero(_))
             },
             Some(t) => {
-                have pair: t.There(n, last.to_nat()) ∧ b = t.word(n) := spot_at_some(is);
+                have pair: t.There(n, last.to_nat()) ∧ b = t.word(n) := Spot::at_some(is);
                 have ⟨there, word⟩ := pair;
                 have inside := s.in_words(t, there);
                 have few := s.not_more(t, there);
@@ -1023,14 +1023,14 @@ instance<L: PageCalls>({ count, last: u64 }) Moves<Shelves<L, count, last>> {
     long := λ s x => {
         have at: (∀ o: Option<Spot>, s.at_word(x) = o → s.words_by(o).len() = 512 * s.held_by(o)) := λ o => match o {
             None => λ _ => by omega,
-            Some(t) => λ is => List::len_part(s.words, _, _, s.in_words(t, spot_at_some(is).left)),
+            Some(t) => λ is => List::len_part(s.words, _, _, s.in_words(t, Spot::at_some(is).left)),
         };
         at(_, Refl())
     },
     part := λ s x => {
         have at: (∀ o: Option<Spot>, s.at_word(x) = o → s.held_by(o) <= s.seen().all) := λ o => match o {
             None => λ _ => by omega,
-            Some(t) => λ is => in_places_part(_, _, number_at(s.held), t, spot_at_some(is).left),
+            Some(t) => λ is => in_places_part(_, _, number_at(s.held), t, Spot::at_some(is).left),
         };
         at(_, Refl())
     },

@@ -337,52 +337,54 @@ theorem pick_is<A>(f: ℕ → Option<A>, a: A, i: ℕ, is: f(i) = Some(a)):
     }
 }
 
-fn spot_if(n, x: ℕ, s: Spot) → Option<Spot> { if same(x, s.word(n)) { Some(s) } else { None } }
+namespace Spot {
+    fn if_here(n, x: ℕ, s: Spot) → Option<Spot> { if x = s.word(n) { Some(s) } else { None } }
 
-fn spot_in(n, x, j: ℕ) → Option<Spot> { pick(row_has(n, j), λ i => spot_if(n, x, Spot::mk(j, i))) }
+    fn pick_row(n, x, j: ℕ) → Option<Spot> { pick(row_has(n, j), λ i => if_here(n, x, Spot::mk(j, i))) }
 
-fn spot_at(n, last, x: ℕ) → Option<Spot> { pick(Succ(last), λ j => spot_in(n, x, j)) }
+    fn at(n, last, x: ℕ) → Option<Spot> { pick(Succ(last), λ j => pick_row(n, x, j)) }
 
-theorem spot_if_here(n, x: ℕ, s: Spot, is: x = s.word(n)): spot_if(n, x, s) = Some(s) {
-    by rw(spot_if, is, same_self(_))
-}
-
-theorem spot_if_some(n, x: ℕ, s, t: Spot, found: spot_if(n, x, s) = Some(t)): s = t ∧ x = s.word(n) {
-    if is: x = s.word(n) {
-        rw(spot_if_here(n, x, s, is)) in found;
-        ⟨Option::some_inj(_, _, found), is⟩
-    } else {
-        rw(spot_if, not_true(_, λ e => is(same_sound(_, _, e)))) in found;
-        none_or_some(found)
+    theorem if_here_eq(n, x: ℕ, s: Spot, is: x = s.word(n)): if_here(n, x, s) = Some(s) {
+        rw(if_here);
+        if h: x = s.word(n) { Refl() } else { false_elim(h(is)) }
     }
-}
 
-theorem spot_at_some(
-    { n, last, x: ℕ }, { s: Spot },
-    found: spot_at(n, last, x) = Some(s),
-): s.There(n, last) ∧ x = s.word(n) {
-    have ⟨j, size, row⟩ := pick_some(λ j => spot_in(n, x, j), s, Succ(last), found);
-    have ⟨i, number, here⟩ := pick_some(λ i => spot_if(n, x, Spot::mk(j, i)), s, _, row);
-    have ⟨is, word⟩ := spot_if_some(n, x, _, s, here);
-    rw(-is);
-    ⟨⟨by omega, number⟩, word⟩
-}
+    theorem if_here_some(n, x: ℕ, s, t: Spot, found: if_here(n, x, s) = Some(t)): s = t ∧ x = s.word(n) {
+        rw(if_here) in found;
+        if is: x = s.word(n) {
+            ⟨Option::some_inj(_, _, found), is⟩
+        } else {
+            none_or_some(found)
+        }
+    }
 
-theorem spot_at_is(s: Spot, { n, last: ℕ }, there: s.There(n, last)): spot_at(n, last, s.word(n)) = Some(s) {
-    let x := s.word(n);
-    have only: (∀ j: ℕ, ∀ t: Spot, j < Succ(last) → spot_in(n, x, j) = Some(t) → t = s) := λ j t size row => {
-        have ⟨i, number, here⟩ := pick_some(λ i => spot_if(n, x, Spot::mk(j, i)), t, _, row);
-        have ⟨is, word⟩ := spot_if_some(n, x, _, t, here);
+    theorem at_some(
+        { n, last, x: ℕ }, { s: Spot },
+        found: at(n, last, x) = Some(s),
+    ): s.There(n, last) ∧ x = s.word(n) {
+        have ⟨j, size, row⟩ := pick_some(λ j => pick_row(n, x, j), s, Succ(last), found);
+        have ⟨i, number, here⟩ := pick_some(λ i => if_here(n, x, Spot::mk(j, i)), s, _, row);
+        have ⟨is, word⟩ := if_here_some(n, x, _, s, here);
         rw(-is);
-        s.same_word(Spot::mk(j, i), there, ⟨by omega, number⟩, word)
-    };
-    have ⟨size, number⟩ := there;
-    have row: spot_in(n, x, s.size) = Some(s) := pick_is(λ i => spot_if(n, x, Spot::mk(s.size, i)), s, s.number, spot_if_here(n, x, s, Refl()), _, number, λ i t low here => {
-        have ⟨is, word⟩ := spot_if_some(n, x, _, t, here);
-        rw(-is);
-        s.same_word(Spot::mk(s.size, i), there, ⟨size, low⟩, word)
-    });
-    pick_is(λ j => spot_in(n, x, j), s, s.size, row, _, by omega, only)
+        ⟨⟨by omega, number⟩, word⟩
+    }
+
+    theorem at_is(s: Spot, { n, last: ℕ }, there: s.There(n, last)): at(n, last, s.word(n)) = Some(s) {
+        let x := s.word(n);
+        have only: (∀ j: ℕ, ∀ t: Spot, j < Succ(last) → pick_row(n, x, j) = Some(t) → t = s) := λ j t size row => {
+            have ⟨i, number, here⟩ := pick_some(λ i => if_here(n, x, Spot::mk(j, i)), t, _, row);
+            have ⟨is, word⟩ := if_here_some(n, x, _, t, here);
+            rw(-is);
+            s.same_word(Spot::mk(j, i), there, ⟨by omega, number⟩, word)
+        };
+        have ⟨size, number⟩ := there;
+        have row: pick_row(n, x, s.size) = Some(s) := pick_is(λ i => if_here(n, x, Spot::mk(s.size, i)), s, s.number, if_here_eq(n, x, s, Refl()), _, number, λ i t low here => {
+            have ⟨is, word⟩ := if_here_some(n, x, _, t, here);
+            rw(-is);
+            s.same_word(Spot::mk(s.size, i), there, ⟨size, low⟩, word)
+        });
+        pick_is(λ j => pick_row(n, x, j), s, s.size, row, _, by omega, only)
+    }
 }
 
 // # All places together

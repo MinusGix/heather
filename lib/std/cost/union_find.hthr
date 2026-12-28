@@ -1,8 +1,8 @@
 // Union-find: `find` climbs at most `log₂ n` steps.
 //
 // A union-find keeps a set of trees. Every element knows its parent, and an
-// element that is its own parent is the root of its tree. `uf_find(s, i)` climbs
-// from `i` to the root. `uf_union(s, a, b)` hangs one root below the other: the
+// element that is its own parent is the root of its tree. `UnionFind::find(s, i)` climbs
+// from `i` to the root. `UnionFind::union(s, a, b)` hangs one root below the other: the
 // one with the smaller rank below the one with the larger. If the ranks are the
 // same, the root that stays gets a rank one higher.
 //
@@ -28,7 +28,7 @@
 //    `2 ^ r + 2 ^ r` elements.
 // 3. So `2 ^ steps <= n`.
 //
-// `uf_union` also shortens the paths that it climbs: it hangs every element that
+// `UnionFind::union` also shortens the paths that it climbs: it hangs every element that
 // it met right below the root. That moves elements inside of one tree. The ranks
 // and the roots stay, and so the three points stay true. (With the shorter paths a
 // long sequence of calls needs far fewer steps still. That isn't proved here.)
@@ -43,7 +43,7 @@ import std::data::uf::union_find;
 import std::tactic::ground;
 
 namespace UnionFind {
-    // How often `uf_walk` goes on to a parent. It is the same recursion. The two
+    // How often `UnionFind::walk` goes on to a parent. It is the same recursion. The two
     // theorems `walk_next` and `walk_enough` say that these are the steps of the walk.
     fn walk_steps(budget: ℕ, parents: List<ℕ>, i: ℕ) → ℕ {
         match budget generalizing (i) {

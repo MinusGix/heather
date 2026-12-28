@@ -203,29 +203,29 @@ namespace File {
     }
 }
 
-fn Asked<F>(sent: F → Text, t: Text, file: F, got: Result<u64, Error> × F) → Sort {
+fn File::Asked<F>(sent: F → Text, t: Text, file: F, got: Result<u64, Error> × F) → Sort {
     match got {
         (Ok(n), after) => sent(after) = sent(file) ++ t.take(n.to_nat()),
         (Err(_), after) => sent(after) = sent(file),
     }
 }
 
-theorem asked_later<F>(
+priv theorem asked_later<F>(
     { sent: F → Text }, { t: Text }, { before, file: F },
     same: sent(file) = sent(before),
     got: Result<u64, Error> × F,
-    asked: Asked(sent, t, file, got),
-): Asked(sent, t, before, got) {
+    asked: File::Asked(sent, t, file, got),
+): File::Asked(sent, t, before, got) {
     match got {
         (Ok(_), _) => by ground(asked, same),
         (Err(_), _) => by ground(asked, same),
     }
 }
 
-theorem asks_once<F>(
+priv theorem asks_once<F>(
     { sent: F → Text }, { file: F }, { t: Text }, got: Answer<u64> × F,
     took: Took(sent, file, t, got),
-): Insist(Asked(sent, t), file, got) {
+): Insist(File::Asked(sent, t), file, got) {
     match got {
         (Answer::did(_), _) => took,
         (Answer::interrupted, _) => λ last asked => asked_later(took, last, asked),
@@ -233,9 +233,9 @@ theorem asks_once<F>(
     }
 }
 
-theorem File::sends_some<F: TakesPart>(file: F, t: Text): Asked(F.sent, t, file, File::send_some(file, t)) {
+theorem File::sends_some<F: TakesPart>(file: F, t: Text): File::Asked(F.sent, t, file, File::send_some(file, t)) {
     rw(File::send_some);
-    insist_rule(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), Asked(F.sent, t), λ file => asks_once(F.send(file, t), F.took(file, t)), file)
+    insist_rule(F.signals, λ file => F.send(file, t), λ file => F.less(file, t), File::Asked(F.sent, t), λ file => asks_once(F.send(file, t), F.took(file, t)), file)
 }
 
 theorem File::sends_all<F: TakesPart>(t: Text, file: F):
@@ -590,7 +590,7 @@ struct Folder<D> {
     raw: D,
 }
 
-fn File::of<F>(opened: Result<F, Error>) → Result<File<F>, Error> {
+priv fn File::of<F>(opened: Result<F, Error>) → Result<File<F>, Error> {
     match opened {
         Ok(file) => Ok(File { raw: file }),
         Err(why) => Err(why),

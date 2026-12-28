@@ -271,6 +271,13 @@ theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
     }
 }
 
+theorem Option::or_assoc<A>(a, b, c: Option<A>): a.or(b).or(c) = a.or(b.or(c)) {
+    match a {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
 theorem Option::zip_none_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }):
     Option::zip(oa, ob) = None ↔ oa = None ∨ ob = None
 {

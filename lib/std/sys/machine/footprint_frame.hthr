@@ -44,7 +44,7 @@ namespace Footprint {
     theorem frame_valid(
         t: SpanSet, P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(join, λ (f: Footprint) => f.Same(own(t)), P, r),
+        h: Sep<Footprint>(join, λ (f: Footprint) => f ≈ own(t), P, r),
     ): own(t).join(h.right).Valid() {
         λ (x: ℕ) => {
             let e := h.holds_l(x);
@@ -117,7 +117,7 @@ namespace Footprint {
         inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(join, λ (f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
+        h: Sep<Footprint>(join, λ (f: Footprint) => f ≈ own(t), P, r), Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, h.right.spans, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {

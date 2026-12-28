@@ -6,13 +6,7 @@ import std::text::string;
 import self::stored;
 
 namespace WordRepr {
-    fn word<T>({ w: ℕ }, r: WordRepr<T>(w), x: T) → BitVec(w) { r.encode(x) }
-
-    fn value<T>({ w: ℕ }, r: WordRepr<T>(w), b: BitVec(w)) → T { r.decode(b) }
-
-    fn RoundTrips<T>({ w: ℕ }, r: WordRepr<T>(w)) → Sort { (x: T) → r.value(r.word(x)) = x }
-
-    theorem round_trips<T>({ w: ℕ }, r: WordRepr<T>(w)): r.RoundTrips() { r.roundtrip }
+    fn RoundTrips<T>({ w: ℕ }, r: WordRepr<T>(w)) → Sort { (x: T) → r.decode(r.encode(x)) = x }
 
     fn Exact<T>({ w: ℕ }, r: WordRepr<T>(w)) → Sort { (b: BitVec(w)) → r.encode(r.decode(b)) = b }
 
@@ -43,19 +37,11 @@ namespace WordRepr {
 }
 
 namespace PackedRepr {
-    fn word<T>({ w: ℕ }, p: PackedRepr<T>(w), x: T) → BitVec(w) { p.encode(x) }
-
-    fn value<T>({ w: ℕ }, p: PackedRepr<T>(w), b: BitVec(w), ok: Squash(p.inv(b))) → T { p.abs(b, ok) }
-
     fn RoundTrips<T>({ w: ℕ }, p: PackedRepr<T>(w)) → Sort {
-        (x: T) → p.value(p.word(x), Squash::mk(p.encode_ok(x))) = x
+        (x: T) → p.abs(p.encode(x), Squash::mk(p.encode_ok(x))) = x
     }
 
-    theorem round_trips<T>({ w: ℕ }, p: PackedRepr<T>(w)): p.RoundTrips() { p.roundtrip }
-
-    fn Decision(P: Sort) → Sort { P ∨ ¬P }
-
-    fn decode_with<T>({ w: ℕ }, p: PackedRepr<T>(w), fallback: T, b: BitVec(w), d: Decision(p.inv(b))) → T {
+    fn decode_with<T>({ w: ℕ }, p: PackedRepr<T>(w), fallback: T, b: BitVec(w), d: p.inv(b) ∨ ¬p.inv(b)) → T {
         match d {
             Inl(ok) => p.abs(b, Squash::mk(ok)),
             Inr(_) => fallback,
@@ -69,7 +55,7 @@ namespace PackedRepr {
     }
 
     theorem decode_with_encode<T>(
-        { w: ℕ }, p: PackedRepr<T>(w), fallback, x: T, d: Decision(p.inv(p.encode(x))),
+        { w: ℕ }, p: PackedRepr<T>(w), fallback, x: T, d: p.inv(p.encode(x)) ∨ ¬p.inv(p.encode(x)),
     ): p.decode_with(fallback, p.encode(x), d) = x {
         match d {
             Inl(ok) => abs_encode(p, x, Squash::mk(ok)),
@@ -80,7 +66,7 @@ namespace PackedRepr {
     fn decode<T>(
         { w: ℕ },
         p: PackedRepr<T>(w),
-        dec: (b: BitVec(w)) → Decision(p.inv(b)),
+        dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b),
         fallback: T,
         b: BitVec(w),
     ) → T {
@@ -88,7 +74,7 @@ namespace PackedRepr {
     }
 
     theorem decode_encode<T>(
-        { w: ℕ }, p: PackedRepr<T>(w), dec: (b: BitVec(w)) → Decision(p.inv(b)), fallback, x: T,
+        { w: ℕ }, p: PackedRepr<T>(w), dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b), fallback, x: T,
     ): p.decode(dec, fallback, p.encode(x)) = x {
         decode_with_encode(p, fallback, x, dec(p.encode(x)))
     }
@@ -96,7 +82,7 @@ namespace PackedRepr {
     fn to_word<T>(
         { w: ℕ },
         p: PackedRepr<T>(w),
-        dec: (b: BitVec(w)) → Decision(p.inv(b)),
+        dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b),
         fallback: T,
     ) → WordRepr<T>(w) {
         WordRepr::mk(p.encode, λ (b: BitVec(w)) => p.decode(dec, fallback, b), λ x => decode_encode(p, dec, fallback, x))
@@ -110,7 +96,7 @@ namespace PackedRepr {
         p: PackedRepr<T>(w),
         niche, b: BitVec(w),
         ok: Squash(p.Niche(niche, b)),
-        d: Decision((b = niche)),
+        d: (b = niche) ∨ ¬(b = niche),
     ) → Option<T> {
         match d {
             Inl(_) => None,
@@ -139,7 +125,7 @@ namespace PackedRepr {
 
     theorem niche_abs_none<T>(
         { w: ℕ }, p: PackedRepr<T>(w), niche: BitVec(w), ok: Squash(p.Niche(niche, niche)),
-        d: Decision((niche = niche)),
+        d: (niche = niche) ∨ ¬(niche = niche),
     ): p.niche_abs(niche, niche, ok, d) = None {
         match d {
             Inl(_) => Refl(),
@@ -150,7 +136,7 @@ namespace PackedRepr {
     theorem niche_abs_some<T>(
         { w: ℕ }, p: PackedRepr<T>(w), niche: BitVec(w),
         outside: ¬p.inv(niche),
-        x: T, ok: Squash(p.Niche(niche, p.encode(x))), d: Decision(p.encode(x) = niche),
+        x: T, ok: Squash(p.Niche(niche, p.encode(x))), d: (p.encode(x) = niche) ∨ ¬(p.encode(x) = niche),
     ): p.niche_abs(niche, p.encode(x), ok, d) = Some(x) {
         match d {
             Inl(at) => false_elim(outside(J(λ (b: BitVec(w), e: p.encode(x) = b) => p.inv(b), p.encode_ok(x), at))),
@@ -184,9 +170,9 @@ namespace PackedRepr {
         { w: ℕ },
         p: PackedRepr<T>(w),
         niche: BitVec(w),
-        dec: (b: BitVec(w)) → Decision(p.inv(b)),
+        dec: (b: BitVec(w)) → p.inv(b) ∨ ¬p.inv(b),
         b: BitVec(w),
-    ) → Decision(p.Niche(niche, b)) {
+    ) → p.Niche(niche, b) ∨ ¬p.Niche(niche, b) {
         match b.eq_bit_dec(niche) {
             Inl(at) => Inl(Inl(at)),
             Inr(apart) => match dec(b) {

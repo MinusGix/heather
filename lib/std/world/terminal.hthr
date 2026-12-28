@@ -55,8 +55,6 @@ inductive Asked<T>(left: T → ℕ, terminal: T) {
     failed(why: Error, after: T),
 }
 
-theorem asked_less(a, b, c: ℕ, less: a < b, quiet: b <= c): a < c { by omega }
-
 fn Asked::of<T>(
     left: T → ℕ,
     terminal, shown: T,
@@ -65,7 +63,7 @@ fn Asked::of<T>(
 ) → Line::Less(left, shown, got) → Asked<T>(left, terminal) {
     match got {
         (Ok(line), after) => match line {
-            Some(line) => λ less => Asked::typed(line, after, asked_less(_, _, _, less, quiet)),
+            Some(line) => λ less => Asked::typed(line, after, lt_of_lt_of_le(_, _, _, less, quiet)),
             None => λ _ => Asked::gone(after),
         },
         (Err(why), after) => λ _ => Asked::failed(why, after),
@@ -264,7 +262,7 @@ theorem ask_less<T: Terminal>(terminal: T, question: Text): Line::Less(T.left, t
                 (Err(_), _) => (),
                 (Ok(line), after) => match line {
                     None => (),
-                    Some(_) => asked_less(_, _, _, less, quiet),
+                    Some(_) => lt_of_lt_of_le(_, _, _, less, quiet),
                 },
             };
             it
@@ -382,7 +380,7 @@ namespace Someone {
     }
 
     fn sees(self: Someone, question: Text) → Bool {
-        self.screen.drop(index_sub(self.screen.len(), question.len())) = question
+        self.screen.drop(self.screen.len() - question.len()) = question
     }
 
     fn line(self: &mut Someone) → Result<Option<Text>, Error> {

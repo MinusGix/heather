@@ -58,10 +58,6 @@ struct Part<A, B>(whole: Stored<A>) {
     frames: (bytes, changed: List<BitVec(8)>) → (at: ℕ) → changed.window(at, at + offset) = bytes.window(at, at + offset) → changed.window(at + offset + codec.layout.size, at + whole.layout.size) = bytes.window(at + offset + codec.layout.size, at + whole.layout.size) → whole.get(changed, at) = with (whole.get(bytes, at), codec.get(changed, at + offset)),
 }
 
-fn Part::place<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → ℕ { p.offset }
-
-fn Part::stores<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → Stored<B> { p.codec }
-
 fn Part::all<A>(s: Stored<A>) → Part<A, A>(s) {
     Part::mk(0, s, λ a => a, λ _ a => a, le_refl(s.layout.size), λ bytes at => cong_fn(s.get(bytes), plus_zero_right(at)), λ bytes changed at before after => cong_fn(s.get(changed), plus_zero_right(at)))
 }

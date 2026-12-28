@@ -84,7 +84,7 @@ theorem ends_well<E: Write>(
 }
 
 // What `main` wrote into the buffer if it says `status`, and whether that is out when the program ends.
-fn Program::gives<R: Fetch, W: Write, E: Write, X: Type>(
+fn Program::Gives<R: Fetch, W: Write, E: Write, X: Type>(
     program: Program<Input<R>, Buffered<W>, E, X>,
     status: u8,
     input: R,
@@ -103,14 +103,14 @@ theorem status_says<R: Fetch, W: Write, E: Write, X: Type>(
     program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 },
     { t: Text },
     fine: status != program.failed,
-    gives: program.gives(status, input, out, errors, others, t),
+    gives: program.Gives(status, input, out, errors, others, t),
 ): {
     let was := out;
     let said := program.main(Input::new(input), Buffered::new(out), errors, others).fst;
     let ended := run(program, name, input, &mut out, &mut errors, &mut others);
     ended = status → said = Ok(status) ∧ Given(was, t, out, Ok(()))
 } {
-    rw(Program::gives) in gives;
+    rw(Program::Gives) in gives;
     rw(run);
     match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (said, (from, (writes, (errors, others)))) => {
@@ -134,11 +134,11 @@ theorem status_is<R: Fetch, W: Write, E: Write, X: Type>(
     program: Program<Input<R>, Buffered<W>, E, X>, name: Text, input: R, out: W, errors: E, others: X, { status: u8 },
     { t: Text },
     fine: status != program.failed,
-    gives: program.gives(status, input, out, errors, others, t),
+    gives: program.Gives(status, input, out, errors, others, t),
     said: program.main(Input::new(input), Buffered::new(out), errors, others).fst = Ok(status),
     room: Takes(out, t),
 ): run(program, name, input, out, errors, others).fst = status {
-    rw(Program::gives) in gives;
+    rw(Program::Gives) in gives;
     rw(run);
     match program.main(Input::new(input), Buffered::new(out), errors, others) {
         (_, (from, (writes, (errors, others)))) => {

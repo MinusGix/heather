@@ -46,6 +46,7 @@ import std::algebra;
 import std::algebra::field;
 import std::num;
 import std::num::facts;
+import std::number::division;
 
 // Sizes
 // -----
@@ -55,12 +56,6 @@ import std::num::facts;
 // `b = 2` that is so for `k = log2(n) + 1`, by `lt_two_pow_log2`.
 
 namespace Nat {
-    theorem mul_div_le(n, b: ℕ): b * (n / b) <= n {
-        let parts := div_mul_add_mod(n, b);
-        let turn := mul_comm(b, n / b);
-        by omega
-    }
-
     theorem div_lt_pow({ n, b, k: ℕ }, h: n < b ^ Succ(k)): n / b < b ^ k {
         apply div_lt_of_lt_mul(n, b, b ^ k);
         rw(mul_comm(b, b ^ k));

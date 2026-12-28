@@ -249,8 +249,6 @@ fn List::put_run<A>(xs: List<A>, lo, n: ℕ, v: [A; n]) → List<A> {
 
 fn List::run<A>(xs: List<A>, lo, n: ℕ) → Option<[A; n]> { leb(lo + n, xs.len()).select(xs.drop(lo).prefix(n), None) }
 
-fn List::slice<A>(xs: List<A>, lo, end: ℕ) → List<A> { xs.window(lo, end) }
-
 fn Path::window<A>(lo, n: ℕ) → Path<List<A>, [A; n]> {
     Path::mk(λ (xs: List<A>) => xs.run(lo, n), λ (xs: List<A>) => xs.put_run(lo, n))
 }
@@ -289,7 +287,7 @@ theorem Path::window_valid<A>(lo, n: ℕ, xs: List<A>, fits: lo + n <= xs.len())
 theorem Path::window_entries<A>(
     lo, n: ℕ, xs: List<A>, v: [A; n],
     at: xs.run(lo, n) = Some(v),
-): v.value = xs.slice(lo, lo + n) {
+): v.value = xs.window(lo, lo + n) {
     let fits := Path::window_valid_fits(lo, n, xs, ⟨v, at⟩);
     Eq::trans(List::prefix_some(n, xs.drop(lo), v, Eq::trans(List::run_fits(xs, lo, n, fits), at)), cong_fn(xs.drop(lo).take(), window_width(lo, n)))
 }
