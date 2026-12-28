@@ -16,7 +16,7 @@ import std::memory::heap::contents;
 import std::memory::heap::whole;
 import std::memory::heap::in_place;
 import std::memory::memory::inside;
-import std::memory::memory::growing;
+import self::core;
 import self::pieces;
 
 theorem Space::part_is(s: Space, start, n: u64): s.part(start, n) = s.words.part(start.to_nat(), n.to_nat()) {

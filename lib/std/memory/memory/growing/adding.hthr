@@ -26,7 +26,7 @@ import std::memory::heap::whole;
 import std::memory::heap::in_place;
 import std::memory::memory::inside;
 import std::memory::memory::fixed;
-import std::memory::memory::growing;
+import self::core;
 import std::world::thing;
 import self::pieces;
 import self::held;

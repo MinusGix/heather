@@ -71,8 +71,8 @@ theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(
 
 fn step → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
 
-// `A ^ k` is for proofs, and `A.fast_pow(k)` for large `k`.
-theorem hundredth: (step.fast_pow(100))[0, 1] = 354224848179261915075 { Refl() }
+// `A ^ k` is for proofs, and `Semiring::fast_pow(A, k)` for large `k`.
+theorem hundredth: (Semiring::fast_pow(step, 100))[0, 1] = 354224848179261915075 { Refl() }
 
 // # Flights
 

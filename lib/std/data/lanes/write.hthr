@@ -3,6 +3,7 @@ import std::core::loop;
 import std::number::division;
 import std::word;
 import super::list::buffer;
+import super::list::window;
 import super::list::written;
 import self::core;
 
@@ -14,13 +15,14 @@ namespace Lanes {
 
     // `x` in place of the `n` items from place `i` on.
     fn put<A>({ n: ℕ }, xs: List<A>, i: ℕ, x: Lanes<A, n>, there: i + n <= xs.len()) → List<A> {
-        stored(xs, i, x.items)
+        xs.put_window(i, x.items)
     }
 
     theorem len_put<A>(
         { n: ℕ }, xs: List<A>, i: ℕ, x: Lanes<A, n>, there: i + n <= xs.len(),
     ): put(xs, i, x, there).len() = xs.len() {
-        len_stored(xs, i, x.items, room(x, there))
+        have fits := room(x, there);
+        len_put_window(xs, i, x.items, by omega)
     }
 
     // Writes them to the places from `i` on.

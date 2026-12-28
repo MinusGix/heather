@@ -5,9 +5,9 @@
 // remainder, so equal numbers are `=` and `Refl()` proves facts about given ones.
 // `Mod(0)` is the whole numbers, since `a % 0 = a`.
 export import self::integers;
+export import self::fast_pow;
 import std::algebra::short;
 import std::core::relation::props;
-import std::core::loop;
 
 struct Mod(n: ℕ) {
     value: Int,
@@ -226,33 +226,4 @@ namespace Mod {
             },
         }
     }
-}
-
-// `x ^ e` takes `e` multiplications, and `fast_pow(x, e)` a few for each binary digit
-// of `e`. After `rw(pow_fast(x, e))`, `Refl()` finds a power with a large `e`.
-fn fast_pow({ n: ℕ }, x: Mod(n), e: ℕ) → Mod(n) decreases e {
-    if e = 0 { 1 } else { fast_pow(x ^ 2, e / 2) * x ^ (e % 2) }
-}
-
-theorem pow_half({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = (x ^ 2) ^ (e / 2) * x ^ (e % 2) {
-    calc {
-        x ^ e = x ^ ((e / 2) * 2 + e % 2) := by rw(div_mul_add_mod(e, 2)),
-        _ = (x ^ 2) ^ (e / 2) * x ^ (e % 2) := by ring,
-    }
-}
-
-theorem pow_fast({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = fast_pow(x, e) {
-    let claim: ℕ → Sort := λ e => ∀ x: Mod(n), x ^ e = fast_pow(x, e);
-    Nat::strong_induction(claim, ?step, e, x);
-    ?step := λ e smaller x => {
-        rw(fast_pow_eq(x, e));
-        if none: e = 0 {
-            rw(none);
-            Refl()
-        } else {
-            have half: (x ^ 2) ^ (e / 2) = fast_pow(x ^ 2, e / 2) := smaller(e / 2, by omega, x ^ 2);
-            rw(-half);
-            pow_half(x, e)
-        }
-    };
 }

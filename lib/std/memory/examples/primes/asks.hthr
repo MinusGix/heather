@@ -7,7 +7,6 @@ import std::memory::memory;
 import std::memory::memory::watched;
 import std::memory::memory::fixed;
 import std::memory::memory::growing;
-import std::memory::memory::growing::right;
 import std::memory::heap::contract::{ Ask };
 import std::memory::vec;
 import std::memory::vec::at;

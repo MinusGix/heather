@@ -103,7 +103,7 @@ fn Prime::listed(steps: List<ℕ × ℕ × List<ℕ>>, p: ℕ) → Bool { steps.
 // Whether `(n, a, primes)` is right, if the primes in `known` are. A small prime needs no reason.
 fn Prime::reason(known: List<ℕ × ℕ × List<ℕ>>, n, a: ℕ, primes: List<ℕ>) → Bool {
     let part := primes.prod(λ x => x);
-    let power := λ (k: ℕ) => fast_pow((↑a: Mod(n)), k);
+    let power := λ (k: ℕ) => Semiring::fast_pow((↑a: Mod(n)), k);
     2 <= n && part ∣ n - 1 && n <= part * part && power(n - 1) = 1
         && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd(power((n - 1) / q).remainder() - 1, n) = 1)
 }
@@ -118,7 +118,7 @@ theorem Prime::by_reason(
     let ⟨three, round⟩ := Bool::and_true_iff(_, _).mp(four);
     let ⟨two, enough⟩ := Bool::and_true_iff(_, _).mp(three);
     let ⟨large, part⟩ := Bool::and_true_iff(_, _).mp(two);
-    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime(fast_pow((↑a: Mod(n)), (n - 1) / q).remainder() - 1, n)) := λ q here => {
+    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime(Semiring::fast_pow((↑a: Mod(n)), (n - 1) / q).remainder() - 1, n)) := λ q here => {
         let ⟨prime, apart⟩ := Bool::and_true_iff(_, _).mp(List::all_iff.mp(each)(q, here));
         ⟨
             match Bool::or_true_iff(_, _).mp(prime) {
@@ -128,9 +128,9 @@ theorem Prime::by_reason(
             Condition::yes(Nat::eq_decide, apart),
         ⟩
     };
-    have once: (↑a: Mod(n)) ^ (n - 1) = 1 := { rw(pow_fast); Condition::yes(Mod::decide, round) };
+    have once: (↑a: Mod(n)) ^ (n - 1) = 1 := { rw(Semiring::pow_fast_eq); Condition::yes(Mod::decide, round) };
     Prime::pocklington(a, primes, λ q here => every(q, here).left, Condition::yes(Nat::le_decide, large), Condition::yes(Nat::eq_decide, part), Condition::yes(Nat::le_decide, enough), once, λ q here => {
-        rw(pow_fast);
+        rw(Semiring::pow_fast_eq);
         every(q, here).right
     })
 }

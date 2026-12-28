@@ -4,7 +4,6 @@ import std::word;
 import std::num;
 import std::memory::memory;
 import std::memory::memory::growing;
-import std::memory::memory::growing::right;
 import native::value;
 import native::outside;
 import native::program;

@@ -6,7 +6,6 @@ import std::memory::memory;
 import std::memory::space;
 import std::memory::heap::contract::{ Ask };
 import std::memory::memory::growing;
-import std::memory::memory::growing::right;
 import std::memory::vec::at;
 import std::memory::vec::right;
 import std::memory::vec::right::{ doubled };

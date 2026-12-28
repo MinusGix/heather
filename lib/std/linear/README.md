@@ -16,7 +16,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 | --- | --- |
 | [matrix.hthr](matrix.hthr) | `Matrix<K, m, n>`, `A * B`, `Aᵀ`, and that the matrices of size `n × n` are a semiring |
 | [vector.hthr](vector.hthr), [apply.hthr](apply.hthr) | `Vector<K, n>` and `x.dot(y)`. `A * x`, and that it is the product with `x.column()` |
-| [power.hthr](power.hthr) | `A.fast_pow(k)`: `A ^ k` for a large `k`, computed. What one step doesn't change, no power changes |
+| [power.hthr](power.hthr) | `Semiring::fast_pow(A, k)`: `A ^ k` for a large `k`, computed. What one step doesn't change, no power changes |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
 | [solve.hthr](solve.hthr) | `A.solve(b)` finds `x` with `A * x ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
 | [inverse.hthr](inverse.hthr) | `A.inverse`, or a proof that there is none. `Matrix::solution_iff`: with an inverse `B`, `A * x ≈ b ↔ x ≈ B * b` |

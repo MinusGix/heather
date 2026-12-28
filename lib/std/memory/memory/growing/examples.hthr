@@ -3,7 +3,7 @@ import std::word;
 import std::num;
 import std::memory::memory;
 import std::memory::space;
-import std::memory::memory::growing;
+import self::core;
 import std::world::thing;
 
 fn no → Linux::Reply { Linux::Reply { word: -12, bytes: [] } }

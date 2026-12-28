@@ -4,7 +4,7 @@ import std::num;
 import std::core::condition;
 import std::data::list::list;
 import std::memory::space;
-import std::memory::memory::growing;
+import self::core;
 import std::world::thing;
 
 // `after` is what became of `linux` when it was asked for some things.

@@ -1,92 +1,92 @@
-// `Buffer<A, n>` is a list of at most `n` items, with room for `n` from the start.
+// `BoundedBuffer<A, n>` is a list of at most `n` items, with room for `n` from the start.
 //
-//     let mut line := Buffer::new<u8, 80>();
+//     let mut line := BoundedBuffer::new<u8, 80>();
 //     if line.len() < 80 { line.push(c); }
 //
-// It is for code that must not run out of memory on the way: only `Buffer::new` takes
+// It is for code that must not run out of memory on the way: only `BoundedBuffer::new` takes
 // any. So `push` wants to know that there is room, and `omega` finds that from the
 // test before it. A `Vec` never asks, since nobody can see its room.
 import self::lists;
 
-struct Buffer<A, n: ℕ> {
+struct BoundedBuffer<A, n: ℕ> {
     items: List<A>,
     fits: items.len() <= n,
 }
 
-namespace Buffer<A, n: Nat> {
-    fn len(self: Buffer<A, n>) → ℕ { self.items.len() }
+namespace BoundedBuffer<A, n: Nat> {
+    fn len(self: BoundedBuffer<A, n>) → ℕ { self.items.len() }
 
-    fn get(self: Buffer<A, n>, i: ℕ) → Option<A> { self.items.get(i) }
+    fn get(self: BoundedBuffer<A, n>, i: ℕ) → Option<A> { self.items.get(i) }
 
     // Takes the last item away.
-    fn pop(self: &mut Buffer<A, n>) → Option<A> {
+    fn pop(self: &mut BoundedBuffer<A, n>) → Option<A> {
         let split := self.items.split_last();
-        self := Buffer { items: split.fst, fits: List::split_last_fits(self.items, self.fits) };
+        self := BoundedBuffer { items: split.fst, fits: List::split_last_fits(self.items, self.fits) };
         split.snd
     }
 
-    fn push(self: &mut Buffer<A, n>, x: A, room: self.len() < n := by omega) {
-        self := Buffer { items: self.items ++ [x], fits: by omega };
+    fn push(self: &mut BoundedBuffer<A, n>, x: A, room: self.len() < n := by omega) {
+        self := BoundedBuffer { items: self.items ++ [x], fits: by omega };
     }
 
-    fn clear(self: &mut Buffer<A, n>) {
-        self := Buffer { items: [], fits: by omega };
+    fn clear(self: &mut BoundedBuffer<A, n>) {
+        self := BoundedBuffer { items: [], fits: by omega };
     }
 }
 
-fn Buffer::new<A, n: ℕ>() → Buffer<A, n> { Buffer { items: [], fits: by omega } }
+fn BoundedBuffer::new<A, n: ℕ>() → BoundedBuffer<A, n> { BoundedBuffer { items: [], fits: by omega } }
 
 // Full from the start, with `n` times `x`.
-fn Buffer::filled<A, n: ℕ>(x: A) → Buffer<A, n> {
-    Buffer { items: List::replicate(n, x), fits: List::replicate_fits(n, x) }
+fn BoundedBuffer::filled<A, n: ℕ>(x: A) → BoundedBuffer<A, n> {
+    BoundedBuffer { items: List::replicate(n, x), fits: List::replicate_fits(n, x) }
 }
 
-// What `omega` knows about a buffer.
-theorem Buffer::len_at_most<A, n: ℕ>(b: Buffer<A, n>): b.len() <= n { b.fits }
+// What `omega` knows about a bounded buffer.
+theorem BoundedBuffer::len_at_most<A, n: ℕ>(b: BoundedBuffer<A, n>): b.len() <= n { b.fits }
 
-register omega Buffer::len_at_most;
+register omega BoundedBuffer::len_at_most;
 
 // `b[i]` and `b[i] := x`.
-instance<A, n: ℕ, I: Operator::Position> Operator::Index<Buffer<A, n>, I, A> {
+instance<A, n: ℕ, I: Operator::Position> Operator::Index<BoundedBuffer<A, n>, I, A> {
     within := λ b i => I.position(i) < b.len(),
     get := λ b i h => at(b.items, I.position(i), h),
 }
 
-instance<A, n: ℕ, I: Operator::Position> Operator::Store<Buffer<A, n>, I, A> {
+instance<A, n: ℕ, I: Operator::Position> Operator::Store<BoundedBuffer<A, n>, I, A> {
     room := λ b i => I.position(i) < b.len(),
-    put := λ b i x h => Buffer { items: put_at(b.items, I.position(i), x, h), fits: List::put_at_fits(b.items, x, h, b.fits) },
+    put := λ b i x h => BoundedBuffer { items: put_at(b.items, I.position(i), x, h), fits: List::put_at_fits(b.items, x, h, b.fits) },
 }
 
 // # What each operation does
 
-theorem Buffer::ext<A, n: ℕ>({ b, c: Buffer<A, n> }, same: b.items = c.items): b = c {
-    List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits)
+theorem BoundedBuffer::ext<A, n: ℕ>({ b, c: BoundedBuffer<A, n> }, same: b.items = c.items): b = c {
+    List::with_fits(BoundedBuffer::mk<A, n>, same, b.fits, c.fits)
 }
 
-theorem Buffer::items_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = was.items ++ [x] {
+theorem BoundedBuffer::items_push<A, n: ℕ>(b: BoundedBuffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = was.items ++ [x] {
     Refl()
 }
 
-theorem Buffer::len_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 {
+theorem BoundedBuffer::len_push<A, n: ℕ>(b: BoundedBuffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 {
     len_append(b.items, [x])
 }
 
-theorem Buffer::get_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n, i: ℕ): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } {
+theorem BoundedBuffer::get_push<A, n: ℕ>(b: BoundedBuffer<A, n>, x: A, room: b.len() < n, i: ℕ): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } {
     List::nth_append_last(b.items, x, i)
 }
 
 // `pop` gives back what was pushed last, and leaves the buffer from before.
-theorem Buffer::pop_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
+theorem BoundedBuffer::pop_push<A, n: ℕ>(b: BoundedBuffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
     let split := List::split_last_append(b.items, x);
-    ⟨cong_fn(λ s => s.snd, split), Buffer::ext(cong_fn(λ s => s.fst, split))⟩
+    ⟨cong_fn(λ s => s.snd, split), BoundedBuffer::ext(cong_fn(λ s => s.fst, split))⟩
 }
 
-theorem Buffer::get_set<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, x: A, h: i < b.len(), j: ℕ): {
+theorem BoundedBuffer::get_set<A, n: ℕ>(b: BoundedBuffer<A, n>, i: ℕ, x: A, h: i < b.len(), j: ℕ): {
     let was := b;
     b[i] := x;
     b.get(j) = if j = i { Some(x) } else { was.get(j) }
 } { List::nth_replace(b.items, x, i, j, h) }
 
-theorem Buffer::get_at<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, h: i < b.len()): b.get(i) = Some(b[i]) {
+theorem BoundedBuffer::get_at<A, n: ℕ>(b: BoundedBuffer<A, n>, i: ℕ, h: i < b.len()): b.get(i) = Some(b[i]) {
     read_index(b.items, i, _).found
 }

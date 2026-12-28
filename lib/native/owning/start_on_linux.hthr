@@ -4,7 +4,7 @@
 // `start_in_memory` is the same for a room of a fixed size. Here no number says how much memory there is, and the only
 // reason to run out is that Linux refused.
 // docs/native/push-to-memory.md
-import std::memory::memory::growing::right;
+import std::memory::memory::growing;
 import self::growing_in_program;
 import self::start_in_memory;
 import self::proofs::linux_ends;

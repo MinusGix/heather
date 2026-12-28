@@ -11,7 +11,6 @@ import std::world::thing;
 import std::memory::memory;
 import std::memory::space;
 import std::memory::memory::growing;
-import std::memory::memory::growing::right;
 import std::memory::vec::right::{ room_at };
 import std::memory::examples::primes::from_linux::{ next_room_bound };
 import std::memory::examples::primes::right::{ Began, Began::none, Began::then, number_began };

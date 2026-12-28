@@ -14,7 +14,7 @@
 import std::world::tell;
 import std::memory::space;
 import std::memory::memory::growing::linux;
-import std::memory::memory::growing::right;
+import std::memory::memory::growing;
 import self::start_on_linux;
 import self::program_in_memory;
 import native::whole;
