@@ -41,12 +41,12 @@ theorem e2m1_half_step_away(): e2m1_value(round_h(e2m1(), NearestAway, 1, false)
 theorem e2m1_normal_tie(): e2m1_value(round_h(e2m1(), NearestEven, 3, false), 1) { Refl() }
 
 theorem e2m1_negative_zero():
-    float_neg(e2m1(), Round::exact(e2m1(), NearestEven, 0, true)) = FFin(fzero(e2m1(), false))
+    Float::neg(e2m1(), Round::exact(e2m1(), NearestEven, 0, true)) = FFin(Finite::zero(e2m1(), false))
 {
     Refl()
 }
 
-theorem e2m1_sum(): e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), 1) {
+theorem e2m1_sum(): e2m1_value(Finite::add(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), 1) {
     Refl()
 }
 

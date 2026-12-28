@@ -44,7 +44,7 @@ fn dy_exact(s: Bool, m: ℕ, q: Int, base, mant: ℕ, exp: Int) → Bool {
 
 fn exact_scaled(F: Format, r: Float(F), base, mant: ℕ, exp: Int) → Bool {
     match r {
-        FFin(f) => dy_exact(f.neg, f.mag, fq(F, f), base, mant, exp),
+        FFin(f) => dy_exact(f.sign, f.mag, fq(F, f), base, mant, exp),
         Inf(_, _) => false,
         NaN(_) => false,
     }
@@ -98,7 +98,7 @@ theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, 
     Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp))
 {
     match r {
-        FFin(f) => dy_exact_reflects(f.neg, f.mag, fq(F, f), base, bp, mant, exp),
+        FFin(f) => dy_exact_reflects(f.sign, f.mag, fq(F, f), base, bp, mant, exp),
         Inf(_, _) => literal_false,
         NaN(_) => literal_false,
     }

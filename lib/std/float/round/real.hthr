@@ -121,7 +121,7 @@ fn faithful_real(F: Format, e: Enclosed, tries: ℕ) → Option<Float(F)> {
 fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
     match h {
         OfNat(n) => round_h(F, m, n, true),
-        NegSucc(n) => float_neg(F, round_h(F, mode_conj(m), n, true)),
+        NegSucc(n) => Float::neg(F, round_h(F, mode_conj(m), n, true)),
     }
 }
 
@@ -468,7 +468,7 @@ theorem tie_parity(
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { (c: Finite(F)) → Finite::Lt(F, a, c) → Finite::Lt(F, c, b) → Empty }
 
 theorem tie_nn(F: Format, a: Finite(F), nn: 0 <= fval(F, a)): Finite::half_grid(F, a) = Eft::mag(F, a) {
-    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, by linarith(fzero_val(F, false), nn)))
+    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, Finite::zero(F, false), a, by linarith(fzero_val(F, false), nn)))
 }
 
 theorem tie_pos_parity(
@@ -508,15 +508,20 @@ theorem tie_pos_impossible(
     tie_pos_parity(F, a, b, p, q, lt, gap).right(ea, eb)
 }
 
-theorem tie_flip_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)): Finite::Lt(F, fneg(F, b), fneg(F, a)) {
-    (by linarith(fval_neg(F, b), fval_neg(F, a), (h: fval(F, a) < fval(F, b))): fval(F, fneg(F, b)) < fval(F, fneg(F, a)))
+theorem tie_flip_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)):
+    Finite::Lt(F, Finite::neg(F, b), Finite::neg(F, a))
+{
+    (by linarith(fval_neg(F, b), fval_neg(F, a), (h: fval(F, a) < fval(F, b))): fval(F, Finite::neg(F, b)) < fval(F, Finite::neg(F, a)))
 }
 
-theorem tie_flip_gap(F: Format, a, b: Finite(F), gap: tie_gap(F, a, b)): tie_gap(F, fneg(F, b), fneg(F, a)) {
-    λ (c: Finite(F), l: Finite::Lt(F, fneg(F, b), c), r: Finite::Lt(F, c, fneg(F, a))) => gap(fneg(F, c), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, v, fneg(F, c)), fneg_neg(F, a), tie_flip_lt(F, c, fneg(F, a), r)), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, fneg(F, c), v), fneg_neg(F, b), tie_flip_lt(F, fneg(F, b), c, l)))
+theorem tie_flip_gap(
+    F: Format, a, b: Finite(F),
+    gap: tie_gap(F, a, b),
+): tie_gap(F, Finite::neg(F, b), Finite::neg(F, a)) {
+    λ (c: Finite(F), l: Finite::Lt(F, Finite::neg(F, b), c), r: Finite::Lt(F, c, Finite::neg(F, a))) => gap(Finite::neg(F, c), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, v, Finite::neg(F, c)), fneg_neg(F, a), tie_flip_lt(F, c, Finite::neg(F, a), r)), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, Finite::neg(F, c), v), fneg_neg(F, b), tie_flip_lt(F, Finite::neg(F, b), c, l)))
 }
 
-theorem tie_flip_nn(F: Format, a: Finite(F), p: fval(F, a) <= 0): 0 <= fval(F, fneg(F, a)) {
+theorem tie_flip_nn(F: Format, a: Finite(F), p: fval(F, a) <= 0): 0 <= fval(F, Finite::neg(F, a)) {
     by linarith(fval_neg(F, a), p)
 }
 
@@ -561,7 +566,7 @@ theorem nearest_even_no_lt(
         Inl(p) =>
             tie_pos_impossible(F, a, b, faithful_nonneg(F, x, a, p, fa), faithful_nonneg(F, x, b, p, fb), lt, gap, ea, eb),
         Inr(p) =>
-            tie_pos_impossible(F, fneg(F, b), fneg(F, a), tie_flip_nn(F, b, faithful_nonpos(F, x, b, p, fb)), tie_flip_nn(F, a, faithful_nonpos(F, x, a, p, fa)), tie_flip_lt(F, a, b, lt), tie_flip_gap(F, a, b, gap), eb, ea),
+            tie_pos_impossible(F, Finite::neg(F, b), Finite::neg(F, a), tie_flip_nn(F, b, faithful_nonpos(F, x, b, p, fb)), tie_flip_nn(F, a, faithful_nonpos(F, x, a, p, fa)), tie_flip_lt(F, a, b, lt), tie_flip_gap(F, a, b, gap), eb, ea),
     }
 }
 
@@ -1017,7 +1022,7 @@ theorem feven_same(F: Format, f, g: Finite(F), h: Finite::Same(F, f, g), e: Fini
     match Rat::le_total(0, fval(F, f)) {
         Inl(p) => feven_nn(F, f, g, p, by linarith(p, (u: fval(F, f) <= fval(F, g))), u, v, e),
         Inr(p) =>
-            feven_nn(F, fneg(F, f), fneg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, by linarith((v: fval(F, g) <= fval(F, f)), p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
+            feven_nn(F, Finite::neg(F, f), Finite::neg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, by linarith((v: fval(F, g) <= fval(F, f)), p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
     }
 }
 
@@ -1430,7 +1435,7 @@ theorem last_exceeds(F: Format, x: Rat, h: fval(F, max_finite(F)) < x): Exceeds(
 }
 
 theorem last_positive(F: Format, x: Rat, h: Exceeds(F, x)): 0 < x {
-    by linarith(fzero_val(F, false), h(fzero(F, false)))
+    by linarith(fzero_val(F, false), h(Finite::zero(F, false)))
 }
 
 theorem last_below(F: Format, x: Rat, h: Exceeds(F, x)): Round::Below(F, x, max_finite(F)) {

@@ -27,7 +27,7 @@ theorem faithful_nonneg(
     p: 0 <= x,
     h: Round::Below(F, x, f) ∨ Round::Above(F, x, f),
 ): 0 <= fval(F, f) {
-    let z := fzero(F, false);
+    let z := Finite::zero(F, false);
     let e := fzero_val(F, false);
     match h {
         Inl(b) => by linarith(e, (b.right(z, by linarith(e, p)): fval(F, z) <= fval(F, f))),
@@ -40,7 +40,7 @@ theorem faithful_nonpos(
     p: x <= 0,
     h: Round::Below(F, x, f) ∨ Round::Above(F, x, f),
 ): fval(F, f) <= 0 {
-    let z := fzero(F, false);
+    let z := Finite::zero(F, false);
     let e := fzero_val(F, false);
     match h {
         Inl(b) => Rat::field.le_trans(b.left, p),
@@ -552,7 +552,7 @@ theorem Eft::bool_cases(b: Bool): b = false ∨ b = true {
     }
 }
 
-theorem sign_cases(F: Format, x: Finite(F)): x.neg = false ∨ x.neg { Eft::bool_cases(x.neg) }
+theorem sign_cases(F: Format, x: Finite(F)): x.sign = false ∨ x.sign { Eft::bool_cases(x.sign) }
 
 theorem signed_value_cases(s: Bool, n: ℕ): Int::of_sign(s, n) = OfNat(n) ∨ Int::of_sign(s, n) = Int::neg_of_nat(n) {
     match s {
@@ -562,7 +562,7 @@ theorem signed_value_cases(s: Bool, n: ℕ): Int::of_sign(s, n) = OfNat(n) ∨ I
 }
 
 theorem signed_cases(F: Format, x: Finite(F)): fsigned(F, x) = OfNat(x.mag) ∨ fsigned(F, x) = Int::neg_of_nat(x.mag) {
-    signed_value_cases(x.neg, x.mag)
+    signed_value_cases(x.sign, x.mag)
 }
 
 theorem negative_zero(n: ℕ): 0 <= Int::neg_of_nat(n) → Int::neg_of_nat(n) = OfNat(n) {
@@ -582,11 +582,11 @@ theorem sign_nonneg(s: Bool, n: ℕ): 0 <= Int::of_sign(s, n) → Int::of_sign(s
 theorem half_grid_of_nonneg(F: Format, g: Finite(F), nn: 0 <= Finite::half_grid(F, g)):
     Finite::half_grid(F, g) = OfNat(mul(finite_units(F, g), 2))
 {
-    sign_nonneg(g.neg, mul(finite_units(F, g), 2), nn)
+    sign_nonneg(g.sign, mul(finite_units(F, g), 2), nn)
 }
 
-theorem half_grid_of_neg(F: Format, g: Finite(F)): Finite::half_grid(F, fneg(F, g)) = -Finite::half_grid(F, g) {
-    fsigned_neg(g.neg, mul(finite_units(F, g), 2))
+theorem half_grid_of_neg(F: Format, g: Finite(F)): Finite::half_grid(F, Finite::neg(F, g)) = -Finite::half_grid(F, g) {
+    fsigned_neg(g.sign, mul(finite_units(F, g), 2))
 }
 
 theorem units_split(F: Format, g: Finite(F), b: ℕ, le: b <= g.bexp):
@@ -600,7 +600,7 @@ theorem half_grid_on_grid(F: Format, f: Finite(F), c: ℕ, le: c <= f.bexp): OnG
     let n := mul(f.mag, pow(2, sub(f.bexp, c)));
     let m := mul(finite_units(F, f), 2);
     let p := cong_fn(λ (v: ℕ) => mul(v, 2), units_split(F, f, c, le)).trans(mul_assoc(n, pow(2, c), 2));
-    match signed_value_cases(f.neg, m) {
+    match signed_value_cases(f.sign, m) {
         Inl(h) =>
             grid_witness(c, Finite::half_grid(F, f), n, Inl(h.trans(cong_of(OfNat, m, mul(n, pow(2, Succ(c))), p)))),
         Inr(h) =>
@@ -724,7 +724,7 @@ theorem rep_grid_nonneg(
 }
 
 theorem neg_exists(F: Format, z: Int, h: HRep(F, z)): HRep(F, -z) {
-    ⟨fneg(F, h.witness), half_grid_of_neg(F, h.witness).trans(cong_fn(Int::neg, h.proof))⟩
+    ⟨Finite::neg(F, h.witness), half_grid_of_neg(F, h.witness).trans(cong_fn(Int::neg, h.proof))⟩
 }
 
 theorem rep_on_grid(
@@ -806,7 +806,7 @@ theorem Eft::no_over(F: Format, x: Rat, f: Finite(F), e: fval(F, f) ≈ x, h: ov
 }
 
 theorem Eft::no_under(F: Format, x: Rat, f: Finite(F), e: fval(F, f) ≈ x, h: x <= -ovf(F)): Empty {
-    Eft::no_over(F, -x, fneg(F, f), by ring(fval_neg(F, f), e), by linarith)
+    Eft::no_over(F, -x, Finite::neg(F, f), by ring(fval_neg(F, f), e), by linarith)
 }
 
 theorem Eft::no_pos_inf(
@@ -983,15 +983,15 @@ theorem Eft::mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): Eft::mag
     lt_cast(mul(2, u), mul(u, 2), mul(2, v), mul(v, 2), mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive, le_trans(Succ(u), mul(fhalf(F), pow(2, Succ(s.bexp))), v, l, r)))
 }
 
-theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) { ⟨g with { neg = false }, Refl()⟩ }
+theorem Eft::mag_rep(F: Format, g: Finite(F)): HRep(F, Eft::mag(F, g)) { ⟨g with { sign = false }, Refl()⟩ }
 
 theorem Eft::mag_upper(F: Format, g: Finite(F)): Finite::half_grid(F, g) <= Eft::mag(F, g) {
-    fsigned_le(g.neg, mul(finite_units(F, g), 2))
+    fsigned_le(g.sign, mul(finite_units(F, g), 2))
 }
 
 theorem Eft::mag_lower(F: Format, g: Finite(F)): -Finite::half_grid(F, g) <= Eft::mag(F, g) {
     rw(-half_grid_of_neg(F, g));
-    Eft::mag_upper(F, fneg(F, g))
+    Eft::mag_upper(F, Finite::neg(F, g))
 }
 
 theorem Eft::near_grid(
@@ -1035,7 +1035,7 @@ theorem Eft::near_grid(
 theorem Eft::abs_upper(F: Format, g: Finite(F)): fval(F, g).abs() <= fgrid(F, Eft::mag(F, g)) {
     let a := fval(F, g);
     let b := fgrid(F, Eft::mag(F, g));
-    let n := fneg(F, g);
+    let n := Finite::neg(F, g);
     have hi: a <= b :=
         by linarith(eft_val_grid(F, g), fgrid_le(F, Finite::half_grid(F, g), Eft::mag(F, g), Eft::mag_upper(F, g)));
     have lo: -a <= b :=
@@ -1158,7 +1158,7 @@ theorem fast_two_sum_exact(
 }
 
 theorem Eft::reverse_err(F: Format, d, z, u: Rat, e: d ≈ z, r: Eft::rep(F, z - u)): Eft::rep(F, u - d) {
-    ⟨fneg(F, r.witness), by ring(fval_neg(F, r.witness), r.proof, e)⟩
+    ⟨Finite::neg(F, r.witness), by ring(fval_neg(F, r.witness), r.proof, e)⟩
 }
 
 theorem Eft::sub_err_rep(
@@ -1169,7 +1169,7 @@ theorem Eft::sub_err_rep(
     let y := fval(F, b);
     let u := fval(F, s);
     let d := x - y;
-    let n := fneg(F, b);
+    let n := Finite::neg(F, b);
     let z := x + fval(F, n);
     have e: d ≈ z := by ring(fval_neg(F, b));
     let r := add_err_rep(F, a, n, s, nearest_respects(F, d, z, e, s, near));
@@ -1243,11 +1243,11 @@ theorem two_product_exact(
     h: fq(F, a) + fq(F, b) = fq(F, g),
     near: Round::Nearest(F, fval(F, a) * fval(F, b), p),
     small: (fval(F, a) * fval(F, b) - fval(F, p)).abs() <= fval(F, g).abs(),
-    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, fneg(F, p)), FFin(e)),
+    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, Finite::neg(F, p)), FFin(e)),
 ): fval(F, p) + fval(F, e) ≈ fval(F, a) * fval(F, b) {
     let x := fval(F, a) * fval(F, b);
     let y := fval(F, p);
-    let z := fval(F, fneg(F, p));
+    let z := fval(F, Finite::neg(F, p));
     have eq: x - y ≈ x + z := by ring(fval_neg(F, p));
     two_product_residual(F, a, b, p, e, Eft::round_value(F, m, x - y, x + z, e, mul_error(F, a, b, p, g, h, near, small), eq, fma))
 }
@@ -1350,7 +1350,7 @@ theorem Eft::split_pos(
 }
 
 theorem Eft::split_flip(F: Format, x: Rat, a, b: Finite(F), e: -x ≈ fval(F, a) + fval(F, b)): EftSplit(F, x) {
-    EftSplit::mk(fneg(F, a), fneg(F, b), by ring(e, fval_neg(F, a), fval_neg(F, b)))
+    EftSplit::mk(Finite::neg(F, a), Finite::neg(F, b), by ring(e, fval_neg(F, a), fval_neg(F, b)))
 }
 
 theorem Eft::split_neg(F: Format, x: Rat, h: EftSplit(F, -x)): EftSplit(F, x) {
@@ -1384,7 +1384,7 @@ theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div((fsigned(F, a) * fsigned(F
     let v := fsigned(F, b);
     let k := mul(a.mag, b.mag);
     let e :=
-        nat_abs_mul(u, v).trans(cong_fn(λ (z: ℕ) => mul(z, v.nat_abs()), nat_abs_of_sign(a.neg, a.mag)).trans(cong_fn(mul(a.mag), nat_abs_of_sign(b.neg, b.mag))));
+        nat_abs_mul(u, v).trans(cong_fn(λ (z: ℕ) => mul(z, v.nat_abs()), nat_abs_of_sign(a.sign, a.mag)).trans(cong_fn(mul(a.mag), nat_abs_of_sign(b.sign, b.mag))));
     let t := ftop(F);
     lt_cast(div(k, t), div((u * v).nat_abs(), t), t, t, cong_fn(λ (z: ℕ) => div(z, t), (e).symm), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
 }
@@ -1446,11 +1446,11 @@ theorem two_product(
     range: (fval(F, a) * fval(F, b)).abs() <= fval(F, max_finite(F)),
     near: Round::Nearest(F, fval(F, a) * fval(F, b), p),
     o: Float(F),
-    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, fneg(F, p)), o),
+    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, Finite::neg(F, p)), o),
 ): FloatExact(F, o, fval(F, a) * fval(F, b) - fval(F, p)) {
     let x := fval(F, a) * fval(F, b);
     let y := fval(F, p);
-    let z := fval(F, fneg(F, p));
+    let z := fval(F, Finite::neg(F, p));
     have eq: x + z ≈ x - y := by ring(fval_neg(F, p));
     let r := mul_error_in_range(F, a, b, p, c, h, range, near);
     let ex :=
@@ -1463,7 +1463,7 @@ theorem two_product_in_range(
     h: fq(F, a) + fq(F, b) = qmin(F) + OfNat(c),
     range: (fval(F, a) * fval(F, b)).abs() <= fval(F, max_finite(F)),
     near: Round::Nearest(F, fval(F, a) * fval(F, b), p),
-    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, fneg(F, p)), FFin(e)),
+    fma: RoundsTo(F, m, fval(F, a) * fval(F, b) + fval(F, Finite::neg(F, p)), FFin(e)),
 ): fval(F, p) + fval(F, e) ≈ fval(F, a) * fval(F, b) {
     two_product_residual(F, a, b, p, e, two_product(F, a, b, p, c, m, h, range, near, FFin(e), fma))
 }
@@ -1695,7 +1695,7 @@ theorem Eft::guard_exact(
     let d := Eft::reindex(F, b, s - a, by ring(e), rb);
     ⟨d, λ (t: Int, rt: HRep(F, t), ht: Eft::bounds(F, s - b, t)) => {
         have h: t = a := Eft::bound_exact(F, a, t, ra, Eft::bound_cast(F, s - b, a, t, by ring(e), ht));
-        let z := fzero(F, false);
+        let z := Finite::zero(F, false);
         have e0: Finite::half_grid(F, z) = a - t := by ring(h);
         ⟨Eft::reindex(F, s - a, s - t, by ring(h), d), z, e0⟩
     }⟩

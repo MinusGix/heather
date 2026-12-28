@@ -204,7 +204,7 @@ fn sat_inf_up(F: Format, sat: Saturation) → Float(F) {
     }
 }
 
-fn sat_inf_down(F: Format, sat: Saturation) → Float(F) { float_neg(F, sat_inf_up(F, sat)) }
+fn sat_inf_down(F: Format, sat: Saturation) → Float(F) { Float::neg(F, sat_inf_up(F, sat)) }
 
 // Keep the rational projection abstract when proving the sign invariant.
 fn project_x_by(
@@ -227,8 +227,8 @@ fn project_x_by(
             Signed => sat_inf_down(F, sat),
             Unsigned => match sat {
                 SatNone => NaN(hn),
-                SatFinite => FFin(fzero(F, false)),
-                SatPropagate => FFin(fzero(F, false)),
+                SatFinite => FFin(Finite::zero(F, false)),
+                SatPropagate => FFin(Finite::zero(F, false)),
             },
         },
     }
@@ -457,7 +457,7 @@ theorem P3109Code::unsigned_of_nonneg(F: Format, r: Float(F)): Float::NonNeg(F, 
     match r {
         FFin(f) => λ (h: 0 <= fval(F, f)) => {
             let e := fq(F, f);
-            P3109Code::unsigned_mant(f.neg, f.mag, Dyadic::mant_le_of_le(0, fsigned(F, f), e, Dyadic::ordered_ring.le_trans(Dyadic::ordered_ring.le_of_same(Dyadic::zero_mant(e)), h)))
+            P3109Code::unsigned_mant(f.sign, f.mag, Dyadic::mant_le_of_le(0, fsigned(F, f), e, Dyadic::ordered_ring.le_trans(Dyadic::ordered_ring.le_of_same(Dyadic::zero_mant(e)), h)))
         },
         Inf(n, _) => λ (h: n = false) => h,
         NaN(_) => λ (h: Unit) => h,

@@ -8,7 +8,7 @@ fn flead(F: Format, b: ℕ, le: b <= F.span) → Finite(F) {
 }
 
 fn Window::up(F: Format, j, c: ℕ, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))) → Finite(F) {
-    Finite::mk(g.neg, g.mag, g.bexp + j, ok)
+    Finite::mk(g.sign, g.mag, g.bexp + j, ok)
 }
 
 fn Window::down(
@@ -17,7 +17,7 @@ fn Window::down(
     g: Finite(F),
     ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ) → Finite(fwindow(F, j, c)) {
-    Finite::mk(g.neg, g.mag, sub(g.bexp, j), ok)
+    Finite::mk(g.sign, g.mag, sub(g.bexp, j), ok)
 }
 
 fn Window::lo(F: Format, j, c: ℕ) → Finite(fwindow(F, j, c)) { min_normal(fwindow(F, j, c)) }

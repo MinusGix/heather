@@ -301,7 +301,7 @@ theorem GridCell::of_brackets(
 fn PosOpt(F: Format, o: Option<Finite(F)>) → Sort {
     match o {
         None => Unit,
-        Some(f) => f.neg = false,
+        Some(f) => f.sign = false,
     }
 }
 
@@ -339,7 +339,7 @@ theorem after_pos(F: Format, m, b: ℕ): PosOpt(F, float_after(F, m, b)) {
 
 theorem overflow_case_sign(
     F: Format, d: Finite(F),
-    dp: d.neg = false,
+    dp: d.sign = false,
     h: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty),
 ): SignIs(
     F,
@@ -356,16 +356,16 @@ theorem overflow_case_sign(
     }
 }
 
-theorem GridCell::overflow_sign(F: Format, d: Finite(F), dp: d.neg = false): SignIs(F, overflow_up(F, d), false) {
+theorem GridCell::overflow_sign(F: Format, d: Finite(F), dp: d.sign = false): SignIs(F, overflow_up(F, d), false) {
     overflow_case_sign(F, d, dp, ftruth_dec(has_inf(F.specials)))
 }
 
 theorem step_up_sign(
     F: Format, d: Finite(F), o: Option<Finite(F)>,
-    dp: d.neg = false,
+    dp: d.sign = false,
 ): PosOpt(F, o) → SignIs(F, step_up(F, d, o), false) {
     match o {
-        Some(u) => λ (p: u.neg = false) => p,
+        Some(u) => λ (p: u.sign = false) => p,
         None => λ (p: Unit) => GridCell::overflow_sign(F, d, dp),
     }
 }
@@ -383,7 +383,7 @@ theorem choose_sign(
 
 theorem tie_cell_sign(
     F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool,
-    dp: d.neg = false,
+    dp: d.sign = false,
     po: PosOpt(F, o),
 ): SignIs(F, tie_cell(F, d, o, even), false) {
     choose_sign(F, FFin(d), step_up(F, d, o), false, even && same(low_bit(lsb(F, d.mag, d.bexp)), 0), dp, step_up_sign(F, d, o, dp, po))
@@ -391,7 +391,7 @@ theorem tie_cell_sign(
 
 theorem near_cell_sign(
     F: Format, d: Finite(F), o: Option<Finite(F)>, bit: ℕ, st, even: Bool,
-    dp: d.neg = false,
+    dp: d.sign = false,
     po: PosOpt(F, o),
 ): SignIs(F, near_cell(F, d, o, bit, st, even), false) {
     match bit {
@@ -403,7 +403,7 @@ theorem near_cell_sign(
 
 theorem up_cell_sign(
     F: Format, d: Finite(F), o: Option<Finite(F)>, bit: ℕ, st: Bool,
-    dp: d.neg = false,
+    dp: d.sign = false,
     po: PosOpt(F, o),
 ): SignIs(F, up_cell(F, d, o, bit, st), false) {
     match bit {
@@ -414,7 +414,7 @@ theorem up_cell_sign(
 
 theorem in_cell_sign(
     F: Format, mode: Mode, d: Finite(F), o: Option<Finite(F)>, bit: ℕ, st: Bool,
-    dp: d.neg = false,
+    dp: d.sign = false,
     po: PosOpt(F, o),
 ): SignIs(F, in_cell(F, mode, d, o, bit, st), false) {
     match mode {
@@ -448,7 +448,7 @@ theorem check_cell_sign(F: Format, mode: Mode, b, n: ℕ, st: Bool, o: Option<Fi
 {
     match o {
         Some(d) =>
-            λ (p: d.neg = false) => in_cell_sign(F, mode, d, float_after(F, n.half(), b), low_bit(n), st, p, after_pos(F, n.half(), b)),
+            λ (p: d.sign = false) => in_cell_sign(F, mode, d, float_after(F, n.half(), b), low_bit(n), st, p, after_pos(F, n.half(), b)),
         None => λ (p: Unit) => past_cell_sign(F, mode),
     }
 }
@@ -461,9 +461,9 @@ theorem Round::mag_sign(F: Format, mode: Mode, m: ℕ, e: Int, st: Bool): SignIs
     Round::cell_sign(F, mode, fbinade_of(F, m, e), count_of(F, m, e), st || lost_of(F, m, e))
 }
 
-theorem negate_positive_sign(F: Format, x: Float(F)): SignIs(F, x, false) → SignIs(F, float_neg(F, x), true) {
+theorem negate_positive_sign(F: Format, x: Float(F)): SignIs(F, x, false) → SignIs(F, Float::neg(F, x), true) {
     match x {
-        FFin(f) => λ (h: f.neg = false) => Bool::not_true_iff(f.neg).mpr(h),
+        FFin(f) => λ (h: f.sign = false) => Bool::not_true_iff(f.sign).mpr(h),
         Inf(n, p) => λ (h: n = false) => Bool::not_true_iff(n).mpr(h),
         NaN(p) => λ (h: Empty) => h,
     }

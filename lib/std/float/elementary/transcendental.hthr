@@ -41,7 +41,7 @@ fn log_fin(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
 
 fn log_pos(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
     match fval(F, f).same_bool(1) {
-        true => Some(FFin(fzero(F, false))),
+        true => Some(FFin(Finite::zero(F, false))),
         false => log_fin(F, m, f, tries),
     }
 }
@@ -54,7 +54,7 @@ fn Float::exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> 
         },
         Inf(n, h) => match n {
             false => Some(Inf(false, h)),
-            true => Some(FFin(fzero(F, false))),
+            true => Some(FFin(Finite::zero(F, false))),
         },
         NaN(h) => Some(NaN(h)),
     }
@@ -64,7 +64,7 @@ fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.
     match x {
         FFin(a) => match a.mag {
             0 => Some(div_by_zero(F, true, nan)),
-            _ + 1 => match a.neg {
+            _ + 1 => match a.sign {
                 false => log_pos(F, m, a, tries),
                 true => Some(NaN(nan)),
             },
@@ -78,7 +78,7 @@ fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.
 }
 
 theorem Float::exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
-    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(Round::exact(F, m, 1, false))
+    Float::exp(F, FFin(Finite::zero(F, s)), tries, m) = Some(Round::exact(F, m, 1, false))
 {
     Refl()
 }
@@ -90,7 +90,7 @@ theorem Float::exp_inf(
 }
 
 theorem Float::exp_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode):
-    Float::exp(F, Inf(true, h), tries, m) = Some(FFin(fzero(F, false)))
+    Float::exp(F, Inf(true, h), tries, m) = Some(FFin(Finite::zero(F, false)))
 {
     Refl()
 }
@@ -102,7 +102,7 @@ theorem Float::exp_nan(
 }
 
 theorem Float::log_zero(F: Format, s: Bool, tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))):
-    Float::log(F, FFin(fzero(F, s)), tries, m, nan) = Some(div_by_zero(F, true, nan))
+    Float::log(F, FFin(Finite::zero(F, s)), tries, m, nan) = Some(div_by_zero(F, true, nan))
 {
     Refl()
 }

@@ -31,7 +31,9 @@ fn RecSumWith(
     }
 }
 
-fn RecSum(F: Format, xs: List<Finite(F)>, m: Mode, a, s: Finite(F)) → Sort { RecSumWith(F, fadd(F), xs, m, a, s) }
+fn RecSum(F: Format, xs: List<Finite(F)>, m: Mode, a, s: Finite(F)) → Sort {
+    RecSumWith(F, Finite::add(F), xs, m, a, s)
+}
 
 theorem abs_sum_nonneg(F: Format, xs: List<Finite(F)>): 0 <= abs_sum(F, xs) {
     match xs {
