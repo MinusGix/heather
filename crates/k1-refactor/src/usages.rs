@@ -7,9 +7,11 @@ use crate::{DeclKind, RefactorError, ResolvedTarget, Usage, UsageKind, UsageRepo
 use heather_elab_v2_arena::{InfoItem, InfoKind, local_occurrences};
 use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info};
 use heather_k1_modules::{Build, build_files, failures, files};
-use heather_syntax_v2::{Ast, DeclId, Expr, Item, Kind, Pattern, Span, Surface, parse_file};
+use heather_syntax_v2::{Ast, DeclId, Expr, Item, Kind, Pattern, Span, Surface, in_name, lex, parse_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::{panic, thread};
 
 /// Per-file collected elaboration result (shared across targets in batch mode
 /// so each candidate file is elaborated at most once).
@@ -184,7 +186,7 @@ pub fn elaborate_candidates(
 ) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
     let extra = BTreeSet::new();
     let mut cache = HashMap::new();
-    elaborate_candidates_with_extra(snapshot, targets, &extra, allow_errors, &mut cache)
+    elaborate_candidates_with_extra(snapshot, targets, &extra, allow_errors, false, &mut cache)
 }
 
 /// Like [`elaborate_candidates`], plus:
@@ -197,6 +199,7 @@ pub fn elaborate_candidates_with_extra(
     targets: &[ResolvedTarget],
     extra_modules: &BTreeSet<String>,
     allow_errors: bool,
+    include_comments: bool,
     file_info_cache: &mut HashMap<PathBuf, FileInfo>,
 ) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
     let mut def_modules: BTreeSet<String> = BTreeSet::new();
@@ -215,23 +218,24 @@ pub fn elaborate_candidates_with_extra(
         return Ok((Vec::new(), Vec::new()));
     }
 
-    // Tier 0: Lexical pre-filter before `build_files`. Any non-defining file
-    // whose text does not contain any target's leaf name cannot reference it,
-    // avoiding building hundreds of unrelated transitive importers.
+    // Tier 0: Whole-word lexical pre-filter before `build_files`. Any non-defining file
+    // whose code does not contain any target's leaf identifier (or `_eq` equation lemma)
+    // cannot reference it, avoiding elaborating hundreds of unrelated importers.
     // Modules in `extra_modules` were already pre-filtered by `ScopeView` + new leaf name.
-    let target_needles: Vec<&str> = targets
-        .iter()
-        .filter_map(|t| match t {
-            ResolvedTarget::Global { short, .. } => Some(short.as_str()),
-            ResolvedTarget::Local { .. } => None,
-        })
-        .collect();
+    let mut target_needles: Vec<String> = Vec::new();
+    for t in targets {
+        let ResolvedTarget::Global { short, has_equation, .. } = t else { continue };
+        target_needles.push(short.clone());
+        if *has_equation {
+            target_needles.push(format!("{short}_eq"));
+        }
+    }
     candidate_modules.retain(|m| {
         def_modules.contains(m)
             || extra_modules.contains(m)
             || snapshot
                 .module_file(m)
-                .is_some_and(|e| target_needles.iter().any(|n| e.text.contains(n)))
+                .is_some_and(|e| contains_any_ident(&e.text, &target_needles, include_comments))
     });
 
     let mut warnings = Vec::new();
@@ -313,21 +317,100 @@ pub fn elaborate_candidates_with_extra(
     }
 
     // Tier 2: Elaborate each surviving candidate with `record_info = true`,
-    // dropping the solver arena after every file to stay light on RAM!
-    let mut elaborated = Vec::with_capacity(surviving.len());
-    for m in surviving {
-        let Some(entry) = snapshot.module_file(&m) else { continue };
-        let info = match file_info_cache.remove(&entry.path) {
-            Some(cached) => cached,
-            None => collect_file_info(
-                &snapshot.cache,
-                &entry.path,
-                &entry.text,
-                &snapshot.roots,
-                &snapshot.overlays,
-                &Stop::default(),
-            ),
+    // dropping the solver arena after every file to stay light on RAM.
+    // Bounded parallelism (up to 4 workers on large stacks) speeds up wide
+    // cross-library renames while keeping output and diagnostics deterministic.
+    let work_items: Vec<(String, &FileEntry)> = surviving
+        .into_iter()
+        .filter_map(|m| snapshot.module_file(&m).map(|e| (m, e)))
+        .collect();
+    let mut results: Vec<Option<FileInfo>> = Vec::with_capacity(work_items.len());
+    let mut pending: Vec<usize> = Vec::new();
+    for (idx, (_, entry)) in work_items.iter().enumerate() {
+        if let Some(cached) = file_info_cache.remove(&entry.path) {
+            results.push(Some(cached));
+        } else {
+            results.push(None);
+            pending.push(idx);
+        }
+    }
+
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, 4)
+        .min(pending.len());
+    if workers > 0 {
+        let next = AtomicUsize::new(0);
+        let aborted = AtomicBool::new(false);
+        let run_worker = || {
+            let mut local = Vec::new();
+            loop {
+                if !allow_errors && aborted.load(Ordering::Relaxed) {
+                    break;
+                }
+                let pos = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&idx) = pending.get(pos) else { break };
+                let (_, entry) = &work_items[idx];
+                let info = collect_file_info(
+                    &snapshot.cache,
+                    &entry.path,
+                    &entry.text,
+                    &snapshot.roots,
+                    &snapshot.overlays,
+                    &Stop::default(),
+                );
+                if !allow_errors && info.has_errors() {
+                    aborted.store(true, Ordering::Relaxed);
+                    local.push((idx, info));
+                    break;
+                }
+                local.push((idx, info));
+            }
+            local
         };
+        let batches: Vec<(usize, FileInfo)> = if workers == 1 {
+            run_worker()
+        } else {
+            thread::scope(|scope| {
+                let handles: Vec<_> = (1..workers)
+                    .map(|_| heather_k1::nesting::spawn(scope, run_worker))
+                    .collect();
+                let mine = run_worker();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap_or_else(|e| panic::resume_unwind(e)))
+                    .chain(mine)
+                    .collect()
+            })
+        };
+        for (idx, info) in batches {
+            results[idx] = Some(info);
+        }
+    }
+
+    if !allow_errors {
+        for ((_, entry), info) in work_items.iter().zip(&results) {
+            if let Some(info) = info
+                && info.has_errors()
+            {
+                let first = info
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.severity == Severity::Error)
+                    .unwrap();
+                let rendered =
+                    files::diagnostic(&files::label(&entry.path), &entry.text, first.span, &first.message);
+                return Err(RefactorError::BrokenFile {
+                    path: entry.path.clone(),
+                    message: rendered,
+                });
+            }
+        }
+    }
+
+    let mut elaborated = Vec::with_capacity(work_items.len());
+    for ((m, entry), info) in work_items.into_iter().zip(results) {
+        let info = info.expect("every surviving candidate was elaborated");
         let had_errors = info.has_errors();
         if had_errors {
             let first = info
@@ -335,13 +418,6 @@ pub fn elaborate_candidates_with_extra(
                 .iter()
                 .find(|d| d.severity == Severity::Error)
                 .unwrap();
-            let rendered = files::diagnostic(&files::label(&entry.path), &entry.text, first.span, &first.message);
-            if !allow_errors {
-                return Err(RefactorError::BrokenFile {
-                    path: entry.path.clone(),
-                    message: rendered,
-                });
-            }
             warnings.push(format!(
                 "{}: elaboration failed ({}); using syntactic/module-graph fallback",
                 files::label(&entry.path),
@@ -357,6 +433,40 @@ pub fn elaborate_candidates_with_extra(
     }
 
     Ok((elaborated, warnings))
+}
+
+/// Whole-word identifier pre-filter for Tier 0. When `include_comments` is
+/// false, lexes the source (only after a fast substring pre-check) so matches
+/// inside `//` comments, string literals, or larger identifiers (e.g. `leb` in
+/// `le_of_leb`) do not trigger full file elaboration.
+fn contains_any_ident(text: &str, needles: &[String], include_comments: bool) -> bool {
+    if !needles.iter().any(|n| text.contains(n.as_str())) {
+        return false;
+    }
+    if include_comments {
+        return needles.iter().any(|n| contains_word(text, n));
+    }
+    lex(text)
+        .iter()
+        .any(|tok| tok.kind == Kind::Ident && needles.iter().any(|n| &text[tok.span] == n.as_str()))
+}
+
+fn contains_word(text: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = text[start..].find(needle) {
+        let pos = start + rel;
+        let end = pos + needle.len();
+        let left_ok = text[..pos].chars().next_back().is_none_or(|c| !in_name(c));
+        let right_ok = text[end..].chars().next().is_none_or(|c| !in_name(c));
+        if left_ok && right_ok {
+            return true;
+        }
+        start = pos + text[pos..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
 }
 
 fn target_symbol_keys(
@@ -978,4 +1088,29 @@ pub fn sort_and_dedup_usages(usages: &mut Vec<Usage>) {
         deduped.entry(key).or_insert(u);
     }
     *usages = deduped.into_values().collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_any_ident;
+
+    #[test]
+    fn tier0_ident_filter_respects_word_boundaries_and_comments() {
+        let needles = vec!["leb".to_owned(), "same".to_owned()];
+
+        assert!(contains_any_ident("fn f(a, b: Nat) -> Bool { leb(a, b) }", &needles, false));
+        assert!(contains_any_ident("fn f(a: Nat) -> Bool { a.same(1) }", &needles, false));
+        assert!(contains_any_ident("import std::num::nat::{ leb };", &needles, false));
+        assert!(contains_any_ident("fn f(a: Nat) -> String { f\"eq={same(a, 0)}\" }", &needles, false));
+
+        // Substrings inside larger identifiers or primed names do not match.
+        assert!(!contains_any_ident("theorem t: le_of_leb(a, b) { same_sound(a) }", &needles, false));
+        assert!(!contains_any_ident("fn f(same': Nat) -> Nat { same' }", &needles, false));
+        assert!(!contains_any_ident("fn f() -> String { \"same leb\" }", &needles, false));
+
+        // Comments are skipped unless `include_comments` is set.
+        assert!(!contains_any_ident("// use leb or same here\nfn f(x: Nat) -> Nat { x }", &needles, false));
+        assert!(contains_any_ident("// use leb or same here\nfn f(x: Nat) -> Nat { x }", &needles, true));
+        assert!(!contains_any_ident("// see le_of_leb and same_sound\nfn f(x: Nat) -> Nat { x }", &needles, true));
+    }
 }
