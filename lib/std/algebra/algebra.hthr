@@ -34,13 +34,13 @@ class Default<A> {
     default: A,
 }
 
-inst fn algebra_default_nat() → Default<ℕ> { Default::mk(0) }
+inst fn algebra_default_nat → Default<ℕ> { Default::mk(0) }
 
-inst fn default_bool() → Default<Bool> { Default::mk(false) }
+inst fn default_bool → Default<Bool> { Default::mk(false) }
 
-inst fn default_list<A>() → Default<List<A>> { Default::mk([]) }
+inst fn default_list<A> → Default<List<A>> { Default::mk([]) }
 
-inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
+inst fn default_option<A> → Default<Option<A>> { Default::mk(None) }
 
 namespace Monoid<A: Setoid>({ op as ⋄: A → A → A }, m: Monoid<A>(op)) {
     fn fold(xs: List<A>) → A { xs.foldr(op, m.unit) }
@@ -121,11 +121,11 @@ fn CommMonoid::of_eq<A: Exact>(
     }
 }
 
-inst fn add_comm_monoid() → CommMonoid<ℕ>(add) { CommMonoid::of_eq(add, 0, add_assoc, add_left_zero, add_comm) }
+inst fn add_comm_monoid → CommMonoid<ℕ>(add) { CommMonoid::of_eq(add, 0, add_assoc, add_left_zero, add_comm) }
 
-inst fn mul_comm_monoid() → CommMonoid<ℕ>(mul) { CommMonoid::of_eq(mul, 1, mul_assoc, mul_left_one, mul_comm) }
+inst fn mul_comm_monoid → CommMonoid<ℕ>(mul) { CommMonoid::of_eq(mul, 1, mul_assoc, mul_left_one, mul_comm) }
 
-inst fn append_monoid<A: Setoid>() → Monoid<List<A>>(List::append<A>) {
+inst fn append_monoid<A: Setoid> → Monoid<List<A>>(List::append<A>) {
     Monoid {
         op_congr: λ xs xs2 ys ys2 h g => Forall2::append(h, g),
         assoc: λ xs ys zs => Setoid::same_of_eq(append_assoc(xs, ys, zs)),
@@ -135,10 +135,10 @@ inst fn append_monoid<A: Setoid>() → Monoid<List<A>>(List::append<A>) {
     }
 }
 
-inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) {
+inst fn bool_and_comm_monoid → CommMonoid<Bool>(Bool::and) {
     CommMonoid::of_eq(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm)
 }
 
-inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) {
+inst fn bool_or_comm_monoid → CommMonoid<Bool>(Bool::or) {
     CommMonoid::of_eq(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm)
 }

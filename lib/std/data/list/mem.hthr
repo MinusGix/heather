@@ -62,7 +62,7 @@ namespace Mem {
     // So `if x ∈ xs` works.
     inst fn decide<A: DecEq>({ x: A }, { xs: List<A> }) → Decide<x ∈ xs> {
         match xs {
-            [] => Decide::void_dec(),
+            [] => Decide::void_dec,
             [_, .._] with (ih) => @Decide::or_dec(_, _, DecEq::decides, ih),
         }
     }

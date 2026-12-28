@@ -74,7 +74,7 @@ instance Setoid<Share> {
     trans := λ a b c h k => Share::Same::trans(a, b, c, h, k),
 }
 
-inst fn Share::pcm() → Pcm<Share>(Share::join, Share::Valid) {
+inst fn Share::pcm → Pcm<Share>(Share::join, Share::Valid) {
     Pcm {
         op_congr: λ a x b y h k => Share::join_respects(a, x, b, y, h, k),
         assoc: Share::join_assoc,

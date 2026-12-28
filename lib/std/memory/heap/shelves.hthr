@@ -665,9 +665,9 @@ namespace Shelves<L, count: u64, last: u64> {
             λ i => i.to_nat() <= size.places.to_nat() ∧ AllTaken(count.to_nat(), last.to_nat(), s.held, j, i.to_nat()),
             λ i => (i < size.places ∧ number_at(s.held, Spot::mk(j, i.to_nat()).index(count.to_nat())) = 0) ∨ AllTaken(count.to_nat(), last.to_nat(), s.held, j, size.places.to_nat()),
             λ i on so_far => {
-                have low: i < size.places := Condition::yes(Nat::le_decide, Condition::also_left(_, _, on));
+                have low: i < size.places := Condition::yes(Nat::le_decide, Condition::also_left(on));
                 have some: ¬(s.pages_at(size, i, low) = 0) := {
-                    have raw := Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(_, _, on));
+                    have raw := Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(on));
                     λ eq => raw(s.pages_same(size, i, _, low).trans(eq))
                 };
                 have next: (i + 1).to_nat() = Succ(i.to_nat()) := round_number(i, size.places, low);
@@ -681,7 +681,7 @@ namespace Shelves<L, count: u64, last: u64> {
             },
             λ i stop so_far => {
                 if low: i < size.places {
-                    have ⟨on, off⟩ := Condition::also_fails(_, _, stop, Condition::on(low));
+                    have ⟨on, off⟩ := Condition::also_fails(stop, Condition::on(low));
                     have none: s.pages_at(size, i, low) = 0 :=
                         s.pages_same(size, i, _, _).trans(Condition::not_not(BitVec::eq_decide, Condition::no(Condition::not(BitVec::eq_decide), off)));
                     have here := s.read_at(size, i, low);

@@ -55,7 +55,7 @@ fn DecEq::decidable<A>(d: DecEq<A>) → Decidable<A>(=) {
     λ a b => Decide::mk(d.eq_dec(a, b), d.eq_bit(a, b), d.eq_reflects(a, b))
 }
 
-inst fn Decide::dec_eq_unit() → DecEq<Unit> { DecEq::of(λ a b => true, λ a b R yes no => yes(Refl())) }
+inst fn Decide::dec_eq_unit → DecEq<Unit> { DecEq::of(λ a b => true, λ a b R yes no => yes(Refl())) }
 
 generate decidable_eq(Option);
 

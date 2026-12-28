@@ -287,7 +287,7 @@ namespace Rows({ n: u64 }) {
             Rows::close_up::loop(n := n, i, low), Refl(),
             λ s => s.fst.Closing(s.snd.to_nat(), goal),
             λ s => s.fst.slots() = goal,
-            λ s on so_far => s.fst.close_goes(s.snd, goal, so_far, _, _, s.fst.goes_back_same(s.snd, _, _).trans(Condition::also_right(_, _, on))),
+            λ s on so_far => s.fst.close_goes(s.snd, goal, so_far, _, _, s.fst.goes_back_same(s.snd, _, _).trans(Condition::also_right(on))),
             λ s stop so_far => s.fst.close_ends(s.snd, goal, so_far, _, _, stop, λ less => Condition::on(less), λ _ _ => s.fst.goes_back_same(s.snd, _, _)),
             (Rows::put_home(r, i, 0, low), i), r.close_begins(i, low),
         )

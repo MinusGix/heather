@@ -343,9 +343,9 @@ namespace Loop {
             λ p => from(p.fst, finish(p.snd)),
             λ p more => {
                 let i := p.fst;
-                have there: i.to_nat() + n <= m := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+                have there: i.to_nat() + n <= m := Condition::yes(Nat::le_decide, Condition::also_left(more));
                 have none: Lanes::stops(n, m, fits, go, i, there).any() = false :=
-                    cong_fn(λ h => Lanes::stops(n, m, fits, go, i, h).any(), le_unique(_, _, there, _)).trans(data_flip_yes(_, Condition::also_right(_, _, more)));
+                    cong_fn(λ h => Lanes::stops(n, m, fits, go, i, h).any(), le_unique(_, _, there, _)).trans(data_flip_yes(_, Condition::also_right(more)));
                 have block: from(i, finish(p.snd)) = from(i + BitVec::of_nat(n), one_by_one(n, λ j less v => one(i.to_nat() + j, v, Lanes::in_block(there, less)), finish(p.snd))) := one_by_one_rule(
                     n,
                     _,
