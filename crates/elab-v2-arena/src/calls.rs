@@ -255,10 +255,15 @@ impl Arena {
         matches!((self.head_of(x), self.head_of(y)), (Rec(i, _), Rec(j, _)) if i == j)
     }
 
-    /// Whether both sides call the same class projection.
+    /// Whether both sides call the same class method applied to value arguments.
+    /// Zero-argument projections like `Decide::bit` are excluded because multiple
+    /// distinct instances (e.g. `Decide::bool_dec(d.bit)` and `d`) share one bit.
     pub(super) fn same_observation(&self, module: &Module, x: E, y: E) -> bool {
-        matches!((self.head_of(x), self.head_of(y)), (Global(i, _), Global(j, _))
-            if i == j && module.observations.get(&i).and_then(|(f, _)| module.families.get(f)).is_some_and(|f| f.class))
+        let ((f, xs), (g, ys)) = (self.head_args(x), self.head_args(y));
+        matches!((f, g), (Global(i, _), Global(j, _))
+            if i == j && module.observations.get(&i)
+                .and_then(|(fam, _)| module.families.get(fam))
+                .is_some_and(|fam| fam.class && xs.len() > fam.params.len() + 1 && ys.len() > fam.params.len() + 1))
     }
 
     fn same_parts(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {
