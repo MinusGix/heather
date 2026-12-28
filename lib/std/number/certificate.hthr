@@ -42,7 +42,7 @@ theorem Prime::pocklington(
     let x: Mod(p) := ↑a;
     have one: x ^ (n - 1) = 1 := Mod::pow_below(below, a, n - 1, 1, round);
     have some: 0 < n - 1 := by omega;
-    have unit: Invertible(x) := ⟨x ^ (n - 1 - 1), Mod::pow_split(x, some).symm.trans(one)⟩;
+    have unit: Invertible(x) := ⟨x ^ (n - 1 - 1), Semiring::pow_split(x, some).symm.trans(one)⟩;
     let d := order(x);
     have ⟨g, parts⟩ := Divides::factor(order_divides(prime.pos, unit, n - 1).mp(one));
     // No prime of `F` is in `g`. Otherwise `a ^ ((n - 1) / q)` is 1 mod `p`.
@@ -62,7 +62,7 @@ theorem Prime::pocklington(
         let k := (n - 1) / q;
         have whole: n - 1 = q * d * m := { rw(parts, times); by ring };
         have again: q * k = n - 1 :=
-            Divides::times_quotient(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
+            Divides::mul_div(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
         have multiple: d ∣ k := Divides::cancel(q_prime.pos, Divides::of(m, again.trans(whole)));
         have power: x ^ k = 1 := order_divides(prime.pos, unit, k).mpr(multiple);
         let r := ((↑a: Mod(n)) ^ k).remainder();

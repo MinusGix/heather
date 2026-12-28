@@ -35,7 +35,3 @@ fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
         mul_apart_left: λ x y bad zero => bad(by ring(zero)),
     }
 }
-
-inst fn Mod::short({ n: ℕ }) → Short<Mod(n)> { Short { short: λ x => ⟨x, Refl()⟩ } }
-
-theorem Field::div_mul<K: Field>(x, y: K, h: y # 0): x / y * y ≈ x { by ring }

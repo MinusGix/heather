@@ -94,7 +94,7 @@ theorem reciprocal_good({ d: ℕ }, pos: 0 < d, w: ℕ): Reciprocal(d, 2 ^ w, re
     Reciprocal::shrink_good(_, _, _, _, Reciprocal::of_large(pos, ?large));
     ?large := calc {
         2 ^ w * d <= 2 ^ w * 2 ^ d.width() := Nat::mul_le(le_refl(2 ^ w), le_of_lt(d, 2 ^ d.width(), lt_pow_width(d))),
-        _ = 2 ^ (w + d.width()) := by rw(Nat::pow_sum(2, w, d.width())),
+        _ = 2 ^ (w + d.width()) := by rw(pow_add(2, w, d.width())),
     };
 }
 
@@ -124,7 +124,7 @@ theorem reciprocal_le({ d: ℕ }, pos: 0 < d, w: ℕ): reciprocal(d, w).fst <= 2
     let k: ℕ := w + d.width();
     have swap: ∀ x: ℕ, x * (d + d) = d * (2 * x) := λ x => by ring;
     have high: 2 ^ k <= d * (2 * 2 ^ w) := calc {
-        2 ^ k = 2 ^ w * 2 ^ d.width() := Nat::pow_sum(2, w, d.width()),
+        2 ^ k = 2 ^ w * 2 ^ d.width() := pow_add(2, w, d.width()),
         _ <= 2 ^ w * (d + d) := Nat::mul_le(le_refl(2 ^ w), pow_width_le(d, pos)),
         _ = d * (2 * 2 ^ w) := swap(2 ^ w),
     };

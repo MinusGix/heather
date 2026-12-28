@@ -151,13 +151,6 @@ namespace Nat {
 // ----------------------
 
 namespace Ring<K: CommRing> {
-    theorem one_pow(n: ℕ): (1: K) ^ n ≈ 1 {
-        match n {
-            0 => by ring,
-            m + 1 with (ih) => by ring(ih),
-        }
-    }
-
     theorem mul_pow(x, y: K, n: ℕ): (x * y) ^ n ≈ x ^ n * y ^ n {
         match n {
             0 => by ring,

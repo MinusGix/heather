@@ -175,18 +175,26 @@ namespace Prime {
     theorem mul_pow({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): x * x ^ (p - 2) = 1 {
         have large: 2 <= p := h.large;
         have one_less: p - 1 - 1 = p - 2 := by omega;
-        rw(-one_less, -Mod::pow_split(x, (by omega: 0 < p - 1)));
+        have split: x ^ (p - 1) = x * x ^ (p - 1 - 1) := Semiring::pow_split(x, (by omega: 0 < p - 1));
+        rw(-one_less, -split);
         h.pow_pred(g)
     }
 
     theorem fermat({ p: ℕ }, h: Prime(p), x: Mod(p)): x ^ p = x {
-        have split: x ^ p = x * x ^ (p - 1) := Mod::pow_split(x, h.pos);
+        have split: x ^ p = x * x ^ (p - 1) := Semiring::pow_split(x, h.pos);
         if zero: x = 0 { by ring(split, zero) } else { by ring(split, h.pow_pred(zero)) }
     }
 
     // One step further. This form holds for `0` too.
     theorem pow_back({ p: ℕ }, h: Prime(p), x: Mod(p), k: ℕ): x ^ ((p - 1) * k + 1) = x {
-        if zero: x = 0 { rw(zero); by ring } else { rw(pow_rest(h.pow_pred(zero), k, 1)); by ring }
+        if zero: x = 0 {
+            rw(zero);
+            by ring
+        } else {
+            have rest: x ^ ((p - 1) * k + 1) = x ^ 1 := Semiring::pow_periodic(h.pow_pred(zero), k, 1);
+            rw(rest);
+            by ring
+        }
     }
 }
 

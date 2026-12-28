@@ -30,7 +30,7 @@ namespace Divides {
 
     // A `Rat` stores its denominator minus one.
     theorem quotient_succ({ g, d: ℕ }, h: g ∣ Succ(d)): Succ((Succ(d) / g).pred()) = Succ(d) / g {
-        not_zero(_, h.times_quotient)
+        not_zero(_, h.mul_div)
     }
 
     // workaround: [[k1-ring-opaque-atoms]]. `ring` doesn't take `n / g` as an unknown, so this step is about any `q` and `r`.
@@ -40,7 +40,7 @@ namespace Divides {
         (n / g) * Succ(d) = n * Succ((Succ(d) / g).pred())
     {
         have moved: (n / g) * (g * (Succ(d) / g)) = g * (n / g) * (Succ(d) / g) := move_factor(n / g, g, Succ(d) / g);
-        rw(top.times_quotient, bottom.times_quotient) in moved;
+        rw(top.mul_div, bottom.mul_div) in moved;
         rw(bottom.quotient_succ);
         moved
     }

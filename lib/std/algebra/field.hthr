@@ -51,6 +51,12 @@ namespace Field<K: Field> {
     theorem inv_congr({ x, y: K }, { hx: x # 0 }, { hy: y # 0 }, same: x ≈ y): K.inv(x, hx) ≈ K.inv(y, hy) {
         by ring(K.mul_inv(x, hx), K.mul_inv(y, hy), same)
     }
+
+    theorem inv_unique({ x, y: K }, { h: x # 0 }, prod: x * y ≈ 1): y ≈ K.inv(x, h) {
+        by ring(prod, K.mul_inv(x, h))
+    }
+
+    theorem div_mul(x, y: K, h: y # 0): x / y * y ≈ x { by ring }
 }
 
 register positivity Field::one_apart;

@@ -17,7 +17,7 @@ a shared secret, a point on Bitcoin's curve.
 | [units](units.hthr) | inverses mod `n` |
 | [euler](euler.hthr) | Euler's and Fermat's theorems |
 | [field](field.hthr) | `Mod(p)` is a field for a prime `p` |
-| [fractions](fractions.hthr) | fractions in lowest terms: `x.reduced` |
+| [fractions](fractions.hthr) | fractions in lowest terms: `x.reduced()` |
 | [order](order.hthr) | the order of an element |
 | [certificate](certificate.hthr) | a short reason why a large number is prime, which the kernel checks |
 | [known_primes](known_primes.hthr) | the primes of Curve25519, P-256, secp256k1, Poly1305 and others |
@@ -44,7 +44,7 @@ theorem sum_of_multiples({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ n): d ∣ m + n 
 
 ```heather
 theorem gcd_example: gcd(1071, 462) = 21 { Refl() }
-theorem bezout_example: OfNat(1071) * -3 + OfNat(462) * 7 = OfNat(gcd(1071, 462)) { bezout_identity(1071, 462) }
+theorem bezout_example: ↑1071 * -3 + ↑462 * 7 = ↑gcd(1071, 462) { bezout_identity(1071, 462) }
 ```
 
 **Coprime numbers.** If `d` divides `a * b` and has nothing in common with `a`, it divides `b`.
@@ -95,11 +95,11 @@ theorem difference({ n: ℕ }, x, y, z: Mod(n), h: x = y + z): x - z = y { by ri
 
 `(↑a: Mod(n))` is `a` mod `n`, and `Mod::of_nat_eq` and `Mod::of_nat_inj` go between `a % n = b % n` and an equation in `Mod(n)`.
 
-**Inverses.** `Invertible(x)` says that there is a `y` with `x * y = 1`, and `x.inverse` computes it.
+**Inverses.** `Invertible(x)` says that there is a `y` with `x * y = 1`, and `x.inverse()` computes it.
 
 ```heather
 theorem inverse_example: Mod::inverse((3: Mod(7))) = 5 { Refl() }
-theorem inverse_right({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x * x.inverse = 1 { Mod::mul_inverse(pos, h) }
+theorem inverse_right({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x * x.inverse() = 1 { Mod::mul_inverse(pos, h) }
 ```
 
 **Euler and Fermat.**
@@ -109,14 +109,14 @@ theorem eulers_theorem({ n: ℕ }, { a: Mod(n) }, h: Invertible(a)): a ^ totient
 theorem fermats_theorem({ p: ℕ }, h: Prime(p), x: Mod(p)): x ^ p = x { h.fermat(x) }
 ```
 
-**Fields.** `Field<K>` is for fields where a number is zero or it isn't. `x⁻¹` and `x / y` need `¬(x ≈ 0)` in scope, and `ring` works with them.
+**Fields.** `Field<K>` is for fields where a number is zero or it isn't. `x⁻¹` and `x / y` need `x # 0` in scope, and `ring` works with them.
 `Mod::field(h)` is the instance for a prime.
 
 ```heather
-theorem cancel<K: Field>(x, y: K, h: ¬(y ≈ 0)): x / y * y ≈ x { by ring }
+theorem cancel<K: Field>(x, y: K, h: y # 0): x / y * y ≈ x { by ring }
 
 inst fn mod_seven → Field<Mod(7)> { Mod::field(Prime::by_test(Refl())) }
-theorem in_seven(x, y: Mod(7), h: ¬(y = 0)): x / y * y = x { by ring }
+theorem in_seven(x, y: Mod(7), h: y # 0): x / y * y = x { by ring }
 ```
 
 **The order of an element.** `x ^ k = 1` exactly when the order of `x` divides `k`.
@@ -140,7 +140,7 @@ theorem montgomery({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (r
 
 `redc_word` and `barrett_word` are the same on words. The conditions say when a word is enough: `MontgomeryWords` for `n` and its inverse.
 
-**Words are numbers mod `2 ^ w`.** What is computed once mod 256 holds for bytes: `x.residue` takes `+` and `*` along, and no two words have the same one. Mod 256, 171 is the inverse of 3.
+**Words are numbers mod `2 ^ w`.** What is computed once mod 256 holds for bytes: `x.residue()` takes `+` and `*` along, and no two words have the same one. Mod 256, 171 is the inverse of 3.
 
 ```heather
 theorem undo_three(x: u8): x * 3 * 171 = x { third() }

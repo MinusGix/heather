@@ -45,7 +45,7 @@ namespace Word {
     // The product of two words always fits a double word.
     theorem wide_mul({ w: ℕ }, x, y: BitVec(w)): (wide(x) * wide(y)).to_nat() = x.to_nat() * y.to_nat() {
         have fits: wide(x).to_nat() * wide(y).to_nat() < 2 ^ (w + w) := {
-            rw(wide_exact(x), wide_exact(y), Nat::pow_sum(2, w, w));
+            rw(wide_exact(x), wide_exact(y), pow_add(2, w, w));
             Nat::mul_lt_both(below(w, x), below(w, y))
         };
         rw(mul_exact(wide(x), wide(y), fits), wide_exact(x), wide_exact(y));
@@ -107,7 +107,7 @@ theorem redc_word_exact(
         _ = r * (2 * n.to_nat()) := swap(r, n.to_nat()),
     };
     have double: r * (2 * n.to_nat()) <= r * r := Nat::mul_le(le_refl(r), room);
-    have square: 2 ^ (w + w) = r * r := Nat::pow_sum(2, w, w);
+    have square: 2 ^ (w + w) = r * r := pow_add(2, w, w);
     have product: (Word::wide(m) * Word::wide(n)).to_nat() = m.to_nat() * n.to_nat() := Word::wide_mul(m, n);
     have value: exact = t.to_nat() + m.to_nat() * n.to_nat() := { rw(m_exact); Refl() };
     have sum_exact: sum.to_nat() = exact := by omega;
@@ -252,7 +252,7 @@ theorem Word::div_by_constant(
 theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {
     have fits: x.to_nat() * 0xCCCCCCCD < 2 ^ 64 := calc {
         x.to_nat() * 0xCCCCCCCD < 2 ^ 32 * 2 ^ 32 := Nat::mul_lt_both(Word::below(32, x), by omega),
-        _ = 2 ^ 64 := Nat::pow_sum(2, 32, 32),
+        _ = 2 ^ 64 := pow_add(2, 32, 32),
     };
     have value: (x.as_u64() * 0xCCCCCCCD >> 35).to_nat() = x.to_nat() / 10 :=
         Word::div_by_constant(x, 64, 10, by omega, by omega, fits);
@@ -266,7 +266,7 @@ theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {
 theorem u64_div_ten(x: u64): (x.resize(128) * 0xCCCCCCCCCCCCCCCD >> 67).to_nat() = x.to_nat() / 10 {
     have fits: x.to_nat() * 0xCCCCCCCCCCCCCCCD < 2 ^ 128 := calc {
         x.to_nat() * 0xCCCCCCCCCCCCCCCD < 2 ^ 64 * 2 ^ 64 := Nat::mul_lt_both(Word::below(64, x), by omega),
-        _ = 2 ^ 128 := Nat::pow_sum(2, 64, 64),
+        _ = 2 ^ 128 := pow_add(2, 64, 64),
     };
     Word::div_by_constant(x, 128, 10, by omega, by omega, fits)
 }
@@ -301,8 +301,8 @@ theorem u32_product(a, b: u32, left: a.to_nat() < 998244353, right: b.to_nat() <
     have value: (Word::wide(a) * Word::wide(b)).to_nat() = a.to_nat() * b.to_nat() := Word::wide_mul(a, b);
     have small: a.to_nat() * b.to_nat() < 2 ^ 29 * 2 ^ 32 := calc {
         a.to_nat() * b.to_nat() < 2 ^ 30 * 2 ^ 31 := Nat::mul_lt_both(by omega, by omega),
-        _ = 2 ^ 61 := Nat::pow_sum(2, 30, 31),
-        _ = 2 ^ 29 * 2 ^ 32 := Nat::pow_sum(2, 29, 32),
+        _ = 2 ^ 61 := pow_add(2, 30, 31),
+        _ = 2 ^ 29 * 2 ^ 32 := pow_add(2, 29, 32),
     };
     // workaround: [[omega-large-literals]].
     have room: 3 * BitVec::to_nat((998244353: u32)) <= 2 ^ 32 := { rw(prime); le_of_leb(_, _, Refl()) };

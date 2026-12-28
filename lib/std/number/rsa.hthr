@@ -44,7 +44,8 @@ namespace SecretKey {
         key.decrypt(key.public().encrypt(message)) = message
     {
         calc {
-            key.decrypt(key.public().encrypt(message)) = message ^ (key.e * key.d) := pow_twice(message, key.e, key.d),
+            key.decrypt(key.public().encrypt(message)) = message ^ (key.d * key.e) := Semiring::pow_mul(message, key.d, key.e).symm,
+            _ = message ^ (key.e * key.d) := by rw(mul_comm(key.d, key.e)),
             _ = message := key.p_prime.pow_back_both(key.q_prime, key.apart, key.undo, message),
         }
     }

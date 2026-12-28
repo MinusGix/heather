@@ -66,19 +66,19 @@ theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k
     ⟨λ same => ?divides, λ g => ?power⟩;
     ?divides := {
         have ⟨q, r, parts, small⟩ := Nat::divide(k, d, order_pos(pos, h));
-        rw(parts, pow_rest(one, q, r)) in same;
-        have none: r = 0 := match eq_dec(r, 0) {
-            Inl(none) => none,
-            Inr(some) => {
-                have least: d <= r := order_first(pos, h).least(r, by omega, decide_bit_of(Mod::decide, same));
-                by omega
-            },
+        have rest: x ^ (d * q + r) = x ^ r := Semiring::pow_periodic(one, q, r);
+        rw(parts, rest) in same;
+        have none: r = 0 := if none: r = 0 {
+            none
+        } else {
+            have least: d <= r := order_first(pos, h).least(r, by omega, decide_bit_of(Mod::decide, same));
+            by omega
         };
         Divides::of(q, by omega)
     };
     ?power := {
         have ⟨q, hq⟩ := Divides::factor(g);
-        have rest: x ^ (d * q + 0) = x ^ 0 := pow_rest(one, q, 0);
+        have rest: x ^ (d * q + 0) = x ^ 0 := Semiring::pow_periodic(one, q, 0);
         have parts: k = d * q + 0 := by omega;
         rw(parts, rest);
         Refl()

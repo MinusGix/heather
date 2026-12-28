@@ -114,6 +114,31 @@ namespace Semiring<K: Semiring> {
             },
         }
     }
+
+    theorem one_pow(n: ℕ): (1: K) ^ n ≈ 1 {
+        match n {
+            0 => K.refl(1),
+            k + 1 with (ih) => K.trans(K.mul_congr(ih, K.refl(1)), K.mul_one(1)),
+        }
+    }
+
+    theorem pow_split(x: K, { k: ℕ }, pos: 0 < k): x ^ k ≈ x * x ^ (k - 1) {
+        match k {
+            0 => false_elim(by omega),
+            m + 1 => pow_comm(x, m),
+        }
+    }
+
+    theorem pow_periodic({ x: K }, { d: ℕ }, one: x ^ d ≈ 1, q, r: ℕ): x ^ (d * q + r) ≈ x ^ r {
+        have swap: d * q = mul(q, d) := mul_comm(d, q);
+        calc {
+            x ^ (d * q + r) ≈ x ^ (d * q) * x ^ r := pow_add(x, d * q, r),
+            _ ≈ (x ^ d) ^ q * x ^ r := K.mul_congr({ rw(swap); pow_mul(x, q, d) }, K.refl(x ^ r)),
+            _ ≈ (1: K) ^ q * x ^ r := K.mul_congr(pow_congr(one, q), K.refl(x ^ r)),
+            _ ≈ 1 * x ^ r := K.mul_congr(one_pow(q), K.refl(x ^ r)),
+            _ ≈ x ^ r := K.one_mul(x ^ r),
+        }
+    }
 }
 
 namespace Ring<K: Ring> {

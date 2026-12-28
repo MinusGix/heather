@@ -19,7 +19,7 @@ namespace Coprime {
     // What is left when both are divided by their greatest common divisor.
     theorem quotients({ a, b: ℕ }, some: 0 < b): Coprime(a / gcd(a, b), b / gcd(a, b)) {
         have ⟨left, right⟩ := gcd_divides(a, b);
-        of_multiples(gcd_pos(a, b, some), by rw(left.times_quotient, right.times_quotient))
+        of_multiples(gcd_pos(a, b, some), by rw(left.mul_div, right.mul_div))
     }
 
     theorem symm({ a, b: ℕ }, h: Coprime(a, b)): Coprime(b, a) {
