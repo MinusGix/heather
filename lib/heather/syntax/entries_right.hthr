@@ -159,7 +159,7 @@ namespace Automaton {
         rw(Nest::ends_value);
         rw(Nest::Is) in is;
         if none: nest.depth = 0 {
-            rw(none, is.none(by omega));
+            rw(is.none(by omega));
             Refl()
         } else {
             have ends := is.may_end(λ zero => none(by omega));

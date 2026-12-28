@@ -529,7 +529,7 @@ namespace Eytzinger<A: Compare> {
                     },
                     λ here => {
                         have same: y = x := A.eq_of_le(least(x, here, A.le_refl(x)), le);
-                        by ground(A.eq_bit(y, x), same)
+                        by ground(Compare::is_eq, A.eq_bit(y, x), same)
                     },
                 ⟩
             },

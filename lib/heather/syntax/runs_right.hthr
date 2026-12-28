@@ -338,13 +338,9 @@ namespace Automaton {
         if yes: _ {
             rw(index_is(there, _));
             if stops: _ {
-                if again: _ { Refl() } else { false_elim(again(stops)) }
+                Refl()
             } else {
-                if near: _ {
-                    if again: _ { false_elim(stops(again)) } else { Refl() }
-                } else {
-                    false_elim(near(short))
-                }
+                if near: _ { Refl() } else { false_elim(near(short)) }
             }
         } else {
             false_elim(yes(more))

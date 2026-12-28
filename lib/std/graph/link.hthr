@@ -91,7 +91,7 @@ fn List::graph<V: Compare>(f: List<Link<V>>, nodes: FinSet<V>) → Graph<V> {
 
 namespace Link<V: Compare> {
     theorem joins_iff(e: Link<V>, x, y: V): e.joins(x, y) ↔ (e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y) {
-        by ground(joins, V.eq_bit(e.a, x), V.eq_bit(e.b, y), V.eq_bit(e.b, x), V.eq_bit(e.a, y))
+        by ground(joins, Compare::is_eq, V.eq_bit(e.a, x), V.eq_bit(e.b, y), V.eq_bit(e.b, x), V.eq_bit(e.a, y))
     }
 
     // The ends of every edge are nodes.

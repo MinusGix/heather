@@ -12,7 +12,6 @@ import std::data::bitvec::concat;
 import std::data::bitvec::div;
 import std::data::bitvec::facts;
 import std::data::bitvec::shift_nat;
-import std::data::bitvec::reciprocal;
 import native::value;
 import native::table;
 

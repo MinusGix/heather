@@ -1,6 +1,7 @@
 import std::algebra::algebra;
 import self::nat;
 import self::ring;
+import std::finite::compare;
 import std::num::facts;
 import std::order::order;
 
@@ -15,6 +16,12 @@ namespace BitVec {
             rel_antisym: λ x y h k => to_nat_inj(x, y, le_antisym(x.to_nat(), y.to_nat(), h, k)),
             rel_total: λ x y => le_total(x.to_nat(), y.to_nat()),
         }
+    }
+
+    inst fn order({ n: ℕ }) → Order<BitVec(n)> { Order::along(to_nat, to_nat_inj, λ _ _ h => h) }
+
+    inst fn compare({ n: ℕ }) → Compare<BitVec(n)> {
+        Compare::testing(Compare::along(to_nat, to_nat_inj, λ _ _ h => h), λ x y => eq_decide)
     }
 }
 
