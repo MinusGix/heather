@@ -71,8 +71,11 @@ pub struct Module {
     pub(crate) missing: missing::Missing,
     /// The holes found so far, if someone wants all of them. See [Self::list_holes].
     pub(crate) holes: Option<std::cell::RefCell<Vec<Error>>>,
-    // Record on-demand editor info (goals, types, block scopes). Off by default.
+    // Record on-demand editor info (goals, types, block scopes, symbols). Off by default.
     pub(crate) record_info: bool,
+    // Also record formatted types/goals/scopes (needed by LSP hover/goals and `--to-method`;
+    // skipped in symbols-only mode for fast `find-usages`/`rename`).
+    pub(crate) record_types: bool,
     pub(crate) info: std::cell::RefCell<Vec<InfoItem>>,
     pub(crate) stop: Option<Stop>,
     pub(crate) steps: u64,
@@ -169,6 +172,7 @@ impl Module {
             missing: Default::default(),
             holes: None,
             record_info: false,
+            record_types: false,
             info: Default::default(),
             stop: None,
             steps: 0,
@@ -236,6 +240,15 @@ impl Module {
 
     pub fn set_recording_info(&mut self, on: bool) {
         self.record_info = on;
+        self.record_types = on;
+        self.info.get_mut().clear();
+    }
+
+    /// Record only symbol resolution facts (`Global`, `Member`, `LocalDef`, `LocalRef`),
+    /// skipping type/goal/scope pretty-printing for fast workspace `find-usages`/`rename`.
+    pub fn set_recording_symbols(&mut self, on: bool) {
+        self.record_info = on;
+        self.record_types = false;
         self.info.get_mut().clear();
     }
 
@@ -319,6 +332,7 @@ impl Module {
             candidate.names.clone_from(&self.names);
             candidate.scope.clone_from(&self.scope);
             candidate.record_info = self.record_info;
+            candidate.record_types = self.record_types;
             candidate.holes = self.holes.is_some().then(Default::default);
             candidate.stop = self.stop.clone();
             candidate.format_on_demand = self.format_on_demand;

@@ -5,7 +5,9 @@ use crate::resolve::{PrecomputedInfo, dot_member_at, find_local_binder, path_at,
 use crate::workspace::{FileEntry, WorkspaceSnapshot, canonical_or_raw, qualifier_of};
 use crate::{DeclKind, RefactorError, ResolvedTarget, Usage, UsageKind, UsageReport};
 use heather_elab_v2_arena::{InfoItem, InfoKind, local_occurrences};
-use heather_k1_modules::editor::{FileInfo, Severity, Stop, collect_file_info, collect_file_info_in_opened};
+use heather_k1_modules::editor::{
+    FileInfo, Severity, Stop, collect_file_info, collect_file_info_in_opened, collect_file_symbols,
+};
 use heather_k1_modules::{Opened, failures, files, open_files};
 use heather_syntax_v2::{Ast, DeclId, Expr, Item, Kind, Pattern, Span, Surface, in_name, lex, parse_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -92,7 +94,7 @@ fn find_local_usages(
     {
         (pre.items, false)
     } else {
-        owned_info = collect_file_info(
+        owned_info = collect_file_symbols(
             &snapshot.cache,
             &entry.path,
             text,
@@ -186,12 +188,15 @@ pub fn elaborate_candidates(
 ) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
     let extra = BTreeSet::new();
     let mut cache = HashMap::new();
-    elaborate_candidates_with_extra(snapshot, targets, &extra, allow_errors, false, &mut cache)
+    elaborate_candidates_with_extra(snapshot, targets, &extra, allow_errors, false, false, &mut cache)
 }
 
 /// Like [`elaborate_candidates`], plus:
 /// - `extra_modules` are always retained past Tier-0/Tier-1 pruning (used for
-///   cross-file collision/shadowing candidates identified via `ScopeView`), and
+///   cross-file collision/shadowing candidates identified via `ScopeView`),
+/// - `include_comments` keeps files that only mention a target in comments,
+/// - `need_types` requests full `InfoKind::Inferred` type strings (used for
+///   `--to-method`), whereas `false` records symbols only for speed, and
 /// - `file_info_cache` reuses any `FileInfo` already computed earlier in the
 ///   same batch rename to avoid redundant `collect_file_info` passes.
 pub fn elaborate_candidates_with_extra(
@@ -200,6 +205,7 @@ pub fn elaborate_candidates_with_extra(
     extra_modules: &BTreeSet<String>,
     allow_errors: bool,
     include_comments: bool,
+    need_types: bool,
     file_info_cache: &mut HashMap<PathBuf, FileInfo>,
 ) -> Result<(Vec<ElaboratedFile>, Vec<String>), RefactorError> {
     let mut def_modules: BTreeSet<String> = BTreeSet::new();
@@ -354,18 +360,30 @@ pub fn elaborate_candidates_with_extra(
                 let pos = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&idx) = pending.get(pos) else { break };
                 let (module, entry) = &work_items[idx];
+                let symbols_only = !need_types;
                 let info = opened
                     .as_ref()
-                    .and_then(|o| collect_file_info_in_opened(o, module, &Stop::default()))
+                    .and_then(|o| collect_file_info_in_opened(o, module, symbols_only, &Stop::default()))
                     .unwrap_or_else(|| {
-                        collect_file_info(
-                            &snapshot.cache,
-                            &entry.path,
-                            &entry.text,
-                            &snapshot.roots,
-                            &snapshot.overlays,
-                            &Stop::default(),
-                        )
+                        if symbols_only {
+                            collect_file_symbols(
+                                &snapshot.cache,
+                                &entry.path,
+                                &entry.text,
+                                &snapshot.roots,
+                                &snapshot.overlays,
+                                &Stop::default(),
+                            )
+                        } else {
+                            collect_file_info(
+                                &snapshot.cache,
+                                &entry.path,
+                                &entry.text,
+                                &snapshot.roots,
+                                &snapshot.overlays,
+                                &Stop::default(),
+                            )
+                        }
                     });
                 if !allow_errors && info.has_errors() {
                     aborted.store(true, Ordering::Relaxed);

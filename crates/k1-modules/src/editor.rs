@@ -247,6 +247,32 @@ pub fn collect_file_info(
     overlays: &BTreeMap<PathBuf, String>,
     stop: &Stop,
 ) -> FileInfo {
+    collect_file_info_mode(cache, path, text, roots, overlays, false, stop)
+}
+
+/// Like [`collect_file_info`], but records only symbol resolution facts
+/// (`Global`, `Member`, `LocalDef`, `LocalRef`), skipping type/goal/scope
+/// pretty-printing.
+pub fn collect_file_symbols(
+    cache: &Path,
+    path: &Path,
+    text: &str,
+    roots: &files::Roots,
+    overlays: &BTreeMap<PathBuf, String>,
+    stop: &Stop,
+) -> FileInfo {
+    collect_file_info_mode(cache, path, text, roots, overlays, true, stop)
+}
+
+fn collect_file_info_mode(
+    cache: &Path,
+    path: &Path,
+    text: &str,
+    roots: &files::Roots,
+    overlays: &BTreeMap<PathBuf, String>,
+    symbols_only: bool,
+    stop: &Stop,
+) -> FileInfo {
     let mut out = FileInfo::default();
     if text.len() > u32::MAX as usize {
         out.diagnostics.push(Diagnostic::error(START, "source exceeds 32-bit span limit"));
@@ -307,13 +333,10 @@ pub fn collect_file_info(
 
     ast.errors.clear();
     ast.roots.clone_from(&roots_list);
-    let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
-    let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
-    let start = Start { shadowed, skip: BTreeSet::new(), ..Start::of(text, &ast, runs, &upstream.view, scope) };
     let infos: Vec<_> = roots_list.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
 
-    let res = upstream.within(text, &ast, &own, start.scope.as_ref(), None, |_, m, load| {
-        collect_walk_info(text, &ast, &roots_list, &infos, m, load, stop)
+    let res = upstream.within(text, &ast, &own, scope.as_ref(), None, |_, m, load| {
+        collect_walk_info(text, &ast, &roots_list, &infos, m, load, symbols_only, stop)
     });
     match res {
         Ok((items, diags)) => {
@@ -331,11 +354,13 @@ pub fn collect_file_info(
 /// Fast variant of [`collect_file_info`] that reuses an already-opened
 /// workspace [`Opened`] (`Build` + parsed `Project`) instead of rediscovering,
 /// re-reading, and re-parsing every transitive upstream dependency per file.
+/// When `symbols_only` is true, skips type/goal/scope pretty-printing.
 /// Returns `None` if `module_name` or any of its transitive imports is absent
 /// from `opened`.
 pub fn collect_file_info_in_opened(
     opened: &Opened<'_>,
     module_name: &str,
+    symbols_only: bool,
     stop: &Stop,
 ) -> Option<FileInfo> {
     let file = opened.project.0.get(module_name)?;
@@ -409,7 +434,7 @@ pub fn collect_file_info_in_opened(
         let index = lazy::Index::new(&deps, &slots, scope.as_ref(), &view)?;
         Ok(index
             .within_text(module_name, text, &ast, own.iter().map(String::as_str), None, |_, m, load| {
-                collect_walk_info(text, &ast, &roots_list, &infos, m, load, stop)
+                collect_walk_info(text, &ast, &roots_list, &infos, m, load, symbols_only, stop)
             })?
             .value)
     })();
@@ -426,6 +451,7 @@ pub fn collect_file_info_in_opened(
     Some(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_walk_info(
     text: &str,
     ast: &s::Ast<'_>,
@@ -433,6 +459,7 @@ fn collect_walk_info(
     infos: &[RootInfo],
     m: &mut Module,
     load: &mut dyn Load,
+    symbols_only: bool,
     stop: &Stop,
 ) -> Result<(Vec<InfoItem>, Vec<Diagnostic>)> {
     let mut walk = Walk::new(text, ast, roots_list, infos, m, load, stop.clone());
@@ -444,7 +471,11 @@ fn collect_walk_info(
         }
         walk.bool_taut |= info.name == "bool_taut";
         walk.m.take_warnings();
-        walk.m.set_recording_info(true);
+        if symbols_only {
+            walk.m.set_recording_symbols(true);
+        } else {
+            walk.m.set_recording_info(true);
+        }
         let mut answer = walk.root(i, false, stop)?;
         if let Err(e) = &answer && !e.is_resource_error() && !stop.asked() && walk.m.told_less() {
             let _ = walk.m.take_info();

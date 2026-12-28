@@ -6,7 +6,7 @@ use crate::workspace::{
 use crate::{DeclKind, PrepareRename, RefactorError, ResolvedTarget, TargetSpec};
 use heather_elab_v2_arena::{InfoItem, global_at, local_def_at, member_info_at};
 use heather_k1_modules::Symbol;
-use heather_k1_modules::editor::{Stop, collect_file_info};
+use heather_k1_modules::editor::{Stop, collect_file_symbols};
 use heather_k1_modules::files;
 use heather_syntax_v2::{Ast, DeclId, Expr, ExprId, Item, PatId, Pattern, Span, Stmt, Surface, parse_file};
 use std::path::{Path, PathBuf};
@@ -195,7 +195,7 @@ fn resolve_at_offset(
         if let Some(pre) = precomputed && canonical_or_raw(pre.path) == canon {
             (pre.items, pre.slots, pre.module_name)
         } else {
-            owned_info = collect_file_info(
+            owned_info = collect_file_symbols(
                 &snapshot.cache,
                 canon,
                 text,

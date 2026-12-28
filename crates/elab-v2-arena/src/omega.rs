@@ -106,6 +106,7 @@ impl Module {
             missing: self.missing.clone(),
             holes: None,
             record_info: false,
+            record_types: false,
             info: Default::default(),
             stop: None,
             steps: self.steps,

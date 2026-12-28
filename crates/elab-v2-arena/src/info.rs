@@ -73,7 +73,7 @@ pub(super) struct RawNote {
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn note_expected(&mut self, span: s::Span, expected: E) {
-        if span.start > span.end {
+        if !self.module.record_types || span.start > span.end {
             return;
         }
         self.notes.push(RawNote {
@@ -88,7 +88,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn note_inferred(&mut self, span: s::Span, ty: E) {
-        if span.start > span.end {
+        if !self.module.record_types || span.start > span.end {
             return;
         }
         self.notes.push(RawNote {
@@ -103,7 +103,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn note_scope(&mut self, from: u32, to: u32) {
-        if from > to {
+        if !self.module.record_types || from > to {
             return;
         }
         self.notes.push(RawNote {
@@ -256,6 +256,9 @@ impl Elab<'_, '_> {
     /// declaration type on `h.name.span`.
     #[cold]
     pub(super) fn note_header(&mut self, h: &s::Header, ret_ty: E) {
+        if !self.module.record_types {
+            return;
+        }
         let count = h.params.len().min(self.ctx.len());
         for (i, p) in h.params.iter().take(count).enumerate() {
             self.notes.push(RawNote {
@@ -299,12 +302,33 @@ impl Elab<'_, '_> {
     }
 
     /// Spell all raw notes recorded during this declaration before the arena
-    /// is reset. Uses `begin_aside`/`end_aside` inside `format_local` so it
-    /// never mutates the arena or affects whether the declaration checks.
+    /// is reset. Uses `aside`/`end_aside` inside `format_local` so it never
+    /// mutates the arena or affects whether the declaration checks.
     #[cold]
     pub(super) fn harvest_info(&mut self) {
         let notes = std::mem::take(&mut self.notes);
         if notes.is_empty() {
+            return;
+        }
+        if !self.module.record_types {
+            let mut seen: BTreeSet<(InfoKind, u32, u32)> = BTreeSet::new();
+            let mut items = Vec::with_capacity(notes.len());
+            for note in notes {
+                let ty = match note.kind {
+                    InfoKind::Member(id) | InfoKind::Global(id) => Some(self.module.global_name(id)),
+                    InfoKind::LocalDef | InfoKind::LocalRef { .. } => None,
+                    _ => continue,
+                };
+                if seen.insert((note.kind, note.span.start, note.span.end)) {
+                    items.push(InfoItem {
+                        kind: note.kind,
+                        span: note.span,
+                        ty,
+                        context: Vec::new(),
+                    });
+                }
+            }
+            self.module.extend_info(items);
             return;
         }
         let saved_ctx = std::mem::take(self.ctx);
@@ -321,10 +345,7 @@ impl Elab<'_, '_> {
             let ty = match note.kind {
                 InfoKind::Member(id) | InfoKind::Global(id) => Some(self.module.global_name(id)),
                 InfoKind::LocalDef | InfoKind::LocalRef { .. } => None,
-                _ => note.ty.map(|t| {
-                    let t = self.a.beta(t).unwrap_or(t);
-                    self.format_local(t, self.ctx.len())
-                }),
+                _ => note.ty.map(|t| self.format_local(t, self.ctx.len())),
             };
             let context = match note.kind {
                 InfoKind::Inferred
