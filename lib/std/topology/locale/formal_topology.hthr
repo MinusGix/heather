@@ -19,7 +19,18 @@ fn FormalTopology::frame<P>(
     cov: P → Opens<P> → Sort,
     t: FormalTopology(P, le_p, cov),
 ) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(cov, u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) {
-    LocaleFrame::mk(λ u a h => t.cov_refl(a, u, h), λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2), λ u v a h => t.cov_left(a, h.left.witness, u, h.left.proof.right, t.cov_refl(h.left.witness, u, h.left.proof.left)), λ u v a h => t.cov_left(a, h.right.witness, v, h.right.proof.right, t.cov_refl(h.right.witness, v, h.right.proof.left)), λ u v w hu hv a h => t.cov_meet(a, u, v, hu(a, h), hv(a, h)), Opens::top<P>(), λ u a h => t.cov_refl(a, Opens::top<P>(), Triv), λ I f i a h => t.cov_refl(a, Opens::sup(I, f), ⟨i, h⟩), λ I f w h a e => h(e.witness, a, e.proof), λ u I f a h => t.cov_refl(a, Opens::sup(I, λ i => Opens::down_meet(le_p, u, f(i))), ⟨h.right.proof.left.witness, h.left, h.right.witness, h.right.proof.left.proof, h.right.proof.right⟩))
+    LocaleFrame {
+        le_refl: λ u a h => t.cov_refl(a, u, h),
+        le_trans: λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2),
+        meet_le_l: λ u v a h => t.cov_left(a, h.left.witness, u, h.left.proof.right, t.cov_refl(h.left.witness, u, h.left.proof.left)),
+        meet_le_r: λ u v a h => t.cov_left(a, h.right.witness, v, h.right.proof.right, t.cov_refl(h.right.witness, v, h.right.proof.left)),
+        le_meet: λ u v w hu hv a h => t.cov_meet(a, u, v, hu(a, h), hv(a, h)),
+        top: Opens::top<P>(),
+        le_top: λ u a h => t.cov_refl(a, Opens::top<P>(), Triv),
+        le_sup: λ I f i a h => t.cov_refl(a, Opens::sup(I, f), ⟨i, h⟩),
+        sup_le: λ I f w h a e => h(e.witness, a, e.proof),
+        meet_sup_le: λ u I f a h => t.cov_refl(a, Opens::sup(I, λ i => Opens::down_meet(le_p, u, f(i))), ⟨h.right.proof.left.witness, h.left, h.right.witness, h.right.proof.left.proof, h.right.proof.right⟩),
+    }
 }
 
 fn FormalTopology::basic<P>(le_p: P → P → Sort, a: P) → Opens<P> { Opens::mk(λ b => le_p(b, a)) }

@@ -18,7 +18,18 @@ fn Nucleus::frame<A: Sort(1)>(
     c: A → A,
     n: Nucleus<A>(le, meet, c),
 ) → LocaleFrame<A>(Nucleus::Le(le, c), meet, sup) {
-    LocaleFrame::mk(n.infl, λ x y z h1 h2 => fa.le_trans(x, c(y), c(z), h1, fa.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))), λ x y => fa.le_trans(meet(x, y), x, c(x), fa.meet_le_l(x, y), n.infl(x)), λ x y => fa.le_trans(meet(x, y), y, c(y), fa.meet_le_r(x, y), n.infl(y)), λ x y z hx hy => fa.le_trans(z, meet(c(x), c(y)), c(meet(x, y)), fa.le_meet(c(x), c(y), z, hx, hy), n.meet_le(x, y)), fa.top, λ x => fa.le_trans(x, fa.top, c(fa.top), fa.le_top(x), n.infl(fa.top)), λ I f i => fa.le_trans(f(i), sup(I, f), c(sup(I, f)), fa.le_sup(I, f, i), n.infl(sup(I, f))), λ I f z h => fa.sup_le(I, f, c(z), h), λ x I f => fa.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), c(sup(I, λ i => meet(x, f(i)))), fa.meet_sup_le(x, I, f), n.infl(sup(I, λ i => meet(x, f(i))))))
+    LocaleFrame {
+        le_refl: n.infl,
+        le_trans: λ x y z h1 h2 => fa.le_trans(x, c(y), c(z), h1, fa.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))),
+        meet_le_l: λ x y => fa.le_trans(meet(x, y), x, c(x), fa.meet_le_l(x, y), n.infl(x)),
+        meet_le_r: λ x y => fa.le_trans(meet(x, y), y, c(y), fa.meet_le_r(x, y), n.infl(y)),
+        le_meet: λ x y z hx hy => fa.le_trans(z, meet(c(x), c(y)), c(meet(x, y)), fa.le_meet(c(x), c(y), z, hx, hy), n.meet_le(x, y)),
+        top: fa.top,
+        le_top: λ x => fa.le_trans(x, fa.top, c(fa.top), fa.le_top(x), n.infl(fa.top)),
+        le_sup: λ I f i => fa.le_trans(f(i), sup(I, f), c(sup(I, f)), fa.le_sup(I, f, i), n.infl(sup(I, f))),
+        sup_le: λ I f z h => fa.sup_le(I, f, c(z), h),
+        meet_sup_le: λ x I f => fa.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), c(sup(I, λ i => meet(x, f(i)))), fa.meet_sup_le(x, I, f), n.infl(sup(I, λ i => meet(x, f(i))))),
+    }
 }
 
 fn Nucleus::inclusion<A: Sort(1)>(

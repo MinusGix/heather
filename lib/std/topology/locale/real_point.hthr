@@ -1,15 +1,16 @@
 import self::real_locale;
-import std::num::creal;
+export import std::num::creal::field;
+import std::num::creal::approx;
 
 // An inhabited, directed family of rational basic opens containing x.
 // Shrinking uses density of the rationals. Splitting uses cotransitivity.
-fn CReal::In(x: CReal, a: QInterval) → Sort { CReal::Lt(CReal::of_rat(a.lo), x) ∧ CReal::Lt(x, CReal::of_rat(a.hi)) }
+fn CReal::In(x: CReal, a: QInterval) → Sort { CReal::of_rat(a.lo) < x ∧ x < CReal::of_rat(a.hi) }
 
 theorem CReal::below_both(
     x: CReal, p, q: Rat,
-    hp: CReal::Lt(CReal::of_rat(p), x),
-    hq: CReal::Lt(CReal::of_rat(q), x),
-): ∃ m: Rat, (p <= m ∧ q <= m) ∧ CReal::Lt(CReal::of_rat(m), x) {
+    hp: CReal::of_rat(p) < x,
+    hq: CReal::of_rat(q) < x,
+): ∃ m: Rat, (p <= m ∧ q <= m) ∧ CReal::of_rat(m) < x {
     match Rat::le_total(p, q) {
         Inl(h) => ⟨q, ⟨h, Rat::field.le_refl(q)⟩, hq⟩,
         Inr(h) => ⟨p, ⟨Rat::field.le_refl(p), h⟩, hp⟩,
@@ -18,22 +19,23 @@ theorem CReal::below_both(
 
 theorem CReal::above_both(
     x: CReal, p, q: Rat,
-    hp: CReal::Lt(x, CReal::of_rat(p)),
-    hq: CReal::Lt(x, CReal::of_rat(q)),
-): ∃ m: Rat, (m <= p ∧ m <= q) ∧ CReal::Lt(x, CReal::of_rat(m)) {
+    hp: x < CReal::of_rat(p),
+    hq: x < CReal::of_rat(q),
+): ∃ m: Rat, (m <= p ∧ m <= q) ∧ x < CReal::of_rat(m) {
     match Rat::le_total(p, q) {
         Inl(h) => ⟨p, ⟨Rat::field.le_refl(p), h⟩, hp⟩,
         Inr(h) => ⟨q, ⟨h, Rat::field.le_refl(q)⟩, hq⟩,
     }
 }
 
-theorem CReal::rat_above(x: CReal): ∃ p: Rat, CReal::Lt(x, CReal::of_rat(p)) {
-    ⟨bound_rat(x) + 1, cgap(x, CReal::of_rat(bound_rat(x) + 1), 0, 0, λ n p => by linarith(Rat::le_abs(x.at(n)), sample_bound(x, n)))⟩
+theorem CReal::rat_above(x: CReal): ∃ p: Rat, x < CReal::of_rat(p) {
+    let ⟨n, hn⟩ := CReal::archimedean.below_nat(x);
+    ⟨Rat::of_nat(n), by linarith(hn, CReal::of_rat::of_nat(n))⟩
 }
 
-theorem CReal::rat_below(x: CReal): ∃ p: Rat, CReal::Lt(CReal::of_rat(p), x) {
-    let b := CReal::rat_above(real_neg(x));
-    ⟨-b.witness, point_le_lt(CReal::of_rat(-b.witness), real_neg(CReal::of_rat(b.witness)), x, of_rat_neg(b.witness).left, point_lt_le(real_neg(CReal::of_rat(b.witness)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(b.witness), b.proof), cneg_neg(x).left))⟩
+theorem CReal::rat_below(x: CReal): ∃ p: Rat, CReal::of_rat(p) < x {
+    let ⟨p, hp⟩ := CReal::rat_above(-x);
+    ⟨-p, by linarith(hp, CReal::of_rat::neg(p))⟩
 }
 
 theorem CReal::in_split(x: CReal, a: QInterval, k: RealAxiom, ha: x.In(a)):
@@ -41,11 +43,11 @@ theorem CReal::in_split(x: CReal, a: QInterval, k: RealAxiom, ha: x.In(a)):
 {
     match k {
         Shrink => {
-            let p := point_between(CReal::of_rat(a.lo), x, ha.left);
-            let q := point_between(x, CReal::of_rat(a.hi), ha.right);
-            ⟨QInterval::mk(p.witness, q.witness), ⟨⟨lt_of_of_rat_lt(a.lo, p.witness, p.proof.left), lt_of_of_rat_lt(p.witness, q.witness, clt_trans(CReal::of_rat(p.witness), x, CReal::of_rat(q.witness), p.proof.right, q.proof.left))⟩, lt_of_of_rat_lt(q.witness, a.hi, q.proof.right)⟩, p.proof.right, q.proof.left⟩
+            let ⟨p, low_p, high_p⟩ := CReal::between(ha.left);
+            let ⟨q, low_q, high_q⟩ := CReal::between(ha.right);
+            ⟨QInterval::mk(p, q), ⟨⟨CReal::of_rat::lt_of_lt(low_p), CReal::of_rat::lt_of_lt(by linarith(high_p, low_q))⟩, CReal::of_rat::lt_of_lt(high_q)⟩, high_p, low_q⟩
         },
-        Split(r, s, rs) => match point_cotrans(CReal::of_rat(r), CReal::of_rat(s), x, of_rat_lt(r, s, rs)) {
+        Split(r, s, rs) => match CReal::field.lt_split(CReal::of_rat::lt(rs), x) {
             Inl(above) => match Rat::le_total(a.lo, r) {
                 Inl(h) =>
                     ⟨QInterval::mk(r, a.hi), ⟨⟨h, Rat::field.le_refl(a.hi)⟩, Inr(Rat::field.le_refl(r))⟩, above, ha.right⟩,
@@ -62,17 +64,17 @@ theorem CReal::in_split(x: CReal, a: QInterval, k: RealAxiom, ha: x.In(a)):
 
 fn CReal::formal_point(x: CReal) → FormalPoint<QInterval>(QInterval::Le, RealLine::axioms, RealAxiom::open, x.In()) {
     FormalPoint::mk(
-        λ a b h ha => ⟨point_le_lt(CReal::of_rat(b.lo), CReal::of_rat(a.lo), x, of_rat_le(b.lo, a.lo, h.left), ha.left), point_lt_le(x, CReal::of_rat(a.hi), CReal::of_rat(b.hi), ha.right, of_rat_le(a.hi, b.hi, h.right))⟩,
+        λ a b h ha => ⟨by linarith(CReal::of_rat::le(h.left), ha.left), by linarith(ha.right, CReal::of_rat::le(h.right))⟩,
         CReal::in_split(x),
         λ a b ha hb => {
-            let m := CReal::below_both(x, a.lo, b.lo, ha.left, hb.left);
-            let n := CReal::above_both(x, a.hi, b.hi, ha.right, hb.right);
-            ⟨QInterval::mk(m.witness, n.witness), ⟨⟨m.proof.left.left, n.proof.left.left⟩, m.proof.left.right, n.proof.left.right⟩, m.proof.right, n.proof.right⟩
+            let ⟨m, hm, m_lt⟩ := CReal::below_both(x, a.lo, b.lo, ha.left, hb.left);
+            let ⟨n, hn, lt_n⟩ := CReal::above_both(x, a.hi, b.hi, ha.right, hb.right);
+            ⟨QInterval::mk(m, n), ⟨⟨hm.left, hn.left⟩, hm.right, hn.right⟩, m_lt, lt_n⟩
         },
         {
-            let p := CReal::rat_below(x);
-            let q := CReal::rat_above(x);
-            ⟨QInterval::mk(p.witness, q.witness), p.proof, q.proof⟩
+            let ⟨p, hp⟩ := CReal::rat_below(x);
+            let ⟨q, hq⟩ := CReal::rat_above(x);
+            ⟨QInterval::mk(p, q), hp, hq⟩
         },
     )
 }
@@ -102,22 +104,22 @@ theorem CReal::in_cover(
     FormalPoint::in_cover(QInterval::Le, RealLine::axioms, RealAxiom::open, x.In(), x.formal_point(), u, a, c, h)
 }
 
-theorem CReal::in_respects(x, y: CReal, e: RealSame(x, y), a: QInterval, h: x.In(a)): y.In(a) {
-    ⟨point_lt_le(CReal::of_rat(a.lo), x, y, h.left, e.left), point_le_lt(y, x, CReal::of_rat(a.hi), e.right, h.right)⟩
+theorem CReal::in_respects(x, y: CReal, e: x ≈ y, a: QInterval, h: x.In(a)): y.In(a) {
+    ⟨by linarith(h.left, e), by linarith(h.right, e)⟩
 }
 
-theorem CReal::point_separates(x, y: CReal, h: CReal::Lt(x, y)): ∃ a: QInterval, x.In(a) ∧ ¬y.In(a) {
-    let q := point_between(x, y, h);
-    let p := CReal::rat_below(x);
-    ⟨QInterval::mk(p.witness, q.witness), ⟨p.proof, q.proof.left⟩, λ (back: y.In(QInterval::mk(p.witness, q.witness))) => clt_irrefl(y, clt_trans(y, CReal::of_rat(q.witness), y, back.right, q.proof.right))⟩
+theorem CReal::point_separates(x, y: CReal, h: x < y): ∃ a: QInterval, x.In(a) ∧ ¬y.In(a) {
+    let ⟨q, xq, qy⟩ := CReal::between(h);
+    let ⟨p, px⟩ := CReal::rat_below(x);
+    ⟨QInterval::mk(p, q), ⟨px, xq⟩, λ back => by linarith(back.right, qy)⟩
 }
 
-theorem CReal::in_neg(x: CReal, a: QInterval, h: real_neg(x).In(a)): x.In(a.neg()) {
-    ⟨point_le_lt(CReal::of_rat(-a.hi), real_neg(CReal::of_rat(a.hi)), x, of_rat_neg(a.hi).left, point_lt_le(real_neg(CReal::of_rat(a.hi)), real_neg(real_neg(x)), x, cneg_lt(real_neg(x), CReal::of_rat(a.hi), h.right), cneg_neg(x).left)), point_lt_le(x, real_neg(CReal::of_rat(a.lo)), CReal::of_rat(-a.lo), point_le_lt(x, real_neg(real_neg(x)), real_neg(CReal::of_rat(a.lo)), cneg_neg(x).right, cneg_lt(CReal::of_rat(a.lo), real_neg(x), h.left)), of_rat_neg(a.lo).right)⟩
+theorem CReal::in_neg(x: CReal, a: QInterval, h: (-x).In(a)): x.In(a.neg()) {
+    ⟨by linarith(h.right, CReal::of_rat::neg(a.hi)), by linarith(h.left, CReal::of_rat::neg(a.lo))⟩
 }
 
-theorem CReal::neg_in(x: CReal, a: QInterval, h: x.In(a.neg())): real_neg(x).In(a) {
-    real_neg(x).formal_point().up(a.neg().neg(), a, QInterval::neg_neg_le(a), CReal::in_neg(real_neg(x), a.neg(), CReal::in_respects(x, real_neg(real_neg(x)), csame_sym(real_neg(real_neg(x)), x, cneg_neg(x)), a.neg(), h)))
+theorem CReal::neg_in(x: CReal, a: QInterval, h: x.In(a.neg())): (-x).In(a) {
+    ⟨by linarith(h.right, CReal::of_rat::neg(a.lo)), by linarith(h.left, CReal::of_rat::neg(a.hi))⟩
 }
 
 // Unfold inverse images to membership witnesses before comparing the points.
@@ -127,12 +129,12 @@ fn RealLine::neg_family(u: Opens<QInterval>) → Opens<QInterval> {
 
 fn CReal::Hits(x: CReal, u: Opens<QInterval>) → Sort { ∃ a: Exists<QInterval>(u.has), x.In(a.witness) }
 
-theorem CReal::neg_hits(x: CReal, u: Opens<QInterval>): x.Hits(RealLine::neg_family(u)) ↔ real_neg(x).Hits(u) {
+theorem CReal::neg_hits(x: CReal, u: Opens<QInterval>): x.Hits(RealLine::neg_family(u)) ↔ (-x).Hits(u) {
     ⟨λ h => ⟨h.witness.proof.witness, CReal::neg_in(x, h.witness.proof.witness.witness, x.formal_point().up(h.witness.witness, h.witness.proof.witness.witness.neg(), h.witness.proof.proof, h.proof))⟩, λ h => ⟨⟨h.witness.witness.neg(), h.witness, QInterval::le_refl(h.witness.witness.neg())⟩, CReal::in_neg(x, h.witness.witness, h.proof)⟩⟩
 }
 
 theorem CReal::neg_point(x: CReal, u: Opens<QInterval>):
-    x.point().inv(RealLine::negation().inv(u)).holds ↔ real_neg(x).point().inv(u).holds
+    x.point().inv(RealLine::negation().inv(u)).holds ↔ (-x).point().inv(u).holds
 {
     CReal::neg_hits(x, u)
 }

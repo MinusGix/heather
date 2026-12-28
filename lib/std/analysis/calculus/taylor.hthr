@@ -1,66 +1,6 @@
-import std::float::elementary::core;
+import std::num::rat;
 import std::algebra::ring::sums;
 export import std::analysis::calculus::mean_value;
-
-// For exp, the normalized powers x^k/k! are exactly series_term.
-// Beyond the contraction index, twice the first omitted term bounds
-// the entire tail, including for negative x.
-fn exp_taylor(x: Rat, n: ℕ) → Rat { exp_series(x).sum(Succ(n)) }
-
-theorem taylor_tail(
-    x: CReal, a, b: Rat, k: ℕ,
-    h: (∀ i: ℕ, k <= i → (x.at(i) - a).abs() <= b),
-): CReal::Le(cabs(csub(x, CReal::of_rat(a))), CReal::of_rat(b)) {
-    Series::eventual_le(cabs(csub(x, CReal::of_rat(a))), CReal::of_rat(b), k, λ (i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i))))
-}
-
-theorem series_taylor_remainder(s: Series, k: ℕ, h: s.start <= k):
-    CReal::Le(cabs(csub(s.real(), CReal::of_rat(s.sum(k)))), CReal::of_rat(s.err(k)))
-{
-    taylor_tail(s.real(), s.sum(k), s.err(k), k, λ (i: ℕ, hi: k <= i) => Series::sum_close(s, k, s.index(i), h, Series::index_le(s, k, i, hi)))
-}
-
-struct TaylorTail(s: Series, k: ℕ) {
-    bound: CReal::Le(cabs(csub(s.real(), CReal::of_rat(s.sum(k)))), CReal::of_rat(s.err(k))),
-}
-
-theorem series_taylor_tail(s: Series, k: ℕ, h: s.start <= k): TaylorTail(s, k) {
-    TaylorTail::mk(series_taylor_remainder(s, k, h))
-}
-
-theorem exp_taylor_remainder(x: Rat, n: ℕ, h: exp_series(x).start <= Succ(n)): TaylorTail(exp_series(x), Succ(n)) {
-    series_taylor_tail(exp_series(x), Succ(n), h)
-}
-
-// Replacing the Taylor polynomial by p/q costs a computable rational
-// correction. This can be checked before evaluating the real limit.
-theorem series_rational_remainder(s: Series, k: ℕ, b: Rat, h: s.start <= k):
-    CReal::Le(cabs(csub(s.real(), CReal::of_rat(b))), CReal::of_rat(s.err(k) + (s.sum(k) - b).abs()))
-{
-    let a := s.sum(k);
-    let t := (a - b).abs();
-    taylor_tail(s.real(), b, s.err(k) + t, k, λ (i: ℕ, hi: k <= i) => {
-        let v := s.sample(i);
-        by linarith(Rat::dist_triangle(v, a, b), Series::sum_close(s, k, s.index(i), h, Series::index_le(s, k, i, hi)))
-    })
-}
-
-struct RationalTail(s: Series, k: ℕ, b: Rat) {
-    bound: CReal::Le(cabs(csub(s.real(), CReal::of_rat(b))), CReal::of_rat(s.err(k) + (s.sum(k) - b).abs())),
-}
-
-theorem series_rational_tail(s: Series, k: ℕ, b: Rat, h: s.start <= k): RationalTail(s, k, b) {
-    RationalTail::mk(series_rational_remainder(s, k, b, h))
-}
-
-theorem exp_rational_remainder(
-    x, p, q: Rat,
-    nz: q # 0,
-    n: ℕ,
-    h: exp_series(x).start <= Succ(n),
-): RationalTail(exp_series(x), Succ(n), p / q) {
-    series_rational_tail(exp_series(x), Succ(n), p / q, h)
-}
 
 fn taylor_monomial(c: ℕ → Rat, x: Rat, i: ℕ) → Rat { c(i) * x ^ i }
 

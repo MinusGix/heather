@@ -1,5 +1,5 @@
 // The fundamental theorem of calculus, in both directions.
-export import std::analysis::real::complete;
+export import std::analysis::real::field;
 export import std::analysis::calculus::integral;
 export import std::analysis::calculus::mean_value;
 export import std::num::rat;
@@ -97,7 +97,7 @@ theorem derivative_of_integral<K: OrderedField + Archimedean + CauchyComplete + 
 
 // `embed` sends points that are close enough to reals that are close.
 fn EmbedsClose<K: OrderedField>(embed: K → CReal) → Sort {
-    ∀ i: ℕ, ∃ e: K, 0 < e ∧ (∀ x, y: K, |x - y| <= e → Near(embed(x), embed(y), Rat::inv_pow2(i)))
+    ∀ e: CReal, 0 < e → ∃ d: K, 0 < d ∧ (∀ x, y: K, |x - y| <= d → |embed(x) - embed(y)| <= e)
 }
 
 // The numbers in `K` need not be complete. Their sums still have a limit in
@@ -112,17 +112,20 @@ theorem integral_in_creal<K: OrderedField + Archimedean>(
     dx: d(x),
     dy: d(y),
     xy: x <= y,
-): ∃ v: CReal, CReal::Converges(λ n => embed(riemann_sum(f, n, x, y)), v) {
-    CReal::cauchy_complete(λ n => embed(riemann_sum(f, n, x, y)), λ i => {
-        let ⟨e, he, near⟩ := close(i);
-        let ⟨j, sums⟩ := SumNear::cauchy(cv, hf, dx, dy, xy, e, he);
+): ∃ v: CReal, SeqConverges(λ n => embed(riemann_sum(f, n, x, y)), v) {
+    CReal::complete.cauchy_limit(λ e he => {
+        let ⟨t, ht, near⟩ := close(e, he);
+        let ⟨j, sums⟩ := SumNear::cauchy(cv, hf, dx, dy, xy, t, ht);
         ⟨j, λ m n hm hn => near(_, _, sums(m, n, hm, hn))⟩
     })
 }
 
 theorem Rat::embeds_close: EmbedsClose(CReal::of_rat) {
-    λ i => ⟨Rat::inv_pow2(i), Rat::inv_pow2_pos(i), λ x y h m n =>
-        by linarith(Rat::abs_le(x - y, Rat::inv_pow2(i), h.left, h.right), err_nonneg(m, n))⟩
+    λ e he => {
+        let ⟨q, low, high⟩ := CReal::between(he);
+        ⟨q, CReal::of_rat::lt_of_lt(by linarith(low, CReal::of_rat::zero)), λ x y h =>
+            by linarith(CReal::of_rat::near(h), high)⟩
+    }
 }
 
 theorem Rat::integral(
@@ -133,6 +136,6 @@ theorem Rat::integral(
     dx: d(x),
     dy: d(y),
     xy: x <= y,
-): ∃ v: CReal, CReal::Converges(λ n => CReal::of_rat(riemann_sum(f, n, x, y)), v) {
+): ∃ v: CReal, SeqConverges(λ n => CReal::of_rat(riemann_sum(f, n, x, y)), v) {
     integral_in_creal(Rat::embeds_close, cv, hf, dx, dy, xy)
 }
