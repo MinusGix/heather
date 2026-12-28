@@ -6,11 +6,11 @@ fn Coprime(a, b: ℕ) → Sort { gcd(a, b) = 1 }
 theorem nine_and_sixteen: Coprime(9, 16) { Refl() }
 
 namespace Coprime {
-    theorem one(a: ℕ): Coprime(a, 1) { gcd_one(a) }
+    theorem one(a: ℕ): Coprime(a, 1) { gcd::one(a) }
 
     theorem of_multiples({ g, q, r: ℕ }, pos: 0 < g, greatest: gcd(g * q, g * r) = g): Coprime(q, r) {
         Nat::mul_cancel(pos, calc {
-            g * gcd(q, r) = gcd(g * q, g * r) := gcd_mul(g, q, r),
+            g * gcd(q, r) = gcd(g * q, g * r) := gcd::mul(g, q, r),
             _ = g := greatest,
             _ = g * 1 := by ring,
         })
@@ -18,12 +18,12 @@ namespace Coprime {
 
     // What is left when both are divided by their greatest common divisor.
     theorem quotients({ a, b: ℕ }, some: 0 < b): Coprime(a / gcd(a, b), b / gcd(a, b)) {
-        have ⟨left, right⟩ := gcd_divides(a, b);
-        of_multiples(gcd_pos(a, b, some), by rw(left.mul_div, right.mul_div))
+        have ⟨left, right⟩ := gcd::divides(a, b);
+        of_multiples(gcd::pos(a, b, some), by rw(left.mul_div, right.mul_div))
     }
 
     theorem symm({ a, b: ℕ }, h: Coprime(a, b)): Coprime(b, a) {
-        have same: gcd(b, a) = gcd(a, b) := gcd_comm(b, a);
+        have same: gcd(b, a) = gcd(a, b) := gcd::comm(b, a);
         rw(h) in same;
         same
     }
@@ -37,12 +37,12 @@ namespace Coprime {
 
     // Two numbers are coprime when every common divisor is `1`.
     theorem of({ a, b: ℕ }, h: ∀ d: ℕ, d ∣ a → d ∣ b → d = 1): Coprime(a, b) {
-        have common: gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b := gcd_divides(a, b);
+        have common: gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b := gcd::divides(a, b);
         h(gcd(a, b), common.left, common.right)
     }
 
     theorem common({ a, b, d: ℕ }, h: Coprime(a, b), left: d ∣ a, right: d ∣ b): d = 1 {
-        have all: d ∣ gcd(a, b) := divides_gcd(left, right);
+        have all: d ∣ gcd(a, b) := gcd::greatest(left, right);
         rw(h) in all;
         have small: d <= 1 := Divides::le(all, by omega);
         have pos: 0 < d := Divides::pos(all, by omega);
@@ -50,7 +50,7 @@ namespace Coprime {
     }
 
     theorem bezout_one({ a, b: ℕ }, h: Coprime(a, b)): OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = 1 {
-        rw(bezout_identity(a, b), h);
+        rw(bezout::identity(a, b), h);
         Refl()
     }
 
@@ -59,9 +59,9 @@ namespace Coprime {
     theorem divides_of_mul({ d, a, b: ℕ }, h: Coprime(d, a), g: d ∣ a * b): d ∣ b {
         have swap: a * b = b * a := by ring;
         rw(swap) in g;
-        have all: d ∣ gcd(b * d, b * a) := divides_gcd(Divides::mul_left(Divides::refl(d), b), g);
+        have all: d ∣ gcd(b * d, b * a) := gcd::greatest(Divides::mul_left(Divides::refl(d), b), g);
         have same: b * 1 = b := by ring;
-        rw(gcd_mul(b, d, a), h, same) in all;
+        rw(gcd::mul(b, d, a), h, same) in all;
         all
     }
 

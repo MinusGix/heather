@@ -154,8 +154,6 @@ std::data::map::examples::missing
 std::data::map::examples::size
 std::data::map::examples::starts
 std::data::map::route::path_of_a_million
-std::data::tier2::Tier2::congruence
-std::data::tier2::Tier2::range_sum
 std::data::tree::balanced::Tree::grown_insert
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right
@@ -684,7 +682,7 @@ std::memory::vec::room::programs::squares_same
 std::memory::vec::room::pushed_is
 std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
-std::number::barrett::barrett_computes
+std::number::barrett::Barrett::computes
 std::number::certificate::Prime::pocklington
 std::number::certificate::seventeen
 std::number::chinese::sun_tzu
@@ -694,9 +692,9 @@ std::number::divides::seven_divides
 std::number::euler::totient_of_12
 std::number::factorization::factors_of_360
 std::number::fractions::Rat::reduced_example
-std::number::gcd::bezout_computes
-std::number::gcd::gcd_computes
-std::number::gcd::lcm_computes
+std::number::gcd::bezout::computes
+std::number::gcd::gcd::computes
+std::number::gcd::lcm::computes
 std::number::known_primes::Prime::curve25519
 std::number::known_primes::Prime::ed25519_order
 std::number::known_primes::Prime::goldilocks
@@ -716,9 +714,9 @@ std::number::limbs::mul_25519_le
 std::number::limbs::mul_limbs_value
 std::number::limbs::push_limb_value
 std::number::limbs::scale_limbs_value
-std::number::montgomery::redc_example
-std::number::order::order_of_two
-std::number::prime::least_factor_computes
+std::number::montgomery::Montgomery::redc_example
+std::number::order::Mod::order::of_two
+std::number::prime::least_factor::computes
 std::number::prime::ninety_one
 std::number::prime::ninety_seven
 std::number::reciprocal::by_eight

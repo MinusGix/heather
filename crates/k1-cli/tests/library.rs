@@ -126,10 +126,10 @@ const RESULTS: &[(&str, &str, &str)] = &[
         lower_bound_finds lower_bound_rounds search_needs lower_bound_is_halves lower_bound_as_in_nat push_all_copies count_to_flips number_count_to \
         euclid_rounds UnionFind::find_in_log2_steps Weighted::choose_cost Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result Loop::round_count_is"),
-    ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
-        functor_preserves_inverse BZ2::loop_ne_refl path_assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
-        Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
-        list_join_assoc option_join_assoc nat_comp_example"),
+    ("category", "std::category", "op_op Adjunction::recover_unit HomAdj::recover_forth interchange IsPullback::cancel_right Iso::inverse_unique \
+        Groupoid::functor_preserves_inverse BZ2::loop_ne_refl Path::assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
+        Yoneda::natural_obj Yoneda::natural_functor HSetoid::curry_adjunction Product::associativity IsPullback::pasting \
+        ListMonad::join_assoc OptionMonad::join_assoc NatCat::comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives SortedVec::has_iff_mem SortedVec::mem_insert SortedVec::mem_remove Index::followed UnionFind::find_is_root UnionFind::find_compress_valid UnionFind::union_parents \
         EGraph::close_agrees EGraph::preview_spec ESearch::winner_minimum ESession::advance_exact IncrementalCC::undo_restore IncrementalCC::close_connected_sound \
         IncrementalCC::rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window SegTree::lookup_modify_other SegTree::query_modify SummaryMap::get_insert \

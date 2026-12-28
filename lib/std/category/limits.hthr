@@ -19,79 +19,93 @@ struct BinaryProduct.[u](C: Category.[u], a, b, p: C.obj): Sort(u) {
     pair_ext: (x: C.obj) → (f, g: C.hom(x, p)) → C.eqv(x, a, C.comp(x, p, a, f, proj1), C.comp(x, p, a, g, proj1)) → C.eqv(x, b, C.comp(x, p, b, f, proj2), C.comp(x, p, b, g, proj2)) → C.eqv(x, p, f, g),
 }
 
-// Two routes to the same leg of a cone agree.
-theorem cone_leg.[u](
-    C: Category.[u], x, y: C.obj, f, g, h: C.hom(x, y),
-    e: C.eqv(x, y, f, h),
-    d: C.eqv(x, y, g, h),
-): C.eqv(x, y, f, g) {
-    C.htrans(x, y, f, h, g, e, C.hsym(x, y, g, h, d))
+namespace Cone {
+    // Two routes to the same leg of a cone agree.
+    theorem leg.[u](
+        C: Category.[u], x, y: C.obj, f, g, h: C.hom(x, y),
+        e: C.eqv(x, y, f, h),
+        d: C.eqv(x, y, g, h),
+    ): C.eqv(x, y, f, g) {
+        C.htrans(x, y, f, h, g, e, C.hsym(x, y, g, h, d))
+    }
+
+    // Expand a composite projection and use the first triangle.
+    theorem expand.[u](
+        C: Category.[u], x, y, z, w: C.obj, f: C.hom(x, y), g: C.hom(y, z), h: C.hom(z, w), k: C.hom(x, z),
+        e: C.eqv(x, z, C.comp(x, y, z, f, g), k),
+    ): C.eqv(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, z, w, k, h)) {
+        C.htrans(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, z, w, k, h), C.hsym(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.assoc(x, y, z, w, f, g, h)), C.resp(x, z, w, C.comp(x, y, z, f, g), k, h, h, e, C.hrefl(z, w, h)))
+    }
+
+    // Paste two commuting triangles along the common leg g.
+    theorem paste.[u](
+        C: Category.[u], x, y, z, w: C.obj, f: C.hom(x, y), g: C.hom(y, z), h: C.hom(z, w), k: C.hom(y, w),
+        l: C.hom(x, w),
+        e: C.eqv(y, w, C.comp(y, z, w, g, h), k),
+        d: C.eqv(x, w, C.comp(x, y, w, f, k), l),
+    ): C.eqv(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), l) {
+        C.htrans(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, y, w, f, C.comp(y, z, w, g, h)), l, C.assoc(x, y, z, w, f, g, h), C.htrans(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, y, w, f, k), l, C.resp(x, y, w, f, f, C.comp(y, z, w, g, h), k, C.hrefl(x, y, f), e), d))
+    }
+
+    // A round trip of projection-preserving maps preserves every leg.
+    theorem roundtrip.[u](
+        C: Category.[u], p, q, a: C.obj, f: C.hom(p, q), g: C.hom(q, p), i: C.hom(p, a), j: C.hom(q, a),
+        e: C.eqv(q, a, C.comp(q, p, a, g, i), j),
+        d: C.eqv(p, a, C.comp(p, q, a, f, j), i),
+    ): C.eqv(p, a, C.comp(p, p, a, C.comp(p, q, p, f, g), i), C.comp(p, p, a, C.ident(p), i)) {
+        leg(C, p, a, C.comp(p, p, a, C.comp(p, q, p, f, g), i), C.comp(p, p, a, C.ident(p), i), i, paste(C, p, q, p, a, f, g, i, j, i, e, d), C.lid(p, a, i))
+    }
+
+    theorem contract.[u](
+        C: Category.[u], x, y, z, w: C.obj, f, g: C.hom(x, y), i: C.hom(y, z), j: C.hom(z, w),
+        e: C.eqv(x, w, C.comp(x, y, w, f, C.comp(y, z, w, i, j)), C.comp(x, y, w, g, C.comp(y, z, w, i, j))),
+    ): C.eqv(x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, z, w, C.comp(x, y, z, g, i), j)) {
+        leg(C, x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, z, w, C.comp(x, y, z, g, i), j), C.comp(x, y, w, g, C.comp(y, z, w, i, j)), C.htrans(x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, y, w, f, C.comp(y, z, w, i, j)), C.comp(x, y, w, g, C.comp(y, z, w, i, j)), C.assoc(x, y, z, w, f, i, j), e), C.assoc(x, y, z, w, g, i, j))
+    }
 }
 
-// Expand a composite projection and use the first triangle.
-theorem cone_expand.[u](
-    C: Category.[u], x, y, z, w: C.obj, f: C.hom(x, y), g: C.hom(y, z), h: C.hom(z, w), k: C.hom(x, z),
-    e: C.eqv(x, z, C.comp(x, y, z, f, g), k),
-): C.eqv(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, z, w, k, h)) {
-    C.htrans(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, z, w, k, h), C.hsym(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.assoc(x, y, z, w, f, g, h)), C.resp(x, z, w, C.comp(x, y, z, f, g), k, h, h, e, C.hrefl(z, w, h)))
+namespace Terminal {
+    theorem iso.[u](C: Category.[u], p, q: C.obj, P: Terminal(C, p), Q: Terminal(C, q)): Iso(C, p, q) {
+        Iso::mk(Q.terminate(p), P.terminate(q), P.terminal_ext(p, C.comp(p, q, p, Q.terminate(p), P.terminate(q)), C.ident(p)), Q.terminal_ext(q, C.comp(q, p, q, P.terminate(q), Q.terminate(p)), C.ident(q)))
+    }
+
+    theorem iso_unique.[u](
+        C: Category.[u], p, q: C.obj,
+        Q: Terminal(C, q),
+        f, g: Iso(C, p, q),
+    ): C.eqv(p, q, f.to, g.to) {
+        Q.terminal_ext(p, f.to, g.to)
+    }
 }
 
-// Paste two commuting triangles along the common leg g.
-theorem cone_paste.[u](
-    C: Category.[u], x, y, z, w: C.obj, f: C.hom(x, y), g: C.hom(y, z), h: C.hom(z, w), k: C.hom(y, w), l: C.hom(x, w),
-    e: C.eqv(y, w, C.comp(y, z, w, g, h), k),
-    d: C.eqv(x, w, C.comp(x, y, w, f, k), l),
-): C.eqv(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), l) {
-    C.htrans(x, w, C.comp(x, z, w, C.comp(x, y, z, f, g), h), C.comp(x, y, w, f, C.comp(y, z, w, g, h)), l, C.assoc(x, y, z, w, f, g, h), C.htrans(x, w, C.comp(x, y, w, f, C.comp(y, z, w, g, h)), C.comp(x, y, w, f, k), l, C.resp(x, y, w, f, f, C.comp(y, z, w, g, h), k, C.hrefl(x, y, f), e), d))
-}
+namespace Product {
+    fn swap.[u](C: Category.[u], a, b, p: C.obj, P: BinaryProduct(C, a, b, p)) → BinaryProduct(C, b, a, p) {
+        BinaryProduct::mk(P.proj2, P.proj1, λ x f g => P.pair(x, g, f), λ x f g => P.beta2(x, g, f), λ x f g => P.beta1(x, g, f), λ x f g h k => P.pair_ext(x, f, g, k, h))
+    }
 
-fn product_swap.[u](C: Category.[u], a, b, p: C.obj, P: BinaryProduct(C, a, b, p)) → BinaryProduct(C, b, a, p) {
-    BinaryProduct::mk(P.proj2, P.proj1, λ x f g => P.pair(x, g, f), λ x f g => P.beta2(x, g, f), λ x f g => P.beta1(x, g, f), λ x f g h k => P.pair_ext(x, f, g, k, h))
-}
+    theorem retraction.[u](
+        C: Category.[u], a, b, p, q: C.obj, P: BinaryProduct(C, a, b, p), Q: BinaryProduct(C, a, b, q),
+    ): C.eqv(p, p, C.comp(p, q, p, Q.pair(p, P.proj1, P.proj2), P.pair(q, Q.proj1, Q.proj2)), C.ident(p)) {
+        let f := Q.pair(p, P.proj1, P.proj2);
+        let g := P.pair(q, Q.proj1, Q.proj2);
+        P.pair_ext(p, C.comp(p, q, p, f, g), C.ident(p), Cone::roundtrip(C, p, q, a, f, g, P.proj1, Q.proj1, P.beta1(q, Q.proj1, Q.proj2), Q.beta1(p, P.proj1, P.proj2)), Cone::roundtrip(C, p, q, b, f, g, P.proj2, Q.proj2, P.beta2(q, Q.proj1, Q.proj2), Q.beta2(p, P.proj1, P.proj2)))
+    }
 
-// A round trip of projection-preserving maps preserves every leg.
-theorem cone_roundtrip.[u](
-    C: Category.[u], p, q, a: C.obj, f: C.hom(p, q), g: C.hom(q, p), i: C.hom(p, a), j: C.hom(q, a),
-    e: C.eqv(q, a, C.comp(q, p, a, g, i), j),
-    d: C.eqv(p, a, C.comp(p, q, a, f, j), i),
-): C.eqv(p, a, C.comp(p, p, a, C.comp(p, q, p, f, g), i), C.comp(p, p, a, C.ident(p), i)) {
-    cone_leg(C, p, a, C.comp(p, p, a, C.comp(p, q, p, f, g), i), C.comp(p, p, a, C.ident(p), i), i, cone_paste(C, p, q, p, a, f, g, i, j, i, e, d), C.lid(p, a, i))
-}
+    theorem iso.[u](
+        C: Category.[u], a, b, p, q: C.obj,
+        P: BinaryProduct(C, a, b, p),
+        Q: BinaryProduct(C, a, b, q),
+    ): Iso(C, p, q) {
+        Iso::mk(Q.pair(p, P.proj1, P.proj2), P.pair(q, Q.proj1, Q.proj2), retraction(C, a, b, p, q, P, Q), retraction(C, a, b, q, p, Q, P))
+    }
 
-theorem terminal_iso.[u](C: Category.[u], p, q: C.obj, P: Terminal(C, p), Q: Terminal(C, q)): Iso(C, p, q) {
-    Iso::mk(Q.terminate(p), P.terminate(q), P.terminal_ext(p, C.comp(p, q, p, Q.terminate(p), P.terminate(q)), C.ident(p)), Q.terminal_ext(q, C.comp(q, p, q, P.terminate(q), Q.terminate(p)), C.ident(q)))
-}
-
-theorem terminal_iso_unique.[u](
-    C: Category.[u], p, q: C.obj,
-    Q: Terminal(C, q),
-    f, g: Iso(C, p, q),
-): C.eqv(p, q, f.to, g.to) {
-    Q.terminal_ext(p, f.to, g.to)
-}
-
-theorem product_retraction.[u](
-    C: Category.[u], a, b, p, q: C.obj, P: BinaryProduct(C, a, b, p), Q: BinaryProduct(C, a, b, q),
-): C.eqv(p, p, C.comp(p, q, p, Q.pair(p, P.proj1, P.proj2), P.pair(q, Q.proj1, Q.proj2)), C.ident(p)) {
-    let f := Q.pair(p, P.proj1, P.proj2);
-    let g := P.pair(q, Q.proj1, Q.proj2);
-    P.pair_ext(p, C.comp(p, q, p, f, g), C.ident(p), cone_roundtrip(C, p, q, a, f, g, P.proj1, Q.proj1, P.beta1(q, Q.proj1, Q.proj2), Q.beta1(p, P.proj1, P.proj2)), cone_roundtrip(C, p, q, b, f, g, P.proj2, Q.proj2, P.beta2(q, Q.proj1, Q.proj2), Q.beta2(p, P.proj1, P.proj2)))
-}
-
-theorem product_iso.[u](
-    C: Category.[u], a, b, p, q: C.obj,
-    P: BinaryProduct(C, a, b, p),
-    Q: BinaryProduct(C, a, b, q),
-): Iso(C, p, q) {
-    Iso::mk(Q.pair(p, P.proj1, P.proj2), P.pair(q, Q.proj1, Q.proj2), product_retraction(C, a, b, p, q, P, Q), product_retraction(C, a, b, q, p, Q, P))
-}
-
-theorem product_symmetry.[u](
-    C: Category.[u], a, b, p, q: C.obj,
-    P: BinaryProduct(C, a, b, p),
-    Q: BinaryProduct(C, b, a, q),
-): Iso(C, p, q) {
-    product_iso(C, a, b, p, q, P, product_swap(C, b, a, q, Q))
+    theorem symmetry.[u](
+        C: Category.[u], a, b, p, q: C.obj,
+        P: BinaryProduct(C, a, b, p),
+        Q: BinaryProduct(C, b, a, q),
+    ): Iso(C, p, q) {
+        iso(C, a, b, p, q, P, swap(C, b, a, q, Q))
+    }
 }
 
 // Both parenthesizations represent the same three-legged cone.
@@ -106,48 +120,40 @@ struct TripleProduct.[u](C: Category.[u], a, b, c, t: C.obj): Sort(u) {
     triple_ext: (x: C.obj) → (f, g: C.hom(x, t)) → C.eqv(x, a, C.comp(x, t, a, f, pa), C.comp(x, t, a, g, pa)) → C.eqv(x, b, C.comp(x, t, b, f, pb), C.comp(x, t, b, g, pb)) → C.eqv(x, c, C.comp(x, t, c, f, pc), C.comp(x, t, c, g, pc)) → C.eqv(x, t, f, g),
 }
 
-theorem cone_contract.[u](
-    C: Category.[u], x, y, z, w: C.obj, f, g: C.hom(x, y), i: C.hom(y, z), j: C.hom(z, w),
-    e: C.eqv(x, w, C.comp(x, y, w, f, C.comp(y, z, w, i, j)), C.comp(x, y, w, g, C.comp(y, z, w, i, j))),
-): C.eqv(x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, z, w, C.comp(x, y, z, g, i), j)) {
-    cone_leg(C, x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, z, w, C.comp(x, y, z, g, i), j), C.comp(x, y, w, g, C.comp(y, z, w, i, j)), C.htrans(x, w, C.comp(x, z, w, C.comp(x, y, z, f, i), j), C.comp(x, y, w, f, C.comp(y, z, w, i, j)), C.comp(x, y, w, g, C.comp(y, z, w, i, j)), C.assoc(x, y, z, w, f, i, j), e), C.assoc(x, y, z, w, g, i, j))
+namespace TripleProduct {
+    fn of_binary.[u](
+        C: Category.[u],
+        a, b, c, p, t: C.obj,
+        P: BinaryProduct(C, a, b, p),
+        T: BinaryProduct(C, p, c, t),
+    ) → TripleProduct(C, a, b, c, t) {
+        TripleProduct::mk(C.comp(t, p, a, T.proj1, P.proj1), C.comp(t, p, b, T.proj1, P.proj2), T.proj2, λ x f g h => T.pair(x, P.pair(x, f, g), h), λ x f g h => C.htrans(x, a, C.comp(x, t, a, T.pair(x, P.pair(x, f, g), h), C.comp(t, p, a, T.proj1, P.proj1)), C.comp(x, p, a, P.pair(x, f, g), P.proj1), f, Cone::expand(C, x, t, p, a, T.pair(x, P.pair(x, f, g), h), T.proj1, P.proj1, P.pair(x, f, g), T.beta1(x, P.pair(x, f, g), h)), P.beta1(x, f, g)), λ x f g h => C.htrans(x, b, C.comp(x, t, b, T.pair(x, P.pair(x, f, g), h), C.comp(t, p, b, T.proj1, P.proj2)), C.comp(x, p, b, P.pair(x, f, g), P.proj2), g, Cone::expand(C, x, t, p, b, T.pair(x, P.pair(x, f, g), h), T.proj1, P.proj2, P.pair(x, f, g), T.beta1(x, P.pair(x, f, g), h)), P.beta2(x, f, g)), λ x f g h => T.beta2(x, P.pair(x, f, g), h), λ x f g i j k => T.pair_ext(x, f, g, P.pair_ext(x, C.comp(x, t, p, f, T.proj1), C.comp(x, t, p, g, T.proj1), Cone::contract(C, x, t, p, a, f, g, T.proj1, P.proj1, i), Cone::contract(C, x, t, p, b, f, g, T.proj1, P.proj2, j)), k))
+    }
+
+    fn rotate.[u](C: Category.[u], a, b, c, p: C.obj, T: TripleProduct(C, b, c, a, p)) → TripleProduct(C, a, b, c, p) {
+        TripleProduct::mk(T.pc, T.pa, T.pb, λ x f g h => T.triple(x, g, h, f), λ x f g h => T.at_c(x, g, h, f), λ x f g h => T.at_a(x, g, h, f), λ x f g h => T.at_b(x, g, h, f), λ x f g i j k => T.triple_ext(x, f, g, j, k, i))
+    }
+
+    theorem retraction.[u](
+        C: Category.[u], a, b, c, p, q: C.obj, P: TripleProduct(C, a, b, c, p), Q: TripleProduct(C, a, b, c, q),
+    ): C.eqv(p, p, C.comp(p, q, p, Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc)), C.ident(p)) {
+        let f := Q.triple(p, P.pa, P.pb, P.pc);
+        let g := P.triple(q, Q.pa, Q.pb, Q.pc);
+        P.triple_ext(p, C.comp(p, q, p, f, g), C.ident(p), Cone::roundtrip(C, p, q, a, f, g, P.pa, Q.pa, P.at_a(q, Q.pa, Q.pb, Q.pc), Q.at_a(p, P.pa, P.pb, P.pc)), Cone::roundtrip(C, p, q, b, f, g, P.pb, Q.pb, P.at_b(q, Q.pa, Q.pb, Q.pc), Q.at_b(p, P.pa, P.pb, P.pc)), Cone::roundtrip(C, p, q, c, f, g, P.pc, Q.pc, P.at_c(q, Q.pa, Q.pb, Q.pc), Q.at_c(p, P.pa, P.pb, P.pc)))
+    }
 }
 
-fn triple_product.[u](
-    C: Category.[u],
-    a, b, c, p, t: C.obj,
-    P: BinaryProduct(C, a, b, p),
-    T: BinaryProduct(C, p, c, t),
-) → TripleProduct(C, a, b, c, t) {
-    TripleProduct::mk(C.comp(t, p, a, T.proj1, P.proj1), C.comp(t, p, b, T.proj1, P.proj2), T.proj2, λ x f g h => T.pair(x, P.pair(x, f, g), h), λ x f g h => C.htrans(x, a, C.comp(x, t, a, T.pair(x, P.pair(x, f, g), h), C.comp(t, p, a, T.proj1, P.proj1)), C.comp(x, p, a, P.pair(x, f, g), P.proj1), f, cone_expand(C, x, t, p, a, T.pair(x, P.pair(x, f, g), h), T.proj1, P.proj1, P.pair(x, f, g), T.beta1(x, P.pair(x, f, g), h)), P.beta1(x, f, g)), λ x f g h => C.htrans(x, b, C.comp(x, t, b, T.pair(x, P.pair(x, f, g), h), C.comp(t, p, b, T.proj1, P.proj2)), C.comp(x, p, b, P.pair(x, f, g), P.proj2), g, cone_expand(C, x, t, p, b, T.pair(x, P.pair(x, f, g), h), T.proj1, P.proj2, P.pair(x, f, g), T.beta1(x, P.pair(x, f, g), h)), P.beta2(x, f, g)), λ x f g h => T.beta2(x, P.pair(x, f, g), h), λ x f g i j k => T.pair_ext(x, f, g, P.pair_ext(x, C.comp(x, t, p, f, T.proj1), C.comp(x, t, p, g, T.proj1), cone_contract(C, x, t, p, a, f, g, T.proj1, P.proj1, i), cone_contract(C, x, t, p, b, f, g, T.proj1, P.proj2, j)), k))
-}
-
-fn triple_rotate.[u](
-    C: Category.[u],
-    a, b, c, p: C.obj,
-    T: TripleProduct(C, b, c, a, p),
-) → TripleProduct(C, a, b, c, p) {
-    TripleProduct::mk(T.pc, T.pa, T.pb, λ x f g h => T.triple(x, g, h, f), λ x f g h => T.at_c(x, g, h, f), λ x f g h => T.at_a(x, g, h, f), λ x f g h => T.at_b(x, g, h, f), λ x f g i j k => T.triple_ext(x, f, g, j, k, i))
-}
-
-theorem triple_retraction.[u](
-    C: Category.[u], a, b, c, p, q: C.obj, P: TripleProduct(C, a, b, c, p), Q: TripleProduct(C, a, b, c, q),
-): C.eqv(p, p, C.comp(p, q, p, Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc)), C.ident(p)) {
-    let f := Q.triple(p, P.pa, P.pb, P.pc);
-    let g := P.triple(q, Q.pa, Q.pb, Q.pc);
-    P.triple_ext(p, C.comp(p, q, p, f, g), C.ident(p), cone_roundtrip(C, p, q, a, f, g, P.pa, Q.pa, P.at_a(q, Q.pa, Q.pb, Q.pc), Q.at_a(p, P.pa, P.pb, P.pc)), cone_roundtrip(C, p, q, b, f, g, P.pb, Q.pb, P.at_b(q, Q.pa, Q.pb, Q.pc), Q.at_b(p, P.pa, P.pb, P.pc)), cone_roundtrip(C, p, q, c, f, g, P.pc, Q.pc, P.at_c(q, Q.pa, Q.pb, Q.pc), Q.at_c(p, P.pa, P.pb, P.pc)))
-}
-
-theorem product_associativity.[u](
+theorem Product::associativity.[u](
     C: Category.[u], a, b, c, ab, bc, p, q: C.obj,
     U: BinaryProduct(C, a, b, ab),
     V: BinaryProduct(C, b, c, bc),
     S: BinaryProduct(C, ab, c, p),
     T: BinaryProduct(C, a, bc, q),
 ): Iso(C, p, q) {
-    let P := triple_product(C, a, b, c, ab, p, U, S);
-    let Q := triple_rotate(C, a, b, c, q, triple_product(C, b, c, a, bc, q, V, product_swap(C, a, bc, q, T)));
-    Iso::mk(Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc), triple_retraction(C, a, b, c, p, q, P, Q), triple_retraction(C, a, b, c, q, p, Q, P))
+    let P := TripleProduct::of_binary(C, a, b, c, ab, p, U, S);
+    let Q :=
+        TripleProduct::rotate(C, a, b, c, q, TripleProduct::of_binary(C, b, c, a, bc, q, V, Product::swap(C, a, bc, q, T)));
+    Iso::mk(Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc), TripleProduct::retraction(C, a, b, c, p, q, P, Q), TripleProduct::retraction(C, a, b, c, q, p, Q, P))
 }
 
 // Initial objects and coproducts inherit their full universal properties
@@ -160,34 +166,38 @@ fn from_op_iso.[u](C: Category.[u], p, q: C.obj, i: Iso(op(C), p, q)) → Iso(C,
     Iso::mk(i.inv, i.to, i.retr, i.sect)
 }
 
-theorem initial_iso.[u](C: Category.[u], p, q: C.obj, P: Initial(C, p), Q: Initial(C, q)): Iso(C, p, q) {
-    from_op_iso(C, p, q, terminal_iso(op(C), p, q, P, Q))
+namespace Initial {
+    theorem iso.[u](C: Category.[u], p, q: C.obj, P: Initial(C, p), Q: Initial(C, q)): Iso(C, p, q) {
+        from_op_iso(C, p, q, Terminal::iso(op(C), p, q, P, Q))
+    }
+
+    theorem iso_unique.[u](
+        C: Category.[u], p, q: C.obj,
+        P: Initial(C, p),
+        f, g: Iso(C, p, q),
+    ): C.eqv(p, q, f.to, g.to) {
+        P.terminal_ext(q, f.to, g.to)
+    }
 }
 
-theorem initial_iso_unique.[u](
-    C: Category.[u], p, q: C.obj,
-    P: Initial(C, p),
-    f, g: Iso(C, p, q),
-): C.eqv(p, q, f.to, g.to) {
-    P.terminal_ext(q, f.to, g.to)
-}
+namespace Coproduct {
+    theorem symmetry.[u](
+        C: Category.[u], a, b, p, q: C.obj,
+        P: BinaryCoproduct(C, a, b, p),
+        Q: BinaryCoproduct(C, b, a, q),
+    ): Iso(C, p, q) {
+        from_op_iso(C, p, q, Product::symmetry(op(C), a, b, p, q, P, Q))
+    }
 
-theorem coproduct_symmetry.[u](
-    C: Category.[u], a, b, p, q: C.obj,
-    P: BinaryCoproduct(C, a, b, p),
-    Q: BinaryCoproduct(C, b, a, q),
-): Iso(C, p, q) {
-    from_op_iso(C, p, q, product_symmetry(op(C), a, b, p, q, P, Q))
-}
-
-theorem coproduct_associativity.[u](
-    C: Category.[u], a, b, c, ab, bc, p, q: C.obj,
-    U: BinaryCoproduct(C, a, b, ab),
-    V: BinaryCoproduct(C, b, c, bc),
-    S: BinaryCoproduct(C, ab, c, p),
-    T: BinaryCoproduct(C, a, bc, q),
-): Iso(C, p, q) {
-    from_op_iso(C, p, q, product_associativity(op(C), a, b, c, ab, bc, p, q, U, V, S, T))
+    theorem associativity.[u](
+        C: Category.[u], a, b, c, ab, bc, p, q: C.obj,
+        U: BinaryCoproduct(C, a, b, ab),
+        V: BinaryCoproduct(C, b, c, bc),
+        S: BinaryCoproduct(C, ab, c, p),
+        T: BinaryCoproduct(C, a, bc, q),
+    ): Iso(C, p, q) {
+        from_op_iso(C, p, q, Product::associativity(op(C), a, b, c, ab, bc, p, q, U, V, S, T))
+    }
 }
 
 struct Equalizer.[u](C: Category.[u], a, b: C.obj, f, g: C.hom(a, b), p: C.obj, i: C.hom(p, a)): Sort(u) {
@@ -197,7 +207,7 @@ struct Equalizer.[u](C: Category.[u], a, b: C.obj, f, g: C.hom(a, b), p: C.obj, 
     factor_ext: (x: C.obj) → (u, v: C.hom(x, p)) → C.eqv(x, a, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i)) → C.eqv(x, p, u, v),
 }
 
-theorem equalizer_iso.[u](
+theorem Equalizer::iso.[u](
     C: Category.[u], a, b: C.obj, f, g: C.hom(a, b), p, q: C.obj, i: C.hom(p, a), j: C.hom(q, a),
     P: Equalizer(C, a, b, f, g, p, i),
     Q: Equalizer(C, a, b, f, g, q, j),
@@ -206,7 +216,7 @@ theorem equalizer_iso.[u](
     let v := P.factor(q, j, Q.equalizes);
     let h := Q.factor_beta(p, i, P.equalizes);
     let k := P.factor_beta(q, j, Q.equalizes);
-    Iso::mk(u, v, P.factor_ext(p, C.comp(p, q, p, u, v), C.ident(p), cone_roundtrip(C, p, q, a, u, v, i, j, k, h)), Q.factor_ext(q, C.comp(q, p, q, v, u), C.ident(q), cone_roundtrip(C, q, p, a, v, u, j, i, h, k)))
+    Iso::mk(u, v, P.factor_ext(p, C.comp(p, q, p, u, v), C.ident(p), Cone::roundtrip(C, p, q, a, u, v, i, j, k, h)), Q.factor_ext(q, C.comp(q, p, q, v, u), C.ident(q), Cone::roundtrip(C, q, p, a, v, u, j, i, h, k)))
 }
 
 struct IsPullback.[u](C: Category.[u], a, b, c: C.obj, f: C.hom(a, c), g: C.hom(b, c), p: C.obj, i: C.hom(p, a), j: C.hom(p, b)): Sort(u) {
@@ -217,100 +227,102 @@ struct IsPullback.[u](C: Category.[u], a, b, c: C.obj, f: C.hom(a, c), g: C.hom(
     lift_ext: (x: C.obj) → (u, v: C.hom(x, p)) → C.eqv(x, a, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i)) → C.eqv(x, b, C.comp(x, p, b, u, j), C.comp(x, p, b, v, j)) → C.eqv(x, p, u, v),
 }
 
-// Precompose a commutative square with a single arrow.
-theorem square_pre.[u](
-    C: Category.[u], x, p, a, b, c: C.obj, u: C.hom(x, p), i: C.hom(p, a), j: C.hom(p, b), f: C.hom(a, c),
-    g: C.hom(b, c),
-    h: C.eqv(p, c, C.comp(p, a, c, i, f), C.comp(p, b, c, j, g)),
-): C.eqv(x, c, C.comp(x, a, c, C.comp(x, p, a, u, i), f), C.comp(x, b, c, C.comp(x, p, b, u, j), g)) {
-    cone_leg(C, x, c, C.comp(x, a, c, C.comp(x, p, a, u, i), f), C.comp(x, b, c, C.comp(x, p, b, u, j), g), C.comp(x, p, c, u, C.comp(p, b, c, j, g)), cone_paste(C, x, p, a, c, u, i, f, C.comp(p, b, c, j, g), C.comp(x, p, c, u, C.comp(p, b, c, j, g)), h, C.hrefl(x, c, C.comp(x, p, c, u, C.comp(p, b, c, j, g)))), C.assoc(x, p, b, c, u, j, g))
-}
+namespace IsPullback {
+    // Precompose a commutative square with a single arrow.
+    theorem square_pre.[u](
+        C: Category.[u], x, p, a, b, c: C.obj, u: C.hom(x, p), i: C.hom(p, a), j: C.hom(p, b), f: C.hom(a, c),
+        g: C.hom(b, c),
+        h: C.eqv(p, c, C.comp(p, a, c, i, f), C.comp(p, b, c, j, g)),
+    ): C.eqv(x, c, C.comp(x, a, c, C.comp(x, p, a, u, i), f), C.comp(x, b, c, C.comp(x, p, b, u, j), g)) {
+        Cone::leg(C, x, c, C.comp(x, a, c, C.comp(x, p, a, u, i), f), C.comp(x, b, c, C.comp(x, p, b, u, j), g), C.comp(x, p, c, u, C.comp(p, b, c, j, g)), Cone::paste(C, x, p, a, c, u, i, f, C.comp(p, b, c, j, g), C.comp(x, p, c, u, C.comp(p, b, c, j, g)), h, C.hrefl(x, c, C.comp(x, p, c, u, C.comp(p, b, c, j, g)))), C.assoc(x, p, b, c, u, j, g))
+    }
 
-// To compare the middle legs of two cones, use their agreement on the left.
-theorem square_compare.[u](
-    C: Category.[u], x, p, a, b, c: C.obj, u, v: C.hom(x, p), i: C.hom(p, a), j: C.hom(p, b), f: C.hom(a, c),
-    g: C.hom(b, c),
-    h: C.eqv(p, c, C.comp(p, a, c, i, f), C.comp(p, b, c, j, g)),
-    d: C.eqv(x, a, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i)),
-): C.eqv(x, c, C.comp(x, b, c, C.comp(x, p, b, u, j), g), C.comp(x, b, c, C.comp(x, p, b, v, j), g)) {
-    let l := C.comp(x, a, c, C.comp(x, p, a, u, i), f);
-    let r := C.comp(x, a, c, C.comp(x, p, a, v, i), f);
-    let s := C.comp(x, b, c, C.comp(x, p, b, u, j), g);
-    let t := C.comp(x, b, c, C.comp(x, p, b, v, j), g);
-    C.htrans(x, c, s, l, t, C.hsym(x, c, l, s, square_pre(C, x, p, a, b, c, u, i, j, f, g, h)), C.htrans(x, c, l, r, t, C.resp(x, a, c, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i), f, f, d, C.hrefl(a, c, f)), square_pre(C, x, p, a, b, c, v, i, j, f, g, h)))
-}
+    // To compare the middle legs of two cones, use their agreement on the left.
+    theorem square_compare.[u](
+        C: Category.[u], x, p, a, b, c: C.obj, u, v: C.hom(x, p), i: C.hom(p, a), j: C.hom(p, b), f: C.hom(a, c),
+        g: C.hom(b, c),
+        h: C.eqv(p, c, C.comp(p, a, c, i, f), C.comp(p, b, c, j, g)),
+        d: C.eqv(x, a, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i)),
+    ): C.eqv(x, c, C.comp(x, b, c, C.comp(x, p, b, u, j), g), C.comp(x, b, c, C.comp(x, p, b, v, j), g)) {
+        let l := C.comp(x, a, c, C.comp(x, p, a, u, i), f);
+        let r := C.comp(x, a, c, C.comp(x, p, a, v, i), f);
+        let s := C.comp(x, b, c, C.comp(x, p, b, u, j), g);
+        let t := C.comp(x, b, c, C.comp(x, p, b, v, j), g);
+        C.htrans(x, c, s, l, t, C.hsym(x, c, l, s, square_pre(C, x, p, a, b, c, u, i, j, f, g, h)), C.htrans(x, c, l, r, t, C.resp(x, a, c, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i), f, f, d, C.hrefl(a, c, f)), square_pre(C, x, p, a, b, c, v, i, j, f, g, h)))
+    }
 
-// p --j--> y --n--> b
-// i        m        k
-// a --f--> z --g--> c
-theorem square_paste.[u](
-    C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
-    m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
-    h: C.eqv(p, z, C.comp(p, a, z, i, f), C.comp(p, y, z, j, m)),
-    d: C.eqv(y, c, C.comp(y, z, c, m, g), C.comp(y, b, c, n, k)),
-): C.eqv(p, c, C.comp(p, a, c, i, C.comp(a, z, c, f, g)), C.comp(p, b, c, C.comp(p, y, b, j, n), k)) {
-    C.htrans(p, c, C.comp(p, a, c, i, C.comp(a, z, c, f, g)), C.comp(p, z, c, C.comp(p, y, z, j, m), g), C.comp(p, b, c, C.comp(p, y, b, j, n), k), cone_expand(C, p, a, z, c, i, f, g, C.comp(p, y, z, j, m), h), square_pre(C, p, y, z, b, c, j, m, n, g, k, d))
-}
+    // p --j--> y --n--> b
+    // i        m        k
+    // a --f--> z --g--> c
+    theorem square_paste.[u](
+        C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
+        m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
+        h: C.eqv(p, z, C.comp(p, a, z, i, f), C.comp(p, y, z, j, m)),
+        d: C.eqv(y, c, C.comp(y, z, c, m, g), C.comp(y, b, c, n, k)),
+    ): C.eqv(p, c, C.comp(p, a, c, i, C.comp(a, z, c, f, g)), C.comp(p, b, c, C.comp(p, y, b, j, n), k)) {
+        C.htrans(p, c, C.comp(p, a, c, i, C.comp(a, z, c, f, g)), C.comp(p, z, c, C.comp(p, y, z, j, m), g), C.comp(p, b, c, C.comp(p, y, b, j, n), k), Cone::expand(C, p, a, z, c, i, f, g, C.comp(p, y, z, j, m), h), square_pre(C, p, y, z, b, c, j, m, n, g, k, d))
+    }
 
-// First lift to y through the right square, then lift to p through the left.
-theorem pullback_pasting.[u](
-    C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
-    m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
-    L: IsPullback(C, a, y, z, f, m, p, i, j),
-    R: IsPullback(C, z, b, c, g, k, y, m, n),
-): IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)) {
-    IsPullback::mk(
-        square_paste(C, a, z, c, p, y, b, f, g, i, j, m, n, k, L.square, R.square),
-        λ x u v h => {
-            let t := C.comp(x, a, z, u, f);
-            let d :=
-                C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-            let w := R.lift(x, t, v, d);
-            L.lift(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
-        },
-        λ x u v h => {
-            let t := C.comp(x, a, z, u, f);
-            let d :=
-                C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-            let w := R.lift(x, t, v, d);
-            L.lift1(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
-        },
-        λ x u v h => {
-            let t := C.comp(x, a, z, u, f);
-            let d :=
-                C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-            let w := R.lift(x, t, v, d);
-            let e := C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d));
-            C.htrans(x, b, C.comp(x, p, b, L.lift(x, u, w, e), C.comp(p, y, b, j, n)), C.comp(x, y, b, w, n), v, cone_expand(C, x, p, y, b, L.lift(x, u, w, e), j, n, w, L.lift2(x, u, w, e)), R.lift2(x, t, v, d))
-        },
-        λ x u v h d => L.lift_ext(x, u, v, h, R.lift_ext(x, C.comp(x, p, y, u, j), C.comp(x, p, y, v, j), square_compare(C, x, p, a, y, z, u, v, i, j, f, m, L.square, h), cone_contract(C, x, p, y, b, u, v, j, n, d))),
-    )
-}
+    // First lift to y through the right square, then lift to p through the left.
+    theorem pasting.[u](
+        C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
+        m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
+        L: IsPullback(C, a, y, z, f, m, p, i, j),
+        R: IsPullback(C, z, b, c, g, k, y, m, n),
+    ): IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)) {
+        IsPullback::mk(
+            square_paste(C, a, z, c, p, y, b, f, g, i, j, m, n, k, L.square, R.square),
+            λ x u v h => {
+                let t := C.comp(x, a, z, u, f);
+                let d :=
+                    C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+                let w := R.lift(x, t, v, d);
+                L.lift(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
+            },
+            λ x u v h => {
+                let t := C.comp(x, a, z, u, f);
+                let d :=
+                    C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+                let w := R.lift(x, t, v, d);
+                L.lift1(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
+            },
+            λ x u v h => {
+                let t := C.comp(x, a, z, u, f);
+                let d :=
+                    C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+                let w := R.lift(x, t, v, d);
+                let e := C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d));
+                C.htrans(x, b, C.comp(x, p, b, L.lift(x, u, w, e), C.comp(p, y, b, j, n)), C.comp(x, y, b, w, n), v, Cone::expand(C, x, p, y, b, L.lift(x, u, w, e), j, n, w, L.lift2(x, u, w, e)), R.lift2(x, t, v, d))
+            },
+            λ x u v h d => L.lift_ext(x, u, v, h, R.lift_ext(x, C.comp(x, p, y, u, j), C.comp(x, p, y, v, j), square_compare(C, x, p, a, y, z, u, v, i, j, f, m, L.square, h), Cone::contract(C, x, p, y, b, u, v, j, n, d))),
+        )
+    }
 
-// Conversely, suppose the outer rectangle and right square are pullbacks.
-// The left square must commute. Its mediator comes from the outer rectangle,
-// and uniqueness in the right square recovers the missing middle leg.
-theorem pullback_cancel_right.[u](
-    C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
-    m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
-    h: C.eqv(p, z, C.comp(p, a, z, i, f), C.comp(p, y, z, j, m)),
-    S: IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)),
-    R: IsPullback(C, z, b, c, g, k, y, m, n),
-): IsPullback(C, a, y, z, f, m, p, i, j) {
-    IsPullback::mk(
-        h,
-        λ x u v e => S.lift(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)),
-        λ x u v e => S.lift1(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)),
-        λ x u v e => {
-            let d := square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square);
-            let t := C.comp(x, y, b, v, n);
-            let w := S.lift(x, u, t, d);
-            let l := C.comp(x, a, z, C.comp(x, p, a, w, i), f);
-            let r := C.comp(x, y, z, C.comp(x, p, y, w, j), m);
-            R.lift_ext(x, C.comp(x, p, y, w, j), v, C.htrans(x, z, r, l, C.comp(x, y, z, v, m), C.hsym(x, z, l, r, square_pre(C, x, p, a, y, z, w, i, j, f, m, h)), C.htrans(x, z, l, C.comp(x, a, z, u, f), C.comp(x, y, z, v, m), C.resp(x, a, z, C.comp(x, p, a, w, i), u, f, f, S.lift1(x, u, t, d), C.hrefl(a, z, f)), e)), C.htrans(x, b, C.comp(x, y, b, C.comp(x, p, y, w, j), n), C.comp(x, p, b, w, C.comp(p, y, b, j, n)), t, C.assoc(x, p, y, b, w, j, n), S.lift2(x, u, t, d)))
-        },
-        λ x u v e d => S.lift_ext(x, u, v, e, C.htrans(x, b, C.comp(x, p, b, u, C.comp(p, y, b, j, n)), C.comp(x, y, b, C.comp(x, p, y, v, j), n), C.comp(x, p, b, v, C.comp(p, y, b, j, n)), cone_expand(C, x, p, y, b, u, j, n, C.comp(x, p, y, v, j), d), C.assoc(x, p, y, b, v, j, n))),
-    )
+    // Conversely, suppose the outer rectangle and right square are pullbacks.
+    // The left square must commute. Its mediator comes from the outer rectangle,
+    // and uniqueness in the right square recovers the missing middle leg.
+    theorem cancel_right.[u](
+        C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y),
+        m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c),
+        h: C.eqv(p, z, C.comp(p, a, z, i, f), C.comp(p, y, z, j, m)),
+        S: IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)),
+        R: IsPullback(C, z, b, c, g, k, y, m, n),
+    ): IsPullback(C, a, y, z, f, m, p, i, j) {
+        IsPullback::mk(
+            h,
+            λ x u v e => S.lift(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)),
+            λ x u v e => S.lift1(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)),
+            λ x u v e => {
+                let d := square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square);
+                let t := C.comp(x, y, b, v, n);
+                let w := S.lift(x, u, t, d);
+                let l := C.comp(x, a, z, C.comp(x, p, a, w, i), f);
+                let r := C.comp(x, y, z, C.comp(x, p, y, w, j), m);
+                R.lift_ext(x, C.comp(x, p, y, w, j), v, C.htrans(x, z, r, l, C.comp(x, y, z, v, m), C.hsym(x, z, l, r, square_pre(C, x, p, a, y, z, w, i, j, f, m, h)), C.htrans(x, z, l, C.comp(x, a, z, u, f), C.comp(x, y, z, v, m), C.resp(x, a, z, C.comp(x, p, a, w, i), u, f, f, S.lift1(x, u, t, d), C.hrefl(a, z, f)), e)), C.htrans(x, b, C.comp(x, y, b, C.comp(x, p, y, w, j), n), C.comp(x, p, b, w, C.comp(p, y, b, j, n)), t, C.assoc(x, p, y, b, w, j, n), S.lift2(x, u, t, d)))
+            },
+            λ x u v e d => S.lift_ext(x, u, v, e, C.htrans(x, b, C.comp(x, p, b, u, C.comp(p, y, b, j, n)), C.comp(x, y, b, C.comp(x, p, y, v, j), n), C.comp(x, p, b, v, C.comp(p, y, b, j, n)), Cone::expand(C, x, p, y, b, u, j, n, C.comp(x, p, y, v, j), d), C.assoc(x, p, y, b, v, j, n))),
+        )
+    }
 }
 
 // Naturality in the codomain carries each projection triangle across
@@ -366,7 +378,7 @@ fn right_adjoint_preserves_products.[u, v](
     a, b, p: D.obj,
     P: BinaryProduct(D, a, b, p),
 ) → BinaryProduct(C, R.fobj(a), R.fobj(b), R.fobj(p)) {
-    hom_adj_product(C, D, L, R, adj_to_hom(C, D, L, R, A), a, b, p, P)
+    hom_adj_product(C, D, L, R, Adjunction::to_hom(C, D, L, R, A), a, b, p, P)
 }
 
 // Reversing both categories swaps the transposes and the two naturalities.
@@ -389,5 +401,5 @@ fn left_adjoint_preserves_coproducts.[u, v](
     a, b, p: C.obj,
     P: BinaryCoproduct(C, a, b, p),
 ) → BinaryCoproduct(D, L.fobj(a), L.fobj(b), L.fobj(p)) {
-    hom_adj_product(op(D), op(C), op_functor(D, C, R), op_functor(C, D, L), op_hom_adj(C, D, L, R, adj_to_hom(C, D, L, R, A)), a, b, p, P)
+    hom_adj_product(op(D), op(C), op_functor(D, C, R), op_functor(C, D, L), op_hom_adj(C, D, L, R, Adjunction::to_hom(C, D, L, R, A)), a, b, p, P)
 }

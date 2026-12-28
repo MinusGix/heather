@@ -78,13 +78,13 @@ theorem Rat::divided_num(x: Rat, g: ℕ): x.divided(g).num.nat_abs() = x.num.nat
 theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ x.den()): x.divided(g).den() = x.den() / g { bottom.quotient_succ }
 
 theorem Rat::reduced_same(x: Rat): x.reduced() ≈ x {
-    have ⟨top, bottom⟩ := gcd_divides(x.num.nat_abs(), x.den());
+    have ⟨top, bottom⟩ := gcd::divides(x.num.nat_abs(), x.den());
     x.divided_same(_, top, bottom)
 }
 
 // Nothing divides both sides of the fraction any more.
 theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced().num.nat_abs(), x.reduced().den()) {
-    have ⟨_, bottom⟩ := gcd_divides(x.num.nat_abs(), x.den());
+    have ⟨_, bottom⟩ := gcd::divides(x.num.nat_abs(), x.den());
     rw(Rat::reduced, x.divided_num(_), x.divided_den(_, bottom));
     Coprime::quotients(by omega)
 }

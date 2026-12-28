@@ -24,7 +24,7 @@ fn sieve(n: ℕ) → List<ℕ> { sieve_from(n, count_from(2, n - 2)) }
 
 theorem primes_below_30: sieve(30) = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29] { Refl() }
 
-theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬(p ∣ x) {
+priv theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬(p ∣ x) {
     ⟨λ m => ⟨mem_filter(xs, x, _, m), ?apart⟩, λ h => mem_filter_of(xs, x, _, h.left, ?kept)⟩;
     ?apart := Condition::yes(Condition::not(Nat::eq_decide), mem_filter_holds(xs, x, _, m));
     ?kept := decide_bit_of(Condition::not(Nat::eq_decide), h.right);
@@ -49,7 +49,7 @@ namespace Unstruck {
 
     theorem first_prime({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, [p, ..rest])): Prime(p) {
         have large: 2 <= p := h.large(p, mem_head(p, rest));
-        have least: LeastFactor(least_factor(p), p) := least_factor_least(large);
+        have least: LeastFactor(least_factor(p), p) := least_factor::least(large);
         have up: p <= least_factor(p) := h.first(least_factor(p), h.least(p, mem_head(p, rest)));
         have down: least_factor(p) <= p := Divides::le(least.divides, by omega);
         have same: least_factor(p) = p := by omega;
@@ -65,7 +65,7 @@ namespace Unstruck {
         g: Mem(m, [p, ..rest]),
     ): Prime(m) {
         have large: 2 <= m := h.large(m, g);
-        have least: LeastFactor(least_factor(m), m) := least_factor_least(large);
+        have least: LeastFactor(least_factor(m), m) := least_factor::least(large);
         match eq_dec(least_factor(m), m) {
             Inl(same) => { rw(-same); least.prime },
             Inr(other) => {
@@ -78,7 +78,7 @@ namespace Unstruck {
         }
     }
 
-    theorem strike(
+    priv theorem strike(
         { n, p: ℕ }, { rest: List<ℕ> },
         h: Unstruck(n, [p, ..rest]),
     ): Unstruck(n, std::number::sieve::strike(p, rest)) {
@@ -90,7 +90,7 @@ namespace Unstruck {
             small: λ m g => h.small(m, mem_cons(m, p, rest, inside(m, g).left)),
             least: λ m g => {
                 let ⟨old, other⟩ := inside(m, g);
-                have divides: least_factor(m) ∣ m := least_factor_divides(h.large(m, mem_cons(m, p, rest, old)));
+                have divides: least_factor(m) ∣ m := least_factor::divides(h.large(m, mem_cons(m, p, rest, old)));
                 match h.least(m, mem_cons(m, p, rest, old)) {
                     Inl(same) => { rw(same) in divides; false_elim(other(divides)) },
                     Inr(later) =>
@@ -99,96 +99,95 @@ namespace Unstruck {
             },
         }
     }
-}
 
-theorem sieve_from_nil(n: ℕ): sieve_from(n, []) = [] { sieve_from_eq(n, []) }
-
-theorem sieve_from_stop(n, p: ℕ, rest: List<ℕ>, h: n <= p * p): sieve_from(n, [p, ..rest]) = [p, ..rest] {
-    have stop: n <= p * p := by omega;
-    sieve_from_eq(n, [p, ..rest]).trans(Condition::taken(stop))
-}
-
-theorem sieve_from_next(n, p: ℕ, rest: List<ℕ>, h: ¬(n <= p * p)):
-    sieve_from(n, [p, ..rest]) = [p, ..sieve_from(n, strike(p, rest))]
-{
-    have more: ¬(n <= p * p) := by omega;
-    sieve_from_eq(n, [p, ..rest]).trans(Condition::skipped(more))
-}
-
-theorem mem_sieve_from(
-    size, n: ℕ, xs: List<ℕ>,
-    room: xs.len() < size,
-    h: Unstruck(n, xs),
-    q: ℕ,
-): Mem(q, sieve_from(n, xs)) ↔ Mem(q, xs) ∧ Prime(q) {
-    match size {
-        0 => false_elim(by omega),
-        k + 1 => match xs {
-            [] => { rw(sieve_from_nil(n)); ⟨λ g => false_elim(g), λ g => g.left⟩ },
-            [p, ..rest] => match nat_le_dec(n, p * p) {
-                Inl(stop) => {
-                    rw(sieve_from_stop(n, p, rest, stop));
-                    ⟨λ g => ⟨g, h.all_prime(stop, q, g)⟩, λ g => g.left⟩
-                },
-                Inr(more) => {
-                    have shorter: strike(p, rest).len() <= rest.len() := len_filter(rest, _);
-                    have fits: strike(p, rest).len() < k := by omega;
-                    have others: Mem(q, sieve_from(n, strike(p, rest))) ↔ Mem(q, strike(p, rest)) ∧ Prime(q) :=
-                        mem_sieve_from(k, n, strike(p, rest), fits, h.strike, q);
-                    rw(sieve_from_next(n, p, rest, more));
-                    ⟨?only, ?all⟩;
-                    ?only := λ g => match g {
-                        Inl(same) => {
-                            have prime: Prime(q) := { rw(same); h.first_prime };
-                            ⟨Inl(same), prime⟩
-                        },
-                        Inr(later) => {
-                            let ⟨old, prime⟩ := others.mp(later);
-                            ⟨Inr(mem_strike(p, q, rest).mp(old).left), prime⟩
-                        },
-                    };
-                    ?all := λ g => match g.left {
-                        Inl(same) => Inl(same),
-                        Inr(later) => {
-                            have apart: ¬(p ∣ q) := λ divides => {
-                                have same: p = q := h.first_prime.same_of_divides(g.right, divides);
-                                have less: p < q := h.rising.fst(q, later);
-                                by omega
-                            };
-                            Inr(others.mpr(⟨mem_strike(p, q, rest).mpr(⟨later, apart⟩), g.right⟩))
-                        },
-                    };
-                },
+    theorem start(n: ℕ): Unstruck(n, count_from(2, n - 2)) {
+        have inside: ∀ m: ℕ, Mem(m, count_from(2, n - 2)) ↔ 2 <= m ∧ m < 2 + (n - 2) := mem_count_from(n - 2, 2);
+        Unstruck {
+            rising: count_from_rises(n - 2, 2),
+            large: λ m h => inside(m).mp(h).left,
+            small: λ m h => {
+                have bounds: 2 <= m ∧ m < 2 + (n - 2) := inside(m).mp(h);
+                have small: m < n := by omega;
+                small
             },
-        },
+            least: λ m h => {
+                have bounds: 2 <= m ∧ m < 2 + (n - 2) := inside(m).mp(h);
+                have least: LeastFactor(least_factor(m), m) := least_factor::least(bounds.left);
+                have large: 2 <= least_factor(m) := least.large;
+                have down: least_factor(m) <= m := Divides::le(least.divides, by omega);
+                inside(least_factor(m)).mpr(⟨large, by omega⟩)
+            },
+        }
     }
 }
 
-theorem Unstruck::start(n: ℕ): Unstruck(n, count_from(2, n - 2)) {
-    have inside: ∀ m: ℕ, Mem(m, count_from(2, n - 2)) ↔ 2 <= m ∧ m < 2 + (n - 2) := mem_count_from(n - 2, 2);
-    Unstruck {
-        rising: count_from_rises(n - 2, 2),
-        large: λ m h => inside(m).mp(h).left,
-        small: λ m h => {
-            have bounds: 2 <= m ∧ m < 2 + (n - 2) := inside(m).mp(h);
-            have small: m < n := by omega;
-            small
-        },
-        least: λ m h => {
-            have bounds: 2 <= m ∧ m < 2 + (n - 2) := inside(m).mp(h);
-            have least: LeastFactor(least_factor(m), m) := least_factor_least(bounds.left);
-            have large: 2 <= least_factor(m) := least.large;
-            have down: least_factor(m) <= m := Divides::le(least.divides, by omega);
-            inside(least_factor(m)).mpr(⟨large, by omega⟩)
-        },
+namespace sieve_from {
+    priv theorem nil(n: ℕ): sieve_from(n, []) = [] { sieve_from_eq(n, []) }
+
+    priv theorem stop(n, p: ℕ, rest: List<ℕ>, h: n <= p * p): sieve_from(n, [p, ..rest]) = [p, ..rest] {
+        have s: n <= p * p := by omega;
+        sieve_from_eq(n, [p, ..rest]).trans(Condition::taken(s))
+    }
+
+    priv theorem next(n, p: ℕ, rest: List<ℕ>, h: ¬(n <= p * p)):
+        sieve_from(n, [p, ..rest]) = [p, ..sieve_from(n, strike(p, rest))]
+    {
+        have more: ¬(n <= p * p) := by omega;
+        sieve_from_eq(n, [p, ..rest]).trans(Condition::skipped(more))
+    }
+
+    priv theorem mem(
+        size, n: ℕ, xs: List<ℕ>,
+        room: xs.len() < size,
+        h: Unstruck(n, xs),
+        q: ℕ,
+    ): Mem(q, sieve_from(n, xs)) ↔ Mem(q, xs) ∧ Prime(q) {
+        match size {
+            0 => false_elim(by omega),
+            k + 1 => match xs {
+                [] => { rw(nil(n)); ⟨λ g => false_elim(g), λ g => g.left⟩ },
+                [p, ..rest] => match nat_le_dec(n, p * p) {
+                    Inl(s) => { rw(stop(n, p, rest, s)); ⟨λ g => ⟨g, h.all_prime(s, q, g)⟩, λ g => g.left⟩ },
+                    Inr(more) => {
+                        have shorter: strike(p, rest).len() <= rest.len() := len_filter(rest, _);
+                        have fits: strike(p, rest).len() < k := by omega;
+                        have others: Mem(q, sieve_from(n, strike(p, rest))) ↔ Mem(q, strike(p, rest)) ∧ Prime(q) :=
+                            mem(k, n, strike(p, rest), fits, h.strike, q);
+                        rw(next(n, p, rest, more));
+                        ⟨?only, ?all⟩;
+                        ?only := λ g => match g {
+                            Inl(same) => {
+                                have prime: Prime(q) := { rw(same); h.first_prime };
+                                ⟨Inl(same), prime⟩
+                            },
+                            Inr(later) => {
+                                let ⟨old, prime⟩ := others.mp(later);
+                                ⟨Inr(mem_strike(p, q, rest).mp(old).left), prime⟩
+                            },
+                        };
+                        ?all := λ g => match g.left {
+                            Inl(same) => Inl(same),
+                            Inr(later) => {
+                                have apart: ¬(p ∣ q) := λ divides => {
+                                    have same: p = q := h.first_prime.same_of_divides(g.right, divides);
+                                    have less: p < q := h.rising.fst(q, later);
+                                    by omega
+                                };
+                                Inr(others.mpr(⟨mem_strike(p, q, rest).mpr(⟨later, apart⟩), g.right⟩))
+                            },
+                        };
+                    },
+                },
+            },
+        }
     }
 }
 
 // The sieve finds the primes below `n`, and nothing else.
-theorem mem_sieve(n, q: ℕ): Mem(q, sieve(n)) ↔ q < n ∧ Prime(q) {
+theorem sieve::mem(n, q: ℕ): Mem(q, sieve(n)) ↔ q < n ∧ Prime(q) {
     let all := count_from(2, n - 2);
     have found: Mem(q, sieve(n)) ↔ Mem(q, all) ∧ Prime(q) :=
-        mem_sieve_from(all.len() + 1, n, all, by omega, Unstruck::start(n), q);
+        sieve_from::mem(all.len() + 1, n, all, by omega, Unstruck::start(n), q);
     have inside: Mem(q, all) ↔ 2 <= q ∧ q < 2 + (n - 2) := mem_count_from(n - 2, 2, q);
     ⟨?sound, ?complete⟩;
     ?sound := λ h => {

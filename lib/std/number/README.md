@@ -44,7 +44,7 @@ theorem sum_of_multiples({ d, m, n: ℕ }, h: d ∣ m, g: d ∣ n): d ∣ m + n 
 
 ```heather
 theorem gcd_example: gcd(1071, 462) = 21 { Refl() }
-theorem bezout_example: ↑1071 * -3 + ↑462 * 7 = ↑gcd(1071, 462) { bezout_identity(1071, 462) }
+theorem bezout_example: ↑1071 * -3 + ↑462 * 7 = ↑gcd(1071, 462) { bezout::identity(1071, 462) }
 ```
 
 **Coprime numbers.** If `d` divides `a * b` and has nothing in common with `a`, it divides `b`.
@@ -56,8 +56,8 @@ theorem from_product({ d, a, b: ℕ }, h: Coprime(d, a), g: d ∣ a * b): d ∣ 
 **The Chinese remainder theorem.** Sun Tzu asked for a number with rest 2 mod 3, 3 mod 5 and 2 mod 7.
 
 ```heather
-theorem sun_tzu_again: chinese_list([(2, 3), (3, 5), (2, 7)]) = 23 { Refl() }
-theorem two_moduli({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): ∃ x: ℕ, x % m = a % m ∧ x % n = b % n { chinese_remainder(h, a, b) }
+theorem sun_tzu_again: Chinese::list([(2, 3), (3, 5), (2, 7)]) = 23 { Refl() }
+theorem two_moduli({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): ∃ x: ℕ, x % m = a % m ∧ x % n = b % n { Chinese::remainder(h, a, b) }
 ```
 
 **Primes.** `is_prime` tries divisors up to the square root, and `Prime::by_test` uses it. That takes less than a second for numbers around
@@ -81,7 +81,7 @@ theorem inverse_by_power(x: Mod(2 ^ 255 - 19), h: ¬(x = 0)): x * x ^ (2 ^ 255 -
 
 ```heather
 theorem factors_example: prime_factors(360) = [2, 2, 2, 3, 3, 5] { Refl() }
-theorem same_factors(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPrime(ys), same: Nat::product(xs) = Nat::product(ys)): Perm(ℕ, xs, ys) { unique_factorization(xs, ys, left, right, same) }
+theorem same_factors(xs, ys: List<ℕ>, left: AllPrime(xs), right: AllPrime(ys), same: xs.prod(λ x => x) = ys.prod(λ x => x)): Perm(ℕ, xs, ys) { unique_factorization(xs, ys, left, right, same) }
 ```
 
 **Numbers mod `n`.** `+ - * ^` and numerals work for every `n`, `ring` proves equations, and `rw` rewrites. Closed
@@ -122,8 +122,8 @@ theorem in_seven(x, y: Mod(7), h: y # 0): x / y * y = x { by ring }
 **The order of an element.** `x ^ k = 1` exactly when the order of `x` divides `k`.
 
 ```heather
-theorem order_example: order((2: Mod(7))) = 3 { Refl() }
-theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ order(x) ∣ k { order_divides(pos, h, k) }
+theorem order_example: (2: Mod(7)).order() = 3 { Refl() }
+theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ x.order() ∣ k { Mod::order::divides(pos, h, k) }
 ```
 
 **RSA.** For every message, also one that isn't coprime to the modulus.
@@ -132,13 +132,13 @@ theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k:
 theorem rsa_again(key: SecretKey, message: Mod(key.public().n)): key.decrypt(key.public().encrypt(message)) = message { key.decrypt_encrypt(message) }
 ```
 
-**Fast products mod `n`.** `redc` divides by `r` mod `n`, and never by `n`. With `r = 2^32` that is a shift.
+**Fast products mod `n`.** `Montgomery::redc` divides by `r` mod `n`, and never by `n`. With `r = 2^32` that is a shift.
 
 ```heather
-theorem montgomery({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (redc(n, r, inverse, t) * r) % n = t % n { redc_mod(h, t) }
+theorem montgomery({ n, r, inverse: ℕ }, h: r ∣ n * inverse + 1, t: ℕ): (Montgomery::redc(n, r, inverse, t) * r) % n = t % n { Montgomery::redc_mod(h, t) }
 ```
 
-`redc_word` and `barrett_word` are the same on words. The conditions say when a word is enough: `MontgomeryWords` for `n` and its inverse.
+`Montgomery::redc_word` and `Barrett::word` are the same on words. The conditions say when a word is enough: `MontgomeryWords` for `n` and its inverse.
 
 **Words are numbers mod `2 ^ w`.** What is computed once mod 256 holds for bytes: `x.residue()` takes `+` and `*` along, and no two words have the same one. Mod 256, 171 is the inverse of 3.
 
