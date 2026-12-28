@@ -249,7 +249,7 @@ theorem Answer::row_is<S>(
         Succ(Succ(j)) => {
             have far: Succ(Succ(j)) * t.width = j * t.width + t.width + t.width := by ring;
             have there: (starts.map(λ s => Going(s)) ++ right.more).get(j) = Some(a) := there;
-            have some: ¬(a = Yes) := λ yes => match Mem::append.mp(nth_mem(_, j, a, there)) {
+            have some: ¬(a = Yes) := λ yes => match Mem::append.mp(nth_mem(there)) {
                 Inl(m) => {
                     let ⟨s, _, is⟩ := Mem::map.mp(m);
                     by ground(is, yes)
@@ -310,8 +310,8 @@ theorem ByteTable::Walks::begin<S>(
             rw(going);
             have is: row.to_nat() = Succ(Succ(k)) * t.width := is;
             have most: Succ(Succ(k)) * t.width <= 15 * 256 := Nat::mul_le((by omega: Succ(Succ(k)) <= 15), small);
-            have first := nth_map_some(starts, λ s => Going(s), k, s, there);
-            have less := nth_some_below(_, _, _, first);
+            have first := nth_map_some(λ s => Going(s), there);
+            have less := nth_some_below(first);
             ⟨Succ(Succ(k)), nth_append_lt(starts.map(λ s => Going(s)), right.more, k, less).trans(first), is, by omega⟩
         },
     }

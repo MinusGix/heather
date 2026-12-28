@@ -132,7 +132,7 @@ namespace Native {
         SpaceLies(at_, Space { words: put_item(w, v.words, k, x), linux: v.linux }, m.write(bytes_of(w), element(w, later_start, k.to_nat()).start, x))
     {
         let ws := put_item(w, v.words, k, x);
-        have long: ws.len() = v.words.len() := length_replace(_, _, _);
+        have long: ws.len() = v.words.len() := length_replace;
         SpaceLies::mk(h.grows, h.thing, eq_subst_l(λ (n: ℕ) => n <= Space::most, long, h.most), eq_subst_l(λ (n: ℕ) => Lies(Width::w64, m.bytes.write(bytes_of(w), element(w, later_start, k.to_nat()).start, x), Range::mk(later_start, 8 * n), later_start, ws), long, item_put_there(w, h.there, k, x, below)), λ a in_ => h.came(a, eq_subst_r(λ (n: ℕ) => Range::mk(later_start, 8 * n).Has(a), long, in_)))
     }
 
@@ -212,7 +212,7 @@ namespace Native {
             Ran::mk((Inl(eq_subst_l(λ (r: Range) => CanWrite(f, r), e, write_part(f, _, area, inside, A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, ts, s.mem, m), after, written_there(A, who, next, b.area, ts, can, others, s.mem, w, _, k.to_nat(), y, inside))),
             λ at' g => {
                 let there := h(at', g);
-                have same_len: put_item(w, ws, k, y).len() = ws.len() := length_replace(_, _, _);
+                have same_len: put_item(w, ws, k, y).len() = ws.len() := length_replace;
                 BufShows::mk(Eq::trans(there.size, map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, same_len.symm)), eq_subst_l(λ (m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ (p: Bits(64)) => Lies(Width::w64, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.to_nat()).start, y), area, p, put_item(w, ws, k, y)), arg_kept(b.ptr, n, ptr, s, at', _, g).symm, item_put_there(w, here.lies, k, y, below))))
             },
             (le_refl(_), low),

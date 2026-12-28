@@ -148,10 +148,10 @@ namespace Tabled {
         let ⟨at_l, at_r⟩ := h.used(i, x, is_x);
         if lost_l: old(x.fn_id) = loser {
             rw(lost_l) in at_l;
-            Inl(mem_append_l(_, _, _, at_l))
+            Inl(mem_append_l(at_l))
         } else if lost_r: old(x.arg) = loser {
             rw(lost_r) in at_r;
-            Inl(mem_append_l(_, _, _, at_r))
+            Inl(mem_append_l(at_r))
         } else {
             Inr(⟨
                 j,
@@ -173,13 +173,13 @@ namespace Tabled {
             if lost: old(k) = loser {
                 rw(lost) in here;
                 rw(m.gone(in_k, lost), CCTables::moved_winner(t.uses, loser, winner));
-                mem_append_l(_, _, _, here)
+                mem_append_l(here)
             } else {
                 rw(m.other(in_k, lost));
                 if won: old(k) = winner {
                     rw(won) in here;
                     rw(won, CCTables::moved_winner(t.uses, loser, winner));
-                    mem_append_r(_, _, _, here)
+                    mem_append_r(here)
                 } else {
                     rw(CCTables::row_moved_other(t.uses, lost, won));
                     here
@@ -210,7 +210,7 @@ namespace Tabled {
             },
             λ i x is_x => {
                 match h.settled(i, x, is_x) {
-                    Inl(waits) => Inl(mem_append_r(_, _, _, waits)),
+                    Inl(waits) => Inl(mem_append_r(waits)),
                     Inr(Inl(waits)) => Inr(Inl(waits)),
                     Inr(Inr(⟨j, hit, one⟩)) => {
                         let ⟨y, is_y, _, _⟩ := h.known_inside(roots, is_x, hit);

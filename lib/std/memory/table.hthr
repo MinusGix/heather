@@ -102,7 +102,7 @@ namespace Placed<K: Hash>(homes: Nat) {
             [] => λ _ p no => match no {},
             [q, ..t] => λ same p m => {
                 have parts: (place(homes, q.snd) = q) × (t.map(λ p => place(homes, p.snd)) = t) :=
-                    cons_inj(_, _, _, _, same);
+                    cons_inj(same);
                 match m {
                     Inl(here) => { rw(here); parts.fst },
                     Inr(later) => of_map(homes, t, parts.snd, p, later),
@@ -289,8 +289,8 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
         λ q m => {
             rw(List::keys_put(es, place(homes, k), v)) in m;
             have there: [place(homes, k), ..es.keys()].has(q) :=
-                List::has_insert_new(es.keys(), place(homes, k), q).symm.trans(List::has_iff_mem(es.keys().insert_new(place(homes, k)), q).mpr(m));
-            match List::has_iff_mem([place(homes, k), ..es.keys()], q).mp(there) {
+                List::has_insert_new(es.keys(), place(homes, k), q).symm.trans(List::has_iff_mem.mpr(m));
+            match List::has_iff_mem.mp(there) {
                 Inl(same) => { rw(same); Refl() },
                 Inr(later) => h(q, later),
             }
@@ -510,7 +510,7 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
         no: ¬(p = place(homes, p.snd)),
     ): es.lookup(p) = None {
         have absent: es.keys().has(p) = false :=
-            Condition::is_false(_, λ yes => no(placed(p, List::has_iff_mem(es.keys(), p).mp(yes))));
+            Condition::is_false(_, λ yes => no(placed(p, List::has_iff_mem.mp(yes))));
         Option::not_some(_, List::has_keys(es, p).symm.trans(absent))
     }
 

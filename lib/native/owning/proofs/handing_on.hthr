@@ -379,15 +379,15 @@ namespace Native::Owning::InHeap {
             [] => λ xs => match xs {
                 [] =>
                     λ v is _ _ ns ok_ => carry(λ (ns: List<ℕ>) => Going(s.bs, t, s.who, ns, [], []), _, _, found_ok(_, _, ok_), Going::mk([], [], Refl(), Kept::none, λ c no => impossible_tf(no.symm), λ _ _ no _ => impossible_tf(no.symm), ())),
-                [x, ..xs] => λ v is => false_elim(cons_ne_nil(_, _, vals_split(is).is_)),
+                [x, ..xs] => λ v is => false_elim(cons_ne_nil(vals_split(is).is_)),
             },
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is distinct ours ns ok_ => {
                     let vs := once_in(us)(xs);
                     let b := used_once(u);
                     let p := vals_split(is);
-                    let eq := cons_inj(_, _, _, _, p.is_);
+                    let eq := cons_inj(p.is_);
                     let f := both_ok(find_one(now, x), find_all(now, xs), ns, ok_);
                     let more :=
                         ih(xs, v.snd, p.more.trans(cong_fn(λ (vs: List<Value>) => Some(vs), eq.snd)), distinct_rest(b, x, vs, distinct), λ u in_ => ours(u, in_rest(b, x, vs, u, in_)), f.proof.witness, f.proof.proof.fst.snd);

@@ -178,7 +178,7 @@ theorem reads_next<S>(
 ): Reads(d, text, k + 1, d.search().step(Some(q), c.to_nat())) {
     let ⟨p, state⟩ := h;
     let after := text.drop(Succ(k));
-    have inside: k < text.len() := nth_some_below(_, _, _, here);
+    have inside: k < text.len() := nth_some_below(here);
     have rest: p.rest = [c, ..after] :=
         p.rest_is.symm.trans(drop_here(text, k, inside).trans(cong_fn(λ c => [c, ..after], Option::some_inj(at_nth(text, k, inside).symm.trans(here)))));
     have joined: p.line ++ [c, ..after] = (p.line ++ [c]) ++ after := append_assoc(p.line, [c], after).symm;
@@ -201,7 +201,7 @@ theorem reads_next<S>(
             true => Found {
                 before: p.before, line: p.line ++ [10], rest: after, whole: whole, place: by omega, some: by omega, first: line, one: λ j before here => {
                     rw(nth_append_lt(p.line, [10], j, by omega)) in here;
-                    plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here))
+                    plain_has_none(p.line, p.plain, nth_mem(here))
                 }, fresh: p.fresh
             },
             false => {
@@ -280,7 +280,7 @@ theorem row_is_none<S>(
                 rw(none) in there;
                 match j {
                     0 => by ground(there),
-                    k + 1 => false_elim(right.fresh(None, nth_mem(right.more, k, None, there), Inl(Refl()))),
+                    k + 1 => false_elim(right.fresh(None, nth_mem(there), Inl(Refl()))),
                 }
             },
         ⟩,
@@ -390,7 +390,7 @@ theorem last_is_newline(
     if begun: 0 < line.len() {
         have place: (before ++ line).len() - 1 = before.len() + (line.len() - 1) := by omega;
         rw(place, nth_append_r(before, line, line.len() - 1)) in last;
-        have there: c ∈ line := nth_mem(line, line.len() - 1, c, last);
+        have there: c ∈ line := nth_mem(last);
         ⟨
             λ newline => { rw(newline) in there; false_elim(plain_has_none(line, plain, there)) },
             λ none => by omega,
@@ -445,7 +445,7 @@ theorem at_end<S>(
                     rw(nothing);
                     by ground(wants, begun, good)
                 };
-                Found { before: p.before, line: p.line, rest: p.rest, whole: p.whole, place: p.place, some: begun, first: first, one: λ j _ here => plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here)), fresh: p.fresh }
+                Found { before: p.before, line: p.line, rest: p.rest, whole: p.whole, place: p.place, some: begun, first: first, one: λ j _ here => plain_has_none(p.line, p.plain, nth_mem(here)), fresh: p.fresh }
             },
             λ h => match h {
                 Inl(ten) => {

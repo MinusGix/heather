@@ -600,7 +600,7 @@ fn Growing::with_space(h: Growing, space: Space, long: space.words.len() = h.spa
 
 fn Growing::put_code(h: &mut Growing, i, x: u64) {
     if low: i < h.long {
-        h := h.with_space(h.space.poke(i, x, h.known_there(low)), length_replace(_, _, _));
+        h := h.with_space(h.space.poke(i, x, h.known_there(low)), length_replace);
     }
 }
 
@@ -625,7 +625,7 @@ theorem calls_put(h: Growing, i, x: u64): Growing::put(h, i, x) = Growing::put_c
     rw(Growing::put, Growing::put_code);
     if low: i < h.long {
         have there: i.to_nat() < h.space.words.len() := h.known_there(low);
-        same_with(h, cong_fn(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, put_one(h.space, i, x, h.one_there(low), there)), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)), length_replace(_, _, _))
+        same_with(h, cong_fn(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, put_one(h.space, i, x, h.one_there(low), there)), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)), length_replace)
     } else {
         Refl()
     }

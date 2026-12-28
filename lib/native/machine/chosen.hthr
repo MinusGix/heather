@@ -537,7 +537,7 @@ namespace Native {
             Ran::mk((Inl(eq_subst_l(λ (r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))),
             λ at' g => {
                 let there := h(at', g);
-                let same_len := length_replace(xs, k, v);
+                have same_len: xs.replace(k, v).len() = xs.len() := length_replace;
                 BufShows::mk(Eq::trans(there.size, map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, same_len)), eq_subst_l(λ (m: Memory) => Lies(w, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), xs.replace(k, v)), after, eq_subst_l(λ (p: Bits(64)) => Lies(w, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k).start, v), area, p, xs.replace(k, v)), arg_kept(b.ptr, n, ptr, s, at', _, g), lies_stored(w, s.mem.bytes, area, _, xs, k, v, here.lies, below))))
             },
             (le_refl(_), low),

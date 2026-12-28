@@ -345,7 +345,7 @@ namespace Shelves<L, count: u64, last: u64> {
         low: i < size.places,
         fits: AllFitting(count.to_nat(), last.to_nat(), s.held_with(size, i, k, low)),
     ) → Shelves<L, count, last> {
-        Shelves::mk(s.linux, s.held_with(size, i, k, low), s.words, s.shelving, still_long(length_replace(s.held, _, _), s.table), s.room, fits)
+        Shelves::mk(s.linux, s.held_with(size, i, k, low), s.words, s.shelving, still_long(length_replace, s.table), s.room, fits)
     }
 
     fn with_words(
@@ -1053,7 +1053,7 @@ struct Numbers(n: u64) {
 
 namespace Numbers({ n: u64 }) {
     fn set(self: &mut Numbers(n), i, x: u64, low: i < n) {
-        self := Numbers::mk(put_at(self.words, i.to_nat(), x, lt_of_lt_of_le(_, _, _, low, self.long)), still_long(length_replace(self.words, _, _), self.long));
+        self := Numbers::mk(put_at(self.words, i.to_nat(), x, lt_of_lt_of_le(_, _, _, low, self.long)), still_long(length_replace, self.long));
     }
 
     // All are 0 now, whatever was there.

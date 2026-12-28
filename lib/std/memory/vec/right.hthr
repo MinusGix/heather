@@ -157,7 +157,7 @@ theorem put_behind<M: Remembers>(
         items: InBlock {
             ws: put_at(l.ws, i.to_nat(), x, low_ws),
             here: bs.here(b.to_nat(), _),
-            long: length_replace(_, _, _).trans(long),
+            long: length_replace.trans(long),
             items: {
                 rw(more, -is);
                 take_next(_, i.to_nat(), nth_put_at_same(l.ws, i.to_nat(), x, low_ws)).trans(cong_fn(λ (ys: List<u64>) => ys ++ [x], List::take_put(l.ws, i.to_nat(), x, low_ws).trans(cong_fn(λ (n: ℕ) => l.ws.take(n), is).trans(l.items))))

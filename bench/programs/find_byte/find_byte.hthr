@@ -19,7 +19,7 @@ theorem find_byte_first(
         have less: i < n := Condition::yes(Nat::le_decide, Condition::also_left(test));
         have other: ¬(xs[i] = c) :=
             Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(test));
-        have differs: ¬(i.to_nat() = k) := λ same => other(at_of_nth(xs, i.to_nat(), _, c, by rw(same, holds)));
+        have differs: ¬(i.to_nat() = k) := λ same => other(at_of_nth(by rw(same, holds)));
         have next: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
         by omega
     };

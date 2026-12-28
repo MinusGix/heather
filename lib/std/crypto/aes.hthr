@@ -632,7 +632,7 @@ namespace Aes {
     ): round_key(eq_schedule(w), k, there) = inv_mix_columns(round_key(w, k, there)) {
         let dw := eq_schedule(w);
         have word: ∀ i: ℕ, ∀ h: i < mul(4, nr + 1), 4 <= i → i < mul(4, nr) → Buffer::get(_, dw, i, h) = inv_mix_column(Buffer::get(_, w, i, h)) :=
-            λ i h lo hi => at_of_nth(_, _, _, _, eq_schedule_written(w).inside(i, h, lo, by omega));
+            λ i h lo hi => at_of_nth(eq_schedule_written(w).inside(i, h, lo, by omega));
         State::ext(word(_, _, by omega, by omega), word(_, _, by omega, by omega), word(_, _, by omega, by omega), word(_, _, by omega, by omega))
     }
 

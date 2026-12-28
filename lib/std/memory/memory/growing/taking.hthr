@@ -102,7 +102,7 @@ theorem took_piece(
         (r, after) => match r {
             None => {
                 let mine := held.stored(i, ps.len() - (i + 1), p, at, {
-                    have low := nth_some_below(ps, i, p, at);
+                    have low := nth_some_below(at);
                     by omega
                 });
                 (Untouched::mk(words.trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), says.left).trans(Eq::trans(cong_fn(λ (ws: List<u64>) => h.space.words.put_window(p.start, ws), mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
@@ -159,7 +159,7 @@ theorem Growing::on_piece_right(
         λ ws long => piece_take_long(ws, p.count, n, t.region, long);
     have big: size.to_nat() = p.size() := as_words(few_pages(fits, h.small));
     let mine := held.stored(i, ps.len() - (i + 1), p, at, {
-        have low := nth_some_below(ps, i, p, at);
+        have low := nth_some_below(at);
         by omega
     });
     let part := h.space.part(start, size);
@@ -261,7 +261,7 @@ fn Gave::block(
     at: ps.get(i) = Some(p),
     g: Gave(h, ps, i, p, n, b, after),
 ) → Block(h, ps, n, b, after) {
-    have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
+    have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace;
     have same_long: after.long.to_nat() = h.long.to_nat() := cong_fn(λ (x: u64) => x.to_nat(), g.long);
     Block {
         qs: ps.replace(i, g.q),

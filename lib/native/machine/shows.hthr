@@ -530,7 +530,7 @@ namespace Native {
         h: Lies(w, m, r, p, xs),
         below: i < xs.len(),
     ): Lies(w, m.write(bytes_of(w), element(w, p, i).start, v), r, p, xs.replace(i, v)) {
-        let same_len := length_replace(xs, i, v);
+        have same_len: xs.replace(i, v).len() = xs.len() := length_replace;
         Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
     }
 

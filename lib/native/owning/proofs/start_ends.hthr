@@ -192,7 +192,7 @@ namespace Native::Owning::InHeap {
         have s4: t4.size = m + 1 := cong_fn(λ (k: ℕ) => k + 1, s3);
         have things: vals_at(t3, xs) = Some(ts) :=
             both_numbers(λ (a: ℕ, b: ℕ) => vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm).trans(newest_all(ts)(th));
-        have low: at_ < k := carry(λ (k: ℕ) => at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
+        have low: at_ < k := carry(λ (k: ℕ) => at_ < k, _, _, long, nth_some_below(there));
         have e_there: t3.get(n + 4 + at_) = Some(e) :=
             value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(k)(n + 4, at_, low));
         have e2_there: t5.get(m + 1) = Some(e2) := cong_fn(t5.get(), s4.symm).trans(Table::get_newest(t4, e2));

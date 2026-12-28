@@ -91,10 +91,10 @@ theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + push(v, x).saved() <= v
     if full: v.size = v.buffer.len() {
         let new := larger(v.buffer, x);
         have places := larger_places(v.buffer, x);
-        have stored: new.replace(v.size, x).len() = new.len() := length_replace(_, _, _);
+        have stored: new.replace(v.size, x).len() = new.len() := length_replace;
         (by omega: v.buffer.len() + (2 * (v.size + 1) - new.replace(v.size, x).len()) <= 2 * v.size - v.buffer.len() + 2)
     } else {
-        have stored: v.buffer.replace(v.size, x).len() = v.buffer.len() := length_replace(_, _, _);
+        have stored: v.buffer.replace(v.size, x).len() = v.buffer.len() := length_replace;
         (by omega: 0 + (2 * (v.size + 1) - v.buffer.replace(v.size, x).len()) <= 2 * v.size - v.buffer.len() + 2)
     }
 }

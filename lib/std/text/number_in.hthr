@@ -46,7 +46,7 @@ theorem with_byte_past(t: Text, i: ℕ, c: u8, past: ¬i < t.len()): with_byte(t
 }
 
 theorem len_with_byte(t: Text, i: ℕ, c: u8): with_byte(t, i, c).len() = t.len() {
-    if room: i < t.len() { length_replace(t, i, c) } else { Refl() }
+    if room: i < t.len() { length_replace } else { Refl() }
 }
 
 theorem with_byte_here(t: Text, i: ℕ, c: u8, room: i < t.len()): with_byte(t, i, c).get(i) = Some(c) {
@@ -149,7 +149,7 @@ theorem SameBut::number(n: ℕ):
 
 theorem byte_in_is(t: Text, i: ℕ, c: u8, room: i < t.len(), there: t.get(i) = Some(c)): byte_in(t, i) = c.resize(64) {
     rw(byte_in);
-    if here: i < t.len() { by rw(at_of_nth(t, i, here, c, there)) } else { false_elim(here(room)) }
+    if here: i < t.len() { by rw(at_of_nth(there)) } else { false_elim(here(room)) }
 }
 
 // What a number is that was written into `n` bytes: its lowest bytes.

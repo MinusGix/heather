@@ -50,7 +50,7 @@ theorem Growing::give_piece_right(
         λ ws long => piece_give_long(ws, p.count, c, n, t.region, long);
     have big: size.to_nat() = p.size() := as_words(few_pages(fits, h.small));
     let mine := held.stored(i, ps.len() - (i + 1), p, at, {
-        have low := nth_some_below(ps, i, p, at);
+        have low := nth_some_below(at);
         by omega
     });
     let part := h.space.part(start, size);
@@ -75,7 +75,7 @@ theorem Growing::give_piece_right(
         qs: ps.replace(i, q),
         held: { rw(now); held.changed(i, p, q, at, Refl(), Refl(), _, here, others) },
         blocks: λ d => look_changed(ps, held.order, i, p, q, at, Refl(), Refl(), c.to_nat(), State::block_low(p.heap, _, ws, had), None, State::give_right(p.heap, c.to_nat(), ws, had), d),
-        same_len: length_replace(_, _, _),
+        same_len: length_replace,
         long: Refl(),
         linux: linux
     }
@@ -207,7 +207,7 @@ theorem Growing::give_right(
     let end := Growing::give::loop(h, b, n).run((0, (h, false)));
     have rounds: GivenBack(h, ps, b.to_nat(), f.i, k.to_nat(), end.fst, end.snd) :=
         Loop::words_rule(body := λ i s _ => give_round(k, b, n, i, s.fst, s.snd), Growing::give::loop(h, b, n), Refl(), λ m s => GivenBack(h, ps, b.to_nat(), f.i, m, s.fst, s.snd), λ i s low so_far => give_round_right(h, ps, held, k, size, b, n, ws, had, size_is, f, i, low, s.fst, s.snd, so_far), (h, false), (Refl(), by omega));
-    have low := nth_some_below(ps, f.i, f.p, f.at);
+    have low := nth_some_below(f.at);
     rw(Growing::give);
     given_end(size, low, _, _, rounds)
 }

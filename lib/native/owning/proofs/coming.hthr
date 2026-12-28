@@ -224,7 +224,7 @@ namespace Native::Owning::InHeap {
         have names: (c: ℕ) → new_names([z, ..zs])(blocks, vals.size)(c) = new_names(zs)(blocks, vals.size + 1)(c) :=
             λ c => names_plain(z, zs, blocks, vals.size, c, plain).trans(cong_fn(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(vals.size).symm));
         let split := vals_split(s.there);
-        let eq := cons_inj(_, _, _, _, split.is_);
+        let eq := cons_inj(split.is_);
         Coming::mk(
             s.holds,
             s.tidy,
@@ -340,9 +340,9 @@ namespace Native::Owning::InHeap {
             place_new(now.places, n, w).trans(cong_fn(λ (k: Width) => Where::block(now.size, now.size + 1, k), width_is(wide)));
         let ours := has_cons_here(n, now.ours);
         let first := vals_split(s.there);
-        let eq := cons_inj(_, _, _, _, first.is_);
+        let eq := cons_inj(first.is_);
         let second := vals_split(first.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd)));
-        let eq2 := cons_inj(_, _, _, _, second.is_);
+        let eq2 := cons_inj(second.is_);
         have begins: t.get(now.size) = Some(word_value(at_)) :=
             first.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst));
         have places: t.get(now.size + 1) = Some(word_value(k)) :=

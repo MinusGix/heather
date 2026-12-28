@@ -42,7 +42,7 @@ fn set_first(ws: List<u64>, x: u64, long: ws.len() = (1: u64).to_nat()) → Unit
 theorem set_first_long(
     ws: List<u64>, x: u64, long: ws.len() = (1: u64).to_nat(),
 ): set_first(ws, x, long).snd.len() = (1: u64).to_nat() {
-    length_replace(_, _, _).trans(long)
+    length_replace.trans(long)
 }
 
 theorem last_word({ i, long: u64 }, low: i < long): i.to_nat() + (1: u64).to_nat() <= long.to_nat() { by omega }
@@ -103,7 +103,7 @@ namespace Pages({ count: u64 }) {
         let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in);
         let drawn := Loop::run(Pages::new::loop, (0, blank));
         have none: blank.words.len() = words.len() :=
-            Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in), Refl(), λ s => s.words.len() = words.len(), λ i s low so_far => length_replace(_, _, _).trans(so_far), 0, Pages::mk(words, room, region), Refl());
+            Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in), Refl(), λ s => s.words.len() = words.len(), λ i s low so_far => length_replace.trans(so_far), 0, Pages::mk(words, room, region), Refl());
         have one: blank.KeptBehind(drawn) :=
             Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
         have two: drawn.KeptBehind(Pages::new(words, room, region)) :=
@@ -126,7 +126,7 @@ namespace Pages({ count: u64 }) {
 
     theorem put_away_long(s: Pages(count), p: u64, on: Bool): Pages::put_away(s, p, on).words.len() = s.words.len() {
         rw(Pages::put_away);
-        if low: p < count { length_replace(_, _, _) } else { Refl() }
+        if low: p < count { length_replace } else { Refl() }
     }
 }
 

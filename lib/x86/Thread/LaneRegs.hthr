@@ -50,7 +50,7 @@ namespace InLanes({ n, w, from, p: Nat }) {
         h: InLanes(x, from, p, a),
         room: p <= 128 / w,
     ): InLanes(Lanes::each(f, x), from, p, Lanes::mapLanes(w, f, a)) {
-        λ j less => nth_map_some(x.items, f, from + j, _, h(j, less)).trans(cong_fn(λ v => Some(v), Lanes::map(w, f, a, j, by omega).symm))
+        λ j less => nth_map_some(f, h(j, less)).trans(cong_fn(λ v => Some(v), Lanes::map(w, f, a, j, by omega).symm))
     }
 
     theorem both(
@@ -73,7 +73,7 @@ namespace InLanes({ n, w, from, p: Nat }) {
         { x: Lanes<Bits(w), n> }, { a: Bits(128) },
         h: InLanes(x, from, p, a),
     ): InLanes(Lanes::each(λ v => v, x), from, p, a) {
-        λ j less => nth_map_some(x.items, λ v => v, from + j, _, h(j, less))
+        λ j less => nth_map_some(λ v => v, h(j, less))
     }
 
     // Zero everywhere.

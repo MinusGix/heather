@@ -32,7 +32,7 @@ namespace Places {
 
     theorem own_or(n, own: ℕ, c: Path): OwnOr(n, own, c, is_own_cell(n, own, c)) {
         match c {
-            [] => OwnOr::other(λ j _ _ e => nil_ne_cons(j, [], e)),
+            [] => OwnOr::other(λ j _ _ e => nil_ne_cons(e)),
             [j, ..c] => {
                 let go: (b: Bool) → is_own_cell(n, own, [j, ..c]) = b → OwnOr(n, own, [j, ..c], b) := λ b => match b {
                     true => λ h => {
@@ -198,7 +198,7 @@ namespace Places {
                     other(there, _, _) => below_more(j, n, own, l.shape.no_more(j, there)),
                 },
                 λ i j c h => match see([i, j, ..c], h) {
-                    mine(_, _, _, is_, _, _) => false_elim(nil_ne_cons(j, c, same_tail(is_).symm)),
+                    mine(_, _, _, is_, _, _) => false_elim(nil_ne_cons(same_tail(is_).symm)),
                     other(there, _, _) => {
                         match l.shape.up(i, j, c, there) {
                             Inl(node) => {

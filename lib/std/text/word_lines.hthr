@@ -152,7 +152,7 @@ theorem next_line_with(
                     have ⟨j, place⟩ := Nat::apart((by omega: i.to_nat() <= stop - 1));
                     have letter := stands(j, by omega);
                     rw(place, newline) in letter;
-                    false_elim(plain(nth_mem(word, j, Text::newline(), letter.symm)))
+                    false_elim(plain(nth_mem(letter.symm)))
                 },
             }
         };

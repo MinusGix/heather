@@ -15,7 +15,7 @@ theorem List::by_nth<A>(xs: List<A>): ∀ ys: List<A>, xs.len() = ys.len() → (
         [x, ..xs] with (ih) => λ ys long same => match ys {
             [] => false_elim(succ_ne_zero(_, long)),
             [y, ..ys] =>
-                cong_cons(x, y, _, _, Option::some_inj(same(0)), ih(ys, by omega, λ i => same(Succ(i)))),
+                cong_cons(Option::some_inj(same(0)), ih(ys, by omega, λ i => same(Succ(i)))),
         },
     }
 }
@@ -34,9 +34,9 @@ theorem List::put_in_window<A>(
     inside: i < xs.part(b, n).len(), there: b + i < xs.len(),
 ): xs.put_window(b, put_at(xs.part(b, n), i, x, inside)) = put_at(xs, b + i, x, there) {
     let ys := put_at(xs.part(b, n), i, x, inside);
-    have long: ys.len() = n := length_replace(_, _, _).trans(List::len_part(xs, b, n, room));
+    have long: ys.len() = n := length_replace.trans(List::len_part(xs, b, n, room));
     have fits: b + ys.len() <= xs.len() := by omega;
-    List::by_nth(_, _, Eq::trans(List::len_written(xs, ys, b, fits), length_replace(xs, _, _)), λ j => {
+    List::by_nth(_, _, Eq::trans(List::len_written(xs, ys, b, fits), length_replace), λ j => {
         rw(List::nth_put(xs, b + i, x, there, j));
         match lt_or_ge(j, b) {
             Inl(before) => {
@@ -111,7 +111,7 @@ theorem List::part_put<A>(
     there: k < xs.len(),
 ): put_at(xs, k, x, there).part(b, m) = put_at(xs.part(b, m), i, x, low) {
     have long: xs.part(b, m).len() = m := List::len_part(xs, b, m, room);
-    have size: put_at(xs.part(b, m), i, x, low).len() = m := length_replace(_, _, _).trans(long);
+    have size: put_at(xs.part(b, m), i, x, low).len() = m := length_replace.trans(long);
     Eq::trans(cong_fn(λ (ys: List<A>) => ys.part(b, m), List::put_there(xs, xs.part(b, m), b, m, i, k, x, Refl(), room, low, at, there).symm), Eq::trans(cong_fn(λ (n: ℕ) => xs.put_window(b, put_at(xs.part(b, m), i, x, low)).part(b, n), size), List::written_here(xs, _, b, by omega)))
 }
 

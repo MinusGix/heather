@@ -331,7 +331,7 @@ namespace Marked<A, n: Nat> {
     // The gap is one place further on then.
     theorem gap_after(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n): s.moved_back(i, y, h).list().slot(i + 1) = None {
         have size: s.list().len() = n := s.list_len;
-        have size2: s.list().replace(i + 1, None).len() = n := length_replace(s.list(), i + 1, None).trans(size);
+        have size2: s.list().replace(i + 1, None).len() = n := length_replace.trans(size);
         have other: ¬(i + 1 = i) := by omega;
         have here: i + 1 = i + 1 := Refl();
         rw(s.list_moved_back(i, y, h), List::slot_replace(s.list().replace(i + 1, None), Some(y), i, i + 1, by omega), Condition::skipped(other), List::slot_replace(s.list(), None, i + 1, i + 1, by omega));

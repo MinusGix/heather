@@ -97,7 +97,7 @@ namespace Sha2 {
     theorem constant_at(p: Sha2, i: ℕ, h: i < p.constants().len()): p.constants().get(i) = Some(p.word(p.k, i)) {
         have in_it: i < p.k.len() := { rw(len_map(p.k, λ v => BitVec::of_nat(v)).symm); h };
         have there: p.k.get(i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
-        nth_map_some(p.k, λ v => BitVec::of_nat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::of_nat(Option::unwrap_or(v, 0))), there.symm))
+        nth_map_some(λ v => BitVec::of_nat(v), there).trans(cong_fn(λ v => Some(BitVec::of_nat(Option::unwrap_or(v, 0))), there.symm))
     }
 
     // Four constants and four words, added at once.
@@ -107,7 +107,7 @@ namespace Sha2 {
         j: ℕ, less: j < 4,
     ): Lanes::both(BitVec::add, Lanes::load(p.constants(), i, 4, a), x).lane(j, less) = p.added(ws, i + j) {
         have constant: Lanes::load(p.constants(), i, 4, a).lane(j, less) = p.word(p.k, i + j) :=
-            at_of_nth(_, j, _, _, Lanes::nth_load(_, i, 4, a, j, less).trans(constant_at(p, i + j, by omega)));
+            at_of_nth(Lanes::nth_load(_, i, 4, a, j, less).trans(constant_at(p, i + j, by omega)));
         Lanes::lane_both(BitVec::add, _, x, j, less).trans(eq_congr(cong_fn(BitVec::add, constant), words(j, less)))
     }
 

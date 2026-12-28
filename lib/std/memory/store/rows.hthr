@@ -209,8 +209,8 @@ theorem three_written(
     c: z = 3 * i + 2,
     low: z < xs.len(),
 ): three(written(xs, x, y, z, h, k, v), 3 * i) = entry(h, k, v) {
-    have long: xs.replace(x, h).len() = xs.len() := length_replace(xs, x, h);
-    have long2: xs.replace(x, h).replace(y, k).len() = xs.replace(x, h).len() := length_replace(xs.replace(x, h), y, k);
+    have long: xs.replace(x, h).len() = xs.len() := length_replace;
+    have long2: xs.replace(x, h).replace(y, k).len() = xs.replace(x, h).len() := length_replace;
     three_at(
         3 * i,
         unchanged(_, z, 3 * i, v, λ is => by omega).trans(unchanged(_, y, 3 * i, k, λ is => by omega).trans(eq_subst_l(λ (j: ℕ) => xs.replace(x, h).get(j) = Some(h), a, nth_put_at_same(xs, x, h, by omega)))),

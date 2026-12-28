@@ -11,7 +11,7 @@ namespace SetTree {
     theorem enumerate_of_list<A>(xs: List<A>): enumerate_tree(of_list(xs)) = xs {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => cong_cons(x, x, enumerate_tree(of_list(t)), t, Refl(), ih),
+            [x, ..t] with (ih) => cong_cons(Refl(), ih),
         }
     }
 

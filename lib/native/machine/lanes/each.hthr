@@ -178,7 +178,7 @@ namespace Native::Spread {
         Shows(n, l.bits(), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s))
     {
         λ q less => InLanes::same(both_code_makes(shifts(k, l, by_), a, a, d, count, s, free, free, q, less), λ j there => {
-            nth_map_some(x.items, λ v => shifted(k, v, by_), mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
+            nth_map_some(λ v => shifted(k, v, by_), h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
         })
     }
 }

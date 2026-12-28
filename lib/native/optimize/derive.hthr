@@ -356,7 +356,7 @@ namespace Native::Optimize {
             bit_of_word(_) => λ _ _ _ _ => (),
             load(w) => λ _ _ _ _ => all_right(bits(w), _),
             store(_) =>
-                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst).symm, i.fst),
+                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace.symm, i.fst),
             size(_) => λ a v i f => sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
             owning(o) => λ _ _ _ _ => no_fact_right(Owning::gives(o))(_),
             prefix(_) => λ a v i f => first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
@@ -366,7 +366,7 @@ namespace Native::Optimize {
                 λ a v i _ => rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
             load_item(w) => λ _ _ _ _ => all_right(bits(w), _),
             store_item(_) =>
-                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(_, _, _).symm, i.fst),
+                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace.symm, i.fst),
             peek(w) => λ _ _ _ _ => all_right(bits(w), _),
             poke(_) => λ _ _ _ _ => no_fact_right(Ty::thing(Lent::memory))(_),
             known => λ _ _ _ _ => Refl(),

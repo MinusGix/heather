@@ -1040,7 +1040,7 @@ theorem mine_seen<S>(
         [xs, ..mine] with (ih) => λ regs => match regs {
             [] => λ e => match e {},
             [p, ..regs] =>
-                λ all => cong_cons(seen(h, s, p), xs, _, _, shown_seen(h, s, xs, p)(look_in(h, s, xs, regs, p, all.fst)), ih(regs, all.snd)),
+                λ all => cong_cons(shown_seen(h, s, xs, p)(look_in(h, s, xs, regs, p, all.fst)), ih(regs, all.snd)),
         },
     }
 }
@@ -1058,7 +1058,7 @@ theorem others_seen<S>(
         [xs, ..others] with (ih) => λ oregs => match oregs {
             [] => λ e => match e {},
             [p, ..oregs] =>
-                λ all => cong_cons(seen(h, s, p), xs, _, _, shown_seen(h, s, xs, p)(look_in(h, s, xs, regs, p, shown_same(xs, p, mem, outside(h, s, regs))(λ c _ => same(c))(all.fst))), ih(oregs, all.snd)),
+                λ all => cong_cons(shown_seen(h, s, xs, p)(look_in(h, s, xs, regs, p, shown_same(xs, p, mem, outside(h, s, regs))(λ c _ => same(c))(all.fst))), ih(oregs, all.snd)),
         },
     }
 }

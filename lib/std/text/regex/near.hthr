@@ -267,12 +267,12 @@ theorem ahead_there(
     let text: Text := xs.window(from, n);
     have ⟨more, whole⟩ := this_line_starts(Regex::byte_codes(text.drop(q)));
     have there: this_line(Regex::byte_codes(text.drop(q))).get(j) = Some(c) := there;
-    have less := nth_some_below(_, _, _, there);
+    have less := nth_some_below(there);
     have letter: Regex::byte_codes(text.drop(q)).get(j) = Some(c) :=
         cong_fn(λ w => w.get(j), whole).trans(nth_append_lt(_, more, j, less).trans(there));
     have size: Regex::byte_codes(text.drop(q)).len() = text.drop(q).len() :=
         len_map(text.drop(q), λ (b: u8) => b.to_nat());
-    have inside := nth_some_below(_, _, _, letter);
+    have inside := nth_some_below(letter);
     rw(size, len_drop(text, q), len_window(xs, from, n, fits)) in inside;
     have within: from + (q + j) < n := by omega;
     have sum: from + (q + j) = from + q + j := by omega;
@@ -442,7 +442,7 @@ theorem lines_alone(t: Text, some: 0 < t.len(), none: ¬(Text::newline() ∈ t))
             have parts := t.cut_some;
             rw(cut) in parts;
             have ⟨l, ends, _⟩ := Text::cut_line(line, rest, cut);
-            false_elim(none({ rw(parts.left, ends); mem_append_l(_, _, _, mem_append_r(_, _, _, Inl(Refl()))) }))
+            false_elim(none({ rw(parts.left, ends); mem_append_l(mem_append_r(Inl(Refl()))) }))
         },
     }
 }

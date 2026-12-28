@@ -152,7 +152,7 @@ namespace Native {
     ): Arguments::text_at(sp, bytes_at(m, sp, size), place) = t {
         have few: 8 * all.length() + 8 <= size := h.few;
         have small: size <= pow(2, 47) := h.small;
-        have low: i < all.length() := nth_some_below(all, i, t)(there);
+        have low: i < all.length() := nth_some_below(there);
         let xs := bytes_at(m, sp, size);
         let one := h.each(i, t, there);
         have fits: place.to_nat() + 8 <= size := by omega;
@@ -177,7 +177,7 @@ namespace Native {
             word_there(m, sp, size, 0, by omega, small).trans(map_eq(λ (a: Linear) => m.word(64, 8, a), _, _, Linear::plus_zero(sp)).trans(h.count));
         have many: Arguments::count(xs).to_nat() = args.len() := Arguments::count_is(xs, n, first, by omega);
         have texts: (i: ℕ) → (t: List<Byte>) → args.get(i) = Some(t) → Arguments::text(sp, xs, BitVec::of_nat(i)) = t := λ i t there => {
-            have low: i < n := nth_some_below(args, i, t)(there);
+            have low: i < n := nth_some_below(there);
             have where_: (8 * (BitVec::of_nat(i): u64) + 16).to_nat() = 8 * i + 16 :=
                 Arguments::address_at(i, by omega);
             text_there(h, Succ(i), t, there, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8)))

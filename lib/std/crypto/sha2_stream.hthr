@@ -33,7 +33,7 @@ namespace Sha2 {
                     cong_fn(λ (z: List<A>) => z.drop(size), split).trans(cong_fn((prefix ++ tail ++ ys).drop(), cut.symm).trans(window_drop_prefix(prefix, tail ++ ys)));
                 let remaining :=
                     len_drop(xs, size).trans(cong_fn(λ (i: ℕ) => i - size, length).trans(window_width(size, mul(size, k))));
-                cong_cons((xs ++ ys).take(size), prefix, pieces(size, k, (xs ++ ys).drop(size)), pieces(size, k, tail), front, cong_fn(pieces<A>(size, k), back).trans(ih(tail, remaining)))
+                cong_cons(front, cong_fn(pieces<A>(size, k), back).trans(ih(tail, remaining)))
             },
         }
     }
@@ -69,7 +69,7 @@ namespace Sha2 {
     {
         let front := cong_fn((xs ++ ys).take(), e.symm).trans(take_append_len(xs, ys));
         let back := cong_fn((xs ++ ys).drop(), e.symm).trans(window_drop_prefix(xs, ys));
-        cong_cons((xs ++ ys).take(size), xs, pieces(size, n, (xs ++ ys).drop(size)), pieces(size, n, ys), front, cong_fn(pieces<A>(size, n), back))
+        cong_cons(front, cong_fn(pieces<A>(size, n), back))
     }
 
     theorem whole_count(n, d, k: ℕ, e: n = mul(d, k), pos: 0 < d): div(n, d) = k {
@@ -493,7 +493,7 @@ namespace Sha2 {
             [w, ..t] with (ih) => {
                 let parts := pieces(k, t.len(), spelled(k, t));
                 let h := pieces_head(k, t.len(), spelling(k, w), spelled(k, t), BitVec::bytes_be(k, w).len_value);
-                cong_fn(λ (xs: List<List<BitVec(8)>>) => xs.map(parse_piece(k)), h).trans(cong_cons(parse_piece(k, spelling(k, w)), w, parts.map(parse_piece(k)), t, word_of_spelled(k, w), ih))
+                cong_fn(λ (xs: List<List<BitVec(8)>>) => xs.map(parse_piece(k)), h).trans(cong_cons(word_of_spelled(k, w), ih))
             },
         }
     }

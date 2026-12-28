@@ -151,7 +151,7 @@ theorem inside_slots<A>({ xs: List<Option<A>> }, { n, i: ℕ }, size: xs.len() =
 theorem List::gap_after<A>(xs: List<Option<A>>, i: ℕ, y: A, low: i + 1 < xs.len()):
     xs.replace(i + 1, None).replace(i, Some(y)).slot(i + 1) = None
 {
-    have long: xs.replace(i + 1, None).len() = xs.len() := length_replace(xs, i + 1, None);
+    have long: xs.replace(i + 1, None).len() = xs.len() := length_replace;
     have other: ¬(i + 1 = i) := by omega;
     have here: i + 1 = i + 1 := Refl();
     rw(List::slot_replace(xs.replace(i + 1, None), Some(y), i, i + 1, by omega), Condition::skipped(other), List::slot_replace(xs, None, i + 1, i + 1, low));

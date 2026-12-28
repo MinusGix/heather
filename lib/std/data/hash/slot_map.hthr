@@ -291,7 +291,7 @@ fn SlotMap::at_opt<A>(
 
 theorem SlotMap::not_has_clear<A>(s: SlotMap<A>, k: SlotKey, h: s.clear().Has(k)): Empty {
     let e := Occupied(k.generation, h.witness);
-    let w := mem_map_inv(s.entries, clear_entry<A>, e, nth_mem(s.clear().entries, k.idx, e, h.proof));
+    let w := mem_map_inv(s.entries, clear_entry<A>, e, nth_mem(h.proof));
     let z :=
         SlotMap::chain(back(cong_fn(λ (a: SlotEntry<A>) => occupancy(a) + 0, w.proof.snd)), clear_zero(w.witness, 0));
     generation_clash(0, 1, le_refl(1), back(z))
@@ -309,7 +309,7 @@ theorem clear_mono<A>(e: SlotEntry<A>): e.gen() <= clear_entry(e).gen() {
 }
 
 theorem SlotMap::stale_preserved_clear<A>(s: SlotMap<A>, k: SlotKey, st: s.Stale(k)): s.clear().Stale(k) {
-    ⟨clear_entry(st.witness), (nth_map_some(s.entries, clear_entry<A>, k.idx, st.witness, st.proof.fst), gen_older(k.generation, st.witness.gen(), clear_entry(st.witness).gen(), st.proof.snd, clear_mono(st.witness)))⟩
+    ⟨clear_entry(st.witness), (nth_map_some(clear_entry<A>, st.proof.fst), gen_older(k.generation, st.witness.gen(), clear_entry(st.witness).gen(), st.proof.snd, clear_mono(st.witness)))⟩
 }
 
 // Update at the removed key either leaves the entry intact or retires a live generation.

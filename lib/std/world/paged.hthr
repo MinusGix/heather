@@ -137,7 +137,7 @@ namespace Open {
         have room: p.used.to_nat() < p.page.len() := by omega;
         let page := p.page.replace(p.used.to_nat(), c);
         let waiting := p.page.take(p.used.to_nat());
-        have same_long: page.len() = p.page.len() := length_replace(p.page, _, c);
+        have same_long: page.len() = p.page.len() := length_replace;
         have still: 4106 <= page.len() := by omega;
         have waits: waiting.len() = p.used.to_nat() := len_take(p.page, _, by omega);
         have grown: page.take(p.used.to_nat() + 1) = waiting ++ [c] := take_put(p.page, p.used.to_nat(), c, room);

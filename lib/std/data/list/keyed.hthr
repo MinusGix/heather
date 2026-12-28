@@ -73,7 +73,7 @@ namespace List {
         { xs: List<A> }, { key: A → K }, { i: ℕ }, { x: A },
         at: xs.get(i) = Some(x),
     ): xs.has_key(key, key(x)) {
-        has_key_of_mem(nth_mem(xs, i, x, at))
+        has_key_of_mem(nth_mem(at))
     }
 
     theorem has_key_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
@@ -170,7 +170,7 @@ namespace List {
         u: UniqueKeys(xs, key),
         at: xs.get(i) = Some(x),
     ): xs.find_by(key, key(x)) = Some(x) {
-        find_by_mem(u, nth_mem(xs, i, x, at))
+        find_by_mem(u, nth_mem(at))
     }
 
     theorem find_by_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
@@ -326,14 +326,14 @@ namespace UniqueKeys {
                     j0 + 1 => {
                         have hx: z = x := Option::some_inj(hi);
                         rw(-hx) in same_k;
-                        false_elim(u.left(y, nth_mem(rest, j0, y, hj), same_k.symm))
+                        false_elim(u.left(y, nth_mem(hj), same_k.symm))
                     },
                 },
                 i0 + 1 => match j {
                     0 => {
                         have hy: z = y := Option::some_inj(hj);
                         rw(-hy) in same_k;
-                        false_elim(u.left(x, nth_mem(rest, i0, x, hi), same_k))
+                        false_elim(u.left(x, nth_mem(hi), same_k))
                     },
                     j0 + 1 => {
                         let ⟨eq_ij, eq_xy⟩ := get_inj(xs = rest, u.right, i = i0, j = j0, hi, hj, same_k);

@@ -391,8 +391,8 @@ namespace Native::Owning::InHeap {
             [a, ..rest] => match rest {
                 [] => Option::none_ne_some(there),
                 [b, ..more] => {
-                    let one := cons_inj(_, _, _, _, is);
-                    let two := cons_inj(_, _, _, _, one.snd);
+                    let one := cons_inj(is);
+                    let two := cons_inj(one.snd);
                     TwoThere::mk(cong_fn(λ (v: Value) => Some(v), one.fst.symm), there, Value::inj(Ty::thing(Lent::errors), now, new, two.fst))
                 },
             },
@@ -405,7 +405,7 @@ namespace Native::Owning::InHeap {
     ): AllOrOutOfMemory(told(x), told(r), Why) {
         let e := Errors::mk(h.e);
         let new := Errors::out_of_memory(e).snd.thing;
-        let both_ := cons_inj(_, _, _, _, h.is_);
+        let both_ := cons_inj(h.is_);
         have status: r.fst = 71 := Value::inj(Ty::word(Width::w8), r.fst, 71, both_.fst);
         let two := two_there(h.ts, r.snd.fst, h.e, new, r.snd.snd.fst, h.there, both_.snd);
         let out := h.begins(0, _, out_value(x.snd.fst), two.first, Refl());

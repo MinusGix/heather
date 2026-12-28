@@ -208,6 +208,6 @@ namespace Sha2 {
     ): p.HasWords(block.items, i, four_from(block, i, there)) {
         have all: block.items.len() = 16 := block.full;
         have inside: i + 4 <= block.items.len() := by omega;
-        λ j less => at_of_nth(_, j, _, _, Lanes::nth_load(block.items, i, 4, inside, j, less).trans(scheduled_first(p, block.items, block.full, i + j, by omega)))
+        λ j less => at_of_nth(Lanes::nth_load(block.items, i, 4, inside, j, less).trans(scheduled_first(p, block.items, block.full, i + j, by omega)))
     }
 }

@@ -44,7 +44,7 @@ namespace Native {
     }
 
     theorem put_nth_long(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))): put_nth(w, ws, i, x).len() = ws.len() {
-        length_replace(ws, _, _)
+        length_replace
     }
 
     theorem word_replaced(ws: List<u64>, i: ℕ, v: u64, low: i < ws.len()): word_at(ws.replace(i, v), i) = v {

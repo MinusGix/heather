@@ -95,7 +95,7 @@ theorem only_at_the_end(
         rw(ends, len_append(l, [Text::newline()])) in less;
         have inside: j < l.len() := by omega;
         rw(ends, nth_append_lt(l, [Text::newline()], j, inside)) in h;
-        none(nth_mem(l, j, _, h))
+        none(nth_mem(h))
     }
 }
 
@@ -116,7 +116,7 @@ theorem Text::line_at(text: Text, p: ℕ, there: p < text.len()): LineAt(text, p
         None => {
             have none: ¬(Text::newline() ∈ text) := Text::cut_none(cut);
             have one: ∀ j: ℕ, j + 1 < text.len() → ¬(text.get(j) = Some(Text::newline())) :=
-                λ j _ h => none(nth_mem(text, j, Text::newline(), h));
+                λ j _ h => none(nth_mem(h));
             have alone: text.last_line() = [text] := match text {
                 [] => by ground(there),
                 [_, .._] => Refl(),

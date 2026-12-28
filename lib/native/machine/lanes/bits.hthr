@@ -265,7 +265,7 @@ namespace Native::Spread {
     theorem no_bit({ n: ℕ }, x: Lanes<Bool, n>, i: ℕ, none: x.any() = false): bit_in(x, i) = false {
         match o: x.items.get(i) {
             Some(b) =>
-                bit_of_nth(x, i, o).trans(List::any_false_iff.mp(none)(b, nth_mem(x.items, i, b)(o))),
+                bit_of_nth(x, i, o).trans(List::any_false_iff.mp(none)(b, nth_mem(o))),
             None => cong_fn(
                 λ (o: Option<Bool>) => match o {
                     Some(b) => b,

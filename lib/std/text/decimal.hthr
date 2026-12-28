@@ -42,7 +42,7 @@ namespace decimal {
     theorem is_digits(n: ℕ): ¬(n.decimal() = []) ∧ n.decimal().all(BitVec::is_digit) {
         if small: n < 10 {
             rw(one(small), List::all_one);
-            ⟨λ h => cons_ne_nil(_, _, h), digit::is(small)⟩
+            ⟨λ h => cons_ne_nil(h), digit::is(small)⟩
         } else {
             have ⟨some, all⟩ := is_digits(n / 10);
             rw(more(n := n, by omega), List::all_append, List::all_one, all);

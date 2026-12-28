@@ -203,7 +203,7 @@ theorem EGraph::nats_same_sound(xs, ys: List<ℕ>): EGraph::nats_same(xs, ys) �
             [] => λ (h: false = true) => impossible_ft(h),
             [y, ..yr] => λ (h: Bool::and(same(x, y), EGraph::nats_same(xr, yr))) => {
                 let p := EGraph::both_parts(same(x, y), EGraph::nats_same(xr, yr), h);
-                cong_cons(x, y, xr, yr, same_sound(x, y, p.fst), ih(yr, p.snd))
+                cong_cons(same_sound(x, y, p.fst), ih(yr, p.snd))
             },
         },
     }
@@ -233,7 +233,7 @@ theorem EGraph::kids_agree<Op, R, A>(
     match xs {
         [] => Refl(),
         [i, ..rest] with (ih) =>
-            cong_cons(den(g.find(i)), den(i), g.finds(rest).map(den), rest.map(den), valid(i), ih),
+            cong_cons(valid(i), ih),
     }
 }
 

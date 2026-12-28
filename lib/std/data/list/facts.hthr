@@ -53,10 +53,10 @@ theorem pairwise_split<A>({ xs, ys: List<A> }, { r: A → A → Sort }):
         [x, ..t] with (ih) => λ all => {
             let ⟨left, right, across⟩ := ih(all.snd);
             ⟨
-                pairwise_cons(r, x, t, λ y m => all.fst(y, mem_append_l(y, t, ys, m)), left),
+                pairwise_cons(r, x, t, λ y m => all.fst(y, mem_append_l(m)), left),
                     right,
                     λ a b m n => match m {
-                        Inl(same) => { rw(same); all.fst(b, mem_append_r(b, t, ys, n)) },
+                        Inl(same) => { rw(same); all.fst(b, mem_append_r(n)) },
                         Inr(m) => across(a, b, m, n),
                     },
             ⟩

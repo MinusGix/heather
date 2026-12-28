@@ -222,7 +222,7 @@ namespace Native::Owning::InHeap {
     theorem new_kept(w: Width, n: ℕ, ws: List<BitVec(bits(w))>, long: ws.len() = n): KeptPlaces(w, unwritten(n), ws) {
         (len_replicate(n, None).trans(long.symm), λ i x is => {
             let low :=
-                carry(λ (k: ℕ) => i < k, _, _, len_replicate(n, None), nth_some_below(unwritten(n), i, Some(x), is));
+                carry(λ (k: ℕ) => i < k, _, _, len_replicate(n, None), nth_some_below(is));
             let none := nth_replicate(None, n, i, low).symm.trans(is);
             false_elim(Option::none_ne_some(Option::some_inj(none)))
         })
@@ -234,7 +234,7 @@ namespace Native::Owning::InHeap {
         i: ℕ, x: BitVec(bits(w)),
         low: i < slots.len(),
     ): KeptPlaces(w, slots.replace(i, Some(x)), ws.replace(i, x)) {
-        (Eq::trans(length_replace(slots, i, Some(x)), Eq::trans(k.fst, length_replace(ws, i, x))), λ j y is => match is_or_not(j, i) {
+        (Eq::trans(length_replace, Eq::trans(k.fst, length_replace)), λ j y is => match is_or_not(j, i) {
             Inl(same_) => {
                 let what :=
                     cong_fn(λ (j: ℕ) => slots.replace(i, Some(x)).get(j), same_).trans(std::data::list::words::written(slots, i, Some(x), low)).symm.trans(is);
@@ -405,7 +405,7 @@ namespace Native::Owning::InHeap {
             tidy_put(was, given, who, bs, t, at2, Some(n), Some(Items::mk(w, ws)), λ _ => some_there(Refl()), λ _ => some_there(Refl()), ours_is_nobodys(t, mine));
         let only: (u: ℕ) → who(at2) = Some(u) → u = v := λ u is => Option::some_inj(Eq::trans(is, mine));
         WrittenBlock::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, Some(n)), with_block(bs, at2, Some(Items::mk(w, ws))), r.proof.fst, tidy, others_put(v, who, bs, at2, Some(n), Some(Items::mk(w, ws)), only)),
-            Lies::mk(length_replace(slots, _, Some(x)).trans(lies.size), λ _ => LiesThere::mk(ws, put_here(bs, at2, Some(Items::mk(w, ws))), written_kept(w, slots, l.ws, l.kept, i.to_nat(), x, low))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.to_nat(), Some(x)), carry(λ (k: ℕ) => 0 < k, _, _, length_replace(slots, i.to_nat(), Some(x)).symm, some), λ c has_ => once(c, has_).snd))
+            Lies::mk(length_replace.trans(lies.size), λ _ => LiesThere::mk(ws, put_here(bs, at2, Some(Items::mk(w, ws))), written_kept(w, slots, l.ws, l.kept, i.to_nat(), x, low))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.to_nat(), Some(x)), carry(λ (k: ℕ) => 0 < k, _, _, length_replace.symm, some), λ c has_ => once(c, has_).snd))
     }
 
     // # Reading
@@ -436,7 +436,7 @@ namespace Native::Owning::InHeap {
         DoesSo(D, read_routine(C, w), K.is_.steady ++ K.is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)])
     {
         let there := place_is_(w, slots, i.to_nat(), x, is);
-        let l := lies.there(has_places(_, _, nth_some_below(slots, i.to_nat(), Some(x), there)));
+        let l := lies.there(has_places(_, _, nth_some_below(there)));
         K.reads(w, there_is, m, bs, holds, at_, i, l.ws, x, l.here, l.kept.snd(_, x, there))
     }
 

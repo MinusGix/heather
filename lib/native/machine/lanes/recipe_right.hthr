@@ -442,7 +442,7 @@ namespace Native::Spread {
     ):
         Shows(n, w, p, count, Lanes::each(f, x), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
     {
-        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(x.items, f, mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
+        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(f, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
     }
 
     section({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x, y: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), g: Shows(n, w, p, count, y, have_(1), s), room: p <= 128 / w) {

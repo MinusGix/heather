@@ -38,7 +38,7 @@ namespace Native::Owning {
             },
             [x, ..xs] with (ih) => λ most le => match most {
                 0 => false_elim(never_low(_, le)),
-                most + 1 => cong_cons(_, x, _, xs, low_digit(n, _, x), {
+                most + 1 => cong_cons(low_digit(n, _, x), {
                     rw(one_digit(n, digits(n)(xs), x).left);
                     ih(most, fuel(_, _, _, most, has_word(_, _, BitVec::to_nat_lt_pow(x)), le))
                 }),
@@ -75,7 +75,7 @@ namespace Native::Owning {
     theorem lanes_there(k: LaneTy, xs: List<InLane(k)>): xs.map(from_lane(k)).map(to_lane(k)) = xs {
         match xs {
             [] => Refl(),
-            [x, ..xs] with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih),
+            [x, ..xs] with (ih) => cong_cons(lane_back(k, x), ih),
         }
     }
 

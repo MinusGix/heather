@@ -217,7 +217,7 @@ theorem search_round(
 }
 
 theorem same_item<A>(xs: List<A>, i, k: ℕ, h: i < xs.len(), g: k < xs.len(), e: i = k): xs[i] = xs[k] {
-    at_of_nth(xs, i, h, xs[k], chain(map_eq(xs.get(), _, _, e), read_index(xs, k, g).found))
+    at_of_nth(chain(map_eq(xs.get(), _, _, e), read_index(xs, k, g).found))
 }
 
 // **Both find the same place,** for every list in memory.

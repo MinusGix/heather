@@ -568,7 +568,7 @@ theorem Refused::later(
 theorem append_cancel_left<A>(xs, ys, zs: List<A>, h: xs ++ ys = xs ++ zs): ys = zs {
     match xs generalizing (h) {
         [] => h,
-        [x, ..rest] with (ih) => ih(cons_inj(x, x, rest ++ ys, rest ++ zs, h).snd),
+        [x, ..rest] with (ih) => ih(cons_inj(h).snd),
     }
 }
 

@@ -227,7 +227,7 @@ namespace Stored {
                 let k := s.layout.stride();
                 let whole := s.write_to(a, k) ++ bs;
                 let read := λ (buf: List<BitVec(8)>) => s.read_all(rest.len(), buf).value;
-                cong_cons(s.padded().read(whole), a, read(whole.drop(k)), rest, read_prefix(s, a, whole, take_write_to(s, a, k, bs)), cong_fn(read, drop_write_to(s, a, k, bs, Layout::stride_ge(s.layout))).trans(ih))
+                cong_cons(read_prefix(s, a, whole, take_write_to(s, a, k, bs)), cong_fn(read, drop_write_to(s, a, k, bs, Layout::stride_ge(s.layout))).trans(ih))
             },
         }
     }
@@ -488,11 +488,11 @@ namespace Stored {
                         let right := update_from(rest, 0, more);
                         let clean :=
                             cong_args(List::append<A>, take_zero(rest), cong_fn(λ (bs: List<A>) => more ++ bs.drop(more.len()), drop_zero(rest)));
-                        cong_cons(y, y, more ++ end, right, Refl(), Eq::trans(clean, ih(0, more, by omega)))
+                        cong_cons(Refl(), Eq::trans(clean, ih(0, more, by omega)))
                     },
                 },
                 i + 1 =>
-                    λ (h: Succ(i + ys.len()) <= Succ(rest.len())) => cong_cons(x, x, rest.put_window(i, ys), update_from(rest, i, ys), Refl(), ih(i, ys, by omega)),
+                    λ (h: Succ(i + ys.len()) <= Succ(rest.len())) => cong_cons(Refl(), ih(i, ys, by omega)),
             },
         }
     }
@@ -521,7 +521,7 @@ namespace Stored {
             [x, ..rest] with (ih) => match i {
                 0 => λ (h: 0 < Succ(rest.len())) => Refl(),
                 j + 1 =>
-                    λ (h: Succ(j) < Succ(rest.len())) => cong_cons(x, x, rest.update(j, f) ++ ys, (rest ++ ys).update(j, f), Refl(), ih(j, lower_index(j, rest.len(), h))),
+                    λ (h: Succ(j) < Succ(rest.len())) => cong_cons(Refl(), ih(j, lower_index(j, rest.len(), h))),
             },
         }
     }
@@ -532,7 +532,7 @@ namespace Stored {
         match xs {
             [] => Refl(),
             [x, ..rest] with (ih) =>
-                cong_cons(x, x, rest ++ ys.update(i, f), (rest ++ ys).update(rest.len() + i, f), Refl(), ih),
+                cong_cons(Refl(), ih),
         }
     }
 

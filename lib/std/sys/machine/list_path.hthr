@@ -211,7 +211,7 @@ theorem Path::elem_valid<A>(i: ℕ, xs: List<A>, inside: i < xs.len()): Path::el
 }
 
 theorem Path::elem_inside<A>(i: ℕ, xs: List<A>, valid: Path::elem<A>(i).Valid(xs)): i < xs.len() {
-    nth_some_below(xs, i, valid.witness, valid.proof)
+    nth_some_below(valid.proof)
 }
 
 theorem span_unit_at(i, k: ℕ, a: i <= k, b: k < i + 1): k = i { by omega }

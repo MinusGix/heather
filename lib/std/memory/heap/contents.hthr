@@ -49,7 +49,7 @@ namespace List<A> {
                 ([], [_, .._]) => Option::none_ne_some(same(0, by omega).symm),
                 ([_, .._], []) => Option::none_ne_some(same(0, by omega)),
                 ([x, ..xs], [y, ..ys]) =>
-                    cong_cons(y, x, _, _, Option::some_inj(same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega))),
+                    cong_cons(Option::some_inj(same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega))),
             },
         }
     }
@@ -162,7 +162,7 @@ namespace Pages({ count: u64 }) {
         is: i.to_nat() = at,
         low: at < end,
     ): Kept(count, end, s, Pages::put(s, i, b, on, h)) {
-        Kept::mk(length_replace(s.words, i.to_nat(), _), λ j far => nth_put_at_other(s.words, i.to_nat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
+        Kept::mk(length_replace, λ j far => nth_put_at_other(s.words, i.to_nat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
     }
 
     theorem set_kept(
@@ -170,7 +170,7 @@ namespace Pages({ count: u64 }) {
         is: i.to_nat() = at,
         low: at < end,
     ): Kept(count, end, s, Pages::set(s, i, x, h)) {
-        Kept::mk(length_replace(s.words, i.to_nat(), _), λ j far => nth_put_at_other(s.words, i.to_nat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
+        Kept::mk(length_replace, λ j far => nth_put_at_other(s.words, i.to_nat(), _, s.in_words(h), j, λ same => not_here(low, far, same.trans(is))))
     }
 
     theorem put_row_kept(

@@ -68,7 +68,7 @@ namespace Utf8 {
     theorem read_scalar(b, c, d, e: u8, h: 0 < width(b, c, d, e)): Scalar(read(b, c, d, e)) { by bv_decide }
 
     priv theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) {
-        cons_inj(x, y, xs, ys, h)
+        cons_inj(h)
     }
 
     // What the table takes is how its value is written,

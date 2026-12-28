@@ -28,7 +28,7 @@ theorem perm_trans<A>(xs, ys, zs: List<A>, p: Perm(A, xs, ys), q: Perm(A, ys, zs
     PTrans(xs, ys, zs, p, q)
 }
 
-theorem perm_sym<A>(xs, ys: List<A>, p: Perm(A, xs, ys)): Perm(A, ys, xs) {
+theorem perm_sym<A>({ xs, ys: List<A> }, p: Perm(A, xs, ys)): Perm(A, ys, xs) {
     match p {
         PNil => PNil,
         PCons(x, t, u, _) with (ih) => PCons(x, u, t, ih),
@@ -113,7 +113,7 @@ theorem picks_perm<A>(
     s: List<A>,
     q: Perm(A, r, s),
 ): Perm(A, xs, [x, ..s]) {
-    PTrans(xs, [x, ..r], [x, ..s], perm_sym([x, ..r], xs, perm_of_picks(x, xs, r, p)), PCons(x, r, s, q))
+    PTrans(xs, [x, ..r], [x, ..s], perm_sym(perm_of_picks(x, xs, r, p)), PCons(x, r, s, q))
 }
 
 theorem perm_append_l<A>(xs, ys, zs: List<A>, p: Perm(A, xs, ys)): Perm(A, xs ++ zs, ys ++ zs) {
@@ -150,7 +150,7 @@ theorem perm_append_comm<A>(xs, ys: List<A>): Perm(A, xs ++ ys, ys ++ xs) {
     }
 }
 
-theorem perm_mem<A>(a: A, xs, ys: List<A>, p: Perm(A, xs, ys)): Mem(a, xs) → Mem(a, ys) {
+theorem perm_mem<A>({ a: A }, { xs, ys: List<A> }, p: Perm(A, xs, ys)): Mem(a, xs) → Mem(a, ys) {
     match p {
         PNil => λ (m: Empty) => m,
         PCons(x, t, u, _) with (ih) => λ (m: Mem(a, [x, ..t])) => match m {
@@ -169,18 +169,18 @@ theorem perm_mem<A>(a: A, xs, ys: List<A>, p: Perm(A, xs, ys)): Mem(a, xs) → M
 }
 
 theorem picks_mem_rest<A>(x, a: A, xs, r: List<A>, p: Picks(A, x, xs, r), m: Mem(a, r)): Mem(a, xs) {
-    perm_mem(a, [x, ..r], xs, perm_of_picks(x, xs, r, p), mem_cons(a, x, r, m))
+    perm_mem(perm_of_picks(x, xs, r, p), mem_cons(a, x, r, m))
 }
 
 theorem picks_mem_split<A>(x, a: A, xs, r: List<A>, p: Picks(A, x, xs, r), m: Mem(a, xs)): a = x ∨ Mem(a, r) {
-    perm_mem(a, xs, [x, ..r], picks_perm(x, xs, r, p, r, perm_refl(r)), m)
+    perm_mem(picks_perm(x, xs, r, p, r, perm_refl(r)), m)
 }
 
 theorem perm_nodup<A>(xs, ys: List<A>, p: Perm(A, xs, ys)): NoDup(xs) → NoDup(ys) {
     match p {
         PNil => λ d => Triv,
         PCons(x, t, u, q) with (ih) =>
-            λ d => (λ (m: Mem(x, u)) => d.fst(perm_mem(x, u, t, perm_sym(t, u, q), m)), ih(d.snd)),
+            λ d => (λ (m: Mem(x, u)) => d.fst(perm_mem(perm_sym(q), m)), ih(d.snd)),
         PSwap(x, y, t) => λ d => (
             λ (m: Mem(y, [x, ..t])) => match m {
                 Inl(e) => d.fst(Inl(e.symm)),
@@ -385,7 +385,7 @@ theorem perm_swap_at<A>(
         Inl(e) => { rw(-e); nth_update_here(xs, i, λ (z: A) => y, x, p) },
         Inr(ne) => nth_update_other(xs, i, λ (z: A) => y, k, λ e => ne(e)).trans(q),
     };
-    perm_sym(zs, xs, perm_cons_inv(y, zs, xs, PTrans([y, ..zs], [x, ..ys], [y, ..xs], perm_update(ys, k, y, x, still), perm_update(xs, i, x, y, p))))
+    perm_sym(perm_cons_inv(y, zs, xs, PTrans([y, ..zs], [x, ..ys], [y, ..xs], perm_update(ys, k, y, x, still), perm_update(xs, i, x, y, p))))
 }
 
 theorem occurrences_picks<A>(
@@ -493,7 +493,7 @@ theorem perm_pairwise_sym<A>(
     match p {
         PNil => λ d => Triv,
         PCons(x, t, u, q) with (ih) =>
-            λ d => pairwise_cons(r, x, u, λ a m => d.fst(a, perm_mem(a, u, t, perm_sym(t, u, q), m)), ih(d.snd)),
+            λ d => pairwise_cons(r, x, u, λ a m => d.fst(a, perm_mem(perm_sym(q), m)), ih(d.snd)),
         PSwap(x, y, t) => λ d => pairwise_cons(
             r,
             y,

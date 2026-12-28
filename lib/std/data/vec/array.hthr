@@ -159,7 +159,7 @@ namespace Array<A, n: ℕ> {
     theorem at_push_last(v: [A; n], x: A): v.push(x)[n] = x {
         have size: v.value.len() = n := v.len_value;
         have at: n = v.value.len() + 0 := by omega;
-        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong_fn((v.value ++ [x]).get(), at).trans(nth_append_r(v.value, [x], 0)))
+        at_of_nth(cong_fn((v.value ++ [x]).get(), at).trans(nth_append_r(v.value, [x], 0)))
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] {

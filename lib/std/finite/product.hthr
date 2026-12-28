@@ -119,11 +119,8 @@ namespace List<A: Compare> {
                         },
                     }),
                     λ h => match cases.mp(h) {
-                        Inl(le) => mem_append_l(u, _, _, ih(u).mpr(le)),
-                        Inr(⟨v, le, e⟩) => {
-                            rw(-e);
-                            mem_append_r(_, _, _, mem_map(v, t.subsets(), add, ih(v).mpr(le)))
-                        },
+                        Inl(le) => mem_append_l(ih(u).mpr(le)),
+                        Inr(⟨v, le, e⟩) => { rw(-e); mem_append_r(mem_map(v, t.subsets(), add, ih(v).mpr(le))) },
                     },
                 ⟩
             },
@@ -200,7 +197,7 @@ namespace FinSet<A: Compare> {
                 let cons: A × List<A> → List<A> := λ p => [p.fst, ..p.snd];
                 calc {
                     s.product(s.lists(m)).image(cons).size() = s.product(s.lists(m)).size() := FinSet::size_image(_, cons, λ p q _ _ e => {
-                        let ⟨first, rest⟩ := cons_inj(p.fst, q.fst, p.snd, q.snd, e);
+                        let ⟨first, rest⟩ := cons_inj(e);
                         Pair::ext(p, q, first, rest)
                     }),
                     _ = s.size() * s.lists(m).size() := FinSet::size_product(s, s.lists(m)),

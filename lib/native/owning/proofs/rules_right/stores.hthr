@@ -550,7 +550,7 @@ namespace Places {
         }
     }
 
-    theorem one_some(j: ℕ): [j] = [] → False { cons_ne_nil(j, []) }
+    theorem one_some(j: ℕ): [j] = [] → False { cons_ne_nil }
 
     // A cell lies in a node, or it is one of a slice that was lent.
     theorem lies_in(

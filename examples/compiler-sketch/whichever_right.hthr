@@ -1129,7 +1129,7 @@ namespace Whichever {
                 },
                 Inr(high) => {
                     let inside: x < Succ(n) :=
-                        along(λ (k: ℕ) => x < k, last_owner(Succ(n)), nth_some_below(_, x, p, h));
+                        along(λ (k: ℕ) => x < k, last_owner(Succ(n)), nth_some_below(h));
                     let is_: x = n := just(x, n, inside, high);
                     let there: owners_to(Succ(n)).get(n) = Some(Place::mk(n, [])) :=
                         chain(mapped(λ (k: ℕ) => owners_to(Succ(n)).get(k), flip(chain(plus_zero_right(_), last_owner(n)))), nth_append_r(owners_to(n), [Place::mk(n, [])], 0));

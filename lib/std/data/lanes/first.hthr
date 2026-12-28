@@ -87,7 +87,7 @@ namespace Lanes {
         have split: k = i + j := by omega;
         have inside: i + j < m := by omega;
         have fails: test(i + j, inside) = false :=
-            List::any_false_iff.mp(none)(_, nth_mem(_, j, _, gives(i, j, there, inside, by omega)));
+            List::any_false_iff.mp(none)(_, nth_mem(gives(i, j, there, inside, by omega)));
         First::same_test(m, test, split, h, inside).trans(fails)
     }
 
@@ -312,7 +312,7 @@ namespace Loop {
                 data_flip_yes(_, Condition::also_right(more));
             h.trans(search_on(i, n, there, fits, λ j less h => {
                 have one: (! go(i + BitVec::of_nat(j), There::yes(by omega))) = false :=
-                    List::any_false_iff.mp(none)(_, nth_mem(_, j, _, nth_list_of(n, _, j, less)));
+                    List::any_false_iff.mp(none)(_, nth_mem(nth_list_of(n, _, j, less)));
                 cong_fn(go(i + BitVec::of_nat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
             }))
         };

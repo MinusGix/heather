@@ -448,7 +448,7 @@ namespace CtrlWord {
         j: ℕ,
         h: j < put_byte(c, g, l, b).len(),
     ): ValidCtrlWord(at(put_byte(c, g, l, b), j)) {
-        have q: j < c.len() := { rw(put_byte, length_replace(c, g, at(c, g).set_byte(l, b))) in h; h };
+        have q: j < c.len() := { rw(put_byte, length_replace) in h; h };
         have hb: b < 256 := CtrlByte::valid_lt_256(b, vb);
         λ k r => if eq_g: j = g {
             if eq_l: k = l {
@@ -1015,6 +1015,6 @@ namespace Slot {
         tag: CtrlWord::byte_at(c.replace(g, w), g, l) < 128,
         p: lane_key(s, g, l) = key,
     ): HasKeyAt(c.replace(g, w), s, g, l, key) {
-        HasKeyAt::mk({ rw(length_replace(c, g, w)); h }, q, tag, p)
+        HasKeyAt::mk({ rw(length_replace); h }, q, tag, p)
     }
 }

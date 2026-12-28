@@ -53,7 +53,7 @@ namespace ByteTable {
             cong_fn(λ c => c.unwrap_or(0).to_nat(), at_nth(t.class, b.to_nat(), inside));
         let place := row + t.class[b].resize(64);
         have is_: place.to_nat() = i * t.width + t.class_of(b.to_nat()) := by omega;
-        have there := nth_some_below(_, _, _, found);
+        have there := nth_some_below(found);
         rw(is_.symm) in found;
         rw(is_.symm) in there;
         rw(step);
@@ -314,13 +314,13 @@ namespace Dfa {
                     },
                     Some(s) => {
                         have ⟨grown, has⟩ :=
-                            and_next_has(d, good, s, letters, λ c => next(s, c, fine(s, nth_mem(known, i, s, here))), known);
+                            and_next_has(d, good, s, letters, λ c => next(s, c, fine(s, nth_mem(here))), known);
                         have rest := ih(
                             d.and_next(s, letters)(known),
                             i + 1,
                             grown.all_good(fine),
                             λ j q less there c m => {
-                                have spot := nth_some_below(known, i, s, here);
+                                have spot := nth_some_below(here);
                                 have old: known.get(j) = Some(q) := {
                                     rw(grown.whole, nth_append_lt(known, grown.more, j, by omega)) in there;
                                     there
@@ -439,10 +439,10 @@ namespace ByteTable {
             leads: λ i s b there => {
                 let ⟨c, place, same⟩ := place_of_key(key, letters, b.to_nat(), each(b.to_nat(), b.to_nat_lt_pow));
                 have like := like(c, b.to_nat(), same);
-                have m := nth_mem(all, i, s, there);
-                have spot := place_of(all, d.step(s, c), closed(s, m, c, nth_mem(letters, _, c, place)));
-                have near := nth_some_below(letters, _, c, place);
-                have low := nth_some_below(all, _, _, spot);
+                have m := nth_mem(there);
+                have spot := place_of(all, d.step(s, c), closed(s, m, c, nth_mem(place)));
+                have near := nth_some_below(place);
+                have low := nth_some_below(spot);
                 have fine: d.step(s, c) = d.step(s, b.to_nat()) := tells.same(s, c, b.to_nat(), fine(s, m), like);
                 have class: of(d, key, letters, all).class_of(b.to_nat()) = place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
                     rw(class_of, of, nth_classes(key, letters, b.to_nat(), b.to_nat_lt_pow));
@@ -461,7 +461,7 @@ namespace ByteTable {
                 ⟨
                     BitVec::of_nat(place_by(all, λ q => q == d.step(s, c)) * letters.len()),
                     {
-                        List::nth_rows(all.map(row(d, letters, all)), letters.len(), even, i, _, near, row(d, letters, all, s), nth_map_some(all, _, i, s, there)).trans(nth_map_some(letters, _, _, c, place))
+                        List::nth_rows(all.map(row(d, letters, all)), letters.len(), even, i, _, near, row(d, letters, all, s), nth_map_some(_, there)).trans(nth_map_some(_, place))
                     },
                     _,
                     spot,

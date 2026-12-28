@@ -151,7 +151,7 @@ theorem copied_next<M: Remembers>(
         now: M.written(s, log, m, c.cs, c.now, to, i, x, c.ws, c.here, low),
         ws: ws,
         here: c.cs.here(to.to_nat(), _),
-        long: length_replace(_, _, _).trans(c.long),
+        long: length_replace.trans(c.long),
         first: {
             have next: Succ(i.to_nat()) = i.to_nat() + 1 := by omega;
             rw(next);

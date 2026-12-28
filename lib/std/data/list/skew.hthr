@@ -649,7 +649,7 @@ namespace SkewList {
 
     theorem get_some_lt<A>(s: SkewList<A>, i: ℕ, x: A, h: s.get(i) = Some(x)): i < s.len() {
         rw(len_eq(s));
-        nth_some_below(s.to_list(), i, x, get_eq(s, i).symm.trans(h))
+        nth_some_below(get_eq(s, i).symm.trans(h))
     }
 
     theorem to_list_set<A>(s: SkewList<A>, i: ℕ, x: A): s.set(i, x).to_list() = s.to_list().replace(i, x) {
