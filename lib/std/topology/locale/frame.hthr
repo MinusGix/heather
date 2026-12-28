@@ -256,7 +256,7 @@ theorem LocaleFrame::meet_bot_le<A: Sort(1)>(
     fa: LocaleFrame<A>(le, meet, sup),
     x: A,
 ): le(meet(x, SupLattice::bot(sup)), SupLattice::bot(sup)) {
-    fa.le_trans(meet(x, SupLattice::bot(sup)), SupLattice::bot(sup), SupLattice::bot(sup), fa.meet_le_r(x, SupLattice::bot(sup)), fa.le_refl(SupLattice::bot(sup)))
+    fa.meet_le_r(x, SupLattice::bot(sup))
 }
 
 struct FrameHom<A: Sort(1), B: Sort(1)>(map: A → B, le_a: A → A → Sort, meet_a: A → A → A, top_a: A, sup_a: (I: Sort) → (I → A) → A, le_b: B → B → Sort, meet_b: B → B → B, top_b: B, sup_b: (I: Sort) → (I → B) → B) {
@@ -339,7 +339,7 @@ fn Omega::top() → Omega { Omega::mk(Unit) }
 
 fn Omega::sup(I: Sort, f: I → Omega) → Omega { Omega::mk(∃ i: I, f(i).holds) }
 
-inst fn Omega::frame() → LocaleFrame<Omega>(Omega::Le, Omega::meet, Omega::sup) {
+inst fn Omega::frame → LocaleFrame<Omega>(Omega::Le, Omega::meet, Omega::sup) {
     LocaleFrame::mk(λ p h => h, λ p q r h1 h2 h => h2(h1(h)), λ p q h => h.left, λ p q h => h.right, λ p q r h1 h2 h => ⟨h1(h), h2(h)⟩, Omega::top(), λ p h => Triv, λ I f i h => ⟨i, h⟩, λ I f r h e => h(e.witness, e.proof), λ p I f h => ⟨h.right.witness, h.left, h.right.proof⟩)
 }
 
@@ -391,7 +391,7 @@ fn Opens::top<X>() → Opens<X> { Opens::mk(λ x => Unit) }
 
 fn Opens::sup<X>(I: Sort, f: I → Opens<X>) → Opens<X> { Opens::mk(λ x => ∃ i: I, f(i).has(x)) }
 
-inst fn Opens::frame<X>() → LocaleFrame<Opens<X>>(Opens::Le<X>, Opens::meet<X>, Opens::sup<X>) {
+inst fn Opens::frame<X> → LocaleFrame<Opens<X>>(Opens::Le<X>, Opens::meet<X>, Opens::sup<X>) {
     LocaleFrame::mk(λ u x h => h, λ u v w h1 h2 x h => h2(x, h1(x, h)), λ u v x h => h.left, λ u v x h => h.right, λ u v w h1 h2 x h => ⟨h1(x, h), h2(x, h)⟩, Opens::top<X>(), λ u x h => Triv, λ I f i x h => ⟨i, h⟩, λ I f w h x e => h(e.witness, x, e.proof), λ u I f x h => ⟨h.right.witness, h.left, h.right.proof⟩)
 }
 

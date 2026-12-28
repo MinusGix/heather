@@ -8,12 +8,6 @@ struct Lag<R>(E: Events, t, u: CoTree<R>(E)) {
     within: (n: ℕ) → (tr: Trace<R>(E)) → IsTrace(E, CoTree::approx(E, n, u), tr) → IsTrace(E, CoTree::approx(E, n, t), tr),
 }
 
-theorem Lag::traces<R>(E: Events, n: ℕ, t, u: CoTree<R>(E), l: Lag<R>(E, t, u), tr: Trace<R>(E)):
-    IsTrace(E, CoTree::approx(E, n, u), tr) → IsTrace(E, CoTree::approx(E, n, t), tr)
-{
-    l.within(n, tr)
-}
-
 theorem Lag::of_bisim<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Lag<R>(E, t, u) {
     Lag::mk(Bisim::refines(E, t, u, b), λ n tr h => IsTrace::of_same(E, CoTree::approx(E, n, u), CoTree::approx(E, n, t), tr, Bisim::sym(E, t, u, b, n), h))
 }
@@ -102,7 +96,9 @@ fn LagObsLayers<R>(E: Events, t: CoTree<R>(E), o: Obs<t.State, R>(E), n: ℕ) �
     }
 }
 
-theorem lag_next_budget(a, b, c: ℕ, e: a + b = c): Succ(a) + b = Succ(c) { tree_cong(λ (x: ℕ) => Succ(x), a + b, c, e) }
+priv theorem lag_next_budget(a, b, c: ℕ, e: a + b = c): Succ(a) + b = Succ(c) {
+    tree_cong(λ (x: ℕ) => Succ(x), a + b, c, e)
+}
 
 theorem Lag::split_step<A, B>(
     E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: ℕ,
@@ -151,7 +147,7 @@ theorem Lag::split<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: �
     }
 }
 
-theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, k + m, Refl()) }
+priv theorem lag_shift_succ(k, m: ℕ): k + Succ(m) = Succ(k + m) { keep_eq(k, m, k + m, Refl()) }
 
 theorem Lag::join_step<A, B>(
     E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, m: ℕ,
@@ -183,9 +179,9 @@ fn LagAt<R>(E: Events, t, u: CoTree<R>(E), n: ℕ) → Sort {
     (m: ℕ) → m <= n → ITree::Included(E, CoTree::approx(E, m, u), CoTree::approx(E, m, t))
 }
 
-theorem lag_first_limit(k, m, n: ℕ, e: k + m = n): k <= n { tree_subst(e, λ j _ => k <= j, le_add_l(k, m)) }
+priv theorem lag_first_limit(k, m, n: ℕ, e: k + m = n): k <= n { tree_subst(e, λ j _ => k <= j, le_add_l(k, m)) }
 
-theorem lag_rest_limit(k, m, n: ℕ, e: Succ(k) + m = n): Succ(m) <= n {
+priv theorem lag_rest_limit(k, m, n: ℕ, e: Succ(k) + m = n): Succ(m) <= n {
     tree_subst(e, λ j _ => Succ(m) <= j, nat_lift_le(m, k + m, le_add_r(k, m)))
 }
 

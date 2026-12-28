@@ -496,6 +496,13 @@ theorem Bool::xor_true_r(a: Bool): Bool::xor(a, true) == Bool::not(a) {
     }
 }
 
+theorem Bool::xor_self(a: Bool): a.xor(a) = false {
+    match a {
+        false => Refl(),
+        true => Refl(),
+    }
+}
+
 theorem Bool::not_and_not(a, b: Bool): Bool::not(Bool::and(Bool::not(a), Bool::not(b))) == Bool::or(a, b) {
     match a {
         false => match b {

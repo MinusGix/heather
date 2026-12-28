@@ -264,12 +264,6 @@ theorem Bisim::trans<R>(E: Events, t, u, v: CoTree<R>(E), a: Bisim(E, t, u), b: 
     λ n => ITree::same_trans(E, CoTree::approx(E, n, t), CoTree::approx(E, n, u), CoTree::approx(E, n, v), a(n), b(n))
 }
 
-theorem Bisim::approx<R>(E: Events, n: ℕ, t, u: CoTree<R>(E), b: Bisim(E, t, u)):
-    ITree::Same(E, CoTree::approx(E, n, t), CoTree::approx(E, n, u))
-{
-    b(n)
-}
-
 // Simulation for an embedded machine. A change of state representation
 // that commutes with one observation preserves every finite approximation.
 theorem Obs::fold_map<S, T, R>(E: Events, o: Obs<S, R>(E), f: S → T, g: T → ITree<R>(E)):
@@ -793,4 +787,8 @@ theorem Bisim::tree_obs<R>(E: Events, t: CoTree<R>(E)):
         m + 1 =>
             Obs::fold_same(E, CoTree::obs(E, t), λ q => CoTree::approx(E, m, @CoTree::mk(R, E, t.State, q, Obs::copy(E, t.clock.next))), λ q => CoTree::approx(E, m, CoTree::resume(E, t, q)), λ q => Obs::copy_same(E, m, q, t.clock.next)),
     }
+}
+
+inst fn CoTree::iteration(implicit E: Events) → Iterate(λ R => CoTree<R>(E)) {
+    Iterate::mk(λ A B body a => CoTree::iter(E, body, a))
 }

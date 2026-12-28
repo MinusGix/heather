@@ -1,4 +1,3 @@
-export import self::category::examples;
 export import self::category::monad;
 export import self::category::category;
 export import self::category::functor;

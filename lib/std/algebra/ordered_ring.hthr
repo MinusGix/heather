@@ -89,6 +89,8 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem neg_le({ x, y: K }, h: x <= y): -y <= -x { by linarith }
 
+    theorem neg_lt({ x, y: K }, h: x < y): -y < -x { by linarith }
+
     theorem sub_nonneg({ x, y: K }, h: x <= y): 0 <= y - x { by linarith }
 
     theorem sub_pos({ x, y: K }, h: x < y): 0 < y - x { by linarith }

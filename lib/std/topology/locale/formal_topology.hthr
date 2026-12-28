@@ -74,7 +74,7 @@ fn Cover::Localised<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a
     (a, b: P, k: C(a)) → le_p(b, a) → ∃ k2: C(b), (x: P) → ax(b, k2).has(x) → le_p(x, b) ∧ ∃ y: P, ax(a, k).has(y) ∧ le_p(x, y)
 }
 
-fn cover_here<P>(
+fn Cover::here<P>(
     le_p: P → P → Sort,
     C: P → Sort,
     ax: (a: P) → C(a) → Opens<P>,
@@ -101,7 +101,7 @@ fn Cover::meet_r<P>(
 ) → (d: P) → le_p(d, a0) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
     match c {
         Here(b1, hv) =>
-            λ d hda hdb => cover_here(le_p, C, ax, Opens::down_meet(le_p, u, v), d, And::mk::<Opens::Below(le_p, d, u), Opens::Below(le_p, d, v)>(⟨a0, hu, hda⟩, ⟨b1, hv, hdb⟩)),
+            λ d hda hdb => Cover::here(le_p, C, ax, Opens::down_meet(le_p, u, v), d, ⟨⟨a0, hu, hda⟩, ⟨b1, hv, hdb⟩⟩),
         Down(b1, b2, h12, c1) with (ih) => λ d hda hdb => ih(d, hda, pr.rel_trans(d, b1, b2, hdb, h12)),
         Axiom(b1, k, f) with (ih) =>
             λ d hda hdb => Axiom(d, loc(b1, d, k, hdb).witness, λ e => ih(⟨loc(b1, d, k, hdb).proof(e.witness, e.proof).right.witness, loc(b1, d, k, hdb).proof(e.witness, e.proof).right.proof.left⟩, e.witness, pr.rel_trans(e.witness, d, a0, loc(b1, d, k, hdb).proof(e.witness, e.proof).left, hda), loc(b1, d, k, hdb).proof(e.witness, e.proof).right.proof.right)),

@@ -17,6 +17,7 @@
 // order has `fuel_monotone`, and `Converges` is a trace reached at some
 // fuel, the shape `simulate`'s interface has (docs/archive/ir-simulate-design.md §6).
 import std::core::logic;
+import std::algebra::order;
 import std::num::nat;
 import self::core;
 
@@ -250,6 +251,37 @@ theorem IsTrace::of_below<R>(
         },
         Cut =>
             tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, u, y), IsTrace::nil(E, u)),
+    }
+}
+
+theorem ITree::below_trans<R>(
+    E: Events, t: ITree<R>(E), u: ITree<R>(E), v: ITree<R>(E),
+    h1: ITree::Below(E, t, u),
+    h2: ITree::Below(E, u, v),
+): ITree::Below(E, t, v) {
+    match t generalizing (u, v, h1, h2) {
+        Ret(_) => tree_subst(h1, λ y q => ITree::Below(E, y, v), h2),
+        Tau(s) with (rec) => {
+            let f: SameTau<R>(E, u, λ w => ITree::Below(E, s, w)) := h1;
+            let g: SameTau<R>(E, v, λ w => ITree::Below(E, f.t, w)) :=
+                tree_subst(f.at, λ y q => ITree::Below(E, y, v), h2);
+            SameTau::mk(g.t, g.at, rec(f.t, g.t, f.sub, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let f: SameVis<R>(E, c, u, λ a w => ITree::Below(E, k(a), w)) := h1;
+            let g: SameVis<R>(E, c, v, λ a w => ITree::Below(E, f.k(a), w)) :=
+                tree_subst(f.at, λ y q => ITree::Below(E, y, v), h2);
+            SameVis::mk(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
+        },
+        Cut => Triv,
+    }
+}
+
+inst fn ITree::preorder<R>(implicit E: Events) → Preorder<ITree<R>(E)> {
+    Preorder {
+        le: ITree::Below<R>(E),
+        le_refl: ITree::below_refl<R>(E),
+        le_trans: ITree::below_trans<R>(E),
     }
 }
 
@@ -726,10 +758,6 @@ theorem IsTrace::ret_unique<R>(E: Events, t: ITree<R>(E), r: R, s: R):
 
 // A growing program returns at most one value, whatever fuel each return
 // was seen at.
-theorem trace_le_left(n, m: ℕ): n <= n + m { le_add_l(n, m) }
-
-theorem trace_le_right(n, m: ℕ): m <= n + m { le_add_r(n, m) }
-
 theorem Converges::ret_unique<R>(
     E: Events, p: ℕ → ITree<R>(E),
     g: ITree::Grows(E, p),
@@ -738,7 +766,7 @@ theorem Converges::ret_unique<R>(
     c2: Converges<R>(E, p, TRet(s)),
 ): r = s {
     let m := c1.n + c2.n;
-    IsTrace::ret_unique(E, p(m), r, s, Converges::at(E, p, g, TRet(r), c1, m, trace_le_left(c1.n, c2.n)), Converges::at(E, p, g, TRet(s), c2, m, trace_le_right(c1.n, c2.n)))
+    IsTrace::ret_unique(E, p(m), r, s, Converges::at(E, p, g, TRet(r), c1, m, le_add_l(c1.n, c2.n)), Converges::at(E, p, g, TRet(s), c2, m, le_add_r(c1.n, c2.n)))
 }
 
 // ---------------------------------------------------------------------------

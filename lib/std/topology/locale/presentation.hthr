@@ -97,7 +97,7 @@ fn FormalPoint::point<P>(
     contains: P → Sort,
     p: FormalPoint<P>(le_p, C, ax, contains),
 ) → LocaleMap<Omega, Opens<P>>(Omega::Le, Omega::meet, Omega::top(), Omega::sup, λ u v => FormalTopology::Le(λ a w => Cover(P, le_p, C, ax, w, a), u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::top<P>(), Opens::sup<P>) {
-    LocaleMap::mk(λ u => Cover::extend(Omega::sup, λ a => Omega::mk(contains(a)), u), Cover::hom(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame(), λ a => Omega::mk(contains(a)), λ a b h ha => p.up(a, b, h, ha), λ a k ha => ⟨⟨p.splits(a, k, ha).witness, p.splits(a, k, ha).proof.left⟩, p.splits(a, k, ha).proof.right⟩, λ a b h => ⟨⟨p.meets(a, b, h.left, h.right).witness, p.meets(a, b, h.left, h.right).proof.left⟩, p.meets(a, b, h.left, h.right).proof.right⟩, λ t => p.some))
+    LocaleMap::mk(λ u => Cover::extend(Omega::sup, λ a => Omega::mk(contains(a)), u), Cover::hom(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame, λ a => Omega::mk(contains(a)), λ a b h ha => p.up(a, b, h, ha), λ a k ha => ⟨⟨p.splits(a, k, ha).witness, p.splits(a, k, ha).proof.left⟩, p.splits(a, k, ha).proof.right⟩, λ a b h => ⟨⟨p.meets(a, b, h.left, h.right).witness, p.meets(a, b, h.left, h.right).proof.left⟩, p.meets(a, b, h.left, h.right).proof.right⟩, λ t => p.some))
 }
 
 theorem FormalPoint::in_open<P>(
@@ -117,6 +117,6 @@ theorem FormalPoint::in_cover<P>(
     ha: contains(a),
 ): ∃ b: P, u.has(b) ∧ contains(b) {
     let e :=
-        Cover::gen_le(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame(), λ b => Omega::mk(contains(b)), λ b d h hb => p.up(b, d, h, hb), λ b k hb => ⟨⟨p.splits(b, k, hb).witness, p.splits(b, k, hb).proof.left⟩, p.splits(b, k, hb).proof.right⟩, u, a, c, ha);
+        Cover::gen_le(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame, λ b => Omega::mk(contains(b)), λ b d h hb => p.up(b, d, h, hb), λ b k hb => ⟨⟨p.splits(b, k, hb).witness, p.splits(b, k, hb).proof.left⟩, p.splits(b, k, hb).proof.right⟩, u, a, c, ha);
     ⟨e.witness.witness, e.witness.proof, e.proof⟩
 }

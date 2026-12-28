@@ -106,7 +106,7 @@ theorem CReal::in_respects(x, y: CReal, e: RealSame(x, y), a: QInterval, h: x.In
     ⟨point_lt_le(CReal::of_rat(a.lo), x, y, h.left, e.left), point_le_lt(y, x, CReal::of_rat(a.hi), e.right, h.right)⟩
 }
 
-theorem CReal::point_separates(x, y: CReal, h: CReal::Lt(x, y)): ∃ a: QInterval, x.In(a) ∧ (y.In(a) → Empty) {
+theorem CReal::point_separates(x, y: CReal, h: CReal::Lt(x, y)): ∃ a: QInterval, x.In(a) ∧ ¬y.In(a) {
     let q := point_between(x, y, h);
     let p := CReal::rat_below(x);
     ⟨QInterval::mk(p.witness, q.witness), ⟨p.proof, q.proof.left⟩, λ (back: y.In(QInterval::mk(p.witness, q.witness))) => clt_irrefl(y, clt_trans(y, CReal::of_rat(q.witness), y, back.right, q.proof.right))⟩
@@ -125,9 +125,9 @@ fn RealLine::neg_family(u: Opens<QInterval>) → Opens<QInterval> {
     Opens::sup<QInterval>(Exists<QInterval>(u.has), λ a => RealLine::neg_basic(a.witness))
 }
 
-fn CReal::hits(x: CReal, u: Opens<QInterval>) → Sort { ∃ a: Exists<QInterval>(u.has), x.In(a.witness) }
+fn CReal::Hits(x: CReal, u: Opens<QInterval>) → Sort { ∃ a: Exists<QInterval>(u.has), x.In(a.witness) }
 
-theorem CReal::neg_hits(x: CReal, u: Opens<QInterval>): x.hits(RealLine::neg_family(u)) ↔ real_neg(x).hits(u) {
+theorem CReal::neg_hits(x: CReal, u: Opens<QInterval>): x.Hits(RealLine::neg_family(u)) ↔ real_neg(x).Hits(u) {
     ⟨λ h => ⟨h.witness.proof.witness, CReal::neg_in(x, h.witness.proof.witness.witness, x.formal_point().up(h.witness.witness, h.witness.proof.witness.witness.neg(), h.witness.proof.proof, h.proof))⟩, λ h => ⟨⟨h.witness.witness.neg(), h.witness, QInterval::le_refl(h.witness.witness.neg())⟩, CReal::in_neg(x, h.witness.witness, h.proof)⟩⟩
 }
 

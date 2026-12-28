@@ -90,29 +90,6 @@ theorem CoTree::of_tree_refined<R>(E: Events, t: ITree<R>(E)):
     λ tr (c: Converges<R>(E, λ n => t, tr)) => CoTree::of_tree_converges(E, t, tr, c.h)
 }
 
-theorem ITree::below_trans<R>(
-    E: Events, t: ITree<R>(E), u: ITree<R>(E), v: ITree<R>(E),
-    h1: ITree::Below(E, t, u),
-    h2: ITree::Below(E, u, v),
-): ITree::Below(E, t, v) {
-    match t generalizing (u, v, h1, h2) {
-        Ret(_) => tree_subst(h1, λ y q => ITree::Below(E, y, v), h2),
-        Tau(s) with (rec) => {
-            let f: SameTau<R>(E, u, λ w => ITree::Below(E, s, w)) := h1;
-            let g: SameTau<R>(E, v, λ w => ITree::Below(E, f.t, w)) :=
-                tree_subst(f.at, λ y q => ITree::Below(E, y, v), h2);
-            SameTau::mk(g.t, g.at, rec(f.t, g.t, f.sub, g.sub))
-        },
-        Vis(c, k) with (rec) => {
-            let f: SameVis<R>(E, c, u, λ a w => ITree::Below(E, k(a), w)) := h1;
-            let g: SameVis<R>(E, c, v, λ a w => ITree::Below(E, f.k(a), w)) :=
-                tree_subst(f.at, λ y q => ITree::Below(E, y, v), h2);
-            SameVis::mk(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
-        },
-        Cut => Triv,
-    }
-}
-
 // A bind with one depth budget is bounded by the ordinary finite bind
 // where each side gets that much depth independently.
 theorem ITree::bind_depth_below<A, B>(E: Events, t: ITree<A>(E), h: A → CoTree<B>(E), n: ℕ):
@@ -264,9 +241,9 @@ theorem ITree::into_bind<A, B>(
         match sp {
             BindInside(first, i, u, at) => {
                 let c1: Converges<A>(E, λ k => CoTree::approx(E, k, c), first) := ht(first, i);
-                let inner: IsTrace(E, ITree::bind(E, CoTree::approx(E, c1.n, c), λ r => CoTree::approx(E, Zero, d(r))), Trace::seq(E, first, λ _ => TEnd)) :=
-                    IsTrace::bind_at(E, CoTree::approx(E, c1.n, c), λ r => CoTree::approx(E, Zero, d(r)), first, λ _ => TEnd, c1.h, λ r ret => false_elim(u(Trace::returns_of_with(E, first, r, ret))));
-                tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ k => CoTree::approx(E, k, CoTree::bind(E, c, d)), y), Converges::mk(c1.n + Zero, CoTree::bind_converges(E, c, d, Zero, c1.n, Trace::seq(E, first, λ _ => TEnd), inner)))
+                let inner: IsTrace(E, ITree::bind(E, CoTree::approx(E, c1.n, c), λ r => CoTree::approx(E, 0, d(r))), Trace::seq(E, first, λ _ => TEnd)) :=
+                    IsTrace::bind_at(E, CoTree::approx(E, c1.n, c), λ r => CoTree::approx(E, 0, d(r)), first, λ _ => TEnd, c1.h, λ r ret => false_elim(u(Trace::returns_of_with(E, first, r, ret))));
+                tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ k => CoTree::approx(E, k, CoTree::bind(E, c, d)), y), Converges::mk(c1.n + 0, CoTree::bind_converges(E, c, d, 0, c1.n, Trace::seq(E, first, λ _ => TEnd), inner)))
             },
             Past(first, r, i, ret, rest, sub, at) => {
                 let c1: Converges<A>(E, λ k => CoTree::approx(E, k, c), first) := ht(first, i);
@@ -553,8 +530,8 @@ fn CoTree::Onto<R>(E: Events, c: CoTree<R>(E), p: ℕ → ITree<R>(E)) → Sort 
 theorem CoTree::onto_ret<R>(E: Events, r: R): CoTree::Onto<R>(E, CRet(E, r), λ n => Ret(r)) {
     λ k => match k {
         0 =>
-            λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Ret(r), y), @Converges::mk(R, E, λ n => Ret(r), TEnd, Zero, IsTrace::nil(E, Ret(r)))),
-        _ + 1 => λ tr it => @Converges::mk(R, E, λ n => Ret(r), tr, Zero, it),
+            λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Ret(r), y), @Converges::mk(R, E, λ n => Ret(r), TEnd, 0, IsTrace::nil(E, Ret(r)))),
+        _ + 1 => λ tr it => @Converges::mk(R, E, λ n => Ret(r), tr, 0, it),
     }
 }
 
@@ -564,7 +541,7 @@ theorem CoTree::onto_tau<R>(
 ): CoTree::Onto<R>(E, CTau(E, c), λ n => Tau(p(n))) {
     λ k => match k {
         0 =>
-            λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Tau(p(n)), y), @Converges::mk(R, E, λ n => Tau(p(n)), TEnd, Zero, IsTrace::nil(E, Tau(p(Zero))))),
+            λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Tau(p(n)), y), @Converges::mk(R, E, λ n => Tau(p(n)), TEnd, 0, IsTrace::nil(E, Tau(p(0))))),
         m + 1 => λ tr it => {
             let d: Converges<R>(E, p, tr) := h(m, tr, CoTree::tau_traces(E, m, c, tr, it));
             Converges::mk(d.n, d.h)
@@ -574,7 +551,7 @@ theorem CoTree::onto_tau<R>(
 
 // `spin` claims nothing more than a `Cut` does.
 theorem CoTree::onto_spin<R>(E: Events): CoTree::Onto<R>(E, CoTree::spin(E), λ n => Cut) {
-    λ k tr it => Converges::mk(Zero, CoTree::spin_cut(E, k, tr, it))
+    λ k tr it => Converges::mk(0, CoTree::spin_cut(E, k, tr, it))
 }
 
 theorem CoTree::onto_vis<R>(
@@ -606,7 +583,7 @@ theorem CoTree::onto_bisim<R>(
     b: Bisim<R>(E, c, u),
     h: CoTree::Onto(E, u, p),
 ): CoTree::Onto(E, c, p) {
-    λ k tr it => h(k, tr, IsTrace::of_same(E, CoTree::approx(E, k, c), CoTree::approx(E, k, u), tr, Bisim::approx(E, k, c, u, b), it))
+    λ k tr it => h(k, tr, IsTrace::of_same(E, CoTree::approx(E, k, c), CoTree::approx(E, k, u), tr, b(k), it))
 }
 
 // Sequencing: split the trace of the bound approximations
@@ -675,7 +652,7 @@ theorem CoTree::onto_iter<A, B>(
         → Converges<B>(E, λ n => ITree::iter(E, n, body(n), a), tr)
 {
     match k {
-        0 => λ a tr it => Converges::mk(Zero, it),
+        0 => λ a tr it => Converges::mk(0, it),
         m + 1 with (ih) => λ a tr it => {
             let sp: BindSplit<ITreeStep<A, B>, B>(E, CoTree::approx(E, Succ(m), cbody(a)), λ x => CoTree::approx(E, Succ(m), CoTree::iter_next(E, cbody, x)), tr) :=
                 IsTrace::split_bind(E, CoTree::approx(E, Succ(m), cbody(a)), λ x => CoTree::approx(E, Succ(m), CoTree::iter_next(E, cbody, x)), tr, CoTree::iter_pass(E, cbody, Succ(m), a, tr, it));
@@ -685,7 +662,7 @@ theorem CoTree::onto_iter<A, B>(
                     Converges::mk(n2, h2) =>
                         IterRestAt::mk(n2, λ m2 le => IsTrace::of_below(E, ITree::iter(E, m2, body(m2), a2), ITree::iter(E, m2, body(Succ(m2)), a2), rest, ITree::iter_body_below(E, m2, body(m2), body(Succ(m2)), λ a3 => grows(m2, a3), a2), IsTrace::fuel_monotone(E, λ n => ITree::iter(E, n, body(n), a2), λ n => ITree::iter_below(E, n, body(n), body(Succ(n)), λ a3 => grows(n, a3), a2), n2, m2, le, rest, h2))),
                 },
-                TreeBreak(b) => λ rest sub => IterRestAt::mk(Zero, λ m2 le => sub),
+                TreeBreak(b) => λ rest sub => IterRestAt::mk(0, λ m2 le => sub),
             };
             match sp {
                 BindInside(first, i, u, at) => match hb(a, Succ(m), first, i) {

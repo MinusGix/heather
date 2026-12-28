@@ -26,6 +26,7 @@
 // needs no depth index: the depth-indexed bisimilarity of the container-model
 // issue is for coinductive trees, and fuel plays its part here.
 import std::core::logic;
+import std::core::relation::setoid;
 import std::num::nat;
 
 theorem tree_sym<A>(x, y: A, h: x = y): y = x { J(λ (z: A, p: x = z) => z = x, Refl(), h) }
@@ -326,6 +327,15 @@ theorem ITree::same_trans<R>(
             SameVis::mk(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
         },
         Cut => tree_subst(h1, λ y q => ITree::Same(E, y, v), h2),
+    }
+}
+
+inst fn ITree::setoid<R>(implicit E: Events) → Setoid<ITree<R>(E)> {
+    Setoid {
+        same: ITree::Same<R>(E),
+        refl: ITree::same_refl<R>(E),
+        symm: ITree::same_sym<R>(E),
+        trans: ITree::same_trans<R>(E),
     }
 }
 

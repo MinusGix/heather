@@ -1,4 +1,6 @@
+import std::core::option_result;
 import std::data::list::list;
+import std::data::list::flatten;
 import std::category::nat_trans;
 import std::category::adjunction;
 
@@ -33,23 +35,6 @@ fn AlgebraMap.[u](
     C.eqv(T.fobj(X.base), Y.base, C.comp(T.fobj(X.base), X.base, Y.base, X.action, f), C.comp(T.fobj(X.base), T.fobj(Y.base), Y.base, T.fmap(X.base, Y.base, f), Y.action))
 }
 
-// A commuting square remains commuting after applying a functor.
-theorem monad_map_square.[u, v](
-    D: Category.[v], C: Category.[u], R: Functor(D, C), x, y, z, w: D.obj, f: D.hom(x, y), g: D.hom(y, w),
-    a: D.hom(x, z), b: D.hom(z, w),
-    p: D.eqv(x, w, D.comp(x, y, w, f, g), D.comp(x, z, w, a, b)),
-):
-    C.eqv(R.fobj(x), R.fobj(w), C.comp(R.fobj(x), R.fobj(y), R.fobj(w), R.fmap(x, y, f), R.fmap(y, w, g)), C.comp(R.fobj(x), R.fobj(z), R.fobj(w), R.fmap(x, z, a), R.fmap(z, w, b)))
-{
-    let s := R.fobj(x);
-    let t := R.fobj(w);
-    let l := D.comp(x, y, w, f, g);
-    let r := D.comp(x, z, w, a, b);
-    let left := C.comp(s, R.fobj(y), t, R.fmap(x, y, f), R.fmap(y, w, g));
-    let right := C.comp(s, R.fobj(z), t, R.fmap(x, z, a), R.fmap(z, w, b));
-    C.htrans(s, t, left, R.fmap(x, w, l), right, C.hsym(s, t, R.fmap(x, w, l), left, R.fcomp(x, y, w, f, g)), C.htrans(s, t, R.fmap(x, w, l), R.fmap(x, w, r), right, R.fresp(x, w, l, r, p), R.fcomp(x, z, w, a, b)))
-}
-
 // The same counit naturality square gives naturality (at Lf)
 // and associativity (at the counit) of the multiplication R ε L.
 theorem counit_square.[u, v](
@@ -58,7 +43,7 @@ theorem counit_square.[u, v](
 ):
     C.eqv(R.fobj(L.fobj(R.fobj(x))), R.fobj(y), C.comp(R.fobj(L.fobj(R.fobj(x))), R.fobj(L.fobj(R.fobj(y))), R.fobj(y), R.fmap(L.fobj(R.fobj(x)), L.fobj(R.fobj(y)), L.fmap(R.fobj(x), R.fobj(y), R.fmap(x, y, f))), R.fmap(L.fobj(R.fobj(y)), y, A.counit.app(y))), C.comp(R.fobj(L.fobj(R.fobj(x))), R.fobj(x), R.fobj(y), R.fmap(L.fobj(R.fobj(x)), x, A.counit.app(x)), R.fmap(x, y, f)))
 {
-    monad_map_square(D, C, R, L.fobj(R.fobj(x)), L.fobj(R.fobj(y)), x, y, L.fmap(R.fobj(x), R.fobj(y), R.fmap(x, y, f)), A.counit.app(y), A.counit.app(x), f, A.counit.natural(x, y, f))
+    map_square(D, C, R, L.fobj(R.fobj(x)), L.fobj(R.fobj(y)), x, y, L.fmap(R.fobj(x), R.fobj(y), R.fmap(x, y, f)), A.counit.app(y), A.counit.app(x), f, A.counit.natural(x, y, f))
 }
 
 theorem monad_triangle.[u, v](
@@ -241,20 +226,6 @@ fn option_join<A>(v: Option<Option<A>>) → Option<A> {
     }
 }
 
-theorem option_map_id<A>(x: Option<A>): x.map(λ (a: A) => a) = x {
-    match x {
-        None => Refl(),
-        Some(a) => Refl(),
-    }
-}
-
-theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): x.map(λ (a: A) => g(f(a))) = x.map(f).map(g) {
-    match x {
-        None => Refl(),
-        Some(a) => Refl(),
-    }
-}
-
 theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B):
     option_join(x.map(λ (a: Option<A>) => a.map(f))) = option_join(x).map(f)
 {
@@ -280,13 +251,6 @@ theorem option_join_map_some<A>(x: Option<A>): option_join(x.map(λ (a: A) => So
     }
 }
 
-fn list_join<A>(xs: List<List<A>>) → List<A> {
-    match xs {
-        [] => [],
-        [x, ..t] with (ih) => x ++ ih,
-    }
-}
-
 theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), xs: List<A>): xs.map(f) = xs.map(g) {
     match xs {
         [] => Refl(),
@@ -294,43 +258,19 @@ theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), xs: List<A
     }
 }
 
-theorem list_join_map_single<A>(xs: List<A>): list_join(xs.map(λ (x: A) => [x])) = xs {
+theorem list_join_map_single<A>(xs: List<A>): xs.map(λ (x: A) => [x]).flatten() = xs {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => cong_cons(x, x, list_join(t.map(λ (a: A) => [a])), t, Refl(), ih),
+        [x, ..t] with (ih) => cong_cons(x, x, t.map(λ (a: A) => [a]).flatten(), t, Refl(), ih),
     }
 }
 
-theorem list_join_append<A>(xs, ys: List<List<A>>): list_join(xs ++ ys) = list_join(xs) ++ list_join(ys) {
-    match xs {
-        [] => Refl(),
-        [x, ..t] with (ih) =>
-            cong_append_r(x, list_join(t ++ ys), list_join(t) ++ list_join(ys), ih).trans(append_assoc(x, list_join(t), list_join(ys)).symm),
-    }
-}
-
-theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(xs.map(list_join<A>)) = list_join(list_join(xs)) {
+theorem list_join_assoc<A>(xs: List<List<List<A>>>): xs.map(List::flatten<A>).flatten() = xs.flatten().flatten() {
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            cong_append_r(list_join(x), list_join(t.map(list_join<A>)), list_join(list_join(t)), ih).trans(list_join_append(x, list_join(t)).symm),
+            cong_append_r(x.flatten(), t.map(List::flatten<A>).flatten(), t.flatten().flatten(), ih).trans(List::flatten_append(x, t.flatten()).symm),
     }
-}
-
-theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B):
-    list_join(xs.map(λ (x: List<A>) => x.map(f))) = list_join(xs).map(f)
-{
-    match xs {
-        [] => Refl(),
-        [x, ..t] with (ih) =>
-            cong_append_r(x.map(f), list_join(t.map(λ (u: List<A>) => u.map(f))), list_join(t).map(f), ih).trans(map_append(x, list_join(t), f).symm),
-    }
-}
-
-// Small types with pointwise equality on arrows. This is the discrete
-// setoid case, where every function respects the relation by transport.
-fn TypeCat() → Category.[1] {
-    Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) = g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong_fn(g, p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl())
 }
 
 theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), x: Option<A>): x.map(f) = x.map(g) {
@@ -341,7 +281,7 @@ theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), x: Optio
 }
 
 fn option_functor() → Functor(TypeCat(), TypeCat()) {
-    Functor::mk(λ A => Option<A>, λ A B f x => x.map(f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => option_map_id(x), λ A B D f g x => option_map_comp(x, f, g))
+    Functor::mk(λ A => Option<A>, λ A B f x => x.map(f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => Option::map_id(x), λ A B D f g x => Option::map_map(x, f, g).symm)
 }
 
 fn option_monad() → Monad(TypeCat(), option_functor()) {
@@ -353,7 +293,7 @@ fn list_functor() → Functor(TypeCat(), TypeCat()) {
 }
 
 fn list_monad() → Monad(TypeCat(), list_functor()) {
-    Monad::mk(NatTrans::mk(λ A a => [a], λ A B f a => Refl()), NatTrans::mk(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x))
+    Monad::mk(NatTrans::mk(λ A a => [a], λ A B f a => Refl()), NatTrans::mk(λ A x => x.flatten(), λ A B f x => List::map_flatten(f, x).symm), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x))
 }
 
 // The abstract extension operation computes the standard Option bind

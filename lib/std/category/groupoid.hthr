@@ -14,13 +14,8 @@ fn arrow_iso.[u](C: Category.[u], G: Groupoid(C), x, y: C.obj, f: C.hom(x, y)) �
 }
 
 // No extra functor law is needed for inverses.
-fn GroupoidFunctor.[u, v](C: Category.[u], D: Category.[v], G: Groupoid(C), H: Groupoid(D)) → Sort(max(u, v)) {
-    Functor(C, D)
-}
-
 theorem functor_preserves_inverse.[u, v](
-    C: Category.[u], D: Category.[v], G: Groupoid(C), H: Groupoid(D), F: GroupoidFunctor(C, D, G, H), x, y: C.obj,
-    f: C.hom(x, y),
+    C: Category.[u], D: Category.[v], G: Groupoid(C), H: Groupoid(D), F: Functor(C, D), x, y: C.obj, f: C.hom(x, y),
 ): D.eqv(F.fobj(y), F.fobj(x), F.fmap(y, x, G.inverse(x, y, f)), H.inverse(F.fobj(x), F.fobj(y), F.fmap(x, y, f))) {
     inverse_unique(D, F.fobj(x), F.fobj(y), F.fmap(x, y, f), F.fmap(y, x, G.inverse(x, y, f)), H.inverse(F.fobj(x), F.fobj(y), F.fmap(x, y, f)), map_retraction(C, D, F, y, x, G.inverse(x, y, f), f, G.inv_sect(x, y, f)), H.inv_retr(F.fobj(x), F.fobj(y), F.fmap(x, y, f)))
 }
@@ -51,12 +46,8 @@ theorem path_sect<A>(x, y: A, p: x = y): path_trans(y, x, y, path_sym(x, y, p), 
     J(λ (t: A, q: x = t) => path_trans(t, x, t, path_sym(x, t, q), q) = Refl(), Refl(), p)
 }
 
-theorem composition_congr<A, B, T>(m: A → B → T, f, f2: A, g, g2: B, p: f = f2, q: g = g2): m(f, g) = m(f2, g2) {
-    J(λ (t: A, s: f = t) => m(f, g) = m(t, g2), J(λ (b: B, r: g = b) => m(f, g) = m(f, b), Refl(), q), p)
-}
-
 fn path_category(A: Sort) → Category.[0] {
-    Category::mk(A, λ x y => x == y, λ x y f g => f == g, λ x => Refl(), λ x y z f g => path_trans(x, y, z, f, g), λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(path_trans(x, y, z), f, f2, g, g2, p, q), λ x y f => path_lid(x, y, f), λ x y f => path_rid(x, y, f), λ w x y z f g h => path_assoc(w, x, y, z, f, g, h))
+    Category::mk(A, λ x y => x = y, λ x y f g => f = g, λ x => Refl(), λ x y z f g => path_trans(x, y, z, f, g), λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => cong_args(path_trans(x, y, z), p, q), λ x y f => path_lid(x, y, f), λ x y f => path_rid(x, y, f), λ w x y z f g h => path_assoc(w, x, y, z, f, g, h))
 }
 
 fn path_groupoid(A: Sort) → Groupoid(path_category(A)) {
@@ -65,23 +56,16 @@ fn path_groupoid(A: Sort) → Groupoid(path_category(A)) {
 
 // The nonidentity loop here is a groupoid arrow, not a path in Unit.
 fn BZ2() → Category.[0] {
-    Category::mk(Unit, λ x y => Bool, λ x y f g => f == g, λ x => false, λ x y z => Bool::xor, λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(Bool::xor, f, f2, g, g2, p, q), λ x y f => Refl(), λ x y f => Bool::xor_false_r(f), λ w x y z => Bool::xor_assoc)
-}
-
-theorem xor_self_identity(f: Bool): f.xor(f) = false {
-    match f {
-        false => Refl(),
-        true => Refl(),
-    }
+    Category::mk(Unit, λ x y => Bool, λ x y f g => f = g, λ x => false, λ x y z => Bool::xor, λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => cong_args(Bool::xor, p, q), λ x y f => Refl(), λ x y f => Bool::xor_false_r(f), λ w x y z => Bool::xor_assoc)
 }
 
 fn BZ2::groupoid() → Groupoid(BZ2()) {
-    Groupoid::mk(λ x y f => f, λ x y => xor_self_identity, λ x y => xor_self_identity)
+    Groupoid::mk(λ x y f => f, λ x y => Bool::xor_self, λ x y => Bool::xor_self)
 }
 
 fn BZ2::loop() → BZ2().hom(Triv, Triv) { true }
 
-theorem BZ2::loop_ne_refl(): BZ2().eqv(Triv, Triv, BZ2::loop(), BZ2().ident(Triv)) → Empty { λ p => impossible_tf(p) }
+theorem BZ2::loop_ne_refl(): ¬BZ2().eqv(Triv, Triv, BZ2::loop(), BZ2().ident(Triv)) { λ p => impossible_tf(p) }
 
 fn discrete_groupoid(A: Sort) → Groupoid(discrete(A)) {
     Groupoid::mk(λ x y f => path_sym(x, y, f), λ x y f => Triv, λ x y f => Triv)
