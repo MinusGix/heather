@@ -22,6 +22,8 @@ pub(super) struct Found {
     /// What one round does, and its proof. It also takes the variables.
     pub equation: Typed,
     pub inputs: Vec<Option<SymId>>,
+    /// Whether `on_state` packed multiple state vars (or early-return state) into pairs.
+    pub packed: bool,
 }
 
 /// A loop as a declaration: its name, and how to call it and its equation.
@@ -442,7 +444,7 @@ impl Elab<'_, '_> {
             call = self.a.put(App(call, v))?;
         }
         for &(v, _) in &calls { call = self.a.put(App(call, v))? }
-        self.loops.push(Found { stmt, uses, calls, term: x, ty: t, equation: (E::NAT, E::NAT), inputs: vec![] });
+        self.loops.push(Found { stmt, uses, calls, term: x, ty: t, equation: (E::NAT, E::NAT), inputs: vec![], packed: false });
         Ok(call)
     }
 
@@ -771,6 +773,7 @@ impl Elab<'_, '_> {
 
         // In the equation, what a round is given are parameters.
         self.loops[at].inputs = (0..lead).map(|i| ctx[i].0).chain(state.slots.iter().map(|s| Some(s.0))).chain(state.kept.is_some().then_some(None)).collect();
+        self.loops[at].packed = state.width() > 1 || early.is_some();
         self.ctx.extend(ctx);
         let run = self.running(call, bound)?.0;
         // The equation speaks of the loop by its name.
@@ -895,6 +898,7 @@ impl Elab<'_, '_> {
     {
         let name = if let s::Stmt::For { iter, .. } = self.ast[stmt].kind && let Some(from) = self.marked(iter) && let X::Path(p) = &self.ast[from].kind && let [x] = p.as_slice() { Some(x.kind) } else { None };
         self.loops[at].inputs = std::iter::once(name).chain(state.slots.iter().map(|s| Some(s.0))).collect();
+        self.loops[at].packed = true;
         self.ctx.push((name, from.1));
         let input = self.enter(state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;

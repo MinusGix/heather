@@ -2137,4 +2137,88 @@ fn opaque_fn_stays_opaque_with_eq_and_replay() {
     assert!(dec_err.to_string().contains("decreases"), "{dec_err}");
 }
 
+#[test]
+fn proof_fields_and_loop_proofs_lift_to_theorems() {
+    let c = Cache::new();
+    let base = "struct Bag {
+            carrier: Sort,
+            prop eqv: carrier -> carrier -> Sort,
+            val: carrier,
+            law: eqv(val, val),
+        }
+        fn make_bag(n: Nat) -> Bag {
+            Bag {
+                carrier: Nat,
+                eqv: λ x y => x = y,
+                val: Succ(n),
+                law: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        theorem owner_val(n: Nat): make_bag(n).val = Succ(n) { Refl() }";
+    let app = "import base;
+        theorem app_val(n: Nat): make_bag(n).val = Succ(n) { Refl() }
+        theorem app_law(n: Nat): make_bag(n).eqv(make_bag(n).val, make_bag(n).val) { make_bag(n).law }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    let lifted_sig = b.modules["base"].declarations().iter()
+        .find(|d| d.name == "make_bag#proof/law")
+        .expect("proof field `law` should be lifted to `make_bag#proof/law`");
+    assert!(!lifted_sig.reducible() && lifted_sig.is_theorem(), "lifted proof must be an opaque theorem");
+    // Warm cache hit reuses segments cleanly with lifted layout entries.
+    let b2 = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    assert!(b2.checked.is_empty(), "expected warm hit, checked: {:?}", b2.checked);
+    b2.verify_project_k1(10_000_000).unwrap();
+    let stmts = b2.statements().unwrap();
+    assert!(stmts.read_back("base").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    assert!(stmts.read_back("app").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    // Formatting preserves `prop` on struct fields.
+    let formatted = heather_syntax_v2::format_source("struct S { prop rel: Nat -> Nat -> Sort, }\n").unwrap();
+    assert!(formatted.contains("prop rel:"), "{formatted}");
+
+    // Loop termination proof (`while ... decreases`) and body proof (`for` with `have`) lift and
+    // stay synchronized with `loop_eq` across both kernels and warm cache.
+    let lc = Cache::new();
+    std_project(&lc, "client", "import std::core;");
+    let loop_src = "import std::core;
+        fn count_down(n: Nat) -> Nat {
+            let mut i := 0;
+            let mut acc := 0;
+            while i < n decreases n - i {
+                acc := acc + 1;
+                i := i + 1;
+            }
+            acc
+        }
+        fn checked_sum(n: Nat) -> Nat {
+            let mut acc := 0;
+            for k in n {
+                have ok: k + 1 <= n + 1 := by omega;
+                acc := acc + k;
+            }
+            acc
+        }
+        theorem count_down_step(n, i, acc: Nat): count_down::loop(n).run((i, acc)) = count_down::loop(n).run((i, acc)) {
+            let _ := count_down::loop_eq(n, i, acc);
+            let _ := checked_sum::loop_eq(n, i, acc);
+            Refl()
+        }";
+    let entry = lc.0.join("loops_lift.hthr");
+    fs::write(&entry, loop_src).unwrap();
+    let lb = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    assert!(
+        lb.modules["loops_lift"].declarations().iter().any(|d| d.name.starts_with("count_down::loop#proof/")),
+        "expected lifted termination proof on `count_down::loop`"
+    );
+    assert!(
+        lb.modules["loops_lift"].declarations().iter().any(|d| d.name.starts_with("checked_sum::loop#proof/")),
+        "expected lifted `have` proof on `checked_sum::loop`"
+    );
+    lb.verify_project_k1(10_000_000).unwrap();
+    lb.verify_project_arena(10_000_000).unwrap();
+    let lb2 = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    assert!(lb2.checked.is_empty(), "expected warm loop hit, checked: {:?}", lb2.checked);
+}
+
+
 

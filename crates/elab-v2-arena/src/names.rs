@@ -429,6 +429,11 @@ impl Module {
 
     pub(super) fn declared_name(&self, id: u32) -> Option<&str> { self.names.name(id) }
 
+    /// The name of a proof theorem lifted out of a definition, if `id` is one.
+    pub fn lifted_name(&self, id: u32) -> Option<&str> {
+        self.names.name(id).filter(|n| n.contains("#proof/"))
+    }
+
     /// Whether a global has this name, seen from here. Printing asks this, so
     /// unlike a lookup it doesn't make a driver load anything.
     pub(super) fn is_taken(&self, name: &str) -> bool { self.names.peek(name).is_some() || !self.names.clash(name).is_empty() }

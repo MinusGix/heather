@@ -13,6 +13,7 @@ struct Annotations<'a> {
     forms: HashMap<DeclId, &'a Surface>,
     modifiers: HashMap<DeclId, Name>,
     props: HashSet<DeclId>,
+    prop_fields: HashSet<u32>,
     opaque_fns: HashSet<DeclId>,
     decreases: HashMap<DeclId, ExprId>,
     bindings: HashSet<ExprId>,
@@ -34,6 +35,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
             match *entry {
                 Modifier(id, name) => { a.modifiers.insert(id, name); }
                 Prop(id) => { a.props.insert(id); }
+                PropField(n) => { a.prop_fields.insert(n.span.start); }
                 OpaqueFn(id) => { a.opaque_fns.insert(id); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
@@ -365,6 +367,7 @@ impl<'a> Printer<'a> {
         self.text(" ");
         self.braces(|p| for f in fs {
             p.line();
+            if p.notes.prop_fields.contains(&f.kind.name.span.start) { p.text("prop "); }
             p.name(f.kind.name);
             if let Some(&op) = p.notes.aliases.get(&f.kind.name.span.start) { p.text(" as "); p.name(op); }
             if p.notes.signatures.contains(&f.kind.name.span.start) && let Expr::Call(_, args) = &p.ast[f.kind.value].kind

@@ -3,11 +3,8 @@ std::crypto::aes::Aes::after_one_more
 std::crypto::aes::Aes::cipher::loop_eq
 std::crypto::aes::Aes::cipher_is
 std::crypto::aes::Aes::eq_inv_cipher::loop_eq
-std::crypto::aes::Aes::eq_inv_cipher_by
 std::crypto::aes::Aes::eq_inv_cipher_is
 std::crypto::aes::Aes::eq_inv_round_is
-std::crypto::aes::Aes::eq_key_middle
-std::crypto::aes::Aes::eq_schedule::loop_eq
 std::crypto::aes::Aes::example_128
 std::crypto::aes::Aes::example_192
 std::crypto::aes::Aes::example_256
@@ -24,14 +21,9 @@ std::crypto::aes::Aes::inv_mix_columns_mix_columns
 std::crypto::aes::Aes::inv_sbox_is_table
 std::crypto::aes::Aes::inv_sub_bytes_sub_bytes
 std::crypto::aes::Aes::inverse_inverse
-std::crypto::aes::Aes::key_expansion::loop2_eq
-std::crypto::aes::Aes::key_expansion::loop_eq
 std::crypto::aes::Aes::sbox_is_table
 std::crypto::aes::Aes::sub_bytes_shift_rows
 std::crypto::aes::Aes::table_cipher::loop_eq
-std::crypto::aes::Aes::table_cipher_is
-std::crypto::aes::Aes::table_key_expansion::loop2_eq
-std::crypto::aes::Aes::table_key_expansion::loop_eq
 std::crypto::aes::Aes::table_key_expansion_is
 std::crypto::aes::Aes::times_inverse
 std::crypto::aes::Aes::times_one
@@ -55,10 +47,7 @@ std::crypto::ghash::Gcm::up_shifted
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
-std::crypto::sha2_lanes::Sha2::hash_by_four::loop_eq
-std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
-std::crypto::sha2_lanes::Sha2::run_by_four_is
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
@@ -73,23 +62,14 @@ std::data::bitvec::width::WordMode::items_per_word_self
 std::data::bitvec::width::WordMode::sample_ops
 std::data::hash::xor_filter::XorFilter::sample_auto_builds
 # std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
-std::data::lanes::Bytes::add_by_same
 std::data::lanes::Bytes::copy_sum_by_same
 std::data::lanes::Bytes::copy_until::loop_eq
 std::data::lanes::Bytes::copy_until_by_same
-std::data::lanes::Bytes::find_by_same
 std::data::lanes::Words::dot_by_same
 std::data::lanes::first::Loop::search_in_lanes
-std::data::lanes::fold::Lanes::fold_gathered::loop_eq
 std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::large_blocks_same
-std::data::lanes::word::Loop::both_in_lanes
-std::data::lanes::word::Loop::count_in_lanes
-std::data::lanes::word::Loop::each_in_groups
-std::data::lanes::word::Loop::each_in_lanes
-std::data::lanes::write::Lanes::write::loop_eq
-std::data::list::skew::SkewList::tail_eq
 std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
@@ -161,8 +141,6 @@ std::linear::determinant::Matrix::det_hilbert
 std::linear::inverse::Matrix::example_inverse_is
 std::linear::matrix::Matrix::example_three_steps
 std::linear::power::Matrix::example_hundredth
-std::linear::program::Matrix::mul_into::loop3_eq
-std::linear::program::Matrix::mul_into_right
 std::linear::program::Matrix::sizes
 std::linear::solve::Matrix::hilbert_answer
 std::linear::solve::Matrix::parallel_answer
@@ -175,15 +153,9 @@ std::memory::examples::backwards::right::say_all_right
 std::memory::examples::count_words_right
 std::memory::examples::finds
 std::memory::examples::grows
-std::memory::examples::more_after
 std::memory::examples::primes::asks::counted
-std::memory::examples::primes::asks::linux_is_asked_six_times
 std::memory::examples::primes::asks::primes_ask_for
-std::memory::examples::primes::asks::room_with_95
 std::memory::examples::primes::ends::primes_or_out_of_memory
-std::memory::examples::primes::from_linux::all_or_refused
-std::memory::examples::primes::from_linux::either
-std::memory::examples::primes::in_room::always_enough
 std::memory::examples::primes::in_room::region16
 std::memory::examples::primes::in_room::room16
 std::memory::examples::primes::in_room::small16
@@ -203,9 +175,11 @@ std::memory::heap::bits::low_six
 std::memory::heap::contents::Pages::take_kept
 std::memory::heap::examples::both_need_three
 std::memory::heap::examples::four_pages
+std::memory::heap::examples::four_pages#proof/enough
 std::memory::heap::examples::lucky
-std::memory::heap::examples::region3
+std::memory::heap::examples::region3#proof/fits
 std::memory::heap::examples::scattered
+std::memory::heap::examples::scattered#proof/fits
 std::memory::heap::examples::scattered_are
 std::memory::heap::examples::scattered_refused
 std::memory::heap::examples::some_blocks_are
@@ -232,7 +206,6 @@ std::memory::heap::moves::Added::whole_page
 std::memory::heap::moves::Pages::same_away
 std::memory::heap::moves::Room::fetch_right
 std::memory::heap::needs::some_needs
-std::memory::heap::pages::Pages::clear::loop_eq
 std::memory::heap::pages::Pages::draw::loop_eq
 std::memory::heap::pages::Pages::new::loop_eq
 std::memory::heap::pages::Pages::place_in
@@ -312,7 +285,6 @@ std::memory::memory::growing::Room::take_long
 std::memory::memory::growing::adding::Growing::add_large_right
 std::memory::memory::growing::adding::Growing::add_right
 std::memory::memory::growing::adding::Growing::new_piece_right
-std::memory::memory::growing::adding::Growing::set_table_right
 std::memory::memory::growing::adding::Growing::set_up_right
 std::memory::memory::growing::adding::Growing::try_size_right
 std::memory::memory::growing::adding::added_right
@@ -327,7 +299,6 @@ std::memory::memory::growing::adding::too_long
 std::memory::memory::growing::adding::too_many
 std::memory::memory::growing::examples::none_at_all
 std::memory::memory::growing::first_low
-std::memory::memory::growing::giving::Growing::give_to_right
 std::memory::memory::growing::held::Growing::at_is
 std::memory::memory::growing::held::Growing::put_is
 std::memory::memory::growing::held::HasPieces::pieces
@@ -370,7 +341,6 @@ std::memory::memory::growing::taking::Growing::take_any_right
 std::memory::memory::growing::taking::Growing::take_from_right
 std::memory::memory::growing::taking::Growing::take_in_right
 std::memory::memory::growing::taking::any_round_right
-std::memory::moving::Table::map_with_slot
 std::memory::probing::Marked::close_up#agrees
 std::memory::probing::Marked::shift_in#agrees
 std::memory::rounds::Loop::words_rule
@@ -378,7 +348,9 @@ std::memory::rounds::Loop::words_rule
 std::memory::store::examples::it_grows
 std::memory::store::examples::it_is_busy
 std::memory::store::examples::three_pages
+std::memory::store::examples::three_pages#proof/fits
 std::memory::store::examples::two_pages
+std::memory::store::examples::two_pages#proof/fits
 std::memory::store::fixed::last_step
 std::memory::store::fixed::linux_server
 std::memory::store::fixed::linux_server_right
@@ -387,7 +359,7 @@ std::memory::store::fixed::new_room
 std::memory::store::fixed::own_pages
 std::memory::store::fixed::region256
 std::memory::store::fixed::shelves
-std::memory::store::fixed::shelving256
+std::memory::store::fixed::shelving256#proof/enough
 std::memory::store::fixed::words256
 std::memory::store::growing::Store::new
 std::memory::store::growing::Store::open
@@ -402,7 +374,6 @@ std::memory::store::sizes::large_word
 std::memory::store::steps::Rows::close_up::loop_eq
 std::memory::store::steps::Rows::close_up_is
 std::memory::store::steps::Rows::shift_in::loop_eq
-std::memory::store::table::Rows::pour::loop_eq
 std::memory::store::table::not_home
 # std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::among::In::new
@@ -414,6 +385,7 @@ std::memory::vec::enough::sixteen_pages
 std::memory::vec::examples::places_are
 std::memory::vec::examples::six_are
 std::memory::vec::examples::three_pages
+std::memory::vec::examples::three_pages#proof/fits
 std::memory::vec::right::Lies::new
 std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
@@ -482,11 +454,8 @@ std::number::words::u32_product
 std::number::words::u64_div_ten
 std::number::words::u64_montgomery
 # std::parse: laws of places and failures, which are structures (issues/small-kernel-opens-structures-first.md). Nobody has looked closer
-std::parse::combinators::Parser::from_from
 std::parse::diagnostics::Parser::Failure::or_or
-std::parse::primitives::Parser::recognize_reads
 std::parse::primitives::Parser::whole_ok
-std::parse::repetition::Parser::many_one
 # std::tactic: nobody has looked why
 # std::tactic::bv: what `bv_decide` finds is evaluated on packed words, and the small kernel has none (issues/bv-decide-small-kernel-replay.md)
 std::tactic::bv::tests::BvTests::address_in_range
@@ -551,10 +520,8 @@ std::text::edit_row_is::EditRow::outer
 std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::find::in_a_rose
-std::text::find_word::find_word_finds
 std::text::letter_pairs::LetterPairs::next_after
 std::text::letter_pairs::LetterPairs::next_stays
-std::text::letter_pairs::LetterPairs::skip_stays
 std::text::letter_test::any_case
 std::text::letter_test::digits
 std::text::letter_test::everything
@@ -579,8 +546,6 @@ std::text::regex::chars::Utf8::low_six
 std::text::regex::chars::Utf8::one_byte
 std::text::regex::chars::Utf8::three_bytes
 std::text::regex::chars::Utf8::two_bytes
-std::text::regex::core::Regex::parse_digits
-std::text::regex::core::Regex::parse_others
 std::text::regex::grep::count_lines_is
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
@@ -603,7 +568,6 @@ std::text::regex::search::plain_has_none
 std::text::regex::search::plain_more
 std::text::regex::search::reads_next
 std::text::regex::search::row_is_none
-std::text::regex::search::walk_ends
 std::text::regex::search::wanted_last
 std::text::regex::search::wanted_line
 std::text::regex::spelling::Pattern::classes
@@ -648,10 +612,10 @@ std::text::utf8_check::Utf8::far_at_the_start
 std::text::utf8_check::Utf8::far_round_so_far
 std::text::utf8_check::Utf8::round_so_far
 std::text::utf8_check::Utf8::starts_so_far
-std::text::utf8_check::Utf8::valid::loop
+std::text::utf8_check::Utf8::valid::loop#proof/0
 std::text::utf8_check::Utf8::valid::loop_eq
 std::text::utf8_check::Utf8::valid_iff
-std::text::utf8_check::Utf8::valid_up_to::loop
+std::text::utf8_check::Utf8::valid_up_to::loop#proof/0
 std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 std::text::word_lines::WordLines::right
@@ -667,7 +631,6 @@ std::world::blocks::Text::half_a_rose
 std::world::blocks::Text::some_line
 std::world::blocks::Text::split_then
 std::world::console::cut_parts
-std::world::copy_lines::copy_lines::tells
 std::world::disk::OpenedFile::end
 std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
@@ -687,8 +650,7 @@ std::world::line_disk::Filling::receive_shows
 std::world::line_disk::InSmallPages::no_room
 std::world::line_disk::InSmallPages::whole_lines
 std::world::line_disk::Text::full_newline
-std::world::line_disk::lines_end::loop
-std::world::line_disk::lines_end::loop_eq
+std::world::line_disk::lines_end::loop#proof/1
 std::world::line_disk::lines_end_full
 std::world::line_disk::lines_end_inside
 std::world::line_disk::next_end_finds

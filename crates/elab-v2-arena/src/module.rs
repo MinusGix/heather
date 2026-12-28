@@ -47,6 +47,8 @@ pub struct Module {
     /// so only the kernel computes it.
     pub(crate) along_measures: Option<u32>,
     pub(crate) observations: HashMap<u32, (u32, bool)>,
+    /// Record projections marked `prop` (relation fields whose applied values are propositions).
+    pub(crate) prop_projections: heather_k1::hash::HashSet<u32>,
     pub(crate) instances: Trie,
     pub(crate) delta: RegistryDelta,
     pub(crate) reads: std::cell::RefCell<RegistryReads>,
@@ -157,6 +159,7 @@ impl Module {
             recursors: HashMap::default(),
             along_measures: None,
             observations: HashMap::default(),
+            prop_projections: Default::default(),
             instances: Trie::default(),
             derivations: Default::default(),
             generating: None,
@@ -801,8 +804,50 @@ impl Module {
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
+        let lift_enabled = matches!(item, Item::Fn(..))
+            && !opaque
+            && !(!self.interface_defs.is_empty() && Self::has_interface_fn(ast, root));
         let inputs = (|| {
-            let loops = self.export_loops(&named, arena, memo, univ_params)?;
+            let mut before: Vec<Decl> = Vec::new();
+            let mut lifted_meta: Vec<(u32, String)> = Vec::new();
+            let mut loop_meta: Vec<(u32, usize)> = Vec::new();
+            let first = self.tactics.as_ref().filter(|s| !s.pending.is_empty()).map_or(self.count, |s| s.env.len()) as u32;
+            let mut lifter = if lift_enabled {
+                Some(lift::Lifter::new(self.db.get_mut(), first, univ_params)?)
+            } else {
+                None
+            };
+            if let Some(lifter) = &mut lifter {
+                let levels = (0..univ_params)
+                    .map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i)))
+                    .collect::<k::Result<Vec<_>>>()
+                    .map_err(|_| "level")?;
+                for (idx, loops::Named { name: loop_name, found, .. }) in named.iter().enumerate() {
+                    let (l_ty, l_term) = (arena.export(self, found.ty, memo, 0)?, arena.export(self, found.term, memo, 0)?);
+                    lifter.set_next_id(first + before.len() as u32);
+                    let outer_uses = found.uses.len() + found.calls.len();
+                    let (l_term, loop_lifted) = lifter.lift_loop_def(self, loop_name, l_term, outer_uses, found.packed)?;
+                    for (lname, ldecl) in loop_lifted {
+                        let lid = first + before.len() as u32;
+                        lifted_meta.push((lid, lname));
+                        before.push(ldecl);
+                    }
+                    let loop_id = first + before.len() as u32;
+                    lifter.note_type(loop_id, l_ty);
+                    loop_meta.push((loop_id, idx));
+                    memo[found.term.index()] = Some(self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?);
+                    let (eq_proof, eq_ty) = (arena.export(self, found.equation.0, memo, 0)?, arena.export(self, found.equation.1, memo, 0)?);
+                    let (eq_ty, eq_proof) = lifter.reuse_loop_eq(self, eq_ty, eq_proof)?;
+                    lifter.note_type(loop_id + 1, eq_ty);
+                    before.extend([Decl::Def(l_ty, l_term), Decl::Theorem(eq_ty, eq_proof)]);
+                }
+            } else {
+                let loops = self.export_loops(&named, arena, memo, univ_params)?;
+                for idx in 0..named.len() {
+                    loop_meta.push((first + 2 * idx as u32, idx));
+                }
+                before = loops;
+            }
             let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
             let raw_ty = export(ty)?;
@@ -821,6 +866,16 @@ impl Module {
                 }
             }
             doms.reverse();
+            if let (Some(lifter), Some(b)) = (&mut lifter, body) {
+                lifter.set_next_id(first + before.len() as u32);
+                let (b_lifted, body_lifted) = lifter.lift_fn_body(self, &name, b, doms.len())?;
+                for (lname, ldecl) in body_lifted {
+                    let lid = first + before.len() as u32;
+                    lifted_meta.push((lid, lname));
+                    before.push(ldecl);
+                }
+                body = Some(b_lifted);
+            }
             let opaque_def = if opaque {
                 let rb = raw_body.expect("opaque fn body");
                 let b = body.expect("opaque fn body");
@@ -843,9 +898,9 @@ impl Module {
             } else {
                 None
             };
-            Ok((ty, body, defaults, loops, opaque_def))
+            Ok((ty, body, defaults, before, lifted_meta, loop_meta, opaque_def))
         })();
-        let (ty, body, defaults, loops, opaque_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+        let (ty, body, defaults, before, lifted_meta, loop_meta, opaque_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
             Ok(tuple) => tuple,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
@@ -866,8 +921,8 @@ impl Module {
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
         let checking = trace::phase_of(trace::KERNEL, "declarations");
-        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+        let id = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &before, &checked, arena.fuel, accept)
                 .map(|range| range.start)
                 .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
         } else {
@@ -932,7 +987,17 @@ impl Module {
             self.arities.insert(id, univ_params);
         }
         self.count = id as usize + 1;
-        self.register_loops(id, univ_params, named);
+        for (lid, lname) in lifted_meta {
+            if univ_params != 0 { self.arities.insert(lid, univ_params); }
+            self.register(&lname, lid, vec![]);
+            self.private.insert(lid);
+        }
+        for ((loop_id, _), loops::Named { name, modes: [modes, eq], .. }) in loop_meta.into_iter().zip(named) {
+            self.record_params(loop_id..loop_id + 2, univ_params);
+            self.register(&format!("{name}_eq"), loop_id + 1, eq);
+            self.register(&name, loop_id, modes);
+            self.loops.extend([loop_id, loop_id + 1]);
+        }
         if matches!(item, Item::Theorem(..)) {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
@@ -1006,6 +1071,7 @@ impl Module {
                 let main = self.names.peek(&self.qualified(ast[h.name.kind]));
                 for slot in first..self.count as u32 {
                     if self.loops.contains(&slot)
+                        || self.lifted_name(slot).is_some()
                         || Some(slot) == main
                         || (ast.has_equation(root) && Some(slot + 1) == main)
                     {

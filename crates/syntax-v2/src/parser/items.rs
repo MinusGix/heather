@@ -328,7 +328,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let mut fields = Vec::new();
         while !self.eat(RBrace) {
             let start = self.start();
+            let prop = sep == Colon && self.kind() == Ident && self.word() == "prop"
+                && self.ast.tokens.get(self.pos.0 as usize + 1)
+                    .is_some_and(|t| matches!(t.kind, Ident | Var | Const | Implicit | By) && &self.source[t.span] != "as");
+            if prop { self.bump(); }
             let name = if matches!(self.kind(), Var | Const | Implicit | By) { self.symbol() } else { self.name()? };
+            if prop { self.ast.syntax.push(Surface::PropField(name)); }
             if sep == Colon && self.keyword("as") {
                 let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
                 self.ast.syntax.push(Surface::Alias(name, op));

@@ -207,6 +207,8 @@ pub enum Surface {
     Class(DeclId, Vec<(ExprId, Option<Name>)>),
     /// `prop inductive` or `prop struct`.
     Prop(DeclId),
+    /// `prop field:` inside a `struct` or `class`.
+    PropField(Name),
     /// `opaque fn`.
     OpaqueFn(DeclId),
     Instance(DeclId),

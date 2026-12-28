@@ -90,6 +90,7 @@ impl Module {
             recursors: self.recursors.clone(),
             along_measures: self.along_measures,
             observations: self.observations.clone(),
+            prop_projections: self.prop_projections.clone(),
             instances: self.instances.clone(),
             delta: self.delta.clone(),
             reads: self.reads.clone(),
@@ -359,8 +360,8 @@ impl Module {
         }
         let helpers = inputs.len();
         inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
-        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?, part)?; }
-        replay(&mut db, &self.reference_input(decl,params)?, fuel)?;
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input, params)?, part)?; }
+        replay(&mut db, &self.reference_input(decl, params)?, fuel)?;
         for input in &inputs {
             let (d, params) = match input {
                 Checked::Block(b) => { self.db.get_mut().add_ind(b,2*GAS)?; continue }
