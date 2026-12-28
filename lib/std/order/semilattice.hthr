@@ -138,12 +138,24 @@ theorem JoinSemilattice::top_join<K: JoinSemilattice + OrderTop>(x: K): K.join(K
     K.trans(K.join_comm(K.top, x), K.join_eq_right(K.le_top(x)))
 }
 
+theorem JoinSemilattice::join_top<K: JoinSemilattice + OrderTop>(x: K): K.join(x, K.top) ≈ K.top {
+    K.join_eq_right(K.le_top(x))
+}
+
 theorem MeetSemilattice::bottom_meet<K: MeetSemilattice + OrderBottom>(x: K): K.meet(K.bottom, x) ≈ K.bottom {
     K.meet_eq_left(K.bottom_le(x))
 }
 
+theorem MeetSemilattice::meet_bottom<K: MeetSemilattice + OrderBottom>(x: K): K.meet(x, K.bottom) ≈ K.bottom {
+    K.trans(K.meet_comm(x, K.bottom), K.bottom_meet(x))
+}
+
 theorem MeetSemilattice::top_meet<K: MeetSemilattice + OrderTop>(x: K): K.meet(x, K.top) ≈ x {
     K.meet_eq_left(K.le_top(x))
+}
+
+theorem MeetSemilattice::meet_top<K: MeetSemilattice + OrderTop>(x: K): K.meet(K.top, x) ≈ x {
+    K.trans(K.meet_comm(K.top, x), K.top_meet(x))
 }
 
 // # Types that have them
@@ -189,24 +201,7 @@ instance MeetSemilattice<Int> {
     le_meet := λ x y z h g => Int::le_min(x, y, z, h, g),
 }
 
-// What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.
 namespace FinSet<A: Compare> {
-    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
-
-    instance Exact<FinSet<A>> { eq_of_same := λ s t h => h }
-
-    instance PartialOrder<FinSet<A>> {
-        le := FinSet::le,
-        le_refl := FinSet::le_refl,
-        le_trans := λ s t u h g => FinSet::le_trans(h, g),
-        le_of_same := λ s t h => {
-            have same: s = t := h;
-            rw(same);
-            FinSet::le_refl(t)
-        },
-        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
-    }
-
     instance JoinSemilattice<FinSet<A>> {
         join := union,
         le_join_left := le_union_left,

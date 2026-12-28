@@ -3,7 +3,7 @@ export import self::matrix;
 export import std::algebra::short;
 import std::core;
 
-namespace Matrix<K: Semiring + Short>({ m, n: ℕ }) {
+namespace Matrix<K: Short>({ m, n: ℕ }) {
     fn short(A: Matrix<K, m, n>) → Matrix<K, m, n> { Matrix::build(λ i j row column => K.short(A[i, j]).witness) }
 
     theorem short_same({ A: Matrix<K, m, n> }): A.short() ≈ A {
@@ -11,10 +11,18 @@ namespace Matrix<K: Semiring + Short>({ m, n: ℕ }) {
     }
 }
 
-namespace Vector<K: Semiring + Short>({ n: ℕ }) {
+instance<K: Short, m: ℕ, n: ℕ> Short<Matrix<K, m, n>> {
+    short := λ A => ⟨A.short(), Matrix::short_same⟩,
+}
+
+namespace Vector<K: Short>({ n: ℕ }) {
     fn short(x: Vector<K, n>) → Vector<K, n> { Vector::build(λ i inside => K.short(x[i]).witness) }
 
     theorem short_same({ x: Vector<K, n> }): x.short() ≈ x {
         λ i inside => { rw(Vector::short, Vector::build_at); K.short(x[i]).proof }
     }
+}
+
+instance<K: Short, n: ℕ> Short<Vector<K, n>> {
+    short := λ x => ⟨x.short(), Vector::short_same⟩,
 }

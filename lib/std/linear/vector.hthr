@@ -98,6 +98,10 @@ theorem Vector::eq_of_same<K: Exact>({ n: ℕ }, { x, y: Vector<K, n> }, h: x �
     Vector::ext(λ i inside => K.eq_of_same(h(i, inside)))
 }
 
+instance<K: Exact, n: ℕ> Exact<Vector<K, n>> {
+    eq_of_same := λ x y h => Vector::eq_of_same(h),
+}
+
 // # Sums and the product
 
 namespace Vector<K: AddCommMonoid>({ n: ℕ }) {

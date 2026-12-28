@@ -22,7 +22,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 | [inverse.hthr](inverse.hthr) | `A.inverse`, or a proof that there is none. `Matrix::solution_iff`: with an inverse `B`, `A * x ≈ b ↔ x ≈ B * b` |
 | [unknowns.hthr](unknowns.hthr) | With more unknowns than equations, `A * x ≈ 0` has an answer apart from 0. So a matrix with an inverse is a square |
 | [determinant.hthr](determinant.hthr) | `A.det()`, `(A * B).det() ≈ A.det() * B.det()`, and `A` has an inverse exactly if `A.det()` isn't 0. `A.find_det()` computes it with elimination |
-| [diagonal.hthr](diagonal.hthr) | `A.is_diagonal()`, and then `A * B ≈ A.scale_rows(B)` |
+| [diagonal.hthr](diagonal.hthr) | `A.Diagonal()`, and then `A * B ≈ A.scale_rows(B)` |
 | [short.hthr](short.hthr) | `A.short()`: the same numbers, written as short as possible. `solve` uses it for fractions |
 | [program.hthr](program.hthr) | Matrices in programs: `out[i, j] := x`, and the product `Matrix::mul_into(to, a, b)` with its proof. `import std::linear::program;` |
 

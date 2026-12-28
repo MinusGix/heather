@@ -269,6 +269,23 @@ namespace FinSet<A: Compare> {
 
     inst fn le_test({ s, t: FinSet<A> }) → Decide<s ⊆ t> { Decide::of(s.le_dec(t)) }
 
+    // What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.
+    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
+
+    instance Exact<FinSet<A>> { eq_of_same := λ s t h => h }
+
+    instance PartialOrder<FinSet<A>> {
+        le := FinSet::le,
+        le_refl := FinSet::le_refl,
+        le_trans := λ s t u h g => FinSet::le_trans(h, g),
+        le_of_same := λ s t h => {
+            have same: s = t := h;
+            rw(same);
+            FinSet::le_refl(t)
+        },
+        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
+    }
+
     // To prove `P(s)` for every set, prove it for the empty one, and that one new
     // element keeps it.
     theorem induct_of(

@@ -128,7 +128,7 @@ namespace FinMap<K: Compare, V, B: AddCommMonoid> {
 }
 
 // Products are sums for the monoid with `*` and `1`.
-fn CommRing::product_monoid<K: CommRing> → AddCommMonoid<K> {
+fn CommSemiring::product_monoid<K: CommSemiring> → AddCommMonoid<K> {
     AddCommMonoid {
         zero: K.one,
         add: K.mul,
@@ -139,6 +139,6 @@ fn CommRing::product_monoid<K: CommRing> → AddCommMonoid<K> {
     }
 }
 
-fn FinSet::prod<A: Compare, K: CommRing>(s: FinSet<A>, f: A → K) → K {
-    @FinSet::sum(A, K, _, _, _, _, CommRing::product_monoid, s, f)
+fn FinSet::prod<A: Compare, K: CommSemiring>(s: FinSet<A>, f: A → K) → K {
+    @FinSet::sum(A, K, _, _, _, _, CommSemiring::product_monoid, s, f)
 }

@@ -10,7 +10,7 @@
 export import std::algebra::order;
 import std::core;
 import std::core::condition;
-import std::algebra::binomial;
+import std::algebra::ring::naturals;
 import std::num::int;
 
 class Compare<A: Order> {
@@ -100,8 +100,6 @@ theorem Decide::says<P>(inst test: Decide<P>): (if P { true } else { false }) = 
     ⟨λ h => if p: P { p } else { impossible_ft(Condition::skipped(p).symm.trans(h)) }, λ p => Condition::taken(p)⟩
 }
 
-theorem Order::not_le_of_lt<A: Order>({ x, y: A }, h: x < y): ¬(y <= x) { λ back => A.not_lt_of_le(back, h) }
-
 fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Compare<A> {
     let le: (∀ x, y: A, x <= y ∨ ¬(x <= y)) := λ x y => match compare(x, y) {
         Inl(lt) => Inl(A.le_of_lt(lt)),
@@ -187,6 +185,8 @@ namespace Rev {
 
 namespace Rev<A: Compare> {
     inst fn setoid → Setoid<Rev<A>> { Setoid::eq }
+
+    instance Exact<Rev<A>> { eq_of_same := λ x y h => h }
 
     inst fn order → Order<Rev<A>> {
         Order {

@@ -5,14 +5,14 @@ import std::data::list::list;
 import std::num;
 
 // The lists `f(0)`, …, `f(n - 1)`, one after another.
-fn gather<A>(n: ℕ, f: ℕ → List<A>) → List<A> {
+priv fn gather<A>(n: ℕ, f: ℕ → List<A>) → List<A> {
     match n {
         0 => [],
         m + 1 => gather(m, f) ++ f(m),
     }
 }
 
-theorem len_gather<A>(n: ℕ, f: ℕ → List<A>): gather(n, f).len() = ∑ i < n, f(i).len() {
+priv theorem len_gather<A>(n: ℕ, f: ℕ → List<A>): gather(n, f).len() = ∑ i < n, f(i).len() {
     match n {
         0 => Refl(),
         m + 1 with (before) => calc {
@@ -70,7 +70,7 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n):
 
 // The two ways from 0 to 1 in the example of matrix.hthr. Now one sees which they are.
 theorem example_ways:
-    ways(3, λ i j => or_pad(or_pad(Matrix::example_roads.rows().get(i), []).get(j), 0) = 1, 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]]
+    ways(3, λ i j => Matrix::example_roads.rows().get(i).unwrap_or([]).get(j).unwrap_or(0) = 1, 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]]
 {
     Refl()
 }

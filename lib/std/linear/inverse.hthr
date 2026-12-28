@@ -110,7 +110,7 @@ theorem Vector::unit_dot<K: CommRing>({ n: ℕ }, y: Vector<K, n>, j: ℕ, insid
     }
 }
 
-theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
+priv theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
     calc {
         x ≈ x * 1 := by ring,
         _ ≈ x * 0 := K.mul_congr(K.refl(x), collapse),

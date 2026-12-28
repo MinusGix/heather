@@ -185,9 +185,11 @@ fn Matrix::det_alternating<K: CommRing, n: ℕ> → Alternating<K, n, n>(Matrix:
 
 // # Moving rows
 
-fn swap(p, i: ℕ) → ℕ { if i = p { Succ(p) } else { if i = Succ(p) { p } else { i } } }
+priv fn swap(p, i: ℕ) → ℕ { if i = p { Succ(p) } else { if i = Succ(p) { p } else { i } } }
 
-theorem swap_inside({ m, p, i: ℕ }, inside: Succ(p) < m, row: i < m): swap(p, i) < m { by ground(swap, inside, row) }
+priv theorem swap_inside({ m, p, i: ℕ }, inside: Succ(p) < m, row: i < m): swap(p, i) < m {
+    by ground(swap, inside, row)
+}
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // Rows `p` and `p + 1` change places.
@@ -342,15 +344,15 @@ theorem Alternating::equal_rows<K: CommRing>(
 }
 
 // Row `r` first, and then the others.
-fn to_top(r, i: ℕ) → ℕ {
+fn Alternating::to_top(r, i: ℕ) → ℕ {
     match i {
         0 => r,
         k + 1 => skip(r, k),
     }
 }
 
-theorem to_top_inside({ m, r, i: ℕ }, inside: r < Succ(m), row: i < Succ(m)): to_top(r, i) < Succ(m) {
-    by ground(to_top, skip, inside, row)
+priv theorem to_top_inside({ m, r, i: ℕ }, inside: r < Succ(m), row: i < Succ(m)): Alternating::to_top(r, i) < Succ(m) {
+    by ground(Alternating::to_top, skip, inside, row)
 }
 
 theorem Alternating::bring_to_top<K: CommRing>(
@@ -358,12 +360,12 @@ theorem Alternating::bring_to_top<K: CommRing>(
     h: Alternating<K, Succ(m), n>(D),
     A, B: Matrix<K, Succ(m), n>, r: ℕ,
     inside: r < Succ(m),
-    rows: ∀ i, j: ℕ, ∀ row: i < Succ(m), ∀ column: j < n, ∀ there: to_top(r, i) < Succ(m), B[i, j] ≈ A[to_top(r, i), j],
+    rows: ∀ i, j: ℕ, ∀ row: i < Succ(m), ∀ column: j < n, ∀ there: Alternating::to_top(r, i) < Succ(m), B[i, j] ≈ A[Alternating::to_top(r, i), j],
 ): D(A) ≈ (-1) ^ r * D(B) {
     match r generalizing (A, inside, rows) {
         0 => {
             have same: B ≈ A := λ i j row column => {
-                have here: to_top(0, i) = i := by ground(to_top, skip);
+                have here: Alternating::to_top(0, i) = i := by ground(Alternating::to_top, skip);
                 K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(here))
             };
             by ring(h.congr(same))
@@ -371,7 +373,8 @@ theorem Alternating::bring_to_top<K: CommRing>(
         q + 1 with (ih) => {
             have before := ih(A.swapped(q, inside), by omega, λ i j row column there => {
                 rw(Matrix::swapped_at);
-                have moved: to_top(Succ(q), i) = swap(q, to_top(q, i)) := by ground(to_top, swap, skip);
+                have moved: Alternating::to_top(Succ(q), i) = swap(q, Alternating::to_top(q, i)) :=
+                    by ground(Alternating::to_top, swap, skip);
                 K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(moved))
             });
             by ring(before, h.exchange(A, q, inside))
@@ -1086,14 +1089,9 @@ theorem Matrix::det_dependent<K: CommRing>(
 }
 
 // `A` has an inverse exactly if `A.det()` isn't 0.
-theorem Inverse::det_apart<K: Field>(
-    { n: ℕ }, A, B: Matrix<K, n, n>,
-    right: A * B ≈ Matrix::identity,
-): ¬(A.det() ≈ 0) {
-    λ zero => {
-        have product: A.det() * B.det() ≈ 1 := by rw(-Matrix::det_mul(A, B), right, Matrix::det_one);
-        K.one_ne_zero(by ring(product, zero))
-    }
+theorem Inverse::det_apart<K: Field>({ n: ℕ }, A, B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity): A.det() # 0 {
+    have product: A.det() * B.det() ≈ 1 := by rw(-Matrix::det_mul(A, B), right, Matrix::det_one);
+    K.mul_apart_left(K.apart_congr(K.one_apart_zero, K.symm(product), K.refl(0)))
 }
 
 theorem Matrix::inverse_of_det<K: Field + Decidable(#) + Short>({ n: ℕ }, A: Matrix<K, n, n>, apart: ¬(A.det() ≈ 0)):

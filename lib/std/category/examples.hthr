@@ -33,7 +33,7 @@ fn order_category<A>(r: A → A → Sort, p: Relation::Preorder<A>(r)) → Categ
     preorder_cat(A, r, p.rel_refl, p.rel_trans)
 }
 
-fn nat_category() → Category.[0] { order_category(Le, nat_linear_order().partial.pre) }
+fn nat_category() → Category.[0] { order_category(Le, Relation::LinearOrder::nat.partial.pre) }
 
 fn finite_discrete(n: ℕ) → Category.[0] { discrete(DataFin(n)) }
 

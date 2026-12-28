@@ -154,6 +154,10 @@ theorem Matrix::eq_of_same<K: Exact>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h
     Matrix::ext(λ i j row column => K.eq_of_same(h(i, j, row, column)))
 }
 
+instance<K: Exact, m: ℕ, n: ℕ> Exact<Matrix<K, m, n>> {
+    eq_of_same := λ A B h => Matrix::eq_of_same(h),
+}
+
 // # Rows, columns and the transpose
 
 namespace Matrix<K>({ m, n: ℕ }) {
@@ -190,6 +194,16 @@ theorem Matrix::transpose_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n
 }
 
 register rw Matrix::transpose_congr;
+
+theorem Matrix::row_congr<K: Setoid>(
+    { m, n: ℕ }, { A, B: Matrix<K, m, n> },
+    h: A ≈ B,
+    { i: ℕ }, { inside: i < m },
+): A.row(i) ≈ B.row(i) {
+    λ j column => { rw(Matrix::row_at, Matrix::row_at); h(i, j, inside, column) }
+}
+
+register rw Matrix::row_congr;
 
 theorem Matrix::column_congr<K: Setoid>(
     { m, n: ℕ }, { A, B: Matrix<K, m, n> },

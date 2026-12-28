@@ -56,6 +56,8 @@ namespace Multiset<A: Compare> {
             Inr(no) => Inr(λ h => no({ rw(h); Refl() })),
         }
     }
+
+    inst fn eq_test({ m, n: Multiset<A> }) → Decide<m = n> { Decide::of(m.eq_dec(n)) }
 }
 
 // The operations. Each one works on the list of elements, and a `count_` theorem
