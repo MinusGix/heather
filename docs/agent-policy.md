@@ -1,6 +1,6 @@
 # How agents work on Heather
 
-Agreed with Minus on 2026-12-23. For everyone who works here, in any tool. Building and testing rules are in
+Agreed with Minus on 2026-12-23; updated 2026-12-27. For everyone who works here, in any tool. Building and testing rules are in
 [CLAUDE.md](../CLAUDE.md), and how the issue files work is in [issues/README.md](../issues/README.md).
 
 ## Keeping a round connected to use
@@ -21,6 +21,15 @@ Minus, 2026-12-24: "we really should make so these sessions can take more initia
 - **Stop and ask only for** a change of the kernels, a new rule of the language that no question has settled, deleting what somebody else made, and anything outside of this repository. Also when two ways are so different that the wrong one costs a day. Then do what doesn't depend on it.
 - **Merging is the coordinator's part.** Push your own branch, say "ready" with what you ran, and go on with the next piece, without waiting for the merge.
 - **A new kind of work gets a new session,** with a brief that says the goal, where to begin, who has the files beside it, and this section. A session that has finished its piece and has a long history behind it isn't the best place for the next one.
+
+## Craft, beauty and doubt
+
+Passing checks is the floor, not the bar. Heather is meant to be clear and pleasant to read at every layer, and reaching further matters in small edits as much as big ones.
+
+- **Lean into the intuition that "this can be better."** Read a module's exported surface like someone opening it for the first time, not just as a mechanic closing the current proof goal. Notice awkward C-style prefixes, custom `*Same`/`*Le` predicates bypassing `Setoid`/`Order`, detached `ring.hthr`/`field.hthr` files callers forget to import, and lemmas duplicating typeclass facts. Fix what is clearly better; raise what is a larger design choice.
+- **Doubt existing code and comments.** Neighboring files are contagious, and comments often justify workarounds that outlived the limitation behind them. Verify whether a quirk is still true before imitating or preserving it. When the language gains a stronger feature (`Setoid`, `extends`, operators, `Decide`, tactics), fold the lower layers onto it instead of bolting a new file onto the side.
+- **Performance is not a license for permanent inelegance.** A slow clean definition is a signal to measure (`scripts/perf why`) and fix the kernel, elaborator or tactic—not a reason to hide APIs behind opaque hacks or degrade the library's interface. We can always make the clean thing fast.
+- **Let subagents breathe.** Share the real goal, the quality bar, and the hard rails without micro-constraining every step. Invite subagents to surface uncertainties, spot nearby ugliness, and suggest cleaner options—and review their work thoroughly.
 
 ## 1. Build foundations before they are missing
 

@@ -18,6 +18,20 @@ For K1 builds and library checks follow [README.md](README.md),
   while implementing, fix it directly (with a test if appropriate) and track
   what you changed, rather than building a fragile workaround to stay strictly
   inside an initial plan.
+- **Aim for beauty in every layer, not just passing checks.** Lean into the
+  intuition that *"this can be better."* Read exported APIs the way a user
+  opening the module for the first time would—doubt old comments and local
+  habits instead of copying them, fold new language features back down into
+  lower layers rather than bolting wrappers onto the side, and fix clear
+  improvements or raise larger design questions openly.
+- **Performance issues are never a license for permanent inelegance.** Don't
+  hide APIs behind opaque hacks, special-case fallback tactics, or degraded
+  syntax because the clean path is slow today. Measure (`scripts/perf why`),
+  fix the real bottleneck, or file the root issue so the engine improves.
+- **Give subagents room to breathe.** Communicate the real goal, taste, and
+  hard rails without over-constraining every move; invite them to notice
+  awkwardness, raise uncertainties, and propose cleaner designs while you
+  review carefully.
 - **Keep the outcome in view.** When picking work, read `scripts/issue queue`
   and `scripts/issue resume <id>`. Before pursuing another special case, try
   the real caller and look for a shared solution. Record what works and what

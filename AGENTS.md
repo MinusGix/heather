@@ -14,11 +14,13 @@ changes alone. Push only your own branch. The session that coordinates the
 others reviews tested branches, merges them into `master` and pushes that.
 
 When choosing work, run `scripts/issue queue`. Resume a named workstream
-with `scripts/issue resume <id>`. Follow [the policy on practical use](docs/agent-policy.md#keeping-a-round-connected-to-use)
-and [work/README.md](work/README.md). Keep the freedom to make small
-improvements. Before chasing more special cases, exercise a real caller
-and consider the shared rule. At handoff, record evidence, remaining
-limitations and the next useful step. Minus owns priority changes.
+with `scripts/issue resume <id>`. Follow [the policy on practical use](docs/agent-policy.md#keeping-a-round-connected-to-use),
+[craft, beauty and doubt](docs/agent-policy.md#craft-beauty-and-doubt),
+and [work/README.md](work/README.md). Keep the freedom to make improvements
+and aim for clear, idiomatic APIs rather than stopping at "compiles". Before
+chasing more special cases, exercise a real caller and consider the shared
+rule. At handoff, record evidence, remaining limitations and the next useful
+step. Minus owns priority changes.
 
 For Heather source conventions and formatting, see the [style guide](docs/style-guide.md).
 
