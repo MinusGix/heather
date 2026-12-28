@@ -255,9 +255,10 @@ impl Arena {
         matches!((self.head_of(x), self.head_of(y)), (Rec(i, _), Rec(j, _)) if i == j)
     }
 
-    /// Whether both sides call the same class or structure projection.
+    /// Whether both sides call the same class projection.
     pub(super) fn same_observation(&self, module: &Module, x: E, y: E) -> bool {
-        matches!((self.head_of(x), self.head_of(y)), (Global(i, _), Global(j, _)) if i == j && module.observations.contains_key(&i))
+        matches!((self.head_of(x), self.head_of(y)), (Global(i, _), Global(j, _))
+            if i == j && module.observations.get(&i).and_then(|(f, _)| module.families.get(f)).is_some_and(|f| f.class))
     }
 
     fn same_parts(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {
