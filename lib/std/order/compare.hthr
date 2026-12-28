@@ -253,7 +253,9 @@ instance Compare<ℕ> {
     },
 }
 
-inst fn Int::compare → Compare<Int> { Compare::of(Int::lt_trichotomy) }
+inst fn Int::compare → Compare<Int> {
+    Compare { le_decide: λ x y => Int::le_decide, eq_decide: λ x y => Int::eq_decide, compare: Int::lt_trichotomy }
+}
 
 // Reversed order on `A`: `Rev::mk(a) < Rev::mk(b)` iff `b < a`.
 // Useful with `SortedMap<Rev<K>, V>` to store keys in strictly descending order.
