@@ -1,3 +1,4 @@
+import std::algebra::order;
 import std::data::list::list;
 import std::data::list::mem;
 
@@ -32,6 +33,37 @@ class SetReflects<S, A>(has: S → A → Bool, P: A → S → Sort) {
     reflects: (s: S) → (x: A) → DataReflects<P(x, s)>(has(s, x)),
 }
 
+priv theorem dec_bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
+    match a {
+        true => λ p _ => p(Refl()).symm,
+        false => match b {
+            true => λ _ q => q(Refl()),
+            false => λ _ _ => Refl(),
+        },
+    }
+}
+
+namespace DecSet {
+    fn setoid<S, A: Type>(d: DecSet<S, A>) → Setoid<S> {
+        Setoid {
+            same: λ a b => ∀ x: A, d.has(a, x) = d.has(b, x),
+            refl: λ a x => Refl(),
+            symm: λ a b h x => h(x).symm,
+            trans: λ a b c h g x => h(x).trans(g(x)),
+        }
+    }
+
+    fn partial_order<S, A: Type>(d: DecSet<S, A>) → @PartialOrder(S, setoid(d)) {
+        PartialOrder {
+            le: λ a b => ∀ x: A, d.has(a, x) → d.has(b, x),
+            le_refl: λ a x h => h,
+            le_trans: λ a b c h g x m => g(x, h(x, m)),
+            le_of_same: λ a b h x m => h(x).symm.trans(m),
+            le_antisymm: λ a b h g x => dec_bool_eq(d.has(a, x), d.has(b, x), h(x), g(x)),
+        }
+    }
+}
+
 theorem set_true_of<P>(b: Bool, r: DataReflects<P>(b), p: P): b = true { data_reflected_true(b, r).mpr(p) }
 
 theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: ¬P): b = false { data_reflected_false(b, r).mpr(np) }
@@ -43,9 +75,11 @@ theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P
     }
 }
 
-fn list_dec_set<A>(d: DecEq<A>) → DecSet<List<A>, A> { DecSet::mk(λ s x => s.member(x, d), [], λ (x: A) => Refl()) }
+inst fn list_dec_set<A>(inst d: DecEq<A>) → DecSet<List<A>, A> {
+    DecSet::mk(λ s x => s.member(x, d), [], λ (x: A) => Refl())
+}
 
-fn list_set_reflects<A>(d: DecEq<A>) → SetReflects<List<A>, A>(λ s x => s.member(x, d), Mem<A>) {
+inst fn list_set_reflects<A>(inst d: DecEq<A>) → SetReflects<List<A>, A>(λ s x => s.member(x, d), Mem<A>) {
     SetReflects::mk(λ (s: List<A>, x: A) => s.member_reflects(x, d))
 }
 
@@ -53,6 +87,6 @@ theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).any(p) = B
     List::any_append(xs, ys, p)
 }
 
-fn list_set_union<A>(d: DecEq<A>) → SetUnion<List<A>, A>(λ s x => s.member(x, d), List::append<A>) {
+inst fn list_set_union<A>(inst d: DecEq<A>) → SetUnion<List<A>, A>(λ s x => s.member(x, d), List::append<A>) {
     SetUnion::mk(λ (xs: List<A>, ys: List<A>, x: A) => set_any_append(xs, ys, d.eq_bit(x)))
 }

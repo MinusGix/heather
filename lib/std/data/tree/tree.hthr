@@ -1,11 +1,11 @@
 import std::data::list::core;
 
-inductive Tree<A> {
+inductive BinTree<A> {
     Leaf(value: A),
-    Node(left: Tree<A>, right: Tree<A>),
+    Node(left: BinTree<A>, right: BinTree<A>),
 }
 
-struct TreeAlg<A, B> {
+struct BinTreeAlg<A, B> {
     leaf: A → B,
     node: B → B → B,
 }
@@ -13,46 +13,46 @@ struct TreeAlg<A, B> {
 // The dependent algebra: each constructor-local result lives in a potentially
 // different type selected by `P`, and the Node clause receives both original
 // subtrees beside their two induction results.
-struct TreeElim<A>(P: Tree<A> → Sort) {
+struct BinTreeElim<A>(P: BinTree<A> → Sort) {
     leaf: (value: A) → P(Leaf(value)),
-    node: (left: Tree<A>) → (right: Tree<A>) → P(left) → P(right) → P(Node<A>(left, right)),
+    node: (left: BinTree<A>) → (right: BinTree<A>) → P(left) → P(right) → P(Node<A>(left, right)),
 }
 
 // A certified pass packages a structural algebra with one preservation law
 // per constructor. The relation is deliberately arbitrary: equality,
 // semantics, a cost invariant, or a refinement can all occupy `R`. The global
 // induction is written once here; pass authors fill only `leaf` and `node`.
-struct TreePassLaws<A>(R: Tree<A> → Tree<A> → Sort, alg: TreeAlg<A, Tree<A>>) {
+struct BinTreePassLaws<A>(R: BinTree<A> → BinTree<A> → Sort, alg: BinTreeAlg<A, BinTree<A>>) {
     leaf: (value: A) → R(Leaf(value), alg.leaf(value)),
-    node: (left: Tree<A>) → (left_r: Tree<A>) → R(left, left_r) → (right: Tree<A>) → (right_r: Tree<A>) → R(right, right_r) → R(Node(left, right), alg.node(left_r, right_r)),
+    node: (left: BinTree<A>) → (left_r: BinTree<A>) → R(left, left_r) → (right: BinTree<A>) → (right_r: BinTree<A>) → R(right, right_r) → R(Node(left, right), alg.node(left_r, right_r)),
 }
 
-struct CertifiedTreePass<A>(R: Tree<A> → Tree<A> → Sort) {
-    alg: TreeAlg<A, Tree<A>>,
-    laws: TreePassLaws<A>(R, alg),
+struct CertifiedBinTreePass<A>(R: BinTree<A> → BinTree<A> → Sort) {
+    alg: BinTreeAlg<A, BinTree<A>>,
+    laws: BinTreePassLaws<A>(R, alg),
 }
 
-namespace Tree {
-    fn fold<A, B>(alg: TreeAlg<A, B>, tree: Tree<A>) → B {
+namespace BinTree {
+    fn fold<A, B>(alg: BinTreeAlg<A, B>, tree: BinTree<A>) → B {
         match tree {
             Leaf(value) => alg.leaf(value),
             Node(left, right) with (il, ir) => alg.node(il, ir),
         }
     }
 
-    fn elim<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), tree: Tree<A>) → P(tree) {
+    fn elim<A>(P: BinTree<A> → Sort, alg: BinTreeElim<A>(P), tree: BinTree<A>) → P(tree) {
         match tree {
             Leaf(value) => alg.leaf(value),
             Node(left, right) with (il, ir) => alg.node(left, right, il, ir),
         }
     }
 
-    fn run_pass<A>(R: Tree<A> → Tree<A> → Sort, pass: CertifiedTreePass<A>(R), tree: Tree<A>) → Tree<A> {
+    fn run_pass<A>(R: BinTree<A> → BinTree<A> → Sort, pass: CertifiedBinTreePass<A>(R), tree: BinTree<A>) → BinTree<A> {
         fold(pass.alg, tree)
     }
 
     theorem pass_sound<A>(
-        R: Tree<A> → Tree<A> → Sort, pass: CertifiedTreePass<A>(R), tree: Tree<A>,
+        R: BinTree<A> → BinTree<A> → Sort, pass: CertifiedBinTreePass<A>(R), tree: BinTree<A>,
     ): R(tree, run_pass(R, pass, tree)) {
         match tree {
             Leaf(value) => pass.laws.leaf(value),
@@ -62,30 +62,30 @@ namespace Tree {
     }
 
     theorem elim_leaf<A>(
-        P: Tree<A> → Sort, alg: TreeElim<A>(P), value: A,
+        P: BinTree<A> → Sort, alg: BinTreeElim<A>(P), value: A,
     ): elim(P, alg, Leaf(value)) = alg.leaf(value) {
         Refl()
     }
 
-    theorem elim_node<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), left, right: Tree<A>):
+    theorem elim_node<A>(P: BinTree<A> → Sort, alg: BinTreeElim<A>(P), left, right: BinTree<A>):
         elim(P, alg, Node(left, right)) = alg.node(left, right, elim(P, alg, left), elim(P, alg, right))
     {
         Refl()
     }
 
-    theorem fold_leaf<A, B>(alg: TreeAlg<A, B>, value: A): fold(alg, Leaf(value)) = alg.leaf(value) { Refl() }
+    theorem fold_leaf<A, B>(alg: BinTreeAlg<A, B>, value: A): fold(alg, Leaf(value)) = alg.leaf(value) { Refl() }
 
-    theorem fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>):
+    theorem fold_node<A, B>(alg: BinTreeAlg<A, B>, left, right: BinTree<A>):
         fold(alg, Node(left, right)) = alg.node(fold(alg, left), fold(alg, right))
     {
         Refl()
     }
 
     theorem fold_fusion<A, B, C>(
-        src: TreeAlg<A, B>, dst: TreeAlg<A, C>, hom: B → C,
+        src: BinTreeAlg<A, B>, dst: BinTreeAlg<A, C>, hom: B → C,
         leaf_comm: (a: A) → hom(src.leaf(a)) = dst.leaf(a),
         node_comm: (left, right: B) → hom(src.node(left, right)) = dst.node(hom(left), hom(right)),
-        tree: Tree<A>,
+        tree: BinTree<A>,
     ): hom(fold(src, tree)) = fold(dst, tree) {
         match tree {
             Leaf(value) => leaf_comm(value),
@@ -95,24 +95,24 @@ namespace Tree {
     }
 }
 
-namespace Tree {
-    fn size<A>(tree: Tree<A>) → ℕ {
+namespace BinTree {
+    fn size<A>(tree: BinTree<A>) → ℕ {
         match tree {
             Leaf(a) => 1,
             Node(l, r) with (x, y) => 1 + x + y,
         }
     }
 
-    fn SameSize<A>(source, result: Tree<A>) → Sort { result.size() = source.size() }
+    fn SameSize<A>(source, result: BinTree<A>) → Sort { result.size() = source.size() }
 
-    fn mirror_alg<A>() → TreeAlg<A, Tree<A>> {
-        TreeAlg::mk(λ (a: A) => Leaf(a), λ (l: Tree<A>, r: Tree<A>) => Node(r, l))
+    fn mirror_alg<A>() → BinTreeAlg<A, BinTree<A>> {
+        BinTreeAlg::mk(λ (a: A) => Leaf(a), λ (l: BinTree<A>, r: BinTree<A>) => Node(r, l))
     }
 
     theorem mirror_node<A>(
-        l, u: Tree<A>,
+        l, u: BinTree<A>,
         h: SameSize(l, u),
-        r, v: Tree<A>,
+        r, v: BinTree<A>,
         k: SameSize(r, v),
     ): SameSize(Node(l, r), mirror_alg<A>().node(u, v)) {
         have h: u.size() = l.size() := h;
@@ -120,31 +120,31 @@ namespace Tree {
         by omega
     }
 
-    fn mirror_size_laws<A>() → TreePassLaws<A>(SameSize<A>, mirror_alg<A>()) {
-        TreePassLaws::mk(λ (a: A) => Refl(), mirror_node<A>)
+    fn mirror_size_laws<A>() → BinTreePassLaws<A>(SameSize<A>, mirror_alg<A>()) {
+        BinTreePassLaws::mk(λ (a: A) => Refl(), mirror_node<A>)
     }
 
-    fn mirror_pass<A>() → CertifiedTreePass<A>(SameSize<A>) {
-        CertifiedTreePass::mk(mirror_alg<A>(), mirror_size_laws<A>())
+    fn mirror_pass<A>() → CertifiedBinTreePass<A>(SameSize<A>) {
+        CertifiedBinTreePass::mk(mirror_alg<A>(), mirror_size_laws<A>())
     }
 
-    fn mirror<A>(tree: Tree<A>) → Tree<A> { run_pass(SameSize<A>, mirror_pass<A>(), tree) }
+    fn mirror<A>(tree: BinTree<A>) → BinTree<A> { run_pass(SameSize<A>, mirror_pass<A>(), tree) }
 
-    theorem mirror_size<A>(tree: Tree<A>): tree.mirror().size() = tree.size() {
+    theorem mirror_size<A>(tree: BinTree<A>): tree.mirror().size() = tree.size() {
         pass_sound(SameSize<A>, mirror_pass<A>(), tree)
     }
 
-    fn rebuild_alg<A>() → TreeAlg<A, Tree<A>> {
-        TreeAlg::mk(λ (a: A) => Leaf(a), λ (l: Tree<A>, r: Tree<A>) => Node(l, r))
+    fn rebuild_alg<A>() → BinTreeAlg<A, BinTree<A>> {
+        BinTreeAlg::mk(λ (a: A) => Leaf(a), λ (l: BinTree<A>, r: BinTree<A>) => Node(l, r))
     }
 
-    fn Rebuilt<A>(t: Tree<A>) → Sort { fold(rebuild_alg<A>(), t) = t }
+    fn Rebuilt<A>(t: BinTree<A>) → Sort { fold(rebuild_alg<A>(), t) = t }
 
-    fn rebuild_elim<A>() → TreeElim<A>(Rebuilt<A>) {
-        TreeElim::mk(λ (a: A) => Refl(), λ (l: Tree<A>, r: Tree<A>, h: Rebuilt(l), k: Rebuilt(r)) => cong_args(λ (x: Tree<A>, y: Tree<A>) => Node(x, y), h, k))
+    fn rebuild_elim<A>() → BinTreeElim<A>(Rebuilt<A>) {
+        BinTreeElim::mk(λ (a: A) => Refl(), λ (l: BinTree<A>, r: BinTree<A>, h: Rebuilt(l), k: Rebuilt(r)) => cong_args(λ (x: BinTree<A>, y: BinTree<A>) => Node(x, y), h, k))
     }
 
-    theorem rebuild_id<A>(tree: Tree<A>): fold(rebuild_alg<A>(), tree) = tree {
+    theorem rebuild_id<A>(tree: BinTree<A>): fold(rebuild_alg<A>(), tree) = tree {
         elim(Rebuilt<A>, rebuild_elim<A>(), tree)
     }
 }

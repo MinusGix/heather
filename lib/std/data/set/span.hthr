@@ -1,5 +1,6 @@
 import self::dec;
 import std::data::list::sum;
+import std::order::semilattice;
 
 struct Span {
     base: ℕ,
@@ -98,13 +99,13 @@ fn SpanSet::within(a, b: SpanSet) → Bool { a.minus(b).is_empty() }
 
 fn SpanSet::disjoint(a, b: SpanSet) → Bool { a.inter(b).is_empty() }
 
-fn Span::dec_set → DecSet<SpanSet, ℕ> { DecSet::mk(SpanSet::has, SpanSet::empty, λ (x: ℕ) => Refl()) }
+inst fn Span::dec_set → DecSet<SpanSet, ℕ> { DecSet::mk(SpanSet::has, SpanSet::empty, λ (x: ℕ) => Refl()) }
 
 theorem Span::union_has(a, b: SpanSet, x: ℕ): a.union(b).has(x) = Bool::or(a.has(x), b.has(x)) {
     set_any_append(a.spans, b.spans, λ (s: Span) => s.has(x))
 }
 
-fn Span::union_law → SetUnion<SpanSet, ℕ>(SpanSet::has, SpanSet::union) { SetUnion::mk(Span::union_has) }
+inst fn Span::union_law → SetUnion<SpanSet, ℕ>(SpanSet::has, SpanSet::union) { SetUnion::mk(Span::union_has) }
 
 priv theorem Span::cut_middle:
     SpanSet::of(Span::mk(1, 5)).minus(SpanSet::of(Span::mk(2, 2))) = SpanSet::mk([Span::mk(1, 1), Span::mk(4, 2)])
@@ -426,7 +427,7 @@ theorem Span::inter_has(a, b: SpanSet, x: ℕ): a.inter(b).has(x) = Bool::and(a.
     Span::any_inter(a.spans, b.spans, x)
 }
 
-fn Span::inter_law → SetInter<SpanSet, ℕ>(SpanSet::has, SpanSet::inter) { SetInter::mk(Span::inter_has) }
+inst fn Span::inter_law → SetInter<SpanSet, ℕ>(SpanSet::has, SpanSet::inter) { SetInter::mk(Span::inter_has) }
 
 theorem Span::neg_flip(a: Bool): complement(a) = Bool::not(a) {
     match a {
@@ -546,7 +547,7 @@ theorem Span::minus_has(a, b: SpanSet, x: ℕ): a.minus(b).has(x) = Bool::and(a.
     Span::any_minus(a.spans, b.spans, x)
 }
 
-fn Span::minus_law → SetMinus<SpanSet, ℕ>(SpanSet::has, SpanSet::minus) { SetMinus::mk(Span::minus_has) }
+inst fn Span::minus_law → SetMinus<SpanSet, ℕ>(SpanSet::has, SpanSet::minus) { SetMinus::mk(Span::minus_has) }
 
 fn SpanSetWithin(a, b: SpanSet) → Sort { ∀ x: ℕ, a.has(x) → b.has(x) }
 
@@ -813,4 +814,49 @@ theorem Span::pack_has(sizes: List<ℕ>, base, x: ℕ):
             s.any_cons(t, x).trans(cong_fn(Bool::or(a), ih(base + n)).trans(Span::concat_has(base, n, Span::total(r), x).symm))
         },
     }
+}
+
+instance Setoid<SpanSet> {
+    same := λ a b => ∀ x: ℕ, a.has(x) = b.has(x),
+    refl := λ a x => Refl(),
+    symm := λ a b h x => h(x).symm,
+    trans := λ a b c h g x => h(x).trans(g(x)),
+}
+
+instance PartialOrder<SpanSet> {
+    le := SpanSetWithin,
+    le_refl := λ a x h => h,
+    le_trans := λ a b c h g x m => g(x, h(x, m)),
+    le_of_same := λ a b h x m => h(x).symm.trans(m),
+    le_antisymm := λ a b h g x => Span::bool_eq(a.has(x), b.has(x), h(x), g(x)),
+}
+
+inst fn SpanSet::le_decide({ a, b: SpanSet }) → Decide<a <= b> {
+    have refl: Reflects(a <= b, a.within(b)) := ⟨
+        λ h => a.within_sound(b, h),
+        λ no le => impossible_ft(no.symm.trans(a.within_complete(b, le))),
+    ⟩;
+    Decide { dec: dec_of_reflects<a <= b>(a.within(b), refl), bit: a.within(b), reflects: refl }
+}
+
+instance JoinSemilattice<SpanSet> {
+    join := SpanSet::union,
+    le_join_left := λ a b x h => a.union_has_l(b, x, h),
+    le_join_right := λ a b x h => a.union_has_r(b, x, h),
+    join_le := λ a b c ha hb x m => match a.union_has_parts(b, x, m) {
+        Inl(p) => ha(x, p),
+        Inr(q) => hb(x, q),
+    },
+}
+
+instance MeetSemilattice<SpanSet> {
+    meet := SpanSet::inter,
+    meet_le_left := λ a b x m => Span::both_parts(a.has(x), b.has(x), Span::inter_has(a, b, x).symm.trans(m)).fst,
+    meet_le_right := λ a b x m => Span::both_parts(a.has(x), b.has(x), Span::inter_has(a, b, x).symm.trans(m)).snd,
+    le_meet := λ a b c ha hb x m => Span::inter_has(a, b, x).trans(Span::both_intro(a.has(x), b.has(x), ha(x, m), hb(x, m))),
+}
+
+instance OrderBottom<SpanSet> {
+    bottom := SpanSet::empty,
+    bottom_le := λ a x h => false_elim(impossible_ft(h)),
 }

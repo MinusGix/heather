@@ -1,6 +1,8 @@
+import self::dec;
 import std::data::list::list;
 import std::data::bitvec::core;
 import std::data::bitvec::bits;
+import std::order::semilattice;
 
 fn data_decide_true(b: Bool) → b = true ∨ ((b = true) → Empty) {
     match b {
@@ -511,4 +513,77 @@ theorem count_lt_mono(s, t: BitSet, n: ℕ): (∀ i < n, s.Has(i) → t.Has(i)) 
         k + 1 with (ih) =>
             λ (p: ∀ i < Succ(k), s.Has(i) → t.Has(i)) => tally_mono(s.has(k), t.has(k), count_lt(s, k), count_lt(t, k), ih(λ (i: ℕ, h: i < k) => p(i, data_smaller(i, k, h))), p(k, last_index(k))),
     }
+}
+
+priv theorem BitSet::bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
+    match a {
+        true => λ p _ => p(Refl()).symm,
+        false => match b {
+            true => λ _ q => q(Refl()),
+            false => λ _ _ => Refl(),
+        },
+    }
+}
+
+instance Setoid<BitSet> {
+    same := λ s t => ∀ x: ℕ, s.has(x) = t.has(x),
+    refl := λ s x => Refl(),
+    symm := λ s t h x => h(x).symm,
+    trans := λ s t u h g x => h(x).trans(g(x)),
+}
+
+instance PartialOrder<BitSet> {
+    le := λ s t => ∀ x: ℕ, s.has(x) → t.has(x),
+    le_refl := λ s x h => h,
+    le_trans := λ s t u h g x m => g(x, h(x, m)),
+    le_of_same := λ s t h x m => h(x).symm.trans(m),
+    le_antisymm := λ s t h g x => BitSet::bool_eq(s.has(x), t.has(x), h(x), g(x)),
+}
+
+instance JoinSemilattice<BitSet> {
+    join := BitSet::union,
+    le_join_left := λ s t x h => { rw(s.has_union(t, x), h); Refl() },
+    le_join_right := λ s t x h => { rw(s.has_union(t, x), h); bool_or_true_r(s.has(x)) },
+    join_le := λ s t u hs ht x m => {
+        rw(s.has_union(t, x)) in m;
+        match Bool::or_true_iff(s.has(x), t.has(x)).mp(m) {
+            Inl(p) => hs(x, p),
+            Inr(q) => ht(x, q),
+        }
+    },
+}
+
+instance MeetSemilattice<BitSet> {
+    meet := BitSet::inter,
+    meet_le_left := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(s.has(x), t.has(x), m).left },
+    meet_le_right := λ s t x m => { rw(s.has_inter(t, x)) in m; Bool::and_true_split(s.has(x), t.has(x), m).right },
+    le_meet := λ s t u hs ht x m => { rw(s.has_inter(t, x), hs(x, m), ht(x, m)); Refl() },
+}
+
+instance OrderBottom<BitSet> {
+    bottom := BitSet::empty(),
+    bottom_le := λ s x h => false_elim(BitSet::not_has_empty(x, h)),
+}
+
+instance DecSet<BitSet, ℕ> {
+    has := BitSet::has,
+    empty := BitSet::empty(),
+    has_empty := BitSet::has_empty,
+}
+
+instance SetUnion<BitSet, ℕ>(BitSet::has, BitSet::union) {
+    has_union := BitSet::has_union,
+}
+
+instance SetInter<BitSet, ℕ>(BitSet::has, BitSet::inter) {
+    has_inter := BitSet::has_inter,
+}
+
+instance SetMinus<BitSet, ℕ>(BitSet::has, BitSet::minus) {
+    has_minus := BitSet::has_minus,
+}
+
+instance SetInsert<BitSet, ℕ>(BitSet::has, λ x s => s.insert(x)) {
+    has_here := λ e s => s.has_insert_same(e),
+    has_other := λ x e s ne => s.has_insert_other(x, e, ne),
 }

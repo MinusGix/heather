@@ -1,5 +1,6 @@
 import std::data::list::list;
 import std::core::condition;
+import std::order::semilattice;
 
 // Concrete Briggs–Torczon sparse set backed by fixed-length `dense` and `sparse`
 // lists. Only the active prefix `dense[0..n]` and its inverse entries in `sparse`
@@ -265,4 +266,34 @@ namespace SparseSet {
     theorem swap_example(): empty(4).insert(3).insert(1).remove(3).has(1) { Refl() }
 
     theorem stale_example(): empty(4).insert(3).insert(1).remove(3).has(3) = false { Refl() }
+}
+
+priv theorem SparseSet::bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
+    match a {
+        true => λ p _ => p(Refl()).symm,
+        false => match b {
+            true => λ _ q => q(Refl()),
+            false => λ _ _ => Refl(),
+        },
+    }
+}
+
+instance Setoid<SparseSet> {
+    same := λ s t => ∀ x: ℕ, s.has(x) = t.has(x),
+    refl := λ s x => Refl(),
+    symm := λ s t h x => h(x).symm,
+    trans := λ s t u h g x => h(x).trans(g(x)),
+}
+
+instance PartialOrder<SparseSet> {
+    le := λ s t => ∀ x: ℕ, s.has(x) → t.has(x),
+    le_refl := λ s x h => h,
+    le_trans := λ s t u h g x m => g(x, h(x, m)),
+    le_of_same := λ s t h x m => h(x).symm.trans(m),
+    le_antisymm := λ s t h g x => SparseSet::bool_eq(s.has(x), t.has(x), h(x), g(x)),
+}
+
+instance OrderBottom<SparseSet> {
+    bottom := SparseSet::empty(0),
+    bottom_le := λ s x h => false_elim(impossible_ft(h)),
 }

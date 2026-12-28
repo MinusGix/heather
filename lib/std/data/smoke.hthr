@@ -1,5 +1,8 @@
 // Evaluation smoke tests for `std::data` collections, exercised by `crates/k1-corpus/tests/full_data.rs`.
 import std::data;
+import std::data::store::copy;
+import std::data::store::graph;
+import std::data::tree::tree;
 
 // Closed observations force the requested position or the whole count.
 fn decide_by(x, y: ℕ, b: Bool) → (same(x, y) = b) → Decision(x, y) {
@@ -57,7 +60,9 @@ fn shared_write() → Bool { after_write(2) }
 
 fn stale_write() → Bool { after_write(1) }
 
-fn mirror_size() → Bool { same(Node(Leaf(0), Node(Leaf(1), Leaf(2))).mirror().size(), 5) }
+fn mirror_size() → Bool {
+    same(BinTree::Node(BinTree::Leaf(0), BinTree::Node(BinTree::Leaf(1), BinTree::Leaf(2))).mirror().size(), 5)
+}
 
 fn annotation() → Bool {
     match annotate(numbers(), λ (x: ℕ) => Some(Succ(x))) {
@@ -74,7 +79,9 @@ fn dense_read() → Bool {
     observed(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty), MNode(Some(3), MEmpty, MEmpty))).get(2), 3)
 }
 
-fn cloned() → Bool { same(capacity(store_clone(key_clone()).clone(frees<Key>(4))), 4) }
+fn cloned() → Bool {
+    same(StoreCopy::capacity(StoreCopy::store_clone(StoreCopy::key_clone()).clone(StoreCopy::frees<Key>(4))), 4)
+}
 
 fn cardinality() → Bool { same(card(finite_option(finite_option(finite_bool()))), 4) }
 
