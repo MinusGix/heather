@@ -109,3 +109,26 @@ fn operators_inside_operators_find_their_instances() {
         }
         theorem t(a, b, d: Flag, k: ((a && (!b)) && d) == yes): d == yes { right(a && (!b), d, k) }");
 }
+
+#[test]
+fn chained_instances_resolve_before_unfolding_calls() {
+    // A theorem with chained class bounds (`Ext<A>` -> `CMon<A>(op)`) whose
+    // statement passes `laws.unit` to a wrapper must match the wrapper's arguments
+    // and resolve both instances in one pass instead of unfolding the wrapper.
+    accept("class Base<A> { eq: A -> A -> Sort }
+        class Ext<A> extends Base<A> { mark: Nat }
+        class Mon<A: Base>(op: A -> A -> A) { unit: A }
+        class CMon<A: Base>(op: A -> A -> A) extends Mon<A>(op) { tag: Nat }
+        fn add_n(a, b: Nat) -> Nat { a + b }
+        fn mul_n(a, b: Nat) -> Nat { match a { 0 => 0, _ + 1 with (ih) => b + ih } }
+        instance Ext<Nat> { eq := λ a b => a == b, mark := 0 }
+        inst fn add_cm -> CMon<Nat>(add_n) { CMon { unit: 0, tag: 0 } }
+        inst fn mul_cm -> CMon<Nat>(mul_n) { CMon { unit: 1, tag: 1 } }
+        fn deep<A>(k: Nat, op: A -> A -> A, x: A) -> A { match k { 0 => x, _ + 1 with (ih) => op(ih, ih) } }
+        fn wrap<A>(op: A -> A -> A, unit: A, f: Nat -> A, x: Nat) -> A { deep(6, op, op(unit, f(x))) }
+        theorem flip<A>({ x, y: A }, h: x == y): y == x { h.symm }
+        theorem rule<A: Ext>({ op: A -> A -> A }, inst laws: CMon<A>(op), { f: Nat -> A }, x: Nat):
+            wrap(op, laws.unit, f, x) == wrap(op, laws.unit, f, x) { Refl() }
+        fn target(x: Nat) -> Nat { wrap(λ a b => a + b, 0, λ n => n + 1, x) }
+        theorem use_it(x: Nat): target(x) == target(x) { flip(rule(x)) }");
+}

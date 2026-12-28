@@ -389,7 +389,7 @@ impl Arena {
         // `f(?x)` and `f(a)` can unfold to terms that no longer show `?x`, so
         // first try taking the arguments of such calls as equal. If that
         // leaves something open, unfolding may leave less.
-        let open = self.open_count();
+        let open = self.open_other();
         if self.expectant {
             (self.patient, self.eager, self.expectant, self.proving) = (true, true, false, true);
             let result = self.attempt_once(module, a, b, defer);
@@ -400,13 +400,13 @@ impl Arena {
         self.eager = true;
         let guess = self.attempt_within(module, a, b, defer);
         self.eager = false;
-        let left = if guess.is_ok() { self.open_count() } else { usize::MAX };
+        let left = if guess.is_ok() { self.open_other() } else { usize::MAX };
         if left <= open { return guess }
         let mark = if guess.is_ok() { self.rollback(mark); self.mark() } else { mark };
         let long = guess.as_ref().is_err_and(|e| e.message == "fuel");
         let plain = if long { self.attempt_once(module, a, b, defer) } else { self.attempt_within(module, a, b, defer) };
         match &plain {
-            Ok(()) if self.open_count() < left => return plain,
+            Ok(()) if self.open_other() < left => return plain,
             Ok(()) => self.rollback(mark),
             Err(e) if guess.is_err() && e.message != "type mismatch" && e.message != "fuel" => return plain,
             Err(_) => {}
@@ -828,6 +828,7 @@ impl Arena {
             about: None,
             scope: self.scope.clone(),
             proof: self.proving,
+            instance: false,
             lhs: a,
             rhs: b,
             active: true,
@@ -948,6 +949,7 @@ impl Arena {
         {
             ensure(!self.trying, crate::calls::UNDECIDED)?;
             self.wait(a, b, [None; 2])?;
+            self.waiting.last_mut().unwrap().instance = true;
             return Ok(None);
         }
         // A hole takes a call as written below, so don't compute it first.

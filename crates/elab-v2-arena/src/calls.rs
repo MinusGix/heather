@@ -197,7 +197,7 @@ impl Arena {
         if self.unsolved(x)? + self.unsolved(y)? == 0 { return Ok(false) }
         if self.call(module, x)?.is_none() && self.call(module, y)?.is_none() && !self.same_match(x, y) { return Ok(false) }
         let mark = self.mark();
-        let open = self.open_count();
+        let open = self.open_other();
         // Arguments are often calls themselves, as in a chain of `::`, so
         // inner attempts must not run out much sooner.
         let share = if self.nested { 2 } else { 8 };
@@ -210,7 +210,7 @@ impl Arena {
         self.nested = nested;
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
-        if matches!(result, Ok(true)) && self.open_count() <= open {
+        if matches!(result, Ok(true)) && self.open_other() <= open {
             module.presumed.set(true);
             return Ok(true)
         }

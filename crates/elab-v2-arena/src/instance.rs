@@ -480,17 +480,25 @@ impl Elab<'_, '_> {
     /// Find the instances whose classes are known already. A comparison may
     /// need the operations they supply. Tells whether there were any.
     pub fn resolve_known(&mut self) -> Result<bool> {
-        let (mut ready, mut waiting) = (vec![], vec![]);
-        for goal in std::mem::take(&mut self.pending) {
-            if self.a.unsolved(goal.ty)? == 0 || self.finds_rest(&goal)? { ready.push(goal) } else { waiting.push(goal) }
+        let mut found = false;
+        loop {
+            let (mut ready, mut waiting) = (vec![], vec![]);
+            for goal in std::mem::take(&mut self.pending) {
+                if self.a.unsolved(goal.ty)? == 0 || self.finds_rest(&goal)? { ready.push(goal) } else { waiting.push(goal) }
+            }
+            if ready.is_empty() {
+                self.pending = waiting;
+                return Ok(found);
+            }
+            found = true;
+            self.pending = ready;
+            let inferred = std::mem::take(&mut self.inferred);
+            let result = self.resolve();
+            (self.pending, self.inferred) = (waiting, inferred);
+            result?;
+            // What was found can tell what the others are about.
+            if self.pending.is_empty() { return Ok(true); }
         }
-        self.pending = ready;
-        let found = !self.pending.is_empty();
-        let inferred = std::mem::take(&mut self.inferred);
-        let result = self.resolve();
-        self.inferred = inferred;
-        self.pending = waiting;
-        result.map(|()| found)
     }
 
     // Whether the instance says what the other arguments of the class are. It

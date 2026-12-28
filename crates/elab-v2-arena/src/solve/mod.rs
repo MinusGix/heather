@@ -294,6 +294,8 @@ pub(crate) struct Equation {
     /// The kernel compares these sides anyway, so they only matter while they
     /// have holes.
     pub(crate) proof: bool,
+    /// Whether this waits for an instance that hasn't been found yet.
+    pub(crate) instance: bool,
     pub(crate) scope: Vec<ExprId>,
     pub(crate) lhs: ExprId,
     pub(crate) rhs: ExprId,
@@ -652,6 +654,8 @@ impl Arena {
     }
     /// How many equations wait for a hole.
     pub(crate) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
+    /// How many equations wait for something other than an unresolved instance.
+    pub(crate) fn open_other(&self) -> usize { self.waiting.iter().filter(|eq| eq.active && !eq.instance).count() }
     /// Whether every universe in a term is known.
     pub(crate) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
         if self.levels.finish().is_ok() { return Ok(true) }
