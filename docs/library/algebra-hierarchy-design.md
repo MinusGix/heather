@@ -2,7 +2,7 @@
 
 Status: agreed and built, 2026-12-22, and split into parts on 2026-12-23. The classes
 are in `lib/std/algebra/ring.hthr`, `order.hthr`, `ordered_ring.hthr` and `field.hthr`, and `Rat` and
-`Int` are instances (`std::num::rat::field`, `std::num::int::ring`). The older classes over
+`Int` are instances (`std::num::rat::field`, `std::num::int`). The older classes over
 `RingOps` are gone. Work: `issues/one-algebra-hierarchy.md`.
 
 ## The question

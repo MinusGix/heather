@@ -2,7 +2,6 @@
 import std::algebra::ring::sums;
 import std::num::operators;
 import std::num::int;
-import std::num::int::ring;
 import std::num;
 import std::core;
 

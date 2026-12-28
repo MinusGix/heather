@@ -5,7 +5,7 @@ import std::core;
 import std::data::bitvec::ring;
 import std::data::list::equal;
 import std::data::list::forall2;
-import std::num::int::ring;
+import std::num::int;
 import std::tactic::ground;
 
 // The order of `B` by a number, name or other value that tells its elements

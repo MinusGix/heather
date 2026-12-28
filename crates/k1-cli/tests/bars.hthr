@@ -4,7 +4,7 @@ import std::data;
 // With it ℕ has an order, and no 0 in that.
 import std::finite::compare;
 import std::num;
-import std::num::int::ring;
+import std::num::int;
 import std::tactic::ground;
 
 theorem equation(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥): f(k, p) = f(k, q) { Refl() }

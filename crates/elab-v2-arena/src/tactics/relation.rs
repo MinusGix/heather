@@ -19,7 +19,7 @@ const HOME: &str = "std::tactic::arith::ring";
 const NAT: &str = "std::num::nat";
 /// Where the names that `ring` uses are declared. A proof doesn't have to
 /// import them, or to have them mean the same thing.
-const HOMES: [&str; 4] = [HOME, "std::data::list::core", "std::num::int", NAT];
+const HOMES: [&str; 4] = [HOME, "std::data::list::core", "std::num::int::core", NAT];
 /// The class of the rings that `ring` works for.
 const CLASS: (&str, &str) = ("std::algebra::ring::classes", "CommRing");
 const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::reads_unknown", "RingExpr::same_of_norm", "RingExpr::same_with",
@@ -73,7 +73,7 @@ impl crate::Module {
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
             .chain([CLASS, OF_INT].map(|(home, name)| format!("{home}::{name}")))
-            .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
+            .chain(["std::data::list::core::List", "std::num::int::core::Int"].map(str::to_owned))
     }
 }
 

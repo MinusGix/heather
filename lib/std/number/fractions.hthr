@@ -2,7 +2,7 @@
 // same number, written as short as possible.
 export import std::num::rat::field;
 import self::coprime;
-import std::num::int::ring;
+import std::num::int;
 import std::core;
 
 // Both sides divided by `g`.

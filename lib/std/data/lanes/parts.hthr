@@ -13,6 +13,7 @@ import self::core;
 import self::count;
 import self::fold;
 import self::rounds;
+import self::rounds::{ earlier };
 import self::write;
 
 namespace Lanes {

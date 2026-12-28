@@ -1,0 +1,474 @@
+// Signed integers: representation, core arithmetic, and the twelve commutative-ring axioms.
+// Kept below `std::algebra` so `std::algebra::ring::integers` and `std::tactic::arith::ring`
+// can use `Int` without an import cycle.
+import std::num::nat;
+import std::num::operators;
+import std::core::bool;
+import std::core::condition;
+import std::core::equality;
+import std::core::relation::laws;
+
+inductive Int as ℤ {
+    OfNat(n: ℕ),
+    NegSucc(n: ℕ),
+}
+
+generate decidable_eq(Int);
+
+fn Int::neg_of_nat(n: ℕ) → Int {
+    match n {
+        0 => OfNat(0),
+        k + 1 => NegSucc(k),
+    }
+}
+
+fn Int::neg(a: Int) → Int {
+    match a {
+        OfNat(n) => Int::neg_of_nat(n),
+        NegSucc(k) => OfNat(Succ(k)),
+    }
+}
+
+fn Int::to_nat(a: Int) → ℕ {
+    match a {
+        OfNat(n) => n,
+        NegSucc(_) => 0,
+    }
+}
+
+fn Int::pos_part(a: Int) → ℕ { a.to_nat() }
+
+fn Int::neg_part(a: Int) → ℕ {
+    match a {
+        OfNat(_) => 0,
+        NegSucc(k) => Succ(k),
+    }
+}
+
+fn Int::nat_abs(a: Int) → ℕ {
+    match a {
+        OfNat(n) => n,
+        NegSucc(k) => Succ(k),
+    }
+}
+
+fn Int::abs(a: Int) → Int { OfNat(a.nat_abs()) }
+
+fn Int::of_sign(b: Bool, n: ℕ) → Int { select(b, Int::neg_of_nat(n), OfNat(n)) }
+
+fn Int::succ(a: Int) → Int {
+    match a {
+        OfNat(n) => OfNat(Succ(n)),
+        NegSucc(k) => Int::neg_of_nat(k),
+    }
+}
+
+fn Int::pred(a: Int) → Int {
+    match a {
+        OfNat(n) => match n {
+            0 => NegSucc(0),
+            k + 1 => OfNat(k),
+        },
+        NegSucc(k) => NegSucc(Succ(k)),
+    }
+}
+
+fn Int::sub_nat_nat(m, n: ℕ) → Int {
+    match m generalizing (n) {
+        0 => Int::neg_of_nat(n),
+        k + 1 with (ih) => match n {
+            0 => OfNat(Succ(k)),
+            l + 1 => ih(l),
+        },
+    }
+}
+
+fn Int::add(a, b: Int) → Int {
+    match a {
+        OfNat(m) => match b {
+            OfNat(n) => OfNat(m + n),
+            NegSucc(n) => Int::sub_nat_nat(m, Succ(n)),
+        },
+        NegSucc(m) => match b {
+            OfNat(n) => Int::sub_nat_nat(n, Succ(m)),
+            NegSucc(n) => NegSucc(Succ(m + n)),
+        },
+    }
+}
+
+fn Int::sub(a, b: Int) → Int { Int::add(a, Int::neg(b)) }
+
+fn Int::mul(a, b: Int) → Int {
+    match a {
+        OfNat(m) => match b {
+            OfNat(n) => OfNat(m * n),
+            NegSucc(n) => Int::neg_of_nat(m * Succ(n)),
+        },
+        NegSucc(m) => match b {
+            OfNat(n) => Int::neg_of_nat(Succ(m) * n),
+            NegSucc(n) => OfNat(Succ(m) * Succ(n)),
+        },
+    }
+}
+
+instance Operator::Add<Int> { add := Int::add }
+
+instance Operator::Sub<Int> { sub := Int::sub }
+
+instance Operator::Mul<Int> { mul := Int::mul }
+
+instance Operator::Neg<Int> { neg := Int::neg }
+
+theorem cong_of(f: ℕ → Int, a, b: ℕ, h: a = b): f(a) = f(b) { by rw(h) }
+
+theorem cong_ofnat(a, b: ℕ, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
+
+theorem cong_negsucc(a, b: ℕ, h: a = b): NegSucc(a) = NegSucc(b) { by rw(h) }
+
+theorem Int::of_nat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { map_eq(Int::to_nat, OfNat(m), OfNat(n), h) }
+
+namespace Int {
+    theorem neg_neg_of_nat(n: ℕ): -Int::neg_of_nat(n) = OfNat(n) {
+        match n {
+            0 => Refl(),
+            _ + 1 => Refl(),
+        }
+    }
+
+    theorem pred_neg_of_nat(n: ℕ): Int::neg_of_nat(n).pred() = NegSucc(n) {
+        match n {
+            0 => Refl(),
+            _ + 1 => Refl(),
+        }
+    }
+
+    theorem pred_succ(a: Int): a.succ().pred() = a {
+        match a {
+            OfNat(_) => Refl(),
+            NegSucc(k) => pred_neg_of_nat(k),
+        }
+    }
+
+    theorem succ_pred(a: Int): a.pred().succ() = a {
+        match a {
+            OfNat(n) => match n {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem sub_nat_nat_zero(m: ℕ): Int::sub_nat_nat(m, 0) = OfNat(m) {
+        match m {
+            0 => Refl(),
+            _ + 1 => Refl(),
+        }
+    }
+
+    theorem sub_nat_nat_self(n: ℕ): Int::sub_nat_nat(n, n) = OfNat(0) {
+        match n {
+            0 => Refl(),
+            _ + 1 with (ih) => ih,
+        }
+    }
+
+    theorem add_comm(a, b: Int): a + b = b + a {
+        match a {
+            OfNat(m) => match b {
+                OfNat(n) => cong_ofnat(m + n, n + m, std::num::nat::add_comm(m, n)),
+                NegSucc(_) => Refl(),
+            },
+            NegSucc(m) => match b {
+                OfNat(_) => Refl(),
+                NegSucc(n) =>
+                    cong_negsucc(Succ(m + n), Succ(n + m), cong_fn(λ (v: ℕ) => Succ(v), std::num::nat::add_comm(m, n))),
+            },
+        }
+    }
+
+    theorem add_neg(a: Int): a + -a = OfNat(0) {
+        match a {
+            OfNat(m) => match m {
+                0 => Refl(),
+                k + 1 => sub_nat_nat_self(Succ(k)),
+            },
+            NegSucc(m) => sub_nat_nat_self(Succ(m)),
+        }
+    }
+
+    theorem neg_add_self(a: Int): -a + a = OfNat(0) { add_comm(-a, a).trans(add_neg(a)) }
+
+    theorem add_zero(a: Int): a + OfNat(0) = a {
+        match a {
+            OfNat(n) => cong_ofnat(n + 0, n, by omega),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem zero_add(a: Int): OfNat(0) + a = a {
+        match a {
+            OfNat(n) => cong_ofnat(0 + n, n, add_left_zero(n)),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem succ_sub_nat_nat(m, n: ℕ): Int::sub_nat_nat(m, Succ(n)).succ() = Int::sub_nat_nat(m, n) {
+        match m generalizing (n) {
+            0 => Refl(),
+            k + 1 with (ih) => match n {
+                0 => cong_fn(Int::succ, sub_nat_nat_zero(k)),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    theorem add_succ(a, b: Int): a + b.succ() = (a + b).succ() {
+        match a {
+            OfNat(m) => match b {
+                OfNat(n) => cong_ofnat(m + Succ(n), Succ(m + n), by omega),
+                NegSucc(n) => match n {
+                    0 => add_zero(OfNat(m)).trans(succ_sub_nat_nat(m, 0).trans(sub_nat_nat_zero(m)).symm),
+                    k + 1 => succ_sub_nat_nat(m, Succ(k)).symm,
+                },
+            },
+            NegSucc(m) => match b {
+                OfNat(n) => succ_sub_nat_nat(n, m).symm,
+                NegSucc(n) => match n {
+                    0 => add_zero(NegSucc(m)).trans(cong_negsucc(m, m + 0, by omega)),
+                    k + 1 => cong_negsucc(Succ(m + k), m + Succ(k), by omega),
+                },
+            },
+        }
+    }
+
+    theorem add_pred(a, b: Int): a + b.pred() = (a + b).pred() {
+        pred_succ(a + b.pred()).symm.trans(cong_fn(Int::pred, add_succ(a, b.pred()).symm.trans(cong_fn(Int::add(a), succ_pred(b)))))
+    }
+
+    theorem succ_add(a, b: Int): a.succ() + b = (a + b).succ() {
+        add_comm(a.succ(), b).trans(add_succ(b, a).trans(cong_fn(Int::succ, add_comm(b, a))))
+    }
+
+    theorem add_one(a: Int): a + OfNat(1) = a.succ() { add_succ(a, OfNat(0)).trans(cong_fn(Int::succ, add_zero(a))) }
+
+    theorem ofnat_part(P: Int → Sort, z: P(OfNat(0)), up: (k: ℕ) → P(OfNat(k)) → P(OfNat(Succ(k))), n: ℕ): P(OfNat(n)) {
+        match n {
+            0 => z,
+            k + 1 with (ih) => up(k, ih),
+        }
+    }
+
+    theorem negsucc_part(
+        P: Int → Sort,
+        d: P(NegSucc(0)),
+        dn: (k: ℕ) → P(NegSucc(k)) → P(NegSucc(Succ(k))),
+        n: ℕ,
+    ): P(NegSucc(n)) {
+        match n {
+            0 => d,
+            k + 1 with (ih) => dn(k, ih),
+        }
+    }
+
+    theorem ind(
+        P: Int → Sort,
+        z: P(OfNat(0)),
+        up: (k: ℕ) → P(OfNat(k)) → P(OfNat(Succ(k))),
+        d: P(NegSucc(0)),
+        dn: (k: ℕ) → P(NegSucc(k)) → P(NegSucc(Succ(k))),
+        a: Int,
+    ): P(a) {
+        match a {
+            OfNat(n) => ofnat_part(P, z, up, n),
+            NegSucc(k) => negsucc_part(P, d, dn, k),
+        }
+    }
+
+    fn Associates(a, b, c: Int) → Sort { (a + b) + c = a + (b + c) }
+
+    theorem assoc_step(
+        a, b, c: Int,
+        h: Associates(a, b, c),
+        op: Int → Int,
+        step: ∀ x, y: Int, x + op(y) = op(x + y),
+    ): Associates(a, b, op(c)) {
+        step(a + b, c).trans(cong_fn(op, h).trans(step(a, b + c).symm.trans(cong_fn(Int::add(a), step(b, c).symm))))
+    }
+
+    theorem assoc_base(a, b: Int): Associates(a, b, OfNat(0)) {
+        add_zero(a + b).trans(cong_fn(Int::add(a), add_zero(b)).symm)
+    }
+
+    theorem add_assoc(a, b, c: Int): (a + b) + c = a + (b + c) {
+        ind(Associates(a, b), assoc_base(a, b), λ (k: ℕ, h: Associates(a, b, OfNat(k))) => assoc_step(a, b, OfNat(k), h, Int::succ, add_succ), assoc_step(a, b, OfNat(0), assoc_base(a, b), Int::pred, add_pred), λ (k: ℕ, h: Associates(a, b, NegSucc(k))) => assoc_step(a, b, NegSucc(k), h, Int::pred, add_pred), c)
+    }
+
+    theorem add_neg_cancel_r(x, y: Int): (x + y) + -y = x {
+        add_assoc(x, y, -y).trans(cong_fn(Int::add(x), add_neg(y)).trans(add_zero(x)))
+    }
+
+    theorem add_neg_cancel_l(x, y: Int): (x + -y) + y = x {
+        add_assoc(x, -y, y).trans(cong_fn(Int::add(x), neg_add_self(y)).trans(add_zero(x)))
+    }
+
+    theorem add_left_comm(a, b, c: Int): a + (b + c) = b + (a + c) {
+        add_assoc(a, b, c).symm.trans(cong_fn(λ (x: Int) => x + c, add_comm(a, b)).trans(add_assoc(b, a, c)))
+    }
+
+    theorem add_shuffle(a, b, c, d: Int): (a + b) + (c + d) = (a + c) + (b + d) {
+        add_assoc(a, b, c + d).trans(cong_fn(Int::add(a), add_left_comm(b, c, d)).trans(add_assoc(a, c, b + d).symm))
+    }
+
+    theorem neg_unique(x, y: Int, h: x + y = OfNat(0)): y = -x {
+        add_neg_cancel_r(y, x).symm.trans(cong_fn(λ (a: Int) => a + -x, add_comm(y, x).trans(h)).trans(zero_add(-x)))
+    }
+
+    theorem neg_add(a, b: Int): -(a + b) = -a + -b {
+        have zero: (a + b) + (-a + -b) = OfNat(0) := { rw(add_shuffle(a, b, -a, -b), add_neg(a), add_neg(b)); Refl() };
+        neg_unique(a + b, -a + -b, zero).symm
+    }
+
+    theorem zero_mul(a: Int): OfNat(0) * a = OfNat(0) {
+        match a {
+            OfNat(_) => Refl(),
+            NegSucc(_) => Refl(),
+        }
+    }
+
+    theorem mul_comm(a, b: Int): a * b = b * a {
+        match a {
+            OfNat(m) => match b {
+                OfNat(n) => cong_ofnat(m * n, n * m, std::num::nat::mul_comm(m, n)),
+                NegSucc(n) => cong_of(Int::neg_of_nat, m * Succ(n), Succ(n) * m, std::num::nat::mul_comm(m, Succ(n))),
+            },
+            NegSucc(m) => match b {
+                OfNat(n) => cong_of(Int::neg_of_nat, Succ(m) * n, n * Succ(m), std::num::nat::mul_comm(Succ(m), n)),
+                NegSucc(n) =>
+                    cong_ofnat(Succ(m) * Succ(n), Succ(n) * Succ(m), std::num::nat::mul_comm(Succ(m), Succ(n))),
+            },
+        }
+    }
+
+    theorem mul_zero(a: Int): a * OfNat(0) = OfNat(0) { mul_comm(a, OfNat(0)).trans(zero_mul(a)) }
+
+    theorem times_one(n: ℕ): n * 1 = n { std::num::nat::mul_comm(n, 1).trans(mul_left_one(n)) }
+
+    theorem mul_one(a: Int): a * OfNat(1) = a {
+        match a {
+            OfNat(n) => cong_ofnat(n * 1, n, times_one(n)),
+            NegSucc(k) => cong_of(Int::neg_of_nat, Succ(k) * 1, Succ(k), times_one(Succ(k))),
+        }
+    }
+
+    theorem one_mul(a: Int): OfNat(1) * a = a { mul_comm(OfNat(1), a).trans(mul_one(a)) }
+
+    theorem mul_neg_r(a, b: Int): a * -b = -(a * b) {
+        match b {
+            OfNat(n) => match n {
+                0 => mul_zero(a).trans(cong_fn(Int::neg, mul_zero(a)).symm),
+                k + 1 => match a {
+                    OfNat(_) => Refl(),
+                    NegSucc(m) => neg_neg_of_nat(Succ(m) * Succ(k)).symm,
+                },
+            },
+            NegSucc(k) => match a {
+                OfNat(m) => neg_neg_of_nat(m * Succ(k)).symm,
+                NegSucc(_) => Refl(),
+            },
+        }
+    }
+
+    theorem mul_neg_l(a, b: Int): -a * b = -(a * b) {
+        mul_comm(-a, b).trans(mul_neg_r(b, a).trans(cong_fn(Int::neg, mul_comm(b, a))))
+    }
+
+    fn MulAssoc(a, b, c: Int) → Sort { (a * b) * c = a * (b * c) }
+
+    theorem assoc_neg_left(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(-a, b, c) {
+        cong_fn(λ (x: Int) => x * c, mul_neg_l(a, b)).trans(mul_neg_l(a * b, c).trans(cong_fn(Int::neg, h).trans(mul_neg_l(a, b * c).symm)))
+    }
+
+    theorem assoc_neg_middle(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(a, -b, c) {
+        cong_fn(λ (x: Int) => x * c, mul_neg_r(a, b)).trans(mul_neg_l(a * b, c).trans(cong_fn(Int::neg, h).trans(mul_neg_r(a, b * c).symm.trans(cong_fn(Int::mul(a), mul_neg_l(b, c).symm)))))
+    }
+
+    theorem assoc_neg_right(a, b, c: Int, h: MulAssoc(a, b, c)): MulAssoc(a, b, -c) {
+        mul_neg_r(a * b, c).trans(cong_fn(Int::neg, h).trans(mul_neg_r(a, b * c).symm.trans(cong_fn(Int::mul(a), mul_neg_r(b, c).symm))))
+    }
+
+    theorem assoc_unsigned(m, n, k: ℕ): MulAssoc(OfNat(m), OfNat(n), OfNat(k)) {
+        cong_ofnat((m * n) * k, m * (n * k), std::num::nat::mul_assoc(m, n, k))
+    }
+
+    theorem assoc_pair(m, n: ℕ, c: Int): MulAssoc(OfNat(m), OfNat(n), c) {
+        match c {
+            OfNat(k) => assoc_unsigned(m, n, k),
+            NegSucc(k) => assoc_neg_right(OfNat(m), OfNat(n), OfNat(Succ(k)), assoc_unsigned(m, n, Succ(k))),
+        }
+    }
+
+    theorem assoc_single(m: ℕ, b, c: Int): MulAssoc(OfNat(m), b, c) {
+        match b {
+            OfNat(n) => assoc_pair(m, n, c),
+            NegSucc(n) => assoc_neg_middle(OfNat(m), OfNat(Succ(n)), c, assoc_pair(m, Succ(n), c)),
+        }
+    }
+
+    theorem mul_assoc(a, b, c: Int): (a * b) * c = a * (b * c) {
+        match a {
+            OfNat(m) => assoc_single(m, b, c),
+            NegSucc(m) => assoc_neg_left(OfNat(Succ(m)), b, c, assoc_single(Succ(m), b, c)),
+        }
+    }
+
+    theorem mul_ofnat_step(m, n: ℕ): OfNat(m) * OfNat(Succ(n)) = OfNat(m) * OfNat(n) + OfNat(m) {
+        cong_ofnat(m * Succ(n), m * n + m, std::num::nat::mul_succ(m, n).trans(std::num::nat::add_comm(m, m * n)))
+    }
+
+    theorem mul_ofnat_succ(a: Int, n: ℕ): a * OfNat(Succ(n)) = a * OfNat(n) + a {
+        match a {
+            OfNat(m) => mul_ofnat_step(m, n),
+            NegSucc(m) =>
+                cong_fn(Int::neg, mul_ofnat_step(Succ(m), n)).trans(neg_add(OfNat(Succ(m) * n), OfNat(Succ(m)))),
+        }
+    }
+
+    theorem mul_succ(a, x: Int): a * x.succ() = a * x + a {
+        match x {
+            OfNat(n) => mul_ofnat_succ(a, n),
+            NegSucc(n) =>
+                mul_neg_r(a, OfNat(n)).trans(cong_fn(λ (v: Int) => v + a, mul_neg_r(a, OfNat(Succ(n))).trans(cong_fn(Int::neg, mul_ofnat_succ(a, n)).trans(neg_add(a * OfNat(n), a)))).trans(add_neg_cancel_l(-(a * OfNat(n)), a)).symm),
+        }
+    }
+
+    theorem mul_pred(a, x: Int): a * x.pred() = a * x + -a {
+        add_neg_cancel_r(a * x.pred(), a).symm.trans(cong_fn(λ (v: Int) => v + -a, mul_succ(a, x.pred()).symm.trans(cong_fn(Int::mul(a), succ_pred(x)))))
+    }
+
+    fn Distributes(a, b, c: Int) → Sort { a * (b + c) = a * b + a * c }
+
+    theorem distribute_step(
+        a, b, c: Int,
+        h: Distributes(a, b, c),
+        op: Int → Int, v: Int,
+        plus: (y: Int) → (z: Int) → y + op(z) = op(y + z),
+        times: (z: Int) → a * op(z) = a * z + v,
+    ): Distributes(a, b, op(c)) {
+        cong_fn(Int::mul(a), plus(b, c)).trans(times(b + c).trans(cong_fn(λ (w: Int) => w + v, h).trans(add_assoc(a * b, a * c, v).trans(cong_fn(Int::add(a * b), times(c).symm)))))
+    }
+
+    theorem distribute_base(a, b: Int): Distributes(a, b, OfNat(0)) {
+        cong_fn(Int::mul(a), add_zero(b)).trans(cong_fn(Int::add(a * b), mul_zero(a)).trans(add_zero(a * b)).symm)
+    }
+
+    theorem mul_add(a, b, c: Int): a * (b + c) = a * b + a * c {
+        ind(Distributes(a, b), distribute_base(a, b), λ (k: ℕ, h: Distributes(a, b, OfNat(k))) => distribute_step(a, b, OfNat(k), h, Int::succ, a, add_succ, mul_succ(a)), distribute_step(a, b, OfNat(0), distribute_base(a, b), Int::pred, -a, add_pred, mul_pred(a)), λ (k: ℕ, h: Distributes(a, b, NegSucc(k))) => distribute_step(a, b, NegSucc(k), h, Int::pred, -a, add_pred, mul_pred(a)), c)
+    }
+
+    theorem add_mul(a, b, c: Int): (a + b) * c = a * c + b * c {
+        have swap: (a + b) * c = c * a + c * b := mul_comm(a + b, c).trans(mul_add(c, a, b));
+        rw(mul_comm(c, a), mul_comm(c, b)) in swap;
+        swap
+    }
+}

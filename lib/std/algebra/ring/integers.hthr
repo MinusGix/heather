@@ -3,7 +3,7 @@
 // `by ring` computes with whole numbers and rests on this, so the proofs here
 // are by hand.
 export import self::classes;
-import std::num::int;
+import std::num::int::core;
 
 namespace Semiring<K: Semiring> {
     // What the numeral `n` means: `0` and `1` are the `0` and `1` of the ring.
@@ -133,7 +133,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_neg(z: Int): K.of_int(int_neg(z)) ≈ -K.of_int(z) {
+    theorem of_int_neg(z: Int): K.of_int(-z) ≈ -K.of_int(z) {
         match z {
             OfNat(n) => K.trans(K.of_int_neg_nat(n), K.neg_congr(K.symm(K.count_eq(n)))),
             NegSucc(n) => K.symm(K.neg_neg(K.count(Succ(n)))),
@@ -169,7 +169,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_add(x, y: Int): K.of_int(iadd(x, y)) ≈ K.of_int(x) + K.of_int(y) {
+    theorem of_int_add(x, y: Int): K.of_int(x + y) ≈ K.of_int(x) + K.of_int(y) {
         match x {
             OfNat(m) => match y {
                 OfNat(n) => calc {
@@ -216,7 +216,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_mul(x, y: Int): K.of_int(imul(x, y)) ≈ K.of_int(x) * K.of_int(y) {
+    theorem of_int_mul(x, y: Int): K.of_int(x * y) ≈ K.of_int(x) * K.of_int(y) {
         match x {
             OfNat(m) => match y {
                 OfNat(n) => K.count_mul(m, n),

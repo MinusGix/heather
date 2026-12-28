@@ -3,7 +3,7 @@
 // `ring` proves equations of whole numbers from others, which it can't do for natural
 // ones. So a fact about natural numbers is often easiest to see here: `OfNat(n)` is
 // `n` as a whole number. For `0 < n`, `a % n` is from `0` up to `n - 1`.
-export import std::num::int::ring;
+export import std::num::int;
 export import self::divides;
 export import std::algebra::ring::naturals;
 

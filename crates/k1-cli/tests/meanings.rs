@@ -459,6 +459,6 @@ fn no_two_declarations_have_one_name() {
 #[test]
 fn a_need_with_two_answers_ends_the_search() {
     wrong_refusals("needs", "import std::algebra;\nimport std::num;\ntheorem any<K: CommRing>(n: Nat): n = n { Refl() }\n", &[
-        ("theorem t(n: Nat): n = n { any(n) }", ":4:28: error: two instances fit here, `Int::ordered_ring` from `std::num::int::ring` and `OrderedField::OrderedRing` from `std::algebra::field`, because nothing says yet which type is meant"),
+        ("theorem t(n: Nat): n = n { any(n) }", ":4:28: error: two instances fit here, `Int::ordered_ring` from `std::num::int` and `OrderedField::OrderedRing` from `std::algebra::field`, because nothing says yet which type is meant"),
     ]);
 }

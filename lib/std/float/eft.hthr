@@ -1,5 +1,5 @@
 import self::round::core;
-import std::num::int::ring;
+import std::num::int;
 
 // Directed bounds also give the sign of *any* faithful finite result.
 theorem below_mono(

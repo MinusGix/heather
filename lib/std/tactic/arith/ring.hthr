@@ -7,7 +7,7 @@
 // have one by computing both.
 import std::algebra::ring::integers;
 import std::data::list::core;
-import std::num::int;
+import std::num::int::core;
 import std::num::nat;
 
 inductive RingExpr {
@@ -178,7 +178,7 @@ namespace RingPoly {
     fn add_step(o: RingOrder, c: Int, m: RingMono, d: Int, n: RingMono, less, more, same: RingPoly) → RingPoly {
         match o {
             RLess => PTerm(c, m, less),
-            RSame => term(iadd(c, d), m, same),
+            RSame => term(c + d, m, same),
             RMore => PTerm(d, n, more),
         }
     }
@@ -207,7 +207,7 @@ namespace RingPoly {
     fn neg(p: RingPoly) → RingPoly {
         match p {
             PZero => PZero,
-            PTerm(c, m, _) with (ih) => PTerm(int_neg(c), m, ih),
+            PTerm(c, m, _) with (ih) => PTerm(-c, m, ih),
         }
     }
 
@@ -216,7 +216,7 @@ namespace RingPoly {
     fn scale(c: Int, m: RingMono, q: RingPoly) → RingPoly {
         match q {
             PZero => PZero,
-            PTerm(d, n, _) with (ih) => PTerm(imul(c, d), m.mul(n), ih),
+            PTerm(d, n, _) with (ih) => PTerm(c * d, m.mul(n), ih),
         }
     }
 
@@ -382,13 +382,13 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
     }
 
     theorem value_same(c, d: Int, m: RingMono, { p: RingPoly }, { u, v: K }, h: p.value(xs) ≈ u + v):
-        term(iadd(c, d), m, p).value(xs) ≈ (K.of_int(c) * m.value(xs) + u) + (K.of_int(d) * m.value(xs) + v)
+        term(c + d, m, p).value(xs) ≈ (K.of_int(c) * m.value(xs) + u) + (K.of_int(d) * m.value(xs) + v)
     {
         let a := K.of_int(c);
         let b := K.of_int(d);
         let w := m.value(xs);
         calc {
-            term(iadd(c, d), m, p).value(xs) ≈ K.of_int(iadd(c, d)) * w + p.value(xs) := value_term(iadd(c, d), m, p),
+            term(c + d, m, p).value(xs) ≈ K.of_int(c + d) * w + p.value(xs) := value_term(c + d, m, p),
             _ ≈ (a + b) * w + (u + v) := K.add_congr(K.mul_congr(K.of_int_add(c, d), K.refl(w)), h),
             _ ≈ (a * w + b * w) + (u + v) := K.add_congr(K.add_mul(a, b, w), K.refl(u + v)),
             _ ≈ (a * w + u) + (b * w + v) := K.add_add_comm(a * w, b * w, u, v),
@@ -442,7 +442,7 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
                 let a := K.of_int(c);
                 let w := m.value(xs);
                 calc {
-                    K.of_int(int_neg(c)) * w + r.neg().value(xs) ≈ -a * w + -r.value(xs) := K.add_congr(K.mul_congr(K.of_int_neg(c), K.refl(w)), ih),
+                    K.of_int(-c) * w + r.neg().value(xs) ≈ -a * w + -r.value(xs) := K.add_congr(K.mul_congr(K.of_int_neg(c), K.refl(w)), ih),
                     _ ≈ -(a * w) + -r.value(xs) := K.add_congr(K.neg_mul(a, w), K.refl(_)),
                     _ ≈ -(a * w + r.value(xs)) := K.symm(K.neg_add(a * w, r.value(xs))),
                 }
@@ -458,7 +458,7 @@ namespace RingPoly<K: CommRing>({ xs: List<K> }) {
             PZero => K.symm(K.mul_zero(x)),
             PTerm(d, n, r) with (ih) => {
                 let y := K.of_int(d) * n.value(xs);
-                have head: K.of_int(imul(c, d)) * m.mul(n).value(xs) ≈ x * y :=
+                have head: K.of_int(c * d) * m.mul(n).value(xs) ≈ x * y :=
                     K.trans(K.mul_congr(K.of_int_mul(c, d), RingMono::value_mul(m, n)), RingMono::mul_mul_comm(_, _, _, _));
                 K.trans(K.add_congr(head, ih), K.symm(K.mul_add(x, y, r.value(xs))))
             },
@@ -678,30 +678,30 @@ namespace NatExpr {
         CommRing {
             zero: OfNat(0),
             one: OfNat(1),
-            add: iadd,
-            neg: int_neg,
-            mul: imul,
+            add: Int::add,
+            neg: Int::neg,
+            mul: Int::mul,
             same: λ x y => x = y,
             refl: λ x => Refl(),
             symm: λ x y h => h.symm,
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat: OfNat,
             of_nat_zero: Refl(),
-            of_nat_succ: λ n => iadd_comm(OfNat(n), OfNat(1)),
+            of_nat_succ: λ n => Int::add_comm(OfNat(n), OfNat(1)),
             add_congr: λ x x2 y y2 h g => by rw(h, g),
-            add_assoc: iadd_assoc,
-            add_comm: iadd_comm,
-            zero_add: zero_add,
+            add_assoc: Int::add_assoc,
+            add_comm: Int::add_comm,
+            zero_add: Int::zero_add,
             mul_congr: λ x x2 y y2 h g => by rw(h, g),
-            mul_assoc: imul_assoc,
-            one_mul: one_mul,
-            mul_one: mul_one,
-            zero_mul: zero_mul,
-            mul_zero: imul_zero,
-            add_mul: iadd_mul_distr,
-            mul_add: imul_add_distr,
-            add_neg: add_neg,
-            mul_comm: imul_comm,
+            mul_assoc: Int::mul_assoc,
+            one_mul: Int::one_mul,
+            mul_one: Int::mul_one,
+            zero_mul: Int::zero_mul,
+            mul_zero: Int::mul_zero,
+            add_mul: Int::add_mul,
+            mul_add: Int::mul_add,
+            add_neg: Int::add_neg,
+            mul_comm: Int::mul_comm,
         }
     }
 
@@ -740,12 +740,12 @@ namespace NatExpr {
                 },
             },
             NAdd(a, b) with (ha, hb) => {
-                have parts: iadd(a.int_value(xs), b.int_value(xs)) = iadd(OfNat(a.value(xs)), OfNat(b.value(xs))) :=
+                have parts: a.int_value(xs) + b.int_value(xs) = OfNat(a.value(xs)) + OfNat(b.value(xs)) :=
                     by rw(ha, hb);
                 parts
             },
             NMul(a, b) with (ha, hb) => {
-                have parts: imul(a.int_value(xs), b.int_value(xs)) = imul(OfNat(a.value(xs)), OfNat(b.value(xs))) :=
+                have parts: a.int_value(xs) * b.int_value(xs) = OfNat(a.value(xs)) * OfNat(b.value(xs)) :=
                     by rw(ha, hb);
                 parts
             },
@@ -754,7 +754,7 @@ namespace NatExpr {
 
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<ℕ>, a, b: NatExpr, h: a.int_value(xs) = b.int_value(xs)): a.value(xs) = b.value(xs) {
-        ofnat_inj(_, _, value_to_int(a, xs).symm.trans(h.trans(value_to_int(b, xs))))
+        Int::of_nat_inj(_, _, value_to_int(a, xs).symm.trans(h.trans(value_to_int(b, xs))))
     }
 
     theorem int_of_same(xs: List<ℕ>, a, b: NatExpr, h: a.value(xs) = b.value(xs)): a.int_value(xs) = b.int_value(xs) {

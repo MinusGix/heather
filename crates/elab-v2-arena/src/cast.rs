@@ -67,7 +67,7 @@ impl Module {
     }
 
     /// The function behind `(↑n: Int)`, a constructor.
-    pub(super) fn whole_number(&self) -> Option<u32> { self.library("std::num::int", "OfNat") }
+    pub(super) fn whole_number(&self) -> Option<u32> { self.library("std::num::int::core", "OfNat") }
 
     fn casts(&self) -> Vec<(u32, Kind, Kind)> {
         let ids = self.notations.iter().filter(|n| n.0 == UP && self.knows(n.1)).map(|n| n.1);

@@ -107,7 +107,16 @@ impl Elab<'_, '_> {
         self.a.tick(depth)?;
         let goal = self.a.beta(goal)?;
         if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
-        if let Some((relation, ..)) = self.sides(goal)? && let Some(o) = self.order_of(relation)? { return Ok(Some(o)) }
+        if let Some((relation, ..)) = self.sides(goal)? {
+            if let Some(o) = self.order_of(relation)? { return Ok(Some(o)) }
+            // `std::num::rat::*` proves `Rat::Le`/`Rat::Lt` via `rat_linarith` before `Rat::field` exists;
+            // don't unfold them into `Int::Le`/`Int::Lt` where cross-multiplied terms aren't linear.
+            if let S::Global(id, _) = self.a.head_args(relation).0
+                && ["Rat::Le", "Rat::Lt"].iter().any(|name| self.module.known(name) == Some(id))
+            {
+                return Ok(None)
+            }
+        }
         if let Some((_, parts)) = self.both(goal) {
             for part in parts { if let Some(o) = self.goal_order(part, depth + 1)? { return Ok(Some(o)) } }
             return Ok(None)

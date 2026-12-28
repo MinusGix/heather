@@ -11,7 +11,7 @@ export import std::algebra::order;
 import std::core;
 import std::core::condition;
 import std::algebra::binomial;
-import std::num::int::ring;
+import std::num::int;
 
 class Compare<A: Order> {
     le_decide: Decidable<A>(<=),
