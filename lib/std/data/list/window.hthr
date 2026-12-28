@@ -153,3 +153,38 @@ theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + hig
         _ = xs.window(start + low, start + high) := cong_fn(xs.drop(start + low).take(), same),
     }
 }
+
+// # Checked slices
+
+// `size` items from `at_` on, or `None` if that reaches past the end of `xs`.
+fn List::slice<A>(xs: List<A>, at_, size: ℕ) → Option<List<A>> {
+    Option::bind(Option::guard(leb(at_ + size, xs.len())), λ _ => Some(xs.drop(at_).take(size)))
+}
+
+theorem List::slice_some<A>(
+    xs: List<A>, at_, size: ℕ, ys: List<A>,
+    h: xs.slice(at_, size) = Some(ys),
+): at_ + size <= xs.len() ∧ ys = xs.drop(at_).take(size) {
+    let g := Option::bind_guard_some(_, _, ys, h);
+    ⟨le_of_leb(at_ + size, xs.len(), g.left), Option::some_inj(_, _, g.right).symm⟩
+}
+
+theorem List::slice_len<A>(xs: List<A>, at_, size: ℕ, ys: List<A>, h: xs.slice(at_, size) = Some(ys)): ys.len() = size {
+    let s := List::slice_some(xs, at_, size, ys, h);
+    have rest: xs.drop(at_).len() = index_sub(xs.len(), at_) := len_drop(xs, at_);
+    have sub_eq := index_sub_is(xs.len(), at_);
+    rw(s.right);
+    len_take(xs.drop(at_), size, by omega)
+}
+
+theorem List::slice_middle<A>(before, mid, after: List<A>):
+    (before ++ mid ++ after).slice(before.len(), mid.len()) = Some(mid)
+{
+    let file := before ++ mid ++ after;
+    have fit: before.len() + mid.len() <= file.len() := by omega;
+    have inner: file.drop(before.len()).take(mid.len()) = mid := {
+        rw(window_drop_prefix(before, mid ++ after));
+        take_append_len(mid, after)
+    };
+    Option::bind_guard(leb(before.len() + mid.len(), file.len()), _, leb_true(_, _, fit)).trans(cong_fn(Some<List<A>>, inner))
+}

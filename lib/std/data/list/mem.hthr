@@ -240,4 +240,38 @@ namespace List {
             λ e m => d.no(a, a, any_false_iff.mp(e)(a, m), Refl()),
         )
     }
+
+    // True iff all elements of `xs` are pairwise distinct under `d`.
+    fn distinct_bit<A>(xs: List<A>, d: DecEq<A>) → Bool {
+        match xs {
+            [] => true,
+            [x, ..rest] with (ih) => ! rest.member(x, d) && ih,
+        }
+    }
+
+    theorem distinct_bit_reflects<A>(xs: List<A>, d: DecEq<A>): DataReflects<List::Distinct(xs)>(xs.distinct_bit(d)) {
+        match xs {
+            [] => DataReflects::mk(λ _ => Triv, λ e _ => impossible_tf(e)),
+            [x, ..rest] with (ih) => DataReflects::mk(
+                λ e => {
+                    let b := Bool::and_true_iff(_, _).mp(e);
+                    have not_mem: rest.member(x, d) = false := by ground(b.left);
+                    (
+                        λ y m eq => member_reflects(rest, x, d).no(not_mem, mem_move(y, x, rest, eq.symm, m)),
+                        ih.yes(b.right),
+                    )
+                },
+                λ e p => match m: rest.member(x, d) {
+                    true => {
+                        let mem := member_reflects(rest, x, d).yes(m);
+                        p.fst(x, mem)(Refl())
+                    },
+                    false => {
+                        have tail_false: rest.distinct_bit(d) = false := by ground(e, m);
+                        ih.no(tail_false, p.snd)
+                    },
+                },
+            ),
+        }
+    }
 }
