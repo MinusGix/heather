@@ -1,6 +1,6 @@
 ---
 title: Give the ring buffer, bit set, hash tables and indexed heap their storage back
-status: done
+status: closed
 labels: [library, data, native, lost-in-cutover]
 area: mathematics
 created: 2026-12-24
