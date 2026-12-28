@@ -87,6 +87,8 @@ pub(crate) struct Lifter {
     const_irr_memo: HashMap<(u32, bool), bool>,
     /// Memoized `beta_drop_dead` results across lifts in one declaration.
     clean_memo: HashMap<K, K>,
+    /// Whether any loop in this declaration lifted a non-irrelevant proof term.
+    had_non_irr_loop_lift: bool,
 }
 
 impl Lifter {
@@ -120,6 +122,7 @@ impl Lifter {
             irr_target_memo: HashMap::default(),
             const_irr_memo: HashMap::default(),
             clean_memo: HashMap::default(),
+            had_non_irr_loop_lift: false,
         })
     }
 
@@ -174,12 +177,19 @@ impl Lifter {
         &mut self,
         module: &Module,
         fn_name: &str,
-        body: K,
+        mut body: K,
         param_count: usize,
     ) -> Result<(K, Vec<(String, Decl)>)> {
-        self.begin(fn_name, true, false);
-        self.loop_entries.clear();
         let mut db = module.db.borrow_mut();
+        self.loop_entries.clear();
+        if self.had_non_irr_loop_lift && !self.cache.is_empty() {
+            // Tactics (such as `by omega`) that ran after a loop may have copied
+            // the unlifted loop term into their certificates; rewrite those copies
+            // via exact cache hits so they stay definitionally equal to the lifted loop.
+            self.begin("", false, true);
+            body = self.peel_outer_params(module, &mut db, body, param_count)?;
+        }
+        self.begin(fn_name, true, false);
         let out = self.peel_outer_params(module, &mut db, body, param_count)?;
         Ok((out, std::mem::take(&mut self.emitted)))
     }
@@ -509,7 +519,7 @@ impl Lifter {
                     let a2 = if is_type_domain(db, dom_a) {
                         self.walk_type(module, db, a)?
                     } else if (!self.create || irr_a || (!dep_a && !self.only_irrelevant))
-                        && is_proof_type(module, db, dom_a, 0)
+                        && is_proof_type(module, db, dom_a, 0, !self.in_loop)
                     {
                         self.try_lift_or_walk(module, db, a, dom_a, None, true, irr_a)?
                     } else {
@@ -525,7 +535,7 @@ impl Lifter {
                         if is_type_domain(db, ty_b) {
                             self.walk_type(module, db, b)?
                         } else if (!self.create || irr_b || !self.only_irrelevant)
-                            && is_proof_type(module, db, ty_b, 0)
+                            && is_proof_type(module, db, ty_b, 0, !self.in_loop)
                         {
                             self.try_lift_or_walk(module, db, b, ty_b, None, true, irr_b)?
                         } else {
@@ -606,7 +616,7 @@ impl Lifter {
                         let irr0 = is_irrelevant_type(db, dom_new);
                         let arg0_new = if is_type_domain(db, dom_new) {
                             self.walk_type(module, db, arg0)?
-                        } else if is_proof_type(module, db, dom_new, 0)
+                        } else if is_proof_type(module, db, dom_new, 0, false)
                             && (!self.create || irr0 || (!dep0 && !self.only_irrelevant))
                         {
                             self.try_lift_or_walk(module, db, arg0, dom_new, None, true, irr0)?
@@ -705,11 +715,22 @@ impl Lifter {
                 res
             } else {
                 let record_ctor = ctor_family.is_some_and(|f| f.eta && !f.co);
+                let class_ctor = ctor_family.is_some_and(|f| f.class);
                 let dep = depends_on(db, cod, 0);
                 let irrelevant = is_irrelevant_type(db, dom);
                 let is_prop = match raw_pos {
                     PropPos::Guaranteed => true,
-                    PropPos::Concrete => (record_ctor || self.in_loop) && is_proof_type(module, db, dom, 0),
+                    PropPos::Concrete => {
+                        if irrelevant && (record_ctor || self.in_loop) {
+                            true
+                        } else if class_ctor || self.in_loop {
+                            is_proof_type(module, db, dom, 0, false)
+                        } else if record_ctor {
+                            is_proof_type(module, db, dom, 0, true)
+                        } else {
+                            false
+                        }
+                    }
                     PropPos::TypeParam => false,
                 };
                 let can_lift = is_prop && (!self.create || irrelevant || (!dep && !self.only_irrelevant));
@@ -803,10 +824,14 @@ impl Lifter {
             arg = self.walk(module, db, arg)?;
             self.create = prev_create;
         }
-        if (!self.create || irrelevant_site || !self.only_irrelevant)
-            && let Some(call) = self.lift_proof(module, db, arg, dom, hint)?
-        {
-            return Ok(call);
+        if !self.create || irrelevant_site || !self.only_irrelevant {
+            let prev_emitted = self.emitted.len();
+            if let Some(call) = self.lift_proof(module, db, arg, dom, hint)? {
+                if self.in_loop && !irrelevant_site && self.emitted.len() > prev_emitted {
+                    self.had_non_irr_loop_lift = true;
+                }
+                return Ok(call);
+            }
         }
         if !self.create {
             let arg2 = self.walk(module, db, arg)?;
@@ -1146,12 +1171,19 @@ fn raw_prop_pos(db: &KDb, mut raw_dom: K, idx: usize, ctor_family: Option<&nomin
 
 /// Whether `ty` is a proposition whose inhabitants can be lifted into opaque
 /// theorems without changing computational behavior.
-fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize) -> bool {
+///
+/// When `only_prop_rel` is true (plain non-`class` data structs), only
+/// definitionally irrelevant types (`SEq`, `Squash`, `Unit`, `Empty`, `SEmpty`)
+/// and types headed by an explicit `prop` projection (such as `Category::eqv`
+/// or `HSetoid::rel`) qualify — preserving `Refl()` equality on plain data
+/// records carrying `Id` or `Nat::Le` invariants like `Growing`.
+fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize, only_prop_rel: bool) -> bool {
     if depth >= 16 { return false }
     let Some(node) = db.view(ty) else { return false };
     match node.tag {
-        Tag::Id | Tag::SEq | Tag::Empty | Tag::SEmpty | Tag::Unit | Tag::Squash => return true,
-        Tag::Pi => return is_proof_type(module, db, kids2(node)[1], depth + 1),
+        Tag::SEq | Tag::Empty | Tag::SEmpty | Tag::Unit | Tag::Squash => return true,
+        Tag::Id => return !only_prop_rel,
+        Tag::Pi => return is_proof_type(module, db, kids2(node)[1], depth + 1, only_prop_rel),
         _ => {}
     }
     let (head, args) = unwind_app(db, ty);
@@ -1174,24 +1206,30 @@ fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize) -> bool {
             let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return false };
             body = rebuilt;
         }
-        return is_proof_type(module, db, body, depth + 1);
+        return is_proof_type(module, db, body, depth + 1, only_prop_rel);
     }
     if hnode.tag != Tag::Const { return false }
     let cid = hnode.operands[0];
     if module.prop_projections.contains(&cid) { return true }
-    if module.operations().is_some_and(|ops| cid == ops[2] || cid == ops[3]) { return true }
+    if !only_prop_rel && module.operations().is_some_and(|ops| cid == ops[2] || cid == ops[3]) {
+        return true;
+    }
     if let Some(fam) = module.families.get(&cid) {
         // Only single-constructor non-recursive `eta` `prop struct`s (e.g. `And`, `Iff`),
         // never `prop inductive Or` (which carries computational branch info in `Decide`).
         if fam.prop && fam.eta && !fam.co && !fam.recursive() {
-            if args.is_empty() { return true }
+            if args.is_empty() { return !only_prop_rel }
             let Ok(mut fam_ty) = db.decl_type(cid) else { return false };
+            let mut saw_type_arg = false;
             for &arg in &args {
                 let Some(pnode) = db.view(fam_ty) else { break };
                 if pnode.tag != Tag::Pi { break }
                 let [dom, cod] = kids2(pnode);
-                if is_type_domain(db, dom) && !is_proof_type(module, db, arg, depth + 1) {
-                    return false;
+                if is_type_domain(db, dom) {
+                    saw_type_arg = true;
+                    if !is_proof_type(module, db, arg, depth + 1, only_prop_rel) {
+                        return false;
+                    }
                 }
                 let mut fuel = k::Fuel::new(1024);
                 fam_ty = match db.subst_metered(cod, arg, &mut fuel) {
@@ -1199,7 +1237,7 @@ fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize) -> bool {
                     Err(_) => return false,
                 };
             }
-            return true;
+            return !only_prop_rel || saw_type_arg;
         }
         return false;
     }
@@ -1221,7 +1259,7 @@ fn is_proof_type(module: &Module, db: &mut KDb, ty: K, depth: usize) -> bool {
             let Ok(rebuilt) = rebuild_app(db, body, &args[applied..]) else { return false };
             body = rebuilt;
         }
-        return is_proof_type(module, db, body, depth + 1);
+        return is_proof_type(module, db, body, depth + 1, only_prop_rel);
     }
     false
 }

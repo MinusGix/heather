@@ -2220,5 +2220,75 @@ fn proof_fields_and_loop_proofs_lift_to_theorems() {
     assert!(lb2.checked.is_empty(), "expected warm loop hit, checked: {:?}", lb2.checked);
 }
 
+#[test]
+fn proof_lifting_preserves_plain_data_refl_and_post_loop_omega() {
+    let c = Cache::new();
+    let src = "struct Carry {
+            val: Nat,
+            prop ok: val = val,
+        }
+        fn make_carry(n: Nat) -> Carry {
+            Carry {
+                val: Succ(n),
+                ok: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        struct PlainData {
+            val: Nat,
+            eq: val = val,
+        }
+        fn plain_a(n: Nat) -> PlainData {
+            PlainData {
+                val: Succ(n),
+                eq: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        fn plain_b(n: Nat) -> PlainData {
+            PlainData {
+                val: Succ(n),
+                eq: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        theorem plain_refl(n: Nat): plain_a(n) = plain_b(n) { Refl() }";
+    let b = build(&c.0, &[("data_lift", src)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    assert!(
+        b.modules["data_lift"].declarations().iter().any(|d| d.name == "make_carry#proof/ok"),
+        "value-valued `prop` field should lift to `make_carry#proof/ok`"
+    );
+    assert!(
+        !b.modules["data_lift"].declarations().iter().any(|d| d.name.starts_with("plain_a#proof/")),
+        "plain data struct `Id` field should not lift and break `Refl()`"
+    );
+
+    // Loop that lifts a non-irrelevant proof inside its step followed by `by omega`
+    // mentioning the loop result must stay definitionally consistent in K1.
+    let lc = Cache::new();
+    std_project(&lc, "client", "import std::core;");
+    let loop_omega = "import std::core;
+        struct Box { room: Nat, len: Nat }
+        axiom bump(v: Box, small: v.room < 100): Box;
+        fn after_loop_omega(n, k: Nat) -> Nat {
+            let mut v := Box { room: 4, len: 0 };
+            for i in n {
+                if small: v.room < 100 {
+                    v := bump(v, small);
+                }
+            }
+            if there: k < v.len {
+                have ok: k < v.len := by omega;
+                0
+            } else {
+                0
+            }
+        }";
+    let entry = lc.0.join("post_loop_omega.hthr");
+    fs::write(&entry, loop_omega).unwrap();
+    let lb = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    lb.verify_project_k1(10_000_000).unwrap();
+    lb.verify_project_arena(10_000_000).unwrap();
+}
+
 
 
