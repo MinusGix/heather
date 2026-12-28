@@ -530,7 +530,7 @@ namespace Found {
         let modest: Modest(w.state(u), w.m, how) := Modest(scale = Refl(), form = mem_zero(_), sib = k);
         let modest': Modest(w.state(u), w.m, same) :=
             Modest(scale = Refl(), form = std::num::nat::le_refl(_), sib = Yields::both(k, Basics::eq_of_beq(_, _)));
-        let exact: Exact(w.m, same) := (Refl(), mem_sib(sib, w.m.field(0, 3), k));
+        let exact: x86::Proofs::Encode::Address::Exact(w.m, same) := (Refl(), mem_sib(sib, w.m.field(0, 3), k));
         let ok: RmOk(w, false, w.size(), x, bs.length() - rest.length()) := RmOk(
             fits = Refl(),
             base = found.snd.snd.fst,
