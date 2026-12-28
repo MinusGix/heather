@@ -344,7 +344,7 @@ namespace Native {
                     ih(Succ(j), by omega, eq_subst_r(λ (a: Linear) => Linux::Addresses(s.given(), m, a, rest), Eq::trans(Linear::plus_plus(sp, 8 * j + 8, 8), map_eq(λ (n: ℕ) => sp + bv(n, 64), _, _, up)), h.snd));
                 (eq_subst_r(λ (n: ℕ) => 8 * n + 16 <= s.above, (by omega: Succ(j) + rest.length() = j + Succ(rest.length())), later.fst), λ i u there => match i {
                     0 =>
-                        eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: j = j + 0), eq_subst_r(λ (u: List<Byte>) => OnStack(m, sp, s.above, j, u), Option::some_inj(_, _, there), text_placed(p, m, j, t, at_, one.fst.is, one.snd))),
+                        eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: j = j + 0), eq_subst_r(λ (u: List<Byte>) => OnStack(m, sp, s.above, j, u), Option::some_inj(there), text_placed(p, m, j, t, at_, one.fst.is, one.snd))),
                     i + 1 =>
                         eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: Succ(j) + i = j + Succ(i)), later.snd(i, u, there)),
                 })

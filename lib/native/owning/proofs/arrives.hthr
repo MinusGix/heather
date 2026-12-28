@@ -281,7 +281,7 @@ namespace Native::Owning::Outline {
             → Places::at_or(all_good(us), Is::other)(i) = Is::good
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [_, .._] with (ih) => λ vs i v => match i {
                 0 => λ _ => Refl(),
                 i + 1 => ih(vs.snd, i, v),

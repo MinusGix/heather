@@ -54,7 +54,7 @@ namespace Native::Owning::InHeap {
         match keeps {
             [] => λ _ no => impossible_tf(no.symm),
             [k, ..keeps] with (ih) => match e: Places::has(ours, k) {
-                false => λ no _ => Option::none_ne_some(k, no.symm, _),
+                false => λ no _ => Option::none_ne_some(no.symm),
                 true => λ is in_ => match in_cons(k, keeps, v, in_) {
                     Inl(here) => { rw(here); e },
                     Inr(later) => ih(is, later),
@@ -184,10 +184,10 @@ namespace Native::Owning::InHeap {
         have ur := u.proof.right;
         match in_: Places::has(keeps, u.witness) {
             true => {
-                let eq := Option::some_inj(_, _, ur);
+                let eq := Option::some_inj(ur);
                 ({ rw(-eq); in_ }, { rw(-eq); u.proof.left })
             },
-            false => Option::none_ne_some(v, ur, _),
+            false => Option::none_ne_some(ur),
         }
     }
 

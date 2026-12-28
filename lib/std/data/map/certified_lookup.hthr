@@ -40,7 +40,7 @@ theorem select_sound<K, V>(
 ): (select_row(Valid, q, e, d, rest) = Some(v)) → Valid(q, v) {
     match d {
         Inl(h) =>
-            λ (ok: Some(e.value) = Some(v)) => J(λ (u: V, p: e.value = u) => Valid(q, u), J(λ (k: K, p: e.key = k) => Valid(k, e.value), e.valid, h.symm), Option::some_inj(e.value, v, ok)),
+            λ (ok: Some(e.value) = Some(v)) => J(λ (u: V, p: e.value = u) => Valid(q, u), J(λ (k: K, p: e.key = k) => Valid(k, e.value), e.valid, h.symm), Option::some_inj(ok)),
         Inr(n) => ih,
     }
 }
@@ -50,7 +50,7 @@ theorem lookup_sound<K, V>(
     v: V,
 ): (lookup(Valid, equal, q, entries) = Some(v)) → Valid(q, v) {
     match entries {
-        [] => λ (ok: None<V> = Some(v)) => Option::none_ne_some(v, ok, _),
+        [] => λ (ok: None<V> = Some(v)) => Option::none_ne_some(ok),
         [e, ..t] with (ih) => select_sound(Valid, q, e, equal(q, e.key), lookup(Valid, equal, q, t), v, ih),
     }
 }

@@ -240,7 +240,7 @@ theorem not_none<A>(xs: List<A>): Mem(None<A>, somes(xs)) → Empty {
     match xs {
         [] => λ (m: Empty) => m,
         [x, ..t] with (ih) => λ (m: None<A> = Some(x) ∨ Mem(None<A>, somes(t))) => match m {
-            Inl(h) => Option::none_ne_some(x, h, _),
+            Inl(h) => Option::none_ne_some(h),
             Inr(k) => ih(k),
         },
     }
@@ -260,7 +260,7 @@ theorem lower_mem<A>(a: A, xs: List<A>): Mem(Some(a), somes(xs)) → Mem(a, xs) 
     match xs {
         [] => λ (m: Empty) => m,
         [x, ..t] with (ih) => λ (m: Some(a) = Some(x) ∨ Mem(Some(a), somes(t))) => match m {
-            Inl(h) => Inl<(a = x), Mem(a, t)>(Option::some_inj(a, x, h)),
+            Inl(h) => Inl<(a = x), Mem(a, t)>(Option::some_inj(h)),
             Inr(k) => Inr<(a = x), Mem(a, t)>(ih(k)),
         },
     }

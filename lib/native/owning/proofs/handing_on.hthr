@@ -235,7 +235,7 @@ namespace Native::Owning::InHeap {
                     (
                         λ m => {
                             let u := g.named(_, mem_has(_, _, m));
-                            impossible_tf(u.proof.fst.symm.trans(cong_fn(Places::has(vs), Option::some_inj(_, _, u.proof.snd.symm.trans(mine))).trans(new_)))
+                            impossible_tf(u.proof.fst.symm.trans(cong_fn(Places::has(vs), Option::some_inj(u.proof.snd.symm.trans(mine))).trans(new_)))
                         },
                         g.apart,
                     ),
@@ -297,7 +297,7 @@ namespace Native::Owning::InHeap {
         begins: t.get(start) = Some(word_value(at_)),
     ): OnlyThere(wide, s.who, x, at_, slots) {
         let o := ours_is(s, x, wide, slots, is, mine, start, size, wide, placed);
-        carry(λ (at_: u64) => OnlyThere(wide, s.who, x, at_, slots), _, _, Value::inj(w64_, _, _, Option::some_inj(_, _, o.begins.symm.trans(begins))), o.once)
+        carry(λ (at_: u64) => OnlyThere(wide, s.who, x, at_, slots), _, _, Value::inj(w64_, _, _, Option::some_inj(o.begins.symm.trans(begins))), o.once)
     }
 
     theorem going_one<X>(
@@ -382,7 +382,7 @@ namespace Native::Owning::InHeap {
                 [x, ..xs] => λ v is => false_elim(cons_ne_nil(_, _, vals_split(is).is_)),
             },
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is distinct ours ns ok_ => {
                     let vs := once_in(us)(xs);
                     let b := used_once(u);

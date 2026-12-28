@@ -59,7 +59,7 @@ namespace Native::Optimize {
     }
 
     theorem same_types_once(us: List<Ty>, p: us = us): p = Refl() {
-        Option::some_inj(_, _, only_refl(same_all(same_ty), λ us => same_all_self(same_ty, same_ty_self, us), us, us, p).symm.trans(same_all_self(same_ty, same_ty_self, us)))
+        Option::some_inj(only_refl(same_all(same_ty), λ us => same_all_self(same_ty, same_ty_self, us), us, us, p).symm.trans(same_all_self(same_ty, same_ty_self, us)))
     }
 
     theorem carried_same(us: List<Ty>, p: us = us, v: Vals(us)): carry(Vals, us, us, p, v) = v {

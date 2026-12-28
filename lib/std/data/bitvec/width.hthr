@@ -737,13 +737,13 @@ namespace ByWidth {
         }) ↔ o = Some(x)
     {
         match o {
-            None => ⟨λ h => match h {}, λ e => Option::none_ne_some(x, e, False)⟩,
+            None => ⟨λ h => match h {}, λ e => Option::none_ne_some(e)⟩,
             Some(v) => ⟨
                 λ h => match h {
                     Inl(e) => by rw(e),
                     Inr(no) => match no {},
                 },
-                λ e => Inl(Option::some_inj(v, x, e).symm),
+                λ e => Inl(Option::some_inj(e).symm),
             ⟩,
         }
     }

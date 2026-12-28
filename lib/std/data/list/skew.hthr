@@ -425,17 +425,17 @@ namespace SkewSpine {
 
     theorem valid_tail<A>(s, r: SkewSpine<A>, ok: s.valid(), eq: s.tail() = Some(r)): r.valid() {
         match s generalizing (ok, eq) {
-            nil => Option::none_ne_some(r, eq, _),
+            nil => Option::none_ne_some(eq),
             cons(w, t, rest) => {
                 have parts := Bool::and_true_split(_, _, ok);
                 match t {
                     leaf(_) => {
-                        have sr: rest = r := Option::some_inj(rest, r, eq);
+                        have sr: rest = r := Option::some_inj(eq);
                         rw(-sr);
                         parts.right
                     },
                     node(_, half, l, r0) => {
-                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(_, r, eq);
+                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(eq);
                         have tp := Bool::and_true_split(_, _, parts.left);
                         have th := Bool::and_true_split(_, _, tp.left);
                         rw(-sr);
@@ -448,18 +448,18 @@ namespace SkewSpine {
 
     theorem len_tail<A>(s, r: SkewSpine<A>, ok: s.valid(), eq: s.tail() = Some(r)): r.len() + 1 = s.len() {
         match s generalizing (ok, eq) {
-            nil => Option::none_ne_some(r, eq, _),
+            nil => Option::none_ne_some(eq),
             cons(w, t, rest) => {
                 have parts := Bool::and_true_split(_, _, ok);
                 match t {
                     leaf(_) => {
-                        have sr: rest = r := Option::some_inj(rest, r, eq);
+                        have sr: rest = r := Option::some_inj(eq);
                         have w1: w = 1 := by ground(SkewTree::valid, parts.left);
                         rw(-sr, w1);
                         by omega
                     },
                     node(_, half, l, r0) => {
-                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(_, r, eq);
+                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(eq);
                         have tp := Bool::and_true_split(_, _, parts.left);
                         have th := Bool::and_true_split(_, _, tp.left);
                         have wh: w = 1 + half + half := by ground(th.left);
@@ -711,9 +711,9 @@ namespace SkewList {
         } := { rw(-tail_eq(s), h); Refl() };
         rw(len_eq(r), len_eq(s));
         match s.to_list() generalizing (hlist) {
-            [] => Option::none_ne_some(r.to_list(), hlist.symm, _),
+            [] => Option::none_ne_some(hlist.symm),
             [_, ..rest] => {
-                have eq: r.to_list() = rest := Option::some_inj(_, _, hlist);
+                have eq: r.to_list() = rest := Option::some_inj(hlist);
                 rw(eq);
                 by omega
             },
@@ -733,9 +733,9 @@ namespace SkewList {
             [x, ..rest] => {
                 rw(pop, hhead);
                 match s.tail() {
-                    None => Option::none_ne_some(rest, htail, _),
+                    None => Option::none_ne_some(htail),
                     Some(t) => {
-                        have teq: t.to_list() = rest := Option::some_inj(_, _, htail);
+                        have teq: t.to_list() = rest := Option::some_inj(htail);
                         cong_fn(λ r => Some((x, r)), teq)
                     },
                 }

@@ -82,14 +82,14 @@ namespace Native::Owning::Outline {
     theorem both_none(a, b: Option<Not>, h: first_not(a, b) = None<Not>): (a = None<Not>) × (b = None<Not>) {
         match a {
             None => (Refl(), h),
-            Some(w) => Option::none_ne_some(w, h, _),
+            Some(w) => Option::none_ne_some(h.symm),
         }
     }
 
     theorem is_yes(b: Bool, w: Not, h: or_not(b, w) = None<Not>): b = true {
         match b {
             true => Refl(),
-            false => Option::none_ne_some(w, h, _),
+            false => Option::none_ne_some(h.symm),
         }
     }
 
@@ -103,7 +103,7 @@ namespace Native::Owning::Outline {
         let on: (i: Is) → is_at(a, n) = i → Right(i, v, g, s.regs(n)) → Kept(v.ty)(v.val)(s.regs(n)) := λ i => match i {
             good => λ _ r => r,
             own(_) => λ _ r => r.fst,
-            _ => λ e _ => { rw(e) in ok; Option::none_ne_some(_, ok.symm, _) },
+            _ => λ e _ => { rw(e) in ok; Option::none_ne_some(ok.symm) },
         };
         on(_, Refl(), sh.values(n, v, is_))
     }
@@ -269,7 +269,7 @@ namespace Native::Owning::Outline {
                 have same_: p = o := owners_inj(one_value(g, n, h.fst, is_));
                 Places::along(SameTree(s.tree), same_, h.snd)
             },
-            away(_, _, _, _) => λ e _ => { rw(e) in ok; Option::none_ne_some(_, ok.symm, _) },
+            away(_, _, _, _) => λ e _ => { rw(e) in ok; Option::none_ne_some(ok.symm) },
         };
         on(_, Refl(), sh.owners)
     }
@@ -319,7 +319,7 @@ namespace Native::Owning::Outline {
         tree: SameTree(s.tree, o),
     ): LiesAt(s, o, n, p, P) {
         match p {
-            None => Option::none_ne_some(_, h.snd.proof.fst, _),
+            None => Option::none_ne_some(h.snd.proof.fst),
             Some(c) =>
                 LiesAt::mk(c, h.snd.witness, Refl(), h.fst, reg, h.snd.proof.fst, tree(c).trans(tree_at(o, _, c, h.fst, h.snd.proof.fst)), h.snd.proof.snd),
         }

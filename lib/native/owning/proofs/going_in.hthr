@@ -51,7 +51,7 @@ namespace Native::Owning::Outline {
     {
         match us {
             [] =>
-                λ to xs vs s _ _ _ _ => Passes::mk(s.regs, Refl(), λ _ v h _ => Option::none_ne_some(v, h, _), λ _ _ => Refl()),
+                λ to xs vs s _ _ _ _ => Passes::mk(s.regs, Refl(), λ _ v h _ => Option::none_ne_some(h), λ _ _ => Refl()),
             [u, ..us] with (ih) => λ to xs vs s le old args => match xs {
                 [] => λ _ => false_elim(args),
                 [x, ..xs] => λ fine => {
@@ -65,7 +65,7 @@ namespace Native::Owning::Outline {
                             ⟨t, (h.fst, rest.runs)⟩,
                             λ i v e k => match i {
                                 0 => {
-                                    have v_ := Option::some_inj(_, _, e);
+                                    have v_ := Option::some_inj(e);
                                     rw(-v_) in k;
                                     rw(-v_);
                                     rw(cong_fn(rest.regs, at_first(to)).trans(rest.low(to, one_less(to)).trans(set_here(s.regs, to, c))));
@@ -191,14 +191,14 @@ namespace Native::Owning::Outline {
         d: one_lent(a, x, free, how, way, rest) = Lending::ok(l),
     ): OneLent(a, x, free, how, way, rest, l) {
         match rest {
-            no(_) => Option::none_ne_some(l, cong_fn(lent_in, d), _),
+            no(_) => Option::none_ne_some(cong_fn(lent_in, d)),
             ok(m) => {
                 let on: (b: Bool) → same(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)) = b → (o: Option<List<Places::Code> × ℕ>) → taken_as(a, x, free, along_way(way)) = o → Bool::select(b, one_more(x, m, o), Lending::no(Not::unpaired(x))) = Lending::ok(l) → OneLent(a, x, free, how, way, Lending::ok(m), l) := λ b => match b {
-                    false => λ _ _ _ d => Option::none_ne_some(l, cong_fn(lent_in, d), _),
+                    false => λ _ _ _ d => Option::none_ne_some(cong_fn(lent_in, d)),
                     true => λ same_ o => match o {
-                        None => λ _ d => Option::none_ne_some(l, cong_fn(lent_in, d), _),
+                        None => λ _ d => Option::none_ne_some(cong_fn(lent_in, d)),
                         Some(one) =>
-                            λ taken d => OneLent::mk(m, one, Refl(), taken, Option::some_inj(_, _, cong_fn(lent_in, d)), bits_same(_, _, same_)),
+                            λ taken d => OneLent::mk(m, one, Refl(), taken, Option::some_inj(cong_fn(lent_in, d)), bits_same(_, _, same_)),
                     },
                 };
                 on(_, Refl(), _, Refl(), d)
@@ -239,7 +239,7 @@ namespace Native::Owning::Outline {
         kept_place(at_.value, at_.ref_, _, kept_value(sh, x, at_.value, at_.there, ok)).trans(cong_fn(as_cell, at_.is_))
     }
 
-    theorem some_one(a, b: List<Places::Code> × ℕ, e: Some(a) = Some(b)): a = b { Option::some_inj(_, _, e) }
+    theorem some_one(a, b: List<Places::Code> × ℕ, e: Some(a) = Some(b)): a = b { Option::some_inj(e) }
 
     theorem taken_right(
         { L: Places::Language(Places::State) },
@@ -269,7 +269,7 @@ namespace Native::Owning::Outline {
                         let t := Places::State::mk(Places::set(s.regs, free, Places::Cell::ref([j])), s.tree);
                         Places::along(λ (one: List<Places::Code> × ℕ) => TakenSo(L, one, size, free, p, s), some_one(_, _, d), TakenSo::mk(t.regs, one_op(S, _, s, t, Places::Does::lend(free, j, way, s, there_([j], p_))), set_here(s.regs, free, _).trans(cong_fn(as_cell, p_.symm)), Inr(Refl()), λ n l => set_above(s.regs, free, _, n, l)))
                     },
-                    _ => λ _ d => Option::none_ne_some(one, d, _),
+                    _ => λ _ d => Option::none_ne_some(d),
                 };
                 on(_, Refl())
             },
@@ -321,7 +321,7 @@ namespace Native::Owning::Outline {
     {
         match refs {
             [] =>
-                λ ways hows free ps l s _ _ e _ _ d => Places::along(λ (l: Lent) => LendsSo(L, l, size, free, [], ps, ways, hows, s), Option::some_inj(_, _, cong_fn(lent_in, d)), LendsSo::mk(s.regs, Refl(), e, (), λ _ _ => Refl(), ())),
+                λ ways hows free ps l s _ _ e _ _ d => Places::along(λ (l: Lent) => LendsSo(L, l, size, free, [], ps, ways, hows, s), Option::some_inj(cong_fn(lent_in, d)), LendsSo::mk(s.regs, Refl(), e, (), λ _ _ => Refl(), ())),
             [x, ..refs] with (ih) => λ ways hows free ps l s => match ps {
                 [] => λ _ _ h => false_elim(h),
                 [p, ..ps] => λ le old at_ ok there_ d => {
@@ -362,7 +362,7 @@ namespace Native::Owning::Outline {
         h: Native::Owning::Is(o, p, P),
     ): ∃ q: Places::Path, p = Some(q) {
         match p {
-            None => Option::none_ne_some(_, h.snd.proof.fst, _),
+            None => Option::none_ne_some(h.snd.proof.fst),
             Some(q) => ⟨q, Refl()⟩,
         }
     }
@@ -479,7 +479,7 @@ namespace Native::Owning::Outline {
                     same_place(g, _, p, Some(q), Places::along(λ (n: ℕ) => PlaceAt(g, n, p), same_sound(_, _, more.snd), h.fst), lent_);
                 (h.snd.trans(cong_fn(λ (p: Place) => p.map(λ _ => [i]), p_).trans(cong_fn(λ (i: ℕ) => Some([i]), same_sound(i, j, two.fst)))), there_(j, low))
             },
-            _ => Option::none_ne_some(_, ok.symm, _),
+            _ => Option::none_ne_some(ok.symm),
         }
     }
 
@@ -489,10 +489,10 @@ namespace Native::Owning::Outline {
         ok: no_value_there(a, u, x) = None<Not>,
     ): Numeric(u) × (no_place(a, x) = None<Not>) {
         match u {
-            thing(_) => Option::none_ne_some(_, ok.symm, _),
+            thing(_) => Option::none_ne_some(ok.symm),
             owning(k) => match k {
                 owners => impossible_tf(o),
-                block(_) => Option::none_ne_some(_, ok.symm, _),
+                block(_) => Option::none_ne_some(ok.symm),
                 _ => impossible_tf(r),
             },
             _ => ((), ok),

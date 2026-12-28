@@ -903,7 +903,7 @@ namespace Places::Short {
             store_facts(k, f, r, x),
             λ y => match y {
                 reg(q) =>
-                    λ i e a => read_use(k, t, Name::reg(q), i, e).trans(old_use(i, I.use_old(i, Inr(not_reg(q, i, Option::some_inj(_, _, e))), a))),
+                    λ i e a => read_use(k, t, Name::reg(q), i, e).trans(old_use(i, I.use_old(i, Inr(not_reg(q, i, Option::some_inj(e))), a))),
                 root(q) => λ i e a => {
                     let two := root_number(k, q, i)(e);
                     let old: whole = false ∨ (Listed(js, i) → False) → f.use_(Name::root(q)) :=
@@ -913,7 +913,7 @@ namespace Places::Short {
             },
             λ y => match y {
                 reg(q) =>
-                    λ z i j e d a b => mild_le(_, _, old_know(Name::reg(q), z, i, j, e, d, a, b, Inr(not_reg(q, i, Option::some_inj(_, _, e))))),
+                    λ z i j e d a b => mild_le(_, _, old_know(Name::reg(q), z, i, j, e, d, a, b, Inr(not_reg(q, i, Option::some_inj(e))))),
                 root(q) => λ z i j e d a b => {
                     let two := root_number(k, q, i)(e);
                     let of_x: Listed(js, i) → le_know(pair_of(v, i, j).to, f.know(Name::reg(x), z)) := λ l => {
@@ -967,7 +967,7 @@ namespace Places::Short {
             },
             λ y => match y {
                 reg(q) =>
-                    λ i e a z m => read_from(k, t, Name::reg(q), i, e, z).trans(and_true(_, _, here_there(_, was(i, a)), old_from(i, a, z, I.from_old(i, z, Inr(not_reg(q, i, Option::some_inj(_, _, e))), m)))),
+                    λ i e a z m => read_from(k, t, Name::reg(q), i, e, z).trans(and_true(_, _, here_there(_, was(i, a)), old_from(i, a, z, I.from_old(i, z, Inr(not_reg(q, i, Option::some_inj(e))), m)))),
                 root(q) => λ i e a z m => {
                     let two := root_number(k, q, i)(e);
                     let old: whole = false ∨ (Listed(js, i) → False) → f.not_from(Name::root(q), z) :=
@@ -1348,7 +1348,7 @@ namespace Places::Short {
                 have lt := here_below(t, i, h);
                 rw(S.size) in lt;
                 have of := owners_first(k, r);
-                rw(Option::some_inj(_, _, e)) in of;
+                rw(Option::some_inj(e)) in of;
                 match (by omega: False) {}
             },
             root(j) => λ i e _ => { rw(root_number(k, j, i)(e).fst); Refl() },

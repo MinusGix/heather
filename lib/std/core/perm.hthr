@@ -253,9 +253,9 @@ theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):
     xs.get(i) = Some(x) → Perm(A, [x, ..xs.update(i, λ (z: A) => v)], [v, ..xs])
 {
     match xs generalizing (i) {
-        [] => λ e => Option::none_ne_some(x, e, _),
+        [] => λ e => Option::none_ne_some(e),
         [y, ..t] with (ih) => match i {
-            0 => λ e => { rw(-Option::some_inj(y, x, e)); PSwap(y, v, t) },
+            0 => λ e => { rw(-Option::some_inj(e)); PSwap(y, v, t) },
             j + 1 => λ e => {
                 let u := t.update(j, λ (z: A) => v);
                 PTrans([x, y, ..u], [y, x, ..u], [v, y, ..t], PSwap(x, y, u), PTrans([y, x, ..u], [y, v, ..t], [v, y, ..t], PCons(y, [x, ..u], [v, ..t], ih(j, e)), PSwap(y, v, t)))

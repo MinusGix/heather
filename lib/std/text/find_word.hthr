@@ -53,7 +53,7 @@ namespace WordPlaces {
     ): xs[i] = ys[j] ↔ xs.get(i) = ys.get(j) {
         rw(at_nth(xs, i, p));
         rw(at_nth(ys, j, q));
-        ⟨λ h => cong_fn(λ x => Some(x), h), λ h => Option::some_inj(_, _, h)⟩
+        ⟨λ h => cong_fn(λ x => Some(x), h), λ h => Option::some_inj(h)⟩
     }
 
     theorem stands_right(

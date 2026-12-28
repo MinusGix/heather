@@ -355,7 +355,7 @@ namespace Native::Optimize {
                     Some(c) => λ r => {
                         let j := h.each(_, c, r);
                         let fs :=
-                            carry(NodesAre(g, c.forms), _, _, Option::some_inj(_, _, Eq::symm(j.here).trans(x2)), j.forms);
+                            carry(NodesAre(g, c.forms), _, _, Option::some_inj(Eq::symm(j.here).trans(x2)), j.forms);
                         let m :=
                             looks_keep(p, vals, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d)), tell_args_keeps(p, t, vals, again, a, Graph::tell(p, t, again, d), ih), n, Value::mk(u, v), c.forms)(l.now, H, l.holds, l.more(n, _, x), nodes_grow(g, l.now, l.more, c.forms, _)(fs));
                         let o :=

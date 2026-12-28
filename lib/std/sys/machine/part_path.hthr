@@ -17,11 +17,11 @@ theorem Stored::codec_laws<A>(s: Stored<A>, exact: s.Exact()): PathLaws<[BitVec(
     PathLaws::mk(
         λ v c a h => cong_fn(λ (x: A) => Some(x), cong_fn(s.read, Stored::codec_entries(s, a)).trans(s.round(a))),
         λ v c h => {
-            let read := Option::some_inj(s.read(v.value), c, h);
+            let read := Option::some_inj(h);
             Eq::trans(cong_fn(λ (x: A) => Array::padded(s.write(x), s.layout.size, BitVec::zero), read), cong_fn(λ (bs: List<BitVec(8)>) => Array::padded(bs, s.layout.size, BitVec::zero), exact(v.value, v.len_value)).trans(v.padded_value(BitVec::zero)))
         },
         λ v a b => Refl(),
-        λ v a h => Option::none_ne_some(s.read(v.value), h, s.codec_path().set(v, a) = v),
+        λ v a h => Option::none_ne_some(h.symm),
     )
 }
 

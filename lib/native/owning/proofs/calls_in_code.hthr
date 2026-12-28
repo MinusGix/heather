@@ -83,7 +83,7 @@ namespace Native::Owning::InHeap {
             → ThingBack(u, ks, w, k, m)
     {
         match ks {
-            [] => λ _ _ _ _ no => Option::none_ne_some(m, no, _),
+            [] => λ _ _ _ _ no => Option::none_ne_some(no),
             [l, ..ks] with (ih) => λ n things then there is => {
                 let a := Option::bind_split(_, _, _, then);
                 let b := Option::map_split(_, _, _, a.proof.right);
@@ -94,7 +94,7 @@ namespace Native::Owning::InHeap {
                 have by_side: (b2: Bool) → l.same_(k).is_some() = b2 → Bool::select(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) = Some(m) → ThingBack(u, [l, ..ks], w, k, m) := λ b2 => match b2 {
                     true => λ yes is => {
                         let same_ := same_kind(l, k, yes);
-                        ThingBack::mk(a.witness, cong_fn(u.get(), Option::some_inj(_, _, is)).symm.trans(v.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst))), cong_fn(w, same_).symm.trans(a.proof.left), cong_fn(λ (l: Lent) => k.same_(l).is_some() || is_kind(k, ks), same_).trans(cong_fn(λ (b: Bool) => b || is_kind(k, ks), own_kind(k))))
+                        ThingBack::mk(a.witness, cong_fn(u.get(), Option::some_inj(is)).symm.trans(v.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst))), cong_fn(w, same_).symm.trans(a.proof.left), cong_fn(λ (l: Lent) => k.same_(l).is_some() || is_kind(k, ks), same_).trans(cong_fn(λ (b: Bool) => b || is_kind(k, ks), own_kind(k))))
                     },
                     false => λ _ is => {
                         let more :=
@@ -112,7 +112,7 @@ namespace Native::Owning::InHeap {
             [] => λ _ _ => Refl(),
             [l, ..ks] with (ih) => λ n is => {
                 have by_side: (b: Bool) → l.same_(k).is_some() = b → Bool::select(b, Some(n), newest(numbered(ks)(Succ(n)), k)) = None → (k.same_(l).is_some() || is_kind(k, ks)) = false := λ b => match b {
-                    true => λ _ no => Option::none_ne_some(n, no.symm, _),
+                    true => λ _ no => Option::none_ne_some(no.symm),
                     false => λ other is => {
                         have no: k.same_(l).is_some() = false :=
                             not_so(_, λ yes => impossible_tf(own_kind(k).symm.trans(cong_fn(λ (l: Lent) => l.same_(k).is_some(), same_kind(k, l, yes)).trans(other))));
@@ -194,7 +194,7 @@ namespace Native::Owning::InHeap {
             is,
             λ i us at_ ys2 this up2 a went R land => {
                 have types_: types(zs) = us :=
-                    Option::some_inj(_, _, ty.fst.symm.trans(cong_fn(λ (i: ℕ) => f.ways.get(i), this.fst).symm.trans(at_)));
+                    Option::some_inj(ty.fst.symm.trans(cong_fn(λ (i: ℕ) => f.ways.get(i), this.fst).symm.trans(at_)));
                 let l := Places::at_or(tos, 0)(i);
                 have way: returned(outs)(route(outs, f.ways)(to, x)) = (l, zs) :=
                     routes_say(outs, f.ways)(to, x, j, zs, Refl()).trans(cong_fn(λ (i: ℕ) => (Places::at_or(tos, 0)(i), zs), this.fst.symm));

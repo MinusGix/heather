@@ -679,7 +679,7 @@ namespace Places::Short {
         not_true(_, λ yes => {
             have p: x = Name::reg(d) := is_that_reg(d, x)(yes);
             rw(p) in e;
-            have eq := Option::some_inj(_, _, e);
+            have eq := Option::some_inj(e);
             by omega
         })
     }

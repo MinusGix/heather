@@ -204,7 +204,7 @@ theorem Tree::first_eq<K, V, M: Summary<K, V>>(t: Tree<K, V, M>): t.first() = t.
 theorem List::first_none<A>({ xs: List<A> }, none: xs.head() = None): xs = [] {
     match xs {
         [] => Refl(),
-        [x, .._] => Option::none_ne_some(x, none, _),
+        [x, .._] => Option::none_ne_some(none.symm),
     }
 }
 
@@ -214,10 +214,10 @@ theorem List::first_entry<K: Compare, V>(
     first: xs.head() = Some((k, v)),
 ): xs.lookup(k) = Some(v) ∧ (∀ a: K, ∀ w: V, xs.lookup(a) = Some(w) → k <= a) {
     match xs {
-        [] => Option::none_ne_some((k, v), first, _),
+        [] => Option::none_ne_some(first),
         [e, ..t] => {
-            rw(Option::some_inj(e, (k, v), first)) in h;
-            rw(Option::some_inj(e, (k, v), first));
+            rw(Option::some_inj(first)) in h;
+            rw(Option::some_inj(first));
             ⟨by ground(K.eq_bit(k, k)), λ a w found => if same: a = k {
                 rw(same);
                 K.le_refl(k)

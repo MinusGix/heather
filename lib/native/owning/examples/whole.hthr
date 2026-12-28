@@ -159,7 +159,7 @@ namespace Native::Owning::Whole {
                                     Some(b) => λ is_ => {
                                         have there_: R(f, carry(λ (w: Ways) => Code(w, Table::of_list(us)), qs, os, b, carry(λ (a: List<Ty>) => Code(qs, Table::of_list(a)), vs, us, a, c))) :=
                                             carried(R, m, n, vs, us, qs, os, c, e, a, b, here);
-                                        Places::along(R(f), Option::some_inj(_, _, is_), there_)
+                                        Places::along(R(f), Option::some_inj(is_), there_)
                                     },
                                 },
                             };
@@ -181,7 +181,7 @@ namespace Native::Owning::Whole {
         let exchange_has: HasOutline(exchange_is, exchange_code()) := (((), ()), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
         let back_has: HasOutline(back_is, back_code()) :=
             (((), ((), ((), ((), ((), ((), ())))))), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
-        Outline::OutlinedProgram::mk(Refl(), with_each(HasOutline, Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code(), back_has, with_each(HasOutline, Program::empty, exchange_is, exchange_code(), exchange_has, λ _ d no => Option::none_ne_some(d, no, _))))
+        Outline::OutlinedProgram::mk(Refl(), with_each(HasOutline, Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code(), back_has, with_each(HasOutline, Program::empty, exchange_is, exchange_code(), exchange_has, λ _ d no => Option::none_ne_some(no))))
     }
 
     // # A start
@@ -481,17 +481,17 @@ namespace Native::Owning::Whole {
     theorem begins(): Outline::Begins(back_is.params, lent(), begin()) {
         Outline::Begins::mk(
             λ i v h k => match i {
-                0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
+                0 => { rw(-Option::some_inj(h)) in k; false_elim(k) },
                 i + 1 => match i {
-                    0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
+                    0 => { rw(-Option::some_inj(h)) in k; false_elim(k) },
                     i + 1 => match i {
-                        0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
-                        _ + 1 => Option::none_ne_some(v, h, _),
+                        0 => { rw(-Option::some_inj(h)) in k; false_elim(k) },
+                        _ + 1 => Option::none_ne_some(h),
                     },
                 },
             },
             ((Refl(), there_as(_, _, Refl(), Refl())), ((Refl(), there_as(_, _, Refl(), Refl())), ())),
-            λ o e c => { rw(-Option::some_inj(_, _, e)); Refl() },
+            λ o e c => { rw(-Option::some_inj(e)); Refl() },
         )
     }
 
@@ -506,7 +506,7 @@ namespace Native::Owning::Whole {
         there_: thing_at(o, Some([j])) = Some(x),
         h: P(x),
     ): Is(o, Some([j]), P) {
-        (λ e => Places::one_some(j, Option::some_inj(_, _, e)), ⟨x, (there_, h)⟩)
+        (λ e => Places::one_some(j, Option::some_inj(e)), ⟨x, (there_, h)⟩)
     }
 
     theorem exchanges(): RunsTo(program(), 1)(exchange_is, lent(), Inl((crossed(), ()))) {

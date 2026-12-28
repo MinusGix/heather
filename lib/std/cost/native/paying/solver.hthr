@@ -229,26 +229,26 @@ namespace Native {
         match minus {
             0 => match b {
                 0 => match a {
-                    0 => λ q no => Option::none_ne_some(q, no, _),
+                    0 => λ q no => Option::none_ne_some(no),
                     m + 1 => λ q is low => {
-                        rw(-(Option::some_inj(_, _, is))) in low;
+                        rw(-(Option::some_inj(is))) in low;
                         with_no_minus(_, _, _, _, apart_leads(env, m, plus, env(number), rest, f, low, no_minus(_, _, _, _, h)))
                     },
                 },
-                _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+                _ + 1 => λ q no => Option::none_ne_some(no),
             },
             _ + 1 => match plus {
                 0 => match a {
                     0 => match b {
-                        0 => λ q no => Option::none_ne_some(q, no, _),
+                        0 => λ q no => Option::none_ne_some(no),
                         m + 1 => λ q is low => {
-                            rw(-(Option::some_inj(_, _, is))) in low;
+                            rw(-(Option::some_inj(is))) in low;
                             with_no_plus(_, _, _, _, apart_leads_below(env, m, _, env(number), rest, f, low, no_plus(_, _, _, _, h)))
                         },
                     },
-                    _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+                    _ + 1 => λ q no => Option::none_ne_some(no),
                 },
-                _ + 1 => λ q no => Option::none_ne_some(q, no, _),
+                _ + 1 => λ q no => Option::none_ne_some(no),
             },
         }
     }
@@ -420,20 +420,17 @@ namespace Native {
         AllEntries(env, x, es) → ∀ new: List<Entry>, put_in(e, es) = Some(new) → AllEntries(env, x, new)
     {
         match es {
-            [] => λ _ new no => Option::none_ne_some(new, no, _),
+            [] => λ _ new no => Option::none_ne_some(no),
             [y, ..others] with (ih) => λ all new => {
                 rw(put_in);
                 match y.is_like(e) {
                     true => λ is => {
-                        rw(-(Option::some_inj(_, _, is)));
+                        rw(-(Option::some_inj(is)));
                         ⟨stronger_low(y, e, x, env, all.left, h), all.right⟩
                     },
                     false => match found: put_in(e, others) {
-                        None => λ no => Option::none_ne_some(new, no, _),
-                        Some(rest) => λ is => {
-                            rw(-(Option::some_inj(_, _, is)));
-                            ⟨all.left, ih(all.right, rest, found)⟩
-                        },
+                        None => λ no => Option::none_ne_some(no),
+                        Some(rest) => λ is => { rw(-(Option::some_inj(is))); ⟨all.left, ih(all.right, rest, found)⟩ },
                     },
                 }
             },

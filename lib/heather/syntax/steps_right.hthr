@@ -180,7 +180,7 @@ namespace Automaton {
         { x: A },
         there: table.items.get(i) = Some(x),
     ): table[i] = x {
-        Option::some_inj(_, _, at_nth(table.items, i, Buffer::within(n, table, i, inside)).symm.trans(there))
+        Option::some_inj(at_nth(table.items, i, Buffer::within(n, table, i, inside)).symm.trans(there))
     }
 
     theorem place_is(s, k: u8, small: k.to_nat() < 64):
@@ -204,7 +204,7 @@ namespace Automaton {
         have small := nth_some_below(_, _, _, letter);
         rw(number_of_letters) in small;
         have ⟨d, k, group, letter2, column, inside, found, there⟩ := column_is(a.to_nat(), small);
-        have same: d = c := Option::some_inj(_, _, letter2.symm.trans(letter));
+        have same: d = c := Option::some_inj(letter2.symm.trans(letter));
         rw(same) in there;
         have ⟨row, row_there, right⟩ := row_is(s.to_nat(), here);
         rw(row_is_right) in right;
@@ -316,7 +316,7 @@ namespace Automaton {
                     have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(fit);
                     match i {
                         0 => {
-                            have same := Option::some_inj(_, _, here);
+                            have same := Option::some_inj(here);
                             rw(-same);
                             ⟨rule, Refl(), one⟩
                         },
@@ -360,7 +360,7 @@ namespace Automaton {
             0 => {
                 have here: states.get(s.to_nat()) = Some(now) := here;
                 rw(place) in here;
-                have none: now = [] := Option::some_inj(_, _, (Refl(): states.get(0) = Some([])).symm.trans(here)).symm;
+                have none: now = [] := Option::some_inj((Refl(): states.get(0) = Some([])).symm.trans(here)).symm;
                 ⟨λ _ => none, λ _ => by omega⟩
             },
             i + 1 => {
@@ -417,7 +417,7 @@ namespace Automaton {
                     true => if brace: a = 125 {
                         rw(brace) in letter;
                         have is: c = 125 :=
-                            Option::some_inj(_, _, (Refl(): letters.get(125) = Some(125)).symm.trans(letter)).symm;
+                            Option::some_inj((Refl(): letters.get(125) = Some(125)).symm.trans(letter)).symm;
                         rw(is, brace);
                         Is::of_state(by omega, behind_is_right.symm)
                     } else {

@@ -44,7 +44,7 @@ namespace Native::Owning::Outline {
                     },
                     none_,
                 ).symm.trans(ok);
-                Option::none_ne_some(_, no.symm, _)
+                Option::none_ne_some(no.symm)
             },
         }
     }

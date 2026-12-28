@@ -25,13 +25,13 @@ namespace Native::Owning::InHeap {
             mk(u, y) => match u {
                 thing(l) => match same_: l.same_(k).is_some() {
                     true => λ is => {
-                        have b_ty: b.ty = Ty::thing(l) := { rw(-Option::some_inj(_, _, is)); Refl() };
+                        have b_ty: b.ty = Ty::thing(l) := { rw(-Option::some_inj(is)); Refl() };
                         rw(b_ty, same_kind(l, k, same_));
                         Refl()
                     },
-                    false => λ no => Option::none_ne_some(_, no, _),
+                    false => λ no => Option::none_ne_some(no),
                 },
-                _ => λ no => Option::none_ne_some(_, no, _),
+                _ => λ no => Option::none_ne_some(no),
             },
         }
     }
@@ -40,7 +40,7 @@ namespace Native::Owning::InHeap {
         newest_in(vals, k, n) = Some(b) → b.ty = Ty::thing(k)
     {
         match n {
-            0 => λ no => Option::none_ne_some(_, no, _),
+            0 => λ no => Option::none_ne_some(no),
             n + 1 with (ih) => λ is => {
                 rw(newest_in) in is;
                 match at_: vals.get(n).bind(λ v => thing_in(v, k)) {

@@ -365,13 +365,13 @@ namespace Native {
     {
         rw(formula);
         match ok: countable(outs, ts, c)(notes, no_facts) {
-            false => λ no => Option::none_ne_some(ts', no, _),
+            false => λ no => Option::none_ne_some(no),
             true => λ is => ⟨countable_is(args, outs, ts, c)(notes, no_facts).trans(ok), {
                 rw(dearest_way);
                 match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
-                    None => { rw(-(Option::some_inj(_, _, is))); Refl() },
+                    None => { rw(-(Option::some_inj(is))); Refl() },
                     Some(x) => {
-                        rw(-(Option::some_inj(_, _, is)));
+                        rw(-(Option::some_inj(is)));
                         let bill := bill_top_is(args, outs, ts, c)(End, done, notes, no_facts, x.loops);
                         cong_fn(λ w => total(x.once, w), bill).trans(total_top_is(args, x.once, _).symm.trans(simple_is(args, _).symm))
                     },

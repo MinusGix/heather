@@ -74,7 +74,7 @@ namespace Native {
                 last(at_end) => {
                     rw(at_end) in is;
                     rw(at_end, -(h.size), Known::at, Table::get_newest(known, k));
-                    rw(-(Option::some_inj(_, _, held_newest(e, v).symm.trans(is))));
+                    rw(-(Option::some_inj(held_newest(e, v).symm.trans(is))));
                     new
                 },
             }
@@ -141,9 +141,9 @@ namespace Native {
                 let ⟨_, same⟩ := if_some_is(_, _, d, is);
                 have number: plus - minus = b := plain_worth(b, 0, 0, plus, minus, Refl(), Refl(), h);
                 rw(-number);
-                Option::some_inj(_, _, same).symm
+                Option::some_inj(same).symm
             },
-            [_, .._] => λ d no => Option::none_ne_some(d, no, _),
+            [_, .._] => λ d no => Option::none_ne_some(no),
         }
     }
 

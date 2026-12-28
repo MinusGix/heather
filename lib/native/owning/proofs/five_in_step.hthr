@@ -30,7 +30,7 @@ namespace Native::Owning::InHeap {
         match split(v, vals.size, Table::get_below(vals.push(x), v, y, is)) {
             before(low) => Inr((low, Table::get_older(vals, x, v, low).symm.trans(is))),
             last(here) =>
-                Inl((here, Option::some_inj(_, _, Table::get_newest(vals, x).symm.trans(cong_fn(vals.push(x).get(), here).symm.trans(is))))),
+                Inl((here, Option::some_inj(Table::get_newest(vals, x).symm.trans(cong_fn(vals.push(x).get(), here).symm.trans(is))))),
         }
     }
 
@@ -492,9 +492,9 @@ namespace Native::Owning::InHeap {
                 let o := s.owned(c, v, has_);
                 let where_ := block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
                 have many: slots.len() = o.slots.len() :=
-                    cong_fn(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
+                    cong_fn(places_in, Option::some_inj(is.symm.trans(o.value)));
                 have at2: word_value(b.at_) = word_value(o.at_) :=
-                    Option::some_inj(_, _, b.begins.symm.trans(cong_fn(t.get(), where_.fst).trans(o.begins)));
+                    Option::some_inj(b.begins.symm.trans(cong_fn(t.get(), where_.fst).trans(o.begins)));
                 (carry(λ (n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(cong_fn(λ (x: u64) => x.to_nat(), Value::inj(w64_, _, _, at2).symm)))
             }),
             Inr(no) => impossible_tf(mine.symm.trans(no.fst)),

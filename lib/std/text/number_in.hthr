@@ -98,13 +98,13 @@ priv theorem same_texts(s: Text): ∀ t: Text, (∀ j: ℕ, s.get(j) = t.get(j))
     match s {
         [] => λ t all => match t {
             [] => Refl(),
-            [_, .._] => Option::none_ne_some(_, all(0), _),
+            [_, .._] => Option::none_ne_some(all(0)),
         },
         [_, ..s] with (rest) => λ t all => match t {
-            [] => Option::none_ne_some(_, all(0).symm, _),
+            [] => Option::none_ne_some(all(0).symm),
             [_, ..t] => {
                 have later: ∀ j: ℕ, s.get(j) = t.get(j) := λ j => all(Succ(j));
-                rw(Option::some_inj(_, _, all(0)), rest(t, later));
+                rw(Option::some_inj(all(0)), rest(t, later));
                 Refl()
             },
         },
@@ -188,12 +188,12 @@ theorem same_beginnings(n: ℕ): ∀ s, t: Text, (∀ j < n, s.get(j) = t.get(j)
         n + 1 with (rest) => λ s t all => match s {
             [] => match t {
                 [] => Refl(),
-                [_, .._] => Option::none_ne_some(_, all(0, by omega), _),
+                [_, .._] => Option::none_ne_some(all(0, by omega)),
             },
             [_, ..s] => match t {
-                [] => Option::none_ne_some(_, all(0, by omega).symm, _),
+                [] => Option::none_ne_some(all(0, by omega).symm),
                 [d, ..t] => {
-                    have first := Option::some_inj(_, _, all(0, by omega));
+                    have first := Option::some_inj(all(0, by omega));
                     have later: ∀ j < n, s.get(j) = t.get(j) := λ j low => all(Succ(j), by omega);
                     have rests := rest(s, t, later);
                     Eq::trans(map_eq(λ c => [c, ..s.take(n)], _, _, first), map_eq(λ rest => [d, ..rest], _, _, rests))

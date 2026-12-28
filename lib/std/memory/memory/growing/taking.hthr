@@ -208,7 +208,7 @@ theorem look_in(
         [] => nil_nth(at),
         [r, ..rest] with (ih) => match i {
             0 => {
-                have is: r = p := Option::some_inj(_, _, at);
+                have is: r = p := Option::some_inj(at);
                 rw(is);
                 look_here(p, rest, p.start + c, by omega).trans(cong_fn(p.heap.block, (by omega: p.start + c - p.start = c)))
             },
@@ -363,7 +363,7 @@ theorem refuse_next(
         Inr(from) => {
             have is: i = k := by omega;
             have same: p = q :=
-                Option::some_inj(_, _, at.symm.trans(cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(there)));
+                Option::some_inj(at.symm.trans(cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(there)));
             eq_subst_r(λ (q: Piece) => Nowhere(q.count, q.heap, n), same, no)
         },
     }

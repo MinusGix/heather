@@ -279,14 +279,14 @@ namespace Native {
     ): HasTypes(d, params, ways) {
         rw(as_entrance) in h;
         match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
-            false => Option::none_ne_some(d, h, _),
+            false => Option::none_ne_some(h),
             true => {
                 have two :=
                     Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
                 have head := Bool::and_true_split(leb(pow(2, 64), name), e.fine(), two.left);
                 have types :=
                     Bool::and_true_split(same_all(same_ty, e.params())(params).is_some(), same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), two.right);
-                rw(-Option::some_inj(_, _, h));
+                rw(-Option::some_inj(h));
                 HasTypes::mk(Option::unwrap(_, types.left), Option::unwrap(_, types.right), head.right)
             },
         }
@@ -297,18 +297,18 @@ namespace Native {
         h: entrance_as(name, params, ways) = Some(e),
     ): HasTypes(e, params, ways) {
         match params {
-            [] => Option::none_ne_some(e, h, _),
+            [] => Option::none_ne_some(h),
             [t, ..more] => match more {
-                [] => Option::none_ne_some(e, h, _),
+                [] => Option::none_ne_some(h),
                 [u, ..more] => match more {
-                    [] => Option::none_ne_some(e, h, _),
+                    [] => Option::none_ne_some(h),
                     [v, ..rest] => match t {
                         thing(k) => as_entrance_types(_, e, name, [Ty::thing(k), u, v, ..rest], ways, h),
-                        word(_) => Option::none_ne_some(e, h, _),
-                        bit => Option::none_ne_some(e, h, _),
-                        buffer(_) => Option::none_ne_some(e, h, _),
-                        owning(_) => Option::none_ne_some(e, h, _),
-                        lanes(_, _) => Option::none_ne_some(e, h, _),
+                        word(_) => Option::none_ne_some(h),
+                        bit => Option::none_ne_some(h),
+                        buffer(_) => Option::none_ne_some(h),
+                        owning(_) => Option::none_ne_some(h),
+                        lanes(_, _) => Option::none_ne_some(h),
                     },
                 },
             },
@@ -322,7 +322,7 @@ namespace Native {
     ): leb(pow(2, 64), name) {
         rw(as_entrance) in h;
         match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
-            false => Option::none_ne_some(d, h, _),
+            false => Option::none_ne_some(h),
             true => {
                 have two :=
                     Bool::and_true_split(leb(pow(2, 64), name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);

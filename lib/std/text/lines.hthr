@@ -199,7 +199,7 @@ theorem line_start_is(
                     have at_: (i - 1).to_nat() = from.to_nat() + b.len() := by omega;
                     have there := same(b.len(), by omega);
                     rw(at_.symm, nth_append_lt(before, line, b.len(), by omega), ends, List::nth_snoc_here(b, 10), at_nth(xs, (i - 1).to_nat(), by omega)) in there;
-                    false_elim(other(Option::some_inj(_, _, there)))
+                    false_elim(other(Option::some_inj(there)))
                 },
             }
         }
@@ -300,7 +300,7 @@ theorem line_stop_is(
                     have here := same(l.len(), by omega);
                     have place: from.to_nat() + before.len() + l.len() = j.to_nat() := by omega;
                     rw(place, at_nth(xs, j.to_nat(), by omega), newline, List::nth_snoc_here(l, 10)) in here;
-                    false_elim(other(Option::some_inj(_, _, here)))
+                    false_elim(other(Option::some_inj(here)))
                 },
             }
         }

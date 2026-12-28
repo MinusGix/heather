@@ -97,7 +97,7 @@ namespace Elf {
         { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address),
     ): CodeThere(own, address, l.code(), code, fs) {
         have is_: l.object = object_of(code, inside, fs) :=
-            Option::some_inj(_, _, Eq::trans(l.says, object_reads(code, inside, fs, file, written)));
+            Option::some_inj(Eq::trans(l.says, object_reads(code, inside, fs, file, written)));
         have there: Loaded(own, l.place(2), code) :=
             l.loaded(2, Section::mk(b".text", Use::code, code), map_eq(λ (o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
         CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
@@ -199,19 +199,19 @@ namespace Elf {
     theorem not_code(u: Use, no: u = Use::none, yes: u = Use::code): (T: Sort) → T { by ground(no, yes) }
 
     theorem runs_not(t: Section, code: List<u8>, no: t.use_ = Use::none): RunsOnly(Some(t), code) {
-        λ s is_ use_ => not_code(s.use_, map_eq(λ (s: Section) => s.use_, _, _, Option::some_inj(_, _, is_).symm).trans(no), use_)(_)
+        λ s is_ use_ => not_code(s.use_, map_eq(λ (s: Section) => s.use_, _, _, Option::some_inj(is_).symm).trans(no), use_)(_)
     }
 
     theorem code_section(code, table, names: List<u8>, k: ℕ):
         RunsOnly(numbered([Section::mk(b".symtab", Use::none, table), Section::mk(b".text", Use::code, code), Section::mk(b".strtab", Use::none, names), Section::mk(b".note.GNU-stack", Use::none, [])], k), code)
     {
         match k {
-            0 => λ s is_ _ => Option::none_ne_some(s, is_, _),
+            0 => λ s is_ _ => Option::none_ne_some(is_),
             1 => runs_not(_, _, Refl()),
-            2 => λ s is_ _ => map_eq(λ (s: Section) => s.content, _, _, Option::some_inj(_, _, is_)),
+            2 => λ s is_ _ => map_eq(λ (s: Section) => s.content, _, _, Option::some_inj(is_)),
             3 => runs_not(_, _, Refl()),
             4 => runs_not(_, _, Refl()),
-            _ => λ s is_ _ => Option::none_ne_some(s, is_, _),
+            _ => λ s is_ _ => Option::none_ne_some(is_),
         }
     }
 

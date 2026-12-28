@@ -331,7 +331,7 @@ namespace Native::Optimize {
             [] => λ _ _ _ => (),
             [_, .._] with (ih) => λ ns v => match ns {
                 [] => λ a => false_elim(a),
-                [_, ..ns] => λ a => (λ _ q => Option::some_inj(_, _, Eq::trans(q, a.fst)), ih(ns, v.snd, a.snd)),
+                [_, ..ns] => λ a => (λ _ q => Option::some_inj(Eq::trans(q, a.fst)), ih(ns, v.snd, a.snd)),
             },
         }
     }

@@ -399,7 +399,7 @@ namespace Native::Optimize {
         x: g.get(a) = Some(w),
         y: g.get(b) = Some(w),
     ): Value::mk(d.ty, j.v) = Value::mk(c.ty, i.v) {
-        Option::some_inj(_, _, Eq::symm(j.here).trans(y.trans(Eq::trans(x, i.here))))
+        Option::some_inj(Eq::symm(j.here).trans(y.trans(Eq::trans(x, i.here))))
     }
 
     theorem joined_holds(
@@ -512,7 +512,7 @@ namespace Native::Optimize {
             vals,
             _,
             edit_holds(p, g, vals, G, h, n, Graph::with_literal(p, f), λ c j => {
-                let i := carry(NodeIs(g, f), w, _, Option::some_inj(_, _, Eq::trans(x, j.here)), i);
+                let i := carry(NodeIs(g, f), w, _, Option::some_inj(Eq::trans(x, j.here)), i);
                 ClassIs::mk(j.v, j.here, j.known, (i, j.forms), i, j.head, j.held, j.ready)
             }),
             _,
@@ -531,7 +531,7 @@ namespace Native::Optimize {
             None => λ _ => (),
             Some(c) => λ r => {
                 let i := h.each(n, c, r);
-                carry(MaybeIs(g, written(c.ty, p.only(c.ty, c.known))), _, w, Option::some_inj(_, _, Eq::trans(i.here, x)), written_is(g, c.ty, p.only(c.ty, c.known), i.v)(p.only_right(c.ty, c.known, i.v, i.known)))
+                carry(MaybeIs(g, written(c.ty, p.only(c.ty, c.known))), _, w, Option::some_inj(Eq::trans(i.here, x)), written_is(g, c.ty, p.only(c.ty, c.known), i.v)(p.only_right(c.ty, c.known, i.v, i.known)))
             },
         }
     }

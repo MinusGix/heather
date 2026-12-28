@@ -80,7 +80,7 @@ namespace Native::Spread {
     ): ShowsMasks(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, true), Registers::mk(d, 0), s) {
         λ q _ j small inside => {
             have same_place: register(Registers::mk(d, 0), q) = d := by omega;
-            Eq::trans(cong_fn(λ (r: ℕ) => both_at(s.at, r).lane(bits(w), j), same_place), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), here.trans(ones_there(v))), Eq::trans(ones_lane(128, bits(w), j, by omega), Eq::trans(ones_are(w), cong_fn(Packed::filled(bits(w)), Eq::symm(Option::some_inj(_, _, Eq::trans(at_nth(std::data::lanes::core::Lanes::all(n, true).items, mul(q, p) + j, _), nth_replicate(true, n, mul(q, p) + j, inside)))))))))
+            Eq::trans(cong_fn(λ (r: ℕ) => both_at(s.at, r).lane(bits(w), j), same_place), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), here.trans(ones_there(v))), Eq::trans(ones_lane(128, bits(w), j, by omega), Eq::trans(ones_are(w), cong_fn(Packed::filled(bits(w)), Eq::symm(Option::some_inj(Eq::trans(at_nth(std::data::lanes::core::Lanes::all(n, true).items, mul(q, p) + j, _), nth_replicate(true, n, mul(q, p) + j, inside)))))))))
         }
     }
 
@@ -95,7 +95,7 @@ namespace Native::Spread {
         Lanes::both(logic_of(Logic::xor), x, std::data::lanes::core::Lanes::all(n, true)).lane(j, inside) = Lanes::each(Bool::not, x).lane(j, inside)
     {
         have yes: std::data::lanes::core::Lanes::all(n, true).lane(j, inside) :=
-            Option::some_inj(_, _, at_nth(std::data::lanes::core::Lanes::all(n, true).items, j, _).symm.trans(nth_replicate(true, n, j, inside)));
+            Option::some_inj(at_nth(std::data::lanes::core::Lanes::all(n, true).items, j, _).symm.trans(nth_replicate(true, n, j, inside)));
         have turned: ∀ b: Bool, b.xor(true) = b.not() := λ b => match b {
             _ => Refl(),
         };

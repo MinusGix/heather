@@ -739,11 +739,11 @@ namespace Native {
 
     theorem leaves_is<I, C>(f: Native::Flow<I, C>, l: ℕ, p: leaves(f) = Some(l)): f = Native::Flow::go(l) {
         match f {
-            go(k) => by rw(Option::some_inj(k, l, p)),
-            run(_, _) => Option::none_ne_some(l, p, _),
-            branch(_, _, _) => Option::none_ne_some(l, p, _),
-            block(_, _) => Option::none_ne_some(l, p, _),
-            repeat(_) => Option::none_ne_some(l, p, _),
+            go(k) => by rw(Option::some_inj(p)),
+            run(_, _) => Option::none_ne_some(p),
+            branch(_, _, _) => Option::none_ne_some(p),
+            block(_, _) => Option::none_ne_some(p),
+            repeat(_) => Option::none_ne_some(p),
         }
     }
 
@@ -942,14 +942,14 @@ namespace Native {
         (k: ℕ) → last_start(at_, n) = Some(k) → Member(after_bytes(base, k), places_of(base, at_, n))
     {
         match at_ {
-            [] => λ k no => Option::none_ne_some(k, no, _),
+            [] => λ k no => Option::none_ne_some(no),
             [s, ..at_] with (ih) => λ k is_ => {
                 rw(last_start) in is_;
                 rw(places_of);
                 match last_start(at_, n) {
                     None => match same(s.fst, n) {
-                        true => { rw(-Option::some_inj(_, _, is_)); Member::head(_) },
-                        false => Option::none_ne_some(k, is_, _),
+                        true => { rw(-Option::some_inj(is_)); Member::head(_) },
+                        false => Option::none_ne_some(is_),
                     },
                     Some(j) => {
                         let h := ih(k, is_);
@@ -977,7 +977,7 @@ namespace Native {
                         true => ⟨k, Refl()⟩,
                         false => {
                             let g := ih(_, h);
-                            Option::none_ne_some(g.witness, is_.symm.trans(g.proof), _)
+                            Option::none_ne_some(is_.symm.trans(g.proof))
                         },
                     },
                 }
@@ -1154,7 +1154,7 @@ namespace Native {
         (n, j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → has_row(numbered_from(ps)(n), n + j)
     {
         match ps {
-            [] => λ _ _ p no => Option::none_ne_some(p, no, _),
+            [] => λ _ _ p no => Option::none_ne_some(no),
             [q, ..ps] with (ih) => λ n j => match j {
                 0 => λ _ _ => { rw(numbered_from, has_row, -plus_none(n), same_self(n)); Refl() },
                 j + 1 => λ p is_ => {
@@ -1237,7 +1237,7 @@ namespace Native {
             let r := stood.snd(n, a, in_);
             have fr := from_(r.row, r.in_);
             rw(r.is_, is_) in fr;
-            have same_: r.row.piece = p := Option::some_inj(_, _, fr.symm);
+            have same_: r.row.piece = p := Option::some_inj(fr.symm);
             have st := r.stands;
             rw(same_) in st;
             st

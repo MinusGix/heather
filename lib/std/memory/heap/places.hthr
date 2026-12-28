@@ -308,7 +308,7 @@ fn pick<A>(n: ℕ, f: ℕ → Option<A>) → Option<A> {
 
 theorem pick_some<A>(f: ℕ → Option<A>, a: A): ∀ n: ℕ, pick(n, f) = Some(a) → ∃ i < n, f(i) = Some(a) {
     λ n => match n {
-        0 => λ no => none_or_some(no),
+        0 => λ no => Option::none_ne_some(no),
         m + 1 with (ih) => λ found => match is: f(m) {
             None => {
                 rw(pick, is) in found;
@@ -328,7 +328,7 @@ theorem pick_is<A>(f: ℕ → Option<A>, a: A, i: ℕ, is: f(i) = Some(a)):
         m + 1 with (ih) => λ low only => match here: f(m) {
             None => if eq: i = m {
                 rw(eq) in is;
-                none_or_some(here.symm.trans(is))
+                Option::none_ne_some(here.symm.trans(is))
             } else {
                 ih(by omega, λ k b under => only(k, b, by omega))
             },
@@ -352,9 +352,9 @@ namespace Spot {
     theorem if_here_some(n, x: ℕ, s, t: Spot, found: if_here(n, x, s) = Some(t)): s = t ∧ x = s.word(n) {
         rw(if_here) in found;
         if is: x = s.word(n) {
-            ⟨Option::some_inj(_, _, found), is⟩
+            ⟨Option::some_inj(found), is⟩
         } else {
-            none_or_some(found)
+            Option::none_ne_some(found)
         }
     }
 

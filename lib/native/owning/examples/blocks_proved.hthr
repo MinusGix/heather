@@ -35,9 +35,9 @@ namespace Native::Owning::Blocks {
     ): ∃ x: Value, (w(Lent::output) = Some(x)) × ([x] = things) {
         match e: w(Lent::output) {
             None =>
-                Option::none_ne_some(things, cong_fn(λ (o: Option<Value>) => o.bind(λ x => Some([x])), e).symm.trans(is), _),
+                Option::none_ne_some(cong_fn(λ (o: Option<Value>) => o.bind(λ x => Some([x])), e).symm.trans(is)),
             Some(x) =>
-                ⟨x, (e, Option::some_inj(_, _, cong_fn(λ (o: Option<Value>) => o.bind(λ x => Some([x])), e).symm.trans(is)))⟩,
+                ⟨x, (e, Option::some_inj(cong_fn(λ (o: Option<Value>) => o.bind(λ x => Some([x])), e).symm.trans(is)))⟩,
         }
     }
 

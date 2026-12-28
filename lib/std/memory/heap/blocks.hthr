@@ -65,10 +65,6 @@ theorem some_of_is<A>(n: ℕ, f: ℕ → Option<A>): (some_of(n, f) = None ∧ N
     }
 }
 
-theorem none_or_some<A, B>({ a: A }, no: None = Some(a)): B {
-    match Option::not_is_some_of_eq_none(Some(a), no)(()) {}
-}
-
 // If all that are there are the same, and one is there.
 theorem some_of_one<A>(
     n: ℕ, f: ℕ → Option<A>, i: ℕ, a: A,
@@ -77,7 +73,7 @@ theorem some_of_one<A>(
     alike: ∀ j: ℕ, ∀ b: A, j < n → f(j) = Some(b) → b = a,
 ): some_of(n, f) = Some(a) {
     match some_of_is(n, f) {
-        Inl(all) => none_or_some(all.right(i, low).symm.trans(is)),
+        Inl(all) => Option::none_ne_some(all.right(i, low).symm.trans(is)),
         Inr(o) => by rw(o.is, alike(o.at, o.value, o.low, o.there)),
     }
 }
@@ -112,14 +108,14 @@ theorem same_page(live, after: Blocks, p: ℕ, same: ∀ x: ℕ, x / 512 = p →
 theorem mapped_none(o: Option<u64>): o.map(kind_of) = None → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => none_or_some(no.symm),
+        Some(_) => λ no => Option::none_ne_some(no.symm),
     }
 }
 
 theorem mapped_some(o: Option<u64>, k: ℕ): o.map(kind_of) = Some(k) → ∃ n: u64, o = Some(n) ∧ kind_of(n) = k {
     match o {
-        None => λ no => none_or_some(no),
-        Some(n) => λ is => ⟨n, Refl(), Option::some_inj(_, _, is)⟩,
+        None => λ no => Option::none_ne_some(no),
+        Some(n) => λ is => ⟨n, Refl(), Option::some_inj(is)⟩,
     }
 }
 
@@ -129,7 +125,7 @@ theorem kind_none(live: Blocks, p: ℕ, none: kind(live, p) = None, x: ℕ, here
     have at: 512 * p + x % 512 = x := by omega;
     match some_of_is(512, λ j => live(512 * p + j).map(kind_of)) {
         Inl(all) => { rw(-at); mapped_none(_, all.right(x % 512, low)) },
-        Inr(o) => none_or_some(none.symm.trans(o.is)),
+        Inr(o) => Option::none_ne_some(none.symm.trans(o.is)),
     }
 }
 
@@ -137,10 +133,10 @@ theorem kind_some(live: Blocks, p, k: ℕ, some: kind(live, p) = Some(k)):
     ∃ x: ℕ, ∃ n: u64, x / 512 = p ∧ live(x) = Some(n) ∧ kind_of(n) = k
 {
     match some_of_is(512, λ j => live(512 * p + j).map(kind_of)) {
-        Inl(all) => none_or_some(all.left.symm.trans(some)),
+        Inl(all) => Option::none_ne_some(all.left.symm.trans(some)),
         Inr(o) => {
             have ⟨n, there, is⟩ := mapped_some(_, _, o.there);
-            have same: o.value = k := Option::some_inj(_, _, o.is.symm.trans(some));
+            have same: o.value = k := Option::some_inj(o.is.symm.trans(some));
             ⟨512 * p + o.at, n, parts_512(p, o.at, o.low).left, there, is.trans(same)⟩
         },
     }
@@ -208,7 +204,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem kind_now(a: Added(count, first, live, after, b, n)): kind(after, b / 512) = Some(kind_of(n)) {
         kind_here(after, b, n, a.now, λ y m here there => if is: y = b {
             rw(is) in there;
-            by rw(Option::some_inj(_, _, there.symm.trans(a.now)))
+            by rw(Option::some_inj(there.symm.trans(a.now)))
         } else {
             a.alike(y, m, here, a.others(y, is).symm.trans(there))
         })
@@ -394,7 +390,7 @@ struct Lie(count, first: ℕ, live: Blocks) {
 }
 
 theorem Lie::nothing(count, first: ℕ): Lie(count, first, λ _ => None) {
-    Lie::mk(λ _ _ no => none_or_some(no), λ _ _ _ _ _ no => none_or_some(no))
+    Lie::mk(λ _ _ no => Option::none_ne_some(no), λ _ _ _ _ _ no => Option::none_ne_some(no))
 }
 
 // `live` with something else at `b`.
@@ -412,7 +408,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem lie(a: Added(count, first, live, after, b, n), l: Lie(count, first, live)): Lie(count, first, after) {
         have new: (∀ x: ℕ, ∀ m: u64, x = b → after(x) = Some(m) → m = n) := λ x m is there => {
             rw(is) in there;
-            Option::some_inj(_, _, there.symm.trans(a.now))
+            Option::some_inj(there.symm.trans(a.now))
         };
         have old: (∀ x: ℕ, ∀ m: u64, ¬(x = b) → after(x) = Some(m) → live(x) = Some(m)) :=
             λ x m not there => a.others(x, not).symm.trans(there);
@@ -442,7 +438,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem lie_back(a: Added(count, first, live, after, b, n), l: Lie(count, first, after)): Lie(count, first, live) {
         have old: (∀ x: ℕ, ∀ m: u64, live(x) = Some(m) → after(x) = Some(m)) := λ x m there => if is: x = b {
             rw(is) in there;
-            none_or_some(a.was.symm.trans(there))
+            Option::none_ne_some(a.was.symm.trans(there))
         } else {
             a.others(x, is).trans(there)
         };
@@ -473,7 +469,7 @@ theorem Added::given(
     have ⟨small, low, fits, at⟩ := l.placed(b, n, had);
     Added::mk(small, ⟨low, fits⟩, at, with_here(live, b, None), had, λ x other => with_other(live, b, None, x, other), λ x m page there => if is: x = b {
         rw(is, with_here(live, b, None)) in there;
-        none_or_some(there)
+        Option::none_ne_some(there)
     } else {
         l.alike(x, b, m, n, page, with_other(live, b, None, x, is).symm.trans(there), had)
     })

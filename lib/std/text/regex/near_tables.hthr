@@ -93,7 +93,7 @@ namespace Pattern {
                     have found: Some(rows[b]) = Some(p.row_after(p.walk().width, b.to_nat())) :=
                         at_nth(rows, b.to_nat(), inside).symm.trans(List::nth_tabulate(256, λ b => p.row_after(p.walk().width, b), b.to_nat(), byte));
                     have row: rows[b] = BitVec::of_nat(a.row(behind.number(), p.walk().width)) := {
-                        have here := Option::some_inj(_, _, found);
+                        have here := Option::some_inj(found);
                         here.trans(cong_fn(λ b => p.row_of(p.walk().width, Side::of_byte(b)), BitVec::of_nat_to_nat(b)))
                     };
                     rw(start_row);

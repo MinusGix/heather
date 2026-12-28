@@ -118,7 +118,7 @@ namespace Native {
             if low: n < t.size {
                 low
             } else {
-                Option::none_ne_some(a, get_above(t, n, by omega).symm.trans(h), _)
+                Option::none_ne_some(get_above(t, n, by omega).symm.trans(h))
             }
         }
 

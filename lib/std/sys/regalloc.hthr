@@ -224,7 +224,7 @@ theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>):
 
 theorem verify_reg_iff(xs: List<AllocEntry>, r: ℕ): verify_reg(xs, r) ↔ Pairwise(xs, ApartIn(r)) {
     let all := clear_of_iff(xs, r, IntervalTree::empty);
-    ⟨λ h => all.mp(h).right, λ h => all.mpr(⟨λ _ v none => Option::none_ne_some(v, none, _), h⟩)⟩
+    ⟨λ h => all.mp(h).right, λ h => all.mpr(⟨λ _ v none => Option::none_ne_some(none), h⟩)⟩
 }
 
 // # What a list of places has to satisfy

@@ -36,7 +36,7 @@ namespace IncGrind {
     theorem map_miss<A, B>(o: Option<A>, f: A → B): o.map(f) = None<B> → o = None<A> {
         match o {
             None => λ h => Refl(),
-            Some(x) => λ h => Option::none_ne_some(f(x), h, Some(x) = None<A>),
+            Some(x) => λ h => Option::none_ne_some(h.symm),
         }
     }
 

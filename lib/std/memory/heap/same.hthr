@@ -204,7 +204,7 @@ theorem same_get(
     low: at < table_end(count.to_nat()),
 ): t.get(i, h) = s.get(i, k) {
     have here: t.words.get(i.to_nat()) = s.words.get(i.to_nat()) := table(i.to_nat(), { rw(is); low });
-    Option::some_inj(_, _, at_nth(t.words, i.to_nat(), t.in_words(h)).symm.trans(here.trans(at_nth(s.words, i.to_nat(), s.in_words(k)))))
+    Option::some_inj(at_nth(t.words, i.to_nat(), t.in_words(h)).symm.trans(here.trans(at_nth(s.words, i.to_nat(), s.in_words(k)))))
 }
 
 theorem used_word_low(n, p, i: ℕ, page: p < n, low: i < 8): 8 * p + i < table_end(n) {

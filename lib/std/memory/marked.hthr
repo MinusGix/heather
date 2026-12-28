@@ -42,7 +42,7 @@ namespace Marked<A, n: Nat> {
             rw(s.agrees);
             List::nth_marks(s.slots.slots, i, by omega)
         };
-        Option::some_inj(_, _, s.marks.get_at(i, by omega).symm.trans(mark))
+        Option::some_inj(s.marks.get_at(i, by omega).symm.trans(mark))
     }
 
     theorem written(s: Marked<A, n>, i: ℕ, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) {

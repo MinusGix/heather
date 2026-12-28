@@ -69,11 +69,11 @@ namespace Native {
         carried(t, v, same) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x))
     {
         match same {
-            None => λ h => Option::none_ne_some(x, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(p) => J(
                 λ (t: Ty) => λ (p: v.ty = t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)),
                 λ x h => {
-                    have is: v.val = x := Option::some_inj(_, _, h);
+                    have is: v.val = x := Option::some_inj(h);
                     rw(is);
                     Refl()
                 },
@@ -86,7 +86,7 @@ namespace Native {
         val_of(v, t) = Some(x) → number_held(v) = Some(number(t, x))
     {
         match v {
-            None => λ h => Option::none_ne_some(x, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(v) => number_carried(v, same_ty(v.ty, t), x),
         }
     }
@@ -116,7 +116,7 @@ namespace Native {
             Inl(there) => there,
             Inr(over) => {
                 rw(-(env_size(e))) in over;
-                Option::none_ne_some(a, cong_fn(number_held, Table::get_above(e.vals, n, over)).symm.trans(h), _)
+                Option::none_ne_some(cong_fn(number_held, Table::get_above(e.vals, n, over)).symm.trans(h))
             },
         }
     }
@@ -304,7 +304,7 @@ namespace Native {
     }
 
     theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links, a) {
-        Tied { next: λ x no => Option::none_ne_some(x, no, _), same: λ x no => Option::none_ne_some(x, no, _), minus: λ x no => Option::none_ne_some(x, no, _) }
+        Tied { next: λ x no => Option::none_ne_some(no), same: λ x no => Option::none_ne_some(no), minus: λ x no => Option::none_ne_some(no) }
     }
 
     // The note is right for the number `a`.
@@ -320,11 +320,11 @@ namespace Native {
         { V: View }, most: Option<Top>, a: ℕ,
         h: ∀ t: Top, most = Some(t) → a <= t.worth(V.args),
     ): Holds(V, only_most(most), a) {
-        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: h, links: not_tied(a) }
+        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(no), most: h, links: not_tied(a) }
     }
 
     theorem nothing_known({ V: View }, a: ℕ): Holds(V, only_most(None), a) {
-        only_most_holds(None, a, λ t no => Option::none_ne_some(t, no, _))
+        only_most_holds(None, a, λ t no => Option::none_ne_some(no))
     }
 
     // What is right in one view is right in another one, if that doesn't show more.
@@ -400,7 +400,7 @@ namespace Native {
     theorem if_some_is<A>(b: Bool, a: Option<A>, x: A): if_some(b, a) = Some(x) → b = true ∧ a = Some(x) {
         match b {
             true => λ h => ⟨Refl(), h⟩,
-            false => λ no => Option::none_ne_some(x, no, _),
+            false => λ no => Option::none_ne_some(no),
         }
     }
 
@@ -420,9 +420,9 @@ namespace Native {
         a, b: Option<A>, z: A,
     ): common_of(equal, a, b) = Some(z) → a = Some(z) ∧ b = Some(z) {
         match a {
-            None => λ no => Option::none_ne_some(z, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(x) => match b {
-                None => λ no => Option::none_ne_some(z, no, _),
+                None => λ no => Option::none_ne_some(no),
                 Some(y) => λ h => {
                     let ⟨is, one⟩ := if_some_is(_, _, z, h);
                     ⟨one, cong_fn(λ y => Some(y), right(x, y, is).symm).trans(one)⟩
@@ -569,8 +569,8 @@ namespace Native {
                 last(at_end) => {
                     rw(at_end) in g;
                     rw(at_end, h.size) in is;
-                    let same_note := Option::some_inj(_, _, Table::get_newest(notes, note).symm.trans(g));
-                    let same_number := Option::some_inj(_, _, held_newest(e, v).symm.trans(is));
+                    let same_note := Option::some_inj(Table::get_newest(notes, note).symm.trans(g));
+                    let same_number := Option::some_inj(held_newest(e, v).symm.trans(is));
                     rw(-same_note, -same_number);
                     holds_into(pushed(args, e, v), new)
                 },

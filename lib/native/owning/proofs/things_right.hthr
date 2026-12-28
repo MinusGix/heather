@@ -20,7 +20,7 @@ namespace Native::Owning {
                 0 => λ _ => Refl(),
                 i + 1 => ih(i, x, y),
             },
-            _ => λ _ x _ h => Option::none_ne_some(x, h, _),
+            _ => λ _ x _ h => Option::none_ne_some(h),
         }
     }
 
@@ -45,7 +45,7 @@ namespace Native::Owning {
     theorem go_there(t: Thing, i: ℕ, x, y: Thing): go(t, i) = Some(x) → go(change(t, i, y), i) = Some(y) {
         match t {
             node(cells) => cell_there(cells)(i, x, y),
-            _ => λ h => Option::none_ne_some(x, h, _),
+            _ => λ h => Option::none_ne_some(h),
         }
     }
 
@@ -97,7 +97,7 @@ namespace Native::Owning {
             [] => λ _ _ _ _ => Refl(),
             [i, ..c] with (ih) => λ v o x => {
                 let on: (m: Option<Thing>) → find(c)(o) = m → m.bind(λ t => go(t, i)) = Some(x) → find([i, ..c])(changed(o, i, v, m, put(c))) = Some(v) := λ m => match m {
-                    None => λ _ h => Option::none_ne_some(x, h, _),
+                    None => λ _ h => Option::none_ne_some(h),
                     Some(t) =>
                         λ e h => cong_fn(λ (m: Option<Thing>) => m.bind(λ t => go(t, i)), ih(change(t, i, v), o, t, e)).trans(go_there(t, i, x, v)(h)),
                 };
@@ -146,7 +146,7 @@ namespace Native::Owning {
         h: thing_at(o, p) = Some(x),
     ): thing_at(with_thing(o, p, v), p) = Some(v) {
         match p {
-            None => Option::none_ne_some(x, h, _),
+            None => Option::none_ne_some(h),
             Some(c) => read_same(c)(v, o, x, h),
         }
     }
@@ -227,21 +227,21 @@ namespace Native::Owning {
             → outward(all)(r) = Some(c)
     {
         match ps {
-            [] => λ _ r _ h => Option::none_ne_some(r, h, _),
+            [] => λ _ r _ h => Option::none_ne_some(h),
             [p, ..ps] with (ih) => λ j r here => {
                 have after := ih(Succ(j), r, λ i => Eq::trans(cong_fn(all.get(), by omega), here(Succ(i))));
                 let last: (at: Place) → p.at = at → at.bind(λ at => Places::strip(at, c).map(λ further => further ++ [j])) = Some(r) → outward(all)(r) = Some(c) := λ at => match at {
-                    None => λ _ h => Option::none_ne_some(r, h, _),
+                    None => λ _ h => Option::none_ne_some(h),
                     Some(at) => λ a => {
                         let on: (o: Option<Places::Path>) → Places::Stripped(at, c, o) → o.map(λ further => further ++ [j]) = Some(r) → outward(all)(r) = Some(c) := λ _ s => match s {
                             within(rest, is_) => λ h => {
-                                rw(-Option::some_inj(_, _, h));
+                                rw(-Option::some_inj(h));
                                 rw(out_end(all, j, rest));
                                 rw(here(0));
                                 rw(-is_);
                                 cong_fn(λ (p: Place) => p.map(λ p => rest ++ p), a)
                             },
-                            outside(_) => λ h => Option::none_ne_some(r, h, _),
+                            outside(_) => λ h => Option::none_ne_some(h),
                         };
                         on(_, Places::strip_right(at, c))
                     },

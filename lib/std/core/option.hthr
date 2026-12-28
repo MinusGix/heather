@@ -104,11 +104,11 @@ theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Option::IsSom
     J(λ (x: Option<A>, q: a == x) => Option::IsSome(a) ↔ Option::IsSome(x), iff_refl<Option::IsSome(a)>, eq)
 }
 
-theorem Option::some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b {
+theorem Option::some_inj<A>({ a, b: A }, p: Some(a) == Some(b)): a == b {
     J(λ (y: Option<A>, q: Some(a) == y) => a == Option::unwrap_or(y, a), Refl(), p)
 }
 
-theorem Option::none_ne_some<A>(a: A, p: None<A> == Some(a), T: Sort): T {
+theorem Option::none_ne_some<A, T>({ a: A }, p: None<A> == Some(a)): T {
     false_elim(Option::is_some_of_eq_some(None<A>, a, p))
 }
 
@@ -160,7 +160,7 @@ theorem Option::map_split<A, B>(o: Option<A>, f: A → B, b: B):
 {
     match o {
         None => λ h => false_elim(Option::is_some_of_eq_some(None<B>, b, h)),
-        Some(a) => λ h => Exists::mk(a, And::mk(Refl(Some(a)), Option::some_inj(f(a), b, h))),
+        Some(a) => λ h => Exists::mk(a, And::mk(Refl(Some(a)), Option::some_inj(h))),
     }
 }
 

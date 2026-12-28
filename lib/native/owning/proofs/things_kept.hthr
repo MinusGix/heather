@@ -19,7 +19,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ => (),
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is ours => {
                     let p := vals_split(is);
                     let eq := cons_inj(_, _, _, _, p.is_);
@@ -52,7 +52,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ _ => (),
             [u, ..us] with (ih) => λ takes xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is ours => {
                     let p := vals_split(is);
                     let eq := cons_inj(_, _, _, _, p.is_);
@@ -89,7 +89,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ no => impossible_tf(no.symm),
             [u, ..us] with (ih) => λ takes xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is has_ => {
                     let p := vals_split(is);
                     let eq := cons_inj(_, _, _, _, p.is_);
@@ -194,7 +194,7 @@ namespace Native::Owning::InHeap {
             let n := newest_number(e, now, v, x, there, k, kind, newest_one(ts, now, now.ours, v)(all, mine));
             let y := right(k, v, n);
             have same_: a = x :=
-                Option::some_inj(_, _, is.symm.trans(cong_fn(newest_in(e.vals, k), env_size(e)).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
+                Option::some_inj(is.symm.trans(cong_fn(newest_in(e.vals, k), env_size(e)).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
             ⟨[], append_nil(asked_of(a)).trans(cong_fn(asked_of, same_))⟩
         }
     }

@@ -915,7 +915,7 @@ namespace Pages({ count: u64 }) {
                 have ⟨class, room⟩ := open_parts(live, C, p.to_nat(), r.open(C, p.to_nat(), h, below).symm.trans(yes));
                 have ⟨x, m, page, there, _⟩ := kind_some(live, p.to_nat(), C, class);
                 have ⟨_, low, _⟩ := r.lie.placed(x, m, there);
-                GoodPage::mk(low_page(page, low), below, Inr(class), room, λ none => none_or_some(none.symm.trans(class)))
+                GoodPage::mk(low_page(page, low), below, Inr(class), room, λ none => Option::none_ne_some(none.symm.trans(class)))
             },
         };
         first_choice(s.page_in(c + 1, next), { rw(-set); s.page_in_is(r.above, c + 1, next) })
@@ -1081,12 +1081,12 @@ theorem Lie::in_class(
     there: live(x) = Some(m),
 ): kind_of(m) = c {
     match kinds {
-        Inl(none) => none_or_some(kind_none(live, p, none, x, page).symm.trans(there)),
+        Inl(none) => Option::none_ne_some(kind_none(live, p, none, x, page).symm.trans(there)),
         Inr(some) => {
             have here: kind(live, x / 512) = Some(kind_of(m)) :=
                 kind_here(live, x, m, there, λ y k same here => l.alike(y, x, k, m, same, here, there));
             rw(-page) in some;
-            Option::some_inj(_, _, here.symm.trans(some))
+            Option::some_inj(here.symm.trans(some))
         },
     }
 }

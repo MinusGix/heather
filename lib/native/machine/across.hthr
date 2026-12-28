@@ -175,9 +175,9 @@ namespace Native {
         Leaves(word_machine(f, K), A, few, who, next, one_route(names, next, areas, us, l, base, n, ways, o).code, one_route(names, next, areas, us, l, base, n, ways, o).wrote, outs, leave(outs, us, l)(vs), ways, s)
     {
         match o {
-            None => Option::none_ne_some(b.homes, b.known, _),
+            None => Option::none_ne_some(b.known),
             Some(homes) => {
-                let e := Option::some_inj(_, _, b.known);
+                let e := Option::some_inj(b.known);
                 let more := at_most_more(next, buffers_in(us));
                 let to := names_back(names, next, areas, homes);
                 have means: Means(few, to, next + buffers_in(us), b.who_) :=

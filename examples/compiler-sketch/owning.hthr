@@ -783,14 +783,14 @@ namespace Native {
     theorem first_none(a, b: Option<Refused>): first_of(a, b) = None → (a = None) × (b = None) {
         match a {
             None => λ h => (Refl(), h),
-            Some(r) => λ h => Option::none_ne_some(r, flip(h), _),
+            Some(r) => λ h => Option::none_ne_some(flip(h)),
         }
     }
 
     theorem refused_not(b: Bool, r: Refused): refuse_if(b, r) = None → b = false {
         match b {
             false => λ _ => Refl(),
-            true => λ h => Option::none_ne_some(r, flip(h), _),
+            true => λ h => Option::none_ne_some(flip(h)),
         }
     }
 
@@ -1235,7 +1235,7 @@ namespace Native {
             before(low) => h(k, w, chain(flip(Table::get_older(e.vals, Value::mk(u, v), k, low)), p)),
             last(q) => {
                 let is_ :=
-                    Option::some_inj(_, _, chain(flip(Table::get_newest(e.vals, Value::mk(u, v))), carry(λ (k: ℕ) => e.vals.push(Value::mk(u, v)).get(k) = Some(w), k, e.vals.size, q, p)));
+                    Option::some_inj(chain(flip(Table::get_newest(e.vals, Value::mk(u, v))), carry(λ (k: ℕ) => e.vals.push(Value::mk(u, v)).get(k) = Some(w), k, e.vals.size, q, p)));
                 carry(λ (w: Value) => Shown(w.ty)(w.val)(hs(k))(cs(k))(mem), Value::mk(u, v), w, is_, carry(λ (k: ℕ) => Shown(u)(v)(hs(k))(cs(k))(mem), ts.size, k, flip(chain(q, env_size(e))), new))
             },
         }
@@ -1311,7 +1311,7 @@ namespace Native {
 
     theorem held_there(o: Option<Value>, t: Ty, v: Val(t), h: val_of(o, t) = Some(v)): o = Some(Value::mk(t, v)) {
         match o {
-            None => Option::none_ne_some(v, h, _),
+            None => Option::none_ne_some(h),
             Some(w) => cong_fn(λ (w: Value) => Some(w), held_value(w, t, v, h)),
         }
     }
@@ -1380,8 +1380,8 @@ namespace Native {
     {
         match h {
             is_(a) => λ p => ⟨a, (Refl(), p)⟩,
-            gone(b) => λ p => Option::none_ne_some(Refused::used_up(v, b), flip(p), _),
-            other => λ p => Option::none_ne_some(Refused::no_place(v), flip(p), _),
+            gone(b) => λ p => Option::none_ne_some(flip(p)),
+            other => λ p => Option::none_ne_some(flip(p)),
         }
     }
 
@@ -2001,8 +2001,8 @@ namespace Native {
                     changed_here(mem, b, Some(contents(v))),
                 )
             },
-            gone(_) => λ ok => Option::none_ne_some(Refused::no_place(n), flip(ok), _),
-            other => λ ok => Option::none_ne_some(Refused::no_place(n), flip(ok), _),
+            gone(_) => λ ok => Option::none_ne_some(flip(ok)),
+            other => λ ok => Option::none_ne_some(flip(ok)),
         }
     }
 
@@ -2017,14 +2017,14 @@ namespace Native {
             keeps(o, none, plain, real) =>
                 (real, carry(λ (x: Effect) => Step(may, holds, at_, m, mem, gives(o), v, b, x), no_effect, effect(may, o, h, n), flip(none), quiet_step(may, holds, at_, m, mem, gives(o), v, b, plain))),
             stores(wide) => (Refl(), store_step(w, wide, v, b, h, n, link)(ok)),
-            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            run(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            store_items(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            pokes(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            constant(_, _) => false_elim(Option::none_ne_some(flip(ok))),
+            first(_) => false_elim(Option::none_ne_some(flip(ok))),
+            last(_) => false_elim(Option::none_ne_some(flip(ok))),
+            run(_) => false_elim(Option::none_ne_some(flip(ok))),
+            side(_, _) => false_elim(Option::none_ne_some(flip(ok))),
+            places(_) => false_elim(Option::none_ne_some(flip(ok))),
+            store_items(_) => false_elim(Option::none_ne_some(flip(ok))),
+            pokes(_) => false_elim(Option::none_ne_some(flip(ok))),
         }
     }
 
@@ -3246,17 +3246,17 @@ namespace Native {
         ok: check_routine(deal, Routine::mk(name, a, u), c) = None,
     ): moved(a, b, u, v, p, q, c) = Some(d) → check_routine(deal, Routine::mk(name, b, v), d) = None {
         match p {
-            None => λ h => Option::none_ne_some(d, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(p) => match q {
-                None => λ h => Option::none_ne_some(d, h, _),
+                None => λ h => Option::none_ne_some(h),
                 Some(q) =>
-                    λ h => carry(λ (d: Code(v, Table::of_list(b))) => check_routine(deal, Routine::mk(name, b, v), d) = None, _, d, Option::some_inj(_, _, h), J(λ (v: Ways, q: u = v) => check_routine(deal, Routine::mk(name, b, v), carry(λ (w: Ways) => Code(w, Table::of_list(b)), u, v, q, carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c))) = None, J(λ (b: List<Ty>, p: a = b) => check_routine(deal, Routine::mk(name, b, u), carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c)) = None, ok, p), q)),
+                    λ h => carry(λ (d: Code(v, Table::of_list(b))) => check_routine(deal, Routine::mk(name, b, v), d) = None, _, d, Option::some_inj(h), J(λ (v: Ways, q: u = v) => check_routine(deal, Routine::mk(name, b, v), carry(λ (w: Ways) => Code(w, Table::of_list(b)), u, v, q, carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c))) = None, J(λ (b: List<Ty>, p: a = b) => check_routine(deal, Routine::mk(name, b, u), carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c)) = None, ok, p), q)),
             },
         }
     }
 
     theorem none_checked(deal: Routine → Deal): AllChecked(Program::empty, deal) {
-        λ f c h => Option::none_ne_some(c, h, _)
+        λ f c h => Option::none_ne_some(h)
     }
 
     theorem one_checked(
@@ -3532,7 +3532,7 @@ namespace Native {
     fn Roomy → Sort { (mem: Memory) → ∃ b: ℕ, mem(b) = None }
 
     theorem not_free(mem: Memory, b: ℕ, free: mem(b) = None, h: Filled(mem(b))): False {
-        Option::none_ne_some(h.witness, chain(flip(free), h.proof), _)
+        Option::none_ne_some(chain(flip(free), h.proof))
     }
 
     theorem not_one(a: ℕ, p: a = 1, h: a < 1): False { by omega }

@@ -221,7 +221,7 @@ namespace Native::Optimize {
                         λ x i => {
                             let e := same_sound(l.n, old.size, q);
                             let is: w = x :=
-                                Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
+                                Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
                             let r :=
                                 serves_less(new, m, Sees(s, old), Sees(l.s, g), λ j => below_sees(old, w, j, l.s), w, c.fst);
                             carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
@@ -389,7 +389,7 @@ namespace Native::Optimize {
     }
 
     theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) = Some(Value::mk(t, v))): u = v {
-        Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), cong_fn(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
+        Option::some_inj(Eq::trans(Value::as_own(t, u), cong_fn(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
     }
 
     theorem hidden_nears(
@@ -579,14 +579,14 @@ namespace Native::Optimize {
                 [a, i, _] => {
                     let go: (q: Bool) → all_skip(line_at(cs, i), ss) = q → one_of(q, Some(a), None) = Some(b) → Looks(to, g, h, looks_of(b, λ s => s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(Op::store(w)), compute(Op::store(w))(vs)), ss) := λ q => match q {
                         true =>
-                            λ q e l => skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(λ (n: ℕ) => g.get(n) = Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(a, b, e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
-                        false => λ _ e _ => Option::none_ne_some(b, e, _),
+                            λ q e l => skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(λ (n: ℕ) => g.get(n) = Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
+                        false => λ _ e _ => Option::none_ne_some(e),
                     };
                     go(_, Refl())
                 },
-                _ => λ e _ => Option::none_ne_some(b, e, _),
+                _ => λ e _ => Option::none_ne_some(e),
             },
-            _ => λ e _ => Option::none_ne_some(b, e, _),
+            _ => λ e _ => Option::none_ne_some(e),
         }
     }
 

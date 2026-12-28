@@ -272,7 +272,7 @@ namespace Native::Optimize {
                     None => λ i => false_elim(i),
                     Some(c) => λ _ q => {
                         let i := h.each(n, c, q);
-                        let same_: Value::mk(c.ty, i.v) = w := Option::some_inj(_, _, Eq::trans(i.here, x));
+                        let same_: Value::mk(c.ty, i.v) = w := Option::some_inj(Eq::trans(i.here, x));
                         let on: (m: Option<ℕ>) → At(e.vals, m, w) → Ready(g, n, c.first, m, w) → Ends(D, os, ts, match m {
                             Some(m) => then(ts, G, m),
                             None => match c.first {
@@ -329,7 +329,7 @@ namespace Native::Optimize {
                     None => λ i => false_elim(i),
                     Some(c) => λ _ q => {
                         let i := h.each(r, c, q);
-                        let same_: Value::mk(c.ty, i.v) = w := Option::some_inj(_, _, Eq::trans(i.here, y));
+                        let same_: Value::mk(c.ty, i.v) = w := Option::some_inj(Eq::trans(i.here, y));
                         let on: (m: Option<ℕ>) → At(e.vals, m, w) → Ends(D, os, ts, match m {
                             Some(m) => then(ts, G, m),
                             None => match c.cheap {

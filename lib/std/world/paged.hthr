@@ -149,7 +149,7 @@ namespace Open {
             have short: waiting.len() + [c].len() < Buffered::page := by omega;
             have joined: page.take((p.used + 1).to_nat()) = waiting ++ [c] := { rw(next); grown };
             rw(Buffered::write_short(p.inner, waiting, [c], short));
-            ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => Option::none_ne_some(_, no, _))⟩
+            ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => Option::none_ne_some(no))⟩
         } else {
             have last: p.used.to_nat() + 1 = 4096 := by omega;
             rw(last) in grown;
@@ -557,7 +557,7 @@ namespace Paged {
     theorem open_fits<W>(p: Paged<W>, long: 4106 <= p.room.len()): Open::Fits(p.open()) {
         have zero: (0: u64).to_nat() < 4096 := by omega;
         rw(open);
-        if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Option::none_ne_some(_, no, _)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
+        if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Option::none_ne_some(no)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
     }
 
     // Which buffer it is.

@@ -66,7 +66,7 @@ namespace Native::Owning::InHeap {
         let u := Table::push_all(ys)(t);
         let g := grows_all(ys)(t);
         let l :=
-            landed(C, H, h, t, s.size.trans(on.size.symm), cong_fn(λ (xs: List<ℕ>) => xs.len(), on.heap).trans(s.heap_long), ro.after, moving_long(H, ro.after), h.ours, None, λ x no => Option::none_ne_some(x, no, _), ro.things, ys)(Refl());
+            landed(C, H, h, t, s.size.trans(on.size.symm), cong_fn(λ (xs: List<ℕ>) => xs.len(), on.heap).trans(s.heap_long), ro.after, moving_long(H, ro.after), h.ours, None, λ x no => Option::none_ne_some(no), ro.things, ys)(Refl());
         let w := over(ks, ro.w, outside(e));
         let f_ := with_found_ok(_, _, d, is);
         have each: (k: Lent) → (ns: List<ℕ>) → thing_now(next, back, k) = Found::ok(ns) → FoundThing(u, k, w, ns) := λ k ns => match n: newest(back, k) {
@@ -143,7 +143,7 @@ namespace Native::Owning::InHeap {
                 Inl(u) => {
                     let gone := on.gone(v.witness, v.proof.fst);
                     have same_: u.witness = v.witness :=
-                        Option::some_inj(_, _, u.proof.snd.symm.trans(v.proof.snd));
+                        Option::some_inj(u.proof.snd.symm.trans(v.proof.snd));
                     have there: Places::has(h.ours ++ h.lent, v.witness) :=
                         cong_fn(Places::has(h.ours ++ h.lent), same_).symm.trans(all_kept(reads, h.ours ++ h.lent, u.witness, still, u.proof.fst));
                     match in_append(h.ours, h.lent, v.witness, there) {
@@ -266,11 +266,11 @@ namespace Native::Owning::InHeap {
         (i: ℕ) → (us: List<Ty>) → any_way(ways) = false → ways.get(i) = Some(us) → some_block(us) = false
     {
         match ways {
-            [] => λ _ us _ no => Option::none_ne_some(us, no, _),
+            [] => λ _ us _ no => Option::none_ne_some(no),
             [u, ..ways] with (ih) => λ i us no => {
                 let b := both_false(some_block(u), any_way(ways), no);
                 match i {
-                    0 => λ is => cong_fn(some_block, Option::some_inj(_, _, is)).symm.trans(b.fst),
+                    0 => λ is => cong_fn(some_block, Option::some_inj(is)).symm.trans(b.fst),
                     i + 1 => λ is => ih(i, us, b.snd, is),
                 }
             },

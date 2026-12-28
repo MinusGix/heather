@@ -157,11 +157,11 @@ namespace Every {
     ): P(over_tree(f, t)(b)) {
         match t generalizing (i, e, b) {
             leaf(x) => match i {
-                0 => { rw(Option::some_inj(x, a, e)); met(b) },
-                _ + 1 => Option::none_ne_some(a, e, _),
+                0 => { rw(Option::some_inj(e)); met(b) },
+                _ + 1 => Option::none_ne_some(e),
             },
             node(x, half, l, r) => match i {
-                0 => { rw(Option::some_inj(x, a, e)); met(_) },
+                0 => { rw(Option::some_inj(e)); met(_) },
                 j + 1 => if low: j < half {
                     keep(x, _, met_tree(P, f, keep, a, met, l, j, e, over_tree(f, r)(b)))
                 } else {
@@ -181,7 +181,7 @@ namespace Every {
         b: B,
     ): P(over_spine(f, s)(b)) {
         match s generalizing (i, e, b) {
-            nil => Option::none_ne_some(a, e, _),
+            nil => Option::none_ne_some(e),
             cons(w, t, rest) => if low: i < w {
                 met_tree(P, f, keep, a, met, t, i, e, over_spine(f, rest)(b))
             } else {

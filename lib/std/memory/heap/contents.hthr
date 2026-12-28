@@ -61,10 +61,10 @@ namespace List<A> {
             0 => λ xs ys _ => take_zero(ys).trans(take_zero(xs).symm),
             n + 1 with (ih) => λ xs ys same => match (xs, ys) {
                 ([], []) => Refl(),
-                ([], [_, .._]) => none_or_some(same(0, by omega).symm),
-                ([_, .._], []) => none_or_some(same(0, by omega)),
+                ([], [_, .._]) => Option::none_ne_some(same(0, by omega).symm),
+                ([_, .._], []) => Option::none_ne_some(same(0, by omega)),
                 ([x, ..xs], [y, ..ys]) =>
-                    cong_cons(y, x, _, _, Option::some_inj(_, _, same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega))),
+                    cong_cons(y, x, _, _, Option::some_inj(same(0, by omega)), ih(xs, ys, λ i low => same(Succ(i), by omega))),
             },
         }
     }

@@ -96,7 +96,7 @@ namespace Native::Owning::InHeap {
         mine: Places::has(h.ours, v),
         has_: s.who(c) = Some(v),
     ): (Places::has(came, c) = false) × (after(c) = s.bs(c)) {
-        not_sent(w, c, λ u is => cong_fn(Places::has(vs), Option::some_inj(_, _, is.symm.trans(has_))).trans(ours_not_sent(w.on, v, mine)), s.tidy.ours(c, some_there(has_)))
+        not_sent(w, c, λ u is => cong_fn(Places::has(vs), Option::some_inj(is.symm.trans(has_))).trans(ours_not_sent(w.on, v, mine)), s.tidy.ours(c, some_there(has_)))
     }
 
     // One that isn't ours at all stays too.
@@ -111,7 +111,7 @@ namespace Native::Owning::InHeap {
     ): (Places::has(came, c) = false) × (after(c) = was(c)) {
         let x := s.tidy.theirs(c, no, there);
         let y :=
-            not_sent(w, c, λ v is => Option::none_ne_some(v, x.fst.symm.trans(is), _), carry(There::<Items>, _, _, x.snd.symm, there));
+            not_sent(w, c, λ v is => Option::none_ne_some(x.fst.symm.trans(is)), carry(There::<Items>, _, _, x.snd.symm, there));
         (y.fst, y.snd.trans(x.snd))
     }
 

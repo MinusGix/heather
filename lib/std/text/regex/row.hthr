@@ -429,7 +429,7 @@ namespace Pattern {
             if looks: t.looks() { Refl() } else { Refl() }
         };
         have run := t.row_run(line, t.in_line().start, λ m is => {
-            have is: Marks::at(Nothing, t) = m := Option::some_inj(_, _, is);
+            have is: Marks::at(Nothing, t) = m := Option::some_inj(is);
             by rw(-is)
         });
         rw(Dfa::run, start, run);

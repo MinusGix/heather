@@ -90,7 +90,7 @@ theorem holds_here({ live: Blocks }, { b: ℕ }, { n: u64 }, h: Holds(live, b, n
 theorem grows_with(live: Blocks, b: ℕ, o: Option<u64>, was: live(b) = None): Grows(live, with (live, b, o)) {
     λ x m there => if is: x = b {
         rw(is) in there;
-        none_or_some(was.symm.trans(there))
+        Option::none_ne_some(was.symm.trans(there))
     } else {
         with_other(live, b, o, x, is).trans(there)
     }
@@ -104,7 +104,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             None => Refl(),
             Some(n) => {
                 have ⟨m, there⟩ := holds_here(f.holds(b, n, had));
-                none_or_some(none.symm.trans(there))
+                Option::none_ne_some(none.symm.trans(there))
             },
         }
     }
@@ -119,7 +119,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         have grows := grows_with(live, b, Some(n), was);
         have more := grows_with(mine, b, Some(n), f.nothing_at(b, was));
         have is: (∀ m: u64, with (mine, b, Some(n))(b) = Some(m) → m = n) :=
-            λ m there => Option::some_inj(_, _, there.symm.trans(with_here(mine, b, Some(n))));
+            λ m there => Option::some_inj(there.symm.trans(with_here(mine, b, Some(n))));
         have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) :=
             λ c m not there => with_other(mine, b, Some(n), c, not).symm.trans(there);
         Fits {
@@ -143,7 +143,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     Inr(long) => {
                         have p := long.pages(i, low);
                         rw(at) in p;
-                        none_or_some(was.symm.trans(p))
+                        Option::none_ne_some(was.symm.trans(p))
                     },
                 }).trans(f.inner(c, m, i, had, large, some, low))
             },
@@ -170,7 +170,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     ): Fits(count, after, with (live, b, None), with (mine, b, None)) {
         have gone: (∀ m: u64, ∀ c: ℕ, c = b → with (mine, b, None)(c) = Some(m) → False) := λ m c here there => {
             rw(here, with_here(mine, b, None)) in there;
-            none_or_some(there)
+            Option::none_ne_some(there)
         };
         have old: (∀ c: ℕ, ∀ m: u64, with (mine, b, None)(c) = Some(m) → ¬(c = b) ∧ mine(c) = Some(m)) := λ c m there => {
             have not: ¬(c = b) := λ here => gone(m, c, here, there);
@@ -188,7 +188,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     Inr(some) => {
                         have h := had;
                         rw(-same) in h;
-                        none_or_some(f.inner(c, m, i, own, large, some, low).symm.trans(h))
+                        Option::none_ne_some(f.inner(c, m, i, own, large, some, low).symm.trans(h))
                     },
                 }).trans(here)⟩)
             },
@@ -201,14 +201,15 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 }
             },
             all: λ x m there => {
-                have other: ¬(x = b) := λ here => { rw(here, with_here(live, b, None)) in there; none_or_some(there) };
+                have other: ¬(x = b) :=
+                    λ here => { rw(here, with_here(live, b, None)) in there; Option::none_ne_some(there) };
                 match f.all(x, m, with_other(live, b, None, x, other).symm.trans(there)) {
                     Inl(own) => Inl(with_other(mine, b, None, x, other).trans(own)),
                     Inr(p) => {
                         have not: ¬(p.b = b) := λ here => {
                             have h := p.had;
                             rw(here) in h;
-                            have same := Option::some_inj(_, _, h.symm.trans(had));
+                            have same := Option::some_inj(h.symm.trans(had));
                             have large := p.large;
                             rw(same) in large;
                             too_large(n.to_nat(), small, large)
@@ -314,13 +315,13 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨at, some, small⟩ := earlier_page(same, less, low);
                 have h := too;
                 rw(at) in h;
-                none_or_some(f.inner(b, n, _, had, large, some, small).symm.trans(h))
+                Option::none_ne_some(f.inner(b, n, _, had, large, some, small).symm.trans(h))
             },
             (_, Inl(less)) => {
                 have ⟨at, some, small⟩ := earlier_page(same.symm, less, under);
                 have h := had;
                 rw(at) in h;
-                none_or_some(f.inner(c, m, _, too, more, some, small).symm.trans(h))
+                Option::none_ne_some(f.inner(c, m, _, too, more, some, small).symm.trans(h))
             },
             (Inr(more), Inr(less)) => same_begin(same, by omega),
         }
@@ -342,7 +343,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 Inr(more) => {
                     have h := too;
                     rw(at) in h;
-                    none_or_some(f.inner(b, n, i, had, large, more, low).symm.trans(h))
+                    Option::none_ne_some(f.inner(b, n, i, had, large, more, low).symm.trans(h))
                 },
             }
         }
@@ -365,11 +366,11 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         };
         have was: live(b) = None := empty(b, ⟨0, whole_some(_, large), at_first(b)⟩);
         have grows: Grows(live, now) :=
-            λ x m there => pages_there(live, b, Some(512), x, k, λ on => none_or_some(empty(x, on).symm.trans(there))).trans(there);
+            λ x m there => pages_there(live, b, Some(512), x, k, λ on => Option::none_ne_some(empty(x, on).symm.trans(there))).trans(there);
         have more := grows_with(mine, b, Some(n), f.nothing_at(b, was));
         have is: (∀ c: ℕ, ∀ m: u64, c = b → with (mine, b, Some(n))(c) = Some(m) → m = n) := λ c m here there => {
             rw(here, with_here(mine, b, Some(n))) in there;
-            Option::some_inj(_, _, there.symm)
+            Option::some_inj(there.symm)
         };
         have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) :=
             λ c m not there => with_other(mine, b, Some(n), c, not).symm.trans(there);
@@ -392,7 +393,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     Inr(long) => {
                         have p := long.pages(i, low);
                         rw(at) in p;
-                        none_or_some(was.symm.trans(p))
+                        Option::none_ne_some(was.symm.trans(p))
                     },
                 }).trans(f.inner(c, m, i, own, more, some, low))
             },
@@ -418,7 +419,8 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     ): Fits(count, after, with_pages(live, b, None, whole(n.to_nat())), with (mine, b, None)) {
         let k := whole(n.to_nat());
         have old: (∀ c: ℕ, ∀ m: u64, with (mine, b, None)(c) = Some(m) → ¬(c = b) ∧ mine(c) = Some(m)) := λ c m there => {
-            have not: ¬(c = b) := λ here => { rw(here, with_here(mine, b, None)) in there; none_or_some(there) };
+            have not: ¬(c = b) :=
+                λ here => { rw(here, with_here(mine, b, None)) in there; Option::none_ne_some(there) };
             ⟨not, with_other(mine, b, None, c, not).symm.trans(there)⟩
         };
         Fits {
@@ -442,7 +444,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have none: ¬OnPage(b, k, x) := λ some => {
                     have ⟨i, low, at⟩ := some;
                     rw(at, pages_here(live, b, None, k, i, low)) in there;
-                    none_or_some(there)
+                    Option::none_ne_some(there)
                 };
                 have other: ¬(x = b) := λ here => none(⟨0, whole_some(_, large), here.trans(at_first(b).symm)⟩);
                 match f.all(x, m, pages_there(live, b, None, x, k, none).symm.trans(there)) {
@@ -451,7 +453,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                         have not: ¬(p.b = b) := λ here => {
                             have h := p.had;
                             rw(here) in h;
-                            have same := Option::some_inj(_, _, h.symm.trans(had));
+                            have same := Option::some_inj(h.symm.trans(had));
                             none(⟨p.i, { rw(-same); p.low }, by rw(p.at, here)⟩)
                         };
                         Inr(PartOf::mk(p.b, p.n, p.i, p.large, with_other(mine, b, None, p.b, not).trans(p.had), p.low, p.at))

@@ -104,7 +104,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     theorem free_here(t: Tidy(count, s, live, mine), b: ℕ, none: over(s, live)(b) = None): NotAway(s, b) {
         λ start => not_true(_, λ on => {
             rw(word_of_page(b, start), over_here(s, live, b / 512, on)) in none;
-            none_or_some(none.symm)
+            Option::none_ne_some(none.symm)
         })
     }
 
@@ -121,7 +121,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have empty :=
                     t.fits.inner(b, n, i, over_at(s, mine, b, t.not_away(b, n, had)).trans(had), large, some, low);
                 rw(word_of_page(_, start), over_here(s, mine, _, on)) in empty;
-                none_or_some(empty.symm)
+                Option::none_ne_some(empty.symm)
             }),
         }
     }
@@ -472,14 +472,14 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     total: total_more(M.same(first.mover, after.mover, sizes), new.all, w.total, sent.away),
                     near: λ x none => if is: x = B {
                         rw(is, with_here(far, B, Some(n))) in none;
-                        none_or_some(none.symm)
+                        Option::none_ne_some(none.symm)
                     } else {
                         rw(with_other(far, B, Some(n), x, is)) in none;
                         held(x, is).trans(w.near(x, none))
                     },
                     far: λ x m there => if is: x = B {
                         rw(is, with_here(far, B, Some(n))) in there;
-                        have same: n = m := Option::some_inj(_, _, there);
+                        have same: n = m := Option::some_inj(there);
                         rw(is, -same);
                         FarBlock::mk(large, by rw(same_word(b)), { rw(begin); new.behind }, here)
                     } else {
@@ -734,7 +734,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     },
                     far: λ x m there => if is: x = B {
                         rw(is, with_here(far, B, None)) in there;
-                        none_or_some(there)
+                        Option::none_ne_some(there)
                     } else {
                         rw(with_other(far, B, None, x, is)) in there;
                         FarBlock::still(w.far(x, m, there), begin, held(x, is))
@@ -778,7 +778,8 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             } else {
                 match had {
                     Inl(there) => w.gave_far(b, n, there),
-                    Inr(here) => none_or_some(w.mine_low(b.to_nat(), past_end_of(low, fits)).symm.trans(here.right)),
+                    Inr(here) =>
+                        Option::none_ne_some(w.mine_low(b.to_nat(), past_end_of(low, fits)).symm.trans(here.right)),
                 }
             }
         }
@@ -844,10 +845,10 @@ theorem Whole::new<M: Moves, count: u64>(
     have right: Right(count, s, table_pages(count.to_nat()), λ _ => None) := Pages::new_right(words, room, region);
     have nothing := Pages::nothing_away(words, room, region);
     Whole {
-        tidy: Tidy::mk(Fits::mk(right, λ _ _ no => none_or_some(no), λ _ _ _ no => none_or_some(no), λ _ _ no => none_or_some(no)).alike(nothing, nothing), λ p low on => match clash(off(p, low).symm.trans(on)) {}, λ p low on => match clash(off(p, low).symm.trans(on)) {}),
+        tidy: Tidy::mk(Fits::mk(right, λ _ _ no => Option::none_ne_some(no), λ _ _ _ no => Option::none_ne_some(no), λ _ _ no => Option::none_ne_some(no)).alike(nothing, nothing), λ p low on => match clash(off(p, low).symm.trans(on)) {}, λ p low on => match clash(off(p, low).symm.trans(on)) {}),
         begin: begin,
         total: none.trans(sum_none(_, λ p => one(s.away(p)), λ p low => by rw(off(p, low))).symm),
         near: λ x _ => none_left(M.part(mover, x), none),
-        far: λ _ _ no => none_or_some(no)
+        far: λ _ _ no => Option::none_ne_some(no)
     }
 }

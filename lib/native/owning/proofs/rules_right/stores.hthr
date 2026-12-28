@@ -1008,7 +1008,7 @@ namespace Places {
     theorem name_number(k: ℕ, x: Name, i: ℕ, h: number(k, x) = Some(i)): name(k, i) = x {
         match x {
             reg(r) => {
-                let e: up(k, r) = i := Option::some_inj(_, _, h);
+                let e: up(k, r) = i := Option::some_inj(h);
                 {
                     rw(-e);
                     side_false(_, _, _, leb_false(Succ(up(k, r)), k, last_over(r, k))).trans(cong_fn(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
@@ -1017,8 +1017,8 @@ namespace Places {
             root(j) => {
                 let go: (b: Bool) → leb(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
                     true =>
-                        λ t h => { rw(-(Option::some_inj(_, _, h))); side_true(_, _, _, t) },
-                    false => λ _ h => Option::none_ne_some(i, h, _),
+                        λ t h => { rw(-(Option::some_inj(h))); side_true(_, _, _, t) },
+                    false => λ _ h => Option::none_ne_some(h),
                 };
                 go(_, Refl(), h)
             },

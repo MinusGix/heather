@@ -55,7 +55,7 @@ struct Store<S>(H: Heap<S>, s0: S) {
 theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): o.is_some().IsTrue() { rw(is); () }
 
 theorem Option::get_is<A>(o: Option<A>, h: o.is_some().IsTrue(), { x: A }, is: o = Some(x)): o.get(h) = x {
-    Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is))
+    Option::some_inj(Eq::trans(Option::some_get(o, h), is))
 }
 
 // The slots in a block that has `words`.

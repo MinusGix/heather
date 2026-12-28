@@ -90,7 +90,7 @@ namespace Native {
             Given::asks(k) =>
                 J(λ (b: Bool) _ => Serves(own, alone_layout(Given::asks(k), start, all, b), words, base, after_bytes(base, start), Given::asks(k).routine(), vs, r), asked_serves(own, offers, k, start, all, words, base, there, vs, r, does), may_(Refl()).symm),
             Given::copy =>
-                J(λ (r: Left(Given::copy.ways())) _ => Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, r), copy_serves(own, offers, start, all, asks, words, base, there, vs), Option::some_inj(_, _, does)),
+                J(λ (r: Left(Given::copy.ways())) _ => Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, r), copy_serves(own, offers, start, all, asks, words, base, there, vs), Option::some_inj(does)),
         }
     }
 

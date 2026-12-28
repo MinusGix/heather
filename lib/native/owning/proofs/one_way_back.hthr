@@ -139,12 +139,12 @@ namespace Native::Owning::InHeap {
         match given {
             true => λ comes => {
                 let l :=
-                    landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, λ x no => Option::none_ne_some(x, no, _), values, ys)(comes);
+                    landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, λ x no => Option::none_ne_some(no), values, ys)(comes);
                 WayState::mk(BehindCall::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + C.moving.len() + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size + C.moving.len(), n)), many).symm.trans(l.there))
             },
             false => λ comes => {
                 let l :=
-                    landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), λ x is => Option::some_inj(_, _, is).symm, values, ys)(comes);
+                    landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), λ x is => Option::some_inj(is).symm, values, ys)(comes);
                 WayState::mk(BehindCall::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size, n)), many).symm.trans(l.there))
             },
         }

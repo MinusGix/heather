@@ -51,7 +51,7 @@ namespace Automaton {
                 have here: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), _);
                 ⟨by omega, λ j small => if last: j = i.to_nat() {
                     rw(last, here);
-                    λ is => same(Option::some_inj(_, _, is))
+                    λ is => same(Option::some_inj(is))
                 } else {
                     before.right(j, by omega)
                 }⟩
@@ -189,7 +189,7 @@ namespace Automaton {
             λ i early y there => {
                 have inside: i < changes.len() := nth_some_below(_, _, _, there);
                 have less := found.left(i, early);
-                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                have is: changes[i] = y := Option::some_inj(at_nth(changes, i, inside).symm.trans(there));
                 rw(is) in less;
                 have less: y.to_nat() < (x + 1).to_nat() := less;
                 by omega
@@ -197,7 +197,7 @@ namespace Automaton {
             λ i late y there => {
                 have inside: i < changes.len() := nth_some_below(_, _, _, there);
                 have more := found.right(i, inside, late);
-                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                have is: changes[i] = y := Option::some_inj(at_nth(changes, i, inside).symm.trans(there));
                 rw(is) in more;
                 have more: (x + 1).to_nat() <= y.to_nat() := more;
                 by omega

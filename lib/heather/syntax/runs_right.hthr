@@ -316,7 +316,7 @@ namespace Automaton {
         there: text.get(i) = Some(b),
         h: i < text.len(),
     ): text[i] = b {
-        Option::some_inj(_, _, at_nth(text, i, h).symm.trans(there))
+        Option::some_inj(at_nth(text, i, h).symm.trans(there))
     }
 
     // One round, for the byte that is there.

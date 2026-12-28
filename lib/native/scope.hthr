@@ -38,7 +38,7 @@ namespace Native {
     theorem has_val(v: Option<Value>, t: Ty): ty_of(v) = Some(t) → Has(val_of(v, t)) {
         match v {
             None => λ p => has_some(None, t, p),
-            Some(v) => λ p => has_type(v, t, Option::some_inj(v.ty, t, p)),
+            Some(v) => λ p => has_type(v, t, Option::some_inj(p)),
         }
     }
 
@@ -346,7 +346,7 @@ namespace Native {
                     cong_fn(push(d, v).vals.get(), q).trans(get_pushed(d, v));
                 let to: move_place(extend(m, x), y).n = x.n :=
                     number_newest(m.to, x.n, y.n, q.trans(move_size(m).symm));
-                let kind: a = t := Option::some_inj(a, t, newest_ty(us, a, y.n, q).symm.trans(found_some(_, _, y.ok)));
+                let kind: a = t := Option::some_inj(newest_ty(us, a, y.n, q).symm.trans(found_some(_, _, y.ok)));
                 same_last(e, push(d, v), x, v, p, y.n, held, move_place(extend(m, x), y).n, to, t, kind)(_, _)
             },
         }
@@ -415,7 +415,7 @@ namespace Native {
     }
 
     theorem nothing_there<A>(n: ℕ, a: A, p: Table::get(Table::empty::<A>, n) = Some(a), T: Sort): T {
-        Option::none_ne_some(a, Table::get_empty::<A>(n).symm.trans(p), T)
+        Option::none_ne_some(Table::get_empty::<A>(n).symm.trans(p))
     }
 
     theorem nowhere_leads(ts: Scope): Leads(Table::empty, ts, Table::empty) {

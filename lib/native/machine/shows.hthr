@@ -789,7 +789,7 @@ namespace Native {
 
     theorem held_in(o: Option<Value>, t: Ty, v: Val(t), h: val_of(o, t) = Some(v)): o = Some(Value::mk(t, v)) {
         match o {
-            None => Option::none_ne_some(v, h, _),
+            None => Option::none_ne_some(h),
             Some(w) => map_eq(λ (w: Value) => Some(w), _, _, held_value(w, t, v, h)),
         }
     }
@@ -958,7 +958,7 @@ namespace Native {
                 before(under) =>
                     eq_subst_r(λ (o: Option<Desc>) => NotOld(next, now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
                 last(at_end) =>
-                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(_, _, Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
             },
         };
         by_(_, Refl())
@@ -981,7 +981,7 @@ namespace Native {
                     eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, w.ty, w.val, fresh_desc(now, or_gone(o)), s), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
                 last(at_end) => {
                     let is_ :=
-                        Option::some_inj(_, _, Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
+                        Option::some_inj(Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
                     eq_subst_r(λ (w: Value) => Stays(under(A, who), n, w.ty, w.val, desc_at(ds.push(d), now, k), s), is_, eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, t, v, fresh_desc(now, or_gone(o)), s), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), shown_fresh(under(A, who), n, t, v, d, now, s, new)))
                 },
             },

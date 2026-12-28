@@ -392,7 +392,7 @@ namespace Native {
     ): Gives(f, d, v, x) → Gives(f, d, v, y) → x = y {
         match d {
             None => λ h _ => false_elim(h),
-            Some(d) => λ (h: d(v) = Some(x)) g => Option::some_inj(_, _, h.symm.trans(g)),
+            Some(d) => λ (h: d(v) = Some(x)) g => Option::some_inj(h.symm.trans(g)),
         }
     }
 
@@ -427,15 +427,15 @@ namespace Native {
 
     theorem named_right(n: ℕ, c: Given, h: Given::named(n) = Some(c)): c.name() = n {
         match n {
-            1 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            2 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            3 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            4 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            5 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            6 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            7 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            8 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
-            _ => Option::none_ne_some(c, h, _),
+            1 => cong_fn(Given::name, Option::some_inj(h).symm),
+            2 => cong_fn(Given::name, Option::some_inj(h).symm),
+            3 => cong_fn(Given::name, Option::some_inj(h).symm),
+            4 => cong_fn(Given::name, Option::some_inj(h).symm),
+            5 => cong_fn(Given::name, Option::some_inj(h).symm),
+            6 => cong_fn(Given::name, Option::some_inj(h).symm),
+            7 => cong_fn(Given::name, Option::some_inj(h).symm),
+            8 => cong_fn(Given::name, Option::some_inj(h).symm),
+            _ => Option::none_ne_some(h),
         }
     }
 
@@ -447,7 +447,7 @@ namespace Native {
             Routine::mk(name, b, w) => {
                 rw(given) in h;
                 match p: Given::named(name) {
-                    None => Option::none_ne_some(d, h, _),
+                    None => Option::none_ne_some(h),
                     Some(c) =>
                         ⟨c, moved_meant(c.name(), _, b, _, w, _, _, c.does(), d, h).trans(cong_fn(λ (n: ℕ) => Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩,
                 }

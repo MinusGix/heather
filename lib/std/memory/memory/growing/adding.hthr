@@ -342,7 +342,7 @@ theorem Held::more(
         number: number,
         stored: λ i j p at sum => match i {
             0 => {
-                have is: q = p := Option::some_inj(_, _, at);
+                have is: q = p := Option::some_inj(at);
                 have sum: 0 + j + 1 = Succ(ps.len()) := sum;
                 have j_is: j = ps.len() := by omega;
                 rw(-is, j_is);
@@ -539,7 +539,7 @@ theorem added_right(
             have zero: (0: u64).to_nat() = 0 := Refl();
             have first: after.space.words.get(0) = Some(after.pieces()) := after.at_is(0, by omega);
             have is: after.pieces() = BitVec::of_nat(ps.len()) :=
-                Option::some_inj(_, _, Eq::trans(first, more.first(0, by omega).trans(held.number)));
+                Option::some_inj(Eq::trans(first, more.first(0, by omega).trans(held.number)));
             have k_is: after.pieces().to_nat() = ps.len() := { rw(is); BitVec::to_nat_of_nat(64, ps.len(), by omega) };
             let a := Growing::set_up_right(h, after, ps, held, count, few, some, more, room, after.pieces(), k_is);
             have after_long: Growing::set_up(after, after.pieces(), h.long, count).long.to_nat() = h.long.to_nat() + 512 * count.to_nat() :=

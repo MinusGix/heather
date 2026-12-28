@@ -172,16 +172,16 @@ theorem RobinHoodMap::cap_insert_loop<V>(m, t: RobinHoodMap<V>, e: ℕ × V, i, 
     m.insert_loop(e, i, fuel) = Some(t) → t.cap() = m.cap()
 {
     match fuel generalizing (m, e, i) {
-        0 => λ h => Option::none_ne_some(t, h, _),
+        0 => λ h => Option::none_ne_some(h),
         n + 1 with (ih) => match cur: m.slot_at(i) {
             None => λ h => {
-                have eq: m.write(i, Some(e)) = t := Option::some_inj(m.write(i, Some(e)), t, h);
+                have eq: m.write(i, Some(e)) = t := Option::some_inj(h);
                 rw(-eq);
                 m.cap_write(i, Some(e))
             },
             Some(o) => match b1: same(e.fst, o.fst) {
                 true => λ h => {
-                    have eq: m.write(i, Some(e)) = t := Option::some_inj(m.write(i, Some(e)), t, h);
+                    have eq: m.write(i, Some(e)) = t := Option::some_inj(h);
                     rw(-eq);
                     m.cap_write(i, Some(e))
                 },
@@ -383,7 +383,7 @@ theorem RobinHoodMap::inv_empty<V>(cap: ℕ): RobinHoodMap::empty<V>(cap).Invari
     λ (k, j: ℕ, bound: j < RobinHoodMap::empty<V>(cap).cap(), h: RobinHoodMap::empty<V>(cap).slot_at(j).map(λ (e: ℕ × V) => e.fst) = Some(k)) => {
         have empty_slot: RobinHoodMap::empty<V>(cap).slot_at(j).map(λ (e: ℕ × V) => e.fst) = None<ℕ> :=
             cong_fn(λ (o: Option<ℕ × V>) => o.map(λ (e: ℕ × V) => e.fst), RobinHoodMap::slot_at_empty<V>(cap, j));
-        Option::none_ne_some(k, empty_slot.symm.trans(h), _)
+        Option::none_ne_some(empty_slot.symm.trans(h))
     }
 }
 
@@ -427,7 +427,7 @@ theorem RobinHoodMap::stored_of_hit<V>(
     }) = Some(v),
 ): m.Stored(k, v) {
     match result {
-        None => Option::none_ne_some(v, value, m.Stored(k, v)),
+        None => Option::none_ne_some(value),
         Some(i) => ⟨i, (hit.fst, (hit.snd, value))⟩,
     }
 }

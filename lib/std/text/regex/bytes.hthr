@@ -58,7 +58,7 @@ namespace ByteTable {
         rw(is_.symm) in there;
         rw(step);
         if inside: b.to_nat() < t.class.len() {
-            if there: (row + t.class[b].resize(64)).to_nat() < t.next.len() { cong_fn(λ (x: u16) => x.resize(64), Option::some_inj(_, _, at_nth(t.next, place.to_nat(), there).symm.trans(found))) } else { false_elim(by omega) }
+            if there: (row + t.class[b].resize(64)).to_nat() < t.next.len() { cong_fn(λ (x: u16) => x.resize(64), Option::some_inj(at_nth(t.next, place.to_nat(), there).symm.trans(found))) } else { false_elim(by omega) }
         } else {
             false_elim(by omega)
         }
@@ -297,7 +297,7 @@ namespace Dfa {
                 rw(reached) in is;
                 match here: known.get(i) {
                     None => {
-                        have same: known = all := Option::some_inj(_, _, is);
+                        have same: known = all := Option::some_inj(is);
                         rw(-same);
                         Reached {
                             grown: Grown::none(good, known),
@@ -330,7 +330,7 @@ namespace Dfa {
                                 } else {
                                     have now: j = i := by omega;
                                     rw(now, here) in old;
-                                    rw(Option::some_inj(_, _, old).symm);
+                                    rw(Option::some_inj(old).symm);
                                     has(c, m)
                                 }
                             },
@@ -361,7 +361,7 @@ theorem List::nth_rows<A>(
             have wide := even(first, Inl(Refl()));
             match i {
                 0 => {
-                    have same: first = row := Option::some_inj(_, _, there);
+                    have same: first = row := Option::some_inj(there);
                     rw(-same);
                     nth_append_lt(first, rest.flatten(), k, by omega)
                 },
@@ -385,7 +385,7 @@ theorem place_of_key(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, there: ∃ c 
     have is := nth_map(letters, key, i).symm.trans(found);
     match letters.get(i) {
         None => by ground(is, map_option),
-        Some(c) => ⟨c, Refl(), Option::some_inj(_, _, is)⟩,
+        Some(c) => ⟨c, Refl(), Option::some_inj(is)⟩,
     }
 }
 

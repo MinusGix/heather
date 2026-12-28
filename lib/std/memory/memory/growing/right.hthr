@@ -821,7 +821,7 @@ priv theorem HasPieces::held(
     had: look(ps)(b) = Some(ws),
 ): Held(h.space.words, h.long.to_nat(), ps) {
     match holds {
-        Inl(nothing) => none_or_some(cong_fn(λ (ps: List<Piece>) => look(ps)(b), nothing.none.symm).trans(had)),
+        Inl(nothing) => Option::none_ne_some(cong_fn(λ (ps: List<Piece>) => look(ps)(b), nothing.none.symm).trans(had)),
         Inr(held) => held,
     }
 }

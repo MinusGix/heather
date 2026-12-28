@@ -161,7 +161,7 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
     ): First(m, test, 0, i + k) {
         have in_it: k < n := lane.there;
         have is: ∀ j: ℕ, ∀ less: j < n, ∀ h: i + j < m, ∀ b: Bool, block(i, there).items.get(j) = Some(b) → (test(i + j, h) = b) :=
-            λ j less h b at => Option::some_inj(_, _, Eq::trans(gives(i, j, there, h, less), at));
+            λ j less h b at => Option::some_inj(Eq::trans(gives(i, j, there, h, less), at));
         have last: i + k < m := by omega;
         First(
             from = by omega,

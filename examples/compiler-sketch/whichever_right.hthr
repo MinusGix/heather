@@ -135,7 +135,7 @@ namespace Whichever {
         after(o, f) = Some(b) → ∃ a: A, (o = Some(a)) × (f(a) = Some(b))
     {
         match o {
-            None => λ h => Option::none_ne_some(b, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(a) => λ h => ⟨a, (Refl(), h)⟩,
         }
     }
@@ -147,7 +147,7 @@ namespace Whichever {
     theorem when_some<A>(b: Bool, o: Option<A>, a: A): when(b, o) = Some(a) → (b = true) × (o = Some(a)) {
         match b {
             true => λ h => (Refl(), h),
-            false => λ h => Option::none_ne_some(a, h, _),
+            false => λ h => Option::none_ne_some(h),
         }
     }
 
@@ -328,7 +328,7 @@ namespace Whichever {
     ): Ran(take(env, n, mine, s, x), value(vs, x), orig, gone2, n) {
         let ⟨p, e, h⟩ := after_some(_, _, _, h);
         let two := when_some(_, _, _, h);
-        let is_: [p, ..gone] = gone2 := Option::some_inj(_, _, two.snd);
+        let is_: [p, ..gone] = gone2 := Option::some_inj(two.snd);
         let low := K(x, p, e);
         let ours :=
             A(p.owner, low, along(λ (g: List<Place>) => out_of(g, p.owner), is_, or_first(_, _, std::num::nat::same_self(p.owner))));
@@ -425,7 +425,7 @@ namespace Whichever {
         h: gives(env, gone, x) = Some(gone2),
     ): More(gone, gone2, n) {
         let ⟨p, _, h⟩ := after_some(_, _, _, h);
-        let is_ := Option::some_inj(_, _, when_some(_, _, _, h).snd);
+        let is_ := Option::some_inj(when_some(_, _, _, h).snd);
         λ i _ o => along(λ (g: List<Place>) => out_of(g, i), is_, or_second(_, _, o))
     }
 
@@ -436,7 +436,7 @@ namespace Whichever {
             → More(gone, gone2, n)
     {
         match xs {
-            [] => λ _ gone _ h i _ o => along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, h), o),
+            [] => λ _ gone _ h i _ o => along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(h), o),
             [a, ..xs] with (ih) => λ takes gone gone2 h => {
                 let go: (b: Bool) → after(
                     match b {
@@ -468,7 +468,7 @@ namespace Whichever {
             None => None<List<Place>>,
             Some(p) => F(p),
         }) = Some(gone2) → ∃ p: Place, (o = Some(p)) × (F(p) = Some(gone2)) := λ o => match o {
-            None => λ h => Option::none_ne_some(gone2, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(p) => λ h => ⟨p, (Refl(), h)⟩,
         };
         go(_, h)
@@ -484,30 +484,30 @@ namespace Whichever {
         match c {
             give(x) => λ _ n _ _ h => gives_more(n, h),
             word(_, _) =>
-                λ _ _ _ _ h i _ o => along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, when_some(_, _, _, h).snd), o),
+                λ _ _ _ _ h i _ o => along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(when_some(_, _, _, h).snd), o),
             node(x, y) => λ _ n _ _ h i low o => {
                 let ⟨g, one, two⟩ := after_some(_, _, _, h);
                 gives_more(n, two, i, low, gives_more(n, one, i, low, o))
             },
             call(f, xs) => λ env n _ _ h i low o => {
                 let ⟨g, one, two⟩ := after_some(_, _, _, when_some(_, _, _, h).snd);
-                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, when_some(_, _, _, two).snd), args_more(env, n, xs, _, _, g, one, i, low, o))
+                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(when_some(_, _, _, two).snd), args_more(env, n, xs, _, _, g, one, i, low, o))
             },
             bind(_, _) with (first, rest) => λ env n gone _ h i low o => {
                 let ⟨a, one, h⟩ := after_some(_, _, _, h);
                 let ⟨b, two, h⟩ := after_some(_, _, _, h);
-                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, h), out_before(n, b, i, low, rest(_, _, _, b, two, i, up(i, n, low), out_before(n, a, i, low, first(env, n, gone, a, one, i, low, o)))))
+                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(h), out_before(n, b, i, low, rest(_, _, _, b, two, i, up(i, n, low), out_before(n, a, i, low, first(env, n, gone, a, one, i, low, o)))))
             },
             branch(_, _, _) with (yes, _) => λ env n gone _ h i low o => {
                 let ⟨a, one, h⟩ := after_some(_, _, _, when_some(_, _, _, h).snd);
                 let ⟨b, _, h⟩ := after_some(_, _, _, h);
-                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, h), out_append(a, b, i, Inl(yes(env, n, gone, a, one, i, low, o))))
+                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(h), out_append(a, b, i, Inl(yes(env, n, gone, a, one, i, low, o))))
             },
             open(x, w, d) with (word_, _) => λ env n gone gone2 h i low o => {
                 let ⟨_, _, h⟩ := opened(count, takes, x, w, d, env, n, gone, gone2, h);
                 let ⟨a, one, h⟩ := after_some(_, _, _, when_some(_, _, _, h).snd);
                 let ⟨b, _, h⟩ := after_some(_, _, _, h);
-                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(_, _, h), out_append(a, b, i, Inl(word_(env, n, gone, a, one, i, low, o))))
+                along(λ (g: List<Place>) => out_of(g, i), Option::some_inj(h), out_append(a, b, i, Inl(word_(env, n, gone, a, one, i, low, o))))
             },
         }
     }
@@ -546,7 +546,7 @@ namespace Whichever {
     {
         match xs {
             [] =>
-                λ _ _ s G h => Took::mk(Taken::mk([], s), Refl(), along(λ (g: List<Place>) => Good(orig, s.own, g, n), Option::some_inj(_, _, h), G), ()),
+                λ _ _ s G h => Took::mk(Taken::mk([], s), Refl(), along(λ (g: List<Place>) => Good(orig, s.own, g, n), Option::some_inj(h), G), ()),
             [a, ..xs] with (ih) => λ takes gone s G h => {
                 let rest := λ (i: ℕ) => takes(Succ(i));
                 let go: (b: Bool) → given(takes, 0, a) = b → after(
@@ -710,12 +710,12 @@ namespace Whichever {
         Start::mk(
             λ x p => match x {
                 0 =>
-                    λ h => along(λ (p: Place) => at(p.path)(set(orig, n, keep(v))(p.owner)) = keep(v), Option::some_inj(_, _, h), set_here(orig, n, keep(v), n, self_)),
+                    λ h => along(λ (p: Place) => at(p.path)(set(orig, n, keep(v))(p.owner)) = keep(v), Option::some_inj(h), set_here(orig, n, keep(v), n, self_)),
                 x + 1 =>
                     λ h => chain(mapped(at(p.path), set_else(orig, n, keep(v), p.owner, old(p.owner, K(x, p, h)))), N(x, p, h)),
             },
             λ x p => match x {
-                0 => λ h => along(λ (p: Place) => p.owner < Succ(n), Option::some_inj(_, _, h), next_(n)),
+                0 => λ h => along(λ (p: Place) => p.owner < Succ(n), Option::some_inj(h), next_(n)),
                 x + 1 => λ h => up(_, _, K(x, p, h)),
             },
             λ q low f => match told(same(q.owner, n)) {
@@ -741,17 +741,17 @@ namespace Whichever {
         Start::mk(
             λ x q => match x {
                 0 =>
-                    λ h => along(λ (q: Place) => at(q.path)(orig(q.owner)) = keep(a), Option::some_inj(_, _, h), chain(at_part(p.path, false, _), mapped(at([false]), is_))),
+                    λ h => along(λ (q: Place) => at(q.path)(orig(q.owner)) = keep(a), Option::some_inj(h), chain(at_part(p.path, false, _), mapped(at([false]), is_))),
                 x + 1 => match x {
                     0 =>
-                        λ h => along(λ (q: Place) => at(q.path)(orig(q.owner)) = keep(b), Option::some_inj(_, _, h), chain(at_part(p.path, true, _), mapped(at([true]), is_))),
+                        λ h => along(λ (q: Place) => at(q.path)(orig(q.owner)) = keep(b), Option::some_inj(h), chain(at_part(p.path, true, _), mapped(at([true]), is_))),
                     x + 1 => S.named(x, q),
                 },
             },
             λ x q => match x {
-                0 => λ h => along(λ (q: Place) => q.owner < n, Option::some_inj(_, _, h), low),
+                0 => λ h => along(λ (q: Place) => q.owner < n, Option::some_inj(h), low),
                 x + 1 => match x {
-                    0 => λ h => along(λ (q: Place) => q.owner < n, Option::some_inj(_, _, h), low),
+                    0 => λ h => along(λ (q: Place) => q.owner < n, Option::some_inj(h), low),
                     x + 1 => S.known(x, q),
                 },
             },
@@ -782,23 +782,23 @@ namespace Whichever {
     {
         match c {
             give(x) =>
-                λ orig env vs n _ s S gone2 mine h A v m => along(λ (v: Tree) => Ran(take(env, n, mine, s, x), v, orig, gone2, n), Option::some_inj(_, _, m), takes_right(S.named, S.known, s, S.good, x, gone2, h, A)),
+                λ orig env vs n _ s S gone2 mine h A v m => along(λ (v: Tree) => Ran(take(env, n, mine, s, x), v, orig, gone2, n), Option::some_inj(m), takes_right(S.named, S.known, s, S.good, x, gone2, h, A)),
             word(f, xs) => λ orig env vs n gone s S gone2 mine h _ v m => {
                 let two := when_some(_, _, _, h);
-                Ran::mk(s, chain(after_is(_, look_all_right(S.named, S.known, s, S.good, xs, two.fst)), chain(mapped(λ (ns: List<ℕ>) => Some(Done::mk(Tree::word(f(ns)), s)), each_each(value(vs), number, xs)), mapped(λ (v: Tree) => Some(Done::mk(v, s)), Option::some_inj(_, _, m)))), along(λ (g: List<Place>) => Good(orig, s.own, g, n), Option::some_inj(_, _, two.snd), S.good))
+                Ran::mk(s, chain(after_is(_, look_all_right(S.named, S.known, s, S.good, xs, two.fst)), chain(mapped(λ (ns: List<ℕ>) => Some(Done::mk(Tree::word(f(ns)), s)), each_each(value(vs), number, xs)), mapped(λ (v: Tree) => Some(Done::mk(v, s)), Option::some_inj(m)))), along(λ (g: List<Place>) => Good(orig, s.own, g, n), Option::some_inj(two.snd), S.good))
             },
             node(x, y) => λ orig env vs n _ s S gone2 mine h A v m => {
                 let ⟨g, one, two⟩ := after_some(_, _, _, h);
                 let a :=
                     takes_right(S.named, S.known, s, S.good, x, g, one, λ i low o => A(i, low, gives_more(n, two, i, low, o)));
                 let b := takes_right(S.named, S.known, a.state, a.good, y, gone2, two, A);
-                Ran::mk(State::mk(b.state.own, Succ(b.state.made), b.state.freed), chain(after_is(_, a.is_), chain(after_is(_, b.is_), mapped(λ (v: Tree) => Some(Done::mk(v, State::mk(b.state.own, Succ(b.state.made), b.state.freed))), Option::some_inj(_, _, m)))), b.good)
+                Ran::mk(State::mk(b.state.own, Succ(b.state.made), b.state.freed), chain(after_is(_, a.is_), chain(after_is(_, b.is_), mapped(λ (v: Tree) => Some(Done::mk(v, State::mk(b.state.own, Succ(b.state.made), b.state.freed))), Option::some_inj(m)))), b.good)
             },
             call(f, xs) => λ orig env vs n gone s S gone2 mine h A v m => {
                 let whole_ := when_some(_, _, _, h);
                 let ⟨g, one, two⟩ := after_some(_, _, _, whole_.snd);
                 let two := when_some(_, _, _, two);
-                let g_is := Option::some_inj(_, _, two.snd);
+                let g_is := Option::some_inj(two.snd);
                 let one := along(λ (g: List<Place>) => give_args(env, xs)(takes(f), gone) = Some(g), g_is, one);
                 let reads := along(λ (g: List<Place>) => read_args(env, g, xs)(takes(f)) = true, g_is, two.fst);
                 let t := args_taken(S.named, S.known, gone2, A, xs, takes(f), gone, s, S.good, one);
@@ -810,7 +810,7 @@ namespace Whichever {
             bind(_, _) with (first, rest) => λ orig env vs n gone s S gone2 mine h A v m => {
                 let ⟨g, one, h⟩ := after_some(_, _, _, h);
                 let ⟨g2, two, h⟩ := after_some(_, _, _, h);
-                let is_ := Option::some_inj(_, _, h);
+                let is_ := Option::some_inj(h);
                 let ⟨w, means, m⟩ := after_some(_, _, _, m);
                 let A2: ∀ i < n, out_of(g2, i) → mine(i) :=
                     λ i low o => A(i, low, along(λ (g: List<Place>) => out_of(g, i), is_, out_before(n, g2, i, low, o)));
@@ -843,7 +843,7 @@ namespace Whichever {
                 let two := when_some(_, _, _, h);
                 let ⟨a, one, h⟩ := after_some(_, _, _, two.snd);
                 let ⟨b, other, h⟩ := after_some(_, _, _, h);
-                let is_ := Option::some_inj(_, _, h);
+                let is_ := Option::some_inj(h);
                 let A2: ∀ i < n, out_of(a, i) ∨ out_of(b, i) → mine(i) :=
                     λ i low o => A(i, low, along(λ (g: List<Place>) => out_of(g, i), is_, out_append(a, b, i, o)));
                 let less: (q: Place) → free(gone2, q) → free(a, q) × free(b, q) :=
@@ -874,7 +874,7 @@ namespace Whichever {
                 let two := when_some(_, _, _, h);
                 let ⟨a, one, h⟩ := after_some(_, _, _, two.snd);
                 let ⟨b, other, h⟩ := after_some(_, _, _, h);
-                let is_ := Option::some_inj(_, _, h);
+                let is_ := Option::some_inj(h);
                 let A2: ∀ i < n, out_of(a, i) ∨ out_of(b, i) → mine(i) :=
                     λ i low o => A(i, low, along(λ (g: List<Place>) => out_of(g, i), is_, out_append(a, b, i, o)));
                 let less: (q: Place) → free(gone2, q) → free(a, q) × free(b, q) :=
@@ -1120,7 +1120,7 @@ namespace Whichever {
 
     theorem owners_are(n: ℕ): (x: ℕ) → (p: Place) → owners_to(n).get(x) = Some(p) → (p = Place::mk(x, [])) × (x < n) {
         match n {
-            0 => λ x p h => Option::none_ne_some(p, h, _),
+            0 => λ x p h => Option::none_ne_some(h),
             n + 1 with (ih) => λ x p h => match lt_or_ge(x, n) {
                 Inl(low) => {
                     let two :=
@@ -1133,7 +1133,7 @@ namespace Whichever {
                     let is_: x = n := just(x, n, inside, high);
                     let there: owners_to(Succ(n)).get(n) = Some(Place::mk(n, [])) :=
                         chain(mapped(λ (k: ℕ) => owners_to(Succ(n)).get(k), flip(chain(plus_zero_right(_), last_owner(n)))), nth_append_r(owners_to(n), [Place::mk(n, [])], 0));
-                    (chain(Option::some_inj(_, _, chain(flip(h), chain(mapped(λ (k: ℕ) => owners_to(Succ(n)).get(k), is_), there))), mapped(λ (k: ℕ) => Place::mk(k, []), flip(is_))), inside)
+                    (chain(Option::some_inj(chain(flip(h), chain(mapped(λ (k: ℕ) => owners_to(Succ(n)).get(k), is_), there))), mapped(λ (k: ℕ) => Place::mk(k, []), flip(is_))), inside)
                 },
             },
         }
@@ -1145,7 +1145,7 @@ namespace Whichever {
         Calls_right(meaning(program(fs), d), running(program(fs), takes, d), count_of(program(fs)), takes)
     {
         match d {
-            0 => λ _ _ v m => Option::none_ne_some(v, m, _),
+            0 => λ _ _ v m => Option::none_ne_some(m),
             d + 1 with (ih) => λ f ts v m l mine most => {
                 let P := program(fs);
                 let n := P(f).count;
@@ -1181,12 +1181,12 @@ namespace Whichever {
 
     theorem whole_size(k: Kept): (t: Tree) → whole(k) = Some(t) → cells(k) = size(t) {
         match k {
-            hole => λ t h => Option::none_ne_some(t, h, _),
-            word(n) => λ t h => mapped(size, Option::some_inj(_, _, h)),
+            hole => λ t h => Option::none_ne_some(h),
+            word(n) => λ t h => mapped(size, Option::some_inj(h)),
             node(_, _) with (one, two) => λ t h => {
                 let ⟨a, ea, h⟩ := after_some(_, _, _, h);
                 let ⟨b, eb, h⟩ := after_some(_, _, _, h);
-                chain(cong_args(λ (x, y: ℕ) => Succ(x + y), one(a, ea), two(b, eb)), mapped(size, Option::some_inj(_, _, h)))
+                chain(cong_args(λ (x, y: ℕ) => Succ(x + y), one(a, ea), two(b, eb)), mapped(size, Option::some_inj(h)))
             },
         }
     }
@@ -1264,7 +1264,7 @@ namespace Whichever {
         let low := le_of_leb(_, _, both(_, _, two.fst).fst);
         let k := s.own(p.owner);
         let set_ := held_set(n, mine, s.own, p.owner, punch(p.path)(k), both(_, _, two.fst).snd, low);
-        along(λ (d: Done) => (held(n, mine, s.own) = size(d.value) + held(n, mine, d.state.own)) × (d.state.made = s.made) × (d.state.freed = s.freed), Option::some_inj(_, _, h), (taken_out(set_, cells_punch(p.path, k), whole_size(_, t, is_t)), (Refl(), Refl())))
+        along(λ (d: Done) => (held(n, mine, s.own) = size(d.value) + held(n, mine, d.state.own)) × (d.state.made = s.made) × (d.state.freed = s.freed), Option::some_inj(h), (taken_out(set_, cells_punch(p.path, k), whole_size(_, t, is_t)), (Refl(), Refl())))
     }
 
     theorem args_size(env: List<Place>, n: ℕ, mine: ℕ → Bool, last: State, xs: List<Arg>):
@@ -1280,8 +1280,8 @@ namespace Whichever {
             [] => λ takes s t ts h g => {
                 let R :=
                     λ (t: Taken) => (held(n, mine, s.own) = held(n, mine, t.state.own)) × (t.state.made = s.made) × (t.state.freed = s.freed);
-                let r := along(R, Option::some_inj(_, _, h), (Refl(), (Refl(), Refl())));
-                (along(λ (ts: List<Tree>) => held(n, mine, s.own) = sum(ts)(takes) + held(n, mine, t.state.own), Option::some_inj(_, _, g), r.fst), r.snd)
+                let r := along(R, Option::some_inj(h), (Refl(), (Refl(), Refl())));
+                (along(λ (ts: List<Tree>) => held(n, mine, s.own) = sum(ts)(takes) + held(n, mine, t.state.own), Option::some_inj(g), r.fst), r.snd)
             },
             [a, ..xs] with (ih) => λ takes s t ts h g => {
                 let rest := λ (i: ℕ) => takes(Succ(i));
@@ -1299,24 +1299,24 @@ namespace Whichever {
                     true => λ h v_ => {
                         let ⟨d, one, h⟩ := after_some(_, _, _, h);
                         let ⟨r, two, h⟩ := after_some(_, _, _, h);
-                        let is_ := Option::some_inj(_, _, h);
+                        let is_ := Option::some_inj(h);
                         let A := take_size(env, n, mine, s, a.x, d, one);
                         let B :=
                             ih(rest, d.state, r, ts2, two, along(λ (t: Taken) => look_args(env, last, xs)(rest, rest_of(t.values)) = Some(ts2), flip(is_), others));
                         let v_ := along(λ (t: Taken) => Some(value(t.values, 0)) = Some(v), flip(is_), v_);
                         let ends_ := mapped(λ (t: Taken) => t.state, is_);
-                        along(λ (e: State) => (held(n, mine, s.own) = size(v) + sum(ts2)(version(xs)(rest)) + held(n, mine, e.own)) × (e.made = s.made) × (e.freed = s.freed), ends_, (added(A.fst, B.fst, mapped(size, Option::some_inj(_, _, v_))), (chain(B.snd.fst, A.snd.fst), chain(B.snd.snd, A.snd.snd))))
+                        along(λ (e: State) => (held(n, mine, s.own) = size(v) + sum(ts2)(version(xs)(rest)) + held(n, mine, e.own)) × (e.made = s.made) × (e.freed = s.freed), ends_, (added(A.fst, B.fst, mapped(size, Option::some_inj(v_))), (chain(B.snd.fst, A.snd.fst), chain(B.snd.snd, A.snd.snd))))
                     },
                     false => λ h _ => {
                         let ⟨r, two, h⟩ := after_some(_, _, _, h);
-                        let is_ := Option::some_inj(_, _, h);
+                        let is_ := Option::some_inj(h);
                         let B :=
                             ih(rest, s, r, ts2, two, along(λ (t: Taken) => look_args(env, last, xs)(rest, rest_of(t.values)) = Some(ts2), flip(is_), others));
                         along(λ (e: State) => (held(n, mine, s.own) = 0 + sum(ts2)(version(xs)(rest)) + held(n, mine, e.own)) × (e.made = s.made) × (e.freed = s.freed), mapped(λ (t: Taken) => t.state, is_), B)
                     },
                 };
                 let r := go(_, h, first);
-                (along(λ (ts: List<Tree>) => held(n, mine, s.own) = sum(ts)(version([a, ..xs])(takes)) + held(n, mine, t.state.own), Option::some_inj(_, _, g), r.fst), r.snd)
+                (along(λ (ts: List<Tree>) => held(n, mine, s.own) = sum(ts)(version([a, ..xs])(takes)) + held(n, mine, t.state.own), Option::some_inj(g), r.fst), r.snd)
             },
         }
     }
@@ -1354,7 +1354,7 @@ namespace Whichever {
         node(_, _) => node_,
     }) = Some(d) → P {
         match k {
-            hole => λ h => Option::none_ne_some(d, h, _),
+            hole => λ h => Option::none_ne_some(h),
             word(_) => a,
             node(_, _) => b,
         }
@@ -1380,21 +1380,21 @@ namespace Whichever {
             },
             word(f, xs) => λ env n mine s d h => {
                 let ⟨ts, _, h⟩ := after_some(_, _, _, h);
-                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(_, _, h), kept_all(_, _, _))
+                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(h), kept_all(_, _, _))
             },
             node(x, y) => λ env n mine s d h => {
                 let ⟨a, one, h⟩ := after_some(_, _, _, h);
                 let ⟨b, two, h⟩ := after_some(_, _, _, h);
                 let A := take_size(env, n, mine, s, x, a, one);
                 let B := take_size(env, n, mine, a.state, y, b, two);
-                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(_, _, h), made_one(A.fst, B.fst, chain(B.snd.fst, A.snd.fst), chain(B.snd.snd, A.snd.snd)))
+                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(h), made_one(A.fst, B.fst, chain(B.snd.fst, A.snd.fst), chain(B.snd.snd, A.snd.snd)))
             },
             call(f, xs) => λ env n mine s d h => {
                 let ⟨t, one, h⟩ := after_some(_, _, _, h);
                 let ⟨ts, two, h⟩ := after_some(_, _, _, h);
                 let ⟨m, three, h⟩ := after_some(_, _, _, h);
                 let A := args_size(env, n, mine, t.state, xs, takes(f), s, t, ts, one, two);
-                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(_, _, h), called(A.fst, A.snd.fst, A.snd.snd, C(f, _, ts, m, three)))
+                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(h), called(A.fst, A.snd.fst, A.snd.snd, C(f, _, ts, m, three)))
             },
             bind(_, _) with (first, rest) => λ env n mine s d h => {
                 let ⟨a, one, h⟩ := after_some(_, _, _, h);
@@ -1411,7 +1411,7 @@ namespace Whichever {
                 let G :=
                     chain(grown(own2, a.state.own, λ i low => set_else(a.state.own, n, _, i, below_not(i, n, low))), mapped(λ (k: Kept) => held(n, mine, a.state.own) + cells(k), set_here(a.state.own, n, keep(a.value), n, std::num::nat::same_self(n))));
                 let H := grown(b.state.own, b.state.own, λ _ _ => Refl());
-                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(_, _, h), bound(first(env, n, mine, s, a, one), rest(_, Succ(n), mine2, _, b, two), G, H))
+                along(λ (d: Done) => Even(n, mine, s, d), Option::some_inj(h), bound(first(env, n, mine, s, a, one), rest(_, Succ(n), mine2, _, b, two), G, H))
             },
             branch(_, _, _) with (yes, no) => λ env n mine s d h => {
                 let ⟨t, _, h⟩ := after_some(_, _, _, h);
@@ -1454,7 +1454,7 @@ namespace Whichever {
     // that it made are the cells of its result and those that it gave back.
     theorem nothing_lost(P: ℕ → Fun, takes: ℕ → ℕ → Bool, d: ℕ): Calls_even(running(P, takes, d)) {
         match d {
-            0 => λ _ _ _ m h => Option::none_ne_some(m, h, _),
+            0 => λ _ _ _ m h => Option::none_ne_some(h),
             d + 1 with (ih) => λ f mine ts m h => {
                 let two := when_some(_, _, _, h);
                 let ⟨r, one, h⟩ := after_some(_, _, _, two.snd);
@@ -1463,7 +1463,7 @@ namespace Whichever {
                     even(takes, ih, body_for(P, takes, f, mine), owners_to(n), n, mine, State::mk(λ i => keep(value(ts, i)), 0, 0), r, one);
                 let start :=
                     along(λ (n: ℕ) => held(n, mine, λ i => keep(value(ts, i))) = sum(ts)(mine), std::num::nat::same_sound(_, _, two.fst), held_sum(ts, mine));
-                along(λ (m: Made) => sum(ts)(mine) + m.made = size(m.value) + m.freed, Option::some_inj(_, _, h), closed_up(start, E))
+                along(λ (m: Made) => sum(ts)(mine) + m.made = size(m.value) + m.freed, Option::some_inj(h), closed_up(start, E))
             },
         }
     }
@@ -1647,7 +1647,7 @@ namespace Whichever {
     ): Passed(gives(env, a, x), c) {
         let ⟨p, e, h⟩ := after_some(_, _, _, h);
         let two := when_some(_, _, _, h);
-        Passed::mk([p, ..a], chain(after_is(_, e), when_is(_, L.free_(p, two.fst))), along(Less([p, ..a]), Option::some_inj(_, _, two.snd), less_cons(L, p)))
+        Passed::mk([p, ..a], chain(after_is(_, e), when_is(_, L.free_(p, two.fst))), along(Less([p, ..a]), Option::some_inj(two.snd), less_cons(L, p)))
     }
 
     theorem reads_less(
@@ -1723,7 +1723,7 @@ namespace Whichever {
     {
         match xs {
             [] =>
-                λ _ _ _ a _ L _ h _ => Args_less::mk(a, Refl(), along(Less(a), Option::some_inj(_, _, h), L), Refl(), λ _ _ f => f),
+                λ _ _ _ a _ L _ h _ => Args_less::mk(a, Refl(), along(Less(a), Option::some_inj(h), L), Refl(), λ _ _ f => f),
             [x, ..xs] with (ih) => λ few many less_ a b L c h reads => {
                 let few1 := λ (i: ℕ) => few(Succ(i));
                 let many1 := λ (i: ℕ) => many(Succ(i));
@@ -1754,10 +1754,10 @@ namespace Whichever {
                         true => λ _ k_ h => {
                             let ⟨b1, one, two⟩ := after_some(_, _, _, h);
                             let ⟨p, _, one_⟩ := after_some(_, _, _, one);
-                            let b1_ := Option::some_inj(_, _, when_some(_, _, _, one_).snd);
+                            let b1_ := Option::some_inj(when_some(_, _, _, one_).snd);
                             let r := gives_less(L, env, x.x, b1, one);
                             let ⟨p1, there, a_⟩ := after_some(_, _, _, r.is_);
-                            let a1_ := Option::some_inj(_, _, when_some(_, _, _, a_).snd);
+                            let a1_ := Option::some_inj(when_some(_, _, _, a_).snd);
                             let t := ih(few1, many1, less1, r.gone, b1, r.less, c, two, reads.snd);
                             Args_less::mk(t.gone, chain(after_is(_, r.is_), t.is_), t.less, and_(_, _, or_first(_, _, k_), t.reads), λ q g f => t.still(q, λ z f => g(z, both(_, _, along(λ (b: List<Place>) => free(b, z), flip(b1_), f)).snd), along(λ (a: List<Place>) => free(a, q), a1_, and_(_, _, apart_swaps(q, p1, g(p1, given_free(env, b, x.x, b1, one, p1, there))), f))))
                         },
@@ -1765,7 +1765,7 @@ namespace Whichever {
                             let ⟨b1, one, two⟩ := after_some(_, _, _, h);
                             let ⟨p, there, one_⟩ := after_some(_, _, _, one);
                             let two_ := when_some(_, _, _, one_);
-                            let b1_ := Option::some_inj(_, _, two_.snd);
+                            let b1_ := Option::some_inj(two_.snd);
                             let t :=
                                 ih(few1, many1, less1, a, b1, along(Less(a), b1_, less_more(L, p)), c, two, reads.snd);
                             let here :=
@@ -1808,7 +1808,7 @@ namespace Whichever {
             give(x) => λ env _ _ _ L d h => gives_less(L, env, x, d, h),
             word(_, xs) => λ env _ a _ L d h => {
                 let two := when_some(_, _, _, h);
-                Passed::mk(a, when_is(_, all_less(L, env, xs, two.fst)), along(Less(a), Option::some_inj(_, _, two.snd), L))
+                Passed::mk(a, when_is(_, all_less(L, env, xs, two.fst)), along(Less(a), Option::some_inj(two.snd), L))
             },
             node(x, y) => λ env _ _ _ L d h => {
                 let ⟨g, one, two⟩ := after_some(_, _, _, h);
@@ -1820,7 +1820,7 @@ namespace Whichever {
                 let whole_ := when_some(_, _, _, h);
                 let ⟨g, one, two⟩ := after_some(_, _, _, whole_.snd);
                 let two := when_some(_, _, _, two);
-                let is_ := Option::some_inj(_, _, two.snd);
+                let is_ := Option::some_inj(two.snd);
                 let r :=
                     args_less(env, xs, few(f), many(f), λ i low => less_(f, i, along(λ (n: ℕ) => i < n, std::num::nat::same_sound(_, _, whole_.fst), low)), a, b, L, g, one, two.fst);
                 Passed::mk(r.gone, chain(when_is(_, whole_.fst), chain(after_is(_, r.is_), when_is(_, r.reads))), along(Less(r.gone), is_, r.less))
@@ -1830,7 +1830,7 @@ namespace Whichever {
                 let ⟨g2, two, h⟩ := after_some(_, _, _, h);
                 let r := first(env, n, a, b, L, g, one);
                 let t := rest(_, Succ(n), _, _, less_before(r.less, n), g2, two);
-                Passed::mk(before(n, t.gone), chain(after_is(_, r.is_), after_is(_, t.is_)), along(Less(before(n, t.gone)), Option::some_inj(_, _, h), less_before(t.less, n)))
+                Passed::mk(before(n, t.gone), chain(after_is(_, r.is_), after_is(_, t.is_)), along(Less(before(n, t.gone)), Option::some_inj(h), less_before(t.less, n)))
             },
             branch(x, _, _) with (yes, no) => λ env n a b L d h => {
                 let two := when_some(_, _, _, h);
@@ -1838,7 +1838,7 @@ namespace Whichever {
                 let ⟨g2, other, h⟩ := after_some(_, _, _, h);
                 let r := yes(env, n, a, b, L, g, one);
                 let t := no(env, n, a, b, L, g2, other);
-                Passed::mk(r.gone ++ t.gone, chain(when_is(_, reads_less(L, env, x, two.fst)), chain(after_is(_, r.is_), after_is(_, t.is_))), along(Less(r.gone ++ t.gone), Option::some_inj(_, _, h), less_append(r.less, t.less)))
+                Passed::mk(r.gone ++ t.gone, chain(when_is(_, reads_less(L, env, x, two.fst)), chain(after_is(_, r.is_), after_is(_, t.is_))), along(Less(r.gone ++ t.gone), Option::some_inj(h), less_append(r.less, t.less)))
             },
             open(x, w, e) with (word_, node_) => λ env n a b L d h => {
                 let ⟨p, there, h⟩ := opened(count, many, x, w, e, env, n, b, d, h);
@@ -1861,7 +1861,7 @@ namespace Whichever {
                         ),
                         is_,
                     ),
-                    along(Less(r.gone ++ t.gone), Option::some_inj(_, _, h), less_append(r.less, t.less)),
+                    along(Less(r.gone ++ t.gone), Option::some_inj(h), less_append(r.less, t.less)),
                 )
             },
         }

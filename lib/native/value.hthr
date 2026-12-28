@@ -183,7 +183,7 @@ namespace Native {
         }
 
         theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) = Value::mk(t, y)): x = y {
-            Option::some_inj(x, y, as_own(t, x).symm.trans(cong_fn(λ (v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
+            Option::some_inj(as_own(t, x).symm.trans(cong_fn(λ (v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
         }
     }
 
@@ -212,7 +212,7 @@ namespace Native {
     theorem has_some<A>(o: Option<A>, x: A, p: o = Some(x)): Has(o) { carry(Has<A>, Some(x), o, p, ()) }
 
     theorem known_is<A>(o: Option<A>, h: Squash(Has(o)), x: A, p: o = Some(x)): known(o, h) = x {
-        Option::some_inj(known(o, h), x, known_right(o, h).symm.trans(p))
+        Option::some_inj(known_right(o, h).symm.trans(p))
     }
 
     theorem same_ty_found(t, u: Ty, p: t = u): Has(same_ty(t, u)) { CompEq::is_some_of_eq(p) }
@@ -223,7 +223,7 @@ namespace Native {
     fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o = Some(t) {
         match o {
             None => λ q => false_elim(UnsquashEmpty(squash_map(q, has_some(None, t)))),
-            Some(u) => λ q => cong_fn(Some, found_ty(u, t, squash_map(q, Option::some_inj(u, t)))),
+            Some(u) => λ q => cong_fn(Some, found_ty(u, t, squash_map(q, Option::some_inj))),
         }
     }
 
@@ -231,7 +231,7 @@ namespace Native {
         (v: Val(u)) → Value::mk(t, x).as_ty(u) = Some(v) → Value::mk(t, x) = Value::mk(u, v)
     {
         rw(-q);
-        λ v p => cong_fn(Value::mk(t), Option::some_inj(x, v, Value::as_own(t, x).symm.trans(p)))
+        λ v p => cong_fn(Value::mk(t), Option::some_inj(Value::as_own(t, x).symm.trans(p)))
     }
 
     theorem held_typed(w: Value, u: Ty, q: w.ty = u): (v: Val(u)) → w.as_ty(u) = Some(v) → w = Value::mk(u, v) {
@@ -242,7 +242,7 @@ namespace Native {
 
     fn same_of(w: Value, u: Ty, q: Option<w.ty = u>, v: Val(u)) → carried(u, w, q) = Some(v) → w.ty = u {
         match q {
-            None => λ p => Option::none_ne_some(v, p, _),
+            None => λ p => Option::none_ne_some(p),
             Some(q) => λ _ => q,
         }
     }

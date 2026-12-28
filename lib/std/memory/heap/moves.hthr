@@ -114,7 +114,8 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         p: ℕ,
         free: over(s, live)(512 * p) = None,
     ): s.away(p) = false ∧ live(512 * p) = None ∧ mine(512 * p) = None {
-        have off: s.away(p) = false := not_true(_, λ on => none_or_some(free.symm.trans(over_here(s, live, p, on))));
+        have off: s.away(p) = false :=
+            not_true(_, λ on => Option::none_ne_some(free.symm.trans(over_here(s, live, p, on))));
         ⟨off, over_none(s, live, p, off).symm.trans(free), over_none(s, mine, p, off).symm.trans(t.fits.nothing_at(_, free))⟩
     }
 }
@@ -186,7 +187,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             have small: b / 512 < 64 * rows(count).to_nat() := s.region.in_rows(b / 512, by omega);
             have h := had;
             rw(word_of_page(b, start)) in h;
-            none_or_some(t.no_mine(b / 512, small, on).right.symm.trans(h))
+            Option::none_ne_some(t.no_mine(b / 512, small, on).right.symm.trans(h))
         })
     }
 
@@ -327,7 +328,7 @@ theorem Tidy::changed(
                 Inl(before) => Inl(in_front_of_page(to, t.fits.apart(b, 512 * p, n, 512, full, there, before))),
                 Inr(past) => if is: b = 512 * p {
                     rw(is) in had;
-                    none_or_some(t.no_mine(p, small, on).right.symm.trans(had))
+                    Option::none_ne_some(t.no_mine(p, small, on).right.symm.trans(had))
                 } else {
                     Inr(behind_page(t.fits.apart(512 * p, b, 512, n, there, full, by omega), from))
                 },

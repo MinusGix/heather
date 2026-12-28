@@ -730,9 +730,9 @@ theorem Span::total_take_nth(sizes: List<ℕ>, i, m: ℕ):
     sizes.get(i) = Some(m) → Span::total(sizes.take(i)) + m <= Span::total(sizes)
 {
     match sizes generalizing (i) {
-        [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(m, h, _),
+        [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(h),
         [n, ..r] with (ih) => match i {
-            0 => λ (h: Some(n) = Some(m)) => Span::first_fits(n, m, Span::total(r), Option::some_inj(n, m, h)),
+            0 => λ (h: Some(n) = Some(m)) => Span::first_fits(n, m, Span::total(r), Option::some_inj(h)),
             k + 1 =>
                 λ (h: r.get(k) = Some(m)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r), ih(k, h)),
         },
@@ -743,12 +743,12 @@ theorem Span::total_take_apart(sizes: List<ℕ>, i, m, j: ℕ):
     sizes.get(i) = Some(m) → i < j → Span::total(sizes.take(i)) + m <= Span::total(sizes.take(j))
 {
     match sizes generalizing (i, j) {
-        [] => λ (h: None<ℕ> = Some(m), p: i < j) => Option::none_ne_some(m, h, _),
+        [] => λ (h: None<ℕ> = Some(m), p: i < j) => Option::none_ne_some(h),
         [n, ..r] with (ih) => match j {
             0 => λ (h: Cons(n, r).get(i) = Some(m), p: i < 0) => false_elim(nat_succ_not_le_zero(i, p)),
             l + 1 => match i {
                 0 =>
-                    λ (h: Some(n) = Some(m), p: 0 < Succ(l)) => Span::first_fits(n, m, Span::total(r.take(l)), Option::some_inj(n, m, h)),
+                    λ (h: Some(n) = Some(m), p: 0 < Succ(l)) => Span::first_fits(n, m, Span::total(r.take(l)), Option::some_inj(h)),
                 k + 1 =>
                     λ (h: r.get(k) = Some(m), p: Succ(k) < Succ(l)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r.take(l)), ih(k, l, h, by omega)),
             },
@@ -789,10 +789,10 @@ theorem Span::pack_nth(sizes: List<ℕ>, base, i, m: ℕ):
     sizes.get(i) = Some(m) → Span::pack(base, sizes).get(i) = Some(Span::packed(base, sizes, i, m))
 {
     match sizes generalizing (base, i) {
-        [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(m, h, _),
+        [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(h),
         [n, ..r] with (ih) => match i {
             0 =>
-                λ (h: Some(n) = Some(m)) => cong_args(λ (a: ℕ, l: ℕ) => Some(Span::mk(a, l)), Span::add_zero(base), Option::some_inj(n, m, h)),
+                λ (h: Some(n) = Some(m)) => cong_args(λ (a: ℕ, l: ℕ) => Some(Span::mk(a, l)), Span::add_zero(base), Option::some_inj(h)),
             k + 1 =>
                 λ (h: r.get(k) = Some(m)) => ih(base + n, k, h).trans(cong_fn(λ (a: ℕ) => Some(Span::mk(a, m)), add_assoc(base, n, Span::total(r.take(k))))),
         },

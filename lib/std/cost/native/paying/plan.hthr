@@ -106,23 +106,23 @@ namespace Native {
             argument(k) => λ s => {
                 rw(source_of);
                 match small: leb(Succ(k), m) {
-                    true => λ is => { rw(-(Option::some_inj(_, _, is))); h.arguments(k, le_of_leb(_, _, small)).symm },
+                    true => λ is => { rw(-(Option::some_inj(is))); h.arguments(k, le_of_leb(_, _, small)).symm },
                     false => match use: answers {
                         true => λ is => {
-                            rw(-(Option::some_inj(_, _, is)));
+                            rw(-(Option::some_inj(is)));
                             have there := h.answer(use, k - m);
                             have over: ¬(Succ(k) <= m) := not_le_of_leb(_, _, small);
                             rw((by omega: m + (k - m) = k)) in there;
                             there.symm
                         },
-                        false => λ no => Option::none_ne_some(s, no, _),
+                        false => λ no => Option::none_ne_some(no),
                     },
                 }
             },
-            literal(_) => λ s no => Option::none_ne_some(s, no, _),
-            plus_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
-            times_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
-            over_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
+            literal(_) => λ s no => Option::none_ne_some(no),
+            plus_top(_, _) => λ s no => Option::none_ne_some(no),
+            times_top(_, _) => λ s no => Option::none_ne_some(no),
+            over_top(_, _) => λ s no => Option::none_ne_some(no),
         }
     }
 
@@ -132,10 +132,10 @@ namespace Native {
         xs: List<Top>,
     ): ∀ s: Source, single(m, answers, xs) = Some(s) → value(s) = factors_worth(args, xs) {
         match xs {
-            [] => λ s is => { rw(-(Option::some_inj(_, _, is))); h.one },
+            [] => λ s is => { rw(-(Option::some_inj(is))); h.one },
             [x, ..more] => match more {
                 [] => λ s is => source_is(h, x, s, is).trans((by omega: x.worth(args) = x.worth(args) * 1)),
-                [_, .._] => λ s no => Option::none_ne_some(s, no, _),
+                [_, .._] => λ s no => Option::none_ne_some(no),
             },
         }
     }
@@ -146,15 +146,15 @@ namespace Native {
         ts: List<Term>,
     ): ∀ xs: List<ℕ × Source>, linear(m, answers, ts) = Some(xs) → total_of(value, xs) = terms_worth(args, ts) {
         match ts {
-            [] => λ xs is => { rw(-(Option::some_inj(_, _, is))); Refl() },
+            [] => λ xs is => { rw(-(Option::some_inj(is))); Refl() },
             [t, ..rest] with (ih) => λ xs is => {
                 have is: counted_in(t.times, single(m, answers, t.of), linear(m, answers, rest)) = Some(xs) := is;
                 match one: single(m, answers, t.of) {
-                    None => Option::none_ne_some(xs, is, _),
+                    None => Option::none_ne_some(is),
                     Some(s) => match others: linear(m, answers, rest) {
-                        None => Option::none_ne_some(xs, is, _),
+                        None => Option::none_ne_some(is),
                         Some(ys) => {
-                            rw(-(Option::some_inj(_, _, is)), total_of, single_is(h, t.of, s, one), ih(ys, others));
+                            rw(-(Option::some_inj(is)), total_of, single_is(h, t.of, s, one), ih(ys, others));
                             Refl()
                         },
                     },
@@ -213,7 +213,7 @@ namespace Native {
     }
 
     theorem knows_nothing(b: Open): Knows(Table::empty, b, Table::empty, no_values) {
-        Knows { size: Refl(), each: λ n a no => Option::none_ne_some(a, cong_fn(number_held, Table::get_empty::<Value>(n)).symm.trans(no), _) }
+        Knows { size: Refl(), each: λ n a no => Option::none_ne_some(cong_fn(number_held, Table::get_empty::<Value>(n)).symm.trans(no)) }
     }
 
     // The arguments are the first open numbers.
@@ -312,12 +312,12 @@ namespace Native {
         is: if_kept(m, answers, found, ts) = Some(bound),
     ): keeps_to(m, answers, bound, ts) {
         match found {
-            None => Option::none_ne_some(bound, is, _),
+            None => Option::none_ne_some(is),
             Some(b) => {
                 rw(if_kept) in is;
                 match fits: keeps_to(m, answers, b, ts) {
-                    false => Option::none_ne_some(bound, is, _),
-                    true => { rw(-(Option::some_inj(_, _, is))); fits },
+                    false => Option::none_ne_some(is),
+                    true => { rw(-(Option::some_inj(is))); fits },
                 }
             },
         }

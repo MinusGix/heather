@@ -81,12 +81,12 @@ namespace Forall2 {
         at: xs.get(k) = Some(x),
     ): ∃ y: B, ys.get(k) = Some(y) ∧ R(x, y) {
         match xs {
-            [] => Option::none_ne_some(x, at, _),
+            [] => Option::none_ne_some(at),
             [x0, ..xs_t] => match ys {
                 [] => false_elim(h),
                 [y0, ..ys_t] => match k {
                     0 => {
-                        have same: x0 = x := Option::some_inj(_, _, at);
+                        have same: x0 = x := Option::some_inj(at);
                         rw(-same);
                         ⟨y0, Refl(), h.left⟩
                     },
@@ -104,14 +104,14 @@ namespace Forall2 {
     ): ∃ x: A, xs.get(k) = Some(x) ∧ R(x, y) {
         match xs {
             [] => match ys {
-                [] => Option::none_ne_some(y, at, _),
+                [] => Option::none_ne_some(at),
                 [_, .._] => false_elim(h),
             },
             [x0, ..xs_t] => match ys {
                 [] => false_elim(h),
                 [y0, ..ys_t] => match k {
                     0 => {
-                        have same: y0 = y := Option::some_inj(_, _, at);
+                        have same: y0 = y := Option::some_inj(at);
                         rw(-same);
                         ⟨x0, Refl(), h.left⟩
                     },
@@ -129,7 +129,7 @@ namespace Forall2 {
         hy: ys.get(k) = Some(y),
     ): R(x, y) {
         let ⟨y0, at_y, rel⟩ := get(h, hx);
-        have same: y0 = y := Option::some_inj(_, _, at_y.symm.trans(hy));
+        have same: y0 = y := Option::some_inj(at_y.symm.trans(hy));
         rw(-same);
         rel
     }

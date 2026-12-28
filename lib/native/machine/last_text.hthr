@@ -239,7 +239,7 @@ namespace LastText {
         λ j u at from => match last_or_later(i, j, from) {
             Inl(same) => {
                 have is: t = u :=
-                    Option::some_inj(_, _, Eq::trans(there, map_eq(texts.get(), _, _, same).trans(at)));
+                    Option::some_inj(Eq::trans(there, map_eq(texts.get(), _, _, same).trans(at)));
                 eq_subst_r(λ (u: List<Byte>) => Native::OnStack(m, sp, larger, j, u), is, eq_subst_r(λ (j: ℕ) => Native::OnStack(m, sp, larger, j, t), same, one))
             },
             Inr(later) => more_room(seen(j, u, at, later), up),

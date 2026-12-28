@@ -617,8 +617,8 @@ namespace Places::Short {
     theorem root_number(k, i, j: ℕ): number(k, Name::root(i)) = Some(j) → (i = j) × (i < k) {
         rw(number);
         match q: leb(Succ(i), k) {
-            true => λ h => (Option::some_inj(_, _, h), le_of_leb(_, _, q)),
-            false => λ h => Option::none_ne_some(j, h, _),
+            true => λ h => (Option::some_inj(h), le_of_leb(_, _, q)),
+            false => λ h => Option::none_ne_some(h),
         }
     }
 

@@ -257,9 +257,9 @@ namespace Field {
         f.ApartFrom(others) → (i: ℕ) → (g: Field) → others.get(i) = Some(g) → f.Apart(g)
     {
         match others {
-            [] => λ (h: Unit, i: ℕ, g: Field, e: None<Field> = Some(g)) => Option::none_ne_some(g, e, f.Apart(g)),
+            [] => λ (h: Unit, i: ℕ, g: Field, e: None<Field> = Some(g)) => Option::none_ne_some(e),
             [a, ..rest] with (ih) => λ (h: f.ApartFrom([a, ..rest]), i: ℕ) => match i {
-                0 => λ (g: Field, e: Some(a) = Some(g)) => { rw(-Option::some_inj(a, g, e)); h.left },
+                0 => λ (g: Field, e: Some(a) = Some(g)) => { rw(-Option::some_inj(e)); h.left },
                 k + 1 => ih(h.right, k),
             },
         }
@@ -328,9 +328,9 @@ namespace Layout {
         whole.Fits(fields) → (i: ℕ) → (f: Field) → fields.get(i) = Some(f) → f.Within(whole)
     {
         match fields {
-            [] => λ (h: Unit, i: ℕ, f: Field, e: None<Field> = Some(f)) => Option::none_ne_some(f, e, f.Within(whole)),
+            [] => λ (h: Unit, i: ℕ, f: Field, e: None<Field> = Some(f)) => Option::none_ne_some(e),
             [a, ..rest] with (ih) => λ (h: whole.Fits([a, ..rest]), i: ℕ) => match i {
-                0 => λ (f: Field, e: Some(a) = Some(f)) => { rw(-Option::some_inj(a, f, e)); h.left },
+                0 => λ (f: Field, e: Some(a) = Some(f)) => { rw(-Option::some_inj(e)); h.left },
                 k + 1 => ih(h.right.right, k),
             },
         }
@@ -346,10 +346,10 @@ namespace Layout {
     {
         match fields {
             [] =>
-                λ (h: Unit, i, d: ℕ, f, g: Field, e: None<Field> = Some(f), p: None<Field> = Some(g)) => Option::none_ne_some(f, e, f.Apart(g)),
+                λ (h: Unit, i, d: ℕ, f, g: Field, e: None<Field> = Some(f), p: None<Field> = Some(g)) => Option::none_ne_some(e),
             [a, ..rest] with (ih) => λ (h: whole.Fits([a, ..rest]), i: ℕ) => match i {
                 0 => λ (d: ℕ, f, g: Field, e: Some(a) = Some(f), p: rest.get(d) = Some(g)) => {
-                    rw(-Option::some_inj(a, f, e));
+                    rw(-Option::some_inj(e));
                     Field::apart_from_nth(a, rest, h.right.left, d, g, p)
                 },
                 k + 1 => ih(h.right.right, k),

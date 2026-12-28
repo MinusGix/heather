@@ -1571,8 +1571,8 @@ namespace Native {
     ): (k.duty()(vs) = true) × (k.done()(vs) = r) {
         rw(LinuxCall::does) in does;
         match k.duty()(vs) {
-            true => (Refl(), Option::some_inj(_, _, does)),
-            false => Option::none_ne_some(r, does)(_),
+            true => (Refl(), Option::some_inj(does)),
+            false => Option::none_ne_some(does),
         }
     }
 

@@ -153,14 +153,14 @@ namespace Native::Owning::InHeap {
         all_new(C, G, olds) → (i: ℕ) → olds.get(i) = Some(x) → NewThere(C, G, x, new_parts(C, G, olds))
     {
         match olds {
-            [] => λ _ _ no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ no => Option::none_ne_some(no),
             [z, ..rest] with (ih) => λ all i => {
                 have b := Bool::and_true_split(new_part(C, G, z).is_some(), all_new(C, G, rest), all);
                 let y := new_part(C, G, z).unwrap(b.left);
                 have e: new_part(C, G, z) = Some(y) := new_part(C, G, z).unwrap_is(b.left);
                 match i {
                     0 => λ is => {
-                        have same_z: z = x := Option::some_inj(_, _, is);
+                        have same_z: z = x := Option::some_inj(is);
                         rw(new_parts, e);
                         NewThere::mk(y, by rw(-same_z, e), Inl(Refl()))
                     },
@@ -212,8 +212,8 @@ namespace Native::Owning::InHeap {
 
     theorem plain_part(b: Bool, x, y: Part): Bool::select(b, None, Some(x)) = Some(y) → (b = false) × (x = y) {
         match b {
-            true => λ no => Option::none_ne_some(y, no, _),
-            false => λ is => (Refl(), Option::some_inj(_, _, is)),
+            true => λ no => Option::none_ne_some(no),
+            false => λ is => (Refl(), Option::some_inj(is)),
         }
     }
 
@@ -230,7 +230,7 @@ namespace Native::Owning::InHeap {
             },
             Some(takes) => λ is => {
                 let d := Option::bind_split(_, _, _, is);
-                have y_is: Part::mk(routine_with(C, f), d.witness) = y := Option::some_inj(_, _, d.proof.right);
+                have y_is: Part::mk(routine_with(C, f), d.witness) = y := Option::some_inj(d.proof.right);
                 rw(-y_is) in found;
                 ⟨d.witness, (d.proof.left, found)⟩
             },

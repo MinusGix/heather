@@ -134,7 +134,7 @@ theorem SlotMap::at_val_of_nth<A>(
     s: SlotMap<A>, k: SlotKey, h: s.Has(k), v: A,
     e: s.entries.get(k.idx) = Some(Occupied(k.generation, v)),
 ): s.at(k, h) = v {
-    SlotEntry::occ_inj_val(k.generation, k.generation, h.witness, v, Option::some_inj(Occupied(k.generation, h.witness), Occupied(k.generation, v), Eq::trans(h.proof, e)))
+    SlotEntry::occ_inj_val(k.generation, k.generation, h.witness, v, Option::some_inj(Eq::trans(h.proof, e)))
 }
 
 fn vacant_key<A>(xs: List<SlotEntry<A>>) → SlotKey {
@@ -214,13 +214,13 @@ fn SlotMap::clear<A>(s: SlotMap<A>) → SlotMap<A> { SlotMap::mk(s.entries.map(c
 theorem SlotMap::len_empty<A>(): SlotMap::empty<A>().len() = 0 { Refl() }
 
 theorem SlotMap::not_has_empty<A>(k: SlotKey, h: SlotMap::empty<A>().Has(k)): Empty {
-    Option::none_ne_some(Occupied(k.generation, h.witness), h.proof, _)
+    Option::none_ne_some(h.proof)
 }
 
 theorem SlotMap::len_clear<A>(s: SlotMap<A>): s.clear().len() = 0 { count_occ_clear(s.entries) }
 
 theorem SlotMap::stale_not_has<A>(s: SlotMap<A>, k: SlotKey, p: s.Stale(k), h: s.Has(k)): Empty {
-    generation_clash(k.generation, p.witness.gen(), p.proof.snd, cong_fn(SlotEntry::gen<A>, Option::some_inj(Occupied(k.generation, h.witness), p.witness, Eq::trans(h.proof, p.proof.fst))))
+    generation_clash(k.generation, p.witness.gen(), p.proof.snd, cong_fn(SlotEntry::gen<A>, Option::some_inj(h.proof.symm.trans(p.proof.fst))))
 }
 
 // Arithmetic shared by the free-list and linear allocation strategies.
@@ -265,7 +265,7 @@ theorem entry_unique<A>(
     p: s.entries.get(k.idx) = Some(e),
     h: s.Has(k),
 ): e = Occupied(k.generation, h.witness) {
-    Option::some_inj(e, Occupied(k.generation, h.witness), SlotMap::chain(back(p), h.proof))
+    Option::some_inj(SlotMap::chain(back(p), h.proof))
 }
 
 fn SlotMap::at_opt<A>(
@@ -276,7 +276,7 @@ fn SlotMap::at_opt<A>(
 ) → s.Has(k) ∨ (s.Has(k) → Empty) {
     match o generalizing (p) {
         None =>
-            Inr(λ (h: s.Has(k)) => Option::none_ne_some(Occupied(k.generation, h.witness), SlotMap::chain(back(p), h.proof), _)),
+            Inr(λ (h: s.Has(k)) => Option::none_ne_some(SlotMap::chain(back(p), h.proof))),
         Some(e) => match e generalizing (p) {
             Vacant(g) =>
                 Inr(λ (h: s.Has(k)) => no_vacant(g, k.generation, h.witness, entry_unique(s, k, Vacant(g), p, h))),
@@ -574,7 +574,7 @@ theorem linear_alloc<A>(s: SlotMap<A>, v: A): Allocation<A>(s, s.alloc(v).fst, s
 theorem free_missing<A>(s: SlotMap<A>, k, j: SlotKey, p: FreeAt(s.entries, k), eq: j.idx = k.idx, h: s.Has(j)): Empty {
     match p {
         Inl(n) =>
-            Option::none_ne_some(Occupied(j.generation, h.witness), SlotMap::chain(back(n), SlotMap::chain(read_move(s.entries, k.idx, j.idx, back(eq)), h.proof)), _),
+            Option::none_ne_some(SlotMap::chain(back(n), SlotMap::chain(read_move(s.entries, k.idx, j.idx, back(eq)), h.proof))),
         Inr(e) =>
             no_vacant(k.generation, j.generation, h.witness, entry_unique(s, j, Vacant(k.generation), SlotMap::chain(read_move(s.entries, j.idx, k.idx, eq), e), h)),
     }
@@ -607,10 +607,10 @@ theorem allocation_stale<A>(
         Inr(ne) => ⟨st.witness, (SlotMap::chain(a.other(j.idx, ne), st.proof.fst), st.proof.snd)⟩,
         Inl(eq) => match a.before {
             Inl(n) =>
-                Option::none_ne_some(st.witness, SlotMap::chain(back(n), SlotMap::chain(read_move(s.entries, k.idx, j.idx, back(eq)), st.proof.fst)), _),
+                Option::none_ne_some(SlotMap::chain(back(n), SlotMap::chain(read_move(s.entries, k.idx, j.idx, back(eq)), st.proof.fst))),
             Inr(p) => {
                 let h :=
-                    Option::some_inj(st.witness, Vacant<A>(k.generation), SlotMap::chain(back(st.proof.fst), SlotMap::chain(read_move(s.entries, j.idx, k.idx, eq), p)));
+                    Option::some_inj(SlotMap::chain(back(st.proof.fst), SlotMap::chain(read_move(s.entries, j.idx, k.idx, eq), p)));
                 ⟨Occupied(k.generation, v), (SlotMap::chain(read_move(t.entries, j.idx, k.idx, eq), a.fresh), J(λ (e: SlotEntry<A>, q: st.witness = e) => j.generation < e.gen(), st.proof.snd, h))⟩
             },
         },

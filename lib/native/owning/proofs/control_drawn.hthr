@@ -146,7 +146,7 @@ namespace Native::Owning::Outline {
         (vs: Vals(us)) → (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → i < us.len()
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [_, .._] with (ih) => λ vs i v => match i {
                 0 => λ _ => first_low(_),
                 i + 1 => λ h => next_low(_, _, ih(vs.snd, i, v, h)),
@@ -283,7 +283,7 @@ namespace Native::Owning::Outline {
                         Places::along(λ (c: Places::Code) => Allowed(L, Z.at_calls, c)(s), same_code(d).fst.symm, allowed);
                     have R := inner(fine);
                     reaches_as(d, match x {
-                        Inl(vs) => Option::none_ne_some(_, Eq::trans(none_, R.arrives.snd.proof.fst), _),
+                        Inl(vs) => Option::none_ne_some(Eq::trans(none_, R.arrives.snd.proof.fst)),
                         Inr(r2) => {
                             let ⟨y, h⟩ := out(Inr(r2), R, r2, Refl());
                             Places::along(λ (r: Left(outs)) => Reaches(L, Places::Code::block(A.code), ls, Places::Short::tail(A.inner), held(e), s, outs, r), went.snd, Reaches::mk(Some(y), R.t, h.fst, h.snd))
@@ -298,7 +298,7 @@ namespace Native::Owning::Outline {
                     reaches_as(B.then, match x {
                         Inl(vs) => {
                             let ⟨m2, M⟩ := R.arrives.snd;
-                            have m_: m = m2 := Option::some_inj(_, _, Eq::trans(some_, M.fst));
+                            have m_: m = m2 := Option::some_inj(Eq::trans(some_, M.fst));
                             let E :=
                                 Places::along(λ (m: Met) => Entered(ts.size, us, vs, m, held(e), s, R.t), m_.symm, M.snd);
                             let run := in_run(L, A.code, s, R.t, R.x, R.arrives.fst, R.runs);

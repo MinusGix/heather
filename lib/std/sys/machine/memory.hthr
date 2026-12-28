@@ -641,7 +641,7 @@ namespace Memory {
         found: m.refused_from(allowed, a, i, k) = Some(x),
     ): FirstRefused<A, C>(m, allowed, a, i, k, x) {
         match k generalizing (i, found) {
-            0 => Option::none_ne_some(x, found, FirstRefused<A, C>(m, allowed, a, i, 0, x)),
+            0 => Option::none_ne_some(found),
             j + 1 with (ih) => {
                 let y := m.space.offset(a, i);
                 let b := allowed(m.perms(y));
@@ -656,7 +656,7 @@ namespace Memory {
                         })
                     },
                     λ (no: b = false) => {
-                        let e := Option::some_inj(y, x, Eq::trans(Bool::picked_false(b, r, Some(y), no), found));
+                        let e := Option::some_inj(Bool::picked_false(b, r, Some(y), no).symm.trans(found));
                         FirstRefused::mk(i, le_refl(i), Bounds::first(i, j), e, cong_fn(λ (z: A) => allowed(m.perms(z)), e.symm).trans(no), λ (q: ℕ, lo: i <= q, hi: q < i) => false_elim(Bounds::impossible(i, q, lo, hi)))
                     },
                     b,
@@ -770,10 +770,10 @@ namespace Memory {
         at: p = r + i,
     ): m.get(m.space.offset(a, p)) = c {
         match k generalizing (i, r, found, at) {
-            0 => Option::none_ne_some(c, found, m.get(m.space.offset(a, p)) = c),
+            0 => Option::none_ne_some(found),
             j + 1 with (ih) => match r {
                 0 =>
-                    cong_fn(λ (q: ℕ) => m.get(m.space.offset(a, q)), at).trans(Option::some_inj(m.get(m.space.offset(a, i)), c, found)),
+                    cong_fn(λ (q: ℕ) => m.get(m.space.offset(a, q)), at).trans(Option::some_inj(found)),
                 n + 1 => ih(Succ(i), n, found, shift_index(p, n, i, at)),
             },
         }

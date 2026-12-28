@@ -89,7 +89,7 @@ namespace Below<A: Exact>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op),
                 have longer: Cons(y, ys).len() = Succ(ys.len()) := Refl();
                 have here: i < m := by omega;
                 have first: y = value(i, here) :=
-                    Option::some_inj(_, _, gives(0, by omega, by omega)).trans(same_value(laws, value, by omega, _, here));
+                    Option::some_inj(gives(0, by omega, by omega)).trans(same_value(laws, value, by omega, _, here));
                 have others: ∀ j: ℕ, ∀ h: Succ(i) + j < m, j < ys.len() → ys.get(j) = Some(value(Succ(i) + j, h)) :=
                     λ j h less => Eq::trans(gives(Succ(j), by omega, by omega), cong_fn(λ v => Some(v), same_value(laws, value, by omega, _, _)));
                 calc {

@@ -106,7 +106,7 @@ theorem Along::memory_says<M: Remembers>(
     yes: fine = true,
 ): AskedFor(h.log, primes_below(limit, out0).len()) {
     match fine {
-        false => none_or_some(cong_fn(λ (b: Bool) => if b { Some(0) } else { None }, yes)),
+        false => Option::none_ne_some(cong_fn(λ (b: Bool) => if b { Some(0) } else { None }, yes)),
         true => {
             let a: Going(Watched::of(m), limit, out0, limit.to_nat(), h, out, v) := a;
             have same: a.xs = primes_below(limit, out0) :=

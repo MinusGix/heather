@@ -90,7 +90,7 @@ namespace Deque<A> {
         h: uncons(xs) = Some((x, rest)),
     ): xs = [x, ..rest.to_list()] {
         match xs {
-            [] => Option::none_ne_some((x, rest), h, _),
+            [] => Option::none_ne_some(h),
             [y, ..t] => {
                 have same: (y = x ∧ of(t) = rest) := Option::pair_inj(h);
                 rw(-same.left, -same.right, to_list_of(t));
@@ -102,7 +102,7 @@ namespace Deque<A> {
     theorem uncons_none({ xs: List<A> }, h: uncons(xs) = None): xs = [] {
         match xs {
             [] => Refl(),
-            [y, ..t] => Option::none_ne_some((y, of(t)), h.symm, _),
+            [y, ..t] => Option::none_ne_some(h.symm),
         }
     }
 
@@ -124,7 +124,7 @@ namespace Deque<A> {
     theorem pop_front_none({ d: Deque<A> }, h: d.pop_front() = None): d.to_list() = [] {
         match d {
             Deque::mk([], back) => rev_eq_rev_fast(back).trans(uncons_none(h)),
-            Deque::mk([y, ..t], back) => Option::none_ne_some((y, Deque::mk(t, back)), h.symm, _),
+            Deque::mk([y, ..t], back) => Option::none_ne_some(h.symm),
         }
     }
 

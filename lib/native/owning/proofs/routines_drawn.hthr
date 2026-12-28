@@ -109,7 +109,7 @@ namespace Native::Owning::Outline {
     {
         match us {
             [] =>
-                λ ways n j vs s _ _ => EntersSo::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl()),
+                λ ways n j vs s _ _ => EntersSo::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(h), λ _ _ => Refl()),
             [u, ..us] with (ih) => λ ways n j vs s => {
                 let on: (b: Bool) → is_ref(u) = b → Bool::select(b, ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(s.tree, [j])) × OwnPlaces(s.tree, us)(Succ(j), vs.snd), OwnPlaces(s.tree, us)(j, vs.snd)) → WordsFrom(s.regs, n, [u, ..us], vs) → EntersAs(L, b, ways, n, j, u, us, vs, g, s) := λ b => match b {
                     true => λ r places words => {
@@ -124,7 +124,7 @@ namespace Native::Owning::Outline {
                             ⟨t, ((Refl(), S.op(_, s, t, Places::Does::lend(n, j, way, s, places.fst.snd))), rest.runs)⟩,
                             λ i v e => match i {
                                 0 => {
-                                    rw(-Option::some_inj(_, _, e));
+                                    rw(-Option::some_inj(e));
                                     rw(at_first(n));
                                     (ref_value(u, vs.fst, _, _, r, places.fst.fst, reg), places.fst.fst)
                                 },
@@ -141,7 +141,7 @@ namespace Native::Owning::Outline {
                             rest.runs,
                             λ i v e => match i {
                                 0 => {
-                                    rw(-Option::some_inj(_, _, e));
+                                    rw(-Option::some_inj(e));
                                     rw(at_first(n));
                                     rw(rest.low(n, one_less(n)));
                                     other_value(u, vs.fst, _, r, λ k => Places::along(λ (m: ℕ) => Kept(u)(vs.fst)(s.regs(m)), at_first(n), words(0, Value::mk(u, vs.fst), Refl(), k)))

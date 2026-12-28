@@ -131,8 +131,8 @@ namespace Native::Optimize {
             None => None,
             Some(_) => Some(c),
         }) = Some(d) → c = d := λ o => match o {
-            None => λ no => Option::none_ne_some(d, no, _),
-            Some(_) => λ h => Option::some_inj(c, d, h),
+            None => λ no => Option::none_ne_some(no),
+            Some(_) => λ h => Option::some_inj(h),
         };
         go(_)
     }
@@ -143,7 +143,7 @@ namespace Native::Optimize {
                 None => None,
                 Some(c) => if_tiny(f.ways, _, c),
             }) = Some(c) → o = Some(c) := λ o => match o {
-                None => λ no => Option::none_ne_some(c, no, _),
+                None => λ no => Option::none_ne_some(no),
                 Some(d) =>
                     λ h => cong_fn(λ (d: Code(f.ways, Table::of_list(f.params))) => Some(d), if_tiny_is(f.ways, _, d, c, h)),
             };
@@ -340,8 +340,8 @@ namespace Native::Optimize {
             None => None,
             Some(_) => Some(c),
         }) = Some(d) → c = d := λ o => match o {
-            None => λ no => Option::none_ne_some(d, no, _),
-            Some(_) => λ h => Option::some_inj(c, d, h),
+            None => λ no => Option::none_ne_some(no),
+            Some(_) => λ h => Option::some_inj(h),
         };
         go(_)
     }
@@ -352,7 +352,7 @@ namespace Native::Optimize {
                 None => None,
                 Some(c) => if_inlineable(f.ways, _, c),
             }) = Some(c) → o = Some(c) := λ o => match o {
-                None => λ no => Option::none_ne_some(c, no, _),
+                None => λ no => Option::none_ne_some(no),
                 Some(d) =>
                     λ h => cong_fn(λ (d: Code(f.ways, Table::of_list(f.params))) => Some(d), if_inlineable_is(f.ways, _, d, c, h)),
             };

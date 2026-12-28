@@ -119,7 +119,7 @@ theorem see_first(
     have long: 0 < ws.len() := one_long(s, i, one);
     have found: ws.get(0) = s.words.get(i.to_nat() + 0) := nth_window(s.words, by omega);
     have found: ws.get(0) = s.words.get(i.to_nat()) := by rw(found, (by omega: i.to_nat() + 0 = i.to_nat()));
-    Option::some_inj(_, _, read_index(ws, 0, long).found.symm.trans(found.trans(read_index(s.words, i.to_nat(), there).found)))
+    Option::some_inj(read_index(ws, 0, long).found.symm.trans(found.trans(read_index(s.words, i.to_nat(), there).found)))
 }
 
 // # On the memory

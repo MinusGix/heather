@@ -471,7 +471,7 @@ namespace Native {
     {
         match o {
             data(_, _) => λ _ _ => Refl(),
-            _ => λ _ h => Option::none_ne_some(c, h, _),
+            _ => λ _ h => Option::none_ne_some(h),
         }
     }
 

@@ -356,9 +356,9 @@ namespace List<A: Compare> {
         found: xs.first_at_least(x) = Some(y),
     ): Mem(y, xs) ∧ x <= y ∧ (∀ z: A, Mem(z, xs) → x <= z → y <= z) {
         match xs {
-            [] => Option::none_ne_some(y, found, _),
+            [] => Option::none_ne_some(found),
             [a, ..t] with (ih) => if first: x <= a {
-                have same: a = y := Option::some_inj(a, y, Condition::taken(first).symm.trans(found));
+                have same: a = y := Option::some_inj(Condition::taken(first).symm.trans(found));
                 rw(-same);
                 ⟨Inl(Refl()), first, λ z there _ => Sorted::head_le(sorted, there)⟩
             } else {
@@ -380,7 +380,7 @@ namespace List<A: Compare> {
         match xs {
             [] => match there {},
             [a, ..t] with (ih) => if first: x <= a {
-                Option::none_ne_some(a, none.symm.trans(Condition::taken(first)), _)
+                Option::none_ne_some(none.symm.trans(Condition::taken(first)))
             } else {
                 match there {
                     Inl(same) => { rw(same); A.lt_of_not_le(first) },

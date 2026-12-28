@@ -13,7 +13,7 @@ namespace Native::Spread {
         less: j < p,
         inside: from + j < n,
     ): x.lane(from + j, inside) = a.lane(w, j) {
-        Option::some_inj(_, _, Eq::trans(at_nth(x.items, from + j, _), h(j, less)))
+        Option::some_inj(Eq::trans(at_nth(x.items, from + j, _), h(j, less)))
     }
 
     // ## Does one lane pass?

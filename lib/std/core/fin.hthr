@@ -7,10 +7,10 @@ fn fin_pred_or(n: ℕ, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { or_p
 
 fn fin_is_zero(n: ℕ, a: DataFin(Succ(n))) → Sort { a = None<DataFin(n)> }
 
-theorem fin_succ_inj(n: ℕ, a, b: DataFin(n), h: fin_succ(n, a) = fin_succ(n, b)): a = b { Option::some_inj(a, b, h) }
+theorem fin_succ_inj(n: ℕ, a, b: DataFin(n), h: fin_succ(n, a) = fin_succ(n, b)): a = b { Option::some_inj(h) }
 
 theorem fin_zero_ne_succ(n: ℕ, a: DataFin(n), h: None<DataFin(n)> = fin_succ(n, a)): Empty {
-    Option::none_ne_some(a, h, Empty)
+    Option::none_ne_some(h)
 }
 
 fn fin_all(n: ℕ) → List<DataFin(n)> { finite_fin(n).elems }

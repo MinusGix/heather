@@ -557,7 +557,7 @@ namespace UfImage<R> {
         h: v.explain(a, b) = Some(path),
     ): Walk(path, a, b) ∧ OfLinks(path, given) {
         match UnionFind::cases(v.forest.connected(a, b)) {
-            Inr(no) => Option::none_ne_some(path, explain_none(no).symm.trans(h), _),
+            Inr(no) => Option::none_ne_some(explain_none(no).symm.trans(h)),
             Inl(yes) => {
                 let size := UnionFind::made_forest(right.made).left;
                 let ⟨in_a, in_b⟩ := UnionFind::connected_inside(v.forest, yes);
@@ -567,7 +567,7 @@ namespace UfImage<R> {
                 rw(size) in in_b;
                 have here: v.proof(a).has(a) := right.members(a, a, in_a, in_a).mpr(Refl());
                 have there: v.proof(a).has(b) := right.members(a, b, in_a, in_b).mpr(one);
-                rw(-(Option::some_inj(_, _, explain_some(yes).symm.trans(h))));
+                rw(-(Option::some_inj(explain_some(yes).symm.trans(h))));
                 ⟨ProofTree::path_walks(v.proof(a), right.bridged(a, in_a), here, there, Refl()), ProofTree::path_cites(_, a, b, right.cited(a, in_a), λ _ none => match none {})⟩
             },
         }

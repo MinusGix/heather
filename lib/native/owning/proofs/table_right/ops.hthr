@@ -268,7 +268,7 @@ namespace Places::Short {
                         Refl()
                     },
                     reg(r) => {
-                        let p: up(k, r) = n := Option::some_inj(_, _, e);
+                        let p: up(k, r) = n := Option::some_inj(e);
                         let over: k <= n := le_of_leb(_, _, reg_over(k, r, n, p));
                         rw(read_pair(k, t, Name::reg(r), Name::root(j), n, j, e, e0, g, h), -pair_back(G, j, n, h, g), same_less(j, n, by omega), over_or, reg_over(k, r, n, p));
                         Refl()
@@ -693,7 +693,7 @@ namespace Places::Short {
                 rw(new_col(f, d, u, row, col, src, x, no));
                 mild_le(_, _, match x {
                     reg(q) => {
-                        let p: up(k, q) = n := Option::some_inj(_, _, e);
+                        let p: up(k, q) = n := Option::some_inj(e);
                         let over: k <= n := le_of_leb(_, _, reg_over(k, q, n, p));
                         le_all(about(ys, n).back, k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), Name::reg(q)))))(λ j low => split_(j, _, _, λ in_ => {
                             have eq: about(of_(j), n).back = through(f.know(Name::root(j), Name::reg(q))) := {

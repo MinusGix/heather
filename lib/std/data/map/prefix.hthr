@@ -35,13 +35,13 @@ namespace Trie<V: Type> {
         match p generalizing (t, q, h) {
             [] => ⟨q, Refl()⟩,
             [b, ..s] with (ih) => match q {
-                [] => Option::none_ne_some(v, here_branch(None, _, _).symm.trans(h), _),
+                [] => Option::none_ne_some(here_branch(None, _, _).symm.trans(h)),
                 [c, ..u] => if same: c = b {
                     rw(same) in h;
                     let ⟨r, e⟩ := ih(t.down(b), u, cong_fn(λ x => Trie::get(x, u), down_with_down(leaf, b, _)).symm.trans(h));
                     ⟨r, by rw(same, e)⟩
                 } else {
-                    Option::none_ne_some(v, Eq::trans(cong_fn(λ x => Trie::get(x, u), down_with_other(leaf, _, same)).trans(get_leaf(u)), h), _)
+                    Option::none_ne_some(Eq::trans(cong_fn(λ x => Trie::get(x, u), down_with_other(leaf, _, same)).trans(get_leaf(u)), h))
                 },
             },
         }

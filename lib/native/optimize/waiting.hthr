@@ -261,7 +261,7 @@ namespace Native::Optimize {
                 },
                 last(e) => {
                     let is: w = u :=
-                        Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
+                        Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
                     carry(P, _, _, flag_newest(s.waits, false, n, Eq::trans(e, a.flags)).symm, cong_fn(new.get(), number_newest(s.to, m, n, Eq::trans(e, a.size))).trans(i.trans(cong_fn(Some::<Value>, is))))
                 },
             }

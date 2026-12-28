@@ -197,7 +197,7 @@ namespace Pages({ count: u64 }) {
         run: FreeRun(count, s, q, k.to_nat()),
     ): False {
         if enough: k <= n {
-            none_or_some(no.symm)
+            Option::none_ne_some(no.symm)
         } else {
             have ⟨_, _, none⟩ := passed;
             have from := none(q, run);

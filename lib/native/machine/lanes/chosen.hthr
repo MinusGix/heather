@@ -165,7 +165,7 @@ namespace Native::Spread {
     fn adds(k: Arith, w: Width, o: VecTwo, h: adds_up(k, w) = Some(o)) → Adds(k, w, o) {
         match k generalizing (h) {
             plus => Adds::mk(h, BitVec::add_monoid(n := bits(w)), Refl()),
-            minus => Option::none_ne_some(o, h, _),
+            minus => Option::none_ne_some(h),
             times => Adds::mk(h, BitVec::mul_monoid(n := bits(w)), Refl()),
             both => Adds::mk(h, BitVec::and_monoid(n := bits(w)), Refl()),
             either => Adds::mk(h, BitVec::or_monoid(n := bits(w)), Refl()),

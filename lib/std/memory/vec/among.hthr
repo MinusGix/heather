@@ -17,7 +17,6 @@ import std::memory::lists;
 import std::memory::middle;
 import std::memory::memory;
 import std::memory::heap::alone::{ nothing_fits };
-import std::memory::heap::blocks::{ none_or_some };
 import std::memory::heap::contract::{ Ask };
 import self::at;
 import self::right::{ InBlock, Behind, put_behind, next_len, len_one_more, InBlock::stays };
@@ -142,7 +141,7 @@ theorem Now::moved<M: Remembers>(
         have room: ¬(v.room.to_nat() = 0) := λ none => some(BitVec::to_nat_inj(_, _, none));
         let old := l.items.block(room);
         have apart: ¬(v.start.to_nat() = b.to_nat()) :=
-            λ same => none_or_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
+            λ same => Option::none_ne_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
         have still: ds(v.start.to_nat()) = Some(old.ws) := bs.other(b.to_nat(), _, apart).trans(old.here);
         have size := l.size;
         have few := old.fits;
@@ -340,7 +339,7 @@ theorem Pushed::other<M: Remembers>(
     have not_new: ∀ b: ℕ, w.Owns(b) → ¬(b = after.start.to_nat()) := λ b mine is => match p.own {
         Inl(his) => apart(b, mine, eq_subst_r(λ (b: ℕ) => v.Owns(b), is, his)),
         Inr(free) =>
-            none_or_some(free.symm.trans(cong_fn(bs, is.symm.trans(mine.right)).trans(l.items.block(mine.left).here))),
+            Option::none_ne_some(free.symm.trans(cong_fn(bs, is.symm.trans(mine.right)).trans(l.items.block(mine.left).here))),
     };
     Still::mk(l.stays(λ b mine => p.others(b, apart(b, mine), not_new(b, mine))), λ b mine his => not_new(b, mine, his.right))
 }

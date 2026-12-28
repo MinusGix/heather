@@ -109,7 +109,7 @@ namespace Native::Owning::InHeap {
             λ c v has_ => Inr(has_),
             λ c v is => is,
             { rw(eq); apart.fst },
-            λ k n no => Option::none_ne_some(n, no, _),
+            λ k n no => Option::none_ne_some(no),
             λ v no => impossible_tf(no.symm),
             λ v no => impossible_tf(no.symm),
         );
@@ -244,7 +244,7 @@ namespace Native::Owning::InHeap {
     {
         match plan {
             None => λ h => h,
-            Some(_) => λ _ => Option::none_ne_some(_, none.symm, _),
+            Some(_) => λ _ => Option::none_ne_some(none.symm),
         }
     }
 
@@ -376,7 +376,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem top_fits(vals, t: Table<Value>): LabelFits(top, vals, t) {
-        LabelFits::mk(λ v no => impossible_tf(no.symm), λ h no => Option::none_ne_some(h, no, _))
+        LabelFits::mk(λ v no => impossible_tf(no.symm), λ h no => Option::none_ne_some(no))
     }
 
     // # What the step did
@@ -391,8 +391,8 @@ namespace Native::Owning::InHeap {
 
     theorem code_in_ok(o: Out, r: Raw): code_in(o) = Some(r) → o = Out::ok(r) {
         match o {
-            no(_) => λ no => Option::none_ne_some(r, no, _),
-            ok(_) => λ is => { rw(Option::some_inj(_, _, is)); Refl() },
+            no(_) => λ no => Option::none_ne_some(no),
+            ok(_) => λ is => { rw(Option::some_inj(is)); Refl() },
         }
     }
 
@@ -409,9 +409,9 @@ namespace Native::Owning::InHeap {
         some: plan = Some(takes),
     ): NewCode(C, q, plans, f, c, plan) → Made(C, q, plans, f, takes, c) {
         match plan {
-            None => λ _ => Option::none_ne_some(takes, some, _),
+            None => λ _ => Option::none_ne_some(some),
             Some(ts) => λ h => {
-                rw(Option::some_inj(_, _, some)) in h;
+                rw(Option::some_inj(some)) in h;
                 let r := Option::bind_split(_, _, _, h.proof.fst);
                 Made::mk(r.witness, side_ok(_, _, _, _)(code_in_ok(_, _)(r.proof.left)), h.witness, r.proof.right, h.proof.snd)
             },
@@ -562,7 +562,7 @@ namespace Native::Owning::InHeap {
                         None => match gets1 {
                             Inl(x) => match x.proof {
                                 Inl(h) =>
-                                    Option::none_ne_some(takes, step_.outside_(f, is, gives_some(f, given(f), v, x.witness, h)).fst.symm.trans(plan), _),
+                                    Option::none_ne_some(step_.outside_(f, is, gives_some(f, given(f), v, x.witness, h)).fst.symm.trans(plan)),
                                 Inr(h) =>
                                     impossible_tf(opens_door(RunsTo(p, d), f, v, x.witness, h.snd).symm.trans(step_.names_(f.name, takes, plan))),
                             },

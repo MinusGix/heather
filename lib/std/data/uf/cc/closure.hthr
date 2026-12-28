@@ -237,7 +237,7 @@ namespace IncrementalCC {
             None => {
                 rw(visit_unknown(s, derive, i, is));
                 ⟨
-                    with_table(right, table.done(λ x is_x => { rw(is) in is_x; Option::none_ne_some(x, is_x, _) })),
+                    with_table(right, table.done(λ x is_x => { rw(is) in is_x; Option::none_ne_some(is_x) })),
                         step_none(n, s),
                 ⟩
             },
@@ -252,7 +252,7 @@ namespace IncrementalCC {
                     let ⟨in_i, in_l, in_r⟩ := table.inside(i, x, is);
                     let ⟨in_j, in_f, in_a⟩ := table.inside(j, y, is_y);
                     have settled: (find(j) = find(i) → Right(n, s, given, todo)) := λ one => with_table(right, table.done(λ z is_z => {
-                        have same: x = z := Option::some_inj(_, _, is.trans(is_z));
+                        have same: x = z := Option::some_inj(is.trans(is_z));
                         rw(-same);
                         Inr(⟨j, hit, one⟩)
                     }));
@@ -284,7 +284,7 @@ namespace IncrementalCC {
                             ⟨
                                 with_table(joined, joined.tabled.done(λ z is_z => {
                                     have still: s.tables.app(i) = Some(z) := is_z;
-                                    have same: x = z := Option::some_inj(_, _, is.trans(still));
+                                    have same: x = z := Option::some_inj(is.trans(still));
                                     rw(-same);
                                     table.moved_settles(move, is, hit, now)
                                 })),
@@ -448,7 +448,7 @@ namespace IncrementalCC {
         let ⟨j, at_x, one⟩ := all_settled(right, none, is_x);
         let ⟨k, at_y, two⟩ := all_settled(right, none, is_y);
         have same: j = k :=
-            Option::some_inj(_, _, Eq::trans(at_x, cong_fn(λ f => s.tables.lookup(f, s.root(x.arg)), fns).trans(cong_fn(λ f => s.tables.lookup(s.root(y.fn_id), f), args).trans(at_y))));
+            Option::some_inj(Eq::trans(at_x, cong_fn(λ f => s.tables.lookup(f, s.root(x.arg)), fns).trans(cong_fn(λ f => s.tables.lookup(s.root(y.fn_id), f), args).trans(at_y))));
         rw(same) in one;
         Eq::trans(one, two)
     }
@@ -509,8 +509,8 @@ namespace IncrementalCC {
             cong_fn(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), DataNatMap::get_empty<DataNatMap<ℕ>>(l)).trans(DataNatMap::get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, IncrementalCC::new<R>(atoms).tables.app(i) = Some(x) → Empty) :=
-            λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);
-        Right::mk(UnionFind::New(atoms), Tabled::mk(λ i x is_x => false_elim(no_app(i, x, is_x)), λ i x is_x => false_elim(no_app(i, x, is_x)), λ l r j hit => Option::none_ne_some(j, Eq::trans(free(l, r), hit), _), λ i x is_x => false_elim(no_app(i, x, is_x))), λ e m => false_elim(m), λ i j in_i in_j same => {
+            λ i x is_x => Option::none_ne_some(Eq::trans(none(i), is_x));
+        Right::mk(UnionFind::New(atoms), Tabled::mk(λ i x is_x => false_elim(no_app(i, x, is_x)), λ i x is_x => false_elim(no_app(i, x, is_x)), λ l r j hit => Option::none_ne_some(Eq::trans(free(l, r), hit)), λ i x is_x => false_elim(no_app(i, x, is_x))), λ e m => false_elim(m), λ i j in_i in_j same => {
             have one: i = j :=
                 Eq::trans(UnionFind::new_find(atoms, i, in_i), same.trans(UnionFind::new_find(atoms, j, in_j)));
             rw(one);

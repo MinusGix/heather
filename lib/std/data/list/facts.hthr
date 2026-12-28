@@ -172,7 +172,7 @@ theorem take_same<A>(
             ([], _) => match (by omega: Empty) {},
             ([_, .._], []) => match (by omega: Empty) {},
             ([x, ..s], [y, ..t]) => {
-                have first: x = y := Option::some_inj(_, _, same(0, by omega));
+                have first: x = y := Option::some_inj(same(0, by omega));
                 rw(first);
                 cong_fn(Cons(y), ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
             },
@@ -182,10 +182,10 @@ theorem take_same<A>(
 
 theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.take(n + 1) = xs.take(n) ++ [a] {
     match xs generalizing (n, h) {
-        [] => Option::none_ne_some(_, h, _),
+        [] => Option::none_ne_some(h),
         [x, ..t] with (ih) => match n {
             0 => {
-                have same: x = a := Option::some_inj(_, _, h);
+                have same: x = a := Option::some_inj(h);
                 rw(same);
                 cong_fn(Cons(a), take_zero(t))
             },

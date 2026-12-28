@@ -36,12 +36,12 @@ theorem nth_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, i: ℕ
     xs.get(i) = Some(x) → ys.get(i) = Some(y) → pairwise(f, xs, ys).get(i) = Some(f(x, y))
 {
     match xs generalizing (ys, i) {
-        [] => λ p _ => Option::none_ne_some(_, p, _),
+        [] => λ p _ => Option::none_ne_some(p),
         [a, ..xs] with (rest) => match ys {
-            [] => λ _ q => Option::none_ne_some(_, q, _),
+            [] => λ _ q => Option::none_ne_some(q),
             [b, ..ys] => match i {
                 0 =>
-                    λ p q => cong_fn(λ v => Some(v), cong_args(f, Option::some_inj(_, _, p), Option::some_inj(_, _, q))),
+                    λ p q => cong_fn(λ v => Some(v), cong_args(f, Option::some_inj(p), Option::some_inj(q))),
                 i + 1 => λ p q => rest(ys, i, p, q),
             },
         },

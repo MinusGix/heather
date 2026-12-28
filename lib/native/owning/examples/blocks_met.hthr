@@ -164,7 +164,7 @@ namespace Native::Owning::Blocks {
             Whole::with_each(in_step, before([turns_part, peek_part, waits_part]), remember_is, first_code(remember_part, ()), remember_in,
                 Whole::with_each(in_step, before([peek_part, waits_part]), turns_is, first_code(turns_part, ()), turns_in,
                     Whole::with_each(in_step, before([waits_part]), peek_is, first_code(peek_part, ()), peek_in,
-                        Whole::with_each(in_step, Program::empty, waits_is, first_code(waits_part, ()), waits_in, λ _ d no => Option::none_ne_some(d, no, _))))))
+                        Whole::with_each(in_step, Program::empty, waits_is, first_code(waits_part, ()), waits_in, λ _ d no => Option::none_ne_some(no))))))
     }
 
     fn step_parts → InHeap::StepOf(H_, before(parts), after(parts), plans) {
@@ -235,7 +235,7 @@ namespace Native::Owning::Blocks {
                             Whole::with_each(in_step2, before([turns_part, peek_part, waits_part]), remember_is, first_code(remember_part, ()), remember_in2,
                                 Whole::with_each(in_step2, before([peek_part, waits_part]), turns_is, first_code(turns_part, ()), turns_in2,
                                     Whole::with_each(in_step2, before([waits_part]), peek_is, first_code(peek_part, ()), peek_in2,
-                                        Whole::with_each(in_step2, Program::empty, waits_is, first_code(waits_part, ()), waits_in2, λ _ d no => Option::none_ne_some(d, no, _))))))))))
+                                        Whole::with_each(in_step2, Program::empty, waits_is, first_code(waits_part, ()), waits_in2, λ _ d no => Option::none_ne_some(no))))))))))
     }
 
     theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(pow(2, 64), n) = false {

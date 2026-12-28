@@ -70,13 +70,13 @@ namespace Places::Short {
     theorem nameless_know(k: ℕ, t: Rows, no: Nameless(k, t), y: Name):
         facts(k, t).know(Name::reg(0), y) = Know::nothing
     {
-        nothing_known(k, t, Name::reg(0), y, λ i j e _ => cong_fn(λ (b: Bool) => b && there(row_at(t, j)), along(λ (i: ℕ) => there(row_at(t, i)) = false, Option::some_inj(_, _, e), gone_row(_, nameless_row(k, t, no)))))
+        nothing_known(k, t, Name::reg(0), y, λ i j e _ => cong_fn(λ (b: Bool) => b && there(row_at(t, j)), along(λ (i: ℕ) => there(row_at(t, i)) = false, Option::some_inj(e), gone_row(_, nameless_row(k, t, no)))))
     }
 
     theorem known_nameless(k: ℕ, t: Rows, no: Nameless(k, t), x: Name):
         facts(k, t).know(x, Name::reg(0)) = Know::nothing
     {
-        nothing_known(k, t, x, Name::reg(0), λ i j _ e => not_true(_, λ yes => nameless_row(k, t, no)(along(λ (j: ℕ) => Here(row_at(t, j)), Option::some_inj(_, _, e), there_here(_)(and_parts_(_, _, yes).snd)))))
+        nothing_known(k, t, x, Name::reg(0), λ i j _ e => not_true(_, λ yes => nameless_row(k, t, no)(along(λ (j: ℕ) => Here(row_at(t, j)), Option::some_inj(e), there_here(_)(and_parts_(_, _, yes).snd)))))
     }
 
     theorem mild_nothing(a, b: Know, h: a = Know::nothing): Mild(a, b) {

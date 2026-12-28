@@ -273,7 +273,7 @@ fn Option::same_or_not<A>(items: ∀ x, y: A, x = y ∨ ¬(x = y), o, p: Option<
         (Some(_), None) => Inr(λ e => by ground()),
         (Some(x), Some(y)) => match items(x, y) {
             Inl(e) => Inl(cong_fn(Some, e)),
-            Inr(no) => Inr(λ e => no(Option::some_inj(x, y, e))),
+            Inr(no) => Inr(λ e => no(Option::some_inj(e))),
         },
     }
 }

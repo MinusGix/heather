@@ -260,7 +260,7 @@ namespace Utf8 {
         if good: 0 < width_at(bs) ∧ width_at(bs).to_nat() <= bs.len() {
             let n := width_at(bs).to_nat();
             have same: (char(read_at(bs)), bs.drop(n)) = (c, rest) :=
-                Option::some_inj(_, _, Condition::taken(good).symm.trans(h));
+                Option::some_inj(Condition::taken(good).symm.trans(h));
             have value: word(char(read_at(bs))) = read_at(bs) :=
                 word_char(read_at(bs), read_scalar(_, _, _, _, good.left));
             have written: encode_char(char(read_at(bs))) = bs.take(n) :=
@@ -270,7 +270,7 @@ namespace Utf8 {
             rw(-is_c, -is_rest, written);
             take_append_drop(bs, n)
         } else {
-            Option::none_ne_some(_, Condition::skipped(good).symm.trans(h), _)
+            Option::none_ne_some(Condition::skipped(good).symm.trans(h))
         }
     }
 
@@ -325,8 +325,8 @@ namespace Utf8 {
     ): encode_chars(cs) = bs {
         rw(decode_chars_eq(bs), last) in h;
         match bs {
-            [] => cong_fn(encode_chars, Option::some_inj(_, _, h)),
-            [_, .._] => Option::none_ne_some(_, h, _),
+            [] => cong_fn(encode_chars, Option::some_inj(h)),
+            [_, .._] => Option::none_ne_some(h),
         }
     }
 
@@ -347,9 +347,9 @@ namespace Utf8 {
                     have less: rest.len() < bs.len() := rest_shorter(now);
                     rw(decode_next(now)) in h;
                     match later: decode_chars(rest) {
-                        None => Option::none_ne_some(_, h, _),
+                        None => Option::none_ne_some(h),
                         Some(ds) => {
-                            rw(-(Option::some_inj(_, _, h)));
+                            rw(-(Option::some_inj(h)));
                             cong_fn(encode_char(c).append(), ih(rest, ds, by omega, later)).trans(encode_decode_char(now))
                         },
                     }
@@ -377,9 +377,9 @@ namespace Utf8 {
     theorem encode_decode({ bs: List<u8> }, { s: String }, h: decode(bs) = Some(s)): encode(s) = bs {
         have shown: text(decode_chars(bs)) = Some(s) := h;
         match found: decode_chars(bs) {
-            None => Option::none_ne_some(_, shown, _),
+            None => Option::none_ne_some(shown),
             Some(cs) => {
-                have same: String::mk(cs) = s := Option::some_inj(_, _, shown);
+                have same: String::mk(cs) = s := Option::some_inj(shown);
                 rw(-same);
                 encode_decode_chars(bs.len(), bs, cs, by omega, found)
             },
@@ -394,7 +394,7 @@ namespace Utf8 {
     theorem encode_injective(s, t: String, h: encode(s) = encode(t)): s = t {
         have both: decode(encode(s)) = decode(encode(t)) := by rw(h);
         rw(decode_encode(s), decode_encode(t)) in both;
-        Option::some_inj(_, _, both)
+        Option::some_inj(both)
     }
 
     theorem encode_chars_append(xs, ys: List<Char>): encode_chars(xs ++ ys) = encode_chars(xs) ++ encode_chars(ys) {
@@ -424,11 +424,11 @@ namespace Utf8 {
                     decode_encode_char(c, _)
                 };
                 match ds {
-                    [] => Option::none_ne_some(_, first, _),
+                    [] => Option::none_ne_some(first),
                     [d, ..more] => {
                         have both: Some((d, encode_chars(more))) = Some((c, encode_chars(r) ++ bs)) :=
                             Eq::trans(decode_encode_char(d, encode_chars(more)), first);
-                        ih(⟨more, cong_fn(λ (p: Char × List<u8>) => p.snd, Option::some_inj(_, _, both))⟩)
+                        ih(⟨more, cong_fn(λ (p: Char × List<u8>) => p.snd, Option::some_inj(both))⟩)
                     },
                 }
             },

@@ -262,14 +262,14 @@ namespace Gcm {
             have tested: (if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, icb, c)) } else { None }) = Some(p) :=
                 Eq::trans(decrypt_fits(ciph, t, iv, c, a, tag', fits), accepted);
             if same: tag' = tag(ciph, t, iv, c, a) {
-                have is: gctr(ciph, icb, c) = p := Option::some_inj(_, _, Condition::taken(same).symm.trans(tested));
+                have is: gctr(ciph, icb, c) = p := Option::some_inj(Condition::taken(same).symm.trans(tested));
                 have back: gctr(ciph, icb, p) = c := Eq::trans(cong_fn(gctr(ciph, icb), is), gctr_gctr(ciph, icb, c));
                 cong_fn(λ c => (c, tag(ciph, t, iv, c, a)), back).trans(cong_fn(λ t => (c, t), same.symm))
             } else {
-                Option::none_ne_some(p, Condition::skipped(same).symm.trans(tested), _)
+                Option::none_ne_some(Condition::skipped(same).symm.trans(tested))
             }
         } else {
-            Option::none_ne_some(p, Eq::trans(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits)), accepted), _)
+            Option::none_ne_some(Eq::trans(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits)), accepted))
         }
     }
 

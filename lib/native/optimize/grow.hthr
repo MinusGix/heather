@@ -337,7 +337,7 @@ namespace Native::Optimize {
                     Some(q) => {
                         let b := p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k));
                         let is: p.Is(c.ty, b, i.v) :=
-                            p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(_, _, Eq::trans(x, i.here))));
+                            p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(Eq::trans(x, i.here))));
                         let H := Graph::edited(p, G, n, Some(c), λ _ => Graph::with_known(p, c, b));
                         let hh: Holds(p, g, vals, H) :=
                             edited_holds(p, g, vals, G, h, n, λ _ => Graph::with_known(p, c, b), λ _ _ => ClassIs::mk(i.v, i.here, is, i.forms, i.cheap, i.head, held_known_is(vals, c.ty, c.first, c.held, _, i.held), held_known_ready(g, n, c.ty, c.first, c.held, _, i.ready)), Some(c))(r);
@@ -888,7 +888,7 @@ namespace Native::Optimize {
         }) := λ c => match c {
             Some(_) => h,
             None => edit_holds(p, g, vals, G, h, n, Graph::with_way(p, Graph::way(p, G, price, f)), λ c j => {
-                let i := carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
+                let i := carry(NodeIs(g, f), w, _, Option::some_inj(chain(flip(x), j.here)), i);
                 ClassIs::mk(j.v, j.here, j.known, j.forms, way_is(p, g, G, price, f, _, i), j.head, j.held, j.ready)
             }),
         };
@@ -1309,7 +1309,7 @@ namespace Native::Optimize {
                 vals,
                 _,
                 edit_holds(p, g, vals, G, h, n, Graph::with_form(p, f, _), λ c j => {
-                    let i := carry(NodeIs(g, f), w, _, Option::some_inj(_, _, Eq::trans(x, j.here)), i);
+                    let i := carry(NodeIs(g, f), w, _, Option::some_inj(Eq::trans(x, j.here)), i);
                     ClassIs::mk(j.v, j.here, j.known, (i, j.forms), cheaper_is(g, _, _, _, j.cheap, way_is(p, g, G, t.price, f, _, i)), j.head, j.held, j.ready)
                 }),
                 _,

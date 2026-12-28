@@ -274,14 +274,14 @@ namespace Places {
             → StaysBy(f, kind, T, y, Name::reg(r), use_of(kind(Name::reg(r))))
     {
         match xs {
-            [] => λ h => (h, λ _ r no => Option::none_ne_some(r, no, _)),
+            [] => λ h => (h, λ _ r no => Option::none_ne_some(no)),
             [a, ..xs] with (ih) => λ h => {
                 let two :=
                     used_keeps(f, kind, used_regs(f, kind, T, xs), Name::reg(a), use_of(kind(Name::reg(a))), y, h);
                 let rest := ih(two.fst);
                 (rest.fst, λ n r is_ => match n {
                     0 =>
-                        { rw(-(Option::some_inj(_, _, is_))); stays_free(regs_free(f, kind, T, xs), two.snd) },
+                        { rw(-(Option::some_inj(is_))); stays_free(regs_free(f, kind, T, xs), two.snd) },
                     n + 1 => rest.snd(n, r, is_),
                 })
             },
@@ -297,7 +297,7 @@ namespace Places {
             → StaysBy(f, kind, T, y, Name::reg(r), u(kind(Name::reg(r))))
     {
         match xs {
-            [] => λ _ h => (h, λ _ r no => Option::none_ne_some(r, no, _)),
+            [] => λ _ h => (h, λ _ r no => Option::none_ne_some(no)),
             [a, ..xs] with (ih) => λ on => {
                 let rest: ℕ → Bool := λ j => on(Succ(j));
                 let U := used_lent(f, kind, u, T, xs)(rest);
@@ -307,7 +307,7 @@ namespace Places {
                         let more := ih(rest, two.fst);
                         (more.fst, λ n r is_ => match n {
                             0 => λ _ => {
-                                rw(-Option::some_inj(_, _, is_));
+                                rw(-Option::some_inj(is_));
                                 stays_free(lent_free(f, kind, u, T, xs, rest), two.snd)
                             },
                             n + 1 => more.snd(n, r, is_),
@@ -491,9 +491,9 @@ namespace Places {
 
     theorem use_at(f: Facts, rs: List<ℕ>): AllUse(f, rs) → (j, a: ℕ) → arg(rs, j) = Some(a) → f.use_(Name::reg(a)) {
         match rs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [r, ..rs] with (ih) => λ all j a => match j {
-                0 => λ h => { rw(-(Option::some_inj(_, _, h))); all.fst },
+                0 => λ h => { rw(-(Option::some_inj(h))); all.fst },
                 j + 1 => λ h => ih(all.snd, j, a, h),
             },
         }
@@ -501,11 +501,11 @@ namespace Places {
 
     theorem all_at(xs: List<ℕ>, p: ℕ → Bool): all_of(xs, p) → (j, a: ℕ) → arg(xs, j) = Some(a) → p(a) {
         match xs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [x, ..xs] with (ih) => λ all j a => {
                 have both := Bool::and_true_split(_, _, all);
                 match j {
-                    0 => λ h => { rw(-Option::some_inj(_, _, h)); both.left },
+                    0 => λ h => { rw(-Option::some_inj(h)); both.left },
                     j + 1 => λ h => ih(both.right, j, a, h),
                 }
             },
@@ -531,7 +531,7 @@ namespace Places {
         (on: ℕ → Bool) → (n, a: ℕ) → arg(lent_open(xs)(on), n) = Some(a) → ∃ j: ℕ, (arg(xs, j) = Some(a)) × on(j)
     {
         match xs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [x, ..xs] with (ih) => λ on n a => {
                 let on2 := λ (j: ℕ) => on(Succ(j));
                 let more: (n: ℕ) → arg(lent_open(xs)(on2), n) = Some(a) → ∃ j: ℕ, (arg([x, ..xs], j) = Some(a)) × on(j) := λ n h => {

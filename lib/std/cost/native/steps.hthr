@@ -49,10 +49,10 @@ namespace Native {
         both_tops(f, a, b) = Some(t) → ∃ x, y: Top, a = Some(x) ∧ b = Some(y) ∧ t = f(x)(y)
     {
         match a {
-            None => λ no => Option::none_ne_some(t, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(x) => match b {
-                None => λ no => Option::none_ne_some(t, no, _),
-                Some(y) => λ is => ⟨x, ⟨y, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩⟩,
+                None => λ no => Option::none_ne_some(no),
+                Some(y) => λ is => ⟨x, ⟨y, ⟨Refl(), ⟨Refl(), Option::some_inj(is)⟩⟩⟩⟩,
             },
         }
     }
@@ -345,7 +345,7 @@ namespace Native {
         f: 0 < n → All(Fact(V), yes),
         g: n = 0 → All(Fact(V), no),
     ): Holds(V, Note::of_bit(yes, no), n) {
-        Holds { yes: f, no: g, known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: not_tied(n) }
+        Holds { yes: f, no: g, known: λ k no => Option::none_ne_some(no), most: λ t no => Option::none_ne_some(no), links: not_tied(n) }
     }
 
     theorem bit_holds(
@@ -432,7 +432,7 @@ namespace Native {
         match is: Note::at(notes, x.n).links.same {
             None => SameAs {
                 inside: place_below(x), fits: BitVec::to_nat_lt_pow(look(e, x)), is: λ p at => {
-                    rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
+                    rw(-(Option::some_inj(held_look(e, x).symm.trans(at))));
                     ⟨Refl(), Refl()⟩
                 }
             },
@@ -457,7 +457,7 @@ namespace Native {
                 ⟨less, b.fits⟩
             }⟩,
             false => ⟨⟨place_below(x), place_below(y)⟩, λ p q at_p at_q => {
-                rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at_p))), -(Option::some_inj(_, _, held_look(e, y).symm.trans(at_q))));
+                rw(-(Option::some_inj(held_look(e, x).symm.trans(at_p))), -(Option::some_inj(held_look(e, y).symm.trans(at_q))));
                 ⟨less, BitVec::to_nat_lt_pow(look(e, y))⟩
             }⟩,
         }
@@ -485,7 +485,7 @@ namespace Native {
         first_top(most, n, xs) = Some(t) → ∃ x: Apart, among(xs, x) ∧ x.low = n ∧ most(x.high) = Some(t)
     {
         match xs {
-            [] => λ no => Option::none_ne_some(t, no, _),
+            [] => λ no => Option::none_ne_some(no),
             [x, ..xs] with (ih) => λ h => match either_top_is(_, _, t, h) {
                 Inl(here) => {
                     let ⟨is, top⟩ := if_some_is(_, _, t, here);
@@ -529,7 +529,7 @@ namespace Native {
         x: Place(ts, t),
     ): ∀ u: Top, at_most_known(notes, facts, x.n) = Some(u) → as_number(t)(look(e, x)) <= u.worth(args) {
         match facts {
-            None => λ u no => Option::none_ne_some(u, no, _),
+            None => λ u no => Option::none_ne_some(no),
             Some(xs) => λ u is => highest_right(e, h, xs, h.facts, _, x.n, _, u, held_look(e, x), is),
         }
     }
@@ -589,7 +589,7 @@ namespace Native {
                 ⟨by omega, by omega⟩
             },
             false => match links: Note::at(notes, n).links.minus {
-                None => Option::none_ne_some(t, is, _),
+                None => Option::none_ne_some(is),
                 Some(m) => {
                     let ⟨ok, top⟩ := if_some_is(_, _, t, is);
                     let ⟨two, there⟩ := Bool::and_true_split(_, _, ok);
@@ -623,7 +623,7 @@ namespace Native {
             → a.fst + d <= t.worth(args) ∧ a.fst + d < 2 ^ bits
     {
         match xs {
-            [] => λ _ no => Option::none_ne_some(t, no, _),
+            [] => λ _ no => Option::none_ne_some(no),
             [x, ..xs] with (ih) => λ these is => match either_top_is(_, _, t, is) {
                 Inr(later) => ih(in_more(these), later),
                 Inl(here) => {
@@ -646,7 +646,7 @@ namespace Native {
         ∀ t: Top, room(notes, facts, bits(w), d, x.n) = Some(t) → look(e, x).to_nat() + d <= t.worth(args) ∧ look(e, x).to_nat() + d < 2 ^ bits(w)
     {
         match facts {
-            None => λ t no => Option::none_ne_some(t, no, _),
+            None => λ t no => Option::none_ne_some(no),
             Some(xs) =>
                 λ t is => first_room_right(e, h, xs, h.facts, bits(w), d, x.n, _, held_look(e, x), Refl(), t, xs, h.facts, is),
         }
@@ -669,10 +669,10 @@ namespace Native {
         step_up(n, d, end) = Some(x) → ∃ t: Top, 0 < d ∧ end = Some(t) ∧ x = Step { from: n, far: d, end: Some(t) }
     {
         match d {
-            0 => λ no => Option::none_ne_some(x, no, _),
+            0 => λ no => Option::none_ne_some(no),
             e + 1 => match end {
-                None => λ no => Option::none_ne_some(x, no, _),
-                Some(t) => λ is => ⟨t, ⟨by omega, ⟨Refl(), Option::some_inj(_, _, is).symm⟩⟩⟩,
+                None => λ no => Option::none_ne_some(no),
+                Some(t) => λ is => ⟨t, ⟨by omega, ⟨Refl(), Option::some_inj(is).symm⟩⟩⟩,
             },
         }
     }
@@ -681,10 +681,10 @@ namespace Native {
         step_down(n, d, some) = Some(x) → 0 < d ∧ some = true ∧ x = Step { from: n, far: d, end: None }
     {
         match d {
-            0 => λ no => Option::none_ne_some(x, no, _),
+            0 => λ no => Option::none_ne_some(no),
             e + 1 => λ is => {
                 let ⟨yes, one⟩ := if_some_is(_, _, x, is);
-                ⟨by omega, ⟨yes, Option::some_inj(_, _, one).symm⟩⟩
+                ⟨by omega, ⟨yes, Option::some_inj(one).symm⟩⟩
             },
         }
     }
@@ -713,7 +713,7 @@ namespace Native {
     }
 
     theorem no_same({ V: View }, a: ℕ): ∀ x: ℕ × ℕ, None = Some(x) → SameAs(V, a, x) {
-        λ x no => Option::none_ne_some(x, no, _)
+        λ x no => Option::none_ne_some(no)
     }
 
     // `x + y` for a `y` that is `d` below `2 ^ n`.
@@ -749,7 +749,7 @@ namespace Native {
             rw(one);
             StepsFrom {
                 inside: place_below(x), some: some, is: λ p at => {
-                    rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))), sum(fits));
+                    rw(-(Option::some_inj(held_look(e, x).symm.trans(at))), sum(fits));
                     ⟨Refl(), most⟩
                 }
             }
@@ -768,7 +768,7 @@ namespace Native {
             rw(one);
             StepsFrom {
                 inside: place_below(x), some: some, is: λ p at => {
-                    rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
+                    rw(-(Option::some_inj(held_look(e, x).symm.trans(at))));
                     rest
                 }
             }
@@ -781,7 +781,7 @@ namespace Native {
     ): LeftOf(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
         LeftOf {
             inside: place_below(x), is: λ p at => {
-                rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
+                rw(-(Option::some_inj(held_look(e, x).symm.trans(at))));
                 ⟨BitVec::to_nat_lt_pow(look(e, x)), left⟩
             }
         }
@@ -816,7 +816,7 @@ namespace Native {
                         Inl(one) => up_right(e, h, x, d, _, up, z, one),
                         Inr(other) => down_right(e, h, x, _, _, down, z, other),
                     }, same: no_same(_), minus: λ z here => {
-                        rw(-(Option::some_inj(_, _, here)));
+                        rw(-(Option::some_inj(here)));
                         left_right(e, x, _, _, down)
                     }
                 }
@@ -832,7 +832,7 @@ namespace Native {
         let a := Note::holds(e, h, x);
         let b := Note::holds(e, h, y);
         Holds {
-            yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: λ t is => {
+            yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(no), most: λ t is => {
                 let ⟨u, ⟨v, ⟨one, ⟨two, sum⟩⟩⟩⟩ := both_tops_are(_, _, _, t, is);
                 rw(sum);
                 le_trans(_, _, _, sum_at_most(look(e, x), look(e, y)), add_le_mono(_, _, _, _, a.most(u, one), b.most(v, two)))
@@ -857,7 +857,7 @@ namespace Native {
                 };
                 Tied {
                     next: down_right(e, h, x, d, _, down), same: no_same(_), minus: λ z here => {
-                        rw(-(Option::some_inj(_, _, here)));
+                        rw(-(Option::some_inj(here)));
                         left_right(e, x, _, _, down)
                     }
                 }
@@ -870,7 +870,7 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)),
     ): Holds(seen(args, e), Note::of_difference(notes, facts, bits(w), x.n, y.n), (look(e, x) - look(e, y)).to_nat()) {
-        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: difference_tied(e, h, x, y, _, Note::holds(e, h, y).known) }
+        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(no), most: λ t no => Option::none_ne_some(no), links: difference_tied(e, h, x, y, _, Note::holds(e, h, y).known) }
     }
 
     theorem one_apart(a, b: ℕ, h: Succ(a) <= b): a + 1 <= b { by omega }
@@ -911,10 +911,10 @@ namespace Native {
                 rw(same_number);
                 Holds {
                     yes: λ _ => all_none, no: λ _ => all_none, known: note.known, most: note.most, links: Tied {
-                        next: λ z no => Option::none_ne_some(z, no, _), same: λ z here => {
-                            rw(-(Option::some_inj(_, _, here)));
+                        next: λ z no => Option::none_ne_some(no), same: λ z here => {
+                            rw(-(Option::some_inj(here)));
                             original_is(e, h, x)
-                        }, minus: λ z no => Option::none_ne_some(z, no, _)
+                        }, minus: λ z no => Option::none_ne_some(no)
                     }
                 }
             },
@@ -953,12 +953,12 @@ namespace Native {
             → ∃ t: Top, ∃ d: ℕ, most = Some(t) ∧ divisor = Some(Succ(d)) ∧ u = over_top(t, Succ(d))
     {
         match most {
-            None => λ no => Option::none_ne_some(u, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(t) => match divisor {
-                None => λ no => Option::none_ne_some(u, no, _),
+                None => λ no => Option::none_ne_some(no),
                 Some(d) => match d {
-                    0 => λ no => Option::none_ne_some(u, no, _),
-                    e + 1 => λ is => ⟨t, ⟨e, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩⟩,
+                    0 => λ no => Option::none_ne_some(no),
+                    e + 1 => λ is => ⟨t, ⟨e, ⟨Refl(), ⟨Refl(), Option::some_inj(is)⟩⟩⟩⟩,
                 },
             },
         }
@@ -972,7 +972,7 @@ namespace Native {
     ): ∀ u: Top, most_over(most, Some(d)) = Some(u) → q <= u.worth(args) {
         λ u is => {
             let ⟨t, ⟨e, ⟨some, ⟨known, over⟩⟩⟩⟩ := most_over_is(_, _, u, is);
-            have same: d = Succ(e) := Option::some_inj(_, _, known);
+            have same: d = Succ(e) := Option::some_inj(known);
             have pos: 0 < d := by omega;
             rw(over, -same);
             le_div_of_mul_le(t.worth(args), d, q, pos, le_trans(_, _, _, parts, h(t, some)))
@@ -1040,8 +1040,8 @@ namespace Native {
     {
         match o {
             word(_, v) => λ _ => Holds {
-                yes: λ _ => all_none, no: λ _ => all_none, known: λ k is => Option::some_inj(_, _, is), most: λ t is => {
-                    rw(-(Option::some_inj(_, _, is)));
+                yes: λ _ => all_none, no: λ _ => all_none, known: λ k is => Option::some_inj(is), most: λ t is => {
+                    rw(-(Option::some_inj(is)));
                     le_refl(_)
                 }, links: not_tied(_)
             },

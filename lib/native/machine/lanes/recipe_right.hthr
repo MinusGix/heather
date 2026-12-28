@@ -62,20 +62,20 @@ namespace Native::Spread {
         ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), compare_of(k, u(0), u(1))))
     {
         match k {
-            equal => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).eq_bit(u(1)))), Option::some_inj(_, _, e), match w {
+            equal => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).eq_bit(u(1)))), Option::some_inj(e), match w {
                 w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w64 => by_part(64, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
             }),
-            signed_below => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).signed_lt_bit(u(1)))), Option::some_inj(_, _, e), match w {
+            signed_below => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).signed_lt_bit(u(1)))), Option::some_inj(e), match w {
                 w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w64 => by_part(64, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
             }),
-            below => λ _ e => Option::none_ne_some(_, e, _),
-            at_most => λ _ e => Option::none_ne_some(_, e, _),
+            below => λ _ e => Option::none_ne_some(e),
+            at_most => λ _ e => Option::none_ne_some(e),
         }
     }
 
@@ -356,8 +356,8 @@ namespace Native::Spread {
 
     theorem way_some<A>(b: Bool, { x, y: A }, e: way(b, Some(x), None) = Some(y)): (b = true) × (x = y) {
         match b {
-            true => (Refl(), Option::some_inj(_, _, e)),
-            false => Option::none_ne_some(_, e, _),
+            true => (Refl(), Option::some_inj(e)),
+            false => Option::none_ne_some(e),
         }
     }
 
@@ -402,14 +402,14 @@ namespace Native::Spread {
 
     theorem compare_recipe_can(k: Compare, w: Width): ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → CanDo(2, ts) {
         match k {
-            equal => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(_, _, e), match w {
+            equal => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
                 _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
             }),
-            signed_below => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(_, _, e), match w {
+            signed_below => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
                 _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
             }),
-            below => λ _ e => Option::none_ne_some(_, e, _),
-            at_most => λ _ e => Option::none_ne_some(_, e, _),
+            below => λ _ e => Option::none_ne_some(e),
+            at_most => λ _ e => Option::none_ne_some(e),
         }
     }
 

@@ -45,7 +45,7 @@ namespace Native::Optimize {
     }
 
     theorem index_is(g: Table<Value>, n: ℕ, v, w: BitVec(64), a: HoldsIndex(g, n, v), b: HoldsIndex(g, n, w)): v = w {
-        Option::some_inj(v, w, cong_fn(λ (o: Option<Value>) => val_of(o, index), Eq::symm(a).trans(b)))
+        Option::some_inj(cong_fn(λ (o: Option<Value>) => val_of(o, index), Eq::symm(a).trans(b)))
     }
 
     // ## Two of them
@@ -280,13 +280,13 @@ namespace Native::Optimize {
     ): Line::Gives(h, line_of(cs, n, o, ns), v) {
         match o {
             word(w, _) => match w {
-                w64 => Option::some_inj(_, _, cong_fn(λ (x: Value) => x.as_ty(index), is)).symm,
+                w64 => Option::some_inj(cong_fn(λ (x: Value) => x.as_ty(index), is)).symm,
                 _ => own,
             },
             arith(k, w) => match w {
                 w64 => match ns {
                     [a, b] => {
-                        let e := Option::some_inj(_, _, cong_fn(λ (x: Value) => x.as_ty(index), is));
+                        let e := Option::some_inj(cong_fn(λ (x: Value) => x.as_ty(index), is));
                         carry(Line::Gives(h, line_plus(k, own_line(n), line_at(cs, a), line_at(cs, b))), _, _, e, line_plus_right(h, k, own_line(n), line_at(cs, a), line_at(cs, b), vs.fst, vs.snd.fst, line_later(g, h, more, _, _)(line_at_right(cs, g, are, a, vs.fst, held.fst)), line_later(g, h, more, _, _)(line_at_right(cs, g, are, b, vs.snd.fst, held.snd.fst)), carry(Line::Gives(h, own_line(n)), _, _, e, own)))
                     },
                     _ => own,
@@ -308,9 +308,9 @@ namespace Native::Optimize {
                 line_later(g, _, grows_push(g, w), m, v)(are.each(n, m, Table::get_older(cs, l, n, low).symm.trans(q), v, Table::get_older(g, w, n, carry(λ (k: ℕ) => n < k, _, _, are.size, low)).symm.trans(h))),
             last(e) => {
                 let one: l = m :=
-                    Option::some_inj(l, m, Eq::trans(Table::get_newest(cs, l), cong_fn(cs.push(l).get(), e.symm).trans(q)));
+                    Option::some_inj(Eq::trans(Table::get_newest(cs, l), cong_fn(cs.push(l).get(), e.symm).trans(q)));
                 let two: w = Value::mk(index, v) :=
-                    Option::some_inj(w, _, Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.trans(are.size).symm).trans(h)));
+                    Option::some_inj(Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.trans(are.size).symm).trans(h)));
                 carry(λ (l: Line) => Line::Gives(g.push(w), l, v), _, _, one, new(v, two))
             },
         })
@@ -372,7 +372,7 @@ namespace Native::Optimize {
                 (cong_fn(λ (n: ℕ) => n + 1, ih.fst).trans(one_more(n)), λ m l q => match split(m, cs.size, Table::get_below(cs.push(own_line(n)), m, l, q)) {
                     before(low) => ih.snd(m, l, Table::get_older(cs, _, m, low).symm.trans(q)),
                     last(e) =>
-                        Eq::trans(Option::some_inj(_, _, Eq::trans(q, cong_fn(cs.push(own_line(n)).get(), e).trans(Table::get_newest(cs, _)))), cong_fn(own_line, e.trans(ih.fst))),
+                        Eq::trans(Option::some_inj(Eq::trans(q, cong_fn(cs.push(own_line(n)).get(), e).trans(Table::get_newest(cs, _)))), cong_fn(own_line, e.trans(ih.fst))),
                 })
             },
         }

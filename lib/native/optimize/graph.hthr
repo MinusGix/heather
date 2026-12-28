@@ -316,7 +316,7 @@ namespace Native::Optimize {
                 Holds::mk(h.size, λ m d r => match eq_dec(n, m) {
                     Inl(e) => {
                         let is: d = f(c) :=
-                            Option::some_inj(d, f(c), Eq::trans(r, cong_fn(G.classes.put(n, f(c)).get(), e.symm).trans(Table::get_put(G.classes, n, f(c), low))));
+                            Option::some_inj(Eq::trans(r, cong_fn(G.classes.put(n, f(c)).get(), e.symm).trans(Table::get_put(G.classes, n, f(c), low))));
                         carry(λ (m: ℕ) => ClassIs(p, g, vals, m, d), n, m, e, carry(ClassIs(p, g, vals, n), f(c), d, is, good(c, h.each(n, c, q))))
                     },
                     Inr(no) => h.each(m, d, Table::get_put_other(G.classes, n, f(c), m, low, no).symm.trans(r)),
@@ -346,7 +346,7 @@ namespace Native::Optimize {
                 class_grows(p, g, _, vals, vals, grows_push(g, w), grows_self(vals), n, d, h.each(n, d, Table::get_older(G.classes, c, n, low).symm.trans(q))),
             last(e) => {
                 let is: c = d :=
-                    Option::some_inj(c, d, Eq::trans(Table::get_newest(G.classes, c), cong_fn(G.classes.push(c).get(), e.symm).trans(q)));
+                    Option::some_inj(Eq::trans(Table::get_newest(G.classes, c), cong_fn(G.classes.push(c).get(), e.symm).trans(q)));
                 carry(λ (n: ℕ) => ClassIs(p, g.push(w), vals, n, d), g.size, n, e.trans(h.size), carry(ClassIs(p, g.push(w), vals, g.size), c, d, is, new))
             },
         })

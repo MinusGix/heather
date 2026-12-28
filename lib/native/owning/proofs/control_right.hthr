@@ -39,8 +39,8 @@ namespace Native::Owning::InHeap {
 
     theorem own_heap(b: Bool, now: Now, h: List<ℕ>): heap_for(b, now) = Some(h) → h = now.heap {
         match b {
-            true => λ no => Option::none_ne_some(h, no, _),
-            false => λ is => Option::some_inj(_, _, is).symm,
+            true => λ no => Option::none_ne_some(no),
+            false => λ is => Option::some_inj(is).symm,
         }
     }
 

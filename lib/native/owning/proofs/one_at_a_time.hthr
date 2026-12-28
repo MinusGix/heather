@@ -112,9 +112,9 @@ namespace Places::Short {
 
     theorem arg_there_(n: ℕ → ℕ, xs: List<ℕ>): (j, a: ℕ) → arg(xs, j) = Some(a) → arg(each(n, xs), j) = Some(n(a)) {
         match xs {
-            [] => λ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ a h => Option::none_ne_some(h),
             [x, .._] with (ih) => λ j a => match j {
-                0 => λ h => cong_fn(λ (a: ℕ) => Some(n(a)), Option::some_inj(_, _, h)),
+                0 => λ h => cong_fn(λ (a: ℕ) => Some(n(a)), Option::some_inj(h)),
                 j + 1 => ih(j, a),
             },
         }
@@ -277,7 +277,7 @@ namespace Places::Short {
             → ∃ j: ℕ, ∃ a: ℕ, (arg(each(λ (b: ℕ × ℕ) => b.snd, back), j) = Some(a)) × gives(g, a) × (now(g.finish)(a) = l)
     {
         match back {
-            [] => λ _ _ l h => Option::none_ne_some(l, h, _),
+            [] => λ _ _ l h => Option::none_ne_some(h),
             [b, ..back] with (ih) => λ d q l => {
                 let later: (d: ℕ) → pick(results(g, back)(d), q) = Some(l) → ∃ j: ℕ, ∃ a: ℕ, (arg(each(λ (b: ℕ × ℕ) => b.snd, [b, ..back]), j) = Some(a)) × gives(g, a) × (now(g.finish)(a) = l) := λ d h => {
                     let ⟨j, a, is_, more⟩ := ih(d, q, l, h);
@@ -288,7 +288,7 @@ namespace Places::Short {
                     λ (R: List<ℕ × ℕ>) => pick(R, q) = Some(l) → ∃ j: ℕ, ∃ a: ℕ, (arg(each(λ (b: ℕ × ℕ) => b.snd, [b, ..back]), j) = Some(a)) × gives(g, a) × (now(g.finish)(a) = l),
                     λ yes h => match told_bool(same(q, d)) {
                         Inl(e) =>
-                            ⟨0, ⟨b.snd, (Refl(), (yes, Option::some_inj(_, _, side_true(_, _, _, e).symm.trans(h))))⟩⟩,
+                            ⟨0, ⟨b.snd, (Refl(), (yes, Option::some_inj(side_true(_, _, _, e).symm.trans(h))))⟩⟩,
                         Inr(no) => later(Succ(d), side_false(_, _, _, no).symm.trans(h)),
                     },
                     λ _ => later(d),
@@ -301,12 +301,12 @@ namespace Places::Short {
         next_twice(b, back) = None → (j: ℕ) → arg(each(λ (b: ℕ × ℕ) => b.snd, back), j) = Some(b.snd) → Empty
     {
         match back {
-            [] => λ _ _ h => Option::none_ne_some(b.snd, h, _),
+            [] => λ _ _ h => Option::none_ne_some(h),
             [a, .._] with (ih) => λ h j => {
                 let two := none_first(_, _, h);
                 match j {
                     0 =>
-                        λ e => impossible_ft(cong_fn(Bool::not, same_yes(_, _, Option::some_inj(_, _, e))).symm.trans(none_or(_, _, two.fst))),
+                        λ e => impossible_ft(cong_fn(Bool::not, same_yes(_, _, Option::some_inj(e))).symm.trans(none_or(_, _, two.fst))),
                     j + 1 => ih(two.snd, j),
                 }
             },
@@ -321,7 +321,7 @@ namespace Places::Short {
             → r = q
     {
         match back {
-            [] => λ _ _ _ _ l h _ => Option::none_ne_some(l, h, _),
+            [] => λ _ _ _ _ l h _ => Option::none_ne_some(h),
             [b, ..back] with (ih) => λ twice d r q l => {
                 let two := none_first(_, _, twice);
                 let m := now(g.finish);
@@ -339,11 +339,11 @@ namespace Places::Short {
                         Inl(e) => match told_bool(same(q, d)) {
                             Inl(o) => Eq::trans(same_eq(_, _, e), same_eq(_, _, o)),
                             Inr(no) =>
-                                false_elim(only_(yes, Option::some_inj(_, _, side_true(_, _, _, e).symm.trans(h)), q, side_false(_, _, _, no).symm.trans(i))),
+                                false_elim(only_(yes, Option::some_inj(side_true(_, _, _, e).symm.trans(h)), q, side_false(_, _, _, no).symm.trans(i))),
                         },
                         Inr(other) => match told_bool(same(q, d)) {
                             Inl(o) =>
-                                false_elim(only_(yes, Option::some_inj(_, _, side_true(_, _, _, o).symm.trans(i)), r, side_false(_, _, _, other).symm.trans(h))),
+                                false_elim(only_(yes, Option::some_inj(side_true(_, _, _, o).symm.trans(i)), r, side_false(_, _, _, other).symm.trans(h))),
                             Inr(no) =>
                                 ih(two.snd, Succ(d), r, q, l, side_false(_, _, _, other).symm.trans(h), side_false(_, _, _, no).symm.trans(i)),
                         },
@@ -508,7 +508,7 @@ namespace Places::Short {
 
     theorem gone_there(k: ℕ, p: Known, x: Name, none: number(k, x) = None): row_named(k, p, x) = Row::gone(0) {
         match x {
-            reg(r) => Option::none_ne_some(up(k, r), none, _),
+            reg(r) => Option::none_ne_some(none.symm),
             root(_) => from_none(_, Row::gone(0), row_at(p.rows), none),
         }
     }

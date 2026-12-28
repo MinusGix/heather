@@ -100,14 +100,14 @@ namespace Native::Owning::InHeap {
     {
         match ks {
             [] =>
-                λ ts is => carry(λ (ts: List<Value>) => (ts.len() = 0) × (i: ℕ) → (k: Lent) → (Nil::<Lent>).get(i) = Some(k) → ThenThere(w, k, ts, i), _, _, Option::some_inj(_, _, is), (Refl(), λ i k no => Option::none_ne_some(k, no, _))),
+                λ ts is => carry(λ (ts: List<Value>) => (ts.len() = 0) × (i: ℕ) → (k: Lent) → (Nil::<Lent>).get(i) = Some(k) → ThenThere(w, k, ts, i), _, _, Option::some_inj(is), (Refl(), λ i k no => Option::none_ne_some(no))),
             [l, ..ks] with (ih) => λ ts is => {
                 let a := Option::bind_split(_, _, _, is);
                 let rest := Option::map_split(_, _, _, a.proof.right);
                 let h := ih(rest.witness, rest.proof.left);
                 have here: (Cons(a.witness, rest.witness).len() = Succ(ks.len())) × (i: ℕ) → (k: Lent) → Cons(l, ks).get(i) = Some(k) → ThenThere(w, k, [a.witness, ..rest.witness], i) := (cong_fn(λ (n: ℕ) => Succ(n), h.fst), λ i k => match i {
                     0 =>
-                        λ is => ThenThere::mk(a.witness, cong_fn(w, Option::some_inj(_, _, is)).symm.trans(a.proof.left), Refl()),
+                        λ is => ThenThere::mk(a.witness, cong_fn(w, Option::some_inj(is)).symm.trans(a.proof.left), Refl()),
                     i + 1 => λ is => {
                         let t := h.snd(i, k, is);
                         ThenThere::mk(t.a, t.is_, t.there)
@@ -259,7 +259,7 @@ namespace Native::Owning::InHeap {
         one: vs.get(i) = Some(v),
         two: us.get(i) = Some(u),
     ): v.ty = u {
-        Option::some_inj(_, _, nth_map_some(vs, λ (v: Value) => v.ty, i, v, one).symm.trans(cong_fn(λ (us: List<Ty>) => us.get(i), is).trans(two)))
+        Option::some_inj(nth_map_some(vs, λ (v: Value) => v.ty, i, v, one).symm.trans(cong_fn(λ (us: List<Ty>) => us.get(i), is).trans(two)))
     }
 
     theorem of_type(v: Value, u: Ty, is: v.ty = u): ∃ x: Val(u), v = Value::mk(u, x) {
@@ -280,7 +280,7 @@ namespace Native::Owning::InHeap {
         have second: routine_with(FixedHeap::code, f).ways.get(1) = Some(ran) :=
             cong_fn(λ (ws: Ways) => (ws.map(with_heap(FixedHeap::code, true)) ++ [ran]).get(1), ways);
         have both_: ran = types([words_value(after), ..ts]) :=
-            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(FixedHeap::code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
+            Option::some_inj(second.symm.trans(way_types(routine_with(FixedHeap::code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
         cons_inj(_, _, _, _, both_).snd.symm
     }
 

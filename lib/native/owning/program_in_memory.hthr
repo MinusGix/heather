@@ -107,7 +107,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem plans_small(olds: List<Part>, all: below_doors(olds)): SmallNames(plans_of(olds)) {
-        plans_after_small(olds)(all, λ _ => None, λ _ takes no => Option::none_ne_some(takes, no, _))
+        plans_after_small(olds)(all, λ _ => None, λ _ takes no => Option::none_ne_some(no))
     }
 
     // Where a program starts, and with what.
@@ -387,9 +387,9 @@ namespace Native::Owning::InHeap {
         is: [out_value(o), err_value(now)] = ts.replace(1, err_value(new)),
     ): TwoThere(ts, o, e, new, now) {
         match ts {
-            [] => Option::none_ne_some(_, there, _),
+            [] => Option::none_ne_some(there),
             [a, ..rest] => match rest {
-                [] => Option::none_ne_some(_, there, _),
+                [] => Option::none_ne_some(there),
                 [b, ..more] => {
                     let one := cons_inj(_, _, _, _, is);
                     let two := cons_inj(_, _, _, _, one.snd);

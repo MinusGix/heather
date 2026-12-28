@@ -57,7 +57,7 @@ namespace Native {
 
     theorem held_there(o: Option<Value>, t: Ty, v: Val(t)): val_of(o, t) = Some(v) → o = Some(Value::mk(t, v)) {
         match o {
-            None => λ p => Option::none_ne_some(v, p)(_),
+            None => λ p => Option::none_ne_some(p),
             Some(w) => λ p => cong_fn(Some::<Value>, held_value(w, t, v, p)),
         }
     }
@@ -100,7 +100,7 @@ namespace Native {
         match split(n, vals.size, Table::get_below(vals.push(new), n, v, p)) {
             before(low) => h(n, v, Table::get_older(vals, new, n, low).symm.trans(p)),
             last(q) =>
-                along(small_value, Option::some_inj(new, v, Eq::trans(cong_fn(vals.push(new).get(), q).trans(Table::get_newest(vals, new)), p)), g),
+                along(small_value, Option::some_inj(Eq::trans(cong_fn(vals.push(new).get(), q).trans(Table::get_newest(vals, new)), p)), g),
         }
     }
 
@@ -123,7 +123,7 @@ namespace Native {
     }
 
     theorem small_none: Small(no_values) {
-        λ n v p => Option::none_ne_some(v, Table::get_empty::<Value>(n).symm.trans(p))(_)
+        λ n v p => Option::none_ne_some(Table::get_empty::<Value>(n).symm.trans(p))
     }
 
     theorem small_start(us: List<Ty>, v: Vals(us), h: small_all(us)(v)): Small(start(us, v)) {

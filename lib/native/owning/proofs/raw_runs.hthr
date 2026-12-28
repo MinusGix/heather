@@ -87,11 +87,11 @@ namespace Native::Owning::InHeap {
         (e: ts.get(n) = o) → typed_if(ts, t, n, o)(e) = Some(p) → p.n = n
     {
         match o {
-            None => λ _ is => Option::none_ne_some(p, is, _),
+            None => λ _ is => Option::none_ne_some(is),
             Some(u) => λ e => match same_ty(u, t) {
-                None => λ is => Option::none_ne_some(p, is, _),
+                None => λ is => Option::none_ne_some(is),
                 Some(q) =>
-                    λ is => cong_fn(λ (p: Native::Place(ts, t)) => p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is)),
+                    λ is => cong_fn(λ (p: Native::Place(ts, t)) => p.n, Option::some_inj(is)),
             },
         }
     }
@@ -119,10 +119,10 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ xs => match xs {
                 [] => λ ps _ => Refl(),
-                [_, .._] => λ ps is => Option::none_ne_some(ps, is, _),
+                [_, .._] => λ ps is => Option::none_ne_some(is),
             },
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ ps is => Option::none_ne_some(ps, is, _),
+                [] => λ ps is => Option::none_ne_some(is),
                 [x, ..xs] => λ ps is => {
                     let p := Option::bind_split(_, _, _, is);
                     let q := Option::map_split(_, _, _, p.proof.right);
@@ -146,10 +146,10 @@ namespace Native::Owning::InHeap {
             → returned(outs)(leave(outs, f.us, f.at)(v)) = (l, listed(f.us)(v))
     {
         match outs {
-            [] => λ l f is v => Option::none_ne_some(f, is, _),
+            [] => λ l f is v => Option::none_ne_some(is),
             [us, ..outs] with (ih) => λ l => match l {
                 0 =>
-                    λ f is => carry(λ (f: FoundLabel([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (0, listed(f.us)(v)), _, _, Option::some_inj(_, _, is), λ v => Refl()),
+                    λ f is => carry(λ (f: FoundLabel([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (0, listed(f.us)(v)), _, _, Option::some_inj(is), λ v => Refl()),
                 l + 1 => λ f is => {
                     let g := Option::map_split(_, _, _, is);
                     carry(λ (f: FoundLabel([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (Succ(l), listed(f.us)(v)), _, _, g.proof.right, λ v => cong_fn(λ (r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(l, g.witness, g.proof.left, v)))
@@ -204,7 +204,7 @@ namespace Native::Owning::InHeap {
         match os {
             [] => λ to ls _ x j k ys _ _ => false_elim(x),
             [o, ..os] with (ih) => λ to => match to {
-                [] => λ ls is x j k ys _ _ => Option::none_ne_some(ls, is, _),
+                [] => λ ls is x j k ys _ _ => Option::none_ne_some(is),
                 [l, ..to] => λ ls is x j k ys => {
                     let f := Option::bind_split(_, _, _, is);
                     let p := Option::bind_split(_, _, _, f.proof.right);
@@ -216,7 +216,7 @@ namespace Native::Owning::InHeap {
                     carry(λ (ls: Routes(outs, [o, ..os])) => returned([o, ..os])(x) = (j, ys) → Cons(l, to).get(j) = Some(k) → returned(outs)(route(outs, [o, ..os])(ls, x)) = (k, ys), _, _, more.proof.right, match j {
                         0 => λ way at_ => {
                             let v := way_first(x, ys, way);
-                            let same_ := both_same(Option::some_inj(_, _, at_), v.proof.snd);
+                            let same_ := both_same(Option::some_inj(at_), v.proof.snd);
                             cong_fn(λ (x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), v.proof.fst).trans(first(v.witness).trans(same_))
                         },
                         j + 1 => λ way at_ => {
@@ -334,7 +334,7 @@ namespace Native::Owning::InHeap {
                 let p := Option::map_split(_, _, _, f.proof.right);
                 let v := Native::read(f.witness.us, e)(p.witness);
                 let same_ :=
-                    Option::some_inj(_, _, places_there(e, f.witness.us)(xs, p.witness, p.proof.left).symm.trans(h.snd));
+                    Option::some_inj(places_there(e, f.witness.us)(xs, p.witness, p.proof.left).symm.trans(h.snd));
                 carry(λ (d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, p.proof.right, ⟨leave(outs, f.witness.us, f.witness.at)(v), (Eq::trans(label_there(outs)(l, f.witness, f.proof.left, v), both_same(h.fst, same_)), Refl())⟩)
             },
             set(o, xs, rest_) with (rest) => λ outs ts d is e k ys h => {
@@ -343,7 +343,7 @@ namespace Native::Owning::InHeap {
                 let us := native::op::Native::takes(o);
                 let v := Native::read(us, e)(p.witness);
                 let same_: v = h.witness :=
-                    listed_inj(us)(_, _, Option::some_inj(_, _, Eq::trans(places_there(e, us)(xs, p.witness, p.proof.left), h.proof.fst.fst)));
+                    listed_inj(us)(_, _, Option::some_inj(Eq::trans(places_there(e, us)(xs, p.witness, p.proof.left), h.proof.fst.fst)));
                 let on :=
                     carry(λ (v: Vals(us)) => native::op::Native::Fine(o)(v) × RawGoes(D, rest_)(e.vals.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))), k, ys), _, _, same_.symm, (h.proof.fst.snd, h.proof.snd));
                 let more :=
@@ -355,7 +355,7 @@ namespace Native::Owning::InHeap {
                 let a := Option::bind_split(_, _, _, p.proof.right);
                 let b := Option::map_split(_, _, _, a.proof.right);
                 let sees :=
-                    Value::inj(Ty::bit, _, _, Option::some_inj(_, _, place_there(e, c, p.witness, p.proof.left).symm.trans(h.proof.fst)));
+                    Value::inj(Ty::bit, _, _, Option::some_inj(place_there(e, c, p.witness, p.proof.left).symm.trans(h.proof.fst)));
                 carry(λ (d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, b.proof.right, branch_typed(D, outs, ts, e, k, ys, p.witness, a.witness, b.witness, _, _, yes(outs, ts, a.witness, a.proof.left, e, k, ys), no(outs, ts, b.witness, b.proof.left, e, k, ys), h.witness, sees)(h.proof.snd))
             },
             block(us, _, then_) with (first, then) => λ outs ts d is e k ys h => {
@@ -370,7 +370,7 @@ namespace Native::Owning::InHeap {
                 let b := Option::map_split(_, _, _, p.proof.right);
                 let v := Native::read(us, e)(p.witness);
                 let same_ :=
-                    Option::some_inj(_, _, places_there(e, us)(start_, p.witness, p.proof.left).symm.trans(h.proof.fst));
+                    Option::some_inj(places_there(e, us)(start_, p.witness, p.proof.left).symm.trans(h.proof.fst));
                 let one: (s: Vals(us)) → (j: ℕ) → (zs: List<Value>) → OneRound(RawGoes(D, body_), e.vals, listed(us)(s), match j {
                     0 => Inl(zs),
                     j + 1 => Inr((j, zs)),
@@ -391,7 +391,7 @@ namespace Native::Owning::InHeap {
                 let does_ := h.proof.proof.snd;
                 let x := does_.proof.witness;
                 let same_: does_.witness = v :=
-                    listed_inj(f.params)(_, _, does_.proof.proof.fst.fst.trans(Option::some_inj(_, _, Eq::trans(h.proof.proof.fst.fst, places_there(e, f.params)(xs, p.witness, p.proof.left)))));
+                    listed_inj(f.params)(_, _, does_.proof.proof.fst.fst.trans(Option::some_inj(Eq::trans(h.proof.proof.fst.fst, places_there(e, f.params)(xs, p.witness, p.proof.left)))));
                 let did := carry(λ (v: Vals(f.params)) => D(f, v, x), _, _, same_, does_.proof.proof.snd);
                 carry(λ (d: Code(outs, ts)) => ∃ r: Left(outs), (returned(outs)(r) = (k, ys)) × Native::Goes(D, outs, ts, d)(e, r), _, _, ls.proof.right, ⟨route(outs, f.ways)(ls.witness, x), (routes_there(outs, f.ways)(to, ls.witness, ls.proof.left, x, h.witness, k, ys, does_.proof.proof.fst.snd, h.proof.proof.fst.snd), ⟨x, (did, Refl())⟩)⟩)
             },

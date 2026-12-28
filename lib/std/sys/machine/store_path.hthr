@@ -15,7 +15,7 @@ namespace Store {
         PathLaws::mk(
             λ e a v h => {
                 match e {
-                    Vacant(g) => Option::none_ne_some(a, h, _),
+                    Vacant(g) => Option::none_ne_some(h),
                     Occupied(g, x) => by ground(h),
                 }
             },
@@ -122,7 +122,7 @@ namespace Store {
         ne: a ≠ b,
         h: key_path<V>(k).get(s) = Some(a),
     ): ¬PathApart<SlotMap<V>, V, V>(key_path<V>(k), key_path<V>(k)) {
-        λ apart => ne(Option::some_inj(a, b, Eq::trans(h, apart.left_after_right(s, b).symm.trans(key_laws(k).set_get(s, a, b, h)))))
+        λ apart => ne(Option::some_inj(Eq::trans(h, apart.left_after_right(s, b).symm.trans(key_laws(k).set_get(s, a, b, h)))))
     }
 
     // It is what `store_get` reads.

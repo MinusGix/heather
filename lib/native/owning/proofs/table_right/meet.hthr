@@ -1224,7 +1224,7 @@ namespace Places::Short {
     ): number(k, x) = Some(i) → number(k, name_there(reg_there(k, named), x)) = Some(named(i)) {
         match x {
             reg(r) => λ e => {
-                have e2: up(k, r) = i := Option::some_inj(_, _, e);
+                have e2: up(k, r) = i := Option::some_inj(e);
                 rw(name_there, number, reg_there, over_down(k, named(up(k, r)), regs(_, owners_first(k, r))), e2);
                 Refl()
             },
@@ -1292,6 +1292,6 @@ namespace Places::Short {
     }
 
     theorem none_some<A>(x: A, h: None::<A> = Some(x)): False {
-        Option::none_ne_some(x, h, _)
+        Option::none_ne_some(h)
     }
 }

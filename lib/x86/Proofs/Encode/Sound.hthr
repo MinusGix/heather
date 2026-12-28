@@ -138,7 +138,7 @@ namespace Sound {
     ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = y)) {
         match o generalizing (h) {
             None => Feed::none_ne(h),
-            Some(x) => (x, (Refl(), Option::some_inj(_, _, h))),
+            Some(x) => (x, (Refl(), Option::some_inj(h))),
         }
     }
 }
@@ -676,7 +676,7 @@ namespace Sound {
         let bare: f.rm().bare() := Path::along(RmField::bare, k);
         let m := modrmOf(f, RmBytes(modBits = 3, rm = r.number() % 8, rest = []));
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), λ b => false_elim(context_clash(_, b, bare)), ops,
-            Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), Option::some_inj(_, _, e)))
+            Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), Option::some_inj(e)))
     }
 
     theorem context_register(
@@ -690,7 +690,7 @@ namespace Sound {
     ): Starts(d, f, ops) {
         let bare: f.rm().bare() = false := Path::along(RmField::bare, k);
         let m := modrmOf(f, RmBytes(modBits = 3, rm = r.number() % 8, rest = []));
-        let is: [m] = ops := Option::some_inj(_, _, e);
+        let is: [m] = ops := Option::some_inj(e);
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), λ _ => Path::carry(λ (x: List<Byte>) => recordedIn(d, f, x), Path::back(is), rec), ops,
             Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), is))
     }
@@ -1526,7 +1526,7 @@ namespace Sound::Patient {
             (next(j), [b, ..bs]) => bind(j(b), k, bs, e),
             (ret(x), [b, ..bs]) => {
                 let n: [b, ..bs] = [] :=
-                    by ground(Option::some_inj(_, _, e), Parser::patient, Parser::accepting, Parser::feed, Parser::bind);
+                    by ground(Option::some_inj(e), Parser::patient, Parser::accepting, Parser::feed, Parser::bind);
                 by ground(Parser::patient, Parser::accepting, Parser::feed, Parser::bind)
             },
             (_, []) => (Refl(), Refl()),
@@ -1604,7 +1604,7 @@ namespace Sound::Patient {
 namespace Sound {
     theorem ret_of_feed<α>(p: Parser<α>, { a: α }, e: p.feed([]) = Some((a, []))): p = Parser::ret(a) {
         match p generalizing (e) {
-            ret(x) => by ground(Option::some_inj(_, _, e), Parser::feed),
+            ret(x) => by ground(Option::some_inj(e), Parser::feed),
             _ => Feed::none_ne(e),
         }
     }
@@ -2574,7 +2574,7 @@ namespace Sound {
                 let ran: Encodable::decodeBytes(d, all(ops)) = Some(i) :=
                     Parser::run_upTo(_, _, _, i).snd((Parser::run_iff(_, _, i).snd(fed), Native::leb_iff(_, _).fst(Basics::and_right(_, _, v))));
                 let same: all(ops) = bs :=
-                    Option::some_inj(_, _, Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
+                    Option::some_inj(Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
                 Path::carry(λ (x: List<Byte>) => Encodable::decodeBytes(d, x) = Some(i), same, ran)
             },
             λ v => Feed::none_ne(Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd)),

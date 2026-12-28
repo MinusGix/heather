@@ -198,24 +198,24 @@ namespace Native::Optimize {
             → Come(vars, v, [u, ..us], c, (x, xs))
     {
         λ o => match o {
-            None => λ _ _ q => false_elim(Option::none_ne_some(_, q)(_)),
+            None => λ _ _ q => false_elim(Option::none_ne_some(q)),
             Some(w) => λ at_ => match rest {
-                None => λ _ q => false_elim(Option::none_ne_some(_, q)(_)),
+                None => λ _ q => false_elim(Option::none_ne_some(q)),
                 Some(rest) => {
                     let is := are(n, w, at_);
                     let same_: Value::mk(w.t, source_worth(vars, w.t, w.from, v)) = Value::mk(u, x) :=
-                        Option::some_inj(_, _, Eq::trans(is.fst, held));
+                        Option::some_inj(Eq::trans(is.fst, held));
                     let whole := before_comes(vars, v, w.t, w.from, us, rest, xs, is.snd, ih(rest, Refl()));
                     let go: (p: Option<w.t = u>) → (c: Terms(vars, [u, ..us])) → (match p {
                         None => None,
                         Some(p) =>
                             Some(carry(λ (t: Ty) => Terms(vars, [t, ..us]), w.t, u, p, source_before(vars, w.t, w.from, us, rest))),
                     }) = Some(c) → Come(vars, v, [u, ..us], c, (x, xs)) := λ p => match p {
-                        None => λ _ q => false_elim(Option::none_ne_some(_, q)(_)),
+                        None => λ _ q => false_elim(Option::none_ne_some(q)),
                         Some(p) => λ c q => {
                             let on: (t: Ty) → (p: w.t = t) → (y: Val(t)) → Value::mk(w.t, source_worth(vars, w.t, w.from, v)) = Value::mk(t, y) → Come(vars, v, [t, ..us], carry(λ (t: Ty) => Terms(vars, [t, ..us]), w.t, t, p, source_before(vars, w.t, w.from, us, rest)), (y, xs)) :=
                                 λ t p => J(λ (t: Ty, p: w.t = t) => (y: Val(t)) → Value::mk(w.t, source_worth(vars, w.t, w.from, v)) = Value::mk(t, y) → Come(vars, v, [t, ..us], carry(λ (t: Ty) => Terms(vars, [t, ..us]), w.t, t, p, source_before(vars, w.t, w.from, us, rest)), (y, xs)), λ y q => carry(λ (y: Val(w.t)) => Come(vars, v, [w.t, ..us], source_before(vars, w.t, w.from, us, rest), (y, xs)), _, _, Value::inj(w.t, _, y, q), whole), p);
-                            carry(λ (c: Terms(vars, [u, ..us])) => Come(vars, v, [u, ..us], c, (x, xs)), _, c, Option::some_inj(_, _, q), on(u, p, x, same_))
+                            carry(λ (c: Terms(vars, [u, ..us])) => Come(vars, v, [u, ..us], c, (x, xs)), _, c, Option::some_inj(q), on(u, p, x, same_))
                         },
                     };
                     go(same_ty(w.t, u))
@@ -238,7 +238,7 @@ namespace Native::Optimize {
     {
         match us {
             [] =>
-                λ _ xs _ c q => carry(λ (c: Terms(vars, [])) => Come(vars, v, [], c, xs), Terms::none, c, Option::some_inj(_, _, q), (Refl(), ())),
+                λ _ xs _ c q => carry(λ (c: Terms(vars, [])) => Come(vars, v, [], c, xs), Terms::none, c, Option::some_inj(q), (Refl(), ())),
             [u, ..us] with (ih) => λ ns => match ns {
                 [] => λ _ a => false_elim(a),
                 [n, ..ns] =>
@@ -360,7 +360,7 @@ namespace Native::Optimize {
             },
             last(e) => {
                 let same_: w = u :=
-                    Option::some_inj(w, u, Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.symm).trans(q)));
+                    Option::some_inj(Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.symm).trans(q)));
                 let w_ := Value::mk(w.t, source_worth(vars, w.t, w.from, v));
                 carry(λ (u: Written(vars)) => (vals.push(w_).get(n) = Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v)))) × source_allowed(vars, u.t, u.from, v), w, u, same_, (cong_fn(vals.push(w_).get(), e.trans(size)).trans(Table::get_newest(vals, w_)), ok))
             },

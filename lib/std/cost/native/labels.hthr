@@ -318,10 +318,10 @@ namespace Native {
         if_within(inside, a) = Some(x) → a = Some(x) ∧ inside(x)
     {
         match a {
-            None => λ no => Option::none_ne_some(x, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(y) => λ h => {
                 let ⟨yes, is⟩ := if_some_is(_, _, x, h);
-                rw(Option::some_inj(_, _, is)) in yes;
+                rw(Option::some_inj(is)) in yes;
                 ⟨is, yes⟩
             },
         }

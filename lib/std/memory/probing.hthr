@@ -127,9 +127,9 @@ namespace List<A> {
                         [] => λ _ => Refl(),
                         [None, .._] => λ _ => Refl(),
                         [Some(x), ..u] => λ next => match next {
-                            Inl(no) => Option::none_ne_some(x, no, _),
+                            Inl(no) => Option::none_ne_some(no.symm),
                             Inr(⟨y, same, stays⟩) => {
-                                have same: x = y := Option::some_inj(_, _, same);
+                                have same: x = y := Option::some_inj(same);
                                 rw(same);
                                 close_up_stay(home, y, u, stays)
                             },
@@ -153,7 +153,7 @@ namespace List<A> {
             },
             [slot, ..t] => λ i => match i {
                 0 => match t {
-                    [] => λ no => Option::none_ne_some(y, no, _),
+                    [] => λ no => Option::none_ne_some(no),
                     [second, ..u] => λ full => {
                         have some: second = Some(y) := full;
                         rw(some, next_number(at));
@@ -615,7 +615,7 @@ namespace List<P: Compare + Home, V> {
         match slot {
             None => λ _ => Refl(),
             Some(e) =>
-                if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) },
+                if h: p = e.fst { λ new => Option::none_ne_some(new.symm.trans(Condition::taken(h))) } else { λ _ => Condition::skipped(h) },
         }
     }
 
@@ -623,9 +623,9 @@ namespace List<P: Compare + Home, V> {
         slot.read(p) = Some(w) → [slot, ..t].write_here(p, v) = [slot, ..t].set_first(Some((p, v)))
     {
         match slot {
-            None => λ no => Option::none_ne_some(w, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(e) =>
-                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) },
+                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(Condition::skipped(h).symm.trans(known)) },
         }
     }
 
@@ -635,7 +635,7 @@ namespace List<P: Compare + Home, V> {
         match slot {
             None => λ _ => Refl(),
             Some(e) =>
-                if h: p = e.fst { λ new => Option::none_ne_some(e.snd, new.symm.trans(Condition::taken(h)), _) } else { λ _ => Condition::skipped(h) },
+                if h: p = e.fst { λ new => Option::none_ne_some(new.symm.trans(Condition::taken(h))) } else { λ _ => Condition::skipped(h) },
         }
     }
 
@@ -643,9 +643,9 @@ namespace List<P: Compare + Home, V> {
         slot.read(p) = Some(w) → [slot, ..t].remove_here(p, at) = [slot, ..t].close_here(Entry::home, at)
     {
         match slot {
-            None => λ no => Option::none_ne_some(w, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(e) =>
-                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(w, Condition::skipped(h).symm.trans(known), _) },
+                if h: p = e.fst { λ _ => Condition::taken(h) } else { λ known => Option::none_ne_some(Condition::skipped(h).symm.trans(known)) },
         }
     }
 }
@@ -665,7 +665,7 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
             Inl(h) => h,
             Inr(past) => {
                 have none: s.list().slot(i).read(p) = None := by rw(s.list_past(i, past));
-                Option::none_ne_some(w, Eq::trans(none, known), _)
+                Option::none_ne_some(Eq::trans(none, known))
             },
         }
     }

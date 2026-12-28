@@ -211,7 +211,7 @@ theorem known_after_set(
     match eq_dec(u, v) {
         Inl(eq) => {
             rw(-eq, dist.get_set_same(u, d)) in h;
-            rw(-eq, -Option::some_inj(d, c, h));
+            rw(-eq, -Option::some_inj(h));
             new
         },
         Inr(ne) => { rw(dist.get_set_other(u, d, v, ne)) in h; known(v, c, h) },

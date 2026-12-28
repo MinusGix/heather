@@ -244,7 +244,7 @@ namespace Native::Owning::InHeap {
         have second: routine_with(GrowingHeap::code, f).ways.get(1) = Some(ran) :=
             cong_fn(λ (ws: Ways) => (ws.map(with_heap(GrowingHeap::code, true)) ++ [ran]).get(1), ways);
         have both_: ran = types([after, long, ..ts]) :=
-            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(GrowingHeap::code, f).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd).fst));
+            Option::some_inj(second.symm.trans(way_types(routine_with(GrowingHeap::code, f).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd).fst));
         cons_inj(_, _, _, _, cons_inj(_, _, _, _, both_).snd).snd.symm
     }
 
@@ -302,11 +302,11 @@ namespace Native::Owning::InHeap {
 
     theorem nth_is_kind(ks: List<Lent>, k: Lent): (i: ℕ) → ks.get(i) = Some(k) → is_kind(k, ks) {
         match ks {
-            [] => λ _ no => Option::none_ne_some(_, no, _),
+            [] => λ _ no => Option::none_ne_some(no),
             [l, ..ls] with (ih) => λ i => match i {
                 0 => λ at_ => {
                     have same_: k.same_(l).is_some() :=
-                        carry(λ (l: Lent) => k.same_(l).is_some(), _, _, Option::some_inj(_, _, at_).symm, cong_fn(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k)));
+                        carry(λ (l: Lent) => k.same_(l).is_some(), _, _, Option::some_inj(at_).symm, cong_fn(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k)));
                     cong_fn(λ (b: Bool) => b || is_kind(k, ls), same_)
                 },
                 i + 1 => λ at_ => {

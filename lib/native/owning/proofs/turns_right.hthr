@@ -52,7 +52,7 @@ namespace Places::Short {
     theorem name_reg(k, r: ℕ): name(k, up(k, r)) = Name::reg(r) { name_number(k, Name::reg(r), up(k, r), Refl()) }
 
     theorem same_number(k, i, j: ℕ, h: same_name(name(k, i), name(k, j))): i = j {
-        Option::some_inj(_, _, Eq::trans(number_of(k, i), cong_fn(number(k), name_eq(_, _, h)).trans(number_of(k, j))))
+        Option::some_inj(Eq::trans(number_of(k, i), cong_fn(number(k), name_eq(_, _, h)).trans(number_of(k, j))))
     }
 
     theorem other_name(k, i, j: ℕ, no: i = j → Empty): same_name(name(k, i), name(k, j)) = false {
@@ -109,7 +109,7 @@ namespace Places::Short {
 
     theorem reg_big(k: ℕ, x: Name, i: ℕ, e: number(k, x) = Some(i), h: is_a_reg(x)): k <= i {
         match x {
-            reg(r) => along(λ (n: ℕ) => k <= n, Option::some_inj(_, _, e), owners_first(k, r)),
+            reg(r) => along(λ (n: ℕ) => k <= n, Option::some_inj(e), owners_first(k, r)),
             root(_) => impossible_ft(h),
         }
     }

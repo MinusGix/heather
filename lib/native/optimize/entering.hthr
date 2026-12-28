@@ -53,7 +53,7 @@ namespace Native::Optimize {
                 cong_fn(new.get(), number_older(to, m, n, carry(λ (k: ℕ) => n < k, old.size, to.size, a.size, low))).trans(a.each(n, h, u, Table::get_older(old, w, n, low).symm.trans(q))),
             last(e) => {
                 let is: w = u :=
-                    Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
+                    Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
                 cong_fn(new.get(), number_newest(to, m, n, Eq::trans(e, a.size))).trans(i(carry(λ (n: ℕ) => Places::has(n, live), n, old.size, e, h)).trans(cong_fn(Some::<Value>, is)))
             },
         })

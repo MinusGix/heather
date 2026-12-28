@@ -153,7 +153,7 @@ namespace Elf {
         d, t: Segment,
         reads: read_program(file) = Some(Program::mk(entry, [d, t])),
     ): (x.rip = BitVec::of_nat(entry)) × Both(own, x.mem, Range::mk(s.low, 8 * room), d, t) {
-        have is_: s.program = Program::mk(entry, [d, t]) := Option::some_inj(_, _, Eq::trans(s.says, reads));
+        have is_: s.program = Program::mk(entry, [d, t]) := Option::some_inj(Eq::trans(s.says, reads));
         have in_text: Mem(t, s.program.segments) :=
             eq_subst_l(λ (p: Program) => Mem(t, p.segments), is_, Inr(Inl(Refl())));
         have in_data: Mem(d, s.program.segments) := eq_subst_l(λ (p: Program) => Mem(d, p.segments), is_, Inl(Refl()));

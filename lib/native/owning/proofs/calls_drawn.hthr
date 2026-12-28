@@ -31,7 +31,7 @@ namespace Native::Owning::Outline {
     ): lended(a, m) = Some(K) → KnownLent(g, s, K, us, vs) {
         match b generalizing (l_) {
             none =>
-                λ d => Places::along(λ (K: Lended) => KnownLent(g, s, K, us, vs), Option::some_inj(_, _, d), KnownLent::mk([], Thing::end, Refl(), (), Inl((Refl(), (Refl(), l_))), λ n h => all_newest(sh, n, h))),
+                λ d => Places::along(λ (K: Lended) => KnownLent(g, s, K, us, vs), Option::some_inj(d), KnownLent::mk([], Thing::end, Refl(), (), Inl((Refl(), (Refl(), l_))), λ n h => all_newest(sh, n, h))),
             one(n, o, there_) => {
                 let on: (i: Is) → is_at(a, n) = i → (match i {
                     seen(refs, ways, o) =>
@@ -40,7 +40,7 @@ namespace Native::Owning::Outline {
                 }) = Some(K) → KnownLent(g, s, K, us, vs) := λ i => match i {
                     seen(refs, ways, o0) => λ i d => {
                         match new: is_new(a.now, o0) {
-                            false => Option::none_ne_some(K, d, _),
+                            false => Option::none_ne_some(d),
                             true => {
                                 let it: Right(Is::seen(refs, ways, o0), Value::mk(all(), o), g, s.regs(n)) :=
                                     Places::along(λ (i: Is) => Right(i, Value::mk(all(), o), g, s.regs(n)), i, sh.values(n, _, there_));
@@ -49,11 +49,11 @@ namespace Native::Owning::Outline {
                                 have w_: w = was := owners_inj(one_value(g, o0, tree.fst, h.snd.fst));
                                 have lent_: left_owners(us)(vs) = Some(lent(loans_of(ps)(ways), was)) :=
                                     l_.trans(cong_fn(Some::<Thing>, owners_inj(h.snd.snd.fst)));
-                                Places::along(λ (K: Lended) => KnownLent(g, s, K, us, vs), Option::some_inj(_, _, d), KnownLent::mk(ps, was, h.fst, h.snd.snd.snd, Inr((Places::along(SameTree(s.tree), w_, tree.snd), (lent_, ⟨o0, (Refl(), h.snd.fst)⟩))), λ n h => all_newest(sh, n, h)))
+                                Places::along(λ (K: Lended) => KnownLent(g, s, K, us, vs), Option::some_inj(d), KnownLent::mk(ps, was, h.fst, h.snd.snd.snd, Inr((Places::along(SameTree(s.tree), w_, tree.snd), (lent_, ⟨o0, (Refl(), h.snd.fst)⟩))), λ n h => all_newest(sh, n, h)))
                             },
                         }
                     },
-                    _ => λ _ d => Option::none_ne_some(K, d, _),
+                    _ => λ _ d => Option::none_ne_some(d),
                 };
                 on(_, Refl())
             },
@@ -239,12 +239,12 @@ namespace Native::Owning::Outline {
             → l.reads = read_only(Places::at_or(hows, Places::Way::write)(j))
     {
         match ps {
-            [] => λ _ _ _ _ _ _ l e => Option::none_ne_some(l, e, _),
+            [] => λ _ _ _ _ _ _ l e => Option::none_ne_some(e),
             [p, ..ps] with (ih) => λ ways hows refs many h j l => match refs {
                 [] => false_elim(zero_succ(_, many)),
                 [_, ..refs] => match j {
                     0 =>
-                        λ e => cong_fn(λ (l: Loan) => l.reads, Option::some_inj(_, _, e).symm).trans(h.fst),
+                        λ e => cong_fn(λ (l: Loan) => l.reads, Option::some_inj(e).symm).trans(h.fst),
                     j + 1 =>
                         λ e => ih(Places::Short::tail(ways), Places::Short::tail(hows), refs, pred_same(_, _, many), h.snd, j, l, e).trans(cong_fn(read_only, hows_tail(hows, j))),
                 },
@@ -266,10 +266,10 @@ namespace Native::Owning::Outline {
                 Inl(low) => {
                     let one := lent_one(S, loans_of(ps)(ways))(0, spots, k, low);
                     have z_: one.at = z :=
-                        Option::some_inj(_, _, Eq::trans(one.is_, cong_fn(λ (l: Loan) => l.at, Option::some_inj(_, _, one.there.symm.trans(e))).trans(at_)));
+                        Option::some_inj(Eq::trans(one.is_, cong_fn(λ (l: Loan) => l.at, Option::some_inj(one.there.symm.trans(e))).trans(at_)));
                     cong_fn(S, no_zero(k)).trans(one.spot.trans(cong_fn(Places::Cell::ref, z_)))
                 },
-                Inr(high) => Option::none_ne_some(l, Eq::trans(none_past(loans_of(ps)(ways))(k, high), e), _),
+                Inr(high) => Option::none_ne_some(Eq::trans(none_past(loans_of(ps)(ways))(k, high), e)),
             };
             A.apart(i, j, p, q, no, spot(i, a, p, at_i, p_), spot(j, b, q, at_j, q_), Eq::trans(loan_at(ps)(ways, hows, refs, many, same_, i, a, at_i), w))
         }
@@ -309,7 +309,7 @@ namespace Native::Owning::Outline {
 
     theorem arg_low(xs: List<ℕ>, j, a: ℕ, e: Places::arg(xs, j) = Some(a)): j < xs.len() {
         match xs generalizing (j, e) {
-            [] => Option::none_ne_some(a, e, _),
+            [] => Option::none_ne_some(e),
             [_, .._] with (ih) => match j {
                 0 => first_low(_),
                 j + 1 => next_low(_, _, ih(j, e)),
@@ -383,9 +383,9 @@ namespace Native::Owning::Outline {
             },
             args_right(sh, K.refs, k.ps, k.places, some, _, there_, us)(0, xs, vs, args_, ok).fst,
             λ o e => match k.from_ {
-                Inl(h) => Option::none_ne_some(o, Eq::trans(h.snd.snd, e), _),
+                Inl(h) => Option::none_ne_some(Eq::trans(h.snd.snd, e)),
                 Inr(h) => {
-                    have o_: lent(ps, k.was) = o := Option::some_inj(_, _, Eq::trans(h.snd.fst, e));
+                    have o_: lent(ps, k.was) = o := Option::some_inj(Eq::trans(h.snd.fst, e));
                     rw(-o_);
                     rw(inside_);
                     λ q => goes_in(S, ps, spots, k.was, k.fine, s0.tree, h.fst, q)

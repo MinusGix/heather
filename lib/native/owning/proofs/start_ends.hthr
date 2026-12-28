@@ -129,14 +129,14 @@ namespace Native::Owning::InHeap {
             → t.get(x) = Some(v)
     {
         match xs {
-            [] => λ _ _ _ _ x _ no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ _ _ x _ no => Option::none_ne_some(no),
             [y, ..xs] with (ih) => λ vs is i v x there => {
                 let s := vals_split(is);
                 have there2: Cons(s.v, s.rest).get(i) = Some(v) :=
                     cong_fn(λ (vs: List<Value>) => vs.get(i), s.is_).trans(there);
                 match i {
                     0 =>
-                        λ here => cong_fn(t.get(), Option::some_inj(_, _, here).symm).trans(s.one.trans(there2)),
+                        λ here => cong_fn(t.get(), Option::some_inj(here).symm).trans(s.one.trans(there2)),
                     i + 1 => λ later => ih(s.rest, s.more, i, v, x, there2, later),
                 }
             },
@@ -148,7 +148,7 @@ namespace Native::Owning::InHeap {
     {
         match xs {
             [] =>
-                λ vs i is => carry(λ (vs: List<Value>) => vals_at(t, (Nil::<ℕ>).replace(i, x)) = Some(vs.replace(i, v)), _, _, Option::some_inj(_, _, is), Refl()),
+                λ vs i is => carry(λ (vs: List<Value>) => vals_at(t, (Nil::<ℕ>).replace(i, x)) = Some(vs.replace(i, v)), _, _, Option::some_inj(is), Refl()),
             [y, ..xs] with (ih) => λ vs i is => {
                 let s := vals_split(is);
                 have one: vals_at(t, Cons(y, xs).replace(i, x)) = Some(Cons(s.v, s.rest).replace(i, v)) := match i {

@@ -441,13 +441,13 @@ namespace Places {
     ): Ours(n, ps, c) × (outer(ps)(c) = q) {
         let go: (o: Option<Path>) → Inner(n, ps, q, o) → o = Some(c) → Ours(n, ps, c) × (outer(ps)(c) = q) := λ _ i => match i {
             lent(d, in_, e) => λ h => {
-                let h := Option::some_inj(_, _, h);
+                let h := Option::some_inj(h);
                 (
                     { rw(-h); in_ },
                     Eq::trans(cong_fn(outer(ps), h), e),
                 )
             },
-            elsewhere(_) => λ h => Option::none_ne_some(c, h, _),
+            elsewhere(_) => λ h => Option::none_ne_some(h),
         };
         go(_, inner_right(n, ps, q), h)
     }
@@ -927,7 +927,7 @@ namespace Places {
 
     theorem arg_low(xs: List<ℕ>, j, a: ℕ): arg(xs, j) = Some(a) → j < xs.len() {
         match xs generalizing (j) {
-            [] => λ h => Option::none_ne_some(a, h, _),
+            [] => λ h => Option::none_ne_some(h),
             [x, ..xs] with (ih) => match j {
                 0 => λ _ => first_low(xs.len()),
                 j + 1 => λ h => next_low(j, xs.len(), ih(j, h)),
@@ -1081,9 +1081,9 @@ namespace Places {
             let one := lent_at(w, c, ok, y, h, i, u);
             let two := lent_at(w, c, ok, z, g, j, v);
             have p := one.holds;
-            rw(Option::some_inj(_, _, one.is_.symm.trans(is_a))) in p;
+            rw(Option::some_inj(one.is_.symm.trans(is_a))) in p;
             have q := two.holds;
-            rw(Option::some_inj(_, _, two.is_.symm.trans(is_b))) in q;
+            rw(Option::some_inj(two.is_.symm.trans(is_b))) in q;
             have apart := w.facts.known(Name::reg(a), Name::reg(b), _, _, p, q);
             rw(far) in apart;
             apart_flip(apart_under(_, _, _, two.under, apart_flip(apart_under(_, _, _, one.under, apart))))
@@ -1209,7 +1209,7 @@ namespace Places {
             },
             root(j) => {
                 let at := place_at(w, c, ok, j, arg_low(c.lent, j, b, is_));
-                let same_ := Option::some_inj(_, _, at.is_.symm.trans(is_));
+                let same_ := Option::some_inj(at.is_.symm.trans(is_));
                 let holds: s.regs(b) = ps(j) := Eq::trans(cong_fn(s.regs, same_), at.holds);
                 have as_ := fit.places(j, b, is_);
                 rw(holds) in as_;

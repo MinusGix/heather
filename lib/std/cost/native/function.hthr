@@ -61,7 +61,7 @@ namespace Native {
             [_, .._] with (ih) =>
                 λ v n h => ⟨
                     only_most_holds(_, _, λ t is => {
-                        have eq := cong_fn(λ (t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0));
+                        have eq := cong_fn(λ (t: Top) => t.worth(V.args), Option::some_inj(is).symm).trans(h(0));
                         by omega
                     }),
                     ih(v.snd, Succ(n), λ m => cong_fn(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m)))),
@@ -70,7 +70,7 @@ namespace Native {
     }
 
     theorem noted_nothing(args: ℕ → ℕ): Noted(Table::empty, args, Table::empty, no_facts, no_values) {
-        Noted { size: Refl(), each: λ n a no => Option::none_ne_some(a, cong_fn(number_held, Table::get_empty::<Value>(n)).symm.trans(no), _), facts: all_none }
+        Noted { size: Refl(), each: λ n a no => Option::none_ne_some(cong_fn(number_held, Table::get_empty::<Value>(n)).symm.trans(no)), facts: all_none }
     }
 
     theorem noted_start(us: List<Ty>, v: Vals(us)):
@@ -118,7 +118,7 @@ namespace Native {
                     keeps_to_takes(p, f, c, rules, ts, v, fits)(D, clock, r, h)
                 },
                 Some(xs) => {
-                    rw(Option::some_inj(_, _, is)) in found;
+                    rw(Option::some_inj(is)) in found;
                     account_right(counted_account(p, f, c, v, ts, found))(D, clock, r, h)
                 },
             }
@@ -132,11 +132,8 @@ namespace Native {
         λ D clock r h => {
             rw(worth_of) in is;
             match found: bound_for(p, f, c) {
-                None => Option::none_ne_some(most, is, _),
-                Some(ts) => {
-                    rw(-(Option::some_inj(_, _, is)));
-                    bound_for_right(p, f, c, v, ts, found)(D, clock, r, h)
-                },
+                None => Option::none_ne_some(is),
+                Some(ts) => { rw(-(Option::some_inj(is))); bound_for_right(p, f, c, v, ts, found)(D, clock, r, h) },
             }
         }
     }

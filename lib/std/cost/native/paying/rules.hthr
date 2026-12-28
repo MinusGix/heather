@@ -158,15 +158,15 @@ namespace Native {
         xs: List<ℕ × Source>,
     ): ∀ p: Balance, sum_of(at, xs) = Some(p) → Worth(env, p, total_of(value, xs)) {
         match xs {
-            [] => λ p is => { rw(-(Option::some_inj(_, _, is))); worth_just(env, 0) },
+            [] => λ p is => { rw(-(Option::some_inj(is))); worth_just(env, 0) },
             [x, ..rest] with (ih) => λ p is => {
                 have whole: times_and(x.fst, at(x.snd), sum_of(at, rest)) = Some(p) := is;
                 match one: at(x.snd) {
-                    None => Option::none_ne_some(p, whole, _),
+                    None => Option::none_ne_some(whole),
                     Some(q) => match two: sum_of(at, rest) {
-                        None => Option::none_ne_some(p, whole, _),
+                        None => Option::none_ne_some(whole),
                         Some(r) => {
-                            rw(-(Option::some_inj(_, _, whole)));
+                            rw(-(Option::some_inj(whole)));
                             worth_plus(worth_times(x.fst, h(x.snd, q, one)), ih(r, two))
                         },
                     },
@@ -272,9 +272,9 @@ namespace Native {
             ∀ p: Balance, sum_at(k) = Some(p) → Worth(env, p, a)
         {
             match k {
-                sum(q) => λ p is => { rw(-(Option::some_inj(_, _, is))); h },
-                test(_, _) => λ p no => Option::none_ne_some(p, no, _),
-                nothing => λ p no => Option::none_ne_some(p, no, _),
+                sum(q) => λ p is => { rw(-(Option::some_inj(is))); h },
+                test(_, _) => λ p no => Option::none_ne_some(no),
+                nothing => λ p no => Option::none_ne_some(no),
             }
         }
     }
@@ -334,12 +334,12 @@ namespace Native {
             None => match below_or_ge(n, ts.size) {
                 Inl(inside) => {
                     let ⟨a, here⟩ := held_there(e, n, inside);
-                    λ _ _ => Option::none_ne_some(a, there.symm.trans(here), _)
+                    λ _ _ => Option::none_ne_some(there.symm.trans(here))
                 },
                 Inr(over) => {
                     rw(-(h.size)) in over;
                     rw(Known::at, Table::get_above(known, n, over));
-                    λ p no => Option::none_ne_some(p, no, _)
+                    λ p no => Option::none_ne_some(no)
                 },
             },
             Some(a) => Known::sum_means(_, _, h.each(n, a, there)),
@@ -362,9 +362,9 @@ namespace Native {
             first(k) => Known::sum_means(_, _, nth_means(env, us)(start, v0, starts, k)),
             now(k) => Known::sum_means(_, _, nth_means(env, vs)(ks, v, now_, k)),
             place(n) => place_means(h, n),
-            spent_before => λ p is => { rw(-(Option::some_inj(_, _, is))); before_is },
-            spent => λ p is => { rw(-(Option::some_inj(_, _, is))); spent_is },
-            constant => λ p is => { rw(-(Option::some_inj(_, _, is))); worth_just(env, 1) },
+            spent_before => λ p is => { rw(-(Option::some_inj(is))); before_is },
+            spent => λ p is => { rw(-(Option::some_inj(is))); spent_is },
+            constant => λ p is => { rw(-(Option::some_inj(is))); worth_just(env, 1) },
         }
     }
 }

@@ -296,7 +296,7 @@ theorem transport2_opt_elim.[u]<A, B>(
         q,
         λ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
         λ _ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
-        λ z h => J(λ (w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(x, z, h)),
+        λ z h => J(λ (w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(h)),
     )(y, h)
 }
 

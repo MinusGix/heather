@@ -311,7 +311,7 @@ namespace Rules {
                 have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
                 rw(ends) in is;
                 match possible: rule.texts.nullable() {
-                    true => { rw(-Option::some_inj(_, _, is)); here },
+                    true => { rw(-Option::some_inj(is)); here },
                     false => ih(later, is),
                 }
             },

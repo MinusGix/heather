@@ -269,7 +269,7 @@ namespace Tabled {
                 if one: k = l ∧ q = r {
                     rw(one.left, one.right) in hit;
                     rw(here) in hit;
-                    rw(one.left, one.right, -(Option::some_inj(_, _, hit)));
+                    rw(one.left, one.right, -(Option::some_inj(hit)));
                     ⟨roots(_, in_l).left, roots(_, in_r).left, λ _ _ => ⟨x, is_x, Refl(), Refl()⟩⟩
                 } else {
                     rw(CCTables::lookup_other(t, l, r, i, k, q, one)) in hit;
@@ -285,7 +285,7 @@ namespace Tabled {
                         {
                             rw(CCTables::lookup_other(t, l, r, i, find(y.fn_id), find(y.arg), λ one => {
                                 rw(one.left, one.right, free) in hit;
-                                Option::none_ne_some(j, hit, Empty)
+                                Option::none_ne_some(hit)
                             }));
                             hit
                         },
@@ -295,7 +295,7 @@ namespace Tabled {
             },
         );
         more.done(λ y is_y => {
-            have same: x = y := Option::some_inj(_, _, Eq::trans(is_x, is_y));
+            have same: x = y := Option::some_inj(Eq::trans(is_x, is_y));
             rw(-same);
             Inr(⟨i, here, Refl()⟩)
         })
@@ -546,13 +546,13 @@ namespace Tabled {
             λ k ne => t.apps.get_set_other(i, x, k, ne);
         have still: (∀ k: ℕ, ∀ y: CCApp, t.app(k) = Some(y) → after.app(k) = Some(y)) := λ k y is_y => others(k, λ e => {
             rw(-e, new) in is_y;
-            Option::none_ne_some(y, is_y, Empty)
+            Option::none_ne_some(is_y)
         }).trans(is_y);
         // Each application of now is the new one, or one from before.
         have which: (∀ k: ℕ, ∀ y: CCApp, after.app(k) = Some(y) → (i = k ∧ x = y) ∨ t.app(k) = Some(y)) := λ k y is_y => {
             if one: i = k {
                 rw(-one) in is_y;
-                Inl(⟨one, Option::some_inj(_, _, Eq::trans(is_x, is_y))⟩)
+                Inl(⟨one, Option::some_inj(Eq::trans(is_x, is_y))⟩)
             } else {
                 Inr(others(k, one).symm.trans(is_y))
             }

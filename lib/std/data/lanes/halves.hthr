@@ -64,7 +64,7 @@ theorem Lanes::together_one<A: Exact>(
     first: x.items.get(0) = Some(a),
 ): Lanes::together(op, laws.unit, x) = a {
     match x {
-        Lanes::mk([b], _) => A.eq_of_same(laws.unit_r(b)).trans(Option::some_inj(b, a, first)),
+        Lanes::mk([b], _) => A.eq_of_same(laws.unit_r(b)).trans(Option::some_inj(first)),
         Lanes::mk([], full) => false_elim(by omega),
         Lanes::mk([_, _, .._], full) => false_elim(by omega),
     }

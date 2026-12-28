@@ -21,7 +21,7 @@ namespace Trie<K: Route, V: Type> {
         λ p e found => Squash::recover_with(squash_map(h, λ i => i(p, e, found)), if same: K.path(e.fst) = p { Inl(same) } else { Inr(same) })
     }
 
-    theorem in_place_leaf: InPlace(leaf<K × V>) { λ p e h => Option::none_ne_some(e, Eq::trans(get_leaf(p), h), _) }
+    theorem in_place_leaf: InPlace(leaf<K × V>) { λ p e h => Option::none_ne_some(Eq::trans(get_leaf(p), h)) }
 
     theorem value_at_put(t: Trie<K × V>, k: K, o: Option<V>, a: K):
         t.put(k, o).value_at(a) = (if a = k { o } else { t.value_at(a) })

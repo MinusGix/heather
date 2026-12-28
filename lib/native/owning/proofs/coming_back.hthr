@@ -235,9 +235,9 @@ namespace Native::Owning::Outline {
             → Places::at_or(us.map(is_back(refs)), Is::other)(i) = is_back(refs, v.ty)
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [u, .._] with (ih) => λ vs i v => match i {
-                0 => λ e => cong_fn(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(_, _, e)),
+                0 => λ e => cong_fn(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -251,10 +251,10 @@ namespace Native::Owning::Outline {
             → value_nth(us)(out_vals(S, us)(vs))(i) = Some(Value::mk(v.ty, out_val(S, v.ty)(v.val)))
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [u, .._] with (ih) => λ vs i v => match i {
                 0 =>
-                    λ e => cong_fn(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(_, _, e)),
+                    λ e => cong_fn(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -337,10 +337,10 @@ namespace Native::Owning::Outline {
                     None => Unit,
                     Some(n) => ∃ l: Thing, OwnersAt(start_values(params, args), n, l) × SameTree(v, l),
                 }) → SameTree(v, lent(loans_of(k.ps)(K.ways), k.was)) := λ _ _ b => match b {
-                    none => λ e _ => Option::none_ne_some(_, Eq::trans(e, h.snd.fst), _),
+                    none => λ e _ => Option::none_ne_some(Eq::trans(e, h.snd.fst)),
                     one(n, o, there_) => λ e w => {
                         let ⟨l, two⟩ := w;
-                        Places::along(SameTree(v), owners_inj(one_value(start_values(params, args), n, two.fst, there_)).trans(Option::some_inj(_, _, Eq::trans(e, h.snd.fst))), two.snd)
+                        Places::along(SameTree(v), owners_inj(one_value(start_values(params, args), n, two.fst, there_)).trans(Option::some_inj(Eq::trans(e, h.snd.fst))), two.snd)
                     },
                 };
                 let same_ :=
@@ -449,12 +449,12 @@ namespace Native::Owning::Outline {
             → is_ref(v.ty) = false
     {
         match us {
-            [] => λ _ _ v _ h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v _ h => Option::none_ne_some(h),
             [u, ..us] with (ih) => λ vs i v h => {
                 let two := not_either(is_ref(u), has_ref(us), h);
                 match i {
                     0 =>
-                        λ e => Places::along(λ (v: Value) => is_ref(v.ty) = false, Option::some_inj(_, _, e), two.fst),
+                        λ e => Places::along(λ (v: Value) => is_ref(v.ty) = false, Option::some_inj(e), two.fst),
                     i + 1 => ih(vs.snd, i, v, two.snd),
                 }
             },

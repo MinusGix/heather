@@ -55,7 +55,7 @@ fn Rounds(w: Seen) → Sort { w.h.evexB × OnRegister(w) }
 
 namespace GetsParts {
     theorem the<α>({ a: α }, P: α → Sort, k: P(a), x: α, a': Some(a) = Some(x)): P(x) {
-        by ground(Option::some_inj(_, _, a'), k)
+        by ground(Option::some_inj(a'), k)
     }
 
     theorem joined(m: Byte, lo, r: ℕ, t: ((r % 8) = 0) × Lt(r, 32)): Within(m.field(lo, 3) + r, r) {

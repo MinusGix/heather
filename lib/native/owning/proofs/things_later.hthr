@@ -32,9 +32,9 @@ namespace Native::Owning::InHeap {
         AllSince(k, a, xs) → (i: ℕ) → (x: Value) → xs.get(i) = Some(x) → Since(k, a)(x)
     {
         match xs {
-            [] => λ _ _ x no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ x no => Option::none_ne_some(no),
             [y, .._] with (ih) => λ h i x => match i {
-                0 => λ is => carry(Since(k, a), _, _, Option::some_inj(_, _, is), h.fst),
+                0 => λ is => carry(Since(k, a), _, _, Option::some_inj(is), h.fst),
                 i + 1 => λ is => ih(h.snd, i, x, is),
             },
         }
@@ -52,7 +52,7 @@ namespace Native::Owning::InHeap {
     ): (vs: List<Value>) → vals_at(vals, xs) = Some(vs) → AllSince(k, a, vs) {
         match xs {
             [] =>
-                λ vs is => carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, Option::some_inj(_, _, is), ()),
+                λ vs is => carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, Option::some_inj(is), ()),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
                 carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, s.is_, (h(x, s.v, s.one), ih(s.rest, s.more)))
@@ -320,15 +320,15 @@ namespace Native::Owning::InHeap {
             → FunSince(k, a, us2, ws2, d2)
     {
         match p {
-            None => λ d2 no => Option::none_ne_some(d2, no, _),
+            None => λ d2 no => Option::none_ne_some(no),
             Some(p) => match q {
-                None => λ d2 no => Option::none_ne_some(d2, no, _),
+                None => λ d2 no => Option::none_ne_some(no),
                 Some(q) => {
                     have one: FunSince(k, a, us2, ws, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d)) :=
                         J(λ (us2: List<Ty>, p: us = us2) => FunSince(k, a, us2, ws, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d)), h, p);
                     have two: FunSince(k, a, us2, ws2, carry(λ (w: Ways) => Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d))) :=
                         J(λ (ws2: Ways, q: ws = ws2) => FunSince(k, a, us2, ws2, carry(λ (w: Ways) => Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d))), one, q);
-                    λ d2 is => carry(FunSince(k, a, us2, ws2), _, _, Option::some_inj(_, _, is), two)
+                    λ d2 is => carry(FunSince(k, a, us2, ws2), _, _, Option::some_inj(is), two)
                 },
             },
         }

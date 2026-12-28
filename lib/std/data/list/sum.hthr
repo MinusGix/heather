@@ -83,10 +83,10 @@ theorem List::sum_update<A, B: AddCommMonoid>(
     h: xs.get(i) = Some(x),
 ): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
     match xs generalizing (i, h) {
-        [] => Option::none_ne_some(_, h, _),
+        [] => Option::none_ne_some(h),
         [a, ..t] with (ih) => match i {
             0 => {
-                have same: a = x := Option::some_inj(_, _, h);
+                have same: a = x := Option::some_inj(h);
                 rw(same);
                 have swapped: (f(g(x)) + t.sum(f)) + f(x) ≈ (f(x) + t.sum(f)) + f(g(x)) := by abel;
                 swapped

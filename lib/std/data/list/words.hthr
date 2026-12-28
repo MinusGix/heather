@@ -165,7 +165,7 @@ inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operato
 }
 
 theorem at_of_nth<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥, v: A, e: xs.get(i) = Some(v)): at(xs, i, h) = v {
-    Option::some_inj(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e))
+    Option::some_inj(Eq::trans(read_index(xs, i, h).found, e))
 }
 
 theorem at_put_at_same<A>(

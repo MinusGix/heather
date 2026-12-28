@@ -46,7 +46,7 @@ namespace Native::Owning::Coded {
         is_: thing_at(o, Some([0])) = Some(t),
         h: P(t),
     ): Is(o, Some([0]), P) {
-        (λ e => Places::one_some(0, Option::some_inj(_, _, e)), ⟨t, (is_, h)⟩)
+        (λ e => Places::one_some(0, Option::some_inj(e)), ⟨t, (is_, h)⟩)
     }
 
     // Every step is allowed, and 41 becomes 42.

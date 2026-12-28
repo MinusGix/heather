@@ -285,10 +285,10 @@ namespace Native {
 
     theorem step_of_is(next: Option<Step>, n: ℕ, x: Step): step_of(next, n) = Some(x) → next = Some(x) ∧ x.from = n {
         match next {
-            None => λ no => Option::none_ne_some(x, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(y) => λ h => {
                 let ⟨is, one⟩ := if_some_is(_, _, x, h);
-                rw(Option::some_inj(_, _, one)) in is;
+                rw(Option::some_inj(one)) in is;
                 ⟨one, same_sound(_, _, is)⟩
             },
         }
@@ -328,11 +328,11 @@ namespace Native {
         way_along(args, step, start) = Some(way) → ∃ x: Step, step = Some(x) ∧ Along(args, x, start, way)
     {
         match step {
-            None => λ no => Option::none_ne_some(way, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(x) => match x {
                 Step::mk(from, far, end) => match end {
                     Some(end) => λ is => {
-                        rw(-(Option::some_inj(_, _, is)));
+                        rw(-(Option::some_inj(is)));
                         ⟨Step::mk(from, far, Some(end)), ⟨Refl(), Along {
                             few: λ x _ => in_steps_mono(_, _, far, sub_le(end.worth(args), x)), fewer: λ old new some step => {
                                 let ⟨one, most⟩ := step;
@@ -341,9 +341,9 @@ namespace Native {
                         }⟩⟩
                     },
                     None => match start {
-                        None => λ no => Option::none_ne_some(way, no, _),
+                        None => λ no => Option::none_ne_some(no),
                         Some(top) => λ is => {
-                            rw(-(Option::some_inj(_, _, is)));
+                            rw(-(Option::some_inj(is)));
                             ⟨Step::mk(from, far, None), ⟨Refl(), Along { few: λ x most => in_steps_mono(_, _, far, most(top, Refl())), fewer: λ old new some step => step_less(_, _, far, some, (by omega: new + far <= old)) }⟩⟩
                         },
                     },
@@ -362,7 +362,7 @@ namespace Native {
     {
         match along {
             Some(one) => λ way is => {
-                rw(-(Option::some_inj(_, _, is)));
+                rw(-(Option::some_inj(is)));
                 let ⟨x, ⟨step, ok⟩⟩ := f(one, Refl());
                 let ⟨next, from⟩ := step_of_is(_, _, x, step);
                 Progress {
@@ -375,9 +375,9 @@ namespace Native {
                 }
             },
             None => match others {
-                None => λ way no => Option::none_ne_some(way, no, _),
+                None => λ way no => Option::none_ne_some(no),
                 Some(rest) => λ way is => {
-                    rw(-(Option::some_inj(_, _, is)));
+                    rw(-(Option::some_inj(is)));
                     let ok := g(rest, Refl());
                     Progress { few: λ v start => ok.few(v.snd, start.right), fewer: λ ts e s v stand on => ok.fewer(ts, e, s.snd, v.snd, stand.right, ⟨on.left, on.right.right⟩) }
                 },
@@ -389,7 +389,7 @@ namespace Native {
         ∀ facts: Facts, ∀ tops: Tops(us), ∀ notes: Notes(us), ∀ n: ℕ, ∀ way: Way(us), counter(args, us)(tops, notes, n) = Some(way) → Progress(args, us, n, tops, Some(Arrival { facts: facts, notes: notes }), way)
     {
         match us {
-            [] => λ facts tops notes n way no => Option::none_ne_some(way, no, _),
+            [] => λ facts tops notes n way no => Option::none_ne_some(no),
             [t, ..us] with (ih) => λ facts tops notes n way is => first_way_right(
                 args, t, us, facts, tops, notes, n, way_along(args, step_of(notes.fst.links.next, n), tops.fst), counter(args, us)(tops.snd, notes.snd, n + 1), λ way => way_along_right(args, step_of(notes.fst.links.next, n), tops.fst, way),
                 λ way => ih(facts, tops.snd, notes.snd, n + 1, way), way, is,
@@ -403,7 +403,7 @@ namespace Native {
     ): Progress(args, us, size, tops, next, way) {
         match next {
             None => {
-                rw(-(Option::some_inj(_, _, is)));
+                rw(-(Option::some_inj(is)));
                 Progress {
                     few: λ v _ => { rw(at_always(us, 0, v)); le_refl(0) },
                     fewer: λ ts e s t _ no => match no {}

@@ -272,9 +272,9 @@ namespace State<M: Moves, count: u64> {
         o: Option<u64>,
     ): ∀ is: s.size_at(as_word(b).to_nat()) = o, o = Some(m) → P(s.given(b, m.to_nat(), o, is)) {
         match o {
-            None => λ _ no => none_or_some(no),
+            None => λ _ no => Option::none_ne_some(no),
             Some(k) => λ is same => {
-                have it: k = m := Option::some_inj(_, _, same);
+                have it: k = m := Option::some_inj(same);
                 have step: (∀ is: s.size_at(as_word(b).to_nat()) = Some(k), P(s.given(b, m.to_nat(), Some(k), is))) := {
                     rw(it);
                     λ is => if h: m.to_nat() = m.to_nat() { at(_) } else { match h(Refl()) {} }
@@ -303,15 +303,15 @@ namespace State<M: Moves, count: u64> {
                 rw(State::block, there, State::holds) in had;
                 have fits: n.to_nat() <= elsewhere(s.room).words(b).len() :=
                     enough_words(M.long(s.room.mover, b), s.whole.far(b, n, there).held, whole_enough(n.to_nat()));
-                have eq := Option::some_inj(_, _, had);
+                have eq := Option::some_inj(had);
                 ⟨n, by rw(State::size_at, there), by rw(-eq, State::first_words, len_take(_, _, fits))⟩
             },
             None => match here: s.mine(b) {
-                None => { rw(State::block, there, here, State::holds) in had; none_or_some(had) },
+                None => { rw(State::block, there, here, State::holds) in had; Option::none_ne_some(had) },
                 Some(n) => {
                     rw(State::block, there, here, State::holds) in had;
                     have ⟨_, high⟩ := s.near_inside(b, n, here);
-                    have eq := Option::some_inj(_, _, had);
+                    have eq := Option::some_inj(had);
                     ⟨n, by rw(State::size_at, there, here), by rw(-eq, List::len_part(s.room.pages.words, b, n.to_nat(), le_trans(_, _, _, high, s.room.pages.room)))⟩
                 },
             },
@@ -553,9 +553,9 @@ namespace State<M: Moves, count: u64> {
         o: Option<u64>,
     ): ∀ is: s.size_at(b) = o, o = Some(m) → P(s.storing(b, xs, o, is)) {
         match o {
-            None => λ _ no => none_or_some(no),
+            None => λ _ no => Option::none_ne_some(no),
             Some(k) => λ is same => {
-                have it: k = m := Option::some_inj(_, _, same);
+                have it: k = m := Option::some_inj(same);
                 have step: (∀ is: s.size_at(b) = Some(k), P(s.storing(b, xs, Some(k), is))) := {
                     rw(it);
                     λ is => s.written_if_is(b, xs, m, s.size_has(b, m, is), long, P, at(_), _)

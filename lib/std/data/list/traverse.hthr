@@ -60,7 +60,7 @@ namespace List {
         match xs generalizing (ys) {
             [] => match ys {
                 [] => ⟨λ _ => Triv, λ _ => Refl()⟩,
-                [_, .._] => ⟨λ h => false_elim(nil_ne_cons(_, _, Option::some_inj(_, _, h))), λ h => false_elim(h)⟩,
+                [_, .._] => ⟨λ h => false_elim(nil_ne_cons(_, _, Option::some_inj(h))), λ h => false_elim(h)⟩,
             },
             [x, ..rest] with (ih) => match ys {
                 [] => ⟨
@@ -91,7 +91,7 @@ namespace List {
         xs.traverse_option(f) = None ↔ ∃ x ∈ xs, f(x) = None
     {
         match xs {
-            [] => ⟨λ h => Option::none_ne_some([], h.symm, _), λ ⟨_, m, _⟩ => false_elim(m)⟩,
+            [] => ⟨λ h => Option::none_ne_some(h.symm), λ ⟨_, m, _⟩ => false_elim(m)⟩,
             [x, ..rest] with (ih) => Option::map2_none_iff.trans(⟨
                 λ h => match h {
                     Inl(hx) => ⟨x, Inl(Refl()), hx⟩,

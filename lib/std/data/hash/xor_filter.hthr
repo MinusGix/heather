@@ -340,8 +340,8 @@ namespace XorFilter {
 
     theorem success(t, u: XorFilter, b: Bool): b.select(Some(t), None) = Some(u) → (b = true) × (t = u) {
         match b {
-            false => λ (p: None<XorFilter> = Some(u)) => Option::none_ne_some(u, p, _),
-            true => λ (p: Some(t) = Some(u)) => (Refl(), Option::some_inj(t, u, p)),
+            false => λ (p: None<XorFilter> = Some(u)) => Option::none_ne_some(p),
+            true => λ (p: Some(t) = Some(u)) => (Refl(), Option::some_inj(p)),
         }
     }
 
@@ -368,7 +368,7 @@ namespace XorFilter {
         m: Mem(e, edges),
     ): t.has(e) {
         match peeled: peel(edges) {
-            None => Option::none_ne_some(t, h, _),
+            None => Option::none_ne_some(h),
             Some(stack) => no_false_negatives(block_len, stack, edges, t, e, h, m),
         }
     }

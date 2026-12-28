@@ -283,7 +283,7 @@ namespace Stored {
         let v := s.array(n).get(bytes, at);
         let a := v[i];
         let b := s.get(bytes, at + mul(i, s.layout.stride()));
-        Option::some_inj(a, b, Eq::trans(v.nth_value(i, inside), get_array_nth(s, n, bytes, at, i, inside)))
+        Option::some_inj(Eq::trans(v.nth_value(i, inside), get_array_nth(s, n, bytes, at, i, inside)))
     }
 
     theorem drop_room<A>(xs: List<A>, k, n: ℕ): k + n <= xs.len() → n <= xs.drop(k).len() {

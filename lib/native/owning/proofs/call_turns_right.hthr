@@ -998,7 +998,7 @@ namespace Places::Short {
             let x_reg: (r: ℕ) → name(k, i) = Name::reg(r) → k <= i := λ r p => {
                 have num := number_of(k, i);
                 rw(p) in num;
-                rw(-Option::some_inj(_, _, num));
+                rw(-Option::some_inj(num));
                 owners_first(k, r)
             };
             // What `v` says of the two, by what they are called.
@@ -1101,7 +1101,7 @@ namespace Places::Short {
                                     reg(q) => λ e2 => {
                                         have num := number_of(k, j);
                                         rw(e2) in num;
-                                        have big_j: k <= j := { rw(-Option::some_inj(_, _, num)); owners_first(k, q) };
+                                        have big_j: k <= j := { rw(-Option::some_inj(num)); owners_first(k, q) };
                                         over_(j, λ o => ! held_too(pair_of(end, up(m, l), o)).up, big_j).symm
                                     },
                                     root(q) => λ e2 => {
@@ -1133,7 +1133,7 @@ namespace Places::Short {
                                 let reg_of: (q, j: ℕ) → name(k, j) = Name::reg(q) → up(k, q) = j := λ q j e => {
                                     have num := number_of(k, j);
                                     rw(e) in num;
-                                    Option::some_inj(_, _, num)
+                                    Option::some_inj(num)
                                 };
                                 let differ: up(m, l) = up(m, h) → False := λ e => match y generalizing (some2, e2) {
                                     root(_) => none_some(h, some2),

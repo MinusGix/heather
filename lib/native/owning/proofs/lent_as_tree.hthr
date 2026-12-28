@@ -119,10 +119,10 @@ namespace Native::Owning {
     {
         match t {
             beside(_, _) with (_, ih) => λ h i x => match i {
-                0 => λ e => Places::along(GoesAlong(f), Option::some_inj(_, _, e), h.fst),
+                0 => λ e => Places::along(GoesAlong(f), Option::some_inj(e), h.fst),
                 i + 1 => ih(h.snd, i, x),
             },
-            _ => λ _ _ x e => Option::none_ne_some(x, e, _),
+            _ => λ _ _ x e => Option::none_ne_some(e),
         }
     }
 
@@ -134,7 +134,7 @@ namespace Native::Owning {
     ): GoesAlong(f, x) {
         match t {
             node(cells) => along_cell(f, cells)(h, i, x, e),
-            _ => Option::none_ne_some(x, e, _),
+            _ => Option::none_ne_some(e),
         }
     }
 
@@ -142,10 +142,10 @@ namespace Native::Owning {
         (t: Thing) → GoesAlong(f, t) → (x: Thing) → find(rest)(t) = Some(x) → GoesAlong(f, x)
     {
         match rest {
-            [] => λ t h x e => Places::along(GoesAlong(f), Option::some_inj(_, _, e), h),
+            [] => λ t h x e => Places::along(GoesAlong(f), Option::some_inj(e), h),
             [i, ..rest] with (ih) => λ t h x e => {
                 let on: (m: Option<Thing>) → find(rest)(t) = m → m.bind(λ t => go(t, i)) = Some(x) → GoesAlong(f, x) := λ m => match m {
-                    None => λ _ e => Option::none_ne_some(x, e, _),
+                    None => λ _ e => Option::none_ne_some(e),
                     Some(y) => λ at_ e => along_go(f, y, ih(t, h, y, at_), i, x, e),
                 };
                 on(_, Refl(), e)
@@ -325,9 +325,9 @@ namespace Native::Owning {
 
     theorem each_at(ps: List<Loan>, P: Place → Sort): Each(ps, P) → (j: ℕ) → (l: Loan) → ps.get(j) = Some(l) → P(l.at) {
         match ps {
-            [] => λ _ _ l e => Option::none_ne_some(l, e, _),
+            [] => λ _ _ l e => Option::none_ne_some(e),
             [p, .._] with (ih) => λ h j l => match j {
-                0 => λ e => Places::along(λ (l: Loan) => P(l.at), Option::some_inj(_, _, e), h.fst),
+                0 => λ e => Places::along(λ (l: Loan) => P(l.at), Option::some_inj(e), h.fst),
                 j + 1 => ih(h.snd, j, l),
             },
         }
@@ -406,7 +406,7 @@ namespace Native::Owning {
     }
 
     theorem over_some(rest, c: Places::Path, some: Some(c) = Some([]) → Empty, e: Some(rest ++ c) = Some([])): Empty {
-        some(cong_fn(Some::<Places::Path>, append_nil_parts(rest, c, Option::some_inj(_, _, e)).snd))
+        some(cong_fn(Some::<Places::Path>, append_nil_parts(rest, c, Option::some_inj(e)).snd))
     }
 
     // The tree at a place is what lies there, and for all owners together it is nothing.
@@ -418,7 +418,7 @@ namespace Native::Owning {
     }
 
     theorem one_path(rest: Places::Path, j: ℕ, e: Some(rest ++ [j]) = Some([])): Empty {
-        over_some(rest, [j], λ e => Places::one_some(j, Option::some_inj(_, _, e)), e)
+        over_some(rest, [j], λ e => Places::one_some(j, Option::some_inj(e)), e)
     }
 
     theorem lent_find(ps: List<Loan>, o: Thing, j: ℕ, l: Loan, e: ps.get(j) = Some(l)):
@@ -647,11 +647,11 @@ namespace Native::Owning {
             → cell_if(find(rest ++ p)(back(f, now, ps)(k, o))) = cell_if(find(rest)(renamed(f, there(now, Some([k + j])))))
     {
         match ps {
-            [] => λ _ _ _ _ _ l _ e => Option::none_ne_some(l, e, _),
+            [] => λ _ _ _ _ _ l _ e => Option::none_ne_some(e),
             [q, ..ps] with (ih) => λ k o all_ apart j l p => match j {
                 0 => λ e at_ w => {
-                    rw(-Option::some_inj(_, _, e)) in at_;
-                    rw(-Option::some_inj(_, _, e)) in w;
+                    rw(-Option::some_inj(e)) in at_;
+                    rw(-Option::some_inj(e)) in w;
                     let ⟨x, there_⟩ := some_is(_, all_(0, q, p, Refl(), at_, w));
                     have others :=
                         none_back(f, now, rest ++ p, ps)(Succ(k), one_back(f, now, q, k, o), still_there(f, now, k, o, all_, apart), apart_later(apart), λ i m c e at2 w2 u => not_two(rest, p, c, u, apart(0, Succ(i), q, m, p, c, λ e => zero_succ(i, e), Refl(), e, at_, at2, w)));
@@ -742,10 +742,10 @@ namespace Native::Owning {
             → FitOne(all_, was, now, l, k + j)
     {
         match ps {
-            [] => λ _ _ _ l e => Option::none_ne_some(l, e, _),
+            [] => λ _ _ _ l e => Option::none_ne_some(e),
             [p, ..ps] with (ih) => λ k h j l => match j {
                 0 => λ e => {
-                    rw(-Option::some_inj(_, _, e));
+                    rw(-Option::some_inj(e));
                     rw(first_sum(k));
                     FitOne::mk(h.fst.fst.fst, h.fst.snd.fst, h.fst.snd.snd)
                 },
@@ -775,10 +775,10 @@ namespace Native::Owning {
             Inl(low) => {
                 let one := lent_one(S, ps)(0, h, j, low);
                 have same_: one.at = p :=
-                    Option::some_inj(_, _, Eq::trans(one.is_, cong_fn(λ (l: Loan) => l.at, Option::some_inj(_, _, one.there.symm.trans(e))).trans(at_)));
+                    Option::some_inj(Eq::trans(one.is_, cong_fn(λ (l: Loan) => l.at, Option::some_inj(one.there.symm.trans(e))).trans(at_)));
                 (Places::Ours::mk(j, rest, low, Refl(), last_ref(S, j, _, one.spot, rest)), Places::outer_in(S, rest, j).trans(cong_fn(λ (v: Places::Cell) => rest ++ Places::place_of(v), one.spot).trans(cong_fn(rest.append(), same_))))
             },
-            Inr(high) => Option::none_ne_some(l, Eq::trans(none_past(ps)(j, high), e), _),
+            Inr(high) => Option::none_ne_some(Eq::trans(none_past(ps)(j, high), e)),
         }
     }
 
@@ -831,7 +831,7 @@ namespace Native::Owning {
                     have one :=
                         cong_fn(λ (t: Thing) => recell(NamesOut(S), cell_if(find(rest)(t))), L_is).trans(cong_fn(recell(NamesOut(S)), cells_renamed(inward(ps), NamesIn(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest)));
                     have two :=
-                        none_back(outward(ps), now, rest ++ T.one.at, ps)(0, o, all_, apart, λ i l p e at_ w v => not_two(rest, T.one.at, p, v, Places::apart_flip(apart(i, j, l, T.one.loan, p, T.one.at, λ e2 => impossible_tf(Eq::trans(r, cong_fn(λ (l: Loan) => l.reads, Option::some_inj(_, _, T.one.there.symm.trans(Eq::trans(cong_fn(ps.get(), e2), e)))).trans(w))), e, T.one.there, at_, T.one.is_, w))));
+                        none_back(outward(ps), now, rest ++ T.one.at, ps)(0, o, all_, apart, λ i l p e at_ w v => not_two(rest, T.one.at, p, v, Places::apart_flip(apart(i, j, l, T.one.loan, p, T.one.at, λ e2 => impossible_tf(Eq::trans(r, cong_fn(λ (l: Loan) => l.reads, Option::some_inj(T.one.there.symm.trans(Eq::trans(cong_fn(ps.get(), e2), e)))).trans(w))), e, T.one.there, at_, T.one.is_, w))));
                     Eq::trans(one, two.trans(cong_fn(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))))
                 },
                 false => λ w => {

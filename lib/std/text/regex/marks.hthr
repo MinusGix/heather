@@ -131,7 +131,7 @@ namespace Marks {
                 [] => match starts {},
                 [c, ..w] => match k {
                     0 => {
-                        have same := Option::some_inj(_, _, there);
+                        have same := Option::some_inj(there);
                         rw(same) in starts;
                         ⟨c, Refl(), starts.left⟩
                     },

@@ -185,9 +185,9 @@ priv theorem nonempty_exact<A>(
     xs: List<A>,
 ): DataNatMap::DenseExact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
     match xs {
-        [] => λ (h: DataNatMap::DenseExact(MNode(Some(x), l, r), [])) => Option::none_ne_some(x, h(0), _),
+        [] => λ (h: DataNatMap::DenseExact(MNode(Some(x), l, r), [])) => Option::none_ne_some(h(0).symm),
         [y, ..t] =>
-            λ (h: DataNatMap::DenseExact(MNode(Some(x), l, r), [y, ..t])) => cong_args(λ (a: A, v: List<A>) => [a, ..v], Option::some_inj(x, y, h(0)), cong_args(interleave<A>, il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+            λ (h: DataNatMap::DenseExact(MNode(Some(x), l, r), [y, ..t])) => cong_args(λ (a: A, v: List<A>) => [a, ..v], Option::some_inj(h(0)), cong_args(interleave<A>, il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
@@ -198,7 +198,7 @@ priv theorem missing_root<A>(
 ): DataNatMap::DenseExact(m, xs) → dense(m) = xs {
     match xs {
         [] => λ (h: DataNatMap::DenseExact(m, [])) => empty,
-        [y, ..t] => λ (h: DataNatMap::DenseExact(m, [y, ..t])) => Option::none_ne_some(y, Eq::trans(absent, h(0)), _),
+        [y, ..t] => λ (h: DataNatMap::DenseExact(m, [y, ..t])) => Option::none_ne_some(Eq::trans(absent, h(0))),
     }
 }
 

@@ -196,12 +196,12 @@ namespace Native {
         ∃ ts: List<Term>, bound = Some(ts) ∧ calls_nothing(f.ways, Table::of_list(f.params), c) = true ∧ sum_worth(with_answer(f.params, f.ways, v, x), ts) = most
     {
         match bound {
-            None => Option::none_ne_some(most, is, _),
+            None => Option::none_ne_some(is),
             Some(ts) => {
                 rw(answer_paid) in is;
                 match none: calls_nothing(f.ways, Table::of_list(f.params), c) {
-                    false => Option::none_ne_some(most, is, _),
-                    true => ⟨ts, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩,
+                    false => Option::none_ne_some(is),
+                    true => ⟨ts, ⟨Refl(), ⟨Refl(), Option::some_inj(is)⟩⟩⟩,
                 }
             },
         }

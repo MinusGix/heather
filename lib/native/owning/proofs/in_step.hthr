@@ -81,7 +81,7 @@ namespace Native::Owning::InHeap {
     ): (vs: List<Value>) → vals_at(t, xs) = Some(vs) → vals_at(t, xs ++ ys) = Some(vs ++ ws) {
         match xs {
             [] =>
-                λ vs is => more.trans(cong_fn(λ (vs: List<Value>) => Some(vs ++ ws), Option::some_inj(_, _, is))),
+                λ vs is => more.trans(cong_fn(λ (vs: List<Value>) => Some(vs ++ ws), Option::some_inj(is))),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
                 vals_cons(s.one, ih(s.rest, s.more)).trans(cong_fn(λ (vs: List<Value>) => Some(vs ++ ws), s.is_))
@@ -111,7 +111,7 @@ namespace Native::Owning::InHeap {
         (vs: List<Value>) → vals_at(t, xs) = Some(vs) → xs.len() = vs.len()
     {
         match xs {
-            [] => λ vs is => cong_fn(λ (vs: List<Value>) => vs.len(), Option::some_inj(_, _, is)),
+            [] => λ vs is => cong_fn(λ (vs: List<Value>) => vs.len(), Option::some_inj(is)),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
                 cong_fn(λ (n: ℕ) => Succ(n), ih(s.rest, s.more)).trans(cong_fn(λ (vs: List<Value>) => vs.len(), s.is_))
@@ -345,7 +345,7 @@ namespace Native::Owning::InHeap {
     {
         match xs {
             [] =>
-                λ old is ns ok_ => carry(λ (old: List<Value>) => FoundVals(s.bs, t, ns, old), _, _, Option::some_inj(_, _, is), carry(λ (ns: List<ℕ>) => FoundVals(s.bs, t, ns, []), _, _, found_ok(_, _, ok_), FoundVals::mk([], [], Refl(), Kept::none))),
+                λ old is ns ok_ => carry(λ (old: List<Value>) => FoundVals(s.bs, t, ns, old), _, _, Option::some_inj(is), carry(λ (ns: List<ℕ>) => FoundVals(s.bs, t, ns, []), _, _, found_ok(_, _, ok_), FoundVals::mk([], [], Refl(), Kept::none))),
             [x, ..xs] with (ih) => λ old is ns ok_ => {
                 let v := vals_split(is);
                 let both := both_ok(find_one(now, x), find_all(now, xs), ns, ok_);

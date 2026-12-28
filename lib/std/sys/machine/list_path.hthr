@@ -33,14 +33,14 @@ theorem List::prefix_past<A>(xs: List<A>, n: ℕ, h: xs.len() < n): xs.prefix(n)
 
 theorem List::prefix_below<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): n <= xs.len() {
     match lt_or_ge(xs.len(), n) {
-        Inl(p) => Option::none_ne_some(v, Eq::trans(List::prefix_past(xs, n, p), h), _),
+        Inl(p) => Option::none_ne_some(Eq::trans(List::prefix_past(xs, n, p), h)),
         Inr(p) => p,
     }
 }
 
 theorem List::prefix_some<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): v.value = xs.take(n) {
     let u := Array::of(xs.take(n), len_take(xs, n, List::prefix_below(n, xs, v, h)));
-    cong_fn(λ (x: [A; n]) => x.value, Option::some_inj(v, u, Eq::trans(h, List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
+    cong_fn(λ (x: [A; n]) => x.value, Option::some_inj(Eq::trans(h, List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
 }
 
 theorem List::prefix_present<A>(n: ℕ, xs: List<A>, h: n <= xs.len()): ∃ v: [A; n], xs.prefix(n) = Some(v) {
@@ -85,7 +85,7 @@ theorem List::agree_fits<A>(
         Inr(fits) => fits,
         Inl(p) => {
             let a := nth_present(xs, ys.len(), lt_of_lt_of_le(ys.len(), n, xs.len(), p, h));
-            Option::none_ne_some(a.witness, nth_past_end(ys, ys.len(), le_refl(ys.len())).symm.trans(Eq::trans(agree(ys.len(), p), a.proof)), _)
+            Option::none_ne_some(nth_past_end(ys, ys.len(), le_refl(ys.len())).symm.trans(Eq::trans(agree(ys.len(), p), a.proof)))
         },
     }
 }
@@ -208,7 +208,7 @@ theorem List::nth_update_const<A>(xs: List<A>, i: ℕ, v: A):
 
 theorem List::update_none<A>(xs: List<A>, i: ℕ, f: A → A, h: xs.get(i) = None<A>): xs.update(i, f) = xs {
     match lt_or_ge(i, xs.len()) {
-        Inl(l) => Option::none_ne_some(at(xs, i, l), Eq::trans(h, at_nth(xs, i, l)), _),
+        Inl(l) => Option::none_ne_some(Eq::trans(h, at_nth(xs, i, l))),
         Inr(g) => update_past(xs, i, f, g),
     }
 }
@@ -274,7 +274,7 @@ theorem List::run_past<A>(xs: List<A>, lo, n: ℕ, past: xs.len() < lo + n): xs.
 
 theorem Path::window_valid_fits<A>(lo, n: ℕ, xs: List<A>, valid: Path::window<A>(lo, n).Valid(xs)): lo + n <= xs.len() {
     match lt_or_ge(xs.len(), lo + n) {
-        Inl(past) => Option::none_ne_some(valid.witness, Eq::trans(List::run_past(xs, lo, n, past), valid.proof), _),
+        Inl(past) => Option::none_ne_some(Eq::trans(List::run_past(xs, lo, n, past), valid.proof)),
         Inr(fits) => fits,
     }
 }
@@ -374,7 +374,7 @@ theorem Path::window_set_none<A>(
         Inl(p) => List::put_run_past(xs, lo, n, v, p),
         Inr(h) => {
             let r := Path::window_valid(lo, n, xs, h);
-            Option::none_ne_some(r.witness, Eq::trans(e, r.proof), _)
+            Option::none_ne_some(Eq::trans(e, r.proof))
         },
     }
 }
@@ -565,7 +565,7 @@ theorem Path::hold_while_store<A>(xs: List<A>, i, k: ℕ, ne: ¬(i = k), v: A):
 }
 
 theorem Path::elem_not_apart_self(): ¬PathApart<List<ℕ>, ℕ, ℕ>(Path::elem<ℕ>(0), Path::elem<ℕ>(0)) {
-    λ apart => succ_ne_zero(0, Option::some_inj(1, 0, apart.left_after_right([0], 1)))
+    λ apart => succ_ne_zero(0, Option::some_inj(apart.left_after_right([0], 1)))
 }
 
 // Splitting at k produces two disjoint windows.

@@ -157,7 +157,7 @@ theorem give_round_right(
                     Inr(old) => by omega,
                 };
                 have same_piece: f.p = p :=
-                    Option::some_inj(_, _, Eq::trans(f.at, cong_fn(λ (i: ℕ) => ps.get(i), is).trans(at)));
+                    Option::some_inj(Eq::trans(f.at, cong_fn(λ (i: ℕ) => ps.get(i), is).trans(at)));
                 have mine: p.heap.block(b.to_nat() - p.start) = Some(ws) :=
                     eq_subst_r(λ (p: Piece) => p.heap.block(b.to_nat() - p.start) = Some(ws), same_piece, Eq::trans(f.is, had));
                 rw(Growing::give_in, r.start, r.count);
@@ -165,7 +165,7 @@ theorem give_round_right(
             } else {
                 have not: ¬(i.to_nat() = f.i) := λ is => {
                     have same_piece: f.p = p :=
-                        Option::some_inj(_, _, Eq::trans(f.at, cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(at)));
+                        Option::some_inj(Eq::trans(f.at, cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(at)));
                     have from: p.start <= b.to_nat() :=
                         eq_subst_r(λ (p: Piece) => p.start <= b.to_nat(), same_piece, f.from);
                     have word := r.word;

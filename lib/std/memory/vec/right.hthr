@@ -17,7 +17,6 @@ import std::memory::middle;
 import std::memory::memory;
 import std::memory::heap::contents;
 import std::memory::heap::contract::{ Ask };
-import std::memory::heap::blocks::{ none_or_some };
 import self::at;
 
 // How much room it has after it has grown so often: 0, 4, 8, 16 and so on.
@@ -281,7 +280,7 @@ theorem VecAt::moved_on<M: Remembers>(
     rw(VecAt::move_to);
     have some := doubled_some(k);
     have apart: ¬(v.start.to_nat() = b.to_nat()) :=
-        λ same => none_or_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
+        λ same => Option::none_ne_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
     let ds := bs.with (b.to_nat(), Some(f.found));
     have still: ds(v.start.to_nat()) = Some(old.ws) := bs.other(b.to_nat(), _, apart).trans(old.here);
     have in_old: v.len.to_nat() <= old.ws.len() := { rw(size, old.long); old.fits };

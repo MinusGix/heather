@@ -129,7 +129,7 @@ theorem apart(
     free: at(a) = None,
     there: at(b) = Some(xs),
 ): ¬(b = a) {
-    λ is => Option::none_ne_some(_, free.symm.trans(Eq::trans(cong_fn(at, is), there)))
+    λ is => Option::none_ne_some(free.symm.trans(Eq::trans(cong_fn(at, is), there)))
 }
 
 theorem other_block(

@@ -217,7 +217,7 @@ namespace Places::Short {
                                 Inl(less) => ih.safe_(i, j, a, less, no, e, D.fewer.use_(i, u)),
                                 Inr(p) => {
                                     rw(p, is_) in e;
-                                    rw(-Option::some_inj(_, _, e));
+                                    rw(-Option::some_inj(e));
                                     D.safe_(i, u)
                                 },
                             })
@@ -943,7 +943,7 @@ namespace Places::Short {
             })),
             λ y => match y {
                 reg(b) => λ n e g => {
-                    let over: k <= n := le_of_leb(_, _, reg_over(k, b, n, Option::some_inj(_, _, e)));
+                    let over: k <= n := le_of_leb(_, _, reg_over(k, b, n, Option::some_inj(e)));
                     le_through(_, k, λ i => Bool::select(not_in(f, a, i), Know::apart, f.know(Name::root(i), Name::reg(b))))(λ i low => each_(i, _, _, λ no => {
                         have lb := less(i, n, in_(i, low, no)).back;
                         rw(below_says, stored_says, stored_back, leb_true(k, n, over), know_(i, low, Name::reg(b), n, e, g)) in lb;
@@ -1696,7 +1696,7 @@ namespace Places::Short {
                 Which::kept(Refl(), low, D.before(i, low))
             },
             reg(r) => λ e h => {
-                let e: up(k, r) = i := Option::some_inj(_, _, e);
+                let e: up(k, r) = i := Option::some_inj(e);
                 match below_or_ge(r, d) {
                     Inl(less) => {
                         have low: i < w.size := { rw(-e, -size); up_more(k, r, d, less) };
