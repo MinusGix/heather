@@ -427,6 +427,7 @@ impl Module {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
                     let [f] = form.members.as_slice() else { return Err("import block".into()) };
+                    if form.private { m.private.extend(range.clone()); }
                     let params = f.expanded(b.params.len())?;
                     let first = range.start;
                     m.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;

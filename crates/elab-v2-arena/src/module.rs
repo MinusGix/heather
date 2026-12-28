@@ -61,6 +61,12 @@ pub struct Module {
     pub(crate) unknown: heather_k1::hash::HashSet<u32>,
     /// What is declared as `priv`. See [Module::knows].
     pub(crate) private: heather_k1::hash::HashSet<u32>,
+    /// Mirror of `db` where local `interface fn`s are sealed as `Axiom`s, so
+    /// exported signatures and transparent definitions cannot depend on their bodies.
+    pub(crate) sealed_db: Option<std::cell::RefCell<k1_arena::Arena>>,
+    pub(crate) sealed_late: std::cell::Cell<usize>,
+    pub(crate) interface_defs: Vec<(u32, k1_arena::ExprId)>,
+    pub(crate) sealed_mode: std::cell::Cell<bool>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     pub(crate) explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
@@ -163,6 +169,10 @@ impl Module {
             notations: vec![],
             unknown: Default::default(),
             private: Default::default(),
+            sealed_db: None,
+            sealed_late: std::cell::Cell::new(0),
+            interface_defs: vec![],
+            sealed_mode: std::cell::Cell::new(false),
             explaining: false,
             format_on_demand: false,
             told_less: Default::default(),
@@ -466,6 +476,20 @@ impl Module {
                 Err(e) => { self.scope.truncate(start); return Err(e) }
             };
             let first = self.count as u32;
+            let has_interface = Self::has_interface_fn(ast, root);
+            if has_interface && self.sealed_db.is_none() {
+                self.sealed_db = Some(self.db.borrow().copy().into());
+                self.sealed_late.set(self.late.len());
+            }
+            let seal_body = !self.interface_defs.is_empty()
+                && !matches!(ast[root].kind.item, Item::Theorem(..))
+                && !has_interface;
+            if seal_body {
+                for &(id, _) in &self.interface_defs {
+                    if let Some(slot) = self.definitions.get_mut(id as usize) { *slot = None; }
+                }
+                self.sealed_mode.set(true);
+            }
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
@@ -473,9 +497,18 @@ impl Module {
             if watched { k1_arena::tally::start() }
             let result = self.elaborate(ast, root, &mut emit, scratch);
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
+            if seal_body {
+                for &(id, body) in &self.interface_defs {
+                    if let Some(slot) = self.definitions.get_mut(id as usize) { *slot = Some(body); }
+                }
+                self.sealed_mode.set(false);
+            }
             timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
-            let result = result.and_then(|()| self.mark_spec(ast, root));
+            let result = result
+                .and_then(|()| self.mark_spec(ast, root))
+                .and_then(|()| self.check_sealed(ast, root, first))
+                .and_then(|()| self.check_private_in_public(ast, root, first));
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
@@ -843,6 +876,238 @@ impl Module {
         self.delta.instances.push(registry::InstanceRow {
             class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
         });
+    }
+
+    fn has_interface_fn(ast: &s::Ast<'_>, root: s::DeclId) -> bool {
+        match &ast[root].kind.item {
+            Item::Fn(..) => Self::modifier(ast, root) == Some("interface"),
+            Item::Mutual(ids) if ast.is_recursion(root) => {
+                ids.iter().any(|&id| matches!(ast[id].kind.item, Item::Fn(..)) && Self::modifier(ast, id) == Some("interface"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Mirror late-hydrated imported slots into `sealed_db`.
+    pub(crate) fn sync_sealed(&self) -> k::Result<()> {
+        let Some(sealed) = &self.sealed_db else { return Ok(()) };
+        let mut db = sealed.borrow_mut();
+        let done = self.sealed_late.get();
+        for &id in &self.late[done..] {
+            if db.is_vacant(id) {
+                db.open(id)?;
+                let res = self.mirror(&mut db, id);
+                let close = db.close();
+                res?;
+                close?;
+            }
+        }
+        self.sealed_late.set(self.late.len());
+        Ok(())
+    }
+
+    /// Verify that exported signatures, nominal blocks, and non-`interface`
+    /// definitions in `first..self.count` still typecheck with all local
+    /// `interface fn`s sealed as opaque `Axiom`s.
+    fn check_sealed(&mut self, ast: &s::Ast<'_>, root: s::DeclId, first: u32) -> Result<()> {
+        if self.sealed_db.is_none() || first >= self.count as u32 { return Ok(()) }
+        self.sync_sealed().map_err(|e| Error::kernel(e, "sealed sync"))?;
+        let mut interface_slots = heather_k1::hash::HashSet::default();
+        match &ast[root].kind.item {
+            Item::Fn(h, ..) if Self::modifier(ast, root) == Some("interface") => {
+                let main = self.names.peek(&self.qualified(ast[h.name.kind]));
+                for slot in first..self.count as u32 {
+                    if self.loops.contains(&slot)
+                        || Some(slot) == main
+                        || (ast.has_equation(root) && Some(slot + 1) == main)
+                    {
+                        interface_slots.insert(slot);
+                    }
+                }
+            }
+            Item::Mutual(ids) if ast.is_recursion(root) => {
+                let mut all_interface = true;
+                let mut earliest = None;
+                for &id in ids {
+                    let Item::Fn(h, ..) = &ast[id].kind.item else { all_interface = false; continue };
+                    let mut qual = self.scope.clone();
+                    for n in Self::qualifier(ast, id) { qual.push_str(ast[n.kind]); qual.push_str("::"); }
+                    qual.push_str(ast[h.name.kind]);
+                    if let Some(slot) = self.names.peek(&qual) {
+                        earliest = Some(earliest.map_or(slot, |e: u32| e.min(slot)));
+                        if Self::modifier(ast, id) == Some("interface") { interface_slots.insert(slot); }
+                        else { all_interface = false; }
+                    }
+                }
+                if all_interface && let Some(start) = earliest {
+                    for slot in first..start {
+                        if self.definitions.get(slot as usize).is_some_and(Option::is_some)
+                            && self.declared_name(slot).is_some_and(|n| n.contains("#all"))
+                        {
+                            interface_slots.insert(slot);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut sealed = self.sealed_db.take().unwrap().into_inner();
+        let snapshot = sealed.copy();
+        let mut new_iface = Vec::new();
+        let mut slot = first;
+        let run = (|| -> Result<()> {
+            while slot < self.count as u32 {
+                if self.is_vacant(slot) {
+                    sealed.leave(slot + 1);
+                    slot += 1;
+                    continue
+                }
+                let decl = if interface_slots.contains(&slot) {
+                    if let Some(&Some(body)) = self.definitions.get(slot as usize) {
+                        new_iface.push((slot, body));
+                    }
+                    let ty = self.db.borrow().export(self.db.borrow().decl_type(slot).map_err(|e| Error::kernel(e, "sealed export"))?)
+                        .map_err(|e| Error::kernel(e, "sealed export"))?;
+                    k::Decl::Axiom { univ_params: self.arity(slot), ty }
+                } else {
+                    self.entry(slot).map_err(|e| Error::kernel(e, "sealed export"))?
+                };
+                slot = omega::replay(&mut sealed, &decl, CERTIFICATE_GAS).map_err(|_| {
+                    Box::new(Error {
+                        message: format!(
+                            "`{}` relies on unfolding an `interface fn`, which is opaque outside this module",
+                            self.title(ast, root),
+                        ).into(),
+                        ..Error::from("")
+                    })
+                })?;
+            }
+            Ok(())
+        })();
+        match run {
+            Ok(()) => {
+                self.sealed_db = Some(sealed.into());
+                self.interface_defs.extend(new_iface);
+                Ok(())
+            }
+            Err(e) => {
+                self.sealed_db = Some(snapshot.into());
+                Err(e)
+            }
+        }
+    }
+
+    fn nominal_owner(&self, id: u32) -> Option<u32> {
+        if self.families.contains_key(&id) { return Some(id) }
+        if let Some(&(owner, _)) = self.observations.get(&id) { return Some(owner) }
+        if let Some(&owner) = self.recursors.get(&id) { return Some(owner) }
+        self.built_by(id)
+    }
+
+    fn private_nominal_in(&self, root: k1_arena::ExprId, allow_classes: bool) -> Option<u32> {
+        let db = self.db.borrow();
+        let (mut seen, mut todo) = (heather_k1::hash::HashSet::default(), vec![root]);
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            let Some(node) = db.view(x) else { continue };
+            if node.tag == k1_arena::Tag::Const {
+                let cid = node.operands[0];
+                if self.private.contains(&cid)
+                    && let Some(owner) = self.nominal_owner(cid)
+                    && self.private.contains(&owner)
+                    && !(allow_classes && self.families.get(&owner).is_some_and(|f| f.class))
+                {
+                    return Some(owner);
+                }
+            }
+            todo.extend(node.children());
+        }
+        None
+    }
+
+    /// Reject public declarations whose exported signature (or public-class
+    /// `inst fn` body) leaks a `priv` nominal type that importers cannot name.
+    fn check_private_in_public(&self, ast: &s::Ast<'_>, root: s::DeclId, first: u32) -> Result<()> {
+        if Self::modifier(ast, root) == Some("priv") || ast.arguments_of(root).is_some() { return Ok(()) }
+        if matches!(ast[root].kind.item, Item::Register(..) | Item::LinkedDesignation(..)) { return Ok(()) }
+        let end = self.count as u32;
+        if first >= end { return Ok(()) }
+        let report = |id: u32, priv_ty: u32| -> Result<()> {
+            Err(Box::new(Error {
+                message: format!(
+                    "public declaration `{}` exposes private type `{}`",
+                    self.global_name(id),
+                    self.global_name(priv_ty),
+                ).into(),
+                ..Error::from("")
+            }))
+        };
+        if ast[root].kind.instance {
+            let id = end - 1;
+            if self.private.contains(&id) { return Ok(()) }
+            let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+            // Skip if the instance is for a private class (importers cannot reach the class anyway).
+            let mut target = ty;
+            while let Some(node) = self.db.borrow().view(target) {
+                if node.tag != k1_arena::Tag::Pi { break }
+                target = node.children().nth(1).unwrap();
+            }
+            while let Some(node) = self.db.borrow().view(target) {
+                if node.tag != k1_arena::Tag::App { break }
+                target = node.children().next().unwrap();
+            }
+            if let Some(node) = self.db.borrow().view(target)
+                && node.tag == k1_arena::Tag::Const
+                && self.private.contains(&node.operands[0])
+            {
+                return Ok(());
+            }
+            if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+            if let Some(&Some(body)) = self.definitions.get(id as usize)
+                && let Some(p) = self.private_nominal_in(body, false)
+            {
+                return report(id, p);
+            }
+            return Ok(());
+        }
+        match &ast[root].kind.item {
+            Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) => {
+                for id in first..end {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+                }
+            }
+            Item::Mutual(_) if !ast.is_recursion(root) => {
+                for id in first..end {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+                }
+            }
+            Item::Mutual(ids) => {
+                for &mid in ids {
+                    if Self::modifier(ast, mid) == Some("priv") { continue }
+                    let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &ast[mid].kind.item else { continue };
+                    let mut qual = self.scope.clone();
+                    for n in Self::qualifier(ast, mid) { qual.push_str(ast[n.kind]); qual.push_str("::"); }
+                    qual.push_str(ast[h.name.kind]);
+                    if let Some(id) = self.names.peek(&qual) {
+                        let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                        let allow_classes = matches!(ast[mid].kind.item, Item::Theorem(..));
+                        if let Some(p) = self.private_nominal_in(ty, allow_classes) { return report(id, p) }
+                    }
+                }
+            }
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
+                let name = self.qualified(ast[h.name.kind]);
+                if let Some(id) = self.names.peek(&name) {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    let allow_classes = matches!(ast[root].kind.item, Item::Theorem(..));
+                    if let Some(p) = self.private_nominal_in(ty, allow_classes) { return report(id, p) }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 

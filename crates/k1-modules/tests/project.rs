@@ -2033,3 +2033,57 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     }).collect();
     assert_eq!(missing, [""; 0]);
 }
+
+#[test]
+fn priv_fn_computes_across_modules() {
+    let c = Cache::new();
+    let base = "priv fn inc(n: Nat) -> Nat { Succ(n) }
+        fn add2(n: Nat) -> Nat { inc(inc(n)) }
+        priv theorem inc_zero: inc(0) == 1 { Refl() }
+        fn one_eq() -> (1 == 1) { inc_zero }";
+    let app = "import base;
+        theorem check_add2: add2(2) == 4 { Refl() }
+        theorem check_one: 1 == 1 { one_eq() }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    let err = build(&c.0, &[("base", base), ("bad", "import base; fn f -> Nat { inc(0) }")]).unwrap_err();
+    assert!(err.to_string().contains("private"), "{err}");
+}
+
+#[test]
+fn interface_fn_unfolding_rejected_in_transparent_fn() {
+    let c = Cache::new();
+    let bad = "interface fn secret -> Nat { 0 }
+        fn leak() -> (secret == 0) { Refl() }";
+    let err = build(&c.0, &[("base", bad)]).unwrap_err();
+    assert!(!err.to_string().is_empty(), "{err}");
+    let good = "interface fn secret -> Nat { 0 }
+        theorem spec: secret == 0 { Refl() }";
+    let b = build(&c.0, &[("base", good), ("app", "import base; theorem ok: secret == 0 { spec }")]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    assert!(build(&c.0, &[("base", good), ("bad", "import base; theorem no: secret == 0 { Refl() }")]).is_err());
+}
+
+#[test]
+fn private_type_in_public_signature_rejected() {
+    let c = Cache::new();
+    let fn_leak = "priv struct Secret { x: Nat }
+        fn leak(s: Secret) -> Nat { s.x }";
+    let err = build(&c.0, &[("a", fn_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let struct_leak = "priv struct Secret { x: Nat }
+        struct Pub { s: Secret }";
+    let err = build(&c.0, &[("b", struct_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let inst_leak = "class Box<A> { get: A -> Nat }
+        priv struct Ops { f: Nat -> Nat }
+        priv theorem ops: Ops { Ops { f: λ n => n } }
+        inst fn box_nat -> Box<Nat> { Box { get: ops.f } }";
+    let err = build(&c.0, &[("c", inst_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+}
+

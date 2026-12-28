@@ -392,7 +392,7 @@ impl<'a> Unit<'a> {
                     continue
                 }
                 Item::Axiom(h, _) => (h, 0),
-                Item::Fn(h, ..) if hidden || modifier == Some("interface") => (h, MODULE_OPAQUE),
+                Item::Fn(h, ..) if modifier == Some("interface") => (h, MODULE_OPAQUE),
                 Item::Fn(h, ..) => (h, 1),
                 Item::Theorem(h, ..) => (h, 2),
                 Item::Mutual(ids) if ast.is_recursion(id) => {
@@ -401,7 +401,7 @@ impl<'a> Unit<'a> {
                         let (decl, modifier) = (&ast[id], Module::modifier(&ast, id));
                         let hidden = modifier == Some("priv");
                         let (h, tag, lends) = match &decl.kind.item {
-                            Item::Fn(h, result, _) => (h, if hidden || modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
+                            Item::Fn(h, result, _) => (h, if modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
                             Item::Theorem(h, ..) => (h, 2, None),
                             _ => return Err(refuse(decl.span, "unsupported declaration")),
                         };
@@ -424,9 +424,11 @@ impl<'a> Unit<'a> {
                     if !theorem {
                         made.extend(members.iter().map(|(name, _, facts, form)| ((format!("{name}_eq"), 2, *facts), Form { lends: None, notation: None, called: None, ..form.clone() })));
                     }
-                    let opaque = |name: &str| members.iter().any(|m| m.1 == MODULE_OPAQUE && name.strip_prefix(&*m.0).is_some_and(|end| end.is_empty() || end == "_eq"))
-                        || tag == MODULE_OPAQUE && name.starts_with(&all);
-                    private.extend(made.iter().map(|m| &m.0.0).filter(|name| opaque(name)).cloned());
+                    let hide = |name: &str| members.iter().any(|m|
+                        (m.3.private && name == m.0)
+                        || ((m.3.private || m.1 == MODULE_OPAQUE) && name.strip_prefix(&*m.0) == Some("_eq"))
+                    ) || (shared.private || tag == MODULE_OPAQUE) && name.starts_with(&all);
+                    private.extend(made.iter().map(|m| &m.0.0).filter(|name| hide(name)).cloned());
                     let (new, all): (Vec<_>, Vec<_>) = made.into_iter().unzip();
                     forms.insert(widths.len(), Shape::Together(all));
                     widths.push(new.len());
@@ -500,7 +502,7 @@ impl<'a> Unit<'a> {
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
                 for (i, inner) in Module::loop_names(&ast, *body).into_iter().enumerate() {
                     let row = format!("{name}::{inner}");
-                    if tag == MODULE_OPAQUE { private.insert(row.clone()); }
+                    if hidden || tag == MODULE_OPAQUE { private.insert(row.clone()); }
                     rows.push((row, if i % 2 == 0 { tag } else { 2 }, facts));
                 }
             }
@@ -510,7 +512,7 @@ impl<'a> Unit<'a> {
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
             forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
             if measured {
-                if tag == MODULE_OPAQUE {
+                if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
                     private.insert(format!("{name}#agrees"));
                     private.insert(format!("{name}_eq"));

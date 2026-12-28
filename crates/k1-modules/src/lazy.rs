@@ -502,7 +502,7 @@ impl<'a> Index<'a> {
                 let left = r.width - j;
                 // After a function with a measure come `f#agrees` and `f_eq`.
                 let main = left == if *measured { 3 } else { 1 };
-                let equation = (*measured && main).then_some(2);
+                let equation = (*measured && main && sig.reducible()).then_some(2);
                 let slot = slot + j as u32;
                 let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
                     Form { lends: None, notation: None, called: None, ..form.clone() }
@@ -516,8 +516,9 @@ impl<'a> Index<'a> {
             }),
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
                 let sig = &seg.declarations()[r.local + j];
+                let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
                 let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
-                m.import_term(slot + j as u32, &sig.name, form, None, bytes, &mut global).map_err(invalid)
+                m.import_term(slot + j as u32, &sig.name, &form, None, bytes, &mut global).map_err(invalid)
             }),
         }
     }

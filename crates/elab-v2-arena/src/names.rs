@@ -54,7 +54,7 @@ impl Names {
 
     pub fn reserve(&mut self, n: usize) { self.short.reserve(n) }
 
-    fn peek(&self, name: &str) -> Option<u32> {
+    pub(super) fn peek(&self, name: &str) -> Option<u32> {
         match Self::inline(name) {
             Some(key) => self.short.get(&key),
             None => self.long.get(name),
