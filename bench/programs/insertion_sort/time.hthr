@@ -13,7 +13,7 @@ import std::word;
 fn insertion_sort::native → native::native::Native(insertion_sort) { by read }
 
 theorem insertion_sort_time:
-    insertion_sort::native.time_le(Native::operations, λ xs n _ => 11 * n.toNat() * n.toNat() + 11 * n.toNat() + 1)
+    insertion_sort::native.time_le(Native::operations, λ xs n _ => 11 * n.to_nat() * n.to_nat() + 11 * n.to_nat() + 1)
 {
     insertion_sort::native.time_counted(Refl())
 }

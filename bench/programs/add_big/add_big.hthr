@@ -4,7 +4,7 @@ import std::data::list::buffer;
 
 fn bit(b: Bool) → u64 { if b { 1 } else { 0 } }
 
-fn add_big(xs, ys: List<u64>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()) → u64 × List<u64> {
+fn add_big(xs, ys: List<u64>, n: u64, p: n.to_nat() <= xs.len(), q: n.to_nat() <= ys.len()) → u64 × List<u64> {
     let mut a := Buffer::mk(xs, p);
     let mut carry := 0;
     for i in n {
@@ -26,7 +26,7 @@ fn add_big_to(
     let mut out: Buffer(u64, Succ(xs.len())) := Buffer::mk(to, room);
     let mut carry := 0;
     let mut i: u64 := 0;
-    while i.toNat() < xs.len() {
+    while i.to_nat() < xs.len() {
         let s := xs[i] + ys[i];
         let t := s + carry;
         carry := bit(s < ys[i]) | bit(t < s);

@@ -10,14 +10,14 @@ fn alone → Pattern { Pattern::of("\\btheorem\\b").utf8() }
 fn code → Pattern { Pattern::of("[A-Z][0-9][A-Z]").utf8() }
 
 // A place in the next line with a match, or `n`.
-fn near_number(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn near_number(xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
     find_near(number.near(), xs, n, from, fits)
 }
 
-fn near_alone(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn near_alone(xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
     find_near(alone.near(), xs, n, from, fits)
 }
 
-fn near_code(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn near_code(xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
     find_near(code.near(), xs, n, from, fits)
 }

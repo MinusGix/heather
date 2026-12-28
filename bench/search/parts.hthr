@@ -10,13 +10,13 @@ fn table_line(
     start: u64,
     xs: List<u8>,
     n, from: u64,
-    fits: n.toNat() <= xs.len(),
+    fits: n.to_nat() <= xs.len(),
 ) → u64 {
     find_line(class, next, start, xs, n, from, fits)
 }
 
 // Where the line starts that has the byte before `stop` in it.
-fn back(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= xs.len()) → u64 { line_start(xs, from, stop, fits) }
+fn back(xs: List<u8>, from, stop: u64, fits: stop.to_nat() <= xs.len()) → u64 { line_start(xs, from, stop, fits) }
 
 // The same with a test for the row at the start. `stays` says which bytes don't lead away from it. While nothing has begun,
 // `row` doesn't change, so no load waits for the one before. That is worth it if few bytes lead away. `table_from_is` below says that it finds the same.
@@ -26,7 +26,7 @@ fn table_from(
     start: u64,
     xs: List<u8>,
     n, from: u64,
-    fits: n.toNat() <= xs.len(),
+    fits: n.to_nat() <= xs.len(),
     all: 256 <= stays.len(),
 ) → u64 {
     let mut row = start;
@@ -50,7 +50,7 @@ fn table_from(
 
 // One round of `find_line`, and its end.
 theorem one_round(
-    class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), row, i: u64,
+    class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(), row, i: u64,
     more: i < n ∧ ¬(row = 0),
 ):
     Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (ByteTable::step(class, next, row, xs[i]), i + 1))
@@ -60,7 +60,7 @@ theorem one_round(
 }
 
 theorem no_round(
-    class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), row, i: u64,
+    class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(), row, i: u64,
     stop: ¬(i < n ∧ ¬(row = 0)),
 ): Loop::run(find_line::loop(class, next, start, xs, n, from, fits), (row, i)) = (row, i) {
     rw(find_line::loop_eq(class, next, start, xs, n, from, fits, row, i));
@@ -69,9 +69,9 @@ theorem no_round(
 
 // If `stays` is only set where a byte leads back to the start, both loops go through the same rows.
 theorem table_from_is(
-    stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(),
+    stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(),
     all: 256 <= stays.len(),
-    back: ∀ b: u8, ∀ there: b.toNat() < stays.len(), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start,
+    back: ∀ b: u8, ∀ there: b.to_nat() < stays.len(), ¬(stays[b] = 0) → ByteTable::step(class, next, start, b) = start,
 ): table_from(stays, class, next, start, xs, n, from, fits, all) = find_line(class, next, start, xs, n, from, fits) {
     let plain := find_line::loop(class, next, start, xs, n, from, fits);
     have same: Loop::run(table_from::loop(stays, class, next, start, xs, n, from, fits, all), (start, from)) = Loop::run(plain, (start, from)) := {

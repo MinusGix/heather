@@ -13,11 +13,11 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one.
 fn checksum_by_hand(xs: List<u32>) → u32 {
-    let n: u64 := BitVec::ofNat(xs.len());
+    let n: u64 := BitVec::of_nat(xs.len());
     let mut totals: Lanes<u32, 16> := Lanes::all(16, 0);
     let mut i: u64 := 0;
-    while i.toNat() + 16 <= n.toNat() {
-        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
+    while i.to_nat() + 16 <= n.to_nat() {
+        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.to_nat(), 16, by omega));
         i := i + 16;
     }
     let mut total := Lanes::together(λ a b => a + b, 0, totals);
@@ -42,7 +42,7 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
 
 theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
-    let left := λ(i: u64) => ∑ x ∈ xs.drop(i.toNat()), x;
+    let left := λ(i: u64) => ∑ x ∈ xs.drop(i.to_nat()), x;
     rw(checksum_by_hand);
 
     // sixteen at a time

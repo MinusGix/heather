@@ -6,8 +6,8 @@ fn automaton(
     table: List<u8>,
     xs: List<u8>,
     n, states, accepts: u64,
-    fits: n.toNat() <= xs.len(),
-    full: states.toNat() * 256 <= table.len(),
+    fits: n.to_nat() <= xs.len(),
+    full: states.to_nat() * 256 <= table.len(),
 ) → u64 {
     let mut state: u64 := 1;
     let mut i: u64 := 0;

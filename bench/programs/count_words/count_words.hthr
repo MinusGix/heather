@@ -7,7 +7,7 @@ import std::data::list::buffer;
 fn mixed(key: u64) → u64 { (key * 0x9e3779b97f4a7c15) >> 32 }
 
 // The place of the key, or the free one where it belongs.
-fn find(k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 1 < k) → u64 {
+fn find(k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.to_nat() + 1 < k) → u64 {
     let mut i := mixed(key) & mask;
     let mut tried := 0;
     while tried < mask && table[2 * (i & mask) + 1] != 0 && table[2 * (i & mask)] != key {
@@ -18,7 +18,7 @@ fn find(k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 
 }
 
 theorem find_is_there(
-    k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 1 < k,
+    k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.to_nat() + 1 < k,
 ): find(k, table, mask, key, fits) <= mask {
     Word::band_known(64, _, mask).right
 }
@@ -26,8 +26,8 @@ theorem find_is_there(
 fn count_words(
     xs, room: List<u64>,
     n, mask: u64,
-    all: n.toNat() <= xs.len(),
-    fits: 2 * mask.toNat() + 1 < room.len(),
+    all: n.to_nat() <= xs.len(),
+    fits: 2 * mask.to_nat() + 1 < room.len(),
 ) → List<u64> {
     let mut table := Buffer::mk(room, le_refl(room.len()));
     for i in n {

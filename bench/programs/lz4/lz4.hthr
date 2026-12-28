@@ -8,7 +8,7 @@ struct Length {
 }
 
 // A length starts with 4 bits. If they are 15, bytes follow that are added, up to one that isn't 255.
-fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= xs.len()) → Length {
+fn length(xs: List<u8>, n, i, start: u64, fits: n.to_nat() <= xs.len()) → Length {
     let mut value := start;
     let mut i := i;
     if start == 15 {
@@ -30,8 +30,8 @@ fn put_plain(
     out: &mut Buffer(u8, m),
     xs: List<u8>,
     o, j, count: u64,
-    fits: o.toNat() + count.toNat() <= m,
-    there: j.toNat() + count.toNat() <= xs.len(),
+    fits: o.to_nat() + count.to_nat() <= m,
+    there: j.to_nat() + count.to_nat() <= xs.len(),
     small: m < 2 ^ 64,
 ) → Unit {
     for k in count {
@@ -44,7 +44,7 @@ fn put_again(
     m: ℕ,
     out: &mut Buffer(u8, m),
     o, back, count: u64,
-    fits: o.toNat() + count.toNat() <= m,
+    fits: o.to_nat() + count.to_nat() <= m,
     there: back <= o,
     some: 0 < back,
     small: m < 2 ^ 64,
@@ -68,9 +68,9 @@ fn part(
     out: &mut Buffer(u8, m),
     xs: List<u8>,
     n, i, o, end: u64,
-    fits: n.toNat() <= xs.len(),
+    fits: n.to_nat() <= xs.len(),
     some: i < n,
-    room: end.toNat() = m,
+    room: end.to_nat() = m,
 ) → Next {
     let broken := Next { i: n, o: o, good: false };
     let token := xs[i];
@@ -100,12 +100,12 @@ fn part(
 }
 
 // The answer is how many bytes came out, or `None` if the block is broken or the room too small.
-fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
+fn lz4(m: u64, out: &mut Buffer(u8, m.to_nat()), xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → Option<u64> {
     let mut i: u64 := 0;
     let mut o: u64 := 0;
     let mut good := true;
     while i < n {
-        let next := part(m.toNat(), &mut out, xs, n, i, o, m, fits, by omega, Refl());
+        let next := part(m.to_nat(), &mut out, xs, n, i, o, m, fits, by omega, Refl());
         o := next.o;
         good := good && next.good && i < next.i;
         // Each part moves on. This test says so.
@@ -115,8 +115,8 @@ fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.to
 }
 
 // C can't receive an answer besides a buffer, so this one gives back only the bytes.
-fn lz4_into(to, xs: List<u8>, m, n: u64, room: m.toNat() <= to.len(), fits: n.toNat() <= xs.len()) → List<u8> {
-    let mut out: Buffer(u8, m.toNat()) := Buffer::mk(to, room);
+fn lz4_into(to, xs: List<u8>, m, n: u64, room: m.to_nat() <= to.len(), fits: n.to_nat() <= xs.len()) → List<u8> {
+    let mut out: Buffer(u8, m.to_nat()) := Buffer::mk(to, room);
     let _ := lz4(m, &mut out, xs, n, fits);
     out.items
 }

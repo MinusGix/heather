@@ -6,7 +6,7 @@ import std::data::list::list;
 fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 0xedb88320 } }
 
 fn crc_entry(k: ℕ) → u32 {
-    let mut c := BitVec::ofNat(k);
+    let mut c := BitVec::of_nat(k);
     for _ in 8 {
         c := crc_step(c);
     }

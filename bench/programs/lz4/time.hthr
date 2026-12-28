@@ -23,6 +23,6 @@ import std::word;
 
 fn lz4::native → native::native::Native(lz4) { by read }
 
-theorem lz4_time: lz4::native.time_le(Native::operations, λ m out xs n _ => 8 * m.toNat() + 29 * n.toNat() + 1) {
+theorem lz4_time: lz4::native.time_le(Native::operations, λ m out xs n _ => 8 * m.to_nat() + 29 * n.to_nat() + 1) {
     lz4::native.time_counted(Refl())
 }

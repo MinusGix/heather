@@ -12,7 +12,7 @@ fn copy_rest(
     small: Fits<u64>(k),
 ) → Unit {
     let mut i := i;
-    while i.toNat() < xs.len() && j.toNat() <= ys.len() {
+    while i.to_nat() < xs.len() && j.to_nat() <= ys.len() {
         out[i + j] := xs[i];
         i := i + 1;
     }
@@ -22,7 +22,7 @@ fn merge(to, xs, ys: List<u32>, room: xs.len() + ys.len() <= to.len(), small: Fi
     let mut out := Buffer::mk(to, room);
     let mut i: u64 := 0;
     let mut j: u64 := 0;
-    while i.toNat() < xs.len() && j.toNat() < ys.len() {
+    while i.to_nat() < xs.len() && j.to_nat() < ys.len() {
         if xs[i] <= ys[j] {
             out[i + j] := xs[i];
             i := i + 1;

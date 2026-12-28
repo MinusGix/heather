@@ -12,7 +12,7 @@ fn pass(
     places: &mut Buffer(u32, 256),
     shift: u32,
     m: u32,
-    fits: m.toNat() <= n,
+    fits: m.to_nat() <= n,
 ) → Unit {
     for b in 256 {
         places[b] := 0;
@@ -41,16 +41,16 @@ fn pass(
 fn radix_sort(
     xs, other, counts: List<u32>,
     n: u32,
-    fits: n.toNat() <= xs.len(),
-    room: n.toNat() <= other.len(),
+    fits: n.to_nat() <= xs.len(),
+    room: n.to_nat() <= other.len(),
     bytes: 256 <= counts.len(),
 ) → List<u32> {
-    let mut a: Buffer(u32, n.toNat()) := Buffer::mk(xs, fits);
-    let mut b: Buffer(u32, n.toNat()) := Buffer::mk(other, room);
+    let mut a: Buffer(u32, n.to_nat()) := Buffer::mk(xs, fits);
+    let mut b: Buffer(u32, n.to_nat()) := Buffer::mk(other, room);
     let mut places := Buffer::mk(counts, bytes);
-    pass(n.toNat(), &mut b, a, &mut places, 0, n, by omega);
-    pass(n.toNat(), &mut a, b, &mut places, 8, n, by omega);
-    pass(n.toNat(), &mut b, a, &mut places, 16, n, by omega);
-    pass(n.toNat(), &mut a, b, &mut places, 24, n, by omega);
+    pass(n.to_nat(), &mut b, a, &mut places, 0, n, by omega);
+    pass(n.to_nat(), &mut a, b, &mut places, 8, n, by omega);
+    pass(n.to_nat(), &mut b, a, &mut places, 16, n, by omega);
+    pass(n.to_nat(), &mut a, b, &mut places, 24, n, by omega);
     a.items
 }

@@ -4,15 +4,15 @@ import std::text::find_word;
 fn find_word(
     word, xs: List<u8>,
     m, n: u64,
-    some: 0 < m.toNat(),
-    all: m.toNat() <= word.len(),
-    fits: n.toNat() <= xs.len(),
+    some: 0 < m.to_nat(),
+    all: m.to_nat() <= word.len(),
+    fits: n.to_nat() <= xs.len(),
 ) → u64 {
     std::text::find_word::find_word(word, xs, m, n, 0, some, all, fits)
 }
 
 theorem finds(
-    word, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len(),
-): FirstPlace(word, xs, m.toNat(), n.toNat(), 0, find_word(word, xs, m, n, some, all, fits).toNat()) {
+    word, xs: List<u8>, m, n: u64, some: 0 < m.to_nat(), all: m.to_nat() <= word.len(), fits: n.to_nat() <= xs.len(),
+): FirstPlace(word, xs, m.to_nat(), n.to_nat(), 0, find_word(word, xs, m, n, some, all, fits).to_nat()) {
     find_word_finds(word, xs, m, n, 0, some, all, fits)
 }

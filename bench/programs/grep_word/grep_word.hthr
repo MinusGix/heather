@@ -6,14 +6,14 @@ fn cat → Pattern { Pattern::of("\\bcat\\b").utf8() }
 
 // The search looks for two letters of a match at 64 places in a round. Where they are, two automata look at the letters around
 // them. The compiler chooses the letters from the pattern, and makes the tables.
-fn grep_word(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { cat.count_near(Refl(), xs, n, fits) }
+fn grep_word(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → u64 { cat.count_near(Refl(), xs, n, fits) }
 
 // The lines are those with the pattern in them, and no other: `Pattern::grep_iff`.
-theorem grep_word_is(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()):
-    grep_word(xs, n, fits).toNat() = cat.grep(xs.take(n.toNat())).len()
+theorem grep_word_is(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()):
+    grep_word(xs, n, fits).to_nat() = cat.grep(xs.take(n.to_nat())).len()
 {
     cat.count_near_is(Refl(), xs, n, fits)
 }
 
 // It looks for the `c` and the `a` beside it, and then no letter before them has to be read but one.
-theorem looks_for_ca: cat.plan().cut = 0 ∧ cat.marks().gap.toNat() = 1 { ⟨Refl(), Refl()⟩ }
+theorem looks_for_ca: cat.plan().cut = 0 ∧ cat.marks().gap.to_nat() = 1 { ⟨Refl(), Refl()⟩ }
