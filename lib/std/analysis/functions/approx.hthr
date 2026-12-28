@@ -104,7 +104,7 @@ namespace Approx {
     }
 
     inst fn neg({ x: CReal }, inst wx: Approx(x)) → Approx(-x) {
-        of_real(real_neg(wx.real()), CReal::field.trans(by linarith(same(wx)), CReal::neg_eq(_)))
+        of_real(-wx.real(), by linarith(same(wx)))
     }
 
     inst fn mul({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y)) → Approx(x * y) {
@@ -256,7 +256,7 @@ namespace Approx {
             0 => λ q => Rounded::of_digits(exp_series_at(q).digits(p)),
             j + 1 with (half) => λ q => {
                 let root := half(q * Rat::inv_pow2(1));
-                root.mul(root).of_same(CReal::field.trans(CReal::field.symm(exp::add(_, _)), exp::congr(CReal::of_rat::twice_half(q))))
+                root.mul(root).of_same(CReal::field.trans(CReal::field.symm(exp::add(CReal::of_rat(q * Rat::inv_pow2(1)), _)), exp::congr(CReal::of_rat::twice_half(q))))
             },
         }
     }

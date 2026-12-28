@@ -244,7 +244,7 @@ theorem CReal::times_large(
     { x: CReal }, { m: ℕ },
     h: CReal::of_rat(Rat::inv_pow2(m)) <= x,
 ): 32 <= x * CReal::field.of_nat(pow(2, 5 + m)) {
-    Bound::large_product(h, by positivity, CReal::two_pow(m), CReal::field.trans(of_nat_pow_two(5 + m), by ring))
+    Bound::large_product<CReal>(h, by positivity, CReal::two_pow(m), CReal::field.trans(of_nat_pow_two<CReal>(5 + m), by ring))
 }
 
 theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - CReal::of_rat(q)| <= 1, large: 32 <= y):
@@ -263,7 +263,7 @@ theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - CReal::of_rat(q)| 
         Order::le_congr(CReal::of_rat::le(Rat::ceil_le_add_one(q)), CReal::of_rat::of_nat(_), K.trans(CReal::of_rat::add(_, _), K.add_congr(K.refl(_), CReal::of_rat::one)))
     };
     rw(-whole);
-    near_power_of_two(by omega, Rat::abs_near(by linarith(large, K.zero_lt_one), h), K.le_refl(1), large, above, close)
+    near_power_of_two<CReal>(by omega, Rat::abs_near(by linarith(large, K.zero_lt_one), h), K.le_refl(1), large, above, close)
 }
 
 fn Approx::Scale::of(
@@ -298,7 +298,7 @@ theorem Bound::scaled<K: OrderedField>(
 }
 
 theorem CReal::pow_two(n: ℕ): CReal::field.of_nat(pow(2, n)) * CReal::of_rat(Rat::inv_pow2(n)) ≈ 1 {
-    CReal::field.trans(CReal::field.mul_congr(of_nat_pow_two(n), CReal::field.refl(_)), CReal::two_pow(n))
+    CReal::field.trans(CReal::field.mul_congr(of_nat_pow_two<CReal>(n), CReal::field.refl(_)), CReal::two_pow(n))
 }
 
 theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, half: 2 * e ≈ 1):
@@ -339,7 +339,7 @@ fn Approx::log_scaled({ x: CReal }, h: 0 < x, way: Approx(x), s: Approx::Scale(x
     let z := log::near_one(mul(wx = way, wy = rational(q = s.factor())), near);
     let twos :=
         add(wx = mul(wx = numeral(n = s.down), wy = log::two), wy = neg(wx = mul(wx = numeral(n = s.up), wy = log::two)));
-    add(wx = z, wy = twos).of_same(log_of_scaled(h, near.pos, same))
+    add(wx = z, wy = twos).of_same(log_of_scaled<CReal>(h, near.pos, same))
 }
 
 inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) {

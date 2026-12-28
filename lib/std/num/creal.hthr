@@ -1,4 +1,8 @@
-import self::creal_lipschitz;
+export import self::creal_lipschitz;
+export import std::num::rat;
+export import std::algebra::field;
+import std::algebra::field::laws;
+import std::num::nat::{ sub };
 import std::core::relation::laws;
 
 // Use the regular rational sequences of the Lipschitz library. The two
@@ -1198,31 +1202,211 @@ theorem cproduct_cancel_pair(
     csame_trans(r.value, a.value, x, cmul_assoc(x, y, z, p, q, r, a), csame_trans(a.value, b.value, x, cproduct_respects(x, x, q.value, cone(), a, b, csame_refl(x), h), cmul_one(x, b)))
 }
 
-// What two steps of `calc` give together.
-inst fn creal_same_same() → RelTransitive<CReal>(RealSame) { RelTransitive::mk(csame_trans) }
+fn CReal::of_nat(n: ℕ) → CReal { CReal::of_rat(Rat::of_nat(n)) }
 
-inst fn creal_same_back() → Symmetric<CReal>(RealSame) { Symmetric::mk(csame_sym) }
-
-inst fn creal_same_le() → Trans<CReal>(RealSame, CReal::Le, CReal::Le) {
-    Trans::mk(λ x y z h g => cle_respects(y, x, z, z, csame_sym(x, y, h), csame_refl(z), g))
+theorem CReal::of_nat_succ(n: ℕ): RealSame(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone())) {
+    csame_of_terms(CReal::of_nat(Succ(n)), cadd(CReal::of_nat(n), cone()), λ i => Rat::of_nat_succ(n))
 }
 
-inst fn creal_le_same() → Trans<CReal>(CReal::Le, RealSame, CReal::Le) {
-    Trans::mk(λ x y z h g => cle_respects(x, x, y, z, csame_refl(x), g, h))
+// From some place on, the approximations of `x * y` are above `1 / (j + 1)` and
+// those of `x` between `0` and a fixed number. So those of `y` keep a distance from `0`.
+theorem CReal::pos_of_mul_pos(
+    { x, y: CReal },
+    hx: CReal::Lt(czero(), x),
+    h: CReal::Lt(czero(), cmul(x, y)),
+): CReal::Lt(czero(), y) {
+    let p := cmul_data(x, y);
+    have ⟨l, bound_l⟩ := (⟨Rat::abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, real_bound(x) = Succ(l));
+    cgap(czero(), y, l * Succ(h.k) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
+        have ⟨n, at_i⟩ := (⟨sub(i, p.shift + 1), by omega⟩: ∃ n: ℕ, Succ(n) + p.shift = i);
+        have below: x.at(i) <= Rat::of_nat(Succ(l)) := {
+            rw(-bound_l);
+            Rat::field.le_trans(Rat::le_abs(x.at(i)), sample_bound(x, i))
+        };
+        have product: p.value.at(n) ≈ x.at(i) * y.at(i) := { rw(-at_i); p.law(n) };
+        have high: Rat::inv_succ(h.k) <= x.at(i) * y.at(i) :=
+            by linarith(product, cpositive_sample(p.value, h, n, by omega));
+        have low: 0 < x.at(i) := clt_sample(czero(), x, hx, i, by omega);
+        have hres: Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i) :=
+            Rat::le_of_mul_le_bounded(x.at(i), y.at(i), h.k, l, low, below, high);
+        (by linarith(hres): 0 + Rat::inv_succ(l * Succ(h.k) + h.k) <= y.at(i))
+    })
 }
 
-inst fn creal_same_lt() → Trans<CReal>(RealSame, CReal::Lt, CReal::Lt) {
-    Trans::mk(λ x y z h g => clt_respects(y, x, z, z, csame_sym(x, y, h), csame_refl(z), g))
+// Keep `add`, `mul`, and `inv` behind an opaque barrier so the small reference
+// kernel never unfolds nested `cadd`/`cmul`/`cmul_bound`/`Rat::abs_ceil`/`.width()`
+// approximations when comparing equivalent field expressions across superclass
+// projections (e.g. `OrderedField` vs `OrderedRing` or `RingExpr::value`).
+// Relations (`≈`, `<`, `<=`, `#`), constants (`0`, `1`, `of_nat`), and negation
+// stay transparent so no relation bridge lemmas are needed.
+struct CReal::Ops {
+    add: CReal → CReal → CReal,
+    mul: CReal → CReal → CReal,
+    inv: (x: CReal) → CReal::Apart(x, czero()) → CReal,
+    add_eq: ∀ x, y: CReal, RealSame(add(x, y), cadd(x, y)),
+    mul_eq: ∀ x, y: CReal, RealSame(mul(x, y), cmul(x, y)),
+    inv_eq: ∀ x: CReal, ∀ h: CReal::Apart(x, czero()), RealSame(inv(x, h), cinv(x, h)),
 }
 
-inst fn creal_lt_same() → Trans<CReal>(CReal::Lt, RealSame, CReal::Lt) {
-    Trans::mk(λ x y z h g => clt_respects(x, x, y, z, csame_refl(x), g, h))
+theorem CReal::ops: CReal::Ops {
+    CReal::Ops {
+        add: cadd,
+        mul: cmul,
+        inv: cinv,
+        add_eq: λ x y => csame_refl(cadd(x, y)),
+        mul_eq: λ x y => csame_refl(cmul(x, y)),
+        inv_eq: λ x h => csame_refl(cinv(x, h)),
+    }
 }
 
-inst fn creal_le_le() → RelTransitive<CReal>(CReal::Le) { RelTransitive::mk(cle_trans) }
+theorem CReal::mul_apart_left(
+    { x, y: CReal },
+    h: CReal::Apart(CReal::ops.mul(x, y), czero()),
+): CReal::Apart(x, czero()) {
+    let O := CReal::ops;
+    let laws: FieldLaws<CReal> := FieldLaws {
+        same: RealSame,
+        lt: CReal::Lt,
+        zero: czero(),
+        one: cone(),
+        add: O.add,
+        neg: real_neg,
+        mul: O.mul,
+        inv: O.inv,
+        refl: csame_refl,
+        symm: λ a b p => csame_sym(a, b, p),
+        trans: λ a b c p q => csame_trans(a, b, c, p, q),
+        add_congr: λ a a2 b b2 p q => csame_trans(_, _, _, O.add_eq(a, b), csame_trans(_, _, _, cadd_respects(a, a2, b, b2, p, q), csame_sym(_, _, O.add_eq(a2, b2)))),
+        add_assoc: λ a b c => csame_trans(_, _, _, O.add_eq(O.add(a, b), c), csame_trans(_, _, _, cadd_respects(_, _, _, _, O.add_eq(a, b), csame_refl(c)), csame_trans(_, _, _, cadd_assoc(a, b, c), csame_trans(_, _, _, cadd_respects(_, _, _, _, csame_refl(a), csame_sym(_, _, O.add_eq(b, c))), csame_sym(_, _, O.add_eq(a, O.add(b, c))))))),
+        add_comm: λ a b => csame_trans(_, _, _, O.add_eq(a, b), csame_trans(_, _, _, cadd_comm(a, b), csame_sym(_, _, O.add_eq(b, a)))),
+        zero_add: λ a => csame_trans(_, _, _, O.add_eq(czero(), a), czero_add(a)),
+        add_neg: λ a => csame_trans(_, _, _, O.add_eq(a, real_neg(a)), cadd_neg(a)),
+        mul_congr: λ a a2 b b2 p q => csame_trans(_, _, _, O.mul_eq(a, b), csame_trans(_, _, _, cmul_respects(a, a2, b, b2, p, q), csame_sym(_, _, O.mul_eq(a2, b2)))),
+        mul_assoc: λ a b c => csame_trans(_, _, _, O.mul_eq(O.mul(a, b), c), csame_trans(_, _, _, cmul_respects(_, _, _, _, O.mul_eq(a, b), csame_refl(c)), csame_trans(_, _, _, cmul_assoc(a, b, c, cmul_data(a, b), cmul_data(b, c), cmul_data(cmul(a, b), c), cmul_data(a, cmul(b, c))), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(a), csame_sym(_, _, O.mul_eq(b, c))), csame_sym(_, _, O.mul_eq(a, O.mul(b, c))))))),
+        mul_comm: λ a b => csame_trans(_, _, _, O.mul_eq(a, b), csame_trans(_, _, _, cmul_comm(a, b, cmul_data(a, b), cmul_data(b, a)), csame_sym(_, _, O.mul_eq(b, a)))),
+        one_mul: λ a => csame_trans(_, _, _, O.mul_eq(cone(), a), cone_mul(a, cmul_data(cone(), a))),
+        zero_mul: λ a => csame_trans(_, _, _, O.mul_eq(czero(), a), czero_mul(a, cmul_data(czero(), a))),
+        mul_add: λ a b c => csame_trans(_, _, _, O.mul_eq(a, O.add(b, c)), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(a), O.add_eq(b, c)), csame_trans(_, _, _, cmul_add_distr(a, b, c, cmul_data(a, b), cmul_data(a, c), cmul_data(a, cadd(b, c))), csame_trans(_, _, _, cadd_respects(_, _, _, _, csame_sym(_, _, O.mul_eq(a, b)), csame_sym(_, _, O.mul_eq(a, c))), csame_sym(_, _, O.add_eq(O.mul(a, b), O.mul(a, c))))))),
+        mul_inv: λ a p => csame_trans(_, _, _, O.mul_eq(a, O.inv(a, p)), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(a), O.inv_eq(a, p)), cmul_inv_gap(a, caway_of_apart(a, p), cmul_data(a, cinv(a, p))))),
+        lt_congr: λ a a2 b b2 p ha hb => clt_respects(a, a2, b, b2, ha, hb, p),
+        lt_irrefl: clt_irrefl,
+        lt_trans: λ a b c p q => clt_trans(a, b, c, p, q),
+        lt_split: λ a b p c => point_cotrans(a, b, c, p),
+        same_of_not_lt: λ a b p q => cle_antisymm(a, b, q, p),
+        zero_lt_one: czero_lt_one,
+        add_lt: λ a b p c => clt_respects(_, _, _, _, csame_sym(_, _, O.add_eq(a, c)), csame_sym(_, _, O.add_eq(b, c)), cadd_lt_mono_r(a, b, c, p)),
+        mul_pos: λ a b ha hb => clt_respects(_, _, _, _, csame_refl(czero()), csame_sym(_, _, O.mul_eq(a, b)), cmul_pos(a, b, cmul_data(a, b), ha, hb)),
+        pos_of_mul_pos: λ a b ha p => CReal::pos_of_mul_pos(ha, clt_respects(_, _, _, _, csame_refl(czero()), O.mul_eq(a, b), p)),
+    };
+    let R := FieldLaws::ordered_ring::<CReal, laws>;
+    let u := O.mul(y, O.inv(O.mul(x, y), h));
+    have prod_one: RealSame(O.mul(x, u), cone()) :=
+        R.trans(R.symm(R.mul_assoc(x, y, O.inv(O.mul(x, y), h))), laws.mul_inv(O.mul(x, y), h));
+    OrderedRing::apart_of_unit::<CReal, R>(prod_one)
+}
 
-inst fn creal_lt_lt() → RelTransitive<CReal>(CReal::Lt) { RelTransitive::mk(clt_trans) }
+inst fn CReal::field → OrderedField<CReal> {
+    let O := CReal::ops;
+    OrderedField {
+        zero: czero(),
+        one: cone(),
+        add: O.add,
+        neg: real_neg,
+        mul: O.mul,
+        same: RealSame,
+        lt: CReal::Lt,
+        le: CReal::Le,
+        apart: CReal::Apart,
+        inv: O.inv,
+        refl: csame_refl,
+        symm: λ x y h => csame_sym(x, y, h),
+        trans: λ x y z h g => csame_trans(x, y, z, h, g),
+        of_nat: CReal::of_nat,
+        of_nat_zero: csame_refl(czero()),
+        of_nat_succ: λ n => csame_trans(_, _, _, CReal::of_nat_succ(n), csame_sym(_, _, O.add_eq(CReal::of_nat(n), cone()))),
+        add_congr: λ x x2 y y2 h g => csame_trans(_, _, _, O.add_eq(x, y), csame_trans(_, _, _, cadd_respects(x, x2, y, y2, h, g), csame_sym(_, _, O.add_eq(x2, y2)))),
+        add_assoc: λ x y z => csame_trans(_, _, _, O.add_eq(O.add(x, y), z), csame_trans(_, _, _, cadd_respects(_, _, _, _, O.add_eq(x, y), csame_refl(z)), csame_trans(_, _, _, cadd_assoc(x, y, z), csame_trans(_, _, _, cadd_respects(_, _, _, _, csame_refl(x), csame_sym(_, _, O.add_eq(y, z))), csame_sym(_, _, O.add_eq(x, O.add(y, z))))))),
+        add_comm: λ x y => csame_trans(_, _, _, O.add_eq(x, y), csame_trans(_, _, _, cadd_comm(x, y), csame_sym(_, _, O.add_eq(y, x)))),
+        zero_add: λ x => csame_trans(_, _, _, O.add_eq(czero(), x), czero_add(x)),
+        mul_congr: λ x x2 y y2 h g => csame_trans(_, _, _, O.mul_eq(x, y), csame_trans(_, _, _, cmul_respects(x, x2, y, y2, h, g), csame_sym(_, _, O.mul_eq(x2, y2)))),
+        mul_assoc: λ x y z => csame_trans(_, _, _, O.mul_eq(O.mul(x, y), z), csame_trans(_, _, _, cmul_respects(_, _, _, _, O.mul_eq(x, y), csame_refl(z)), csame_trans(_, _, _, cmul_assoc(x, y, z, cmul_data(x, y), cmul_data(y, z), cmul_data(cmul(x, y), z), cmul_data(x, cmul(y, z))), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(x), csame_sym(_, _, O.mul_eq(y, z))), csame_sym(_, _, O.mul_eq(x, O.mul(y, z))))))),
+        one_mul: λ x => csame_trans(_, _, _, O.mul_eq(cone(), x), cone_mul(x, cmul_data(cone(), x))),
+        mul_one: λ x => csame_trans(_, _, _, O.mul_eq(x, cone()), cmul_one(x, cmul_data(x, cone()))),
+        zero_mul: λ x => csame_trans(_, _, _, O.mul_eq(czero(), x), czero_mul(x, cmul_data(czero(), x))),
+        mul_zero: λ x => csame_trans(_, _, _, O.mul_eq(x, czero()), cmul_zero(x, cmul_data(x, czero()))),
+        add_mul: λ x y z => csame_trans(_, _, _, O.mul_eq(O.add(x, y), z), csame_trans(_, _, _, cmul_respects(_, _, _, _, O.add_eq(x, y), csame_refl(z)), csame_trans(_, _, _, cadd_mul_distr(x, y, z, cmul_data(x, z), cmul_data(y, z), cmul_data(cadd(x, y), z)), csame_trans(_, _, _, cadd_respects(_, _, _, _, csame_sym(_, _, O.mul_eq(x, z)), csame_sym(_, _, O.mul_eq(y, z))), csame_sym(_, _, O.add_eq(O.mul(x, z), O.mul(y, z))))))),
+        mul_add: λ x y z => csame_trans(_, _, _, O.mul_eq(x, O.add(y, z)), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(x), O.add_eq(y, z)), csame_trans(_, _, _, cmul_add_distr(x, y, z, cmul_data(x, y), cmul_data(x, z), cmul_data(x, cadd(y, z))), csame_trans(_, _, _, cadd_respects(_, _, _, _, csame_sym(_, _, O.mul_eq(x, y)), csame_sym(_, _, O.mul_eq(x, z))), csame_sym(_, _, O.add_eq(O.mul(x, y), O.mul(x, z))))))),
+        add_neg: λ x => csame_trans(_, _, _, O.add_eq(x, real_neg(x)), cadd_neg(x)),
+        mul_comm: λ x y => csame_trans(_, _, _, O.mul_eq(x, y), csame_trans(_, _, _, cmul_comm(x, y, cmul_data(x, y), cmul_data(y, x)), csame_sym(_, _, O.mul_eq(y, x)))),
+        lt_congr: λ x x2 y y2 h hx hy => clt_respects(x, x2, y, y2, hx, hy, h),
+        lt_irrefl: clt_irrefl,
+        lt_trans: λ x y z h g => clt_trans(x, y, z, h, g),
+        lt_split: λ x y h z => point_cotrans(x, y, z, h),
+        le_of_not_lt: λ x y h => h,
+        not_lt_of_le: λ x y h => h,
+        le_refl: cle_refl,
+        le_trans: λ x y z h g => cle_trans(x, y, z, h, g),
+        le_of_same: λ x y h => h.left,
+        le_antisymm: λ x y h g => cle_antisymm(x, y, h, g),
+        zero_lt_one: czero_lt_one,
+        add_lt: λ x y h z => clt_respects(_, _, _, _, csame_sym(_, _, O.add_eq(x, z)), csame_sym(_, _, O.add_eq(y, z)), cadd_lt_mono_r(x, y, z, h)),
+        mul_pos: λ x y hx hy => clt_respects(_, _, _, _, csame_refl(czero()), csame_sym(_, _, O.mul_eq(x, y)), cmul_pos(x, y, cmul_data(x, y), hx, hy)),
+        pos_of_mul_pos: λ x y hx h => CReal::pos_of_mul_pos(hx, clt_respects(_, _, _, _, csame_refl(czero()), O.mul_eq(x, y), h)),
+        apart_irrefl: capart_irrefl,
+        apart_symm: λ x y h => capart_sym(x, y, h),
+        apart_cotrans: λ x y h z => match h {
+            Inl(xy) => match point_cotrans(x, y, z, xy) {
+                Inl(xz) => Inl(Inl(xz)),
+                Inr(zy) => Inr(Inl(zy)),
+            },
+            Inr(yx) => match point_cotrans(y, x, z, yx) {
+                Inl(yz) => Inr(Inr(yz)),
+                Inr(zx) => Inl(Inr(zx)),
+            },
+        },
+        apart_congr: λ x x2 y y2 h hx hy => capart_respects(x, x2, y, y2, hx, hy, h),
+        tight: λ x y h => csame_of_not_apart(x, y, h),
+        mul_inv: λ x h => csame_trans(_, _, _, O.mul_eq(x, O.inv(x, h)), csame_trans(_, _, _, cmul_respects(_, _, _, _, csame_refl(x), O.inv_eq(x, h)), cmul_inv_gap(x, caway_of_apart(x, h), cmul_data(x, cinv(x, h))))),
+        one_apart_zero: Inr(czero_lt_one),
+        mul_apart_left: λ x y h => CReal::mul_apart_left(h),
+        apart_of_lt: λ x y h => Inl(h),
+        lt_of_apart: λ x y h => h,
+    }
+}
 
-inst fn creal_le_lt() → Trans<CReal>(CReal::Le, CReal::Lt, CReal::Lt) { Trans::mk(point_le_lt) }
+theorem CReal::add_eq(x, y: CReal): x + y ≈ cadd(x, y) { CReal::ops.add_eq(x, y) }
 
-inst fn creal_lt_le() → Trans<CReal>(CReal::Lt, CReal::Le, CReal::Lt) { Trans::mk(point_lt_le) }
+theorem CReal::mul_eq(x, y: CReal): x * y ≈ cmul(x, y) { CReal::ops.mul_eq(x, y) }
+
+// The rational numbers inside the real ones: the same sums, products and order.
+namespace CReal::of_rat {
+    theorem congr({ p, q: Rat }, h: p ≈ q): CReal::of_rat(p) ≈ CReal::of_rat(q) { of_rat_respects(p, q, h) }
+
+    theorem lt({ p, q: Rat }, h: p < q): CReal::of_rat(p) < CReal::of_rat(q) { of_rat_lt(p, q, h) }
+
+    theorem le({ p, q: Rat }, h: p <= q): CReal::of_rat(p) <= CReal::of_rat(q) { of_rat_le(p, q, h) }
+
+    theorem lt_of_lt({ p, q: Rat }, h: CReal::of_rat(p) < CReal::of_rat(q)): p < q { lt_of_of_rat_lt(p, q, h) }
+
+    theorem le_of_le({ p, q: Rat }, h: CReal::of_rat(p) <= CReal::of_rat(q)): p <= q { le_of_of_rat_le(p, q, h) }
+
+    theorem add(p, q: Rat): CReal::of_rat(p + q) ≈ CReal::of_rat(p) + CReal::of_rat(q) {
+        csame_trans(_, _, _, of_rat_add(p, q), csame_sym(_, _, CReal::ops.add_eq(_, _)))
+    }
+
+    theorem mul(p, q: Rat): CReal::of_rat(p * q) ≈ CReal::of_rat(p) * CReal::of_rat(q) {
+        csame_trans(_, _, _, of_rat_mul(p, q), csame_sym(_, _, CReal::ops.mul_eq(_, _)))
+    }
+
+    theorem neg(p: Rat): CReal::of_rat(-p) ≈ -CReal::of_rat(p) { of_rat_neg(p) }
+
+    theorem sub(p, q: Rat): CReal::of_rat(p - q) ≈ CReal::of_rat(p) - CReal::of_rat(q) {
+        csame_trans(_, _, _, of_rat_sub(p, q), csame_sym(_, _, CReal::ops.add_eq(_, _)))
+    }
+
+    theorem of_nat(n: ℕ): CReal::of_rat(Rat::of_nat(n)) ≈ CReal::field.of_nat(n) { CReal::field.refl(_) }
+
+    theorem zero: CReal::of_rat(0) ≈ 0 { CReal::field.refl(0) }
+
+    theorem one: CReal::of_rat(1) ≈ 1 { CReal::field.refl(1) }
+}

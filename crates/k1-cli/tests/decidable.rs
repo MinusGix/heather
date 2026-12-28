@@ -5,7 +5,7 @@ use programs::check;
 const IMPORTS: &str = "import std::std;\n\
     import std::algebra::order;\n\
     import std::finite::compare;\n\
-    import std::num::creal::field;\n\
+    import std::num::creal;\n\
     fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }\n";
 
 #[test]
