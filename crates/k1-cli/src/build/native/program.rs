@@ -92,8 +92,6 @@ impl Shape {
     fn first(&self, page: &str, out_page: &str, name: &str, args: &str) -> String {
         [(self.reads(), page), (self.paged, out_page), (self.tells(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
     }
-    /// The same if `words` are all that it was started with.
-    fn first_of(&self, page: &str, out_page: &str, words: &str) -> String { self.first(page, out_page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
 
     /// The type of what comes back from `main`.
     fn result(&self) -> String {
@@ -354,7 +352,8 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
         if all.is_empty() { if of == main.path { asked(of, &main.signature) } else { of.to_owned() } } else { format!("{of}({})", all.trim_end_matches(", ")) }
     };
     let wrapped = shape.is_wrapped();
-    let started = |page: &str, out_page: &str, words: &str| if wrapped { call("started", shape.first_of(page, out_page, words)) } else { call(&main.path, String::new()) };
+    let started_with = |page: &str, out_page: &str, name: &str, args: &str| if wrapped { call("started", shape.first(page, out_page, name, args)) } else { call(&main.path, String::new()) };
+    let started = |page: &str, out_page: &str, words: &str| started_with(page, out_page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})"));
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     // What the routine gets: the pages, and where its words are.
     let two = shape.behind() > 0;
@@ -381,7 +380,15 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let mut step = |now: String, why: String| steps.push((now, why));
     let at = |x: &str, now: String, is: &str| format!("{whole}.gives_at(λ({x}) => {now}, {is}, _)");
     let behind = if two { "Native::out_page(m.second)" } else { "m.xs" };
-    if shape.asks_words() { step(started("m.xs", behind, &here), "_".into()) }
+    let raw_args = format!("arguments({from}, m.stack)");
+    let first_here = format!("Arguments::first({here})");
+    let rest_here = format!("Arguments::rest({here})");
+    if shape.tells() {
+        step(started_with("m.xs", behind, &first_here, &raw_args), at("name: List<u8>", started_with("m.xs", behind, "name", &raw_args), &format!("Arguments::first_words({from}, m.stack).symm")));
+    }
+    if shape.args.is_some() {
+        step(started_with("m.xs", behind, &first_here, &rest_here), at("args: List<List<u8>>", started_with("m.xs", behind, &first_here, "args"), &format!("Arguments::rest_words({from}, m.stack).symm")));
+    }
     if shape.page() > 0 { step(started(page, if two { behind } else { blank }, &here), at("page: List<u8>", started("page", if two { behind } else { "page" }, &here), "m.zeros")) }
     if two {
         step(started(page, blank, &here), at("page: List<u8>", started(page, "page", &here), "Native::out_page_is(m.second, m.second_long, m.blank)"));
@@ -392,7 +399,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let says = started(page, blank, "words");
     let last = steps.len() - 1;
     let steps: String = steps.iter().enumerate().map(|(i, (now, why))| {
-        let why = match (why.as_str(), i) { ("_", _) => format!("given_{}", i - 1), (_, 0) => why.clone(), _ => why.replace(", _)", &format!(", given_{})", i - 1)) };
+        let why = if i == 0 { why.clone() } else { why.replace(", _)", &format!(", given_{})", i - 1)) };
         format!("            have given_{i}: {whole}.Gives(o, m, {now}, {name}_back) := {why};\n")
     }).collect();
     format!("

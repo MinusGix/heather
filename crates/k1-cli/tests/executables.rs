@@ -246,6 +246,85 @@ fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<T
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
 }
 
+/// Linux allows `execve(path, {NULL}, envp)` (`argc == 0`): no program name and no arguments.
+#[test]
+fn a_program_runs_with_empty_argv_argc_zero() {
+    let at = Place::new("argc_zero");
+    // Reads `args: List<Text>` and writes their count and contents to `out: &mut Output`.
+    at.write("count_args.hthr", r#"import std::std;
+import std::word;
+import std::world::output;
+import std::world::tell;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → u8 {
+    let _ := write_number(&mut out, BitVec::of_nat(args.len()));
+    let _ := out.write(b":");
+    for a in args {
+        let _ := out.write(a);
+        let _ := out.write(b"|");
+    }
+    let _ := out.write(b"\n");
+    BitVec::of_nat(args.len())
+}
+"#);
+    // Returns `Result<u8, Error>` so an `Err` formats the program's name on stderr.
+    at.write("fails_args.hthr", r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>) → Result<u8, Error> {
+    match args {
+        [] => Err(Error { number: 2 }),
+        _ => Ok(BitVec::of_nat(args.len())),
+    }
+}
+"#);
+    at.beside(&["build", "count_args.hthr", "--proof", "count_proof.hthr"]);
+    at.beside(&["check", "count_proof.hthr"]);
+    at.beside(&["build", "fails_args.hthr", "--proof", "fails_proof.hthr"]);
+    at.beside(&["check", "fails_proof.hthr"]);
+
+    // Sanity check with ordinary non-empty `argv`.
+    let out = Command::new(at.0.join("count_args")).args(["a", "bc"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"2:a|bc|\n"[..], &b""[..]));
+    let out = Command::new(at.0.join("fails_args")).arg0("fails_args").output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"fails_args: no such file\n"[..]));
+
+    // Real Linux `execve(bin, {NULL}, envp)` with `argc == 0` (both inherited and empty `envp`).
+    at.write("exec_empty.c", r#"#include <stddef.h>
+#include <unistd.h>
+
+extern char **environ;
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 125;
+    char *const empty_argv[] = { NULL };
+    char *const empty_envp[] = { NULL };
+    execve(argv[1], empty_argv, argc >= 3 ? empty_envp : environ);
+    return 126;
+}
+"#);
+    let cc = Command::new("cc").current_dir(&at.0).args(["-std=c99", "-Wall", "-Wextra", "-Werror", "exec_empty.c", "-o", "exec_empty"]).status().unwrap();
+    assert!(cc.success(), "cc failed: {cc}");
+
+    for clear in [false, true] {
+        let mut run = Command::new(at.0.join("exec_empty"));
+        run.arg(at.0.join("count_args"));
+        if clear { run.arg("clear"); }
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"0:\n"[..], &b""[..]), "count_args clear={clear}");
+
+        let mut run = Command::new(at.0.join("exec_empty"));
+        run.arg(at.0.join("fails_args"));
+        if clear { run.arg("clear"); }
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b": no such file\n"[..]), "fails_args clear={clear}");
+    }
+}
+
 /// An `Err` that `main` returns is a line on the errors, and the status 1.
 #[test]
 fn a_program_says_what_went_wrong() {

@@ -325,7 +325,7 @@ namespace Native {
                             let Q :=
                                 λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
                             have w4_at: w4.rip = bv(search_start(r, res), 64) := at4.rip.trans(done_is_search);
-                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.args.length(), command.words(), Refl(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
                                 let g :=
                                     start.begins(u, searched_same_view(r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w, ready);
                                 have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
@@ -356,7 +356,7 @@ namespace Native {
                     };
                     let Q :=
                         λ (u: View) => Searched(r, v, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
-                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.args.length(), command.words(), Refl(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
                         let g := start.begins(u, found, w, ready);
                         main_walks_from(
                             g.fst,
