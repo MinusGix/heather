@@ -106,12 +106,12 @@ namespace Path {
 }
 
 // Two proofs that one number is below another are the same.
-theorem fin_again({ n: ℕ }, i: Fin(n), p: Lt(i.val, n)): i = Fin(val = i.val, isLt = p) {
-    J(λ (q: Lt(i.val, n), e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p))
+theorem fin_again({ n: ℕ }, i: Fin(n), p: i.val < n): i = Fin(val = i.val, isLt = p) {
+    J(λ (q: i.val < n, e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p))
 }
 
 theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j {
-    J(λ (k: ℕ, e: i.val = k) => (p: Lt(k, n)) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt)
+    J(λ (k: ℕ, e: i.val = k) => (p: k < n) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt)
 }
 
 theorem fin_sound({ n: ℕ }, i, j: Fin(n), h: beq(i, j)): i = j { fin_ext(i, j, nat_sound(i.val, j.val, h)) }

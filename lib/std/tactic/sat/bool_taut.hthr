@@ -28,7 +28,7 @@ fn bool_env(xs: List<Bool>, i: ℕ) → Bool { env_at(xs, false, i) }
 
 fn denote(e: BExpr, xs: List<Bool>) → Bool { eval(e, bool_env(xs)) }
 
-fn set_bit(env: ℕ → Bool, k: ℕ, b: Bool, i: ℕ) → Bool { Bool::select(same(i, k), b, env(i)) }
+fn set_bit(env: ℕ → Bool, k: ℕ, b: Bool, i: ℕ) → Bool { if i = k { b } else { env(i) } }
 
 // Enumerate the low n atoms. Higher indices keep their values from env.
 // Visiting true first makes the diagnostic witness deterministic.

@@ -1236,9 +1236,9 @@ namespace Native {
 
     theorem fits_first(u, n, a, m: ℕ, h: u + (n + a) <= m): u + n <= m { by omega }
 
-    theorem fits_after(u, n, a, m: ℕ, h: u + (n + a) <= m): a <= sub(m, u + n) { by omega }
+    theorem fits_after(u, n, a, m: ℕ, h: u + (n + a) <= m): a <= m - (u + n) { by omega }
 
-    theorem fits_before(u, n, a, m: ℕ, h: u + (n + a) <= m, b: ℕ, g: b <= sub(m, u + n)): u + (n + b) <= m { by omega }
+    theorem fits_before(u, n, a, m: ℕ, h: u + (n + a) <= m, b: ℕ, g: b <= m - (u + n)): u + (n + b) <= m { by omega }
 
     fn step_top(i: WordStep) → ℕ {
         match i {

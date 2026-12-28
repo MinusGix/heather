@@ -39,7 +39,7 @@ namespace Store {
     fn slot_get<V>(slot: Option<ℕ × V>, g: ℕ) → Option<V> {
         match slot {
             None => None,
-            Some(p) => Bool::select(same(p.fst, g), Some(p.snd), None),
+            Some(p) => (if p.fst = g { Some(p.snd) } else { None }),
         }
     }
 

@@ -5,7 +5,6 @@
 // `recipe_runs.hthr` proves once for all of them that a recipe runs and leaves what its steps say. So a new
 // recipe is a list of steps here and one theorem in `recipe_right.hthr`.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::code;
 
 namespace Native::Spread {
@@ -24,7 +23,7 @@ namespace Native::Spread {
     // ## The code
 
     // Where step `i` puts its registers.
-    fn step_base(d, count, i: ℕ) → ℕ { d + mul(i, 2 * count) }
+    fn step_base(d, count, i: ℕ) → ℕ { d + i * (2 * count) }
 
     fn input_in(have_: ℕ → Registers, d, count: ℕ, x: Input) → Registers {
         match x {
@@ -54,7 +53,7 @@ namespace Native::Spread {
 
     // The last step has the result.
     fn recipe_place(d, count: ℕ, ts: List<Step>) → Registers {
-        from_(step_base(d, count, std::num::nat::sub(ts.len(), 1)))
+        from_(step_base(d, count, ts.len() - 1))
     }
 
     // ## The recipes
@@ -173,9 +172,9 @@ namespace Native::Spread {
     fn every_other(a: Registers, i: ℕ) → Registers { Registers::mk(register(a, i), 2 * a.step) }
 
     fn shorter_code(from, to: Width, a: Registers, count, d: ℕ) → Cut {
-        let ts := fit_recipe(from, sub(bits(from), bits(to)));
+        let ts := fit_recipe(from, bits(from) - bits(to));
         let r :=
-            cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
+            cut_down(steps(to) - steps(from))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
         Cut::mk(recipe_code(λ _ => a, d, count, ts)(0) ++ r.code, r.at_, r.count, r.next)
     }
 

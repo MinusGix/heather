@@ -466,7 +466,7 @@ namespace Pages({ count: u64 }) {
             Some(r) => s.page_in_row(set, r, h),
         })) := λ o => match o {
             None =>
-                λ none p low => not_true(_, λ yes => clash(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
+                λ none p low => not_true(_, λ yes => impossible_ft(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
             Some(r) => λ some => {
                 have ⟨low, on⟩ := some;
                 have ⟨under, j, small, yes⟩ := above.found(set.to_nat(), r.to_nat(), h, low, on);
@@ -612,7 +612,7 @@ theorem search_used(
             kind_some_is(_, λ none => {
                 have free: live(512 * p + k.to_nat()) = None :=
                     kind_none(live, p, none, _, parts_512(p, k.to_nat(), low).left);
-                clash(by rw(-on, same(k.to_nat(), low), free))
+                impossible_ft(by rw(-on, same(k.to_nat(), low), free))
             })
         },
     }
@@ -840,7 +840,7 @@ theorem low_page({ x, p, n: ℕ }, page: x = p, low: n <= x): n <= p { by omega 
 
 theorem class_is(o: Option<ℕ>, c: ℕ): is_class(o, c) → o = Some(c) {
     match o {
-        None => λ no => match clash(no) {},
+        None => λ no => impossible_ft(no),
         Some(k) => λ yes => by rw(same_sound(k, c, yes)),
     }
 }
@@ -848,7 +848,7 @@ theorem class_is(o: Option<ℕ>, c: ℕ): is_class(o, c) → o = Some(c) {
 theorem none_is(o: Option<ℕ>): o.is_none() → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => match clash(no) {},
+        Some(_) => λ no => impossible_ft(no),
     }
 }
 
@@ -880,7 +880,7 @@ namespace Pages({ count: u64 }) {
         if under: p < count.to_nat() {
             under
         } else {
-            match clash(r.past(set, p, small, by omega, low).symm.trans(yes)) {}
+            impossible_ft(r.past(set, p, small, by omega, low).symm.trans(yes))
         }
     }
 
@@ -969,7 +969,7 @@ theorem place_number(
 theorem is_none_yes(o: Option<u64>): (! o.is_some()) = true → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => match clash(no) {},
+        Some(_) => λ no => impossible_ft(no),
     }
 }
 
@@ -1039,7 +1039,7 @@ namespace Pages({ count: u64 }) {
             None => None,
             Some(j) => Some(512 * p + j),
         })) := λ o => match o {
-            None => λ no _ => match clash(no.trans(page.room)) {},
+            None => λ no _ => impossible_ft(no.trans(page.room)),
             Some(j) => λ _ found => s.place_right(r, c, p, j, h, page, found.left, found.right),
         };
         at(_, room, s.place_in_is(c, p, h, k))

@@ -36,7 +36,7 @@ namespace Elf {
                 [] => None,
                 [b, ..file] => {
                     let x <- upper(file);
-                    Some((mul(x.fst, 256) + b.to_nat(), x.snd))
+                    Some((x.fst * 256 + b.to_nat(), x.snd))
                 },
             },
         }
@@ -217,7 +217,7 @@ namespace Elf {
     fn read_name(names: List<u8>) → Option<List<u8>> {
         match names {
             [] => None,
-            [b, .._] with (rest) => if same(b.to_nat(), 0) {
+            [b, .._] with (rest) => if b.to_nat() = 0 {
                 Some([])
             } else {
                 let name <- rest;
@@ -373,9 +373,9 @@ namespace Elf {
     // The symbols that other files can't use come first, and `info` counts them together with
     // number 0, "none". The others all have different names.
     fn read_table(parts: List<Part>, table: Part) → Option<List<Symbol> × List<Symbol>> {
-        <- check(same(table.row, 24) && same(mod(table.content.len(), 24), 0));
+        <- check(same(table.row, 24) && same(table.content.len() % 24, 0));
         let names <- names_in(parts, table.link);
-        let rows <- read_rows(symbol_widths, div(table.content.len(), 24))(table.content);
+        let rows <- read_rows(symbol_widths, table.content.len() / 24)(table.content);
         let rows <- after_none(symbol_widths, rows);
         let first <- without_none(table.info);
         <- check(leb(first, rows.len()));

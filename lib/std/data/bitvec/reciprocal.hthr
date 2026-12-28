@@ -7,16 +7,16 @@ namespace Reciprocal {
     // A positive factor can be cancelled from both quotient bounds.
     theorem contradiction(a, b: ℕ, h: a <= b, g: b < a): Empty { by omega }
 
-    theorem le_of_mul_le_mul_r(a, b, c: ℕ, positive: 0 < c, h: mul(a, c) <= mul(b, c)): a <= b {
+    theorem le_of_mul_le_mul_r(a, b, c: ℕ, positive: 0 < c, h: a * c <= b * c): a <= b {
         match nat_le_dec(a, b) {
             Inl(p) => p,
             Inr(q) =>
-                false_elim(contradiction(mul(a, c), mul(b, c), h, strict_product(b, a, c, lt_of_not_le(b, a, q), positive))),
+                false_elim(contradiction(a * c, b * c, h, strict_product(b, a, c, lt_of_not_le(b, a, q), positive))),
         }
     }
 
-    theorem parts(x, d, m, k, e: ℕ, whole: e + k = mul(m, d)): mul(mul(x, m), d) = mul(e, x) + mul(x, k) {
-        mul_assoc(x, m, d).trans(cong_fn(mul(x), (whole).symm).trans(mul_add_distr(x, e, k).trans(cong_fn(λ (v: ℕ) => v + mul(x, k), mul_comm(x, e)))))
+    theorem parts(x, d, m, k, e: ℕ, whole: e + k = m * d): (x * m) * d = e * x + x * k {
+        mul_assoc(x, m, d).trans(cong_fn(λ v => x * v, (whole).symm).trans(mul_add_distr(x, e, k).trans(cong_fn(λ (v: ℕ) => v + x * k, mul_comm(x, e)))))
     }
 
     theorem lo(a, b, c, e: ℕ, h: a <= b, p: c = e + b): a <= c { by omega }
@@ -25,51 +25,46 @@ namespace Reciprocal {
 
     theorem positive(e, k: ℕ, h: e < k): 0 < k { by omega }
 
-    theorem lower(x, d, k, t, q, e: ℕ, pos: 0 < d, h: mul(q, d) <= x, p: mul(t, d) = e + mul(x, k)): mul(k, q) <= t {
-        le_of_mul_le_mul_r(mul(k, q), t, d, pos, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => z <= mul(t, d), lo(mul(mul(q, d), k), mul(x, k), mul(t, d), e, mul_le_mono_r(k, mul(q, d), x, h), p), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
+    theorem lower(x, d, k, t, q, e: ℕ, pos: 0 < d, h: q * d <= x, p: t * d = e + x * k): k * q <= t {
+        le_of_mul_le_mul_r(k * q, t, d, pos, J(λ (z: ℕ, a: (q * d) * k = z) => z <= t * d, lo((q * d) * k, x * k, t * d, e, mul_le_mono_r(k, q * d, x, h), p), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => v * d, mul_comm(q, k)))))
     }
 
-    theorem upper(x, d, k, t, q, e: ℕ, h: x < mul(q, d), p: mul(t, d) = e + mul(x, k), close: e < k): t < mul(k, q) {
-        lt_of_mul_lt_mul_r(t, mul(k, q), d, J(λ (z: ℕ, a: mul(mul(q, d), k) = z) => mul(t, d) < z, hi(mul(mul(q, d), k), mul(x, k), mul(t, d), e, k, mul_le_mono_r(k, Succ(x), mul(q, d), h), p, close), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => mul(v, d), mul_comm(q, k)))))
+    theorem upper(x, d, k, t, q, e: ℕ, h: x < q * d, p: t * d = e + x * k, close: e < k): t < k * q {
+        lt_of_mul_lt_mul_r(t, k * q, d, J(λ (z: ℕ, a: (q * d) * k = z) => t * d < z, hi((q * d) * k, x * k, t * d, e, k, mul_le_mono_r(k, Succ(x), q * d, h), p, close), mul_swap(q, d, k).trans(cong_fn(λ (v: ℕ) => v * d, mul_comm(q, k)))))
     }
 
     // The error term e*x is strictly less than k. Thus x*m belongs to the
     // interval [k*q, k*(q+1)) for q = x/d.
-    theorem interval(
-        x, d, k, t, e: ℕ,
-        pos: 0 < d,
-        p: mul(t, d) = e + mul(x, k),
-        close: e < k,
-    ): std::num::nat::div(t, k) = std::num::nat::div(x, d) {
-        le_antisym(std::num::nat::div(t, k), std::num::nat::div(x, d), nat_lower_le(std::num::nat::div(t, k), std::num::nat::div(x, d), div_lt_of_lt_mul(t, k, Succ(std::num::nat::div(x, d)), upper(x, d, k, t, Succ(std::num::nat::div(x, d)), e, block_lt(x, d, pos), p, close))), le_div_of_mul_le(t, k, std::num::nat::div(x, d), positive(e, k, close), lower(x, d, k, t, std::num::nat::div(x, d), e, pos, block_le(x, d), p)))
+    theorem interval(x, d, k, t, e: ℕ, pos: 0 < d, p: t * d = e + x * k, close: e < k): t / k = x / d {
+        le_antisym(t / k, x / d, nat_lower_le(t / k, x / d, div_lt_of_lt_mul(t, k, Succ(x / d), upper(x, d, k, t, Succ(x / d), e, block_lt(x, d, pos), p, close))), le_div_of_mul_le(t, k, x / d, positive(e, k, close), lower(x, d, k, t, x / d, e, pos, block_le(x, d), p)))
     }
 
     theorem by_mul(
         x, d, m, k: ℕ,
         positive: 0 < d,
-        low: k <= mul(m, d),
-        close: mul(sub(mul(m, d), k), x) < k,
-    ): std::num::nat::div(mul(x, m), k) = std::num::nat::div(x, d) {
-        interval(x, d, k, mul(x, m), mul(sub(mul(m, d), k), x), positive, parts(x, d, m, k, sub(mul(m, d), k), sub_add_cancel(k, mul(m, d), low)), close)
+        low: k <= m * d,
+        close: ((m * d) - k) * x < k,
+    ): (x * m) / k = x / d {
+        interval(x, d, k, x * m, ((m * d) - k) * x, positive, parts(x, d, m, k, (m * d) - k, sub_add_cancel(k, m * d, low)), close)
     }
 
     // Use the full product before shifting. Truncating it to n bits first would
     // discard the high digits that encode the quotient.
-    fn shift(x, m, k: ℕ) → ℕ { shr(mul(x, m), k) }
+    fn shift(x, m, k: ℕ) → ℕ { Nat::shr(x * m, k) }
 
-    fn close(x, d, m, k: ℕ) → Sort { mul(sub(mul(m, d), pow(2, k)), x) < pow(2, k) }
+    fn close(x, d, m, k: ℕ) → Sort { ((m * d) - (2 ^ k)) * x < 2 ^ k }
 }
 
 // The reconstruction equation is valid even for a zero divisor. Read it
 // through the modular ring, then cancel the product from both sides.
 theorem word_quotient_parts(
     { n: ℕ }, a, d, q, r: BitVec(n),
-    h: mul(q.to_nat(), d.to_nat()) + r.to_nat() = a.to_nat(),
+    h: q.to_nat() * d.to_nat() + r.to_nat() = a.to_nat(),
 ): r.add(d.mul(q)) = a {
     let x := q.to_nat();
     let y := d.to_nat();
     let z := r.to_nat();
-    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), add_comm(z, mul(y, x)).trans(cong_fn(λ (v: ℕ) => v + z, mul_comm(y, x)).trans(h)))
+    word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), add_comm(z, y * x).trans(cong_fn(λ (v: ℕ) => v + z, mul_comm(y, x)).trans(h)))
 }
 
 namespace BitVec {

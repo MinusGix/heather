@@ -141,9 +141,9 @@ namespace BitString {
 namespace BitString {
     fn low(k: Bits(64)) → ℕ { k.to_nat() % 8 }
 
-    theorem low_small(k: Bits(64)): Lt(low(k), 8) { mod_lt(k.to_nat(), 8, by omega) }
+    theorem low_small(k: Bits(64)): low(k) < 8 { mod_lt(k.to_nat(), 8, by omega) }
 
-    theorem in_word(sz: Size, k: Bits(64)): Lt(inside(sz, k).to_nat(), sz.bytes()) {
+    theorem in_word(sz: Size, k: Bits(64)): inside(sz, k).to_nat() < sz.bytes() {
         le_of_leb(_, _, inside_small(sz, k))
     }
 
@@ -184,7 +184,7 @@ namespace BitString {
         have bits: byte.bit(low(k)) = word.bit(8 * j + low(k)) :=
             Bytewise::byte_bit(m, sz.bits(), n, la, eight_bytes(sz), j, low(k), in_word(sz, k), low_small(k));
         have here: m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, 8 * j + low(k), op))(a) :=
-            Eq::trans(map_eq(λ (x: Bits(8)) => m.write(1, at, x, a), _, _, apply_next(op, byte, low(k)).trans(map_eq(λ b => byte.setBit(low(k), next(op, b)), _, _, bits))), Eq::trans(Bytewise::byte_set(m, sz.bits(), n, la, eight_bytes(sz), le_trans(n, 4096, pow(2, 64), few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, word.bit(8 * j + low(k))), a), map_eq(λ (x: Bits(sz.bits())) => m.write(n, la, x, a), _, _, apply_next(op, word, 8 * j + low(k)))));
+            Eq::trans(map_eq(λ (x: Bits(8)) => m.write(1, at, x, a), _, _, apply_next(op, byte, low(k)).trans(map_eq(λ b => byte.setBit(low(k), next(op, b)), _, _, bits))), Eq::trans(Bytewise::byte_set(m, sz.bits(), n, la, eight_bytes(sz), le_trans(n, 4096, 2 ^ 64, few_bytes(sz), le_of_leb(4096, 2 ^ 64, Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, word.bit(8 * j + low(k))), a), map_eq(λ (x: Bits(sz.bits())) => m.write(n, la, x, a), _, _, apply_next(op, word, 8 * j + low(k)))));
         eq_subst_r(λ (b: Linear) => m.write(1, b, BtOp::apply(m.word(8, 1, b), low(k), op))(a) = m.write(n, la, BtOp::apply(word, place(sz, k), op))(a), further_at(la, sz, k), eq_subst_r(λ (i: ℕ) => m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, i, op))(a), place_split(sz, k), here))
     }
 
@@ -212,14 +212,14 @@ namespace BitString {
     }
 
     // The one address that the access by the byte uses.
-    theorem only(la, d: Linear, j: ℕ, l: Lt(j, 1)): la + d = (la + d) + bv(j, 64) {
+    theorem only(la, d: Linear, j: ℕ, l: j < 1): la + d = (la + d) + bv(j, 64) {
         match j {
             0 => Linear::plus_zero(la + d),
             i + 1 => false_elim(no_index(i, below_pred(i, 0, l))),
         }
     }
 
-    theorem byte_place(sz: Size, k: Bits(64), la: Linear, j: ℕ, l: Lt(j, 1)):
+    theorem byte_place(sz: Size, k: Bits(64), la: Linear, j: ℕ, l: j < 1):
         la + bv(inside(sz, k).to_nat(), 64) = (la + inside(sz, k)) + bv(j, 64)
     {
         Eq::trans(further_at(la, sz, k), only(la, inside(sz, k), j, l))

@@ -12,7 +12,7 @@ fn goal_view(i: ℕ) → EngineHead {
 }
 
 fn test_host() → Host {
-    Host::mk(λ (i: ℕ) => Bool::select(same(i, 0), None, Some(i)), goal_view, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (law: ℕ) => EngineAccepted(law), λ (ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ (ls: List<ℕ>) => EngineAccepted(ls.len()))
+    Host::mk(λ (i: ℕ) => (if i = 0 { None } else { Some(i) }), goal_view, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (law: ℕ) => EngineAccepted(law), λ (ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ (ls: List<ℕ>) => EngineAccepted(ls.len()))
 }
 
 fn defaults() → List<SimpSet> {
@@ -130,7 +130,7 @@ fn render_model() → Bool {
 // An untrusted native response is checked even on the direct path.
 fn native_test(n: ℕ) → Bool {
     let rows := [Row::mk(0, CLe(CPoly::mk([], OfNat(n))))];
-    let run := λ (v: ℕ, words: List<ℕ>) => Bool::select(same(words.len(), 13), CSUnsat(1, 0, 0, []), CSFallback);
+    let run := λ (v: ℕ, words: List<ℕ>) => (if words.len() = 13 { CSUnsat(1, 0, 0, []) } else { CSFallback });
     match cs_try_native(run, 0, rows, 1) {
         None => false,
         Some(p) => true,
@@ -167,7 +167,7 @@ fn diagnose_wrap() → Bool {
 fn resolution_error() → Bool {
     let h := test_host();
     let bad :=
-        h with { resolve = λ (law: ℕ) => Bool::select(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
+        h with { resolve = λ (law: ℕ) => (if law = 18 { EngineRefused(1, []) } else { EngineAccepted(law) }) };
     match bad.simp_check([SimpSet::nat_arith(), SimpSet::list_shape()]) {
         Unresolved(s, l, w) => Bool::and(same(s, 5), same(l, 18)),
         EngineRefused(_, _) => false,

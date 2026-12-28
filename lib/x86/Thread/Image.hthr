@@ -229,7 +229,7 @@ theorem Parts::has(
 }
 
 theorem small_address({ a: ℕ }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64)) = a {
-    BitVec::to_nat_of_nat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, pow(2, 64), Refl())))
+    BitVec::to_nat_of_nat(64, a, lt_of_lt_of_le(_, _, _, h, le_of_leb(0x8000_0000_0000, 2 ^ 64, Refl())))
 }
 
 theorem before_top({ first, i, n, end: ℕ }, h: i < n, k: first + n <= end): first + i < end { by omega }
@@ -237,7 +237,7 @@ theorem before_top({ first, i, n, end: ℕ }, h: i < n, k: first + n <= end): fi
 // A byte of these is where one thinks it is.
 theorem Range::place(
     { end: ℕ },
-    ends: end <= pow(2, 47),
+    ends: end <= 2 ^ 47,
     first, n: ℕ,
     to: first + n <= end,
     la: Linear,
@@ -325,16 +325,16 @@ theorem Image::low(
     ordered: image.ordered(),
     la: Linear, x: Use × Byte,
     h: image.at(la) = Some(x),
-): la.to_nat() < pow(2, 47) {
+): la.to_nat() < 2 ^ 47 {
     Parts::between(image.parts, 0, _, _, ordered, h).right
 }
 
 theorem Stack::covers_low(
     stack: Stack,
-    ends: stack.end() <= pow(2, 47),
+    ends: stack.end() <= 2 ^ 47,
     la: Linear,
     h: stack.covers(la),
-): la.to_nat() < pow(2, 47) {
+): la.to_nat() < 2 ^ 47 {
     let ⟨_, before⟩ := Bool::and_true_split(_, _, h);
     lt_of_lt_of_le(_, _, _, le_of_leb(_, _, before), ends)
 }
@@ -342,11 +342,11 @@ theorem Stack::covers_low(
 // The rights of a program are as `Rights::Sound` wants them, because of what they are.
 theorem Image::sound(
     image: Image, stack: Stack, features: List<Feature>,
-    ordered: image.ordered(), ends: stack.end() <= pow(2, 47),
+    ordered: image.ordered(), ends: stack.end() <= 2 ^ 47,
 ): Rights::Sound(image.rights(stack, features)) {
     let own := image.rights(stack, features);
-    have by_stack: (la: Linear) → stack.covers(la) → la.to_nat() < pow(2, 47) := Stack::covers_low(stack, ends);
-    have by_part: (la: Linear) → (x: Use × Byte) → image.at(la) = Some(x) → la.to_nat() < pow(2, 47) :=
+    have by_stack: (la: Linear) → stack.covers(la) → la.to_nat() < 2 ^ 47 := Stack::covers_low(stack, ends);
+    have by_part: (la: Linear) → (x: Use × Byte) → image.at(la) = Some(x) → la.to_nat() < 2 ^ 47 :=
         Image::low(image, ordered);
     Rights::Sound(
         low = λ la owned => {

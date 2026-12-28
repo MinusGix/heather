@@ -152,7 +152,7 @@ namespace Places {
     }
 
     fn into_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
-        Bool::select(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)))
+        if m = 0 { Cell::part(q, a, m) } else { or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)) }
     }
 
     fn into(n: ℕ, ps: ℕ → Cell, v: Cell) → Cell {
@@ -335,7 +335,7 @@ namespace Places {
     fn outward(ps: ℕ → Cell, v: Cell) → Cell {
         match v {
             ref(c) => Cell::ref(outer(ps)(c)),
-            part(c, a, m) => Bool::select(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
+            part(c, a, m) => (if m = 0 { v } else { Cell::part(outer(ps)(c), a, m) }),
             _ => v,
         }
     }
@@ -343,7 +343,7 @@ namespace Places {
     fn pick(back: List<ℕ × ℕ>, r: ℕ) → Option<ℕ> {
         match back {
             [] => None,
-            [b, .._] with (ih) => Bool::select(same(r, b.fst), Some(b.snd), ih),
+            [b, .._] with (ih) => (if r = b.fst { Some(b.snd) } else { ih }),
         }
     }
 

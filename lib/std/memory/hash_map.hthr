@@ -193,7 +193,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         new: t.get(k).is_some() = false,
     ): Table::insert(t, k, v, h).snd.count = t.count + 1 {
         have cases: (∀ found: Bool, found = false → (if found { t.count } else { t.count + 1 }) = t.count + 1) := λ found => match found {
-            true => λ no => false_elim(clash(no)),
+            true => λ no => false_elim(impossible_ft(no)),
             false => λ _ => Refl(),
         };
         cases(_, new)

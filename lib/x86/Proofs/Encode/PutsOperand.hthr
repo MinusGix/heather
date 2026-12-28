@@ -69,7 +69,7 @@ namespace PutsOperand {
 
     fn Fits({ f: Form }, c: Ctx(f), r: RegField) → Sort { RegField::fits(c.d, c.h(), r) }
 
-    theorem short_vvvv(d: Dialect, h: Head): Prefixes::headValid(d, h) → d.is64Bit() = false → Lt(h.vvvv + h.v4, 8) {
+    theorem short_vvvv(d: Dialect, h: Head): Prefixes::headValid(d, h) → d.is64Bit() = false → h.vvvv + h.v4 < 8 {
         by ground(Prefixes::headValid)
     }
 
@@ -87,7 +87,7 @@ namespace PutsOperand {
     theorem reads_rmByte_unused(
         f: Form, c: Ctx(f), r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32), m: Member<_>(PrefixField::x4, c.h().setFields()),
+        lt: r.number() < 32, m: Member<_>(PrefixField::x4, c.h().setFields()),
     ): Void {
         let small: 16 * Prefixes::bit4(RmField::reg(r).indexNumber()) = 0 := match r {
             vec(n) => by ground(lt, RegField::number, RmField::indexNumber, Prefixes::bit4),
@@ -101,7 +101,7 @@ namespace PutsOperand {
     theorem reads_rmByte_from(
         f: Form, c: Ctx(f), p: Pos, r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
         x: Phase,
     ): Reads<_>(_, c, DecodeM::modrm, p with { phase = x }, c.m, p.sawRm()) {
         let bare: f.rm().bare() = false := Path::along(RmField::bare, e);
@@ -116,7 +116,7 @@ namespace PutsOperand {
     theorem reads_rmByte(
         { f: Form }, { c: Ctx(f) }, p: Pos, r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
     ): Reads<_>(_, c, DecodeM::modrm, p, c.m, p.sawRm()) {
         reads_rmByte_from(f, c, p, r, e, lt, p.phase)
     }
@@ -124,7 +124,7 @@ namespace PutsOperand {
     theorem reads_reg(
         { f: Form }, { c: Ctx(f) }, { p: Pos }, r: RegField,
         e: f.reg() = r,
-        lt: Lt(r.number(), 32), b: f.rm().bare() = false,
+        lt: r.number() < 32, b: f.rm().bare() = false,
     ): Reads<_>(_, c, Field::regNumber, p, r.number(), p.sawModrm()) {
         Reads::bind(_, Reads::modrm(b), Reads::to(Reads::map(_, Reads::head), by ground(c.digit, e, Field::regNumber, Ctx::stateWith, Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, Head::regOf)))
     }
@@ -132,7 +132,7 @@ namespace PutsOperand {
     theorem reads_rm(
         { f: Form }, { c: Ctx(f) }, { p: Pos }, r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
     ): Reads<_>(_, c, Field::rmNumber, p, RmField::reg(r).baseNumber(), p.sawRm()) {
         Reads::bind(_, reads_rmByte(p, r, e, lt), Reads::to(Reads::map(_, Reads::head), by ground(rm_low(c, r, e), e, Field::rmNumber, Ctx::stateWith, Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Pos::sawModrm, Pos::sawRm, Pos::use, RegField::number, RegField::fits, RmField::register, RmField::isRegister, RmField::isMemory, RmField::base, RmField::baseNumber, RmField::indexNumber, RmField::vectorIndex, RmField::bare, Field::gpr, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, Head::rmOf)))
     }
@@ -140,7 +140,7 @@ namespace PutsOperand {
     theorem reads_isReg(
         { f: Form }, { c: Ctx(f) }, { p: Pos }, r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
     ): Reads<_>(_, c, DecodeM::isRegister, p, true, p.sawRm()) {
         Reads::to(Reads::map(_, reads_rmByte(p, r, e, lt)), by ground(c.notMem(by ground(e, DecodeM::isRegister, RmField::isMemory, Head::modOf)).fst, DecodeM::isRegister, RmField::isMemory, Head::modOf))
     }
@@ -148,13 +148,13 @@ namespace PutsOperand {
     theorem reads_only(
         { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(ℕ) }, { n: ℕ }, r: RegField,
         e: f.rm() = RmField::reg(r),
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
         x: Reads<_>(_, c, m, p.sawRm(), n, q),
     ): Reads<_>(_, c, Field::registerOnly(m), p, n, q) {
         Reads::bind(_, reads_isReg(r, e, lt), Reads::bind(_, Reads::require(Refl()), x))
     }
 
-    theorem reads_vvvv({ f: Form }, { c: Ctx(f) }, { p: Pos }, r: RegField, e: f.vvvv() = r, lt: Lt(r.number(), 32)):
+    theorem reads_vvvv({ f: Form }, { c: Ctx(f) }, { p: Pos }, r: RegField, e: f.vvvv() = r, lt: r.number() < 32):
         Reads<_>(_, c, Field::vvvvNumber, p, r.number(), p.use(PrefixField::vvvv).use(PrefixField::v4))
     {
         Reads::bind(_, Reads::consume(PrefixField::vvvv), Reads::bind(_, Reads::consume(PrefixField::v4), Reads::bind(_, Reads::head, Reads::bind(_, Reads::head, Reads::to(Reads::map(_, Reads::long), by ground(short_vvvv(_, _, Ctx::facts(c).head), Field::vvvvNumber, Field::reachable, Ctx::stateWith, Form::head, Prefixes::bit4, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter))))))
@@ -245,7 +245,7 @@ namespace PutsOperand {
 
     theorem register_lt({ sz: Size }, r: Reg(sz)): {
         let x := Field::register(r);
-        Lt(x.number(), 32) × (RmField::reg(x).baseNumber() = x.number())
+        (x.number() < 32) × (RmField::reg(x).baseNumber() = x.number())
     } {
         match r {
             high(r) =>
@@ -255,7 +255,7 @@ namespace PutsOperand {
         }
     }
 
-    theorem lt8(v: Bits(3)): Lt(v.to_nat(), 32) {
+    theorem lt8(v: Bits(3)): v.to_nat() < 32 {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Bits::toNat)
     }
 
@@ -286,7 +286,7 @@ namespace PutsOperand {
 
     theorem in_opcode<α>(
         { m: DecodeM(α) }, { a: α }, r: RegField,
-        lt: Lt(r.number(), 32),
+        lt: r.number() < 32,
         h: (f: Form, c: Ctx(f), p: Pos) → Fits(c, r) → Reads<_>(_, c, Field::opcodeNumber, p, r.number(), p) → Reads<_>(_, c, m, p, a, p),
     ): Puts<_>([Slots::Slot::rm, Slots::Slot::low, Slots::Slot::low8], m, a, Field::inOpcode(r)) {
         Puts::of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Field::inOpcode, Field::opcodeNumber, Ctx::stateWith, Form::head, Form::opcodeKey, Form::upper, Prefixes::bit3, Prefixes::bit4, RmField::register, RmField::baseNumber, Option::any, List::any, List::contains, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Option::isNone)), Refl(), λ f c p x => {
@@ -373,7 +373,7 @@ namespace Puts {
                 let e :=
                     PutsOperand::form_rm(f, _, by ground(x.same, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Pos::sawRm, Pos::use, RegField::number, RegField::fits, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Field::gpr, Field::vectorGpr, x86::Encode::Field::Field::vectorGpr, x86::Encode::Field::Field::rmGpr, Field::inRm, DecodeM::amd, Form::grants, Form::meets, Gpr::number, List::contains, List::any, Option::isNone, Option::any, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Slots::inRmSlots));
                 {
-                    let lt: Lt(20, 32) :=
+                    let lt: 20 < 32 :=
                         by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Form::head, Form::upper, Prefixes::bit3, Prefixes::bit4, Pos::sawRm, Pos::use, RegField::number, RegField::fits, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Field::gpr, Field::vectorGpr, x86::Encode::Field::Field::vectorGpr, x86::Encode::Field::Field::rmGpr, Field::inRm, DecodeM::amd, Form::grants, Form::meets, Gpr::number, List::contains, List::any, Option::isNone, Option::any, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all, Slots::inRmSlots);
                     {
                         let evex: beq(f.variant.encoding, Encoding::evex) :=
@@ -411,7 +411,7 @@ namespace Puts {
     }
 
     theorem vecRm({ v: VReg }): Puts<_>(Slots::inRmSlots, Field::vecRm, v, x86::Encode::Field::Field::vecRm(v)) {
-        let lt: Lt(BitVec::to_nat(v), 32) := Native::toNat_lt(v);
+        let lt: BitVec::to_nat(v) < 32 := Native::toNat_lt(v);
         PutsOperand::in_rm(_, λ f c p e => {
             let fits: RegField::fits(c.d, c.h(), RegField::vec(BitVec::to_nat(v))) :=
                 Path::carry(λ (y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
@@ -528,7 +528,7 @@ namespace Puts {
 
 namespace PutsOperand {
     // By hand.
-    theorem flags_back(hi: ℕ, a, b, c, d: Bool, lt: Lt(hi, 2)): {
+    theorem flags_back(hi: ℕ, a, b, c, d: Bool, lt: hi < 2): {
         let v :=
             Bits::ofNat(5, 31 - ((16 * hi) + ((8 * Prefixes::flag(a)) + (4 * Prefixes::flag(b)) + (2 * Prefixes::flag(c)) + Prefixes::flag(d)))).complement();
         (Bits::field(v, 4, 1) = hi) × (Bits::bit(v, 3) = a) × (Bits::bit(v, 2) = b) × (Bits::bit(v, 1) = c) × (Bits::bit(v, 0) = d)
@@ -575,7 +575,7 @@ namespace PutsOperand {
     }
 
     theorem code_back(x: SourceCond, code: ℕ, e: GeneralField::sourceCode(x) = Some(code)):
-        Lt(code, 16) × (List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))) = x)
+        (code < 16) × (List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))) = x)
     {
         match x {
             cond(parityEven) => Feed::none_ne(e),
@@ -609,7 +609,7 @@ namespace Puts {
 
     theorem dfv_put(
         g: Guard, code: ℕ,
-        lt: Lt(code, 16),
+        lt: code < 16,
         back: List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))) = g.cond,
     ):
         Puts<_>([Slots::Slot::mask, Slots::Slot::vvvv], GeneralField::dfv, g, Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + ((8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf))))) with { mask = Some(Bits::ofNat(3, code)) })

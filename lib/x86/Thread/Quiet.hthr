@@ -53,7 +53,7 @@ namespace Prog {
                 _ => Empty,
             },
             ask(q, k) with (rec) => match q generalizing (k, rec) {
-                any(bound) => (n: ℕ) → Le(n, bound) → rec(n),
+                any(bound) => (n: ℕ) → (n <= bound) → rec(n),
                 choice(_) => (b: Bool) → rec(b),
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la))) × (c: PageFaultCause) → rec(Translation::pageFault(c)),
@@ -202,7 +202,7 @@ namespace Prog {
 
     theorem looks_anyUpTo(
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done: ℕ → Sort }, bound: ℕ,
-        h: (n: ℕ) → Le(n, bound) → done(n),
+        h: (n: ℕ) → (n <= bound) → done(n),
     ): Looks(own, place, see, fault, done, anyUpTo(bound)) {
         match bound {
             0 => h(0, le_refl(0)),

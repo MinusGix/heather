@@ -807,7 +807,7 @@ namespace Places {
     theorem some_in(i, n: ℕ, low: i < n): 0 < n { by omega }
 
     theorem out_spot(ps: ℕ → Cell, e: Path, n, i: ℕ, low: i < n):
-        Bool::select(same(n, 0), e, outer(ps)(e)) = outer(ps)(e)
+        (if n = 0 { e } else { outer(ps)(e) }) = outer(ps)(e)
     {
         side_false(_, _, _, not_true(_, λ none_ => no_cells(n, i, none_, low)))
     }

@@ -35,7 +35,7 @@ struct Captures {
 fn find_capture(xs: List<Capture>, name: ℕ) → Option<ℕ> {
     match xs {
         [] => None,
-        [x, ..t] with (ih) => Bool::select(same(x.name, name), Some(x.value), ih),
+        [x, ..t] with (ih) => (if x.name = name { Some(x.value) } else { ih }),
     }
 }
 

@@ -95,7 +95,7 @@ namespace VirtualApic {
 
 namespace Virt {
     // Stands for the controller's page, above all memory.
-    fn apicWindow → PAddr { pow(2, 64) }
+    fn apicWindow → PAddr { 2 ^ 64 }
 
     // An access to the page, by offset and size.
     record ApicUse {

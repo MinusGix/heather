@@ -306,7 +306,7 @@ theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_n
 theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_nat()) = Some(v[i]) { there_is(v, i, _) }
 
 // The length has a next word.
-fn Countable<A>(v: RoomVec<A>) → Sort { v.len.to_nat() + 1 < pow(2, 64) }
+fn Countable<A>(v: RoomVec<A>) → Sort { v.len.to_nat() + 1 < 2 ^ 64 }
 
 theorem items_put<A>(
     v: RoomVec<A>, x: A, free: v.len < v.room,

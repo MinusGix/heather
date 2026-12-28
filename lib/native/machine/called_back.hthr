@@ -261,7 +261,7 @@ namespace Native {
         p: o = 8 * (u + j) + i,
         le: k <= j,
         room: Succ(n) <= u,
-        h: o < 8 * (sub(u, Succ(n)) + (Succ(n) + k)),
+        h: o < 8 * (u - Succ(n) + (Succ(n) + k)),
     ): Empty {
         by omega
     }
@@ -283,7 +283,7 @@ namespace Native {
     // The registers are as the callee left them. The first `k` slots had its arguments, and
     // have anything now. The others are as before the call.
     fn resumed({ own: Rights }, f: Frame(own), k: ℕ, s, t: Mach, now: Bytewise, m: Memory) → Mach {
-        Mach::mk(λ p => way(is_reg(p), t.at(p), way(leb(first_wide, p), t.at(p), way(leb(15 + k, p), s.at(p), now.word(64, 8, slot_at(f, sub(p, 15)))))), m)
+        Mach::mk(λ p => way(is_reg(p), t.at(p), way(leb(first_wide, p), t.at(p), way(leb(15 + k, p), s.at(p), now.word(64, 8, slot_at(f, p - 15))))), m)
     }
 
     theorem resumed_reg(
@@ -395,7 +395,7 @@ namespace Native {
 
     theorem first_room(n, b, u: ℕ, h: Succ(n) + b <= u): Succ(n) <= u { by omega }
 
-    theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= sub(u, Succ(n)) { by omega }
+    theorem rest_room(n, b, u: ℕ, h: Succ(n) + b <= u): b <= u - Succ(n) { by omega }
 
     theorem call_goes(base: Linear, here, k, to: ℕ):
         past_lines(after_bytes(after_bytes(base, here), k), [call_line(from_to(here + k, 5, to))]) + from_to(here + k, 5, to) = after_bytes(base, to)
@@ -414,7 +414,7 @@ namespace Native {
     theorem far_push(
         o, u, n, j, i, i': ℕ,
         p: o = 8 * (u + j) + i,
-        q: o = 8 * (sub(u, Succ(n)) + n) + i',
+        q: o = 8 * (u - Succ(n) + n) + i',
         small: i' < 8,
         room: Succ(n) <= u,
     ): Empty {
@@ -441,9 +441,9 @@ namespace Native {
 
     theorem seen_slot(n, i: ℕ): 15 + i + Succ(n) = 15 + (Succ(n) + i) { by omega }
 
-    theorem slot_small(p, k: ℕ, h: p < 15 + k, e: 15 <= p): sub(p, 15) < k { by omega }
+    theorem slot_small(p, k: ℕ, h: p < 15 + k, e: 15 <= p): p - 15 < k { by omega }
 
-    theorem slot_again(p: ℕ, e: 15 <= p): 15 + sub(p, 15) = p { by omega }
+    theorem slot_again(p: ℕ, e: 15 <= p): 15 + (p - 15) = p { by omega }
 
     theorem inner_slot(n, i, k: ℕ, h: i < k): Succ(n) + i < Succ(n) + k { by omega }
 
@@ -457,7 +457,7 @@ namespace Native {
         let j := inner(f, n, k, room, few);
         match bool_dec(leb(15, p)) {
             Inl(q) => {
-                let i := sub(p, 15);
+                let i := p - 15;
                 have big: 15 <= p := le_of_leb(_, _, q);
                 have small: i < f.slots := lt_of_lt_of_le(_, _, _, slot_small(p, k, h, big), few);
                 have by_slot: entered(j, s.at, m).at(seen_inside(n, 15 + i)) = s.at(15 + i) :=
@@ -479,7 +479,7 @@ namespace Native {
     ): resumed(f, k, s, t, w.mem, m).at(p) = t.at(seen_inside(n, p)) {
         match bool_dec(leb(15, p)) {
             Inl(q) => {
-                let i := sub(p, 15);
+                let i := p - 15;
                 have big: 15 <= p := le_of_leb(_, _, q);
                 have small: i < k := slot_small(p, k, h, big);
                 have by_slot: resumed(f, k, s, t, w.mem, m).at(15 + i) = t.at(seen_inside(n, 15 + i)) :=

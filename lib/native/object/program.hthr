@@ -55,13 +55,13 @@ namespace Native {
     // Where a short code ends, if it begins low and doesn't end high.
     theorem ends_low(
         la: Linear, n: ℕ,
-        low: Low(la), small: Succ(n) <= pow(2, 31),
+        low: Low(la), small: Succ(n) <= 2 ^ 31,
         end: Low(after_bytes(la, n)),
-    ): BitVec::to_nat(la) + n < pow(2, 47) {
-        have few: n < pow(2, 64) := far_below(n, _, _, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()));
+    ): BitVec::to_nat(la) + n < 2 ^ 47 {
+        have few: n < 2 ^ 64 := far_below(n, _, _, small, le_of_leb(2 ^ 31, 2 ^ 64, Refl()));
         have sum: BitVec::to_nat(after_bytes(la, n)) = BitVec::to_nat(la) + n :=
-            BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => mod(BitVec::to_nat(la) + m, bv_limit(64)), _, _, BitVec::to_nat_of_nat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
-        eq_subst_r(λ (k: ℕ) => k < pow(2, 47), sum, end)
+            BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % bv_limit(64), _, _, BitVec::to_nat_of_nat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(2 ^ 47 + 2 ^ 31, 2 ^ 64, Refl())))));
+        eq_subst_r(λ (k: ℕ) => k < 2 ^ 47, sum, end)
     }
 
     // **A program in pieces.** If the compiler makes the bytes of each routine, and they lie one after another,

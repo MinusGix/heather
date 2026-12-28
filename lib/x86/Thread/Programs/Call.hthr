@@ -81,8 +81,8 @@ namespace SumPlusOne {
                 map_eq(λ (a: Linear) => w.mem.word(64, 8, a), _, _, r.rsp).trans(Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, kept(v.top(), g.kept)));
             have top: own.Reads(w.top()) :=
                 eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), r.rsp, g.call.readable);
-            have lands: Lt(w.returnTo().to_nat(), pow(2, 47)) :=
-                eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), goesTo, g.call.lands);
+            have lands: w.returnTo().to_nat() < 2 ^ 47 :=
+                eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, goesTo, g.call.lands);
             have result: w.gpr.rax = Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) :=
                 h.result.trans(Sum::total_same(u.mem, v.mem, v.gpr.rdi, Sum::count(v), View::called_keeps(v, back, to, array(v), g.apart)));
             let After: Views := λ z => (HasReturned(w, z) × (z.mem = w.mem)) × (z.gpr.rax = w.gpr.rax + bv(1, 64));

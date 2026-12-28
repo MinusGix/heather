@@ -149,7 +149,7 @@ namespace Native {
     }
 
     fn with_answer(params: List<Ty>, outs: Ways, v: Vals(params), x: Left(outs)) → ℕ → ℕ {
-        λ k => if leb(Succ(k), params.len()) { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - params.len()) }
+        λ k => if k < params.len() { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - params.len()) }
     }
 
     theorem ends_with_answer(params: List<Ty>, v: Vals(params), args: ℕ → ℕ, outs: Ways):

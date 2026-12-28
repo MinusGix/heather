@@ -117,7 +117,7 @@ record Parsed(d: Dialect, h: Head) {
 }
 
 namespace Parsed {
-    theorem ll_lt(c: Byte): Lt(Bits::zext(2, c.slice(2, 1)).to_nat(), 2) {
+    theorem ll_lt(c: Byte): Bits::zext(2, c.slice(2, 1)).to_nat() < 2 {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
@@ -138,7 +138,7 @@ namespace Parsed {
     }
 
     fn Next(d: Dialect, h: Head, p: Prefixed(d, h), j: Head) → Sort {
-        Prefixed(d, j) × Le(prefixCount(j) + Prefixes::flag(j.rex), prefixCount(h) + Prefixes::flag(h.rex) + 1)
+        Prefixed(d, j) × (prefixCount(j) + Prefixes::flag(j.rex) <= prefixCount(h) + Prefixes::flag(h.rex) + 1)
     }
 
     fn legacyOnly(d: Dialect, h: Head, p: Prefixed(d, h), l, p66, p67, p3E: Bool, r: Rep, s: Option<Seg>) → Head {
@@ -149,7 +149,7 @@ namespace Parsed {
         d: Dialect, h: Head, p: Prefixed(d, h), { l, p66, p67, p3E: Bool }, { r: Rep }, { s: Option<Seg> },
         sg: d.is64Bit() → Sum::<d.allSegments, Sum::<(s = None), Sum::<(s = Some(Seg::fs)), (s = Some(Seg::gs))>>>,
         k: (s = Some(Seg::ds) → p3E = true) × ((d.allSegments || (! d.is64Bit())) = true → p3E = true → s.isSome()),
-        le: Le(prefixCount(legacyOnly(d, h, p, l, p66, p67, p3E, r, s)), prefixCount(h) + 1),
+        le: prefixCount(legacyOnly(d, h, p, l, p66, p67, p3E, r, s)) <= prefixCount(h) + 1,
     ): Next(d, h, p, legacyOnly(d, h, p, l, p66, p67, p3E, r, s)) {
         (Prefixed(
             shape = Refl(),
@@ -269,14 +269,14 @@ namespace Parsed {
 namespace Prefixed {
     // By hand.
     theorem step(d: Dialect, h, h': Head, c: Byte, p: Prefixed(d, h), e: Head::withPrefix(d, h, c) = Some(h')):
-        Prefixed(d, h') × Le(Parsed::prefixCount(h') + Prefixes::flag(h'.rex), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + 1)
+        Prefixed(d, h') × (Parsed::prefixCount(h') + Prefixes::flag(h'.rex) <= Parsed::prefixCount(h) + Prefixes::flag(h.rex) + 1)
     {
         Parsed::step(d, h, p, c).holds(h', Path::carry(λ (j: Head) => Head::withPrefix(d, j, c) = Some(h'), p.shape, e))
     }
 }
 
 fn Ends(d: Dialect, h, h': Head, n: ℕ, bs, rest: List<Byte>) → Sort {
-    Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + n + bs.length())
+    Parsed(d, h') × (Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length() <= Parsed::prefixCount(h) + Prefixes::flag(h.rex) + n + bs.length())
 }
 
 namespace Parsed {
@@ -284,7 +284,7 @@ namespace Parsed {
     theorem ends(
         { d: Dialect }, { h': Head }, { rest: List<Byte> }, h: Head, n: ℕ, bs: List<Byte>, j: Head,
         e: Parser::pure(j).feed(bs) = Some((h', rest)),
-        x: Parsed(d, j) × Le(headLength(j) + Prefixes::flag(j.modrm.isSome()), prefixCount(h) + Prefixes::flag(h.rex) + n),
+        x: Parsed(d, j) × (headLength(j) + Prefixes::flag(j.modrm.isSome()) <= prefixCount(h) + Prefixes::flag(h.rex) + n),
     ): Ends(d, h, h', n, bs, rest) {
         by ground(Option::some_inj(_, _, e), x.fst, x.snd, Parser::feed, Parser::pure, Option::isSome, List::length)
     }
@@ -295,8 +295,8 @@ namespace Prefixed {
         d: Dialect, h, h': Head, bs, rest: List<Byte>,
         p: Prefixed(d, h),
         k: ℕ, c: Byte, m: Option<Byte>, n: ℕ,
-        low: Lt(k, 4),
-        len: Lt(min(k, 2) + Prefixes::flag(m.isSome()), n),
+        low: k < 4,
+        len: min(k, 2) + Prefixes::flag(m.isSome()) < n,
         e: (h with { map = k, opcode = c, modrm = m }, bs) = (h', rest),
     ): Ends(d, h, h', n, bs, rest) {
         Parsed::ends(h, _, _, Parsed::shaped(h) with { map = k, opcode = c, modrm = m }, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.shape, e, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length), (Parsed(
@@ -336,7 +336,7 @@ namespace Parsed {
     theorem rex2_valid(
         d: Dialect, j: Head,
         a: d.apx(), al: j.allowsRex2(), e: j.encoding = Encoding::legacy, n: Prefixes::noEvexFields(j), v: j.vvvv = 0,
-        l: j.ll = bv(0, 2), m: Lt(j.map, 2),
+        l: j.ll = bv(0, 2), m: j.map < 2,
         s: Sum::<d.allSegments, Sum::<j.seg = None, Sum::<j.seg = Some(Seg::fs), j.seg = Some(Seg::gs)>>>,
     ): Prefixes::headValid(d, j) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::long_of_apx(d, a), Prefixes::headValid, Prefixes::escapeValid, Bits::toNat)
@@ -350,32 +350,30 @@ namespace Parsed {
 
 namespace Prefixed {
     // By hand.
-    theorem rex2_room(a, b: ℕ): Le(a + 2 + 1 + 0, a + b + (1 + 1 + 1)) { by ground() }
+    theorem rex2_room(a, b: ℕ): a + 2 + 1 + 0 <= a + b + (1 + 1 + 1) { by ground() }
 
-    theorem rex2_bit(x: Byte, i: ℕ): Lt(x.field(i, 1), 2) { Native::toNat_lt(x.slice(i, 1)) }
+    theorem rex2_bit(x: Byte, i: ℕ): x.field(i, 1) < 2 { Native::toNat_lt(x.slice(i, 1)) }
 
-    theorem rex2_eight(n: ℕ, h: Lt(n, 2)): Sum::<(8 * n) = 0, (8 * n) = 8> {
+    theorem rex2_eight(n: ℕ, h: n < 2): Sum::<(8 * n) = 0, (8 * n) = 8> {
         match n {
             0 => inl(Refl()),
             k + 1 => inr(by ground(h)),
         }
     }
 
-    theorem rex2_sixteen(n: ℕ, h: Lt(n, 2)): Sum::<(16 * n) = 0, (16 * n) = 16> {
+    theorem rex2_sixteen(n: ℕ, h: n < 2): Sum::<(16 * n) = 0, (16 * n) = 16> {
         match n {
             0 => inl(Refl()),
             k + 1 => inr(by ground(h)),
         }
     }
 
-    theorem rex2_number(a, b: ℕ, h: Lt(a, 2), k: Lt(b, 2)):
-        ((((8 * a) + (16 * b)) % 8) = 0) × Lt((8 * a) + (16 * b), 32)
-    {
+    theorem rex2_number(a, b: ℕ, h: a < 2, k: b < 2): ((((8 * a) + (16 * b)) % 8) = 0) × ((8 * a) + (16 * b) < 32) {
         (by ground(), by ground())
     }
 
     theorem rex2_tidy(h: Head, x, c: Byte): Tidy(Parsed::rex2Head(h, x, c)) {
-        let map: Lt(x.field(7, 1), 2) := rex2_bit(x, 7);
+        let map: x.field(7, 1) < 2 := rex2_bit(x, 7);
         Tidy(
             r = rex2_number(x.field(2, 1), x.field(6, 1), rex2_bit(x, 2), rex2_bit(x, 6)),
             x = rex2_eight(x.field(1, 1), rex2_bit(x, 1)),
@@ -399,7 +397,7 @@ namespace Prefixed {
         al: Parsed::rex2Head(h, x, c).allowsRex2(),
     ): Prefixes::headValid(d, Parsed::rex2Head(h, x, c)) {
         let seg := p.seg(Head::long_of_apx(d, a));
-        let low: Lt(Parsed::rex2Head(h, x, c).map, 2) := rex2_bit(x, 7);
+        let low: Parsed::rex2Head(h, x, c).map < 2 := rex2_bit(x, 7);
         Parsed::rex2_valid(d, Parsed::rex2Head(h, x, c), a, al, Refl(), Refl(), Refl(), Refl(), low, seg)
     }
 
@@ -449,13 +447,13 @@ namespace Parsed {
     }
 
     theorem payload(p, q: Byte):
-        Lt(Head::inverted(p, 7, 1), 2) × Lt(Head::inverted(p, 6, 1), 2) × Lt(Head::inverted(p, 5, 1), 2) × Lt(Head::inverted(q, 3, 4), 16) × (p.field(6, 2) = 3 → (Head::inverted(p, 7, 1) + Head::inverted(p, 6, 1)) = 0)
+        (Head::inverted(p, 7, 1) < 2) × (Head::inverted(p, 6, 1) < 2) × (Head::inverted(p, 5, 1) < 2) × (Head::inverted(q, 3, 4) < 16) × (p.field(6, 2) = 3 → (Head::inverted(p, 7, 1) + Head::inverted(p, 6, 1)) = 0)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(p), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
     theorem extension(p, q, z: Byte):
-        Lt(p.field(0, 3), 8) × Lt(Head::inverted(p, 4, 1), 2) × Lt(Head::inverted(q, 2, 1), 2) × Lt(p.field(3, 1), 2) × Lt(Head::inverted(z, 3, 1), 2)
+        (p.field(0, 3) < 8) × (Head::inverted(p, 4, 1) < 2) × (Head::inverted(q, 2, 1) < 2) × (p.field(3, 1) < 2) × (Head::inverted(z, 3, 1) < 2)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
@@ -579,7 +577,7 @@ namespace Parsed {
 
 namespace Prefixed {
     // By hand.
-    theorem evex_room(a, b, c, e, f, g: ℕ): Le(a + b + 5 + 0, a + b + c + e + f + g + (2 + 1 + 1 + 1)) { by ground() }
+    theorem evex_room(a, b, c, e, f, g: ℕ): a + b + 5 + 0 <= a + b + c + e + f + g + (2 + 1 + 1 + 1) { by ground() }
 
     theorem evex_four(
         d: Dialect, h, h': Head, bs, rest: List<Byte>, x: Byte,
@@ -727,7 +725,7 @@ namespace Parsed {
         d: Dialect, h, h': Head, rest: List<Byte>,
         p: Prefixed(d, h),
         k: ℕ, c: Byte, n: ℕ, bs: List<Byte>,
-        lt: Lt(k, 4) × Lt(min(k, 2), n),
+        lt: (k < 4) × (min(k, 2) < n),
         e: Parser::pure(h with { map = k, opcode = c }).feed(bs) = Some((h', rest)),
     ): Ends(d, h, h', n, bs, rest) {
         Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Option::some_inj(_, _, e))
@@ -783,7 +781,7 @@ namespace Prefixed {
         p: Prefixed(d, h),
         e: Head::parse(d, n, h).feed(bs) = Some((h', rest)),
     ):
-        Parsed(d, h') × Le(Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length(), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + bs.length())
+        Parsed(d, h') × (Parsed::headLength(h') + Prefixes::flag(h'.modrm.isSome()) + rest.length() <= Parsed::prefixCount(h) + Prefixes::flag(h.rex) + bs.length())
     {
         match n generalizing (h, bs, p, e) {
             0 => Feed::none_ne(e),
@@ -815,7 +813,7 @@ namespace Parsed {
     theorem parsed(
         d: Dialect, h: Head, bs, rest: List<Byte>, n: ℕ,
         e: Head::parse(d, n, Head::empty).feed(bs) = Some((h, rest)),
-    ): Parsed(d, h) × Le(headLength(h) + Prefixes::flag(h.modrm.isSome()) + rest.length(), bs.length()) {
+    ): Parsed(d, h) × (headLength(h) + Prefixes::flag(h.modrm.isSome()) + rest.length() <= bs.length()) {
         let start: Prefixed(d, Head::empty) := Prefixed(
             shape = Refl(),
             bits = (Sum::inl(Refl()), (Sum::inl(Refl()), Sum::inl(Refl()))),

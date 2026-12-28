@@ -356,7 +356,7 @@ namespace Native::Optimize {
         }
     }
 
-    fn less_far(n: ℕ) → ℕ { sub(n, 1) }
+    fn less_far(n: ℕ) → ℕ { n - 1 }
 
     fn block_as(
         outs: Ways,

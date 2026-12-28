@@ -108,7 +108,7 @@ namespace Native::Optimize {
                         by omega
                     },
                 };
-                reflected_false(_, same_reflects(x.to_nat(), y.to_nat()), differ)
+                Reflects::eq_false(_, same_reflects(x.to_nat(), y.to_nat()), differ)
             }),
             below => decided_right(
                 _,
@@ -168,9 +168,9 @@ namespace Native::Optimize {
     }
 
     // A smaller word holds the same number if it fits.
-    fn resized(m: ℕ, a: Range) → Range { one_of(leb(a.hi, sub(pow(2, m), 1)), a, Range::all(m)) }
+    fn resized(m: ℕ, a: Range) → Range { one_of(leb(a.hi, (2 ^ m) - 1), a, Range::all(m)) }
 
-    theorem same_number(n, m: ℕ, x: BitVec(n), h: x.to_nat() <= sub(pow(2, m), 1)): x.resize(m).to_nat() = x.to_nat() {
+    theorem same_number(n, m: ℕ, x: BitVec(n), h: x.to_nat() <= (2 ^ m) - 1): x.resize(m).to_nat() = x.to_nat() {
         let known := Word::resize_known(n, x, m);
         by omega
     }
@@ -183,8 +183,8 @@ namespace Native::Optimize {
     }
 
     theorem bit_word(n: ℕ, b: Bool): word_of(b, n := n).to_nat() <= 1 {
-        let known := Word::literal_known(n, of_bit(b));
-        let small: of_bit(b) <= 1 := match b {
+        let known := Word::literal_known(n, Nat::of_bit(b));
+        let small: Nat::of_bit(b) <= 1 := match b {
             true => le_refl(1),
             false => nonneg(1),
         };
@@ -194,7 +194,7 @@ namespace Native::Optimize {
 
     fn sized(l: Length) → Range {
         Range::mk(l.least, match l.most {
-            None => sub(pow(2, 64), 1),
+            None => (2 ^ 64) - 1,
             Some(m) => m,
         })
     }
@@ -203,11 +203,11 @@ namespace Native::Optimize {
         l: Length, n: ℕ,
         least: l.least <= n,
         most: at_most_some(n, l.most),
-        small: n < pow(2, 64),
+        small: n < 2 ^ 64,
     ): Within(sized(l), BitVec::of_nat(n, n := 64).to_nat()) {
         let go: (m: Option<ℕ>) → at_most_some(n, m) → Within(
             Range::mk(l.least, match m {
-                None => sub(pow(2, 64), 1),
+                None => (2 ^ 64) - 1,
                 Some(m) => m,
             }),
             n,
@@ -222,9 +222,9 @@ namespace Native::Optimize {
     fn first_length(i: Range) → Length { Length::mk(i.lo, Some(i.hi)) }
 
     fn rest_length(l: Length, i: Range) → Length {
-        Length::mk(sub(l.least, i.hi), match l.most {
+        Length::mk(l.least - i.hi, match l.most {
             None => None,
-            Some(m) => Some(sub(m, i.lo)),
+            Some(m) => Some(m - i.lo),
         })
     }
 
@@ -247,9 +247,9 @@ namespace Native::Optimize {
         by omega
     }
 
-    theorem rest_least(n, least, k, hi: ℕ, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
+    theorem rest_least(n, least, k, hi: ℕ, h: least <= n, g: k <= hi): least - hi <= n - k { by omega }
 
-    theorem rest_most(n, m, k, lo: ℕ, h: n <= m, g: lo <= k): sub(n, k) <= sub(m, lo) { by omega }
+    theorem rest_most(n, m, k, lo: ℕ, h: n <= m, g: lo <= k): n - k <= m - lo { by omega }
 
     theorem rest_length_right<A>(
         xs: List<A>, l: Length, i: Range, n: ℕ, least: l.least <= xs.len(), most: at_most_some(xs.len(), l.most),
@@ -257,10 +257,10 @@ namespace Native::Optimize {
     ): (rest_length(l, i).least <= xs.drop(n).len()) × at_most_some(xs.drop(n).len(), rest_length(l, i).most) {
         let lo := h.fst;
         let hi := h.snd;
-        let is_: xs.drop(n).len() = sub(xs.len(), n) := len_drop(xs, n).trans(index_sub_is(xs.len(), n));
-        let go: (m: Option<ℕ>) → at_most_some(xs.len(), m) → at_most_some(sub(xs.len(), n), match m {
+        let is_: xs.drop(n).len() = xs.len() - n := len_drop(xs, n).trans(index_sub_is(xs.len(), n));
+        let go: (m: Option<ℕ>) → at_most_some(xs.len(), m) → at_most_some(xs.len() - n, match m {
             None => None,
-            Some(m) => Some(sub(m, i.lo)),
+            Some(m) => Some(m - i.lo),
         }) := λ m => match m {
             None => λ _ => (),
             Some(m) => λ most => rest_most(_, _, _, _, most, lo),
@@ -429,7 +429,7 @@ namespace Native::Optimize {
 
     // Without one number at an end of the range.
     fn trimmed(a, b: Range) → Range {
-        one_of(b.single(), Range::mk(one_of(same(b.lo, a.lo), Succ(a.lo), a.lo), one_of(same(b.lo, a.hi), sub(a.hi, 1), a.hi)), a)
+        one_of(b.single(), Range::mk(one_of(same(b.lo, a.lo), Succ(a.lo), a.lo), one_of(same(b.lo, a.hi), a.hi - 1, a.hi)), a)
     }
 
     theorem trimmed_right(
@@ -482,9 +482,9 @@ namespace Native::Optimize {
         match k {
             equal => one_of(r, (b, a), (trimmed(a, b), trimmed(b, a))),
             below =>
-                one_of(r, (Range::mk(a.lo, sub(b.hi, 1)), Range::mk(Succ(a.lo), b.hi)), (Range::mk(b.lo, a.hi), Range::mk(b.lo, a.hi))),
+                one_of(r, (Range::mk(a.lo, b.hi - 1), Range::mk(Succ(a.lo), b.hi)), (Range::mk(b.lo, a.hi), Range::mk(b.lo, a.hi))),
             at_most =>
-                one_of(r, (Range::mk(a.lo, b.hi), Range::mk(a.lo, b.hi)), (Range::mk(Succ(b.lo), a.hi), Range::mk(b.lo, sub(a.hi, 1)))),
+                one_of(r, (Range::mk(a.lo, b.hi), Range::mk(a.lo, b.hi)), (Range::mk(Succ(b.lo), a.hi), Range::mk(b.lo, a.hi - 1))),
             signed_below => (a, b),
         }
     }
@@ -521,7 +521,7 @@ namespace Native::Optimize {
             below => λ r => match r {
                 true => λ t => {
                     let h: x.to_nat() < y.to_nat() := yes_le(_, _, t);
-                    let up: x.to_nat() <= sub(b.hi, 1) := by omega;
+                    let up: x.to_nat() <= b.hi - 1 := by omega;
                     let low: Succ(a.lo) <= y.to_nat() := by omega;
                     ((i1, up), (low, j2))
                 },
@@ -542,7 +542,7 @@ namespace Native::Optimize {
                 false => λ t => {
                     let h: y.to_nat() < x.to_nat() := lt_of_leb_false(_, _, t);
                     let low: Succ(b.lo) <= x.to_nat() := by omega;
-                    let up: y.to_nat() <= sub(a.hi, 1) := by omega;
+                    let up: y.to_nat() <= a.hi - 1 := by omega;
                     ((low, i2), (j1, up))
                 },
             },
@@ -551,11 +551,11 @@ namespace Native::Optimize {
     }
 
     // Whether a bit gives a number in the range.
-    fn bit_within(r: Range, b: Bool) → Bool { leb(r.lo, of_bit(b)) && leb(of_bit(b), r.hi) }
+    fn bit_within(r: Range, b: Bool) → Bool { leb(r.lo, Nat::of_bit(b)) && leb(Nat::of_bit(b), r.hi) }
 
     fn bit_known(r: Range) → Option<Bool> { left_over(bit_within(r)) }
 
-    theorem bit_word_is(w: Width, b: Bool): word_of(b, n := bits(w)).to_nat() = of_bit(b) {
+    theorem bit_word_is(w: Width, b: Bool): word_of(b, n := bits(w)).to_nat() = Nat::of_bit(b) {
         match (w, b) {
             _ => Refl(),
         }
@@ -570,7 +570,7 @@ namespace Native::Optimize {
     }
 
     // Before a word got another size.
-    fn before_resize(m: ℕ, a, r: Range) → Range { one_of(leb(a.hi, sub(pow(2, m), 1)), r, a) }
+    fn before_resize(m: ℕ, a, r: Range) → Range { one_of(leb(a.hi, (2 ^ m) - 1), r, a) }
 
     theorem before_resize_right(
         n, m: ℕ, a, r: Range, x: BitVec(n),
@@ -587,7 +587,7 @@ namespace Native::Optimize {
         m: at_most_some(n, l.most),
         j: Within(r, BitVec::of_nat(n, n := 64).to_nat()),
     ): (r.lo <= n) × at_most_some(n, l.most) {
-        let small := mod_le(n, pow(2, 64));
+        let small := mod_le(n, 2 ^ 64);
         (le_trans(_, _, _, j.fst, carry(λ (k: ℕ) => k <= n, _, _, BitVec::to_nat_of_nat_mod(64, n), small)), m)
     }
 
@@ -644,8 +644,8 @@ namespace Native::Optimize {
         match k {
             quotient => leb(1, b.lo),
             remainder => leb(1, b.lo),
-            signed_quotient => leb(1, b.lo) && leb(b.hi, sub(pow(2, n), 2)),
-            signed_remainder => leb(1, b.lo) && leb(b.hi, sub(pow(2, n), 2)),
+            signed_quotient => leb(1, b.lo) && leb(b.hi, (2 ^ n) - 2),
+            signed_remainder => leb(1, b.lo) && leb(b.hi, (2 ^ n) - 2),
         }
     }
 
@@ -661,7 +661,7 @@ namespace Native::Optimize {
     fn fits_word(most: Option<ℕ>) → Bool {
         match most {
             None => false,
-            Some(m) => leb(Succ(m), pow(2, 64)),
+            Some(m) => leb(Succ(m), 2 ^ 64),
         }
     }
 
@@ -676,7 +676,7 @@ namespace Native::Optimize {
             prefix(_) => λ a => leb(a.snd.fst.hi, a.fst.least),
             run_of(w) => λ a => leb(a.snd.fst.hi + a.snd.snd.fst.hi, items_in(w, a.fst.least)),
             suffix(_) => λ a => leb(a.snd.fst.hi, a.fst.least),
-            data(_, xs) => λ _ => leb(Succ(xs.len()), pow(2, 64)),
+            data(_, xs) => λ _ => leb(Succ(xs.len()), 2 ^ 64),
             known => λ a => is_true(a.fst),
             lanes(n, o) => lanes_may(n, o),
             owning(_) => λ _ => false,
@@ -711,13 +711,13 @@ namespace Native::Optimize {
         let h := yes_le(_, _, t);
         let i := j.fst;
         let z := BitVec::to_nat_zero(n);
-        reflected_false(_, same_reflects(y.to_nat(), BitVec::zero(n := n).to_nat()), by omega)
+        Reflects::eq_false(_, same_reflects(y.to_nat(), BitVec::zero(n := n).to_nat()), by omega)
     }
 
     theorem not_last(
         n: ℕ, x, y: BitVec(n), b: Range,
         j: Within(b, y.to_nat()),
-        t: leb(b.hi, sub(pow(2, n), 2)),
+        t: leb(b.hi, (2 ^ n) - 2),
         s: leb(1, b.lo),
     ): overflows(x, y) = false {
         let h := yes_le(_, _, t);
@@ -727,7 +727,7 @@ namespace Native::Optimize {
         let f := flipped(n, BitVec::zero(n := n));
         let z := BitVec::to_nat_zero(n);
         let e: y.eq_bit(BitVec::complement(BitVec::zero)) = false :=
-            reflected_false(_, same_reflects(y.to_nat(), BitVec::zero(n := n).complement().to_nat()), by omega);
+            Reflects::eq_false(_, same_reflects(y.to_nat(), BitVec::zero(n := n).complement().to_nat()), by omega);
         cong_fn(x.eq_bit(lowest).and(), e).trans(Bool::and_comm(_, false))
     }
 
@@ -771,7 +771,7 @@ namespace Native::Optimize {
         }
     }
 
-    theorem fits_word_right(n: ℕ, most: Option<ℕ>, a: at_most_some(n, most)): fits_word(most) → n < pow(2, 64) {
+    theorem fits_word_right(n: ℕ, most: Option<ℕ>, a: at_most_some(n, most)): fits_word(most) → n < 2 ^ 64 {
         match most {
             None => λ t => impossible_ft(t),
             Some(m) => λ t => le_trans(_, _, _, nat_lift_le(_, _, a), yes_le(_, _, t)),
@@ -816,11 +816,11 @@ namespace Native::Optimize {
     fn index_below(most: Option<ℕ>, i: Range) → Range {
         match most {
             None => i,
-            Some(m) => Range::mk(i.lo, sub(m, 1)),
+            Some(m) => Range::mk(i.lo, m - 1),
         }
     }
 
-    theorem below_most(i, n, m: ℕ, a: i < n, b: n <= m): i <= sub(m, 1) { by omega }
+    theorem below_most(i, n, m: ℕ, a: i < n, b: n <= m): i <= m - 1 { by omega }
 
     theorem index_below_right(
         most: Option<ℕ>, r: Range, i, n: ℕ,
@@ -836,26 +836,24 @@ namespace Native::Optimize {
     // The old program did it, so its condition is true. What are the arguments like then?
     fn needed(o: Op) → Each(facts(), takes(o)) → Each(facts(), takes(o)) {
         match o {
-            shift(_, w) => λ a => (a.fst, (Range::mk(0, sub(bits(w), 1)), ())),
-            divide(_, w) => λ a => (a.fst, (Range::mk(1, sub(pow(2, bits(w)), 1)), ())),
-            bit_of_word(w) => λ a => (a.fst, (Range::mk(0, sub(bits(w), 1)), ())),
+            shift(_, w) => λ a => (a.fst, (Range::mk(0, bits(w) - 1), ())),
+            divide(_, w) => λ a => (a.fst, (Range::mk(1, (2 ^ bits(w)) - 1), ())),
+            bit_of_word(w) => λ a => (a.fst, (Range::mk(0, bits(w) - 1), ())),
             load(_) => λ a => (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), ())),
             store(_) =>
                 λ a => (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), (a.snd.snd.fst, ()))),
-            size(_) => λ _ => (Length::mk(0, Some(sub(pow(2, 64), 1))), ()),
+            size(_) => λ _ => (Length::mk(0, Some((2 ^ 64) - 1)), ()),
             known => λ _ => (Some(true), ()),
             _ => λ a => a,
         }
     }
 
-    theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)):
-        Within(Range::mk(0, sub(bits(w), 1)), y.to_nat())
-    {
+    theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): Within(Range::mk(0, bits(w) - 1), y.to_nat()) {
         (nonneg(_), below_most(_, _, _, carry(λ (n: ℕ) => y.to_nat() < n, _, _, width_word(w), yes_le(_, _, h)), le_refl(_)))
     }
 
     theorem divisor_not_zero(k: Divide, n: ℕ, x, y: BitVec(n)):
-        divides(k, x, y) → Within(Range::mk(1, sub(pow(2, n), 1)), y.to_nat())
+        divides(k, x, y) → Within(Range::mk(1, (2 ^ n) - 1), y.to_nat())
     {
         match k {
             quotient => λ h => (not_zero(n, y, h), top_right(n, y)),

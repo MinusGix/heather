@@ -70,7 +70,7 @@ fn EGraph::add<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, op: Op, kids: Li
     }
 }
 
-fn EGraph::relabel(cu, cv, c: ℕ) → ℕ { Bool::select(same(c, cv), cu, c) }
+fn EGraph::relabel(cu, cv, c: ℕ) → ℕ { if c = cv { cu } else { c } }
 
 fn EGraph::merge<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>) → EGraph<Op, R> {
     Bool::select(g.same_class(u, v), g, EGraph::mk(g.nodes, g.cls.map(EGraph::relabel(g.find(u), g.find(v))), g.edges ++ [EEdge::mk(u, v, w)]))

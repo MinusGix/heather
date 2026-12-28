@@ -113,12 +113,12 @@ namespace PageEntry {
     fn key(e: PageEntry) → Bits(4) { e.slice(59, 4) }
 
     // The address held in bits `low` to 51.
-    fn frame(e: PageEntry, low: ℕ) → ℕ { e.field(low, 52 - low) * pow(2, low) }
+    fn frame(e: PageEntry, low: ℕ) → ℕ { e.field(low, 52 - low) * 2 ^ low }
 
     // A 4 MiB page of 32-bit paging has address bits 32 to 39 in bits 13 to 20 of its entry.
     fn pageBase(e: PageEntry, level: PageLevel) → ℕ {
         match level {
-            pd32 => (e.field(13, 8) * pow(2, 32)) + (e.field(22, 10) * pow(2, 22)),
+            pd32 => (e.field(13, 8) * 2 ^ 32) + (e.field(22, 10) * 2 ^ 22),
             _ => e.frame(level.shift()),
         }
     }

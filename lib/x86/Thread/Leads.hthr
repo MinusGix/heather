@@ -43,7 +43,7 @@ namespace Path {
         h: (us: ℕ → Undefined) → Jump(own, lines, stops, base, Q, More(us), to, w),
     ): Need::Met(own, Need::lands(la)) × Eventually(own, Q, w.at(la)) {
         let r := jump(own, sound, base, lines, whole, stops, Q, More, more, to, w, h);
-        (eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), there, r.fst), Eventually::along(own := own, Q := Q, map_eq(w.at(), _, _, there), r.snd))
+        (eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, there, r.fst), Eventually::along(own := own, Q := Q, map_eq(w.at(), _, _, there), r.snd))
     }
 
     fn hopTo(by': Bits(64)) → Act(Unit) { Act::rip.bind(λ pc => Act::jump(pc + by')) }

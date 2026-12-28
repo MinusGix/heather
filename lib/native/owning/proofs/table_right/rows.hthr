@@ -103,12 +103,12 @@ namespace Places::Short {
     theorem same_yes(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
 
     theorem of_same(k: Rev<ℕ>, s: Says, n: ℕ, h: k.val = n): of_name(k, s, n) = s {
-        rw(of_name, same_yes(k.val, n, h));
+        rw(of_name, Condition::taken(h));
         Refl()
     }
 
     theorem of_other(k: Rev<ℕ>, s: Says, n: ℕ, h: same(k.val, n) = false): of_name(k, s, n) = quiet() {
-        rw(of_name, h);
+        rw(of_name, Condition::skipped(same_reflects(k.val, n).right(h)));
         Refl()
     }
 
@@ -296,7 +296,7 @@ namespace Places::Short {
             [(k, s), ..xs] with (ih) => {
                 rw(List::filter);
                 match q: nothing_in(s) {
-                    true => { rw(about_entries, of_name, nothing_quiet(s, q), either_side(same(k.val, n))); ih },
+                    true => { rw(about_entries, of_name, nothing_quiet(s, q)); if h: k.val = n { ih } else { ih } },
                     false => { rw(about_entries, ih); Refl() },
                 }
             },

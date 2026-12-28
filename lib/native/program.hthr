@@ -172,7 +172,7 @@ namespace Native {
     fn Returns(p: Program) → Does { λ f v x => ∃ n: ℕ, RunsTo(p, n)(f, v, x) }
 
     theorem runs_up_to(p: Program, n, m: ℕ, le: n <= m): Within(RunsTo(p, n), RunsTo(p, m)) {
-        carry(λ (k: ℕ) => Within(RunsTo(p, n), RunsTo(p, k)), sub(m, n) + n, m, sub_add_cancel(n, m, le), runs_more(p, n, sub(m, n)))
+        carry(λ (k: ℕ) => Within(RunsTo(p, n), RunsTo(p, k)), m - n + n, m, sub_add_cancel(n, m, le), runs_more(p, n, m - n))
     }
 
     theorem returns_one_way(p: Program): OneWay(Returns(p)) {

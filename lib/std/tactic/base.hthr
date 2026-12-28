@@ -141,7 +141,7 @@ theorem no_requests_left(h: ℕ): within_requests(0, statement_view(0, h)) = fai
 theorem ordered_facts(): collect_facts([1, 2], λ (x: ℕ) => Pure([x, 1 + x])) = Pure([1, 2, 2, 3]) { Refl() }
 
 theorem stop_early():
-    any_matches([0, 1], λ (i: ℕ) => Bool::select(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true)
+    any_matches([0, 1], λ (i: ℕ) => (if i = 0 { Pure(true) } else { fail<Bool>(InvalidProof) })) = Pure(true)
 {
     Refl()
 }

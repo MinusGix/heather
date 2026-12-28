@@ -224,7 +224,7 @@ namespace ForestCC {
         let u := f.current.forest;
         let app := node_at(g, e.arg_a).is_some_and(check_apps(g, u, e));
         let inj := Bool::and(same(e.kind, 3), check_inject(g, u, e));
-        choice<den(e.u) = den(e.v)>(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), Bool::select(same(e.kind, 2), app, inj), given_sound<A>(g, den, m, e), choice<den(e.u) = den(e.v)>(same(e.kind, 2), app, inj, apps_sound<A>(g, den, m, f, ok, e), inject_sound<A>(g, den, m, f, ok, e)))
+        choice<den(e.u) = den(e.v)>(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), if e.kind = 2 { app } else { inj }, given_sound<A>(g, den, m, e), choice<den(e.u) = den(e.v)>(same(e.kind, 2), app, inj, apps_sound<A>(g, den, m, f, ok, e), inject_sound<A>(g, den, m, f, ok, e)))
     }
 
     theorem guard<T>(p: T → Sort, b: Bool, out: Option<T>, ok: ForestResult<T>(p, out)): ForestResult<T>(p, match b {
@@ -329,6 +329,6 @@ namespace ForestCC {
     ): ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, index_with(join, g, words)) {
         let es := parse_edges(words, []);
         let f := BacktrackUnionFind::new<ProofEdge>(g.nodes.len());
-        guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(mul(es.len(), 6), words.len()), schedule_with(join, es.len(), g, es, f), schedule_sound<A>(join, g, den, m, laws, es.len(), es, f, laws.initial(g.nodes.len())))
+        guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(es.len() * 6, words.len()), schedule_with(join, es.len(), g, es, f), schedule_sound<A>(join, g, den, m, laws, es.len(), es, f, laws.initial(g.nodes.len())))
     }
 }

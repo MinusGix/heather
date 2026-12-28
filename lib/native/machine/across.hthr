@@ -132,7 +132,7 @@ namespace Native {
 
     theorem not_this(k, l: ℕ, e: k + Succ(l) = k): Empty { by omega }
 
-    theorem other_way(k, l: ℕ, few: k + Succ(l) < pow(2, 32)):
+    theorem other_way(k, l: ℕ, few: k + Succ(l) < 2 ^ 32):
         BitVec::of_nat(k + Succ(l), n := 32).eq_bit(BitVec::of_nat(k, n := 32)) = false
     {
         let d := ways_differ(k, l, _, few);
@@ -208,7 +208,7 @@ namespace Native {
             → Good(take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways))
             → ((l: ℕ) → after_params(nth_way(os)(l))(base) <= n)
             → (many_ways(os) → s.at(tag) = way_number(k + l))
-            → k + os.len() <= pow(2, 32)
+            → k + os.len() <= 2 ^ 32
             → (b: Back(own, f, may, A, few, who, next, names, areas, back(l), nth_way(os)(l)))
             → AtLabel(under(A, b.who_), os)(x)(λ _ => Way::mk(base, next, []))(l)(s)
             → Leaves(word_machine(f, K), A, few, who, next, take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways).code, take_routes(names, next, areas, os)(ls, k, back, tag, base, n, ways).wrote, outs, route(outs, os)(ls, x), ways, s)
@@ -244,8 +244,8 @@ namespace Native {
                                 [] => false_elim(x),
                                 [_, .._] => Refl(),
                             };
-                            have few': Succ(k) + rest.len() <= pow(2, 32) :=
-                                eq_subst_l(λ (j: ℕ) => j <= pow(2, 32), step_over(k, rest.len()), small_);
+                            have few': Succ(k) + rest.len() <= 2 ^ 32 :=
+                                eq_subst_l(λ (j: ℕ) => j <= 2 ^ 32, step_over(k, rest.len()), small_);
                             have ok': Good(two_ways(Desc::asked(q), one, others)) :=
                                 eq_subst_l(λ (b: Bool) => Good(way(b, two_ways(Desc::asked(q), one, others), one)), more.symm, ok);
                             let is_ :=
@@ -285,7 +285,7 @@ namespace Native {
         t: Mach, r: Left(c.c.f.ways), ys: ℕ → Bits(64), m': Memory, l: ℕ,
         came: Returned(own, f, may, A, few, who, sums(c.c.f), c.c, r, t.mem, ys, m', l),
         u: Mach, back: WordsBack(c, t, ys, m', u),
-        small_: leb(c.c.f.ways.len(), pow(2, 32)),
+        small_: leb(c.c.f.ways.len(), 2 ^ 32),
         ok: Good(take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)),
     ):
         Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, who, c.c.next, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).code, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u)
@@ -328,7 +328,7 @@ namespace Native {
                     eq_subst_l(λ (b: Bool) => 0 < way(b, 1, 0) + most_words(os), many, one_there_(most_words(os)));
                 map_eq(u.at, _, _, no_first(c.d)).trans(back.results(0, some).trans(came.way_(many).trans(map_eq(way_number, _, _, from_zero(l)))))
             },
-            eq_subst_l(λ (n: ℕ) => n <= pow(2, 32), zero_first(os.len()), le_of_leb(_, _, small_)),
+            eq_subst_l(λ (n: ℕ) => n <= 2 ^ 32, zero_first(os.len()), le_of_leb(_, _, small_)),
             Back::mk(came.who_, came.same_, came.homes, came.known, came.means),
             there,
         )

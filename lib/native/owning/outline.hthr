@@ -44,7 +44,7 @@ namespace Native::Owning {
             0 => λ _ => [],
             _ + 1 with (ih) => λ m => match m {
                 0 => [],
-                m + 1 => [BitVec::of_nat(m), ..ih(div(m, bv_limit(n)))],
+                m + 1 => [BitVec::of_nat(m), ..ih(m / bv_limit(n))],
             },
         }
     }
@@ -242,7 +242,7 @@ namespace Native::Owning {
         fn below(size: ℕ, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => Bool::select(leb(Succ(x), size), [x, ..ih], ih),
+                [x, .._] with (ih) => (if x < size { [x, ..ih] } else { ih }),
             }
         }
 
@@ -737,7 +737,7 @@ namespace Native::Owning {
                 no(w) => Lending::no(w),
                 // Where the routine doesn't write, the code has to say so, and only there.
                 ok(l) =>
-                    Bool::select(same(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)), one_more(x, l, taken_as(a, x, free, along_way(way))), Lending::no(Not::unpaired(x))),
+                    (if Bool::select(stays(how), 1, 0) = Bool::select(read_only(way), 1, 0) { one_more(x, l, taken_as(a, x, free, along_way(way))) } else { Lending::no(Not::unpaired(x)) }),
             }
         }
 
@@ -827,7 +827,7 @@ namespace Native::Owning {
             way_to(label_at(ls, l), K, us, l, from)
         }
 
-        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => Bool::select(same(first_number(ns), w), 1, 0) }
+        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => (if first_number(ns) = w { 1 } else { 0 }) }
 
         // A test for each way but the last one.
         fn ways_on(ls: List<Label>, L: Lended, os: Ways) → List<ℕ> → (w, from, free: ℕ) → Drawn {
@@ -901,7 +901,7 @@ namespace Native::Owning {
 
         fn other_than(n: ℕ, xs: List<ℕ>) → Option<ℕ> {
             let x := Places::at_or(xs, 0);
-            Bool::select(same(x(0), n), Some(x(1)), Bool::select(same(x(1), n), Some(x(0)), None))
+            if x(0) = n { Some(x(1)) } else { if x(1) = n { Some(x(0)) } else { None } }
         }
 
         // Is this a `surely_apart` about `n`?

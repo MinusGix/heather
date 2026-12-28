@@ -67,7 +67,7 @@ fn ETagWitness::combine(a, b: Option<ETagWitness>) → Result<Option<ETagWitness
         None => Ok(b),
         Some(x) => match b {
             None => Ok(a),
-            Some(y) => Bool::select(same(x.tag, y.tag), Ok(a), Err(ETagClash::mk(x, y))),
+            Some(y) => (if x.tag = y.tag { Ok(a) } else { Err(ETagClash::mk(x, y)) }),
         },
     }
 }

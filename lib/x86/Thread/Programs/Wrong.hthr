@@ -126,7 +126,7 @@ namespace Wrong {
 
     // `memcpy` by REP MOVSB, without the assumption that DF is clear.
     theorem no_direction(
-        claim: (own: Rights, base: Linear, v: View) → own.Reads(v.top()) → Lt(v.returnTo().to_nat(), pow(2, 47)) → v.gpr.rdx = bv(0, 64) → v.rip = base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v),
+        claim: (own: Rights, base: Linear, v: View) → own.Reads(v.top()) → (v.returnTo().to_nat() < 2 ^ 47) → v.gpr.rdx = bv(0, 64) → v.rip = base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v),
     ): Empty {
         let path :=
             claim(own, bv(0x1000, 64), downwards, called(0).readable, called(0).lands, Refl(), Refl())(λ _ => Undefined::zeros);

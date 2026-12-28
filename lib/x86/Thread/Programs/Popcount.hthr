@@ -157,7 +157,7 @@ namespace Popcount {
             λ more => {
                 let y := x & (x - bv(1, 64));
                 have fewer: Succ(y.count_ones()) = k := Bits::lowest_cleared(x, more).trans(some);
-                Eventually::Around::turned(y.count_ones(), eq_subst_r(λ (n: ℕ) => Lt(y.count_ones(), n), fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ (n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
+                Eventually::Around::turned(y.count_ones(), eq_subst_r(λ (n: ℕ) => y.count_ones() < n, fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ (n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
             },
         ))
     }

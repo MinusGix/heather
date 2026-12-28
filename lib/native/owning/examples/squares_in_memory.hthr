@@ -15,7 +15,7 @@ namespace Native::Owning::Squares {
     // `square_of` calls nothing. So this is the whole program before.
     fn before_ → Program { Program::empty.with_native(square_of::native) }
 
-    fn plans_ → InHeap::Plans { λ n => Bool::select(same(n, square_is.name), Some([]), None) }
+    fn plans_ → InHeap::Plans { λ n => (if n = square_is.name { Some([]) } else { None }) }
 
     fn new_is → Native::Routine { InHeap::routine_with(C_, square_is) }
 
@@ -37,11 +37,11 @@ namespace Native::Owning::Squares {
     theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
 
     // Its number is no name of a second entrance.
-    theorem small_plans_: (n: ℕ) → (takes: List<Bool>) → plans_(n) = Some(takes) → leb(pow(2, 64), n) = false {
+    theorem small_plans_: (n: ℕ) → (takes: List<Bool>) → plans_(n) = Some(takes) → leb(2 ^ 64, n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, square_is.name) = b → Bool::select(b, Some([]), None) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+            have by_side: (b: Bool) → same(n, square_is.name) = b → Bool::select(b, Some([]), None) = Some(takes) → leb(2 ^ 64, n) = false := λ b => match b {
                 true =>
-                    λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                    λ is _ => carry(λ (n: ℕ) => leb(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ no => Option::none_ne_some(takes, no, _),
             };
             by_side(_, Refl())
@@ -187,21 +187,21 @@ namespace Native::Owning::Squares {
 
 theorem fixed_new_is_new(
     count: u64, mem: List<u64>, room: 512 * count.to_nat() <= mem.len(), region: Region(count),
-    small: count.to_nat() <= pow(2, 52),
-    low: mem.len() < pow(2, 64),
+    small: count.to_nat() <= 2 ^ 52,
+    low: mem.len() < 2 ^ 64,
 ): Native::Owning::Squares::New(Fixed::new(mem, room, region, small)) {
     have fits: Fixed::new(mem, room, region, small).room.pages.words.len() = mem.len() :=
         Native::Owning::Blocks::fixed_long(mem, room, region, small);
-    ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), fits, low), Fixed::begins(mem, room, region, small)⟩
+    ⟨eq_subst_r(λ (n: ℕ) => n < 2 ^ 64, fits, low), Fixed::begins(mem, room, region, small)⟩
 }
 
 theorem room_enough(mem: List<u64>, long: mem.len() = 2048): 512 * (4: u64).to_nat() <= mem.len() { by omega }
 
-theorem room_fits(mem: List<u64>, long: mem.len() = 2048): mem.len() < pow(2, 64) { by omega }
+theorem room_fits(mem: List<u64>, long: mem.len() = 2048): mem.len() < 2 ^ 64 { by omega }
 
 theorem region_4: Region(4) { Native::Owning::Blocks::some_pages(4, by omega, by omega) }
 
-theorem small_4: (4: u64).to_nat() <= pow(2, 52) { by omega }
+theorem small_4: (4: u64).to_nat() <= 2 ^ 52 { by omega }
 
 fn room_4(mem: List<u64>, long: mem.len() = 2048) → Fixed(4) {
     Fixed::new(mem, room_enough(mem, long), region_4, small_4)
@@ -262,8 +262,8 @@ namespace Native::Owning::Squares {
         p: Program,
         h: LinkedCode(_, _, Fixed::new::native, p),
         count: u64, mem: List<u64>, room: 512 * count.to_nat() <= mem.len(), region: Region(count),
-        small: count.to_nat() <= pow(2, 52),
-        low: mem.len() < pow(2, 64),
+        small: count.to_nat() <= 2 ^ 52,
+        low: mem.len() < 2 ^ 64,
     ):
         Returns(p)(Fixed::new::native.routine, (count, (mem, ())), Inl((words_of(Fixed::new(mem, room, region, small)), ())))
     {
@@ -285,8 +285,8 @@ namespace Native::Owning::Squares {
         there: p(in_is) = Some(in_code), one: LinkedCode(_, _, Fixed::new::native, p),
         two: LinkedCode(_, _, square_on::native, p),
         mem: List<u64>, room: 512 * (4: u64).to_nat() <= mem.len(), region: Region(4),
-        small: (4: u64).to_nat() <= pow(2, 52),
-        low: mem.len() < pow(2, 64),
+        small: (4: u64).to_nat() <= 2 ^ 52,
+        low: mem.len() < 2 ^ 64,
         new: New(Fixed::new(mem, room, region, small)), n, k: u64,
     ):
         Returns(p)(in_is, (mem, (n, (k, ()))), answer(square_on(4, Fixed::new(mem, room, region, small), new, n, k).fst))

@@ -61,7 +61,7 @@ namespace Elf {
     struct Low(r: Range, from, end: ℕ) {
         start: BitVec::to_nat(r.start) = from,
         size: from + r.size = end,
-        low: end <= pow(2, 47),
+        low: end <= 2 ^ 47,
     }
 
     theorem inside_end(from, k, size, end, top: ℕ, h: k < size, e: from + size = end, g: end <= top): from + k < top {
@@ -75,8 +75,8 @@ namespace Elf {
         h: r.Has(a),
     ): BitVec::to_nat(a) = from + a.sub(r.start).to_nat() {
         let k := a.sub(r.start).to_nat();
-        have small: BitVec::to_nat(r.start) + k < pow(2, 47) :=
-            eq_subst_l(λ (n: ℕ) => n + k < pow(2, 47), w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
+        have small: BitVec::to_nat(r.start) + k < 2 ^ 47 :=
+            eq_subst_l(λ (n: ℕ) => n + k < 2 ^ 47, w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
         Eq::trans(map_eq(λ (x: Linear) => BitVec::to_nat(x), _, _, Linear::reach(r.start, a)), place_number(r.start, k, small).trans(map_eq(λ (n: ℕ) => n + k, _, _, w.start)))
     }
 
@@ -85,8 +85,8 @@ namespace Elf {
         w: Low(r, from, end),
         a: Linear,
         h: r.Has(a),
-    ): BitVec::to_nat(a) < pow(2, 47) {
-        eq_subst_l(λ (n: ℕ) => n < pow(2, 47), numbers(w, a, h), inside_end(_, _, _, _, _, h, w.size, w.low))
+    ): BitVec::to_nat(a) < 2 ^ 47 {
+        eq_subst_l(λ (n: ℕ) => n < 2 ^ 47, numbers(w, a, h), inside_end(_, _, _, _, _, h, w.size, w.low))
     }
 
     theorem no_place(
@@ -110,12 +110,12 @@ namespace Elf {
         λ a x y => no_place(_, _, _, _, _, _, _, _, x, y, w.size, w'.size, le, Eq::trans(numbers(w, a, x), numbers(w', a, y)))
     }
 
-    theorem low_number(n, size, end: ℕ, h: n + size = end, low: end <= pow(2, 47)): n < pow(2, 64) { by omega }
+    theorem low_number(n, size, end: ℕ, h: n + size = end, low: end <= 2 ^ 47): n < 2 ^ 64 { by omega }
 
     theorem low_range(
         n, size, end: ℕ,
         h: n + size = end,
-        low: end <= pow(2, 47),
+        low: end <= 2 ^ 47,
     ): Low(Range::mk(BitVec::of_nat(n), size), n, end) {
         Low::mk(BitVec::to_nat_of_nat(64, n, low_number(_, _, _, h, low)), h, low)
     }
@@ -133,9 +133,7 @@ namespace Elf {
         λ a => native::op::Native::or_zero(if is_in(d.range(), a) { item(d, a) } else { item(t, a) })
     }
 
-    theorem item_at(s: Segment, i: ℕ, small: i < pow(2, 64)):
-        item(s, s.start().add(BitVec::of_nat(i))) = s.content.get(i)
-    {
+    theorem item_at(s: Segment, i: ℕ, small: i < 2 ^ 64): item(s, s.start().add(BitVec::of_nat(i))) = s.content.get(i) {
         map_eq(λ (n: ℕ) => s.content.get(n), _, _, Linear::between(s.start(), i, small))
     }
 
@@ -152,7 +150,7 @@ namespace Elf {
 
     theorem either_is(a, b: Bool, h: (a || b) = true): a = true ∨ b = true { by ground(h) }
 
-    theorem size_low(n, size, end, i: ℕ, h: n + size = end, low: end <= pow(2, 47), small: i < size): i < pow(2, 64) {
+    theorem size_low(n, size, end, i: ℕ, h: n + size = end, low: end <= 2 ^ 47, small: i < size): i < 2 ^ 64 {
         by omega
     }
 
@@ -160,7 +158,7 @@ namespace Elf {
     struct InOrder(d, t: Segment, low: Linear, room: ℕ) {
         first: d.address + d.content.len() <= t.address,
         then: t.address + t.content.len() <= BitVec::to_nat(low),
-        last: BitVec::to_nat(low) + 8 * room < pow(2, 47),
+        last: BitVec::to_nat(low) + 8 * room < 2 ^ 47,
     }
 
     // The same as ranges.
@@ -270,7 +268,7 @@ namespace Elf {
         { features: List<Feature> }, d, t: Segment, stack: Range,
         p: Parted(d, t, stack),
         may: t.may = May::run, offers: Native::Target::usual.Offered(features),
-        low: t.address + t.content.len() < pow(2, 47),
+        low: t.address + t.content.len() < 2 ^ 47,
     ): Mapped(rights_for(d, t, stack, features), memory_of(d, t), t) {
         let own := rights_for(d, t, stack, features);
         have each: ∀ i < t.content.len(), item(t, t.start().add(BitVec::of_nat(i))) = t.content.get(i) :=
@@ -283,7 +281,7 @@ namespace Elf {
                     not_in(d.range(), a, λ h => p.d_t(a, h, Range::at(t.start(), t.content.len(), i, small)));
                 Eq::trans(not_past(t.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ (b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out).trans(each(i, small))))
             },
-            λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => map_eq(λ (n: ℕ) => item(t, t.start().add(BitVec::of_nat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < pow(2, 47), p.t_low.start, low)),
+            λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => map_eq(λ (n: ℕ) => item(t, t.start().add(BitVec::of_nat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < 2 ^ 47, p.t_low.start, low)),
             λ no => false_elim(not_same(_, no, may)),
             λ _ a h can => writes_out(features, d, t, stack, p, a, can, h),
         )
@@ -351,7 +349,7 @@ namespace Elf {
         written: call_file(code, start, o, g, vs) = Some(file),
         low: Linear, room: ℕ,
         after: text_at(data_of(g, vs)) + (Native::bytes_of_lines(lines_for(start, g, vs)) ++ code).len() <= BitVec::to_nat(low),
-        below: BitVec::to_nat(low) + 8 * room < pow(2, 47),
+        below: BitVec::to_nat(low) + 8 * room < 2 ^ 47,
         v: View,
         features: List<Feature>,
         offers: Native::Target::usual.Offered(features),

@@ -71,7 +71,7 @@ namespace Native::Owning::InHeap {
     }
 
     // More than a word can count. No machine has so many.
-    fn Beyond(n: Wanted) → Sort { pow(2, 64) <= n.count }
+    fn Beyond(n: Wanted) → Sort { 2 ^ 64 <= n.count }
 
     // With these arguments the routine comes to a `take_block` for `n`, and at that moment the things from outside are these.
     fn Comes → Sort(1) { (f: Native::Routine) → Vals(f.params) → Wanted → Outside → Sort }
@@ -178,7 +178,7 @@ namespace Native::Owning::InHeap {
     fn Contents → Sort { ℕ → Option<Items> }
 
     // The same, but at `b`.
-    fn with_block(bs: Contents, b: ℕ, now: Option<Items>) → Contents { λ c => Bool::select(same(c, b), now, bs(c)) }
+    fn with_block(bs: Contents, b: ℕ, now: Option<Items>) → Contents { λ c => (if c = b { now } else { bs(c) }) }
 
     fn both_(a, b: u64) → ℕ { a.to_nat() + b.to_nat() }
 
@@ -212,7 +212,7 @@ namespace Native::Owning::InHeap {
         found: List<BitVec(bits(w))>,
         long: found.len() = both_(a, b),
         // So its size is a word.
-        fits: both_(a, b) < pow(2, 64),
+        fits: both_(a, b) < 2 ^ 64,
         free: bs(at_.to_nat()) = None,
         now: H.Holds(after, with_block(bs, at_.to_nat(), Some(Items::mk(w, found)))),
         does_: HeapDoes(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
@@ -232,7 +232,7 @@ namespace Native::Owning::InHeap {
     struct InCode<X>(C: HeapCode, D: Does) {
         is_: HeapIs::<X>(C),
         No: X → Wanted → Sort,
-        takes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → 0 < both_(a, b) → Took(C, D, is_, w, m, bs, a, b) ∨ ∃ t: TookNone(C, D, is_, w, m, bs, a, b, false), pow(2, 64) <= both_(a, b) ∨ No(t.after, Wanted::mk(w, both_(a, b))),
+        takes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → 0 < both_(a, b) → Took(C, D, is_, w, m, bs, a, b) ∨ ∃ t: TookNone(C, D, is_, w, m, bs, a, b, false), 2 ^ 64 <= both_(a, b) ∨ No(t.after, Wanted::mk(w, both_(a, b))),
         takes_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → both_(a, b) = 0 → TookNone(C, D, is_, w, m, bs, a, b, true),
         gives: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → (old: List<BitVec(bits(w))>) → bs(at_.to_nat()) = Some(Items::mk(w, old)) → old.len() = n.to_nat() → 0 < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.to_nat(), None)) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
         gives_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → n.to_nat() = 0 → ∃ after: X, is_.Holds(after, bs) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
@@ -378,7 +378,7 @@ namespace Native::Owning::InHeap {
     struct StepOf(C: HeapCode, p, q: Program, plans: Plans) {
         code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → NewCode(C, q, plans, f, c, plans(f.name)),
         outside_: (f: Native::Routine) → p(f) = None → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None),
-        names_: (n: ℕ) → (takes: List<Bool>) → plans(n) = Some(takes) → leb(pow(2, 64), n) = false,
+        names_: (n: ℕ) → (takes: List<Bool>) → plans(n) = Some(takes) → leb(2 ^ 64, n) = false,
     }
 
     // What a routine gets for good are different blocks, and none of those that it reads. It may read one twice.

@@ -52,7 +52,7 @@ namespace PackedOp {
             pmin(sign) => if blt(Sign::toInt(a, sign), Sign::toInt(b, sign)) { a } else { b },
             pmax(sign) => if blt(Sign::toInt(a, sign), Sign::toInt(b, sign)) { b } else { a },
             pmulh(sign) => sign.product(a, b).slice(n, n),
-            pmulhrs => Bits::slice(Sign::signed.product(a, b) + Bits::ofNat(2 * n, pow(2, n - 2)), n - 1, n),
+            pmulhrs => Bits::slice(Sign::signed.product(a, b) + Bits::ofNat(2 * n, 2 ^ (n - 2)), n - 1, n),
             pmuldq(sign) => Bits::zext(n, sign.product(Bits::zext(n / 2, a), Bits::zext(n / 2, b))),
             psign => if beq(b, bv(0, n)) { bv(0, n) } else { Scalar::negateIf(b.msb(), a) },
             shiftv(op) => ShiftOp::apply(a, b.to_nat(), op),

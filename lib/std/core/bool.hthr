@@ -222,6 +222,27 @@ theorem reflects_false_iff<P>(b: Bool, r: Reflects(P, b)): b == false ↔ ¬P {
     Iff::mk(r.right, λ n => eq_false_of_not_is_true(b, λ h => n(reflects_elim(b, r, h))))
 }
 
+theorem Reflects::yes<P>(p: P): Reflects(P, true) { And::mk(λ _ => p, λ e _ => impossible_tf(e)) }
+
+theorem Reflects::no<P>(np: ¬P): Reflects(P, false) { And::mk(λ e => impossible_ft(e), λ _ => np) }
+
+theorem Reflects::eq_true<P>(b: Bool, r: Reflects(P, b), p: P): b == true { reflects_true_iff(b, r).mpr(p) }
+
+theorem Reflects::eq_false<P>(b: Bool, r: Reflects(P, b), np: ¬P): b == false { reflects_false_iff(b, r).mpr(np) }
+
+theorem Reflects::select<A, P>(
+    b: Bool,
+    r: Reflects(P, b),
+    x, y: A, Q: A → Sort,
+    yes: P → Q(x),
+    no: ¬P → Q(y),
+): Q(Bool::select(b, x, y)) {
+    match b generalizing (r) {
+        false => no(r.right(Refl())),
+        true => yes(r.left(Refl())),
+    }
+}
+
 fn decide<P>(d: Decide<P>) → P ∨ ¬P { d.dec }
 
 fn decide_bit<P>(d: Decide<P>) → Bool { d.bit }

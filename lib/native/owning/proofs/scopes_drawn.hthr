@@ -94,7 +94,7 @@ namespace Native::Owning::Outline {
     }
 
     fn is_in(t: Table<Is>, xs: List<Is>, n: ℕ) → Is {
-        Bool::select(leb(Succ(n), t.size), is_or_other(t.get(n)), Places::at_or(xs, Is::other)(n - t.size))
+        if n < t.size { is_or_other(t.get(n)) } else { Places::at_or(xs, Is::other)(n - t.size) }
     }
 
     theorem is_low(t: Table<Is>, xs: List<Is>, n: ℕ, low: n < t.size): is_in(t, xs, n) = is_or_other(t.get(n)) {

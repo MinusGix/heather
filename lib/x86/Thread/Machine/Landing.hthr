@@ -98,7 +98,7 @@ namespace Change {
         current: m.holds(Bytes::run(a, bytesOf(old))),
     ): Change(own, f, t, m, m.write(Bytes::run(a, bytesOf(new)))) {
         let bytes := Bytes::run(a, bytesOf(new));
-        have clear: (x: PAddr) → (Le(a, x) → Lt(x, a + 8) → Empty) → bytes.Miss(x) :=
+        have clear: (x: PAddr) → ((a <= x) → (x < a + 8) → Empty) → bytes.Miss(x) :=
             λ x h b held => h(Bytes::in_run(a, bytesOf(new), held).fst, Bytes::in_run(a, bytesOf(new), held).snd);
         Change(
             entries = λ b e here h => match beq(a, b).decide() {

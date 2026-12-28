@@ -58,44 +58,44 @@ struct ProbeLaws(m: ℕ, p: Probe(m)) {
 }
 
 namespace Probe {
-    priv theorem mod_one_add_lt(G, r: ℕ, hr: r < G): mod(G + r, G) = r {
-        have parts: mul(1, G) + r = G + r := { rw(mul_left_one(G)); Refl() };
+    priv theorem mod_one_add_lt(G, r: ℕ, hr: r < G): (G + r) % G = r {
+        have parts: 1 * G + r = G + r := { rw(mul_left_one(G)); Refl() };
         div_mod_unique(G + r, G, 1, r, parts, hr).right
     }
 
     priv theorem linear_step_eq(G, s, x: ℕ, hs: s < G, hx: x < G):
-        ((s + x < G) × (mod(s + x, G) = s + x)) ∨ ((G <= s + x) × (mod(s + x, G) + G = s + x))
+        ((s + x < G) × ((s + x) % G = s + x)) ∨ ((G <= s + x) × ((s + x) % G + G = s + x))
     {
         if lt: s + x < G {
             Inl((lt, mod_of_lt(s + x, G, lt)))
         } else {
-            let r := sub(s + x, G);
+            let r := (s + x) - G;
             have sum_eq: G + r = s + x := le_add(G, s + x, by omega);
             have rlt: r < G := by omega;
-            have m: mod(s + x, G) = r :=
-                cong_fn(λ n => mod(n, G), sum_eq.symm).trans(mod_one_add_lt(G, r, rlt));
+            have m: (s + x) % G = r :=
+                cong_fn(λ n => n % G, sum_eq.symm).trans(mod_one_add_lt(G, r, rlt));
             Inr((by omega, by omega))
         }
     }
 
     priv theorem linear_covers(m, k, g: ℕ, hg: g < group_count(m)):
-        ∃ i: ℕ, (i < group_count(m)) × (mod(k + i, group_count(m)) = g)
+        ∃ i: ℕ, (i < group_count(m)) × ((k + i) % group_count(m) = g)
     {
         let G := group_count(m);
         have pos := groups_positive(m);
-        let s := mod(k, G);
+        let s := k % G;
         have hs: s < G := mod_lt(k, G, pos);
         if le: s <= g {
-            let i := sub(g, s);
+            let i := g - s;
             have sum_eq: s + i = g := le_add(s, g, le);
-            have eq: mod(k + i, G) = g :=
-                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => mod(n, G), sum_eq)).trans(mod_of_lt(g, G, hg));
+            have eq: (k + i) % G = g :=
+                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => n % G, sum_eq)).trans(mod_of_lt(g, G, hg));
             ⟨i, (by omega, eq)⟩
         } else {
-            let i := sub(G + g, s);
+            let i := (G + g) - s;
             have sum_eq: s + i = G + g := le_add(s, G + g, by omega);
-            have eq: mod(k + i, G) = g :=
-                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => mod(n, G), sum_eq)).trans(mod_one_add_lt(G, g, hg));
+            have eq: (k + i) % G = g :=
+                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => n % G, sum_eq)).trans(mod_one_add_lt(G, g, hg));
             ⟨i, (by omega, eq)⟩
         }
     }
@@ -104,13 +104,13 @@ namespace Probe {
         m, k, i, j: ℕ,
         hi: i < group_count(m),
         hj: j < group_count(m),
-        eq: mod(k + i, group_count(m)) = mod(k + j, group_count(m)),
+        eq: (k + i) % group_count(m) = (k + j) % group_count(m),
     ): i = j {
         let G := group_count(m);
         have pos := groups_positive(m);
-        let s := mod(k, G);
+        let s := k % G;
         have hs: s < G := mod_lt(k, G, pos);
-        have eq_s: mod(s + i, G) = mod(s + j, G) :=
+        have eq_s: (s + i) % G = (s + j) % G :=
             mod_add_mod(k, i, G, pos).trans(eq).trans(mod_add_mod(k, j, G, pos).symm);
         match linear_step_eq(G, s, i, hs, hi) {
             Inl(pi) => {
@@ -150,8 +150,8 @@ namespace Probe {
 
     fn linear(m: ℕ) → Probe(m) {
         Probe::mk(
-            λ (k: ℕ) => mod(k, 128),
-            λ (k, i: ℕ) => mod(k + i, group_count(m)),
+            λ (k: ℕ) => k % 128,
+            λ (k, i: ℕ) => (k + i) % group_count(m),
             λ (k, i: ℕ) => mod_lt(k + i, group_count(m), groups_positive(m)),
             linear_covers(m),
         )

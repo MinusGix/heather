@@ -401,7 +401,7 @@ fn replay_edge_forward(
     };
     match result {
         None => None,
-        Some(p) => Some(Bool::select(same(e.dir, 0), p, r.mk_sym(p))),
+        Some(p) => Some(if e.dir = 0 { p } else { r.mk_sym(p) }),
     }
 }
 
@@ -447,7 +447,7 @@ fn replay_eq(
     src, dst, depth: ℕ,
 ) → Option<HGExpr> {
     match depth generalizing (src, dst) {
-        0 => Bool::select(same(src, dst), replay_self(r, g, src), None),
+        0 => (if src = dst { replay_self(r, g, src) } else { None }),
         d + 1 with (ih) => match same(src, dst) {
             true => replay_self(r, g, src),
             false => match find_path(edges, src, dst, [src], 1 + edges.len()) {
@@ -461,11 +461,11 @@ fn replay_eq(
 fn common_head(h: ReplayHost, x, y: EngineSHead) → Option<HGExpr> {
     match x {
         EngineSLocal(a) => match y {
-            EngineSLocal(b) => Bool::select(same(a, b), Some(h.local(a)), None),
+            EngineSLocal(b) => (if a = b { Some(h.local(a)) } else { None }),
             _ => None,
         },
         EngineSGlobal(a, _) => match y {
-            EngineSGlobal(b, _) => Bool::select(same(a, b), Some(HGGlobal(a)), None),
+            EngineSGlobal(b, _) => (if a = b { Some(HGGlobal(a)) } else { None }),
             _ => None,
         },
         _ => None,

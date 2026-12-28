@@ -83,14 +83,14 @@ namespace Native::Bytes {
     }
 
     // The distance of a slot, if the frame is below 2 GiB.
-    fn slot_distance(l: ℕ) → Bits(32) { BitVec::of_nat(8 * sub(l, 15)) }
+    fn slot_distance(l: ℕ) → Bits(32) { BitVec::of_nat(8 * (l - 15)) }
 
-    fn near_slot(l: ℕ) → Bool { leb(Succ(8 * sub(l, 15)), 2147483648) }
+    fn near_slot(l: ℕ) → Bool { leb(Succ(8 * (l - 15)), 2147483648) }
 
     theorem slot_address_of(l: ℕ, h: near_slot(l)):
         slot_address(l) = address_of(WhereAt::base(Gpr::rsp), slot_distance(l))
     {
-        map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * sub(l, 15), le_of_leb(_, _, h)))
+        map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * (l - 15), le_of_leb(_, _, h)))
     }
 
     theorem place_there(size: Size, l: ℕ, h: near_slot(l)): PlaceThere(size, place_operand(size, l)) {
@@ -158,7 +158,7 @@ namespace Native::Bytes {
         n, l: ℕ,
         h: Succ(l) <= 15 + n,
         room: Succ(8 * n) <= 2147483648,
-    ): Succ(8 * sub(l, 15)) <= 2147483648 {
+    ): Succ(8 * (l - 15)) <= 2147483648 {
         by omega
     }
 
@@ -166,7 +166,7 @@ namespace Native::Bytes {
         n, j: ℕ,
         h: 2 + j <= n,
         room: Succ(8 * n) <= 2147483648,
-    ): Succ(8 * sub(15 + j, 15)) <= 2147483648 {
+    ): Succ(8 * ((15 + j) - 15)) <= 2147483648 {
         by omega
     }
 

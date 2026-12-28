@@ -97,7 +97,7 @@ namespace Places::Short {
     // Not there, or not good any more.
     fn is_stale(k: ℕ, p: Known, r: ℕ) → Option<Why> {
         match reg_row(k, p, r) {
-            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(if now(p)(r) = 0 { Why::stale(r) } else { Why::ended(r) }),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }
     }
@@ -555,9 +555,9 @@ namespace Places::Short {
 
     // What the rows can say that a round may take back. `n` names, and `s` sources from which a
     // place may come.
-    fn row_most(n, s: ℕ) → ℕ { Succ(1 + (1 + (2 + (s + std::num::nat::mul(n, 7))))) }
+    fn row_most(n, s: ℕ) → ℕ { Succ(1 + (1 + (2 + (s + n * 7)))) }
 
-    fn rows_most(n, s: ℕ) → ℕ { std::num::nat::mul(n, row_most(n, s)) }
+    fn rows_most(n, s: ℕ) → ℕ { n * row_most(n, s) }
 
     // The owners, and what the rows name.
     fn all_owners(k: ℕ) → List<Source> {
@@ -572,7 +572,7 @@ namespace Places::Short {
     // Each round takes something from the names of the registers, twice at most for each, or
     // something from the rows.
     fn tries(k: ℕ, t: Known) → ℕ {
-        std::num::nat::mul(Succ(std::num::nat::mul(t.now.len(), 2)), Succ(rows_most(t.rows.size + t.now.len(), all_sources(k, t.rows).len())))
+        Succ(t.now.len() * 2) * Succ(rows_most(t.rows.size + t.now.len(), all_sources(k, t.rows).len()))
     }
 
     fn flow(G: ℕ → Signature, k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, c: Code) → Known → Found {
@@ -621,7 +621,7 @@ namespace Places::Short {
     // ## Variables of its own
 
     // They are the owners behind those that it is lent. So every number from there on moves up.
-    fn moved_up(n, own, i: ℕ) → ℕ { Bool::select(leb(Succ(i), n), i, i + own) }
+    fn moved_up(n, own, i: ℕ) → ℕ { if i < n { i } else { i + own } }
 
     fn moved_near(n, own: ℕ, e: Rev<ℕ> × Says) → Rev<ℕ> × Says { near_entry(moved_up(n, own, e.fst.val), e.snd) }
 
@@ -634,7 +634,7 @@ namespace Places::Short {
     }
 
     fn row_opened(n, own: ℕ, t: Rows, i: ℕ) → Row {
-        Bool::select(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), Bool::select(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own))))
+        if i < n { moved_row(n, own, row_at(t, i)) } else { if i < n + own { owner_row(i) } else { moved_row(n, own, row_at(t, i - own)) } }
     }
 
     fn all_rows(f: ℕ → Row, m: ℕ) → Rows {

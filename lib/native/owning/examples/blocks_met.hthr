@@ -46,7 +46,7 @@ namespace Native::Owning::Blocks {
     // It is new, and there is no block in it.
     theorem fixed_long(
         { count: u64 }, words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count),
-        small: count.to_nat() <= pow(2, 52),
+        small: count.to_nat() <= 2 ^ 52,
     ): Fixed::new(words, room, region, small).room.pages.words.len() = words.len() {
         Pages::new_long(words, room, region)
     }
@@ -56,7 +56,7 @@ namespace Native::Owning::Blocks {
     ): InHeap::FixedHeap::Fits(fixed_of(count, low, high)) {
         have long :=
             fixed_long(List::replicate(512 * count.to_nat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));
-        eq_subst_r(λ (n: ℕ) => n < pow(2, 64), long.symm, by omega)
+        eq_subst_r(λ (n: ℕ) => n < 2 ^ 64, long.symm, by omega)
     }
 
     theorem heap_fits: InHeap::FixedHeap::Fits(heap_) { fixed_fits(4, by omega, by omega) }
@@ -238,11 +238,11 @@ namespace Native::Owning::Blocks {
                                         Whole::with_each(in_step2, Program::empty, waits_is, first_code(waits_part, ()), waits_in2, λ _ d no => Option::none_ne_some(d, no, _))))))))))
     }
 
-    theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(pow(2, 64), n) = false {
+    theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(2 ^ 64, n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+            have by_side: (b: Bool) → same(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → leb(2 ^ 64, n) = false := λ b => match b {
                 true =>
-                    λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                    λ is _ => carry(λ (n: ℕ) => leb(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ => small_plans(parts, Refl())(n, takes),
             };
             by_side(_, Refl())

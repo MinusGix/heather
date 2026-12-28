@@ -187,7 +187,7 @@ namespace Native {
 
     theorem not_past(k, j: ℕ): k <= k + j { by omega }
 
-    theorem past_by(k, j: ℕ): sub(k + j, k) = j { by omega }
+    theorem past_by(k, j: ℕ): (k + j) - k = j { by omega }
 
     theorem renamed_old(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>, i: ℕ, h: i < k): renamed(who, k, sent)(i) = who(i) {
         rw(renamed, leb_false(k, i, h));
@@ -287,7 +287,7 @@ namespace Native {
     }
 
     // An older number, or one of the new ones.
-    theorem old_or_new(k, n, i: ℕ, h: i < k + n): i < k ∨ (k + sub(i, k) = i) × (sub(i, k) < n) {
+    theorem old_or_new(k, n, i: ℕ, h: i < k + n): i < k ∨ (k + (i - k) = i) × (i - k < n) {
         if lt: i < k {
             Inl(lt)
         } else {
@@ -357,23 +357,23 @@ namespace Native {
     ): Means(few, to, k + sent.len(), renamed(who, k, sent)) {
         let new := renamed(who, k, sent);
         have old_is: (∀ i < k, new(i) = who(i)) := λ i old => renamed_old(who, k, sent, i, old);
-        have new_is: ((i: ℕ) → k + sub(i, k) = i → new(i) = who(nth_place(sent)(sub(i, k)))) := λ i e => {
-            have r := renamed_new(who, k, sent, sub(i, k));
+        have new_is: ((i: ℕ) → k + (i - k) = i → new(i) = who(nth_place(sent)(i - k))) := λ i e => {
+            have r := renamed_new(who, k, sent, i - k);
             rw(e) in r;
             r
         };
         // An older number and a new one, in either order.
-        have mixed: ((i, j: ℕ) → i < k → k + sub(j, k) = j → sub(j, k) < sent.len() → meets(to, i, j) = false → same(new(j), new(i)) = false) := λ i j old e small no => {
-            let a := sub(j, k);
+        have mixed: ((i, j: ℕ) → i < k → k + (j - k) = j → j - k < sent.len() → meets(to, i, j) = false → same(new(j), new(i)) = false) := λ i j old e small no => {
+            let a := j - k;
             have out: within(i, near_of(to, k + a)) = false := { rw(e); meets_apart(to, i, j, no).second };
             rw(new_is(j, e), old_is(i, old));
             new_and_old(few, names, next, who, h, to, k, sent, le, below, fit, a, i, small, old, out)
         };
         // Two new ones, the first before the second.
-        have ordered: ((i, j: ℕ) → k + sub(i, k) = i → k + sub(j, k) = j → sub(j, k) < sent.len() → sub(i, k) < sub(j, k) → meets(to, i, j) = false → same(new(i), new(j)) = false) := λ i j e g small less no => {
+        have ordered: ((i, j: ℕ) → k + (i - k) = i → k + (j - k) = j → j - k < sent.len() → i - k < j - k → meets(to, i, j) = false → same(new(i), new(j)) = false) := λ i j e g small less no => {
             rw(-e, -g) in no;
             rw(new_is(i, e), new_is(j, g));
-            new_and_new(few, names, next, who, h, to, k, sent, below, fit, sub(j, k), sub(i, k), small, less, no)
+            new_and_new(few, names, next, who, h, to, k, sent, below, fit, j - k, i - k, small, less, no)
         };
         Means::mk(
             h.all,
@@ -385,7 +385,7 @@ namespace Native {
             λ i small => match old_or_new(k, sent.len(), i, small) {
                 Inl(old) => { rw(old_is(i, old), agree(i, old)); h.among(i, by omega) },
                 Inr(p) => {
-                    let a := sub(i, k);
+                    let a := i - k;
                     let x := nth_place(sent)(a);
                     have low_x := h.low(x, below(a, p.snd));
                     have near: within(who(x), near_of(to, k + a)) :=
@@ -409,7 +409,7 @@ namespace Native {
                 Inr(q) => match old_or_new(k, sent.len(), j, y) {
                     Inl(old_j) => mixed(j, i, old_j, q.fst, q.snd, meets_back(to, i, j, no)),
                     Inr(p) => {
-                        have diff: same(sub(i, k), sub(j, k)) = false := not_true(_, λ e => {
+                        have diff: same(i - k, j - k) = false := not_true(_, λ e => {
                             have eq_ij: i = j := {
                                 have eq_sub := same_sound(_, _, e);
                                 rw(-q.fst, -p.fst, eq_sub);
@@ -419,7 +419,7 @@ namespace Native {
                             rw(eq_ij, same_self(j)) in apart;
                             impossible_tf(apart)
                         });
-                        match which_first(sub(i, k), sub(j, k), diff) {
+                        match which_first(i - k, j - k, diff) {
                             Inl(lower) => ordered(i, j, q.fst, p.fst, p.snd, lower, no),
                             Inr(lower) =>
                                 differ_back(_, _, ordered(j, i, p.fst, q.fst, q.snd, lower, meets_back(to, i, j, no))),

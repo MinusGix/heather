@@ -41,7 +41,7 @@ record Stands(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::mac
 // At time `t` or later, the thread is between two instructions and shows a view in `Q`.
 record Arrives(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), Q: Views, t: ℕ) {
     time: ℕ,
-    later: Le(t, time),
+    later: t <= time,
     home: Home(n),
     runs: calm.runs(time) = Some(home),
     ready: run.state(time).processors.get(home.processor).status = Status::ready,
@@ -49,7 +49,7 @@ record Arrives(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::ma
     shows: Shows(_, cfg, own, run.state(time), home, view),
     reached: Q(view),
     // On the way, no processor that runs the thread is ever stuck or stopped.
-    going: (x: ℕ, k: Home(n)) → Le(t, x) → Lt(x, time) → calm.runs(x) = Some(k) → run.state(x).processors.get(k.processor).status.runnable(),
+    going: (x: ℕ, k: Home(n)) → (t <= x) → (x < time) → calm.runs(x) = Some(k) → run.state(x).processors.get(k.processor).status.runnable(),
 }
 
 namespace Undisturbed {

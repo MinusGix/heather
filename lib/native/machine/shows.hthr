@@ -4,7 +4,6 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::resize;
@@ -95,7 +94,7 @@ namespace Native {
         reads: (i: ℕ) → CanRead(f, at_(i)),
         writes: (i: ℕ) → may(i) → CanWrite(f, at_(i)),
         constants: List<BitVec(8)>,
-        few: constants.len() < pow(2, 64),
+        few: constants.len() < 2 ^ 64,
         full: at_(0).size = constants.len(),
         fixed: (a: Linear) → at_(0).Has(a) → own.writes(a) → Empty,
         clear: Grows(at_) → Clear(own, f, at_),
@@ -130,7 +129,7 @@ namespace Native {
 
     // The buffer `xs` starts at `p`, in the area `r`.
     struct Lies(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>) {
-        small: bytes_of(w) * xs.len() < pow(2, 64),
+        small: bytes_of(w) * xs.len() < 2 ^ 64,
         inside: ∀ i < xs.len(), element(w, p, i).Inside(r),
         words: ∀ i < xs.len(), m.word(bits(w), bytes_of(w), element(w, p, i).start) = word_at(xs, i),
     }
@@ -433,7 +432,7 @@ namespace Native {
 
     theorem same_offset(
         p: Linear, j, k: ℕ,
-        x: j < pow(2, 64), y: k < pow(2, 64),
+        x: j < 2 ^ 64, y: k < 2 ^ 64,
         h: p + BitVec::of_nat(j) = p + BitVec::of_nat(k),
     ): j = k {
         Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
@@ -445,9 +444,9 @@ namespace Native {
         y: j < n,
         p: a < bytes_of(w),
         q: b < bytes_of(w),
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
     ):
-        (bytes_of(w) * i + a < pow(2, 64)) × (bytes_of(w) * j + b < pow(2, 64)) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
+        (bytes_of(w) * i + a < 2 ^ 64) × (bytes_of(w) * j + b < 2 ^ 64) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
     {
         match w {
             w8 => (by omega, (by omega, λ e => by omega)),
@@ -467,7 +466,7 @@ namespace Native {
         w: Width, p: Bits(64), i, j, n: ℕ,
         x: i < n,
         y: j < n,
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
         no: i = j → Empty,
     ): element(w, p, i).Apart(element(w, p, j)) {
         λ a in_i in_j => {
@@ -531,7 +530,7 @@ namespace Native {
         below: i < xs.len(),
     ): Lies(w, m.write(bytes_of(w), element(w, p, i).start, v), r, p, xs.replace(i, v)) {
         let same_len := length_replace(xs, i, v);
-        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
+        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < 2 ^ 64, same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
     }
 
     // ## Constants
@@ -563,7 +562,7 @@ namespace Native {
     // A table that is among bytes in memory, as a buffer.
     theorem table_lies(
         w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>,
-        few: all.len() < pow(2, 64),
+        few: all.len() < 2 ^ 64,
         h: ∀ i < all.len(), m(constant_at(home, i)) = word_at(all, i),
         k: ℕ,
         at_: PartOf(table_bytes(w, xs), all, k),

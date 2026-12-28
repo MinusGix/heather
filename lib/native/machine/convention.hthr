@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, mul, sub };
+import std::num::nat::{ div, sub };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Thread::Act;
@@ -54,12 +54,12 @@ namespace Native {
         }
     }
 
-    fn registers_for(n: ℕ, w: Width) → ℕ { div(n, lanes_in(w)) }
+    fn registers_for(n: ℕ, w: Width) → ℕ { n / lanes_in(w) }
 
     // Answers of a comparison take lanes as wide as what was compared. Where two ways meet they are all in
     // lanes of this width, the least one that fills whole registers.
     fn answer_width(n: ℕ) → Width {
-        let fills := λ (w: Width) => same(mul(registers_for(n, w), lanes_in(w)), n);
+        let fills := λ (w: Width) => same(registers_for(n, w) * lanes_in(w), n);
         way(fills(Width::w8), Width::w8, way(fills(Width::w16), Width::w16, way(fills(Width::w32), Width::w32, Width::w64)))
     }
 
@@ -115,13 +115,13 @@ namespace Native {
     fn result_regs(ways: Ways) → List<ℕ> { way(rax_too(ways), [0, 2, 1, 3, 4, 5, 6, 7, 8], [2, 1, 3, 4, 5, 6, 7, 8]) }
 
     // How many words of results don't go back in registers.
-    fn results_over(ways: Ways) → ℕ { sub(most_words(ways), result_regs(ways).len()) }
+    fn results_over(ways: Ways) → ℕ { most_words(ways) - result_regs(ways).len() }
 
     // The one that C uses on Linux and macOS, for this many words of arguments: rdi, rsi,
     // rdx, rcx, r8, r9, and then the stack. C has results in rax and rdx. Ours go on in other
     // registers, and then in the same slots of the caller as the arguments.
     fn system_v(words: ℕ, ways: Ways) → Convention {
-        Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(sub(words, 6))(15)), result_regs(ways) ++ places_from(results_over(ways))(15), [9, 10, 11, 12, 13, 14], larger_of(sub(words, 6), results_over(ways)))
+        Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(words - 6)(15)), result_regs(ways) ++ places_from(results_over(ways))(15), [9, 10, 11, 12, 13, 14], larger_of(words - 6, results_over(ways)))
     }
 
     // ## Calls

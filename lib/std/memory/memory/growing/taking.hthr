@@ -39,7 +39,7 @@ struct Gave(h: Growing, ps: List<Piece>, i: ℕ, p: Piece, n: ℕ, b: u64, after
     found: List<u64>,
     size: found.len() = n,
     free: p.heap.block(c) = None,
-    right: ∀ d: ℕ, q.heap.block(d) = (if same(d, c) { Some(found) } else { p.heap.block(d) }),
+    right: ∀ d: ℕ, q.heap.block(d) = (if d = c { Some(found) } else { p.heap.block(d) }),
     held: Held(after.space.words, after.long.to_nat(), ps.replace(i, q)),
     long: after.long = h.long,
     linux: after.space.linux = h.space.linux,
@@ -191,7 +191,7 @@ theorem Growing::take_from_right(
     TookFrom(h, ps, i, p, n.to_nat(), Growing::take_from(h, start, p.count, n).fst, Growing::take_from(h, start, p.count, n).snd)
 {
     rw(Growing::take_from);
-    Bool::if_both(is_piece(start, p.count, h.long), λ y => placed(start, Growing::on_piece(h, start, p.count, n, piece_there(y))), λ _ => (None, h), λ res => TookFrom(h, ps, i, p, n.to_nat(), res.fst, res.snd), λ y => h.on_piece_right(ps, held, i, p, at, start, is, fits, n, piece_there(y)), λ no => false_elim(clash(Eq::trans(no, yes))))
+    Bool::if_both(is_piece(start, p.count, h.long), λ y => placed(start, Growing::on_piece(h, start, p.count, n, piece_there(y))), λ _ => (None, h), λ res => TookFrom(h, ps, i, p, n.to_nat(), res.fst, res.snd), λ y => h.on_piece_right(ps, held, i, p, at, start, is, fits, n, piece_there(y)), λ no => false_elim(impossible_ft(Eq::trans(no, yes))))
 }
 
 // # From any piece

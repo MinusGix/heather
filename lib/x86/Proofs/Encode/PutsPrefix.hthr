@@ -539,7 +539,7 @@ namespace Puts {
         Puts<_>([Slots::Slot::low, Slots::Slot::low16], Field::cond, x, x86::Encode::Field::Field::cond(x))
     {
         Puts::of(λ x => x, [], by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Field::cond, Field::condOf, x86::Encode::Field::Field::cond, Field::condCode, Ctx::h, List::filter, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone), Refl(), λ f c p k => {
-            let lt: Lt(Field::condCode(x), 16) :=
+            let lt: Field::condCode(x) < 16 :=
                 by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Field::cond, Field::condOf, x86::Encode::Field::Field::cond, Field::condCode, Ctx::h, List::filter, Option::isSome, Option::any, List::isEmpty, List::all, List::contains, List::any, List::range, List::range', Option::all, Option::isNone);
             {
                 let code: c.h().opcode.field(0, 4) = Field::condCode(x) :=

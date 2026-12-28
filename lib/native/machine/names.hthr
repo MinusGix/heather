@@ -167,7 +167,7 @@ namespace Native {
 
     // What the numbers mean there. Those from `k` on are new, and mean what was sent.
     fn renamed(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>) → ℕ → ℕ {
-        λ i => way(leb(k, i), who(nth_place(sent)(sub(i, k))), who(i))
+        λ i => way(leb(k, i), who(nth_place(sent)(i - k)), who(i))
     }
 
     // Each of `xs` is below `k`, and among `ys`, or doesn't matter there.

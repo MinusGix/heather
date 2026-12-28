@@ -43,16 +43,16 @@ theorem Span::disjoint_within(
 
 fn Span::take(s: Span, k: ℕ) → Span { Span::mk(s.base, min(s.len, k)) }
 
-fn Span::drop(s: Span, k: ℕ) → Span { Span::mk(s.base + min(s.len, k), sub(s.len, k)) }
+fn Span::drop(s: Span, k: ℕ) → Span { Span::mk(s.base + min(s.len, k), s.len - k) }
 
 fn Span::meet(s, t: Span) → Span {
     let lo := max(s.base, t.base);
-    Span::mk(lo, sub(min(s.end(), t.end()), lo))
+    Span::mk(lo, min(s.end(), t.end()) - lo)
 }
 
 fn Span::cut(s, t: Span) → List<Span> {
     let hi := max(s.base, t.end());
-    [Span::mk(s.base, sub(min(s.end(), t.base), s.base)), Span::mk(hi, sub(s.end(), hi))]
+    [Span::mk(s.base, min(s.end(), t.base) - s.base), Span::mk(hi, s.end() - hi)]
 }
 
 struct SpanSet {
@@ -214,7 +214,7 @@ theorem Span::within_complete(s, t: Span, h: SpanWithin(s, t)): s.within(t) {
         Inr(ne) => {
             let pos := lt_of_not_le(0, s.len, ne);
             let first := h(s.base, s.first(pos));
-            let last := sub(s.end(), 1);
+            let last := s.end() - 1;
             let eq := sub_add_cancel(1, s.end(), le_trans(1, s.len, s.end(), pos, le_add_r(s.base, s.len)));
             let final :=
                 h(last, s.has_intro(last, Span::last_low(s.base, s.len, last, pos, eq), Span::last_high(s.end(), last, eq)));
@@ -282,10 +282,10 @@ theorem Span::apart_complete(s, t: Span, h: SpanDisjoint(s, t)): s.apart(t) {
 }
 
 // Truncated subtraction also gives the right empty interval when hi < lo.
-theorem Span::bounds(lo, hi, x: ℕ): Span::covers(lo, sub(hi, lo), x) = Bool::and(leb(lo, x), leb(Succ(x), hi)) {
+theorem Span::bounds(lo, hi, x: ℕ): Span::covers(lo, hi - lo, x) = Bool::and(leb(lo, x), leb(Succ(x), hi)) {
     match le_total(lo, hi) {
         Inl(p) => cong_fn(λ (e: ℕ) => Bool::and(leb(lo, x), leb(Succ(x), e)), le_add(lo, hi, p)),
-        Inr(q) => Span::bool_eq(Span::covers(lo, sub(hi, lo), x), Bool::and(leb(lo, x), leb(Succ(x), hi)), λ (m: Span::covers(lo, sub(hi, lo), x)) => false_elim(Span::mk(lo, sub(hi, lo)).void(leb_true(sub(hi, lo), 0, le_cast(0, sub(hi, lo), 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(leb(lo, x), leb(Succ(x), hi))) => {
+        Inr(q) => Span::bool_eq(Span::covers(lo, hi - lo, x), Bool::and(leb(lo, x), leb(Succ(x), hi)), λ (m: Span::covers(lo, hi - lo, x)) => false_elim(Span::mk(lo, hi - lo).void(leb_true(hi - lo, 0, le_cast(0, hi - lo, 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(leb(lo, x), leb(Succ(x), hi))) => {
             let v := Span::both_parts(leb(lo, x), leb(Succ(x), hi), m);
             false_elim(lt_irrefl(x, lt_of_lt_of_le(x, hi, x, le_of_leb(Succ(x), hi, v.snd), le_trans(hi, lo, x, q, le_of_leb(lo, x, v.fst)))))
         }),
@@ -430,16 +430,7 @@ theorem Span::inter_has(a, b: SpanSet, x: ℕ): a.inter(b).has(x) = Bool::and(a.
 
 fn Span::inter_law → SetInter<SpanSet, ℕ>(SpanSet::has, SpanSet::inter) { SetInter::mk(Span::inter_has) }
 
-theorem Span::neg_flip(a: Bool): complement(a) = Bool::not(a) {
-    match a {
-        true => Refl(),
-        false => Refl(),
-    }
-}
-
-theorem Span::flip(a, b: ℕ): leb(a, b) = Bool::not(leb(Succ(b), a)) {
-    leb_flip(a, b).trans(Span::neg_flip(leb(Succ(b), a)))
-}
+theorem Span::flip(a, b: ℕ): leb(a, b) = Bool::not(leb(Succ(b), a)) { leb_flip(a, b) }
 
 theorem Span::flip_back(a, b: Bool): (a = Bool::not(b)) → b = Bool::not(a) {
     match b {
@@ -467,21 +458,21 @@ theorem Span::cut_bits(a, b, c, d: Bool):
 }
 
 theorem Span::cut_low(s, t: Span, x: ℕ):
-    Span::covers(s.base, sub(min(s.end(), t.base), s.base), x) = Bool::and(leb(s.base, x), Bool::and(leb(Succ(x), s.end()), Bool::not(leb(t.base, x))))
+    Span::covers(s.base, min(s.end(), t.base) - s.base, x) = Bool::and(leb(s.base, x), Bool::and(leb(Succ(x), s.end()), Bool::not(leb(t.base, x))))
 {
     by rw(Span::bounds(s.base, min(s.end(), t.base), x), Span::leb_min(s.end(), t.base, Succ(x)), Span::flip_back(leb(t.base, x), leb(Succ(x), t.base), Span::flip(t.base, x)))
 }
 
 theorem Span::cut_high(s, t: Span, x: ℕ):
-    Span::covers(max(s.base, t.end()), sub(s.end(), max(s.base, t.end())), x) = Bool::and(Bool::and(leb(s.base, x), Bool::not(leb(Succ(x), t.end()))), leb(Succ(x), s.end()))
+    Span::covers(max(s.base, t.end()), s.end() - max(s.base, t.end()), x) = Bool::and(Bool::and(leb(s.base, x), Bool::not(leb(Succ(x), t.end()))), leb(Succ(x), s.end()))
 {
     by rw(Span::bounds(max(s.base, t.end()), s.end(), x), Span::leb_max(s.base, t.end(), x), Span::flip(t.end(), x))
 }
 
 theorem Span::cut_has(s, t: Span, x: ℕ): Span::any(s.cut(t), x) = Bool::and(s.has(x), Bool::not(t.has(x))) {
     let hi := max(s.base, t.end());
-    let l := Span::mk(s.base, sub(min(s.end(), t.base), s.base));
-    let r := Span::mk(hi, sub(s.end(), hi));
+    let l := Span::mk(s.base, min(s.end(), t.base) - s.base);
+    let r := Span::mk(hi, s.end() - hi);
     let a := leb(s.base, x);
     let b := leb(Succ(x), s.end());
     let c := leb(t.base, x);
@@ -587,7 +578,7 @@ theorem SpanSet::within_complete(a, b: SpanSet, h: SpanSetWithin(a, b)): a.withi
         let v := b.has(x);
         let e := Span::minus_has(a, b, x);
         let p := Span::both_parts(u, Bool::not(v), Eq::trans(e, m));
-        clash(Eq::trans(data_flip_yes(v, p.snd), h(x, p.fst)))
+        impossible_ft(Eq::trans(data_flip_yes(v, p.snd), h(x, p.fst)))
     })
 }
 
@@ -698,7 +689,7 @@ theorem Span::concat_has(a, k, l, x: ℕ):
 
 theorem Span::add_zero(a: ℕ): a + 0 = a { by omega }
 
-theorem Span::split_len(n, k: ℕ): min(n, k) + sub(n, k) = n {
+theorem Span::split_len(n, k: ℕ): min(n, k) + (n - k) = n {
     match le_total(n, k) {
         Inl(p) => by rw(min_eq_l(n, k, p), sub_zero_of_le(n, k, p), Span::add_zero(n)),
         Inr(q) => by rw(min_eq_r(n, k, q), le_add(k, n, q)),
@@ -707,7 +698,7 @@ theorem Span::split_len(n, k: ℕ): min(n, k) + sub(n, k) = n {
 
 theorem Span::split_has(s: Span, k, x: ℕ): s.has(x) = Bool::or(s.take(k).has(x), s.drop(k).has(x)) {
     let n := min(s.len, k);
-    let m := sub(s.len, k);
+    let m := s.len - k;
     cong_fn(λ (l: ℕ) => Span::covers(s.base, l, x), Span::split_len(s.len, k).symm).trans(Span::concat_has(s.base, n, m, x))
 }
 

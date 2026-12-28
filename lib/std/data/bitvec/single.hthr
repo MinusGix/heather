@@ -133,7 +133,7 @@ namespace BitVec {
             },
             BCons(m, b, t) with (ih) => match rest: t.bit_length() {
                 0 => λ h => {
-                    have only: of_bit(b) = Succ(k) := by ground(h, rest);
+                    have only: Nat::of_bit(b) = Succ(k) := by ground(h, rest);
                     match b {
                         false => {
                             have none: 0 = Succ(k) := only;

@@ -28,13 +28,13 @@ import x86::Thread::Shows;
 
 // The bytes of each line encode its instruction, and there are some.
 record AsmLine::Right(l: AsmLine) {
-    some: Lt(0, l.size()),
+    some: 0 < l.size(),
     decodes: Decodes(l.bytes, l.instr),
 }
 
 // The same for a processor with these features.
 record AsmLine::RightWith(features: List<Feature>, l: AsmLine) {
-    some: Lt(0, l.size()),
+    some: 0 < l.size(),
     decodes: DecodesWith(features, l.bytes, l.instr),
 }
 
@@ -122,7 +122,7 @@ namespace Code {
         h: Placed(own, la, rest),
         right: RightWith(own.features, rest),
         met: Meets(own, Path::landing(la, rest)),
-    ): Lt(la.to_nat(), pow(2, 47)) {
+    ): la.to_nat() < 2 ^ 47 {
         match rest {
             [] => met.fst,
             [l, ..more] => match l {

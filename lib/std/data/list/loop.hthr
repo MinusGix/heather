@@ -44,7 +44,7 @@ theorem each_ends<A, S>(
 theorem each_from<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S):
     Loop::each(body).run((xs.drop(i), s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((i, s))
 {
-    Loop::repeat_is<ℕ × S, S>(λ s => sub(xs.len(), s.fst), λ s => s.fst < xs.len(), λ s => Nat::le_decide, λ s h => (s.fst + 1, body(at(xs, s.fst, h), s.snd)), λ s h => count_less(s.fst, xs.len(), h), λ s => s.snd, λ p => Loop::each(body).run((xs.drop(p.fst), p.snd)), λ p => Condition::choose_is(Nat::le_decide(m = Succ(p.fst), n = xs.len()), λ h => Loop::each(body).run((xs.drop(p.fst + 1), body(at(xs, p.fst, h), p.snd))), p.snd, _, λ h => each_step(body, xs, p.fst, p.snd, h), λ n => each_ends(body, xs, p.fst, p.snd, n)), (i, s))
+    Loop::repeat_is<ℕ × S, S>(λ s => xs.len() - s.fst, λ s => s.fst < xs.len(), λ s => Nat::le_decide, λ s h => (s.fst + 1, body(at(xs, s.fst, h), s.snd)), λ s h => count_less(s.fst, xs.len(), h), λ s => s.snd, λ p => Loop::each(body).run((xs.drop(p.fst), p.snd)), λ p => Condition::choose_is(Nat::le_decide(m = Succ(p.fst), n = xs.len()), λ h => Loop::each(body).run((xs.drop(p.fst + 1), body(at(xs, p.fst, h), p.snd))), p.snd, _, λ h => each_step(body, xs, p.fst, p.snd, h), λ n => each_ends(body, xs, p.fst, p.snd, n)), (i, s))
 }
 
 theorem Loop::each_is_count<A, S>(body: A → S → S, xs: List<A>, s: S):
@@ -62,7 +62,7 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
     let l := Loop::each_until(body, result);
     let next := λ (p: ℕ × S, h: p.fst < xs.len()) => Loop::next_count(xs.len(), p.fst, p.snd, h);
     Loop::repeat_until_is<ℕ × S, R>(
-        λ s => sub(xs.len(), s.fst),
+        λ s => xs.len() - s.fst,
         λ s => s.fst < xs.len(),
         λ s => Nat::le_decide,
         λ s h => body(at(xs, s.fst, h), s.snd).map(next(s, h)),

@@ -15,12 +15,12 @@ theorem cert_next(i: ℕ): i < Succ(i) { omega() }
 
 theorem minus_bound_step(i, j: ℕ, h: i < Succ(j)): i < Succ(Succ(j)) { omega() }
 
-theorem minus_bound(d, r: ℕ): sub(d, r) < Succ(d) {
+theorem minus_bound(d, r: ℕ): d - r < Succ(d) {
     match r generalizing (d) {
         0 => cert_next(d),
         k + 1 with (ih) => match d {
             0 => remainder_zero(0),
-            i + 1 => minus_bound_step(sub(i, k), i, ih(i)),
+            i + 1 => minus_bound_step(i - k, i, ih(i)),
         },
     }
 }
@@ -79,23 +79,23 @@ theorem sub_base(i: ℕ): i + 0 = i { omega() }
 
 theorem sub_advance(i, j, k: ℕ, h: k + j = i): k + Succ(j) = Succ(i) { omega() }
 
-theorem sub_cancel(a, b: ℕ): leb(b, a) → sub(a, b) + b = a {
+theorem sub_cancel(a, b: ℕ): leb(b, a) → a - b + b = a {
     match b generalizing (a) {
         0 => λ (h: true = true) => sub_base(a),
         j + 1 with (ih) => match a {
             0 => λ (h: false = true) => impossible_ft(h),
-            i + 1 => λ (h: leb(j, i)) => sub_advance(i, j, sub(i, j), ih(i, h)),
+            i + 1 => λ (h: leb(j, i)) => sub_advance(i, j, i - j, ih(i, h)),
         },
     }
 }
 
-fn word_sub(w, a, b: ℕ) → ℕ { Bool::select(leb(b, a), sub(a, b), sub(word_modulus(w) + a, b)) }
+fn word_sub(w, a, b: ℕ) → ℕ { Bool::select(leb(b, a), a - b, (word_modulus(w) + a) - b) }
 
 theorem bv_sym_sub_or(w, a, b: ℕ): (a < b) ∨ (word_sub(w, a, b) + b = a) {
     bool_split_goal::<(a < b) ∨ (word_sub(w, a, b) + b = a)>(
         leb(b, a),
         λ (h: leb(b, a)) => Inr({
-            have q: Bool::select(leb(b, a), sub(a, b), sub(word_modulus(w) + a, b)) + b = a :=
+            have q: Bool::select(leb(b, a), a - b, (word_modulus(w) + a) - b) + b = a :=
                 { rw(h); sub_cancel(a, b, h) };
             q
         }),
@@ -112,7 +112,7 @@ theorem bv_sub_le_add(w, a, b: ℕ): a <= word_sub(w, a, b) + b {
     }
 }
 
-theorem minus_under(a, b: ℕ): leb(b, a) = false → sub(a, b) = 0 {
+theorem minus_under(a, b: ℕ): leb(b, a) = false → a - b = 0 {
     match b generalizing (a) {
         0 => λ (h: true = false) => impossible_ft(h),
         j + 1 with (ih) => match a {
@@ -122,19 +122,19 @@ theorem minus_under(a, b: ℕ): leb(b, a) = false → sub(a, b) = 0 {
     }
 }
 
-theorem sub_cases(a, b: ℕ): (sub(a, b) = 0) ∨ (plus(sub(a, b), b) = a) {
-    let c := sub(a, b);
+theorem sub_cases(a, b: ℕ): (a - b = 0) ∨ (plus(a - b, b) = a) {
+    let c := a - b;
     bool_split_goal::<(c = 0) ∨ (plus(c, b) = a)>(leb(b, a), λ (h: leb(b, a)) => Inr(nat_sum(c, b).trans(sub_cancel(a, b, h))), λ (h: leb(b, a) = false) => Inl(minus_under(a, b, h)))
 }
 
 theorem catom_nat_sub_or(
     atoms: List<Int>, a, b: ℕ, es, ea, eb: IExpr,
-    hs: int_eval(es, atom_env(atoms)) = OfNat(sub(a, b)),
+    hs: int_eval(es, atom_env(atoms)) = OfNat(a - b),
     ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
     hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(es), to_poly(ISub(IAdd(es, eb), ea))), atom_env(atoms)) {
     let env := atom_env(atoms);
-    let c := sub(a, b);
+    let c := a - b;
     let inj := λ (i: ℕ) => OfNat(i);
     match sub_cases(a, b) {
         Inl(h) =>
@@ -224,8 +224,8 @@ theorem rem_le(r, d: ℕ, h: r < Succ(d)): r <= d { omega() }
 
 theorem neg_budget(i, r, t, d, s: ℕ, h: r + t = i, g: s + r = d): s + Succ(i) = Succ(d) + t { omega() }
 
-theorem neg_restore(i, r, t, d: ℕ, h: plus(r, t) = i, g: r < Succ(d)): plus(sub(d, r), Succ(i)) = plus(Succ(d), t) {
-    let s := sub(d, r);
+theorem neg_restore(i, r, t, d: ℕ, h: plus(r, t) = i, g: r < Succ(d)): plus(d - r, Succ(i)) = plus(Succ(d), t) {
+    let s := d - r;
     let a := nat_sum(r, t).trans(h);
     let b := sub_cancel(d, r, leb_intro(r, d, rem_le(r, d, g)));
     nat_sum(s, Succ(i)).trans(neg_budget(i, r, t, d, s, a, b).trans(nat_sum(Succ(d), t)))
@@ -242,7 +242,7 @@ fn neg_divide(i, d: ℕ) → ModWitness(Succ(d), NegSucc(i), OfNat(residue(NegSu
     let m := Succ(d);
     let p := engine_divmod(i, m);
     let t := times(p.fst, m);
-    let s := sub(d, p.snd);
+    let s := d - p.snd;
     let h := neg_restore(i, p.snd, t, d, restore_nat(i, m), remainder_lt(i, d));
     ModWitness::mk(NegSucc(p.fst), neg_offset(s, i).symm.trans(cong_fn(diff(s), h)))
 }
@@ -648,8 +648,7 @@ theorem int_mod_mul_zero(dm: ℕ, k: Int): residue(engine_imul(OfNat(Succ(dm)), 
 theorem room_for_borrow(m, a, b: ℕ, h: b < m): b <= m + a { omega() }
 
 theorem balance_sub(m, a, b: ℕ, t: Bool, h: b < m):
-    leb(b, a) = t
-        → (Bool::select(t, sub(a, b), sub(m + a, b)) + b = a) ∨ (Bool::select(t, sub(a, b), sub(m + a, b)) + b = m + a)
+    leb(b, a) = t → (Bool::select(t, a - b, (m + a) - b) + b = a) ∨ (Bool::select(t, a - b, (m + a) - b) + b = m + a)
 {
     match t {
         true => λ (e: leb(b, a)) => Inl(sub_cancel(a, b, e)),

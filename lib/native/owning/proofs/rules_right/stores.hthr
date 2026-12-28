@@ -169,13 +169,13 @@ namespace Places {
         two: Under(e, [j]),
         h: Points(s.tree(c), p),
         g: Points(s.tree(e), q),
-    ): Fact(Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing), p, q) {
+    ): Fact(Bool::select(f.split(i, j), if i = j { Know::beside } else { Know::apart }, Know::nothing), p, q) {
         match yes: f.split(i, j) {
             false => (),
             true => by_path(
                 c,
                 e,
-                λ _ => Fact(Bool::select(same(i, j), Know::beside, Know::apart), p, q),
+                λ _ => Fact(if i = j { Know::beside } else { Know::apart }, p, q),
                 λ here => {
                     let i_j := root_of(c, i, j, one, { rw(here); two });
                     rw(-i_j, same_self(i));
@@ -223,7 +223,7 @@ namespace Places {
             }),
             λ y a q h is_q => match y {
                 root(i) =>
-                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing)), a, q, j, low, {
+                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), if i = j { Know::beside } else { Know::apart }, Know::nothing)), a, q, j, low, {
                         rw(in_);
                         loaded_among(w, i, j, h.witness, p, a, q, h.proof.fst, u, h.proof.snd, held(q, is_q).proof.snd)
                     }),

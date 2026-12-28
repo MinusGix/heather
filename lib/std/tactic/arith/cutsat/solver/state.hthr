@@ -339,7 +339,7 @@ fn cs_coeff_max() → ℕ { 1073741823 }
 fn cs_i64_to_int(w: ℕ) → Int {
     match leb(cs_i64_sign(), w) {
         false => OfNat(w),
-        true => NegSucc(sub(cs_u64_max(), w)),
+        true => NegSucc(cs_u64_max() - w),
     }
 }
 
@@ -547,7 +547,7 @@ fn cs_encode_coeff(c: Int) → Option<ℕ> {
         NegSucc(m) => {
             let mag := Succ(m);
             match leb(mag, cs_coeff_max()) {
-                true => Some(sub(cs_u64_mod(), mag)),
+                true => Some(cs_u64_mod() - mag),
                 false => None,
             }
         },

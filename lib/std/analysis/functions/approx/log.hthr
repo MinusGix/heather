@@ -252,7 +252,7 @@ theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - CReal::of_rat(q)| 
         ∧ y <= CReal::field.of_nat(pow(2, Rat::abs_ceil(q).width()))
 {
     let K := CReal::field;
-    have ⟨k, whole⟩ := (⟨quot(ldiv(q.num.nat_abs(), q.den())), Refl()⟩: ∃ k: ℕ, Succ(k) = Rat::abs_ceil(q));
+    have ⟨k, whole⟩ := (⟨Nat::ldiv(q.num.nat_abs(), q.den()).quot(), Refl()⟩: ∃ k: ℕ, Succ(k) = Rat::abs_ceil(q));
     let n := Succ(k);
     have above: CReal::of_rat(q.abs()) <= K.of_nat(n) := {
         rw(whole);

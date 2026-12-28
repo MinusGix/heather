@@ -68,7 +68,7 @@ namespace IncrementalCC {
         is_x: s.tables.app(i) = Some(x),
     ): {
         let find := s.forest.current.forest.find();
-        s.tables.lookup(find(x.fn_id), find(x.arg)) = Some(j) → s.visit(derive, i) = Bool::select(same(i, j), s, s.merge_apps(derive, i, j))
+        s.tables.lookup(find(x.fn_id), find(x.arg)) = Some(j) → s.visit(derive, i) = (if i = j { s } else { s.merge_apps(derive, i, j) })
     } {
         λ hit => by ground(IncrementalCC::visit, CCTables::app, CCTables::lookup, is_x, hit)
     }

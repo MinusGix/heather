@@ -13,14 +13,14 @@ fn trailing_step(b: Bool, t: ℕ) → ℕ {
 
 fn length_step(b: Bool, t: ℕ) → ℕ {
     match t {
-        0 => of_bit(b),
+        0 => Nat::of_bit(b),
         j + 1 => Succ(Succ(j)),
     }
 }
 
-fn leading_count(n, len: ℕ) → ℕ { sub(n, len) }
+fn leading_count(n, len: ℕ) → ℕ { n - len }
 
-theorem of_bit_le_one(b: Bool): of_bit(b) <= 1 {
+theorem of_bit_le_one(b: Bool): Nat::of_bit(b) <= 1 {
     match b {
         true => le_refl(1),
         false => nonneg(1),
@@ -36,13 +36,13 @@ theorem trailing_step_le(b: Bool, t, k: ℕ, h: t <= k): trailing_step(b, t) <= 
 
 theorem length_step_le(b: Bool, t, k: ℕ): t <= k → length_step(b, t) <= Succ(k) {
     match t {
-        0 => λ h => le_trans(of_bit(b), 1, Succ(k), of_bit_le_one(b), nat_lift_le(0, k, h)),
+        0 => λ h => le_trans(Nat::of_bit(b), 1, Succ(k), of_bit_le_one(b), nat_lift_le(0, k, h)),
         j + 1 => λ h => nat_lift_le(Succ(j), k, h),
     }
 }
 
-theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): of_bit(b) + t <= Succ(k) {
-    add_le_mono(of_bit(b), 1, t, k, of_bit_le_one(b), h)
+theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): Nat::of_bit(b) + t <= Succ(k) {
+    add_le_mono(Nat::of_bit(b), 1, t, k, of_bit_le_one(b), h)
 }
 
 namespace BitVec {
@@ -65,7 +65,7 @@ namespace BitVec {
     fn count_ones({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => of_bit(b) + ih,
+            BCons(_, b, _) with (ih) => Nat::of_bit(b) + ih,
         }
     }
 
@@ -84,7 +84,7 @@ namespace BitVec {
     theorem bit_length_low(
         k: ℕ, x: BitVec(k), b: Bool,
         h: x.bit_length() = 0,
-    ): BCons(k, b, x).bit_length() = of_bit(b) {
+    ): BCons(k, b, x).bit_length() = Nat::of_bit(b) {
         cong_fn(length_step(b), h)
     }
 
@@ -182,7 +182,7 @@ fn bit_length_in(fuel, v: ℕ) → ℕ {
 fn count_ones_in(fuel, v: ℕ) → ℕ {
     match fuel generalizing (v) {
         0 => 0,
-        k + 1 with (ih) => of_bit(BitVec::odd_bit(v)) + ih(BitVec::high_bits(v)),
+        k + 1 with (ih) => Nat::of_bit(BitVec::odd_bit(v)) + ih(BitVec::high_bits(v)),
     }
 }
 
@@ -204,7 +204,7 @@ namespace BitVec {
     theorem count_ones_of_nat(n, v: ℕ): of_nat(v, n := n).count_ones() = count_ones_in(n, v) {
         match n generalizing (v) {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(λ (q: ℕ) => of_bit(odd_bit(v)) + q, ih(high_bits(v))),
+            k + 1 with (ih) => cong_fn(λ (q: ℕ) => Nat::of_bit(odd_bit(v)) + q, ih(high_bits(v))),
         }
     }
 
@@ -223,7 +223,7 @@ namespace BitVec {
     theorem count_ones_zero_extend(n, extra: ℕ, x: BitVec(n)): zero_extend(extra, x).count_ones() = x.count_ones() {
         match x {
             BNil => count_ones_zero(extra),
-            BCons(k, b, t) with (ih) => cong_fn(λ (q: ℕ) => of_bit(b) + q, ih),
+            BCons(k, b, t) with (ih) => cong_fn(λ (q: ℕ) => Nat::of_bit(b) + q, ih),
         }
     }
 
@@ -270,14 +270,14 @@ theorem length_empty(t: ℕ, b: Bool): length_step(b, t) = 0 → t = 0 {
     }
 }
 
-theorem digit_empty(b: Bool): of_bit(b) = 0 → b = false {
+theorem digit_empty(b: Bool): Nat::of_bit(b) = 0 → b = false {
     match b {
         true => λ h => false_elim(succ_ne_zero(0, h)),
         false => λ h => Refl(),
     }
 }
 
-theorem leading_full(n, len: ℕ, bound: len <= n, h: sub(n, len) = n): len = 0 {
+theorem leading_full(n, len: ℕ, bound: len <= n, h: n - len = n): len = 0 {
     sub_sub_self(n, len, bound).symm.trans(cong_fn(sub(n), h).trans(sub_self(n)))
 }
 
@@ -313,7 +313,7 @@ namespace BitVec {
         match x {
             BNil => λ h => Refl(),
             BCons(k, b, t) with (ih) =>
-                λ h => cong_args(BCons(k), digit_empty(b, ones_empty(of_bit(b), t.count_ones(), h)), ih(ones_empty(t.count_ones(), of_bit(b), add_comm(t.count_ones(), of_bit(b)).trans(h)))),
+                λ h => cong_args(BCons(k), digit_empty(b, ones_empty(Nat::of_bit(b), t.count_ones(), h)), ih(ones_empty(t.count_ones(), Nat::of_bit(b), add_comm(t.count_ones(), Nat::of_bit(b)).trans(h)))),
         }
     }
 

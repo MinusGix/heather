@@ -1,13 +1,12 @@
 // Loading `n` neighbours of a buffer at once: 16 bytes for each register, whatever the width of a word.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import native::machine::items;
 import self::registers;
 
 namespace Native::Spread {
     // ## What lies in 16 bytes of a buffer
 
-    theorem lane_word(w: Width, m: Bytewise, la: Linear, j: ℕ, small: mul(bytes_of(w), Succ(j)) <= 16):
+    theorem lane_word(w: Width, m: Bytewise, la: Linear, j: ℕ, small: bytes_of(w) * Succ(j) <= 16):
         m.word(128, 16, la).lane(bits(w), j) = m.word(bits(w), bytes_of(w), la.add(BitVec::of_nat(bytes_of(w) * j)))
     {
         match w {
@@ -27,14 +26,14 @@ namespace Native::Spread {
         lies: Lies(w, m, r, p, xs),
         i, n: ℕ, there: i + n <= xs.len(), from, q: ℕ,
         inside: from + q <= n,
-        room: mul(bytes_of(w), q) <= 16,
+        room: bytes_of(w) * q <= 16,
     ): InLanes(Lanes::load(xs, i, n, there), from, q, m.word(128, 16, word_place(w, p, i + from))) {
         λ j less => {
             let at_ := i + (from + j);
             have some: at_ < xs.len() := by omega;
             have place: word_place(w, p, i + from).add(BitVec::of_nat(bytes_of(w) * j)) = word_place(w, p, at_) :=
-                Eq::trans(Linear::plus_plus(p, mul(bytes_of(w), i + from), mul(bytes_of(w), j)), cong_fn(λ a => p.add(BitVec::of_nat(a)), Eq::trans(mul_add_distr(bytes_of(w), i + from, j).symm, cong_fn(mul(bytes_of(w)), by omega))));
-            have small: mul(bytes_of(w), Succ(j)) <= 16 :=
+                Eq::trans(Linear::plus_plus(p, bytes_of(w) * (i + from), bytes_of(w) * j), cong_fn(λ a => p.add(BitVec::of_nat(a)), Eq::trans(mul_add_distr(bytes_of(w), i + from, j).symm, cong_fn(λ v => bytes_of(w) * v, by omega))));
+            have small: bytes_of(w) * Succ(j) <= 16 :=
                 le_trans(_, _, _, mul_le_mono_l(bytes_of(w), Succ(j), q, less), room);
             have lane: m.word(128, 16, word_place(w, p, i + from)).lane(bits(w), j) = word_at(xs, at_) :=
                 lane_word(w, m, _, j, small).trans(cong_fn(m.word(bits(w), bytes_of(w)), place).trans(lies.words(at_, some)));
@@ -47,15 +46,15 @@ namespace Native::Spread {
         { w: Width }, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> },
         lies: Lies(w, m, r, p, xs),
         i, parts: ℕ,
-        whole: mul(bytes_of(w), parts) = 16,
+        whole: bytes_of(w) * parts = 16,
         there: i + parts <= xs.len(),
     ): Range::mk(word_place(w, p, i), 16).Inside(r) {
-        have end_: mul(bytes_of(w), i) + 16 <= mul(xs.len(), bytes_of(w)) := {
-            have all: mul(bytes_of(w), i + parts) <= mul(bytes_of(w), xs.len()) :=
+        have end_: bytes_of(w) * i + 16 <= xs.len() * bytes_of(w) := {
+            have all: bytes_of(w) * (i + parts) <= bytes_of(w) * xs.len() :=
                 mul_le_mono_l(bytes_of(w), i + parts, xs.len(), there);
-            eq_subst_l(λ (a: ℕ) => mul(bytes_of(w), i) + a <= mul(xs.len(), bytes_of(w)), whole, eq_subst_r(λ (a: ℕ) => a <= mul(xs.len(), bytes_of(w)), mul_add_distr(bytes_of(w), i, parts), eq_subst_r(λ (a: ℕ) => mul(bytes_of(w), i + parts) <= a, mul_comm(bytes_of(w), xs.len()), all)))
+            eq_subst_l(λ (a: ℕ) => bytes_of(w) * i + a <= xs.len() * bytes_of(w), whole, eq_subst_r(λ (a: ℕ) => a <= xs.len() * bytes_of(w), mul_add_distr(bytes_of(w), i, parts), eq_subst_r(λ (a: ℕ) => bytes_of(w) * (i + parts) <= a, mul_comm(bytes_of(w), xs.len()), all)))
         };
-        λ a in_ => bytes_inside(w, m, r, p, xs, lies)(a, Range::part(p, mul(xs.len(), bytes_of(w)), mul(bytes_of(w), i), 16, end_)(a, in_))
+        λ a in_ => bytes_inside(w, m, r, p, xs, lies)(a, Range::part(p, xs.len() * bytes_of(w), bytes_of(w) * i, 16, end_)(a, in_))
     }
 
     // ## The addresses
@@ -100,17 +99,17 @@ namespace Native::Spread {
     theorem place_of(
         w: Width, p, i: Arg, k, q, parts, count: ℕ, s: Mach,
         is_: BitVec::to_nat(arg_value(s, i)) = k,
-        whole: mul(bytes_of(w), parts) = 16,
+        whole: bytes_of(w) * parts = 16,
         less: q < count,
         near: reaches(lanes_place(w, p, i, count), count),
-    ): at_address(s, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) {
+    ): at_address(s, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + q * parts) {
         let b := bytes_of(w);
         let r := lanes_place(w, p, i, count);
-        have far: mul(16, q) = mul(b, mul(q, parts)) :=
-            cong_fn(λ a => mul(a, q), whole.symm).trans(mul_assoc(b, parts, q).trans(cong_fn(mul(b), mul_comm(parts, q))));
+        have far: 16 * q = b * (q * parts) :=
+            cong_fn(λ a => a * q, whole.symm).trans(mul_assoc(b, parts, q).trans(cong_fn(λ v => b * v, mul_comm(parts, q))));
         have first: at_address(s, r) = word_place(w, arg_value(s, p), k) :=
             lanes_place_right(w, p, i, count, s).trans(cong_fn(word_place(w, arg_value(s, p)), is_));
-        Eq::trans(further_is(s, r, q, reaches_right(r, count, q, less, near)), Eq::trans(cong_fn(λ a => a.add(BitVec::of_nat(16 * q)), first), Eq::trans(Linear::plus_plus(arg_value(s, p), mul(b, k), mul(16, q)), cong_fn(λ a => arg_value(s, p).add(BitVec::of_nat(a)), Eq::trans(cong_fn(λ a => mul(b, k) + a, far), mul_add_distr(b, k, mul(q, parts)))))))
+        Eq::trans(further_is(s, r, q, reaches_right(r, count, q, less, near)), Eq::trans(cong_fn(λ a => a.add(BitVec::of_nat(16 * q)), first), Eq::trans(Linear::plus_plus(arg_value(s, p), b * k, 16 * q), cong_fn(λ a => arg_value(s, p).add(BitVec::of_nat(a)), Eq::trans(cong_fn(λ a => b * k + a, far), mul_add_distr(b, k, q * parts))))))
     }
 
     // It stays the same while the registers are filled.
@@ -133,12 +132,8 @@ namespace Native::Spread {
 
     // ## The code
 
-    theorem register_there(
-        q, count, parts, n: ℕ,
-        all: mul(count, parts) <= n,
-        less: q < count,
-    ): mul(q, parts) + parts <= n {
-        have next: parts + mul(q, parts) <= mul(count, parts) := mul_le_mono_r(parts, Succ(q), count, less);
+    theorem register_there(q, count, parts, n: ℕ, all: count * parts <= n, less: q < count): q * parts + parts <= n {
+        have next: parts + q * parts <= count * parts := mul_le_mono_r(parts, Succ(q), count, less);
         by omega
     }
 
@@ -158,9 +153,9 @@ namespace Native::Spread {
         lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs),
         can: CanRead(f, r),
         is_: BitVec::to_nat(arg_value(s, i)) = k,
-        whole: mul(bytes_of(w), parts) = 16,
+        whole: bytes_of(w) * parts = 16,
         there: k + n <= xs.len(),
-        all: mul(count, parts) <= n,
+        all: count * parts <= n,
         near: reaches(lanes_place(w, p, i, count), count),
         low_p: arg_below(p, d),
         low_i: arg_below(i, d),
@@ -168,17 +163,17 @@ namespace Native::Spread {
         let make := λ (q: ℕ) => VecOp::vec_load(further(lanes_place(w, p, i, count), q));
         have looks: ∀ q < count, Looks(d, make(q)) :=
             λ q less s t e => cong_args(λ (m: Memory) (a: Linear) => m.bytes.word(128, 16, a), e.mem, place_kept(w, p, i, d, q, count, e, low_p, low_i, less, near));
-        have fits: ∀ q < count, mul(q, parts) + parts <= n :=
+        have fits: ∀ q < count, q * parts + parts <= n :=
             λ q less => register_there(q, count, parts, n, all, less);
         Loaded::mk(
             code_made(f, make, d, count, looks, s, λ q less t e => {
-                have place: at_address(t, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) :=
+                have place: at_address(t, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + q * parts) :=
                     place_kept(w, p, i, d, q, count, e, low_p, low_i, less, near).trans(place_of(w, p, i, k, q, parts, count, s, is_, whole, less, near));
-                have inside: k + mul(q, parts) + parts <= xs.len() :=
-                    within_load(k, mul(q, parts), parts, n, xs.len(), fits(q, less), there);
-                eq_subst_l(λ (a: Linear) => CanRead(f, Range::mk(a, 16)), place, read_part(f, _, r, part_of_buffer(lies, k + mul(q, parts), parts, whole, inside), can))
+                have inside: k + q * parts + parts <= xs.len() :=
+                    within_load(k, q * parts, parts, n, xs.len(), fits(q, less), there);
+                eq_subst_l(λ (a: Linear) => CanRead(f, Range::mk(a, 16)), place, read_part(f, _, r, part_of_buffer(lies, k + q * parts, parts, whole, inside), can))
             }),
-            λ q less => InLanes::same(made_at(code_fills(make, d, count, looks, s), q, less).trans(cong_fn(s.mem.bytes.word(128, 16), place_of(w, p, i, k, q, parts, count, s, is_, whole, less, near))), lies_in(lies, k, n, there, mul(q, parts), parts, fits(q, less), eq_subst_l(λ (a: ℕ) => a <= 16, whole, le_refl(16)))),
+            λ q less => InLanes::same(made_at(code_fills(make, d, count, looks, s), q, less).trans(cong_fn(s.mem.bytes.word(128, 16), place_of(w, p, i, k, q, parts, count, s, is_, whole, less, near))), lies_in(lies, k, n, there, q * parts, parts, fits(q, less), eq_subst_l(λ (a: ℕ) => a <= 16, whole, le_refl(16)))),
         )
     }
 }

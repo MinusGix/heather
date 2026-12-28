@@ -124,7 +124,7 @@ namespace Invlpgb {
             let more := if blt(x.rax.to_nat() % stride, Address::pageBytes) { x.extraPages() } else { 0 };
             {
                 let all := List::map(List::range(more + 1), λ k => x.rax.to_nat() + (k * stride));
-                List::map(List::filter(all, λ y => blt(y, pow(2, size.bits()))), Bits::ofNat(64))
+                List::map(List::filter(all, λ y => blt(y, 2 ^ size.bits())), Bits::ofNat(64))
             }
         }
     }

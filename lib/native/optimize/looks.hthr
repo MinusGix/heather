@@ -470,7 +470,7 @@ namespace Native::Optimize {
                     let us: Vals(takes(Op::size(w))) := (r.witness, ());
                     let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) :=
                         cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), r.proof.snd.fst);
-                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
+                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < 2 ^ 64, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a),
             },

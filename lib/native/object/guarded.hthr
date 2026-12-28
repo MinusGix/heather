@@ -61,7 +61,7 @@ namespace Native {
 
     // The guard for the buffers takes the six words that can be in registers, and as many on
     // the stack as `f` has there. So functions with up to six words can share one.
-    fn guard_words(f: Routine) → ℕ { 6 + sub(args_count(f), 6) }
+    fn guard_words(f: Routine) → ℕ { 6 + (args_count(f) - 6) }
 
     fn separate_of(name: ℕ, f: Routine) → Routine { guard_of(name, raw(guard_words(f))) }
 
@@ -160,7 +160,7 @@ namespace Native {
     fn named_there(fs: List<Elf::Named>, start: ℕ) → Bool {
         match fs {
             [] => false,
-            [f, .._] with (rest) => if same(f.start, start) { true } else { rest },
+            [f, .._] with (rest) => if f.start = start { true } else { rest },
         }
     }
 
@@ -356,13 +356,13 @@ namespace Native {
 
     // The guard uses the words that the function has for itself, and may need more.
     fn guard_room(all: Contents, facts: Facts, g: Routine) → ℕ {
-        sub(Succ(file_layout(all).slots(g)) + room_in(file_layout(all), routines(all), routines(all).len())(g), facts.slots)
+        (Succ(file_layout(all).slots(g)) + room_in(file_layout(all), routines(all), routines(all).len())(g)) - facts.slots
     }
 
     fn larger_stack(words: ℕ, stack: Option<ℕ>) → Option<ℕ> {
         match stack {
             None => None,
-            Some(more) => Some(words + sub(more, words)),
+            Some(more) => Some(words + (more - words)),
         }
     }
 
@@ -380,15 +380,14 @@ namespace Native {
 
     // ## What `looking` says
 
-    theorem more_words(words: ℕ, h: 6 < words): sub(words, 5) = Succ(sub(words, 6)) { by omega }
+    theorem more_words(words: ℕ, h: 6 < words): words - 5 = Succ(words - 6) { by omega }
 
-    theorem few_words(words: ℕ, h: words <= 6): sub(words, 6) = 0 { by omega }
+    theorem few_words(words: ℕ, h: words <= 6): words - 6 = 0 { by omega }
 
     // The words that a guard gives back are those from the return address to the last
     // argument.
     theorem over_is(words: ℕ):
-        (sub(words, 6) = 0) × (way(leb(words, 6), 0, sub(words, 5)) = 0)
-            ∨ way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6))
+        (words - 6 = 0) × (way(leb(words, 6), 0, words - 5) = 0) ∨ way(leb(words, 6), 0, words - 5) = Succ(words - 6)
     {
         match bool_dec(leb(words, 6)) {
             Inl(yes) => Inl((few_words(words, le_of_leb(_, _, yes)), way_true(_, _, _, yes))),
@@ -405,8 +404,8 @@ namespace Native {
     }
 
     theorem guard_regs(words: ℕ): of_regs(looking(words, [[Ty::bit]])) {
-        let k := sub(words, 6);
-        let over := way(leb(words, 6), 0, sub(words, 5));
+        let k := words - 6;
+        let over := way(leb(words, 6), 0, words - 5);
         let reg := λ (p: ℕ) (h: is_reg(p)) => reg_in(over, p, h);
         have stack: all_given(over, places_from(over)(15)) := given_from(over, over)(0, whole_run(over));
         have args: all_given(over, looking(words, [[Ty::bit]]).args) :=
@@ -454,7 +453,7 @@ namespace Native {
 
     theorem usual_same(words: ℕ, ways: Ways): SameArgs(words, system_v(words, ways), looking(words, [[Ty::bit]])) {
         let v := system_v(words, ways);
-        let k := sub(words, 6);
+        let k := words - 6;
         have all: all_inside(0, v.args) = looking(words, [[Ty::bit]]).args :=
             map_eq(λ (ps: List<ℕ>) => [4, 3, 2, 1, 5, 6].append(ps), _, _, places_before(k)(0));
         λ i _ => (Eq::trans(map_eq(λ (ps: List<ℕ>) => nth_place(ps)(i), _, _, all), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, both_true(_, _, usual_regs(words, ways)).fst)(i))
@@ -470,20 +469,20 @@ namespace Native {
     theorem usual_back(words: ℕ, ways: Ways):
         each_is(gives_back(looking(words, [[Ty::bit]])), system_v(words, ways).kept ++ system_v(words, ways).args)
     {
-        back_from(looking(words, [[Ty::bit]]), sub(words, 6))(0)
+        back_from(looking(words, [[Ty::bit]]), words - 6)(0)
     }
 
     theorem over_fits(
         words: ℕ,
-        h: (sub(words, 6) = 0) × (way(leb(words, 6), 0, sub(words, 5)) = 0) ∨ way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6)),
-    ): way(leb(words, 6), 0, sub(words, 5)) <= Succ(sub(words, 6)) {
+        h: (words - 6 = 0) × (way(leb(words, 6), 0, words - 5) = 0) ∨ way(leb(words, 6), 0, words - 5) = Succ(words - 6),
+    ): way(leb(words, 6), 0, words - 5) <= Succ(words - 6) {
         match h {
-            Inl(h) => eq_subst_l(λ (k: ℕ) => k <= Succ(sub(words, 6)), h.snd, nothing_less(_)),
+            Inl(h) => eq_subst_l(λ (k: ℕ) => k <= Succ(words - 6), h.snd, nothing_less(_)),
             Inr(h) => no_more_than(_, _, h.symm),
         }
     }
 
-    theorem usual_words(m, n: ℕ, ways: Ways, h: sub(m, 6) = sub(n, 6)): system_v(m, ways) = system_v(n, ways) {
+    theorem usual_words(m, n: ℕ, ways: Ways, h: m - 6 = n - 6): system_v(m, ways) = system_v(n, ways) {
         map_eq(λ (k: ℕ) => Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(k)(15)), system_v(0, ways).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
     }
 
@@ -492,7 +491,7 @@ namespace Native {
     // A guard fits a routine if it takes as many words on the stack.
     theorem usual_guards(
         o: Layout, g: Routine, words: ℕ, ways: Ways,
-        same_: sub(args_count(g), 6) = sub(words, 6),
+        same_: args_count(g) - 6 = words - 6,
         conv: o.conv(g) = looking(args_count(g), [[Ty::bit]]),
         changes: o.sums(g).wrote = [],
     ): Guards(o, g, system_v(words, ways)) {
@@ -501,7 +500,7 @@ namespace Native {
         eq_subst_r(λ (v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v), guard_regs(n)), at_(λ v => ∀ i < v.over, within(15 + i, v.kept), guard_stays(n)), changes), at_(λ v => v.over <= Succ(system_v(n, ways).over), and_one(_, _, _, over_fits(n, over_is(n)), larger_right(_, _, _, le_refl(system_v(n, ways).over)).fst)), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), system_v(n, ways).kept ++ system_v(n, ways).args), usual_back(n, ways)), usual_regs(n, ways)))
     }
 
-    theorem enough_room(n, m, s, b: ℕ, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
+    theorem enough_room(n, m, s, b: ℕ, h: (n + m) - s <= b): n + m <= b + s { by omega }
 
     // A guard's convention is the one of guards.
     theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g))):
@@ -534,7 +533,7 @@ namespace Native {
     // The guard `guard_of(name, q)` stands before the code of `f`.
     theorem guarded_at(
         all: Contents, facts: Facts, f, q: Routine, name: ℕ,
-        same_: sub(args_count(q), 6) = sub(args_count(f), 6),
+        same_: args_count(q) - 6 = args_count(f) - 6,
         ok: GuardOk(all, guard_of(name, q)),
         own: Rights, at_: Linear, e: Stub,
         there: StubAt(own, at_, e),
@@ -584,7 +583,7 @@ namespace Native {
         }
     }
 
-    theorem all_words(n: ℕ): n <= 6 + sub(n, 6) { by omega }
+    theorem all_words(n: ℕ): n <= 6 + (n - 6) { by omega }
 
     theorem separate_tells(
         all: Contents, facts: Facts, f: Routine, name: ℕ,
@@ -598,10 +597,10 @@ namespace Native {
         returns_right(program_of(routines(all)), separate_of(name, f), separate_code(n, mixable(o, f)), found, given_words(n)(at_), _, separate_goes(Returns(program_of(routines(all))), n, at_, mixable(o, f), pairs_ok(n, spans(f.params)(0))(changes(o, f), more_words_there(args_count(f), n, all_words(_), spans(f.params)(0))(spans_ok(f.params)(0)))))
     }
 
-    theorem same_beyond(n: ℕ): sub(6 + sub(n, 6), 6) = sub(n, 6) { by omega }
+    theorem same_beyond(n: ℕ): (6 + (n - 6)) - 6 = n - 6 { by omega }
 
-    theorem separate_fits(f: Routine): sub(args_count(raw(guard_words(f))), 6) = sub(args_count(f), 6) {
-        map_eq(λ (n: ℕ) => sub(n, 6), _, _, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
+    theorem separate_fits(f: Routine): args_count(raw(guard_words(f))) - 6 = args_count(f) - 6 {
+        map_eq(λ (n: ℕ) => n - 6, _, _, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
     }
 
     // The tests of a function's guards.
@@ -629,9 +628,9 @@ namespace Native {
 }
 
 namespace Elf {
-    theorem sum_first(a, b: ℕ): a <= a + sub(b, a) { by omega }
+    theorem sum_first(a, b: ℕ): a <= a + (b - a) { by omega }
 
-    theorem sum_second(a, b: ℕ): b <= a + sub(b, a) { by omega }
+    theorem sum_second(a, b: ℕ): b <= a + (b - a) { by omega }
 
     // Stack that is enough for the function and for the guard.
     theorem with_larger(
@@ -642,7 +641,7 @@ namespace Elf {
         match stack {
             Some(words) => each(words, _, sum_second(least, words), sum_first(least, words)),
             None =>
-                λ h => SomeStack::mk(least + sub(h.words, least), each(h.words, _, sum_second(least, h.words), sum_first(least, h.words), h.enough)),
+                λ h => SomeStack::mk(least + (h.words - least), each(h.words, _, sum_second(least, h.words), sum_first(least, h.words), h.enough)),
         }
     }
 

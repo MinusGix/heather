@@ -4,7 +4,6 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::num::nat::{ mul };
 import std::tactic;
 import x86::Arith::Lanes;
 import x86::Arith::Packed;

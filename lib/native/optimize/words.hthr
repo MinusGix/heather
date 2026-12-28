@@ -63,7 +63,7 @@ namespace Native::Optimize::Report {
         match k {
             0 => [],
             k + 1 with (ih) => {
-                let ten := pow(10, k);
+                let ten := 10 ^ k;
                 match n / ten {
                     0 => ih,
                     _ + 1 => [BitVec::of_nat(48 + (n / ten) % 10), ..ih],

@@ -17,14 +17,14 @@ namespace Elf {
     fn number_bytes(width: ℕ) → ℕ → List<u8> {
         match width {
             0 => λ _ => [],
-            _ + 1 with (upper) => λ n => [BitVec::of_nat(mod(n, 256)), ..upper(div(n, 256))],
+            _ + 1 with (upper) => λ n => [BitVec::of_nat(n % 256), ..upper(n / 256)],
         }
     }
 
     fn number_fits(width: ℕ) → ℕ → Bool {
         match width {
             0 => λ n => same(n, 0),
-            _ + 1 with (upper) => λ n => upper(div(n, 256)),
+            _ + 1 with (upper) => λ n => upper(n / 256),
         }
     }
 
@@ -36,8 +36,8 @@ namespace Elf {
         map_eq(λ (b: Bool) => bind(check(b), next), _, _, h)
     }
 
-    theorem low_byte(n: ℕ): mul(div(n, 256), 256) + BitVec::of_nat(mod(n, 256), n := 8).to_nat() = n {
-        by rw(BitVec::to_nat_of_nat(8, mod(n, 256), mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256))
+    theorem low_byte(n: ℕ): (n / 256) * 256 + BitVec::of_nat(n % 256, n := 8).to_nat() = n {
+        by rw(BitVec::to_nat_of_nat(8, n % 256, mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256))
     }
 
     theorem number_read(width: ℕ):
@@ -49,7 +49,7 @@ namespace Elf {
         match width {
             0 => λ n rest h => map_eq(λ (n: ℕ) => Some((n, rest)), _, _, same_sound(n, 0, h)),
             _ + 1 with (ih) =>
-                λ n rest h => found(_, _, _, ih(div(n, 256), rest, h)).trans(map_eq(λ (n: ℕ) => Some((n, rest)), _, _, low_byte(n))),
+                λ n rest h => found(_, _, _, ih(n / 256, rest, h)).trans(map_eq(λ (n: ℕ) => Some((n, rest)), _, _, low_byte(n))),
         }
     }
 
@@ -124,7 +124,7 @@ namespace Elf {
     theorem number_size(width: ℕ): (n: ℕ) → number_bytes(width)(n).len() = width {
         match width {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ n => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(div(n, 256))),
+            _ + 1 with (ih) => λ n => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(n / 256)),
         }
     }
 
@@ -137,7 +137,7 @@ namespace Elf {
     }
 
     theorem rows_size(widths: List<ℕ>, rows: List<Row(widths)>):
-        rows_bytes(widths, rows).len() = mul(rows.len(), total(widths))
+        rows_bytes(widths, rows).len() = rows.len() * total(widths)
     {
         match rows {
             [] => Refl(),
@@ -248,7 +248,7 @@ namespace Elf {
 
     // The header, the table of sections, and their contents.
     fn front_rows(parts: List<Part>) → List<Row(section_widths)> {
-        [none_row(section_widths), ..part_rows(parts)(64 + mul(Succ(parts.len()), 64))]
+        [none_row(section_widths), ..part_rows(parts)(64 + Succ(parts.len()) * 64)]
     }
 
     fn file_of(names: ℕ, parts: List<Part>) → List<u8> {
@@ -316,9 +316,9 @@ namespace Elf {
     }
 
     theorem front_size(parts: List<Part>):
-        rows_bytes(section_widths, front_rows(parts)).len() = mul(Succ(parts.len()), 64)
+        rows_bytes(section_widths, front_rows(parts)).len() = Succ(parts.len()) * 64
     {
-        rows_size(section_widths, front_rows(parts)).trans(map_eq(λ (k: ℕ) => mul(k, 64), _, _, front_count(parts)))
+        rows_size(section_widths, front_rows(parts)).trans(map_eq(λ (k: ℕ) => k * 64, _, _, front_count(parts)))
     }
 
     theorem header_size(count, names: ℕ): row_bytes(header_widths)(header_row(count, names)).len() = 64 {
@@ -345,13 +345,13 @@ namespace Elf {
     }
 
     theorem file_none(parts: List<Part>):
-        after_none(section_widths, front_rows(parts)) = Some(part_rows(parts)(64 + mul(Succ(parts.len()), 64)))
+        after_none(section_widths, front_rows(parts)) = Some(part_rows(parts)(64 + Succ(parts.len()) * 64))
     {
         Refl()
     }
 
     theorem file_parts(names: ℕ, parts: List<Part>):
-        read_parts(file_of(names, parts), part_rows(parts)(64 + mul(Succ(parts.len()), 64)))(64) = Some(parts)
+        read_parts(file_of(names, parts), part_rows(parts)(64 + Succ(parts.len()) * 64))(64) = Some(parts)
     {
         contents_read(parts, row_bytes(header_widths)(header_row(Succ(parts.len()), names)), rows_bytes(section_widths, front_rows(parts)), _, after_header(_), table_end(_, _, _, _, header_size(_, _), front_size(parts)))
     }
@@ -573,14 +573,12 @@ namespace Elf {
 
     // ## The table of symbols
 
-    theorem symbol_table_size(rows: List<Row(symbol_widths)>):
-        rows_bytes(symbol_widths, rows).len() = mul(rows.len(), 24)
-    {
+    theorem symbol_table_size(rows: List<Row(symbol_widths)>): rows_bytes(symbol_widths, rows).len() = rows.len() * 24 {
         rows_size(symbol_widths, rows)
     }
 
-    theorem whole_rows(n, size: ℕ, h: size = mul(n, 24)): (div(size, 24) = n) × (mod(size, 24) = 0) {
-        let u := div_mod_unique(size, 24, n, 0, plus_zero_right(mul(n, 24)).trans(h.symm), le_of_leb(1, 24, Refl()));
+    theorem whole_rows(n, size: ℕ, h: size = n * 24): (size / 24 = n) × (size % 24 = 0) {
+        let u := div_mod_unique(size, 24, n, 0, plus_zero_right(n * 24).trans(h.symm), le_of_leb(1, 24, Refl()));
         (u.left, u.right)
     }
 
@@ -599,15 +597,15 @@ namespace Elf {
         inside, symbols: List<Symbol>,
         row: table.row = 24,
         info: table.info = Succ(own.len()),
-        whole: mod(table.content.len(), 24) = 0,
+        whole: table.content.len() % 24 = 0,
         h: names_in(parts, table.link) = Some(names),
-        g: read_rows(symbol_widths, div(table.content.len(), 24))(table.content) = Some(all),
+        g: read_rows(symbol_widths, table.content.len() / 24)(table.content) = Some(all),
         g': after_none(symbol_widths, all) = Some(own ++ others),
         k: read_symbols(false, names, parts, own) = Some(inside),
         k': read_symbols(true, names, parts, others) = Some(symbols),
         differ: all_differ(symbols.map(λ s => s.name)),
     ): read_table(parts, table) = Some((inside, symbols)) {
-        have good: (same(table.row, 24) && same(mod(table.content.len(), 24), 0)) = true := by rw(row, whole);
+        have good: (same(table.row, 24) && same(table.content.len() % 24, 0)) = true := by rw(row, whole);
         have first: without_none(table.info) = Some(own.len()) := map_eq(without_none, _, _, info);
         have room: leb(own.len(), (own ++ others).len()) :=
             leb_true(_, _, before_both(_, _, _, len_append(own, others)));

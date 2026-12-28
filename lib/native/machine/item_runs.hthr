@@ -7,7 +7,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::data::bitvec::core;
 import std::data::list::list;
 import std::memory::space::{ Space };
@@ -61,7 +61,7 @@ namespace Native {
         eq_subst_l(λ (k: ℕ) => bytes_of(w) * start + bytes_of(w) * n <= k, all_bytes(w, all), eq_subst_l(λ (k: ℕ) => k <= bytes_of(w) * items_in(w, all), mul_add_distr(bytes_of(w), start, n), mul_le_mono_l(bytes_of(w), start + n, items_in(w, all), there)))
     }
 
-    theorem few_items(w: Width, i, all: ℕ, low: i < items_in(w, all), small: 8 * all < pow(2, 64)): i < pow(2, 64) {
+    theorem few_items(w: Width, i, all: ℕ, low: i < items_in(w, all), small: 8 * all < 2 ^ 64): i < 2 ^ 64 {
         have one := Offsets::one_more_item(bytes_of(w), i, items_in(w, all), low);
         have some := item_some_bytes(w);
         have at_least: i <= bytes_of(w) * i :=
@@ -71,26 +71,26 @@ namespace Native {
 
     // ## One item, by its number
 
-    theorem item_nth_is(w: Width, ws: List<u64>, i: ℕ, small: i < pow(2, 64)):
+    theorem item_nth_is(w: Width, ws: List<u64>, i: ℕ, small: i < 2 ^ 64):
         item_at(w, ws, BitVec::of_nat(i)) = item_nth(w, ws, i)
     {
         have ⟨word_, rest_⟩ := Owning::InHeap::where_item(w, BitVec::of_nat(i));
         have is_: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, small);
-        have q: word_of_item(w, BitVec::of_nat(i)) = div(i, Owning::InHeap::per(w)) :=
-            Eq::trans(word_, map_eq(λ (i: ℕ) => div(i, Owning::InHeap::per(w)), _, _, is_));
-        have k: in_its_word(w, BitVec::of_nat(i)) = BitVec::of_nat(mod(i, Owning::InHeap::per(w))) :=
-            Eq::trans(rest_, map_eq(λ (i: ℕ) => BitVec::of_nat(mod(i, Owning::InHeap::per(w))), _, _, is_));
+        have q: word_of_item(w, BitVec::of_nat(i)) = i / Owning::InHeap::per(w) :=
+            Eq::trans(word_, map_eq(λ (i: ℕ) => i / Owning::InHeap::per(w), _, _, is_));
+        have k: in_its_word(w, BitVec::of_nat(i)) = BitVec::of_nat(i % Owning::InHeap::per(w)) :=
+            Eq::trans(rest_, map_eq(λ (i: ℕ) => BitVec::of_nat(i % Owning::InHeap::per(w)), _, _, is_));
         cong_args(λ (q: ℕ) (k: u64) => Owning::InHeap::item_in(w, word_at(ws, q), k), q, k)
     }
 
     theorem has_nth(
         w: Width, ws: List<u64>, i: ℕ,
-        small: i < pow(2, 64),
+        small: i < 2 ^ 64,
         low: i < items_in(w, ws.len()),
     ): has_item(w, ws, BitVec::of_nat(i)) {
         have ⟨word_, _⟩ := Owning::InHeap::where_item(w, BitVec::of_nat(i));
         have is_: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, small);
-        eq_subst_r(λ (q: ℕ) => q < ws.len(), Eq::trans(word_, map_eq(λ (i: ℕ) => div(i, Owning::InHeap::per(w)), _, _, is_)), word_inside(w, i, ws.len(), low))
+        eq_subst_r(λ (q: ℕ) => q < ws.len(), Eq::trans(word_, map_eq(λ (i: ℕ) => i / Owning::InHeap::per(w), _, _, is_)), word_inside(w, i, ws.len(), low))
     }
 
     theorem there_nth(
@@ -137,7 +137,7 @@ namespace Native {
         have bytes_ := run_bytes(w, there);
         have small := h.small;
         Lies::mk(
-            eq_subst_r(λ (k: ℕ) => bytes_of(w) * k < pow(2, 64), long, Offsets::later_part(_, _, _, _, bytes_, small)),
+            eq_subst_r(λ (k: ℕ) => bytes_of(w) * k < 2 ^ 64, long, Offsets::later_part(_, _, _, _, bytes_, small)),
             λ i low => {
                 have low: i < n := eq_subst_l(λ (k: ℕ) => i < k, long, low);
                 Range::part(part_start(w, start), bytes_of(w) * n, bytes_of(w) * i, bytes_of(w), Offsets::one_more_item(bytes_of(w), i, n, low))
@@ -154,7 +154,7 @@ namespace Native {
         w: Width, m: Bytewise, r: Range, n: ℕ,
         size: r.size = bytes_of(w) * n,
         some: 0 < n,
-        few: bytes_of(w) * n < pow(2, 60),
+        few: bytes_of(w) * n < 2 ^ 60,
         p: Bits(64), xs: List<BitVec(bits(w))>,
         long: xs.len() = n,
         h: Lies(w, m, r, p, xs),
@@ -251,6 +251,6 @@ namespace Native {
                 },
             }
         };
-        Lies::mk(eq_subst_r(λ (k: ℕ) => 8 * k < pow(2, 64), size, h.small), λ i low => Range::part(later_start, 8 * ys.len(), 8 * i, 8, Offsets::word_below(i, ys.len(), low)), words_from_items(w, m', ys, each))
+        Lies::mk(eq_subst_r(λ (k: ℕ) => 8 * k < 2 ^ 64, size, h.small), λ i low => Range::part(later_start, 8 * ys.len(), 8 * i, 8, Offsets::word_below(i, ys.len(), low)), words_from_items(w, m', ys, each))
     }
 }

@@ -127,7 +127,7 @@ namespace Places::Short {
         match near {
             [] => [],
             [(who, says), .._] with (ih) =>
-                Bool::select(leb(Succ(who.val), n), [(who, says), ..ih], Bool::select(leb(Succ(who.val), n + own), ih, [near_entry(who.val - own, says), ..ih])),
+                (if who.val < n { [(who, says), ..ih] } else { if who.val < n + own { ih } else { [near_entry(who.val - own, says), ..ih] } }),
         }
     }
 
@@ -136,7 +136,7 @@ namespace Places::Short {
     // What is left at the end for the caller: not the routine's own variables, and no reference to one
     // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
     fn row_closed(n, own: ℕ, returns: List<ℕ>, t: Known, i: ℕ) → Row {
-        match row_at(t.rows, Bool::select(leb(Succ(i), n), i, i + own)) {
+        match row_at(t.rows, if i < n { i } else { i + own }) {
             gone(by) => Row::gone(by),
             here(use_, mine, a, near, from) => {
                 let asked := leb(Succ(i), n) || among(i, each(λ r => up(n, now(t)(r)), returns));
@@ -324,7 +324,7 @@ namespace Places::Short {
                 one_after([step(3, 1, 7), load(4, 3), Code::op(Op::word(
                     5,
                     λ xs => match xs {
-                        [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
+                        [a, ..xs] => (if a = at_or(xs, 0)(0) { 1 } else { 0 }),
                         [] => 0,
                     },
                     [4, 0],
@@ -523,7 +523,7 @@ namespace Places::Short {
         Code::op(Op::word(
             d,
             λ xs => match xs {
-                [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
+                [a, ..xs] => (if a = at_or(xs, 0)(0) { 1 } else { 0 }),
                 [] => 0,
             },
             [x, key],
@@ -1411,7 +1411,7 @@ namespace Places::Short {
     fn place_in(xs: List<ℕ>, j: ℕ) → ℕ {
         match xs {
             [] => 0,
-            [x, .._] with (ih) => Bool::select(same(x, j), 0, Succ(ih)),
+            [x, .._] with (ih) => (if x = j { 0 } else { Succ(ih) }),
         }
     }
 

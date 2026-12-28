@@ -164,7 +164,7 @@ theorem begins_off(c, i, j: ℕ, step: j % size(c) = 0, more: j < i, less: i < j
 }
 
 theorem next_step(j, s: ℕ, some: 1 <= s, step: j % s = 0): (j + s) % s = 0 {
-    by rw((by omega: s = mul(1, s)), add_mul_mod(j, s, 1, some), step)
+    by rw((by omega: s = 1 * s), add_mul_mod(j, s, 1, some), step)
 }
 
 theorem past_end({ i, j, s: ℕ }, later: j <= i, stop: 512 < j + s, room: i + s <= 512): False { by omega }
@@ -291,8 +291,8 @@ theorem Topped::nothing(
     none: ∀ set, r: ℕ, set < 18 → r < 64 * tops(count).to_nat() → s.on_top(set, r) = false,
 ): Topped(count, s) {
     Topped::mk(
-        λ set p small low yes => match clash(sets(set, p, small, low).symm.trans(yes)) {},
-        λ set r small low on => match clash(none(set, r, small, low).symm.trans(on)) {},
+        λ set p small low yes => impossible_ft(sets(set, p, small, low).symm.trans(yes)),
+        λ set r small low on => impossible_ft(none(set, r, small, low).symm.trans(on)),
     )
 }
 

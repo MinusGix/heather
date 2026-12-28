@@ -36,7 +36,7 @@ namespace Native::Optimize {
 
         fn size(to: Moved) → ℕ { to.same + to.later.size }
 
-        fn at(to: Moved, n: ℕ) → ℕ { one_of(leb(to.same, n), number_in(to.later, sub(n, to.same)), n) }
+        fn at(to: Moved, n: ℕ) → ℕ { one_of(leb(to.same, n), number_in(to.later, n - to.same), n) }
 
         fn push(to: Moved, m: ℕ) → Moved { Moved::mk(to.same, to.later.push(m)) }
 
@@ -48,18 +48,18 @@ namespace Native::Optimize {
         }
 
         theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_false(to.same, n, h))
         }
 
-        theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, sub(n, to.same)) {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h))
+        theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, n - to.same) {
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_true(to.same, n, h))
         }
 
         theorem one_more(to: Moved, m: ℕ): to.push(m).size() = to.size() + 1 { by omega }
 
         theorem none_size(n: ℕ): none(n).size() = n { by omega }
 
-        theorem newest(a, b: ℕ): sub(a + b, a) = b { by omega }
+        theorem newest(a, b: ℕ): (a + b) - a = b { by omega }
 
         theorem push_newest(to: Moved, m: ℕ): to.push(m).at(to.size()) = m {
             at_later(to.push(m), to.size(), by omega).trans(cong_fn(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m))))
@@ -69,14 +69,14 @@ namespace Native::Optimize {
             match lt_or_ge(n, to.same) {
                 Inl(low) => Eq::trans(at_same(to.push(m), n, low), at_same(to, n, low)),
                 Inr(high) => {
-                    have small: sub(n, to.same) < to.later.size := by omega;
+                    have small: n - to.same < to.later.size := by omega;
                     Eq::trans(at_later(to.push(m), n, high), Eq::trans(
                         cong_fn(
                             λ (o: Option<ℕ>) => match o {
                                 None => 0,
                                 Some(m) => m,
                             },
-                            Table::get_older(to.later, m, sub(n, to.same), small),
+                            Table::get_older(to.later, m, n - to.same, small),
                         ),
                         at_later(to, n, high),
                     ))
@@ -438,7 +438,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(k, n), nth_of(came)(sub(n, k)), Some(n)),
+                    Some(n) => one_of(leb(k, n), nth_of(came)(n - k), Some(n)),
                 }, ..
                 ih
             ],

@@ -30,7 +30,7 @@ namespace BvDecide {
             Num(n, c) => BitVec::of_nat(c, n := n).bit_at(i),
             Family(j) => value(j, i),
             Inverted(_) with (ih) => ! ih(i),
-            Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
+            Join(n, _, _) with (lo, hi) => Bool::select(leb(Succ(i), n), lo(i), hi(i - n)),
             Skip(k, _) with (ih) => ih(k + i),
             Spread(k, _) with (ih) => ih(k),
         }
@@ -55,9 +55,9 @@ namespace BvDecide {
     fn source(stride: ℕ, w: Wire, i: ℕ) → Origin {
         match w generalizing (i) {
             Num(n, c) => Known(BitVec::of_nat(c, n := n).bit_at(i)),
-            Family(j) => select(leb(Succ(i), stride), Reads(false, mul(j, stride) + i), Outside),
+            Family(j) => Bool::select(leb(Succ(i), stride), Reads(false, j * stride + i), Outside),
             Inverted(_) with (ih) => flipped(ih(i)),
-            Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
+            Join(n, _, _) with (lo, hi) => Bool::select(leb(Succ(i), n), lo(i), hi(i - n)),
             Skip(k, _) with (ih) => ih(k + i),
             Spread(k, _) with (ih) => ih(k),
         }
@@ -95,8 +95,8 @@ namespace BvDecide {
     theorem family_variable(
         P: Problem, value: ℕ → ℕ → Bool, j, i: ℕ,
         h: i < P.stride,
-    ): value(j, i) = flat(P, value, mul(j, P.stride) + i) {
-        let parts := div_mod_unique(mul(j, P.stride) + i, P.stride, j, i, Refl(), h);
+    ): value(j, i) = flat(P, value, j * P.stride + i) {
+        let parts := div_mod_unique(j * P.stride + i, P.stride, j, i, Refl(), h);
         cong_args(value, parts.left, parts.right)
     }
 
@@ -104,7 +104,7 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, t: Bool, x, y: Origin, a, b: Bool,
         h: Means(P, value, x, a),
         g: Means(P, value, y, b),
-    ): Means(P, value, select(t, x, y), select(t, a, b)) {
+    ): Means(P, value, Bool::select(t, x, y), Bool::select(t, a, b)) {
         match t {
             true => h,
             false => g,
@@ -117,11 +117,11 @@ namespace BvDecide {
         match w {
             Num(n, c) => λ i => Refl(),
             Family(j) =>
-                λ i => selected(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, mul(j, P.stride) + i), Outside, λ (s: Origin) => Means(P, value, s, value(j, i)), λ (h: i < P.stride) => family_variable(P, value, j, i, h), λ (h: i < P.stride → Empty) => Triv),
+                λ i => Reflects::select(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, j * P.stride + i), Outside, λ (s: Origin) => Means(P, value, s, value(j, i)), λ (h: i < P.stride) => family_variable(P, value, j, i, h), λ (h: i < P.stride → Empty) => Triv),
             Inverted(u) with (ih) =>
                 λ i => flipped_means(P, value, source(P.stride, u, i), carried(value, u, i), ih(i)),
             Join(n, lo, hi) with (l, r) =>
-                λ i => means_either(P, value, leb(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, sub(i, n)), carried(value, lo, i), carried(value, hi, sub(i, n)), l(i), r(sub(i, n))),
+                λ i => means_either(P, value, leb(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, i - n), carried(value, lo, i), carried(value, hi, i - n), l(i), r(i - n)),
             Skip(k, u) with (ih) => λ i => ih(k + i),
             Spread(k, u) with (ih) => λ i => ih(k),
         }
@@ -217,7 +217,7 @@ namespace BvDecide {
         h: (! g || (p || q || (r || s))) = true,
         on: g = true, x: p = false, y: q = false, z: r = false, w: s = false,
     ): Empty {
-        clash(Eq::trans(by rw(on, x, y, z, w), h))
+        impossible_ft(Eq::trans(by rw(on, x, y, z, w), h))
     }
 
     // A clause every line with this gate gives at every position.
@@ -256,8 +256,8 @@ namespace BvDecide {
         match u {
             Unused => Some(BitVec::of_nat(0)),
             Says(b) => match s {
-                Known(c) => select(b.xor(c), Some(BitVec::of_nat(0)), None),
-                Reads(f, v) => select(same(l.index, v), Some(select(f.xor(b), l.yes, l.no)), None),
+                Known(c) => Bool::select(b.xor(c), Some(BitVec::of_nat(0)), None),
+                Reads(f, v) => Bool::select(same(l.index, v), Some(Bool::select(f.xor(b), l.yes, l.no)), None),
                 Outside => None,
             },
         }
@@ -273,12 +273,12 @@ namespace BvDecide {
     theorem missed_known(b, c, a: Bool): b.xor(c) → a = c → ! a.xor(b) = false {
         match b {
             false => match c {
-                false => λ h e => false_elim(clash(h)),
+                false => λ h e => false_elim(impossible_ft(h)),
                 true => λ h e => by rw(e),
             },
             true => match c {
                 false => λ h e => by rw(e),
-                true => λ h e => false_elim(clash(h)),
+                true => λ h e => false_elim(impossible_ft(h)),
             },
         }
     }
@@ -297,7 +297,7 @@ namespace BvDecide {
     }
 
     theorem picked_literal(P: Problem, value: ℕ → ℕ → Bool, l: Variable(P), b: Bool):
-        AllFalse(P, value, select(b, l.yes, l.no)) → flat(P, value, l.index) = ! b
+        AllFalse(P, value, Bool::select(b, l.yes, l.no)) → flat(P, value, l.index) = ! b
     {
         match b {
             false => λ r => l.no_false(value, r),
@@ -309,16 +309,19 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, f, b: Bool, v: ℕ, l: Variable(P), a: Bool,
         m: a = f.xor(flat(P, value, v)),
         t: Bool,
-    ): same(l.index, v) = t → Dodges(P, value, Says(b), a, select(t, Some(select(f.xor(b), l.yes, l.no)), None)) {
+    ):
+        same(l.index, v) = t
+            → Dodges(P, value, Says(b), a, Bool::select(t, Some(Bool::select(f.xor(b), l.yes, l.no)), None))
+    {
         match t {
             false => λ e => Triv,
             true =>
-                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, same_reflects(l.index, v).yes(e).symm).trans(picked_literal(P, value, l, f.xor(b), r))),
+                λ e r => missed_read(f, b, flat(P, value, v), a, m, map_eq(flat(P, value), v, l.index, same_reflects(l.index, v).left(e).symm).trans(picked_literal(P, value, l, f.xor(b), r))),
         }
     }
 
     theorem port_known(P: Problem, value: ℕ → ℕ → Bool, b, c, a: Bool, m: a = c, t: Bool):
-        b.xor(c) = t → Dodges(P, value, Says(b), a, select(t, Some(0), None))
+        b.xor(c) = t → Dodges(P, value, Says(b), a, Bool::select(t, Some(0), None))
     {
         match t {
             false => λ e => Triv,
@@ -468,6 +471,6 @@ namespace BvDecide {
 
     // A variable is true or false. This is the clause to fall back on.
     fn either(P: Problem, v: Variable(P)) → Clause(P) {
-        Clause::mk(set = v.yes.bor(v.no), holds = λ value w r => clash(Eq::trans(v.yes_false(value, left_part(P, value, v.yes, v.no, r)), v.no_false(value, right_part(P, value, v.yes, v.no, r)))))
+        Clause::mk(set = v.yes.bor(v.no), holds = λ value w r => impossible_ft(Eq::trans(v.yes_false(value, left_part(P, value, v.yes, v.no, r)), v.no_false(value, right_part(P, value, v.yes, v.no, r)))))
     }
 }

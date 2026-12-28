@@ -5,7 +5,6 @@
 import std::data::bitvec::ring;
 import std::data::list::list::{ drop_zero };
 import std::data::list::loop::{ drop_all };
-import std::num::nat::{ mul };
 import self::each;
 import self::all;
 import std::data::list::list;
@@ -68,9 +67,9 @@ namespace Native::Spread {
     }
 
     theorem lane_ends(w, j, n: ℕ, less: j < n): w * j + w <= w * n {
-        let k := mul(w, j);
-        have one: mul(w, Succ(j)) = k + w := mul_succ(w, j).trans((by omega: w + k = k + w));
-        eq_subst_r(λ (q: ℕ) => q <= mul(w, n), one, mul_le_mono_l(w, Succ(j), n, less))
+        let k := w * j;
+        have one: w * Succ(j) = k + w := mul_succ(w, j).trans((by omega: w + k = k + w));
+        eq_subst_r(λ (q: ℕ) => q <= w * n, one, mul_le_mono_l(w, Succ(j), n, less))
     }
 
     theorem halves_added(
@@ -187,24 +186,24 @@ namespace Native::Spread {
     // ## Adding up a value of several registers
 
     // The upper half of the registers goes onto the lower one.
-    theorem in_half(q, count, p, j, n: ℕ, whole: mul(count, p) = n, less: q < count, small: j < p): mul(q, p) + j < n {
-        have next: mul(Succ(q), p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
-        have one: mul(Succ(q), p) = p + mul(q, p) := Refl();
+    theorem in_half(q, count, p, j, n: ℕ, whole: count * p = n, less: q < count, small: j < p): q * p + j < n {
+        have next: Succ(q) * p <= count * p := mul_le_mono_r(p, Succ(q), count, less);
+        have one: Succ(q) * p = p + q * p := Refl();
         by omega
     }
 
     theorem regroup(a, b, c: ℕ): a + (b + c) = a + b + c { by omega }
 
-    theorem second_half(q, count, p, j, n: ℕ, whole: mul(count, p) = n): n + (mul(q, p) + j) = mul(count + q, p) + j {
-        regroup(n, mul(q, p), j).trans(cong_fn(λ a => a + j, add_mul_distr(count, q, p).trans(cong_fn(λ a => a + mul(q, p), whole)).symm))
+    theorem second_half(q, count, p, j, n: ℕ, whole: count * p = n): n + (q * p + j) = (count + q) * p + j {
+        regroup(n, q * p, j).trans(cong_fn(λ a => a + j, add_mul_distr(count, q, p).trans(cong_fn(λ a => a + q * p, whole)).symm))
     }
 
     theorem lower_shows(
         { n, w, p, count: ℕ }, { x: Lanes<Bits(w), n + n> }, { r: Registers }, { s: Mach },
         h: Shows(n + n, w, p, count + count, x, r, s),
-        whole: mul(count, p) = n,
+        whole: count * p = n,
     ): Shows(n, w, p, count, x.lower(), r, s) {
-        λ q less j small => Lanes::nth_lower(x, mul(q, p) + j, in_half(q, count, p, j, n, whole, less, small)).trans(h(q, by omega)(j, small))
+        λ q less j small => Lanes::nth_lower(x, q * p + j, in_half(q, count, p, j, n, whole, less, small)).trans(h(q, by omega)(j, small))
     }
 
     theorem register_rest(r: Registers, m, q: ℕ): register(rest_of(r, m), q) = register(r, m + q) {
@@ -222,9 +221,9 @@ namespace Native::Spread {
     theorem upper_shows(
         { n, w, p, count: ℕ }, { x: Lanes<Bits(w), n + n> }, { r: Registers }, { s: Mach },
         h: Shows(n + n, w, p, count + count, x, r, s),
-        whole: mul(count, p) = n,
+        whole: count * p = n,
     ): Shows(n, w, p, count, x.upper(), rest_of(r, count), s) {
-        λ q less => InLanes::same(cong_fn(both_at(s.at), register_rest(r, count, q)), λ j small => Lanes::nth_upper(x, mul(q, p) + j).trans(cong_fn(x.items.get(), second_half(q, count, p, j, n, whole)).trans(h(count + q, by omega)(j, small))))
+        λ q less => InLanes::same(cong_fn(both_at(s.at), register_rest(r, count, q)), λ j small => Lanes::nth_upper(x, q * p + j).trans(cong_fn(x.items.get(), second_half(q, count, p, j, n, whole)).trans(h(count + q, by omega)(j, small))))
     }
 
     theorem halved_code_shows(
@@ -232,14 +231,14 @@ namespace Native::Spread {
         does_: Lanewise(o, w, f),
         { n, p: ℕ }, a: Registers, d, count: ℕ, { x: Lanes<Bits(w), n + n> }, { s: Mach },
         h: Shows(n + n, w, p, count + count, x, a, s),
-        whole: mul(count, p) = n,
+        whole: count * p = n,
         free: Low(a, count + count, d),
         room: p <= 128 / w,
     ): Shows(n, w, p, count, Lanes::halved(f, x), from_(d), run_all(both_code(o, a, rest_of(a, count), d, count))(s)) {
         both_code_shows(does_, a, rest_of(a, count), d, count, lower_shows(h, whole), upper_shows(h, whole), λ q less => free(q, by omega), low_rest(a, count, d, free), room)
     }
 
-    theorem lanes_are(b, p, t: ℕ): mul(doubled_from(b, t), p) = doubled_from(mul(b, p), t) {
+    theorem lanes_are(b, p, t: ℕ): doubled_from(b, t) * p = doubled_from(b * p, t) {
         match t {
             0 => Refl(),
             t + 1 with (ih) =>
@@ -254,7 +253,7 @@ namespace Native::Spread {
         laws: CommMonoid<Bits(w)>(f), { n, p, m: ℕ },
         room: p <= 128 / w,
         a: Registers, x: Lanes<Bits(w), n>,
-        whole: mul(m, p) = n,
+        whole: m * p = n,
         count: ℕ,
     ):
         (q: ℕ)
@@ -266,36 +265,36 @@ namespace Native::Spread {
             → Shows(n, w, p, m, x, a, s)
             → (z: Lanes<Bits(w), p>)
             → InLanes(z, 0, p, both_at(s.at, acc))
-            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(join_code(o, a, count)(q)(acc)(d))(s).at, join_place(count)(acc)(d))) × (Lanes::together(f, laws.unit, y) = f(Lanes::together(f, laws.unit, z), laws.total(x.items.drop(mul(q, p)))))
+            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(join_code(o, a, count)(q)(acc)(d))(s).at, join_place(count)(acc)(d))) × (Lanes::together(f, laws.unit, y) = f(Lanes::together(f, laws.unit, z), laws.total(x.items.drop(q * p))))
     {
         match count {
             0 => λ q all acc d _ low s h z there => {
-                have over: ¬(mul(q, p) < x.items.len()) := {
-                    have end_: mul(q, p) = n := cong_fn(λ (q: ℕ) => mul(q, p), (by omega: q = m)).trans(whole);
+                have over: ¬(q * p < x.items.len()) := {
+                    have end_: q * p = n := cong_fn(λ (q: ℕ) => q * p, (by omega: q = m)).trans(whole);
                     have full: x.items.len() = n := x.full;
                     by omega
                 };
-                ⟨z, (there, cong_fn(λ (ys: List<Bits(w)>) => f(Lanes::together(f, laws.unit, z), laws.total(ys)), drop_all(x.items, mul(q, p), over)).trans(laws.unit_r(_)))⟩
+                ⟨z, (there, cong_fn(λ (ys: List<Bits(w)>) => f(Lanes::together(f, laws.unit, z), laws.total(ys)), drop_all(x.items, q * p, over)).trans(laws.unit_r(_)))⟩
             },
             count + 1 with (ih) => λ q all acc d free low s h z there => {
-                have inside: mul(q, p) + p <= x.items.len() := {
-                    have last: mul(Succ(q), p) <= mul(m, p) := mul_le_mono_r(p, Succ(q), m, by omega);
-                    have one: mul(Succ(q), p) = p + mul(q, p) := Refl();
+                have inside: q * p + p <= x.items.len() := {
+                    have last: Succ(q) * p <= m * p := mul_le_mono_r(p, Succ(q), m, by omega);
+                    have one: Succ(q) * p = p + q * p := Refl();
                     have full: x.items.len() = n := x.full;
                     by omega
                 };
-                let b := Lanes::load(x.items, mul(q, p), p, inside);
+                let b := Lanes::load(x.items, q * p, p, inside);
                 let v := vec_value(VecOp::vec_two(o, acc, register(a, q)), s);
                 let t := put_both(s, d, v);
                 have next: InLanes(b, 0, p, both_at(s.at, register(a, q))) :=
-                    λ j less => cong_fn(b.items.get(), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, mul(q, p), p, inside, j, less).trans(h(q, by omega)(j, less)));
+                    λ j less => cong_fn(b.items.get(), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, q * p, p, inside, j, less).trans(h(q, by omega)(j, less)));
                 have now: InLanes(Lanes::both(f, z, b), 0, p, both_at(t.at, d)) :=
                     InLanes::same(Wide::both_there(s, d, v), by_instruction(does_, InLanes::both(f, there, next, room), room));
                 have old: Shows(n, w, p, m, x, a, t) :=
                     λ i less => InLanes::same(eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, register(a, i), v, le_refl(d), one_less(_, _, low(i, less)))), Wide::below_both(s, d, d, Succ(register(a, i)), v, le_refl(d), low(i, less))), h(i, less));
                 let r :=
                     ih(Succ(q), by omega, d, d + 2, by omega, low_more(low, by omega), t, old, Lanes::both(f, z, b), now);
-                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.unit, Lanes::both(f, z, b)), laws.total(x.items.drop(i))), (by omega: p + mul(q, p) = mul(q, p) + p)).trans(Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
+                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.unit, Lanes::both(f, z, b)), laws.total(x.items.drop(i))), (by omega: p + q * p = q * p + p)).trans(Lanes::together_next(laws, z, x.items, q * p, inside))))⟩
             },
         }
     }
@@ -312,15 +311,15 @@ namespace Native::Spread {
             → (d: ℕ)
             → Low(a, doubled_from(Succ(more), t), d)
             → (s: Mach)
-            → (x: Lanes<Bits(w), doubled_from(mul(Succ(more), p), t)>)
-            → Shows(doubled_from(mul(Succ(more), p), t), w, p, doubled_from(Succ(more), t), x, a, s)
+            → (x: Lanes<Bits(w), doubled_from(Succ(more) * p, t)>)
+            → Shows(doubled_from(Succ(more) * p, t), w, p, doubled_from(Succ(more), t), x, a, s)
             → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(wide_code(o, more, t)(a)(d))(s).at, wide_end(more, t)(a)(d))) × (Lanes::together(f, laws.unit, y) = Lanes::together(f, laws.unit, x))
     {
         match t {
             0 => λ a d low s x h => {
                 have some: 0 + p <= x.items.len() := {
-                    have full: x.items.len() = mul(Succ(more), p) := x.full;
-                    have one: mul(Succ(more), p) = p + mul(more, p) := Refl();
+                    have full: x.items.len() = Succ(more) * p := x.full;
+                    have one: Succ(more) * p = p + more * p := Refl();
                     by omega
                 };
                 let z := Lanes::load(x.items, 0, p, some);
@@ -421,8 +420,8 @@ namespace Native::Spread {
         chosen: lane_op(k, w) = Some(o),
         laws: CommMonoid<Bits(bits(w))>(λ a b => arith_of(k, a, b)), more, t: ℕ, a: Registers, d: ℕ,
         low: Low(a, doubled_from(Succ(more), t), d),
-        s: Mach, x: Lanes<Bits(bits(w)), doubled_from(mul(Succ(more), doubled(steps(w))), t)>,
-        h: Shows(doubled_from(mul(Succ(more), doubled(steps(w))), t), bits(w), doubled(steps(w)), doubled_from(Succ(more), t), x, a, s),
+        s: Mach, x: Lanes<Bits(bits(w)), doubled_from(Succ(more) * doubled(steps(w)), t)>,
+        h: Shows(doubled_from(Succ(more) * doubled(steps(w)), t), bits(w), doubled(steps(w)), doubled_from(Succ(more), t), x, a, s),
     ):
         Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(λ a b => arith_of(k, a, b), laws.unit, x), s)
     {

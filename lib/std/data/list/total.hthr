@@ -65,7 +65,7 @@ theorem len_group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>):
 
 // `mul` and not `*`, since lib/x86 has a `*` of its own.
 theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>, j: ℕ, h: j < n):
-    group_totals(op, unit, g, n, xs).get(j) = Some(xs.drop(mul(g, j)).take(g).foldr(op, unit))
+    group_totals(op, unit, g, n, xs).get(j) = Some(xs.drop(g * j).take(g).foldr(op, unit))
 {
     match n generalizing (xs, j, h) {
         0 => false_elim(by omega),
@@ -73,7 +73,7 @@ theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: ℕ, xs: List<A>, 
             0 =>
                 cong_fn(λ ys => Some(ys.take(g).foldr(op, unit)), x = xs, Eq::trans(drop_zero(xs).symm, cong_fn(xs.drop(), by omega))),
             j + 1 =>
-                rest(xs.drop(g), j, by omega).trans(cong_fn(λ ys => Some(ys.take(g).foldr(op, unit)), drop_drop(xs, g, mul(g, j))).trans(cong_fn(λ from => Some(xs.drop(from).take(g).foldr(op, unit)), mul_succ(g, j).symm))),
+                rest(xs.drop(g), j, by omega).trans(cong_fn(λ ys => Some(ys.take(g).foldr(op, unit)), drop_drop(xs, g, g * j)).trans(cong_fn(λ from => Some(xs.drop(from).take(g).foldr(op, unit)), mul_succ(g, j).symm))),
         },
     }
 }

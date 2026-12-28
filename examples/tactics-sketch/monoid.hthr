@@ -18,7 +18,7 @@ class CommMonoid<A> {
 
 instance CommMonoid<ℕ> {
     one := 0,
-    mul := add,
+    mul := λ (a, b: ℕ) => a + b,
     mul_assoc := λ x y z => by omega,
     mul_comm := λ x y => by omega,
     one_mul := λ x => by omega,
@@ -211,7 +211,7 @@ theorem count_none(i: ℕ, w: Word): bound(w) <= i → count(i, w) = 0 {
     match w {
         unit => λ h => Refl(),
         letter(j) => λ h => only_other(by omega),
-        times(a, b) => λ h => cong_args(add, count_none(i, a)(by omega), count_none(i, b)(by omega)),
+        times(a, b) => λ h => cong_args(λ (u, v: ℕ) => u + v, count_none(i, a)(by omega), count_none(i, b)(by omega)),
     }
 }
 

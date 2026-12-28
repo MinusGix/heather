@@ -81,7 +81,7 @@ namespace Native::Owning::InHeap {
             [] => λ G => G,
             [x, .._] with (rest) => λ G => {
                 let plan := plan_for(G, x);
-                rest(λ n => Bool::select(same(n, x.f.name), plan, G(n)))
+                rest(λ n => (if n = x.f.name { plan } else { G(n) }))
             },
         }
     }
@@ -89,7 +89,7 @@ namespace Native::Owning::InHeap {
     fn plans_of(olds: List<Part>) → Plans { plans_after(olds)(λ _ => None) }
 
     // The names of routines are below 2^64, and those of second entrances aren't.
-    fn below_doors(olds: List<Part>) → Bool { olds.all(λ x => ! leb(pow(2, 64), x.f.name)) }
+    fn below_doors(olds: List<Part>) → Bool { olds.all(λ x => ! leb(2 ^ 64, x.f.name)) }
 
     theorem plans_after_small(olds: List<Part>):
         below_doors(olds) → (G: Plans) → SmallNames(G) → SmallNames(plans_after(olds)(G))
@@ -98,7 +98,7 @@ namespace Native::Owning::InHeap {
             [] => λ _ _ small => small,
             [x, .._] with (ih) => λ all G small => {
                 have ⟨head, rest⟩ := Bool::and_true_split(_, _, all);
-                ih(rest, λ n => Bool::select(same(n, x.f.name), plan_for(G, x), G(n)), λ n takes has => match e: same(n, x.f.name) {
+                ih(rest, λ n => (if n = x.f.name { plan_for(G, x) } else { G(n) }), λ n takes has => match e: same(n, x.f.name) {
                     true => { rw(same_sound(n, x.f.name, e)); Bool::not_true_split(_, head) },
                     false => small(n, takes, has),
                 })
@@ -209,8 +209,8 @@ namespace Native::Owning::InHeap {
     theorem pages_fit(
         count: u64, mem: List<u64>,
         long: mem.len() = 512 * count.to_nat(),
-        some: 1 <= count.to_nat(), few: count.to_nat() <= pow(2, 32),
-    ): Region(count) ∧ count.to_nat() <= pow(2, 52) ∧ mem.len() < pow(2, 64) ∧ 512 * count.to_nat() <= mem.len() {
+        some: 1 <= count.to_nat(), few: count.to_nat() <= 2 ^ 32,
+    ): Region(count) ∧ count.to_nat() <= 2 ^ 52 ∧ mem.len() < 2 ^ 64 ∧ 512 * count.to_nat() <= mem.len() {
         ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩
     }
 
@@ -219,7 +219,7 @@ namespace Native::Owning::InHeap {
         t: Passes(m, G, olds),
         mem: List<u64>,
         long: mem.len() = 512 * m.pages.to_nat(),
-        some: 1 <= m.pages.to_nat(), few: m.pages.to_nat() <= pow(2, 32),
+        some: 1 <= m.pages.to_nat(), few: m.pages.to_nat() <= 2 ^ 32,
         v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]),
         ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x),
     ):
@@ -258,9 +258,9 @@ namespace Native::Owning::InHeap {
         passes: Passes(m, G, olds),
         room: Succ(k) = 512 * m.pages.to_nat(),
         some: 1 <= m.pages.to_nat(),
-        few: m.pages.to_nat() <= pow(2, 32),
+        few: m.pages.to_nat() <= 2 ^ 32,
         main: List<Text> → World → Vals(back_types(true, m.ks)),
-        ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → stack.len() < pow(2, 64) → (m.args → Arguments::words(from, stack) = texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o))),
+        ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → stack.len() < 2 ^ 64 → (m.args → Arguments::words(from, stack) = texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o))),
     }
 
     // What the new program returns for this stack.
@@ -281,7 +281,7 @@ namespace Native::Owning::InHeap {
     theorem runs_with_zeros(
         { m: MainThere }, { G: Plans }, { olds: List<Part> }, { k: ℕ }, h: OldMain(m, G, olds, k), texts: List<Text>,
         o: World, from: u64, stack: List<u8>,
-        low: stack.len() < pow(2, 64),
+        low: stack.len() < 2 ^ 64,
         has_: m.args → Arguments::words(from, stack) = texts,
     ): Exists<Vals(back_types(true, m.ks))>(NewReturns(m, G, olds, k, h.main(texts, o), o, from, stack)) {
         runs_in_memory(m, G, olds, h.passes, List::replicate(Succ(k), 0), len_replicate(Succ(k), (0: u64)).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_))
@@ -325,7 +325,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem empty_stack: (Nil::<u8>).len() < pow(2, 64) { le_of_leb(1, pow(2, 64), Refl()) }
+    theorem empty_stack: (Nil::<u8>).len() < 2 ^ 64 { le_of_leb(1, 2 ^ 64, Refl()) }
 
     // What the new program does. It is a function of the things of the program, since the room is zeros.
     fn new_main(

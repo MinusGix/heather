@@ -71,15 +71,15 @@ namespace Sha2State {
 }
 
 namespace Sha2 {
-    fn width(p: Sha2) → ℕ { mul(p.bytes_per_word, 8) }
+    fn width(p: Sha2) → ℕ { p.bytes_per_word * 8 }
 
     fn rounds(p: Sha2) → ℕ { p.k.len() }
 
     fn word_bytes(p: Sha2) → ℕ { p.bytes_per_word }
 
-    fn block_bytes(p: Sha2) → ℕ { mul(16, p.word_bytes()) }
+    fn block_bytes(p: Sha2) → ℕ { 16 * p.word_bytes() }
 
-    fn length_bytes(p: Sha2) → ℕ { mul(2, p.word_bytes()) }
+    fn length_bytes(p: Sha2) → ℕ { 2 * p.word_bytes() }
 
     fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::of_nat(or_pad(values.get(i), 0)) }
 
@@ -119,7 +119,7 @@ namespace Sha2 {
     }
 
     fn schedule(p: Sha2, block: List<BitVec(p.width())>) → List<BitVec(p.width())> {
-        p.extend(sub(p.rounds(), 16), block.rev()).rev()
+        p.extend(p.rounds() - 16, block.rev()).rev()
     }
 
     fn step(p: Sha2, ws: List<BitVec(p.width())>, i: ℕ, s: Sha2State(p.width())) → Sha2State(p.width()) {
@@ -145,11 +145,11 @@ namespace Sha2 {
     fn be_bytes(value, count: ℕ) → List<BitVec(8)> {
         match count generalizing (value) {
             0 => [],
-            k + 1 with (ih) => ih(div(value, 256)) ++ [BitVec::of_nat(mod(value, 256), n := 8)],
+            k + 1 with (ih) => ih(value / 256) ++ [BitVec::of_nat(value % 256, n := 8)],
         }
     }
 
-    fn be_value(bytes: List<BitVec(8)>) → ℕ { bytes.foldl(λ (acc: ℕ, b: BitVec(8)) => mul(acc, 256) + b.to_nat(), 0) }
+    fn be_value(bytes: List<BitVec(8)>) → ℕ { bytes.foldl(λ (acc: ℕ, b: BitVec(8)) => acc * 256 + b.to_nat(), 0) }
 
     fn pieces<A>(size, count: ℕ, xs: List<A>) → List<List<A>> {
         match count generalizing (xs) {
@@ -158,19 +158,19 @@ namespace Sha2 {
         }
     }
 
-    fn zeros(p: Sha2, length: ℕ) → ℕ { padding(length + 1 + p.length_bytes(), p.block_bytes()) }
+    fn zeros(p: Sha2, length: ℕ) → ℕ { Nat::padding(length + 1 + p.length_bytes(), p.block_bytes()) }
 
     fn pad(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> {
-        message ++ [BitVec::of_nat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ be_bytes(mul(8, message.len()), p.length_bytes())]
+        message ++ [BitVec::of_nat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ be_bytes(8 * message.len(), p.length_bytes())]
     }
 
     fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(p.width())> {
-        pieces(p.word_bytes(), div(bytes.len(), p.word_bytes()), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
+        pieces(p.word_bytes(), bytes.len() / p.word_bytes(), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
     }
 
     fn blocks(p: Sha2, message: List<BitVec(8)>) → List<List<BitVec(p.width())>> {
         let padded := p.pad(message);
-        pieces(16, div(padded.len(), p.block_bytes()), p.words(padded))
+        pieces(16, padded.len() / p.block_bytes(), p.words(padded))
     }
 
     fn hash(p: Sha2, message: List<BitVec(8)>) → Sha2State(p.width()) {
@@ -297,7 +297,7 @@ namespace Sha2 {
 
     theorem schedule_of(
         p: Sha2, block, window: List<BitVec(p.width())>, count: ℕ,
-        more: sub(p.rounds(), 16) = count,
+        more: p.rounds() - 16 = count,
         extended: p.extend(count, block.rev()) = window,
     ): p.schedule(block) = window.rev() {
         cong_fn(List::rev<BitVec(p.width())>, chain(cong_fn(λ (i: ℕ) => p.extend(i, block.rev()), more), extended))
@@ -340,8 +340,8 @@ namespace Sha2 {
         p: Sha2, block: List<BitVec(p.width())>,
         full: block.len() = 16, enough: 16 <= p.rounds(),
     ): p.schedule(block).len() = p.rounds() {
-        let n := sub(p.rounds(), 16);
-        rev_len(p.extend(n, block.rev())).trans(len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)).trans(sub_add_cancel(16, p.rounds(), enough))))
+        let n := p.rounds() - 16;
+        rev_len(p.extend(n, block.rev())).trans(len_extend(p, n, block.rev()).trans(cong_fn(λ x => n + x, rev_len(block).trans(full)).trans(sub_add_cancel(16, p.rounds(), enough))))
     }
 
     theorem compress_split(

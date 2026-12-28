@@ -53,7 +53,7 @@ namespace ForestCC {
                             match Bool::and(ctor, Bool::and(same(ca.arity, cb.arity), leb(1 + idx, ca.arity))) {
                                 false => None,
                                 true => {
-                                    let skip := sub(ca.arity, 1 + idx);
+                                    let skip := ca.arity - (1 + idx);
                                     match field(g, c1, skip) {
                                         None => None,
                                         Some(x) => match field(g, c2, skip) {
@@ -98,7 +98,7 @@ namespace ForestCC {
 
     fn ready(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → Bool {
         let u := f.current.forest;
-        Bool::select(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), Bool::select(same(e.kind, 2), node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)), Bool::and(same(e.kind, 3), check_inject(g, u, e))))
+        if e.kind = 1 { g.eqs.get(e.arg_a).is_some_and(given(e)) } else { if e.kind = 2 { node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)) } else { Bool::and(same(e.kind, 3), check_inject(g, u, e)) } }
     }
 
     fn union(f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → BacktrackUnionFind<ProofEdge> { f.union(e.u, e.v, e) }
@@ -148,7 +148,7 @@ namespace ForestCC {
 
     fn index_with(join: ForestJoin, g: CCGraph, words: List<ℕ>) → Option<BacktrackUnionFind<ProofEdge>> {
         let es := parse_edges(words, []);
-        match same(mul(es.len(), 6), words.len()) {
+        match same(es.len() * 6, words.len()) {
             false => None,
             true => schedule_with(join, es.len(), g, es, BacktrackUnionFind::new<ProofEdge>(g.nodes.len())),
         }

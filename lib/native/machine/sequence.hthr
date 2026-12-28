@@ -3,7 +3,6 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
 import x86::Arith::Scalar;

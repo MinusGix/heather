@@ -404,7 +404,7 @@ theorem Lie::nothing(count, first: ℕ): Lie(count, first, λ _ => None) {
 }
 
 // `live` with something else at `b`.
-fn with (live: Blocks, b: ℕ, now: Option<u64>) → Blocks { λ x => if same(x, b) { now } else { live(x) } }
+fn with (live: Blocks, b: ℕ, now: Option<u64>) → Blocks { λ x => if x = b { now } else { live(x) } }
 
 theorem with_here(live: Blocks, b: ℕ, now: Option<u64>): with (live, b, now)(b) = now {
     by rw(with, same_self(b))
@@ -515,9 +515,9 @@ theorem step_back(
 // Two multiples of `s` are at least `s` apart.
 theorem steps_apart(s, x, y: ℕ, left: x % s = 0, right: y % s = 0, less: x < y): x + s <= y {
     if before: x / s < y / s {
-        step_sum(x, y, s, mul(x / s, s), mul(y / s, s), mul(Succ(x / s), s), _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
+        step_sum(x, y, s, (x / s) * s, (y / s) * s, Succ(x / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
     } else {
-        match step_back(x, y, mul(x / s, s), mul(y / s, s), _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
+        match step_back(x, y, (x / s) * s, (y / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
     }
 }
 

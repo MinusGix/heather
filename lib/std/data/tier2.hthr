@@ -59,7 +59,7 @@ namespace Tier2 {
     fn values() → List<ℕ> { [1, 2, 4] }
 
     theorem range_sum():
-        SegTree::query(add, 0, SegTree::from_list(add, 0, values()), 0, 2) = FenwickTree::of(values()).prefix(2)
+        SegTree::query(λ (a, b: ℕ) => a + b, 0, SegTree::from_list(λ (a, b: ℕ) => a + b, 0, values()), 0, 2) = FenwickTree::of(values()).prefix(2)
     {
         Refl()
     }

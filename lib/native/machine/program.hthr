@@ -378,7 +378,7 @@ namespace Native {
     }
 
     // How far it is to the next multiple of 16.
-    fn gap_after(n: ℕ) → ℕ { sub(15, mod(n + 15, 16)) }
+    fn gap_after(n: ℕ) → ℕ { 15 - ((n + 15) % 16) }
 
     // The constants as they lie before the code, which starts at a multiple of 16 after them.
     // There they have their places before any routine has its code. Without constants there
@@ -423,7 +423,7 @@ namespace Native {
         x: Part,
     ) → Bool {
         let done := finish(conv, sums, all, plans, x);
-        and_then(done.ok, and_then(of_regs(conv(x.f)), leb(Succ(8 * all_slots(done.slots, conv(x.f))), pow(2, 31))))
+        and_then(done.ok, and_then(of_regs(conv(x.f)), leb(Succ(8 * all_slots(done.slots, conv(x.f))), 2 ^ 31)))
     }
 
     fn build(
@@ -614,7 +614,7 @@ namespace Native {
     }
 
     // Every distance in a program of less than 2 GiB fits in an instruction.
-    fn below_far_(n: ℕ) → Bool { leb(Succ(n), pow(2, 31)) }
+    fn below_far_(n: ℕ) → Bool { leb(Succ(n), 2 ^ 31) }
 
     // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the
     // bytes mean nothing.

@@ -162,25 +162,22 @@ impl Pair {
     }
 }
 
-/// `mul` is a name for `*`, and the kernels know the function behind it.
-fn times(module: &Module, small: &Env) -> u32 {
-    let heather_k1::Kind::Def(mut body) = small.decl(module.lookup("mul").unwrap()).unwrap().kind.clone() else { panic!("`mul` isn't a definition") };
-    while let Lam(_, b) = &*body.clone() { body = b.clone() }
-    let Const(id, _) = **body.spine().0 else { panic!("`mul` isn't a name for something: {body:?}") };
-    id
+/// The kernel ID of primitive `*` on `Nat`.
+fn times(module: &Module) -> u32 {
+    module.operations().expect("no Nat arithmetic")[1]
 }
 
 fn damaged_shortcuts(seed: u64, wanted: usize) {
     let (module, decls) = load("std/data/bitvec/core.hthr");
     let mut both = kernels(&decls);
-    let times = times(&module, &both.small);
+    let times = times(&module);
     let lookup = |name: &str| if name == "*" { Some(times) } else { module.lookup(name) };
-    for name in ["*", "pow", "divmod", "BitVec::digit"] {
+    for name in ["*", "pow", "Nat::divmod", "BitVec::digit"] {
         assert!(both.fast.shortcut(lookup(name).unwrap()), "`{name}` is slow");
     }
     let mut rng = Rng(seed);
     let (mut kept, mut lost, mut refused) = (0, 0, 0);
-    let groups: [&[&str]; 4] = [&["*"], &["pow"], &["leb", "quot", "rem", "divmod_step", "divmod"],
+    let groups: [&[&str]; 4] = [&["*"], &["pow"], &["leb", "Nat::DivMod::quot", "Nat::DivMod::rem", "Nat::divmod_step", "Nat::divmod"],
         &["BitVec::advance_digit", "BitVec::digit"]];
     for round in 0..wanted {
         let group = groups[round % 4];
@@ -228,62 +225,62 @@ fn near_misses_get_no_shortcut() {
         (false, "fn mul_plus_one(a, b: Nat) -> Nat { match a { Zero => 1, Succ(k) with (ih) => b + ih } }"),
         (false, "fn mul_step_off(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Succ(b + ih) } }"),
         // Right for every number anyone would try.
-        (false, "fn mul_until(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(leb(1000000, k), 0, b + ih) } }"),
-        (false, "fn mul_unless(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(same(b, 1000000), 0, b + ih) } }"),
-        (true, "fn pow_again(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, a) } }"),
-        (true, "fn pow_turned(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(a, ih) } }"),
-        (false, "fn pow_first(n, a: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, a) } }"),
-        (false, "fn pow_of_zero(a, n: Nat) -> Nat { match n { Zero => 0, Succ(k) with (ih) => mul(ih, a) } }"),
+        (false, "fn mul_until(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Bool::select(leb(1000000, k), 0, b + ih) } }"),
+        (false, "fn mul_unless(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Bool::select(same(b, 1000000), 0, b + ih) } }"),
+        (true, "fn pow_again(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => ih * a } }"),
+        (true, "fn pow_turned(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => a * ih } }"),
+        (false, "fn pow_first(n, a: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => ih * a } }"),
+        (false, "fn pow_of_zero(a, n: Nat) -> Nat { match n { Zero => 0, Succ(k) with (ih) => ih * a } }"),
         (false, "fn pow_plus(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => ih + a } }"),
-        (false, "fn pow_square(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, ih) } }"),
-        (false, "fn pow_until(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => select(leb(1000000, k), ih, mul(ih, a)) } }"),
+        (false, "fn pow_square(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => ih * ih } }"),
+        (false, "fn pow_until(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => Bool::select(leb(1000000, k), ih, ih * a) } }"),
         (false, "fn mul_off(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Succ(b + ih) } }
          fn pow_off(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul_off(ih, a) } }"),
-        (true, "fn divmod_again(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => divmod_step(p, ih) } } }"),
-        (false, "fn divmod_late(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => divmod_step(Succ(p), ih) } } }"),
-        (false, "fn divmod_by_zero(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(Succ(k), 0), Succ(p) => divmod_step(p, ih) } } }"),
-        (false, "fn divmod_swapped(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(leb(rem(ih), p), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_until(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => select(leb(1000000, k), ih, divmod_step(p, ih)) } } }"),
+        (true, "fn divmod_again(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) => Nat::divmod_step(p, ih) } } }"),
+        (false, "fn divmod_late(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) => Nat::divmod_step(Succ(p), ih) } } }"),
+        (false, "fn divmod_by_zero(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(Succ(k), 0), Succ(p) => Nat::divmod_step(p, ih) } } }"),
+        (false, "fn divmod_swapped(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(leb(Nat::DivMod::rem(ih), p), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Nat::DivMod::rem(ih)))) } } }"),
+        (false, "fn divmod_until(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) => Bool::select(leb(1000000, k), ih, Nat::divmod_step(p, ih)) } } }"),
         // Each breaks one of the equations for the comparison inside.
-        (false, "fn divmod_same(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(same(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_same(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(same(p, Nat::DivMod::rem(ih)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Nat::DivMod::rem(ih)))) } } }"),
         (false, "fn early(p, r: Nat) -> Bool { match p generalizing (r) { Zero => true, Succ(k) with (ih) =>
             match r { Zero => leb(1, k), Succ(j) => ih(j) } } }
-         fn divmod_early(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(early(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(leb(p + p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_keep(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), rem(ih)), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_reset(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), 0)) } } }"),
+         fn divmod_early(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(early(p, Nat::DivMod::rem(ih)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Nat::DivMod::rem(ih)))) } } }"),
+        (false, "fn divmod_double(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(leb(p + p, Nat::DivMod::rem(ih)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Nat::DivMod::rem(ih)))) } } }"),
+        (false, "fn divmod_keep(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(leb(p, Nat::DivMod::rem(ih)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), Nat::DivMod::rem(ih)), Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Nat::DivMod::rem(ih)))) } } }"),
+        (false, "fn divmod_reset(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Bool::select(leb(p, Nat::DivMod::rem(ih)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Nat::DivMod::mk(Nat::DivMod::quot(ih), 0)) } } }"),
         // The step takes the remainder apart, and compares nothing.
-        (false, "fn divmod_split(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => match rem(ih) {
-                Zero => DivMod::mk(Succ(quot(ih)), 0), Succ(j) => DivMod::mk(quot(ih), Succ(Succ(j))) } } } }"),
+        (false, "fn divmod_split(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) => match Nat::DivMod::rem(ih) {
+                Zero => Nat::DivMod::mk(Succ(Nat::DivMod::quot(ih)), 0), Succ(j) => Nat::DivMod::mk(Nat::DivMod::quot(ih), Succ(Succ(j))) } } } }"),
         // Right, but a step has an answer before it knows the last one.
-        (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
-            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
-                DivMod::mk(select(leb(p, rem(ih)), Succ(quot(ih)), quot(ih)), select(leb(p, rem(ih)), 0, Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_apart(n, d: Nat) -> Nat::DivMod { match n { Zero => Nat::DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => Nat::DivMod::mk(0, Succ(k)), Succ(p) =>
+                Nat::DivMod::mk(Bool::select(leb(p, Nat::DivMod::rem(ih)), Succ(Nat::DivMod::quot(ih)), Nat::DivMod::quot(ih)), Bool::select(leb(p, Nat::DivMod::rem(ih)), 0, Succ(Nat::DivMod::rem(ih)))) } } }"),
         (false, "fn digit_up(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) =>
-            select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
+            Bool::select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
         (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) => ih } }"),
         (false, "fn digit_until(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) =>
-            select(leb(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
+            Bool::select(leb(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
         // Says "even" for odd numbers, which is just another name for the bit.
         (true, "fn digit_flipped(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, true), Succ(k) with (ih) =>
-            select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
+            Bool::select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
     ] {
         assert_eq!(fast(src), fits, "{src}");
     }
@@ -294,28 +291,28 @@ fn near_misses_get_no_shortcut() {
 fn stuck_operations_agree() {
     let (mut module, mut decls) = load("std/num/nat.hthr");
     for (i, (equal, left, right)) in [
-        (true, "divmod(40 + x, 7)", "divmod(Succ(39 + x), 7)"),
-        (true, "divmod(40 + x, 7)", "divmod_step(6, divmod(39 + x, 7))"),
-        (true, "divmod(3 + x, 7)", "divmod_step(6, divmod_step(6, divmod_step(6, divmod(x, 7))))"),
-        (true, "divmod(3 + x, 1)", "DivMod::mk(Succ(quot(divmod(2 + x, 1))), 0)"),
-        (true, "divmod(3 + x, Succ(Succ(y)))", "divmod_step(Succ(y), divmod(2 + x, Succ(Succ(y))))"),
-        (true, "divmod(3 + x, 0)", "DivMod::mk(0, 3 + x)"),
-        (true, "rem(divmod(quot(divmod(40 + x, 7)), 7))", "rem(divmod(quot(divmod(Succ(39 + x), 7)), 7))"),
-        (false, "divmod(40 + x, 7)", "divmod(39 + x, 7)"),
-        (false, "divmod(40 + x, 7)", "divmod(40 + y, 7)"),
-        (false, "divmod(40 + x, 7)", "divmod(40 + x, 8)"),
-        (false, "rem(divmod(7 + x, 7))", "rem(divmod(x, 7))"),
+        (true, "Nat::divmod(40 + x, 7)", "Nat::divmod(Succ(39 + x), 7)"),
+        (true, "Nat::divmod(40 + x, 7)", "Nat::divmod_step(6, Nat::divmod(39 + x, 7))"),
+        (true, "Nat::divmod(3 + x, 7)", "Nat::divmod_step(6, Nat::divmod_step(6, Nat::divmod_step(6, Nat::divmod(x, 7))))"),
+        (true, "Nat::divmod(3 + x, 1)", "Nat::DivMod::mk(Succ(Nat::DivMod::quot(Nat::divmod(2 + x, 1))), 0)"),
+        (true, "Nat::divmod(3 + x, Succ(Succ(y)))", "Nat::divmod_step(Succ(y), Nat::divmod(2 + x, Succ(Succ(y))))"),
+        (true, "Nat::divmod(3 + x, 0)", "Nat::DivMod::mk(0, 3 + x)"),
+        (true, "Nat::DivMod::rem(Nat::divmod(Nat::DivMod::quot(Nat::divmod(40 + x, 7)), 7))", "Nat::DivMod::rem(Nat::divmod(Nat::DivMod::quot(Nat::divmod(Succ(39 + x), 7)), 7))"),
+        (false, "Nat::divmod(40 + x, 7)", "Nat::divmod(39 + x, 7)"),
+        (false, "Nat::divmod(40 + x, 7)", "Nat::divmod(40 + y, 7)"),
+        (false, "Nat::divmod(40 + x, 7)", "Nat::divmod(40 + x, 8)"),
+        (false, "Nat::DivMod::rem(Nat::divmod(7 + x, 7))", "Nat::DivMod::rem(Nat::divmod(x, 7))"),
         // Only the start of one number is known.
-        (true, "divmod(7, 3 + y)", "divmod_step(2 + y, divmod(6, 3 + y))"),
-        (true, "divmod(0, 3 + y)", "DivMod::mk(0, 0)"),
-        (false, "divmod(7, 3 + y)", "divmod(7, 3)"),
-        (false, "divmod(x, 3 + y)", "divmod(x, 3)"),
-        (true, "mul(2, 3 + y)", "(3 + y) + mul(1, 3 + y)"),
-        (true, "mul(2 + x, 3)", "3 + mul(1 + x, 3)"),
-        (false, "mul(2, 3 + y)", "6"),
-        (false, "mul(2 + x, 3)", "6"),
-        (false, "pow(2, 3 + y)", "8"),
-        (false, "pow(2 + x, 3)", "8"),
+        (true, "Nat::divmod(7, 3 + y)", "Nat::divmod_step(2 + y, Nat::divmod(6, 3 + y))"),
+        (true, "Nat::divmod(0, 3 + y)", "Nat::DivMod::mk(0, 0)"),
+        (false, "Nat::divmod(7, 3 + y)", "Nat::divmod(7, 3)"),
+        (false, "Nat::divmod(x, 3 + y)", "Nat::divmod(x, 3)"),
+        (true, "2 * (3 + y)", "(3 + y) + 1 * (3 + y)"),
+        (true, "(2 + x) * 3", "3 + (1 + x) * 3"),
+        (false, "2 * (3 + y)", "6"),
+        (false, "(2 + x) * 3", "6"),
+        (false, "2 ^ (3 + y)", "8"),
+        (false, "(2 + x) ^ 3", "8"),
         (true, "pow(0, 0)", "1"),
         (false, "pow(0, y)", "0"),
     ].into_iter().enumerate() {
@@ -360,13 +357,13 @@ fn sums_in_types() {
         ("div(256, 8)", "32"),
         ("sub(50000, 40000)", "10000"),
         ("3000 + 3000", "6000"),
-        ("select(leb(50000, 60000), 8, 16)", "8"),
+        ("Bool::select(leb(50000, 60000), 8, 16)", "8"),
         ("BitVec::to_nat(BitVec::add(width_8, width_8))", "144"),
         // Part of the width is unknown.
-        ("mul(8, 100) + n", "800 + n"),
-        ("mul(5000, 5000) + n", "Succ(24999999 + n)"),
+        ("8 * 100 + n", "800 + n"),
+        ("5000 * 5000 + n", "Succ(24999999 + n)"),
         ("mod(255, 256) + unknown", "255 + unknown"),
-        ("mul(mod(255, 256), 2) + unknown", "sub(511, 1) + unknown"),
+        ("mod(255, 256) * 2 + unknown", "sub(511, 1) + unknown"),
     ].into_iter().enumerate() {
         let (from, to) = (from.replace("width_8", &format!("eight{i}")), to);
         check(&format!("fn eight{i}() -> BitVec(8) {{ BitVec::of_nat(200) }}
@@ -380,7 +377,7 @@ fn sums_in_types() {
         ("mod(255, 256)", "254"),
         ("3000 + 3000", "6001"),
         ("pow(2, 80)", "0x1_0000_0000_0000_0000_0001"),
-        ("mul(8, 100) + n", "801 + n"),
+        ("8 * 100 + n", "801 + n"),
         ("mod(unknown, 256)", "unknown"),
     ].into_iter().enumerate() {
         let src = format!("fn bad{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}");
@@ -401,13 +398,13 @@ fn calls_in_types() {
     check("fn pick(b: Bool, n: Nat) -> Nat { match b { true => 7, false => n } }
         fn spin(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => spin(k) } }
         fn keep(a, b: Nat) -> Nat { a }
-        fn wide(n: Nat) -> Nat { mul(5000, n) }").unwrap();
+        fn wide(n: Nat) -> Nat { 5000 * n }").unwrap();
     for (i, (from, to)) in [
-        ("mul(5000, n)", "mul(4000 + 1000, n)"),
-        ("mul(5000, n)", "mul(5000, 0 + n)"),
+        ("5000 * n", "(4000 + 1000) * n"),
+        ("5000 * n", "5000 * (0 + n)"),
         // Only one side needs unfolding, down to the call they share.
-        ("wide(wide(n))", "mul(4999 + 1, wide(0 + n))"),
-        ("mul(4999 + 1, wide(0 + n))", "wide(wide(n))"),
+        ("wide(wide(n))", "(4999 + 1) * wide(0 + n)"),
+        ("(4999 + 1) * wide(0 + n)", "wide(wide(n))"),
         // The arguments differ, but the definition ignores them.
         ("pick(true, n)", "pick(true, Succ(n))"),
         ("keep(n, spin(pow(2, 60)))", "keep(0 + n, spin(pow(2, 61)))"),
@@ -479,7 +476,8 @@ fn large_numbers() {
     let mut module = words();
     module.extend(&parse_file("fn via(f: Nat -> Nat -> Nat, a, b: Nat) -> Nat { f(a, b) }
         fn one(f: Nat -> Nat, b: Nat) -> Nat { f(b) }
-        fn one2(f: Nat -> Nat -> Nat, a: Nat) -> (Nat -> Nat) { f(a) }")).unwrap();
+        fn one2(f: Nat -> Nat -> Nat, a: Nat) -> (Nat -> Nat) { f(a) }
+        fn times(a, b: Nat) -> Nat { a * b }")).unwrap();
     let mut check = |claim: &str, i: usize| {
         let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::of_nat(x) }} theorem claim{i}{claim} {{ Refl() }}")
             .replace("word(", &format!("word{i}("));
@@ -488,7 +486,7 @@ fn large_numbers() {
         module.extend(&ast).map_err(|e| e.message)
     };
     for (i, claim) in [
-        "(): mul(18446744073709551616, 3) == 55340232221128654848",
+        "(): 18446744073709551616 * 3 == 55340232221128654848",
         "(): pow(2, 200) == 1606938044258990275541962092341162602522202993782792835301376",
         "(): 0x1_0000_0000_0000_0000 == pow(2, 64)",
         "(): div(pow(2, 200), pow(2, 64)) == pow(2, 136)",
@@ -505,29 +503,29 @@ fn large_numbers() {
         "(x: Nat): 5000000 + x == 2500000 + (2500000 + x)",
         "(x, y: Nat): leb(18446744073709551616 + x, 18446744073709551616 + y) == leb(x, y)",
         "(x: Nat): sub(pow(2, 70) + x, pow(2, 70)) == sub(x, 0)",
-        "(x: Nat): mul(0, div(x, 7)) == 0",
-        "(): mul(pow(2, 64), 0) == 0",
+        "(x: Nat): 0 * div(x, 7) == 0",
+        "(): pow(2, 64) * 0 == 0",
         // The operation arrives as a value, whole or with one argument.
-        "(): via(mul, pow(2, 64), pow(2, 64)) == pow(2, 128)",
+        "(): via(times, pow(2, 64), pow(2, 64)) == pow(2, 128)",
         "(): via(div, pow(2, 200), pow(2, 64)) == pow(2, 136)",
         "(): via(div, pow(2, 64), 0) == 0",
-        "(): one(mul(pow(2, 64)), pow(2, 64)) == pow(2, 128)",
-        "(): one(mul(pow(2, 64)), 0) == 0",
-        "(): one(one2(mul, 4294967296), 4294967296) == pow(2, 64)",
-        "(x: Nat): via(mul, 2, x) == x + (x + 0)",
-        "(x: Nat): mul(2, x) == x + (x + 0)",
+        "(): one(times(pow(2, 64)), pow(2, 64)) == pow(2, 128)",
+        "(): one(times(pow(2, 64)), 0) == 0",
+        "(): one(one2(times, 4294967296), 4294967296) == pow(2, 64)",
+        "(x: Nat): via(times, 2, x) == x + (x + 0)",
+        "(x: Nat): 2 * x == x + (x + 0)",
         "(): BitVec::to_nat(BitVec::add(word(1234567890123456789), word(9999999999999999999))) == 11234567890123456788",
         "(): BitVec::add(word(18446744073709551615), word(1)) == word(0)",
-        "(): BitVec::to_nat(BitVec::shift_left(word(1234567890123456789), 13)) == mod(mul(1234567890123456789, 8192), pow(2, 64))",
+        "(): BitVec::to_nat(BitVec::shift_left(word(1234567890123456789), 13)) == mod(1234567890123456789 * 8192, pow(2, 64))",
     ].into_iter().enumerate() {
         check(claim, i).unwrap_or_else(|e| panic!("{claim}: {e}"));
     }
     for (i, claim) in [
         "(): pow(2, 200) == 1606938044258990275541962092341162602522202993782792835301377",
         "(): pow(2, 64) == 0",
-        "(): mul(18446744073709551616, 3) == 55340232221128654849",
-        "(): via(mul, 18446744073709551616, 3) == 55340232221128654849",
-        "(): one(mul(18446744073709551616), 0) == 18446744073709551616",
+        "(): 18446744073709551616 * 3 == 55340232221128654849",
+        "(): via(times, 18446744073709551616, 3) == 55340232221128654849",
+        "(): one(times(18446744073709551616), 0) == 18446744073709551616",
         "(): via(div, pow(2, 64), 0) == 1",
         "(): mod(123456789012345678901234567890, 1000000007) == 197434843",
         "(): div(pow(2, 64), 0) == 1",
@@ -535,7 +533,7 @@ fn large_numbers() {
         "(x: Nat): 18446744073709551616 + x == 18446744073709551615 + x",
         "(x: Nat): 18446744073709551616 + x == 18446744073709551616",
         "(x, y: Nat): 5000000 + x == 5000000 + y",
-        "(x: Nat): mul(x, 0) == 0",
+        "(x: Nat): x * 0 == 0",
         "(): BitVec::add(word(18446744073709551615), word(1)) == word(1)",
     ].into_iter().enumerate() {
         assert_eq!(check(claim, 100 + i), Err("K1 rejected declaration".into()), "{claim}");
@@ -588,7 +586,7 @@ enum Shape { OfNat, ToNat, Get, Zip, One, Scan }
 /// Each operation, with the definitions it's built from.
 const WORD_OPS: [(Shape, &[&str]); 11] = [
     (Shape::OfNat, &["odd_bit", "high_bits", "of_nat"]),
-    (Shape::ToNat, &["of_bit", "to_nat"]),
+    (Shape::ToNat, &["Nat::of_bit", "to_nat"]),
     (Shape::Get, &["get_or_zero"]),
     (Shape::Get, &["get_or_zero", "bit_at"]),
     (Shape::Zip, &["head_bit", "tail_bits", "zip_with"]),
@@ -840,24 +838,24 @@ fn near_misses_get_no_word_shortcut() {
             BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
         // Wrong only at one place in a long word.
         (false, "fn invert_most({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
-            BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, select(same(k, 1000), b, Bool::not(b)), ih) } }".into()),
+            BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, Bool::select(same(k, 1000), b, Bool::not(b)), ih) } }".into()),
         (false, "fn low_only({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
             BNil => BNil, BCons(k, b, t) => BCons(k, Bool::not(b), t) } }".into()),
         (false, "fn value_up_to({ n: Nat }, x: BitVec(n)) -> Nat { match x {
-            BNil => 0, BCons(k, b, _) with (ih) => select(same(k, 1000), 0, (ih + ih) + of_bit(b)) } }".into()),
+            BNil => 0, BCons(k, b, _) with (ih) => Bool::select(same(k, 1000), 0, (ih + ih) + Nat::of_bit(b)) } }".into()),
         (true, "fn up_with_one({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => true, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
         // Each fits all but the last equation for its shift.
         (false, "fn up_in_place({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => false, Succ(k) => BitVec::bit_at(x, Succ(k)) }) }".into()),
         (false, "fn up_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_left_one(BitVec::shift_left_one(x)) }".into()),
-        (false, "fn up_until({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => false, Succ(k) => select(same(k, 1000), true, BitVec::bit_at(x, k)) }) }".into()),
+        (false, "fn up_until({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => false, Succ(k) => Bool::select(same(k, 1000), true, BitVec::bit_at(x, k)) }) }".into()),
         (false, "fn down_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_right_one(BitVec::shift_right_one(x)) }".into()),
         // Highest bit first.
         (false, "fn value_reversed({ n: Nat }, x: BitVec(n)) -> Nat { match x {
-            BNil => 0, BCons(k, b, _) with (ih) => ih + mul(of_bit(b), pow(2, k)) } }".into()),
+            BNil => 0, BCons(k, b, _) with (ih) => ih + Nat::of_bit(b) * (2 ^ k) } }".into()),
         (false, "fn value_from_one({ n: Nat }, x: BitVec(n)) -> Nat { match x {
-            BNil => 1, BCons(k, b, _) with (ih) => (ih + ih) + of_bit(b) } }".into()),
+            BNil => 1, BCons(k, b, _) with (ih) => (ih + ih) + Nat::of_bit(b) } }".into()),
         (false, "fn bit_until({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x {
-            BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
+            BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => Bool::select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
         (false, "fn bit_flipped({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x generalizing (i) {
             BNil => false, BCons(_, b, _) with (ih) => match i { 0 => Bool::not(b), Succ(j) => ih(j) } } }".into()),
         (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(λ a b => f(a, a), x, y) }".into()),

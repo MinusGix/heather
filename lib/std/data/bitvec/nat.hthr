@@ -1,7 +1,7 @@
 import self::core;
 
 // Numeric interpretation of the least significant digit.
-fn bv_limit(n: ℕ) → ℕ { pow(2, n) }
+fn bv_limit(n: ℕ) → ℕ { 2 ^ n }
 
 theorem bv_limit_step(n: ℕ): bv_limit(Succ(n)) = bv_limit(n) + bv_limit(n) { mul_two(bv_limit(n)) }
 
@@ -10,7 +10,7 @@ theorem bv_next_even(q: ℕ): (q + q) + 1 = Succ((q + q) + 0) { by omega }
 theorem bv_next_odd(q: ℕ): (Succ(q) + Succ(q)) + 0 = Succ((q + q) + 1) { by omega }
 
 theorem bv_digit_step(q: ℕ, b: Bool):
-    BitVec::advance_digit((q, b)).fst + BitVec::advance_digit((q, b)).fst + of_bit(BitVec::advance_digit((q, b)).snd) = Succ(q + q + of_bit(b))
+    BitVec::advance_digit((q, b)).fst + BitVec::advance_digit((q, b)).fst + Nat::of_bit(BitVec::advance_digit((q, b)).snd) = Succ(q + q + Nat::of_bit(b))
 {
     match b {
         false => bv_next_even(q),
@@ -19,7 +19,7 @@ theorem bv_digit_step(q: ℕ, b: Bool):
 }
 
 theorem bv_digit_pair(p: ℕ × Bool):
-    BitVec::advance_digit(p).fst + BitVec::advance_digit(p).fst + of_bit(BitVec::advance_digit(p).snd) = Succ(p.fst + p.fst + of_bit(p.snd))
+    BitVec::advance_digit(p).fst + BitVec::advance_digit(p).fst + Nat::of_bit(BitVec::advance_digit(p).snd) = Succ(p.fst + p.fst + Nat::of_bit(p.snd))
 {
     match p {
         (q, b) => bv_digit_step(q, b),
@@ -29,16 +29,16 @@ theorem bv_digit_pair(p: ℕ × Bool):
 theorem bv_digit_bound(q, r, p, d: ℕ, h: q < p, e: d = p + p, t: r <= 1): q + q + r < d { by omega }
 
 theorem bv_digit_mod(q, p, d: ℕ, b: Bool, h: 0 < p, e: d = p + p):
-    mod(q + q + of_bit(b), d) = mod(q, p) + mod(q, p) + of_bit(b)
+    (q + q + Nat::of_bit(b)) % d = q % p + q % p + Nat::of_bit(b)
 {
-    cong_args(mod, add_comm(q + q, of_bit(b)), e).trans(of_bit_twice_mod(b, q, p, h).trans(add_comm(of_bit(b), mod(q, p) + mod(q, p))))
+    cong_args(mod, add_comm(q + q, Nat::of_bit(b)), e).trans(of_bit_twice_mod(b, q, p, h).trans(add_comm(Nat::of_bit(b), q % p + q % p)))
 }
 
 theorem bv_quotient(q, r, a, b: ℕ, h: q + q + a = r + r + b, x: a <= 1, y: b <= 1): q = r { by omega }
 
 theorem bv_remainder(q, r, a, b: ℕ, h: q + q + a = r + r + b, x: a <= 1, y: b <= 1): a = b { by omega }
 
-theorem bv_bit_inj(a, b: Bool): of_bit(a) = of_bit(b) → a = b {
+theorem bv_bit_inj(a, b: Bool): Nat::of_bit(a) = Nat::of_bit(b) → a = b {
     match a {
         false => match b {
             false => λ (h: 0 = 0) => Refl(),
@@ -52,7 +52,7 @@ theorem bv_bit_inj(a, b: Bool): of_bit(a) = of_bit(b) → a = b {
 }
 
 namespace BitVec {
-    theorem digit_parts(x: ℕ): high_bits(x) + high_bits(x) + of_bit(odd_bit(x)) = x {
+    theorem digit_parts(x: ℕ): high_bits(x) + high_bits(x) + Nat::of_bit(odd_bit(x)) = x {
         match x {
             0 => Refl(),
             k + 1 with (ih) => bv_digit_pair(digit(k)).trans(cong_fn(λ (t: ℕ) => Succ(t), ih)),
@@ -60,24 +60,24 @@ namespace BitVec {
     }
 
     theorem to_nat_cons_bit({ n: ℕ }, b: Bool, x: BitVec(n)):
-        BCons(n, b, x).to_nat() = of_bit(b) + (x.to_nat() + x.to_nat())
+        BCons(n, b, x).to_nat() = Nat::of_bit(b) + (x.to_nat() + x.to_nat())
     {
-        add_comm(x.to_nat() + x.to_nat(), of_bit(b))
+        add_comm(x.to_nat() + x.to_nat(), Nat::of_bit(b))
     }
 
     theorem to_nat_lt_pow({ n: ℕ }, x: BitVec(n)): x.to_nat() < bv_limit(n) {
         match x {
             BNil => le_refl(1),
             BCons(k, b, t) with (ih) =>
-                bv_digit_bound(t.to_nat(), of_bit(b), bv_limit(k), bv_limit(Succ(k)), ih, bv_limit_step(k), small_bit(b)),
+                bv_digit_bound(t.to_nat(), Nat::of_bit(b), bv_limit(k), bv_limit(Succ(k)), ih, bv_limit_step(k), small_bit(b)),
         }
     }
 
-    theorem to_nat_of_nat_mod(n, x: ℕ): of_nat(x, n := n).to_nat() = mod(x, bv_limit(n)) {
+    theorem to_nat_of_nat_mod(n, x: ℕ): of_nat(x, n := n).to_nat() = x % bv_limit(n) {
         match n generalizing (x) {
             0 => mod_one(x).symm,
             k + 1 with (ih) =>
-                cong_fn(λ (q: ℕ) => q + q + of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), bv_limit(k), bv_limit(Succ(k)), odd_bit(x), pow_two_pos(k), bv_limit_step(k)).symm.trans(cong_fn(λ (v: ℕ) => mod(v, bv_limit(Succ(k))), digit_parts(x)))),
+                cong_fn(λ (q: ℕ) => q + q + Nat::of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), bv_limit(k), bv_limit(Succ(k)), odd_bit(x), pow_two_pos(k), bv_limit_step(k)).symm.trans(cong_fn(λ (v: ℕ) => v % bv_limit(Succ(k)), digit_parts(x)))),
         }
     }
 
@@ -85,12 +85,12 @@ namespace BitVec {
         to_nat_of_nat_mod(n, x).trans(mod_of_lt(x, bv_limit(n), h))
     }
 
-    theorem high_bits_cons(t: ℕ, b: Bool): high_bits(t + t + of_bit(b)) = t {
-        bv_quotient(high_bits(t + t + of_bit(b)), t, of_bit(odd_bit(t + t + of_bit(b))), of_bit(b), digit_parts(t + t + of_bit(b)), small_bit(odd_bit(t + t + of_bit(b))), small_bit(b))
+    theorem high_bits_cons(t: ℕ, b: Bool): high_bits(t + t + Nat::of_bit(b)) = t {
+        bv_quotient(high_bits(t + t + Nat::of_bit(b)), t, Nat::of_bit(odd_bit(t + t + Nat::of_bit(b))), Nat::of_bit(b), digit_parts(t + t + Nat::of_bit(b)), small_bit(odd_bit(t + t + Nat::of_bit(b))), small_bit(b))
     }
 
-    theorem odd_bit_cons(t: ℕ, b: Bool): odd_bit(t + t + of_bit(b)) = b {
-        bv_bit_inj(odd_bit(t + t + of_bit(b)), b, bv_remainder(high_bits(t + t + of_bit(b)), t, of_bit(odd_bit(t + t + of_bit(b))), of_bit(b), digit_parts(t + t + of_bit(b)), small_bit(odd_bit(t + t + of_bit(b))), small_bit(b)))
+    theorem odd_bit_cons(t: ℕ, b: Bool): odd_bit(t + t + Nat::of_bit(b)) = b {
+        bv_bit_inj(odd_bit(t + t + Nat::of_bit(b)), b, bv_remainder(high_bits(t + t + Nat::of_bit(b)), t, Nat::of_bit(odd_bit(t + t + Nat::of_bit(b))), Nat::of_bit(b), digit_parts(t + t + Nat::of_bit(b)), small_bit(odd_bit(t + t + Nat::of_bit(b))), small_bit(b)))
     }
 
     theorem of_nat_to_nat({ n: ℕ }, x: BitVec(n)): of_nat(x.to_nat(), n := n) = x {
@@ -112,7 +112,7 @@ fn bv_nat_dec(a, b: ℕ) → a = b ∨ (a = b → Empty) { eq_dec(a, b) }
 
 namespace BitVec {
     theorem high_bits_eq_half(x: ℕ): high_bits(x) = x.half() {
-        bv_quotient(high_bits(x), x.half(), of_bit(odd_bit(x)), ldiv_bit(x, x.half()), digit_parts(x).trans(ldiv_bit_parts(x).left.symm), small_bit(odd_bit(x)), ldiv_bit_parts(x).right)
+        bv_quotient(high_bits(x), x.half(), Nat::of_bit(odd_bit(x)), Nat::ldiv_bit(x, x.half()), digit_parts(x).trans(ldiv_bit_parts(x).left.symm), small_bit(odd_bit(x)), ldiv_bit_parts(x).right)
     }
 
     theorem to_nat_zero(n: ℕ): zero(n := n).to_nat() = 0 {
@@ -206,22 +206,16 @@ namespace BitVec {
         mod_le(x, bv_limit(n))
     }
 
-    theorem of_nat_modeq(
-        n, x, y: ℕ,
-        h: mod(x, bv_limit(n)) = mod(y, bv_limit(n)),
-    ): of_nat(x, n := n) = of_nat(y, n := n) {
+    theorem of_nat_modeq(n, x, y: ℕ, h: x % bv_limit(n) = y % bv_limit(n)): of_nat(x, n := n) = of_nat(y, n := n) {
         to_nat_inj(of_nat(x, n := n), of_nat(y, n := n), to_nat_of_nat_mod(n, x).trans((h).trans(to_nat_of_nat_mod(n, y).symm)))
     }
 
-    theorem modeq_of_of_nat(
-        n, x, y: ℕ,
-        h: of_nat(x, n := n) = of_nat(y, n := n),
-    ): mod(x, bv_limit(n)) = mod(y, bv_limit(n)) {
+    theorem modeq_of_of_nat(n, x, y: ℕ, h: of_nat(x, n := n) = of_nat(y, n := n)): x % bv_limit(n) = y % bv_limit(n) {
         to_nat_of_nat_mod(n, x).symm.trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x, n := n), of_nat(y, n := n), h).trans(to_nat_of_nat_mod(n, y)))
     }
 
-    theorem of_nat_mod(n, x: ℕ): of_nat(mod(x, bv_limit(n)), n := n) = of_nat(x, n := n) {
-        of_nat_modeq(n, mod(x, bv_limit(n)), x, mod_mod(x, bv_limit(n), pow_two_pos(n)))
+    theorem of_nat_mod(n, x: ℕ): of_nat(x % bv_limit(n), n := n) = of_nat(x, n := n) {
+        of_nat_modeq(n, x % bv_limit(n), x, mod_mod(x, bv_limit(n), pow_two_pos(n)))
     }
 
     theorem of_nat_pow_two(n: ℕ): of_nat(bv_limit(n), n := n) = zero(n := n) {

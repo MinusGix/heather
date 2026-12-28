@@ -317,12 +317,12 @@ namespace Sha2 {
     }
 
     theorem blocks_fit(p: Sha2, bytes: List<BitVec(8)>, some: 0 < p.word_bytes()):
-        16 * div(bytes.len(), p.block_bytes()) <= p.words(bytes).len()
+        16 * (bytes.len() / p.block_bytes()) <= p.words(bytes).len()
     {
-        let whole := div(bytes.len(), p.word_bytes());
+        let whole := bytes.len() / p.word_bytes();
         have words: p.words(bytes).len() = whole :=
             len_map(pieces(p.word_bytes(), whole, bytes), _).trans(len_pieces(p.word_bytes(), whole, bytes));
-        have parts: div(whole, 16) = div(bytes.len(), p.block_bytes()) :=
+        have parts: whole / 16 = bytes.len() / p.block_bytes() :=
             div_div(bytes.len(), p.word_bytes(), 16, some, by omega).trans(cong_fn(div(bytes.len()), mul_comm(p.word_bytes(), 16)));
         rw(words, parts.symm);
         by omega
@@ -336,7 +336,7 @@ namespace Sha2 {
         message: List<BitVec(8)>,
     ) → List<BitVec(8)> {
         let padded := p.pad(message);
-        p.spell(p.hash_by_four(m, split, p.words(padded), div(padded.len(), p.block_bytes()), blocks_fit(p, padded, some), Sha2Halves::of(p.start())).state())
+        p.spell(p.hash_by_four(m, split, p.words(padded), padded.len() / p.block_bytes(), blocks_fit(p, padded, some), Sha2Halves::of(p.start())).state())
     }
 
     theorem digest_by_four_is(

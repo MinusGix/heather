@@ -430,7 +430,7 @@ namespace Places {
         λ c => match c {
             [] => Cell::none,
             [i, ..c] =>
-                Bool::select(eq_path(c, [0]), Bool::select(leb(i, last), Cell::num(0), Cell::none), Bool::select(eq_path([i, ..c], [0]), Cell::node(last), Cell::none)),
+                Bool::select(eq_path(c, [0]), if i <= last { Cell::num(0) } else { Cell::none }, Bool::select(eq_path([i, ..c], [0]), Cell::node(last), Cell::none)),
         }
     }
 
@@ -480,7 +480,7 @@ namespace Places {
     }
 
     // On the machine: find a block that isn't in use, fill it with 0, and store its address.
-    fn cleared(m: Memory, b: ℕ) → Adr → Word { λ a => Bool::select(same(a.block, b), Word::num(0), m.at(a)) }
+    fn cleared(m: Memory, b: ℕ) → Adr → Word { λ a => (if a.block = b { Word::num(0) } else { m.at(a) }) }
 
     fn taken(m: Memory, b: ℕ) → ℕ → Bool { λ x => same(x, b) || m.used(x) }
 
@@ -529,7 +529,7 @@ namespace Places {
     // The routine's own variables lie in a block of memory, its frame. It is taken at the start, and
     // free again at the end. So a reference to one of them would lead to memory of somebody else.
     fn with_frame(n, b: ℕ, m: Machine) → Machine {
-        Machine::mk(m.regs, λ j => Bool::select(leb(Succ(j), n), m.roots(j), Adr::mk(b, j)), take(m.mem, b))
+        Machine::mk(m.regs, λ j => (if j < n { m.roots(j) } else { Adr::mk(b, j) }), take(m.mem, b))
     }
 
     fn given_back(m: Memory, b: ℕ) → ℕ → Bool { λ x => ! same(x, b) && m.used(x) }

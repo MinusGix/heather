@@ -216,7 +216,7 @@ namespace Places::Short {
     // ### The owners
 
     priv theorem about_cut_entries(n, i: ℕ, xs: List<Rev<ℕ> × Says>):
-        about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = Bool::select(leb(n, i), quiet(), about_entries(xs, i))
+        about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries(xs, i) })
     {
         match xs {
             [] => either_side(leb(n, i)).symm,
@@ -243,7 +243,7 @@ namespace Places::Short {
                         rw(of_other(who, says, i, not_same(who.val, i, no)));
                         Refl()
                     };
-                    have last: about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = Bool::select(leb(n, i), quiet(), about_entries([(who, says), ..xs], i)) := {
+                    have last: about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries([(who, says), ..xs], i) }) := {
                         rw(about_entries, past(about_entries(xs, i)));
                         ih
                     };
@@ -257,7 +257,7 @@ namespace Places::Short {
         }
     }
 
-    theorem about_cut(n, i: ℕ, xs: NearMap): about(cut(n, xs), i) = Bool::select(leb(n, i), quiet(), about(xs, i)) {
+    theorem about_cut(n, i: ℕ, xs: NearMap): about(cut(n, xs), i) = (if n <= i { quiet() } else { about(xs, i) }) {
         about_cut_entries(n, i, xs.entries)
     }
 
@@ -535,7 +535,7 @@ namespace Places::Short {
     }
 
     // The new name `n` is `x` there.
-    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => Bool::select(same(n, i), x, named(i)) }
+    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => (if n = i { x } else { named(i) }) }
 
     fn Alone(k: ℕ, t: Rows) → Sort { (i: ℕ) → k <= i → Here(row_at(t, i)) → pair_of(t, i, i) = itself() }
 
@@ -787,12 +787,15 @@ namespace Places::Short {
             [] => λ h => match h {},
             [e, ..gave] with (ih) => λ h => {
                 rw(about, each, about_entries, near_entry, of_name, called);
-                match yes: same(e.fst, i) {
-                    true => allowed_left(_, _),
-                    false => allowed_more(quiet(), ih(match h {
-                        Inl(p) => match ne_of_same(_, _, yes)(p) {},
+                if yes: e.fst = i {
+                    rw(Condition::taken(yes));
+                    allowed_left(_, _)
+                } else {
+                    rw(Condition::skipped(yes));
+                    allowed_more(quiet(), ih(match h {
+                        Inl(p) => match yes(p) {},
                         Inr(h) => h,
-                    })),
+                    }))
                 }
             },
         }

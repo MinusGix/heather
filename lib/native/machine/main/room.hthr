@@ -199,7 +199,7 @@ namespace Native {
     struct MemoryRegion(own: Rights, r: Room, words: ℕ, conv: Convention, v: View) {
         mine: Mine(own, v, words, Range::mk(room_start, r.bytes())),
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → v.mem(a) = 0,
-        small: r.bytes() < pow(2, 64),
+        small: r.bytes() < 2 ^ 64,
         // The part of the stack that calls use isn't where memory from Linux can come either.
         calls: free_words(v, words).Apart(later_range),
         passed: Passed(r, v),
@@ -209,7 +209,7 @@ namespace Native {
     struct ArgvStack(own: Rights, r: Room, words: ℕ, v: View, texts: List<List<Byte>>) {
         size: ℕ,
         mine: Mine(own, v, words, Range::mk(v.gpr.rsp, size)),
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         args: ArgsPassed(r, v, size),
         has: Arguments::words(v.gpr.rsp, bytes_at(v.mem, v.gpr.rsp, size)) = texts,
         separate: Range::mk(room_start, r.bytes()).Apart(Range::mk(v.gpr.rsp, size)),
@@ -218,7 +218,7 @@ namespace Native {
     struct SecondRow(own: Rights, r: Room, words: ℕ, v: View, stack_size: ℕ) {
         mine: Mine(own, v, words, second_range(r)),
         passed: SecondPassed(r, v),
-        small: r.second() < pow(2, 64),
+        small: r.second() < 2 ^ 64,
         kept: r.keeps_address() → Arguments::word(bytes_at(v.mem, second_start, r.second()), 0) = v.gpr.rsp,
         fits: r.address_size() <= r.second(),
         blank: (a: Linear) → blank_range(r).Has(a) → v.mem(a) = 0,
@@ -392,7 +392,7 @@ namespace Native {
     theorem buffer_shows(
         at_: ℕ → Range, w: Width, s: Mach, base, k: ℕ, p: Linear, n: ℕ,
         there: at_(k) = Range::mk(p, n * bytes_of(w)),
-        small: n * bytes_of(w) < pow(2, 64),
+        small: n * bytes_of(w) < 2 ^ 64,
         ptr: s.at(base) = p,
         count: s.at(base + 1) = BitVec::of_nat(n),
     ): BufShows(at_, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), k, 0), items_at(w, s.mem.bytes, p, n), s) {
@@ -444,7 +444,7 @@ namespace Native {
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → m(a) = 0,
         sp: Linear,
         size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         has: Arguments::words(sp, bytes_at(m, sp, size)) = texts,
         kept: r.keeps_address() → Arguments::word(bytes_at(m, second_start, r.second()), 0) = sp,
         fits: r.address_size() <= r.second(),
@@ -491,7 +491,7 @@ namespace Native {
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
         grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         there: at_(k) = Range::mk(sp, size),
         words: args = true → (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::of_nat(size)),
     ):
@@ -553,7 +553,7 @@ namespace Native {
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
         grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
-        few: size < pow(2, 64),
+        few: size < 2 ^ 64,
         there: at_(k) = Range::mk(sp, size),
         words: args = true → (s.at(base) = sp) × (s.at(base + 1) = BitVec::of_nat(size)),
     ):
@@ -589,7 +589,7 @@ namespace Native {
         grows: CanGrow(ks, A.at_),
         { texts: List<List<Byte>> }, n: ℕ, conv: Convention, regs: ℕ → Bits(64), m: Memory,
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → m.bytes(a) = 0, sp: Linear, size: ℕ,
-        few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts,
+        few: size < 2 ^ 64, has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts,
         one: A.at_(first_own) = one_area(r, Range::mk(sp, size)),
         kept: r.keeps_address() → Arguments::word(bytes_at(m.bytes, second_start, r.second()), 0) = sp,
         fits: r.address_size() <= r.second(), blank: (a: Linear) → blank_range(r).Has(a) → m.bytes(a) = 0,
@@ -601,7 +601,7 @@ namespace Native {
         rcx: r.second() = 0 ∨ regs(1) = BitVec::of_nat(r.second()),
         args: ArgsIn(r, regs, sp, size),
         places: first_places(r, conv),
-        small: r.bytes() < pow(2, 64), second_small: r.second() < pow(2, 64),
+        small: r.bytes() < 2 ^ 64, second_small: r.second() < 2 ^ 64,
     ):
         GivenInside(A, n, conv, main_params(r, ks), main_given(r, ks, filled_from(r, m.bytes, zeros, sp, size, few, has, kept, fits, blank), m.world), entered(f, regs, m))
     {

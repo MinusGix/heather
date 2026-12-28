@@ -79,7 +79,7 @@ namespace EstimateOp {
     fn exact(t: FloatFormat, y: EstimateOp, v: FloatValue) → ExactResult {
         match (y, v) {
             (rsqrt, finite(false, u)) =>
-                if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, (pow(Ieee::one(t), 3) / u).sqrt(), 1) },
+                if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, (Ieee::one(t) ^ 3 / u).sqrt(), 1) },
             (rsqrt, finite(true, u)) => if beq(u, 0) { ExactResult::infinite(true) } else { ExactResult::invalid },
             (rsqrt, infinity(true)) => ExactResult::invalid,
             (_, _) => Ieee::div(t, FloatValue::finite(false, Ieee::one(t)), v),
@@ -91,11 +91,11 @@ namespace Estimate {
     // Whether a magnitude is allowed for an operand of `u` units. An estimate below the normal range
     // becomes zero, or a denormal that may be off by one more unit.
     fn withinError(t: FloatFormat, c: Mxcsr, a: Accuracy, root, u: ℕ, result: FloatValue) → Bool {
-        let product: ℕ → ℕ := λ v => pow(pow(2, 14) * v, root) * u;
+        let product: ℕ → ℕ := λ v => (2 ^ 14 * v) ^ root * u;
         {
-            let low := pow(pow(2, 14) - a.error(), root) * pow(Ieee::one(t), root + 1);
+            let low := (2 ^ 14 - a.error()) ^ root * Ieee::one(t) ^ (root + 1);
             {
-                let high := pow(pow(2, 14) + a.error(), root) * pow(Ieee::one(t), root + 1);
+                let high := (2 ^ 14 + a.error()) ^ root * Ieee::one(t) ^ (root + 1);
                 match result {
                     finite(_, v) =>
                         if ble(Ieee::smallestNormal(t), v) { Accuracy::within(low, product(v), a) && Accuracy::within(product(v), high, a) } else if c.flushToZero { beq(v, 0) && blt(low, product(Ieee::smallestNormal(t))) } else { Accuracy::within(low, product(v + 1), a) && Accuracy::within(product(v - 1), high, a) },
@@ -111,7 +111,7 @@ namespace Accuracy {
     fn exactOn(root, u: ℕ, z: Accuracy) → Bool {
         match z {
             coarse => false,
-            fine(p) => beq(u, pow(2, u.log2())) && beq((u.log2() + Ieee::one(p.format()).log2()) % root, 0),
+            fine(p) => beq(u, 2 ^ u.log2()) && beq((u.log2() + Ieee::one(p.format()).log2()) % root, 0),
         }
     }
 

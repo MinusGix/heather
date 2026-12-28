@@ -23,9 +23,9 @@ namespace Vmcs {
     // The bits that a number may set.
     fn numberBits → Bits(64) { bv(0x6FFF, 64) }
 
-    fn widthCode(field: ℕ) → ℕ { (field / pow(2, 13)) % 4 }
+    fn widthCode(field: ℕ) → ℕ { (field / 2 ^ 13) % 4 }
 
-    fn typeCode(field: ℕ) → ℕ { (field / pow(2, 10)) % 4 }
+    fn typeCode(field: ℕ) → ℕ { (field / 2 ^ 10) % 4 }
 
     fn width(field: ℕ) → ℕ { [16, 64, 32, 64].getD(widthCode(field), 0) }
 

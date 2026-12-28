@@ -42,14 +42,14 @@ theorem Bool::if_taken<A>(
     { side: A },
     same: ∀ e: b = true, yes(e) = side,
 ): (if e: b { yes(e) } else { no }) = side {
-    Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(clash(Eq::trans(off, on))))
+    Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(impossible_ft(Eq::trans(off, on))))
 }
 
 theorem Bool::if_skipped<A>(
     { b: Bool }, { yes: b = true → A }, { no: A },
     off: b = false,
 ): (if e: b { yes(e) } else { no }) = no {
-    Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(clash(Eq::trans(off, on))), λ _ => Refl())
+    Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(impossible_ft(Eq::trans(off, on))), λ _ => Refl())
 }
 
 theorem Bool::on_or_off(b: Bool): b = true ∨ b = false {

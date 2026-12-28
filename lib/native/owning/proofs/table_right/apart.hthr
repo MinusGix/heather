@@ -240,12 +240,10 @@ namespace Places::Short {
                             [] => λ _ => entry(says, [], ()),
                             [f, ..ys] => λ d => {
                                 rw(unless_first);
-                                match same(f, who.val) {
-                                    true => match leb(k, who.val) {
-                                        true => nothing_(ys, d.snd),
-                                        false => entry(_, ys, d.snd),
-                                    },
-                                    false => entry(says, [f, ..ys], d),
+                                if e: f = who.val {
+                                    if le: k <= who.val { nothing_(ys, d.snd) } else { entry(_, ys, d.snd) }
+                                } else {
+                                    entry(says, [f, ..ys], d)
                                 }
                             },
                         };
@@ -269,23 +267,20 @@ namespace Places::Short {
                             [] => λ _ _ => entry(says, [], ()),
                             [f, ..ys] => λ d top => {
                                 rw(unless_first);
-                                match q: same(f, who.val) {
-                                    true => {
-                                        have in_: has([f, ..ys], n) :=
-                                            or_left_(_, _, same_yes(f, n, same_sound(f, who.val, q).trans(h1.symm)));
-                                        have e2 := entry(says with { back = Know::apart }, ys, d.snd);
-                                        rw(in_, -h1, aside_says);
-                                        two_sides(leb(k, n), λ (ws: List<Rev<ℕ> × Says>) => about_entries(ws, n), nothing_(ys, d.snd), e2)
-                                    },
-                                    false => {
-                                        let less: f < who.val := lt_of(_, _, top.fst, ne_of_same(_, _, q));
-                                        have out: has([f, ..ys], n) = false := has_none(n, [f, ..ys], {
-                                            rw(h1);
-                                            (less, under_still(_, _, less, ys, d.fst))
-                                        });
-                                        rw(out);
-                                        entry(says, [f, ..ys], d)
-                                    },
+                                if q: f = who.val {
+                                    have in_: has([f, ..ys], n) :=
+                                        or_left_(_, _, same_yes(f, n, q.trans(h1.symm)));
+                                    have e2 := entry(says with { back = Know::apart }, ys, d.snd);
+                                    rw(in_, -h1, aside_says);
+                                    if le: k <= n { nothing_(ys, d.snd) } else { e2 }
+                                } else {
+                                    let less: f < who.val := lt_of(_, _, top.fst, q);
+                                    have out: has([f, ..ys], n) = false := has_none(n, [f, ..ys], {
+                                        rw(h1);
+                                        (less, under_still(_, _, less, ys, d.fst))
+                                    });
+                                    rw(out);
+                                    entry(says, [f, ..ys], d)
                                 }
                             },
                         };
@@ -302,16 +297,12 @@ namespace Places::Short {
                             [] => λ _ => entry(says, [], ()),
                             [f, ..ys] => λ d => {
                                 rw(unless_first);
-                                match q: same(f, who.val) {
-                                    true => {
-                                        have no_f: same(f, n) = false := { rw(same_sound(_, _, q)); no };
-                                        rw(has, no_f);
-                                        match leb(k, who.val) {
-                                            true => rest(ys, d.snd),
-                                            false => entry(_, ys, d.snd),
-                                        }
-                                    },
-                                    false => entry(says, [f, ..ys], d),
+                                if q: f = who.val {
+                                    have no_f: same(f, n) = false := { rw(q); no };
+                                    rw(has, no_f);
+                                    if le: k <= who.val { rest(ys, d.snd) } else { entry(_, ys, d.snd) }
+                                } else {
+                                    entry(says, [f, ..ys], d)
                                 }
                             },
                         };

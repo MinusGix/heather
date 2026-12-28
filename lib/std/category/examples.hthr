@@ -33,20 +33,20 @@ fn order_category<A>(r: A → A → Sort, p: Relation::Preorder<A>(r)) → Categ
     preorder_cat(A, r, p.rel_refl, p.rel_trans)
 }
 
-fn nat_category() → Category.[0] { order_category(Le, nat_linear_order().partial.pre) }
+fn nat_category() → Category.[0] { order_category(λ (a, b: ℕ) => a <= b, nat_linear_order().partial.pre) }
 
 fn finite_discrete(n: ℕ) → Category.[0] { discrete(DataFin(n)) }
 
 fn nat_setoid() → HSetoid { HSetoid::mk(ℕ, λ x y => x == y, λ x => Refl(), sym<ℕ>, trans<ℕ>) }
 
-theorem nat_sum_resp(x, y, z, t: ℕ, h: x = y, k: z = t): add(x, z) = add(y, t) {
-    J(λ (u: ℕ, p: x = u) => add(x, z) = add(u, t), J(λ (v: ℕ, q: z = v) => add(x, z) = add(x, v), Refl(), k), h)
+theorem nat_sum_resp(x, y, z, t: ℕ, h: x = y, k: z = t): x + z = y + t {
+    J(λ (u: ℕ, p: x = u) => x + z = u + t, J(λ (v: ℕ, q: z = v) => x + z = x + v, Refl(), k), h)
 }
 
-theorem nat_sum_right(x: ℕ): add(x, 0) = x { add_comm(x, 0).trans(add_left_zero(x)) }
+theorem nat_sum_right(x: ℕ): x + 0 = x { add_comm(x, 0).trans(add_left_zero(x)) }
 
 fn nat_delooping() → Category.[0] {
-    monoid_cat(nat_setoid(), 0, add, nat_sum_resp, add_left_zero, nat_sum_right, add_assoc)
+    monoid_cat(nat_setoid(), 0, λ (x, y: ℕ) => x + y, nat_sum_resp, add_left_zero, nat_sum_right, add_assoc)
 }
 
 theorem nat_comp_example(): nat_delooping().comp(Triv, Triv, Triv, 2, 3) = 5 { Refl() }

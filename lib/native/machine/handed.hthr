@@ -7,7 +7,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub, div, mod, mul };
+import std::num::nat::{ sub, div, mod };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import x86::Base::Bits;
@@ -56,12 +56,12 @@ namespace Native {
     theorem size_right(
         words: ℕ → Bits(64), s: Span, n: ℕ,
         count: words(s.at_ + 1) = BitVec::of_nat(n),
-        small: bytes_of(s.width) * n < pow(2, 64),
+        small: bytes_of(s.width) * n < 2 ^ 64,
     ): BitVec::to_nat(span_size(words, s)) = n * bytes_of(s.width) {
         let b := bytes_of(s.width);
         have product: span_size(words, s) = BitVec::of_nat(n * b) :=
             map_eq(λ (x: Bits(64)) => x.mul(BitVec::of_nat(b)), _, _, count).trans(BitVec::of_nat_mul(64, n, b).symm);
-        map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, product).trans(BitVec::to_nat_of_nat(64, n * b, eq_subst_r(λ (m: ℕ) => m < pow(2, 64), mul_comm(b, n), small)))
+        map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, product).trans(BitVec::to_nat_of_nat(64, n * b, eq_subst_r(λ (m: ℕ) => m < 2 ^ 64, mul_comm(b, n), small)))
     }
 
     theorem lies_exactly(

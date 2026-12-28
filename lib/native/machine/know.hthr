@@ -193,7 +193,7 @@ namespace Native {
     // Where such a value is, is the place of its first half. The other half is in the next place, in a
     // vector register and on the stack alike.
     fn xmm_at(p: ℕ) → Xmm {
-        match Xmm::at(std::num::nat::div(std::num::nat::sub(p, first_wide), 2)) {
+        match Xmm::at((p - first_wide) / 2) {
             None => Xmm::x0,
             Some(x) => x,
         }
@@ -308,7 +308,7 @@ namespace Native {
     fn both_copied(hs: Know, p, q: ℕ) → Know { copied(copied(hs, p, Arg::at_(q)), Succ(p), Arg::at_(Succ(q))) }
 
     // The slot at the place `p`.
-    fn slot_of(p: ℕ) → ℕ { std::num::nat::sub(p, 15) }
+    fn slot_of(p: ℕ) → ℕ { p - 15 }
 
     fn is_slot(p: ℕ) → Bool { same(15 + slot_of(p), p) }
 

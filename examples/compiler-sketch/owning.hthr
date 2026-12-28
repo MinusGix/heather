@@ -53,7 +53,7 @@ namespace Native {
     }
 
     // `f` with `new` from `n` on.
-    fn from<A>(n: ℕ, f, new: ℕ → A) → ℕ → A { λ k => Bool::select(leb(n, k), new(sub(k, n)), f(k)) }
+    fn from<A>(n: ℕ, f, new: ℕ → A) → ℕ → A { λ k => Bool::select(leb(n, k), new(k - n), f(k)) }
 
     fn contents({ n: ℕ }, xs: List<BitVec(n)>) → List<ℕ> { xs.map(λ (x: BitVec(n)) => x.to_nat()) }
 
@@ -138,7 +138,7 @@ namespace Native {
     fn placed(t: Ty) → Val(t) → ℕ → Memory → ℕ × Memory {
         match t {
             word(_) => λ v _ mem => (v.to_nat(), mem),
-            bit => λ v _ mem => (of_bit(v), mem),
+            bit => λ v _ mem => (Nat::of_bit(v), mem),
             buffer(_) => λ v b mem => (b, change(mem, b, Some(contents(v)))),
             owning(_) => λ _ _ mem => (0, mem),
             thing(_) => λ _ _ mem => (0, mem),
@@ -840,7 +840,7 @@ namespace Native {
         side_false(leb(n, k), _, _, leb_false(n, k, h))
     }
 
-    theorem from_start<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: n <= k): from(n, f, new)(k) = new(sub(k, n)) {
+    theorem from_start<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: n <= k): from(n, f, new)(k) = new(k - n) {
         side_true(leb(n, k), _, _, leb_true(n, k, h))
     }
 
@@ -854,7 +854,7 @@ namespace Native {
 
     theorem take_out(n, k, x: ℕ, p: x + n = k): k = n + x { by omega }
 
-    theorem past(n, k: ℕ, h: n <= k): k = n + sub(k, n) { take_out(n, k, _, sub_add_cancel(n, k, h)) }
+    theorem past(n, k: ℕ, h: n <= k): k = n + (k - n) { take_out(n, k, _, sub_add_cancel(n, k, h)) }
 
     // ## Where things are
 
@@ -938,7 +938,7 @@ namespace Native {
                 Known::old(low, two.fst, two.snd)
             },
             Inr(g) =>
-                Known::new(sub(k, n), past(n, k, g), chain(flip(from_start(n, faded(holds, wrote, n), held_at(names), k, g)), h)),
+                Known::new(k - n, past(n, k, g), chain(flip(from_start(n, faded(holds, wrote, n), held_at(names), k, g)), h)),
         }
     }
 
@@ -1156,7 +1156,7 @@ namespace Native {
     fn Shown(t: Ty) → Val(t) → Held → ℕ → Memory → Sort {
         match t {
             word(_) => λ v _ c _ => c = v.to_nat(),
-            bit => λ v _ c _ => c = of_bit(v),
+            bit => λ v _ c _ => c = Nat::of_bit(v),
             owning(k) => λ v _ _ _ => v = nothing_owned(k),
             thing(k) => λ v _ _ _ => v = no_thing(k),
             lanes(n, k) => λ v _ _ _ => v = empty_lanes(n, k),
@@ -1353,7 +1353,7 @@ namespace Native {
         }
     }
 
-    theorem bit_back(b: Bool): same(of_bit(b), 1) = b {
+    theorem bit_back(b: Bool): same(Nat::of_bit(b), 1) = b {
         match b {
             true => Refl(),
             false => Refl(),
@@ -2156,7 +2156,7 @@ namespace Native {
             let two := first_none(_, _, ok);
             let one := check(may, deal, a)(holds, m, labels);
             let other_ := check(may, deal, b)(holds, m, labels);
-            let shown: regs(c.n) = of_bit(look(e, c)) :=
+            let shown: regs(c.n) = Nat::of_bit(look(e, c)) :=
                 h(c.n, Value::mk(Ty::bit, look(e, c)), held_there(e.vals.get(c.n), Ty::bit, look(e, c), known_right(_, _)));
             let same_: seen(Ty::bit, regs(c.n), mem) = look(e, c) :=
                 chain(cong_fn(λ (c: ℕ) => same(c, 1), shown), bit_back(look(e, c)));
@@ -3400,7 +3400,7 @@ theorem no_more(i, a: ℕ):
 // `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
 theorem fill_in_place(
     xs: List<u8>, n: u64, v: u8, room: n.to_nat() <= xs.len(),
-    size: xs.len() < pow(2, 64),
+    size: xs.len() < 2 ^ 64,
     b: ℕ, mem: Native::Memory,
     here: mem(b) = Some(Native::contents(xs)),
     out: Native::Out,

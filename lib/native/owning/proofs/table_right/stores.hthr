@@ -1151,7 +1151,10 @@ namespace Places::Short {
         q: nothing_in(g.snd),
     ): about_entries([g, ..ys], m) = about_entries(ys, m) {
         match g generalizing (q) {
-            (gk, gs) => { rw(about_entries, of_name, nothing_quiet(gs, q), either_side(same(gk.val, m))); Refl() },
+            (gk, gs) => {
+                rw(about_entries, of_name, nothing_quiet(gs, q));
+                if h: gk.val = m { Refl() } else { Refl() }
+            },
         }
     }
 
@@ -1171,15 +1174,15 @@ namespace Places::Short {
                     [] => silent([]),
                     [(ek, es), ..xs] with (ih) => {
                         rw(allows_first);
-                        match leb(Succ(gk.val), ek.val) {
-                            true => λ h => allowed_more(of_name(ek, es, m), ih(h)),
-                            false => match is_: same(ek.val, gk.val) {
-                                true => λ h => {
-                                    let two := on_both(_, _)(h);
-                                    allowed_both(allows_right(ek, gk, es, gs, same_sound(_, _, is_), m, two.fst), rest(xs, two.snd))
-                                },
-                                false => silent([(ek, es), ..xs]),
-                            },
+                        if h: gk.val < ek.val {
+                            λ h => allowed_more(of_name(ek, es, m), ih(h))
+                        } else if is_: ek.val = gk.val {
+                            λ h => {
+                                let two := on_both(_, _)(h);
+                                allowed_both(allows_right(ek, gk, es, gs, is_, m, two.fst), rest(xs, two.snd))
+                            }
+                        } else {
+                            silent([(ek, es), ..xs])
                         }
                     },
                 }
@@ -1194,13 +1197,10 @@ namespace Places::Short {
             [] => λ xs _ => allowed_quiet(about_entries(xs, m)),
             [(gk, gs), ..ys] with (ih) => λ xs => {
                 rw(allows_all);
-                match over: leb(n, gk.val) {
-                    true => λ h => {
-                        have le := le_of_leb(_, _, over);
-                        rw(about_entries, of_other(gk, gs, m, not_same(gk.val, m, λ p => by omega)));
-                        ih(xs, h)
-                    },
-                    false => first_allowed(n, m, (gk, gs), ys, ih, xs),
+                if over: n <= gk.val {
+                    λ h => { rw(about_entries, of_other(gk, gs, m, not_same(gk.val, m, λ p => by omega))); ih(xs, h) }
+                } else {
+                    first_allowed(n, m, (gk, gs), ys, ih, xs)
                 }
             },
         }

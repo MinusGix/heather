@@ -150,9 +150,9 @@ namespace Native {
                     [] => as_is,
                     [_, .._] => {
                         let long := weight(ps, p.fst);
-                        let arms := if leb(long, repeated_weight) { with_tests(ps, head, p.fst, p.snd) } else { p.snd };
+                        let arms := if long <= repeated_weight { with_tests(ps, head, p.fst, p.snd) } else { p.snd };
                         let turned := arms ++ p.fst ++ after;
-                        if leb(long, copied_weight) { p.fst ++ turned } else { turned }
+                        if long <= copied_weight { p.fst ++ turned } else { turned }
                     },
                 },
             }

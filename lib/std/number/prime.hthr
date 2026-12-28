@@ -165,14 +165,14 @@ theorem ninety_seven: Prime(97) { Prime::by_test(Refl()) }
 
 theorem ninety_one: ¬Prime(91) { Prime::not_by_test(Refl()) }
 
-theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ fact(n) {
+theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ Nat::fact(n) {
     match n {
         0 => false_elim(by omega),
         k + 1 => {
-            have parts: fact(Succ(k)) = Succ(k) * fact(k) := Refl();
+            have parts: Nat::fact(Succ(k)) = Succ(k) * Nat::fact(k) := Refl();
             rw(parts);
             match eq_dec(d, Succ(k)) {
-                Inl(same) => { rw(same); Divides::mul_right(Divides::refl(Succ(k)), fact(k)) },
+                Inl(same) => { rw(same); Divides::mul_right(Divides::refl(Succ(k)), Nat::fact(k)) },
                 Inr(other) => Divides::mul_left(divides_fact(k, pos, by omega), Succ(k)),
             }
         },
@@ -181,14 +181,14 @@ theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ fact(n) {
 
 // Euclid's proof: no number up to `n` divides `n! + 1`, so its least factor is larger.
 theorem infinitely_many_primes(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) {
-    let p: ℕ := least_factor(fact(n) + 1);
-    have pos: 0 < fact(n) := fact_pos(n);
-    have large: 2 <= fact(n) + 1 := by omega;
-    have divides: p ∣ fact(n) + 1 := least_factor_divides(large);
+    let p: ℕ := least_factor(Nat::fact(n) + 1);
+    have pos: 0 < Nat::fact(n) := fact_pos(n);
+    have large: 2 <= Nat::fact(n) + 1 := by omega;
+    have divides: p ∣ Nat::fact(n) + 1 := least_factor_divides(large);
     have prime: Prime(p) := least_factor_prime(large);
     ⟨p, ?beyond, prime⟩;
     ?beyond := lt_of_not_le(n, p, λ small => {
-        have all: p ∣ fact(n) := divides_fact(n, Divides::pos(divides, by omega), small);
+        have all: p ∣ Nat::fact(n) := divides_fact(n, Divides::pos(divides, by omega), small);
         have one: p ∣ 1 := Divides::of_add(all, divides);
         have least: p <= 1 := Divides::le(one, by omega);
         have two: 2 <= p := prime.large;

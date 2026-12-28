@@ -204,7 +204,7 @@ theorem SlotMap::get_alloc_fresh<A>(
 }
 
 fn retire<A>(k: SlotKey, e: SlotEntry<A>) → SlotEntry<A> {
-    Bool::select(same(e.gen(), k.generation), clear_entry(e), e)
+    if e.gen() = k.generation { clear_entry(e) } else { e }
 }
 
 fn SlotMap::remove<A>(s: SlotMap<A>, k: SlotKey) → SlotMap<A> { SlotMap::mk(s.entries.update(k.idx, retire<A>(k))) }

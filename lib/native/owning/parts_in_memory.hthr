@@ -239,7 +239,7 @@ namespace Native::Owning::InHeap {
 
     // No name with a plan is that of a second entrance (lib/native/entrance.hthr).
     fn SmallNames(G: Plans) → Sort {
-        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → leb(pow(2, 64), n) = false
+        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → leb(2 ^ 64, n) = false
     }
 
     // **So the new program is one that the step made.**

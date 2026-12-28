@@ -403,9 +403,11 @@ namespace Native::Owning::Outline {
         match xs {
             [] => λ h => h,
             [x, ..xs] with (ih) => {
-                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(Bool::select(leb(Succ(x), size), [x, ..below(size, xs)], below(size, xs)), n) := λ b => match b {
+                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(if x < size { [x, ..below(size, xs)] } else { below(size, xs) }, n) := λ b => match b {
                     true => λ e _ => {
-                        rw(Places::side_true(leb(Succ(x), size), [x, ..below(size, xs)], below(size, xs), leb_true(_, _, Places::along(λ (n: ℕ) => n < size, same_sound(x, n, e), low))));
+                        have eq := same_sound(x, n, e);
+                        have lt: x < size := by omega;
+                        rw(Condition::taken(lt));
                         cong_fn(λ (b: Bool) => b || Places::has(below(size, xs), n), e)
                     },
                     false => λ _ h => {

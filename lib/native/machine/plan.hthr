@@ -968,7 +968,7 @@ namespace Native {
     }
 
     // Words that aren't halves of a vector value.
-    fn word_count(needs, vecs: Needs) → ℕ { sub(needs.len(), vecs.len() + vecs.len()) }
+    fn word_count(needs, vecs: Needs) → ℕ { needs.len() - (vecs.len() + vecs.len()) }
 
     fn before_vec(r: Later, needs, vecs: Needs, more: ℕ, given_: (ℕ → Know) → Made_) → Later {
         Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, r.moved, vecs, given_)
@@ -1377,11 +1377,11 @@ namespace Native {
         let lost :=
             way(calls, those(waits, λ k => and_then(has_register(k), within(or_zero(place_for(hs, Arg::at_(k))), a.keeps).not())), []);
         let could := those(waits, λ k => and_then(has_register(k), within(k, lost).not()));
-        let missing_ := sub(a.most, 15 + (away.len() + lost.len()));
+        let missing_ := a.most - (15 + (away.len() + lost.len()));
         let free_ones := those(a.keeps, λ p => free(hs, again, p));
         // Those that the loop makes itself, too.
         let to_move := those(living, λ k => kept_now(k).not());
-        let more := larger(missing_, sub(to_move.len(), free_ones.len()));
+        let more := larger(missing_, to_move.len() - free_ones.len());
         // Around a division there may be registers enough for these, too, and they cost nothing.
         let enough :=
             and_then(same(more, 0), leb(to_move.len() + lost.len(), those(free_ones, λ p => within(p, any_may_change)).len()));
@@ -1390,7 +1390,7 @@ namespace Native {
         // If there are still too few that calls keep, some of the words that are the same in all rounds go to slots.
         // They are stored once, and each round only reads them.
         let given_up := those(out, λ k => has_register_among(hs, a.keeps, k));
-        let left_over := sub(to_move.len(), free_ones.len() + given_up.len());
+        let left_over := to_move.len() - (free_ones.len() + given_up.len());
         let constant := those(through, λ k => (gets_value(a.moved, k) || count_here(k)).not());
         let stored := last_ones(constant, left_over);
         λ k => way(count_here(k), Liking::one_of([1]), way(within(k, out) || within(k, stored), Liking::slot, way(within(k, through) || within(k, lost), Liking::one_of(a.keeps), way(and_then(room, and_then(has_register(k).not(), within(k, used))), Liking::register, Liking::stay))))
@@ -1413,7 +1413,7 @@ namespace Native {
                         let needs := up_from(count)(c.base) ++ without_these(later, c.base, count);
                         Later::mk(needs, larger(Succ(word_count(needs, vecs)), r.most), lives_through(r, later, vecs), those(r.keeps, λ p => within(p, v.kept)), r.moved, vecs, λ ends => {
                             let m := r.given_(ends);
-                            Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), Some(nth_place(v.args)(sub(k, c.base))), staying(v, m.hints(k))), λ hs => {
+                            Made_::mk(λ k => way(and_then(leb(c.base, k), leb(Succ(k), c.base + count)), Some(nth_place(v.args)(k - c.base)), staying(v, m.hints(k))), λ hs => {
                                 let args := from_word(v.args)(count)(c.base);
                                 let want := args ++ keep_words(up, v, vecs, later, needs, hs)(wanted_places(args));
                                 let x := arrange(up, vecs, want)(fuel_for(want))(hs);
@@ -1545,10 +1545,10 @@ namespace Native {
 
     // While the plan is made, the routine has this many slots of its own, so that there are
     // always more. Then those that nothing uses are left out.
-    fn plenty → ℕ { pow(2, 24) }
+    fn plenty → ℕ { 2 ^ 24 }
 
     fn more_slots(p, n: ℕ) → ℕ {
-        way(is_reg(p), n, way(leb(15 + plenty, p), n, way(leb(Succ(sub(p, 15)), n), n, Succ(sub(p, 15)))))
+        way(is_reg(p), n, way(leb(15 + plenty, p), n, way(leb(Succ(p - 15), n), n, Succ(p - 15))))
     }
 
     fn copy_slots(cs: List<ℕ × Arg>, n: ℕ) → ℕ {
@@ -1572,7 +1572,7 @@ namespace Native {
 
     // The places above the routine's own slots move down to the `n` that are left. The vector
     // registers come after all slots, and stay.
-    fn lower(n: ℕ, p: ℕ) → ℕ { way(leb(15 + plenty, p), way(leb(first_wide, p), p, sub(p, plenty) + n), p) }
+    fn lower(n: ℕ, p: ℕ) → ℕ { way(leb(15 + plenty, p), way(leb(first_wide, p), p, p - plenty + n), p) }
 
     fn lower_arg(n: ℕ, a: Arg) → Arg {
         match a {

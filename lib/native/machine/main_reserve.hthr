@@ -449,7 +449,7 @@ namespace Native {
 
     theorem reserve_next_done(
         { own: Rights }, { base: Linear }, sp: Linear, mem: Bytewise,
-        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        low: Bits::toNat(base + bv(90, 64)) < 2 ^ 47,
         p: x86::Thread::Program::Program(own, base, reserve_code),
         v: View,
         at: AtNext(base, 2, sp, mem, v),
@@ -944,7 +944,7 @@ namespace Native {
 
     theorem reserve_runs(
         { own: Rights }, { base: Linear },
-        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        low: Bits::toNat(base + bv(90, 64)) < 2 ^ 47,
         p: x86::Thread::Program::Program(own, base, reserve_code),
         v: View, start: v.rip = base,
         slash: Linux::Text(own, v.mem, base + bv(88, 64), reserve_path),

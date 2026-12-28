@@ -16,12 +16,12 @@ namespace Kernel {
     theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
 
     theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) {
-        cong_fn(λ (x: Bool) => select(x, b, a), kernel_le_leb(a, b))
+        cong_fn(λ (x: Bool) => Bool::select(x, b, a), kernel_le_leb(a, b))
     }
 
     // The semantic preorder is pointwise in an arbitrary universe assignment,
     // independently of width limits and canonical encodings on the wire.
-    fn LevelLe(a, b: LevelExpr, v: ℕ → ℕ) → Sort { Le(level_eval(a, v), level_eval(b, v)) }
+    fn LevelLe(a, b: LevelExpr, v: ℕ → ℕ) → Sort { level_eval(a, v) <= level_eval(b, v) }
 
     theorem level_refl(a: LevelExpr, v: ℕ → ℕ): LevelLe(a, a, v) { le_refl(level_eval(a, v)) }
 
@@ -243,7 +243,7 @@ namespace Kernel {
     }
 
     theorem kernel_le_false(d, i: ℕ, h: d <= i → Empty): le(d, i) = false {
-        by rw(kernel_le_leb(d, i), reflected_false(leb(d, i), leb_reflects(d, i), h))
+        by rw(kernel_le_leb(d, i), Reflects::eq_false(leb(d, i), leb_reflects(d, i), h))
     }
 
     theorem shift_var_below(d, i, a: ℕ, h: le(d, i) = false): shift(Var(i), a, d) = Var(i) { shift_below(d, i, a, h) }
@@ -310,7 +310,7 @@ namespace Kernel {
     }
 
     theorem subst_bound(arg: Expr, d, i: ℕ, h: i < d): subst_var(arg, d, i) = Var(i) {
-        by rw(reflected_false(same(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(i, d, h)))
+        by rw(Reflects::eq_false(same(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(i, d, h)))
     }
 
     theorem subst_closed_at(e, arg: Expr, d: ℕ, h: ClosedAt(e, d)):

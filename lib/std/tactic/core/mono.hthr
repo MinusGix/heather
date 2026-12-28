@@ -109,7 +109,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_laws(ls) ++ ih, ih),
+                MonoRules(id, ls, ss) => (if k = id { from_laws(ls) ++ ih } else { ih }),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -122,7 +122,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_signs(ss) ++ ih, ih),
+                MonoRules(id, ls, ss) => (if k = id { from_signs(ss) ++ ih } else { ih }),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -230,7 +230,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_laws(args, ls) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => (if k = id { h.class_laws(args, ls) ++ ih } else { ih }),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -243,7 +243,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_signs(args, ss) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => (if k = id { h.class_signs(args, ss) ++ ih } else { ih }),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -503,7 +503,7 @@ namespace Mono {
     // Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
     // which the local context supplies at handle 7. One step cannot close it.
     fn sample_call(i: ℕ) → Option<MonoCall> {
-        Bool::select(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), Bool::select(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), Bool::select(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
+        if i = 0 { Some(MonoCall::mk(KGlobal(0), [1, 2])) } else { if i = 1 { Some(MonoCall::mk(KGlobal(2), [4])) } else { if i = 2 { Some(MonoCall::mk(KGlobal(2), [5])) } else { None<MonoCall> } } }
     }
 
     fn sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {

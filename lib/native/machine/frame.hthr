@@ -151,7 +151,7 @@ namespace Native {
         starts: sp = low.add(BitVec::of_nat(8 * under)),
         slots: ℕ,
         writes: own.Writes(Range::mk(low, 8 * (under + slots))),
-        small: 8 * (under + slots) < pow(2, 31),
+        small: 8 * (under + slots) < 2 ^ 31,
         kept: Kept,
         // Whether the program may ask the outside for something.
         asks: Bool,
@@ -167,7 +167,7 @@ namespace Native {
 
     fn frame_range({ own: Rights }, f: Frame(own)) → Range { Range::mk(f.low, 8 * (f.under + f.slots)) }
 
-    theorem slot_not_wide(j, n, u: ℕ, h: j < n, small: 8 * (u + n) < pow(2, 31)): 15 + j < pow(2, 32) { by omega }
+    theorem slot_not_wide(j, n, u: ℕ, h: j < n, small: 8 * (u + n) < 2 ^ 31): 15 + j < 2 ^ 32 { by omega }
 
     struct Holds(own: Rights, f: Frame(own), s: Mach, v: View) {
         regs: ∀ l < 15, all_regs(v.gpr).get(l) = Some(s.at(l)),
@@ -240,7 +240,7 @@ namespace Native {
         }
     }
 
-    theorem reg_not_wide(l: ℕ, h: l < 15): l < pow(2, 32) { by omega }
+    theorem reg_not_wide(l: ℕ, h: l < 15): l < 2 ^ 32 { by omega }
 
     theorem holds_set(
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
@@ -278,13 +278,8 @@ namespace Native {
         by omega
     }
 
-    theorem slot_small(
-        i, j, n, u: ℕ,
-        i8: i < 8,
-        h: j < n,
-        small: 8 * (u + n) < pow(2, 31),
-    ): 8 * (u + j) + i < pow(2, 64) {
-        slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()))
+    theorem slot_small(i, j, n, u: ℕ, i8: i < 8, h: j < n, small: 8 * (u + n) < 2 ^ 31): 8 * (u + j) + i < 2 ^ 64 {
+        slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(2 ^ 31, 2 ^ 64, Refl()))
     }
 
     theorem in_slot(

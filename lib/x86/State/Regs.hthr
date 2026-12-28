@@ -382,7 +382,7 @@ namespace Regs {
 
     // What a deadline is compared with: the counter, which may wrap, until the clock outgrows 64
     // bits. From then on every deadline is past, so none is missed forever.
-    fn timerTime(r: Regs, time: ℕ) → ℕ { if blt(time, pow(2, 64)) { timeStamp(r, time).to_nat() } else { time } }
+    fn timerTime(r: Regs, time: ℕ) → ℕ { if blt(time, 2 ^ 64) { timeStamp(r, time).to_nat() } else { time } }
 
     fn pasidValid(r: Regs) → Bool { r.pasid.bit(31) }
 

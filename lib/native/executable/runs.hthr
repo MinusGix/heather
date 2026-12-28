@@ -127,8 +127,8 @@ namespace Elf {
         s: Started(file, room, own, x),
         words: ℕ,
         enough: words + call_slots(facts, tables, g) <= room,
-        small: 8 * room < pow(2, 31),
-    ): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), first_place(g, vs), x) {
+        small: 8 * room < 2 ^ 31,
+    ): Begins(own, facts, tables, g, vs, start, room - call_slots(facts, tables, g), first_place(g, vs), x) {
         begins(facts, g, vs, written, front, inside, s, words, enough, small)
     }
 
@@ -159,7 +159,7 @@ namespace Elf {
     // There is stack for the call, with `words` words below the ones that it takes. The numbers in the
     // machine code are less than 2^31, so `room` may be a smaller one than there is.
     fn WithRoom(needs, room, words: ℕ, own: Rights, Q: Views, x: View) → Sort(1) {
-        words + needs <= room → 8 * room < pow(2, 31) → Eventually(own, Q, x)
+        words + needs <= room → 8 * room < 2 ^ 31 → Eventually(own, Q, x)
     }
 
     // Linux has started the program that calls the function at `start` in `code` with these arguments.

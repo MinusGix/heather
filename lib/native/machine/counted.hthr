@@ -3,7 +3,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul, sub, same_sound };
+import std::num::nat::{ sub, same_sound };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::ring;

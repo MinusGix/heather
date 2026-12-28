@@ -31,7 +31,7 @@ namespace CDUip {
     fn highest(xs: List<ℕ>, levels: NatMap<ℕ>, best: ℕ) → ℕ {
         match xs generalizing (best) {
             [] => best,
-            [l, ..t] with (ih) => ih(Bool::select(leb(lit_level(levels, l), lit_level(levels, best)), best, l)),
+            [l, ..t] with (ih) => ih(if lit_level(levels, l) <= lit_level(levels, best) { best } else { l }),
         }
     }
 

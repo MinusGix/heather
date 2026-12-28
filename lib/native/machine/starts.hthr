@@ -28,7 +28,7 @@ namespace Native {
 
     // `end` is where the jump ends. One that goes back has a distance below zero.
     fn round_of(by_: Bits(64), end: ℕ, rest: List<Span_>) → List<Span_> {
-        let back := pow(2, 64) - BitVec::to_nat(by_);
+        let back := 2 ^ 64 - BitVec::to_nat(by_);
         way(leb(back, end), [Span_::mk(end - back, end), ..rest], rest)
     }
 
@@ -63,7 +63,7 @@ namespace Native {
         match rs {
             [] => 0,
             [r, .._] with (rest) =>
-                way(leb(mod(n + r.from, line_size) + (r.to - r.from), line_size), rest, Succ(rest)),
+                way(leb((n + r.from) % line_size + (r.to - r.from), line_size), rest, Succ(rest)),
         }
     }
 
@@ -90,14 +90,14 @@ namespace Native {
         match goods {
             [] => line_size,
             [n, .._] with (rest) => {
-                let here := mod(n + (line_size - mod(at_, line_size)), line_size);
+                let here := (n + (line_size - at_ % line_size)) % line_size;
                 way(leb(here, rest), here, rest)
             },
         }
     }
 
     // How many bytes to leave out at `at_`, so that the routine starts at one of these places.
-    fn bytes_until(goods: List<ℕ>, at_: ℕ) → ℕ { mod(nearest(goods, at_), line_size) }
+    fn bytes_until(goods: List<ℕ>, at_: ℕ) → ℕ { nearest(goods, at_) % line_size }
 
     // *Example:* the loop of `sum` goes from 19 to 38. After 30 other bytes it would be in two lines, and 15 more
     // bring it to the start of the next one.

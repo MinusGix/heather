@@ -105,7 +105,7 @@ namespace Places {
         mem: Memory,
     }
 
-    fn set<A>(f: ℕ → A, d: ℕ, v: A) → ℕ → A { λ r => Bool::select(same(r, d), v, f(r)) }
+    fn set<A>(f: ℕ → A, d: ℕ, v: A) → ℕ → A { λ r => (if r = d { v } else { f(r) }) }
 
     fn put(t: Tree, p: Path, v: Cell) → Tree { λ c => Bool::select(eq_path(c, p), v, t(c)) }
 

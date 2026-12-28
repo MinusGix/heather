@@ -48,13 +48,13 @@ namespace BvTests {
 
     theorem times_five(x: BitVec(16)): x.mul(BitVec::of_nat(5)) = x.shift_left(2).add(x) { by bv_decide }
 
-    theorem number_times(x: BitVec(8)): mul(12, x.to_nat()) = mul(x.to_nat(), 8) + mul(4, x.to_nat()) { by bv_decide }
+    theorem number_times(x: BitVec(8)): 12 * x.to_nat() = x.to_nat() * 8 + 4 * x.to_nat() { by bv_decide }
 
-    theorem shift_divides(x: BitVec(8)): x.shift_right(3).to_nat() = div(x.to_nat(), 8) { by bv_decide }
+    theorem shift_divides(x: BitVec(8)): x.shift_right(3).to_nat() = x.to_nat() / 8 { by bv_decide }
 
-    theorem mask_is_remainder(x: BitVec(8)): mod(x.to_nat(), 8) = x.band(BitVec::of_nat(7)).to_nat() { by bv_decide }
+    theorem mask_is_remainder(x: BitVec(8)): x.to_nat() % 8 = x.band(BitVec::of_nat(7)).to_nat() { by bv_decide }
 
-    theorem number_difference(x, y: BitVec(8)): sub(x.to_nat(), y.to_nat()) <= x.to_nat() { by bv_decide }
+    theorem number_difference(x, y: BitVec(8)): x.to_nat() - y.to_nat() <= x.to_nat() { by bv_decide }
 
     theorem shift_there_and_back(x, k: BitVec(8), h: k.unsigned_lt(BitVec::of_nat(8))):
         x.shift_left(k.to_nat()).shift_right(k.to_nat()).band(x) = x.shift_left(k.to_nat()).shift_right(k.to_nat())

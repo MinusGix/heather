@@ -31,7 +31,7 @@ theorem empty_holds(
 // A block that was just taken holds what it was given, and one written what was written.
 theorem holds_new<S>(
     H: Heap<S>, s, after: S, b: ℕ, found: List<u64>,
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s, c) }),
 ): H.block(after, b) = Some(found) {
     now(b).trans(cong_fn(λ (t: Bool) => if t { Some(found) } else { H.block(s, b) }, same_self(b)))
 }
@@ -44,7 +44,7 @@ theorem holds_written<S>(
     H.stored(s, b, old, xs, had, long, b).trans(cong_fn(λ (t: Bool) => if t { Some(xs) } else { H.block(s, b) }, same_self(b)))
 }
 
-theorem not_same<T>({ a, b: ℕ }, not: same(a, b) = false, x, y: T): (if same(a, b) { x } else { y }) = y {
+theorem not_same<T>({ a, b: ℕ }, not: same(a, b) = false, x, y: T): (if a = b { x } else { y }) = y {
     cong_fn(λ (t: Bool) => if t { x } else { y }, not)
 }
 
@@ -194,7 +194,7 @@ theorem others_stay<S>(
     size: old.len() = n,
     here: H.block(after, b) = Some(found),
     wrote: words.len() = found.len(),
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s, c) }),
     gone: H.block(s0, a) = None,
     before: ∀ c: ℕ, same(c, a) = false → H.block(s, c) = H.block(s0, c),
     c: ℕ,
@@ -264,7 +264,7 @@ fn Store::moved<S>(
     fits: Fits(s.q + s.q),
     long: found.len() = (21 * (s.q + s.q)).to_nat(),
     free: H.block(s.heap, b) = None,
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s.heap, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s.heap, c) }),
     got: H.Took(s.heap, (21 * (s.q + s.q)).to_nat(), after),
 ) → Store(H, s0) {
     have here: H.block(after, b) = Some(found) := holds_new(H, s.heap, after, b, found, now);

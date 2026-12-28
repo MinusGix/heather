@@ -57,7 +57,7 @@ namespace Native {
         theorem new_block(w: Width, a, b: u64, m: ℕ, p: a.to_nat() = m, q: b.to_nat() = 0):
             Computes(Op::owning(Owning::take_block(w)), (a, (b, ())), List::replicate(m, (None: Option<BitVec(bits(w))>)))
         {
-            have few: a.to_nat() + b.to_nat() < pow(2, 64) := by omega;
+            have few: a.to_nat() + b.to_nat() < 2 ^ 64 := by omega;
             have all: a.to_nat() + b.to_nat() = m := by omega;
             (few, cong_fn(λ n => List::replicate(n, None<BitVec(bits(w))>), all))
         }
@@ -78,7 +78,7 @@ namespace Native {
             h: n < xs.len(),
             s: small(Owning::block_ty(w))(xs),
         ): n = BitVec::of_nat(n, n := 64).to_nat() {
-            have fits: xs.len() < pow(2, 64) := s;
+            have fits: xs.len() < 2 ^ 64 := s;
             BitVec::to_nat_of_nat(64, n, by omega).symm
         }
 

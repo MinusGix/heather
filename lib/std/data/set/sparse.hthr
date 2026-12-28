@@ -111,7 +111,7 @@ namespace SparseSet {
         let idx := read(s.sparse, x);
         have p12 := Bool::and_true_split(leb(Succ(x), s.cap) && leb(Succ(idx), s.n), same(read(s.dense, idx), x), h);
         have p1 := Bool::and_true_split(leb(Succ(x), s.cap), leb(Succ(idx), s.n), p12.left);
-        (leb_reflects(Succ(x), s.cap).yes(p1.left), (leb_reflects(Succ(idx), s.n).yes(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
+        (leb_reflects(Succ(x), s.cap).left(p1.left), (leb_reflects(Succ(idx), s.n).left(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
     }
 
     theorem add_hit(s: SparseSet, v: SparseValid(s), x: ℕ, hx: x < s.cap, hn: s.n < s.cap): s.add(x).has(x) {

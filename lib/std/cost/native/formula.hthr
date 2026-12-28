@@ -73,7 +73,7 @@ namespace Native {
     fn insert_factor(x: Top, xs: List<Top>) → List<Top> {
         match xs {
             [] => [x],
-            [y, ..ys] => if leb(rank(x), rank(y)) { [x, y, ..ys] } else { [y, ..insert_factor(x, ys)] },
+            [y, ..ys] => if rank(x) <= rank(y) { [x, y, ..ys] } else { [y, ..insert_factor(x, ys)] },
         }
     }
 

@@ -10,8 +10,8 @@ import std::tactic::bv::word;
 namespace BvDecide {
     theorem difference_next(p, x, d, e: ℕ, a: d + x = p, b: e + Succ(x) = p): d = Succ(e) { by omega }
 
-    theorem negative_form(x, p: ℕ, h: x < p): Int::sub_nat_nat(x, p) = NegSucc(sub(p, Succ(x))) {
-        bv_sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
+    theorem negative_form(x, p: ℕ, h: x < p): Int::sub_nat_nat(x, p) = NegSucc(p - Succ(x)) {
+        bv_sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, p - x, Succ(p - Succ(x)), difference_next(p, x, p - x, p - Succ(x), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
     }
 
     fn int_less(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }
@@ -39,7 +39,7 @@ namespace BvDecide {
     }
 
     theorem negative_word(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit()):
-        x.to_int() = NegSucc(sub(bv_limit(Succ(k)), Succ(x.to_nat())))
+        x.to_int() = NegSucc(bv_limit(Succ(k)) - Succ(x.to_nat()))
     {
         BitVec::to_int_eq_of_sign_true(Succ(k), x, h).trans(negative_form(x.to_nat(), bv_limit(Succ(k)), BitVec::to_nat_lt_pow(x)))
     }
@@ -68,9 +68,9 @@ namespace BvDecide {
             },
             true => match t {
                 false =>
-                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::to_int_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(sub(p, Succ(a)), b), map_eq(λ (v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::to_nat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_to_nat_of_sign_true(k, x, hs)))))))),
+                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::to_int_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(p - Succ(a), b), map_eq(λ (v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::to_nat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_to_nat_of_sign_true(k, x, hs)))))))),
                 true =>
-                    cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(sub(p, Succ(a)), sub(p, Succ(b))).trans(flipped_less(sub(p, Succ(a)), sub(p, Succ(b)), a, b, p, sub_add_cancel(Succ(a), p, BitVec::to_nat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::to_nat_lt_pow(y)))).trans(xor_nothing(leb(Succ(a), b)))),
+                    cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(p - Succ(a), p - Succ(b)).trans(flipped_less(p - Succ(a), p - Succ(b), a, b, p, sub_add_cancel(Succ(a), p, BitVec::to_nat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::to_nat_lt_pow(y)))).trans(xor_nothing(leb(Succ(a), b)))),
             },
         }
     }
@@ -79,7 +79,7 @@ namespace BvDecide {
         x.signed_lt_bit(y) = x.unsigned_lt_bit(y).xor(x.sign_bit().xor(y.sign_bit()))
     {
         match n {
-            0 => false_elim(clash(some)),
+            0 => false_elim(impossible_ft(some)),
             k + 1 => signs_cases(k, x, y, x.sign_bit(), y.sign_bit(), Refl(), Refl()),
         }
     }

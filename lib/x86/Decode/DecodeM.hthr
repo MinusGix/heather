@@ -264,7 +264,7 @@ namespace DecodeM {
 
     // What a one-byte displacement is multiplied by.
     fn dispScale(h: Head, t: TupleType) → ℕ {
-        let whole := operandBytes(16 * pow(2, h.ll.to_nat()), t);
+        let whole := operandBytes(16 * 2 ^ h.ll.to_nat(), t);
         if h.evexB { broadcastBytes(t).getD(whole) } else { whole }
     }
 

@@ -91,7 +91,7 @@ namespace Path {
         more: Rest(own, base, Q, More),
         to: ℕ, w: View,
         h: (us: ℕ → Undefined) → Jump(own, code, stops, base, Q, More(us), to, w),
-    ): Lt(Bits::toNat(base + bv(to, 64)), pow(2, 47)) × Eventually(own, Q, w.at(base + bv(to, 64))) {
+    ): (Bits::toNat(base + bv(to, 64)) < 2 ^ 47) × Eventually(own, Q, w.at(base + bv(to, 64))) {
         let rest := code.from(to);
         let la := base + bv(to, 64);
         have right: Code::RightWith(own.features, rest) := Code::right_from(own.features, code, to, whole.right);

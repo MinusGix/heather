@@ -329,7 +329,7 @@ namespace Places::Short {
         let x := near_one(1, Says::mk(Know::nothing, Know::apart, false, false, false));
         let start := enter(2, start_rows(2), Use::none, true, true, Kind::writes, x, [Source::name(Name::reg(0))]);
         let one :=
-            λ (way: Way) => agree_call(2, [Op::lend(0, 1, Way::write), Op::step(1, 0, 3, one_cell(), []), Op::lend(2, 0, Way::write), Op::lend(3, 1, Way::along)], Call::mk(0, [2, 3], [], [1], []), λ j => Bool::select(same(j, 0), Way::write, way), λ _ => true, start, [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, []), Op::store_word(5, 5)]);
+            λ (way: Way) => agree_call(2, [Op::lend(0, 1, Way::write), Op::step(1, 0, 3, one_cell(), []), Op::lend(2, 0, Way::write), Op::lend(3, 1, Way::along)], Call::mk(0, [2, 3], [], [1], []), λ j => (if j = 0 { Way::write } else { way }), λ _ => true, start, [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, []), Op::store_word(5, 5)]);
         one(Way::along) && one(Way::unwritten)
     } = true { Refl() }
 

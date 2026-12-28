@@ -4,7 +4,6 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::num::nat::{ mul };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
@@ -46,7 +45,7 @@ import x86::Thread::Words;
 
 theorem left_index(d, k, c, r: ℕ, at: d + r = c, h: k < r): d + k < c { by omega }
 
-theorem fits_above(x, n: ℕ, h: x < pow(2, 47), g: n <= 4096): x + n <= pow(2, 64) { by omega }
+theorem fits_above(x, n: ℕ, h: x < 2 ^ 47, g: n <= 4096): x + n <= 2 ^ 64 { by omega }
 
 namespace Strings {
     // The registers `q` after `d` elements of the instruction that starts at view `v`.
@@ -69,14 +68,14 @@ namespace Strings {
     // An access to it stays in the lower half.
     theorem element_allows(
         cx: Running, kind: AccessKind, la: Linear, sz: Size,
-        h: (j: ℕ) → Lt(j, sz.bytes()) → cx.own.Permits(kind, la + bv(j, 64)),
+        h: (j: ℕ) → (j < sz.bytes()) → cx.own.Permits(kind, la + bv(j, 64)),
     ): Allows(cx.own, kind, la, sz.bytes()) {
         Allows(fits = fits_above(_, sz.bytes(), cx.low(kind, la, eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), h(0, some_bytes(sz)))), few_bytes(sz)), each = h)
     }
 
     // The bytes that it may load: those of the source.
     fn sources(op: StringOp, sz: Size, v: View, m: Bytewise) → Seen {
-        Seen(mem = m, sure = λ a => loads(op) × Sigma(λ (i: ℕ) => Lt(i, total(op, v) * sz.bytes()) × (a = v.gpr.rsi + bv(i, 64))))
+        Seen(mem = m, sure = λ a => loads(op) × Sigma(λ (i: ℕ) => (i < total(op, v) * sz.bytes()) × (a = v.gpr.rsi + bv(i, 64))))
     }
 
     // No byte of the source changes.
@@ -85,7 +84,7 @@ namespace Strings {
         ready: Ready(own, op, sz, v),
         some: loads(op),
         i: ℕ,
-        l: Lt(i, total(op, v) * sz.bytes()),
+        l: i < total(op, v) * sz.bytes(),
     ): want(op, sz, v)(v.gpr.rsi + bv(i, 64)) = v.mem(v.gpr.rsi + bv(i, 64)) {
         match op {
             movs(seg, t) => {
@@ -107,7 +106,7 @@ namespace Strings {
         torn: Torn(v.mem, want(op, sz, v), m),
         some: loads(op),
         i: ℕ,
-        l: Lt(i, total(op, v) * sz.bytes()),
+        l: i < total(op, v) * sz.bytes(),
     ): m(v.gpr.rsi + bv(i, 64)) = v.mem(v.gpr.rsi + bv(i, 64)) {
         match torn(v.gpr.rsi + bv(i, 64)) {
             Inl(e) => e,
@@ -142,7 +141,7 @@ theorem at_most_sum(a, b, c: ℕ, h: a + b = c): a <= c { by omega }
 
 theorem rest_is(a, b, c: ℕ, h: a + b = c): c - a = b { rest_is'(a, b, c, _, h, le_add(a, c, at_most_sum(a, b, c, h))) }
 
-theorem short_sum(x, y: ℕ, h: x <= 128, g: y <= 128): x + y < pow(2, 64) { by omega }
+theorem short_sum(x, y: ℕ, h: x <= 128, g: y <= 128): x + y < 2 ^ 64 { by omega }
 
 theorem last_index(f, w, x, y, e, r, n: ℕ, h: w < x + y, at: f + x = e, g: y <= r, whole: e + r = n): f + w < n {
     by omega
@@ -153,10 +152,10 @@ theorem in_window(
     la, dst: Bits(64), x, y: ℕ,
     hx: x <= 128, hy: y <= 128,
     h: Bits::ult((la - dst) + bv(x, 64), bv(x, 64) + bv(y, 64)),
-): Lt(Bits::toNat((la - dst) + bv(x, 64)), x + y) {
+): Bits::toNat((la - dst) + bv(x, 64)) < x + y {
     have sum: Bits::toNat(bv(x, 64) + bv(y, 64)) = x + y :=
         map_eq(λ (z: Bits(64)) => z.to_nat(), _, _, BitVec::of_nat_add(64, x, y).symm).trans(BitVec::to_nat_of_nat(64, x + y, short_sum(x, y, hx, hy)));
-    eq_subst_r(λ (n: ℕ) => Lt(Bits::toNat((la - dst) + bv(x, 64)), n), sum, le_of_leb(_, _, h))
+    eq_subst_r(λ (n: ℕ) => Bits::toNat((la - dst) + bv(x, 64)) < n, sum, le_of_leb(_, _, h))
 }
 
 // Such an address is one of the operand's, where the spans stay in the operand.
@@ -166,8 +165,8 @@ theorem window_index(
     hx: x <= e,
     hy: y <= r,
     whole: e + r = n,
-    h: Lt(Bits::toNat((la - dst) + bv(x, 64)), x + y),
-): Sigma(λ (i: ℕ) => Lt(i, n) × (la = base + bv(i, 64))) {
+    h: Bits::toNat((la - dst) + bv(x, 64)) < x + y,
+): Sigma(λ (i: ℕ) => (i < n) × (la = base + bv(i, 64))) {
     let u := (la - dst) + bv(x, 64);
     let f := e - x;
     have split: f + x = e := sub_add_cancel(x, e, hx);
@@ -200,7 +199,7 @@ namespace Strings {
         now: count(q) = k + r,
         at: dst = base + bv((d + k) * sz.bytes(), 64),
         h: reaches(start, q, sz, k, la - dst),
-    ): Sigma(λ (i: ℕ) => Lt(i, c * sz.bytes()) × (la = base + bv(i, 64))) {
+    ): Sigma(λ (i: ℕ) => (i < c * sz.bytes()) × (la = base + bv(i, 64))) {
         let b := sz.bytes();
         have left: count(q) - k = r := rest_is(k, r, count(q), now);
         have below: count(start) - (count(q) - k) = g + k :=
@@ -235,23 +234,23 @@ namespace Strings {
         torn: Torn(v.mem, want(op, sz, v), m),
         r: Reached(op, sz, v, d, q),
         k: ℕ,
-        l: Lt(d + k, total(op, v)),
+        l: d + k < total(op, v),
         j: ℕ,
-        l': Lt(j, sz.bytes()),
+        l': j < sz.bytes(),
     ): content(op, sz, v)(bv((d + k) * sz.bytes() + j, 64)) = word(op, sz, q, m)(k).lane(8, j) {
         let i := (d + k) * sz.bytes() + j;
         match op {
             movs(seg, t) => {
                 let op := StringOp::movs(seg, t);
                 let n := total(op, v) * sz.bytes();
-                have in_: Lt(i, n) := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
+                have in_: i < n := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
                 have there: Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64) = v.gpr.rsi + bv(i, 64) :=
                     element_at(sz, q, Gpr::rsi, v.gpr.rsi, d, r.rsi(Refl()), k, j);
                 source_same(ready, torn, Refl(), i, in_).symm.trans(Eq::trans(map_eq(m, _, _, there), Bytewise::word_lane(m, sz.bits(), sz.bytes(), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), j, l').symm))
             },
             stos(t) => {
                 let op := StringOp::stos(t);
-                have in_: Lt(i, total(op, v) * sz.bytes()) := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
+                have in_: i < total(op, v) * sz.bytes() := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
                 have same: Act::low(sz, v.gpr.rax) = Bits::zext(sz.bits(), q.gpr.get(Gpr::rax)) :=
                     Eq::trans(Follows::low_part(sz, v.gpr.rax), map_eq(λ (x: Bits(64)) => Bits::zext(sz.bits(), x), _, _, r.rax.symm));
                 tiled_at(sz, Act::low(sz, v.gpr.rax), d + k, j, l', lt_of_lt_of_le(_, _, _, in_, ready.small)).trans(map_eq(λ (x: Bits(sz.bits())) => x.lane(8, j), _, _, same))
@@ -272,7 +271,7 @@ namespace Strings {
     ): Row(cx, sources(op, sz, v, m), want(op, sz, v), q, sz, word(op, sz, q, m), left) {
         let b := sz.bytes();
         Row(up = r.up, to = λ k l => element_allows(cx, AccessKind::write, at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ (a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, total(op, v), j, b, left_index(d, k, _, left, whole, l), l')))), wants = λ k l j l' => {
-            have l'': Lt(d + k, total(op, v)) := left_index(d, k, _, left, whole, l);
+            have l'': d + k < total(op, v) := left_index(d, k, _, left, whole, l);
             map_eq(want(op, sz, v), _, _, element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j)).trans(Bytewise::spread_in(v.mem, v.gpr.rdi, total(op, v) * b, content(op, sz, v), ready.small, (d + k) * b + j, row_index(d + k, total(op, v), j, b, l'', l')).trans(element_wants(op, sz, v, d, m, q, ready, torn, r, k, l'', j, l')))
         })
     }
@@ -291,10 +290,10 @@ namespace Strings {
                 let op := StringOp::movs(seg, t);
                 let c := total(op, v);
                 (ready.from.fst, λ k l => {
-                    have l'': Lt(d + k, c) := left_index(d, k, c, left, whole, l);
+                    have l'': d + k < c := left_index(d, k, c, left, whole, l);
                     have from: (j: ℕ) → Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64) = v.gpr.rsi + bv((d + k) * b + j, 64) :=
                         λ j => element_at(sz, q, Gpr::rsi, v.gpr.rsi, d, r.rsi(Refl()), k, j);
-                    have reads: (j: ℕ) → Lt(j, b) → cx.own.Readable(Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64)) :=
+                    have reads: (j: ℕ) → (j < b) → cx.own.Readable(Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64)) :=
                         λ j l' => eq_subst_r(λ (a: Linear) => cx.own.Readable(a), from(j), ready.from.snd.fst((d + k) * b + j, row_index(d + k, c, j, b, l'', l')));
                     Copies(source = Job::Reads(same = Refl(), may = λ j l' => (reads(j, l'), (Refl(), ((d + k) * b + j, (row_index(d + k, c, j, b, l'', l'), from(j)))))), from = element_allows(cx, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz, reads), to = element_allows(cx, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ (a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, c, j, b, l'', l')))), alone = λ twice la h => {
                         let s := counts(twice);

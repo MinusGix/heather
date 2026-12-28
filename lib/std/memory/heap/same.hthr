@@ -46,7 +46,7 @@ theorem last_bits(w, k: ℕ, small: k < 64): (64 * w + k) % 64 = k { parts_of(64
 theorem same_when({ a, b: Bool }, left: a = true → b = true, right: b = true → a = true): a = b {
     match a {
         true => left(Refl()),
-        false => not_true(b, λ on => clash(right(on))),
+        false => not_true(b, λ on => impossible_ft(right(on))),
     }
 }
 

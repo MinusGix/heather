@@ -48,7 +48,7 @@ fn EGraph::propagate<Op, R>(
 ) → EDelta<Op> {
     match fuel generalizing (ids, t, visits) {
         0 =>
-            Bool::select(ids.is_nil(), EDelta::mk(t, visits, false), EDelta::mk(EGraph::extract_table(b.size(), b, w), visits + mul(b.size(), b.size()), true)),
+            Bool::select(ids.is_nil(), EDelta::mk(t, visits, false), EDelta::mk(EGraph::extract_table(b.size(), b, w), visits + b.size() * b.size(), true)),
         k + 1 with (ih) => match ids {
             [] => EDelta::mk(t, visits, false),
             [i, ..rest] => {

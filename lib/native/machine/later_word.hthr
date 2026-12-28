@@ -42,8 +42,8 @@ import self::chosen;
 import self::item_access;
 
 namespace Native {
-    theorem later_low(a: Linear, h: later_range.Has(a)): a.to_nat() < pow(2, 47) {
-        Range::place(end := pow(2, 47), le_refl(_), pow(2, 36), 8 * Space::most, le_of_leb(_, _, Refl()), a, h).right
+    theorem later_low(a: Linear, h: later_range.Has(a)): a.to_nat() < 2 ^ 47 {
+        Range::place(end := 2 ^ 47, le_refl(_), 2 ^ 36, 8 * Space::most, le_of_leb(_, _, Refl()), a, h).right
     }
 
     fn space_word_range(i: ℕ) → Range { element(Width::w64, later_start, i) }

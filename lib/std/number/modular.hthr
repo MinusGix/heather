@@ -22,7 +22,7 @@ namespace Mod {
     fn of({ n: ℕ }, a: Int) → Mod(n) { ⟨a % OfNat(n), Squash::mk(Int::mod_mod(a, n))⟩ }
 
     theorem value_mod({ n: ℕ }, x: Mod(n)): x.value % OfNat(n) = x.value {
-        Squash::recover_with(x.reduced, nat_decide_bit(_, Int::eq_bool_reflects(_, _)))
+        Squash::recover_with(x.reduced, dec_of_reflects(_, Int::eq_bool_reflects(_, _)))
     }
 
     theorem of_value({ n: ℕ }, x: Mod(n)): of(x.value) = x { ext(value_mod(x)) }
@@ -197,8 +197,8 @@ instance<n: ℕ> Exact<Mod(n)> { eq_of_same := λ x y h => h }
 
 inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) → Decide<x = y> {
     have reflects: Reflects((x = y), Int::eq_bool(x.value, y.value)) :=
-        ⟨λ yes => Mod::ext(Int::eq_bool_reflects(x.value, y.value).yes(yes)), λ no same => ?no⟩;
-    ?no := Int::eq_bool_reflects(x.value, y.value).no(no, by rw(same));
+        ⟨λ yes => Mod::ext(Int::eq_bool_reflects(x.value, y.value).left(yes)), λ no same => ?no⟩;
+    ?no := Int::eq_bool_reflects(x.value, y.value).right(no, by rw(same));
     Decide::mk(dec_of_reflects(Int::eq_bool(x.value, y.value), reflects), Int::eq_bool(x.value, y.value), reflects)
 }
 

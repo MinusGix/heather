@@ -10,7 +10,7 @@ fn SlotMap::read_slot<A>(k: SlotKey, o: Option<SlotEntry<A>>) → Option<A> {
         None => None,
         Some(e) => match e {
             Vacant(g) => None,
-            Occupied(g, x) => Bool::select(same(g, k.generation), Some(x), None),
+            Occupied(g, x) => (if g = k.generation { Some(x) } else { None }),
         },
     }
 }
@@ -24,7 +24,7 @@ fn SlotMap::size<A>(s: SlotMap<A>) → ℕ { s.entries.len() }
 fn SlotMap::replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
     match e {
         Vacant(g) => Vacant(g),
-        Occupied(g, x) => Occupied(g, Bool::select(same(g, k.generation), v, x)),
+        Occupied(g, x) => Occupied(g, if g = k.generation { v } else { x }),
     }
 }
 

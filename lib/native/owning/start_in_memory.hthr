@@ -154,8 +154,8 @@ namespace Native::Owning::InHeap {
         q: Program,
         new_: LinkedCode(_, _, Fixed::new::native, q),
         count: u64, mem: List<u64>, room: 512 * count.to_nat() <= mem.len(), region: Region(count),
-        small: count.to_nat() <= pow(2, 52),
-        low: mem.len() < pow(2, 64),
+        small: count.to_nat() <= 2 ^ 52,
+        low: mem.len() < 2 ^ 64,
     ):
         DoesSo(Returns(q), Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(Fixed::new(mem, room, region, small).room.pages.words)])
     {
@@ -293,7 +293,7 @@ namespace Native::Owning::InHeap {
         plan: G(main) = Some([]),
         mem: List<u64>,
         room: 512 * count.to_nat() <= mem.len(),
-        region: Region(count), small: count.to_nat() <= pow(2, 52), low: mem.len() < pow(2, 64),
+        region: Region(count), small: count.to_nat() <= 2 ^ 52, low: mem.len() < 2 ^ 64,
         v: Vals(args_types(args, ks)), x: Left([back_types(true, ks)]),
         ran: Returns(p)(main_is(main, args, ks), v, x),
     ):

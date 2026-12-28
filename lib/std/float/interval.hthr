@@ -173,7 +173,7 @@ fn DyadicInterval::npow(I: DyadicInterval, n, p: ℕ) → DyadicInterval {
 
 fn DyadicInterval::pow_step(u: DyadicInterval, n: ℕ, r: DyadicInterval, p: ℕ) → DyadicInterval {
     let sq := r.mul(r, p);
-    select(leb(1 + (n.half() + n.half()), n), sq.mul(u, p), sq)
+    Bool::select(leb(1 + (n.half() + n.half()), n), sq.mul(u, p), sq)
 }
 
 fn DyadicInterval::pow_sq(I: DyadicInterval, n, fuel, p: ℕ) → DyadicInterval {
@@ -507,7 +507,7 @@ theorem DyadicInterval::pow_pick(
     lo: m <= n,
     hi: n <= m + 1,
     odd: Bool,
-): leb(1 + m, n) = odd → select(odd, s.mul(u, p), s).has(x ^ n) {
+): leb(1 + m, n) = odd → Bool::select(odd, s.mul(u, p), s).has(x ^ n) {
     match odd {
         true => λ (e: leb(1 + m, n)) => {
             rw(-le_antisym(1 + m, n, le_of_leb(1 + m, n, e), DyadicInterval::succ_bound(n, m, hi)));

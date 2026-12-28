@@ -34,7 +34,7 @@ theorem later_in_page({ x, p: ℕ }, page: x / 512 = p, other: ¬(x = 512 * p)):
 theorem no_place({ n: ℕ }, none: leb(1, n) = false): n = 0 {
     match n {
         0 => Refl(),
-        n + 1 => match clash(none.symm.trans(leb_true(1, Succ(n), by omega))) {},
+        n + 1 => impossible_ft(none.symm.trans(leb_true(1, Succ(n), by omega))),
     }
 }
 
@@ -422,7 +422,7 @@ namespace State<M: Moves, count: u64> {
                 rw(word_of_page(x, start)) in there;
                 none_or_some(t.no_live(x / 512, small, on).right.symm.trans(there))
             },
-            Inr(past) => clash(s.room.pages.away_past(x / 512, past).symm.trans(on)),
+            Inr(past) => impossible_ft(s.room.pages.away_past(x / 512, past).symm.trans(on)),
         });
         have known: s.known(x) = Some(m) := over_at(s.room.pages, s.live, x, not).trans(there);
         have full: (∀ b: ℕ, ∀ n: u64, after.mine(b) = Some(n) → over(after.room.pages, after.mine)(b) = Some(n)) :=

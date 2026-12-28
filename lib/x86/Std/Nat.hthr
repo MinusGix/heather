@@ -15,7 +15,7 @@ namespace Nat {
         match fuel {
             0 => 0,
             f + 1 =>
-                if pow(2, w).ble(n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } },
+                if (2 ^ w).ble(n) { w + log2Fuel(f, 2 * w, n / 2 ^ w) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } },
         }
     }
 
@@ -33,7 +33,7 @@ namespace Nat {
     }
 
     fn sqrt(n: ℕ) → ℕ {
-        let guess := pow(2, Succ(n.log2() / 2));
+        let guess := 2 ^ Succ(n.log2() / 2);
         guess.sqrtFuel(n, guess)
     }
 

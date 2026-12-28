@@ -19,7 +19,7 @@ import x86::Thread::Words;
 
 theorem below_one(a: ℕ, h: a < 1): a = 0 { by omega }
 
-theorem one_fits: Le(1, pow(2, 64)) { le_of_leb(1, pow(2, 64), Refl()) }
+theorem one_fits: 1 <= 2 ^ 64 { le_of_leb(1, 2 ^ 64, Refl()) }
 
 theorem one_later(d, i: ℕ, h: d < i): d < Succ(i) { by omega }
 

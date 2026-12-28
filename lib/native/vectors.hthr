@@ -15,14 +15,14 @@ import self::native;
 import self::read;
 
 namespace Native {
-    theorem word_small(w: Width, x: BitVec(bits(w)), m: ℕ, p: x.to_nat() = m): m < pow(2, 64) {
+    theorem word_small(w: Width, x: BitVec(bits(w)), m: ℕ, p: x.to_nat() = m): m < 2 ^ 64 {
         have fits: bits(w) <= 64 := match w {
             w8 => by omega,
             w16 => by omega,
             w32 => by omega,
             w64 => by omega,
         };
-        J(λ m _ => m < pow(2, 64), le_trans(_, _, _, BitVec::to_nat_lt_pow(x), pow_le_pow_r(2, bits(w), 64, by omega, fits)), p)
+        J(λ m _ => m < 2 ^ 64, le_trans(_, _, _, BitVec::to_nat_lt_pow(x), pow_le_pow_r(2, bits(w), 64, by omega, fits)), p)
     }
 
     theorem count_in_lanes<S>(

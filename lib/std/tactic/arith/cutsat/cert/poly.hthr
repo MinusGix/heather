@@ -72,7 +72,7 @@ theorem bool_or_true_imp(a, b: Bool): (a = false → b = true) → Bool::or(a, b
     }
 }
 
-theorem bool_not_is_true_of_false(b: Bool, h: b = false): Truth(b) → False { rw(h); λ (e: False) => e }
+theorem bool_not_is_true_of_false(b: Bool, h: b = false): Bool::IsTrue(b) → False { rw(h); λ (e: False) => e }
 
 theorem bool_split_goal<G>(b: Bool): (b = true → G) → (b = false → G) → G {
     match b {
@@ -250,12 +250,12 @@ theorem cert_sub_zero(a: ℕ): a <= a + 0 { omega() }
 
 theorem cert_zero_le(a: ℕ): 0 <= a { omega() }
 
-theorem nat_le_sub_add(a, b: ℕ): a <= sub(a, b) + b {
+theorem nat_le_sub_add(a, b: ℕ): a <= a - b + b {
     match b generalizing (a) {
         0 => cert_sub_zero(a),
         j + 1 with (ih) => match a {
-            0 => cert_zero_le(sub(0, Succ(j)) + Succ(j)),
-            i + 1 => cert_sub_step(i, j, sub(i, j), ih(i)),
+            0 => cert_zero_le(0 - Succ(j) + Succ(j)),
+            i + 1 => cert_sub_step(i, j, i - j, ih(i)),
         },
     }
 }
@@ -823,17 +823,17 @@ theorem db_rebuild_eq(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ): db_rebuild(b
     }
 }
 
-theorem int_le_of_leb_true(a, b: Int, h: ile(a, b)): Truth(ile(a, b)) { rw(h); Triv }
+theorem int_le_of_leb_true(a, b: Int, h: ile(a, b)): Bool::IsTrue(ile(a, b)) { rw(h); Triv }
 
-theorem int_lt_of_leb_false(a, b: Int, h: ile(a, b) = false): Truth(ile(a, b)) → False {
+theorem int_lt_of_leb_false(a, b: Int, h: ile(a, b) = false): Bool::IsTrue(ile(a, b)) → False {
     bool_not_is_true_of_false(ile(a, b), h)
 }
 
-theorem int_leb_true_of_le(a, b: Int, h: Truth(ile(a, b))): ile(a, b) {
+theorem int_leb_true_of_le(a, b: Int, h: Bool::IsTrue(ile(a, b))): ile(a, b) {
     force_true(ile(a, b), λ (g: ile(a, b) = false) => int_lt_of_leb_false(a, b, g, h))
 }
 
-theorem int_leb_false_of_lt(a, b: Int, h: Truth(ile(a, b)) → False): ile(a, b) = false {
+theorem int_leb_false_of_lt(a, b: Int, h: Bool::IsTrue(ile(a, b)) → False): ile(a, b) = false {
     Bool::eq_false_of_not_true(ile(a, b), λ (g: ile(a, b)) => h(int_le_of_leb_true(a, b, g)))
 }
 

@@ -103,7 +103,7 @@ namespace Memcpy {
         let n := count(v);
         let from := v.gpr.rsi + bv(i, 64);
         let to := v.gpr.rdi + bv(i, 64);
-        have within: Le(i, n) := turns_done(i, k, n, left);
+        have within: i <= n := turns_done(i, k, n, left);
         Program::run(own := own, base := base, lines := code, p, [5], Eventually::Around(Copied(v, base), Done(v), k), 5, head(v, base, bv(i, 64), r8, m, f), Refl(), λ us => (
             λ end => {
                 have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
@@ -111,10 +111,10 @@ namespace Memcpy {
                     eq_subst_r(λ (n: ℕ) => (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a), all, copied);
                 have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() :=
                     Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => memory(a).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at))));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => Lt(x.to_nat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => x.to_nat() < 2 ^ 47, back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
             },
             λ more => {
-                have inside: Lt(i, n) :=
+                have inside: i < n :=
                     turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rdx))));
                 have byte: m.word(8, 1, from) = v.mem(from) :=
                     Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(_, i, n, in_, within)))));

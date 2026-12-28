@@ -122,7 +122,7 @@ namespace Native {
     // The optimizer writes `x - 1` as `x + 18446744073709551615`. So a large number is what is missing to `2 ^ n`.
     fn missing(n: ℕ, q: Balance) → Option<ℕ> {
         match q.parts {
-            [] => if leb(2 ^ (n - 1), q.plus - q.minus) { Some(2 ^ n - (q.plus - q.minus)) } else { None },
+            [] => if 2 ^ (n - 1) <= q.plus - q.minus { Some(2 ^ n - (q.plus - q.minus)) } else { None },
             [_, .._] => None,
         }
     }

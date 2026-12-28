@@ -866,7 +866,8 @@ impl Reader<'_, '_, '_> {
             Some(Parts::Plus([a, b])) => {
                 let ((a, m), (b, n)) = (self.sum(a, k, known, line)?, self.sum(b, k, known, line)?);
                 let f = self.t.global("Sum::plus")?;
-                let plus = self.t.global("add")?;
+                let plus = self.t.el.module.operations().ok_or(crate::omega::MISSING_ARITHMETIC)?[0];
+                let plus = self.t.global_id(plus)?;
                 return Ok((Reason::By(f, vec![a, b].into()), self.t.apply(plus, &[m, n])?))
             }
             Some(parts @ (Parts::Times(times, j, a) | Parts::Timed(times, a, j))) => {

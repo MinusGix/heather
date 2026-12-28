@@ -57,7 +57,7 @@ namespace FloatBinaryOp {
 
 namespace SimdMath {
     fn twoToFour(t: FloatFormat, x: Bits(t.width())) → Bool {
-        beq(x.field(t.fraction, t.exponent), pow(2, t.exponent - 1))
+        beq(x.field(t.fraction, t.exponent), 2 ^ (t.exponent - 1))
     }
 
     // A power just above -512, or -4096 for doubles, scales a number from 2 to 4 to a quiet zero.
@@ -68,7 +68,7 @@ namespace SimdMath {
                 let power := Ieee::unpack(t, c, y);
                 {
                     let whole := Ieee::roundToMultiple(RoundMode::down, Ieee::one(t), power);
-                    if twoToFour(t, x) && bne(whole, power) && beq(whole, FloatValue::finite(true, pow(2, t.exponent + 1) * Ieee::one(t))) { FloatResult(value = Ieee::pack(t, x.msb(), 0), raised = []) } else { f(c, old, x, y) }
+                    if twoToFour(t, x) && bne(whole, power) && beq(whole, FloatValue::finite(true, 2 ^ (t.exponent + 1) * Ieee::one(t))) { FloatResult(value = Ieee::pack(t, x.msb(), 0), raised = []) } else { f(c, old, x, y) }
                 }
             }
         }

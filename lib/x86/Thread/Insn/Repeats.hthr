@@ -3,7 +3,6 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::num;
-import std::num::nat::{ mul };
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -60,7 +59,7 @@ import x86::Thread::View::{ View };
 
 theorem only_unit(u: Unit): u = () { Refl() }
 
-theorem at_most_word(c, d: ℕ, h: c < pow(2, 64)): c - d < pow(2, 64) { at_most_below(c - d, c, _, sub_le(c, d), h) }
+theorem at_most_word(c, d: ℕ, h: c < 2 ^ 64): c - d < 2 ^ 64 { at_most_below(c - d, c, _, sub_le(c, d), h) }
 
 namespace Strings {
     // ## The registers after a batch
@@ -192,8 +191,8 @@ namespace Strings {
     // registers are those after `at` elements.
     record Progress(cx: Running, op: StringOp, sz: Size, v: View, first, d: ℕ, s: Regs, m: Bytewise) {
         at: ℕ,
-        least: Le(first, at),
-        most: Le(at, d),
+        least: first <= at,
+        most: at <= d,
         stops: MayStop(op, first, at),
         kept: Working(cx, partway(op, sz, v, at, m), s),
         half: Halfway(op, sz, v, d, m),
@@ -201,13 +200,13 @@ namespace Strings {
 
     // It may start again from anywhere on the way.
     fn Resumes(cx: Running, op: StringOp, sz: Size, v: View, first: ℕ) → Sort {
-        (d: ℕ, m: Bytewise) → Le(first, d) → Le(d, total(op, v)) → MayStop(op, first, d) → Halfway(op, sz, v, d, m) → cx.again(partway(op, sz, v, d, m))
+        (d: ℕ, m: Bytewise) → (first <= d) → (d <= total(op, v)) → MayStop(op, first, d) → Halfway(op, sz, v, d, m) → cx.again(partway(op, sz, v, d, m))
     }
 
     theorem clean(
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first, d: ℕ }, { s: Regs }, { m: Bytewise },
         resumes: Resumes(cx, op, sz, v, first),
-        fits: Le(d, total(op, v)),
+        fits: d <= total(op, v),
         h: Progress(cx, op, sz, v, first, d, s, m),
     ): Clean(cx, s, m) {
         Follows::ends_at(cx.again, cx.env.start, s, m, partway(op, sz, v, h.at, m), h.kept.switches, h.kept.regs, λ _ => Refl(), resumes(h.at, m, h.least, le_trans(h.at, d, _, h.most, fits), h.stops, halfway_fewer(h.at, d, h.most, h.half)))
@@ -239,7 +238,7 @@ namespace Strings {
         ready: Ready(cx.own, op, sz, v),
         resumes: Resumes(cx, op, sz, v, first),
         began: View::Registers(partway(op, sz, v, first, v.mem), cx.env.start),
-        fits: Le(first, total(op, v)),
+        fits: first <= total(op, v),
     }
 
     theorem covered_by(own: Rights, op: StringOp, sz: Size, v: View, h: Ready(own, op, sz, v)): Covered(op) {
@@ -303,8 +302,8 @@ namespace Strings {
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: ℕ }, { end: Linear }, { d: ℕ },
         { q: Regs },
         run: Runs(cx, op, sz, v, first),
-        low: Le(first, d),
-        high: Le(d, total(op, v)),
+        low: first <= d,
+        high: d <= total(op, v),
         h: Now(cx, op, sz, v, end, d, q),
         twice: wide(op, sz).repeats(),
     ): Since(cx.env.start, q, d, total(op, v) - d) {
@@ -321,17 +320,17 @@ namespace Strings {
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: ℕ }, { end: Linear }, { d: ℕ },
         { q, s: Regs }, { m: Bytewise }, { done: β → Regs → Regs → Bytewise → Sort },
         run: Runs(cx, op, sz, v, first),
-        fits: Le(d, total(op, v)),
+        fits: d <= total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
         plan: StringBatch,
-        within: Le(Succ(plan.ahead), total(op, v) - d),
+        within: Succ(plan.ahead) <= total(op, v) - d,
         f: ℕ → Sem(β),
-        next: (t: ℕ, m': Bytewise) → Le(d + t, total(op, v)) → Lt(0, t) ∨ plan.redo × (cx.env.start.systemFlags.rf = false) → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, f(t), Regs::asUser(q), s, m'),
+        next: (t: ℕ, m': Bytewise) → (d + t <= total(op, v)) → 0 < t ∨ plan.redo × (cx.env.start.systemFlags.rf = false) → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, f(t), Regs::asUser(q), s, m'),
     ): Reaches(cx, done, wide(op, sz).elements(plan).bind(f), Regs::asUser(q), s, m) {
         let c := total(op, v);
         let whole := le_add(d, c, fits);
-        have low: Le(first, d) := le_trans(first, way.at, d, way.least, way.most);
+        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
         let r := reached(run.ready.up, now);
         let see := sources(op, sz, v, m);
         Reaches::writes(cx := cx, see := see, want := want(op, sz, v), mid := λ t wrote => Did(cx, q, sz, plan, t, wrote), f, wide(op, sz).elements(plan), steady(run.ready, way.half.torn), λ m' torn => clean(run.resumes, fits, progress_torn(m', way, torn)), elements(cx := cx, see := see, want := want(op, sz, v), run.apart, op, sz, q, c - d, given(cx, op, sz, v, d, m, q, run.ready, r, c - d, whole, λ twice => since(run, low, fits, now, twice)), row(cx, op, sz, v, d, m, q, run.ready, way.half.torn, r, c - d, whole), plan, within, []), λ t wrote m' did filling => next(t, m', still_fits(d, t, Succ(plan.ahead), c, whole, did.most, within), did.moved, progress_torn(m', way, filling.torn), halfway_more(d, t, way.half, filling, λ k l j l' => { rw(-r.rdi); did.written(k, l, j, l') })))
@@ -412,7 +411,7 @@ namespace Strings {
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: ℕ }, { q: Regs },
         covered: Covered(op), counts: times(op) = Times::counted,
         t: ℕ,
-        fits: Le(d + t, total(op, v)),
+        fits: d + t <= total(op, v),
         h: Now(cx, op, sz, v, end, d, q),
     ): Now(cx, op, sz, v, end, d + t, onward(op, sz, q, t)) {
         let c := v.gpr.rcx.to_nat();
@@ -479,7 +478,7 @@ namespace Strings {
         covered: Covered(op),
         sz: Size, q: Regs, count: ℕ,
         some: 0 < count,
-    ): Sees(cx, see, Regs::asUser(q), λ plan => Le(Succ(plan.ahead), count), wide(op, sz).choosePlan(count)) {
+    ): Sees(cx, see, Regs::asUser(q), λ plan => Succ(plan.ahead) <= count, wide(op, sz).choosePlan(count)) {
         let r := Regs::asUser(q);
         let last := λ (order: MoveOrder, redo: Bool, block: ℕ) => {
             let most := if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
@@ -487,7 +486,7 @@ namespace Strings {
         };
         chosen_order(cx := cx, see := see, λ order => wide(op, sz).showsIfStoring(Choice::repeatedStores).bind(λ redo => wide(op, sz).blockSize().bind(λ block => last(order, redo, block))), λ order => shows_storing(cx := cx, see := see, op, covered, sz, Choice::repeatedStores, λ redo => wide(op, sz).blockSize().bind(λ block => last(order, redo, block)), λ redo => one_block(cx := cx, see := see, op, covered, sz, λ block => last(order, redo, block), {
             let size := λ (b: Bool) => if b { count } else { min(count, 1) };
-            have most: (b: Bool) → Lt(0, size(b)) × Le(size(b), count) := λ b => match b {
+            have most: (b: Bool) → (0 < size(b)) × (size(b) <= count) := λ b => match b {
                 true => (some, le_refl(count)),
                 false => ({ rw(min_eq_r(count, 1, some)); le_refl(1) }, min_le_l(count, 1)),
             };
@@ -503,10 +502,10 @@ namespace Strings {
     // Where the elements that are left are.
     record Places(cx: Running, op: StringOp, sz: Size, q: Regs, count: ℕ) {
         up: q.flags.df = false,
-        to: (k: ℕ) → Lt(k, count) → Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), sz.bytes()),
+        to: (k: ℕ) → (k < count) → Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), sz.bytes()),
         from: match op {
             movs(seg, _) =>
-                Act::flat(seg) × (k: ℕ) → Lt(k, count) → Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), sz.bytes()),
+                Act::flat(seg) × (k: ℕ) → (k < count) → Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), sz.bytes()),
             _ => Unit,
         },
     }
@@ -574,7 +573,7 @@ namespace Strings {
         sz: Size, q: Regs, count: ℕ,
         h: Places(cx, op, sz, q, count),
         k: ℕ,
-        l: Lt(k, count),
+        l: k < count,
     ): Sees(cx, see, Regs::asUser(q), λ _ => Unit, wide(op, sz).recheck(k)) {
         match op {
             movs(seg, t) => {
@@ -650,7 +649,7 @@ namespace Strings {
         let s' := saved(r, s);
         have kept: Working(cx, partway(op, sz, v, d, m), s') :=
             turned(m, now, s.rip, way.kept.regs.rip, s.systemFlags.rf);
-        have low: Le(first, d) := le_trans(first, way.at, d, way.least, way.most);
+        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
         rw(Reaches, Sem::bind, commit_is(cx.env, run.began.user, r));
         (kept.switches.trans(way.kept.switches.symm), next(s', Progress(at = d, least = low, most = le_refl(d), stops = Inl(counts), kept = kept, half = way.half)))
     }
@@ -773,7 +772,7 @@ namespace Strings {
     theorem moved_on(
         { cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first, d: ℕ }, { s: Regs }, { m: Bytewise },
         d': ℕ,
-        more: Le(d, d'),
+        more: d <= d',
         h: Progress(cx, op, sz, v, first, d, s, m),
         half: Halfway(op, sz, v, d', m),
     ): Progress(cx, op, sz, v, first, d', s, m) {
@@ -786,7 +785,7 @@ namespace Strings {
         { q, s: Regs }, { m: Bytewise }, { done: Unit → Regs → Regs → Bytewise → Sort },
         run: Runs(cx, op, sz, v, first),
         counts: times(op) = Times::counted,
-        fits: Le(d, total(op, v)),
+        fits: d <= total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
         last: Prog<Unit>,
@@ -844,23 +843,23 @@ namespace Strings {
         { q, s: Regs }, { m: Bytewise }, { done: Unit → Regs → Regs → Bytewise → Sort },
         run: Runs(cx, op, sz, v, first),
         counts: times(op) = Times::counted,
-        some: Lt(d, total(op, v)),
+        some: d < total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
         next: Flags → Sem(Unit),
         over: (q, s: Regs, m: Bytewise) → Now(cx, op, sz, v, end, total(op, v), q) → Halfway(op, sz, v, total(op, v), m) → done((), Regs::asUser(q), s, m),
-        goes: (d': ℕ, q', s': Regs, m': Bytewise, before: Flags) → Le(d, d') → Lt(d', total(op, v)) → (d' = d → cx.env.start.systemFlags.rf = false) → Now(cx, op, sz, v, end, d', q') → Progress(cx, op, sz, v, first, d', s', m') → Reaches(cx, done, next(before), Regs::asUser(q'), s', m'),
+        goes: (d': ℕ, q', s': Regs, m': Bytewise, before: Flags) → (d <= d') → (d' < total(op, v)) → (d' = d → cx.env.start.systemFlags.rf = false) → Now(cx, op, sz, v, end, d', q') → Progress(cx, op, sz, v, first, d', s', m') → Reaches(cx, done, next(before), Regs::asUser(q'), s', m'),
     ): Reaches(cx, done, wide(op, sz).runBatch(next), Regs::asUser(q), s, m) {
         let c := total(op, v);
         let n := count(q);
         let w := wide(op, sz);
         let r := Regs::asUser(q);
         have covered: Covered(op) := covered_by(cx.own, op, sz, v, run.ready);
-        have fits: Le(d, c) := le_of_lt(d, c, some);
-        have low: Le(first, d) := le_trans(first, way.at, d, way.least, way.most);
+        have fits: d <= c := le_of_lt(d, c, some);
+        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
         have whole: d + (c - d) = c := le_add(d, c, fits);
         have left: n = c - d := count_is(op, sz, v, v with { rip = end }, d, v.mem, r, counts, Refl(), now.regs);
-        have some': Lt(0, c - d) := some_left(d, c, some);
+        have some': 0 < c - d := some_left(d, c, some);
         let reach := reached(run.ready.up, now);
         let see := sources(op, sz, v, m);
         have place: Places(cx, op, sz, q, c - d) :=
@@ -875,7 +874,7 @@ namespace Strings {
         let rest := λ (t: ℕ, last: Prog<Unit>) => w.advance(t).bind(λ _ => count(t, last));
         let after := λ (t: ℕ) => w.recheck(t - 1).detach().bind(λ last => rest(t, last));
         have quiet: w.compares() = false := compares_not(op, covered, sz);
-        have ends: (t: ℕ, m': Bytewise) → Le(d + t, c) → Lt(0, t) ∨ cx.env.start.systemFlags.rf = false → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, after(t), r, s, m') := λ t m' fits' moved way' half => {
+        have ends: (t: ℕ, m': Bytewise) → (d + t <= c) → 0 < t ∨ cx.env.start.systemFlags.rf = false → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, after(t), r, s, m') := λ t m' fits' moved way' half => {
             let look := w.recheck(t - 1)(cx.env, r);
             let last := look.bind(λ x => Prog::ret(x.fst));
             let q' := onward(op, sz, q, t);
@@ -888,7 +887,7 @@ namespace Strings {
                     over(q', s, m', { rw(-all); now' }, { rw(-all); half })
                 },
                 false => λ e => {
-                    have less: Lt(d + t, c) :=
+                    have less: d + t < c :=
                         lt_of_le_of_ne(d + t, c, fits', λ all => other_nat(e, rest_alone(d, t, c - d, c, all, whole).trans(left.symm)));
                     have still: d + t = d → cx.env.start.systemFlags.rf = false := λ same => match moved {
                         Inl(l) => false_elim(not_still(d, t, same, l)),
@@ -904,7 +903,7 @@ namespace Strings {
             Reaches::known(cx := cx, done := done, q := q, q' := q, λ last => rest(t, last), w.recheck(t - 1).detach(), last, Refl(), Reaches::known(cx := cx, done := done, q := q, q' := advanced(op, sz, q, t), λ _ => count(t, last), w.advance(t), (), advance_is(op, covered, sz, cx.env, q, reach.up, t), Reaches::known(cx := cx, done := done, q := advanced(op, sz, q, t), q' := q', λ (_: Unit) => Sem::regs.bind(λ (r: Regs) => judge(t, last, r)), ReadWrite::writeGpr(Size::b64, Gpr::rcx, Bits::ofNat(64, n - t)), (), write_is(cx.env, advanced(op, sz, q, t), Gpr::rcx, Bits::ofNat(64, n - t)), judged)))
         };
         have safe: Clean(cx, s, m) := clean(run.resumes, fits, way);
-        Reaches::look(cx := cx, mid := λ _ => Unit, λ _ => w.choosePlan(n).bind(λ plan => w.elements(plan).bind(after)), w.probeNext(), safe, probe_next(op, covered, sz, q, c - d, some', place), λ _ _ => Reaches::look(cx := cx, mid := λ plan => Le(Succ(plan.ahead), n), λ plan => w.elements(plan).bind(after), w.choosePlan(n), safe, chosen_plan(op, covered, sz, q, n, { rw(left); some' }), λ plan within => batch(run, fits, now, way, plan, { rw(-left); within }, after, λ t m' fits' moved way' half => ends(
+        Reaches::look(cx := cx, mid := λ _ => Unit, λ _ => w.choosePlan(n).bind(λ plan => w.elements(plan).bind(after)), w.probeNext(), safe, probe_next(op, covered, sz, q, c - d, some', place), λ _ _ => Reaches::look(cx := cx, mid := λ plan => Succ(plan.ahead) <= n, λ plan => w.elements(plan).bind(after), w.choosePlan(n), safe, chosen_plan(op, covered, sz, q, n, { rw(left); some' }), λ plan within => batch(run, fits, now, way, plan, { rw(-left); within }, after, λ t m' fits' moved way' half => ends(
             t,
             m',
             fits',
@@ -946,7 +945,7 @@ namespace Strings {
     // it doesn't do so twice.
     inductive Halts(cx: Running, op: StringOp, sz: Size, v: View, end: Linear, first: ℕ, r: Regs, m: Bytewise) {
         finished(regs: Working(cx, partway(op, sz, v with { rip = end }, total(op, v), v.mem), r), all: Halfway(op, sz, v, total(op, v), m)),
-        paused(d: ℕ, low: Le(first, d), high: Le(d, total(op, v)), regs: Working(cx, partway(op, sz, v, d, m), r), half: Halfway(op, sz, v, d, m), counts: times(op) = Times::counted, new: d = first → (cx.env.start.systemFlags.rf = false) × r.systemFlags.rf),
+        paused(d: ℕ, low: first <= d, high: d <= total(op, v), regs: Working(cx, partway(op, sz, v, d, m), r), half: Halfway(op, sz, v, d, m), counts: times(op) = Times::counted, new: d = first → (cx.env.start.systemFlags.rf = false) × r.systemFlags.rf),
     }
 
     theorem halts_user(
@@ -979,8 +978,8 @@ namespace Strings {
         { q, s: Regs }, { m: Bytewise },
         run: Runs(cx, op, sz, v, first),
         counts: times(op) = Times::counted,
-        low: Le(first, d),
-        high: Le(d, total(op, v)),
+        low: first <= d,
+        high: d <= total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
         before: Flags,
@@ -1004,11 +1003,11 @@ namespace Strings {
         run: Runs(cx, op, sz, v, first),
         counts: times(op) = Times::counted,
         d: ℕ, q, s: Regs, m: Bytewise,
-        some: Lt(d, total(op, v)),
+        some: d < total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
     ): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).iterate(0), Regs::asUser(q), s, m) {
-        have low: Le(first, d) := le_trans(first, way.at, d, way.least, way.most);
+        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
         one_batch(cx := cx, done := End(cx, op, sz, v, end, first), run, counts, some, now, way, wide(op, sz).suspend(), λ q' _ m' regs all => Halts::finished(regs, all), λ d' q' s' m' before l less h now' way' => halted(run, counts, le_trans(first, d, d', low, l), le_of_lt(d', _, less), now', way', before, λ e => h(between(first, d, d', low, l, e))))
     }
 
@@ -1017,7 +1016,7 @@ namespace Strings {
         run: Runs(cx, op, sz, v, first),
         counts: times(op) = Times::counted,
         more, d: ℕ, q, s: Regs, m: Bytewise,
-        some: Lt(d, total(op, v)),
+        some: d < total(op, v),
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
     ): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).iterate(more), Regs::asUser(q), s, m) {
@@ -1055,7 +1054,7 @@ namespace Strings {
             λ (b: Bool) => Sem::anyUpTo(if b { n - 1 } else { 0 }).bind(λ more => w.iterate(more).bind(λ _ => last));
         have by_count: (b: Bool) → bne(n, 0) = b → Reaches(cx, done, Sem::when(b, Sem::shows(Choice::repOutlivesCode).bind(λ goes => Sem::regs.bind(λ r => some(goes && (! Regs::stepsInstructions(r)))))), Regs::asUser(q), s, m) := λ b => match b {
             true => λ e => {
-                have less: Lt(first, total(op, v)) := to_go(first, n, _, whole, not_zero(n, e));
+                have less: first < total(op, v) := to_go(first, n, _, whole, not_zero(n, e));
                 λ goes => Reaches::look(cx := cx, mid := λ _ => Unit, λ more => w.iterate(more).bind(λ _ => last), Sem::anyUpTo(if goes && true { n - 1 } else { 0 }), clean(run.resumes, run.fits, way), Sees::lift(_, Prog::looks_anyUpTo(done := λ _ => Unit, _, λ _ _ => ())), λ more _ => Reaches::then(cx := cx, λ _ => last, w.iterate(more), Prog::runs_mono(own := cx.own, λ p s m h => quiet(p.snd, s, m, h), λ _ _ _ h => h, w.iterate(more)(cx.env, Regs::asUser(q)), s, m, iterated(run, counts, more, first, q, s, m, less, now, way))))
             },
             false => λ e => {

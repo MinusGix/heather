@@ -100,7 +100,7 @@ namespace Native {
 
     // ## The numbers of a new round
 
-    fn put(env: Open, n, x: ℕ) → Open { λ i => if same(i, n) { x } else { env(i) } }
+    fn put(env: Open, n, x: ℕ) → Open { λ i => if i = n { x } else { env(i) } }
 
     theorem put_there(env: Open, n, x: ℕ): put(env, n, x)(n) = x { rw(put, same_self(n)); Refl() }
 

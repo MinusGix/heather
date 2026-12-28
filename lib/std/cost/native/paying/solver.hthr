@@ -110,7 +110,7 @@ namespace Native {
     // `p` has the newest number `x`. The facts about it are on its page, and all other pages are turned. A limit is used once at
     // most, since after that `p` is far above 0.
     fn on_page(page: Page, x: Share, rest: Balance, older: Bool → Balance → Bool, far: Bool, p: Balance) → Bool {
-        if same(page.number, x.number) {
+        if page.number = x.number {
             one_leads(x, rest, older(far), page.entries) || far && one_leads(x, rest, older(false), page.limits)
         } else {
             older(far, p)
@@ -360,7 +360,7 @@ namespace Native {
     }
 
     fn Entry::stronger(a, b: Entry) → Entry {
-        if leb(a.rest.plus + b.rest.minus, b.rest.plus + a.rest.minus) { b } else { a }
+        if a.rest.plus + b.rest.minus <= b.rest.plus + a.rest.minus { b } else { a }
     }
 
     // Each of two entries that are alike says what the other does, so one of them is enough.
@@ -479,8 +479,8 @@ namespace Native {
     fn written(n: ℕ, e: Entry, book: Book) → Book {
         match book {
             [] => [new_page(n, e)],
-            [page, ..older] with (rest) => if leb(page.number, n) {
-                if leb(n, page.number) { [page.and_entry(e), ..older] } else { [new_page(n, e), page, ..older] }
+            [page, ..older] with (rest) => if page.number <= n {
+                if n <= page.number { [page.and_entry(e), ..older] } else { [new_page(n, e), page, ..older] }
             } else {
                 [page, ..rest]
             },
@@ -652,7 +652,7 @@ namespace Native {
     fn page_of(n: ℕ, book: Book) → List<Entry> {
         match book {
             [] => [],
-            [page, .._] with (rest) => if same(page.number, n) { page.entries } else { rest },
+            [page, .._] with (rest) => if page.number = n { page.entries } else { rest },
         }
     }
 

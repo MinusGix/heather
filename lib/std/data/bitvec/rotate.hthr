@@ -3,7 +3,7 @@ import std::num::nat;
 
 // As in FIPS 180-4 §3.2, a rotation is the OR of two shifts. Counts
 // are unmasked and the complementary shift uses natural subtraction.
-fn rotation_rest(n, count: ℕ) → ℕ { sub(n, count) }
+fn rotation_rest(n, count: ℕ) → ℕ { n - count }
 
 namespace BitVec {
     fn rotr({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) {

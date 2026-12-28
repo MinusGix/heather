@@ -59,7 +59,7 @@ namespace Native::Owning::InHeap {
             owning(k) => match k {
                 block(i) => match i {
                     word(n) =>
-                        Bool::select(same(n, 8), Width::w8, Bool::select(same(n, 16), Width::w16, Bool::select(same(n, 32), Width::w32, Width::w64))),
+                        (if n = 8 { Width::w8 } else { if n = 16 { Width::w16 } else { if n = 32 { Width::w32 } else { Width::w64 } } }),
                     _ => Width::w64,
                 },
                 _ => Width::w64,
@@ -253,7 +253,7 @@ namespace Native::Owning::InHeap {
     fn older_than(n: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (ih) => Bool::select(leb(n, x), ih, [x, ..ih]),
+            [x, .._] with (ih) => (if n <= x { ih } else { [x, ..ih] }),
         }
     }
 
@@ -422,7 +422,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn put_at(at_: ℕ → Where, n: ℕ, w: Where) → ℕ → Where { λ m => Bool::select(same(m, n), w, at_(m)) }
+    fn put_at(at_: ℕ → Where, n: ℕ, w: Where) → ℕ → Where { λ m => (if m = n { w } else { at_(m) }) }
 
     // `f` with these arguments returns in one way. Its results are the newest values in `then`.
     fn call_then(f: Native::Routine, xs: List<ℕ>, us: List<Ty>, then: Raw) → Raw {
@@ -444,7 +444,7 @@ namespace Native::Owning::InHeap {
     fn spent_by(xs: List<ℕ × ℕ>, v: ℕ) → ℕ {
         match xs {
             [] => v,
-            [x, .._] with (ih) => Bool::select(same(x.fst, v), x.snd, ih),
+            [x, .._] with (ih) => (if x.fst = v { x.snd } else { ih }),
         }
     }
 

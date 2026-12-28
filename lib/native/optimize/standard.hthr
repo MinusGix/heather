@@ -342,7 +342,7 @@ namespace Native::Optimize::Standard {
     rule theorem at_most_self(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(x) { leb_true(_, _, le_refl(_)) }
 
     rule theorem below_self(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(x) = false {
-        reflected_false(_, leb_reflects(Succ(x.to_nat()), x.to_nat()), by omega)
+        Reflects::eq_false(_, leb_reflects(Succ(x.to_nat()), x.to_nat()), by omega)
     }
 
     rule theorem equal_shifted(

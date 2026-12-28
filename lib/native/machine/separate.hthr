@@ -367,7 +367,7 @@ namespace Native {
     }
 
     fn tested_word(n: ℕ, words: ℕ → Bits(64), i: ℕ) → Bits(64) {
-        if leb(n, i) { size_word(sub(i, n)) } else { words(i) }
+        if n <= i { size_word(i - n) } else { words(i) }
     }
 
     fn number_of_size(w: Width) → ℕ {
@@ -399,14 +399,14 @@ namespace Native {
 
     theorem not_before(n, k: ℕ): n <= n + k { by omega }
 
-    theorem after_words(n, k: ℕ): sub(n + k, n) = k { by omega }
+    theorem after_words(n, k: ℕ): (n + k) - n = k { by omega }
 
     theorem size_there(n: ℕ, words: ℕ → Bits(64), k: ℕ): tested_word(n, words, n + k) = size_word(k) {
-        map_eq(λ (b: Bool) => if b { size_word(sub(n + k, n)) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
+        map_eq(λ (b: Bool) => if b { size_word((n + k) - n) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
     }
 
     theorem word_there(n: ℕ, words: ℕ → Bits(64), i: ℕ, h: i < n): tested_word(n, words, i) = words(i) {
-        map_eq(λ (b: Bool) => if b { size_word(sub(i, n)) } else { words(i) }, _, _, leb_false(n, i, h))
+        map_eq(λ (b: Bool) => if b { size_word(i - n) } else { words(i) }, _, _, leb_false(n, i, h))
     }
 
     fn with_size(ts: Scope) → Scope { ts.push(Ty::word(Width::w64)) }

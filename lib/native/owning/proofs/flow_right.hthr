@@ -172,7 +172,7 @@ namespace Places::Short {
 
     theorem not_stale(k: ℕ, p: Known, r: ℕ, h: is_stale(k, p, r) = None): usable(reg_row(k, p, r)) {
         let go: (x: Row) → (match x {
-            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(if now(p)(r) = 0 { Why::stale(r) } else { Why::ended(r) }),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }) = None → usable(x) := λ x => match x {
             gone(_) => λ h => Option::none_ne_some(_, h.symm, _),

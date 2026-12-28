@@ -1,4 +1,5 @@
 import self::pointwise;
+import std::core::condition;
 import std::num::operators;
 
 // The natural value of a wrapping counter, specialized below to 64 bits.
@@ -21,7 +22,7 @@ fn max_word(n: ℕ) → ℕ {
     }
 }
 
-fn increment(m, x: ℕ) → ℕ { Bool::select(same(Succ(x), m), 0, Succ(x)) }
+fn increment(m, x: ℕ) → ℕ { if Succ(x) = m { 0 } else { Succ(x) } }
 
 fn wrap(m, n: ℕ) → ℕ {
     match n {

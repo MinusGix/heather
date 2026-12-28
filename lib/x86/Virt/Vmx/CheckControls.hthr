@@ -42,7 +42,7 @@ namespace Vmcs {
 
     // The address is aligned, and so many bytes further on is still an address.
     fn reaches(v: Vmcs, c: CpuModel, zeros, field, bytes: ℕ) → Bool {
-        c.aligned(zeros, v.get(field)) && blt(v.get(field).to_nat() + bytes, pow(2, c.physBits()))
+        c.aligned(zeros, v.get(field)) && blt(v.get(field).to_nat() + bytes, 2 ^ c.physBits())
     }
 
     fn msrLists → List<ℕ × ℕ> {

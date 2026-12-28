@@ -85,7 +85,7 @@ namespace Places::Short {
 
     theorem last_less(s, i: ℕ, h: i < s): s - 1 < s { by omega }
 
-    theorem last_sub(s, n, i: ℕ, h: i < s, g: s <= n): sub(s, Succ(s - 1)) = sub(s, Succ(n)) { by omega }
+    theorem last_sub(s, n, i: ℕ, h: i < s, g: s <= n): s - Succ(s - 1) = s - Succ(n) { by omega }
 
     // Whatever `n` is, each row is the new one or as it was.
     theorem put_any(t: Rows, n: ℕ, r: Row, i: ℕ): row_at(t.put(n, r), i) = r ∨ row_at(t.put(n, r), i) = row_at(t, i) {
@@ -960,7 +960,7 @@ namespace Places::Short {
 
     // ## There is only so much to lose
 
-    theorem sum_most(f: ℕ → ℕ, c: ℕ, h: (j: ℕ) → f(j) <= c, n: ℕ): sum_to(n, f) <= std::num::nat::mul(n, c) {
+    theorem sum_most(f: ℕ → ℕ, c: ℕ, h: (j: ℕ) → f(j) <= c, n: ℕ): sum_to(n, f) <= n * c {
         match n {
             0 => by omega,
             m + 1 with (ih) => plus_le(_, _, _, _, h(m), ih),
@@ -1006,7 +1006,7 @@ namespace Places::Short {
     // # The names of the registers
 
     // A name from before the loop counts twice, and a new one once.
-    fn name_weight(k, old, x: ℕ) → ℕ { Bool::select(same(x, 0), 0, Bool::select(leb(old, up(k, x)), 1, 2)) }
+    fn name_weight(k, old, x: ℕ) → ℕ { if x = 0 { 0 } else { if old <= up(k, x) { 1 } else { 2 } } }
 
     fn names_weight(k, old: ℕ, xs: List<ℕ>) → ℕ {
         match xs {
@@ -1015,7 +1015,7 @@ namespace Places::Short {
         }
     }
 
-    theorem names_most(k, old: ℕ, xs: List<ℕ>): names_weight(k, old, xs) <= std::num::nat::mul(xs.len(), 2) {
+    theorem names_most(k, old: ℕ, xs: List<ℕ>): names_weight(k, old, xs) <= xs.len() * 2 {
         match xs {
             [] => by omega,
             [x, .._] with (ih) =>
@@ -1574,7 +1574,7 @@ namespace Places::Short {
 
     // The names count for more than all that rows can say.
     fn left_to_lose(k: ℕ, t, h: Known) → ℕ {
-        std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), sources_of(k, t).len()))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows)
+        names_weight(k, t.rows.size, h.now) * Succ(rows_most(all_names(t), sources_of(k, t).len())) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows)
     }
 
     theorem plus_none(n: ℕ): n <= n + 0 { by omega }
@@ -1634,7 +1634,7 @@ namespace Places::Short {
 
     theorem enough({ k: ℕ }, { t, h: Known }, H: Head(k, t, h)): left_to_lose(k, t, h) < tries(k, t) {
         let all := Succ(rows_most(all_names(t), sources_of(k, t).len()));
-        let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(t.now.len(), 2)) :=
+        let names: names_weight(k, t.rows.size, h.now) < Succ(t.now.len() * 2) :=
             succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
         along(λ (n: ℕ) => left_to_lose(k, t, h) < n, plus_zero_(_), std::num::nat::scaled_lt(_, _, _, 0, all, names, succ_most(_, _, rows_weight_most(k, t.rows.size, all_names(t), sources_of(k, t), h.rows))))
     }
@@ -1730,7 +1730,7 @@ namespace Places::Short {
 
     theorem fair_stale(k: ℕ, p: Known, r: ℕ): AllFair(is_stale(k, p, r)) {
         let go: (q: Row) → AllFair(match q {
-            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(if now(p)(r) = 0 { Why::stale(r) } else { Why::ended(r) }),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }) := λ q => match q {
             gone(_) => on_either(same(now(p)(r), 0), Fair, (), ()),

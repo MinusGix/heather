@@ -101,7 +101,7 @@ namespace Native {
     {
         match x {
             BNil => none_first(_),
-            BCons(n, b, x) with (ih) => one_first(of_bit(b), _, _, _, ih),
+            BCons(n, b, x) with (ih) => one_first(Nat::of_bit(b), _, _, _, ih),
         }
     }
 
@@ -133,9 +133,9 @@ namespace Native {
         fits: leb(l + m, 255),
     ): Small(u.add(v), a + b, l + m) {
         have small: a + b <= l + m := small_sum(a, b, l, m, h.snd, g.snd);
-        have less: a + b < pow(2, 64) :=
-            le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, pow(2, 64), Refl()));
-        (BitVec::to_nat_add_mod(u, v).trans(cong_args(λ (a: ℕ) (b: ℕ) => mod(a + b, pow(2, 64)), h.fst, g.fst).trans(mod_of_lt(_, _, less))), small)
+        have less: a + b < 2 ^ 64 :=
+            le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, 2 ^ 64, Refl()));
+        (BitVec::to_nat_add_mod(u, v).trans(cong_args(λ (a: ℕ) (b: ℕ) => (a + b) % (2 ^ 64), h.fst, g.fst).trans(mod_of_lt(_, _, less))), small)
     }
 
     theorem small_byte(

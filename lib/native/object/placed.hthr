@@ -174,7 +174,7 @@ namespace Native {
     fn in_list(c: Given, cs: List<Given>) → Bool {
         match cs {
             [] => false,
-            [d, .._] with (rest) => if same(c.name(), d.name()) { true } else { rest },
+            [d, .._] with (rest) => if c.name() = d.name() { true } else { rest },
         }
     }
 
@@ -312,9 +312,9 @@ namespace Native {
 
     theorem low_end(
         la: Linear, code: List<u8>,
-        h: BitVec::to_nat(la) + code.len() < pow(2, 47),
+        h: BitVec::to_nat(la) + code.len() < 2 ^ 47,
     ): Low(after_bytes(la, code.len())) {
-        eq_subst_l(λ (k: ℕ) => Lt(k, pow(2, 47)), Elf::place_number(la, code.len(), h), h)
+        eq_subst_l(λ (k: ℕ) => k < 2 ^ 47, Elf::place_number(la, code.len(), h), h)
     }
 
     struct PlacedAt(i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, x: Placed) {

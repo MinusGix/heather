@@ -59,7 +59,7 @@ namespace Native {
                 called => rest,
                 left(_, _) => rest,
                 broken(n, _, begin, seen, at) =>
-                    if same(n, loop) { [Stop { begin: begin, facts: seen.facts, at: at }, ..rest] } else { rest },
+                    if n = loop { [Stop { begin: begin, facts: seen.facts, at: at }, ..rest] } else { rest },
             },
         }
     }
@@ -280,7 +280,7 @@ namespace Native {
             [e, .._] with (rest) => match e.rest.parts {
                 [] => rest,
                 [_, .._] =>
-                    (if same(e.plus, 1) { top_at(k, s, turned(e.rest.parts), stops, places) } else { [] }) ++ rest,
+                    (if e.plus = 1 { top_at(k, s, turned(e.rest.parts), stops, places) } else { [] }) ++ rest,
             },
         }
     }
@@ -388,7 +388,7 @@ namespace Native {
     // The rules for loop `n`, if those of the loops before it and in it are known.
     fn rules_found(quick: Bool, p: Prices, f: Routine, c: Body(f), n: ℕ, known: ℕ → List<Rule>) → List<Rule> {
         let stops :=
-            stops_of(n, walk_from_start(p, f, c, λ i => if same(i, n) { [stop_here] } else { known(i) }, Some(n), quiet(f.ways)));
+            stops_of(n, walk_from_start(p, f, c, λ i => if i = n { [stop_here] } else { known(i) }, Some(n), quiet(f.ways)));
         rules_of_stops(if quick { first_way(stops) } else { stops })
     }
 
@@ -447,7 +447,7 @@ namespace Native {
 
     // The smaller one. The plain number counts least, then the answer, and an argument most.
     fn size_of(p: Balance) → ℕ {
-        added_parts(λ n => if leb(answers_from, n) { 1000 } else { 100000 }, p.parts) + (p.plus - p.minus)
+        added_parts(λ n => if answers_from <= n { 1000 } else { 100000 }, p.parts) + (p.plus - p.minus)
     }
 
     fn smaller(a, b: Option<Balance>) → Option<Balance> {
@@ -455,7 +455,7 @@ namespace Native {
             None => b,
             Some(p) => match b {
                 None => a,
-                Some(q) => if leb(size_of(p), size_of(q)) { a } else { b },
+                Some(q) => if size_of(p) <= size_of(q) { a } else { b },
             },
         }
     }
@@ -504,11 +504,11 @@ namespace Native {
     fn part_of(n: ℕ, xs: List<Share>) → ℕ {
         match xs {
             [] => 0,
-            [x, .._] with (rest) => if same(n, x.number) { x.plus } else { rest },
+            [x, .._] with (rest) => if n = x.number { x.plus } else { rest },
         }
     }
 
-    fn larger_of(a, b: ℕ) → ℕ { if leb(a, b) { b } else { a } }
+    fn larger_of(a, b: ℕ) → ℕ { if a <= b { b } else { a } }
 
     fn covered_parts(ns: List<ℕ>, a, b: List<Share>) → List<Share> {
         match ns {
@@ -548,7 +548,7 @@ namespace Native {
         match xs {
             [] => [],
             [x, .._] with (rest) =>
-                rest ++ [Term { times: x.plus, of: [argument(if leb(answers_from, x.number) { m + (x.number - answers_from) } else { x.number })] }],
+                rest ++ [Term { times: x.plus, of: [argument(if answers_from <= x.number { m + (x.number - answers_from) } else { x.number })] }],
         }
     }
 

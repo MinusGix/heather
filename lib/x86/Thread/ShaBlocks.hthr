@@ -8,7 +8,7 @@ import std::data::bitvec;
 import std::data::lanes::core;
 import std::data::list::list;
 import std::num;
-import std::num::nat::{ div, mod, mul, sub };
+import std::num::nat::{ div, mod, sub };
 import std::tactic;
 import x86::Arith::Lanes;
 import x86::Arith::Shuffle;
@@ -34,12 +34,12 @@ namespace Sha256 {
     fn order → Bits(128) { 0x0c0d0e0f08090a0b0405060700010203 }
 
     // The byte that comes to place `i`.
-    fn source(i: ℕ) → ℕ { mul(4, div(i, 4)) + sub(3, mod(i, 4)) }
+    fn source(i: ℕ) → ℕ { 4 * (i / 4) + (3 - (i % 4)) }
 
     theorem ordered_byte(x: Bits(128), i: ℕ, h: i < 16):
         Shuffle::shuffleBytes(x, order).lane(8, i) = x.lane(8, source(i))
     {
-        let from := λ (i: ℕ) => mod(order.lane(8, i).to_nat(), 16);
+        let from := λ (i: ℕ) => (order.lane(8, i).to_nat()) % 16;
         have clear: ! Shuffle::laneSign(8, order, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, order, i).not(), Refl(), i, h);
         have index: from(i) = source(i) :=
@@ -47,9 +47,9 @@ namespace Sha256 {
         BigEndian::chosen(x, order, i, source(i), h, clear, index)
     }
 
-    theorem source_is(j, q: ℕ, h: q < 4): source(4 * j + q) = 4 * j + sub(3, q) {
+    theorem source_is(j, q: ℕ, h: q < 4): source(4 * j + q) = 4 * j + (3 - q) {
         let parts := div_mod_unique(4 * j + q, 4, j, q, by omega, h);
-        Eq::trans(eq_congr(cong_fn(λ k r => mul(4, k) + sub(3, r), parts.left), parts.right), by omega)
+        Eq::trans(eq_congr(cong_fn(λ k r => 4 * k + (3 - r), parts.left), parts.right), by omega)
     }
 
     // The word that four bytes spell.
@@ -61,7 +61,7 @@ namespace Sha256 {
         let x := m.word(128, 16, la);
         let y := Shuffle::shuffleBytes(x, order);
         Lanes::same_bytes(4, y.lane(32, j), word_at(m, la + bv(4 * j, 64)), λ q less => {
-            let from := sub(3, q);
+            let from := 3 - q;
             have there: y.lane(32, j).lane(8, q) = m(la + bv(4 * j + from, 64)) := calc {
                 y.lane(32, j).lane(8, q) = y.lane(8, 4 * j + q) := Lanes::inner(y, 32, 8, 4, j, q, Refl(), less),
                 _ = x.lane(8, source(4 * j + q)) := ordered_byte(x, 4 * j + q, by omega),
@@ -85,15 +85,15 @@ namespace Sha256 {
 namespace Sha256 {
     // Every `k` bytes of what lies in memory.
     theorem piece_there(m: Bytewise, k, n: ℕ):
-        ∀ la: Linear, ∀ i < n, Sha2::pieces(k, n, BigEndian::bytes(m, la, mul(k, n))).get(i) = Some(BigEndian::bytes(m, la + bv(k * i, 64), k))
+        ∀ la: Linear, ∀ i < n, Sha2::pieces(k, n, BigEndian::bytes(m, la, k * n)).get(i) = Some(BigEndian::bytes(m, la + bv(k * i, 64), k))
     {
         match n {
             0 => λ la i h => false_elim(by omega),
             n + 1 with (ih) => λ la i h => {
                 let next := la + bv(k, 64);
-                have parts: BigEndian::bytes(m, la, mul(k, Succ(n))) = BigEndian::bytes(m, la, k) ++ BigEndian::bytes(m, next, mul(k, n)) :=
-                    cong_fn(BigEndian::bytes(m, la), mul_succ(k, n)).trans(BigEndian::bytes_add(m, la, k, mul(k, n)));
-                have cut: Sha2::pieces(k, Succ(n), BigEndian::bytes(m, la, mul(k, Succ(n)))) = [BigEndian::bytes(m, la, k), ..Sha2::pieces(k, n, BigEndian::bytes(m, next, mul(k, n)))] :=
+                have parts: BigEndian::bytes(m, la, k * Succ(n)) = BigEndian::bytes(m, la, k) ++ BigEndian::bytes(m, next, k * n) :=
+                    cong_fn(BigEndian::bytes(m, la), mul_succ(k, n)).trans(BigEndian::bytes_add(m, la, k, k * n));
+                have cut: Sha2::pieces(k, Succ(n), BigEndian::bytes(m, la, k * Succ(n))) = [BigEndian::bytes(m, la, k), ..Sha2::pieces(k, n, BigEndian::bytes(m, next, k * n))] :=
                     cong_fn(Sha2::pieces(k, Succ(n)), parts).trans(Sha2::pieces_head(k, n, BigEndian::bytes(m, la, k), _, BigEndian::len_bytes(m, la, k)));
                 Eq::trans(cong_fn(λ ps => ps.get(i), cut), match i {
                     0 =>
@@ -151,17 +151,17 @@ namespace Sha256 {
     }
 
     theorem hashed_is(m: Bytewise, la: Linear, n: ℕ, s: State):
-        hashed(m, la, n, s) = Sha2::pieces(16, n, spec.words(BigEndian::bytes(m, la, mul(64, n)))).foldl(spec.compress(), s)
+        hashed(m, la, n, s) = Sha2::pieces(16, n, spec.words(BigEndian::bytes(m, la, 64 * n))).foldl(spec.compress(), s)
     {
         match n generalizing (la, s) {
             0 => Refl(),
             n + 1 with (ih) => {
                 let next := la + bv(64, 64);
-                let words := λ (la: Linear) (n: ℕ) => spec.words(BigEndian::bytes(m, la, mul(64, n)));
-                have parts: BigEndian::bytes(m, la, mul(64, Succ(n))) = block_bytes(m, la) ++ BigEndian::bytes(m, next, mul(64, n)) :=
-                    cong_fn(BigEndian::bytes(m, la), mul_succ(64, n)).trans(BigEndian::bytes_add(m, la, 64, mul(64, n)));
+                let words := λ (la: Linear) (n: ℕ) => spec.words(BigEndian::bytes(m, la, 64 * n));
+                have parts: BigEndian::bytes(m, la, 64 * Succ(n)) = block_bytes(m, la) ++ BigEndian::bytes(m, next, 64 * n) :=
+                    cong_fn(BigEndian::bytes(m, la), mul_succ(64, n)).trans(BigEndian::bytes_add(m, la, 64, 64 * n));
                 have split: words(la, Succ(n)) = block(m, la).items ++ words(next, n) :=
-                    cong_fn(spec.words(), parts).trans(Sha2::words_block(block_bytes(m, la), _, n, BigEndian::len_bytes(m, la, 64), BigEndian::len_bytes(m, next, mul(64, n))));
+                    cong_fn(spec.words(), parts).trans(Sha2::words_block(block_bytes(m, la), _, n, BigEndian::len_bytes(m, la, 64), BigEndian::len_bytes(m, next, 64 * n)));
                 have cut: Sha2::pieces(16, Succ(n), words(la, Succ(n))) = [block(m, la).items, ..Sha2::pieces(16, n, words(next, n))] :=
                     cong_fn(Sha2::pieces(16, Succ(n)), split).trans(Sha2::pieces_head(16, n, block(m, la).items, _, block(m, la).full));
                 ih(next, _).trans(cong_fn(λ bs => bs.foldl(spec.compress(), s), cut).symm)
@@ -172,13 +172,13 @@ namespace Sha256 {
     // If the blocks are a padded message and the hash starts as the standard says, that is SHA-256 of the message.
     theorem hashed_message(
         m: Bytewise, la: Linear, n: ℕ, message: List<Byte>,
-        padded: BigEndian::bytes(m, la, mul(64, n)) = spec.pad(message),
+        padded: BigEndian::bytes(m, la, 64 * n) = spec.pad(message),
     ): hashed(m, la, n, spec.start()) = spec.hash(message) {
-        have length: BigEndian::bytes(m, la, mul(64, n)).len() = mul(64, n) := BigEndian::len_bytes(m, la, mul(64, n));
-        have count: div(BigEndian::bytes(m, la, mul(64, n)).len(), 64) = n :=
+        have length: BigEndian::bytes(m, la, 64 * n).len() = 64 * n := BigEndian::len_bytes(m, la, 64 * n);
+        have count: BigEndian::bytes(m, la, 64 * n).len() / 64 = n :=
             Sha2::whole_count(_, 64, n, length, by omega);
-        have whole: hashed(m, la, n, spec.start()) = spec.hash_padded(BigEndian::bytes(m, la, mul(64, n))) :=
-            hashed_is(m, la, n, spec.start()).trans(cong_fn(λ k => Sha2::pieces(16, k, spec.words(BigEndian::bytes(m, la, mul(64, n)))).foldl(spec.compress(), spec.start()), count.symm));
+        have whole: hashed(m, la, n, spec.start()) = spec.hash_padded(BigEndian::bytes(m, la, 64 * n)) :=
+            hashed_is(m, la, n, spec.start()).trans(cong_fn(λ k => Sha2::pieces(16, k, spec.words(BigEndian::bytes(m, la, 64 * n))).foldl(spec.compress(), spec.start()), count.symm));
         whole.trans(cong_fn(spec.hash_padded(), padded).trans(Sha2::hash_is_padded(spec, message)))
     }
 }

@@ -405,7 +405,7 @@ namespace HG {
         }
     }
 
-    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, Bool::select(leb(d, 9), d, 9))] }
+    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, if d <= 9 { d } else { 9 })] }
 
     fn op_name_digits(fuel, n: ℕ, acc: List<ℕ>) → List<ℕ> {
         match fuel generalizing (n, acc) {
@@ -539,28 +539,28 @@ namespace HG {
         }
     }
 
-    theorem sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(1 + s, b) → False) → plus(sub(s, b), b) = s {
+    theorem sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(1 + s, b) → False) → plus(s - b, b) = s {
         match b generalizing (s) {
             0 => λ (h: false = true → False) => engine_plus_zero(s),
             j + 1 with (ih) => match s {
                 0 => λ (h: true = true → False) => false_elim(h(Refl())),
                 i + 1 => λ (h: leb(1 + i, j) → False) => {
-                    let d := sub(i, j);
+                    let d := i - j;
                     plus_next(d, j).trans(cong_fn(λ (x: ℕ) => 1 + x, ih(i, h)))
                 },
             },
         }
     }
 
-    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): Bool::select(leb(a, b), t, e) = t {
+    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): (if a <= b { t } else { e }) = t {
         cong_fn(λ (p: Bool) => Bool::select(p, t, e), h)
     }
 
-    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): Bool::select(leb(a, b), t, e) = e {
+    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): (if a <= b { t } else { e }) = e {
         cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(leb(a, b), h))
     }
 
-    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): Bool::select(leb(a, b), t, e) = e {
+    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): (if a <= b { t } else { e }) = e {
         le_dec_match_inr_nle(a, b, t, e, nat_not_le_of_lt(a, b, h))
     }
 }

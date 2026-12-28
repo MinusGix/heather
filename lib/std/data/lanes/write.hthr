@@ -82,7 +82,7 @@ namespace Lanes {
     ): Written(m, value, i, i + n, b, store(b, i, block(i, there, present(n, b, i, there)), there)) {
         let x := block(i, there, present(n, b, i, there));
         have full: x.items.len() = n := x.full;
-        eq_subst_r(λ after => Written(m, value, i, i + n, b, after), store_is(b, i, x, there), Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega))))
+        eq_subst_r(λ after => Written(m, value, i, i + n, b, after), store_is(b, i, x, there), Written::up_to(cong_fn(λ x => i + x, full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega))))
     }
 
     theorem write_same<A>(

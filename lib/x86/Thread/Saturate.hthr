@@ -14,26 +14,26 @@ import x86::Std::Int;
 import x86::Thread::ByteTotals;
 
 namespace Saturate {
-    theorem rest_of_negative(n, m: ℕ, less: n < m): NegSucc(n) % OfNat(m) = OfNat(sub(m, Succ(n))) {
+    theorem rest_of_negative(n, m: ℕ, less: n < m): NegSucc(n) % OfNat(m) = OfNat(m - Succ(n)) {
         match m {
             0 => false_elim(by omega),
-            p + 1 => cong_fn(λ (r: ℕ) => OfNat(sub(p, r)), std::num::nat::mod_of_lt(n, Succ(p), less)),
+            p + 1 => cong_fn(λ (r: ℕ) => OfNat(p - r), std::num::nat::mod_of_lt(n, Succ(p), less)),
         }
     }
 
     // The model takes a remainder where the library takes `neg`. Either way a word is its number again.
     theorem of_int_toInt(k: ℕ, x: Bits(Succ(k))): BitVec::bv_int(Succ(k), x.to_int()) = x {
-        let m := pow(2, Succ(k));
+        let m := 2 ^ Succ(k);
         have small: x.to_nat() < m := BitVec::to_nat_lt_pow(x);
         match e: x.sign_bit() {
             false =>
                 cong_fn(BitVec::bv_int(Succ(k)), BitVec::to_int_eq_of_sign_false(Succ(k), x, e)).trans(ByteTotals::of_int_of_nat(Succ(k), x.to_nat()).trans(BitVec::of_nat_to_nat(x))),
             true => {
-                let n := sub(m, Succ(x.to_nat()));
+                let n := m - Succ(x.to_nat());
                 have less: n < m := by omega;
                 have number: x.to_int() = NegSucc(n) :=
-                    BitVec::to_int_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(Int::neg_of_nat, (by omega: sub(m, x.to_nat()) = Succ(n)))));
-                cong_fn(BitVec::bv_int(Succ(k)), number).trans(cong_fn(λ (r: Int) => bv(r.nat_abs(), Succ(k)), rest_of_negative(n, m, less)).trans(cong_fn(λ (v: ℕ) => bv(v, Succ(k)), (by omega: sub(m, Succ(n)) = x.to_nat())).trans(BitVec::of_nat_to_nat(x))))
+                    BitVec::to_int_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(Int::neg_of_nat, (by omega: m - x.to_nat() = Succ(n)))));
+                cong_fn(BitVec::bv_int(Succ(k)), number).trans(cong_fn(λ (r: Int) => bv(r.nat_abs(), Succ(k)), rest_of_negative(n, m, less)).trans(cong_fn(λ (v: ℕ) => bv(v, Succ(k)), (by omega: m - Succ(n) = x.to_nat())).trans(BitVec::of_nat_to_nat(x))))
             },
         }
     }
@@ -56,7 +56,7 @@ namespace Saturate {
     }
 
     // `high` is what the model computes for the greatest value.
-    theorem stays(k: ℕ, x: Bits(Succ(k)), high: Int, is_: high = OfNat(ones(k))):
+    theorem stays(k: ℕ, x: Bits(Succ(k)), high: Int, is_: high = OfNat(Nat::ones(k))):
         BitVec::bv_int(Succ(k), Lanes::clamp(-OfNat(bv_limit(k)), high, x.to_int())) = x
     {
         cong_fn(BitVec::bv_int(Succ(k)), clamp_inside(_, _, _, BitVec::to_int_ge(k, x), eq_subst_l(λ (h: Int) => BitVec::to_int(x) <= h, is_, word_upper(BitVec::to_int(x), k, BitVec::to_int_lt(k, x))))).trans(of_int_toInt(k, x))

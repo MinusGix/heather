@@ -6,7 +6,7 @@ namespace Native::Owning::Outline {
 
     // The values that are in scope behind it: those before `base`, and the ones that it takes.
     fn entered(g: Values, base: ℕ, us: List<Ty>, vs: Vals(us)) → Values {
-        λ n => Bool::select(leb(Succ(n), base), g(n), value_nth(us)(vs)(n - base))
+        λ n => (if n < base { g(n) } else { value_nth(us)(vs)(n - base) })
     }
 
     theorem entered_low(

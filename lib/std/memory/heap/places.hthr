@@ -337,7 +337,7 @@ theorem pick_is<A>(f: ℕ → Option<A>, a: A, i: ℕ, is: f(i) = Some(a)):
     }
 }
 
-fn spot_if(n, x: ℕ, s: Spot) → Option<Spot> { if same(x, s.word(n)) { Some(s) } else { None } }
+fn spot_if(n, x: ℕ, s: Spot) → Option<Spot> { if x = s.word(n) { Some(s) } else { None } }
 
 fn spot_in(n, x, j: ℕ) → Option<Spot> { pick(row_has(n, j), λ i => spot_if(n, x, Spot::mk(j, i))) }
 

@@ -349,8 +349,8 @@ theorem lt_le(i, n: ℕ, h: i < n): i <= n { by omega }
 
 theorem still(i, j, n: ℕ, next: j = i + 1, h: i < n): j <= n { by omega }
 
-theorem nearer(i, j, n: ℕ, next: j = i + 1, h: i < n): sub(n, j) < sub(n, i) {
-    gap(i, j, n, sub(n, j), sub(n, i), next, h, le_add(j, n, still(i, j, n, next, h)), le_add(i, n, lt_le(i, n, h)))
+theorem nearer(i, j, n: ℕ, next: j = i + 1, h: i < n): n - j < n - i {
+    gap(i, j, n, n - j, n - i, next, h, le_add(j, n, still(i, j, n, next, h)), le_add(i, n, lt_le(i, n, h)))
 }
 
 // The source: an ordinary loop over ordinary values.
@@ -365,7 +365,7 @@ fn find_pass(
     i: Word,
     more: Tested(below_bit(64, i, n)),
     found: Tested(hit(xs, c, i)),
-) → Pass<Word, Word>(λ i => sub(n.to_nat(), i.to_nat()), i) {
+) → Pass<Word, Word>(λ i => n.to_nat() - i.to_nat(), i) {
     match more {
         Inr(_) => Done(n),
         Inl(h) => match found {
@@ -381,12 +381,12 @@ fn find_step(
     n: Word,
     c: BitVec(8),
     i: Word,
-) → Pass<Word, Word>(λ i => sub(n.to_nat(), i.to_nat()), i) {
+) → Pass<Word, Word>(λ i => n.to_nat() - i.to_nat(), i) {
     find_pass(xs, n, c, i, split(below_bit(64, i, n)), split(hit(xs, c, i)))
 }
 
 fn find_loop(xs: List<BitVec(8)>, n: Word, c: BitVec(8)) → Loop<Word, Word> {
-    Loop::mk(λ i => sub(n.to_nat(), i.to_nat()), find_step(xs, n, c))
+    Loop::mk(λ i => n.to_nat() - i.to_nat(), find_step(xs, n, c))
 }
 
 fn find(xs: List<BitVec(8)>, n: Word, c: BitVec(8)) → Word { find_loop(xs, n, c).run(BitVec::zero) }
@@ -440,7 +440,7 @@ fn round_env(
 }
 
 theorem find_round(xs: List<BitVec(8)>, n: Word, c: BitVec(8), fits: n.to_nat() <= size(xs), i: Word):
-    Goes(_, _, find_body, round_env(xs, n, c, held(i)), turn(λ i => sub(n.to_nat(), i.to_nat()), i, held, answer, find_step(xs, n, c, i)))
+    Goes(_, _, find_body, round_env(xs, n, c, held(i)), turn(λ i => n.to_nat() - i.to_nat(), i, held, answer, find_step(xs, n, c, i)))
 {
     match split(below_bit(64, i, n)) {
         Inr(h) => ((), take_no(_, _, _, h, Refl())),

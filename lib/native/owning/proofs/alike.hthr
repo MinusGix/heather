@@ -336,7 +336,7 @@ namespace Places {
         match v {
             ref(p) => cong_fn(λ (p: Path) => Cell::ref(p), outer_alike(h, p)),
             part(q, a, m) =>
-                cong_fn(λ (p: Path) => Bool::select(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
+                cong_fn(λ (p: Path) => (if m = 0 { Cell::part(q, a, m) } else { Cell::part(p, a, m) }), outer_alike(h, q)),
             _ => Refl(),
         }
     }

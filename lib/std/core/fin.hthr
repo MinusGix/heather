@@ -80,27 +80,25 @@ theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(
 
 fn fin_eq_bit(n: ℕ, a, b: DataFin(n)) → Bool { same(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-theorem fin_eq_bit_reflects(n: ℕ, a, b: DataFin(n)): NatReflects<(a = b)>(fin_eq_bit(n, a, b)) {
-    transport_bit(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), λ e => cong_fn(fin_to_nat(n), e))
+theorem fin_eq_bit_reflects(n: ℕ, a, b: DataFin(n)): Reflects((a = b), fin_eq_bit(n, a, b)) {
+    reflects_iff(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), λ e => cong_fn(fin_to_nat(n), e))
 }
 
-fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ((a = b) → Empty) {
-    nat_decide_bit(fin_eq_bit(n, a, b), fin_eq_bit_reflects(n, a, b))
+fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ¬(a = b) {
+    dec_of_reflects(fin_eq_bit(n, a, b), fin_eq_bit_reflects(n, a, b))
 }
 
-fn fin_dec_eq(n: ℕ) → DecEq<DataFin(n)> {
-    DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩)
-}
+fn fin_dec_eq(n: ℕ) → DecEq<DataFin(n)> { DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), fin_eq_bit_reflects(n)) }
 
 fn fin_le(n: ℕ, a, b: DataFin(n)) → Sort { fin_to_nat(n, a) <= fin_to_nat(n, b) }
 
 fn fin_le_bit(n: ℕ, a, b: DataFin(n)) → Bool { leb(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
-theorem fin_le_reflects(n: ℕ, a, b: DataFin(n)): NatReflects<fin_le(n, a, b)>(fin_le_bit(n, a, b)) {
+theorem fin_le_reflects(n: ℕ, a, b: DataFin(n)): Reflects(fin_le(n, a, b), fin_le_bit(n, a, b)) {
     leb_reflects(fin_to_nat(n, a), fin_to_nat(n, b))
 }
 
-fn fin_le_dec(n: ℕ, a, b: DataFin(n)) → fin_le(n, a, b) ∨ (fin_le(n, a, b) → Empty) {
+fn fin_le_dec(n: ℕ, a, b: DataFin(n)) → fin_le(n, a, b) ∨ ¬fin_le(n, a, b) {
     le_decb(fin_to_nat(n, a), fin_to_nat(n, b))
 }
 

@@ -43,7 +43,7 @@ namespace Native {
     fn rules_for_loop(rules: List<ℕ × List<Rule>>, n: ℕ) → List<Rule> {
         match rules {
             [] => [],
-            [x, .._] with (rest) => if same(x.fst, n) { x.snd } else { rest },
+            [x, .._] with (rest) => if x.fst = n { x.snd } else { rest },
         }
     }
 
@@ -52,7 +52,7 @@ namespace Native {
     // The first `m` numbers are the arguments, and then comes the answer, if it may be used.
     fn source_of(m: ℕ, answers: Bool, t: Top) → Option<Source> {
         match t {
-            argument(k) => if leb(Succ(k), m) {
+            argument(k) => if k < m {
                 Some(first(k))
             } else {
                 if answers { Some(now(k - m)) } else { None }

@@ -18,17 +18,6 @@ export import self::data::vec::ring_buffer;
 export import self::data::vec::sorted_vec;
 export import self::data::store::graph;
 
-// Closed observations force the requested position or the whole count.
-fn decide_by(x, y: ℕ, b: Bool) → (same(x, y) = b) → Decision(x, y) {
-    match b {
-        true => λ (h: same(x, y)) => Inl(same_sound(x, y, h)),
-        false =>
-            λ (h: same(x, y) = false) => Inr(λ (p: x = y) => impossible_ft(Eq::trans(h, J(λ (z: ℕ, e: x = z) => same(x, z), same_self(x), p)))),
-    }
-}
-
-fn data_decide(x, y: ℕ) → Decision(x, y) { decide_by(x, y, same(x, y), Refl()) }
-
 fn IdentityRow(k, v: ℕ) → Sort { k = v }
 
 fn row(k: ℕ) → CertifiedEntry<ℕ, ℕ>(IdentityRow) { CertifiedEntry::mk(k, k, Refl()) }
@@ -40,19 +29,19 @@ fn numbers() → List<ℕ> { [1, 2, 3, 4, 5, 6, 7, 8] }
 fn observed(o: Option<ℕ>, n: ℕ) → Bool {
     match o {
         None => false,
-        Some(i) => same(i, n),
+        Some(i) => i == n,
     }
 }
 
-fn lookup_hit() → Bool { observed(lookup(IdentityRow, data_decide, 8, rows()), 8) }
+fn lookup_hit() → Bool { observed(lookup(IdentityRow, eq_dec, 8, rows()), 8) }
 
-fn insert_hit() → Bool { observed(lookup(IdentityRow, data_decide, 9, [row(9), ..rows()]), 9) }
+fn insert_hit() → Bool { observed(lookup(IdentityRow, eq_dec, 9, [row(9), ..rows()]), 9) }
 
 fn update_hit() → Bool { observed(numbers().update(6, λ (x: ℕ) => Succ(x)).get(6), 8) }
 
-fn membership() → Bool { numbers().any(same(9)) }
+fn membership() → Bool { numbers().any(λ i => i == 9) }
 
-fn count_matches() → Bool { same(numbers().count_if(λ (i: ℕ) => Bool::not(same(i, 4))), 7) }
+fn count_matches() → Bool { numbers().count_if(λ (i: ℕ) => i != 4) == 7 }
 
 fn sample_graph() → Store<GraphNode> {
     Store::mk([
@@ -66,7 +55,7 @@ fn sample_graph() → Store<GraphNode> {
 fn after_write(g: ℕ) → Bool {
     match sample_graph().bump_checked(Key::mk(3, g)).follow(Key::mk(1, 2), 0) {
         None => false,
-        Some(n) => same(n.value, 4),
+        Some(n) => n.value == 4,
     }
 }
 
@@ -74,83 +63,77 @@ fn shared_write() → Bool { after_write(2) }
 
 fn stale_write() → Bool { after_write(1) }
 
-fn mirror_size() → Bool { same(Node(Leaf(0), Node(Leaf(1), Leaf(2))).mirror().size(), 5) }
+fn mirror_size() → Bool { Node(Leaf(0), Node(Leaf(1), Leaf(2))).mirror().size() == 5 }
 
 fn annotation() → Bool {
     match annotate(numbers(), λ (x: ℕ) => Some(Succ(x))) {
         None => false,
-        Some(ys) => same(ys.len(), 8),
+        Some(ys) => ys.len() == 8,
     }
 }
 
-fn word_length() → Bool { same(len_u64(numbers()), 8) }
+fn word_length() → Bool { len_u64(numbers()) == 8 }
 
-fn small_wrap() → Bool { same(wrap(Succ(max_word(2)), 9), 1) }
+fn small_wrap() → Bool { wrap(Succ(max_word(2)), 9) == 1 }
 
 fn dense_read() → Bool {
     observed(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty), MNode(Some(3), MEmpty, MEmpty))).get(2), 3)
 }
 
-fn cloned() → Bool { same(capacity(store_clone(key_clone()).clone(frees<Key>(4))), 4) }
+fn cloned() → Bool { capacity(store_clone(key_clone()).clone(frees<Key>(4))) == 4 }
 
-fn cardinality() → Bool { same(card(finite_option(finite_option(finite_bool()))), 4) }
+fn cardinality() → Bool { card(finite_option(finite_option(finite_bool()))) == 4 }
 
 fn finite_search() → Bool { present(finite_find(finite_bool(), λ (b: Bool) => b)) }
 
-fn finite_all() → Bool { all(finite_bool(), λ (b: Bool) => Bool::or(b, Bool::not(b))) }
+fn finite_all() → Bool { all(finite_bool(), λ (b: Bool) => b || ! b) }
 
-fn combined_card() → Bool { same(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9) }
-
-theorem true_equal(a, b: ℕ, e: same(a, b) = false, h: a = b): Empty {
-    conflict(same(a, b), e, J(λ (x: ℕ, q: a = x) => same(a, x), same_self(a), h))
-}
+fn combined_card() → Bool { card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))) == 9 }
 
 fn agreement() → Bool {
-    agree(finite_bool(), DecEq::of_bit(same, same_sound, true_equal), λ (b: Bool) => Bool::select(b, 1, 0), λ (b: Bool) => Bool::select(Bool::not(b), 0, 1))
+    agree(finite_bool(), Nat::dec_eq(), λ (b: Bool) => Bool::select(b, 1, 0), λ (b: Bool) => Bool::select(! b, 0, 1))
 }
 
-fn list_reverse() → Bool { same(rev_fast([1, 2]).head_or(0), 2) }
+fn list_reverse() → Bool { rev_fast([1, 2]).head_or(0) == 2 }
 
-fn duplicate_image() → Bool {
-    present(finite_collision(finite_bool(), DecEq::of_bit(same, same_sound, true_equal), λ (b: Bool) => 1))
-}
+fn duplicate_image() → Bool { present(finite_collision(finite_bool(), Nat::dec_eq(), λ (b: Bool) => 1)) }
 
-fn bit_count() → Bool { same(count_lt(BitSet::empty().insert(2).insert(4).remove(2), 6), 1) }
+fn bit_count() → Bool { count_lt(BitSet::empty().insert(2).insert(4).remove(2), 6) == 1 }
 
 fn vector_search() → Bool { SortedVec::of([4]).has(4) }
 
-fn ring_read() → Bool { same(RingBuffer::new(0, 2).push_back(7, small_zero(1)).at(0, small_zero(0)), 7) }
+fn ring_read() → Bool { RingBuffer::new(0, 2).push_back(7, small_zero(1)).at(0, small_zero(0)) == 7 }
 
 fn slot_reuse() → Bool {
-    same(SlotMap::empty<ℕ>().alloc(5).fst.remove(SlotKey::mk(0, 0)).alloc(6).snd.generation, 1)
+    SlotMap::empty<ℕ>().alloc(5).fst.remove(SlotKey::mk(0, 0)).alloc(6).snd.generation == 1
 }
 
 fn table_sample() → SwissTable {
     SwissTable::with_log_groups(0).set(2, 3, Inr<SwissTable::with_log_groups(0).Has(2), 1 < 8>(small_next(0, 7, small_zero(6))))
 }
 
-fn table_set() → Bool { same(table_sample().view(2).unwrap_or(0), 3) }
+fn table_set() → Bool { table_sample().view(2).unwrap_or(0) == 3 }
 
 fn table_delete() → Bool { table_sample().remove(2).has(2) }
 
-fn list_prefix_zip() → Bool { same(numbers().take(3).zip(numbers().drop(6)).len(), 2) }
+fn list_prefix_zip() → Bool { numbers().take(3).zip(numbers().drop(6)).len() == 2 }
 
 fn list_equal_roundtrip() → Bool {
     let xs := [1, 2, 3];
-    List::eq_bit_by(DecEq::of_bit(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
+    List::eq_bit_by(Nat::dec_eq(), xs, xs.take(1) ++ xs.drop(1))
 }
 
-fn packed_boundary() → Bool { same(position(64).block, 1) }
+fn packed_boundary() → Bool { position(64).block == 1 }
 
 fn table_scan_hit() → Bool {
     let s := [SwissEntry { key: 4, val: 1 }, SwissEntry { key: 5, val: 2 }];
     let w := CtrlWord::empty().set_byte(0, 2).set_byte(1, 2);
-    same(SwissTable::scan_group(s, 0, w, 2, 5, 8), 1)
+    SwissTable::scan_group(s, 0, w, 2, 5, 8) == 1
 }
 
-fn table_scan_miss() → Bool { same(SwissTable::scan_group([], 0, CtrlWord::empty(), 2, 5, 8), 8) }
+fn table_scan_miss() → Bool { SwissTable::scan_group([], 0, CtrlWord::empty(), 2, 5, 8) == 8 }
 
-fn table_walk() → Bool { same(Probe::triangular_group(4, 3, 3), 1) }
+fn table_walk() → Bool { Probe::triangular_group(4, 3, 3) == 1 }
 
 theorem single_group(g: ℕ, h: g < 1): 0 = g { by omega }
 
@@ -170,5 +153,5 @@ fn table_physical() → Bool {
     let p := single_probe();
     let r := SwissTable::probe_insert(0, p, c, s, 4, Refl());
     let w := SwissTable::commit_insert(0, p, c, s, r, 8, 4, 9);
-    Bool::and(same(w.code, 2), Bool::and(same(CtrlWord::byte_at(w.ctrl, 0, 0), 2), same(SwissTable::slot_at(w.slots, 0).val, 9)))
+    w.code == 2 && CtrlWord::byte_at(w.ctrl, 0, 0) == 2 && SwissTable::slot_at(w.slots, 0).val == 9
 }

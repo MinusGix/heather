@@ -31,18 +31,18 @@ namespace Native::Optimize {
         }
     }
 
-    theorem powers_grow(i, k: ℕ, h: i < k): pow(2, i) < pow(2, k) {
+    theorem powers_grow(i, k: ℕ, h: i < k): 2 ^ i < 2 ^ k {
         let twice := pow_two_succ_add(i);
         let more := pow_le_pow_r(2, Succ(i), k, le_succ_r(1, 1, le_refl(1)), h);
         let some := pow_two_pos(i);
         by omega
     }
 
-    theorem one_shifted(n, k: ℕ, h: k < n): BitVec::of_nat(1, n := n).shift_left(k).to_nat() = pow(2, k) {
+    theorem one_shifted(n, k: ℕ, h: k < n): BitVec::of_nat(1, n := n).shift_left(k).to_nat() = 2 ^ k {
         let one: BitVec::of_nat(1, n := n).to_nat() = 1 := BitVec::to_nat_of_nat(n, 1, powers_grow(0, n, { by omega }));
-        let times: std::data::bitvec::concat::doubled(BitVec::of_nat(1, n := n).to_nat(), k) = pow(2, k) :=
-            cong_fn(mul(pow(2, k)), one).trans(unit_product(pow(2, k)));
-        Eq::trans(BitVec::to_nat_shift_left(n, _, k, carry(λ (v: ℕ) => v < pow(2, n), _, _, times, powers_grow(k, n, h))), times)
+        let times: std::data::bitvec::concat::doubled(BitVec::of_nat(1, n := n).to_nat(), k) = 2 ^ k :=
+            cong_fn(λ v => (2 ^ k) * v, one).trans(unit_product(2 ^ k));
+        Eq::trans(BitVec::to_nat_shift_left(n, _, k, carry(λ (v: ℕ) => v < 2 ^ n, _, _, times, powers_grow(k, n, h))), times)
     }
 
     theorem div_shifted({ n: ℕ }, x: BitVec(n), k: ℕ, h: k < n): x.udiv(BitVec::shift_left(1, k)) = x.shift_right(k) {
@@ -54,13 +54,13 @@ namespace Native::Optimize {
     theorem low_bits(n, k: ℕ, h: k < n): BitVec::low_mask(k, n := n) = BitVec::of_nat(1, n := n).shift_left(k) - 1 {
         let m := BitVec::low_mask(k, n := n);
         let d := BitVec::of_nat(1, n := n).shift_left(k);
-        let power: d.to_nat() = pow(2, k) := one_shifted(n, k, h);
+        let power: d.to_nat() = 2 ^ k := one_shifted(n, k, h);
         let one: BitVec::of_nat(1, n := n).to_nat() = 1 := BitVec::to_nat_of_nat(n, 1, powers_grow(0, n, { by omega }));
         let some := pow_two_pos(k);
         let less := Word::sub_known(n, d, 1);
-        let value: (d - 1).to_nat() + 1 = pow(2, k) := { by omega };
-        let small: m.to_nat() < pow(2, k) :=
-            carry(λ (v: ℕ) => v < pow(2, k), _, _, Eq::trans(BitVec::to_nat_band_low_mask(n, k, m), cong_fn(λ (x: BitVec(n)) => x.to_nat(), BitVec::band_self(n, m))), mod_lt(m.to_nat(), pow(2, k), some));
+        let value: (d - 1).to_nat() + 1 = 2 ^ k := { by omega };
+        let small: m.to_nat() < 2 ^ k :=
+            carry(λ (v: ℕ) => v < 2 ^ k, _, _, Eq::trans(BitVec::to_nat_band_low_mask(n, k, m), cong_fn(λ (x: BitVec(n)) => x.to_nat(), BitVec::band_self(n, m))), mod_lt(m.to_nat(), 2 ^ k, some));
         let in_: (d - 1) & m = d - 1 := BitVec::band_low_mask_of_lt(n, k, d - 1, { by omega });
         let large: (d - 1).to_nat() <= m.to_nat() :=
             carry(λ (x: BitVec(n)) => x.to_nat() <= m.to_nat(), _, _, in_, Word::band_known(n, d - 1, m).right);
@@ -221,7 +221,7 @@ namespace Native::Optimize {
         h: k.to_nat() < bits(w),
         l: m.to_nat() < bits(w),
         whole: k + m = BitVec::of_nat(bits(w)),
-    ): m.to_nat() = sub(bits(w), k.to_nat()) {
+    ): m.to_nat() = bits(w) - k.to_nat() {
         match w {
             _ => by omega,
         }
@@ -318,7 +318,7 @@ namespace Native::Optimize {
     }
 
     // A word with one bit is one of these. The number of zeros below the bit is `k`.
-    theorem one_bit_value(n: ℕ, x: BitVec(n)): x.count_ones() = 1 → x.to_nat() = pow(2, x.trailing_zeros()) {
+    theorem one_bit_value(n: ℕ, x: BitVec(n)): x.count_ones() = 1 → x.to_nat() = 2 ^ x.trailing_zeros() {
         match x {
             BNil => λ h => { by omega },
             BCons(k, b, t) with (ih) => match b {
@@ -338,7 +338,7 @@ namespace Native::Optimize {
         }
     }
 
-    theorem power_below(k, n: ℕ, h: pow(2, k) < pow(2, n)): k < n {
+    theorem power_below(k, n: ℕ, h: 2 ^ k < 2 ^ n): k < n {
         match lt_or_ge(k, n) {
             Inl(p) => p,
             Inr(p) => {
@@ -355,11 +355,11 @@ namespace Native::Optimize {
     }
 
     theorem one_bit({ n: ℕ }, c: BitVec(n), pos: 0 < n, h: c.popcount() = 1): OneBit(n, c, c.ctz().to_nat()) {
-        let some: 1 < pow(2, n) := powers_grow(0, n, pos);
+        let some: 1 < 2 ^ n := powers_grow(0, n, pos);
         let one: BitVec::of_nat(1, n := n).to_nat() = 1 := BitVec::to_nat_of_nat(n, 1, some);
         let count := BitVec::popcount_to_nat(c).symm.trans(cong_fn(λ (x: BitVec(n)) => x.to_nat(), h).trans(one));
         let value := one_bit_value(n, c, count);
-        let low := power_below(_, n, carry(λ (v: ℕ) => v < pow(2, n), _, _, value, BitVec::to_nat_lt_pow(c)));
+        let low := power_below(_, n, carry(λ (v: ℕ) => v < 2 ^ n, _, _, value, BitVec::to_nat_lt_pow(c)));
         carry(λ (k: ℕ) => OneBit(n, c, k), _, _, BitVec::ctz_to_nat(c).symm, OneBit::mk(low, BitVec::to_nat_inj(_, _, Eq::trans(value, one_shifted(n, _, low)))))
     }
 }

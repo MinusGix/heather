@@ -54,7 +54,7 @@ fn Int::nat_abs(a: Int) → ℕ {
 
 fn Int::abs(a: Int) → Int { OfNat(a.nat_abs()) }
 
-fn Int::of_sign(b: Bool, n: ℕ) → Int { select(b, Int::neg_of_nat(n), OfNat(n)) }
+fn Int::of_sign(b: Bool, n: ℕ) → Int { Bool::select(b, Int::neg_of_nat(n), OfNat(n)) }
 
 fn Int::succ(a: Int) → Int {
     match a {

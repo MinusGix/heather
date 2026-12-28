@@ -88,7 +88,7 @@ namespace CpuModel {
 
     // The last leaf in the range of `leaf`. Leaves 0, 40000000H and 80000000H give the last basic,
     // hypervisor and extended leaf. SDM 1 21.1.3, APM 3 CPUID.
-    fn lastLeaf(c: CpuModel, leaf: ℕ) → ℕ { c.cpuid((leaf / pow(2, 30)) * pow(2, 30), 0).eax.to_nat() }
+    fn lastLeaf(c: CpuModel, leaf: ℕ) → ℕ { c.cpuid((leaf / 2 ^ 30) * 2 ^ 30, 0).eax.to_nat() }
 
     // Zero without AVX10. New instructions start at version 2, which may be hidden. SDM 1 16.2.
     fn avx10Version(c: CpuModel) → ℕ {

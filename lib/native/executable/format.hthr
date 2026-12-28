@@ -81,7 +81,7 @@ namespace Elf {
     fn page → ℕ { 4096 }
 
     // The first page that starts at or after `n`.
-    fn next_page(n: ℕ) → ℕ { div(n + 4095, page) }
+    fn next_page(n: ℕ) → ℕ { (n + 4095) / page }
 
     // 1 is "may be run", 2 is "may be written" and 4 "may be read".
     fn may_of(flags: ℕ) → Option<May> {
@@ -118,7 +118,7 @@ namespace Elf {
     // in a page they are. A page belongs to one segment. The lowest addresses are never given
     // to a program, and it ends below the upper half.
     fn well_placed(at_, address, size, end: ℕ) → Bool {
-        same(mod(at_, page), mod(address, page)) && leb(next_page(end), div(address, page)) && leb(65536, address) && leb(address + size + page, pow(2, 47))
+        same(at_ % page, address % page) && leb(next_page(end), address / page) && leb(65536, address) && leb(address + size + page, 2 ^ 47)
     }
 
     // `end` is where the segment before this one ends in memory.
@@ -214,7 +214,7 @@ namespace Elf {
 
     // How many bytes come before the segments: the header, and a row for the stack and for
     // each segment.
-    fn before_segments(count: ℕ) → ℕ { 64 + mul(Succ(count), 56) }
+    fn before_segments(count: ℕ) → ℕ { 64 + Succ(count) * 56 }
 
     fn table_of(ss: List<Stored>) → List<Row(segment_widths)> {
         [stack_row, ..segment_rows(ss)(before_segments(ss.len()))]
@@ -332,8 +332,8 @@ namespace Elf {
         map_eq(λ (k: ℕ) => Succ(k), _, _, segment_rows_count(ss)(_))
     }
 
-    theorem table_size(ss: List<Stored>): rows_bytes(segment_widths, table_of(ss)).len() = mul(Succ(ss.len()), 56) {
-        rows_size(segment_widths, table_of(ss)).trans(map_eq(λ (k: ℕ) => mul(k, 56), _, _, table_count(ss)))
+    theorem table_size(ss: List<Stored>): rows_bytes(segment_widths, table_of(ss)).len() = Succ(ss.len()) * 56 {
+        rows_size(segment_widths, table_of(ss)).trans(map_eq(λ (k: ℕ) => k * 56, _, _, table_count(ss)))
     }
 
     theorem table_there(ss: List<Stored>, fits: rows_fit(segment_widths, table_of(ss))):

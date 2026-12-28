@@ -5,7 +5,7 @@ import self::terms;
 fn abstract_local(t, x: Expr) → Expr {
     match x {
         Var(k) =>
-            walk(t, λ (l: LevelExpr) => l, λ (d: ℕ, i: ℕ) => Bool::select(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
+            walk(t, λ (l: LevelExpr) => l, λ (d: ℕ, i: ℕ) => (if i = plus(k, d) { Var(d) } else { shift_var(1, d, i) }), 0),
         _ => shift(t, 1, 0),
     }
 }

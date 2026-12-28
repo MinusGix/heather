@@ -96,7 +96,7 @@ namespace Elf {
 
     theorem first_of(k, n: ℕ): k <= k + n { by omega }
 
-    theorem sub_none(n, k: ℕ, h: n <= k): sub(n, k) = 0 { by omega }
+    theorem sub_none(n, k: ℕ, h: n <= k): n - k = 0 { by omega }
 
     theorem nth_word(xs: List<Bits(64)>): ∀ i < xs.len(), xs.get(i) = Some(Native::word_at(xs, i)) {
         match xs {
@@ -176,7 +176,7 @@ namespace Elf {
         }
     }
 
-    theorem none_past(m, k: ℕ, h: m <= k): sub(m, k) = 0 { by omega }
+    theorem none_past(m, k: ℕ, h: m <= k): m - k = 0 { by omega }
 
     theorem one_way_fits(m: ℕ, h: 0 + m <= 9): m <= 9 { by omega }
 
@@ -196,7 +196,7 @@ namespace Elf {
                         λ (b: Bool) (k: ℕ) => answer_places = Native::all_inside(n, regs(b) ++ Native::places_from(k)(15));
                     have few: Native::most_words([w]) <= 9 := one_way_fits(_, fits);
                     have yes: leb(Native::most_words([w]), 9) := leb_true(_, _, few);
-                    eq_subst_l(λ (b: Bool) => all(b, sub(Native::most_words([w]), regs(b).len())), yes, eq_subst_l(all(true), none_past(_, _, few), Refl()))
+                    eq_subst_l(λ (b: Bool) => all(b, Native::most_words([w]) - regs(b).len()), yes, eq_subst_l(all(true), none_past(_, _, few), Refl()))
                 },
                 [v, ..more] =>
                     eq_subst_l(λ (k: ℕ) => answer_places = [0, ..Native::all_inside(n, [2, 1, 3, 4, 5, 6, 7, 8].append(Native::places_from(k)(15)))], none_past(_, _, more_ways_fit(Native::most_words([w, v, ..more]), fits)), Refl()),
@@ -215,7 +215,7 @@ namespace Elf {
             [w, ..more] => match more {
                 [] => {
                     have few: Native::most_words([w]) <= 9 := one_way_fits(_, fits);
-                    eq_subst_l(λ (b: Bool) => sub(Native::most_words([w]), Native::way(b, answer_places, [2, 1, 3, 4, 5, 6, 7, 8]).len()) = 0, leb_true(_, _, few), none_past(_, _, few))
+                    eq_subst_l(λ (b: Bool) => Native::most_words([w]) - Native::way(b, answer_places, [2, 1, 3, 4, 5, 6, 7, 8]).len() = 0, leb_true(_, _, few), none_past(_, _, few))
                 },
                 [v, ..more] => none_past(_, _, more_ways_fit(Native::most_words([w, v, ..more]), fits)),
             },
@@ -238,11 +238,11 @@ namespace Elf {
         low: Linear,
         top: x.gpr.rsp = low.add(BitVec::of_nat(8 * (under + slots))),
         writes: own.Writes(Range::mk(low, 8 * (under + slots))),
-        small: 8 * (under + slots) < pow(2, 31),
+        small: 8 * (under + slots) < 2 ^ 31,
     }
 
     struct ConstTables(own: Rights, tables: List<u8>, base, low: Linear, words: ℕ, x: View) {
-        few: tables.len() < pow(2, 64),
+        few: tables.len() < 2 ^ 64,
         there: ∀ i < tables.len(), x.mem(Native::constant_at(base, i)) = Native::word_at(tables, i),
         reads: own.Reads(Range::mk(base, tables.len())),
         fixed: (a: Linear) → Range::mk(base, tables.len()).Has(a) → own.writes(a) → Empty,
@@ -250,7 +250,7 @@ namespace Elf {
     }
 
     struct DataBuffers(own: Rights, buffers: List<u8>, low: Linear, words: ℕ, x: View) {
-        few: kept_size + buffers.len() < pow(2, 64),
+        few: kept_size + buffers.len() < 2 ^ 64,
         there: ∀ i < buffers.len(), x.mem(Native::constant_at(buffers_at, i)) = Native::word_at(buffers, i),
         reads: own.Reads(Range::mk(home, kept_size + buffers.len())),
         writes: own.Writes(Range::mk(home, kept_size + buffers.len())),
@@ -289,7 +289,7 @@ namespace Elf {
         h: Ready(own, tables, base, buffers, under, slots, x),
     ) → Native::Frame(own) {
         have all: under + slots = under + slots + 0 := at_start(_);
-        Native::Frame::mk(h.stack.sound, h.stack.offers, h.stack.low, under + slots, x.gpr.rsp, h.stack.top, 0, eq_subst_r(λ (n: ℕ) => own.Writes(Range::mk(h.stack.low, 8 * n)), all, h.stack.writes), eq_subst_r(λ (n: ℕ) => 8 * n < pow(2, 31), all, h.stack.small), x.kept, false, x.flags.df)
+        Native::Frame::mk(h.stack.sound, h.stack.offers, h.stack.low, under + slots, x.gpr.rsp, h.stack.top, 0, eq_subst_r(λ (n: ℕ) => own.Writes(Range::mk(h.stack.low, 8 * n)), all, h.stack.writes), eq_subst_r(λ (n: ℕ) => 8 * n < 2 ^ 31, all, h.stack.small), x.kept, false, x.flags.df)
     }
 
     theorem same_stack(
@@ -448,10 +448,10 @@ namespace Elf {
 
     theorem wraps(d: Bits(64), h: blt(d.to_nat(), 72)): ble(18446744073709551544, (d - 72).to_nat()) { by bv_decide }
 
-    theorem not_both(m, n: ℕ, h: 18446744073709551544 <= m, g: m < n, k: 72 + n < pow(2, 64)): Empty { by omega }
+    theorem not_both(m, n: ℕ, h: 18446744073709551544 <= m, g: m < n, k: 72 + n < 2 ^ 64): Empty { by omega }
 
     // The room for the registers comes before the buffers.
-    theorem buffers_later(buffers: List<u8>, few: kept_size + buffers.len() < pow(2, 64)):
+    theorem buffers_later(buffers: List<u8>, few: kept_size + buffers.len() < 2 ^ 64):
         Range::mk(home, kept_size).Apart(Range::mk(buffers_at, buffers.len()))
     {
         λ a x y => {
@@ -510,7 +510,7 @@ namespace Elf {
             have mem: ((a: Linear) → (Native::frame_range(h.inner()).Has(a) → Empty) → y.mem(a) = m(a)) :=
                 λ a out => g_.fst.mem(a, λ bad => out(eq_subst_l(λ (r: Range) => r.Has(a), same_stack(h), bad))).trans(map_eq(λ (s: Native::Mach) => s.mem.bytes(a), _, _, ends));
             have words: y.mem.words(home, 0, 9) = ws :=
-                words_agree(m, y.mem, home, kept_size, λ a in_ => mem(a, λ bad => h.data.out(a, bad, in_data(a, in_))), 9)(0, le_refl(kept_size)).trans(Bytewise::words_stored(w.mem, home, 0, ws, le_of_leb(kept_size, pow(2, 64), Refl())));
+                words_agree(m, y.mem, home, kept_size, λ a in_ => mem(a, λ bad => h.data.out(a, bad, in_data(a, in_))), 9)(0, le_refl(kept_size)).trans(Bytewise::words_stored(w.mem, home, 0, ws, le_of_leb(kept_size, 2 ^ 64, Refl())));
             have apart: ((q: ℕ) → Range::mk(home, kept_size).Apart(B.at_(q))) := λ q => match q {
                 0 => λ a in_ bad => h.tables_.fixed(a, first(a, bad), h.data.writes(a, in_data(a, in_))),
                 i + 1 => λ a in_ bad => buffers_later(buffers, h.data.few, a, in_, later(i, a, bad)),

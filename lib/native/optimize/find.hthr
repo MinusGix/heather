@@ -250,11 +250,11 @@ namespace Native::Optimize {
     fn key_from(ns: List<ℕ>) → ℕ {
         match ns {
             [] => 0,
-            [n, .._] with (ih) => n + mul(31, ih),
+            [n, .._] with (ih) => n + 31 * ih,
         }
     }
 
-    fn key_of(o: Op, ns: List<ℕ>) → ℕ { mul(7919, key_from(ns)) + op_number(o) }
+    fn key_of(o: Op, ns: List<ℕ>) → ℕ { 7919 * key_from(ns) + op_number(o) }
 
     namespace Graph {
         fn has(p: Property, G: Graph(p), n: ℕ, f: Node) → Bool {

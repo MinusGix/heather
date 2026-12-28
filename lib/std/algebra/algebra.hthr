@@ -121,9 +121,13 @@ fn CommMonoid::of_eq<A: Exact>(
     }
 }
 
-inst fn add_comm_monoid() → CommMonoid<ℕ>(add) { CommMonoid::of_eq(add, 0, add_assoc, add_left_zero, add_comm) }
+inst fn add_comm_monoid() → CommMonoid<ℕ>(λ (a, b: ℕ) => a + b) {
+    CommMonoid::of_eq(λ (a, b: ℕ) => a + b, 0, add_assoc, add_left_zero, add_comm)
+}
 
-inst fn mul_comm_monoid() → CommMonoid<ℕ>(mul) { CommMonoid::of_eq(mul, 1, mul_assoc, mul_left_one, mul_comm) }
+inst fn mul_comm_monoid() → CommMonoid<ℕ>(λ (a, b: ℕ) => a * b) {
+    CommMonoid::of_eq(λ (a, b: ℕ) => a * b, 1, mul_assoc, mul_left_one, mul_comm)
+}
 
 inst fn append_monoid<A: Setoid>() → Monoid<List<A>>(List::append<A>) {
     Monoid {

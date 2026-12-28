@@ -98,7 +98,7 @@ namespace MemchrAvx {
         by bv_decide
     }
 
-    theorem le_of_not_below(a, b: ℕ, h: blt(a, b) = false): Le(b, a) {
+    theorem le_of_not_below(a, b: ℕ, h: blt(a, b) = false): b <= a {
         match lt_or_ge(a, b) {
             Inl(g) => false_elim(impossible_ft(Eq::trans(h, leb_true(Succ(a), b, g)))),
             Inr(g) => g,
@@ -116,18 +116,18 @@ namespace MemchrAvx {
 
     theorem both_are({ a, b, c, d: Byte }, h: a = b, k: c = d): beq(a, c) = beq(b, d) { by rw(h, k) }
 
-    theorem below64(q: ℕ, h: Lt(q, 32)): Lt(q, 64) { by omega }
+    theorem below64(q: ℕ, h: q < 32): q < 64 { by omega }
 
     // The first loop goes on while there are 32 bytes left.
     theorem room'(i, x, d, y: ℕ, at: y = i, sum: d + y = x, big: 32 <= d): i + 32 <= x { by omega }
 
     theorem room(
         i: ℕ, x: Bits(64),
-        h: Le(i, x.to_nat()),
+        h: i <= x.to_nat(),
         more: blt(Bits::toNat(x - bv(i, 64)), 32) = false,
-    ): Le(i + 32, x.to_nat()) {
+    ): i + 32 <= x.to_nat() {
         have at: Bits::toNat(bv(i, 64)) = i := Bits::small(i, x, h);
-        have big: Le(32, Bits::toNat(x - bv(i, 64))) := le_of_not_below(_, _, more);
+        have big: 32 <= Bits::toNat(x - bv(i, 64)) := le_of_not_below(_, _, more);
         match Word::sub_known(64, x, bv(i, 64)) {
             Inl(fine) => room'(i, _, _, _, at, fine.right, big),
             Inr(over) => false_elim(over_none(i, _, _, at, over.left, h)),
@@ -153,11 +153,9 @@ namespace MemchrAvx {
     theorem right_near(i, q, j, t: ℕ, at: i + q = j, h: j < i + t): q < t { by omega }
 
     // The place that TZCNT found, added to RAX.
-    theorem found_at(i, t: ℕ, h: Lt(t, 32), p: Bits(64)):
-        bv(i, 64) + Bits::zext(64, bv(t, 32)) + p = p + bv(i + t, 64)
-    {
+    theorem found_at(i, t: ℕ, h: t < 32, p: Bits(64)): bv(i, 64) + Bits::zext(64, bv(t, 32)) + p = p + bv(i + t, 64) {
         have same: Bits::zext(64, bv(t, 32)) = bv(t, 64) :=
-            map_eq(λ (k: ℕ) => bv(k, 64), _, _, BitVec::to_nat_of_nat(32, t, le_trans(_, _, _, h, le_of_leb(32, pow(2, 32), Refl()))));
+            map_eq(λ (k: ℕ) => bv(k, 64), _, _, BitVec::to_nat_of_nat(32, t, le_trans(_, _, _, h, le_of_leb(32, 2 ^ 32, Refl()))));
         map_eq(λ (x: Bits(64)) => bv(i, 64) + x + p, _, _, same).trans(map_eq(λ (x: Bits(64)) => x + p, _, _, BitVec::of_nat_add(64, i, t).symm).trans(BitVec::add_comm(bv(i + t, 64), p)))
     }
 
@@ -168,7 +166,7 @@ namespace MemchrAvx {
         Made::by (λ (x: Words([8])) => Shuffle::replicate(256, x.fst), (Bits::zext(8, Made::by (λ (x: Words([32])) => Bits::zext(128, x.fst), (Act::low(Size::b32, v.gpr.rsi), ()))), ()))
     }
 
-    theorem copies_are(v: View, q: ℕ, h: Lt(q, 32)): copies(v).lane(8, q) = Memchr::byte(v) {
+    theorem copies_are(v: View, q: ℕ, h: q < 32): copies(v).lane(8, q) = Memchr::byte(v) {
         let low := Act::low(Size::b32, v.gpr.rsi);
         let moved := Made::by (λ (x: Words([32])) => Bits::zext(128, x.fst), (low, ()));
         have wide: copies(v).lane(8, q) = Bits::zext(8, moved) :=
@@ -190,7 +188,7 @@ namespace MemchrAvx {
     }
 
     // Bit `q` says whether byte `q` of the block is the one that is sought.
-    theorem mask_is(v: View, i: ℕ, old: Bits(256), q: ℕ, h: Lt(q, 32)):
+    theorem mask_is(v: View, i: ℕ, old: Bits(256), q: ℕ, h: q < 32):
         mask(v, i, old).bit(q) = beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64)))
     {
         have lanes: marks(v, i, old) = Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i)) :=
@@ -204,7 +202,7 @@ namespace MemchrAvx {
         map_eq(λ (x: Bits(64)) => x.bit(q), _, _, made).trans(Packed::equal_lanes(w := 8, Packed::filled_top(Size::b8), copies(v), block(v, i), q, below64(q, h), h).trans(both_are(copies_are(v, q, h), there)))
     }
 
-    theorem low_mask_is(v: View, i: ℕ, old: Bits(256), q: ℕ, h: Lt(q, 32)):
+    theorem low_mask_is(v: View, i: ℕ, old: Bits(256), q: ℕ, h: q < 32):
         Bits::zext(32, mask(v, i, old)).bit(q) = beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64)))
     {
         Bits::zext_bit(32, mask(v, i, old), q, h).trans(mask_is(v, i, old, q, h))
@@ -234,7 +232,7 @@ namespace MemchrAvx {
         i: ℕ,
         mess: Mess,
         left: i + k = v.gpr.rdx.to_nat(),
-        none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
+        none: (j: ℕ) → (j < i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
         at: w = head(v, base, place, bv(i, 64), mess),
         up: mess.flags.df = false,
     }
@@ -248,16 +246,16 @@ namespace MemchrAvx {
     // Every byte of the block before place `t` is another one.
     theorem none_before(
         v: View, i, t: ℕ, old: Bits(256),
-        h: Le(t, 32),
-        none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
-        clear: (q: ℕ) → Lt(q, t) → Bits::zext(32, mask(v, i, old)).bit(q) = false,
-    ): (j: ℕ) → Lt(j, i + t) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty {
+        h: t <= 32,
+        none: (j: ℕ) → (j < i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
+        clear: (q: ℕ) → (q < t) → Bits::zext(32, mask(v, i, old)).bit(q) = false,
+    ): (j: ℕ) → (j < i + t) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty {
         λ j below e => match lt_or_ge(j, i) {
             Inl(before) => none(j, before, e),
             Inr(past) => {
                 let q := j - i;
                 have at: i + q = j := split_at(i, j, past);
-                have near: Lt(q, t) := right_near(i, q, j, t, at, below);
+                have near: q < t := right_near(i, q, j, t, at, below);
                 have bit: beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) = false :=
                     Eq::trans(low_mask_is(v, i, old, q, le_trans(_, _, _, near, h)), clear(q, near));
                 impossible_ft(Eq::trans(bit, eq_subst_r(λ (j: ℕ) => beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(j, 64))), at.symm, eq_subst_r(λ (x: Byte) => beq(Memchr::byte(v), x), e, Bits::same_reflexive(Memchr::byte(v))))))
@@ -273,7 +271,7 @@ namespace MemchrAvx {
         k, i: ℕ, s: Mess,
         up: s.flags.df = false,
         left: i + k = v.gpr.rdx.to_nat(),
-        none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
+        none: (j: ℕ) → (j < i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
     ):
         Eventually(own.using(features), Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), head(v, base, 11, bv(i, 64), s))
     {
@@ -281,9 +279,9 @@ namespace MemchrAvx {
         let p' := v.gpr.rdi;
         let old := s.ymm1.bits();
         let found := Bits::zext(32, mask(v, i, old));
-        have within: Le(i, n) := turns_done(i, k, n, left);
+        have within: i <= n := turns_done(i, k, n, left);
         Program::run(own := own.using(features), base := base, lines := code, p, [11, 58], Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), 11, head(v, base, 11, bv(i, 64), s), Refl(), λ us => (λ _ => Eventually::Around::left(Ended::few(k, Scanned(i = i, mess = _, left = left, none = none, at = Refl(), up = Eq::trans(Refl(), up)))), λ more => {
-            have fits: Le(i + 32, n) :=
+            have fits: i + 32 <= n :=
                 room(i, v.gpr.rdx, within, Compare::below64(v.gpr.rdx - bv(i, 64), bv(32, 64)).symm.trans(more));
             (Rights::reading(p' + bv(i, 64), 32, λ a at => g.buffer(a, Range::part(p', n, i, 32, fits, a, at))), (
                 λ hit => {
@@ -295,7 +293,7 @@ namespace MemchrAvx {
                     (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
                 },
                 λ miss => {
-                    have clear: (q: ℕ) → Lt(q, 32) → found.bit(q) = false :=
+                    have clear: (q: ℕ) → (q < 32) → found.bit(q) = false :=
                         λ q _ => Bits::test_none(found, not_false(miss), q);
                     Eventually::Around::turned((k - 32), down32(i, k, n, left, fits), Scanned(i = i + 32, mess = _, left = kept32(i, k, n, left, fits), none = none_before(v, i, 32, old, le_refl(32), none, clear), at = head_at(v, base, BitVec::of_nat_add(64, i, 32).symm), up = Eq::trans(Refl(), up)))
                 },
@@ -312,7 +310,7 @@ namespace MemchrAvx {
         k, i: ℕ, s: Mess,
         up: s.flags.df = false,
         left: i + k = v.gpr.rdx.to_nat(),
-        none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
+        none: (j: ℕ) → (j < i) → v.mem(v.gpr.rdi + bv(j, 64)) = Memchr::byte(v) → Empty,
     ):
         Eventually(own.using(features), Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), head(v, base, 58, bv(i, 64), s))
     {
@@ -320,14 +318,14 @@ namespace MemchrAvx {
         let n := v.gpr.rdx.to_nat();
         let p' := v.gpr.rdi;
         let here := p' + bv(i, 64);
-        have within: Le(i, n) := turns_done(i, k, n, left);
+        have within: i <= n := turns_done(i, k, n, left);
         Program::run(own := own.using(features), base := base, lines := code, p, [58], Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), 58, head(v, base, 58, bv(i, 64), s), Refl(), λ us => (
             λ end => {
                 have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::absent(eq_subst_r(λ (n: ℕ) => (j: ℕ) → Lt(j, n) → m(p' + bv(j, 64)) = Memchr::byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::absent(eq_subst_r(λ (n: ℕ) => (j: ℕ) → (j < n) → m(p' + bv(j, 64)) = Memchr::byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
             },
             λ more => {
-                have some: Lt(i, n) :=
+                have some: i < n :=
                     turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rdx))));
                 (Rights::reading(here, 1, λ a at => g.buffer(a, Range::byte(p', n, i, some, a, at))), (
                     λ hit => {
@@ -336,7 +334,7 @@ namespace MemchrAvx {
                         (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::found(i, some, same, none, BitVec::add_comm(bv(i, 64), p'))))))
                     },
                     λ miss => {
-                        have none': (j: ℕ) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) = Memchr::byte(v) → Empty :=
+                        have none': (j: ℕ) → (j < Succ(i)) → m(p' + bv(j, 64)) = Memchr::byte(v) → Empty :=
                             λ j below e => none(j, last_or_before(j, i, below, λ at => Compare::unequal(m.word(8, 1, here), Memchr::byte(v), miss, Bytewise::one_byte(m, here).trans(Eq::trans(map_eq(λ (j: ℕ) => m(p' + bv(j, 64)), _, _, at), e)))), e);
                         Eventually::Around::turned(k - 1, turn_down(i, k, n, left, some), Scanned(i = Succ(i), mess = _, left = turn_kept(i, k, n, left, some), none = none', at = head_at(v, base, Bits::count_up(i)), up = Eq::trans(Refl(), up)))
                     },

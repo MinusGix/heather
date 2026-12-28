@@ -222,8 +222,8 @@ namespace UnionFind {
             Bool::and(s.inside(a), s.inside(b)),
             λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
             λ yes h => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(_, _, yes).left);
-                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(_, _, yes).right);
+                let in_a := leb_reflects(Succ(a), s.n).left(Bool::and_true_split(_, _, yes).left);
+                let in_b := leb_reflects(Succ(b), s.n).left(Bool::and_true_split(_, _, yes).right);
                 let first := compress_keeps(forest, in_a);
                 let second := compress_keeps(first, in_b);
                 let stays := compress_top(first, in_b);

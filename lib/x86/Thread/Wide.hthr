@@ -266,10 +266,10 @@ namespace Cuts {
 
     theorem join_some<A>(
         alone: Bool, k: ℕ, x: A, u: List<ℕ × List<A>>,
-        h: (g: ℕ × List<A>) → Member<_>(g, u) → Lt(0, g.snd.length()),
+        h: (g: ℕ × List<A>) → Member<_>(g, u) → 0 < g.snd.length(),
         g: ℕ × List<A>,
         i: Member<_>(g, Physical::join(alone, k, x, u)),
-    ): Lt(0, g.snd.length()) {
+    ): 0 < g.snd.length() {
         match u {
             [] => match Member::cases(i) {
                 Inl(e) => { rw(e); zero_below(0) },
@@ -292,7 +292,7 @@ namespace Cuts {
     theorem groups_some<A>(
         starts: ℕ → Bool, k: ℕ, xs: List<A>, g: ℕ × List<A>,
         i: Member<_>(g, Physical::groups(starts, k, xs)),
-    ): Lt(0, g.snd.length()) {
+    ): 0 < g.snd.length() {
         match xs {
             [] => Member::none(i),
             [x, ..rest] =>
@@ -321,8 +321,8 @@ namespace Allows {
     // The part from byte `k` on.
     theorem part(
         { own: Rights }, { kind: AccessKind }, { la: Linear }, { n: ℕ }, k, len: ℕ,
-        some: Lt(0, len),
-        inside: Le(k + len, n),
+        some: 0 < len,
+        inside: k + len <= n,
         h: Allows(own, kind, la, n),
     ): Allows(own, kind, la + bv(k, 64), len) {
         have to: (la + bv(k, 64)).to_nat() = la.to_nat() + k :=
@@ -361,7 +361,7 @@ namespace Search {
 namespace Prog {
     theorem names_whole(
         { own: Rights }, { f: Frames }, kind: AccessKind, la: Linear, n: ℕ,
-        some: Lt(0, n), wide: Le(n, 4096),
+        some: 0 < n, wide: n <= 4096,
         may: Allows(own, kind, la, n),
     ):
         Names(own, f, Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => pure(Piece(offset = 0, loc = l))), Piece(offset = 0, loc = List::map(la.span(n), f.place())))
@@ -375,15 +375,15 @@ namespace Prog {
 
     theorem names_group(
         { own: Rights }, { f: Frames }, kind: AccessKind, la: Linear, n: ℕ,
-        wide: Le(n, 4096),
+        wide: n <= 4096,
         may: Allows(own, kind, la, n),
         g: ℕ × List<ℕ>,
-        some: Lt(0, g.snd.length()),
+        some: 0 < g.snd.length(),
         s: Slice(f.place(), la, n, grouped(f, la, g)),
     ): Names(own, f, Physical::locateGroup(Access::ofUser(kind), la, g), grouped(f, la, g)) {
         let len := g.snd.length();
         have size: grouped(f, la, g).loc.length() = len := List::length_map(λ (i: ℕ) => f.place(la + bv(i, 64)), g.snd);
-        have fits: Le(g.fst + len, n) := { rw(-size); s.fits };
+        have fits: g.fst + len <= n := { rw(-size); s.fits };
         have at: List::map(Linear::span(la + bv(g.fst, 64), len), f.place()) = grouped(f, la, g).loc :=
             s.loc.trans(by rw(size));
         looks_then(own := own, place := f.place(), see := Seen::none, λ (l: Loc) => pure(Piece(offset = g.fst, loc = l)), Physical::locate(la + bv(g.fst, 64), len, Access::ofUser(kind)), looks_locate(own := own, f := f, see := Seen::none, kind, la + bv(g.fst, 64), len, some, part_small(g.fst, len, n, _, fits, wide), Allows::part(g.fst, len, some, fits, may)), λ l e => by rw(e, at))
@@ -393,7 +393,7 @@ namespace Prog {
     theorem looks_linearPieces(
         { own: Rights }, { f: Frames }, cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, kind: AccessKind,
         la: Linear, n: ℕ,
-        some: Lt(0, n), wide: Le(n, 4096),
+        some: 0 < n, wide: n <= 4096,
         may: Allows(own, kind, la, n),
     ):
         Looks(own, f.place(), Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), Physical::linearPieces(cpu, atomicity, isStore, d, Access::ofUser(kind), la, n))
@@ -484,7 +484,7 @@ namespace Prog {
     theorem looks_loadPieces(
         { own: Rights }, { f: Frames }, { see: Seen }, w, n: ℕ, la: Linear,
         whole: w = 8 * n,
-        may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
+        may: (j: ℕ) → (j < n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
         ts: List<Prog<Piece>>,
         h: Search(own, f, la, n, ts),
     ):
@@ -516,9 +516,9 @@ namespace Prog {
     theorem looks_loadLinear(
         { own: Rights }, { f: Frames }, { see: Seen }, cpu: CpuModel, atomicity: Atomicity, kind: AccessKind,
         la: Linear, w: ℕ,
-        whole: w = 8 * (w / 8), some: Lt(0, w / 8), wide: Le(w / 8, 4096),
+        whole: w = 8 * (w / 8), some: 0 < w / 8, wide: w / 8 <= 4096,
         allows: Allows(own, kind, la, w / 8),
-        may: (j: ℕ) → Lt(j, w / 8) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
+        may: (j: ℕ) → (j < w / 8) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
     ):
         Looks(own, f.place(), see, PageFault(own), λ x => x = see.mem.word(w, w / 8, la), Physical::loadLinear(cpu, atomicity, Access::ofUser(kind), la, w))
     {
@@ -531,23 +531,23 @@ namespace Prog {
     // ## The store
 
     // Each of the `n` bytes at `la` is written.
-    fn Written(la: Linear, n: ℕ, wrote: List<Linear>) → Sort { (j: ℕ) → Lt(j, n) → Member<_>(la + bv(j, 64), wrote) }
+    fn Written(la: Linear, n: ℕ, wrote: List<Linear>) → Sort { (j: ℕ) → (j < n) → Member<_>(la + bv(j, 64), wrote) }
 
     // Each byte of a piece is written.
     fn Placed(la: Linear, p: Piece, wrote: List<Linear>) → Sort {
-        (d: ℕ) → Lt(d, p.loc.length()) → Member<_>(la + bv(p.offset + d, 64), wrote)
+        (d: ℕ) → (d < p.loc.length()) → Member<_>(la + bv(p.offset + d, 64), wrote)
     }
 
     // The wanted memory has the bytes of `v` at `la`.
     fn Wants({ w: ℕ }, want: Bytewise, la: Linear, n: ℕ, v: Bits(w)) → Sort {
-        (j: ℕ) → Lt(j, n) → want(la + bv(j, 64)) = v.lane(8, j)
+        (j: ℕ) → (j < n) → want(la + bv(j, 64)) = v.lane(8, j)
     }
 
     theorem fills_storePiece(
         { own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { w: ℕ },
         kind: StoreKind, la: Linear, n: ℕ, v: Bits(w),
         wants: Wants(want, la, n, v),
-        may: (j: ℕ) → Lt(j, n) → own.writes(la + bv(j, 64)),
+        may: (j: ℕ) → (j < n) → own.writes(la + bv(j, 64)),
         p: Piece,
         s: Slice(place, la, n, p),
         wrote: List<Linear>,
@@ -574,7 +574,7 @@ namespace Prog {
         { own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, { w: ℕ }, kind: StoreKind, la: Linear, n: ℕ,
         v: Bits(w),
         wants: Wants(want, la, n, v),
-        may: (j: ℕ) → Lt(j, n) → own.writes(la + bv(j, 64)),
+        may: (j: ℕ) → (j < n) → own.writes(la + bv(j, 64)),
         ts: List<Prog<Piece>>,
         h: Search(own, f, la, n, ts),
         wrote: List<Linear>,
@@ -612,7 +612,7 @@ namespace Prog {
     theorem fills_storeLinear(
         { own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, cpu: CpuModel, atomicity: Atomicity,
         kind: StoreKind, la: Linear, { w: ℕ }, v: Bits(w),
-        some: Lt(0, w / 8), wide: Le(w / 8, 4096),
+        some: 0 < w / 8, wide: w / 8 <= 4096,
         allows: Allows(own, AccessKind::write, la, w / 8),
         wants: Wants(want, la, w / 8, v),
         wrote: List<Linear>,
@@ -629,7 +629,7 @@ namespace Prog {
     // The memory after the whole store is wanted.
     theorem wants_write(
         { w: ℕ }, m: Bytewise, la: Linear, n: ℕ, v: Bits(w),
-        small: Le(n, pow(2, 64)),
+        small: n <= 2 ^ 64,
     ): Wants(m.write(n, la, v), la, n, v) {
         λ j l => Bytewise::write_in(m, n, la, v, j, l, small)
     }

@@ -194,7 +194,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
             t.slots.ends((h.to_nat() - 1, k), i.to_nat(), λ goes => {
                 have low: i < n := eq_subst_l(λ (m: ℕ) => i.to_nat() < m, r.same_size(t, same), goes.left);
                 have ⟨on, off⟩ := Condition::second_fails(b, then, stop, says(low));
-                clash(Eq::trans(is(on, low).trans(off), r.same_before(t, same, i, h, k, low, home).trans(goes.right)))
+                impossible_ft(Eq::trans(is(on, low).trans(off), r.same_before(t, same, i, h, k, low, home).trans(goes.right)))
             }),
             so_far,
         )

@@ -119,8 +119,8 @@ record Back(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(S
 record Away(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, x: ℕ, j: Home(n)) {
     enters: EntersKernel(j.processor, run.label(x)),
     until: ℕ,
-    later: Lt(x, until),
-    none: (w: ℕ) → Lt(x, w) → Lt(w, until) → calm.runs(w) = None,
+    later: x < until,
+    none: (w: ℕ) → (x < w) → (w < until) → calm.runs(w) = None,
     back: Back(_, isa, cfg, own, run, calm, V, until),
 }
 

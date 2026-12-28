@@ -77,9 +77,9 @@ namespace Native {
     // return address is the routine's own, and the arguments that are on the stack come
     // after that. The guard reads them there, and gives all of these words back.
     fn looking(words: ℕ, ways: Ways) → Convention {
-        let over := way(leb(words, 6), 0, sub(words, 5));
+        let over := way(leb(words, 6), 0, words - 5);
         Convention::mk(
-            [4, 3, 2, 1, 5, 6].append(places_from(sub(words, 6))(16)),
+            [4, 3, 2, 1, 5, 6].append(places_from(words - 6)(16)),
             match ways {
                 [_] => [0, 7, 8],
                 _ => [7, 8],
@@ -100,7 +100,7 @@ namespace Native {
     // The places for the routine's own `n` slots are free. The return address and what the
     // caller has above it are slots 0 to `k`, and they have to stay.
     fn unopened({ own: Rights }, f: Frame(own), n, k: ℕ, size: f.slots = n + k) → Frame(own) {
-        Frame::mk(f.sound, f.offers, f.low, f.under + n, slot_at(f, n), map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * n)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * n).trans(map_eq(λ (k: ℕ) => f.low.add(BitVec::of_nat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ (k: ℕ) => own.Writes(Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ (k: ℕ) => 8 * k < pow(2, 31), same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks, f.down)
+        Frame::mk(f.sound, f.offers, f.low, f.under + n, slot_at(f, n), map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * n)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * n).trans(map_eq(λ (k: ℕ) => f.low.add(BitVec::of_nat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ (k: ℕ) => own.Writes(Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ (k: ℕ) => 8 * k < 2 ^ 31, same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks, f.down)
     }
 
     theorem unopened_range(
@@ -195,8 +195,8 @@ namespace Native {
     theorem next_place(n, j: ℕ): Succ(n) + j = n + Succ(j) { by omega }
 
     // Where a slot that the caller has is among all slots.
-    theorem seen_place(n, p: ℕ, big: 15 <= p): seen_inside(n, p) = 15 + (n + Succ(sub(p, 15))) {
-        way_true(_, _, _, leb_true(_, _, big)).trans(map_eq(λ (p: ℕ) => p + Succ(n), _, _, slot_again(p, big).symm).trans(seen_slot(n, sub(p, 15)).trans(map_eq(λ (i: ℕ) => 15 + i, _, _, next_place(n, sub(p, 15))))))
+    theorem seen_place(n, p: ℕ, big: 15 <= p): seen_inside(n, p) = 15 + (n + Succ(p - 15)) {
+        way_true(_, _, _, leb_true(_, _, big)).trans(map_eq(λ (p: ℕ) => p + Succ(n), _, _, slot_again(p, big).symm).trans(seen_slot(n, p - 15).trans(map_eq(λ (i: ℕ) => 15 + i, _, _, next_place(n, p - 15)))))
     }
 
     theorem no_places(j: ℕ): j = 0 + j { by omega }
@@ -218,7 +218,7 @@ namespace Native {
         match bool_dec(leb(15, p)) {
             Inl(q) => {
                 let big := le_of_leb(_, _, q);
-                let j := Succ(sub(p, 15));
+                let j := Succ(p - 15);
                 have small: j < k := seen_below(_, j, k, seen_place(0, p, big), few);
                 have there: entered(F, regs, bare(m)).at(15 + j) = entered(f, regs, bare(m)).at(15 + (n + j)) :=
                     Eq::trans(entered_slot(F, regs, bare(m), j, small), Eq::trans(map_eq(m.word(64, 8), _, _, unopened_slot(f, n, k, size, j)), entered_slot(f, regs, bare(m), n + j, slot_after(n, j, k, f.slots, size, small))));
@@ -564,7 +564,7 @@ namespace Native {
         Arrived::mk(h.at_, h.now.sp, h.now.row, h.now.regs, h.now.kept, arr.to_low, same_.trans(arr.back), λ i small => asked_mem(f, n, Succ(k), size, h, _, λ bad => A.reads(0).snd(_, bad, in_stock(A, _, Range::at(home_of(A), _, i, small)))).trans(arr.stocked(i, small)), h.now.up)
     }
 
-    theorem argument_slot(p, k: ℕ, h: p < 15 + k, e: 15 <= p): sub(p, 15) < k { by omega }
+    theorem argument_slot(p, k: ℕ, h: p < 15 + k, e: 15 <= p): p - 15 < k { by omega }
 
     // A place for an argument has the same word as before.
     theorem same_arg(
@@ -577,7 +577,7 @@ namespace Native {
     ): entered(f, t.at, bare(w.mem)).at(seen_inside(n, p)) = entered(f, regs, bare(x.mem)).at(seen_inside(n, p)) {
         match bool_dec(leb(15, p)) {
             Inl(q) => {
-                let j := sub(p, 15);
+                let j := p - 15;
                 have big: 15 <= p := le_of_leb(_, _, q);
                 let place := seen_place(n, p, big);
                 eq_subst_l(λ (q: ℕ) => entered(f, t.at, bare(w.mem)).at(q) = entered(f, regs, bare(x.mem)).at(q), place, entered_slot(f, t.at, bare(w.mem), n + Succ(j), slot_after(n, Succ(j), Succ(k), f.slots, size, up_below(j, k, argument_slot(p, k, small, big)))).trans(asked_slot(f, n, Succ(k), size, h, Succ(j), up_below(j, k, argument_slot(p, k, small, big))).trans(entered_slot(f, regs, bare(x.mem), n + Succ(j), slot_after(n, Succ(j), Succ(k), f.slots, size, up_below(j, k, argument_slot(p, k, small, big)))).symm)))

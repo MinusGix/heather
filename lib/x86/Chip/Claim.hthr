@@ -126,12 +126,12 @@ namespace Config {
         unreportedAgree: (i, j: Fin(n), f: Feature) → cfg.cpu(i).reports(f) = cfg.cpu(j).reports(f) → cfg.cpu(i).has(f) = cfg.cpu(j).has(f),
         oneVendor: (i, j: Fin(n)) → cfg.cpu(i).vendor = cfg.cpu(j).vendor,
         // Above the last leaf CPUID may return any value, so the table has zeros there.
-        nothingBeyondLastLeaf: (i: Fin(n), leaf, subleaf: ℕ, reg: CpuidReg) → Lt(cfg.cpu(i).lastLeaf(leaf), leaf) → cfg.cpu(i).cpuid(leaf, subleaf).get(reg) = bv(0, 32),
+        nothingBeyondLastLeaf: (i: Fin(n), leaf, subleaf: ℕ, reg: CpuidReg) → (cfg.cpu(i).lastLeaf(leaf) < leaf) → cfg.cpu(i).cpuid(leaf, subleaf).get(reg) = bv(0, 32),
         // The parts of a save area have room for their state, lie apart and stay below 64 KiB.
         saveAreaFits: (i: Fin(n)) → cfg.cpu(i).has(Feature::xsave) → cfg.cpu(i).saveAreaFits(),
         apicIdsDistinct: (i, j: Fin(n)) → cfg.cpu(i).apicId() = cfg.cpu(j).apicId() → i = j,
-        physBitsBound: (i: Fin(n)) → Le(cfg.cpu(i).physBits(), 52),
-        ramAddressable: (i: Fin(n), a: PAddr) → cfg.isRam(a) → Lt(a, pow(2, cfg.cpu(i).physBits())),
+        physBitsBound: (i: Fin(n)) → cfg.cpu(i).physBits() <= 52,
+        ramAddressable: (i: Fin(n), a: PAddr) → cfg.isRam(a) → a < 2 ^ (cfg.cpu(i).physBits()),
     }
 
     // A theorem about a kernel that runs VMX instructions assumes this too.

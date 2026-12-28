@@ -829,7 +829,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
         h: Holds(own, f, s, v),
         l: ℕ, Q: Linear → View → Sort,
-        then: Q(slot_at(f, sub(l, 15)), v),
+        then: Q(slot_at(f, l - 15), v),
     ): Does(own, Act::address(slot_address(l)), v, Q) {
         Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ (x: Bits(64)) => Some(x), _, _, h.sp), then)
     }
@@ -849,7 +849,7 @@ namespace Native {
         InsDoes(f, v, Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l))))), ins_after(Ins::save(d, l), s))
     {
         λ u => {
-            let j := sub(d, 15);
+            let j := d - 15;
             let n := slot_number(d, f.slots, j, sub_add_cancel(15, d, on_stack), in_);
             have goal: Holds(own, f, s.set(d, s.at(l)), v with { mem = v.mem.write(8, slot_at(f, j), s.at(l)) }) :=
                 eq_subst_r(λ (k: ℕ) => Holds(own, f, s.set(k, s.at(l)), v with { mem = v.mem.write(8, slot_at(f, j), s.at(l)) }), n.snd, holds_slot(h, j, n.fst, s.at(l)));

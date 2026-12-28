@@ -218,8 +218,8 @@ namespace Native {
     // loop's first parameter. An index that stays as it is doesn't count: mostly that is a way
     // through the loop that stores nothing, as in the partition of quicksort.
     fn read_next(n: ℕ, x, y: Spot, back: List<ℕ>) → Bool {
-        let b := sub(x.buffer, n);
-        let i := sub(x.index, n);
+        let b := x.buffer - n;
+        let i := x.index - n;
         leb(n, x.buffer) && leb(n, x.index) && same(x.buffer, y.buffer) && same(x.index, y.index).not() && leb(Succ(i), back.len()) && same(nth_place(back)(b), x.buffer) && same(nth_place(back)(i), y.index)
     }
 

@@ -62,7 +62,7 @@ fn EWinner::best_offer<Op, R>(xs: List<EWinner<Op, R>>) → Option<EWinner<Op, R
         [] => None,
         [x, ..rest] with (ih) => match ih {
             None => Some(x),
-            Some(y) => Bool::select(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
+            Some(y) => (if x.after.cost <= y.after.cost { Some(x) } else { Some(y) }),
         },
     }
 }

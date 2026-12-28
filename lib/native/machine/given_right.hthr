@@ -1391,7 +1391,7 @@ namespace Native {
         let first := both_true(_, _, next);
         let more := both_true(_, _, first.snd);
         let old := s.words.len();
-        let n := div(size.to_nat(), 8);
+        let n := size.to_nat() / 8;
         have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
         have here: start = later_start.add(BitVec::of_nat(8 * old)) :=
             place_behind(start, old, same_sound(_, _, first.fst), old_bytes(room, Offsets::small_space));
@@ -1412,10 +1412,10 @@ namespace Native {
 
     theorem asks_pages_bounds(s: Space, start, size: BitVec(64), right: asks_pages(s, start, size)):
         (0 < start.to_nat())
-            ∧ (mod(start.to_nat(), 4096) = 0)
+            ∧ (start.to_nat() % 4096 = 0)
             ∧ (0 < size.to_nat())
-            ∧ (mod(size.to_nat(), 4096) = 0)
-            ∧ (start.to_nat() + size.to_nat() <= pow(2, 47) - 4096)
+            ∧ (size.to_nat() % 4096 = 0)
+            ∧ (start.to_nat() + size.to_nat() <= 2 ^ 47 - 4096)
     {
         let both_ := both_true(_, _, right);
         let first := both_true(_, _, both_.fst);
@@ -1423,14 +1423,14 @@ namespace Native {
         let aligned := both_true(_, _, both_.snd);
         let size_ok := both_true(_, _, aligned.snd);
         have begins: start.to_nat() = Space::first.to_nat() + 8 * s.words.len() := same_sound(_, _, first.fst);
-        have whole: size.to_nat() = 8 * div(size.to_nat(), 8) := same_sound(_, _, more.fst);
-        have room: s.words.len() + div(size.to_nat(), 8) <= Space::most := le_of_leb(_, _, more.snd);
+        have whole: size.to_nat() = 8 * (size.to_nat() / 8) := same_sound(_, _, more.fst);
+        have room: s.words.len() + size.to_nat() / 8 <= Space::most := le_of_leb(_, _, more.snd);
         have start_first: Space::first.to_nat() = 0x10_0000_0000 := Refl();
         have most_is: Space::most = 0x400_0000_0000 := Refl();
-        have upper: pow(2, 47) = 0x8000_0000_0000 := Refl();
-        have start_mod: mod(start.to_nat(), 4096) = 0 := same_sound(_, _, aligned.fst);
+        have upper: 2 ^ 47 = 0x8000_0000_0000 := Refl();
+        have start_mod: start.to_nat() % 4096 = 0 := same_sound(_, _, aligned.fst);
         have size_pos: 1 <= size.to_nat() := le_of_leb(_, _, size_ok.fst);
-        have size_mod: mod(size.to_nat(), 4096) = 0 := same_sound(_, _, size_ok.snd);
+        have size_mod: size.to_nat() % 4096 = 0 := same_sound(_, _, size_ok.snd);
         ⟨by omega, start_mod, by omega, size_mod, by omega⟩
     }
 

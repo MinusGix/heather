@@ -93,10 +93,10 @@ namespace Linux {
         // The stack is somewhere else, in the lower half of the addresses, and there is enough of it: Linux
         // lets it grow to 8 MiB unless it is told otherwise. execve(2), and getrlimit(2) with `RLIMIT_STACK`.
         apart: program.image.Apart(stack),
-        ends: stack.end() <= pow(2, 47),
+        ends: stack.end() <= 2 ^ 47,
         // It is near the end of them. A process has 128 TiB of addresses, and the stack is below the last of them, a
         // few GiB away at most (`arch_align_stack` and `STACK_TOP` in Linux).
-        high: pow(2, 46) <= stack.low,
+        high: 2 ^ 46 <= stack.low,
         enough: program.room <= stack.below,
         // RSP is a multiple of 16. psABI, section 3.4.1.
         top: v.gpr.rsp = bv(stack.top(), 64),
@@ -363,7 +363,7 @@ theorem up_to({ first, top, end: ℕ }, h: first = top, k: top <= end): first <=
 // It belongs to the stack.
 theorem Stack::has(
     stack: Stack,
-    ends: stack.end() <= pow(2, 47),
+    ends: stack.end() <= 2 ^ 47,
     first, n: ℕ,
     from: stack.low <= first,
     to: first + n <= stack.end(),
@@ -377,7 +377,7 @@ theorem Stack::has(
 // And if it isn't below RSP, then it is from Linux.
 theorem Stack::given_reads(
     stack: Stack,
-    ends: stack.end() <= pow(2, 47),
+    ends: stack.end() <= 2 ^ 47,
     first, n: ℕ,
     from: stack.top() <= first,
     to: first + n <= stack.end(),
@@ -391,7 +391,7 @@ theorem Stack::given_reads(
 // The program may write to any part of its stack.
 theorem Stack::writes(
     program: Executable, stack: Stack,
-    ends: stack.end() <= pow(2, 47),
+    ends: stack.end() <= 2 ^ 47,
     first, n: ℕ,
     from: stack.low <= first,
     to: first + n <= stack.end(),
@@ -412,7 +412,7 @@ theorem Linux::Begins::below(
     have top: first + n = stack.top() := below_top(stack.low, stack.below, n, le_trans(_, _, _, few, begins.enough));
     have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) :=
         map_eq(λ (a: Linear) => a + Asm::back(n), _, _, begins.top.trans(Eq::trans(map_eq(λ (a: ℕ) => bv(a, 64), _, _, top), BitVec::of_nat_add(64, first, n)))).trans(BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
-    have ends: stack.top() <= pow(2, 47) := le_trans(_, _, _, from_start(stack.top(), stack.above), begins.ends);
+    have ends: stack.top() <= 2 ^ 47 := le_trans(_, _, _, from_start(stack.top(), stack.above), begins.ends);
     let ⟨after, before⟩ := Range::place(ends, first, n, up_to(top, le_refl(_)), la, eq_subst_r(λ (start: Linear) => Range(start = start, size = n).Has(la), start, inside));
     ⟨le_trans(_, _, _, from_start(stack.low, _), after), before⟩
 }

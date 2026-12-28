@@ -80,7 +80,7 @@ namespace CDState {
             [c, ..t] with (ih) => {
                 let d := cd_unique(c, vacant<Bool>);
                 let next :=
-                    Bool::select(same(c.len(), d.len()), s.set_watch(watch_insert(s.watch, i, c)), s.insert(d, CDAddition<E>(s.next, d, [i])));
+                    (if c.len() = d.len() { s.set_watch(watch_insert(s.watch, i, c)) } else { s.insert(d, CDAddition<E>(s.next, d, [i])) });
                 ih(1 + i, next)
             },
         }
@@ -116,7 +116,7 @@ namespace CDState {
     fn restore<T, E>(s: CDState<T, E>, level: ℕ) → Option<CDState<T, E>> {
         match leb(1 + level, s.depth) {
             false => None,
-            true => match s.saved.drop(sub(s.depth, 1 + level)) {
+            true => match s.saved.drop(s.depth - (1 + level)) {
                 [] => None,
                 [m, ..t] =>
                     Some(CDState::mk(m.before, t, level, with_pending(s.watch, []), s.next, s.log, 1 + s.jumps)),

@@ -14,7 +14,7 @@ import self::value;
 import self::op;
 
 namespace Native::Form {
-    fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::of_nat(pow(2, bits(w) - 1)) }
+    fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::of_nat(2 ^ (bits(w) - 1)) }
 
     // SSE2 compares only with a sign. With the top bit of both sides turned over, that is the order without one.
     theorem turned_over(w: Width, x, y: BitVec(bits(w))):
@@ -162,7 +162,7 @@ namespace Native::Form {
     }
 
     // The sign goes to the bits above it when it is turned over and taken off again.
-    fn sign_at(v: Width, m: ℕ) → BitVec(m) { BitVec::of_nat(pow(2, bits(v) - 1)) }
+    fn sign_at(v: Width, m: ℕ) → BitVec(m) { BitVec::of_nat(2 ^ (bits(v) - 1)) }
 
     // The highest bit doesn't matter if none is added.
     theorem signed_the_same(

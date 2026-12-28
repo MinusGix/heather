@@ -159,7 +159,7 @@ fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ s.real()) → Ap
 }
 
 // The terms of `exp(q)` first grow, up to `4^|q|`.
-fn extra_places(q: Rat) → ℕ { mul(2, Rat::abs_ceil(q)) + 8 }
+fn extra_places(q: Rat) → ℕ { 2 * Rat::abs_ceil(q) + 8 }
 
 theorem CReal::halves_succ(n: ℕ): 2 * CReal::of_rat(Rat::inv_pow2(Succ(n))) ≈ CReal::of_rat(Rat::inv_pow2(n)) {
     have same: n + 1 = Succ(n) := by omega;
@@ -240,7 +240,7 @@ namespace Approx {
 
     // Where `|q|` is above `8`, the series starts with ever larger terms. Then `q` is halved
     // this many times first. Below, the series alone is as fast.
-    fn halvings(q: Rat) → ℕ { quot(ldiv(Rat::abs_ceil(q), 8)).width() }
+    fn halvings(q: Rat) → ℕ { Nat::ldiv(Rat::abs_ceil(q), 8).quot().width() }
 
     fn by_halving({ x: CReal }, k: ℕ, direct: Approx(x), rounded: ∀ p: ℕ, Rounded(x, p), extra: ℕ) → Approx(x) {
         match k {

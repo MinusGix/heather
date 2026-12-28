@@ -263,7 +263,7 @@ namespace Native::Bytes {
     }
 
     fn address_start(d: ℕ, bytes: List<Byte>) → List<Byte> {
-        [BitVec::of_nat(way(leb(8, reg_number(d)), 76, 72)), BitVec::of_nat(141), BitVec::of_nat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), ..bytes]
+        [BitVec::of_nat(way(leb(8, reg_number(d)), 76, 72)), BitVec::of_nat(141), BitVec::of_nat(8 * way(leb(8, reg_number(d)), reg_number(d) - 8, reg_number(d)) + 5), ..bytes]
     }
 
     struct AddressThere(d: ℕ, by_: Bits(64)) {

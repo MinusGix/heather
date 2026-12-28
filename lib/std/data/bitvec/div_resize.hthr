@@ -1,7 +1,7 @@
 import self::div;
 import self::resize;
 
-fn trunc_extra(m, n: ℕ) → ℕ { sub(m, n) }
+fn trunc_extra(m, n: ℕ) → ℕ { m - n }
 
 namespace BitVec {
     theorem low_bits_repeat_bit(n: ℕ, b: Bool, m: ℕ): truncate(n, m, repeat_bit(b)) = repeat_bit(b, n := n) {

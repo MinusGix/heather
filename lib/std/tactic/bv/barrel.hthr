@@ -35,7 +35,7 @@ namespace BvDecide {
     fn low(f: ℕ → Bool, count: ℕ) → ℕ {
         match count {
             0 => 0,
-            j + 1 with (ih) => select(f(j), bv_limit(j) + ih, ih),
+            j + 1 with (ih) => Bool::select(f(j), bv_limit(j) + ih, ih),
         }
     }
 
@@ -43,7 +43,7 @@ namespace BvDecide {
         match k {
             0 => λ h => Refl(),
             j + 1 with (ih) =>
-                λ h => map_eq(λ (b: Bool) => select(b, bv_limit(j) + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => select(g(j), bv_limit(j) + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
+                λ h => map_eq(λ (b: Bool) => Bool::select(b, bv_limit(j) + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), bv_limit(j) + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
         }
     }
 
@@ -52,7 +52,7 @@ namespace BvDecide {
     }
 
     theorem low_step(b: Bool, p, q, v, w, d: ℕ, e: q = p + p, h: v = (w + w) + d):
-        select(b, q + v, v) = (select(b, p + w, w) + select(b, p + w, w)) + d
+        Bool::select(b, q + v, v) = (Bool::select(b, p + w, w) + Bool::select(b, p + w, w)) + d
     {
         match b {
             true => low_step_on(p, q, v, w, d, e, h),
@@ -60,7 +60,7 @@ namespace BvDecide {
         }
     }
 
-    theorem low_one(b: Bool): select(b, 1, 0) = of_bit(b) {
+    theorem low_one(b: Bool): Bool::select(b, 1, 0) = Nat::of_bit(b) {
         match b {
             true => Refl(),
             false => Refl(),
@@ -68,12 +68,12 @@ namespace BvDecide {
     }
 
     theorem low_first(f: ℕ → Bool, k: ℕ):
-        low(f, Succ(k)) = (low(λ (i: ℕ) => f(Succ(i)), k) + low(λ (i: ℕ) => f(Succ(i)), k)) + of_bit(f(0))
+        low(f, Succ(k)) = (low(λ (i: ℕ) => f(Succ(i)), k) + low(λ (i: ℕ) => f(Succ(i)), k)) + Nat::of_bit(f(0))
     {
         match k {
             0 => low_one(f(0)),
             j + 1 with (ih) =>
-                low_step(f(Succ(j)), bv_limit(j), bv_limit(Succ(j)), low(f, Succ(j)), low(λ (i: ℕ) => f(Succ(i)), j), of_bit(f(0)), bv_limit_step(j), ih),
+                low_step(f(Succ(j)), bv_limit(j), bv_limit(Succ(j)), low(f, Succ(j)), low(λ (i: ℕ) => f(Succ(i)), j), Nat::of_bit(f(0)), bv_limit_step(j), ih),
         }
     }
 
@@ -81,14 +81,14 @@ namespace BvDecide {
         match a {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                low_first(bit(Succ(k), BCons(k, b, t)), k).trans(cong_fn(λ (v: ℕ) => (v + v) + of_bit(b), ih)),
+                low_first(bit(Succ(k), BCons(k, b, t)), k).trans(cong_fn(λ (v: ℕ) => (v + v) + Nat::of_bit(b), ih)),
         }
     }
 
     theorem stage_at(
         n: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), b: Bool, p, q: ℕ,
         h: y = again(n, f, x, q),
-    ): select(b, again(n, f, y, p), y) = again(n, f, x, select(b, p + q, q)) {
+    ): Bool::select(b, again(n, f, y, p), y) = again(n, f, x, Bool::select(b, p + q, q)) {
         match b {
             true =>
                 map_eq(λ (z: BitVec(n)) => again(n, f, z, p), y, again(n, f, x, q), h).trans(again_add(n, f, x, q, p)),
@@ -100,7 +100,7 @@ namespace BvDecide {
     theorem stage(
         n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), j: ℕ,
         h: y = again(n, f, x, low(bit(m, a), j)),
-    ): select(a.bit_at(j), again(n, f, y, bv_limit(j)), y) = again(n, f, x, low(bit(m, a), Succ(j))) {
+    ): Bool::select(a.bit_at(j), again(n, f, y, bv_limit(j)), y) = again(n, f, x, low(bit(m, a), Succ(j))) {
         stage_at(n, f, x, y, a.bit_at(j), bv_limit(j), low(bit(m, a), j), h)
     }
 
@@ -127,8 +127,8 @@ namespace BvDecide {
         he: e = a.to_nat(),
         settles: Settles(n, k, f),
         h: y = again(n, f, x, low(bit(k, wide(m, k, a)), k)),
-    ): again(n, f, x, e) = select(leb(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) {
-        selected(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, (he).trans(low_enough(m, k, a, lt_of_same(a.to_nat(), e, bv_limit(k), (he).symm, p))), h), λ (p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
+    ): again(n, f, x, e) = Bool::select(leb(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) {
+        Reflects::select(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, (he).trans(low_enough(m, k, a, lt_of_same(a.to_nat(), e, bv_limit(k), (he).symm, p))), h), λ (p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
     }
 
     theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {

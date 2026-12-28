@@ -85,12 +85,12 @@ namespace Native {
     // A program may only ask for whole words that come right behind those that it has, and not for more
     // than there are addresses for.
     fn comes_next(s: Space, start, size: BitVec(64)) → Bool {
-        same(start.to_nat(), Space::first.to_nat() + 8 * s.words.len()) && (same(size.to_nat(), 8 * div(size.to_nat(), 8)) && leb(s.words.len() + div(size.to_nat(), 8), Space::most))
+        same(start.to_nat(), Space::first.to_nat() + 8 * s.words.len()) && (same(size.to_nat(), 8 * (size.to_nat() / 8)) && leb(s.words.len() + size.to_nat() / 8, Space::most))
     }
 
     // Whole pages, at least one, at a page boundary: what Linux asks of `mmap` with `MAP_FIXED_NOREPLACE`.
     fn page_aligned(start, size: BitVec(64)) → Bool {
-        same(mod(start.to_nat(), 4096), 0) && (leb(1, size.to_nat()) && same(mod(size.to_nat(), 4096), 0))
+        same(start.to_nat() % 4096, 0) && (leb(1, size.to_nat()) && same(size.to_nat() % 4096, 0))
     }
 
     fn asks_pages(s: Space, start, size: BitVec(64)) → Bool {
@@ -101,7 +101,7 @@ namespace Native {
     fn after_answer(s: Space, start, size: BitVec(64), a: Linux::Reply, linux: Thing) → Space {
         Space::mk(
             match a.word.eq_bit(start) {
-                true => s.words ++ words_of(a.bytes, div(size.to_nat(), 8)),
+                true => s.words ++ words_of(a.bytes, size.to_nat() / 8),
                 false => s.words,
             },
             linux,

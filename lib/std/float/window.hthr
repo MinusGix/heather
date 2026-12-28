@@ -4,10 +4,15 @@ import self::round::core;
 fn fwindow(F: Format, j, c: ℕ) → Format { F with { emin = F.emin + OfNat(j), span = c } }
 
 fn flead(F: Format, b: ℕ, le: b <= F.span) → Finite(F) {
-    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), leb_complete(fhalf(F), fhalf(F), le_refl(fhalf(F)))), max_mag_bounds(F).left))
+    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), Bool::is_true_of_eq(leb(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left))
 }
 
-fn Window::up(F: Format, j, c: ℕ, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))) → Finite(F) {
+fn Window::up(
+    F: Format,
+    j, c: ℕ,
+    g: Finite(fwindow(F, j, c)),
+    ok: Bool::IsTrue(canonical(F, g.mag, g.bexp + j)),
+) → Finite(F) {
     Finite::mk(g.neg, g.mag, g.bexp + j, ok)
 }
 
@@ -15,7 +20,7 @@ fn Window::down(
     F: Format,
     j, c: ℕ,
     g: Finite(F),
-    ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
+    ok: Bool::IsTrue(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ) → Finite(fwindow(F, j, c)) {
     Finite::mk(g.neg, g.mag, sub(g.bexp, j), ok)
 }
@@ -43,7 +48,7 @@ fn widen_at(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) → 
     }
 }
 
-fn Window::par(F: Format, j: ℕ) → Bool { leb(1, F.frac) || same(low_bit(j), 0) }
+fn Window::par(F: Format, j: ℕ) → Bool { leb(1, F.frac) || same(Nat::low_bit(j), 0) }
 
 fn widen_float(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) → Float(F) {
     match Window::par(F, j) {
@@ -66,7 +71,7 @@ theorem Window::same(m, e, k: Int, h: e = k): drat(Dyadic::mk(m, e)) ≈ drat(Dy
 }
 
 theorem Window::up_val(
-    F: Format, j, c: ℕ, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j)),
+    F: Format, j, c: ℕ, g: Finite(fwindow(F, j, c)), ok: Bool::IsTrue(canonical(F, g.mag, g.bexp + j)),
 ): fval(F, Window::up(F, j, c, g, ok)) ≈ fval(fwindow(F, j, c), g) {
     Window::same(fsigned(fwindow(F, j, c), g), fq(F, Window::up(F, j, c, g, ok)), fq(fwindow(F, j, c), g), window_q(F, j, c, g.bexp))
 }
@@ -74,41 +79,33 @@ theorem Window::up_val(
 theorem Window::down_val(
     F: Format, j, c: ℕ, g: Finite(F),
     jb: j <= g.bexp,
-    ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
+    ok: Bool::IsTrue(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ): fval(fwindow(F, j, c), Window::down(F, j, c, g, ok)) ≈ fval(F, g) {
     Window::same(fsigned(F, g), fq(fwindow(F, j, c), Window::down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(cong_fn(λ (x: Int) => qmin(F) + x, cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))))
 }
 
-theorem lead_ok(F: Format, b: ℕ, p: b <= F.span): Truth(canonical(F, fhalf(F), b)) { flead(F, b, p).ok }
+theorem lead_ok(F: Format, b: ℕ, p: b <= F.span): Bool::IsTrue(canonical(F, fhalf(F), b)) { flead(F, b, p).ok }
 
 theorem Window::shift_le(j, c, b, s: ℕ, bc: b <= c, jc: j + c <= s): b + j <= s { by omega }
 
 theorem Window::lo_ok(F: Format, j, c: ℕ, jc: j + c <= F.span):
-    Truth(canonical(F, Window::lo(F, j, c).mag, Window::lo(F, j, c).bexp + j))
+    Bool::IsTrue(canonical(F, Window::lo(F, j, c).mag, Window::lo(F, j, c).bexp + j))
 {
     lead_ok(F, 0 + j, Window::shift_le(j, c, 0, F.span, fzero_le(c), jc))
 }
 
 theorem Window::hi_ok(F: Format, j, c: ℕ, jc: j + c <= F.span):
-    Truth(canonical(F, Window::hi(F, j, c).mag, Window::hi(F, j, c).bexp + j))
+    Bool::IsTrue(canonical(F, Window::hi(F, j, c).mag, Window::hi(F, j, c).bexp + j))
 {
     lead_ok(F, c + j, Window::shift_le(j, c, c, F.span, le_refl(c), jc))
 }
 
-theorem lead_le_units(
-    F: Format, m, b, k: ℕ,
-    norm: fhalf(F) <= m,
-    p: k <= b,
-): mul(fhalf(F), pow(2, k)) <= mul(m, pow(2, b)) {
+theorem lead_le_units(F: Format, m, b, k: ℕ, norm: fhalf(F) <= m, p: k <= b): fhalf(F) * pow(2, k) <= m * pow(2, b) {
     mul_le_mono(fhalf(F), m, pow(2, k), pow(2, b), norm, pow_le_pow_r(2, k, b, two_positive, p))
 }
 
-theorem units_lt_lead(
-    F: Format, m, b, k: ℕ,
-    fits: 1 + m <= ftop(F),
-    p: b < k,
-): mul(m, pow(2, b)) < mul(fhalf(F), pow(2, k)) {
-    lt_of_lt_of_le(mul(m, pow(2, b)), mul(fhalf(F), pow(2, 1 + b)), mul(fhalf(F), pow(2, k)), lt_cast(mul(pow(2, b), m), mul(m, pow(2, b)), mul(pow(2, b), ftop(F)), mul(fhalf(F), pow(2, 1 + b)), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
+theorem units_lt_lead(F: Format, m, b, k: ℕ, fits: 1 + m <= ftop(F), p: b < k): m * pow(2, b) < fhalf(F) * pow(2, k) {
+    lt_of_lt_of_le(m * pow(2, b), fhalf(F) * pow(2, 1 + b), fhalf(F) * pow(2, k), lt_cast(pow(2, b) * m, m * pow(2, b), pow(2, b) * ftop(F), fhalf(F) * pow(2, 1 + b), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
 theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, dscale(n, j)) {
@@ -118,14 +115,14 @@ theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) �
     Rat::field.symm(dalign_at(n, q, j, w, eq))
 }
 
-fn Window::threshold(F: Format, b: ℕ) → ℕ { mul(1 + (max_mag(F) + max_mag(F)), pow(2, b)) }
+fn Window::threshold(F: Format, b: ℕ) → ℕ { (1 + (max_mag(F) + max_mag(F))) * pow(2, b) }
 
-theorem Window::ovf_units(m, j, c: ℕ): mul(mul(m, pow(2, c)), pow(2, j)) = mul(m, pow(2, c + j)) {
-    mul_assoc(m, pow(2, c), pow(2, j)).trans(cong_fn(mul(m), pow_add(2, c, j).symm))
+theorem Window::ovf_units(m, j, c: ℕ): (m * pow(2, c)) * pow(2, j) = m * pow(2, c + j) {
+    mul_assoc(m, pow(2, c), pow(2, j)).trans(cong_fn(λ v => m * v, pow_add(2, c, j).symm))
 }
 
 theorem Window::ovf_parts(F: Format, j, c: ℕ): ovf(fwindow(F, j, c)) ≈ fgrid(F, OfNat(Window::threshold(F, c + j))) {
-    have e: Window::threshold(F, c + j) = mul(Window::threshold(F, c), pow(2, j)) :=
+    have e: Window::threshold(F, c + j) = Window::threshold(F, c) * pow(2, j) :=
         Window::ovf_units(1 + (max_mag(F) + max_mag(F)), j, c).symm;
     rw(e);
     Window::grid(F, j, c, OfNat(Window::threshold(F, c)))
@@ -156,21 +153,21 @@ theorem Window::hi_le_ovf(F: Format, j, c: ℕ): fval(fwindow(F, j, c), Window::
     Order::le_of_lt::<Rat>(lt_ovf(fwindow(F, j, c), Window::hi(F, j, c)))
 }
 
-theorem Window::max_even(F: Format, j, c: ℕ, top: j + c = F.span, par: 1 <= F.frac ∨ Even(j)):
+theorem Window::max_even(F: Format, j, c: ℕ, top: j + c = F.span, par: 1 <= F.frac ∨ Nat::Even(j)):
     (MaxEven(fwindow(F, j, c)) → MaxEven(F)) ∧ (MaxEven(F) → MaxEven(fwindow(F, j, c)))
 {
     let sh := lsb_shift(F.frac, max_mag(F), c, j, par);
-    let e := cong_fn(λ (b: ℕ) => low_bit(lsb(F, max_mag(F), b)), add_comm(c, j).trans(top).symm).trans(sh);
+    let e := cong_fn(λ (b: ℕ) => Nat::low_bit(lsb(F, max_mag(F), b)), add_comm(c, j).trans(top).symm).trans(sh);
     ⟨λ (w: MaxEven(fwindow(F, j, c))) => (e).trans(w), λ (f: MaxEven(F)) => (e).symm.trans(f)⟩
 }
 
 theorem Window::fits(
     F: Format, j, c: ℕ, x: Rat,
     iw: InWindow(F, j, c, x),
-    par: 1 <= F.frac ∨ Even(j),
+    par: 1 <= F.frac ∨ Nat::Even(j),
     even: Bool,
     fi: Round::Fits(fwindow(F, j, c), even, x),
-    has: Truth(has_inf(F.specials)),
+    has: Bool::IsTrue(has_inf(F.specials)),
 ): x.abs() < ovf(F) ∨ TieStays(F, even) ∧ x.abs() ≈ ovf(F) {
     let w := fwindow(F, j, c);
     match fi(has) {

@@ -118,7 +118,7 @@ namespace Accepted {
 namespace Processor {
     // `e` can be taken now, and nothing more urgent can.
     fn MostUrgent(c: Processor, e: Accepted) → Sort {
-        CanAccept(c, e) × (other: Accepted) → CanAccept(c, other) → Le(e.rank(), other.rank())
+        CanAccept(c, e) × (other: Accepted) → CanAccept(c, other) → e.rank() <= other.rank()
     }
 
     // Some interrupt is most urgent, and all that are so are of this kind.
@@ -133,7 +133,7 @@ namespace Processor {
 }
 
 // `P` holds again and again.
-fn Often(P: ℕ → Sort) → Sort { (t: ℕ) → Sigma(λ (u: ℕ) => Le(t, u) × P(u)) }
+fn Often(P: ℕ → Sort) → Sort { (t: ℕ) → Sigma(λ (u: ℕ) => (t <= u) × P(u)) }
 
 // Processors that can run do run; `ordered` stores, messages, shootdowns, clocks and timers
 // advance; promised wake-ups and interrupts arrive. Stated for the machine states and labels of a
@@ -146,7 +146,7 @@ record Fair(n: ℕ, state: ℕ → X86Machine(n), label: ℕ → Label(n)) {
     shootdowns: (x: PendingShootdown(n)) → Often(λ u => Sum<¬(Member<_>(x, state(u).platform.shootdowns)), label(u) = Label::shootdown(x)>),
     ticks: (i: Fin(n)) → Often(λ u => label(u) = Label::tick(i)),
     timers: (i: Fin(n), which: TimerKind) → Often(λ u => label(u) = Label::timer(i, which)),
-    wakesOnStore: (t: ℕ, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(λ (u: ℕ) => Le(t, u) × (state(u).processors.get(i).status.isWaiting() = false)),
+    wakesOnStore: (t: ℕ, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(λ (u: ℕ) => (t <= u) × (state(u).processors.get(i).status.isWaiting() = false)),
     wakesOnInterrupt: (i: Fin(n)) → Often(λ u => Processor::wakeDue(state(u).processors.get(i)) = false),
     // A kind is taken if from some time on it is most urgent whenever the processor rests.
     interrupts: (i: Fin(n), kind: Accepted → Bool) → Often(λ u => Sum<state(u).processors.get(i).status.atRest() × ¬Processor::MostUrgentIs(state(u).processors.get(i), kind), Processor::Takes(state(u).processors.get(i), i, kind, label(u))>),

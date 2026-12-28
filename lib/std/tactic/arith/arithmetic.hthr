@@ -20,7 +20,7 @@ fn engine_divmod(n, d: ℕ) → ℕ × ℕ {
         0 => (0, 0),
         k + 1 with (ih) => {
             let r := Succ(ih.snd);
-            Bool::select(same(r, d), (Succ(ih.fst), 0), (ih.fst, r))
+            if r = d { (Succ(ih.fst), 0) } else { (ih.fst, r) }
         },
     }
 }
@@ -108,7 +108,7 @@ fn quotient(a: Int, dm: ℕ) → Int {
 fn residue(a: Int, dm: ℕ) → ℕ {
     match a {
         OfNat(n) => engine_divmod(n, Succ(dm)).snd,
-        NegSucc(i) => sub(dm, engine_divmod(i, Succ(dm)).snd),
+        NegSucc(i) => dm - engine_divmod(i, Succ(dm)).snd,
     }
 }
 

@@ -52,7 +52,7 @@ fn piece_give::native → Native(piece_give) { by read }
 
 register native piece_give::native;
 
-theorem in_part({ s: Space }, { start, n: u64 }, there: s.Has(start, n)): s.part(start, n).len() < pow(2, 64) {
+theorem in_part({ s: Space }, { start, n: u64 }, there: s.Has(start, n)): s.part(start, n).len() < 2 ^ 64 {
     Native::SpaceSlice::from_words(s, start, n, there).items_small
 }
 
@@ -343,8 +343,8 @@ theorem next_start(
 }
 
 theorem next_words(count: u64, few: count <= most_pages):
-    div((4096 * count).to_nat(), 8) = (512 * count).to_nat()
-        ∧ (4096 * count).to_nat() = 8 * div((4096 * count).to_nat(), 8)
+    ((4096 * count).to_nat()) / 8 = (512 * count).to_nat()
+        ∧ (4096 * count).to_nat() = 8 * (((4096 * count).to_nat()) / 8)
 {
     have low: count.to_nat() <= 0x2_0000_0000 := few;
     ⟨by omega, by omega⟩
@@ -372,9 +372,9 @@ theorem next_page_aligned(
     have shifted: ((h.long >> 9) << 9).to_nat() = h.long.to_nat() := by rw(aligned);
     have low: count.to_nat() <= 0x2_0000_0000 := few;
     have pos: 1 <= count.to_nat() := some;
-    have start_mod: mod(Space::address(h.long).to_nat(), 4096) = 0 := by omega;
+    have start_mod: Space::address(h.long).to_nat() % 4096 = 0 := by omega;
     have size_pos: 1 <= (4096 * count).to_nat() := by omega;
-    have size_mod: mod((4096 * count).to_nat(), 4096) = 0 := by omega;
+    have size_mod: ((4096 * count).to_nat()) % 4096 = 0 := by omega;
     rw(Native::page_aligned, start_mod, size_mod, leb_true(_, _, size_pos));
     Refl()
 }
@@ -386,11 +386,11 @@ theorem comes_behind(
 ): Native::asks_pages(h.space, Space::address(h.long), 4096 * count) {
     let words := next_words(count, few);
     have start := next_start(h.long, h.known, h.small);
-    have room: h.space.words.len() + div((4096 * count).to_nat(), 8) <= Space::most := {
+    have room: h.space.words.len() + ((4096 * count).to_nat()) / 8 <= Space::most := {
         rw(words.left, -h.known);
         next_room(count, h.long, few, low, h.small)
     };
-    have eq_size: same((4096 * count).to_nat(), 8 * div((4096 * count).to_nat(), 8)) := by rw(-words.right, same_self);
+    have eq_size: same((4096 * count).to_nat(), 8 * (((4096 * count).to_nat()) / 8)) := by rw(-words.right, same_self);
     rw(Native::asks_pages, Native::comes_next, start, eq_size, same_self, leb_true(_, _, room), next_page_aligned(h, count, aligned, some, few));
     Refl()
 }
@@ -431,7 +431,7 @@ theorem asked_words(
 {
     let start := Space::address(h.long);
     let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).to_nat())).fst;
-    let new := words_of(a.bytes, div((4096 * count).to_nat(), 8));
+    let new := words_of(a.bytes, ((4096 * count).to_nat()) / 8);
     have equal: a.word.eq_bit(start) := { rw((yes: a.word = start)); same_self(start.to_nat()) };
     have is: Space::ask_pages(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words ++ new :=
         by rw(Space::ask_pages, Native::after_answer, equal);

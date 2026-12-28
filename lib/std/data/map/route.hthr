@@ -40,7 +40,7 @@ namespace Nat {
         }
     }
 
-    theorem halves(n: ℕ): n / 2 + n / 2 + (if same(n % 2, 1) { 1 } else { 0 }) = n {
+    theorem halves(n: ℕ): n / 2 + n / 2 + (if n % 2 = 1 { 1 } else { 0 }) = n {
         by ground(div_mul_add_mod(n, 2), mod_lt(n, 2, by omega))
     }
 
@@ -57,7 +57,7 @@ namespace Nat {
             } else {
                 have half: of_bits((n / 2).bits()) = n / 2 := ih(n / 2, by omega);
                 rw(bits_eq(n), Condition::skipped(z));
-                cong_fn(λ h => h + h + (if same(n % 2, 1) { 1 } else { 0 }), half).trans(halves(n))
+                cong_fn(λ h => h + h + (if n % 2 = 1 { 1 } else { 0 }), half).trans(halves(n))
             },
         }
     }

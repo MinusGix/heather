@@ -125,7 +125,7 @@ namespace Native::Optimize {
             },
             shift(k, w) => match k {
                 left => match b {
-                    constant(c) => one_of(leb(Succ(c), bits(w)), scaled_shape(w, a, pow(2, c)), Shape::unknown),
+                    constant(c) => one_of(leb(Succ(c), bits(w)), scaled_shape(w, a, 2 ^ c), Shape::unknown),
                     _ => Shape::unknown,
                 },
                 _ => Shape::unknown,
@@ -184,7 +184,7 @@ namespace Native::Optimize {
     fn shape_at(outer: ℕ → Shape, base: ℕ, inside: Table<Shape>, n: ℕ) → Shape {
         match leb(Succ(n), base) {
             true => outer(n),
-            false => match inside.get(sub(n, base)) {
+            false => match inside.get(n - base) {
                 None => Shape::unknown,
                 Some(s) => s,
             },
@@ -395,7 +395,7 @@ namespace Native::Optimize {
         let seen :=
             seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty), Seen::mk([], vs.map(λ _ => true), true));
         match seen.plain {
-            true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + vs.len()))),
+            true => more_of(vs, chosen_lines(seen, seen.lines)(values_enough - (used + vs.len()))),
             false => no_more(vs),
         }
     }

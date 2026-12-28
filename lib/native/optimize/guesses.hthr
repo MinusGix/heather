@@ -74,7 +74,7 @@ namespace Native::Optimize {
     fn source_at(base: ℕ, inside: Table<Option<Source>>, n: ℕ) → Option<Source> {
         match leb(Succ(n), base) {
             true => Some(Source::before(n)),
-            false => match inside.get(sub(n, base)) {
+            false => match inside.get(n - base) {
                 None => None,
                 Some(s) => s,
             },

@@ -318,7 +318,7 @@ namespace Native {
     fn ahead(by_: Bits(64)) → Address { Address::mk(Seg::ds, AddrOrigin::rip, by_, Size16Up::b64) }
 
     fn address_line(d: ℕ, by_: Bits(64)) → AsmLine {
-        AsmLine::mk([BitVec::of_nat(way(leb(8, reg_number(d)), 76, 72)), BitVec::of_nat(141), BitVec::of_nat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), ..distance(by_)], Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))))
+        AsmLine::mk([BitVec::of_nat(way(leb(8, reg_number(d)), 76, 72)), BitVec::of_nat(141), BitVec::of_nat(8 * way(leb(8, reg_number(d)), reg_number(d) - 8, reg_number(d)) + 5), ..distance(by_)], Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))))
     }
 
     fn address_from(at_: Site, k, d, i: ℕ) → List<AsmLine> { [address_line(d, from_to(at_.here + k, 7, i))] }

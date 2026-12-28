@@ -209,7 +209,7 @@ namespace Native {
                 true => {
                     have is_: (BitVec::of_nat(k): Bits(64)) = x := same_bits(BitVec::of_nat(k), x, same_);
                     have same_: k = x.to_nat() :=
-                        Eq::trans(BitVec::to_nat_of_nat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, is_));
+                        Eq::trans(BitVec::to_nat_of_nat(64, k, lt_trans(_, _, _, small, le_of_leb(4, 2 ^ 64, Refl()))), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, is_));
                     false_elim(by omega)
                 },
                 false => Refl(),

@@ -173,7 +173,7 @@ namespace ReadWrite {
     // How many of the first `bytes` of an operand lie past the end of a 16-bit or 32-bit address
     // range.
     fn overhang(a: Address, bytes: ℕ) → Sem(ℕ) {
-        if beq(a.addressSize, Size16Up::b64) { Sem::pure(0) } else { Sem::pure(((<- effectiveAddress(a)).to_nat() + bytes) - pow(2, a.width())) }
+        if beq(a.addressSize, Size16Up::b64) { Sem::pure(0) } else { Sem::pure(((<- effectiveAddress(a)).to_nat() + bytes) - 2 ^ a.width()) }
     }
 
     // Part of an operand that processors access in pieces, each with its own address. A part wholly

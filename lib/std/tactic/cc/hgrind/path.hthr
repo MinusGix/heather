@@ -76,8 +76,8 @@ fn find_path_scan(
 
 fn find_path(all_edges: List<ProofEdge>, cur, dst: ℕ, vis: List<ℕ>, fuel: ℕ) → Option<List<PathStep>> {
     match fuel generalizing (cur, vis) {
-        0 => Bool::select(same(cur, dst), Some([]), None),
-        f + 1 with (ih) => Bool::select(same(cur, dst), Some([]), find_path_scan(all_edges, cur, dst, vis, ih)),
+        0 => (if cur = dst { Some([]) } else { None }),
+        f + 1 with (ih) => (if cur = dst { Some([]) } else { find_path_scan(all_edges, cur, dst, vis, ih) }),
     }
 }
 
