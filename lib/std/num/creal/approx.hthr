@@ -90,11 +90,6 @@ inst fn CReal::archimedean → Archimedean<CReal> {
     }
 }
 
-// The rational numbers lie dense among the real ones.
-theorem CReal::between({ x, y: CReal }, h: x < y): ∃ q: Rat, x < CReal::of_rat(q) ∧ CReal::of_rat(q) < y {
-    point_between(x, y, h)
-}
-
 theorem CReal::pow2_pos(n: ℕ): 0 < CReal::of_rat(Rat::inv_pow2(n)) {
     CReal::field.lt_congr(CReal::of_rat::lt(Rat::inv_pow2_pos(n)), CReal::of_rat::zero, CReal::field.refl(_))
 }
@@ -106,7 +101,7 @@ theorem CReal::small_pow2({ e: CReal }, he: 0 < e): ∃ n: ℕ, CReal::of_rat(Ra
 }
 
 // How far two real numbers are apart, said by their approximations.
-theorem CReal::near_iff(x, y: CReal, r: Rat): Near(x, y, r) ↔ |x - y| <= CReal::of_rat(r) {
+theorem CReal::near_iff(x, y: CReal, r: Rat): CReal::Near(x, y, r) ↔ |x - y| <= CReal::of_rat(r) {
     ⟨
         λ h => Bound::of_close(λ e he => {
             let ⟨d, pos, total⟩ := CReal.quarter(he);

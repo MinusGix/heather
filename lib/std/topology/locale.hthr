@@ -6,6 +6,6 @@ theorem unit_interval_nontrivial(): RealLine::Cov(SupLattice::bot(Opens::sup<QIn
 }
 
 // The zero and one points are distinguished by a rational basic open.
-theorem zero_one_separated(): ∃ a: QInterval, czero().In(a) ∧ (cone().In(a) → Empty) {
-    CReal::point_separates(czero(), cone(), czero_lt_one)
+theorem zero_one_separated(): ∃ a: QInterval, (0: CReal).In(a) ∧ ((1: CReal).In(a) → Empty) {
+    CReal::point_separates(0, 1, CReal::field.zero_lt_one)
 }

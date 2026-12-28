@@ -1,5 +1,5 @@
 import self::creal_interval;
-import std::num::creal_lipschitz;
+import std::num::creal;
 import std::num::rat;
 
 // The bound starts at a specified index, independent of the precision.
@@ -89,7 +89,7 @@ fn Series::index(s: Series, n: ℕ) → ℕ { (n + s.scale()) + s.start }
 theorem Series::fine(s: Series, n: ℕ): s.err(s.index(n)) <= Rat::inv_pow2(n) {
     let b := s.err(s.start);
     let k := n + s.scale();
-    Rat::field.le_trans(Series::decay(s, k), cscaled(b, Series::err_nonneg(s, s.start), n, k, le_refl(k)))
+    Rat::field.le_trans(Series::decay(s, k), CReal::scaled(b, Series::err_nonneg(s, s.start), n, k, le_refl(k)))
 }
 
 theorem Series::sum_close(s: Series, n, m: ℕ, h: s.start <= n, g: n <= m): (s.sum(m) - s.sum(n)).abs() <= s.err(n) {
@@ -107,7 +107,7 @@ theorem Series::ordered(s: Series, n, m: ℕ, h: s.index(n) <= s.index(m)):
     Rat::field.le_trans(Series::sum_close(s, i, s.index(m), le_add_r(n + s.scale(), s.start), h), Series::fine(s, n))
 }
 
-theorem Series::regular(s: Series, m, n: ℕ): (s.sample(m) - s.sample(n)).abs() <= errsum(m, n) {
+theorem Series::regular(s: Series, m, n: ℕ): (s.sample(m) - s.sample(n)).abs() <= CReal::errsum(m, n) {
     match le_total(s.index(m), s.index(n)) {
         Inl(h) =>
             by linarith(Rat::dist_reverse(s.sample(n), s.sample(m), Rat::inv_pow2(m), Series::ordered(s, m, n, h)), Rat::inv_pow2_nonneg(n)),
@@ -204,13 +204,11 @@ fn Series::enclose_auto(s: Series, p: ℕ) → DyadicInterval {
 }
 
 // No persistent gap can occur if each sufficiently late sample is ordered.
-theorem Series::eventual_le(
-    x, y: CReal, start: ℕ,
-    h: (i: ℕ) → start <= i → x.at(i) <= y.at(i),
-    w: CReal::Lt(y, x),
-): False {
-    let j := start + w.start;
-    by linarith(h(j, le_add_l(start, w.start)), clt_sample(y, x, w, j, le_add_r(start, w.start)))
+theorem Series::eventual_le(x, y: CReal, start: ℕ, h: (i: ℕ) → start <= i → x.at(i) <= y.at(i)): x <= y {
+    λ w => {
+        let j := start + w.start;
+        by linarith(h(j, le_add_l(start, w.start)), CReal::lt_sample(y, x, w, j, le_add_r(start, w.start)))
+    }
 }
 
 theorem Series::index_start(s: Series, j: ℕ): s.start <= s.index(j) { le_add_r(j + s.scale(), s.start) }
@@ -219,29 +217,25 @@ theorem Series::index_le(s: Series, i, j: ℕ, h: i <= j): i <= s.index(j) {
     le_trans(i, j, s.index(j), h, le_trans(j, j + s.scale(), s.index(j), le_add_l(j, s.scale()), le_add_l(j + s.scale(), s.start)))
 }
 
-theorem Series::above(s: Series, i: ℕ, h: s.start <= i): CReal::Le(s.real(), CReal::of_rat(s.sum(i) + s.err(i))) {
+theorem Series::above(s: Series, i: ℕ, h: s.start <= i): s.real() <= CReal::of_rat(s.sum(i) + s.err(i)) {
     let a := s.sum(i);
     let e := s.err(i);
     Series::eventual_le(s.real(), CReal::of_rat(a + e), i, λ (j: ℕ, g: i <= j) => Rat::le_add_of_dist(s.sample(j), a, e, Series::sum_close(s, i, s.index(j), h, Series::index_le(s, i, j, g))))
 }
 
-theorem Series::below(s: Series, i: ℕ, h: s.start <= i): CReal::Le(CReal::of_rat(s.sum(i) - s.err(i)), s.real()) {
+theorem Series::below(s: Series, i: ℕ, h: s.start <= i): CReal::of_rat(s.sum(i) - s.err(i)) <= s.real() {
     let a := s.sum(i);
     let e := s.err(i);
     Series::eventual_le(CReal::of_rat(a - e), s.real(), i, λ (j: ℕ, g: i <= j) => by linarith(Rat::le_add_of_dist(a, s.sample(j), e, Rat::dist_reverse(s.sample(j), a, e, Series::sum_close(s, i, s.index(j), h, Series::index_le(s, i, j, g))))))
 }
 
-theorem Series::same_of_exact(
-    s: Series, i: ℕ,
-    h: s.start <= i,
-    z: s.term(i) ≈ 0,
-): RealSame(s.real(), CReal::of_rat(s.sum(i))) {
+theorem Series::same_of_exact(s: Series, i: ℕ, h: s.start <= i, z: s.term(i) ≈ 0): s.real() ≈ CReal::of_rat(s.sum(i)) {
     let a := s.sum(i);
     let e := s.err(i);
     have r: s.term(i).abs() ≈ 0 := Rat::abs_congr(z);
     have u: a + e ≈ a := by ring(r);
     have l: a - e ≈ a := by ring(r);
-    RealSame::mk(cle_trans(s.real(), CReal::of_rat(a + e), CReal::of_rat(a), Series::above(s, i, h), of_rat_respects(a + e, a, u).left), cle_trans(CReal::of_rat(a), CReal::of_rat(a - e), s.real(), of_rat_respects(a - e, a, l).right, Series::below(s, i, h)))
+    by linarith(Series::above(s, i, h), Series::below(s, i, h), CReal::of_rat::congr(u), CReal::of_rat::congr(l))
 }
 
 // Simultaneously enclose the first omitted term and the partial sum.
@@ -320,7 +314,7 @@ theorem Series::widen_bounds(
     let y := drat(dadd(c, d));
     have lo: x <= l := by linarith(drat_sub(a, d), b.left, e);
     have hi: r <= y := by linarith(drat_add(c, d), b.right, e);
-    DyadicInterval::real_outward(dsub(a, d), dadd(c, d), p, s.real(), cle_trans(CReal::of_rat(x), CReal::of_rat(l), s.real(), of_rat_le(x, l, lo), Series::below(s, k, h)), cle_trans(s.real(), CReal::of_rat(r), CReal::of_rat(y), Series::above(s, k, h), of_rat_le(r, y, hi)))
+    DyadicInterval::real_outward(dsub(a, d), dadd(c, d), p, s.real(), by linarith(CReal::of_rat::le(lo), Series::below(s, k, h)), by linarith(Series::above(s, k, h), CReal::of_rat::le(hi)))
 }
 
 theorem Series::widen_max(

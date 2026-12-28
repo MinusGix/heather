@@ -83,15 +83,13 @@ cached builds in both kernels. All serialized artifacts are temporary.
   square-root bounds enclose the absolute value between consecutive
   squared grid points. `root_floor_regular` applies this enclosure twice
   to bound the distance at different precisions.
-* CReal uses regular rational sequences. RatLip expresses two-sided
-  bounds through absence of an eventual strict gap. `cscaled` uses
-  the bit width of a ceiling to bound the scaled error. The extension uses
-  a regular diagonal. Sample bounds relate the gap order to estimates at
-  finite precision. These estimates give proximity, deviation, agreement
-  on rationals and preservation of real equality. The parity laws accept
-  any sequence `y` with a pointwise `Negates(x, y)` witness. Use
-  `real_neg(x)` and `real_neg_at(x)` for the canonical negation. Keeping
-  that witness explicit avoids exhausting kernel fuel during conversion.
+* `CReal` uses regular rational sequences and exports `OrderedField<CReal>`
+  directly. `RatLip` builds on `std::num::creal::approx` and states two-sided
+  bounds with `|f(a) - f(c)| <= CReal::of_rat(...)`. `CReal::scaled` uses the
+  bit width of a ceiling to bound the scaled error, and `RatLip::ext` extends a
+  rational map along a regular diagonal. Because `-x` negates samples
+  pointwise, `RatLip::ext_odd` and `RatLip::ext_even` state parity directly as
+  `g.ext(-x) ≈ -g.ext(x)` and `g.ext(-x) ≈ g.ext(x)`.
 * The two Rat homomorphisms package the operation and order laws in
   `RatHom`. The total reciprocal handles zero separately from the
   apartness-based inverse. Bounds for products and reciprocals feed
