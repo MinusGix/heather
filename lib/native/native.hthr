@@ -101,7 +101,7 @@ namespace Native {
         // `p` with one more routine. It takes the place of one that `p` has under
         // the same name and with the same types.
         fn with (p: Program, r: Routine, c: Code(r.ways, Table::of_list(r.params))) → Program {
-            λ f => match same(r.name, f.name) {
+            λ f => match Nat::eq_bool(r.name, f.name) {
                 false => p(f),
                 true => match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
                     None => p(f),

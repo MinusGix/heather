@@ -80,5 +80,5 @@ namespace Tier2 {
         fb.g.union(a.id, b.id, 7)
     }
 
-    theorem congruence(): graph().close(same).same_class(2, 3) { Refl() }
+    theorem congruence(): graph().close(Nat::eq_bool).same_class(2, 3) { Refl() }
 }

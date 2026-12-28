@@ -303,18 +303,18 @@ namespace Native::Spread {
         ): Recut(_, own, f, Packed::filled, _, x, to, d, recut(w, to, a, count, d), s) {
             let down_ := cut_down(steps(to) - steps(w))(w)(a)(count)(d);
             let up_ := cut_up(steps(w) - steps(to))(w)(a)(count)(d);
-            match e: leb(steps(w), steps(to)) {
+            match e: Nat::le_bool(steps(w), steps(to)) {
                 true => {
                     have less: steps(w) <= steps(to) := le_of_leb(steps(w), steps(to), e);
-                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_true(leb(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_down(steps(to) - steps(w))(w)(a)(count)(d), s), slimmed_to(w, to, less), cut_down_right(f, first := 0, le_refl(4), λ w _ less => packs_masks(w, slimmer_has(w, less).snd.snd), steps(to) - steps(w))(w, a, count, d, s, le_of_leb(_, _, Refl()), up_to_four(w, to, less), low, all, h)))
+                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_true(Nat::le_bool(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_down(steps(to) - steps(w))(w)(a)(count)(d), s), slimmed_to(w, to, less), cut_down_right(f, first := 0, le_refl(4), λ w _ less => packs_masks(w, slimmer_has(w, less).snd.snd), steps(to) - steps(w))(w, a, count, d, s, le_of_leb(_, _, Refl()), up_to_four(w, to, less), low, all, h)))
                 },
                 false => {
-                    have not_: leb(steps(w), steps(to)) = false := e;
+                    have not_: Nat::le_bool(steps(w), steps(to)) = false := e;
                     have less: steps(to) < steps(w) := match lt_or_ge(steps(to), steps(w)) {
                         Inl(lower) => lower,
                         Inr(past) => impossible_tf(Eq::trans(leb_true(_, _, past), not_)),
                     };
-                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_false(leb(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_up(steps(w) - steps(to))(w)(a)(count)(d), s), widened_to(w, to, less), cut_up_right(f, steps(w) - steps(to))(w, a, count, d, s, less_than_all(w, to), low, all, h)))
+                    eq_subst_l(λ (c: Cut) => Recut(_, own, f, Packed::filled, _, x, to, d, c, s), way_false(Nat::le_bool(steps(w), steps(to)), down_, up_, e), eq_subst_r(λ (v: Width) => Recut(_, own, f, Packed::filled, _, x, v, d, cut_up(steps(w) - steps(to))(w)(a)(count)(d), s), widened_to(w, to, less), cut_up_right(f, steps(w) - steps(to))(w, a, count, d, s, less_than_all(w, to), low, all, h)))
                 },
             }
         }

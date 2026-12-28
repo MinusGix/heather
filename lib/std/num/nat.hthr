@@ -60,7 +60,7 @@ fn nat_le_dec(n, m: ℕ) → n <= m ∨ ((n <= m) → Empty) {
     }
 }
 
-fn same(n, m: ℕ) → Bool {
+fn Nat::eq_bool(n, m: ℕ) → Bool {
     match n generalizing (m) {
         0 => match m {
             0 => true,
@@ -148,7 +148,7 @@ fn sub(m, n: ℕ) → ℕ {
 
 fn Nat::IsSucc(n: ℕ) → Sort { 0 < n }
 
-fn leb(n, m: ℕ) → Bool {
+fn Nat::le_bool(n, m: ℕ) → Bool {
     match n generalizing (m) {
         0 => true,
         k + 1 with (ih) => match m {
@@ -158,14 +158,14 @@ fn leb(n, m: ℕ) → Bool {
     }
 }
 
-theorem same_self(n: ℕ): same(n, n) {
+theorem same_self(n: ℕ): Nat::eq_bool(n, n) {
     match n {
         0 => Refl(),
         k + 1 with (ih) => ih,
     }
 }
 
-theorem leb_refl(n: ℕ): leb(n, n) {
+theorem leb_refl(n: ℕ): Nat::le_bool(n, n) {
     match n {
         0 => Refl(),
         k + 1 with (ih) => ih,
@@ -229,9 +229,9 @@ theorem mul_four(q: ℕ): q * 4 = (q + q) + (q + q) {
     mul_comm(q, 4).trans(add_mul_distr(2, 2, q).trans(cong_fn(Nat::twice, cong_fn(λ (v: ℕ) => q + v, mul_left_one(q)))))
 }
 
-fn max(a, b: ℕ) → ℕ { Bool::select(leb(a, b), b, a) }
+fn max(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), b, a) }
 
-fn min(a, b: ℕ) → ℕ { Bool::select(leb(a, b), a, b) }
+fn min(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), a, b) }
 
 fn pow as ^(a, n: ℕ) → ℕ {
     match n {
@@ -292,12 +292,12 @@ fn Nat::DivMod::rem(s: Nat::DivMod) → ℕ {
     }
 }
 
-theorem leb_reflects(n, m: ℕ): Reflects(n <= m, leb(n, m)) {
+theorem leb_reflects(n, m: ℕ): Reflects(n <= m, Nat::le_bool(n, m)) {
     match n generalizing (m) {
         0 => Reflects::yes(nonneg(m)),
         k + 1 with (ih) => match m {
             0 => Reflects::no(nat_succ_not_le_zero(k)),
-            j + 1 => reflects_iff(leb(k, j), ih(j), nat_lift_le(k, j), nat_lower_le(k, j)),
+            j + 1 => reflects_iff(Nat::le_bool(k, j), ih(j), nat_lift_le(k, j), nat_lower_le(k, j)),
         },
     }
 }
@@ -306,7 +306,7 @@ theorem succ_ne_zero(n: ℕ, h: Succ(n) = 0): Empty { by omega }
 
 theorem zero_ne_succ(n: ℕ, h: 0 = Succ(n)): Empty { by omega }
 
-theorem same_reflects(n, m: ℕ): Reflects((n = m), same(n, m)) {
+theorem same_reflects(n, m: ℕ): Reflects((n = m), Nat::eq_bool(n, m)) {
     match n generalizing (m) {
         0 => match m {
             0 => Reflects::yes(Refl(0)),
@@ -314,17 +314,17 @@ theorem same_reflects(n, m: ℕ): Reflects((n = m), same(n, m)) {
         },
         k + 1 with (ih) => match m {
             0 => Reflects::no(succ_ne_zero(k)),
-            j + 1 => reflects_iff(same(k, j), ih(j), λ e => cong_fn(λ (v: ℕ) => Succ(v), e), succ_inj(k, j)),
+            j + 1 => reflects_iff(Nat::eq_bool(k, j), ih(j), λ e => cong_fn(λ (v: ℕ) => Succ(v), e), succ_inj(k, j)),
         },
     }
 }
 
-fn eq_dec(n, m: ℕ) → n = m ∨ ¬(n = m) { dec_of_reflects(same(n, m), same_reflects(n, m)) }
+fn eq_dec(n, m: ℕ) → n = m ∨ ¬(n = m) { dec_of_reflects(Nat::eq_bool(n, m), same_reflects(n, m)) }
 
-fn le_decb(n, m: ℕ) → n <= m ∨ ¬(n <= m) { dec_of_reflects(leb(n, m), leb_reflects(n, m)) }
+fn le_decb(n, m: ℕ) → n <= m ∨ ¬(n <= m) { dec_of_reflects(Nat::le_bool(n, m), leb_reflects(n, m)) }
 
 fn Nat::divmod_step(p: ℕ, s: Nat::DivMod) → Nat::DivMod {
-    Bool::select(leb(p, Nat::DivMod::rem(s)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(s)), 0), Nat::DivMod::mk(Nat::DivMod::quot(s), Succ(Nat::DivMod::rem(s))))
+    Bool::select(Nat::le_bool(p, Nat::DivMod::rem(s)), Nat::DivMod::mk(Succ(Nat::DivMod::quot(s)), 0), Nat::DivMod::mk(Nat::DivMod::quot(s), Succ(Nat::DivMod::rem(s))))
 }
 
 fn Nat::divmod(n, d: ℕ) → Nat::DivMod {
@@ -425,7 +425,7 @@ fn Nat::ldiv_pick(d, q, r: ℕ, c: d <= r ∨ (d <= r → Empty)) → Nat::DivMo
     }
 }
 
-fn Nat::ldiv_bit(n, h: ℕ) → ℕ { Nat::of_bit(leb(Succ(h + h), n)) }
+fn Nat::ldiv_bit(n, h: ℕ) → ℕ { Nat::of_bit(Nat::le_bool(Succ(h + h), n)) }
 
 fn Nat::ldiv_digit(d, q, r: ℕ) → Nat::DivMod { Nat::ldiv_pick(d, q, r, le_decb(d, r)) }
 
@@ -452,7 +452,9 @@ fn Nat::ldiv_fuel(n, d, fuel: ℕ) → Nat::DivMod {
 }
 
 // Avoid scanning the bits when the entire dividend is the remainder.
-fn Nat::ldiv(n, d: ℕ) → Nat::DivMod { Bool::select(leb(Succ(n), d), Nat::DivMod::mk(0, n), Nat::ldiv_fuel(n, d, n)) }
+fn Nat::ldiv(n, d: ℕ) → Nat::DivMod {
+    Bool::select(Nat::le_bool(Succ(n), d), Nat::DivMod::mk(0, n), Nat::ldiv_fuel(n, d, n))
+}
 
 fn Nat::pow_sq_step(a, s, b: ℕ) → ℕ {
     match b {
@@ -474,7 +476,7 @@ fn Nat::pow_sq_fuel(a, n, fuel: ℕ) → ℕ {
 fn Nat::pow_sq(a, n: ℕ) → ℕ { Nat::pow_sq_fuel(a, n, n) }
 
 fn Nat::div_checked(n, d, g: ℕ) → Nat::DivMod {
-    Bool::select(leb(g * d, n), Bool::select(leb(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d)), Nat::ldiv(n, d))
+    Bool::select(Nat::le_bool(g * d, n), Bool::select(Nat::le_bool(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d)), Nat::ldiv(n, d))
 }
 
 fn Nat::recip_bits(d: ℕ, s: Nat::DivMod, steps: ℕ) → Nat::DivMod {
@@ -485,7 +487,7 @@ fn Nat::recip_bits(d: ℕ, s: Nat::DivMod, steps: ℕ) → Nat::DivMod {
 }
 
 fn Nat::pow2_div_start(d, p: ℕ) → Nat::DivMod {
-    Bool::select(leb(d, p), Nat::DivMod::mk(1, p - d), Nat::DivMod::mk(0, p))
+    Bool::select(Nat::le_bool(d, p), Nat::DivMod::mk(1, p - d), Nat::DivMod::mk(0, p))
 }
 
 fn Nat::pow2_div_from(k, d, j: ℕ) → ℕ {
@@ -526,13 +528,13 @@ fn Nat::isqrt_fuel(n, fuel: ℕ) → ℕ {
 
 fn Nat::isqrt(n: ℕ) → ℕ { Nat::isqrt_fuel(n, n) }
 
-theorem same_sound(n, m: ℕ, h: same(n, m)): n = m { same_reflects(n, m).left(h) }
+theorem same_sound(n, m: ℕ, h: Nat::eq_bool(n, m)): n = m { same_reflects(n, m).left(h) }
 
-theorem ne_of_same(n, m: ℕ, h: same(n, m) = false): n = m → Empty { same_reflects(n, m).right(h) }
+theorem ne_of_same(n, m: ℕ, h: Nat::eq_bool(n, m) = false): n = m → Empty { same_reflects(n, m).right(h) }
 
-theorem le_of_leb(n, m: ℕ, h: leb(n, m)): n <= m { leb_reflects(n, m).left(h) }
+theorem le_of_leb(n, m: ℕ, h: Nat::le_bool(n, m)): n <= m { leb_reflects(n, m).left(h) }
 
-theorem not_le_of_leb(n, m: ℕ, h: leb(n, m) = false): n <= m → Empty { leb_reflects(n, m).right(h) }
+theorem not_le_of_leb(n, m: ℕ, h: Nat::le_bool(n, m) = false): n <= m → Empty { leb_reflects(n, m).right(h) }
 
 theorem lt_or_ge(n, m: ℕ): n < m ∨ m <= n {
     match n generalizing (m) {
@@ -671,7 +673,7 @@ theorem keep_eq(t, r, n: ℕ, h: t + r = n): t + Succ(r) = Succ(n) { by omega }
 theorem digit_spec(n, p, q, r: ℕ, sp: Nat::DivMod::Spec(n, Succ(p), Nat::DivMod::mk(q, r))):
     Nat::DivMod::Spec(Succ(n), Succ(p), Nat::divmod_step(p, Nat::DivMod::mk(q, r)))
 {
-    Reflects::select(leb(p, r), leb_reflects(p, r), Nat::DivMod::mk(Succ(q), 0), Nat::DivMod::mk(q, Succ(r)), λ (s: Nat::DivMod) => Nat::DivMod::Spec(Succ(n), Succ(p), s), λ (h: p <= r) => ⟨carry_eq(q * Succ(p), p, r, n, sp.left, h, rem_lt(n, Succ(p), q, r, sp, nat_lift_le(0, p, nonneg(p)))), Inr(nat_lift_le(0, p, nonneg(p)))⟩, λ (h: p <= r → Empty) => ⟨keep_eq(q * Succ(p), r, n, sp.left), Inr(nat_lift_le(Succ(r), p, lt_of_not_le(r, p, h)))⟩)
+    Reflects::select(Nat::le_bool(p, r), leb_reflects(p, r), Nat::DivMod::mk(Succ(q), 0), Nat::DivMod::mk(q, Succ(r)), λ (s: Nat::DivMod) => Nat::DivMod::Spec(Succ(n), Succ(p), s), λ (h: p <= r) => ⟨carry_eq(q * Succ(p), p, r, n, sp.left, h, rem_lt(n, Succ(p), q, r, sp, nat_lift_le(0, p, nonneg(p)))), Inr(nat_lift_le(0, p, nonneg(p)))⟩, λ (h: p <= r → Empty) => ⟨keep_eq(q * Succ(p), r, n, sp.left), Inr(nat_lift_le(Succ(r), p, lt_of_not_le(r, p, h)))⟩)
 }
 
 theorem divmod_step_spec(
@@ -882,43 +884,43 @@ theorem sub_zero_of_le(m, n: ℕ): m <= n → m - n = 0 {
 
 // Extremum laws by the reflected comparison.
 theorem le_max_l(a, b: ℕ): a <= max(a, b) {
-    Reflects::select(leb(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => a <= v, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(a))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => a <= v, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(a))
 }
 
 theorem le_max_r(a, b: ℕ): b <= max(a, b) {
-    Reflects::select(leb(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => b <= v, λ (h: a <= b) => le_refl(b), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => b <= v, λ (h: a <= b) => le_refl(b), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
 }
 
 theorem min_le_l(a, b: ℕ): min(a, b) <= a {
-    Reflects::select(leb(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= a, λ (h: a <= b) => le_refl(a), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= a, λ (h: a <= b) => le_refl(a), λ (h: (a <= b) → Empty) => le_of_not_le(a, b, h))
 }
 
 theorem min_le_r(a, b: ℕ): min(a, b) <= b {
-    Reflects::select(leb(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= b, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(b))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v <= b, λ (h: a <= b) => h, λ (h: (a <= b) → Empty) => le_refl(b))
 }
 
 theorem max_le(a, b: ℕ, c: ℕ, p: a <= c, q: b <= c): max(a, b) <= c {
-    Reflects::select(leb(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v <= c, λ (h: a <= b) => q, λ (h: (a <= b) → Empty) => p)
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v <= c, λ (h: a <= b) => q, λ (h: (a <= b) → Empty) => p)
 }
 
 theorem le_min(a, b: ℕ, c: ℕ, p: c <= a, q: c <= b): c <= min(a, b) {
-    Reflects::select(leb(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => c <= v, λ (h: a <= b) => p, λ (h: (a <= b) → Empty) => q)
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => c <= v, λ (h: a <= b) => p, λ (h: (a <= b) → Empty) => q)
 }
 
 theorem max_eq_l(a, b: ℕ, p: b <= a): max(a, b) = a {
-    Reflects::select(leb(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = a, λ (h: a <= b) => le_antisym(b, a, p, h), λ (h: (a <= b) → Empty) => Refl(a))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = a, λ (h: a <= b) => le_antisym(b, a, p, h), λ (h: (a <= b) → Empty) => Refl(a))
 }
 
 theorem min_eq_r(a, b: ℕ, p: b <= a): min(a, b) = b {
-    Reflects::select(leb(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = b, λ (h: a <= b) => le_antisym(a, b, h, p), λ (h: (a <= b) → Empty) => Refl(b))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = b, λ (h: a <= b) => le_antisym(a, b, h, p), λ (h: (a <= b) → Empty) => Refl(b))
 }
 
 theorem max_eq_r(a, b: ℕ, p: a <= b): max(a, b) = b {
-    Reflects::select(leb(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = b, λ (h: a <= b) => Refl(b), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => a = b, h(p)))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), b, a, λ (v: ℕ) => v = b, λ (h: a <= b) => Refl(b), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => a = b, h(p)))
 }
 
 theorem min_eq_l(a, b: ℕ, p: a <= b): min(a, b) = a {
-    Reflects::select(leb(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = a, λ (h: a <= b) => Refl(a), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => b = a, h(p)))
+    Reflects::select(Nat::le_bool(a, b), leb_reflects(a, b), a, b, λ (v: ℕ) => v = a, λ (h: a <= b) => Refl(a), λ (h: (a <= b) → Empty) => ElimEmpty(λ (e: Empty) => b = a, h(p)))
 }
 
 // Two decompositions with small remainders must have the same quotient.
@@ -1244,7 +1246,7 @@ theorem ldiv_fuel_spec(fuel, n, d: ℕ): n <= fuel → Nat::DivMod::Spec(n, d, N
 }
 
 theorem ldiv_spec(n, d: ℕ): Nat::DivMod::Spec(n, d, Nat::ldiv(n, d)) {
-    Reflects::select(leb(Succ(n), d), leb_reflects(Succ(n), d), Nat::DivMod::mk(0, n), Nat::ldiv_fuel(n, d, n), Nat::DivMod::Spec(n, d), λ (p: n < d) => ⟨Refl(n), Inr<d <= 0, n < d>(p)⟩, λ (p: n < d → Empty) => ldiv_fuel_spec(n, n, d, le_refl(n)))
+    Reflects::select(Nat::le_bool(Succ(n), d), leb_reflects(Succ(n), d), Nat::DivMod::mk(0, n), Nat::ldiv_fuel(n, d, n), Nat::DivMod::Spec(n, d), λ (p: n < d) => ⟨Refl(n), Inr<d <= 0, n < d>(p)⟩, λ (p: n < d → Empty) => ldiv_fuel_spec(n, n, d, le_refl(n)))
 }
 
 // Quartering changes each square bound by a factor of four.
@@ -1437,13 +1439,15 @@ theorem mod_mul_mod(n, a, b: ℕ, p: 0 < a, q: 0 < b): (n % (a * b)) % a = n % a
     mod_mod_of_dvd(n, a * b, a, p, dvd_mul_right(a, a, b, p, mod_self(a, p)))
 }
 
-theorem leb_true(n, m: ℕ, h: n <= m): leb(n, m) { Reflects::eq_true(leb(n, m), leb_reflects(n, m), h) }
-
-theorem leb_false(n, m: ℕ, h: m < n): leb(n, m) = false {
-    Reflects::eq_false(leb(n, m), leb_reflects(n, m), excludes_le(m, n, h))
+theorem leb_true(n, m: ℕ, h: n <= m): Nat::le_bool(n, m) {
+    Reflects::eq_true(Nat::le_bool(n, m), leb_reflects(n, m), h)
 }
 
-theorem leb_trans(a, b, c: ℕ, p: leb(a, b), q: leb(b, c)): leb(a, c) {
+theorem leb_false(n, m: ℕ, h: m < n): Nat::le_bool(n, m) = false {
+    Reflects::eq_false(Nat::le_bool(n, m), leb_reflects(n, m), excludes_le(m, n, h))
+}
+
+theorem leb_trans(a, b, c: ℕ, p: Nat::le_bool(a, b), q: Nat::le_bool(b, c)): Nat::le_bool(a, c) {
     leb_true(a, c, le_trans(a, b, c, le_of_leb(a, b, p), le_of_leb(b, c, q)))
 }
 
@@ -1515,7 +1519,7 @@ theorem ldiv_mod(n, d: ℕ, p: 0 < d): Nat::DivMod::rem(Nat::ldiv(n, d)) = n % d
 }
 
 theorem checked_spec(n, d, g: ℕ): Nat::DivMod::Spec(n, d, Nat::div_checked(n, d, g)) {
-    Reflects::select(leb(g * d, n), leb_reflects(g * d, n), Bool::select(leb(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d)), Nat::ldiv(n, d), Nat::DivMod::Spec(n, d), λ (a: g * d <= n) => Reflects::select(leb(Succ(n - (g * d)), d), leb_reflects(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d), Nat::DivMod::Spec(n, d), λ (b: n - (g * d) < d) => ⟨le_add(g * d, n, a), Inr<d <= 0, n - (g * d) < d>(b)⟩, λ (bad: n - (g * d) < d → Empty) => ldiv_spec(n, d)), λ (bad: g * d <= n → Empty) => ldiv_spec(n, d))
+    Reflects::select(Nat::le_bool(g * d, n), leb_reflects(g * d, n), Bool::select(Nat::le_bool(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d)), Nat::ldiv(n, d), Nat::DivMod::Spec(n, d), λ (a: g * d <= n) => Reflects::select(Nat::le_bool(Succ(n - (g * d)), d), leb_reflects(Succ(n - (g * d)), d), Nat::DivMod::mk(g, n - (g * d)), Nat::ldiv(n, d), Nat::DivMod::Spec(n, d), λ (b: n - (g * d) < d) => ⟨le_add(g * d, n, a), Inr<d <= 0, n - (g * d) < d>(b)⟩, λ (bad: n - (g * d) < d → Empty) => ldiv_spec(n, d)), λ (bad: g * d <= n → Empty) => ldiv_spec(n, d))
 }
 
 theorem div_checked_parts(n, d, g: ℕ): Nat::DivMod::Parts(n, d, Nat::div_checked(n, d, g)) {
@@ -1604,14 +1608,14 @@ theorem low_one(n, h, b: ℕ, e: h + h + b = n, z: b = 1): Succ(h + h) <= n { by
 theorem low_bit_eq(n: ℕ): Nat::low_bit(n) = Nat::ldiv_bit(n, n.half()) {
     match even_or_odd(n) {
         Inl(z) =>
-            Eq::trans(z, map_eq(Nat::of_bit, leb(Succ(n.half() + n.half()), n), false, leb_false(Succ(n.half() + n.half()), n, low_zero(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
+            Eq::trans(z, map_eq(Nat::of_bit, Nat::le_bool(Succ(n.half() + n.half()), n), false, leb_false(Succ(n.half() + n.half()), n, low_zero(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
         Inr(z) =>
-            Eq::trans(z, map_eq(Nat::of_bit, leb(Succ(n.half() + n.half()), n), true, leb_true(Succ(n.half() + n.half()), n, low_one(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
+            Eq::trans(z, map_eq(Nat::of_bit, Nat::le_bool(Succ(n.half() + n.half()), n), true, leb_true(Succ(n.half() + n.half()), n, low_one(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
     }
 }
 
 theorem ldiv_bit_parts(n: ℕ): (n.half() + n.half()) + Nat::ldiv_bit(n, n.half()) = n ∧ Nat::ldiv_bit(n, n.half()) <= 1 {
-    ⟨cong_fn(λ (v: ℕ) => (n.half() + n.half()) + v, low_bit_eq(n).symm).trans(half_parts(n)), small_bit(leb(Succ(n.half() + n.half()), n))⟩
+    ⟨cong_fn(λ (v: ℕ) => (n.half() + n.half()) + v, low_bit_eq(n).symm).trans(half_parts(n)), small_bit(Nat::le_bool(Succ(n.half() + n.half()), n))⟩
 }
 
 theorem even_succ_of_odd(n: ℕ, h: Nat::Odd(n)): Nat::Even(Succ(n)) {
@@ -1864,7 +1868,7 @@ theorem of_bit_twice_mod(b: Bool, t, p: ℕ, h: 0 < p):
     div_mod_unique(Nat::of_bit(b) + Nat::twice(t), Nat::twice(p), t / p, Nat::of_bit(b) + Nat::twice(t % p), cong_fn(λ (x: ℕ) => x + (Nat::of_bit(b) + Nat::twice(t % p)), mul_twice(t / p, p)).trans(digit_parts(t, p, t / p, t % p, b, div_mul_add_mod(t, p))), of_bit_twice_lt(b, t % p, p, mod_lt(t, p, h))).right
 }
 
-theorem leb_flip(n, m: ℕ): leb(n, m) = ! leb(Succ(m), n) {
+theorem leb_flip(n, m: ℕ): Nat::le_bool(n, m) = ! Nat::le_bool(Succ(m), n) {
     match lt_or_ge(m, n) {
         Inl(p) => by rw(leb_false(n, m, p), leb_true(Succ(m), n, p)),
         Inr(p) => by rw(leb_true(n, m, p), leb_false(Succ(m), n, nat_lift_le(n, m, p))),

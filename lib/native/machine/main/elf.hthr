@@ -94,11 +94,11 @@ namespace Native {
     // an encoding, the routine looks for its memory where it is, these numbers are small,
     // nothing is expected on the stack, nothing writes to the constants, and a status is in RAX.
     fn all_small(call, places: Bool, end, start, words, count, over: ℕ, writes: Bool) → Bool {
-        call && places && leb(end, second_at) && leb(start, second_at) && leb(Succ(words), 2 ^ 31) && leb(Succ(count), 2 ^ 32) && same(over, 0) && (! writes)
+        call && places && Nat::le_bool(end, second_at) && Nat::le_bool(start, second_at) && Nat::le_bool(Succ(words), 2 ^ 31) && Nat::le_bool(Succ(count), 2 ^ 32) && Nat::eq_bool(over, 0) && (! writes)
     }
 
     fn main_ok(c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool) → Bool {
-        (leb(r.second(), second_most) && (! r.keeps_address() || leb(8, r.second()))) && ((! status || same(nth_place(c.layout.conv(f).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(r, reserves, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start(r) + main_bytes(c, r, reserves, f, status).length(), code_start(r, reserves) + (front(r, reserves, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0)))
+        (Nat::le_bool(r.second(), second_most) && (! r.keeps_address() || Nat::le_bool(8, r.second()))) && ((! status || Nat::eq_bool(nth_place(c.layout.conv(f).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(r, reserves, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start(r) + main_bytes(c, r, reserves, f, status).length(), code_start(r, reserves) + (front(r, reserves, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0)))
     }
 
     struct MainFine(c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool) {
@@ -121,7 +121,7 @@ namespace Native {
         by ground(h)
     }
 
-    theorem same_zero(n: ℕ, h: same(n, 0)): n = 0 {
+    theorem same_zero(n: ℕ, h: Nat::eq_bool(n, 0)): n = 0 {
         match n {
             0 => Refl(),
             _ + 1 => impossible_ft(h),
@@ -144,7 +144,7 @@ namespace Native {
         h: all_small(call, places, end, start, words, count, over, writes),
     ): Small(call, places, end, start, words, count, over, writes) {
         let t :=
-            all_of_them(call, places, leb(end, second_at), leb(start, second_at), leb(Succ(words), 2 ^ 31), leb(Succ(count), 2 ^ 32), same(over, 0), writes, h);
+            all_of_them(call, places, Nat::le_bool(end, second_at), Nat::le_bool(start, second_at), Nat::le_bool(Succ(words), 2 ^ 31), Nat::le_bool(Succ(count), 2 ^ 32), Nat::eq_bool(over, 0), writes, h);
         let u := t.snd.snd.snd;
         Small::mk(t.fst, t.snd.fst, le_of_leb(_, _, t.snd.snd.fst), le_of_leb(_, _, u.fst), le_of_leb(_, _, u.snd.fst), le_of_leb(_, _, u.snd.snd.fst), same_zero(_, u.snd.snd.snd.fst), u.snd.snd.snd.snd)
     }

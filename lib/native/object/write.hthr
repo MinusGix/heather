@@ -23,7 +23,7 @@ namespace Elf {
 
     fn number_fits(width: ℕ) → ℕ → Bool {
         match width {
-            0 => λ n => same(n, 0),
+            0 => λ n => Nat::eq_bool(n, 0),
             _ + 1 with (upper) => λ n => upper(n / 256),
         }
     }
@@ -207,7 +207,7 @@ namespace Elf {
     theorem fits_between(a, b, c, all: ℕ, h: all = a + (b + c)): a + b <= all { by omega }
 
     theorem slice_there(front, xs, rest: List<u8>): slice(front ++ xs ++ rest, front.len(), xs.len()) = Some(xs) {
-        have room: leb(front.len() + xs.len(), (front ++ xs ++ rest).len()) :=
+        have room: Nat::le_bool(front.len() + xs.len(), (front ++ xs ++ rest).len()) :=
             leb_true(_, _, fits_between(_, _, _, _, len_append(front, xs ++ rest).trans(map_eq(λ (k: ℕ) => front.len() + k, _, _, len_append(xs, rest)))));
         passed(_, _, room).trans(map_eq(λ (ys: List<u8>) => Some(ys), _, _, map_eq(λ (ys: List<u8>) => ys.take(xs.len()), _, _, window_drop_prefix(front, xs ++ rest)).trans(take_append_len(xs, rest))))
     }
@@ -369,7 +369,7 @@ namespace Elf {
     fn plain_name(name: List<u8>) → Bool {
         match name {
             [] => true,
-            [b, .._] with (rest) => ! same(b.to_nat(), 0) && rest,
+            [b, .._] with (rest) => ! Nat::eq_bool(b.to_nat(), 0) && rest,
         }
     }
 
@@ -377,7 +377,7 @@ namespace Elf {
 
     theorem name_goes_on(
         b: u8, rest, name: List<u8>,
-        h: same(b.to_nat(), 0) = false,
+        h: Nat::eq_bool(b.to_nat(), 0) = false,
         g: read_name(rest) = Some(name),
     ): read_name([b, ..rest]) = Some([b, ..name]) {
         by ground(h, g, read_name, bind)
@@ -496,7 +496,7 @@ namespace Elf {
     fn all_right(fs: List<Named>, room: ℕ) → Bool {
         match fs {
             [] => true,
-            [f, .._] with (more) => plain_name(f.name) && leb(f.start + f.size, room) && more,
+            [f, .._] with (more) => plain_name(f.name) && Nat::le_bool(f.start + f.size, room) && more,
         }
     }
 
@@ -517,7 +517,7 @@ namespace Elf {
         at_name: names.drop(name) = f.name ++ [0, ..more],
         plain: plain_name(f.name),
         section: numbered(parts, 2) = Some(part),
-        room: leb(f.start + f.size, part.content.len()),
+        room: Nat::le_bool(f.start + f.size, part.content.len()),
     ):
         read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f))
     {
@@ -605,9 +605,10 @@ namespace Elf {
         k': read_symbols(true, names, parts, others) = Some(symbols),
         differ: all_differ(symbols.map(λ s => s.name)),
     ): read_table(parts, table) = Some((inside, symbols)) {
-        have good: (same(table.row, 24) && same(table.content.len() % 24, 0)) = true := by rw(row, whole);
+        have good: (Nat::eq_bool(table.row, 24) && Nat::eq_bool(table.content.len() % 24, 0)) = true :=
+            by rw(row, whole);
         have first: without_none(table.info) = Some(own.len()) := map_eq(without_none, _, _, info);
-        have room: leb(own.len(), (own ++ others).len()) :=
+        have room: Nat::le_bool(own.len(), (own ++ others).len()) :=
             leb_true(_, _, before_both(_, _, _, len_append(own, others)));
         have own_read: read_symbols(false, names, parts, (own ++ others).take(own.len())) = Some(inside) :=
             map_eq(read_symbols(false, names, parts), _, _, take_append_len(own, others)).trans(k);

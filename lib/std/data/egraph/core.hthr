@@ -40,7 +40,7 @@ fn EGraph::node<Op, R>(g: EGraph<Op, R>, i: ℕ) → Option<ENode<Op>> { g.nodes
 
 fn EGraph::find<Op, R>(g: EGraph<Op, R>, i: ℕ) → ℕ { or_pad(g.cls.get(i), i) }
 
-fn EGraph::same_class<Op, R>(g: EGraph<Op, R>, u, v: ℕ) → Bool { same(g.find(u), g.find(v)) }
+fn EGraph::same_class<Op, R>(g: EGraph<Op, R>, u, v: ℕ) → Bool { Nat::eq_bool(g.find(u), g.find(v)) }
 
 fn EGraph::fresh<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<ℕ>) → EAdded<Op, R> {
     EAdded::mk(EGraph::mk(g.nodes ++ [ENode::mk(op, kids)], g.cls ++ [g.size()], g.edges), g.size())
@@ -51,7 +51,7 @@ fn EGraph::nats_same(xs, ys: List<ℕ>) → Bool {
         [] => ys.is_nil(),
         [x, ..xr] with (ih) => match ys {
             [] => false,
-            [y, ..yr] => Bool::and(same(x, y), ih(yr)),
+            [y, ..yr] => Bool::and(Nat::eq_bool(x, y), ih(yr)),
         },
     }
 }
@@ -145,7 +145,7 @@ theorem EGraph::relabel_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(
 {
     match o {
         None => Refl(),
-        Some(c) => EGraph::pick_agrees(den, u, v, c, h, same(c, v), same_sound(c, v)),
+        Some(c) => EGraph::pick_agrees(den, u, v, c, h, Nat::eq_bool(c, v), same_sound(c, v)),
     }
 }
 
@@ -201,8 +201,8 @@ theorem EGraph::nats_same_sound(xs, ys: List<ℕ>): EGraph::nats_same(xs, ys) �
         },
         [x, ..xr] with (ih) => match ys {
             [] => λ (h: false = true) => impossible_ft(h),
-            [y, ..yr] => λ (h: Bool::and(same(x, y), EGraph::nats_same(xr, yr))) => {
-                let p := EGraph::both_parts(same(x, y), EGraph::nats_same(xr, yr), h);
+            [y, ..yr] => λ (h: Bool::and(Nat::eq_bool(x, y), EGraph::nats_same(xr, yr))) => {
+                let p := EGraph::both_parts(Nat::eq_bool(x, y), EGraph::nats_same(xr, yr), h);
                 cong_cons(x, y, xr, yr, same_sound(x, y, p.fst), ih(yr, p.snd))
             },
         },

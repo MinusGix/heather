@@ -36,7 +36,7 @@ namespace Native::Optimize {
 
         fn size(to: Moved) → ℕ { to.same + to.later.size }
 
-        fn at(to: Moved, n: ℕ) → ℕ { one_of(leb(to.same, n), number_in(to.later, n - to.same), n) }
+        fn at(to: Moved, n: ℕ) → ℕ { one_of(Nat::le_bool(to.same, n), number_in(to.later, n - to.same), n) }
 
         fn push(to: Moved, m: ℕ) → Moved { Moved::mk(to.same, to.later.push(m)) }
 
@@ -358,7 +358,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(k, n), None, Some(n)),
+                    Some(n) => one_of(Nat::le_bool(k, n), None, Some(n)),
                 }, ..
                 ih
             ],
@@ -438,7 +438,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(k, n), nth_of(came)(n - k), Some(n)),
+                    Some(n) => one_of(Nat::le_bool(k, n), nth_of(came)(n - k), Some(n)),
                 }, ..
                 ih
             ],
@@ -517,7 +517,7 @@ namespace Native::Optimize {
 
     // The same place needs no choice.
     fn choose_one(u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts)) → Code(os, ts) {
-        one_of(same(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then))
+        one_of(Nat::eq_bool(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then))
     }
 
     // What comes after the choice, wherever the value `v` is by then.
@@ -588,7 +588,7 @@ namespace Native::Optimize {
         next: NextOne(D, u, t.select(x, y), os, e.vals, r, then),
     ): Ends(D, os, ts, choose_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
         let Q: Left(os) → Sort := λ x => x == r;
-        let go: (s: Bool) → same(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
+        let go: (s: Bool) → Nat::eq_bool(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
             true => λ q => next(ts, e, a, grows_self(e.vals), match t {
                 true => ha,
                 false => cong_fn(e.vals.get(), same_sound(a, b, q)).trans(hb),

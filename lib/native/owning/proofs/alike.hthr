@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::owning::rules;
 import self::rules_right;
@@ -41,7 +41,7 @@ namespace Places {
     theorem alike_set({ s, t: State }, a: Alike(s, t), d: ℕ, v: Cell):
         Alike(State::mk(set(s.regs, d, v), s.tree), State::mk(set(t.regs, d, v), t.tree))
     {
-        Alike::mk(λ r => on_sides(same(r, d), Refl(), a.regs_(r)), a.tree_)
+        Alike::mk(λ r => on_sides(Nat::eq_bool(r, d), Refl(), a.regs_(r)), a.tree_)
     }
 
     theorem alike_put({ s, t: State }, a: Alike(s, t), p: Path, v: Cell):
@@ -192,7 +192,7 @@ namespace Places {
             },
             branch(r, _, _) with (yes, no) => λ e s t a u h => {
                 let ⟨n, is_, on_yes, on_no⟩ := h;
-                match told_bool(same(n, 0)) {
+                match told_bool(Nat::eq_bool(n, 0)) {
                     Inl(zero) => {
                         let U := no(e, s, t, a, u, on_no(zero));
                         Also::mk(U.end, ⟨n, (S.number(s, t, a, r, n, is_), (λ some => impossible_tf(Eq::trans(zero, some)), λ _ => U.does))⟩, U.alike)
@@ -321,7 +321,7 @@ namespace Places {
         h: SamePlaces(ps, qs),
         n: ℕ, q: Path, a, m: ℕ,
     ): into_part(n, ps, q, a, m) = into_part(n, qs, q, a, m) {
-        cong_fn(Bool::select(same(m, 0), Cell::part(q, a, m)), cong_fn(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(cong_fn(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
+        cong_fn(Bool::select(Nat::eq_bool(m, 0), Cell::part(q, a, m)), cong_fn(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(cong_fn(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
     }
 
     theorem into_alike({ ps, qs: ℕ → Cell }, h: SamePlaces(ps, qs), n: ℕ, v: Cell): into(n, ps, v) = into(n, qs, v) {
@@ -441,12 +441,12 @@ namespace Places {
 
     // `match x { Some(_) => …, None => c }`. In the arm `c` one may write `None` to `x` again: that
     // changes nothing. So the check may start the arm with a new name for `x`, which no place is known of.
-    theorem empty_is(c: Cell, b: ℕ): Filled(c)(b) → same(b, 0) → c = Cell::num(0) {
+    theorem empty_is(c: Cell, b: ℕ): Filled(c)(b) → Nat::eq_bool(b, 0) → c = Cell::num(0) {
         match c {
             none => λ h _ => false_elim(h),
-            part(_, _, _) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            part(_, _, _) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => Nat::eq_bool(b, 0), Eq::symm(h)).trans(e)),
             num(_) => λ h _ => cong_fn(λ (n: ℕ) => Cell::num(n), h.fst),
-            ref(_) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            ref(_) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => Nat::eq_bool(b, 0), Eq::symm(h)).trans(e)),
             node(_) => λ h _ => false_elim(h),
         }
     }
@@ -454,7 +454,7 @@ namespace Places {
     theorem none_again(
         s: State, x, b: ℕ,
         tested: Filled(s.regs(x))(b),
-        none: same(b, 0),
+        none: Nat::eq_bool(b, 0),
     ): Alike(s, State::mk(set(s.regs, x, Cell::num(0)), s.tree)) {
         Alike::mk(λ r => by_reg(r, x, λ y => s.regs(r) = Bool::select(y, Cell::num(0), s.regs(r)), λ e => cong_fn(s.regs, e).trans(empty_is(s.regs(x), b, tested, none)), λ _ => Refl()), λ _ => Refl())
     }

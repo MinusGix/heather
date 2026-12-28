@@ -105,7 +105,7 @@ namespace Native {
     theorem put_there(env: Open, n, x: ℕ): put(env, n, x)(n) = x { rw(put, same_self(n)); Refl() }
 
     theorem put_below(env: Open, n, x: ℕ): Agree(n, env, put(env, n, x)) {
-        λ i small => match is: same(i, n) {
+        λ i small => match is: Nat::eq_bool(i, n) {
             true => {
                 have here: i = n := same_sound(_, _, is);
                 have no: Empty := by omega;

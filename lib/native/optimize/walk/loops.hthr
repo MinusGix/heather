@@ -320,7 +320,7 @@ namespace Native::Optimize {
                         test(_) => ih(ns),
                         constant(v) => match known_number(p, G.classes.get(root(p, G, n))) {
                             None => false,
-                            Some(k) => one_of(same(k, v), ih(ns), false),
+                            Some(k) => one_of(Nat::eq_bool(k, v), ih(ns), false),
                         },
                     },
                 },

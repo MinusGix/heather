@@ -8,7 +8,7 @@ struct Span {
 
 fn Span::end(s: Span) → ℕ { s.base + s.len }
 
-fn Span::covers(base, len, x: ℕ) → Bool { Bool::and(leb(base, x), leb(Succ(x), base + len)) }
+fn Span::covers(base, len, x: ℕ) → Bool { Bool::and(Nat::le_bool(base, x), Nat::le_bool(Succ(x), base + len)) }
 
 fn Span::has as ∈(s: Span, x: ℕ) → Bool { Span::covers(s.base, s.len, x) }
 
@@ -16,10 +16,12 @@ fn SpanWithin(s, t: Span) → Sort { ∀ x: ℕ, s.has(x) → t.has(x) }
 
 fn SpanDisjoint(s, t: Span) → Sort { (x: ℕ) → s.has(x) → t.has(x) → Empty }
 
-fn Span::within(s, t: Span) → Bool { Bool::or(leb(s.len, 0), Bool::and(leb(t.base, s.base), leb(s.end(), t.end()))) }
+fn Span::within(s, t: Span) → Bool {
+    Bool::or(Nat::le_bool(s.len, 0), Bool::and(Nat::le_bool(t.base, s.base), Nat::le_bool(s.end(), t.end())))
+}
 
 fn Span::apart(s, t: Span) → Bool {
-    Bool::or(Bool::or(leb(s.len, 0), leb(t.len, 0)), Bool::or(leb(s.end(), t.base), leb(t.end(), s.base)))
+    Bool::or(Bool::or(Nat::le_bool(s.len, 0), Nat::le_bool(t.len, 0)), Bool::or(Nat::le_bool(s.end(), t.base), Nat::le_bool(t.end(), s.base)))
 }
 
 theorem Span::within_refl(s: Span): SpanWithin(s, s) { λ (x: ℕ, h: s.has(x)) => h }
@@ -94,7 +96,7 @@ fn SpanSet::minus as ∖(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::minus_sp
 
 fn SpanSet::diff(a, b: SpanSet) → SpanSet { a.minus(b) }
 
-fn SpanSet::is_empty(a: SpanSet) → Bool { a.spans.all(λ (s: Span) => leb(s.len, 0)) }
+fn SpanSet::is_empty(a: SpanSet) → Bool { a.spans.all(λ (s: Span) => Nat::le_bool(s.len, 0)) }
 
 fn SpanSet::within(a, b: SpanSet) → Bool { a.minus(b).is_empty() }
 
@@ -161,15 +163,15 @@ theorem Span::bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a =
 }
 
 theorem Span::has_intro(s: Span, x: ℕ, lo: s.base <= x, hi: x < s.end()): s.has(x) {
-    Span::both_intro(leb(s.base, x), leb(Succ(x), s.end()), leb_true(s.base, x, lo), leb_true(Succ(x), s.end(), hi))
+    Span::both_intro(Nat::le_bool(s.base, x), Nat::le_bool(Succ(x), s.end()), leb_true(s.base, x, lo), leb_true(Succ(x), s.end(), hi))
 }
 
 theorem Span::has_low(s: Span, x: ℕ, h: s.has(x)): s.base <= x {
-    le_of_leb(s.base, x, Span::both_parts(leb(s.base, x), leb(Succ(x), s.end()), h).fst)
+    le_of_leb(s.base, x, Span::both_parts(Nat::le_bool(s.base, x), Nat::le_bool(Succ(x), s.end()), h).fst)
 }
 
 theorem Span::has_high(s: Span, x: ℕ, h: s.has(x)): x < s.end() {
-    le_of_leb(Succ(x), s.end(), Span::both_parts(leb(s.base, x), leb(Succ(x), s.end()), h).snd)
+    le_of_leb(Succ(x), s.end(), Span::both_parts(Nat::le_bool(s.base, x), Nat::le_bool(Succ(x), s.end()), h).snd)
 }
 
 theorem Span::pos_of_bounds(a, n, x: ℕ, lo: a <= x, hi: x < a + n): 0 < n { by omega }
@@ -197,9 +199,9 @@ theorem Span::within_of_ends(s, t: Span, lo: t.base <= s.base, hi: s.end() <= t.
 }
 
 theorem Span::within_sound(s, t: Span, h: s.within(t)): SpanWithin(s, t) {
-    let a := leb(t.base, s.base);
-    let b := leb(s.end(), t.end());
-    match Span::either_parts(leb(s.len, 0), Bool::and(a, b), h) {
+    let a := Nat::le_bool(t.base, s.base);
+    let b := Nat::le_bool(s.end(), t.end());
+    match Span::either_parts(Nat::le_bool(s.len, 0), Bool::and(a, b), h) {
         Inl(e) => λ (x: ℕ, m: s.has(x)) => impossible_ft(Eq::trans(leb_false(s.len, 0, s.nonempty(x, m)), e)),
         Inr(p) =>
             s.within_of_ends(t, le_of_leb(t.base, s.base, Span::both_parts(a, b, p).fst), le_of_leb(s.end(), t.end(), Span::both_parts(a, b, p).snd)),
@@ -207,10 +209,10 @@ theorem Span::within_sound(s, t: Span, h: s.within(t)): SpanWithin(s, t) {
 }
 
 theorem Span::within_complete(s, t: Span, h: SpanWithin(s, t)): s.within(t) {
-    let a := leb(t.base, s.base);
-    let b := leb(s.end(), t.end());
+    let a := Nat::le_bool(t.base, s.base);
+    let b := Nat::le_bool(s.end(), t.end());
     match le_decb(s.len, 0) {
-        Inl(e) => Span::either_l(leb(s.len, 0), Bool::and(a, b), leb_true(s.len, 0, e)),
+        Inl(e) => Span::either_l(Nat::le_bool(s.len, 0), Bool::and(a, b), leb_true(s.len, 0, e)),
         Inr(ne) => {
             let pos := lt_of_not_le(0, s.len, ne);
             let first := h(s.base, s.first(pos));
@@ -219,7 +221,7 @@ theorem Span::within_complete(s, t: Span, h: SpanWithin(s, t)): s.within(t) {
             let final :=
                 h(last, s.has_intro(last, Span::last_low(s.base, s.len, last, pos, eq), Span::last_high(s.end(), last, eq)));
             let hi := t.has_high(last, final);
-            Span::either_r(leb(s.len, 0), Bool::and(a, b), Span::both_intro(a, b, leb_true(t.base, s.base, t.has_low(s.base, first)), leb_true(s.end(), t.end(), Span::bound(s.end(), last, t.end(), eq, hi))))
+            Span::either_r(Nat::le_bool(s.len, 0), Bool::and(a, b), Span::both_intro(a, b, leb_true(t.base, s.base, t.has_low(s.base, first)), leb_true(s.end(), t.end(), Span::bound(s.end(), last, t.end(), eq, hi))))
         },
     }
 }
@@ -232,15 +234,15 @@ theorem Span::disjoint_of_after(s, t: Span, p: t.end() <= s.base): SpanDisjoint(
     t.disjoint_symm(s, t.disjoint_of_before(s, p))
 }
 
-theorem Span::void(s: Span, e: leb(s.len, 0), x: ℕ, m: s.has(x)): Empty {
+theorem Span::void(s: Span, e: Nat::le_bool(s.len, 0), x: ℕ, m: s.has(x)): Empty {
     lt_irrefl(0, lt_of_lt_of_le(0, s.len, 0, s.nonempty(x, m), le_of_leb(s.len, 0, e)))
 }
 
 theorem Span::apart_sound(s, t: Span, h: s.apart(t)): SpanDisjoint(s, t) {
-    let a := leb(s.len, 0);
-    let b := leb(t.len, 0);
-    let c := leb(s.end(), t.base);
-    let d := leb(t.end(), s.base);
+    let a := Nat::le_bool(s.len, 0);
+    let b := Nat::le_bool(t.len, 0);
+    let c := Nat::le_bool(s.end(), t.base);
+    let d := Nat::le_bool(t.end(), s.base);
     match Span::either_parts(Bool::or(a, b), Bool::or(c, d), h) {
         Inl(e) => match Span::either_parts(a, b, e) {
             Inl(p) => λ (x: ℕ, m: s.has(x), n: t.has(x)) => s.void(p, x, m),
@@ -263,10 +265,10 @@ theorem Span::ordered_of_disjoint(
 }
 
 theorem Span::apart_complete(s, t: Span, h: SpanDisjoint(s, t)): s.apart(t) {
-    let a := leb(s.len, 0);
-    let b := leb(t.len, 0);
-    let c := leb(s.end(), t.base);
-    let d := leb(t.end(), s.base);
+    let a := Nat::le_bool(s.len, 0);
+    let b := Nat::le_bool(t.len, 0);
+    let c := Nat::le_bool(s.end(), t.base);
+    let d := Nat::le_bool(t.end(), s.base);
     match le_total(s.base, t.base) {
         Inl(st) => match lt_or_ge(0, t.len) {
             Inl(p) =>
@@ -282,26 +284,28 @@ theorem Span::apart_complete(s, t: Span, h: SpanDisjoint(s, t)): s.apart(t) {
 }
 
 // Truncated subtraction also gives the right empty interval when hi < lo.
-theorem Span::bounds(lo, hi, x: ℕ): Span::covers(lo, hi - lo, x) = Bool::and(leb(lo, x), leb(Succ(x), hi)) {
+theorem Span::bounds(lo, hi, x: ℕ):
+    Span::covers(lo, hi - lo, x) = Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi))
+{
     match le_total(lo, hi) {
-        Inl(p) => cong_fn(λ (e: ℕ) => Bool::and(leb(lo, x), leb(Succ(x), e)), le_add(lo, hi, p)),
-        Inr(q) => Span::bool_eq(Span::covers(lo, hi - lo, x), Bool::and(leb(lo, x), leb(Succ(x), hi)), λ (m: Span::covers(lo, hi - lo, x)) => false_elim(Span::mk(lo, hi - lo).void(leb_true(hi - lo, 0, le_cast(0, hi - lo, 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(leb(lo, x), leb(Succ(x), hi))) => {
-            let v := Span::both_parts(leb(lo, x), leb(Succ(x), hi), m);
+        Inl(p) => cong_fn(λ (e: ℕ) => Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), e)), le_add(lo, hi, p)),
+        Inr(q) => Span::bool_eq(Span::covers(lo, hi - lo, x), Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi)), λ (m: Span::covers(lo, hi - lo, x)) => false_elim(Span::mk(lo, hi - lo).void(leb_true(hi - lo, 0, le_cast(0, hi - lo, 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi))) => {
+            let v := Span::both_parts(Nat::le_bool(lo, x), Nat::le_bool(Succ(x), hi), m);
             false_elim(lt_irrefl(x, lt_of_lt_of_le(x, hi, x, le_of_leb(Succ(x), hi, v.snd), le_trans(hi, lo, x, q, le_of_leb(lo, x, v.fst)))))
         }),
     }
 }
 
-theorem Span::leb_max(a, b, x: ℕ): leb(max(a, b), x) = Bool::and(leb(a, x), leb(b, x)) {
-    Span::bool_eq(leb(max(a, b), x), Bool::and(leb(a, x), leb(b, x)), λ (h: leb(max(a, b), x)) => Span::both_intro(leb(a, x), leb(b, x), leb_trans(a, max(a, b), x, leb_true(a, max(a, b), le_max_l(a, b)), h), leb_trans(b, max(a, b), x, leb_true(b, max(a, b), le_max_r(a, b)), h)), λ (h: Bool::and(leb(a, x), leb(b, x))) => {
-        let v := Span::both_parts(leb(a, x), leb(b, x), h);
+theorem Span::leb_max(a, b, x: ℕ): Nat::le_bool(max(a, b), x) = Bool::and(Nat::le_bool(a, x), Nat::le_bool(b, x)) {
+    Span::bool_eq(Nat::le_bool(max(a, b), x), Bool::and(Nat::le_bool(a, x), Nat::le_bool(b, x)), λ (h: Nat::le_bool(max(a, b), x)) => Span::both_intro(Nat::le_bool(a, x), Nat::le_bool(b, x), leb_trans(a, max(a, b), x, leb_true(a, max(a, b), le_max_l(a, b)), h), leb_trans(b, max(a, b), x, leb_true(b, max(a, b), le_max_r(a, b)), h)), λ (h: Bool::and(Nat::le_bool(a, x), Nat::le_bool(b, x))) => {
+        let v := Span::both_parts(Nat::le_bool(a, x), Nat::le_bool(b, x), h);
         leb_true(max(a, b), x, max_le(a, b, x, le_of_leb(a, x, v.fst), le_of_leb(b, x, v.snd)))
     })
 }
 
-theorem Span::leb_min(a, b, x: ℕ): leb(x, min(a, b)) = Bool::and(leb(x, a), leb(x, b)) {
-    Span::bool_eq(leb(x, min(a, b)), Bool::and(leb(x, a), leb(x, b)), λ (h: leb(x, min(a, b))) => Span::both_intro(leb(x, a), leb(x, b), leb_trans(x, min(a, b), a, h, leb_true(min(a, b), a, min_le_l(a, b))), leb_trans(x, min(a, b), b, h, leb_true(min(a, b), b, min_le_r(a, b)))), λ (h: Bool::and(leb(x, a), leb(x, b))) => {
-        let v := Span::both_parts(leb(x, a), leb(x, b), h);
+theorem Span::leb_min(a, b, x: ℕ): Nat::le_bool(x, min(a, b)) = Bool::and(Nat::le_bool(x, a), Nat::le_bool(x, b)) {
+    Span::bool_eq(Nat::le_bool(x, min(a, b)), Bool::and(Nat::le_bool(x, a), Nat::le_bool(x, b)), λ (h: Nat::le_bool(x, min(a, b))) => Span::both_intro(Nat::le_bool(x, a), Nat::le_bool(x, b), leb_trans(x, min(a, b), a, h, leb_true(min(a, b), a, min_le_l(a, b))), leb_trans(x, min(a, b), b, h, leb_true(min(a, b), b, min_le_r(a, b)))), λ (h: Bool::and(Nat::le_bool(x, a), Nat::le_bool(x, b))) => {
+        let v := Span::both_parts(Nat::le_bool(x, a), Nat::le_bool(x, b), h);
         leb_true(x, min(a, b), le_min(a, b, x, le_of_leb(x, a, v.fst), le_of_leb(x, b, v.snd)))
     })
 }
@@ -327,10 +331,10 @@ theorem Span::cross(a, b, c, d: Bool):
 theorem Span::meet_has(s, t: Span, x: ℕ): s.meet(t).has(x) = Bool::and(s.has(x), t.has(x)) {
     let lo := max(s.base, t.base);
     let hi := min(s.end(), t.end());
-    let a := leb(s.base, x);
-    let b := leb(t.base, x);
-    let c := leb(Succ(x), s.end());
-    let d := leb(Succ(x), t.end());
+    let a := Nat::le_bool(s.base, x);
+    let b := Nat::le_bool(t.base, x);
+    let c := Nat::le_bool(Succ(x), s.end());
+    let d := Nat::le_bool(Succ(x), t.end());
     Span::bounds(lo, hi, x).trans(cong_args(Bool::and, Span::leb_max(s.base, t.base, x), Span::leb_min(s.end(), t.end(), Succ(x))).trans(Span::cross(a, b, c, d)))
 }
 
@@ -430,7 +434,7 @@ theorem Span::inter_has(a, b: SpanSet, x: ℕ): a.inter(b).has(x) = Bool::and(a.
 
 fn Span::inter_law → SetInter<SpanSet, ℕ>(SpanSet::has, SpanSet::inter) { SetInter::mk(Span::inter_has) }
 
-theorem Span::flip(a, b: ℕ): leb(a, b) = Bool::not(leb(Succ(b), a)) { leb_flip(a, b) }
+theorem Span::flip(a, b: ℕ): Nat::le_bool(a, b) = Bool::not(Nat::le_bool(Succ(b), a)) { leb_flip(a, b) }
 
 theorem Span::flip_back(a, b: Bool): (a = Bool::not(b)) → b = Bool::not(a) {
     match b {
@@ -458,13 +462,13 @@ theorem Span::cut_bits(a, b, c, d: Bool):
 }
 
 theorem Span::cut_low(s, t: Span, x: ℕ):
-    Span::covers(s.base, min(s.end(), t.base) - s.base, x) = Bool::and(leb(s.base, x), Bool::and(leb(Succ(x), s.end()), Bool::not(leb(t.base, x))))
+    Span::covers(s.base, min(s.end(), t.base) - s.base, x) = Bool::and(Nat::le_bool(s.base, x), Bool::and(Nat::le_bool(Succ(x), s.end()), Bool::not(Nat::le_bool(t.base, x))))
 {
-    by rw(Span::bounds(s.base, min(s.end(), t.base), x), Span::leb_min(s.end(), t.base, Succ(x)), Span::flip_back(leb(t.base, x), leb(Succ(x), t.base), Span::flip(t.base, x)))
+    by rw(Span::bounds(s.base, min(s.end(), t.base), x), Span::leb_min(s.end(), t.base, Succ(x)), Span::flip_back(Nat::le_bool(t.base, x), Nat::le_bool(Succ(x), t.base), Span::flip(t.base, x)))
 }
 
 theorem Span::cut_high(s, t: Span, x: ℕ):
-    Span::covers(max(s.base, t.end()), s.end() - max(s.base, t.end()), x) = Bool::and(Bool::and(leb(s.base, x), Bool::not(leb(Succ(x), t.end()))), leb(Succ(x), s.end()))
+    Span::covers(max(s.base, t.end()), s.end() - max(s.base, t.end()), x) = Bool::and(Bool::and(Nat::le_bool(s.base, x), Bool::not(Nat::le_bool(Succ(x), t.end()))), Nat::le_bool(Succ(x), s.end()))
 {
     by rw(Span::bounds(max(s.base, t.end()), s.end(), x), Span::leb_max(s.base, t.end(), x), Span::flip(t.end(), x))
 }
@@ -473,10 +477,10 @@ theorem Span::cut_has(s, t: Span, x: ℕ): Span::any(s.cut(t), x) = Bool::and(s.
     let hi := max(s.base, t.end());
     let l := Span::mk(s.base, min(s.end(), t.base) - s.base);
     let r := Span::mk(hi, s.end() - hi);
-    let a := leb(s.base, x);
-    let b := leb(Succ(x), s.end());
-    let c := leb(t.base, x);
-    let d := leb(Succ(x), t.end());
+    let a := Nat::le_bool(s.base, x);
+    let b := Nat::le_bool(Succ(x), s.end());
+    let c := Nat::le_bool(t.base, x);
+    let d := Nat::le_bool(Succ(x), t.end());
     l.any_cons([r], x).trans(cong_args(Bool::or, s.cut_low(t, x), r.of_has(x).trans(s.cut_high(t, x))).trans(Span::cut_bits(a, b, c, d)))
 }
 

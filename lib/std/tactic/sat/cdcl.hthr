@@ -100,7 +100,7 @@ namespace CDState {
                 None => None,
                 Some(data) => {
                     let a := make_true(lit, f.values);
-                    let decision := same(reason, 0);
+                    let decision := Nat::eq_bool(reason, 0);
                     let depth := Bool::select(decision, 1 + s.depth, s.depth);
                     let trail := [CDPoint::mk(lit, reason), ..Bool::select(decision, ([]: List<CDPoint>), f.trail)];
                     let saved := Bool::select(decision, [CDMark::mk(f, lit), ..s.saved], s.saved);
@@ -114,7 +114,7 @@ namespace CDState {
     // Roll back the theory and assignment together. Learned clauses and
     // watch moves survive, while pending notifications are now stale.
     fn restore<T, E>(s: CDState<T, E>, level: ℕ) → Option<CDState<T, E>> {
-        match leb(1 + level, s.depth) {
+        match Nat::le_bool(1 + level, s.depth) {
             false => None,
             true => match s.saved.drop(s.depth - (1 + level)) {
                 [] => None,
@@ -125,7 +125,7 @@ namespace CDState {
     }
 
     fn assert_uip<T, E>(t: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source, l: ℕ) → CDResult<T, E> {
-        match same(l, u.lit) {
+        match Nat::eq_bool(l, u.lit) {
             false => CDError,
             true => match singleton(u.hints) {
                 true => CDResult::advance(t.assign(th, l, source)),

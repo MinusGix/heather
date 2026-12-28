@@ -106,7 +106,7 @@ namespace Native::Form {
     // Words of up to 32 bits lose nothing if only the lower half of 64 is looked at.
     theorem half_is_all(
         v: Width,
-        h: leb(bits(v), 32),
+        h: Nat::le_bool(bits(v), 32),
         x: BitVec(bits(v)),
     ): x.resize(64).resize(32).resize(64) = x.resize(64) {
         match v {
@@ -121,7 +121,7 @@ namespace Native::Form {
 
     theorem long_times_low(
         u, v: Width,
-        h: leb(bits(u), 32), g: leb(bits(v), 32),
+        h: Nat::le_bool(bits(u), 32), g: Nat::le_bool(bits(v), 32),
         x: BitVec(bits(u)), y: BitVec(bits(v)),
     ): long_times(x, y) = low_times(x.resize(64), y.resize(64)) {
         cong_args(λ (a, b: BitVec(64)) => a.mul(b), half_is_all(u, h, x), half_is_all(v, g, y))
@@ -167,7 +167,7 @@ namespace Native::Form {
     // The highest bit doesn't matter if none is added.
     theorem signed_the_same(
         v, w: Width,
-        h: leb(bits(w), bits(v)),
+        h: Nat::le_bool(bits(w), bits(v)),
         x: BitVec(bits(v)),
     ): signed_resized(bits(w), x) = resized(bits(w), x) {
         match v {
@@ -190,7 +190,7 @@ namespace Native::Form {
         }
     }
 
-    theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)), x: BitVec(bits(v))):
+    theorem signed_is(v, w: Width, h: Nat::le_bool(Succ(bits(v)), bits(w)), x: BitVec(bits(v))):
         signed_resized(bits(w), x) = resized(bits(w), x).bxor(sign_at(v, bits(w))).sub(sign_at(v, bits(w)))
     {
         match v {

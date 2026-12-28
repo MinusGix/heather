@@ -239,14 +239,14 @@ namespace Native {
             buffer(b) => {
                 rw(fresh_desc) in h;
                 rw(fresh_desc);
-                match same(b.version, version_of(now, b.area)) {
+                match Nat::eq_bool(b.version, version_of(now, b.area)) {
                     true => Refl(),
                     false => impossible_ft(h),
                 }
             },
             thing(k, version) => {
                 rw(fresh_desc);
-                match same(version, version_of(now, k.area())) {
+                match Nat::eq_bool(version, version_of(now, k.area())) {
                     true => Refl(),
                     false => Refl(),
                 }

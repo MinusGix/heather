@@ -61,7 +61,7 @@ namespace Native::Optimize::Report {
             None => b,
             Some(x) => match b {
                 None => a,
-                Some(y) => one_of(leb(x.cost, y.cost), b, a),
+                Some(y) => one_of(Nat::le_bool(x.cost, y.cost), b, a),
             },
         }
     }
@@ -173,7 +173,7 @@ namespace Native::Optimize::Report {
     fn deeper(a, b: Round) → Round() {
         let m := count(a.rounds);
         let n := count(b.rounds);
-        one_of(same(m, n), one_of(leb(a.tally.cost, b.tally.cost), b, a), one_of(leb(m, n), b, a))
+        one_of(Nat::eq_bool(m, n), one_of(Nat::le_bool(a.tally.cost, b.tally.cost), b, a), one_of(Nat::le_bool(m, n), b, a))
     }
 
     fn deepest(rs: List<Round>) → Option<Round> {

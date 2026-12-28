@@ -4,7 +4,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -65,7 +65,7 @@ namespace Places::Short {
         (only_reads(a) = false) × s.up × (s.down = false)
             ∨ (x < k ∨ s.to = Know::apart) × (y < k ∨ s.back = Know::apart) × (s.both = false)
     {
-        match told_bool((same(x, y) || ! only_reads(a)) && (s.up && ! s.down)) {
+        match told_bool((Nat::eq_bool(x, y) || ! only_reads(a)) && (s.up && ! s.down)) {
             Inl(yes) => {
                 let one := and_parts_(_, _, yes);
                 let two := and_parts_(_, _, one.snd);
@@ -73,7 +73,7 @@ namespace Places::Short {
             },
             Inr(no) => {
                 let one :=
-                    and_parts_(_, _, cong_fn(λ (b: Bool) => b || (leb(Succ(x), k) || is_apart(s.to)) && ((leb(Succ(y), k) || is_apart(s.back)) && ! s.both), no.symm).trans(h));
+                    and_parts_(_, _, cong_fn(λ (b: Bool) => b || (Nat::le_bool(Succ(x), k) || is_apart(s.to)) && ((Nat::le_bool(Succ(y), k) || is_apart(s.back)) && ! s.both), no.symm).trans(h));
                 let two := and_parts_(_, _, one.snd);
                 Inr((or_low(x, k, _, one.fst), (or_low(y, k, _, two.fst), not_not(_)(two.snd))))
             },
@@ -359,7 +359,7 @@ namespace Places::Short {
 
     // ### Your own proofs
 
-    theorem same_up(k, a, b: ℕ): same(up(k, a), up(k, b)) = same(a, b) {
+    theorem same_up(k, a, b: ℕ): Nat::eq_bool(up(k, a), up(k, b)) = Nat::eq_bool(a, b) {
         match k {
             0 => Refl(),
             _ + 1 with (ih) => ih,
@@ -380,11 +380,11 @@ namespace Places::Short {
         }
     }
 
-    theorem has_put(n: ℕ, xs: List<ℕ>, m: ℕ): has(put_number(n, xs), m) = (same(n, m) || has(xs, m)) {
+    theorem has_put(n: ℕ, xs: List<ℕ>, m: ℕ): has(put_number(n, xs), m) = (Nat::eq_bool(n, m) || has(xs, m)) {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) =>
-                on_either(leb(Succ(x), n), λ (ys: List<ℕ>) => has(ys, m) = (same(n, m) || has([x, ..xs], m)), Refl(), side_when(same(x, n), λ (ys: List<ℕ>) => has(ys, m) = (same(n, m) || has([x, ..xs], m)), λ q => along(λ (y: ℕ) => has([x, ..xs], m) = (same(y, m) || has([x, ..xs], m)), same_sound(_, _, q), or_again(_, _)), λ _ => cong_fn(same(x, m).or(), ih).trans(or_turns(_, _, _)))),
+                on_either(Nat::le_bool(Succ(x), n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), Refl(), side_when(Nat::eq_bool(x, n), λ (ys: List<ℕ>) => has(ys, m) = (Nat::eq_bool(n, m) || has([x, ..xs], m)), λ q => along(λ (y: ℕ) => has([x, ..xs], m) = (Nat::eq_bool(y, m) || has([x, ..xs], m)), same_sound(_, _, q), or_again(_, _)), λ _ => cong_fn(Nat::eq_bool(x, m).or(), ih).trans(or_turns(_, _, _)))),
         }
     }
 
@@ -393,9 +393,9 @@ namespace Places::Short {
             [] => Refl(),
             [n, ..far] with (ih) => match n {
                 reg(a) =>
-                    cong_fn(same(q, a).or(), ih).trans(has_put(up(k, a), numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), same_up(k, a, q).trans(same_swaps_(a, q)))).symm),
+                    cong_fn(Nat::eq_bool(q, a).or(), ih).trans(has_put(up(k, a), numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), same_up(k, a, q).trans(same_swaps_(a, q)))).symm),
                 root(j) =>
-                    ih.trans(side_when(leb(Succ(j), k), λ (o: Option<ℕ>) => has(from_arg(o, numbers(k, far), λ i => put_number(i, numbers(k, far))), up(k, q)) = has(numbers(k, far), up(k, q)), λ low => has_put(j, numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), not_same(_, _, low_ne(j, k, _, le_of_leb(_, _, low), owners_first(k, q))))), λ _ => Refl()).symm),
+                    ih.trans(side_when(Nat::le_bool(Succ(j), k), λ (o: Option<ℕ>) => has(from_arg(o, numbers(k, far), λ i => put_number(i, numbers(k, far))), up(k, q)) = has(numbers(k, far), up(k, q)), λ low => has_put(j, numbers(k, far), up(k, q)).trans(cong_fn(λ (b: Bool) => b || has(numbers(k, far), up(k, q)), not_same(_, _, low_ne(j, k, _, le_of_leb(_, _, low), owners_first(k, q))))), λ _ => Refl()).symm),
             },
         }
     }
@@ -407,7 +407,9 @@ namespace Places::Short {
         }
     }
 
-    theorem shown_has(k, n: ℕ, far: List<Name>): shown(far, name(k, n)) = (leb(k, n) && has(numbers(k, far), n)) {
+    theorem shown_has(k, n: ℕ, far: List<Name>):
+        shown(far, name(k, n)) = (Nat::le_bool(k, n) && has(numbers(k, far), n))
+    {
         match below_or_ge(n, k) {
             Inl(low) =>
                 cong_fn(shown(far), side_true(_, _, _, leb_true(_, _, low))).trans(shown_root(n, far).trans(cong_fn(λ (b: Bool) => b && has(numbers(k, far), n), leb_false(k, n, low)).symm)),
@@ -446,14 +448,14 @@ namespace Places::Short {
     theorem except_up(k: ℕ, far: List<Name>, xs: NearMap, n: ℕ, b: Bool, h: b = ! about(xs, n).up):
         (shown(far, name(k, n)) || b) = ! about(except(k, numbers(k, far), xs), n).up
     {
-        Eq::trans(cong_fn(λ (c: Bool) => c || b, shown_has(k, n, far)), Eq::trans(cong_fn((leb(k, n) && has(numbers(k, far), n)).or(), h), Eq::trans(aside_up(leb(k, n), has(numbers(k, far), n), about(xs, n)), cong_fn(λ (s: Says) => ! s.up, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)))))
+        Eq::trans(cong_fn(λ (c: Bool) => c || b, shown_has(k, n, far)), Eq::trans(cong_fn((Nat::le_bool(k, n) && has(numbers(k, far), n)).or(), h), Eq::trans(aside_up(Nat::le_bool(k, n), has(numbers(k, far), n), about(xs, n)), cong_fn(λ (s: Says) => ! s.up, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)))))
     }
 
     theorem except_down(
         k: ℕ, far: List<Name>, xs: NearMap, n: ℕ,
         h: about(xs, n).down = false,
     ): about(except(k, numbers(k, far), xs), n).down = false {
-        cong_fn(λ (s: Says) => s.down, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)).trans(aside_down(leb(k, n), has(numbers(k, far), n), about(xs, n), h))
+        cong_fn(λ (s: Says) => s.down, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)).trans(aside_down(Nat::le_bool(k, n), has(numbers(k, far), n), about(xs, n), h))
     }
 
     // ## Each operation
@@ -468,7 +470,7 @@ namespace Places::Short {
         (about(cells(k, j, xs), n).up = false) × (about(cells(k, j, xs), n).down = false)
     {
         let first_s := Says::mk(Know::beside, Know::apart, false, false, false);
-        along(λ (s: Says) => (s.up = false) × (s.down = false), cong_fn(either(of_name(Rev::mk(j), first_s, n)), about_cell(k, xs, n)).symm, on_either(same(j, n), λ (s: Says) => (either(s, cell_says(k, n, about(xs, n))).up = false) × (either(s, cell_says(k, n, about(xs, n))).down = false), (Refl(), Refl()), (Refl(), Refl())))
+        along(λ (s: Says) => (s.up = false) × (s.down = false), cong_fn(either(of_name(Rev::mk(j), first_s, n)), about_cell(k, xs, n)).symm, on_either(Nat::eq_bool(j, n), λ (s: Says) => (either(s, cell_says(k, n, about(xs, n))).up = false) × (either(s, cell_says(k, n, about(xs, n))).down = false), (Refl(), Refl()), (Refl(), Refl())))
     }
 
     theorem turn_lend(
@@ -590,7 +592,7 @@ namespace Places::Short {
 
     // One entry that says so is enough.
     theorem none_both_entries(j: ℕ, xs: List<Rev<ℕ> × Says>):
-        xs.all(λ e => ! (same(j, e.fst.val) && e.snd.both)) → about_entries(xs, j).both = false
+        xs.all(λ e => ! (Nat::eq_bool(j, e.fst.val) && e.snd.both)) → about_entries(xs, j).both = false
     {
         match xs {
             [] => λ _ => Refl(),
@@ -611,7 +613,7 @@ namespace Places::Short {
     }
 
     theorem none_both(j: ℕ, xs: NearMap):
-        every_near(λ k s => ! (same(j, k.val) && s.both), xs) → about(xs, j).both = false
+        every_near(λ k s => ! (Nat::eq_bool(j, k.val) && s.both), xs) → about(xs, j).both = false
     {
         none_both_entries(j, xs.entries)
     }
@@ -630,7 +632,7 @@ namespace Places::Short {
     }
 
     theorem stored_down(k, j: ℕ, xs: NearMap, n: ℕ): about(stored(k, j, xs), n).down = false {
-        cong_fn(λ (s: Says) => s.down, about_stored(k, j, xs, n)).trans(on_either(same(j, n), λ (s: Says) => (s.down || false) = false, Refl(), Refl()))
+        cong_fn(λ (s: Says) => s.down, about_stored(k, j, xs, n)).trans(on_either(Nat::eq_bool(j, n), λ (s: Says) => (s.down || false) = false, Refl(), Refl()))
     }
 
     // `v` is the table after `r` was used.
@@ -819,8 +821,8 @@ namespace Places::Short {
                 let j_in: Here(row_at(v, j)) := F.good.owners(j, low);
                 let N: (n: ℕ) → about(near, n) = pair_of(v, j, n) :=
                     λ n => cong_fn(λ (r: Row) => about(near_of(r), n), is_);
-                let says: (n: ℕ) → (j = n → Empty) → about(filled(k, j, whole, near, near_of(x)), n) = filled_says(leb(k, n), false, whole, pair_of(v, j, n), about(near_of(x), n)) :=
-                    λ n no => about_filled(k, j, whole, near, near_of(x), n).trans(cong_fn(λ (b: Bool) => filled_says(leb(k, n), b, whole, about(near, n), about(near_of(x), n)), not_same(_, _, no)).trans(cong_fn(λ (s: Says) => filled_says(leb(k, n), false, whole, s, about(near_of(x), n)), N(n))));
+                let says: (n: ℕ) → (j = n → Empty) → about(filled(k, j, whole, near, near_of(x)), n) = filled_says(Nat::le_bool(k, n), false, whole, pair_of(v, j, n), about(near_of(x), n)) :=
+                    λ n no => about_filled(k, j, whole, near, near_of(x), n).trans(cong_fn(λ (b: Bool) => filled_says(Nat::le_bool(k, n), b, whole, about(near, n), about(near_of(x), n)), not_same(_, _, no)).trans(cong_fn(λ (s: Says) => filled_says(Nat::le_bool(k, n), false, whole, s, about(near_of(x), n)), N(n))));
                 let row_ := R.row.proof;
                 let was: (i: ℕ) → Here(row_at(w, i)) → Here(row_at(v, i)) := λ i h => match eq_dec(j, i) {
                     Inl(p) => along(λ (i: ℕ) => Here(row_at(v, i)), p, j_in),
@@ -865,13 +867,13 @@ namespace Places::Short {
                             let no: j = n → Empty := λ q => differ(p.symm.trans(q));
                             let in_: has([j, ..js], i) := or_left_(_, _, same_yes(_, _, p));
                             let first: pair_of(w, j, n).up = filled_up(whole, true, pair_of(t, j, n).up, about(near_of(x), n).up) :=
-                                cong_fn(λ (s: Says) => s.up, R.to(n).trans(says(n, no))).trans(filled_first(leb(k, n), whole, has(js, j), pair_of(v, j, n), about(near_of(x), n), pair_of(t, j, n).up, λ yes => along(λ (xs: List<ℕ>) => has(xs, j) = false, alone(yes).symm, Refl()), I.up(j, n, no, j_in, was(n, g))));
+                                cong_fn(λ (s: Says) => s.up, R.to(n).trans(says(n, no))).trans(filled_first(Nat::le_bool(k, n), whole, has(js, j), pair_of(v, j, n), about(near_of(x), n), pair_of(t, j, n).up, λ yes => along(λ (xs: List<ℕ>) => has(xs, j) = false, alone(yes).symm, Refl()), I.up(j, n, no, j_in, was(n, g))));
                             along(λ (b: Bool) => pair_of(w, i, n).up = filled_up(whole, b, pair_of(t, i, n).up, about(near_of(x), n).up), in_.symm, along(λ (i: ℕ) => pair_of(w, i, n).up = filled_up(whole, true, pair_of(t, i, n).up, about(near_of(x), n).up), p, first))
                         },
                         Inr(no) => along(λ (b: Bool) => pair_of(w, i, n).up = filled_up(whole, b, pair_of(t, i, n).up, about(near_of(x), n).up), past(i, no), match eq_dec(j, n) {
                             Inl(q) => along(λ (n: ℕ) => pair_of(w, i, n).up = filled_up(whole, has(js, i), pair_of(t, i, n).up, about(near_of(x), n).up), q, {
                                 let no2: i = j → Empty := λ p => no(p);
-                                cong_fn(λ (s: Says) => s.up, R.back(i, no, h)).trans(cong_fn(λ (s: Says) => s.down, says(i, no)).trans(filled_down(leb(k, i), whole, pair_of(v, j, i), about(near_of(x), i)).trans(cong_fn(λ (s: Says) => s.up, F.good.paired(i, j, no2, was(i, h), j_in).symm).trans(I.up(i, j, no2, was(i, h), j_in)))))
+                                cong_fn(λ (s: Says) => s.up, R.back(i, no, h)).trans(cong_fn(λ (s: Says) => s.down, says(i, no)).trans(filled_down(Nat::le_bool(k, i), whole, pair_of(v, j, i), about(near_of(x), i)).trans(cong_fn(λ (s: Says) => s.up, F.good.paired(i, j, no2, was(i, h), j_in).symm).trans(I.up(i, j, no2, was(i, h), j_in)))))
                             }),
                             Inr(no2) =>
                                 cong_fn(λ (s: Says) => s.up, R.rest(i, n, no, no2)).trans(I.up(i, n, differ, was(i, h), was(n, g))),

@@ -3,13 +3,13 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::owning::rules;
 import self::rules_right;
 
 namespace Places {
-    theorem less_two(n: ℕ, h: leb(Succ(n), 2)): n < 2 {
+    theorem less_two(n: ℕ, h: Nat::le_bool(Succ(n), 2)): n < 2 {
         let h := le_of_leb(_, _, h);
         by omega
     }
@@ -112,7 +112,7 @@ namespace Places {
             [i, ..c] => match e: eq_path(c, [0]) {
                 true => {
                     have c0: c = [0] := eq_path_sound(c, [0], e);
-                    match low: leb(i, last) {
+                    match low: Nat::le_bool(i, last) {
                         true => Built::cell(i, le_of_leb(i, last, low), { rw(c0); Refl() }),
                         false => Built::gone({ rw(built, e, low); Refl() }),
                     }
@@ -351,7 +351,7 @@ namespace Places {
                         ((or_other(_, _, was)), {
                             have ne: a ≠ x := λ e => root({ rw(-is_x, -e); Refl() });
                             rw(write_else(take(m.mem, n), x, _, a, ne));
-                            match eq: same(a.block, n) {
+                            match eq: Nat::eq_bool(a.block, n) {
                                 true => match no(same_sound(a.block, n, eq)) {},
                                 false => { rw(take, eq); Refl() },
                             }

@@ -144,7 +144,7 @@ namespace BitVec {
     }
 
     fn widen_bits(w, n: ℕ, x: BitVec(n), s: Bool) → BitVec(w) {
-        tabulate(w, λ (i: ℕ) => Bool::select(leb(n, i), s, x.bit_at(i)))
+        tabulate(w, λ (i: ℕ) => Bool::select(Nat::le_bool(n, i), s, x.bit_at(i)))
     }
 
     fn sign_bit({ n: ℕ }, x: BitVec(n)) → Bool { x.bit_at(n.pred()) }
@@ -163,13 +163,13 @@ namespace BitVec {
 
     fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_int() < b.to_int() }
 
-    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.to_nat()), b.to_nat()) }
+    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::le_bool(Succ(a.to_nat()), b.to_nat()) }
 
-    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(a.to_nat(), b.to_nat()) }
+    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::le_bool(a.to_nat(), b.to_nat()) }
 
     fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Int::le_bool(a.to_int().succ(), b.to_int()) }
 
-    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { same(a.to_nat(), b.to_nat()) }
+    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { Nat::eq_bool(a.to_nat(), b.to_nat()) }
 
     fn umin({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { Bool::select(a.unsigned_le_bit(b), a, b) }
 
@@ -183,7 +183,7 @@ namespace BitVec {
     fn shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) { tabulate(n, λ (i: ℕ) => x.bit_at(Succ(i))) }
 
     fn arithmetic_shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, λ (i: ℕ) => Bool::select(leb(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
+        tabulate(n, λ (i: ℕ) => Bool::select(Nat::le_bool(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
     }
 
     fn shift_left({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) {
@@ -414,7 +414,7 @@ namespace BitVec {
     fn get({ n: ℕ }, x: BitVec(n), i: DataFin(n)) → Bool { x.bit_at(fin_to_nat(n, i)) }
 
     fn set_digit(x, y: ℕ, b, old: Bool) → Bool {
-        match same(x, y) {
+        match Nat::eq_bool(x, y) {
             true => b,
             false => old,
         }

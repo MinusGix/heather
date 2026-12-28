@@ -50,7 +50,7 @@ fn large(log: List<Ask>) → Bool {
     match log {
         [] => false,
         [a, .._] with (before) => match a {
-            took(n) => ! leb(n, 512) || before,
+            took(n) => ! Nat::le_bool(n, 512) || before,
             gave(_) => before,
         },
     }

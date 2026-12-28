@@ -37,7 +37,7 @@ namespace Native::Optimize {
     }
 
     // A test of two numbers, in the form that gives the proof.
-    theorem yes_le(a, b: ℕ, h: leb(a, b)): a <= b { le_of_leb(a, b, h) }
+    theorem yes_le(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { le_of_leb(a, b, h) }
 
     namespace Range {
         // Every number below `2 ^ n`.
@@ -50,10 +50,10 @@ namespace Native::Optimize {
         fn join(a, b: Range) → Range { Range::mk(min(a.lo, b.lo), max(a.hi, b.hi)) }
 
         // Whether there is only one number left.
-        fn single(r: Range) → Bool { same(r.lo, r.hi) }
+        fn single(r: Range) → Bool { Nat::eq_bool(r.lo, r.hi) }
 
         // If every number of the range fits in a word.
-        fn fit(n: ℕ, r: Range) → Range { one_of(leb(r.hi, (2 ^ n) - 1), r, all(n)) }
+        fn fit(n: ℕ, r: Range) → Range { one_of(Nat::le_bool(r.hi, (2 ^ n) - 1), r, all(n)) }
     }
 
     theorem top_right(n: ℕ, x: BitVec(n)): x.to_nat() <= (2 ^ n) - 1 { by omega }
@@ -81,15 +81,15 @@ namespace Native::Optimize {
 
     namespace Range {
         fn plus(n: ℕ, a, b: Range) → Range {
-            one_of(leb(a.hi + b.hi, (2 ^ n) - 1), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(leb(2 ^ n, a.lo + b.lo), Range::mk((a.lo + b.lo) - (2 ^ n), (a.hi + b.hi) - (2 ^ n)), all(n)))
+            one_of(Nat::le_bool(a.hi + b.hi, (2 ^ n) - 1), Range::mk(a.lo + b.lo, a.hi + b.hi), one_of(Nat::le_bool(2 ^ n, a.lo + b.lo), Range::mk((a.lo + b.lo) - (2 ^ n), (a.hi + b.hi) - (2 ^ n)), all(n)))
         }
 
         fn minus(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, a.lo), Range::mk(a.lo - b.hi, a.hi - b.lo), one_of(leb(Succ(a.hi), b.lo), Range::mk((a.lo + 2 ^ n) - b.hi, (a.hi + 2 ^ n) - b.lo), all(n)))
+            one_of(Nat::le_bool(b.hi, a.lo), Range::mk(a.lo - b.hi, a.hi - b.lo), one_of(Nat::le_bool(Succ(a.hi), b.lo), Range::mk((a.lo + 2 ^ n) - b.hi, (a.hi + 2 ^ n) - b.lo), all(n)))
         }
 
         fn times(n: ℕ, a, b: Range) → Range {
-            one_of(leb(a.hi * b.hi, (2 ^ n) - 1), Range::mk(a.lo * b.lo, a.hi * b.hi), all(n))
+            one_of(Nat::le_bool(a.hi * b.hi, (2 ^ n) - 1), Range::mk(a.lo * b.lo, a.hi * b.hi), all(n))
         }
 
         fn both(a, b: Range) → Range { Range::mk(0, min(a.hi, b.hi)) }
@@ -316,11 +316,11 @@ namespace Native::Optimize {
     // The count is tested first, so no large power is computed.
     namespace Range {
         fn left(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, n), one_of(leb((2 ^ b.hi) * a.hi, (2 ^ n) - 1), Range::mk((2 ^ b.lo) * a.lo, (2 ^ b.hi) * a.hi), all(n)), all(n))
+            one_of(Nat::le_bool(b.hi, n), one_of(Nat::le_bool((2 ^ b.hi) * a.hi, (2 ^ n) - 1), Range::mk((2 ^ b.lo) * a.lo, (2 ^ b.hi) * a.hi), all(n)), all(n))
         }
 
         fn right(n: ℕ, a, b: Range) → Range {
-            one_of(leb(b.hi, n), Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), Range::mk(0, a.hi))
+            one_of(Nat::le_bool(b.hi, n), Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), Range::mk(0, a.hi))
         }
 
         fn shift(k: Shift, n: ℕ, a, b: Range) → Range {
@@ -335,7 +335,7 @@ namespace Native::Optimize {
         fn divide(k: Divide, n: ℕ, a, b: Range) → Range {
             match k {
                 quotient => Range::mk(a.lo / b.hi, a.hi / max(b.lo, 1)),
-                remainder => one_of(leb(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, b.hi - 1))),
+                remainder => one_of(Nat::le_bool(Succ(a.hi), b.lo), a, Range::mk(0, min(a.hi, b.hi - 1))),
                 signed_quotient => all(n),
                 signed_remainder => all(n),
             }

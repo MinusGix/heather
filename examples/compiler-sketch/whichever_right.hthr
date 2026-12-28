@@ -6,7 +6,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same, leb, sub };
+import std::num::nat::{ Nat::eq_bool, Nat::le_bool, sub };
 import std::data::list::list;
 import self::whichever;
 
@@ -47,7 +47,9 @@ namespace Whichever {
         }
     }
 
-    theorem same_as(a, b: ℕ, h: a = b): same(a, b) { along(λ (b: ℕ) => same(a, b), h, std::num::nat::same_self(a)) }
+    theorem same_as(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) {
+        along(λ (b: ℕ) => Nat::eq_bool(a, b), h, std::num::nat::same_self(a))
+    }
 
     // ## Numbers
 
@@ -236,7 +238,7 @@ namespace Whichever {
     // Only what is ours is given away.
     fn Allowed(gone: List<Place>, mine: ℕ → Bool, n: ℕ) → Sort { ∀ i < n, out_of(gone, i) → mine(i) }
 
-    theorem set_here<A>(f: ℕ → A, i: ℕ, a: A, j: ℕ, h: same(j, i)): set(f, i, a)(j) = a {
+    theorem set_here<A>(f: ℕ → A, i: ℕ, a: A, j: ℕ, h: Nat::eq_bool(j, i)): set(f, i, a)(j) = a {
         mapped(
             λ (b: Bool) => match b {
                 true => a,
@@ -246,7 +248,7 @@ namespace Whichever {
         )
     }
 
-    theorem set_else<A>(f: ℕ → A, i: ℕ, a: A, j: ℕ, h: same(j, i) = false): set(f, i, a)(j) = f(j) {
+    theorem set_else<A>(f: ℕ → A, i: ℕ, a: A, j: ℕ, h: Nat::eq_bool(j, i) = false): set(f, i, a)(j) = f(j) {
         mapped(
             λ (b: Bool) => match b {
                 true => a,
@@ -256,8 +258,8 @@ namespace Whichever {
         )
     }
 
-    theorem not_same(i, j: ℕ, no: i = j → Empty): same(i, j) = false {
-        match told(same(i, j)) {
+    theorem not_same(i, j: ℕ, no: i = j → Empty): Nat::eq_bool(i, j) = false {
+        match told(Nat::eq_bool(i, j)) {
             Inl(h) => false_elim(no(std::num::nat::same_sound(i, j, h))),
             Inr(h) => h,
         }
@@ -278,7 +280,7 @@ namespace Whichever {
         λ q low f => {
             let two := both(_, _, f);
             let was := G(q, low, two.snd);
-            match told(same(q.owner, p.owner)) {
+            match told(Nat::eq_bool(q.owner, p.owner)) {
                 Inl(e) => {
                     let e_ := std::num::nat::same_sound(_, _, e);
                     chain(mapped(at(q.path), set_here(own, p.owner, _, q.owner, e)), chain(at_punch(p.path, q.path, _, on_one_way(p, q, two.fst, flip(e_))), chain(mapped(λ (i: ℕ) => at(q.path)(own(i)), flip(e_)), was)))
@@ -366,11 +368,11 @@ namespace Whichever {
         }
     }
 
-    theorem one_way(p, q: Place, no: same(p.owner, q.owner) = false): apart(p, q) {
+    theorem one_way(p, q: Place, no: Nat::eq_bool(p.owner, q.owner) = false): apart(p, q) {
         mapped(λ (b: Bool) => ! b || differ(p.path)(q.path), no)
     }
 
-    theorem not_there(g, i, n: ℕ, h: leb(Succ(g), n) = false, low: i < n): same(g, i) = false {
+    theorem not_there(g, i, n: ℕ, h: Nat::le_bool(Succ(g), n) = false, low: i < n): Nat::eq_bool(g, i) = false {
         not_same(g, i, λ e => impossible_tf(chain(flip(leb_true(_, _, along(λ (i: ℕ) => i < n, flip(e), low))), h)))
     }
 
@@ -378,7 +380,7 @@ namespace Whichever {
         match gone {
             [] => λ h => h,
             [g, ..rest] with (ih) => {
-                let go: (b: Bool) → leb(Succ(g.owner), n) = b → free(
+                let go: (b: Bool) → Nat::le_bool(Succ(g.owner), n) = b → free(
                     match b {
                         true => [g, ..before(n, rest)],
                         false => before(n, rest),
@@ -397,7 +399,7 @@ namespace Whichever {
         match gone {
             [] => λ h => h,
             [g, ..rest] with (ih) => {
-                let go: (b: Bool) → leb(Succ(g.owner), n) = b → out_of([g, ..rest], i) → out_of(
+                let go: (b: Bool) → Nat::le_bool(Succ(g.owner), n) = b → out_of([g, ..rest], i) → out_of(
                     match b {
                         true => [g, ..before(n, rest)],
                         false => before(n, rest),
@@ -705,7 +707,7 @@ namespace Whichever {
         Start(set(orig, n, keep(v)), [Place::mk(n, []), ..env], [v, ..vs], Succ(n), before(n, gone), State::mk(set(s.own, n, keep(v)), s.made, s.freed))
     {
         let self_ := std::num::nat::same_self(n);
-        let old: ∀ i < n, same(i, n) = false :=
+        let old: ∀ i < n, Nat::eq_bool(i, n) = false :=
             λ i low => not_same(i, n, λ e => lt_irrefl(n, along(λ (i: ℕ) => i < n, e, low)));
         Start::mk(
             λ x p => match x {
@@ -718,7 +720,7 @@ namespace Whichever {
                 0 => λ h => along(λ (p: Place) => p.owner < Succ(n), Option::some_inj(_, _, h), next_(n)),
                 x + 1 => λ h => up(_, _, K(x, p, h)),
             },
-            λ q low f => match told(same(q.owner, n)) {
+            λ q low f => match told(Nat::eq_bool(q.owner, n)) {
                 Inl(e) =>
                     mapped(at(q.path), chain(set_here(s.own, n, keep(v), q.owner, e), flip(set_here(orig, n, keep(v), q.owner, e)))),
                 Inr(no) => {
@@ -828,7 +830,7 @@ namespace Whichever {
                     g2,
                     set(mine, n, true),
                     two,
-                    λ i low o => match told(same(i, n)) {
+                    λ i low o => match told(Nat::eq_bool(i, n)) {
                         Inl(e) => set_here(mine, n, true, i, e),
                         Inr(no) =>
                             chain(set_else(mine, n, true, i, no), A2(i, below_next(i, n, low, λ e => impossible_tf(chain(flip(same_as(_, _, e)), no))), o)),
@@ -998,7 +1000,7 @@ namespace Whichever {
     theorem below_says(n: ℕ, f: ℕ → Bool): below(n, f) → ∀ i < n, f(i) {
         match n {
             0 => λ _ i low => false_elim(not_below_zero(i, low)),
-            n + 1 with (ih) => λ h i low => match told(same(i, n)) {
+            n + 1 with (ih) => λ h i low => match told(Nat::eq_bool(i, n)) {
                 Inl(e) => along(λ (i: ℕ) => f(i), flip(std::num::nat::same_sound(_, _, e)), both(_, _, h).fst),
                 Inr(no) =>
                     ih(both(_, _, h).snd, i, below_next(i, n, low, λ e => impossible_tf(chain(flip(same_as(_, _, e)), no)))),
@@ -1207,7 +1209,7 @@ namespace Whichever {
         }
     }
 
-    theorem below_not(i, n: ℕ, low: i < n): same(i, n) = false {
+    theorem below_not(i, n: ℕ, low: i < n): Nat::eq_bool(i, n) = false {
         not_same(i, n, λ e => lt_irrefl(n, along(λ (i: ℕ) => i < n, e, low)))
     }
 
@@ -1216,11 +1218,11 @@ namespace Whichever {
     {
         match n {
             0 => λ low => false_elim(not_below_zero(i, low)),
-            n + 1 with (ih) => λ low => match told(same(i, n)) {
+            n + 1 with (ih) => λ low => match told(Nat::eq_bool(i, n)) {
                 Inl(e) => {
                     let is_ := std::num::nat::same_sound(_, _, e);
                     let rest :=
-                        held_same(n, mine, mine, set(own, i, k), own, λ _ _ => Refl(), λ j low => set_else(own, i, k, j, along(λ (n: ℕ) => same(j, n) = false, flip(is_), below_not(j, n, low))));
+                        held_same(n, mine, mine, set(own, i, k), own, λ _ _ => Refl(), λ j low => set_else(own, i, k, j, along(λ (n: ℕ) => Nat::eq_bool(j, n) = false, flip(is_), below_not(j, n, low))));
                     let one: (own: ℕ → Kept) → held(Succ(n), mine, own) = held(n, mine, own) + cells(own(i)) := λ own => along(λ (m: ℕ) => held(Succ(n), mine, own) = held(n, mine, own) + cells(own(m)), flip(is_), mapped(
                         λ (b: Bool) => held(n, mine, own) + (match b {
                             true => cells(own(n)),
@@ -1480,8 +1482,8 @@ namespace Whichever {
 
     // # What must be taken, and no more
 
-    theorem same_swaps(a, b: ℕ): same(a, b) = same(b, a) {
-        match told(same(a, b)) {
+    theorem same_swaps(a, b: ℕ): Nat::eq_bool(a, b) = Nat::eq_bool(b, a) {
+        match told(Nat::eq_bool(a, b)) {
             Inl(e) => chain(e, flip(same_as(_, _, flip(std::num::nat::same_sound(_, _, e))))),
             Inr(no) => chain(no, flip(not_same(b, a, λ e => impossible_tf(chain(flip(same_as(_, _, flip(e))), no))))),
         }
@@ -1573,7 +1575,7 @@ namespace Whichever {
                     Inl(h) => Inl(both(_, _, h).snd),
                     Inr(h) => Inr(h),
                 };
-                let go: (b: Bool) → leb(Succ(g.owner), n) = b → free(
+                let go: (b: Bool) → Nat::le_bool(Succ(g.owner), n) = b → free(
                     match b {
                         true => [g, ..before(n, rest)],
                         false => before(n, rest),
@@ -1601,7 +1603,7 @@ namespace Whichever {
         match g {
             [] => λ h => impossible_ft(h),
             [g, ..rest] with (ih) => {
-                let go: (b: Bool) → leb(Succ(g.owner), n) = b → out_of(
+                let go: (b: Bool) → Nat::le_bool(Succ(g.owner), n) = b → out_of(
                     match b {
                         true => [g, ..before(n, rest)],
                         false => before(n, rest),

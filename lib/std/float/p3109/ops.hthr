@@ -599,12 +599,12 @@ theorem Quot::choice(F: Format, P: Float(F) → Sort, t: Bool, a, b: Float(F)):
 }
 
 theorem Quot::remainder_fine(F: Format, q, r: ℕ, e: Int):
-    Quot::wide(F, Nat::DivMod::mk(q, r)) → leb(1, r) → shift_of(F, q, e).pos_part() = 0
+    Quot::wide(F, Nat::DivMod::mk(q, r)) → Nat::le_bool(1, r) → shift_of(F, q, e).pos_part() = 0
 {
     match r {
         0 => λ (h: true = true, bad: false = true) => false_elim(impossible_ft(bad)),
         j + 1 =>
-            λ (h: leb(Nat::pow_sq(2, fprec(F)), q), st: true = true) => Quot::wide_fine(F, q, e, le_of_leb(Nat::pow_sq(2, fprec(F)), q, h)),
+            λ (h: Nat::le_bool(Nat::pow_sq(2, fprec(F)), q), st: true = true) => Quot::wide_fine(F, q, e, le_of_leb(Nat::pow_sq(2, fprec(F)), q, h)),
     }
 }
 
@@ -613,17 +613,17 @@ theorem Quot::divmod_correct(
     law: AtRule(F, mode, x, P),
     neg: Bool, c: Int, dm: Nat::DivMod,
 ):
-    SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, leb(1, Nat::DivMod::rem(dm)))
-        → (leb(1, Nat::DivMod::rem(dm)) → shift_of(F, Nat::DivMod::quot(dm), c).pos_part() = 0)
+    SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, Nat::le_bool(1, Nat::DivMod::rem(dm)))
+        → (Nat::le_bool(1, Nat::DivMod::rem(dm)) → shift_of(F, Nat::DivMod::quot(dm), c).pos_part() = 0)
         → P(Round::divmod(F, mode, neg, c, dm))
 {
     match dm {
-        Nat::DivMod::mk(q, r) => law(neg, q, c, leb(1, r)),
+        Nat::DivMod::mk(q, r) => law(neg, q, c, Nat::le_bool(1, r)),
     }
 }
 
 theorem Quot::short_fine(F: Format, dm: Nat::DivMod, c: Int):
-    Quot::wide(F, dm) → leb(1, Nat::DivMod::rem(dm)) → shift_of(F, Nat::DivMod::quot(dm), c).pos_part() = 0
+    Quot::wide(F, dm) → Nat::le_bool(1, Nat::DivMod::rem(dm)) → shift_of(F, Nat::DivMod::quot(dm), c).pos_part() = 0
 {
     match dm {
         Nat::DivMod::mk(q, r) => Quot::remainder_fine(F, q, r, c),
@@ -640,9 +640,9 @@ theorem Quot::grid_divmod(
     neg: Bool, c: Int,
     fine: ∀ m: ℕ, shift_of(F, m, c).pos_part() = 0,
     dm: Nat::DivMod,
-    h: SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, leb(1, Nat::DivMod::rem(dm))),
+    h: SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, Nat::le_bool(1, Nat::DivMod::rem(dm))),
 ): P(Round::divmod(F, mode, neg, c, dm)) {
-    Quot::divmod_correct(F, mode, x, P, law, neg, c, dm, h, λ (st: leb(1, Nat::DivMod::rem(dm))) => fine(Nat::DivMod::quot(dm)))
+    Quot::divmod_correct(F, mode, x, P, law, neg, c, dm, h, λ (st: Nat::le_bool(1, Nat::DivMod::rem(dm))) => fine(Nat::DivMod::quot(dm)))
 }
 
 theorem Quot::grid_scaled(
@@ -678,7 +678,7 @@ theorem Quot::pick_correct(
     law: AtRule(F, mode, x, P),
     neg: Bool, slow: Float(F), c: Int, dm: Nat::DivMod,
     grid: P(slow),
-    h: SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, leb(1, Nat::DivMod::rem(dm))),
+    h: SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, Nat::le_bool(1, Nat::DivMod::rem(dm))),
 ): P(choose_round(F, Quot::wide(F, dm), Round::divmod(F, mode, neg, c, dm), slow)) {
     Quot::choice(F, P, Quot::wide(F, dm), Round::divmod(F, mode, neg, c, dm), slow, λ (w: Quot::wide(F, dm)) => Quot::divmod_correct(F, mode, x, P, law, neg, c, dm, h, Quot::short_fine(F, dm, c, w)), λ (short: Quot::wide(F, dm) = false) => grid)
 }
@@ -691,7 +691,7 @@ theorem Quot::try_correct(
     F: Format, mode: Mode, x: Rat, P: Float(F) → Sort,
     law: AtRule(F, mode, x, P),
     neg: Bool, slow: Float(F), c: Int, over: Bool, dm: Nat::DivMod,
-    fast: over = false → SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, leb(1, Nat::DivMod::rem(dm))),
+    fast: over = false → SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, Nat::le_bool(1, Nat::DivMod::rem(dm))),
     grid: P(slow),
 ): P(Quot::try(F, mode, neg, slow, c, over, dm)) {
     Quot::choice(F, P, over, slow, choose_round(F, Quot::wide(F, dm), Round::divmod(F, mode, neg, c, dm), slow), λ (overflow: over = true) => grid, λ (fits: over = false) => Quot::pick_correct(F, mode, x, P, law, neg, slow, c, dm, grid, fast(fits)))

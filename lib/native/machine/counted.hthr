@@ -183,7 +183,7 @@ namespace Native {
 
     fn turned(w: Width, r: ℕ) → Bits(64) { BitVec::bxor(BitVec::of_nat(r), BitVec::of_nat(bits(w) - 1)) }
 
-    fn turned_right(w: Width) → ℕ → Bool { λ r => same(BitVec::to_nat(turned(w, r)), bits(w) - Succ(r)) }
+    fn turned_right(w: Width) → ℕ → Bool { λ r => Nat::eq_bool(BitVec::to_nat(turned(w, r)), bits(w) - Succ(r)) }
 
     theorem all_turned(w: Width): all_under(bits(w), turned_right(w)) {
         match w {

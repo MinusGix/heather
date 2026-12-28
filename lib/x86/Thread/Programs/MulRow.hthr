@@ -109,11 +109,11 @@ namespace MulRow {
     ): Eventually(own.using(features), Done(v), v) {
         let mine := own.using(features);
         let first := λ (la: Linear) => Bytewise::front(la, 32, 8, le_of_leb(8, 32, Refl()));
-        have load: (k: ℕ) → leb(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rdi + bv(k, 64), 8)) :=
+        have load: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rdi + bv(k, 64), 8)) :=
             λ k h => Rights::reading(v.gpr.rdi + bv(k, 64), 8, λ a at => Inr(g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at))));
-        have take: (k: ℕ) → leb(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rsi + bv(k, 64), 8)) :=
+        have take: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::reads(v.gpr.rsi + bv(k, 64), 8)) :=
             λ k h => Rights::reading(v.gpr.rsi + bv(k, 64), 8, λ a at => g.a(a, Range::part(v.gpr.rsi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
-        have put: (k: ℕ) → leb(k + 8, 32) → Need::Met(mine, Need::writes(v.gpr.rdi + bv(k, 64), 8)) :=
+        have put: (k: ℕ) → Nat::le_bool(k + 8, 32) → Need::Met(mine, Need::writes(v.gpr.rdi + bv(k, 64), 8)) :=
             λ k h => Rights::writing(v.gpr.rdi + bv(k, 64), 8, λ a at => g.r(a, Range::part(v.gpr.rdi, 32, k, 8, le_of_leb(k + 8, 32, h), a, at)));
         have load0: Need::Met(mine, Need::reads(v.gpr.rdi, 8)) :=
             Rights::reading(v.gpr.rdi, 8, λ a at => Inr(g.r(a, first(v.gpr.rdi, a, at))));

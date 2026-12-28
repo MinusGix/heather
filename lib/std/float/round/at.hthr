@@ -27,7 +27,7 @@ fn Round::exact(F: Format, mode: Mode, d: Dyadic, z: Bool) → Float(F) {
     round_at(F, mode, dsign_or(d, z), d.mant.nat_abs(), d.exp, false)
 }
 
-fn dis_zero(d: Dyadic) → Bool { same(d.mant.nat_abs(), 0) }
+fn dis_zero(d: Dyadic) → Bool { Nat::eq_bool(d.mant.nat_abs(), 0) }
 
 // With disjoint mantissas the smaller addend contributes a sticky bit.
 // Opposite signs also borrow one unit in the extended significand.
@@ -81,7 +81,7 @@ fn Quot::den(d: ℕ, s: Int) → ℕ { d * Nat::pow_sq(2, s.neg_part()) }
 
 fn Round::divmod(F: Format, mode: Mode, neg: Bool, c: Int, dm: Nat::DivMod) → Float(F) {
     match dm {
-        Nat::DivMod::mk(q, r) => round_at(F, mode, neg, q, c, leb(1, r)),
+        Nat::DivMod::mk(q, r) => round_at(F, mode, neg, q, c, Nat::le_bool(1, r)),
     }
 }
 
@@ -89,7 +89,7 @@ fn Quot::wide(F: Format, dm: Nat::DivMod) → Bool {
     match dm {
         Nat::DivMod::mk(q, r) => match r {
             0 => true,
-            _ + 1 => leb(Nat::pow_sq(2, fprec(F)), q),
+            _ + 1 => Nat::le_bool(Nat::pow_sq(2, fprec(F)), q),
         },
     }
 }
@@ -101,7 +101,7 @@ fn Round::quot_grid(F: Format, mode: Mode, neg: Bool, n, d: ℕ, e: Int) → Flo
 fn Quot::bits(F: Format) → ℕ { fprec(F) + 5 }
 
 fn Quot::over(F: Format, n, d: ℕ, s: Int) → Bool {
-    leb(Quot::den(d, s) * Nat::pow_sq(2, Quot::bits(F)), Quot::num(n, s))
+    Nat::le_bool(Quot::den(d, s) * Nat::pow_sq(2, Quot::bits(F)), Quot::num(n, s))
 }
 
 fn choose_round(F: Format, t: Bool, a, b: Float(F)) → Float(F) {
@@ -140,7 +140,7 @@ fn Round::rat(F: Format, mode: Mode, x: Rat) → Float(F) {
 // remainder. If the quotient vanished, testing m avoids a large power.
 fn ScaleLost(lo, hi: ℕ, bit: Bool) → Sort { (bit = false → lo = hi) ∧ (bit = true → lo < hi) }
 
-theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), leb(1, m)) {
+theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), Nat::le_bool(1, m)) {
     match m {
         0 => ⟨λ (h: false = false) => Refl(), λ (h: false = true) => impossible_ft(h)⟩,
         j + 1 =>
@@ -148,8 +148,8 @@ theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), leb(1, m)) {
     }
 }
 
-theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! leb(d, c)) {
-    ⟨λ (h: ! leb(d, c) = false) => le_antisym(a, b, lo, le_cast(d, b, c, a, q, p, le_of_leb(d, c, Bool::not_false_split(leb(d, c), h)))), λ (h: ! leb(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(d, c, Bool::not_true_split(leb(d, c), h), le_cast(b, d, a, c, q, p, r)))⟩
+theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! Nat::le_bool(d, c)) {
+    ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(a, b, lo, le_cast(d, b, c, a, q, p, le_of_leb(d, c, Bool::not_false_split(Nat::le_bool(d, c), h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(d, c, Bool::not_true_split(Nat::le_bool(d, c), h), le_cast(b, d, a, c, q, p, r)))⟩
 }
 
 theorem scale_pow(m, u: ℕ): m * pow(2, u) = m * Nat::pow_sq(2, u) {
@@ -333,7 +333,7 @@ theorem after_pos_case(F: Format, m, b: ℕ, carry: Bool): PosOpt(F, match carry
 }
 
 theorem after_pos(F: Format, m, b: ℕ): PosOpt(F, float_after(F, m, b)) {
-    after_pos_case(F, m, b, same(Succ(m), ftop(F)))
+    after_pos_case(F, m, b, Nat::eq_bool(Succ(m), ftop(F)))
 }
 
 theorem overflow_case_sign(
@@ -385,7 +385,7 @@ theorem tie_cell_sign(
     dp: d.neg = false,
     po: PosOpt(F, o),
 ): SignIs(F, tie_cell(F, d, o, even), false) {
-    choose_sign(F, FFin(d), step_up(F, d, o), false, even && same(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0), dp, step_up_sign(F, d, o, dp, po))
+    choose_sign(F, FFin(d), step_up(F, d, o), false, even && Nat::eq_bool(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0), dp, step_up_sign(F, d, o, dp, po))
 }
 
 theorem near_cell_sign(
@@ -488,7 +488,7 @@ theorem Round::divmod_sign(
     F: Format, mode: Mode, neg: Bool, c: Int, dm: Nat::DivMod,
 ): SignIs(F, Round::divmod(F, mode, neg, c, dm), neg) {
     match dm {
-        Nat::DivMod::mk(q, r) => Round::at_sign(F, mode, neg, q, c, leb(1, r)),
+        Nat::DivMod::mk(q, r) => Round::at_sign(F, mode, neg, q, c, Nat::le_bool(1, r)),
     }
 }
 
@@ -551,7 +551,7 @@ theorem Quot::brackets(
     y: Rat, n, d, q, r: ℕ, c, g: Int,
     dp: 0 < d,
     hy: IsQuot(y, n, d, c, g),
-): q * d + r = n → r < d → Brackets(y, q, c, leb(1, r)) {
+): q * d + r = n → r < d → Brackets(y, q, c, Nat::le_bool(1, r)) {
     let z := dnat_at(d, g);
     let p := dpos_of_mant(d, g, dp);
     let e := c + g;
@@ -645,7 +645,10 @@ theorem signed_quot_brackets(
     dp: 0 < d,
     dm: Nat::DivMod,
     sp: Nat::DivMod::Spec(n, d, dm),
-): SignedQuot(x, neg, n, d, c, g) → SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, leb(1, Nat::DivMod::rem(dm))) {
+):
+    SignedQuot(x, neg, n, d, c, g)
+        → SignedBrackets(x, neg, Nat::DivMod::quot(dm), c, Nat::le_bool(1, Nat::DivMod::rem(dm)))
+{
     let p := spec_parts(n, d, dm, sp);
     let q := spec_bound(n, d, dm, sp, dp);
     match neg {
@@ -657,7 +660,7 @@ theorem signed_quot_brackets(
 }
 
 theorem Quot::grid_brackets(x: Rat, neg: Bool, n, d: ℕ, e, g, c: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)):
-    SignedBrackets(x, neg, Nat::DivMod::quot(Nat::ldiv(Quot::num(n, e - c), Quot::den(d, e - c))), c, leb(1, Nat::DivMod::rem(Nat::ldiv(Quot::num(n, e - c), Quot::den(d, e - c)))))
+    SignedBrackets(x, neg, Nat::DivMod::quot(Nat::ldiv(Quot::num(n, e - c), Quot::den(d, e - c))), c, Nat::le_bool(1, Nat::DivMod::rem(Nat::ldiv(Quot::num(n, e - c), Quot::den(d, e - c)))))
 {
     let s := e - c;
     let a := Quot::num(n, s);
@@ -671,7 +674,7 @@ theorem Quot::fast_brackets(
     h: SignedQuot(x, neg, n, d, e, g),
     fits: Quot::over(F, n, d, s) = false,
 ):
-    SignedBrackets(x, neg, Nat::DivMod::quot(Nat::ldiv_fuel(Quot::num(n, s), Quot::den(d, s), Quot::bits(F))), e - s, leb(1, Nat::DivMod::rem(Nat::ldiv_fuel(Quot::num(n, s), Quot::den(d, s), Quot::bits(F)))))
+    SignedBrackets(x, neg, Nat::DivMod::quot(Nat::ldiv_fuel(Quot::num(n, s), Quot::den(d, s), Quot::bits(F))), e - s, Nat::le_bool(1, Nat::DivMod::rem(Nat::ldiv_fuel(Quot::num(n, s), Quot::den(d, s), Quot::bits(F)))))
 {
     let a := Quot::num(n, s);
     let b := Quot::den(d, s);

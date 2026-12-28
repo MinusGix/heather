@@ -20,10 +20,10 @@ namespace Native::Spread {
     fn from_(d: ℕ) → Registers { Registers::mk(d, 2) }
 
     // Whether `count` registers lie before word `d`.
-    fn low_registers(r: Registers, count, d: ℕ) → Bool { leb(register(r, count - 1) + 2, d) }
+    fn low_registers(r: Registers, count, d: ℕ) → Bool { Nat::le_bool(register(r, count - 1) + 2, d) }
 
     // Whether registers of 128 bits are full with these lanes.
-    fn whole(n: ℕ, w: Width) → Bool { same(registers_for(n, w) * lanes_in(w), n) }
+    fn whole(n: ℕ, w: Width) → Bool { Nat::eq_bool(registers_for(n, w) * lanes_in(w), n) }
 
     // The words that hold them, each to its own from `base` on.
     fn lane_moves(r: Registers, base, count: ℕ) → ℕ → List<ℕ × Arg> {
@@ -250,7 +250,7 @@ namespace Native::Spread {
     }
 
     // The half of a register that has lane `j` of it, and which lane of that half it is.
-    fn upper_lane(w: Width, j: ℕ) → Bool { leb(half_lanes(w), j) }
+    fn upper_lane(w: Width, j: ℕ) → Bool { Nat::le_bool(half_lanes(w), j) }
 
     fn lane_of_half(w: Width, j: ℕ) → ℕ { j % half_lanes(w) }
 
@@ -260,10 +260,10 @@ namespace Native::Spread {
     }
 
     fn down_code(w: Width, k, d: ℕ) → List<WordIns> {
-        way(same(k, 0), [], [WordIns::def(Succ(d), WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(bits(w) * k))))])
+        way(Nat::eq_bool(k, 0), [], [WordIns::def(Succ(d), WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(bits(w) * k))))])
     }
 
-    fn down_place(k, d: ℕ) → ℕ { way(same(k, 0), d, Succ(d)) }
+    fn down_place(k, d: ℕ) → ℕ { way(Nat::eq_bool(k, 0), d, Succ(d)) }
 
     fn lane_code(w: Width, i: ℕ, a: Registers, d: ℕ) → List<WordIns> {
         let j := i % lanes_in(w);
@@ -311,7 +311,7 @@ namespace Native::Spread {
         match steps {
             0 => λ all => (all, 0),
             _ + 1 with (half) => λ all => way(
-                same(all % 2, 0),
+                Nat::eq_bool(all % 2, 0),
                 {
                     let r := half(all / 2);
                     (r.fst, Succ(r.snd))
@@ -440,7 +440,7 @@ namespace Native::Spread {
     // become one. The last one has no partner if there is an odd number of them, and it is its own.
     fn half_of(count: ℕ) → ℕ { Succ(count) / 2 }
 
-    fn partner(count, q: ℕ) → ℕ { way(leb(2 * q + 2, count), 2 * q + 1, 2 * q) }
+    fn partner(count, q: ℕ) → ℕ { way(Nat::le_bool(2 * q + 2, count), 2 * q + 1, 2 * q) }
 
     fn narrow_code(size: PackSize, a: Registers, count, d: ℕ) → List<WordIns> {
         code_for(λ q => VecOp::vec_two(VecTwo::two_packed(Sign::signed, size), register(a, 2 * q), register(a, partner(count, q))), d, half_of(count))
@@ -497,16 +497,16 @@ namespace Native::Spread {
     }
 
     fn recut(w, to: Width, a: Registers, count, d: ℕ) → Cut {
-        way(leb(steps(w), steps(to)), cut_down(steps(to) - steps(w))(w)(a)(count)(d), cut_up(steps(w) - steps(to))(w)(a)(count)(d))
+        way(Nat::le_bool(steps(w), steps(to)), cut_down(steps(to) - steps(w))(w)(a)(count)(d), cut_up(steps(w) - steps(to))(w)(a)(count)(d))
     }
 
     // The lowest bits of register `q`, one for each byte that belongs to one of the `n` lanes.
     fn part_code(n, x, q, d: ℕ) → List<WordIns> {
         let signs := WordIns::vector(VecIns::vec_signs(d, x));
-        way(leb(16 * q + 16, n), [signs], [signs, WordIns::def(d + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(d), Arg::imm(BitVec::low_mask(n - (16 * q)))))])
+        way(Nat::le_bool(16 * q + 16, n), [signs], [signs, WordIns::def(d + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(d), Arg::imm(BitVec::low_mask(n - (16 * q)))))])
     }
 
-    fn part_place(n, q, d: ℕ) → ℕ { way(leb(16 * q + 16, n), d, d + 1) }
+    fn part_place(n, q, d: ℕ) → ℕ { way(Nat::le_bool(16 * q + 16, n), d, d + 1) }
 
     // `count` registers from register `q` on, on top of what word `acc` has.
     fn gather_code(n: ℕ, a: Registers, count: ℕ) → ℕ → ℕ → ℕ → List<WordIns> {

@@ -301,7 +301,7 @@ namespace Native {
     // Nothing is open in it, and it is above 0.
     fn above_zero(p: Balance) → Bool {
         match p.parts {
-            [] => ! leb(p.plus, p.minus),
+            [] => ! Nat::le_bool(p.plus, p.minus),
             [_, .._] => false,
         }
     }
@@ -312,7 +312,7 @@ namespace Native {
         let ⟨parts, plus, minus⟩ := p;
         match parts {
             [] => λ h low => {
-                have above: (! leb(plus, minus)) = true := h;
+                have above: (! Nat::le_bool(plus, minus)) = true := h;
                 rw(leb_true(_, _, plainly_above(_, _, plus, minus, Refl(), Refl(), low))) in above;
                 impossible_ft(above)
             },

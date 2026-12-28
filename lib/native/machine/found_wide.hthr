@@ -125,14 +125,14 @@ namespace Native::Bytes {
         }
     }
 
-    theorem found_equal(lane: Size, d, l: Xmm, real: leb(lane.bits(), 32)): Found(Asm::pcmpeq(lane, d, l)) {
+    theorem found_equal(lane: Size, d, l: Xmm, real: Nat::le_bool(lane.bits(), 32)): Found(Asm::pcmpeq(lane, d, l)) {
         match lane {
             b64 => impossible_ft(real),
             _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
         }
     }
 
-    theorem found_greater(lane: Size, d, l: Xmm, real: leb(lane.bits(), 32)): Found(Asm::pcmpgt(lane, d, l)) {
+    theorem found_greater(lane: Size, d, l: Xmm, real: Nat::le_bool(lane.bits(), 32)): Found(Asm::pcmpgt(lane, d, l)) {
         match lane {
             b64 => impossible_ft(real),
             _ => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),

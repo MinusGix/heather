@@ -73,13 +73,13 @@ namespace BitVec {
     }
 
     theorem resize_eq_bit(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).eq_bit(b.resize(m)) = a.eq_bit(b) {
-        cong_args(same, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b))
+        cong_args(Nat::eq_bool, resize_to_nat(n, m, fits, a), resize_to_nat(n, m, fits, b))
     }
 
     theorem resize_unsigned_lt_bit(n, m: ℕ, fits: n <= m, a, b: BitVec(n)):
         a.resize(m).unsigned_lt_bit(b.resize(m)) = a.unsigned_lt_bit(b)
     {
-        cong_args(leb, cong_fn(λ (v: ℕ) => Succ(v), resize_to_nat(n, m, fits, a)), resize_to_nat(n, m, fits, b))
+        cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), resize_to_nat(n, m, fits, a)), resize_to_nat(n, m, fits, b))
     }
 }
 

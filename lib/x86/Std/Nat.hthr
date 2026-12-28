@@ -2,13 +2,13 @@
 import x86::Init::Basic;
 
 instance DecidableEq<ℕ> {
-    beq := same,
+    beq := Nat::eq_bool,
 }
 
 namespace Nat {
-    fn ble(a, b: ℕ) → Bool { leb(a, b) }
+    fn ble(a, b: ℕ) → Bool { Nat::le_bool(a, b) }
 
-    fn blt(a, b: ℕ) → Bool { leb(Succ(a), b) }
+    fn blt(a, b: ℕ) → Bool { Nat::le_bool(Succ(a), b) }
 
     // `w` grows while 2^w fits, so this takes few steps.
     fn log2Fuel(fuel, w, n: ℕ) → ℕ {

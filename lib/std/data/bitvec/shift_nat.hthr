@@ -36,10 +36,10 @@ namespace BitVec {
         )
     }
 
-    fn low_mask({ n: ℕ }, k: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => leb(Succ(i), k)) }
+    fn low_mask({ n: ℕ }, k: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => Nat::le_bool(Succ(i), k)) }
 
-    theorem bit_at_low_mask(n, k, i: ℕ, h: i < n): low_mask(k, n := n).bit_at(i) = leb(Succ(i), k) {
-        bit_at_tabulate(n, λ (p: ℕ) => leb(Succ(p), k), i, h)
+    theorem bit_at_low_mask(n, k, i: ℕ, h: i < n): low_mask(k, n := n).bit_at(i) = Nat::le_bool(Succ(i), k) {
+        bit_at_tabulate(n, λ (p: ℕ) => Nat::le_bool(Succ(p), k), i, h)
     }
 }
 

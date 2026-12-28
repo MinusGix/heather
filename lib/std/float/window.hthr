@@ -4,7 +4,7 @@ import self::round::core;
 fn fwindow(F: Format, j, c: ℕ) → Format { F with { emin = F.emin + OfNat(j), span = c } }
 
 fn flead(F: Format, b: ℕ, le: b <= F.span) → Finite(F) {
-    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), Bool::is_true_of_eq(leb(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left))
+    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left))
 }
 
 fn Window::up(
@@ -48,7 +48,7 @@ fn widen_at(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) → 
     }
 }
 
-fn Window::par(F: Format, j: ℕ) → Bool { leb(1, F.frac) || same(Nat::low_bit(j), 0) }
+fn Window::par(F: Format, j: ℕ) → Bool { Nat::le_bool(1, F.frac) || Nat::eq_bool(Nat::low_bit(j), 0) }
 
 fn widen_float(F: Format, j, c: ℕ, r: Float(fwindow(F, j, c)), fb: Float(F)) → Float(F) {
     match Window::par(F, j) {

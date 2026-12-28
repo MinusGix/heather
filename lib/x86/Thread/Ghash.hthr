@@ -101,7 +101,7 @@ namespace Ghash {
         have clear: ! Shuffle::laneSign(8, mask, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, mask, i).not(), Refl(), i, h);
         have index: from(i) = 15 - i :=
-            same_sound(_, _, BigEndian::every_is(16, λ i => same(from(i), 15 - i), Refl(), i, h));
+            same_sound(_, _, BigEndian::every_is(16, λ i => Nat::eq_bool(from(i), 15 - i), Refl(), i, h));
         BigEndian::chosen(x, mask, i, 15 - i, h, clear, index)
     }
 

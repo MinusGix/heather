@@ -97,9 +97,9 @@ namespace Elf {
     // program needs no sections, so it says that there are none.
     fn program_header(row: Row(header_widths)) → Option<ℕ × ℕ> {
         let (magic, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
-        <- check(same(magic, 0x464c457f) && same(class, 2) && same(order, 1) && same(version, 1) && same(system, 0));
-        <- check(same(kind, 2) && same(machine, 62) && same(version', 1) && same(segments, 64) && same(sections, 0) && same(flags, 0));
-        <- check(same(size, 64) && same(segment_size, 56) && leb(segment_count, 1000) && same(section_size, 0) && same(count, 0) && same(names, 0));
+        <- check(Nat::eq_bool(magic, 0x464c457f) && Nat::eq_bool(class, 2) && Nat::eq_bool(order, 1) && Nat::eq_bool(version, 1) && Nat::eq_bool(system, 0));
+        <- check(Nat::eq_bool(kind, 2) && Nat::eq_bool(machine, 62) && Nat::eq_bool(version', 1) && Nat::eq_bool(segments, 64) && Nat::eq_bool(sections, 0) && Nat::eq_bool(flags, 0));
+        <- check(Nat::eq_bool(size, 64) && Nat::eq_bool(segment_size, 56) && Nat::le_bool(segment_count, 1000) && Nat::eq_bool(section_size, 0) && Nat::eq_bool(count, 0) && Nat::eq_bool(names, 0));
         Some((entry, segment_count))
     }
 
@@ -108,7 +108,7 @@ namespace Elf {
         match rows {
             [] => None,
             [row, ..more] => {
-                <- check(same(row.fst, 0x6474e551) && same(row.snd.fst, 6));
+                <- check(Nat::eq_bool(row.fst, 0x6474e551) && Nat::eq_bool(row.snd.fst, 6));
                 Some(more)
             },
         }
@@ -118,13 +118,13 @@ namespace Elf {
     // in a page they are. A page belongs to one segment. The lowest addresses are never given
     // to a program, and it ends below the upper half.
     fn well_placed(at_, address, size, end: ℕ) → Bool {
-        same(at_ % page, address % page) && leb(next_page(end), address / page) && leb(65536, address) && leb(address + size + page, 2 ^ 47)
+        Nat::eq_bool(at_ % page, address % page) && Nat::le_bool(next_page(end), address / page) && Nat::le_bool(65536, address) && Nat::le_bool(address + size + page, 2 ^ 47)
     }
 
     // `end` is where the segment before this one ends in memory.
     fn read_segment(file: List<u8>, end: ℕ, row: Row(segment_widths)) → Option<Segment> {
         let (kind, flags, at_, address, _, size, room, align, _) := row;
-        <- check(same(kind, 1) && leb(size, room) && same(align, page));
+        <- check(Nat::eq_bool(kind, 1) && Nat::le_bool(size, room) && Nat::eq_bool(align, page));
         <- check(well_placed(at_, address, room, end));
         let may <- may_of(flags);
         let bytes <- slice(file, at_, size);
@@ -236,7 +236,7 @@ namespace Elf {
     }
 
     fn can_store(w: Written) → Bool {
-        leb(w.parts.len(), 999) && row_fits(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) && rows_fit(segment_widths, table_of(w.parts)) && all_placed(w.parts)(before_segments(w.parts.len()), 0)
+        Nat::le_bool(w.parts.len(), 999) && row_fits(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) && rows_fit(segment_widths, table_of(w.parts)) && all_placed(w.parts)(before_segments(w.parts.len()), 0)
     }
 
     // The file of a program, if it can be written.
@@ -251,7 +251,7 @@ namespace Elf {
 
     // ## What the format says about it
 
-    theorem header_starts(entry, n: ℕ, few: leb(n, 999)):
+    theorem header_starts(entry, n: ℕ, few: Nat::le_bool(n, 999)):
         program_header(program_header_row(entry, Succ(n))) = Some((entry, Succ(n)))
     {
         passed(_, _, map_eq(λ (b: Bool) => b && true && true && true, _, _, few))
@@ -262,7 +262,7 @@ namespace Elf {
     theorem enough_room(n, m: ℕ): n <= n + m { by omega }
 
     theorem nothing_there(file: List<u8>): slice(file, 0, 0) = Some([]) {
-        passed(leb(0 + 0, file.len()), _, leb_true(_, _, enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
+        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(_, _, enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
     }
 
     // Its bytes are in the file where its row says.
@@ -279,7 +279,7 @@ namespace Elf {
         s: Stored, end: ℕ, front, rest: List<u8>,
         placed: well_placed(s.place_of(front.len()), s.address, s.size(), end),
     ): read_segment(front ++ s.bytes ++ rest, end, segment_row(s, s.place_of(front.len()))) = Some(s.segment()) {
-        have sizes: (leb(s.bytes.len(), s.size()) && true) = true :=
+        have sizes: (Nat::le_bool(s.bytes.len(), s.size()) && true) = true :=
             map_eq(λ (b: Bool) => b && true, _, _, leb_true(_, _, enough_room(s.bytes.len(), s.zeros)));
         passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(s.bytes.len(), s.zeros))))))
     }
@@ -358,7 +358,7 @@ namespace Elf {
 
     // What `can_store` tests, one by one.
     struct CanStore(w: Written) {
-        few: leb(w.parts.len(), 999),
+        few: Nat::le_bool(w.parts.len(), 999),
         header: row_fits(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) = true,
         table: rows_fit(segment_widths, table_of(w.parts)),
         placed: all_placed(w.parts)(before_segments(w.parts.len()), 0) = true,

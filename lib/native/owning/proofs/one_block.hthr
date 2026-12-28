@@ -44,13 +44,13 @@ namespace Native::Owning::InHeap {
         λ no => Option::none_ne_some(a, Eq::trans(no, is), Empty)
     }
 
-    theorem no_name_(c, b: ℕ, is: c = b, no: same(c, b) = false): Empty {
-        impossible_tf(Eq::trans(same_self(b), cong_fn(λ (x: ℕ) => same(x, b), is.symm).trans(no)))
+    theorem no_name_(c, b: ℕ, is: c = b, no: Nat::eq_bool(c, b) = false): Empty {
+        impossible_tf(Eq::trans(same_self(b), cong_fn(λ (x: ℕ) => Nat::eq_bool(x, b), is.symm).trans(no)))
     }
 
     // The place is `b`, or it is another one.
     fn is_or_not(c, b: ℕ) → c = b ∨ (c = b → Empty) {
-        match e: same(c, b) {
+        match e: Nat::eq_bool(c, b) {
             true => Inl(same_sound(c, b, e)),
             false => Inr(λ is => no_name_(c, b, is, e)),
         }

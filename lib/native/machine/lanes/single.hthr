@@ -317,7 +317,7 @@ namespace Native::Spread {
     theorem down_right_to({ own: Rights }, f: Frame(own), w: Width, k, d: ℕ, s: Mach, less: k < half_lanes(w)):
         Gets(own, f, Succ(d), Succ(Succ(d)), down_place(k, d), down_code(w, k, d), s, λ v => low_part(w, v) = s.at(d).lane(bits(w), k))
     {
-        match e: same(k, 0) {
+        match e: Nat::eq_bool(k, 0) {
             true => {
                 have none: k = 0 := same_sound(_, _, e);
                 Gets::mk(made_more(made_nothing(f, Succ(d), s), by omega), by omega, eq_subst_l(λ (k: ℕ) => low_part(w, s.at(d)) = s.at(d).lane(bits(w), k), none, word_at_start(w, s.at(d))))

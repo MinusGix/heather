@@ -13,7 +13,7 @@ namespace NormNum {
 
     theorem false_eq(): no() = false { Refl() }
 
-    fn nat_ltb(n, m: ℕ) → Bool { leb(1 + n, m) }
+    fn nat_ltb(n, m: ℕ) → Bool { Nat::le_bool(1 + n, m) }
 
     theorem nat_lt(n, m: ℕ, h: nat_ltb(n, m)): n < m { le_of_leb(1 + n, m, h) }
 

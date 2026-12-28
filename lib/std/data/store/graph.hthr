@@ -32,7 +32,7 @@ namespace Store {
     fn slot_check<V>(slot: Option<ℕ × V>, g: ℕ) → Bool {
         match slot {
             None => false,
-            Some(p) => same(p.fst, g),
+            Some(p) => Nat::eq_bool(p.fst, g),
         }
     }
 
@@ -126,7 +126,7 @@ namespace Store {
     {
         match slot {
             None => λ h => Option::none_ne_some(n, h, _),
-            Some(p) => slot_bump_get_bool(p, n, same(p.fst, g)),
+            Some(p) => slot_bump_get_bool(p, n, Nat::eq_bool(p.fst, g)),
         }
     }
 

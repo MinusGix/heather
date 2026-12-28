@@ -120,11 +120,11 @@ namespace Native {
     fn is_low(book: Book) → Bool → Balance → Bool {
         match book {
             [] => λ _ p => match p.parts {
-                [] => leb(p.plus, p.minus),
+                [] => Nat::le_bool(p.plus, p.minus),
                 [_, .._] => false,
             },
             [page, .._] with (older) => λ far p => match p.parts {
-                [] => leb(p.plus, p.minus),
+                [] => Nat::le_bool(p.plus, p.minus),
                 [x, ..parts] =>
                     on_page(page, x, Balance { parts: parts, plus: p.plus, minus: p.minus }, older, far, p),
             },
@@ -132,7 +132,7 @@ namespace Native {
     }
 
     // So much is taken away that this must be about a limit.
-    fn is_far(p: Balance) → Bool { leb(p.plus + 2 ^ 31, p.minus) }
+    fn is_far(p: Balance) → Bool { Nat::le_bool(p.plus + 2 ^ 31, p.minus) }
 
     // Is `p` at most 0?
     fn Book::knows(book: Book, p: Balance) → Bool { is_low(book)(is_far(p), p) }
@@ -285,7 +285,7 @@ namespace Native {
         h: on_page(page, x, rest, older, far, p),
     ): Low(env, p) {
         rw(on_page) in h;
-        match here: same(page.number, x.number) {
+        match here: Nat::eq_bool(page.number, x.number) {
             false => right(far, p, h),
             true => {
                 rw(same_sound(page.number, x.number, here)) in all;
@@ -349,14 +349,14 @@ namespace Native {
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
                 [y, ..others] =>
-                    same(x.number, y.number) && same(x.plus, y.plus) && same(x.minus, y.minus) && rest(others),
+                    Nat::eq_bool(x.number, y.number) && Nat::eq_bool(x.plus, y.plus) && Nat::eq_bool(x.minus, y.minus) && rest(others),
             },
         }
     }
 
     // They differ in the plain number only.
     fn Entry::is_like(a, b: Entry) → Bool {
-        same_parts(a.rest.parts)(b.rest.parts) && same(a.plus, b.plus) && same(a.minus, b.minus)
+        same_parts(a.rest.parts)(b.rest.parts) && Nat::eq_bool(a.plus, b.plus) && Nat::eq_bool(a.minus, b.minus)
     }
 
     fn Entry::stronger(a, b: Entry) → Entry {
@@ -410,7 +410,7 @@ namespace Native {
 
     theorem stronger_low(a, b: Entry, x: ℕ, env: Open, h: a.low(x, env), g: b.low(x, env)): a.stronger(b).low(x, env) {
         rw(Entry::stronger);
-        match leb(a.rest.plus + b.rest.minus, b.rest.plus + a.rest.minus) {
+        match Nat::le_bool(a.rest.plus + b.rest.minus, b.rest.plus + a.rest.minus) {
             true => g,
             false => h,
         }
@@ -547,9 +547,9 @@ namespace Native {
             [] => λ _ => page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [], ()),
             [page, ..older] with (ih) => λ all => {
                 rw(written);
-                match not_newer: leb(page.number, n) {
+                match not_newer: Nat::le_bool(page.number, n) {
                     false => ⟨all.left, ⟨all.right.left, ih(all.right.right)⟩⟩,
-                    true => match not_older: leb(n, page.number) {
+                    true => match not_older: Nat::le_bool(n, page.number) {
                         false =>
                             page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [page, ..older], all),
                         true => {
@@ -677,7 +677,7 @@ namespace Native {
             [] => λ _ => (),
             [page, .._] with (ih) => λ all => {
                 rw(page_of);
-                match here: same(page.number, n) {
+                match here: Nat::eq_bool(page.number, n) {
                     false => ih(all.right.right),
                     true => {
                         have entries := all.left;

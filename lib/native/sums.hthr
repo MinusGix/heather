@@ -154,12 +154,15 @@ namespace Native {
             }
         }
 
-        theorem less(x, y: u64, h: leb(x.to_nat(), y.to_nat())): x.to_nat() + (y - x).to_nat() = y.to_nat() {
+        theorem less(x, y: u64, h: Nat::le_bool(x.to_nat(), y.to_nat())): x.to_nat() + (y - x).to_nat() = y.to_nat() {
             have small: x.to_nat() <= y.to_nat() := le_of_leb(_, _, h);
             by omega
         }
 
-        theorem more(x, y: u64, h: leb(x.to_nat(), y.to_nat()) = false): y.to_nat() + (x - y).to_nat() = x.to_nat() {
+        theorem more(
+            x, y: u64,
+            h: Nat::le_bool(x.to_nat(), y.to_nat()) = false,
+        ): y.to_nat() + (x - y).to_nat() = x.to_nat() {
             have large: x.to_nat() <= y.to_nat() → Empty := not_le_of_leb(_, _, h);
             by omega
         }
@@ -195,7 +198,7 @@ namespace Native {
             on(_, Refl())
         }
 
-        theorem lt_of_leb_false(a, b: ℕ, h: leb(a, b) = false): b < a {
+        theorem lt_of_leb_false(a, b: ℕ, h: Nat::le_bool(a, b) = false): b < a {
             match below_or_ge(b, a) {
                 Inl(low) => low,
                 Inr(high) => false_elim(not_le_of_leb(a, b, h)(high)),
@@ -208,22 +211,22 @@ namespace Native {
         }
 
         // `x` is taken away from both sides, or `y` is.
-        theorem taken_all(x, y: u64, m: ℕ, e: leb(x.to_nat(), y.to_nat())):
-            leb(m, (y - x).to_nat()) = leb(x.to_nat() + m, y.to_nat())
+        theorem taken_all(x, y: u64, m: ℕ, e: Nat::le_bool(x.to_nat(), y.to_nat())):
+            Nat::le_bool(m, (y - x).to_nat()) = Nat::le_bool(x.to_nat() + m, y.to_nat())
         {
             have h: x.to_nat() + (y - x).to_nat() = y.to_nat() := less(x, y, e);
             Terms::moved(m, x.to_nat() + m, (y - x).to_nat(), y.to_nat(), by omega)
         }
 
-        theorem taken(x, y: u64, m, n: ℕ, e: leb(x.to_nat(), y.to_nat())):
-            leb(m, (y - x).to_nat() + n) = leb(x.to_nat() + m, y.to_nat() + n)
+        theorem taken(x, y: u64, m, n: ℕ, e: Nat::le_bool(x.to_nat(), y.to_nat())):
+            Nat::le_bool(m, (y - x).to_nat() + n) = Nat::le_bool(x.to_nat() + m, y.to_nat() + n)
         {
             have h: x.to_nat() + (y - x).to_nat() = y.to_nat() := less(x, y, e);
             Terms::moved(m, x.to_nat() + m, (y - x).to_nat() + n, y.to_nat() + n, by omega)
         }
 
-        theorem left(x, y: u64, m, n: ℕ, e: leb(x.to_nat(), y.to_nat()) = false):
-            leb((x - y).to_nat() + m, n) = leb(x.to_nat() + m, y.to_nat() + n)
+        theorem left(x, y: u64, m, n: ℕ, e: Nat::le_bool(x.to_nat(), y.to_nat()) = false):
+            Nat::le_bool((x - y).to_nat() + m, n) = Nat::le_bool(x.to_nat() + m, y.to_nat() + n)
         {
             have h: y.to_nat() + (x - y).to_nat() = x.to_nat() := more(x, y, e);
             Terms::moved((x - y).to_nat() + m, x.to_nat() + m, n, y.to_nat() + n, by omega)
@@ -231,18 +234,18 @@ namespace Native {
 
         theorem too_much(
             x, y: u64, m: ℕ,
-            e: leb(x.to_nat(), y.to_nat()) = false,
-        ): leb(x.to_nat() + m, y.to_nat()) = false {
+            e: Nat::le_bool(x.to_nat(), y.to_nat()) = false,
+        ): Nat::le_bool(x.to_nat() + m, y.to_nat()) = false {
             have h: y.to_nat() < x.to_nat() := lt_of_leb_false(_, _, e);
             leb_false(x.to_nat() + m, y.to_nat(), by omega)
         }
 
-        theorem lt_zero(x: u64, m: ℕ, e: x.eq_bit(0) = false): leb(x.to_nat() + m, 0) = false {
+        theorem lt_zero(x: u64, m: ℕ, e: x.eq_bit(0) = false): Nat::le_bool(x.to_nat() + m, 0) = false {
             have h: 0 < x.to_nat() := not_zero(x, e);
             leb_false(x.to_nat() + m, 0, by omega)
         }
 
-        theorem within_is(xs: Words): (y: u64) → within(xs)(y) = leb(all(xs), y.to_nat()) {
+        theorem within_is(xs: Words): (y: u64) → within(xs)(y) = Nat::le_bool(all(xs), y.to_nat()) {
             match xs {
                 empty => λ y => Refl(),
                 put(x, more) with (ih) => λ y => match more {
@@ -251,7 +254,7 @@ namespace Native {
                         let on: (b: Bool) → x.unsigned_le_bit(y) = b → (match b {
                             true => within(Words::put(z, zs))(y - x),
                             false => false,
-                        }) = leb(x.to_nat() + all(Words::put(z, zs)), y.to_nat()) := λ b => match b {
+                        }) = Nat::le_bool(x.to_nat() + all(Words::put(z, zs)), y.to_nat()) := λ b => match b {
                             true => λ e => ih(y - x).trans(taken_all(x, y, all(Words::put(z, zs)), e)),
                             false => λ e => too_much(x, y, all(Words::put(z, zs)), e),
                         };
@@ -265,8 +268,8 @@ namespace Native {
             (y: u64)
                 → (after: Words → Bool)
                 → (n: ℕ)
-                → ((zs: Words) → after(zs) = leb(all(zs), n))
-                → beyond(xs)(y, after) = leb(all(xs), y.to_nat() + n)
+                → ((zs: Words) → after(zs) = Nat::le_bool(all(zs), n))
+                → beyond(xs)(y, after) = Nat::le_bool(all(xs), y.to_nat() + n)
         {
             match xs {
                 empty => λ y after n h => Refl(),
@@ -274,7 +277,7 @@ namespace Native {
                     let on: (b: Bool) → x.unsigned_le_bit(y) = b → (match b {
                         true => beyond(more)(y - x, after),
                         false => after(Words::put(x - y, more)),
-                    }) = leb(x.to_nat() + all(more), y.to_nat() + n) := λ b => match b {
+                    }) = Nat::le_bool(x.to_nat() + all(more), y.to_nat() + n) := λ b => match b {
                         true => λ e => ih(y - x, after, n, h).trans(taken(x, y, all(more), n, e)),
                         false => λ e => h(Words::put(x - y, more)).trans(left(x, y, all(more), n, e)),
                     };
@@ -283,16 +286,16 @@ namespace Native {
             }
         }
 
-        theorem none_is(xs: Words): none(xs) = leb(all(xs), 0) {
+        theorem none_is(xs: Words): none(xs) = Nat::le_bool(all(xs), 0) {
             match xs {
                 empty => Refl(),
                 put(x, more) with (ih) => {
                     let on: (b: Bool) → x.eq_bit(0) = b → (match b {
                         true => none(more),
                         false => false,
-                    }) = leb(x.to_nat() + all(more), 0) := λ b => match b {
+                    }) = Nat::le_bool(x.to_nat() + all(more), 0) := λ b => match b {
                         true =>
-                            λ e => Eq::trans(ih, cong_fn(λ (k: ℕ) => leb(k + all(more), 0), cong_fn(λ (x: u64) => x.to_nat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
+                            λ e => Eq::trans(ih, cong_fn(λ (k: ℕ) => Nat::le_bool(k + all(more), 0), cong_fn(λ (x: u64) => x.to_nat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
                         false => λ e => lt_zero(x, all(more), e),
                     };
                     on(_, Refl())
@@ -300,11 +303,11 @@ namespace Native {
             }
         }
 
-        theorem at_most_is(ys: Words): (xs: Words) → at_most(ys)(xs) = leb(all(xs), all(ys)) {
+        theorem at_most_is(ys: Words): (xs: Words) → at_most(ys)(xs) = Nat::le_bool(all(xs), all(ys)) {
             match ys {
                 empty => none_is,
                 put(y, more) with (ih) => λ xs => match more {
-                    empty => within_is(xs, y).trans(cong_fn(leb(all(xs)), plus_zero(y.to_nat())).symm),
+                    empty => within_is(xs, y).trans(cong_fn(Nat::le_bool(all(xs)), plus_zero(y.to_nat())).symm),
                     put(z, zs) => beyond_is(xs, y, at_most(Words::put(z, zs)), all(Words::put(z, zs)), ih),
                 },
             }
@@ -383,7 +386,7 @@ namespace Native {
             by omega
         }
 
-        theorem fits(k: ℕ, x: u64, h: leb(x.to_nat(), most(k).to_nat())): k * x.to_nat() < 2 ^ 64 {
+        theorem fits(k: ℕ, x: u64, h: Nat::le_bool(x.to_nat(), most(k).to_nat())): k * x.to_nat() < 2 ^ 64 {
             have small: x.to_nat() <= most(k).to_nat() := le_of_leb(_, _, h);
             have limit: most(k).to_nat() = 18446744073709551615 / k := most_is(k);
             have is: k * x.to_nat() <= 18446744073709551615 := below_most(_, k, x.to_nat(), by omega);
@@ -393,7 +396,7 @@ namespace Native {
         theorem no_word(
             k: ℕ, x: u64,
             some: 0 < k,
-            h: leb(x.to_nat(), most(k).to_nat()) = false,
+            h: Nat::le_bool(x.to_nat(), most(k).to_nat()) = false,
         ): 2 ^ 64 <= k * x.to_nat() {
             have large: most(k).to_nat() < x.to_nat() := lt_of_leb_false(_, _, h);
             have limit: most(k).to_nat() = 18446744073709551615 / k := most_is(k);
@@ -508,11 +511,10 @@ namespace Native {
 
         fn known_and(k: ℕ, xs: Words, ys: Words, m: ℕ) → Bool { at_most(with_number(m, ys))(with_number(k, xs)) }
 
-        theorem known_and_is(
-            a: ℕ, xs, ys: Words, b: ℕ,
-            h: a < 2 ^ 64, g: b < 2 ^ 64,
-        ): known_and(a, xs, ys, b) = leb(all(xs) + a, all(ys) + b) {
-            at_most_is(_, _).trans(cong_args(leb, all_with(a, xs, h).trans(add_comm(a, all(xs))), all_with(b, ys, g).trans(add_comm(b, all(ys)))))
+        theorem known_and_is(a: ℕ, xs, ys: Words, b: ℕ, h: a < 2 ^ 64, g: b < 2 ^ 64):
+            known_and(a, xs, ys, b) = Nat::le_bool(all(xs) + a, all(ys) + b)
+        {
+            at_most_is(_, _).trans(cong_args(Nat::le_bool, all_with(a, xs, h).trans(add_comm(a, all(xs))), all_with(b, ys, g).trans(add_comm(b, all(ys)))))
         }
 
         // If a product doesn't fit in a word, it is larger than one word on the other side.
@@ -551,7 +553,7 @@ namespace Native {
                 true => true,
                 false => match right_products(l, r, a) {
                     true => true,
-                    false => leb(l.weight(), 4294967295) && leb(r.weight(), 4294967295),
+                    false => Nat::le_bool(l.weight(), 4294967295) && Nat::le_bool(r.weight(), 4294967295),
                 },
             }
         }
@@ -583,10 +585,10 @@ namespace Native {
         }
 
         theorem compares_left(l, r: Terms, a, b: ℕ, h: a < 2 ^ 64, g: b < 2 ^ 64, e: left_products(l, r, b)):
-            made(l)(false)(λ xs => made(r)(true)(λ ys => known_and(a, xs, ys, b))) = leb(l.worth() + a, r.worth() + b)
+            made(l)(false)(λ xs => made(r)(true)(λ ys => known_and(a, xs, ys, b))) = Nat::le_bool(l.worth() + a, r.worth() + b)
         {
             let parts := both(_, _, e);
-            made_is(l)(false, _, λ n => leb(n + a, r.worth() + b), λ xs => made_is(r)(true, _, λ n => leb(all(xs) + a, n + b), λ ys => known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), match either(_, _, parts.right) {
+            made_is(l)(false, _, λ n => Nat::le_bool(n + a, r.worth() + b), λ xs => made_is(r)(true, _, λ n => Nat::le_bool(all(xs) + a, n + b), λ ys => known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), match either(_, _, parts.right) {
                 Inl(no) => Or::Inl(no),
                 Inr(one) => Or::Inr(λ n big => {
                     have small: r.worth() + b < 2 ^ 64 := narrow_is(r, b, g, one);
@@ -596,10 +598,10 @@ namespace Native {
         }
 
         theorem compares_right(l, r: Terms, a, b: ℕ, h: a < 2 ^ 64, g: b < 2 ^ 64, e: right_products(l, r, a)):
-            made(r)(true)(λ ys => made(l)(false)(λ xs => known_and(a, xs, ys, b))) = leb(l.worth() + a, r.worth() + b)
+            made(r)(true)(λ ys => made(l)(false)(λ xs => known_and(a, xs, ys, b))) = Nat::le_bool(l.worth() + a, r.worth() + b)
         {
             let parts := both(_, _, e);
-            made_is(r)(true, _, λ n => leb(l.worth() + a, n + b), λ ys => made_is(l)(false, _, λ n => leb(n + a, all(ys) + b), λ xs => known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), Or::Inr(λ n big => {
+            made_is(r)(true, _, λ n => Nat::le_bool(l.worth() + a, n + b), λ ys => made_is(l)(false, _, λ n => Nat::le_bool(n + a, all(ys) + b), λ xs => known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), Or::Inr(λ n big => {
                 have less: a - 1 < 2 ^ 64 := by omega;
                 have small: l.worth() + (a - 1) < 2 ^ 64 := narrow_is(l, a - 1, less, parts.right);
                 leb_true(l.worth() + a, n + b, by omega)
@@ -610,12 +612,12 @@ namespace Native {
             l, r: Terms, a, b: ℕ,
             h: a < 2 ^ 64, g: b < 2 ^ 64,
             can: can_compare(l, r, a, b),
-        ): compare(l, r, a, b) = leb(l.worth() + a, r.worth() + b) {
+        ): compare(l, r, a, b) = Nat::le_bool(l.worth() + a, r.worth() + b) {
             let first: (c: Bool) → left_products(l, r, b) = c → (match c {
                 true => true,
                 false => match right_products(l, r, a) {
                     true => true,
-                    false => leb(l.weight(), 4294967295) && leb(r.weight(), 4294967295),
+                    false => Nat::le_bool(l.weight(), 4294967295) && Nat::le_bool(r.weight(), 4294967295),
                 },
             }) = true → (match c {
                 true => made(l)(false)(λ xs => made(r)(true)(λ ys => known_and(a, xs, ys, b))),
@@ -623,16 +625,16 @@ namespace Native {
                     true => made(r)(true)(λ ys => made(l)(false)(λ xs => known_and(a, xs, ys, b))),
                     false => l.at_most(a, r, b),
                 },
-            }) = leb(l.worth() + a, r.worth() + b) := λ c => match c {
+            }) = Nat::le_bool(l.worth() + a, r.worth() + b) := λ c => match c {
                 true => λ e _ => compares_left(l, r, a, b, h, g, e),
                 false => λ _ => {
                     let second: (c: Bool) → right_products(l, r, a) = c → (match c {
                         true => true,
-                        false => leb(l.weight(), 4294967295) && leb(r.weight(), 4294967295),
+                        false => Nat::le_bool(l.weight(), 4294967295) && Nat::le_bool(r.weight(), 4294967295),
                     }) = true → (match c {
                         true => made(r)(true)(λ ys => made(l)(false)(λ xs => known_and(a, xs, ys, b))),
                         false => l.at_most(a, r, b),
-                    }) = leb(l.worth() + a, r.worth() + b) := λ c => match c {
+                    }) = Nat::le_bool(l.worth() + a, r.worth() + b) := λ c => match c {
                         true => λ e _ => compares_right(l, r, a, b, h, g, e),
                         false => λ _ light => {
                             let both := Bool::and_true_split(_, _, light);
@@ -668,11 +670,9 @@ namespace Native {
             by omega
         }
 
-        theorem known_away(
-            a, b, c, d, m, n: ℕ,
-            h: a + c = m,
-            g: b + d = n,
-        ): leb(a + (c - d), b + (d - c)) = leb(m, n) {
+        theorem known_away(a, b, c, d, m, n: ℕ, h: a + c = m, g: b + d = n):
+            Nat::le_bool(a + (c - d), b + (d - c)) = Nat::le_bool(m, n)
+        {
             Terms::moved(_, _, _, _, by omega)
         }
 
@@ -680,15 +680,15 @@ namespace Native {
             s, t: Sum, a, b: ℕ,
             p: s.fixed() - t.fixed() = a,
             q: t.fixed() - s.fixed() = b,
-            h: leb(Succ(a), 2 ^ 64), g: leb(Succ(b), 2 ^ 64),
+            h: Nat::le_bool(Succ(a), 2 ^ 64), g: Nat::le_bool(Succ(b), 2 ^ 64),
             can: s.can_test(t, a, b),
-        ): leb(s.total(), t.total()) = s.test(t, a, b) {
+        ): Nat::le_bool(s.total(), t.total()) = s.test(t, a, b) {
             let sides :=
-                cong_args(leb, cong_fn(λ (n: ℕ) => s.terms()(1)(Terms::empty).worth() + n, p), cong_fn(λ (n: ℕ) => t.terms()(1)(Terms::empty).worth() + n, q));
+                cong_args(Nat::le_bool, cong_fn(λ (n: ℕ) => s.terms()(1)(Terms::empty).worth() + n, p), cong_fn(λ (n: ℕ) => t.terms()(1)(Terms::empty).worth() + n, q));
             compare_is(_, _, a, b, le_of_leb(_, _, h), le_of_leb(_, _, g), can).trans(Eq::trans(sides, known_away(_, _, _, _, _, _, once(s), once(t))))
         }
 
-        theorem same_both(m, n: ℕ): same(m, n) = (leb(m, n) && leb(n, m)) {
+        theorem same_both(m, n: ℕ): Nat::eq_bool(m, n) = (Nat::le_bool(m, n) && Nat::le_bool(n, m)) {
             match m generalizing (n) {
                 0 => match n {
                     0 => Refl(),
@@ -705,10 +705,10 @@ namespace Native {
             s, t: Sum, a, b: ℕ,
             p: s.fixed() - t.fixed() = a,
             q: t.fixed() - s.fixed() = b,
-            h: leb(Succ(a), 2 ^ 64), g: leb(Succ(b), 2 ^ 64),
+            h: Nat::le_bool(Succ(a), 2 ^ 64), g: Nat::le_bool(Succ(b), 2 ^ 64),
             can: s.can_test(t, a, b),
             back: t.can_test(s, b, a),
-        ): same(s.total(), t.total()) = (s.test(t, a, b) && t.test(s, b, a)) {
+        ): Nat::eq_bool(s.total(), t.total()) = (s.test(t, a, b) && t.test(s, b, a)) {
             same_both(s.total(), t.total()).trans(cong_args(Bool::and, compares(s, t, a, b, p, q, h, g, can), compares(t, s, b, a, q, p, g, h, back)))
         }
     }

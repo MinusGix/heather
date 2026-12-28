@@ -285,7 +285,7 @@ namespace Native {
         t: Mach, r: Left(c.c.f.ways), ys: ℕ → Bits(64), m': Memory, l: ℕ,
         came: Returned(own, f, may, A, few, who, sums(c.c.f), c.c, r, t.mem, ys, m', l),
         u: Mach, back: WordsBack(c, t, ys, m', u),
-        small_: leb(c.c.f.ways.len(), 2 ^ 32),
+        small_: Nat::le_bool(c.c.f.ways.len(), 2 ^ 32),
         ok: Good(take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)),
     ):
         Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, who, c.c.next, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).code, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u)

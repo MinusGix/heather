@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::paths;
@@ -240,7 +240,7 @@ namespace Places {
 
     fn is_own(j: ℕ, z: Source) → Bool {
         match z {
-            own(i) => same(i, j),
+            own(i) => Nat::eq_bool(i, j),
             name(_) => false,
         }
     }
@@ -295,7 +295,7 @@ namespace Places {
 
     // `*a` is all of the owner `i`: it isn't below that owner's own cell, and in no other owner.
     fn is_all_of(k: ℕ, f: Facts, a, i: ℕ) → Bool {
-        ! is_nothing(f.know(Name::reg(a), Name::root(i))) && every(k, λ j => same(j, i) || not_in(f, a, j))
+        ! is_nothing(f.know(Name::reg(a), Name::root(i))) && every(k, λ j => Nat::eq_bool(j, i) || not_in(f, a, j))
     }
 
     // `x` goes into `*r` in the owner `i`. It is apart from the places that stay in `j`.

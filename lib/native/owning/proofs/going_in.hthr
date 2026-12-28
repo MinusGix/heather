@@ -138,7 +138,7 @@ namespace Native::Owning::Outline {
         }
     }
 
-    theorem bits_same(a, b: Bool, h: same(Bool::select(a, 1, 0), Bool::select(b, 1, 0))): a = b {
+    theorem bits_same(a, b: Bool, h: Nat::eq_bool(Bool::select(a, 1, 0), Bool::select(b, 1, 0))): a = b {
         match a {
             true => match b {
                 true => Refl(),
@@ -193,7 +193,7 @@ namespace Native::Owning::Outline {
         match rest {
             no(_) => Option::none_ne_some(l, cong_fn(lent_in, d), _),
             ok(m) => {
-                let on: (b: Bool) → same(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)) = b → (o: Option<List<Places::Code> × ℕ>) → taken_as(a, x, free, along_way(way)) = o → Bool::select(b, one_more(x, m, o), Lending::no(Not::unpaired(x))) = Lending::ok(l) → OneLent(a, x, free, how, way, Lending::ok(m), l) := λ b => match b {
+                let on: (b: Bool) → Nat::eq_bool(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)) = b → (o: Option<List<Places::Code> × ℕ>) → taken_as(a, x, free, along_way(way)) = o → Bool::select(b, one_more(x, m, o), Lending::no(Not::unpaired(x))) = Lending::ok(l) → OneLent(a, x, free, how, way, Lending::ok(m), l) := λ b => match b {
                     false => λ _ _ _ d => Option::none_ne_some(l, cong_fn(lent_in, d), _),
                     true => λ same_ o => match o {
                         None => λ _ d => Option::none_ne_some(l, cong_fn(lent_in, d), _),
@@ -460,7 +460,7 @@ namespace Native::Owning::Outline {
         is_: g(x) = Some(v),
         ok: (match is_at(a, x) {
             named(i, y) =>
-                or_not(same(i, j) && (leb(Succ(j), refs.len()) && same(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
+                or_not(Nat::eq_bool(i, j) && (Nat::le_bool(Succ(j), refs.len()) && Nat::eq_bool(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
             _ => Some(Not::unpaired(x)),
         }) = None<Not>,
         { t: Places::Tree },
@@ -526,7 +526,7 @@ namespace Native::Owning::Outline {
                         first_not(
                             match is_at(a, x) {
                                 named(i, y) =>
-                                    or_not(same(i, j) && (leb(Succ(j), refs.len()) && same(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
+                                    or_not(Nat::eq_bool(i, j) && (Nat::le_bool(Succ(j), refs.len()) && Nat::eq_bool(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
                                 _ => Some(Not::unpaired(x)),
                             },
                             args(a, refs, us)(Succ(j), xs),

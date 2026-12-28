@@ -210,7 +210,7 @@ namespace Native::Optimize {
             match f {
                 None => G,
                 Some(f) =>
-                    one_of(leb(2, open_args(p, G, f.args)) && is_found(known_bit(p, G, u)), tell_args(p, t, again, tell, u, f)(G), G),
+                    one_of(Nat::le_bool(2, open_args(p, G, f.args)) && is_found(known_bit(p, G, u)), tell_args(p, t, again, tell, u, f)(G), G),
             }
         }
 
@@ -326,7 +326,7 @@ namespace Native::Optimize {
                     let on: (f: Option<Node>) → Ready(g, u, f, c.held, Value::mk(c.ty, j.v)) → Later(p, g, vals, Graph::tell_first(p, t, again, tell, u, f, G)) := λ f => match f {
                         None => λ _ => later_self(p, g, vals, G, h),
                         Some(f) =>
-                            λ e => one_of_is(Later(p, g, vals), leb(2, Graph::open_args(p, G, f.args)) && is_found(Graph::known_bit(p, G, u)), _, G, tell_args_keeps(p, t, vals, again, a, tell, tells)(u, f, _, g, G, h, j.here, e.is), later_self(p, g, vals, G, h)),
+                            λ e => one_of_is(Later(p, g, vals), Nat::le_bool(2, Graph::open_args(p, G, f.args)) && is_found(Graph::known_bit(p, G, u)), _, G, tell_args_keeps(p, t, vals, again, a, tell, tells)(u, f, _, g, G, h, j.here, e.is), later_self(p, g, vals, G, h)),
                     };
                     on(_, j.ready)
                 },

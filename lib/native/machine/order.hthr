@@ -42,7 +42,7 @@ namespace Native {
 
     fn is_among(ns: List<ℕ>, s: Goto) → Bool {
         match s {
-            piece(n) => ns.any(λ m => same(m, n)),
+            piece(n) => ns.any(λ m => Nat::eq_bool(m, n)),
             out(_) => false,
         }
     }
@@ -140,8 +140,8 @@ namespace Native {
     fn loop_order<I, C>(ps: Table<Piece<I, C>>, head: ℕ, items: List<Item>) → List<Item> {
         let once := lead_to(ps, items)([head]);
         let stay := lead_to(ps, items)(once);
-        let round := items.filter(λ x => stay.any(λ m => same(m, x.id)));
-        let after := items.filter(λ x => ! stay.any(λ m => same(m, x.id)));
+        let round := items.filter(λ x => stay.any(λ m => Nat::eq_bool(m, x.id)));
+        let after := items.filter(λ x => ! stay.any(λ m => Nat::eq_bool(m, x.id)));
         let as_is := round ++ after;
         if ends_with_jump(ps, head, round) {
             match split_off(ps, stay, round) {

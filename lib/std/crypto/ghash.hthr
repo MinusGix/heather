@@ -260,11 +260,11 @@ namespace Gcm {
     theorem Halves::of_swapped(a: BitVec(128)): Halves(swapped(a), half(a, 1), half(a, 0)) {
         Halves(
             lower = λ i h => {
-                have inside: leb(Succ(i), 64) := leb_true(_, _, h);
+                have inside: Nat::le_bool(Succ(i), 64) := leb_true(_, _, h);
                 BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), i).trans(cong_fn(λ c => c.select(half(a, 1).bit_at(i), half(a, 0).bit_at(i - 64)), inside))
             },
             upper = λ i h => {
-                have outside: leb(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
+                have outside: Nat::le_bool(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
                 Eq::trans(BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), 64 + i), Eq::trans(cong_fn(λ c => c.select(half(a, 1).bit_at(64 + i), half(a, 0).bit_at((64 + i) - 64)), outside), cong_fn(half(a, 0).bit_at(), by omega)))
             },
         )

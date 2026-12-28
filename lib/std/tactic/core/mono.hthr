@@ -36,19 +36,19 @@ struct MonoHost {
 fn OpKey::eq(a, b: OpKey) → Bool {
     match a {
         KGlobal(x) => match b {
-            KGlobal(y) => same(x, y),
+            KGlobal(y) => Nat::eq_bool(x, y),
             KLocal(_) => false,
             KField(_) => false,
         },
         KLocal(x) => match b {
             KGlobal(_) => false,
-            KLocal(y) => same(x, y),
+            KLocal(y) => Nat::eq_bool(x, y),
             KField(_) => false,
         },
         KField(x) => match b {
             KGlobal(_) => false,
             KLocal(_) => false,
-            KField(y) => same(x, y),
+            KField(y) => Nat::eq_bool(x, y),
         },
     }
 }
@@ -148,7 +148,7 @@ namespace Mono {
     fn covers(moves, diffs: List<ℕ>) → Bool {
         match diffs {
             [] => true,
-            [d, ..t] with (ih) => Bool::and(moves.find(same(d)).is_some(), ih),
+            [d, ..t] with (ih) => Bool::and(moves.find(Nat::eq_bool(d)).is_some(), ih),
         }
     }
 
@@ -299,14 +299,14 @@ namespace MonoHost {
                 },
                 [x, ..xt] => match ys {
                     [] => false,
-                    [y, ..yt] => match same(x, y) {
+                    [y, ..yt] => match Nat::eq_bool(x, y) {
                         true => ih(xt, yt),
                         false => match h.call(x) {
                             None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                             Some(a) => match h.call(y) {
                                 None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                                 Some(b) =>
-                                    Bool::and(Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
+                                    Bool::and(Bool::and(a.op.eq(b.op), Nat::eq_bool(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
                             },
                         },
                     },
@@ -422,7 +422,7 @@ namespace MonoHost {
             None => fallback,
             Some(a) => match h.call(r) {
                 None => fallback,
-                Some(b) => match Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())) {
+                Some(b) => match Bool::and(a.op.eq(b.op), Nat::eq_bool(a.args.len(), b.args.len())) {
                     false => match h.unsub(es, Bool::select(strict, m.lt, m.le), a, b, l, r) {
                         None => fallback,
                         Some(t) => Mono::or_else(prove(GoalInfo::mk(t, g.locals)), fallback),
@@ -507,7 +507,7 @@ namespace Mono {
     }
 
     fn sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {
-        match same(g.target, 0) {
+        match Nat::eq_bool(g.target, 0) {
             false => None,
             true => match prove(GoalInfo::mk(3, g.locals)) {
                 None => None,
@@ -518,7 +518,7 @@ namespace Mono {
 
     fn sample(depth: ℕ) → Option<Expr> {
         let host :=
-            MonoHost::mk(sample_call, same, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
+            MonoHost::mk(sample_call, Nat::eq_bool, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
         host.tactic(GoalInfo::mk(0, [LocalInfo::mk(7, 3)]), depth, [MonoOrder(0, 1, 2, 3, None), MonoRules(0, [mono_law(false, 2, [0], 4)], [])])
     }
 

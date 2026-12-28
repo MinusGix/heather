@@ -612,7 +612,7 @@ namespace Native {
                 let two := held_parts(own, d.bytes(), given_bytes(cs))(_, h);
                 let start := given_start(cs)(at_ + d.bytes().length(), c.name());
                 let Here := λ (b: Bool) => own.Holds(after_bytes(base, way(b, at_, start)), c.bytes());
-                match bool_dec(same(c.name(), d.name())) {
+                match bool_dec(Nat::eq_bool(c.name(), d.name())) {
                     Inl(yes) =>
                         eq_subst_l(Here, yes, eq_subst_l(λ (e: Given) => own.Holds(after_bytes(base, at_), e.bytes()), same_given(c, d, yes), two.fst)),
                     Inr(no) =>

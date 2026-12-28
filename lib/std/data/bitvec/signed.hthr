@@ -43,14 +43,19 @@ theorem bv_small_digit(t, q, r, d, p: ℕ, e: t = q + q + r, b: r <= 1, s: d = p
 
 theorem bv_large_digit(t, q, r, d, p: ℕ, e: t = q + q + r, b: r <= 1, s: d = p + p, h: d <= t): p <= q { by omega }
 
-theorem bv_single_sign(b: Bool): b = leb(1, Nat::of_bit(b)) {
+theorem bv_single_sign(b: Bool): b = Nat::le_bool(1, Nat::of_bit(b)) {
     match b {
         false => Refl(),
         true => Refl(),
     }
 }
 
-theorem bv_sign_step(t, q, r, d, p: ℕ, e: t = q + q + r, b: r <= 1, s: d = p + p): leb(p, q) = leb(d, t) {
+theorem bv_sign_step(
+    t, q, r, d, p: ℕ,
+    e: t = q + q + r,
+    b: r <= 1,
+    s: d = p + p,
+): Nat::le_bool(p, q) = Nat::le_bool(d, t) {
     match nat_le_dec(d, t) {
         Inl(h) => Eq::trans(leb_true(p, q, bv_large_digit(t, q, r, d, p, e, b, s, h)), leb_true(d, t, h)),
         Inr(g) => {
@@ -91,15 +96,15 @@ namespace BitVec {
         map_eq(λ (v: BitVec(Succ(Succ(k)))) => v.sign_bit(), x, BCons(Succ(k), x.head_bit(), x.tail_bits()), cons_head_tail(x))
     }
 
-    theorem sign_single(x: BitVec(1)): x.sign_bit() = leb(1, x.to_nat()) {
+    theorem sign_single(x: BitVec(1)): x.sign_bit() = Nat::le_bool(1, x.to_nat()) {
         let b := x.head_bit();
         let t := x.tail_bits();
         let e := read_cons(0, x).trans(cong_fn(λ (z: ℕ) => z + z + Nat::of_bit(b), read_nil(t)));
         let r := map_eq(λ (v: BitVec(1)) => v.sign_bit(), BCons(0, b, t), x, cons_head_tail(x));
-        Eq::trans(r, bv_single_sign(b).trans(map_eq(leb(1), Nat::of_bit(b), x.to_nat(), (e).symm)))
+        Eq::trans(r, bv_single_sign(b).trans(map_eq(Nat::le_bool(1), Nat::of_bit(b), x.to_nat(), (e).symm)))
     }
 
-    theorem sign_bit_eq(k: ℕ, x: BitVec(Succ(k))): x.sign_bit() = leb(bv_limit(k), x.to_nat()) {
+    theorem sign_bit_eq(k: ℕ, x: BitVec(Succ(k))): x.sign_bit() = Nat::le_bool(bv_limit(k), x.to_nat()) {
         match k {
             0 => sign_single(x),
             j + 1 with (ih) => {

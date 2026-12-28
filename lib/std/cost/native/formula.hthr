@@ -103,13 +103,13 @@ namespace Native {
             [] => λ _ => false,
             [x, .._] with (rest) => λ ys => match ys {
                 [] => true,
-                [y, ..ys] => leb(Succ(rank(x)), rank(y)) || same(rank(x), rank(y)) && rest(ys),
+                [y, ..ys] => Nat::le_bool(Succ(rank(x)), rank(y)) || Nat::eq_bool(rank(x), rank(y)) && rest(ys),
             },
         }
     }
 
     fn stands_before(xs, ys: List<Top>) → Bool {
-        leb(Succ(ys.len()), xs.len()) || same(xs.len(), ys.len()) && ranks_before(xs)(ys)
+        Nat::le_bool(Succ(ys.len()), xs.len()) || Nat::eq_bool(xs.len(), ys.len()) && ranks_before(xs)(ys)
     }
 
     fn insert_term(t: Term, ts: List<Term>) → List<Term> {

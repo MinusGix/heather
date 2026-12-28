@@ -1322,9 +1322,9 @@ theorem len_zip<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).len() = min(xs.len()
             [] => Refl(),
             [y, ..u] => {
                 have step: 1 + min(t.len(), u.len()) = min(1 + t.len(), 1 + u.len()) := {
-                    have same_bit: leb(1 + t.len(), 1 + u.len()) = leb(t.len(), u.len()) := Refl();
+                    have same_bit: Nat::le_bool(1 + t.len(), 1 + u.len()) = Nat::le_bool(t.len(), u.len()) := Refl();
                     rw(min, same_bit);
-                    match leb(t.len(), u.len()) {
+                    match Nat::le_bool(t.len(), u.len()) {
                         true => Refl(),
                         false => Refl(),
                     }

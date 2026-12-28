@@ -316,7 +316,7 @@ namespace Native::Optimize {
         }
 
         fn join_roots(p: Property, G: Graph(p), a, b: ℕ) → Graph(p) {
-            one_of(same(a, b), G, one_of(leb(a, b), joined(p, G, a, b, G.classes.get(b)), joined(p, G, b, a, G.classes.get(a))))
+            one_of(Nat::eq_bool(a, b), G, one_of(Nat::le_bool(a, b), joined(p, G, a, b, G.classes.get(b)), joined(p, G, b, a, G.classes.get(a))))
         }
 
         fn join(p: Property, G: Graph(p), a, b: ℕ) → Graph(p) { join_roots(p, G, root(p, G, a), root(p, G, b)) }
@@ -426,7 +426,7 @@ namespace Native::Optimize {
         x: g.get(a) = Some(w),
         y: g.get(b) = Some(w),
     ): Holds(p, g, vals, Graph::join_roots(p, G, a, b)) {
-        one_of_is(Holds(p, g, vals), same(a, b), G, _, h, one_of_is(Holds(p, g, vals), leb(a, b), Graph::joined(p, G, a, b, G.classes.get(b)), Graph::joined(p, G, b, a, G.classes.get(a)), joined_holds(p, g, vals, G, h, a, b, w, x, y, _)(Refl()), joined_holds(p, g, vals, G, h, b, a, w, y, x, _)(Refl())))
+        one_of_is(Holds(p, g, vals), Nat::eq_bool(a, b), G, _, h, one_of_is(Holds(p, g, vals), Nat::le_bool(a, b), Graph::joined(p, G, a, b, G.classes.get(b)), Graph::joined(p, G, b, a, G.classes.get(a)), joined_holds(p, g, vals, G, h, a, b, w, x, y, _)(Refl()), joined_holds(p, g, vals, G, h, b, a, w, y, x, _)(Refl())))
     }
 
     theorem join_holds(

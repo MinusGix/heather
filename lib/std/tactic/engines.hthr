@@ -21,7 +21,7 @@ fn defaults() → List<SimpSet> {
 
 fn default_selected() → Bool {
     match test_host().simp(0, [9], true, defaults()) {
-        EngineAccepted(n) => same(n, 27),
+        EngineAccepted(n) => Nat::eq_bool(n, 27),
         EngineRefused(_, _) => false,
         Unresolved(_, _, _) => false,
     }
@@ -29,7 +29,7 @@ fn default_selected() → Bool {
 
 fn disabled() → Bool {
     match test_host().simp(0, [], false, defaults()) {
-        EngineAccepted(n) => same(n, 0),
+        EngineAccepted(n) => Nat::eq_bool(n, 0),
         EngineRefused(_, _) => false,
         Unresolved(_, _, _) => false,
     }
@@ -93,7 +93,7 @@ fn relaxed() → Bool {
     let hs := [HypEntry::mk(CDvd(4, p), [154], [0]), HypEntry::mk(CLe(p), [81], [0])];
     let rows := CutSatDiag::relax_bv_hyps_go(hs, [0], [0], 0, []);
     let db := db_of_list(rows.map(λ (r: Row) => r.atom), 0, vacant());
-    Bool::and(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
+    Bool::and(Nat::eq_bool(rows.len(), 1), check_proof(db, PFalseEq(0)))
 }
 
 fn decode_weight(k: ℕ) → Bool {
@@ -115,7 +115,7 @@ fn path_found() → Bool {
         None => false,
         Some(path) => match path.get(1) {
             None => false,
-            Some(step) => Bool::and(same(path.len(), 2), Bool::not(step.fwd)),
+            Some(step) => Bool::and(Nat::eq_bool(path.len(), 2), Bool::not(step.fwd)),
         },
     }
 }
@@ -159,7 +159,7 @@ fn diagnose_wrap() → Bool {
     match result.snd {
         [] => false,
         [note, ..rest] =>
-            Bool::and(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])), note.detail.find(same(59)).is_some()),
+            Bool::and(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])), note.detail.find(Nat::eq_bool(59)).is_some()),
     }
 }
 
@@ -169,7 +169,7 @@ fn resolution_error() → Bool {
     let bad :=
         h with { resolve = λ (law: ℕ) => (if law = 18 { EngineRefused(1, []) } else { EngineAccepted(law) }) };
     match bad.simp_check([SimpSet::nat_arith(), SimpSet::list_shape()]) {
-        Unresolved(s, l, w) => Bool::and(same(s, 5), same(l, 18)),
+        Unresolved(s, l, w) => Bool::and(Nat::eq_bool(s, 5), Nat::eq_bool(l, 18)),
         EngineRefused(_, _) => false,
         EngineAccepted(_) => false,
     }
@@ -196,7 +196,7 @@ fn unit_priority() → Bool {
     let b := CEq(to_poly(IAtom(1)));
     let d := CDvd(3, to_poly(IAtom(1)));
     match find_unit_eq([Row::mk(0, a), Row::mk(1, b), Row::mk(2, d)]) {
-        Some(u) => same(u.var, 1),
+        Some(u) => Nat::eq_bool(u.var, 1),
         None => false,
     }
 }
@@ -220,7 +220,7 @@ fn merge_literals() → Bool {
     let nodes :=
         [EngineSNode::mk(4, EngineSLit(7), [], []), EngineSNode::mk(5, EngineSLit(7), [], []), EngineSNode::mk(6, EngineSLit(8), [], [])];
     let out := merge_snap_go(nodes, start);
-    Bool::and(same(out.s_len, 2), nat_list_eq(out.rm_rev, [1, 0, 0]))
+    Bool::and(Nat::eq_bool(out.s_len, 2), nat_list_eq(out.rm_rev, [1, 0, 0]))
 }
 
 // Search must return a proof accepted against the original hypotheses.
@@ -242,12 +242,12 @@ fn shared_applications() → Bool {
     let ns :=
         [EngineSNode::mk(10, EngineSLocal(2), [], []), EngineSNode::mk(11, EngineSGlobal(7, []), [0], []), EngineSNode::mk(12, EngineSGlobal(7, []), [0], [])];
     let b := build_cc_nodes_go(host, ns, ns, 0, empty_build());
-    Bool::and(same(b.count, 3), nat_list_eq(b.snap_to_cc_rev, [2, 2, 0]))
+    Bool::and(Nat::eq_bool(b.count, 3), nat_list_eq(b.snap_to_cc_rev, [2, 2, 0]))
 }
 
 fn proof_arg(x: HGExpr, k: ℕ) → Bool {
     match x {
-        HandleRef(i) => same(i, k),
+        HandleRef(i) => Nat::eq_bool(i, k),
         _ => false,
     }
 }
@@ -284,9 +284,9 @@ fn no_replay_depth() → Bool { given_path(0) }
 
 fn scan_spines() → Bool {
     let h :=
-        OpHost::mk(λ (i: ℕ) => Some(SpineView::mk(7, [i, 2])), λ (i: ℕ) => Some([([65], 11)]), plus, same, λ (xs: List<ℕ>, a, b: ℕ) => None);
+        OpHost::mk(λ (i: ℕ) => Some(SpineView::mk(7, [i, 2])), λ (i: ℕ) => Some([([65], 11)]), plus, Nat::eq_bool, λ (xs: List<ℕ>, a, b: ℕ) => None);
     let x := EngineSNode::mk(4, EngineSOpaque, [], []);
     let y := EngineSNode::mk(5, EngineSOpaque, [], []);
     let b := scan_opaque_apps_go(h, [x, x, y], 0, ScanOps::mk([], [], [], [], []));
-    Bool::and(nat_list_eq(b.args, [4, 2, 5, 2]), Bool::and(nat_list_eq(b.unresolved, [2]), same(b.heads.len(), 1)))
+    Bool::and(nat_list_eq(b.args, [4, 2, 5, 2]), Bool::and(nat_list_eq(b.unresolved, [2]), Nat::eq_bool(b.heads.len(), 1)))
 }

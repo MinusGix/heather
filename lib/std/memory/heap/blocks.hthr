@@ -91,14 +91,14 @@ theorem some_of_one<A>(
 // The class of the blocks in page `p`, if it has any.
 fn kind(live: Blocks, p: ℕ) → Option<ℕ> { some_of(512, λ j => live(512 * p + j).map(kind_of)) }
 
-fn is_class(o: Option<ℕ>, c: ℕ) → Bool { o.is_some_and(λ k => same(k, c)) }
+fn is_class(o: Option<ℕ>, c: ℕ) → Bool { o.is_some_and(λ k => Nat::eq_bool(k, c)) }
 
 // How many blocks of class `c` can still begin in page `p`.
 fn places(live: Blocks, c, p: ℕ) → ℕ { sum(512, λ j => one(begins(c, j) && live(512 * p + j).is_none())) }
 
-fn is_free(first: ℕ, live: Blocks, p: ℕ) → Bool { leb(first, p) && kind(live, p).is_none() }
+fn is_free(first: ℕ, live: Blocks, p: ℕ) → Bool { Nat::le_bool(first, p) && kind(live, p).is_none() }
 
-fn is_open(live: Blocks, c, p: ℕ) → Bool { is_class(kind(live, p), c) && leb(1, places(live, c, p)) }
+fn is_open(live: Blocks, c, p: ℕ) → Bool { is_class(kind(live, p), c) && Nat::le_bool(1, places(live, c, p)) }
 
 theorem parts_512(p, j: ℕ, low: j < 512): (512 * p + j) / 512 = p ∧ (512 * p + j) % 512 = j {
     have ⟨parts, under⟩ := split_512(512 * p + j);

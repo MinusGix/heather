@@ -10,7 +10,7 @@
 // Nothing here has to be trusted: that the outline does what the code does will be a theorem.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::bitvec::core;
 import std::data::lanes::core;
 import std::data::list::list;
@@ -67,7 +67,7 @@ namespace Native::Owning {
     fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → InLane(k) {
         match k {
             word(_) => λ v => v,
-            bit => λ v => ! same(v.to_nat(), 0),
+            bit => λ v => ! Nat::eq_bool(v.to_nat(), 0),
         }
     }
 
@@ -114,7 +114,7 @@ namespace Native::Owning {
     fn valued(t: Ty) → ℕ → Val(t) {
         match t {
             word(_) => λ n => BitVec::of_nat(n),
-            bit => λ n => ! same(n, 0),
+            bit => λ n => ! Nat::eq_bool(n, 0),
             buffer(w) => λ n => undigits(bits(w), n)(n),
             thing(k) => λ _ => no_thing(k),
             lanes(n, k) =>
@@ -196,7 +196,7 @@ namespace Native::Owning {
                 },
                 [x, .._] with (ih) => λ ys => match ys {
                     [] => false,
-                    [y, ..ys] => same(x, y) && ih(ys),
+                    [y, ..ys] => Nat::eq_bool(x, y) && ih(ys),
                 },
             }
         }
@@ -246,7 +246,7 @@ namespace Native::Owning {
             }
         }
 
-        fn all_below(size: ℕ, xs: List<ℕ>) → Bool { Places::all_of(xs, λ x => leb(Succ(x), size)) }
+        fn all_below(size: ℕ, xs: List<ℕ>) → Bool { Places::all_of(xs, λ x => Nat::le_bool(Succ(x), size)) }
 
         fn both(xs, ys: List<ℕ>) → List<ℕ> {
             match xs {
@@ -335,7 +335,7 @@ namespace Native::Owning {
                 },
                 away(refs, ways, was, left) => match b {
                     away(refs2, ways2, was2, left2) =>
-                        Bool::select(same_all(refs)(refs2) && same_hows(ways)(ways2) && same(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
+                        Bool::select(same_all(refs)(refs2) && same_hows(ways)(ways2) && Nat::eq_bool(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
                     _ => Now::these([]),
                 },
             }
@@ -662,7 +662,7 @@ namespace Native::Owning {
                     match a.now {
                         these(_) => Stepped::no(Not::unpaired(n)),
                         away(refs2, ways2, was, left) =>
-                            if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, x(0)) && same(left, x(1))), Not::unpaired(n)), Step::mk([], Is::good, Now::these([n]))),
+                            if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, x(0)) && Nat::eq_bool(left, x(1))), Not::unpaired(n)), Step::mk([], Is::good, Now::these([n]))),
                     }
                 },
                 out_of(r, _) => match is_at(a, x(0)) {
@@ -753,7 +753,7 @@ namespace Native::Owning {
         // in as a 0, since the routine takes a reference to its owner itself.
         fn args(a: At, refs: List<ℕ>, us: List<Ty>) → (j: ℕ) → List<ℕ> → Option<Not> {
             match us {
-                [] => λ j _ => or_not(same(j, refs.len()), Not::unpaired(j)),
+                [] => λ j _ => or_not(Nat::eq_bool(j, refs.len()), Not::unpaired(j)),
                 [u, .._] with (ih) => λ j xs => match xs {
                     [] => None,
                     [x, ..xs] => Bool::select(
@@ -761,7 +761,7 @@ namespace Native::Owning {
                         first_not(
                             match is_at(a, x) {
                                 named(i, y) =>
-                                    or_not(same(i, j) && (leb(Succ(j), refs.len()) && same(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
+                                    or_not(Nat::eq_bool(i, j) && (Nat::le_bool(Succ(j), refs.len()) && Nat::eq_bool(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
                                 _ => Some(Not::unpaired(x)),
                             },
                             ih(Succ(j), xs),

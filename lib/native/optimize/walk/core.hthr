@@ -134,7 +134,7 @@ namespace Native::Optimize {
         fn at_hand(p: Property, G: Graph(p), n, price: ℕ) → Bool {
             match cost(p, G, root(p, G, n)) {
                 None => false,
-                Some(c) => leb(c.work, price),
+                Some(c) => Nat::le_bool(c.work, price),
             }
         }
     }

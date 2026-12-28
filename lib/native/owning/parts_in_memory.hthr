@@ -22,19 +22,19 @@ namespace Native::Owning::InHeap {
         λ i at => List::has_key_of_get(at)
     }
 
-    theorem not_it(y: Part, f: Native::Routine, no: same(y.f.name, f.name) = false): the_code(y, f) = None {
+    theorem not_it(y: Part, f: Native::Routine, no: Nat::eq_bool(y.f.name, f.name) = false): the_code(y, f) = None {
         by rw(the_code, no)
     }
 
     theorem passes_by(
         y: Part, rest: List<Part>, f: Native::Routine,
-        no: same(y.f.name, f.name) = false,
+        no: Nat::eq_bool(y.f.name, f.name) = false,
     ): program_of([y, ..rest])(f) = program_of(rest)(f) {
         by rw(program_of, not_it(y, f, no))
     }
 
-    priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): same(a, b) = false {
-        match e: same(a, b) {
+    priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): Nat::eq_bool(a, b) = false {
+        match e: Nat::eq_bool(a, b) {
             true => match ne(same_sound(a, b, e)) {},
             false => Refl(),
         }
@@ -239,7 +239,7 @@ namespace Native::Owning::InHeap {
 
     // No name with a plan is that of a second entrance (lib/native/entrance.hthr).
     fn SmallNames(G: Plans) → Sort {
-        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → leb(2 ^ 64, n) = false
+        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false
     }
 
     // **So the new program is one that the step made.**

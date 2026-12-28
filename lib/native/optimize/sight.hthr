@@ -57,7 +57,7 @@ namespace Native::Optimize {
     fn among(n: ℕ, ms: List<ℕ>) → Bool {
         match ms {
             [] => false,
-            [m, .._] with (ih) => match same(n, m) {
+            [m, .._] with (ih) => match Nat::eq_bool(n, m) {
                 true => true,
                 false => ih,
             },

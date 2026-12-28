@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -17,7 +17,7 @@ namespace Places {
     }
 
     theorem adr_self(a: Adr): eq_adr(a, a) {
-        cong_fn(λ (b: Bool) => b && same(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
+        cong_fn(λ (b: Bool) => b && Nat::eq_bool(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
     }
 
     theorem not_true(b: Bool): (b ≠ true) → b = false {
@@ -1015,7 +1015,7 @@ namespace Places {
                 }
             },
             root(j) => {
-                let go: (b: Bool) → leb(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
+                let go: (b: Bool) → Nat::le_bool(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
                     true =>
                         λ t h => { rw(-(Option::some_inj(_, _, h))); side_true(_, _, _, t) },
                     false => λ _ h => Option::none_ne_some(i, h, _),

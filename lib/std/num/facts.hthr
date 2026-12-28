@@ -43,11 +43,11 @@ namespace Nat {
 
     // How large powers compare, without counting that far. `2 ^ j` is a
     // small number, more than what is added to them.
-    theorem large_power(j, n: ℕ, h: leb(j, n)): 2 ^ j <= 2 ^ n {
+    theorem large_power(j, n: ℕ, h: Nat::le_bool(j, n)): 2 ^ j <= 2 ^ n {
         pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h))
     }
 
-    theorem power_gap(j, m, n: ℕ, h: leb(j, m), more: leb(Succ(m), n)): 2 ^ j + 2 ^ m <= 2 ^ n {
+    theorem power_gap(j, m, n: ℕ, h: Nat::le_bool(j, m), more: Nat::le_bool(Succ(m), n)): 2 ^ j + 2 ^ m <= 2 ^ n {
         le_trans(2 ^ j + 2 ^ m, 2 ^ m + 2 ^ m, 2 ^ n, le_add_right_same(2 ^ j, 2 ^ m, large_power(j, m, h)), le_cast(2 ^ Succ(m), 2 ^ m + 2 ^ m, 2 ^ n, 2 ^ n, pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more)))
     }
 

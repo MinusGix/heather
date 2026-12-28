@@ -25,7 +25,7 @@ fn took_of(log: List<Ask>, c: ℕ) → ℕ {
     match log {
         [] => 0,
         [a, .._] with (before) => match a {
-            took(n) => before + one(same(c, class_for(n))),
+            took(n) => before + one(Nat::eq_bool(c, class_for(n))),
             gave(_) => before,
         },
     }
@@ -36,7 +36,7 @@ fn gave_of(log: List<Ask>, c: ℕ) → ℕ {
         [] => 0,
         [a, .._] with (before) => match a {
             took(_) => before,
-            gave(n) => before + one(same(c, class_for(n))),
+            gave(n) => before + one(Nat::eq_bool(c, class_for(n))),
         },
     }
 }
@@ -171,9 +171,9 @@ theorem total_moves(
 
 theorem both_same({ r, r2, s, s2: ℕ }, room: r2 = r, sum: s2 = s): r2 + s2 = r + s { by omega }
 
-theorem one_here({ c, k: ℕ }, is: c = k): one(same(c, k)) = 1 { rw(is); by rw(same_self(k)) }
+theorem one_here({ c, k: ℕ }, is: c = k): one(Nat::eq_bool(c, k)) = 1 { rw(is); by rw(same_self(k)) }
 
-theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(same(c, k)) = 0 {
+theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(Nat::eq_bool(c, k)) = 0 {
     by rw(not_true(_, λ e => not(same_sound(c, k, e))))
 }
 
@@ -186,7 +186,7 @@ struct FirstInPage(count: ℕ, live, after: Blocks, b, c, k: ℕ) {
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
     theorem moves(a: Added(count, first, live, after, b, n), c: ℕ):
-        per_page(c) * pages_of(count, after, c) + free_of(count, live, c) = per_page(c) * pages_of(count, live, c) + free_of(count, after, c) + one(same(c, kind_of(n)))
+        per_page(c) * pages_of(count, after, c) + free_of(count, live, c) = per_page(c) * pages_of(count, live, c) + free_of(count, after, c) + one(Nat::eq_bool(c, kind_of(n)))
     {
         match (a.kind_before, eq_dec(c, kind_of(n))) {
             (Inl(none), Inl(is)) => {
@@ -423,7 +423,7 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
     ): free_pages(count, first, start) < new_pages(free_of(count, start), [Ask::took(n), ..log]) {
         let k := class_for(n);
         let P := pages_of(count, live);
-        let more := λ (c: ℕ) => P(c) + one(same(c, k));
+        let more := λ (c: ℕ) => P(c) + one(Nat::eq_bool(c, k));
         let extra := λ (c: ℕ) => pages_for(c, most([Ask::took(n), ..log], c) - free_of(count, start, c));
         have least: sum(17, more) <= sum(17, λ c => pages_of(count, start, c) + extra(c)) := sum_least(17, _, _, λ c h => if is: c = k {
             t.page_needed(c, n, h, is, { rw(is); nothing_open(full.places) })

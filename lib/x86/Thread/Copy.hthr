@@ -85,7 +85,7 @@ namespace Bytewise {
         let x := m(from + bv(i, 64));
         have at: here - to = bv(i, 64) :=
             map_eq(λ (x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
-        have either: (c: Bool) → same(Bits::toNat(a - to), i) = c → m.copy(to, from, i).write(1, here, x)(a) = m.copy(to, from, Succ(i))(a) := λ c => match c {
+        have either: (c: Bool) → Nat::eq_bool(Bits::toNat(a - to), i) = c → m.copy(to, from, i).write(1, here, x)(a) = m.copy(to, from, Succ(i))(a) := λ c => match c {
             true => λ e => {
                 have is: a = here :=
                     Eq::trans(Linear::reach(to, a), map_eq(λ (k: ℕ) => to + bv(k, 64), _, _, same_sound(_, _, e)));
@@ -95,7 +95,7 @@ namespace Bytewise {
             },
             false => λ e => {
                 have other: Bits::toNat(a - to) = i → Empty :=
-                    λ q => impossible_ft(Eq::trans(e, eq_subst_r(λ (k: ℕ) => same(k, i), q.symm, self_nat(i))));
+                    λ q => impossible_ft(Eq::trans(e, eq_subst_r(λ (k: ℕ) => Nat::eq_bool(k, i), q.symm, self_nat(i))));
                 have near: (c: Bool) → blt(Bits::toNat(a - to), i) = c → m.copy(to, from, i)(a) = m.copy(to, from, Succ(i))(a) := λ c => match c {
                     true => λ b => {
                         have in_: Range::mk(to, i).Has(a) := le_of_leb(_, _, b);
@@ -110,6 +110,6 @@ namespace Bytewise {
                 write_there(m.copy(to, from, i), here, x, a, λ q => other(map_eq(λ (a: Linear) => Bits::toNat(a - to), _, _, q).trans(map_eq(λ (x: Linear) => x.to_nat(), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
             },
         };
-        either(same(Bits::toNat(a - to), i), Refl())
+        either(Nat::eq_bool(Bits::toNat(a - to), i), Refl())
     }
 }

@@ -86,7 +86,7 @@ namespace Native::Optimize::Report {
                         peek(_) => true,
                         lanes(_, _) => true,
                         compare(k, w) =>
-                            one_of(is_order(k).and(same(bits(w), 64)), holds_for_one(f.args, ih), true),
+                            one_of(is_order(k).and(Nat::eq_bool(bits(w), 64)), holds_for_one(f.args, ih), true),
                         _ => holds_for_one(f.args, ih),
                     },
                 },

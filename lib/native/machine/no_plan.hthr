@@ -209,8 +209,8 @@ namespace Native {
         λ j small => args_usable(up, n, m, 0 + j, first_small(j, k, up, small, few), le)
     }
 
-    theorem apart_from_zero(p: ℕ, h: same(p, 0) = false): p = 0 → Empty {
-        λ e => impossible_tf(map_eq(λ (p: ℕ) => same(p, 0), _, _, e).symm.trans(h))
+    theorem apart_from_zero(p: ℕ, h: Nat::eq_bool(p, 0) = false): p = 0 → Empty {
+        λ e => impossible_tf(map_eq(λ (p: ℕ) => Nat::eq_bool(p, 0), _, _, e).symm.trans(h))
     }
 
     theorem args_apart(
@@ -222,7 +222,7 @@ namespace Native {
         let k := words - 6;
         have reg: ((p: ℕ) → (p = 0 → Empty) → p < 15 → all_untouched(p, places_from(k)(15))) :=
             λ p pos h => untouched_later(p, pos, k)(15, h);
-        have at_: ((p: ℕ) → same(p, 0) = false → leb(Succ(p), 15) → all_untouched(p, places_from(k)(15))) :=
+        have at_: ((p: ℕ) → Nat::eq_bool(p, 0) = false → Nat::le_bool(Succ(p), 15) → all_untouched(p, places_from(k)(15))) :=
             λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(_, _, h));
         have last: places_apart(up, n, m, places_from(k)(15)) :=
             slots_apart_(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
@@ -261,7 +261,7 @@ namespace Native {
         };
         match bool_dec(rax_too(ways)) {
             Inl(yes) => {
-                have both: (many_ways(ways) = false) × leb(most_words(ways), 9) := not_and(_, _, yes);
+                have both: (many_ways(ways) = false) × Nat::le_bool(most_words(ways), 9) := not_and(_, _, yes);
                 eq_subst_l(all, yes, eq_subst_l(λ (k: ℕ) => P([0, 2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k), none_over(_, le_of_leb(_, _, both.snd)), few(both.fst)))
             },
             Inr(no) => eq_subst_l(all, no, more(_)),
@@ -577,7 +577,7 @@ namespace Native {
         sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part,
         ours: given_of(x.f) = None, no_entrance: entrance_of(x.f) = None,
         chosen: pick_code(usual_convention, sums, all, x).ok,
-        small: leb(Succ(8 * all_slots(finish(usual_convention, sums, all, plans, x).slots, usual_convention(x.f))), 2 ^ 31),
+        small: Nat::le_bool(Succ(8 * all_slots(finish(usual_convention, sums, all, plans, x).slots, usual_convention(x.f))), 2 ^ 31),
     ): built_ok(usual_convention, sums, all, plans, x) {
         let f := x.f;
         let picked :=
@@ -585,7 +585,7 @@ namespace Native {
         let done :=
             λ (v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
         let Right :=
-            λ (v: Convention) => picked(v).ok → leb(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31) → and_then(done(v).ok, and_then(of_regs(v), leb(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31)));
+            λ (v: Convention) => picked(v).ok → Nat::le_bool(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31) → and_then(done(v).ok, and_then(of_regs(v), Nat::le_bool(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31)));
         have plain: Right(plain_convention(f)) :=
             λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
         have is_: usual_convention(f) = plain_convention(f) := map_eq(

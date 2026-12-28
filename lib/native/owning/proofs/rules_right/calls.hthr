@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -863,7 +863,7 @@ namespace Places {
         let far: ℕ → Bool :=
             λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b))));
         let h := every_one(count(c), _, every_one(count(c), _, h, i, low), j, less);
-        match yes: same(i, j) {
+        match yes: Nat::eq_bool(i, j) {
             true => Inl(same_sound(i, j, yes)),
             false => {
                 let h := from_some(_, false, far, one.a, one.is_).symm.trans(or_right(_, _, yes, h));

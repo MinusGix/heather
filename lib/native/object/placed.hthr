@@ -220,7 +220,7 @@ namespace Native {
     theorem in_list_right(c: Given, cs: List<Given>, h: in_list(c, cs)): Member(c, cs) {
         match cs {
             [] => impossible_ft(h),
-            [d, ..cs] with (ih) => match bool_dec(same(c.name(), d.name())) {
+            [d, ..cs] with (ih) => match bool_dec(Nat::eq_bool(c.name(), d.name())) {
                 Inl(yes) => eq_subst_r(λ (d: Given) => Member(c, [d, ..cs]), same_given(c, d, yes), Member::head(_)),
                 Inr(no) => Member::tail(_, _, ih(way_false(_, _, _, no).symm.trans(h))),
             },
@@ -268,7 +268,7 @@ namespace Native {
         let better := Optimize::improved_part(i, x.part);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
-        and_then(m.ok, and_then(pick_code(o.conv, o.sums, o.constants, better).fits, and_then(same(o.slots(f), m.done.slots), and_then(and_then(leb(Succ(o.start(f) + x.code.len()), 2147483648), lines_give(lines)(x.code)), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
+        and_then(m.ok, and_then(pick_code(o.conv, o.sums, o.constants, better).fits, and_then(Nat::eq_bool(o.slots(f), m.done.slots), and_then(and_then(Nat::le_bool(Succ(o.start(f) + x.code.len()), 2147483648), lines_give(lines)(x.code)), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
     }
 
     // Each byte is the instruction that stops a program.
@@ -289,7 +289,7 @@ namespace Native {
             [] => λ _ => true,
             [x, .._] with (rest) => λ at_ => {
                 let start := at_ + x.gap().len();
-                and_then(same(o.start(x.part.f), start), rest(start + x.code.len()))
+                and_then(Nat::eq_bool(o.start(x.part.f), start), rest(start + x.code.len()))
             },
         }
     }
@@ -414,12 +414,12 @@ namespace Native {
     fn placed_near(ps: List<Placed>) → Bool {
         match ps {
             [] => true,
-            [x, .._] with (rest) => and_then(leb(Succ(x.start), 2147483648), rest),
+            [x, .._] with (rest) => and_then(Nat::le_bool(Succ(x.start), 2147483648), rest),
         }
     }
 
     fn file_near(all: Contents) → Bool {
-        and_then(leb(Succ(doors(all) + entrances_size(all.entrances)), 2147483648), placed_near(all.placed))
+        and_then(Nat::le_bool(Succ(doors(all) + entrances_size(all.entrances)), 2147483648), placed_near(all.placed))
     }
 
     theorem placed_near_at(ps: List<Placed>):

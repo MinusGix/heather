@@ -25,7 +25,7 @@ namespace Native {
     fn within(a: ℕ, xs: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => same(x, a) || rest,
+            [x, .._] with (rest) => Nat::eq_bool(x, a) || rest,
         }
     }
 
@@ -40,7 +40,7 @@ namespace Native {
     fn only_below(k: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => way(leb(k, x), rest, [x, ..rest]),
+            [x, .._] with (rest) => way(Nat::le_bool(k, x), rest, [x, ..rest]),
         }
     }
 
@@ -55,13 +55,13 @@ namespace Native {
     fn near_of(names: Names, i: ℕ) → List<ℕ> {
         match names {
             [] => [],
-            [x, .._] with (rest) => way(same(x.fst, i), x.snd, rest),
+            [x, .._] with (rest) => way(Nat::eq_bool(x.fst, i), x.snd, rest),
         }
     }
 
     // May `i` and `j` mean the same buffer?
     fn meets(names: Names, i, j: ℕ) → Bool {
-        same(i, j) || (within(j, near_of(names, i)) || within(i, near_of(names, j)))
+        Nat::eq_bool(i, j) || (within(j, near_of(names, i)) || within(i, near_of(names, j)))
     }
 
     fn those_near(names: Names, b: ℕ) → List<ℕ> {
@@ -167,11 +167,11 @@ namespace Native {
 
     // What the numbers mean there. Those from `k` on are new, and mean what was sent.
     fn renamed(who: ℕ → ℕ, k: ℕ, sent: List<ℕ>) → ℕ → ℕ {
-        λ i => way(leb(k, i), who(nth_place(sent)(i - k)), who(i))
+        λ i => way(Nat::le_bool(k, i), who(nth_place(sent)(i - k)), who(i))
     }
 
     // Each of `xs` is below `k`, and among `ys`, or doesn't matter there.
-    fn all_near(k: ℕ, xs, ys: List<ℕ>) → Bool { xs.all(λ x => leb(k, x) || within(x, ys)) }
+    fn all_near(k: ℕ, xs, ys: List<ℕ>) → Bool { xs.all(λ x => Nat::le_bool(k, x) || within(x, ys)) }
 
     // Of the first `n` that are sent, those that may mean the same as `x` are known to.
     fn twins_known(names, to: Names, x, q: ℕ, all: List<ℕ>) → (p, n: ℕ) → Bool {
@@ -209,7 +209,7 @@ namespace Native {
         match ys {
             [] => false,
             [y, .._] with (rest) =>
-                way(way(same(x, y), false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), true, rest),
+                way(way(Nat::eq_bool(x, y), false, meets(names, nth_place(areas)(x), nth_place(areas)(y))), true, rest),
         }
     }
 

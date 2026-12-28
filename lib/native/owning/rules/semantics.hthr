@@ -49,7 +49,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::paths;
@@ -109,7 +109,7 @@ namespace Places {
 
     fn put(t: Tree, p: Path, v: Cell) → Tree { λ c => Bool::select(eq_path(c, p), v, t(c)) }
 
-    fn eq_adr(a, b: Adr) → Bool { same(a.block, b.block) && same(a.index, b.index) }
+    fn eq_adr(a, b: Adr) → Bool { Nat::eq_bool(a.block, b.block) && Nat::eq_bool(a.index, b.index) }
 
     fn write(m: Memory, a: Adr, w: Word) → Memory {
         Memory::mk(m.used, λ b => Bool::select(eq_adr(b, a), w, m.at(b)), m.room)
@@ -142,7 +142,7 @@ namespace Places {
 
     fn is_reg(d: ℕ, x: Name) → Bool {
         match x {
-            reg(r) => same(r, d),
+            reg(r) => Nat::eq_bool(r, d),
             root(_) => false,
         }
     }
@@ -151,7 +151,7 @@ namespace Places {
         match x {
             reg(r) => is_reg(r, y),
             root(i) => match y {
-                root(j) => same(i, j),
+                root(j) => Nat::eq_bool(i, j),
                 reg(_) => false,
             },
         }

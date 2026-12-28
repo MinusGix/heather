@@ -8,7 +8,7 @@ fn EGraph::members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { g.node_ids()
 fn EGraph::uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
     match g.node(i) {
         None => false,
-        Some(n) => g.finds(n.kids).any(λ k => classes.any(same(k))),
+        Some(n) => g.finds(n.kids).any(λ k => classes.any(Nat::eq_bool(k))),
     }
 }
 

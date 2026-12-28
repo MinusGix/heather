@@ -31,7 +31,8 @@ namespace Native {
     fn is_at_spot(x: Spot, xs: List<Spot>) → Bool {
         match xs {
             [] => false,
-            [y, .._] with (rest) => way(same(x.buffer, y.buffer), way(same(x.index, y.index), true, rest), rest),
+            [y, .._] with (rest) =>
+                way(Nat::eq_bool(x.buffer, y.buffer), way(Nat::eq_bool(x.index, y.index), true, rest), rest),
         }
     }
 
@@ -84,7 +85,7 @@ namespace Native {
     // number, the one that it had at first in this round.
     fn First → Sort { ℕ → ℕ }
 
-    fn comes_from(first: First, n, from: ℕ) → First { λ k => way(same(k, n), from, first(k)) }
+    fn comes_from(first: First, n, from: ℕ) → First { λ k => way(Nat::eq_bool(k, n), from, first(k)) }
 
     // What a jump passes on, by the first numbers.
     struct Jump {
@@ -95,7 +96,7 @@ namespace Native {
     fn jumps_to(js: List<Jump>, l: ℕ) → List<List<ℕ>> {
         match js {
             [] => [],
-            [j, .._] with (rest) => way(same(j.label, l), [j.passed, ..rest], rest),
+            [j, .._] with (rest) => way(Nat::eq_bool(j.label, l), [j.passed, ..rest], rest),
         }
     }
 
@@ -113,7 +114,7 @@ namespace Native {
     fn all_pass(ways: List<List<ℕ>>, p, n: ℕ) → Bool {
         match ways {
             [] => true,
-            [xs, .._] with (rest) => way(same(nth_place(xs)(p), n), rest, false),
+            [xs, .._] with (rest) => way(Nat::eq_bool(nth_place(xs)(p), n), rest, false),
         }
     }
 
@@ -199,7 +200,7 @@ namespace Native {
             branch(_, _, _, _, _) with (yes, no) => λ first => {
                 let a := yes(first);
                 let b := no(first);
-                both_parts(Succ(way(leb(a.length, b.length), b.length, a.length)), a, b)
+                both_parts(Succ(way(Nat::le_bool(a.length, b.length), b.length, a.length)), a, b)
             },
             block(_, ts, _, _, _) with (inner, then) => λ first => {
                 let a := inner(first);
@@ -220,7 +221,7 @@ namespace Native {
     fn read_next(n: ℕ, x, y: Spot, back: List<ℕ>) → Bool {
         let b := x.buffer - n;
         let i := x.index - n;
-        leb(n, x.buffer) && leb(n, x.index) && same(x.buffer, y.buffer) && same(x.index, y.index).not() && leb(Succ(i), back.len()) && same(nth_place(back)(b), x.buffer) && same(nth_place(back)(i), y.index)
+        Nat::le_bool(n, x.buffer) && Nat::le_bool(n, x.index) && Nat::eq_bool(x.buffer, y.buffer) && Nat::eq_bool(x.index, y.index).not() && Nat::le_bool(Succ(i), back.len()) && Nat::eq_bool(nth_place(back)(b), x.buffer) && Nat::eq_bool(nth_place(back)(i), y.index)
     }
 
     fn some_back(n: ℕ, x, y: Spot, backs: List<List<ℕ>>) → Bool {
@@ -251,6 +252,6 @@ namespace Native {
     fn ahead_in({ outs: Ways }, { ts: Scope }, n: ℕ, body: Native::Code(outs, ts)) → Ahead {
         let r := round_of(body)(λ k => k);
         let backs := jumps_to(r.jumps, 0);
-        way(leb(r.length, short_round), Ahead::mk(own_spots(λ x => some_access(λ y => some_back(n, x, y, backs), r.stores), r.loads), own_spots(λ y => some_access(λ x => some_back(n, x, y, backs), r.loads), r.stores)), no_access)
+        way(Nat::le_bool(r.length, short_round), Ahead::mk(own_spots(λ x => some_access(λ y => some_back(n, x, y, backs), r.stores), r.loads), own_spots(λ y => some_access(λ x => some_back(n, x, y, backs), r.loads), r.stores)), no_access)
     }
 }

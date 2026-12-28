@@ -252,7 +252,7 @@ namespace Native {
     // A number is good if it is a register or a slot that the frame has.
     fn Within({ own: Rights }, f: Frame(own), l: ℕ) → Sort { l < 15 + f.slots }
 
-    fn is_reg(l: ℕ) → Bool { leb(Succ(l), 15) }
+    fn is_reg(l: ℕ) → Bool { Nat::le_bool(Succ(l), 15) }
 
     fn slot_address(l: ℕ) → Address { Does::near(Gpr::rsp, BitVec::of_nat(8 * (l - 15))) }
 

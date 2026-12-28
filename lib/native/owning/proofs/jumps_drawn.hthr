@@ -136,7 +136,7 @@ namespace Native::Owning::Outline {
             [] => λ _ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h => {
                 let h := Places::and_parts_(_, _, h);
-                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(ys, n) := λ b => match b {
+                let on: (b: Bool) → Nat::eq_bool(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(ys, n) := λ b => match b {
                     true => λ e _ => Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), h.fst),
                     false => λ _ => ih(h.snd),
                 };

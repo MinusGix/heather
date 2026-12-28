@@ -44,12 +44,12 @@ fn SparseSet::empty(cap: ℕ) → SparseSet {
 
 fn SparseSet::has as ∈(s: SparseSet, x: ℕ) → Bool {
     let idx := SparseSet::read(s.sparse, x);
-    leb(Succ(x), s.cap) && leb(Succ(idx), s.n) && same(SparseSet::read(s.dense, idx), x)
+    Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(idx), s.n) && Nat::eq_bool(SparseSet::read(s.dense, idx), x)
 }
 
 fn SparseSet::size(s: SparseSet) → ℕ { s.n }
 
-fn SparseSet::is_empty(s: SparseSet) → Bool { same(s.n, 0) }
+fn SparseSet::is_empty(s: SparseSet) → Bool { Nat::eq_bool(s.n, 0) }
 
 fn SparseSet::clear(s: SparseSet) → SparseSet { SparseSet::from_uninit(s.cap, s.dense, s.sparse) }
 
@@ -58,7 +58,7 @@ fn SparseSet::add(s: SparseSet, x: ℕ) → SparseSet {
 }
 
 fn SparseSet::insert(s: SparseSet, x: ℕ) → SparseSet {
-    Bool::select(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x), s.add(x), s)
+    Bool::select(Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(s.n), s.cap) && ! s.has(x), s.add(x), s)
 }
 
 fn SparseSet::remove(s: SparseSet, x: ℕ) → SparseSet {
@@ -71,7 +71,7 @@ namespace SparseSet {
     theorem and_false_r(b: Bool): (b && false) = false { Bool::and_false_r(b) }
 
     theorem clear_absent(s: SparseSet, x: ℕ): s.clear().has(x) = false {
-        have h := Bool::and_false_r(leb(Succ(x), s.cap));
+        have h := Bool::and_false_r(Nat::le_bool(Succ(x), s.cap));
         by rw(h)
     }
 
@@ -96,12 +96,12 @@ namespace SparseSet {
     theorem dense_member(s: SparseSet, v: SparseValid(s), i: ℕ, h: i < s.n): s.has(read(s.dense, i)) {
         let x := read(s.dense, i);
         have hinv: read(s.sparse, x) = i := v.inverse(i, h);
-        have hcap: leb(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, v.bounded(i, h));
-        have hidx: leb(Succ(i), s.n) = true := leb_true(Succ(i), s.n, h);
-        have hsame: same(x, x) = true := same_self(x);
+        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, v.bounded(i, h));
+        have hidx: Nat::le_bool(Succ(i), s.n) = true := leb_true(Succ(i), s.n, h);
+        have hsame: Nat::eq_bool(x, x) = true := same_self(x);
         have step:
-            (leb(Succ(x), s.cap) && leb(Succ(read(s.sparse, x)), s.n) && same(read(s.dense, read(s.sparse, x)), x)) = (leb(Succ(x), s.cap) && leb(Succ(i), s.n) && same(read(s.dense, i), x))
-            := cong_fn(λ j => leb(Succ(x), s.cap) && leb(Succ(j), s.n) && same(read(s.dense, j), x), hinv);
+            (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(read(s.sparse, x)), s.n) && Nat::eq_bool(read(s.dense, read(s.sparse, x)), x)) = (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(i), s.n) && Nat::eq_bool(read(s.dense, i), x))
+            := cong_fn(λ j => Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(j), s.n) && Nat::eq_bool(read(s.dense, j), x), hinv);
         by rw(step, hcap, hidx, hsame)
     }
 
@@ -109,8 +109,9 @@ namespace SparseSet {
         (x < s.cap) × (read(s.sparse, x) < s.n) × (read(s.dense, read(s.sparse, x)) = x)
     {
         let idx := read(s.sparse, x);
-        have p12 := Bool::and_true_split(leb(Succ(x), s.cap) && leb(Succ(idx), s.n), same(read(s.dense, idx), x), h);
-        have p1 := Bool::and_true_split(leb(Succ(x), s.cap), leb(Succ(idx), s.n), p12.left);
+        have p12 :=
+            Bool::and_true_split(Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(idx), s.n), Nat::eq_bool(read(s.dense, idx), x), h);
+        have p1 := Bool::and_true_split(Nat::le_bool(Succ(x), s.cap), Nat::le_bool(Succ(idx), s.n), p12.left);
         (leb_reflects(Succ(x), s.cap).left(p1.left), (leb_reflects(Succ(idx), s.n).left(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
     }
 
@@ -121,12 +122,12 @@ namespace SparseSet {
         have hn_len: s.n < s.dense.len() := { rw(v.dense_len); hn };
         have hp: read(p, x) = s.n := read_write_hit(s.sparse, x, s.n, hx_len);
         have hd: read(d, s.n) = x := read_write_hit(s.dense, s.n, x, hn_len);
-        have hcap: leb(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, hx);
-        have hidx: leb(Succ(s.n), Succ(s.n)) = true := leb_refl(Succ(s.n));
-        have hsame: same(x, x) = true := same_self(x);
+        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, hx);
+        have hidx: Nat::le_bool(Succ(s.n), Succ(s.n)) = true := leb_refl(Succ(s.n));
+        have hsame: Nat::eq_bool(x, x) = true := same_self(x);
         have step:
-            (leb(Succ(x), s.cap) && leb(Succ(read(p, x)), Succ(s.n)) && same(read(d, read(p, x)), x)) = (leb(Succ(x), s.cap) && leb(Succ(s.n), Succ(s.n)) && same(read(d, s.n), x))
-            := cong_fn(λ j => leb(Succ(x), s.cap) && leb(Succ(j), Succ(s.n)) && same(read(d, j), x), hp);
+            (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(read(p, x)), Succ(s.n)) && Nat::eq_bool(read(d, read(p, x)), x)) = (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(s.n), Succ(s.n)) && Nat::eq_bool(read(d, s.n), x))
+            := cong_fn(λ j => Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(j), Succ(s.n)) && Nat::eq_bool(read(d, j), x), hp);
         by rw(step, hd, hcap, hidx, hsame)
     }
 
@@ -183,28 +184,30 @@ namespace SparseSet {
         have sp_eq: read(p, y) = read(s.sparse, y) := read_write_miss(s.sparse, x, s.n, y, ne);
         let idx := read(s.sparse, y);
         have lhs_step:
-            s.add(x).has(y) = (leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)) && same(read(d, idx), y))
-            := cong_fn(λ j => leb(Succ(y), s.cap) && leb(Succ(j), Succ(s.n)) && same(read(d, j), y), sp_eq);
+            s.add(x).has(y) = (Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)) && Nat::eq_bool(read(d, idx), y))
+            := cong_fn(λ j => Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(j), Succ(s.n)) && Nat::eq_bool(read(d, j), y), sp_eq);
         rw(lhs_step);
         if lt: idx < s.n {
             have ne_n: (idx = s.n) → Empty := by omega;
             have d_eq: read(d, idx) = read(s.dense, idx) := read_write_miss(s.dense, s.n, x, idx, ne_n);
-            have l1: leb(Succ(idx), Succ(s.n)) = true := leb_true(Succ(idx), Succ(s.n), by omega);
-            have l2: leb(Succ(idx), s.n) = true := leb_true(Succ(idx), s.n, lt);
+            have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = true := leb_true(Succ(idx), Succ(s.n), by omega);
+            have l2: Nat::le_bool(Succ(idx), s.n) = true := leb_true(Succ(idx), s.n, lt);
             by rw(d_eq, l1, l2)
         } else {
-            have l2: leb(Succ(idx), s.n) = false := leb_false(Succ(idx), s.n, by omega);
+            have l2: Nat::le_bool(Succ(idx), s.n) = false := leb_false(Succ(idx), s.n, by omega);
             if eq: idx = s.n {
                 have d_eq: read(d, idx) = x := { rw(eq); read_write_hit(s.dense, s.n, x, hn_len) };
-                have ns: same(x, y) = false :=
-                    Bool::eq_false_of_not_true(same(x, y), λ h => ne(same_sound(x, y, h).symm));
-                have r1: (leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)) && false) = false :=
-                    Bool::and_false_r(leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)));
-                have r2: (leb(Succ(y), s.cap) && false) = false := Bool::and_false_r(leb(Succ(y), s.cap));
+                have ns: Nat::eq_bool(x, y) = false :=
+                    Bool::eq_false_of_not_true(Nat::eq_bool(x, y), λ h => ne(same_sound(x, y, h).symm));
+                have r1: (Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)) && false) = false :=
+                    Bool::and_false_r(Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)));
+                have r2: (Nat::le_bool(Succ(y), s.cap) && false) = false :=
+                    Bool::and_false_r(Nat::le_bool(Succ(y), s.cap));
                 by rw(d_eq, ns, r1, l2, r2)
             } else {
-                have l1: leb(Succ(idx), Succ(s.n)) = false := leb_false(Succ(idx), Succ(s.n), by omega);
-                have r1: (leb(Succ(y), s.cap) && false) = false := Bool::and_false_r(leb(Succ(y), s.cap));
+                have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = false := leb_false(Succ(idx), Succ(s.n), by omega);
+                have r1: (Nat::le_bool(Succ(y), s.cap) && false) = false :=
+                    Bool::and_false_r(Nat::le_bool(Succ(y), s.cap));
                 by rw(l1, l2, r1)
             }
         }
@@ -259,9 +262,9 @@ namespace SparseSet {
     }
 
     theorem duplicate(s: SparseSet, x: ℕ, h: s.has(x)): s.insert(x) = s {
-        have f: (leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x)) = false := {
+        have f: (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(s.n), s.cap) && ! s.has(x)) = false := {
             rw(h);
-            Bool::and_false_r(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap))
+            Bool::and_false_r(Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(s.n), s.cap))
         };
         cong_fn(λ (q: Bool) => Bool::select(q, s.add(x), s), f)
     }

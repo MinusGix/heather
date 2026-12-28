@@ -126,7 +126,7 @@ namespace Native {
             [s, .._] with (rest) => (match s.gain(n, true) {
                 None => false,
                 Some(g) => match g.parts {
-                    [] => same(g.plus, g.minus),
+                    [] => Nat::eq_bool(g.plus, g.minus),
                     [_, .._] => false,
                 },
             }) && rest,
@@ -217,7 +217,7 @@ namespace Native {
     // If one would have to pay too much, the time doesn't come from these variables.
     fn payers_of(stops: List<Stop>, payers: List<Payer>) → List<Payer> {
         let found := thrifty(stops, payers)([]);
-        if found.any(λ x => leb(too_much, x.each)) { [] } else { found }
+        if found.any(λ x => Nat::le_bool(too_much, x.each)) { [] } else { found }
     }
 
     // ## Their rules
@@ -322,7 +322,7 @@ namespace Native {
     }
 
     // One that goes up, and nobody knows where it ends.
-    fn is_endless(x: Payer × List<Rule>) → Bool { x.fst.up && leb(x.snd.len(), 1) }
+    fn is_endless(x: Payer × List<Rule>) → Bool { x.fst.up && Nat::le_bool(x.snd.len(), 1) }
 
     // Those without an end come first, so that they pay only if nobody else can. The others follow from the last to the first.
     fn by_ends(xs: List<Payer × List<Rule>>) → List<Payer> → List<Payer> → List<Payer> {
@@ -336,7 +336,8 @@ namespace Native {
     fn rules_with(payers: List<Payer>, xs: List<Payer × List<Rule>>) → List<Rule> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => if payers.any(λ y => same(x.fst.who, y.who)) { x.snd ++ rest } else { rest },
+            [x, .._] with (rest) =>
+                if payers.any(λ y => Nat::eq_bool(x.fst.who, y.who)) { x.snd ++ rest } else { rest },
         }
     }
 
@@ -424,7 +425,7 @@ namespace Native {
     // The numbers of the arguments are below `m`, and those of the answer begin here.
     fn answers_from → ℕ { 1000000 }
 
-    fn settled(m, n: ℕ) → Bool { leb(Succ(n), m) || leb(answers_from, n) }
+    fn settled(m, n: ℕ) → Bool { Nat::le_bool(Succ(n), m) || Nat::le_bool(answers_from, n) }
 
     // The newest number that is neither.
     fn newest_open(m: ℕ, xs: List<Share>) → Option<Share> {
@@ -439,9 +440,10 @@ namespace Native {
         let whole :=
             plus_sum(Balance { parts: [Share { number: x.number, plus: e.plus, minus: e.minus }], plus: 0, minus: 0 }, e.rest);
         match e.minus {
-            0 => if same(e.plus, 1) && leb(1, x.plus) { Some(minus_sum(p, times_sum(x.plus, whole))) } else { None },
+            0 =>
+                if Nat::eq_bool(e.plus, 1) && Nat::le_bool(1, x.plus) { Some(minus_sum(p, times_sum(x.plus, whole))) } else { None },
             _ + 1 =>
-                if same(e.minus, 1) && leb(1, x.minus) { Some(minus_sum(p, times_sum(x.minus, whole))) } else { None },
+                if Nat::eq_bool(e.minus, 1) && Nat::le_bool(1, x.minus) { Some(minus_sum(p, times_sum(x.minus, whole))) } else { None },
         }
     }
 

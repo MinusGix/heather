@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::paths;
@@ -367,7 +367,7 @@ namespace Places {
             seq(_, _) with (first, then) =>
                 λ s e u => (∃ t: S, first(s, None, t) × then(t, e, u)) ∨ ∃ l: ℕ, (e = Some(l)) × first(s, Some(l), u),
             branch(r, _, _) with (yes, no) =>
-                λ s e t => ∃ n: ℕ, L.number(s)(r)(n) × (same(n, 0) = false → yes(s, e, t)) × (same(n, 0) → no(s, e, t)),
+                λ s e t => ∃ n: ℕ, L.number(s)(r)(n) × (Nat::eq_bool(n, 0) = false → yes(s, e, t)) × (Nat::eq_bool(n, 0) → no(s, e, t)),
             block(_) with (body) =>
                 λ s e t => (e = None<ℕ>) × (body(s, None, t) ∨ body(s, Some(0), t)) ∨ ∃ l: ℕ, (e = Some(l)) × body(s, Some(Succ(l)), t),
             leave(l) => λ s e t => (e = Some(l)) × (s = t),
@@ -403,7 +403,7 @@ namespace Places {
     fn is_own_cell(n, own: ℕ, c: Path) → Bool {
         match c {
             [] => false,
-            [j, ..c] => eq_path(c, []) && (leb(n, j) && leb(Succ(j), n + own)),
+            [j, ..c] => eq_path(c, []) && (Nat::le_bool(n, j) && Nat::le_bool(Succ(j), n + own)),
         }
     }
 
@@ -416,7 +416,7 @@ namespace Places {
         match v {
             ref(p) => Bool::select(rooted(n, p), v, Cell::none),
             // A slice without cells leads nowhere, so it may be a slice of anything.
-            part(p, _, m) => Bool::select(same(m, 0) || rooted(n, p), v, Cell::none),
+            part(p, _, m) => Bool::select(Nat::eq_bool(m, 0) || rooted(n, p), v, Cell::none),
             _ => v,
         }
     }
@@ -482,19 +482,19 @@ namespace Places {
     // On the machine: find a block that isn't in use, fill it with 0, and store its address.
     fn cleared(m: Memory, b: ℕ) → Adr → Word { λ a => (if a.block = b { Word::num(0) } else { m.at(a) }) }
 
-    fn taken(m: Memory, b: ℕ) → ℕ → Bool { λ x => same(x, b) || m.used(x) }
+    fn taken(m: Memory, b: ℕ) → ℕ → Bool { λ x => Nat::eq_bool(x, b) || m.used(x) }
 
     inductive Told(a, b: ℕ): Bool → Sort {
         equal(is_: a = b): Told(a, b, true),
         different(no: a = b → Empty): Told(a, b, false),
     }
 
-    theorem told(a, b: ℕ): Told(a, b, same(a, b)) {
-        let go: (c: Bool) → same(a, b) = c → Told(a, b, c) := λ c => match c {
+    theorem told(a, b: ℕ): Told(a, b, Nat::eq_bool(a, b)) {
+        let go: (c: Bool) → Nat::eq_bool(a, b) = c → Told(a, b, c) := λ c => match c {
             true => λ h => Told::equal(same_sound(a, b, h)),
             false => λ h => Told::different(ne_of_same(a, b, h)),
         };
-        go(same(a, b), Refl())
+        go(Nat::eq_bool(a, b), Refl())
     }
 
     theorem by_told(
@@ -510,7 +510,11 @@ namespace Places {
         }
     }
 
-    theorem by_reg(r, d: ℕ, P: Bool → Sort, yes: r = d → P(true), no: (r = d → Empty) → P(false)): P(same(r, d)) {
+    theorem by_reg(
+        r, d: ℕ, P: Bool → Sort,
+        yes: r = d → P(true),
+        no: (r = d → Empty) → P(false),
+    ): P(Nat::eq_bool(r, d)) {
         by_told(r, d, _, told(r, d), P, yes, no)
     }
 
@@ -532,7 +536,7 @@ namespace Places {
         Machine::mk(m.regs, λ j => (if j < n { m.roots(j) } else { Adr::mk(b, j) }), take(m.mem, b))
     }
 
-    fn given_back(m: Memory, b: ℕ) → ℕ → Bool { λ x => ! same(x, b) && m.used(x) }
+    fn given_back(m: Memory, b: ℕ) → ℕ → Bool { λ x => ! Nat::eq_bool(x, b) && m.used(x) }
 
     theorem room_again(m: Memory, b: ℕ): ∃ n: ℕ, (x: ℕ) → n <= x → given_back(m, b)(x) = false {
         let none_: (c: Bool) → (c && false) = false := λ c => match c {
@@ -540,7 +544,7 @@ namespace Places {
             false => Refl(),
         };
         let ⟨n, h⟩ := m.room;
-        ⟨n, λ x le => cong_fn(Bool::and(! same(x, b)), h(x, le)).trans(none_(_))⟩
+        ⟨n, λ x le => cong_fn(Bool::and(! Nat::eq_bool(x, b)), h(x, le)).trans(none_(_))⟩
     }
 
     fn free(m: Memory, b: ℕ) → Memory { Memory::mk(given_back(m, b), m.at, room_again(m, b)) }

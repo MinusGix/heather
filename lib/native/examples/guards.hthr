@@ -15,7 +15,7 @@ namespace Guards {
 
     // The guard takes the values that a call passes. Both preconditions can be decided.
     theorem first_items_asks(xs: List<u8>, n: u64, c: u8):
-        first_items::guard.asks((xs, (n, (c, ())))) = (leb(n.to_nat(), xs.len()) && ! (c == 0))
+        first_items::guard.asks((xs, (n, (c, ())))) = (Nat::le_bool(n.to_nat(), xs.len()) && ! (c == 0))
     {
         Refl()
     }

@@ -265,7 +265,7 @@ namespace Field {
         }
     }
 
-    fn apart_bit(f, g: Field) → Bool { leb(f.end(), g.offset) || leb(g.end(), f.offset) }
+    fn apart_bit(f, g: Field) → Bool { Nat::le_bool(f.end(), g.offset) || Nat::le_bool(g.end(), f.offset) }
 
     fn apart_from_bit(f: Field, others: List<Field>) → Bool {
         match others {
@@ -275,11 +275,11 @@ namespace Field {
     }
 
     fn within_bit(f: Field, whole: Layout) → Bool {
-        leb(f.end(), whole.size) && (leb(f.offset % f.layout.align(), 0) && leb(f.layout.align_log, whole.align_log))
+        Nat::le_bool(f.end(), whole.size) && (Nat::le_bool(f.offset % f.layout.align(), 0) && Nat::le_bool(f.layout.align_log, whole.align_log))
     }
 
     theorem apart_of_bit(f, g: Field, bit: f.apart_bit(g)): f.Apart(g) {
-        match Bool::or_true_split(leb(f.end(), g.offset), leb(g.end(), f.offset), bit) {
+        match Bool::or_true_split(Nat::le_bool(f.end(), g.offset), Nat::le_bool(g.end(), f.offset), bit) {
             Inl(before) => Inl(le_of_leb(f.end(), g.offset, before)),
             Inr(after) => Inr(le_of_leb(g.end(), f.offset, after)),
         }
@@ -297,9 +297,9 @@ namespace Field {
 
     theorem within_of_bit(f: Field, whole: Layout, bit: f.within_bit(whole)): f.Within(whole) {
         let r := f.offset % f.layout.align();
-        let log := leb(f.layout.align_log, whole.align_log);
-        let parts := Bool::and_true_split(leb(f.end(), whole.size), leb(r, 0) && log, bit);
-        let rest := Bool::and_true_split(leb(r, 0), log, parts.right);
+        let log := Nat::le_bool(f.layout.align_log, whole.align_log);
+        let parts := Bool::and_true_split(Nat::le_bool(f.end(), whole.size), Nat::le_bool(r, 0) && log, bit);
+        let rest := Bool::and_true_split(Nat::le_bool(r, 0), log, parts.right);
         ⟨le_of_leb(f.end(), whole.size, parts.left), le_antisym(r, 0, le_of_leb(r, 0, rest.left), nonneg(r)), le_of_leb(f.layout.align_log, whole.align_log, rest.right)⟩
     }
 }

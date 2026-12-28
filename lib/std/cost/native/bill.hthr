@@ -81,7 +81,7 @@ namespace Native {
             set(_, _, _, _, _) with (rest) => rest,
             branch(_, _, _, _, _) with (yes, no) => λ x => yes(x.fst) && no(x.snd),
             block(_, _, _, _, _) with (first, then) => λ x => first(x.fst) && then(x.snd),
-            repeat(_, _, _, _, _) with (body) => λ x => same(x.fst.once, 0) && body(x.fst.loops) && body(x.snd),
+            repeat(_, _, _, _, _) with (body) => λ x => Nat::eq_bool(x.fst.once, 0) && body(x.fst.loops) && body(x.snd),
             call(_, _, _, _, _) => λ x => ! x,
         }
     }
@@ -199,7 +199,7 @@ namespace Native {
     // The dearest way through the code to the label with this number. `None` if there is none.
     fn dearest(p: Prices, outs: Ways, ts: Scope, c: Code(outs, ts)) → ℕ → Option<Bill<Loops(outs, ts, c)>> {
         match c {
-            jump(_, _, _, l, _) => λ n => match same(label(l), n) {
+            jump(_, _, _, l, _) => λ n => match Nat::eq_bool(label(l), n) {
                 true => Some(Bill { once: 0, loops: () }),
                 false => None,
             },

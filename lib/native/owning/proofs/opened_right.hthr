@@ -3,7 +3,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -22,7 +22,7 @@ namespace Places::Short {
 
     theorem moved_old(n, own, i: ℕ, low: i < n): moved_up(n, own, i) = i { side_true(_, _, _, leb_true(_, _, low)) }
 
-    theorem not_low(n, i: ℕ, over: n <= i): leb(Succ(i), n) = false {
+    theorem not_low(n, i: ℕ, over: n <= i): Nat::le_bool(Succ(i), n) = false {
         not_true(_, λ yes => not_over(_, _, less_now(_, _, yes), over))
     }
 
@@ -50,8 +50,8 @@ namespace Places::Short {
         }
     }
 
-    theorem same_moved(n, own, i, j: ℕ): same(moved_up(n, own, i), moved_up(n, own, j)) = same(i, j) {
-        match told_bool(same(i, j)) {
+    theorem same_moved(n, own, i, j: ℕ): Nat::eq_bool(moved_up(n, own, i), moved_up(n, own, j)) = Nat::eq_bool(i, j) {
+        match told_bool(Nat::eq_bool(i, j)) {
             Inl(yes) => same_yes(_, _, cong_fn(moved_up(n, own), same_eq(_, _, yes))).trans(yes.symm),
             Inr(no) =>
                 Eq::trans(not_same(_, _, λ e => impossible_tf(Eq::trans(same_yes(_, _, moved_one(n, own, i, j, e)), no))), no),
@@ -95,7 +95,7 @@ namespace Places::Short {
     theorem add_less(i, m, own: ℕ, h: i < m): i + own < m + own { by omega }
 
     theorem moved_below(n, own, i, m: ℕ, h: i < m): moved_up(n, own, i) < m + own {
-        on_either(leb(Succ(i), n), λ (j: ℕ) => j < m + own, lt_plus_(i, m, own, h), add_less(i, m, own, h))
+        on_either(Nat::le_bool(Succ(i), n), λ (j: ℕ) => j < m + own, lt_plus_(i, m, own, h), add_less(i, m, own, h))
     }
 
     theorem past_both_(n, own, i: ℕ, h: n <= i): n + own <= i + own { by omega }

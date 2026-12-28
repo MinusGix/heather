@@ -10,7 +10,7 @@ import std::core;
 import std::memory::heap;
 import std::memory::heap::table;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::num::facts;
 import std::data::list::list;
 import std::tactic::ground;
@@ -177,7 +177,7 @@ fn push_one<S>(h: Heap<S>, s: S, p: Option<Place>, x: u64) → Pushed<S> {
     match p {
         None => grow(h, s, None, x, larger(0), h.take(s, larger(0))),
         Some(q) =>
-            if leb(q.room, q.len) { grow(h, s, Some(q), x, larger(q.len), h.take(s, larger(q.len))) } else { put(h, s, q, x) },
+            if Nat::le_bool(q.room, q.len) { grow(h, s, Some(q), x, larger(q.len), h.take(s, larger(q.len))) } else { put(h, s, q, x) },
     }
 }
 
@@ -234,7 +234,8 @@ struct Now {
 fn size_now(n: ℕ, room: Option<ℕ>) → Option<ℕ> × List<Ask> {
     match room {
         None => (Some(larger(n)), [Ask::took(larger(n))]),
-        Some(r) => if leb(r, n) { (Some(larger(n)), [Ask::gave(r), Ask::took(larger(n))]) } else { (Some(r), []) },
+        Some(r) =>
+            if Nat::le_bool(r, n) { (Some(larger(n)), [Ask::gave(r), Ask::took(larger(n))]) } else { (Some(r), []) },
     }
 }
 
@@ -305,7 +306,7 @@ theorem shows_log:
 fn own(p: Option<Place>, b: ℕ) → Bool {
     match p {
         None => false,
-        Some(p) => same(b, p.block),
+        Some(p) => Nat::eq_bool(b, p.block),
     }
 }
 
@@ -387,8 +388,8 @@ theorem no_bit(b: Bool): (b = true → False) → b = false {
     }
 }
 
-theorem apart_no({ b, c: ℕ }, ne: b = c → False): same(b, c) = false {
-    no_bit(same(b, c), λ h => ne(std::num::nat::same_sound(b, c, h)))
+theorem apart_no({ b, c: ℕ }, ne: b = c → False): Nat::eq_bool(b, c) = false {
+    no_bit(Nat::eq_bool(b, c), λ h => ne(std::num::nat::same_sound(b, c, h)))
 }
 
 theorem among_yes({ b: Bool }, { c: Bool }, h: b = true): (if c { true } else { b }) = true { by ground(h) }
@@ -512,7 +513,7 @@ theorem store_long(ys: List<u64>, x: u64): (n: ℕ) → store_at(ys, x)(n).len()
     }
 }
 
-theorem self_yes<A>(b: ℕ, x, y: A): (if same(b, b) { x } else { y }) = x {
+theorem self_yes<A>(b: ℕ, x, y: A): (if Nat::eq_bool(b, b) { x } else { y }) = x {
     map_eq(λ (c: Bool) => if c { x } else { y }, _, _, std::num::nat::same_self(b))
 }
 
@@ -549,12 +550,12 @@ theorem put_right<S>(
         chain(store_long(_, x)(p.len), map_eq(λ (t: List<u64>) => t.len(), _, _, held));
     have one_more: (xs ++ [x]).len() = 1 + p.len :=
         chain(len_snoc(xs, x), map_eq(λ (n: ℕ) => 1 + n, _, _, lies.long));
-    have wrote: (∀ c: ℕ, h.block(h.store(s, p.block, ys), c) = (if same(c, p.block) { Some(ys) } else { h.block(s, c) })) :=
+    have wrote: (∀ c: ℕ, h.block(h.store(s, p.block, ys), c) = (if Nat::eq_bool(c, p.block) { Some(ys) } else { h.block(s, c) })) :=
         h.stored(s, p.block, xs ++ lies.rest, ys, lies.there, long);
     Went::mk(
         Lies::mk(r, chain(wrote(p.block), chain(self_yes(p.block, Some(ys), _), map_eq(λ (t: List<u64>) => Some(t), _, _, is))), one_more, chain(flip(map_eq(λ (t: List<u64>) => t.len(), _, _, is)), chain(long, whole))),
         Refl(),
-        λ c => chain(map_eq(hides(same(c, p.block)), _, _, wrote(c)), under_cover(same(c, p.block), Some(ys), h.block(s, c))),
+        λ c => chain(map_eq(hides(Nat::eq_bool(c, p.block)), _, _, wrote(c)), under_cover(Nat::eq_bool(c, p.block), Some(ys), h.block(s, c))),
         λ s0 log before => Heard::wrote(log, s, p.block, xs ++ lies.rest, ys, before, lies.there, long),
     )
 }
@@ -565,7 +566,7 @@ theorem given_back<S>(h: Heap<S>, s: S, xs: List<u64>, p: Option<Place>):
     match p {
         None => λ _ c => Refl(),
         Some(p) =>
-            λ lies => eq_subst_l(λ (n: ℕ) => (c: ℕ) → h.block(h.give(s, p.block, n), c) = hides(same(c, p.block), h.block(s, c)), flip(lies.whole), h.gave(s, p.block, xs ++ lies.rest, lies.there)),
+            λ lies => eq_subst_l(λ (n: ℕ) => (c: ℕ) → h.block(h.give(s, p.block, n), c) = hides(Nat::eq_bool(c, p.block), h.block(s, c)), flip(lies.whole), h.gave(s, p.block, xs ++ lies.rest, lies.there)),
     }
 }
 
@@ -615,11 +616,11 @@ theorem some_none({ ys: List<u64> }, e: Some(ys) = None): False {
 theorem not_ours<S>(
     h: Heap<S>, s: S, xs: List<u64>, p: Option<Place>, b: ℕ,
     free: h.block(s, b) = None,
-): Shown(xs, p, h.block(s)) → (c: ℕ) → own(p, c) → same(c, b) = false {
+): Shown(xs, p, h.block(s)) → (c: ℕ) → own(p, c) → Nat::eq_bool(c, b) = false {
     match p {
         None => λ _ c no => std::core::bool::impossible_ft(no),
         Some(p) =>
-            λ lies c yes => no_bit(same(c, b), λ e => some_none(chain(chain(flip(lies.there), map_eq(h.block(s), _, _, chain(flip(std::num::nat::same_sound(c, p.block, yes)), std::num::nat::same_sound(c, b, e)))), free))),
+            λ lies c yes => no_bit(Nat::eq_bool(c, b), λ e => some_none(chain(chain(flip(lies.there), map_eq(h.block(s), _, _, chain(flip(std::num::nat::same_sound(c, p.block, yes)), std::num::nat::same_sound(c, b, e)))), free))),
     }
 }
 
@@ -631,7 +632,7 @@ theorem grow_right<S>(
     b: ℕ, found: List<u64>, after: S,
     size: found.len() = n,
     free: h.block(s, b) = None,
-    now: (c: ℕ) → h.block(after, c) = if same(c, b) { Some(found) } else { h.block(s, c) },
+    now: (c: ℕ) → h.block(after, c) = if Nat::eq_bool(c, b) { Some(found) } else { h.block(s, c) },
     took: h.Took(s, n, after),
 ):
     Went(h, s, p, xs ++ [x], Some(n), gives(size_of(p)) ++ [Ask::took(n)], put(h, give_back(h, h.store(after, b, over(seen(h, after, p))(found)), p), Place::mk(b, len_of(p), n), x))
@@ -647,7 +648,7 @@ theorem grow_right<S>(
     have new: h.block(after, b) = Some(found) := chain(now(b), self_yes(b, Some(found), _));
     have copy_long: copy.len() = found.len() :=
         chain(map_eq(λ (t: List<u64>) => t.len(), _, _, copy_is), over_long(xs)(found));
-    have wrote: (∀ c: ℕ, h.block(copied, c) = (if same(c, b) { Some(copy) } else { h.block(after, c) })) :=
+    have wrote: (∀ c: ℕ, h.block(copied, c) = (if Nat::eq_bool(c, b) { Some(copy) } else { h.block(after, c) })) :=
         h.stored(after, b, found, copy, new, copy_long);
     have again: Shown(xs, p, h.block(copied)) :=
         shown_same(xs, p, h.block(after), h.block(copied))(λ c yes => chain(wrote(c), if_no(ours(c, yes))))(still);
@@ -665,7 +666,7 @@ theorem grow_right<S>(
         q.size,
         λ c => chain(q.same(c), match std::num::nat::eq_dec(c, b) {
             Inl(e) => chain(
-                map_eq(λ (o: Bool) => hides(o, h.block(back, c)), _, _, chain(map_eq(λ (k: ℕ) => same(k, b), _, _, e), std::num::nat::same_self(b))),
+                map_eq(λ (o: Bool) => hides(o, h.block(back, c)), _, _, chain(map_eq(λ (k: ℕ) => Nat::eq_bool(k, b), _, _, e), std::num::nat::same_self(b))),
                 flip(chain(map_eq(λ (k: ℕ) => hides(own(p, k), h.block(s, k)), _, _, e), chain(map_eq(λ (o: Bool) => hides(o, h.block(s, b)), _, _, not_old), free))),
             ),
             Inr(ne) => chain(
@@ -715,7 +716,7 @@ theorem full_or_not<S>(
     h: Heap<S>, s: S, q: Place, xs: List<u64>, x: u64,
     lies: Lies(xs, q, h.block(s)),
     b: Bool,
-): leb(q.room, q.len) = b → One(h, s, Some(q), xs ++ [x],
+): Nat::le_bool(q.room, q.len) = b → One(h, s, Some(q), xs ++ [x],
     (if b { (Some(larger(q.len)), [Ask::gave(q.room), Ask::took(larger(q.len))]) } else { (Some(q.room), []) }).fst,
     (if b { (Some(larger(q.len)), [Ask::gave(q.room), Ask::took(larger(q.len))]) } else { (Some(q.room), []) }).snd,
     if b { grow(h, s, Some(q), x, larger(q.len), h.take(s, larger(q.len))) } else { put(h, s, q, x) })
@@ -739,7 +740,7 @@ theorem push_one_len<S>(h: Heap<S>, s: S, p: Option<Place>, xs: List<u64>, x: u6
             have none: xs.len() = 0 := map_eq(λ (t: List<u64>) => t.len(), _, _, e);
             grow_one(h, s, None, xs, x, larger(0), e, by ground(larger), h.take(s, larger(0)))
         },
-        Some(q) => λ lies => full_or_not(h, s, q, xs, x, lies, leb(q.room, q.len), Refl()),
+        Some(q) => λ lies => full_or_not(h, s, q, xs, x, lies, Nat::le_bool(q.room, q.len), Refl()),
     }
 }
 
@@ -1257,7 +1258,7 @@ theorem size_books(xs: List<u64>, size: Option<ℕ>, rooms: List<Option<ℕ>>):
             have sum: (larger(xs.len()) + 0) + held(rooms) = 0 + (larger(xs.len()) + held(rooms)) := by omega;
             sum
         },
-        Some(r) => full_books(leb(r, xs.len()), r, larger(xs.len()), rooms),
+        Some(r) => full_books(Nat::le_bool(r, xs.len()), r, larger(xs.len()), rooms),
     }
 }
 
@@ -1895,7 +1896,7 @@ theorem fill_grows(
     small: r <= 2 * i + 2,
     books: taken(log) = given(log) + r,
     so_far: need(log) <= 3 * i + 1,
-): leb(r, xs.len()) = b → Filled(1 + i, Now::mk([xs ++ [7]],
+): Nat::le_bool(r, xs.len()) = b → Filled(1 + i, Now::mk([xs ++ [7]],
     [(if b { (Some(larger(xs.len())), [Ask::gave(r), Ask::took(larger(xs.len()))]) } else { (Some(r), []) }).fst],
     (if b { (Some(larger(xs.len())), [Ask::gave(r), Ask::took(larger(xs.len()))]) } else { (Some(r), []) }).snd ++ log))
 {
@@ -1934,7 +1935,8 @@ theorem fill_room(
             have sum: larger(xs.len()) + taken(log) = given(log) + larger(xs.len()) := by omega;
             Filled::mk(xs ++ [7], Some(larger(xs.len())), [Ask::took(larger(xs.len())), ..log], Refl(), longer, by omega, sum, at_most(i, xs.len(), 0, taken(log), given(log), need(log), long, by omega, books, so_far))
         },
-        Some(r) => λ small books => fill_grows(i, xs, r, log, leb(r, xs.len()), long, small, books, so_far)(Refl()),
+        Some(r) =>
+            λ small books => fill_grows(i, xs, r, log, Nat::le_bool(r, xs.len()), long, small, books, so_far)(Refl()),
     }
 }
 
@@ -2076,7 +2078,7 @@ theorem filled_long(n: ℕ, f: ℕ → u64): filled(n, f).len() = n {
 }
 
 fn set(blocks: ℕ → Option<List<u64>>, b: ℕ, to: Option<List<u64>>) → ℕ → Option<List<u64>> {
-    λ c => if same(c, b) { to } else { blocks(c) }
+    λ c => if Nat::eq_bool(c, b) { to } else { blocks(c) }
 }
 
 theorem still_unused(
@@ -2086,7 +2088,7 @@ theorem still_unused(
     λ c far => {
         have after: next <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_l(next, 1 + b), far);
         have past: 1 + b <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_r(next, 1 + b), far);
-        have ne: same(c, b) = false := apart_no(λ e => by omega);
+        have ne: Nat::eq_bool(c, b) = false := apart_no(λ e => by omega);
         chain(map_eq(λ (o: Bool) => if o { to } else { blocks(c) }, _, _, ne), unused(c, after))
     }
 }
@@ -2173,7 +2175,7 @@ record Sizes {
     fits: (n: ℕ) → n <= size(of(n)),
 }
 
-fn one_more(k: ℕ, f: ℕ → ℕ) → ℕ → ℕ { λ c => if same(c, k) { 1 + f(c) } else { f(c) } }
+fn one_more(k: ℕ, f: ℕ → ℕ) → ℕ → ℕ { λ c => if Nat::eq_bool(c, k) { 1 + f(c) } else { f(c) } }
 
 // How many blocks of each class were taken, and given back.
 fn took_of(z: Sizes, log: List<Ask>) → ℕ → ℕ {
@@ -2197,7 +2199,9 @@ fn gave_of(z: Sizes, log: List<Ask>) → ℕ → ℕ {
 }
 
 // Is none of the `there` blocks of class `k` free?
-fn none_free(z: Sizes, log: List<Ask>, k, there: ℕ) → Bool { leb(there + gave_of(z, log)(k), took_of(z, log)(k)) }
+fn none_free(z: Sizes, log: List<Ask>, k, there: ℕ) → Bool {
+    Nat::le_bool(there + gave_of(z, log)(k), took_of(z, log)(k))
+}
 
 // How many blocks of each class there are, if `start` of them were free at the beginning.
 fn cut(z: Sizes, start: ℕ → ℕ, log: List<Ask>) → ℕ → ℕ {
@@ -2224,7 +2228,7 @@ fn cost(z: Sizes, start: ℕ → ℕ, log: List<Ask>) → ℕ {
 
 // What a yes does to the free blocks and to the room.
 inductive Yes(size, k: ℕ, free: ℕ → ℕ, room: ℕ, free2: ℕ → ℕ, room2: ℕ) {
-    again(was: free(k) = 1 + free2(k), others: (c: ℕ) → same(c, k) = false → free2(c) = free(c), left: room2 = room),
+    again(was: free(k) = 1 + free2(k), others: (c: ℕ) → Nat::eq_bool(c, k) = false → free2(c) = free(c), left: room2 = room),
     new(none: free(k) = 0, others: (c: ℕ) → free2(c) = free(c), left: room = room2 + size),
 }
 
@@ -2244,10 +2248,10 @@ struct Balance(z: Sizes, start: ℕ → ℕ, log: List<Ask>, free: ℕ → ℕ, 
 
 theorem more_same(k: ℕ, f: ℕ → ℕ): one_more(k, f)(k) = 1 + f(k) { self_yes(k, _, _) }
 
-theorem more_other({ k, c: ℕ }, f: ℕ → ℕ, ne: same(c, k) = false): one_more(k, f)(c) = f(c) { if_no(ne) }
+theorem more_other({ k, c: ℕ }, f: ℕ → ℕ, ne: Nat::eq_bool(c, k) = false): one_more(k, f)(c) = f(c) { if_no(ne) }
 
 // For a class, and for the others.
-theorem each_class(k: ℕ, P: ℕ → Sort, at_k: P(k), others: (c: ℕ) → same(c, k) = false → P(c)): (c: ℕ) → P(c) {
+theorem each_class(k: ℕ, P: ℕ → Sort, at_k: P(k), others: (c: ℕ) → Nat::eq_bool(c, k) = false → P(c)): (c: ℕ) → P(c) {
     λ c => match std::num::nat::eq_dec(c, k) {
         Inl(e) => eq_subst_l(P, e, at_k),
         Inr(ne) => others(c, apart_no(ne)),
@@ -2468,7 +2472,7 @@ fn pools_yes(
     Answer::yes(s.next, filled(n, s.dirt(s.next)), pools_set(s, s.next, Some(filled(n, s.dirt(s.next))), free, left), filled_long(n, _), s.unused(s.next, by omega), λ _ => Refl(), took)
 }
 
-fn one_less(k, m: ℕ, free: ℕ → ℕ) → ℕ → ℕ { λ c => if same(c, k) { m } else { free(c) } }
+fn one_less(k, m: ℕ, free: ℕ → ℕ) → ℕ → ℕ { λ c => if Nat::eq_bool(c, k) { m } else { free(c) } }
 
 fn pools_ask(
     z: Sizes,
@@ -2635,20 +2639,20 @@ fn word_at<S>(h: Heap<S>, s: S) → ℕ → ℕ → u64 { λ b i => load(or_nil(
 // What a yes means there: a block that wasn't in use now is, and no word outside of it has changed. What the block holds isn't said.
 struct NewBlock<S>(h: Heap<S>, s: S, b: ℕ, after: S) {
     was_free: used_block(h, s)(b) = false,
-    others: (c: ℕ) → used_block(h, after)(c) = if same(c, b) { true } else { used_block(h, s)(c) },
-    words: (c, i: ℕ) → same(c, b) = false → word_at(h, after)(c, i) = word_at(h, s)(c, i),
+    others: (c: ℕ) → used_block(h, after)(c) = if Nat::eq_bool(c, b) { true } else { used_block(h, s)(c) },
+    words: (c, i: ℕ) → Nat::eq_bool(c, b) = false → word_at(h, after)(c, i) = word_at(h, s)(c, i),
 }
 
 theorem new_block<S>(
     h: Heap<S>, s: S, b: ℕ, found: List<u64>, after: S,
     free: h.block(s, b) = None,
-    now: (c: ℕ) → h.block(after, c) = if same(c, b) { Some(found) } else { h.block(s, c) },
+    now: (c: ℕ) → h.block(after, c) = if Nat::eq_bool(c, b) { Some(found) } else { h.block(s, c) },
 ): NewBlock(h, s, b, after) {
     let used := λ (o: Option<List<u64>>) => match o {
         None => false,
         Some(_) => true,
     };
-    NewBlock::mk(map_eq(used, _, _, free), each_class(b, λ c => used_block(h, after)(c) = if same(c, b) { true } else { used_block(h, s)(c) }, chain(map_eq(used, _, _, chain(now(b), self_yes(b, _, _))), flip(self_yes(b, true, used_block(h, s)(b)))), λ c ne => chain(map_eq(used, _, _, chain(now(c), if_no(ne))), flip(if_no(ne)))), λ c i ne => map_eq(λ (o: Option<List<u64>>) => load(or_nil(o))(i), _, _, chain(now(c), if_no(ne))))
+    NewBlock::mk(map_eq(used, _, _, free), each_class(b, λ c => used_block(h, after)(c) = if Nat::eq_bool(c, b) { true } else { used_block(h, s)(c) }, chain(map_eq(used, _, _, chain(now(b), self_yes(b, _, _))), flip(self_yes(b, true, used_block(h, s)(b)))), λ c ne => chain(map_eq(used, _, _, chain(now(c), if_no(ne))), flip(if_no(ne)))), λ c i ne => map_eq(λ (o: Option<List<u64>>) => load(or_nil(o))(i), _, _, chain(now(c), if_no(ne))))
 }
 
 // # The heap over a given region

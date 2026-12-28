@@ -181,7 +181,7 @@ namespace BvTests {
     }
 
     // The clause that bit `i` is true. `v` should be its variable.
-    fn bit_true(i: ℕ, h: leb(Succ(i), 2), v: BvDecide::Variable(problem())) → BvDecide::Clause(problem()) {
+    fn bit_true(i: ℕ, h: Nat::le_bool(Succ(i), 2), v: BvDecide::Variable(problem())) → BvDecide::Clause(problem()) {
         BvDecide::instance(problem(), both_true(), line_true(), is_true(), i, h, v, first(), first(), first(), other())
     }
 
@@ -198,7 +198,7 @@ namespace BvTests {
     // First learn the literals in `goal`, and then use that against the second
     // bit. Literal 3 says that the second bit is false.
     fn proved(goal: ℕ, a, b: BvDecide::Hints(problem()), way: BvDecide::Way) → Bool {
-        same(BvDecide::outcome(problem(), other(), BvDecide::Then(BvDecide::Step(goal, a, from(contradicting())), BvDecide::Step(0, b, BvDecide::Earlier(way)))).set.to_nat(), 0)
+        Nat::eq_bool(BvDecide::outcome(problem(), other(), BvDecide::Then(BvDecide::Step(goal, a, from(contradicting())), BvDecide::Step(0, b, BvDecide::Earlier(way)))).set.to_nat(), 0)
     }
 
     fn hint_first() → BvDecide::Hints(problem()) { hint(bit_true(0, Refl(), first()), first()) }

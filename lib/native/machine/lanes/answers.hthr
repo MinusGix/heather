@@ -92,12 +92,13 @@ namespace Native::Spread {
     }
 
     theorem partner_in(count, q: ℕ, less: 2 * q < count): partner(count, q) < count {
-        match e: leb(2 * q + 2, count) {
+        match e: Nat::le_bool(2 * q + 2, count) {
             true => {
                 have up: 2 * q + 2 <= count := le_of_leb(2 * q + 2, count, e);
-                eq_subst_l(λ (k: ℕ) => k < count, way_true(leb(2 * q + 2, count), 2 * q + 1, 2 * q, e), (by omega: 2 * q + 1 < count))
+                eq_subst_l(λ (k: ℕ) => k < count, way_true(Nat::le_bool(2 * q + 2, count), 2 * q + 1, 2 * q, e), (by omega: 2 * q + 1 < count))
             },
-            false => eq_subst_l(λ (k: ℕ) => k < count, way_false(leb(2 * q + 2, count), 2 * q + 1, 2 * q, e), less),
+            false =>
+                eq_subst_l(λ (k: ℕ) => k < count, way_false(Nat::le_bool(2 * q + 2, count), 2 * q + 1, 2 * q, e), less),
         }
     }
 
@@ -234,7 +235,7 @@ namespace Native::Spread {
         is_: k = n - (q * 16),
         few: k <= 16,
     ): Part(n, x, q, byte_signs(v).band(BitVec::low_mask(k))) {
-        have cut: ∀ i < 64, Bits::bit(byte_signs(v).band(BitVec::low_mask(k)), i) = (byte_signs(v).bit(i) && leb(Succ(i), k)) :=
+        have cut: ∀ i < 64, Bits::bit(byte_signs(v).band(BitVec::low_mask(k)), i) = (byte_signs(v).bit(i) && Nat::le_bool(Succ(i), k)) :=
             λ i less => Eq::trans(BitVec::bit_at_band(64, _, _, i), cong_fn(byte_signs(v).bit(i).and(), BitVec::bit_at_low_mask(64, k, i, less)));
         have none: ∀ i < 64, k <= i → Bits::bit(byte_signs(v).band(BitVec::low_mask(k)), i) = false :=
             λ i less past => cut(i, less).trans(cong_fn(byte_signs(v).bit(i).and(), leb_false(Succ(i), k, by omega)).trans(Bool::and_false_r(_)));
@@ -357,7 +358,7 @@ namespace Native::Spread {
         let t := s.set(d, signs);
         have twice: q * 16 = 16 * q := mul_comm(q, 16);
         have first_: t.at(d) = signs := put_same(s.at, d, signs);
-        match e: leb(16 * q + 16, n) {
+        match e: Nat::le_bool(16 * q + 16, n) {
             true => {
                 have full: 16 * q + 16 <= n := le_of_leb(16 * q + 16, n, e);
                 let made := made_signs(f, d, d + 2, by omega, r, s);

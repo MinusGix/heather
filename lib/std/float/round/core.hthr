@@ -167,7 +167,7 @@ fn float_Le(F: Format, a, b: Float(F)) → Sort {
 fn fpick(t, fuel: ℕ) → ℕ → ℕ → ℕ {
     match fuel {
         0 => λ (s, b: ℕ) => b,
-        k + 1 with (ih) => λ (s, b: ℕ) => match leb(Succ(s), t) {
+        k + 1 with (ih) => λ (s, b: ℕ) => match Nat::le_bool(Succ(s), t) {
             true => b,
             false => ih(s.half(), Succ(b)),
         },
@@ -183,7 +183,7 @@ fn limit_h(F: Format) → ℕ { Succ(max_mag(F)) * pow(2, Succ(F.span)) }
 fn down(F: Format, h: ℕ) → Finite(F) { finite_checked(F, false, m_of(F, h), e_of(F, h)).unwrap_or(max_finite(F)) }
 
 fn float_after(F: Format, k, b: ℕ) → Option<Finite(F)> {
-    match same(Succ(k), ftop(F)) {
+    match Nat::eq_bool(Succ(k), ftop(F)) {
         true => finite_checked(F, false, fhalf(F), Succ(b)),
         false => finite_checked(F, false, Succ(k), b),
     }
@@ -206,16 +206,16 @@ fn step_up(F: Format, d: Finite(F), o: Option<Finite(F)>) → Float(F) {
 }
 
 fn tie_cell(F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool) → Float(F) {
-    match even && same(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0) {
+    match even && Nat::eq_bool(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0) {
         true => FFin(d),
         false => step_up(F, d, o),
     }
 }
 
 fn mid_h(F: Format, d: Finite(F), o: Option<Finite(F)>, delta, midpoint: ℕ, st, even: Bool) → Float(F) {
-    match leb(Succ(delta), midpoint) {
+    match Nat::le_bool(Succ(delta), midpoint) {
         true => FFin(d),
-        false => match st || leb(Succ(midpoint), delta) {
+        false => match st || Nat::le_bool(Succ(midpoint), delta) {
             true => step_up(F, d, o),
             false => tie_cell(F, d, o, even),
         },
@@ -279,8 +279,8 @@ fn scale2(m, u, dn: ℕ) → ℕ { Nat::shr(m * Nat::pow_sq(2, u), dn) }
 
 fn scale2_lost_at(m, u, dn, n: ℕ) → Bool {
     match n {
-        0 => leb(1, m),
-        j + 1 => ! leb(m * Nat::pow_sq(2, u), Succ(j) * Nat::pow_sq(2, dn)),
+        0 => Nat::le_bool(1, m),
+        j + 1 => ! Nat::le_bool(m * Nat::pow_sq(2, u), Succ(j) * Nat::pow_sq(2, dn)),
     }
 }
 
@@ -327,7 +327,7 @@ fn dy_dn(F: Format, e: Int) → ℕ { (e - (qmin(F) - OfNat(1))).neg_part() }
 fn dy_h(F: Format, n: ℕ, e: Int) → ℕ { Nat::shr(n * pow(2, dy_up(F, e)), dy_dn(F, e)) }
 
 fn dy_st(F: Format, n: ℕ, e: Int) → Bool {
-    leb(Succ(dy_h(F, n, e) * pow(2, dy_dn(F, e))), n * pow(2, dy_up(F, e)))
+    Nat::le_bool(Succ(dy_h(F, n, e) * pow(2, dy_dn(F, e))), n * pow(2, dy_up(F, e)))
 }
 
 fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) {
@@ -342,7 +342,7 @@ fn rat_grid_div(F: Format, x: Rat) → Nat::DivMod { Nat::ldiv(x.num.nat_abs() *
 
 fn rat_h(F: Format, x: Rat) → ℕ { Nat::DivMod::quot(rat_grid_div(F, x)) }
 
-fn rat_st(F: Format, x: Rat) → Bool { leb(1, Nat::DivMod::rem(rat_grid_div(F, x))) }
+fn rat_st(F: Format, x: Rat) → Bool { Nat::le_bool(1, Nat::DivMod::rem(rat_grid_div(F, x))) }
 
 fn next_up_neg(F: Format, u: ℕ) → Option<Finite(F)> {
     match u {
@@ -680,12 +680,12 @@ theorem grid_bracket(
     lo: a <= b,
     hi: b < c,
     st: Bool,
-): leb(Succ(a), b) = st → Round::Approx(F, x, h, st) {
+): Nat::le_bool(Succ(a), b) = st → Round::Approx(F, x, h, st) {
     match st {
         false =>
-            λ (p: leb(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => drat(Dyadic::mk(OfNat(j), e)) ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+            λ (p: Nat::le_bool(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => drat(Dyadic::mk(OfNat(j), e)) ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
         true =>
-            λ (p: leb(Succ(a), b)) => ⟨by linarith(l, v, (dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): drat(Dyadic::mk(OfNat(a), e)) < drat(Dyadic::mk(OfNat(b), e)))), by linarith(v, r, (dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi): drat(Dyadic::mk(OfNat(b), e)) < drat(Dyadic::mk(OfNat(c), e))))⟩,
+            λ (p: Nat::le_bool(Succ(a), b)) => ⟨by linarith(l, v, (dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): drat(Dyadic::mk(OfNat(a), e)) < drat(Dyadic::mk(OfNat(b), e)))), by linarith(v, r, (dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi): drat(Dyadic::mk(OfNat(b), e)) < drat(Dyadic::mk(OfNat(c), e))))⟩,
     }
 }
 

@@ -59,7 +59,7 @@ namespace Native {
     // Answers of a comparison take lanes as wide as what was compared. Where two ways meet they are all in
     // lanes of this width, the least one that fills whole registers.
     fn answer_width(n: ℕ) → Width {
-        let fills := λ (w: Width) => same(registers_for(n, w) * lanes_in(w), n);
+        let fills := λ (w: Width) => Nat::eq_bool(registers_for(n, w) * lanes_in(w), n);
         way(fills(Width::w8), Width::w8, way(fills(Width::w16), Width::w16, way(fills(Width::w32), Width::w32, Width::w64)))
     }
 
@@ -95,7 +95,7 @@ namespace Native {
     fn most_words(ways: Ways) → ℕ {
         match ways {
             [] => 0,
-            [w, .._] with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest),
+            [w, .._] with (rest) => way(Nat::le_bool(Succ(rest), after_params(w)(0)), after_params(w)(0), rest),
         }
     }
 
@@ -106,9 +106,9 @@ namespace Native {
         }
     }
 
-    fn larger_of(a, b: ℕ) → ℕ { way(leb(Succ(b), a), a, b) }
+    fn larger_of(a, b: ℕ) → ℕ { way(Nat::le_bool(Succ(b), a), a, b) }
 
-    fn rax_too(ways: Ways) → Bool { way(many_ways(ways), false, leb(most_words(ways), 9)) }
+    fn rax_too(ways: Ways) → Bool { way(many_ways(ways), false, Nat::le_bool(most_words(ways), 9)) }
 
     // The registers for results. Register 0 has to be free for the number of the way, if
     // there is more than one, and for bringing words to slots.
@@ -142,13 +142,13 @@ namespace Native {
 
     // There are places for all that the routine takes and gives back.
     fn fits(v: Convention, f: Routine) → Bool {
-        way(leb(args_count(f), v.args.len()), leb(results_count(f), result_places(v, f.ways).len()), false)
+        way(Nat::le_bool(args_count(f), v.args.len()), Nat::le_bool(results_count(f), result_places(v, f.ways).len()), false)
     }
 
     // The same convention seen by the routine itself, with `n` slots of its own: the return
     // address is above these, and then come the words that the caller has in its first slots.
     // The return address is a word that has to be there at the end, as those in the kept registers.
-    fn seen_inside(n: ℕ, p: ℕ) → ℕ { way(leb(15, p), p + Succ(n), p) }
+    fn seen_inside(n: ℕ, p: ℕ) → ℕ { way(Nat::le_bool(15, p), p + Succ(n), p) }
 
     fn all_inside(n: ℕ, ps: List<ℕ>) → List<ℕ> {
         match ps {

@@ -195,7 +195,7 @@ namespace Elf {
                     let all :=
                         λ (b: Bool) (k: ℕ) => answer_places = Native::all_inside(n, regs(b) ++ Native::places_from(k)(15));
                     have few: Native::most_words([w]) <= 9 := one_way_fits(_, fits);
-                    have yes: leb(Native::most_words([w]), 9) := leb_true(_, _, few);
+                    have yes: Nat::le_bool(Native::most_words([w]), 9) := leb_true(_, _, few);
                     eq_subst_l(λ (b: Bool) => all(b, Native::most_words([w]) - regs(b).len()), yes, eq_subst_l(all(true), none_past(_, _, few), Refl()))
                 },
                 [v, ..more] =>

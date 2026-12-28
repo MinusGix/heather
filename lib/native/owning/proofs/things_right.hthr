@@ -2,7 +2,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::bitvec::core;
 import std::data::list::list;
 import native::owning::rules;

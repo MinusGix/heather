@@ -26,12 +26,12 @@ fn Int::Lt(a, b: Int) → Sort { Int::Le(a.succ(), b) }
 fn Int::eq_bool(a, b: Int) → Bool {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => same(m, n),
+            OfNat(n) => Nat::eq_bool(m, n),
             NegSucc(_) => false,
         },
         NegSucc(m) => match b {
             OfNat(_) => false,
-            NegSucc(n) => same(m, n),
+            NegSucc(n) => Nat::eq_bool(m, n),
         },
     }
 }
@@ -39,12 +39,12 @@ fn Int::eq_bool(a, b: Int) → Bool {
 fn Int::le_bool(a, b: Int) → Bool {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => leb(m, n),
+            OfNat(n) => Nat::le_bool(m, n),
             NegSucc(_) => false,
         },
         NegSucc(m) => match b {
             OfNat(_) => true,
-            NegSucc(n) => leb(n, m),
+            NegSucc(n) => Nat::le_bool(n, m),
         },
     }
 }
@@ -74,7 +74,7 @@ namespace Int {
     theorem eq_bool_reflects(a, b: Int): Reflects((a = b), eq_bool(a, b)) {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => reflects_iff(same(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
+                OfNat(n) => reflects_iff(Nat::eq_bool(m, n), same_reflects(m, n), cong_ofnat(m, n), of_nat_inj(m, n)),
                 NegSucc(k) =>
                     Reflects::no(λ (h: OfNat(m) = NegSucc(k)) => impossible_ft(map_eq(sign_tag, OfNat(m), NegSucc(k), h))),
             },
@@ -82,7 +82,7 @@ namespace Int {
                 OfNat(n) =>
                     Reflects::no(λ (h: NegSucc(m) = OfNat(n)) => impossible_ft(map_eq(sign_tag, NegSucc(m), OfNat(n), h))),
                 NegSucc(k) =>
-                    reflects_iff(same(m, k), same_reflects(m, k), cong_negsucc(m, k), map_eq(negative_index, NegSucc(m), NegSucc(k))),
+                    reflects_iff(Nat::eq_bool(m, k), same_reflects(m, k), cong_negsucc(m, k), map_eq(negative_index, NegSucc(m), NegSucc(k))),
             },
         }
     }
@@ -704,7 +704,7 @@ namespace Int {
 }
 
 theorem cancel_den(x, y: Int, k: ℕ): x * OfNat(Succ(k)) = y * OfNat(Succ(k)) → x = y {
-    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => impossible_ft(map_eq(λ n => same(n, 0), Succ(k), 0, Int::of_nat_inj(Succ(k), 0, z))), h)
+    λ h => Int::mul_cancel_r(x, y, OfNat(Succ(k)), λ z => impossible_ft(map_eq(λ n => Nat::eq_bool(n, 0), Succ(k), 0, Int::of_nat_inj(Succ(k), 0, z))), h)
 }
 
 // ## Extremum laws

@@ -121,11 +121,11 @@ namespace Native {
     }
 
     fn door_width(name: ℕ) → Width {
-        match leb(door_of(Width::w32), name) {
+        match Nat::le_bool(door_of(Width::w32), name) {
             true => Width::w32,
-            false => match leb(door_of(Width::w16), name) {
+            false => match Nat::le_bool(door_of(Width::w16), name) {
                 true => Width::w16,
-                false => match leb(door_of(Width::w8), name) {
+                false => match Nat::le_bool(door_of(Width::w8), name) {
                     true => Width::w8,
                     false => Width::w64,
                 },
@@ -244,7 +244,7 @@ namespace Native {
     // What `f` leads to, if it is called with the memory, a place there, and a number of words.
     // A routine with this name and these types is the entrance `e`.
     fn as_entrance(e: Entrance, name: ℕ, params: List<Ty>, ways: Ways) → Option<Entrance> {
-        match leb(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some()) {
+        match Nat::le_bool(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some()) {
             true => Some(e),
             false => None,
         }
@@ -278,12 +278,12 @@ namespace Native {
         h: as_entrance(e, name, params, ways) = Some(d),
     ): HasTypes(d, params, ways) {
         rw(as_entrance) in h;
-        match yes: (leb(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
+        match yes: (Nat::le_bool(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
             false => Option::none_ne_some(d, h, _),
             true => {
                 have two :=
-                    Bool::and_true_split(leb(2 ^ 64, name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
-                have head := Bool::and_true_split(leb(2 ^ 64, name), e.fine(), two.left);
+                    Bool::and_true_split(Nat::le_bool(2 ^ 64, name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
+                have head := Bool::and_true_split(Nat::le_bool(2 ^ 64, name), e.fine(), two.left);
                 have types :=
                     Bool::and_true_split(same_all(same_ty, e.params())(params).is_some(), same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), two.right);
                 rw(-Option::some_inj(_, _, h));
@@ -319,14 +319,14 @@ namespace Native {
     theorem entrance_name(
         e, d: Entrance, name: ℕ, params: List<Ty>, ways: Ways,
         h: as_entrance(e, name, params, ways) = Some(d),
-    ): leb(2 ^ 64, name) {
+    ): Nat::le_bool(2 ^ 64, name) {
         rw(as_entrance) in h;
-        match yes: (leb(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
+        match yes: (Nat::le_bool(2 ^ 64, name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
             false => Option::none_ne_some(d, h, _),
             true => {
                 have two :=
-                    Bool::and_true_split(leb(2 ^ 64, name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
-                Bool::and_true_split(leb(2 ^ 64, name), e.fine(), two.left).left
+                    Bool::and_true_split(Nat::le_bool(2 ^ 64, name) && e.fine(), same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), yes);
+                Bool::and_true_split(Nat::le_bool(2 ^ 64, name), e.fine(), two.left).left
             },
         }
     }
@@ -386,7 +386,7 @@ namespace Native {
     }
 
     // Only a routine with a large name opens another one.
-    fn is_door(f: Routine) → Bool { leb(2 ^ 64, f.name) }
+    fn is_door(f: Routine) → Bool { Nat::le_bool(2 ^ 64, f.name) }
 
     theorem opens_door(D: Does, f: Routine, v: Vals(f.params), x: Left(f.ways), h: Opens(D, f, v, x)): is_door(f) {
         opens_each(D, λ f _ _ => is_door(f), λ e name is_ _ _ _ => entrance_name(_, e, name, e.params(), ways_out(e.ways), is_), f)(v, x, h)

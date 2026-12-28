@@ -420,7 +420,7 @@ namespace Native::Wide {
 
     // ## All of them
 
-    theorem slot_pair(j, n: ℕ, h: leb(2 + j, n)): Succ(j) < n { le_of_leb(2 + j, n, h) }
+    theorem slot_pair(j, n: ℕ, h: Nat::le_bool(2 + j, n)): Succ(j) < n { le_of_leb(2 + j, n, h) }
 
     theorem wide_does(
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },

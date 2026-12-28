@@ -48,10 +48,10 @@ priv theorem put_case<A>(
     old: Invariant(p, m),
     ok: p(k, x),
     i: ℕ, b: Bool,
-): same(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
+): Nat::eq_bool(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
     match b {
-        false => λ (h: same(i, k) = false) => old(i),
-        true => λ (h: same(i, k)) => { rw(same_sound(i, k, h)); ok },
+        false => λ (h: Nat::eq_bool(i, k) = false) => old(i),
+        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(i, k, h)); ok },
     }
 }
 
@@ -60,5 +60,5 @@ theorem put_ok<A>(
     old: Invariant(p, m),
     ok: p(k, x),
 ): Invariant(p, put(m, k, x)) {
-    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, Nat::eq_bool(i, k), Refl())
 }

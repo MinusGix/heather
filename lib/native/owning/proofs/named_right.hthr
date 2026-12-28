@@ -5,7 +5,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -568,7 +568,7 @@ namespace Places::Short {
     theorem same_parted(n: ℕ → ℕ, c: Call, b: List<ℕ × ℕ>, f: Facts):
         parted(f, with_names(n, c, b)) = parted(renamed(n, f), c)
     {
-        every_at(_, _, same_count(n, c, b), λ i => every_at(_, _, same_count(n, c, b), λ j => cong_fn(same(i, j).or(), arg_each(n, false, λ a => from_arg(arg(each(n, c.lent), j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b)))), c.lent, i).trans(arg_same(arg(c.lent, i), false, _, _, λ a => arg_each(n, false, λ b => is_apart(f.know(Name::reg(n(a)), Name::reg(b))), c.lent, j))))))
+        every_at(_, _, same_count(n, c, b), λ i => every_at(_, _, same_count(n, c, b), λ j => cong_fn(Nat::eq_bool(i, j).or(), arg_each(n, false, λ a => from_arg(arg(each(n, c.lent), j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b)))), c.lent, i).trans(arg_same(arg(c.lent, i), false, _, _, λ a => arg_each(n, false, λ b => is_apart(f.know(Name::reg(n(a)), Name::reg(b))), c.lent, j))))))
     }
 
     theorem same_still(

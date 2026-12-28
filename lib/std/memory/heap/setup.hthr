@@ -280,7 +280,7 @@ struct Freed(count: u64, s: Pages(count), n: ℕ) {
     used: ∀ x < 512 * count.to_nat(), s.used(x) = false,
     starts: ∀ c, j: ℕ, c < 17 → j < 512 → s.starts(c, j) = begins(c, j),
     sets: ∀ c, p: ℕ, c < 17 → p < 64 * rows(count).to_nat() → s.in_set(c + 1, p) = false,
-    before: ∀ p < n, p < count.to_nat() → s.in_set(0, p) = leb(table_size(count.to_nat()), 512 * p),
+    before: ∀ p < n, p < count.to_nat() → s.in_set(0, p) = Nat::le_bool(table_size(count.to_nat()), 512 * p),
     after: ∀ p: ℕ, n <= p → p < 64 * rows(count).to_nat() → s.in_set(0, p) = false,
     above: Topped(count, s),
 }
@@ -304,14 +304,16 @@ theorem page_start(
     by omega
 }
 
-theorem same_leb({ a, b, c, d: ℕ }, left: a = c, right: b = d): leb(a, b) = leb(c, d) { by rw(left, right) }
+theorem same_leb({ a, b, c, d: ℕ }, left: a = c, right: b = d): Nat::le_bool(a, b) = Nat::le_bool(c, d) {
+    by rw(left, right)
+}
 
 namespace Pages({ count: u64 }) {
     theorem free_step(
         s: Pages(count), p: u64, on: Bool, { zero: (0: u64).to_nat() < 18 }, { k: p < count },
         low: p < count,
         f: Freed(count, s, p.to_nat()),
-        is: on = leb(table_size(count.to_nat()), 512 * p.to_nat()),
+        is: on = Nat::le_bool(table_size(count.to_nat()), 512 * p.to_nat()),
     ): Freed(count, Pages::put_page(s, 0, p, on, zero, k), Succ(p.to_nat())) {
         Freed {
             used: λ x small => s.put_page_used(0, p, on, zero, k)(x, small).trans(f.used(x, small)),
@@ -333,7 +335,7 @@ theorem page_before(n, p: ℕ, less: 512 * p < n): p < (n + 511) / 512 { by omeg
 
 theorem page_behind(n, p: ℕ, more: n <= 512 * p): (n + 511) / 512 <= p { by omega }
 
-theorem page_after(count, p: ℕ): leb(table_size(count), 512 * p) = leb(table_pages(count), p) {
+theorem page_after(count, p: ℕ): Nat::le_bool(table_size(count), 512 * p) = Nat::le_bool(table_pages(count), p) {
     if before: 512 * p < table_size(count) {
         leb_false(_, _, before).trans(leb_false(_, _, page_before(_, p, before)).symm)
     } else {

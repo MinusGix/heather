@@ -72,7 +72,7 @@ namespace Native {
 
     theorem program_with_self(p: Program, r: Routine, c: Body(r)): Program::with (p, r, c)(r) = Some(c) {
         rw(Program::with);
-        have name_eq: same(r.name, r.name) = true := same_self(r.name);
+        have name_eq: Nat::eq_bool(r.name, r.name) = true := same_self(r.name);
         have params_eq: same_all(same_ty, r.params)(r.params) = Some(Refl()) :=
             same_all_self(same_ty, same_ty_self, r.params);
         have ways_eq: same_all(same_all(same_ty), r.ways)(r.ways) = Some(Refl()) :=
@@ -138,7 +138,7 @@ namespace Native {
         f: Routine,
     ): P(f, Program::with (p, r, c)(f), p(f)) {
         rw(Program::with);
-        match same_name: same(r.name, f.name) {
+        match same_name: Nat::eq_bool(r.name, f.name) {
             false => same_case(f),
             true => {
                 have eq_name: r.name = f.name := same_sound(_, _, same_name);
@@ -170,7 +170,7 @@ namespace Native {
         Program::with (Program::with (p, r, c1), r, c0)(f) = Program::with (p, r, c0)(f)
     {
         rw(Program::with);
-        match same(r.name, f.name) {
+        match Nat::eq_bool(r.name, f.name) {
             false => Refl(),
             true => match same_all(same_ty, r.params)(f.params) {
                 None => Refl(),

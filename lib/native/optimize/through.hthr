@@ -127,7 +127,7 @@ namespace Native::Optimize::Report {
 
     // A processor does cheap operations beside others. What they promise didn't show on the clock
     // (bench/results/gains.md), so it isn't promised until a model of the processor says better.
-    fn worth(gain: ℕ) → ℕ { one_of(leb(5, gain), gain, 0) }
+    fn worth(gain: ℕ) → ℕ { one_of(Nat::le_bool(5, gain), gain, 0) }
 
     fn hint(kind: Kind, gain: ℕ, what, says: Text) → Hint() {
         Hint::mk(kind, [], gain, what, says, [], [], false, None, None)
@@ -156,7 +156,7 @@ namespace Native::Optimize::Report {
 
     // Nobody knows how many rounds a loop makes, so a deeper loop comes first, whatever is saved.
     fn at_most(a, b: Hint) → Bool {
-        one_of(same(loops_deep(a), loops_deep(b)), leb(a.gain, b.gain), leb(loops_deep(a), loops_deep(b)))
+        one_of(Nat::eq_bool(loops_deep(a), loops_deep(b)), Nat::le_bool(a.gain, b.gain), Nat::le_bool(loops_deep(a), loops_deep(b)))
     }
 
     fn put(x: Hint, hs: List<Hint>) → List<Hint> {
@@ -199,14 +199,14 @@ namespace Native::Optimize::Report {
         match loops {
             0 => hs,
             k + 1 =>
-                one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, hs.map(λ (h: Hint) => h with { ends = Some(k) })),
+                one_of(Nat::eq_bool(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, hs.map(λ (h: Hint) => h with { ends = Some(k) })),
         }
     }
 
     fn is_end(k: ℕ, h: Hint) → Bool {
         match h.ends {
             None => false,
-            Some(n) => is_test(h).and(h.data.not()).and(same(k, n)),
+            Some(n) => is_test(h).and(h.data.not()).and(Nat::eq_bool(k, n)),
         }
     }
 
@@ -223,13 +223,13 @@ namespace Native::Optimize::Report {
 
     // What a proof can't change goes: a test about data, and one that runs once.
     fn worth_a_proof(hs: List<Hint>) → List<Hint> {
-        those(hs, λ h => is_test(h).and(h.data.or(same(loops_deep(h), 0))).not())
+        those(hs, λ h => is_test(h).and(h.data.or(Nat::eq_bool(loops_deep(h), 0))).not())
     }
 
     fn same_place(a: Asked, h: Hint) → Bool {
         match h.asked {
             None => false,
-            Some(b) => same(a.path, b.path).and(same(a.place, b.place)),
+            Some(b) => Nat::eq_bool(a.path, b.path).and(Nat::eq_bool(a.place, b.place)),
         }
     }
 
@@ -297,7 +297,7 @@ namespace Native::Optimize::Report {
         match h.gain {
             0 => sentence(h),
             n + 1 =>
-                joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))]),
+                joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(Nat::le_bool(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))]),
         }
     }
 

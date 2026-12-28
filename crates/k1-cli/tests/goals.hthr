@@ -1126,77 +1126,104 @@ theorem boxed_if_multi(j, s, n: ℕ):
 
 // # `omega` reflects `Decide` bits in hypotheses and goals
 
-theorem omega_leb_hyp(a, b: ℕ, h: leb(a, b) = true): a <= b { by omega }
+theorem omega_leb_hyp(a, b: ℕ, h: Nat::le_bool(a, b) = true): a <= b { by omega }
 
-theorem omega_leb_false_hyp(a, b: ℕ, h: leb(a, b) = false): b < a { by omega }
+theorem omega_leb_false_hyp(a, b: ℕ, h: Nat::le_bool(a, b) = false): b < a { by omega }
 
-theorem omega_same_hyp(a, b: ℕ, h: same(a, b) = true): a = b { by omega }
+theorem omega_same_hyp(a, b: ℕ, h: Nat::eq_bool(a, b) = true): a = b { by omega }
 
-theorem omega_same_false_hyp(a, b: ℕ, h: same(a, b) = false): a != b { by omega }
+theorem omega_same_false_hyp(a, b: ℕ, h: Nat::eq_bool(a, b) = false): a != b { by omega }
 
-theorem omega_leb_goal(a, b: ℕ, h: a <= b): leb(a, b) = true { by omega }
+theorem omega_leb_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) = true { by omega }
 
-theorem omega_leb_false_goal(a, b: ℕ, h: b < a): leb(a, b) = false { by omega }
+theorem omega_leb_false_goal(a, b: ℕ, h: b < a): Nat::le_bool(a, b) = false { by omega }
 
-theorem omega_same_goal(a, b: ℕ, h: a = b): same(a, b) = true { by omega }
+theorem omega_same_goal(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) = true { by omega }
 
-theorem omega_same_false_goal(a, b: ℕ, h: a != b): same(a, b) = false { by omega }
+theorem omega_same_false_goal(a, b: ℕ, h: a != b): Nat::eq_bool(a, b) = false { by omega }
 
-theorem omega_bare_bit_hyp(a, b: ℕ, h: leb(a, b)): a <= b { by omega }
+theorem omega_bare_bit_hyp(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { by omega }
 
-theorem omega_bare_bit_goal(a, b: ℕ, h: a <= b): leb(a, b) { by omega }
+theorem omega_bare_bit_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) { by omega }
 
-theorem omega_is_true_hyp(a, b: ℕ, h: Bool::IsTrue(leb(a, b))): a <= b { by omega }
+theorem omega_is_true_hyp(a, b: ℕ, h: Bool::IsTrue(Nat::le_bool(a, b))): a <= b { by omega }
 
-theorem omega_is_true_goal(a, b: ℕ, h: a <= b): Bool::IsTrue(leb(a, b)) { by omega }
+theorem omega_is_true_goal(a, b: ℕ, h: a <= b): Bool::IsTrue(Nat::le_bool(a, b)) { by omega }
 
-theorem omega_not_is_true_hyp(a, b: ℕ, h: ¬Bool::IsTrue(leb(a, b))): b < a { by omega }
+theorem omega_not_is_true_hyp(a, b: ℕ, h: ¬Bool::IsTrue(Nat::le_bool(a, b))): b < a { by omega }
 
-theorem omega_not_is_true_goal(a, b: ℕ, h: b < a): ¬Bool::IsTrue(leb(a, b)) { by omega }
+theorem omega_not_is_true_goal(a, b: ℕ, h: b < a): ¬Bool::IsTrue(Nat::le_bool(a, b)) { by omega }
 
-theorem omega_flipped_hyp(a, b: ℕ, h: true = leb(a, b)): a <= b { by omega }
+theorem omega_flipped_hyp(a, b: ℕ, h: true = Nat::le_bool(a, b)): a <= b { by omega }
 
-theorem omega_flipped_goal(a, b: ℕ, h: b < a): false = leb(a, b) { by omega }
+theorem omega_flipped_goal(a, b: ℕ, h: b < a): false = Nat::le_bool(a, b) { by omega }
 
-theorem omega_ne_bool_hyp(a, b: ℕ, h: leb(a, b) != false): a <= b { by omega }
+theorem omega_ne_bool_hyp(a, b: ℕ, h: Nat::le_bool(a, b) != false): a <= b { by omega }
 
-theorem omega_ne_bool_goal(a, b: ℕ, h: a <= b): leb(a, b) != false { by omega }
+theorem omega_ne_bool_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) != false { by omega }
 
-theorem omega_flipped_ne_in_or(a, b: ℕ, h: a = 0 ∨ true != leb(a, b), k: a != 0): b < a { by omega }
+theorem omega_flipped_ne_in_or(a, b: ℕ, h: a = 0 ∨ true != Nat::le_bool(a, b), k: a != 0): b < a { by omega }
 
-theorem omega_flipped_ne_false_in_or(a, b: ℕ, h: a = 0 ∨ false != leb(a, b), k: a != 0): a <= b { by omega }
+theorem omega_flipped_ne_false_in_or(a, b: ℕ, h: a = 0 ∨ false != Nat::le_bool(a, b), k: a != 0): a <= b { by omega }
 
-theorem omega_bool_not(a, b: ℕ, h: Bool::not(leb(a, b)) = true): Bool::not(leb(b, a)) = false { by omega }
+theorem omega_bool_not(a, b: ℕ, h: Bool::not(Nat::le_bool(a, b)) = true): Bool::not(Nat::le_bool(b, a)) = false {
+    by omega
+}
 
-theorem omega_bool_and_hyp(a, b, c: ℕ, h: Bool::and(leb(a, b), leb(b, c)) = true): a <= c { by omega }
+theorem omega_bool_and_hyp(a, b, c: ℕ, h: Bool::and(Nat::le_bool(a, b), Nat::le_bool(b, c)) = true): a <= c { by omega }
 
-theorem omega_bool_and_false_hyp(a, b, c: ℕ, h: Bool::and(leb(a, b), leb(b, c)) = false, k: a <= b): c < b { by omega }
+theorem omega_bool_and_false_hyp(
+    a, b, c: ℕ,
+    h: Bool::and(Nat::le_bool(a, b), Nat::le_bool(b, c)) = false,
+    k: a <= b,
+): c < b {
+    by omega
+}
 
-theorem omega_bool_and_goal(a, b, c: ℕ, h: a <= b, k: b <= c): Bool::and(leb(a, b), leb(a, c)) = true { by omega }
+theorem omega_bool_and_goal(a, b, c: ℕ, h: a <= b, k: b <= c):
+    Bool::and(Nat::le_bool(a, b), Nat::le_bool(a, c)) = true
+{
+    by omega
+}
 
-theorem omega_bool_and_taut(x: ℕ): Bool::and(leb(x, 0), leb(1, x)) = false { by omega }
+theorem omega_bool_and_taut(x: ℕ): Bool::and(Nat::le_bool(x, 0), Nat::le_bool(1, x)) = false { by omega }
 
-theorem omega_bool_and_opaque(a, b: ℕ, flag: Bool, h: b < a): Bool::and(leb(a, b), flag) = false { by omega }
+theorem omega_bool_and_opaque(a, b: ℕ, flag: Bool, h: b < a): Bool::and(Nat::le_bool(a, b), flag) = false { by omega }
 
-theorem omega_bool_or_hyp(a, b, c: ℕ, h: Bool::or(leb(a, b), same(a, c)) = true, k: b < a): a = c { by omega }
+theorem omega_bool_or_hyp(a, b, c: ℕ, h: Bool::or(Nat::le_bool(a, b), Nat::eq_bool(a, c)) = true, k: b < a): a = c {
+    by omega
+}
 
-theorem omega_bool_or_false_goal(a, b, c, d: ℕ, h: b < a, k: d < c): Bool::or(leb(a, b), leb(c, d)) = false { by omega }
+theorem omega_bool_or_false_goal(a, b, c, d: ℕ, h: b < a, k: d < c):
+    Bool::or(Nat::le_bool(a, b), Nat::le_bool(c, d)) = false
+{
+    by omega
+}
 
-theorem omega_bool_or_taut(x, y: ℕ): Bool::or(leb(x, y), leb(y, x)) = true { by omega }
+theorem omega_bool_or_taut(x, y: ℕ): Bool::or(Nat::le_bool(x, y), Nat::le_bool(y, x)) = true { by omega }
 
-theorem omega_bool_or_opaque(a, b: ℕ, flag: Bool, h: a <= b): Bool::or(leb(a, b), flag) = true { by omega }
+theorem omega_bool_or_opaque(a, b: ℕ, flag: Bool, h: a <= b): Bool::or(Nat::le_bool(a, b), flag) = true { by omega }
 
-theorem omega_also_hyp(a, b, c: ℕ, h: Condition::also(leb(a, b), λ _ => leb(b, c)) = true): a <= c { by omega }
+theorem omega_also_hyp(a, b, c: ℕ, h: Condition::also(Nat::le_bool(a, b), λ _ => Nat::le_bool(b, c)) = true): a <= c {
+    by omega
+}
 
-theorem omega_also_goal(a, b: ℕ, h: a < b): Condition::also(leb(a, b), λ _ => leb(a + 1, b)) = true { by omega }
+theorem omega_also_goal(a, b: ℕ, h: a < b): Condition::also(Nat::le_bool(a, b), λ _ => Nat::le_bool(a + 1, b)) = true {
+    by omega
+}
 
-theorem omega_also_false_goal(x: ℕ): Condition::also(leb(x, 0), λ _ => leb(1, x)) = false { by omega }
+theorem omega_also_false_goal(x: ℕ): Condition::also(Nat::le_bool(x, 0), λ _ => Nat::le_bool(1, x)) = false { by omega }
 
-theorem omega_unless_hyp(a, b, c, d: ℕ, h: Condition::unless(leb(a, b), λ _ => leb(c, d)) = false): b < a ∧ d < c { by omega }
+theorem omega_unless_hyp(
+    a, b, c, d: ℕ,
+    h: Condition::unless(Nat::le_bool(a, b), λ _ => Nat::le_bool(c, d)) = false,
+): b < a ∧ d < c {
+    by omega
+}
 
-theorem omega_unless_goal(x, y: ℕ): Condition::unless(leb(x, y), λ _ => leb(y, x)) = true { by omega }
+theorem omega_unless_goal(x, y: ℕ): Condition::unless(Nat::le_bool(x, y), λ _ => Nat::le_bool(y, x)) = true { by omega }
 
-fn below_bit(x, n: ℕ) → Bool { leb(x + 1, n) }
+fn below_bit(x, n: ℕ) → Bool { Nat::le_bool(x + 1, n) }
 
 inst fn below_bit_dec({ x, n: ℕ }) → Decide<x < n> {
     Decide::mk(
@@ -1214,4 +1241,3 @@ theorem omega_custom_decide(x, n: ℕ, h: below_bit(x, n) = true): below_bit(x, 
 theorem omega_custom_decide_false(x, n: ℕ, h: below_bit(x, n) = false): n <= x { by omega }
 
 theorem omega_deceq_bit(a, b: ℕ, h: Nat::dec_eq().eq_bit(a, b) = true): Nat::dec_eq().eq_bit(b, a) = true { by omega }
-

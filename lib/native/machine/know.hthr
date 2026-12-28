@@ -44,7 +44,7 @@ namespace Native {
     fn has(hs: Know, p: ℕ, a: Arg) → Bool {
         match hs {
             [] => false,
-            [h, .._] with (rest) => and_then(same(h.fst, p), same_arg(h.snd, a)) || rest,
+            [h, .._] with (rest) => and_then(Nat::eq_bool(h.fst, p), same_arg(h.snd, a)) || rest,
         }
     }
 
@@ -129,7 +129,7 @@ namespace Native {
     fn renewed(hs: Know, d, p: ℕ) → Know {
         match hs {
             [] => [],
-            [h, .._] with (rest) => way(same(p, h.fst) || owns(h.snd, d), rest, [h, ..rest]),
+            [h, .._] with (rest) => way(Nat::eq_bool(p, h.fst) || owns(h.snd, d), rest, [h, ..rest]),
         }
     }
 
@@ -173,7 +173,7 @@ namespace Native {
     fn dropped(hs: Know, p: ℕ) → Know {
         match hs {
             [] => [],
-            [h, .._] with (rest) => way(same(p, h.fst), rest, [h, ..rest]),
+            [h, .._] with (rest) => way(Nat::eq_bool(p, h.fst), rest, [h, ..rest]),
         }
     }
 
@@ -184,7 +184,7 @@ namespace Native {
         match hs {
             [] => (),
             [h, ..hs] =>
-                way_known(same(p, h.fst), h, _, w, _, dropped_known(hs, p, x, w, s, k.snd), λ no => put_other(s.at, p, h.fst, x, ne_of_same(p, h.fst, no)).trans(k.fst)),
+                way_known(Nat::eq_bool(p, h.fst), h, _, w, _, dropped_known(hs, p, x, w, s, k.snd), λ no => put_other(s.at, p, h.fst, x, ne_of_same(p, h.fst, no)).trans(k.fst)),
         }
     }
 
@@ -200,7 +200,7 @@ namespace Native {
     }
 
     // The place of a vector register.
-    fn is_xmm(p: ℕ) → Bool { and_then(leb(first_wide, p), same(wide_place(xmm_at(p)), p)) }
+    fn is_xmm(p: ℕ) → Bool { and_then(Nat::le_bool(first_wide, p), Nat::eq_bool(wide_place(xmm_at(p)), p)) }
 
     theorem xmm_right(p: ℕ, h: is_xmm(p)): wide_place(xmm_at(p)) = p { same_sound(_, _, both_true(_, _, h).snd) }
 
@@ -237,7 +237,7 @@ namespace Native {
             },
             [h, .._] with (rest) => {
                 let more := way(owns(a, h.fst), [(p, h.snd), ..rest], rest);
-                way(same(p, h.fst), more, [h, ..more])
+                way(Nat::eq_bool(p, h.fst), more, [h, ..more])
             },
         }
     }
@@ -259,7 +259,7 @@ namespace Native {
                         λ q => (put_same(s.at, p, arg_value(s, a)).trans(map_eq(λ (a: Arg) => arg_value(s, a), _, _, owns_right(a, h.fst, q)).trans(k.fst)), rest),
                     false => λ _ => rest,
                 };
-                way_known(same(p, h.fst), h, _, w, t, more(_, Refl()), λ no => put_other(s.at, p, h.fst, _, ne_of_same(p, h.fst, no)).trans(k.fst))
+                way_known(Nat::eq_bool(p, h.fst), h, _, w, t, more(_, Refl()), λ no => put_other(s.at, p, h.fst, _, ne_of_same(p, h.fst, no)).trans(k.fst))
             },
         }
     }
@@ -303,17 +303,17 @@ namespace Native {
 
     // From or to a vector register. A copy to a register for words takes the low half, and any other
     // one takes both halves.
-    fn vec_copies(p: ℕ, a: Arg) → Bool { leb(first_wide, p) || leb(first_wide, place_of(a)) }
+    fn vec_copies(p: ℕ, a: Arg) → Bool { Nat::le_bool(first_wide, p) || Nat::le_bool(first_wide, place_of(a)) }
 
     fn both_copied(hs: Know, p, q: ℕ) → Know { copied(copied(hs, p, Arg::at_(q)), Succ(p), Arg::at_(Succ(q))) }
 
     // The slot at the place `p`.
     fn slot_of(p: ℕ) → ℕ { p - 15 }
 
-    fn is_slot(p: ℕ) → Bool { same(15 + slot_of(p), p) }
+    fn is_slot(p: ℕ) → Bool { Nat::eq_bool(15 + slot_of(p), p) }
 
     fn vec_copy(p, q: ℕ, hs: Know) → Made {
-        let apart := same(p, Succ(q)).not();
+        let apart := Nat::eq_bool(p, Succ(q)).not();
         way(is_reg(p), Made::mk(is_xmm(q), [Ins::wide(Wide::wide_to(p, xmm_at(q)))], copied(hs, p, Arg::at_(q))), way(is_xmm(p), way(is_xmm(q), Made::mk(apart, [Ins::wide(Wide::wide_copy(xmm_at(p), xmm_at(q)))], both_copied(hs, p, q)), Made::mk(and_then(apart, is_slot(q)), [Ins::wide(Wide::wide_back(xmm_at(p), slot_of(q)))], both_copied(hs, p, q))), Made::mk(and_then(apart, and_then(is_slot(p), is_xmm(q))), [Ins::wide(Wide::wide_save(slot_of(p), xmm_at(q)))], both_copied(hs, p, q))))
     }
 
@@ -358,7 +358,7 @@ namespace Native {
     theorem both_copied_known(
         hs: Know, p, q: ℕ, w, s: Mach,
         k: Known(hs, w, s),
-        h: same(p, Succ(q)).not() = true,
+        h: Nat::eq_bool(p, Succ(q)).not() = true,
     ): Known(both_copied(hs, p, q), w, put_both(s, p, both_at(s.at, q))) {
         eq_subst_l(λ (t: Mach) => Known(both_copied(hs, p, q), w, t), both_then(s, p, q, ne_of_same(_, _, was_no(_, h))), copied_known(_, Succ(p), Arg::at_(Succ(q)), w, _, copied_known(hs, p, Arg::at_(q), w, s, k)))
     }
@@ -366,7 +366,7 @@ namespace Native {
     // With both halves in `p`, whatever instruction did it.
     theorem both_follow(
         { own: Rights }, f: Frame(own), p, q: ℕ, i: Wide, hs: Know, w, s: Mach,
-        apart: same(p, Succ(q)).not() = true,
+        apart: Nat::eq_bool(p, Succ(q)).not() = true,
         can: WideMem(f, i, s),
         does: wide_after(i, s) = put_both(s, p, both_at(s.at, q)),
         k: Known(hs, w, s),
@@ -383,7 +383,7 @@ namespace Native {
         k: Known(hs, w, s),
         mem: s.mem = w.mem,
     ): Follows_(f, vec_copy(p, q, hs), w, s) {
-        let apart := same(p, Succ(q)).not();
+        let apart := Nat::eq_bool(p, Succ(q)).not();
         let there :=
             λ (b, c, d: Bool) => way(b, Made::mk(is_xmm(q), [Ins::wide(Wide::wide_to(p, xmm_at(q)))], copied(hs, p, Arg::at_(q))), way(c, way(d, Made::mk(apart, [Ins::wide(Wide::wide_copy(xmm_at(p), xmm_at(q)))], both_copied(hs, p, q)), Made::mk(and_then(apart, is_slot(q)), [Ins::wide(Wide::wide_back(xmm_at(p), slot_of(q)))], both_copied(hs, p, q))), Made::mk(and_then(apart, and_then(is_slot(p), is_xmm(q))), [Ins::wide(Wide::wide_save(slot_of(p), xmm_at(q)))], both_copied(hs, p, q))));
         have on: ((b, c, d: Bool) → is_xmm(p) = c → is_xmm(q) = d → there(b, c, d).ok → Follows_(f, there(b, c, d), w, s)) := λ b c d => match b {

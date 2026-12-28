@@ -1494,7 +1494,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
+            Pair::swap(Pair::mk(default_selected(), Cons(Nat::eq_bool(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) { Refl() }")
 }

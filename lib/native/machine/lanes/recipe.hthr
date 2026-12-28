@@ -133,7 +133,7 @@ namespace Native::Spread {
 
     fn shift_there(k: Shift, w: Width) → Bool {
         match k {
-            signed_right => leb(bits(w), 32),
+            signed_right => Nat::le_bool(bits(w), 32),
             rotate_right => false,
             _ => true,
         }
@@ -141,7 +141,7 @@ namespace Native::Spread {
 
     fn shift_recipe(k: Shift, c: ℕ, w: Width) → Option<List<Step>> {
         way(
-            and_then(shift_there(k, w), leb(Succ(c), bits(w))),
+            and_then(shift_there(k, w), Nat::le_bool(Succ(c), bits(w))),
             Some(match w {
                 w8 => shift_bytes(k, c),
                 w16 => [shift_by(k, Size16Up::b16, c, Input::given(0))],
@@ -204,8 +204,8 @@ namespace Native::Spread {
     // earlier step made.
     fn input_ok(takes, i: ℕ, x: Input) → Bool {
         match x {
-            given(j) => leb(Succ(j), takes),
-            from_step(j) => leb(Succ(j), i),
+            given(j) => Nat::le_bool(Succ(j), takes),
+            from_step(j) => Nat::le_bool(Succ(j), i),
         }
     }
 

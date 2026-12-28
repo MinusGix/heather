@@ -640,18 +640,18 @@ theorem Eft::canonical_ok(
     F: Format, m, b: ℕ,
     mt: Succ(m) <= ftop(F),
     bs: b <= F.span,
-    lo: Bool::IsTrue(same(b, 0) || leb(fhalf(F), m)),
+    lo: Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)),
     cut: F.span <= b → Succ(m + F.cut) <= ftop(F),
 ): Bool::IsTrue(canonical(F, m, b)) {
-    let low := same(b, 0) || leb(fhalf(F), m);
-    let high := leb(m, max_mag(F)) || leb(Succ(b), F.span);
+    let low := Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m);
+    let high := Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span);
     let h: (Bool::IsTrue(high)) := match lt_or_ge(b, F.span) {
         Inl(p) =>
-            for_r(leb(m, max_mag(F)), leb(Succ(b), F.span), Bool::is_true_of_eq(leb(Succ(b), F.span), leb_true(Succ(b), F.span, p))),
+            for_r(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(Succ(b), F.span), leb_true(Succ(b), F.span, p))),
         Inr(p) =>
-            for_l(leb(m, max_mag(F)), leb(Succ(b), F.span), Bool::is_true_of_eq(leb(m, max_mag(F)), leb_true(m, max_mag(F), Eft::cut_bound(m, F.cut, ftop(F), cut(p))))),
+            for_l(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(m, max_mag(F)), leb_true(m, max_mag(F), Eft::cut_bound(m, F.cut, ftop(F), cut(p))))),
     };
-    fand(leb(Succ(m), ftop(F)), leb(b, F.span) && (low && high), Bool::is_true_of_eq(leb(Succ(m), ftop(F)), leb_true(Succ(m), ftop(F), mt)), fand(leb(b, F.span), low && high, Bool::is_true_of_eq(leb(b, F.span), leb_true(b, F.span, bs)), fand(low, high, lo, h)))
+    fand(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && (low && high), Bool::is_true_of_eq(Nat::le_bool(Succ(m), ftop(F)), leb_true(Succ(m), ftop(F), mt)), fand(Nat::le_bool(b, F.span), low && high, Bool::is_true_of_eq(Nat::le_bool(b, F.span), leb_true(b, F.span, bs)), fand(low, high, lo, h)))
 }
 
 fn HRep(F: Format, z: Int) → Sort { ∃ f: Finite(F), Finite::half_grid(F, f) = z }
@@ -682,7 +682,7 @@ theorem Eft::normalize(F: Format, b: ℕ):
         0 => λ m mt bs cut => Eft::at(F, m, 0, Eft::canonical_ok(F, m, 0, mt, bs, Triv, cut)),
         k + 1 with (ih) => λ m mt bs cut => match lt_or_ge(m, fhalf(F)) {
             Inr(normal) =>
-                Eft::at(F, m, Succ(k), Eft::canonical_ok(F, m, Succ(k), mt, bs, for_r(same(Succ(k), 0), leb(fhalf(F), m), Bool::is_true_of_eq(leb(fhalf(F), m), leb_true(fhalf(F), m, normal))), cut)),
+                Eft::at(F, m, Succ(k), Eft::canonical_ok(F, m, Succ(k), mt, bs, for_r(Nat::eq_bool(Succ(k), 0), Nat::le_bool(fhalf(F), m), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), m), leb_true(fhalf(F), m, normal))), cut)),
             Inl(small) => {
                 let p := pow(2, Succ(k));
                 let e := mul_swap(m, 2, p).trans(mul_assoc(m, p, 2));

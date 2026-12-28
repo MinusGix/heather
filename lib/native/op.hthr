@@ -283,7 +283,7 @@ namespace Native {
     // A larger one takes a register, like a word that is computed.
     fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
         match w {
-            w64 => leb(Succ(v.to_nat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.to_nat()),
+            w64 => Nat::le_bool(Succ(v.to_nat()), 0x8000_0000) || Nat::le_bool(0xffff_ffff_8000_0000, v.to_nat()),
             _ => true,
         }
     }

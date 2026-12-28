@@ -127,7 +127,7 @@ namespace Native {
     // There are places for all arguments and results, and `rax` is free for saying which
     // way the routine returned.
     fn has_places(v: Convention, params: List<Ty>, ways: Ways) → Bool {
-        and_then(leb(after_params(params)(0), v.args.len()), and_then(leb(most_words(ways), v.results.len()), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true))))
+        and_then(Nat::le_bool(after_params(params)(0), v.args.len()), and_then(Nat::le_bool(most_words(ways), v.results.len()), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true))))
     }
 
     // How many words there are, with those of the results.
@@ -191,7 +191,7 @@ namespace Native {
     // ## Bytes
 
     fn stack_by(o: AluOp, n: ℕ) → List<Instr> {
-        way(same(n, 0), [], [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))])
+        way(Nat::eq_bool(n, 0), [], [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))])
     }
 
     // The end of the routine for each way to return.

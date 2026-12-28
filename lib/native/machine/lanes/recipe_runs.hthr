@@ -33,7 +33,7 @@ namespace Native::Spread {
         match ts {
             [] => λ _ old => old,
             [t, .._] with (rest) =>
-                λ i old => rest(Succ(i))(λ j => way(same(j, i), does(t, input_value(u, old)), old(j))),
+                λ i old => rest(Succ(i))(λ j => way(Nat::eq_bool(j, i), does(t, input_value(u, old)), old(j))),
         }
     }
 
@@ -160,17 +160,18 @@ namespace Native::Spread {
                 have made: Made(own, f, base, first, step_base(d, count, Succ(i)), s) :=
                     eq_subst_r(λ (m: ℕ) => Made(own, f, base, first, m, s), base_next(d, count, i), code_made(f, make, base, count, looks, s, λ q less s _ => step_can(f, have_, takes, d, count, i, t, now.fst, q, _, s)));
                 let e := made.before;
-                let old1 := λ (q: ℕ) (j: ℕ) => way(same(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
+                let old1 :=
+                    λ (q: ℕ) (j: ℕ) => way(Nat::eq_bool(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
                 have next: Cooking(have_, takes, d, count, Succ(i), u, old1, s1) := Cooking::mk(
                     λ q less j there => same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)).trans(h.given_(q, less, j, there)),
-                    λ q less j under => match e_: same(j, i) {
+                    λ q less j under => match e_: Nat::eq_bool(j, i) {
                         true => {
                             have here: j = i := same_sound(j, i, e_);
                             eq_subst_l(λ (j: ℕ) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, made_at(r, q, less).trans(step_gives(h, t, now.fst, q, less)))
                         },
                         false => {
                             have other: j = i → Empty :=
-                                λ p => impossible_tf(cong_fn(λ (k: ℕ) => same(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
+                                λ p => impossible_tf(cong_fn(λ (k: ℕ) => Nat::eq_bool(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
                             have earlier: j < i := by omega;
                             same_both(e, step_before(d, count, i, j, q, earlier, less)).trans(h.steps(q, less, j, earlier))
                         },

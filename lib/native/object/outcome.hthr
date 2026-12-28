@@ -171,7 +171,7 @@ namespace Native {
     fn refers(bytes: List<Byte>) → Bool {
         match bytes {
             [a, b, c, .._] =>
-                if BitVec::to_nat(a) = 232 { true } else { and_then(same(BitVec::to_nat(b), 141), and_then(leb(BitVec::to_nat(c), 63), same(BitVec::to_nat(c) % 8, 5))) },
+                if BitVec::to_nat(a) = 232 { true } else { and_then(Nat::eq_bool(BitVec::to_nat(b), 141), and_then(Nat::le_bool(BitVec::to_nat(c), 63), Nat::eq_bool(BitVec::to_nat(c) % 8, 5))) },
             _ => false,
         }
     }

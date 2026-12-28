@@ -83,7 +83,7 @@ namespace Native {
     theorem small_far(k: ℕ, small: k < 2147483648): signed_far(BitVec::of_nat(k)) = BitVec::of_nat(k) {
         have is_: BitVec::of_nat(k, n := 32).to_nat() = k :=
             BitVec::to_nat_of_nat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
-        no_sign(_, eq_subst_l(λ (n: ℕ) => leb(Succ(n), 2147483648), is_, leb_true(_, _, small))).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, is_))
+        no_sign(_, eq_subst_l(λ (n: ℕ) => Nat::le_bool(Succ(n), 2147483648), is_, leb_true(_, _, small))).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, is_))
     }
 
     // Operations on two values of 128 bits.
@@ -181,8 +181,8 @@ namespace Native {
     fn two_real(o: VecTwo) → Bool {
         match o {
             two_lanes(op, lane) => lanes_real(op, lane),
-            two_equal(lane) => leb(lane.bits(), 32),
-            two_greater(lane) => leb(lane.bits(), 32),
+            two_equal(lane) => Nat::le_bool(lane.bits(), 32),
+            two_greater(lane) => Nat::le_bool(lane.bits(), 32),
             two_mixed(_, lane) => match lane {
                 single => false,
                 double => false,
@@ -418,7 +418,7 @@ namespace Native {
 
     // What can be seen from the instruction alone: registers where it needs them, and
     // no slot past the last one.
-    fn in_frame(n, l: ℕ) → Bool { leb(Succ(l), 15 + n) }
+    fn in_frame(n, l: ℕ) → Bool { Nat::le_bool(Succ(l), 15 + n) }
 
     fn arg_ok(n: ℕ, a: Arg) → Bool {
         match a {
@@ -472,8 +472,8 @@ namespace Native {
             wide_signs(d, _) => is_reg(d),
             wide_load(_, r) => ref_ok(r),
             wide_store(r, _) => ref_ok(r),
-            wide_save(j, _) => leb(2 + j, n),
-            wide_back(_, j) => leb(2 + j, n),
+            wide_save(j, _) => Nat::le_bool(2 + j, n),
+            wide_back(_, j) => Nat::le_bool(2 + j, n),
             _ => true,
         }
     }
@@ -489,7 +489,7 @@ namespace Native {
     fn ins_ok(n: ℕ, i: Ins) → Bool {
         match i {
             copy(d, a) => and_then(is_reg(d), arg_ok(n, a)),
-            save(d, l) => and_then(and_then(leb(15, d), in_frame(n, d)), is_reg(l)),
+            save(d, l) => and_then(and_then(Nat::le_bool(15, d), in_frame(n, d)), is_reg(l)),
             alu(_, size, d, a) => and_then(is_reg(d), second_ok(n, size, a)),
             times(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             times_by(_, d, l, _) => and_then(is_reg(d), is_reg(l)),
@@ -503,7 +503,7 @@ namespace Native {
             address(d, r) => and_then(is_reg(d), ref_ok(r)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
             store(size, r, a) => and_then(in_ins(size, a), ref_ok(r)),
-            pair(_, l) => and_then(in_frame(n, l), same(l, 2).not()),
+            pair(_, l) => and_then(in_frame(n, l), Nat::eq_bool(l, 2).not()),
             wide(w) => wide_ok(n, w),
         }
     }
@@ -585,7 +585,7 @@ namespace Native {
     // and the slots of its caller, except for those with its arguments.
     // System V keeps no vector register, so the second row isn't among them.
     fn stays_put(v: Convention, p: ℕ) → Bool {
-        way(leb(15, p), way(leb(first_wide, p), false, leb(15 + v.over, p)), within(p, v.kept))
+        way(Nat::le_bool(15, p), way(Nat::le_bool(first_wide, p), false, Nat::le_bool(15 + v.over, p)), within(p, v.kept))
     }
 
     struct PlacesBack(v: Convention, c: Call, s: Mach, ys: ℕ → Bits(64), m: Memory, t: Mach) {
@@ -595,7 +595,7 @@ namespace Native {
     }
 
     // A caller with `n` slots can make the call.
-    fn call_fits_in(n: ℕ, v: Convention, f: Routine) → Bool { and_then(leb(v.over, n), fits(v, f)) }
+    fn call_fits_in(n: ℕ, v: Convention, f: Routine) → Bool { and_then(Nat::le_bool(v.over, n), fits(v, f)) }
 
     fn call_runs(n: ℕ, K: Calls, v: Convention, c: Call, s: Mach, Q: Mach → Sort) → Sort {
         call_fits_in(n, v, c.f) × ∃ xs: ℕ → Bits(64), (∀ i < args_count(c.f), s.at(nth_place(v.args)(i)) = xs(i)) × K.Runs(c, xs, s.mem)(λ ys m => (t: Mach) → PlacesBack(v, c, s, ys, m, t) → Q(t))
@@ -913,7 +913,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, s: Mach, d: ℕ, w: View,
         h: Holds(own, f, s, w),
     ): Holds(own, f, s.set(d, s.at(d)), w) {
-        have same_: ((k: ℕ) → s.set(d, s.at(d)).at(k) = s.at(k)) := λ k => match bool_dec(same(d, k)) {
+        have same_: ((k: ℕ) → s.set(d, s.at(d)).at(k) = s.at(k)) := λ k => match bool_dec(Nat::eq_bool(d, k)) {
             Inl(e) =>
                 Eq::trans(map_eq(s.set(d, s.at(d)).at, _, _, same_sound(d, k, e)), put_same(s.at, d, _).trans(map_eq(s.at, _, _, same_sound(d, k, e)))),
             Inr(e) => put_other(s.at, d, k, _, ne_of_same(d, k, e)),

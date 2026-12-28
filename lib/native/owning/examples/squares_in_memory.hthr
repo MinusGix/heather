@@ -37,11 +37,11 @@ namespace Native::Owning::Squares {
     theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
 
     // Its number is no name of a second entrance.
-    theorem small_plans_: (n: ℕ) → (takes: List<Bool>) → plans_(n) = Some(takes) → leb(2 ^ 64, n) = false {
+    theorem small_plans_: (n: ℕ) → (takes: List<Bool>) → plans_(n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, square_is.name) = b → Bool::select(b, Some([]), None) = Some(takes) → leb(2 ^ 64, n) = false := λ b => match b {
+            have by_side: (b: Bool) → Nat::eq_bool(n, square_is.name) = b → Bool::select(b, Some([]), None) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false := λ b => match b {
                 true =>
-                    λ is _ => carry(λ (n: ℕ) => leb(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                    λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ no => Option::none_ne_some(takes, no, _),
             };
             by_side(_, Refl())

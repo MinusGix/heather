@@ -90,7 +90,7 @@ theorem one_changed(
     b: ℕ, now: Option<List<u64>>, items: Option<Native::Owning::InHeap::Items>,
     new: HoldsItems(now, items),
 ): ∀ c: ℕ, HoldsItems((Contents::with (cs, b, now))(c), (Native::Owning::InHeap::with_block(bs, b, items))(c)) {
-    λ c => match on: same(c, b) {
+    λ c => match on: Nat::eq_bool(c, b) {
         true =>
             eq_subst_r(λ (t: Bool) => HoldsItems(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, new),
         false =>

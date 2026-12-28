@@ -32,7 +32,7 @@ namespace Native {
 
     // The code of `x`, if this is its routine: the same name, and the same types.
     fn the_code(x: Part, f: Routine) → Option<Native::Code(f.ways, Table::of_list(f.params))> {
-        match same(x.f.name, f.name) {
+        match Nat::eq_bool(x.f.name, f.name) {
             false => None,
             true =>
                 moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code),
@@ -90,7 +90,7 @@ namespace Native {
             Part::mk(g, code) => match g {
                 Routine::mk(name, a, u) => match f {
                     Routine::mk(name', b, w) => {
-                        have by_name: ((z: Bool) → same(name, name') = z → (match z {
+                        have by_name: ((z: Bool) → Nat::eq_bool(name, name') = z → (match z {
                             false => None,
                             true =>
                                 moved(a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w), code),
@@ -245,18 +245,18 @@ namespace Native {
     fn most(fs: List<Routine>, room: Routine → ℕ) → ℕ {
         match fs {
             [] => 0,
-            [f, .._] with (rest) => way(leb(rest, room(f)), room(f), rest),
+            [f, .._] with (rest) => way(Nat::le_bool(rest, room(f)), room(f), rest),
         }
     }
 
     theorem most_right(fs: List<Routine>, room: Routine → ℕ, f: Routine, h: Member(f, fs)): room(f) <= most(fs, room) {
         match h {
-            Member::head(fs) => match bool_dec(leb(most(fs, room), room(f))) {
+            Member::head(fs) => match bool_dec(Nat::le_bool(most(fs, room), room(f))) {
                 Inl(p) => eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_refl(room(f))),
                 Inr(p) =>
                     eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e))))),
             },
-            Member::tail(g, fs, _) with (ih) => match bool_dec(leb(most(fs, room), room(g))) {
+            Member::tail(g, fs, _) with (ih) => match bool_dec(Nat::le_bool(most(fs, room), room(g))) {
                 Inl(p) =>
                     eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, le_trans(_, _, _, ih, le_of_leb(_, _, p))),
                 Inr(p) => eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, ih),
@@ -300,14 +300,16 @@ namespace Native {
         }
     }
 
-    theorem way_grows(a, b, c, d: ℕ, h: a <= c, g: b <= d): way(leb(b, a), a, b) <= way(leb(d, c), c, d) {
-        have both: (c <= way(leb(d, c), c, d)) × (d <= way(leb(d, c), c, d)) := match bool_dec(leb(d, c)) {
+    theorem way_grows(a, b, c, d: ℕ, h: a <= c, g: b <= d):
+        way(Nat::le_bool(b, a), a, b) <= way(Nat::le_bool(d, c), c, d)
+    {
+        have both: (c <= way(Nat::le_bool(d, c), c, d)) × (d <= way(Nat::le_bool(d, c), c, d)) := match bool_dec(Nat::le_bool(d, c)) {
             Inl(p) =>
                 eq_subst_l(λ (b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_refl(c), le_of_leb(_, _, p))),
             Inr(p) =>
                 eq_subst_l(λ (b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e)))), le_refl(d))),
         };
-        way_most(_, leb(b, a), le_trans(_, _, _, h, both.fst), le_trans(_, _, _, g, both.snd))
+        way_most(_, Nat::le_bool(b, a), le_trans(_, _, _, h, both.fst), le_trans(_, _, _, g, both.snd))
     }
 
     theorem most_grows(

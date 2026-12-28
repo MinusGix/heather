@@ -2,7 +2,7 @@ import self::ast;
 
 theorem zero_sound(x: Int): izero(x) → x = OfNat(0) {
     match x {
-        OfNat(n) => λ (h: same(n, 0)) => cong_fn(λ (i: ℕ) => OfNat(i), same_sound(n, 0, h)),
+        OfNat(n) => λ (h: Nat::eq_bool(n, 0)) => cong_fn(λ (i: ℕ) => OfNat(i), same_sound(n, 0, h)),
         NegSucc(_) => λ (h: false = true) => impossible_ft(h),
     }
 }
@@ -24,16 +24,16 @@ theorem int_sub_eq_zero(a, b: Int, h: a = b): engine_iadd(a, ineg(b)) = OfNat(0)
     cong_fn(λ (x: Int) => engine_iadd(x, ineg(b)), h).trans(engine_sub_self(b))
 }
 
-theorem nat_eq_of_same_true(a, b: ℕ, h: same(a, b)): a = b { same_sound(a, b, h) }
+theorem nat_eq_of_same_true(a, b: ℕ, h: Nat::eq_bool(a, b)): a = b { same_sound(a, b, h) }
 
-theorem nat_same_true_of_eq(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
+theorem nat_same_true_of_eq(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) { rw(-h); same_self(a) }
 
-theorem nat_ne_of_same_false(a, b: ℕ, h: same(a, b) = false): a = b → False {
+theorem nat_ne_of_same_false(a, b: ℕ, h: Nat::eq_bool(a, b) = false): a = b → False {
     λ (p: a = b) => impossible_ft(h.symm.trans(nat_same_true_of_eq(a, b, p)))
 }
 
-theorem nat_same_false_of_ne(a, b: ℕ, h: a = b → False): same(a, b) = false {
-    Bool::eq_false_of_not_true(same(a, b), λ (p: same(a, b)) => h(same_sound(a, b, p)))
+theorem nat_same_false_of_ne(a, b: ℕ, h: a = b → False): Nat::eq_bool(a, b) = false {
+    Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (p: Nat::eq_bool(a, b)) => h(same_sound(a, b, p)))
 }
 
 theorem bool_not_true_of_false(b: Bool, h: b = false): Bool::not(b) { by rw(h) }
@@ -100,12 +100,12 @@ theorem eq_sym<A>(x, y: A, h: x = y): y = x { h }
 fn int_same(a, b: Int) → Bool {
     match a {
         OfNat(n) => match b {
-            OfNat(m) => same(n, m),
+            OfNat(m) => Nat::eq_bool(n, m),
             NegSucc(_) => false,
         },
         NegSucc(n) => match b {
             OfNat(_) => false,
-            NegSucc(m) => same(n, m),
+            NegSucc(m) => Nat::eq_bool(n, m),
         },
     }
 }
@@ -113,12 +113,12 @@ fn int_same(a, b: Int) → Bool {
 theorem int_eq_of_same_true(a, b: Int): int_same(a, b) → a = b {
     match a {
         OfNat(n) => match b {
-            OfNat(m) => λ (h: same(n, m)) => cong_fn(OfNat, same_sound(n, m, h)),
+            OfNat(m) => λ (h: Nat::eq_bool(n, m)) => cong_fn(OfNat, same_sound(n, m, h)),
             NegSucc(m) => λ (h: false = true) => impossible_ft(h),
         },
         NegSucc(n) => match b {
             OfNat(m) => λ (h: false = true) => impossible_ft(h),
-            NegSucc(m) => λ (h: same(n, m)) => cong_fn(NegSucc, same_sound(n, m, h)),
+            NegSucc(m) => λ (h: Nat::eq_bool(n, m)) => cong_fn(NegSucc, same_sound(n, m, h)),
         },
     }
 }
@@ -162,7 +162,7 @@ theorem int_pos_of_succ(dm: ℕ): ile(OfNat(Succ(dm)), OfNat(0)) = false { Refl(
 
 theorem int_nonneg_of_nat(n: ℕ): ile(OfNat(0), OfNat(n)) { Refl() }
 
-theorem nat_mul_pos(mm, dm: ℕ): leb(1, times(Succ(mm), Succ(dm))) { Refl() }
+theorem nat_mul_pos(mm, dm: ℕ): Nat::le_bool(1, times(Succ(mm), Succ(dm))) { Refl() }
 
 theorem int_nz_of_succ(dm: ℕ): OfNat(Succ(dm)) = OfNat(0) → False {
     int_ne_of_same_false(OfNat(Succ(dm)), OfNat(0), Refl())
@@ -186,7 +186,7 @@ theorem cutsat_by_contra_eq(a, b: Int, f: (a = b → False) → False): a = b {
 }
 
 theorem cutsat_by_contra_nat_eq(a, b: ℕ, f: (a = b → False) → False): a = b {
-    same_sound(a, b, force_true(same(a, b), λ (h: same(a, b) = false) => f(nat_ne_of_same_false(a, b, h))))
+    same_sound(a, b, force_true(Nat::eq_bool(a, b), λ (h: Nat::eq_bool(a, b) = false) => f(nat_ne_of_same_false(a, b, h))))
 }
 
 theorem cutsat_by_contra_le(a, b: Int, f: ile(a, b) = false → False): ile(a, b) { force_true(ile(a, b), f) }
@@ -195,12 +195,12 @@ theorem cutsat_by_contra_lt(a, b: Int, f: ile(b, a) → False): ile(b, a) = fals
     Bool::eq_false_of_not_true(ile(b, a), f)
 }
 
-theorem cutsat_by_contra_nat_le(a, b: ℕ, f: ile(OfNat(a), OfNat(b)) = false → False): leb(a, b) {
-    force_true(leb(a, b), f)
+theorem cutsat_by_contra_nat_le(a, b: ℕ, f: ile(OfNat(a), OfNat(b)) = false → False): Nat::le_bool(a, b) {
+    force_true(Nat::le_bool(a, b), f)
 }
 
-theorem cutsat_by_contra_nat_lt(a, b: ℕ, f: ile(OfNat(b), OfNat(a)) → False): leb(b, a) = false {
-    Bool::eq_false_of_not_true(leb(b, a), f)
+theorem cutsat_by_contra_nat_lt(a, b: ℕ, f: ile(OfNat(b), OfNat(a)) → False): Nat::le_bool(b, a) = false {
+    Bool::eq_false_of_not_true(Nat::le_bool(b, a), f)
 }
 
 // The shadow map implements updates by overriding one query. Equality
@@ -226,22 +226,22 @@ theorem cert_weak(i, j: ℕ, h: i < j): i <= j { omega() }
 
 theorem cert_refl(i: ℕ): i <= i { omega() }
 
-theorem nat_le_of_leb_true(a, b: ℕ): leb(a, b) → a <= b {
+theorem nat_le_of_leb_true(a, b: ℕ): Nat::le_bool(a, b) → a <= b {
     match a generalizing (b) {
         0 => λ (h: true = true) => omega(),
         i + 1 with (ih) => match b {
             0 => λ (h: false = true) => impossible_ft(h),
-            j + 1 => λ (h: leb(i, j)) => cert_succ_le(i, j, ih(j, h)),
+            j + 1 => λ (h: Nat::le_bool(i, j)) => cert_succ_le(i, j, ih(j, h)),
         },
     }
 }
 
-theorem nat_lt_of_leb_false(a, b: ℕ): leb(a, b) = false → b < a {
+theorem nat_lt_of_leb_false(a, b: ℕ): Nat::le_bool(a, b) = false → b < a {
     match a generalizing (b) {
         0 => λ (h: true = false) => impossible_ft(h),
         i + 1 with (ih) => match b {
             0 => λ (h: false = false) => omega(),
-            j + 1 => λ (h: leb(i, j) = false) => cert_succ_lt(i, j, ih(j, h)),
+            j + 1 => λ (h: Nat::le_bool(i, j) = false) => cert_succ_lt(i, j, ih(j, h)),
         },
     }
 }
@@ -260,17 +260,17 @@ theorem nat_le_sub_add(a, b: ℕ): a <= a - b + b {
     }
 }
 
-fn cert_max(a, b: ℕ) → ℕ { Bool::select(leb(a, b), b, a) }
+fn cert_max(a, b: ℕ) → ℕ { Bool::select(Nat::le_bool(a, b), b, a) }
 
 theorem nat_le_max_l(a, b: ℕ): a <= cert_max(a, b) {
     bool_split_goal(
-        leb(a, b),
-        λ (h: leb(a, b)) => {
-            have q: a <= Bool::select(leb(a, b), b, a) := { rw(h); nat_le_of_leb_true(a, b, h) };
+        Nat::le_bool(a, b),
+        λ (h: Nat::le_bool(a, b)) => {
+            have q: a <= Bool::select(Nat::le_bool(a, b), b, a) := { rw(h); nat_le_of_leb_true(a, b, h) };
             q
         },
-        λ (h: leb(a, b) = false) => {
-            have q: a <= Bool::select(leb(a, b), b, a) := { rw(h); cert_refl(a) };
+        λ (h: Nat::le_bool(a, b) = false) => {
+            have q: a <= Bool::select(Nat::le_bool(a, b), b, a) := { rw(h); cert_refl(a) };
             q
         },
     )
@@ -278,21 +278,21 @@ theorem nat_le_max_l(a, b: ℕ): a <= cert_max(a, b) {
 
 theorem nat_le_max_r(a, b: ℕ): b <= cert_max(a, b) {
     bool_split_goal(
-        leb(a, b),
-        λ (h: leb(a, b)) => {
-            have q: b <= Bool::select(leb(a, b), b, a) := { rw(h); cert_refl(b) };
+        Nat::le_bool(a, b),
+        λ (h: Nat::le_bool(a, b)) => {
+            have q: b <= Bool::select(Nat::le_bool(a, b), b, a) := { rw(h); cert_refl(b) };
             q
         },
-        λ (h: leb(a, b) = false) => {
+        λ (h: Nat::le_bool(a, b) = false) => {
             let g := nat_lt_of_leb_false(a, b, h);
-            have q: b <= Bool::select(leb(a, b), b, a) := { rw(h); cert_weak(b, a, g) };
+            have q: b <= Bool::select(Nat::le_bool(a, b), b, a) := { rw(h); cert_weak(b, a, g) };
             q
         },
     )
 }
 
 // engine_divmod returns a natural remainder for either sign of dividend.
-theorem nonzero_bit(n: ℕ): (same(n, 0) → False) → leb(1, n) {
+theorem nonzero_bit(n: ℕ): (Nat::eq_bool(n, 0) → False) → Nat::le_bool(1, n) {
     match n {
         0 => λ (h: true = true → False) => ElimEmpty(λ (z: False) => false = true, h(Refl())),
         i + 1 => λ (h: false = true → False) => Refl(),
@@ -347,7 +347,7 @@ theorem nat_mod_le(x, m: ℕ): engine_divmod(x, m).snd <= x {
         0 => cert_refl(0),
         i + 1 with (ih) => {
             let p := engine_divmod(i, m);
-            mod_step(i, p.snd, p.fst, same(Succ(p.snd), m), ih)
+            mod_step(i, p.snd, p.fst, Nat::eq_bool(Succ(p.snd), m), ih)
         },
     }
 }
@@ -367,7 +367,7 @@ fn word_add(w, a, b: ℕ) → ℕ { word_of_nat(w, a + b) }
 
 fn word_mul(w, a, b: ℕ) → ℕ { word_of_nat(w, times(a, b)) }
 
-fn word_shift(w, k, a: ℕ) → ℕ { Bool::select(leb(w, k), 0, word_mul(w, a, word_modulus(k))) }
+fn word_shift(w, k, a: ℕ) → ℕ { Bool::select(Nat::le_bool(w, k), 0, word_mul(w, a, word_modulus(k))) }
 
 fn word_ones(w: ℕ) → ℕ {
     match w {
@@ -378,25 +378,24 @@ fn word_ones(w: ℕ) → ℕ {
 
 theorem leb_conflict(i, j: ℕ, h: i <= j, g: j < i): False { omega() }
 
-theorem leb_intro(i, j: ℕ, h: i <= j): leb(i, j) {
-    force_true(leb(i, j), λ (g: leb(i, j) = false) => leb_conflict(i, j, h, nat_lt_of_leb_false(i, j, g)))
+theorem leb_intro(i, j: ℕ, h: i <= j): Nat::le_bool(i, j) {
+    force_true(Nat::le_bool(i, j), λ (g: Nat::le_bool(i, j) = false) => leb_conflict(i, j, h, nat_lt_of_leb_false(i, j, g)))
 }
 
-theorem leb_reject(i, j: ℕ, h: j < i): leb(i, j) = false {
-    Bool::eq_false_of_not_true(leb(i, j), λ (g: leb(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
+theorem leb_reject(i, j: ℕ, h: j < i): Nat::le_bool(i, j) = false {
+    Bool::eq_false_of_not_true(Nat::le_bool(i, j), λ (g: Nat::le_bool(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
 }
 
 theorem bv_unsigned_le_bit_true(
     w, a, b: ℕ,
     h: word_of_nat(w, a) <= word_of_nat(w, b),
-): leb(word_of_nat(w, a), word_of_nat(w, b)) {
+): Nat::le_bool(word_of_nat(w, a), word_of_nat(w, b)) {
     leb_intro(word_of_nat(w, a), word_of_nat(w, b), h)
 }
 
-theorem bv_unsigned_le_bit_false(
-    w, a, b: ℕ,
-    h: word_of_nat(w, b) < word_of_nat(w, a),
-): leb(word_of_nat(w, a), word_of_nat(w, b)) = false {
+theorem bv_unsigned_le_bit_false(w, a, b: ℕ, h: word_of_nat(w, b) < word_of_nat(w, a)):
+    Nat::le_bool(word_of_nat(w, a), word_of_nat(w, b)) = false
+{
     leb_reject(word_of_nat(w, a), word_of_nat(w, b), h)
 }
 
@@ -466,10 +465,10 @@ theorem below_prev(i, m: ℕ, h: Succ(i) < m): i < m { omega() }
 theorem below_ne(i, m: ℕ, h: i < m, g: i = m): False { omega() }
 
 theorem mod_small_step(i, m, r, q: ℕ, h: Succ(i) < m, g: r = i):
-    Bool::select(same(Succ(r), m), (Succ(q), 0), (q, Succ(r))).snd = Succ(i)
+    Bool::select(Nat::eq_bool(Succ(r), m), (Succ(q), 0), (q, Succ(r))).snd = Succ(i)
 {
     let no := nat_same_false_of_ne(Succ(i), m, λ (e: Succ(i) = m) => below_ne(Succ(i), m, h, e));
-    let f := λ (j: ℕ) => Bool::select(same(Succ(j), m), (Succ(q), 0), (q, Succ(j))).snd;
+    let f := λ (j: ℕ) => Bool::select(Nat::eq_bool(Succ(j), m), (Succ(q), 0), (q, Succ(j))).snd;
     let k := λ (b: Bool) => Bool::select(b, (Succ(q), 0), (q, Succ(i))).snd;
     cong_fn(f, g).trans(cong_fn(k, no))
 }
@@ -486,17 +485,17 @@ theorem mod_small(c, m: ℕ): c < m → engine_divmod(c, m).snd = c {
 
 theorem plus_one_lt(c, m: ℕ, h: c + 1 <= m): c < m { omega() }
 
-theorem bv_to_nat_of_nat_small(w, c: ℕ, h: leb(c + 1, word_modulus(w))): word_of_nat(w, c) = c {
+theorem bv_to_nat_of_nat_small(w, c: ℕ, h: Nat::le_bool(c + 1, word_modulus(w))): word_of_nat(w, c) = c {
     mod_small(c, word_modulus(w), plus_one_lt(c, word_modulus(w), nat_le_of_leb_true(c + 1, word_modulus(w), h)))
 }
 
-theorem bv_word_of_nat_small(w, c: ℕ, h: leb(c + 1, word_modulus(w))): word_of_nat(w, c) = c {
+theorem bv_word_of_nat_small(w, c: ℕ, h: Nat::le_bool(c + 1, word_modulus(w))): word_of_nat(w, c) = c {
     bv_to_nat_of_nat_small(w, c, h)
 }
 
 theorem bv_sym_of_nat_or(w, c: ℕ): (word_modulus(w) <= c) ∨ (word_of_nat(w, c) = c) {
     let m := word_modulus(w);
-    bool_split_goal::<(m <= c) ∨ (word_of_nat(w, c) = c)>(leb(m, c), λ (h: leb(m, c)) => Inl(nat_le_of_leb_true(m, c, h)), λ (h: leb(m, c) = false) => Inr(mod_small(c, m, nat_lt_of_leb_false(m, c, h))))
+    bool_split_goal::<(m <= c) ∨ (word_of_nat(w, c) = c)>(Nat::le_bool(m, c), λ (h: Nat::le_bool(m, c)) => Inl(nat_le_of_leb_true(m, c, h)), λ (h: Nat::le_bool(m, c) = false) => Inr(mod_small(c, m, nat_lt_of_leb_false(m, c, h))))
 }
 
 theorem bv_sym_word_of_nat_or(w, c: ℕ): (word_modulus(w) <= c) ∨ (word_of_nat(w, c) = c) { bv_sym_of_nat_or(w, c) }
@@ -579,7 +578,7 @@ theorem insert_eval(
     eq, le: Bool, c: Int, v: ℕ, t: CTerm, rest, rec: List<CTerm>, env: ℕ → Int,
     ih: terms_eval(rec, env) = engine_iadd(engine_imul(c, env(v)), terms_eval(rest, env)),
 ):
-    same(v, t.var) = eq
+    Nat::eq_bool(v, t.var) = eq
         → terms_eval(insert_branch(eq, le, c, v, t, rest, rec), env) = engine_iadd(engine_imul(c, env(v)), terms_eval([t, ..rest], env))
 {
     let x := engine_imul(c, env(v));
@@ -587,11 +586,11 @@ theorem insert_eval(
     let z := terms_eval(rest, env);
     let end := engine_iadd(x, engine_iadd(y, z));
     match eq {
-        true => λ (h: same(v, t.var)) => {
+        true => λ (h: Nat::eq_bool(v, t.var)) => {
             let s := engine_iadd(c, t.coeff);
             keep_eval(izero(s), s, v, rest, env, Refl()).trans(merge_coeff(c, t.coeff, env(v), env(t.var), z, cong_fn(env, same_sound(v, t.var, h))))
         },
-        false => λ (h: same(v, t.var) = false) => match le {
+        false => λ (h: Nat::eq_bool(v, t.var) = false) => match le {
             true => Refl(),
             false =>
                 cong_fn(engine_iadd(y), ih).trans(engine_add_left_comm(y, x, z)),
@@ -605,7 +604,7 @@ theorem terms_insert_go_eval(c: Int, v: ℕ, ts: List<CTerm>, env: ℕ → Int):
     match ts {
         [] => Refl(),
         [t, ..rest] with (ih) =>
-            insert_eval(same(v, t.var), leb(v, t.var), c, v, t, rest, terms_insert_go(c, v, rest), env, ih, Refl()),
+            insert_eval(Nat::eq_bool(v, t.var), Nat::le_bool(v, t.var), c, v, t, rest, terms_insert_go(c, v, rest), env, ih, Refl()),
     }
 }
 
@@ -800,8 +799,8 @@ fn db_rebuild(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ) → Option<CAtom> {
         j + 1 => {
             let p := engine_divmod(j, 2);
             match b {
-                0 => Bool::select(same(p.snd, 0), even(p.fst), m(Succ(j))),
-                k + 1 => Bool::select(same(p.snd, 0), m(Succ(j)), odd(p.fst)),
+                0 => Bool::select(Nat::eq_bool(p.snd, 0), even(p.fst), m(Succ(j))),
+                k + 1 => Bool::select(Nat::eq_bool(p.snd, 0), m(Succ(j)), odd(p.fst)),
             }
         },
     }
@@ -811,7 +810,7 @@ theorem db_rebuild_eq(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ): db_rebuild(b
     0 => m(0),
     j + 1 => {
         let p := engine_divmod(j, 2);
-        Bool::select(same(p.snd, 0), Bool::select(same(b, 0), even(p.fst), m(Succ(j))), Bool::select(same(b, 0), m(Succ(j)), odd(p.fst)))
+        Bool::select(Nat::eq_bool(p.snd, 0), Bool::select(Nat::eq_bool(b, 0), even(p.fst), m(Succ(j))), Bool::select(Nat::eq_bool(b, 0), m(Succ(j)), odd(p.fst)))
     },
 } {
     match i {
@@ -844,7 +843,7 @@ theorem nonpos_neg(i: ℕ): ile(engine_negative(i), OfNat(0)) {
     }
 }
 
-theorem diff_nonpos(i, j: ℕ): leb(i, j) → ile(diff(i, j), OfNat(0)) {
+theorem diff_nonpos(i, j: ℕ): Nat::le_bool(i, j) → ile(diff(i, j), OfNat(0)) {
     match i generalizing (j) {
         0 => λ (h: true = true) => nonpos_neg(j),
         a + 1 with (ih) => match j {
@@ -861,7 +860,7 @@ theorem int_sub_le_zero(a, b: Int): ile(a, b) → ile(engine_iadd(a, ineg(b)), O
         OfNat(i) => match b {
             OfNat(j) => match j {
                 0 =>
-                    λ (h: leb(i, 0)) => transport_le(engine_iadd(OfNat(i), OfNat(0)), OfNat(i), int_right_zero(OfNat(i)), h),
+                    λ (h: Nat::le_bool(i, 0)) => transport_le(engine_iadd(OfNat(i), OfNat(0)), OfNat(i), int_right_zero(OfNat(i)), h),
                 k + 1 => diff_nonpos(i, Succ(k)),
             },
             NegSucc(k) => λ (h: false = true) => impossible_ft(h),
@@ -894,17 +893,17 @@ theorem plus_one_nat(i: ℕ): plus(i, 1) = Succ(i) {
 
 theorem strict_succ(i, j: ℕ, h: i < j): Succ(i) <= j { omega() }
 
-theorem strict_down(i, j: ℕ, h: leb(Succ(j), Succ(i))): leb(j, i) { h }
+theorem strict_down(i, j: ℕ, h: Nat::le_bool(Succ(j), Succ(i))): Nat::le_bool(j, i) { h }
 
-theorem nat_strict(i, j: ℕ, h: leb(j, i) = false): leb(Succ(i), j) {
+theorem nat_strict(i, j: ℕ, h: Nat::le_bool(j, i) = false): Nat::le_bool(Succ(i), j) {
     leb_intro(Succ(i), j, strict_succ(i, j, nat_lt_of_leb_false(j, i, h)))
 }
 
 theorem int_strict(a, b: Int): ile(b, a) = false → ile(engine_iadd(a, OfNat(1)), b) {
     match a {
         OfNat(i) => match b {
-            OfNat(j) => λ (h: leb(j, i) = false) => {
-                have q: leb(plus(i, 1), j) := { rw(plus_one_nat(i)); nat_strict(i, j, h) };
+            OfNat(j) => λ (h: Nat::le_bool(j, i) = false) => {
+                have q: Nat::le_bool(plus(i, 1), j) := { rw(plus_one_nat(i)); nat_strict(i, j, h) };
                 q
             },
             NegSucc(j) => λ (h: true = false) => impossible_ft(h),
@@ -916,7 +915,7 @@ theorem int_strict(a, b: Int): ile(b, a) = false → ile(engine_iadd(a, OfNat(1)
             },
             NegSucc(j) => match i {
                 0 => λ (h: true = false) => impossible_ft(h),
-                k + 1 => λ (h: leb(Succ(k), j) = false) => strict_down(k, j, nat_strict(j, Succ(k), h)),
+                k + 1 => λ (h: Nat::le_bool(Succ(k), j) = false) => strict_down(k, j, nat_strict(j, Succ(k), h)),
             },
         },
     }
@@ -1066,12 +1065,12 @@ theorem catom_int_max_or(
 
 theorem catom_nat_max_or(
     atoms: List<Int>, a, b: ℕ, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(leb(a, b), b, a)),
+    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(Nat::le_bool(a, b), b, a)),
     ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
     hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(ISub(em, ea)), to_poly(ISub(em, eb))), atom_env(atoms)) {
-    let g := hm.trans(choose_nat(leb(a, b), b, a));
-    pickmax(atoms, OfNat(a), OfNat(b), em, ea, eb, ha, hb, leb(a, b), g)
+    let g := hm.trans(choose_nat(Nat::le_bool(a, b), b, a));
+    pickmax(atoms, OfNat(a), OfNat(b), em, ea, eb, ha, hb, Nat::le_bool(a, b), g)
 }
 
 theorem pickmin(
@@ -1101,12 +1100,12 @@ theorem catom_int_min_or(
 
 theorem catom_nat_min_or(
     atoms: List<Int>, a, b: ℕ, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(leb(a, b), a, b)),
+    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(Nat::le_bool(a, b), a, b)),
     ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
     hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(ISub(ea, em)), to_poly(ISub(eb, em))), atom_env(atoms)) {
-    let g := hm.trans(choose_nat(leb(a, b), a, b));
-    pickmin(atoms, OfNat(a), OfNat(b), em, ea, eb, ha, hb, leb(a, b), g)
+    let g := hm.trans(choose_nat(Nat::le_bool(a, b), a, b));
+    pickmin(atoms, OfNat(a), OfNat(b), em, ea, eb, ha, hb, Nat::le_bool(a, b), g)
 }
 
 theorem remainder_zero(d: ℕ): 0 < Succ(d) { omega() }
@@ -1114,11 +1113,11 @@ theorem remainder_zero(d: ℕ): 0 < Succ(d) { omega() }
 theorem remainder_advance(r, d: ℕ, h: r < Succ(d), g: Succ(r) = Succ(d) → False): Succ(r) < Succ(d) { omega() }
 
 theorem remainder_step(r, q, d: ℕ, b: Bool, h: r < Succ(d)):
-    same(Succ(r), Succ(d)) = b → Bool::select(b, (Succ(q), 0), (q, Succ(r))).snd < Succ(d)
+    Nat::eq_bool(Succ(r), Succ(d)) = b → Bool::select(b, (Succ(q), 0), (q, Succ(r))).snd < Succ(d)
 {
     match b {
-        true => λ (e: same(Succ(r), Succ(d))) => remainder_zero(d),
+        true => λ (e: Nat::eq_bool(Succ(r), Succ(d))) => remainder_zero(d),
         false =>
-            λ (e: same(Succ(r), Succ(d)) = false) => remainder_advance(r, d, h, nat_ne_of_same_false(Succ(r), Succ(d), e)),
+            λ (e: Nat::eq_bool(Succ(r), Succ(d)) = false) => remainder_advance(r, d, h, nat_ne_of_same_false(Succ(r), Succ(d), e)),
     }
 }

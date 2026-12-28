@@ -1194,9 +1194,9 @@ impl Elab<'_, '_> {
         })
     }
 
-    /// Fast path and `std::num::nat`-only fallback for `leb`/`same` without requiring `std::core::condition`.
+    /// Fast path and `std::num::nat`-only fallback for `Nat::le_bool`/`Nat::eq_bool` without requiring `std::core::condition`.
     fn decide_nat_bit(&self, bit: &E, signature: Signature) -> Option<(E, E, L)> {
-        let leb = self.module.library("std::num::nat", "leb");
+        let leb = self.module.library("std::num::nat", "Nat::le_bool");
         if let Some((a, b)) = signature.pair(bit, leb) {
             let claim = Const(signature.le, vec![]).expr().apps([a.clone(), b.clone()]);
             if let Some(inst) = self.module.library("std::core::condition", "Nat::le_decide") {
@@ -1214,7 +1214,7 @@ impl Elab<'_, '_> {
             ]);
             return Some((claim, dec, L::zero()))
         }
-        let same = self.module.library("std::num::nat", "same");
+        let same = self.module.library("std::num::nat", "Nat::eq_bool");
         if let Some((a, b)) = signature.pair(bit, same) {
             let claim = Id(Nat.expr(), a.clone(), b.clone()).expr();
             if let Some(inst) = self.module.library("std::core::condition", "Nat::eq_decide") {
@@ -1697,7 +1697,7 @@ fn largest(t: &E, most: &mut u64) {
     let _ = t.map(most, |most, x, _| { largest(x, most); Ok(x.clone()) }, |_, l| Ok(l.clone()));
 }
 
-/// `Refl(true)`, taken from the last assumption of `(a, b, leb(a, b) == true): a <= b`.
+/// `Refl(true)`, taken from the last assumption of `(a, b, Nat::le_bool(a, b) == true): a <= b`.
 fn truth(ty: &E) -> Option<E> {
     let mut t = ty;
     while let Pi(a, b) = &**t {

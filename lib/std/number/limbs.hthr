@@ -402,7 +402,7 @@ theorem LimbsLe::within({ xs, ys: List<ℕ> }, h: LimbsLe(xs, ys), zs: List<ℕ>
         LimbsCons(x, y, xs, ys, first, _) with (ih) => match zs {
             [] => impossible_tf(g),
             [z, ..others] => {
-                let ⟨second, later⟩ := Bool::and_true_split(leb(y, z), limbs_le(ys, others), g);
+                let ⟨second, later⟩ := Bool::and_true_split(Nat::le_bool(y, z), limbs_le(ys, others), g);
                 LimbsCons(x, z, xs, others, le_trans(x, y, z, first, le_of_leb(y, z, second)), ih(others, later))
             },
         },

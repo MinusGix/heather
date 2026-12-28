@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -216,22 +216,22 @@ namespace Places::Short {
     // ### The owners
 
     priv theorem about_cut_entries(n, i: ℕ, xs: List<Rev<ℕ> × Says>):
-        about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries(xs, i) })
+        about_entries(xs.filter(λ e => ! Nat::le_bool(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries(xs, i) })
     {
         match xs {
-            [] => either_side(leb(n, i)).symm,
+            [] => either_side(Nat::le_bool(n, i)).symm,
             [(who, says), ..xs] with (ih) => match eq_dec(who.val, i) {
                 Inl(p) => {
                     rw(List::filter);
-                    match q: leb(n, who.val) {
+                    match q: Nat::le_bool(n, who.val) {
                         true => {
-                            have over: leb(n, i) = true := { rw(-p); q };
+                            have over: Nat::le_bool(n, i) = true := { rw(-p); q };
                             rw(over) in ih;
                             rw(over);
                             ih
                         },
                         false => {
-                            have low: leb(n, i) = false := { rw(-p); q };
+                            have low: Nat::le_bool(n, i) = false := { rw(-p); q };
                             rw(low) in ih;
                             rw(low, about_entries, ih);
                             Refl()
@@ -243,12 +243,12 @@ namespace Places::Short {
                         rw(of_other(who, says, i, not_same(who.val, i, no)));
                         Refl()
                     };
-                    have last: about_entries(xs.filter(λ e => ! leb(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries([(who, says), ..xs], i) }) := {
+                    have last: about_entries(xs.filter(λ e => ! Nat::le_bool(n, e.fst.val)), i) = (if n <= i { quiet() } else { about_entries([(who, says), ..xs], i) }) := {
                         rw(about_entries, past(about_entries(xs, i)));
                         ih
                     };
                     rw(List::filter);
-                    match leb(n, who.val) {
+                    match Nat::le_bool(n, who.val) {
                         true => last,
                         false => { rw(about_entries, past(_)); last },
                     }

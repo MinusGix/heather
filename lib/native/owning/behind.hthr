@@ -6,7 +6,7 @@
 // `end_looks` ends each `&` that looks into one of them. Mostly there are none.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import self::rules;
@@ -19,7 +19,7 @@ namespace Places::Short {
         match xs {
             [] => [],
             [(who, says), .._] with (ih) =>
-                Bool::select(leb(k, who.val) || is_apart(says.back), ih, put_number(who.val, ih)),
+                Bool::select(Nat::le_bool(k, who.val) || is_apart(says.back), ih, put_number(who.val, ih)),
         }
     }
 

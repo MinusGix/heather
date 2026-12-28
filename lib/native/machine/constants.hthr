@@ -159,7 +159,7 @@ namespace Native {
             [] => λ _ => true,
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(x.to_nat(), y.to_nat()), rest(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(x.to_nat(), y.to_nat()), rest(ys)),
             },
         }
     }

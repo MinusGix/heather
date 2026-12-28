@@ -75,7 +75,7 @@ namespace Elf {
     fn all_zero(widths: List<ℕ>) → Row(widths) → Bool {
         match widths {
             [] => λ _ => true,
-            [_, .._] with (rest) => λ row => same(row.fst, 0) && rest(row.snd),
+            [_, .._] with (rest) => λ row => Nat::eq_bool(row.fst, 0) && rest(row.snd),
         }
     }
 
@@ -118,9 +118,9 @@ namespace Elf {
     // an entry, segments or flags.
     fn header_of(row: Row(header_widths)) → Option<Header> {
         let (magic, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
-        <- check(same(magic, 0x464c457f) && same(class, 2) && same(order, 1) && same(version, 1) && same(system, 0));
-        <- check(same(kind, 1) && same(machine, 62) && same(version', 1) && same(entry, 0) && same(segments, 0) && same(flags, 0));
-        <- check(same(size, 64) && same(segment_size, 0) && same(segment_count, 0) && same(section_size, 64));
+        <- check(Nat::eq_bool(magic, 0x464c457f) && Nat::eq_bool(class, 2) && Nat::eq_bool(order, 1) && Nat::eq_bool(version, 1) && Nat::eq_bool(system, 0));
+        <- check(Nat::eq_bool(kind, 1) && Nat::eq_bool(machine, 62) && Nat::eq_bool(version', 1) && Nat::eq_bool(entry, 0) && Nat::eq_bool(segments, 0) && Nat::eq_bool(flags, 0));
+        <- check(Nat::eq_bool(size, 64) && Nat::eq_bool(segment_size, 0) && Nat::eq_bool(segment_count, 0) && Nat::eq_bool(section_size, 64));
         Some(Header::mk(sections, count, names))
     }
 
@@ -173,7 +173,7 @@ namespace Elf {
 
     // `size` bytes from a place on.
     fn slice(file: List<u8>, at_, size: ℕ) → Option<List<u8>> {
-        <- check(leb(at_ + size, file.len()));
+        <- check(Nat::le_bool(at_ + size, file.len()));
         Some(file.drop(at_).take(size))
     }
 
@@ -183,7 +183,7 @@ namespace Elf {
         let kind <- kind_of(kind);
         let use_ <- use_of(flags);
         let content <- slice(file, at_, size);
-        <- check(same(address, 0));
+        <- check(Nat::eq_bool(address, 0));
         Some(Part::mk(name, kind, use_, link, info, align, row, content))
     }
 
@@ -195,7 +195,7 @@ namespace Elf {
             [row, .._] with (more) => λ end => {
                 let at_ := row.snd.snd.snd.snd.fst;
                 let size := row.snd.snd.snd.snd.snd.fst;
-                <- check(leb(end, at_));
+                <- check(Nat::le_bool(end, at_));
                 let part <- read_part(file, row);
                 let parts <- more(at_ + size);
                 Some([part, ..parts])
@@ -298,7 +298,7 @@ namespace Elf {
         let name <- read_name(names.drop(name));
         let what <- what_of(shared, binding);
         let part <- numbered(parts, section);
-        <- check(same(visibility, 0) && leb(value + size, part.content.len()));
+        <- check(Nat::eq_bool(visibility, 0) && Nat::le_bool(value + size, part.content.len()));
         Some(Symbol::mk(name, what, section, value, size))
     }
 
@@ -326,7 +326,7 @@ namespace Elf {
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => same(x.to_nat(), y.to_nat()) && rest(ys),
+                [y, ..ys] => Nat::eq_bool(x.to_nat(), y.to_nat()) && rest(ys),
             },
         }
     }
@@ -373,12 +373,12 @@ namespace Elf {
     // The symbols that other files can't use come first, and `info` counts them together with
     // number 0, "none". The others all have different names.
     fn read_table(parts: List<Part>, table: Part) → Option<List<Symbol> × List<Symbol>> {
-        <- check(same(table.row, 24) && same(table.content.len() % 24, 0));
+        <- check(Nat::eq_bool(table.row, 24) && Nat::eq_bool(table.content.len() % 24, 0));
         let names <- names_in(parts, table.link);
         let rows <- read_rows(symbol_widths, table.content.len() / 24)(table.content);
         let rows <- after_none(symbol_widths, rows);
         let first <- without_none(table.info);
-        <- check(leb(first, rows.len()));
+        <- check(Nat::le_bool(first, rows.len()));
         let inside <- read_symbols(false, names, parts, rows.take(first));
         let symbols <- read_symbols(true, names, parts, rows.drop(first));
         <- check(all_differ(symbols.map(λ s => s.name)));

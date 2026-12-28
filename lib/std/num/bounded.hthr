@@ -52,7 +52,7 @@ theorem le_iff_nat_le<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a,
     ⟨λ (h: carrier_le(f, a, b)) => h, λ (h: f(a) <= f(b)) => h⟩
 }
 
-fn lt_bit<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C) → Bool { leb(Succ(f(a)), f(b)) }
+fn lt_bit<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C) → Bool { Nat::le_bool(Succ(f(a)), f(b)) }
 
 fn add_checked<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C, h: Squash(F(f(a) + f(b)))) → C {
     d.add_fit(a, b, h)
@@ -144,7 +144,7 @@ theorem eq_bit_nat_reflects<C>(
     f: C → ℕ, F: ℕ → Sort,
     d: NatArith<C>(f, F),
     a, b: C,
-): Reflects(f(a) = f(b), same(f(a), f(b))) {
+): Reflects(f(a) = f(b), Nat::eq_bool(f(a), f(b))) {
     same_reflects(f(a), f(b))
 }
 

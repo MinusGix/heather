@@ -28,7 +28,7 @@ fn OverDown(F: Format, mode: Mode, x: Rat) → Sort {
     }
 }
 
-fn max_even_bit(F: Format) → Bool { same(Nat::low_bit(lsb(F, max_mag(F), F.span)), 0) }
+fn max_even_bit(F: Format) → Bool { Nat::eq_bool(Nat::low_bit(lsb(F, max_mag(F), F.span)), 0) }
 
 fn max_val(F: Format) → Rat { fval(F, max_finite(F)) }
 
@@ -209,9 +209,9 @@ fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
 fn floor_nat(q: Rat) → ℕ { Nat::DivMod::quot(Nat::ldiv(q.num.nat_abs(), q.den())) }
 
 fn rnite_pick(n, r, d: ℕ) → ℕ {
-    match leb(Succ(r + r), d) {
+    match Nat::le_bool(Succ(r + r), d) {
         true => n,
-        false => match leb(Succ(d), r + r) {
+        false => match Nat::le_bool(Succ(d), r + r) {
             true => Succ(n),
             false => match Nat::even_dec(n) {
                 Inl(_) => n,
@@ -227,7 +227,7 @@ fn rnite_nat(q: Rat) → ℕ {
     }
 }
 
-fn ge_bit(a, b: ℕ) → Bool { leb(b, a) }
+fn ge_bit(a, b: ℕ) → Bool { Nat::le_bool(b, a) }
 
 fn sr_a(F: Format, x: Rat, N, R: ℕ) → Bool { ge_bit(floor_nat(sr_scaled(F, x, N)) + R, pow(2, N)) }
 
@@ -244,7 +244,7 @@ fn round_sr_c(F: Format, x: Rat, N, R: ℕ) → Float(F) { round_dir(F, x, sr_c(
 fn count_away(k, M, n: ℕ) → ℕ {
     match n {
         0 => 0,
-        m + 1 with (ih) => ih + Nat::of_bit(leb(M, k + m)),
+        m + 1 with (ih) => ih + Nat::of_bit(Nat::le_bool(M, k + m)),
     }
 }
 
@@ -297,7 +297,7 @@ theorem sat_truth_reflects(b: Bool): Reflects(Bool::IsTrue(b), b) {
     }
 }
 
-theorem sat_even_reflects(k: ℕ): Reflects(Nat::Even(k), same(Nat::low_bit(k), 0)) {
+theorem sat_even_reflects(k: ℕ): Reflects(Nat::Even(k), Nat::eq_bool(Nat::low_bit(k), 0)) {
     ⟨same_sound(Nat::low_bit(k), 0), ne_of_same(Nat::low_bit(k), 0)⟩
 }
 
@@ -592,7 +592,7 @@ theorem count_away_eq(k, M: ℕ, km: k <= M, n: ℕ): count_away(k, M, n) = sub(
     match n {
         0 => sub_zero_of_le(0, sub(M, k), fzero_le(sub(M, k))).symm,
         j + 1 with (ih) =>
-            cong_fn(λ (v: ℕ) => v + Nat::of_bit(leb(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), leb(M, k + j), leb_reflects(M, k + j))),
+            cong_fn(λ (v: ℕ) => v + Nat::of_bit(Nat::le_bool(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), Nat::le_bool(M, k + j), leb_reflects(M, k + j))),
     }
 }
 

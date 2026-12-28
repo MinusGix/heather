@@ -358,9 +358,9 @@ namespace Native {
         }
     }
 
-    fn narrower(v, w: Width) → Bool { leb(Succ(bits(v)), bits(w)) }
+    fn narrower(v, w: Width) → Bool { Nat::le_bool(Succ(bits(v)), bits(w)) }
 
-    theorem below_as_le(a, b: ℕ, h: leb(Succ(a), b) = false): b <= a {
+    theorem below_as_le(a, b: ℕ, h: Nat::le_bool(Succ(a), b) = false): b <= a {
         match below_or_ge(a, b) {
             Inl(g) => impossible_tf(leb_true(Succ(a), b, g).symm.trans(h)),
             Inr(g) => g,

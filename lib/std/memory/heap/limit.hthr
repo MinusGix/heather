@@ -31,7 +31,7 @@ theorem in_this_page({ x, p: ℕ }, page: x / 512 = p): x < 512 * p + 512 { by o
 
 theorem later_in_page({ x, p: ℕ }, page: x / 512 = p, other: ¬(x = 512 * p)): 512 * p < x { by omega }
 
-theorem no_place({ n: ℕ }, none: leb(1, n) = false): n = 0 {
+theorem no_place({ n: ℕ }, none: Nat::le_bool(1, n) = false): n = 0 {
     match n {
         0 => Refl(),
         n + 1 => impossible_ft(none.symm.trans(leb_true(1, Succ(n), by omega))),
@@ -515,7 +515,7 @@ theorem with_table(
     by omega
 }
 
-theorem pages_behind(first: ℕ): ∀ n: ℕ, sum(n, λ p => one(leb(first, p))) = n - first {
+theorem pages_behind(first: ℕ): ∀ n: ℕ, sum(n, λ p => one(Nat::le_bool(first, p))) = n - first {
     λ n => match n {
         0 => zero_less(first),
         m + 1 with (ih) => match lt_or_ge(m, first) {
@@ -533,8 +533,8 @@ namespace State<M: Moves, count: u64> {
     ): State::new(words, room, region, mover, begin, none).free() = count.to_nat() - table_pages(count.to_nat()) {
         have ⟨same, _, _⟩ :=
             same_counts(Pages::nothing_away(words, room, region), count.to_nat(), table_pages(count.to_nat()));
-        same.trans(sum_same(count.to_nat(), λ p => one(is_free(table_pages(count.to_nat()), λ _ => None, p)), λ p => one(leb(table_pages(count.to_nat()), p)), λ p _ => {
-            have h: one(leb(table_pages(count.to_nat()), p) && kind(λ _ => None, p).is_none()) = one(leb(table_pages(count.to_nat()), p)) :=
+        same.trans(sum_same(count.to_nat(), λ p => one(is_free(table_pages(count.to_nat()), λ _ => None, p)), λ p => one(Nat::le_bool(table_pages(count.to_nat()), p)), λ p _ => {
+            have h: one(Nat::le_bool(table_pages(count.to_nat()), p) && kind(λ _ => None, p).is_none()) = one(Nat::le_bool(table_pages(count.to_nat()), p)) :=
                 by rw(nothing_kind(p), Bool::and_true_r(_));
             h
         }).trans(pages_behind(table_pages(count.to_nat()), count.to_nat())))

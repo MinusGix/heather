@@ -3,7 +3,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -296,7 +296,7 @@ namespace Places::Short {
 
     theorem stored_nothing(k, n: ℕ): stored_says(k, n, quiet()) = quiet() {
         rw(stored_says, stored_back);
-        match leb(k, n) {
+        match Nat::le_bool(k, n) {
             true => Refl(),
             false => Refl(),
         }
@@ -455,7 +455,7 @@ namespace Places::Short {
             [] => λ h => match h {},
             [e, ..gave] with (ih) => λ h => {
                 rw(out_as, and_now, called);
-                match no: same(e.fst, i) {
+                match no: Nat::eq_bool(e.fst, i) {
                     true => Refl(),
                     false => ih(match h {
                         Inl(p) => match ne_of_same(_, _, no)(p) {},
@@ -1275,7 +1275,7 @@ namespace Places::Short {
             rw(pair_of, row(i, h).near(h), said_low(λ j => vague(m, i, j, pair_of(t, i, j)), j, t.size)(here_below(t, j, was(j, g))));
             Refl()
         };
-        let own: (i: ℕ) → Here(row_at(v, i)) → pair_of(v, i, i) = Says::mk(pair_of(t, i, i).to, pair_of(t, i, i).back, pair_of(t, i, i).up, pair_of(t, i, i).down, leb(Succ(i), m) || pair_of(t, i, i).both) := λ i h => {
+        let own: (i: ℕ) → Here(row_at(v, i)) → pair_of(v, i, i) = Says::mk(pair_of(t, i, i).to, pair_of(t, i, i).back, pair_of(t, i, i).up, pair_of(t, i, i).down, Nat::le_bool(Succ(i), m) || pair_of(t, i, i).both) := λ i h => {
             rw(says(i, i, h, h), vague, same_self(i));
             Refl()
         };
@@ -1373,7 +1373,7 @@ namespace Places::Short {
         rw(believed);
         match yes: all_apart(k, t, c) {
             true => {
-                have all: parted(facts(k, t), c) := all_every(count(c), _)(λ i low => all_every(count(c), _)(λ j less => match no: same(i, j) {
+                have all: parted(facts(k, t), c) := all_every(count(c), _)(λ i low => all_every(count(c), _)(λ j less => match no: Nat::eq_bool(i, j) {
                     true => Refl(),
                     false => {
                         let one :=

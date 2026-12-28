@@ -97,7 +97,7 @@ namespace Quad {
     theorem loaded(m: Bytewise, la: Linear):
         Quad(m.word(128, 16, la), word(m, la, 0), word(m, la, 1), word(m, la, 2), word(m, la, 3))
     {
-        have at: (j: ℕ) → leb(4 * Succ(j), 16) → m.word(128, 16, la).lane(32, j) = word(m, la, j) :=
+        have at: (j: ℕ) → Nat::le_bool(4 * Succ(j), 16) → m.word(128, 16, la).lane(32, j) = word(m, la, j) :=
             λ j h => Bytewise::lane_there(m, 128, 16, la, 4, j, Refl(), le_of_leb(_, _, h));
         Quad(first = at(0, Refl()), second = at(1, Refl()), third = at(2, Refl()), fourth = at(3, Refl()))
     }

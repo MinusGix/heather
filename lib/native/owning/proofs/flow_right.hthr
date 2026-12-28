@@ -5,7 +5,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -190,7 +190,7 @@ namespace Places::Short {
 
     // # One operation
 
-    theorem less_now(n, m: ℕ, h: leb(Succ(n), m)): n < m {
+    theorem less_now(n, m: ℕ, h: Nat::le_bool(Succ(n), m)): n < m {
         let h := le_of_leb(_, _, h);
         by omega
     }
@@ -693,7 +693,7 @@ namespace Places::Short {
     theorem live_below(k, n: ℕ, xs: List<ℕ>): AllBelow(live_names(k, n, xs), n) {
         match xs {
             [] => λ _ l => false_elim(l),
-            [x, .._] with (ih) => side_when(same(x, 0) || leb(n, up(k, x)), λ (ys: List<ℕ>) => AllBelow(ys, n), λ _ => ih, λ no => λ i l => match l {
+            [x, .._] with (ih) => side_when(Nat::eq_bool(x, 0) || Nat::le_bool(n, up(k, x)), λ (ys: List<ℕ>) => AllBelow(ys, n), λ _ => ih, λ no => λ i l => match l {
                 Inl(e) => along(λ (i: ℕ) => i < n, e, not_over_less(_, _, or_no(_, _)(no).snd)),
                 Inr(l) => ih(i, l),
             }),
@@ -709,7 +709,7 @@ namespace Places::Short {
         match xs {
             [] => λ _ some _ => false_elim(some(Refl())),
             [x, ..xs] with (ih) => λ r some low => {
-                let c := same(x, 0) || leb(n, up(k, x));
+                let c := Nat::eq_bool(x, 0) || Nat::le_bool(n, up(k, x));
                 match r {
                     0 =>
                         along(λ (ys: List<ℕ>) => Listed(ys, up(k, x)), side_false(c, _, _, or_false(_, _, not_same(_, _, some), leb_false(_, _, low))).symm, Inl(Refl())),

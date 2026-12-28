@@ -24,7 +24,7 @@ inductive ProofTree<R> {
 
 fn ProofTree::has<R>(t: ProofTree<R>, i: ℕ) → Bool {
     match t {
-        UfLeaf(x) => same(x, i),
+        UfLeaf(x) => Nat::eq_bool(x, i),
         UfBridge(l, e, r) with (il, ir) => Bool::or(il, ir),
     }
 }

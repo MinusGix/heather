@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -203,7 +203,7 @@ namespace Places {
         ): Apart(e, z) {
             let L := ahead_right(F, rs).looks;
             let f := what(k, t);
-            let low_ := λ (i: ℕ, low: i < k) => side_true(leb(Succ(i), k), Some(i), None, leb_true(_, _, low));
+            let low_ := λ (i: ℕ, low: i < k) => side_true(Nat::le_bool(Succ(i), k), Some(i), None, leb_true(_, _, low));
             let y_ := L.blinded.rows(up(k, now(t)(y))).dim.here_(mine_here(_)(still));
             // No owner that `e` lies in is one of those.
             let Out :=

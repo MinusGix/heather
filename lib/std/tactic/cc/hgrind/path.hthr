@@ -53,9 +53,9 @@ fn find_path_scan(
     match rem {
         [] => None,
         [e, ..rest] with (ih) => {
-            let cand: Option<ℕ × Bool> := match same(e.u, cur) {
+            let cand: Option<ℕ × Bool> := match Nat::eq_bool(e.u, cur) {
                 true => Some((e.v, true)),
-                false => match same(e.v, cur) {
+                false => match Nat::eq_bool(e.v, cur) {
                     true => Some((e.u, false)),
                     false => None,
                 },
@@ -107,7 +107,7 @@ fn merge_lam_pair_go(
             let a := cc_of_snap(g, i);
             let b := cc_of_snap(g, j);
             let x := snap_term(s, i);
-            match same(a, b) {
+            match Nat::eq_bool(a, b) {
                 true => ih(acc),
                 false => match eq(x, snap_term(s, j)) {
                     false => ih(acc),
@@ -217,7 +217,7 @@ fn match_neq_node(r: HGRefs, s: List<EngineSNode>, i: ℕ) → Option<ℕ × ℕ
                 None => None,
                 Some(k) => match n.args {
                     [] => None,
-                    [j, ..t] => match Bool::and(same(g, k), same(t.len(), 0)) {
+                    [j, ..t] => match Bool::and(Nat::eq_bool(g, k), Nat::eq_bool(t.len(), 0)) {
                         false => None,
                         true => match s.get(j) {
                             None => None,
@@ -311,7 +311,7 @@ fn merge_opaque_one_go(
             let a := cc_of_snap(g, i);
             let b := cc_of_snap(g, j);
             let x := snap_term(s, i);
-            match same(a, b) {
+            match Nat::eq_bool(a, b) {
                 true => ih,
                 false => match eq(x, snap_term(s, j)) {
                     false => ih,
@@ -364,7 +364,7 @@ fn append_op_nodes_go(
                     CCGraph::mk(HG::rev(b.nodes_rev), HG::rev(b.snap_to_cc_rev), g.eqs, g.neqs, b.heads, b.apps, b.ctor_tys);
                 let a := cc_of_snap(q, it.orig_sn);
                 let c := cc_of_snap(q, i);
-                let edges := match same(a, c) {
+                let edges := match Nat::eq_bool(a, c) {
                     true => q.eqs,
                     false => [HGEq::mk(a, c, host.intern(r.mk_refl(HandleRef(it.orig_h)))), ..q.eqs],
                 };
@@ -388,11 +388,11 @@ fn collect_defeq_locals_pair(
 ) → List<HGEq> {
     match rest generalizing (acc) {
         [] => acc,
-        [m, ..t] with (ih) => match same(l.snd, m.snd) {
+        [m, ..t] with (ih) => match Nat::eq_bool(l.snd, m.snd) {
             false => ih(acc),
             true => match find_local_cc_in_snap(s, ids, m.fst) {
                 None => ih(acc),
-                Some(d) => match same(c, d) {
+                Some(d) => match Nat::eq_bool(c, d) {
                     true => ih(acc),
                     false => match eq(host.local(l.fst), host.local(m.fst)) {
                         false => ih(acc),
@@ -528,11 +528,11 @@ fn merge_unexpanded(
 ) → CCGraph {
     match ops {
         [] => g,
-        [_, .._] => match leb(ops.len(), 8) {
+        [_, .._] => match Nat::le_bool(ops.len(), 8) {
             false => g,
             true => {
                 let gs := collect_global_app_snaps(s, 0, []);
-                match leb(gs.len(), 32) {
+                match Nat::le_bool(gs.len(), 32) {
                     false => g,
                     true => {
                         let es := merge_opaque_all_go(host, r, s, g, ops, gs, [], eq);
@@ -598,7 +598,7 @@ fn HGRefs::mk_same_false(
                 None => None,
                 Some(ty) => match cases(sc, ty) {
                     None => None,
-                    Some(sp) => match same(sp.snd.len(), 2) {
+                    Some(sp) => match Nat::eq_bool(sp.snd.len(), 2) {
                         false => None,
                         true => match sp.snd.get(1) {
                             None => None,

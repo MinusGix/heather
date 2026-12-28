@@ -65,8 +65,8 @@ namespace Native {
 
     // The two registers that the entrance changes aren't this one.
     struct Spared(p: ℕ) {
-        rdi: same(p, 4) = false,
-        r11: same(p, 8) = false,
+        rdi: Nat::eq_bool(p, 4) = false,
+        r11: Nat::eq_bool(p, 8) = false,
     }
 
     // ## The conventions
@@ -98,7 +98,7 @@ namespace Native {
     fn none_of(ps: List<ℕ>) → Bool {
         match ps {
             [] => true,
-            [p, .._] with (rest) => and_then(same(p, 4).not(), and_then(same(p, 8).not(), rest)),
+            [p, .._] with (rest) => and_then(Nat::eq_bool(p, 4).not(), and_then(Nat::eq_bool(p, 8).not(), rest)),
         }
     }
 
@@ -121,7 +121,7 @@ namespace Native {
     fn args_fit(ps: List<ℕ>) → Bool {
         match ps {
             [] => false,
-            [p, ..more] => and_then(same(p, 4), none_of(more)),
+            [p, ..more] => and_then(Nat::eq_bool(p, 4), none_of(more)),
         }
     }
 
@@ -148,7 +148,7 @@ namespace Native {
     fn all_first(xs: List<ℕ>) → Bool {
         match xs {
             [] => true,
-            [x, .._] with (rest) => and_then(same(x, first_own), rest),
+            [x, .._] with (rest) => and_then(Nat::eq_bool(x, first_own), rest),
         }
     }
 
@@ -157,7 +157,7 @@ namespace Native {
             [] => λ _ no => impossible_ft(no),
             [x, .._] with (ih) => {
                 let two := both_true(_, _, h);
-                λ a in_ => match bool_dec(same(x, a)) {
+                λ a in_ => match bool_dec(Nat::eq_bool(x, a)) {
                     Inl(yes) => Eq::trans(same_sound(_, _, yes), same_sound(_, _, two.fst)),
                     Inr(no) => ih(two.snd)(a, way_false(_, _, _, no).symm.trans(in_)),
                 }
@@ -253,7 +253,7 @@ namespace Native {
     }
 
     fn same_entrance(a, b: Entrance) → Bool {
-        and_then(both_same(same_width(a.item, b.item)), and_then(same(a.name, b.name), and_then(both_same(same_all(same_ty, a.rest)(b.rest)), both_same(same_all(same_all(same_ty), a.ways)(b.ways)))))
+        and_then(both_same(same_width(a.item, b.item)), and_then(Nat::eq_bool(a.name, b.name), and_then(both_same(same_all(same_ty, a.rest)(b.rest)), both_same(same_all(same_all(same_ty), a.ways)(b.ways)))))
     }
 
     theorem same_from<A>({ a, b: A }, o: Option<a = b>, h: both_same(o)): a = b {
@@ -457,7 +457,7 @@ namespace Native {
 
     theorem below_that(b, a: ℕ, h: Succ(b) <= a): b <= a { by omega }
 
-    theorem not_above(b, a: ℕ, h: leb(Succ(b), a) = false): a <= b {
+    theorem not_above(b, a: ℕ, h: Nat::le_bool(Succ(b), a) = false): a <= b {
         match lt_or_ge(b, a) {
             Inl(lower) => impossible_tf(Eq::trans(leb_true(_, _, lower), h)),
             Inr(upper) => upper,
@@ -465,28 +465,28 @@ namespace Native {
     }
 
     theorem larger_first(a, b: ℕ): a <= larger_of(a, b) {
-        match on: leb(Succ(b), a) {
+        match on: Nat::le_bool(Succ(b), a) {
             true => eq_subst_l(λ (t: Bool) => a <= way(t, a, b), on, le_refl(a)),
             false => eq_subst_l(λ (t: Bool) => a <= way(t, a, b), on, not_above(b, a, on)),
         }
     }
 
     theorem larger_second(a, b: ℕ): b <= larger_of(a, b) {
-        match on: leb(Succ(b), a) {
+        match on: Nat::le_bool(Succ(b), a) {
             true => eq_subst_l(λ (t: Bool) => b <= way(t, a, b), on, below_that(b, a, le_of_leb(_, _, on))),
             false => eq_subst_l(λ (t: Bool) => b <= way(t, a, b), on, le_refl(b)),
         }
     }
 
     theorem larger_least(a, b, m: ℕ, h: a <= m, g: b <= m): larger_of(a, b) <= m {
-        match leb(Succ(b), a) {
+        match Nat::le_bool(Succ(b), a) {
             true => h,
             false => g,
         }
     }
 
     theorem larger_both(a, b, c, d: ℕ, h: a <= c, g: b <= d): larger_of(b, a) <= larger_of(d, c) {
-        match bool_dec(leb(Succ(a), b)) {
+        match bool_dec(Nat::le_bool(Succ(a), b)) {
             Inl(_) =>
                 larger_least(_, _, _, le_trans(_, _, _, g, larger_first(d, c)), le_trans(_, _, _, h, larger_second(d, c))),
             Inr(_) =>

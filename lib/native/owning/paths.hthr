@@ -1,7 +1,7 @@
 // Places, as the rules, the compiler's language and the proofs all write them.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 
 namespace Places {
@@ -31,7 +31,7 @@ namespace Places {
             },
             [x, .._] with (ih) => match ys {
                 [] => false,
-                [y, ..ys] => same(x, y) && ih(ys),
+                [y, ..ys] => Nat::eq_bool(x, y) && ih(ys),
             },
         }
     }

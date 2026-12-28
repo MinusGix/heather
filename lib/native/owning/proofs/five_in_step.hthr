@@ -200,7 +200,7 @@ namespace Native::Owning::InHeap {
                 Inl(is) =>
                     cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), cong_fn(Places::has([v]), is).trans(one_here(v))).trans(ih.trans(has_cons_else(x, xs, u, λ has_ => other(has_.trans(is))).symm)),
                 Inr(no) =>
-                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(cong_fn(λ (b: Bool) => same(x, u) || b, ih)),
+                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(cong_fn(λ (b: Bool) => Nat::eq_bool(x, u) || b, ih)),
             },
         }
     }

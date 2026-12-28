@@ -163,8 +163,8 @@ namespace Native::Optimize::Reciprocal {
         let first <- sure(amount.unsigned_lt_bit(BitVec::of_nat(64)));
         let second <- sure(j.unsigned_lt_bit(BitVec::of_nat(64)));
         let some <- below(0, c.to_nat());
-        let whole <- sure(same(amount.to_nat() + l, 64));
-        let two <- sure(same(c.to_nat(), (2 ^ amount.to_nat()) * rest));
+        let whole <- sure(Nat::eq_bool(amount.to_nat() + l, 64));
+        let two <- sure(Nat::eq_bool(c.to_nat(), (2 ^ amount.to_nat()) * rest));
         let good <- is_good(l, rest, m.to_nat(), 64 + j.to_nat());
         Some(Found::mk(high(amount, m, j), λ x _ => (high_allowed(amount, m, j, _, first.is, second.is), found_as(x, c, _, divided_high(x, c, m, amount.to_nat(), l, rest, j.to_nat(), same_sound(_, _, whole.is), same_sound(_, _, two.is), some.is, good.is)))))
     }

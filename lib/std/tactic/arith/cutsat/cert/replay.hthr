@@ -133,7 +133,11 @@ theorem combine_dvd(
     dvd_evidence(dm, linear_eval(comb(k, p, l, q), e), engine_iadd(x, y), sum_value(linear_scale(p, k), linear_scale(q, l), e, engine_imul(a, x), engine_imul(a, y), scaled_factor(d, p, k, e, h), scaled_factor(d, q, l, e, g)).trans(distribute_l(a, x, y).symm))
 }
 
-theorem pack_factor(d: ℕ, x, y: Int, h: leb(1, d), g: x = engine_imul(OfNat(d), y)): leb(1, d) × Multiple(d, x) {
+theorem pack_factor(
+    d: ℕ, x, y: Int,
+    h: Nat::le_bool(1, d),
+    g: x = engine_imul(OfNat(d), y),
+): Nat::le_bool(1, d) × Multiple(d, x) {
     (h, Multiple::mk(y, g))
 }
 
@@ -583,7 +587,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 None => None,
                 Some(a) => match get_CDvd(db, j) {
                     None => None,
-                    Some(b) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    Some(b) => match Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
@@ -595,7 +599,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 get_CDvd(db, i),
                 λ (a: ℕ × CPoly) => match get_CDvd(db, j) {
                     None => None,
-                    Some(b) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    Some(b) => match Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
@@ -605,13 +609,13 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                     holds_c_dvd(e),
                     e,
                     get_CDvd(db, j),
-                    λ (b: ℕ × CPoly) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    λ (b: ℕ × CPoly) => match Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
                     read_c_dvd(e, j, db(j), h(j)),
-                    λ (b: ℕ × CPoly, hb: holds_c_dvd(e, b)) => step_guard(e, Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))), Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))), λ (g: Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm)))) => {
-                        let t := split_both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm)), g);
+                    λ (b: ℕ × CPoly, hb: holds_c_dvd(e, b)) => step_guard(e, Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm))), Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))), λ (g: Bool::and(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm)))) => {
+                        let t := split_both(Nat::eq_bool(a.fst, Succ(dm)), Nat::eq_bool(b.fst, Succ(dm)), g);
                         let u := cast_dvd(a.fst, Succ(dm), a.snd, e, ha, same_sound(a.fst, Succ(dm), t.fst));
                         let v := cast_dvd(b.fst, Succ(dm), b.snd, e, hb, same_sound(b.fst, Succ(dm), t.snd));
                         combine_dvd(dm, a.snd, b.snd, k, l, e, u, v)
@@ -660,7 +664,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
             d,
             λ (dm: ℕ) => match get_CDvd(db, i) {
                 None => None,
-                Some(a) => match same(times(Succ(dm), q), a.fst) {
+                Some(a) => match Nat::eq_bool(times(Succ(dm), q), a.fst) {
                     true => Some((out, CDvd(Succ(dm), a.snd))),
                     false => None,
                 },
@@ -669,12 +673,12 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 holds_c_dvd(e),
                 e,
                 get_CDvd(db, i),
-                λ (a: ℕ × CPoly) => match same(times(Succ(dm), q), a.fst) {
+                λ (a: ℕ × CPoly) => match Nat::eq_bool(times(Succ(dm), q), a.fst) {
                     true => Some((out, CDvd(Succ(dm), a.snd))),
                     false => None,
                 },
                 read_c_dvd(e, i, db(i), h(i)),
-                λ (a: ℕ × CPoly, ha: holds_c_dvd(e, a)) => step_guard(e, same(times(Succ(dm), q), a.fst), Some((out, CDvd(Succ(dm), a.snd))), λ (g: same(times(Succ(dm), q), a.fst)) => {
+                λ (a: ℕ × CPoly, ha: holds_c_dvd(e, a)) => step_guard(e, Nat::eq_bool(times(Succ(dm), q), a.fst), Some((out, CDvd(Succ(dm), a.snd))), λ (g: Nat::eq_bool(times(Succ(dm), q), a.fst)) => {
                     let n := times(Succ(dm), q);
                     shrink_dvd(dm, q, a.snd, e, cast_dvd(a.fst, n, a.snd, e, ha, same_sound(n, a.fst, g)))
                 }),

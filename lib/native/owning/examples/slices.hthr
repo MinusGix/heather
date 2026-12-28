@@ -3,7 +3,7 @@
 // refused.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same, leb, sub };
+import std::num::nat::{ Nat::eq_bool, Nat::le_bool, sub };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;

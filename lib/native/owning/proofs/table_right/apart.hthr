@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -28,7 +28,7 @@ namespace Places::Short {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h => {
                 rw(has) in h;
-                match yes: same(x, n) {
+                match yes: Nat::eq_bool(x, n) {
                     true => Inl(same_sound(_, _, yes)),
                     false => Inr(ih(h)),
                 }
@@ -80,9 +80,9 @@ namespace Places::Short {
             [] => λ _ => (h, ()),
             [x, ..xs] with (ih) => λ g => {
                 rw(put_number);
-                match leb(Succ(x), n) {
+                match Nat::le_bool(Succ(x), n) {
                     true => (h, g),
-                    false => match same(x, n) {
+                    false => match Nat::eq_bool(x, n) {
                         true => g,
                         false => (g.fst, ih(g.snd)),
                     },
@@ -96,12 +96,12 @@ namespace Places::Short {
             [] => λ _ => ((), ()),
             [x, ..xs] with (ih) => λ g => {
                 rw(put_number);
-                match q: leb(Succ(x), n) {
+                match q: Nat::le_bool(Succ(x), n) {
                     true => {
                         let less := le_of_leb(Succ(x), n, q);
                         ((less, under_still(_, _, less, xs, g.fst)), g)
                     },
-                    false => match p: same(x, n) {
+                    false => match p: Nat::eq_bool(x, n) {
                         true => g,
                         false => (under_put(x, n, not_below(_, _, q, ne_of_same(_, _, p)), xs, g.fst), ih(g.snd)),
                     },
@@ -148,7 +148,7 @@ namespace Places::Short {
             [] => λ _ => Dropped::mk((), (), λ _ _ => Refl()),
             [f, ..far] with (ih) => λ g => {
                 rw(drop_newer);
-                match q: leb(Succ(w), f) {
+                match q: Nat::le_bool(Succ(w), f) {
                     true => {
                         let D := ih(g.snd);
                         Dropped::mk(D.down, D.all, λ n low => {
@@ -211,7 +211,7 @@ namespace Places::Short {
         Once(xs)
             → (far: List<ℕ>)
             → Down(far)
-            → about_entries(walk(k, xs)(far), n) = aside_says(leb(k, n), has(far, n), about_entries(xs, n))
+            → about_entries(walk(k, xs)(far), n) = aside_says(Nat::le_bool(k, n), has(far, n), about_entries(xs, n))
     {
         match xs {
             [] => λ _ far _ => aside_quiet(_, _).symm,
@@ -228,7 +228,7 @@ namespace Places::Short {
                             rw(rest(ys, d), none, aside_quiet(_, _));
                             Refl()
                         };
-                        have goal: about_entries(walk(k, [(who, says), ..xs])(far), n) = quiet() → about_entries(walk(k, [(who, says), ..xs])(far), n) = aside_says(leb(k, n), has(far, n), about_entries([(who, says), ..xs], n)) := λ h => {
+                        have goal: about_entries(walk(k, [(who, says), ..xs])(far), n) = quiet() → about_entries(walk(k, [(who, says), ..xs])(far), n) = aside_says(Nat::le_bool(k, n), has(far, n), about_entries([(who, says), ..xs], n)) := λ h => {
                             rw(h, about_entries, of_other(who, says, n, no), none, aside_quiet(_, _));
                             Refl()
                         };
@@ -263,7 +263,7 @@ namespace Places::Short {
                             rw(about_entries, nothing_(ys, d), quiet_last(_), of_same(who, s, n, h1.symm));
                             Refl()
                         };
-                        let go: (ys: List<ℕ>) → Down(ys) → UnderAll(Succ(who.val), ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(leb(k, n), has(ys, n), says) := λ ys => match ys {
+                        let go: (ys: List<ℕ>) → Down(ys) → UnderAll(Succ(who.val), ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(Nat::le_bool(k, n), has(ys, n), says) := λ ys => match ys {
                             [] => λ _ _ => entry(says, [], ()),
                             [f, ..ys] => λ d top => {
                                 rw(unless_first);
@@ -289,16 +289,16 @@ namespace Places::Short {
                     },
                     older(h1) => {
                         let no := not_same(who.val, n, λ p => by omega);
-                        let entry: (s: Says) → (ys: List<ℕ>) → Down(ys) → about_entries([(who, s), ..walk(k, xs)(ys)], n) = aside_says(leb(k, n), has(ys, n), about_entries(xs, n)) := λ s ys d => {
+                        let entry: (s: Says) → (ys: List<ℕ>) → Down(ys) → about_entries([(who, s), ..walk(k, xs)(ys)], n) = aside_says(Nat::le_bool(k, n), has(ys, n), about_entries(xs, n)) := λ s ys d => {
                             rw(about_entries, of_other(who, s, n, no));
                             rest(ys, d)
                         };
-                        let go: (ys: List<ℕ>) → Down(ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(leb(k, n), has(ys, n), about_entries(xs, n)) := λ ys => match ys {
+                        let go: (ys: List<ℕ>) → Down(ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(Nat::le_bool(k, n), has(ys, n), about_entries(xs, n)) := λ ys => match ys {
                             [] => λ _ => entry(says, [], ()),
                             [f, ..ys] => λ d => {
                                 rw(unless_first);
                                 if q: f = who.val {
-                                    have no_f: same(f, n) = false := { rw(q); no };
+                                    have no_f: Nat::eq_bool(f, n) = false := { rw(q); no };
                                     rw(has, no_f);
                                     if le: k <= who.val { rest(ys, d.snd) } else { entry(_, ys, d.snd) }
                                 } else {
@@ -315,12 +315,12 @@ namespace Places::Short {
     }
 
     theorem about_except(k: ℕ, far: List<ℕ>, down: Down(far), xs: NearMap, n: ℕ):
-        about(except(k, far, xs), n) = aside_says(leb(k, n), has(far, n), about(xs, n))
+        about(except(k, far, xs), n) = aside_says(Nat::le_bool(k, n), has(far, n), about(xs, n))
     {
         match far {
             [] => Refl(),
             [f, ..more] => {
-                have aw: about(except(k, [f, ..more], xs), n) = aside_says(leb(k, n), has([f, ..more], n), about(tidy(xs), n)) :=
+                have aw: about(except(k, [f, ..more], xs), n) = aside_says(Nat::le_bool(k, n), has([f, ..more], n), about(tidy(xs), n)) :=
                     about_walk(k, n, tidy(xs).entries, once_tidy(xs), [f, ..more], down);
                 rw(aw, about_tidy(xs, n));
                 Refl()
@@ -341,7 +341,7 @@ namespace Places::Short {
         match in_: has(far, j) {
             true => {
                 let l := has_listed(far, j)(in_);
-                match low: leb(k, j) {
+                match low: Nat::le_bool(k, j) {
                     true => Excepted::mk(Inl((le_of_leb(_, _, low), l)), Inl(l)),
                     false => Excepted::mk(Inr(Refl()), Inl(l)),
                 }
@@ -362,9 +362,9 @@ namespace Places::Short {
             [] => λ h => h,
             [x, ..xs] with (ih) => λ h => {
                 rw(put_number);
-                match leb(Succ(x), n) {
+                match Nat::le_bool(Succ(x), n) {
                     true => h,
-                    false => match q: same(x, n) {
+                    false => match q: Nat::eq_bool(x, n) {
                         true => match h {
                             Inl(p) => Inl(same_sound(x, n, q).trans(p)),
                             Inr(h) => h,
@@ -390,9 +390,9 @@ namespace Places::Short {
             },
             [x, ..xs] with (ih) => {
                 rw(put_number);
-                match leb(Succ(x), n) {
+                match Nat::le_bool(Succ(x), n) {
                     true => λ h => h,
-                    false => match same(x, n) {
+                    false => match Nat::eq_bool(x, n) {
                         true => λ h => Inr(h),
                         false => λ h => match h {
                             Inl(p) => Inr(Inl(p)),
@@ -607,7 +607,7 @@ namespace Places::Short {
 
     theorem root_number(k, i, j: ℕ): number(k, Name::root(i)) = Some(j) → (i = j) × (i < k) {
         rw(number);
-        match q: leb(Succ(i), k) {
+        match q: Nat::le_bool(Succ(i), k) {
             true => λ h => (Option::some_inj(_, _, h), le_of_leb(_, _, q)),
             false => λ h => Option::none_ne_some(j, h, _),
         }

@@ -274,7 +274,7 @@ namespace Native {
                     same_(2, le_of_leb(_, _, Refl())).trans(two.long.trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n), _, _, copied_length(vs.fst, vs.snd.fst).symm)));
                 have shown: Lies(Width::w8, m, A.at_(first_own), t.at(0), std::data::list::copied::copied(vs.fst, vs.snd.fst)) :=
                     eq_subst_r(λ (p: Bits(64)) => Lies(Width::w8, m, A.at_(first_own), p, std::data::list::copied::copied(vs.fst, vs.snd.fst)), same_(0, le_of_leb(_, _, Refl())), lies_copied(x.mem, _, _, _, _, vs.fst, vs.snd.fst, n, two.to_, two.from_, two.size));
-                have keep: ((l: ℕ) → leb(Succ(l), 15) → reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=
+                have keep: ((l: ℕ) → Nat::le_bool(Succ(l), 15) → reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=
                     λ l below => kept(l, le_of_leb(_, _, below));
                 have elsewhere :=
                     λ (a: Linear) (no: (i: ℕ) → changing(Given::copy.summary().wrote)(i) = true → A.at_(i).Has(a) → Empty) => Bytewise::copy_outside(x.mem, x.gpr.rdi, x.gpr.rsi, n, a, λ in_ => no(first_own, Refl(), first_inside(_, _, _, vs.fst, two.to_, n, two.size.second, a, in_)));

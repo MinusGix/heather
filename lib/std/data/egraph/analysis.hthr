@@ -75,5 +75,5 @@ fn ETagWitness::combine(a, b: Option<ETagWitness>) → Result<Option<ETagWitness
 theorem ETagWitness::tags_agree(x, y: ETagWitness, h: x.tag = y.tag):
     ETagWitness::combine(Some(x), Some(y)) = Ok<Option<ETagWitness>, ETagClash>(Some(x))
 {
-    cong_fn(λ (b: Bool) => Bool::select(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), cong_fn(λ (n: ℕ) => same(n, y.tag), h).trans(same_self(y.tag)))
+    cong_fn(λ (b: Bool) => Bool::select(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), cong_fn(λ (n: ℕ) => Nat::eq_bool(n, y.tag), h).trans(same_self(y.tag)))
 }

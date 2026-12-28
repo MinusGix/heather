@@ -89,7 +89,7 @@ namespace Native::Owning::Outline {
             have both_ :=
                 Places::along(λ (c: Places::Code) => Allowed(Z.language, Z.at_calls, c)(s), same_.fst.symm, allowed)(_, reg);
             reaches_as(B.then, {
-                let on: (b: Bool) → (same(number(Ty::bit)(b), 0) = false → Allowed(Z.language, Z.at_calls, A.code)(s)) × (same(number(Ty::bit)(b), 0) → Allowed(Z.language, Z.at_calls, B.code)(s)) → s.regs(c.n) = Places::Cell::num(number(Ty::bit)(b)) → Taken(b, Native::Goes(Z.does_, outs, ts, yes)(e, r), Native::Goes(Z.does_, outs, ts, no)(e, r)) → Reaches(Z.language, Places::Code::branch(c.n, A.code, B.code), ls, meet_ends(A.inner)(B.inner), held(e), s, outs, r) := λ b => match b {
+                let on: (b: Bool) → (Nat::eq_bool(number(Ty::bit)(b), 0) = false → Allowed(Z.language, Z.at_calls, A.code)(s)) × (Nat::eq_bool(number(Ty::bit)(b), 0) → Allowed(Z.language, Z.at_calls, B.code)(s)) → s.regs(c.n) = Places::Cell::num(number(Ty::bit)(b)) → Taken(b, Native::Goes(Z.does_, outs, ts, yes)(e, r), Native::Goes(Z.does_, outs, ts, no)(e, r)) → Reaches(Z.language, Places::Code::branch(c.n, A.code, B.code), ls, meet_ends(A.inner)(B.inner), held(e), s, outs, r) := λ b => match b {
                     true => λ fine reg goes => {
                         let R := one(ls, a, A.code, A.inner, fit, A.first, e, s, r, sh, fine.fst(Refl()), goes);
                         Reaches::mk(R.x, R.t, ⟨1, (Z.speaks.number(s, c.n, 1, reg), (λ _ => R.runs, λ no => impossible_ft(no)))⟩, arrives_first(ls, A.inner, B.inner, held(e), s, R.x, R.t, outs, r, R.arrives))
@@ -186,7 +186,7 @@ namespace Native::Owning::Outline {
             Eq::trans(pushed_size(xs)(a.is_), Eq::trans(cong_fn(λ (n: ℕ) => n + xs.len(), sh.as_many), Eq::trans(cong_fn(λ (n: ℕ) => ts.size + n, each_many(us)(m.is_)), size))),
             λ n high => {
                 let up := far_up(ts.size, us.len(), n, eq_subst_l(λ (m: ℕ) => m <= n, size, high));
-                is_(n).trans(Places::side_false(leb(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
+                is_(n).trans(Places::side_false(Nat::le_bool(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
             },
             λ n v h => {
                 have in_ := is_(n).symm.trans(h);
@@ -385,7 +385,7 @@ namespace Native::Owning::Outline {
                     true => λ _ => Refl(),
                     false => ih,
                 };
-                on(same(x, n))
+                on(Nat::eq_bool(x, n))
             },
         }
     }
@@ -393,7 +393,7 @@ namespace Native::Owning::Outline {
     theorem has_second(xs, ys: List<ℕ>, n: ℕ, h: Places::has(ys, n)): Places::has(xs ++ ys, n) {
         match xs {
             [] => h,
-            [x, .._] with (ih) => or_right(same(x, n), _, ih),
+            [x, .._] with (ih) => or_right(Nat::eq_bool(x, n), _, ih),
         }
     }
 
@@ -403,7 +403,7 @@ namespace Native::Owning::Outline {
         match xs {
             [] => λ h => h,
             [x, ..xs] with (ih) => {
-                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(if x < size { [x, ..below(size, xs)] } else { below(size, xs) }, n) := λ b => match b {
+                let on: (b: Bool) → Nat::eq_bool(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(if x < size { [x, ..below(size, xs)] } else { below(size, xs) }, n) := λ b => match b {
                     true => λ e _ => {
                         have eq := same_sound(x, n, e);
                         have lt: x < size := by omega;
@@ -412,7 +412,7 @@ namespace Native::Owning::Outline {
                     },
                     false => λ _ h => {
                         let on: (c: Bool) → Places::has(Bool::select(c, [x, ..below(size, xs)], below(size, xs)), n) := λ c => match c {
-                            true => or_right(same(x, n), _, ih(h)),
+                            true => or_right(Nat::eq_bool(x, n), _, ih(h)),
                             false => ih(h),
                         };
                         on(_)

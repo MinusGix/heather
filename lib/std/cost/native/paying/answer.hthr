@@ -171,7 +171,7 @@ namespace Native {
             x,
             λ k small => { rw(with_answer, leb_true(_, _, small)); Refl() },
             λ k => {
-                have over: leb(Succ(params.len() + k), params.len()) = false :=
+                have over: Nat::le_bool(Succ(params.len() + k), params.len()) = false :=
                     leb_false(_, _, (by omega: params.len() < Succ(params.len() + k)));
                 rw(with_answer, over, (by omega: params.len() + k - params.len() = k));
                 Refl()

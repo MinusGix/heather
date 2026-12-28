@@ -250,14 +250,14 @@ namespace Native {
     }
 
     theorem moved_here(n: ℕ, c: Bits(64), s: Mach): moved_to([(n, Arg::imm(c))], s)(n) = c {
-        map_eq(λ (o: Option<Arg>) => arg_or(o, s, n), _, _, way_true(same(n, n), Some(Arg::imm(c)), None, same_self(n)))
+        map_eq(λ (o: Option<Arg>) => arg_or(o, s, n), _, _, way_true(Nat::eq_bool(n, n), Some(Arg::imm(c)), None, same_self(n)))
     }
 
     theorem moved_other(
         n, k: ℕ, c: Bits(64), s: Mach,
-        no: same(n, k) = false,
+        no: Nat::eq_bool(n, k) = false,
     ): moved_to([(n, Arg::imm(c))], s)(k) = s.at(k) {
-        map_eq(λ (o: Option<Arg>) => arg_or(o, s, k), _, _, way_false(same(n, k), Some(Arg::imm(c)), None, no))
+        map_eq(λ (o: Option<Arg>) => arg_or(o, s, k), _, _, way_false(Nat::eq_bool(n, k), Some(Arg::imm(c)), None, no))
     }
 
     // A number in its place, or in a word of its own.
@@ -474,7 +474,7 @@ namespace Native {
         }
     }
 
-    theorem only_one(i, a: ℕ, h: within(i, [a])): a = i { same_sound(a, i, only_if(same(a, i), h)) }
+    theorem only_one(i, a: ℕ, h: within(i, [a])): a = i { same_sound(a, i, only_if(Nat::eq_bool(a, i), h)) }
 
     theorem buffer_known(
         next: ℕ, now: Versions, d: Desc,
@@ -491,7 +491,7 @@ namespace Native {
     // same one.
     struct Stores(may: ℕ → Bool, who: ℕ → ℕ, next: ℕ, can: ℕ → Bool, touch: ℕ → List<ℕ>) {
         allowed: ∀ b < next, can(b) → may(who(b)),
-        others: (b, j: ℕ) → b < next → j < next → within(j, touch(b)) = false → same(who(b), who(j)) = false,
+        others: (b, j: ℕ) → b < next → j < next → within(j, touch(b)) = false → Nat::eq_bool(who(b), who(j)) = false,
         // The memory from Linux has the same number everywhere.
         common: who(six) = six,
         low: six < next,
@@ -501,7 +501,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, a: ℕ,
         ws: List<ℕ>,
         can: may(who(a)),
-        others: ∀ j < next, within(j, ws) = false → same(who(a), who(j)) = false,
+        others: ∀ j < next, within(j, ws) = false → Nat::eq_bool(who(a), who(j)) = false,
         m: Memory, w: Width, p: Bits(64), k: ℕ, v: BitVec(bits(w)),
         in_: element(w, p, k).Inside(A.at_(who(a))),
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(bytes_of(w), element(w, p, k).start, v)) {
@@ -523,7 +523,7 @@ namespace Native {
         below: k < xs.len(),
         low: b.area < next,
         can: may(who(b.area)),
-        others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false,
+        others: ∀ j < next, within(j, ws) = false → Nat::eq_bool(who(b.area), who(j)) = false,
         ptr: arg_below(b.ptr, n),
     ):
         ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws), Ty::buffer(w), xs.replace(k, v), s)
@@ -598,7 +598,7 @@ namespace Native {
         below: k < xs.len(),
         low: b.area < next,
         can: may(who(b.area)),
-        others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false,
+        others: ∀ j < next, within(j, ws) = false → Nat::eq_bool(who(b.area), who(j)) = false,
         ptr: arg_below(b.ptr, n),
     ):
         ChosenRight(own, f, may, A, who, next, n, now, way(ahead, there_first(place_in(w, b.ptr, i), n, store_to(ok, w, at_word(n), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n + 1, ws)), store_to(ok, w, place_in(w, b.ptr, i), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws)), Ty::buffer(w), xs.replace(k, v), s)

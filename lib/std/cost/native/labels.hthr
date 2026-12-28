@@ -300,7 +300,7 @@ namespace Native {
     }
 
     // Only what is about values that are still in scope.
-    fn in_scope(size: ℕ, x: Apart) → Bool { leb(Succ(x.low), size) && leb(Succ(x.high), size) }
+    fn in_scope(size: ℕ, x: Apart) → Bool { Nat::le_bool(Succ(x.low), size) && Nat::le_bool(Succ(x.high), size) }
 
     // `a`, if the places in it are still in scope.
     fn if_within<A>(inside: A → Bool, a: Option<A>) → Option<A> {
@@ -323,11 +323,11 @@ namespace Native {
         }
     }
 
-    fn step_within(size: ℕ, x: Step) → Bool { leb(Succ(x.from), size) }
+    fn step_within(size: ℕ, x: Step) → Bool { Nat::le_bool(Succ(x.from), size) }
 
-    fn same_within(size: ℕ, x: ℕ × ℕ) → Bool { leb(Succ(x.fst), size) }
+    fn same_within(size: ℕ, x: ℕ × ℕ) → Bool { Nat::le_bool(Succ(x.fst), size) }
 
-    fn difference_within(size: ℕ, x: Difference) → Bool { leb(Succ(x.whole), size) }
+    fn difference_within(size: ℕ, x: Difference) → Bool { Nat::le_bool(Succ(x.whole), size) }
 
     fn Links::within(l: Links, size: ℕ) → Links {
         Links { next: if_within(step_within(size), l.next), same: if_within(same_within(size), l.same), minus: if_within(difference_within(size), l.minus) }

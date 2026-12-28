@@ -213,10 +213,12 @@ namespace Native::Optimize::Reciprocal {
     }
 
     fn below(a, b: ℕ) → Option<Shown(a < b)> {
-        sure(leb(Succ(a), b)).map(λ h => Shown::mk(le_of_leb(Succ(a), b, h.is)))
+        sure(Nat::le_bool(Succ(a), b)).map(λ h => Shown::mk(le_of_leb(Succ(a), b, h.is)))
     }
 
-    fn at_most(a, b: ℕ) → Option<Shown(a <= b)> { sure(leb(a, b)).map(λ h => Shown::mk(le_of_leb(a, b, h.is))) }
+    fn at_most(a, b: ℕ) → Option<Shown(a <= b)> {
+        sure(Nat::le_bool(a, b)).map(λ h => Shown::mk(le_of_leb(a, b, h.is)))
+    }
 
     fn is_good(n, d, m, k: ℕ) → Option<Shown(Good(n, d, m, k))> {
         let some <- below(0, d);
@@ -261,8 +263,8 @@ namespace Native::Optimize::Reciprocal {
         let second <- sure(j.unsigned_lt_bit(BitVec::of_nat(64)));
         let fits <- below((2 ^ bits(w)) * r.to_nat(), 2 ^ 64);
         let good <- is_good(bits(w), c.to_nat(), m.to_nat(), bits(w) + j.to_nat());
-        let rest <- sure(same(m.to_nat(), r.to_nat() + 2 ^ bits(w)));
-        let whole <- sure(same(n.to_nat(), bits(w)));
+        let rest <- sure(Nat::eq_bool(m.to_nat(), r.to_nat() + 2 ^ bits(w)));
+        let whole <- sure(Nat::eq_bool(n.to_nat(), bits(w)));
         Some(Found::mk(multiply_add(w, r, n, j), λ x _ => (((((((((shifted_allowed(w, r, n, _), first.is), (((), ()), ())), ()), number_allowed(w, j, _)), second.is), ()), ()), ()), found_as(x, c, _, adding_at(x, c, r, n, j, divided_adding(x, c, m, r, _, j.to_nat(), narrow.is, good.is, same_sound(_, _, rest.is), fits.is, Refl()), same_sound(_, _, whole.is))))))
     }
 

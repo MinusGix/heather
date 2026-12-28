@@ -148,7 +148,7 @@ namespace Native::Optimize {
     fn looks_enough → ℕ { 16 }
 
     fn few_looks(outs: Ways, w: Choices(outs), t: Loose(outs, w)) → Loose(outs, w) {
-        one_of(leb(t.looks.len(), looks_enough), t, as_loose(outs, w, t.whole()))
+        one_of(Nat::le_bool(t.looks.len(), looks_enough), t, as_loose(outs, w, t.whole()))
     }
 
     theorem few_looks_is(
@@ -392,7 +392,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(Succ(n), k), Some(n), None),
+                    Some(n) => one_of(Nat::le_bool(Succ(n), k), Some(n), None),
                 }, ..
                 ih
             ],
@@ -475,14 +475,14 @@ namespace Native::Optimize {
                         g,
                         match x {
                             None => None,
-                            Some(n) => one_of(leb(Succ(n), g.size), Some(n), None),
+                            Some(n) => one_of(Nat::le_bool(Succ(n), g.size), Some(n), None),
                         },
                         w,
                     ) := λ x => match x {
                         None => λ _ => (),
                         Some(n) => λ i => one_of_true(
                             λ (o: Option<ℕ>) => At(g, o, w),
-                            leb(Succ(n), g.size),
+                            Nat::le_bool(Succ(n), g.size),
                             Some(n),
                             None,
                             λ q => {
@@ -603,7 +603,7 @@ namespace Native::Optimize {
             [s, .._] with (ih) => λ k xs => [
                 match first_of(xs) {
                     None => None,
-                    Some(n) => one_of(one_of(same(n, k), true, same(n, s)), Some(s), None),
+                    Some(n) => one_of(one_of(Nat::eq_bool(n, k), true, Nat::eq_bool(n, s)), Some(s), None),
                 }, ..
                 ih(k + 1, rest_of(xs))
             ],
@@ -627,13 +627,13 @@ namespace Native::Optimize {
                         g,
                         match o {
                             None => None,
-                            Some(m) => one_of(one_of(same(m, k), true, same(m, n)), Some(n), None),
+                            Some(m) => one_of(one_of(Nat::eq_bool(m, k), true, Nat::eq_bool(m, n)), Some(n), None),
                         },
                         Value::mk(u, v.fst),
                     ) := λ o => match o {
                         None => (),
                         Some(m) =>
-                            one_of_is(λ (o: Option<ℕ>) => At(g, o, Value::mk(u, v.fst)), one_of(same(m, k), true, same(m, n)), Some(n), None, a.fst, ()),
+                            one_of_is(λ (o: Option<ℕ>) => At(g, o, Value::mk(u, v.fst)), one_of(Nat::eq_bool(m, k), true, Nat::eq_bool(m, n)), Some(n), None, a.fst, ()),
                     };
                     (go(_), ih(ns, k + 1, rest_of(xs), v.snd, a.snd))
                 },
@@ -661,14 +661,14 @@ namespace Native::Optimize {
                     let to := Value::mk(u, t.fst);
                     let pick := λ (o: Option<ℕ>) => match o {
                         None => None,
-                        Some(m) => one_of(one_of(same(m, k), true, same(m, n)), Some(n), None),
+                        Some(m) => one_of(one_of(Nat::eq_bool(m, k), true, Nat::eq_bool(m, n)), Some(n), None),
                     };
                     let go: (o: Option<ℕ>) → Perhaps(GivesThis(h, to), o) → At(g, pick(o), Value::mk(u, v.fst)) → At(g, pick(o), to) := λ o => match o {
                         None => λ _ _ => (),
                         Some(m) => λ gives_ => {
-                            let on: (c: Bool) → (same(m, k) || same(m, n)) = c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) := λ c => match c {
+                            let on: (c: Bool) → (Nat::eq_bool(m, k) || Nat::eq_bool(m, n)) = c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) := λ c => match c {
                                 false => λ _ _ => (),
-                                true => λ q was => match Bool::or_true_split(same(m, k), _, q) {
+                                true => λ q was => match Bool::or_true_split(Nat::eq_bool(m, k), _, q) {
                                     Inl(e) =>
                                         Eq::trans(was, cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, k, e)).trans(f.fst)))),
                                     Inr(e) =>

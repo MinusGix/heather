@@ -330,7 +330,7 @@ namespace Native {
 
     // ## A guard in the file
 
-    theorem none_there(xs: List<ℕ>, h: same(xs.len(), 0)): xs = [] {
+    theorem none_there(xs: List<ℕ>, h: Nat::eq_bool(xs.len(), 0)): xs = [] {
         match xs {
             [] => Refl(),
             [_, .._] => impossible_ft(h),
@@ -339,7 +339,7 @@ namespace Native {
 
     // The compiler tests this of the guard `g`.
     fn guard_ok(all: Contents, g: Routine) → Bool {
-        and_then(is_guard(find(all, g)), and_then(calls_end(callees(routines(all)), routines(all).len())(g), same(file_layout(all).sums(g).wrote.len(), 0)))
+        and_then(is_guard(find(all, g)), and_then(calls_end(callees(routines(all)), routines(all).len())(g), Nat::eq_bool(file_layout(all).sums(g).wrote.len(), 0)))
     }
 
     struct GuardOk(all: Contents, g: Routine) {
@@ -387,9 +387,10 @@ namespace Native {
     // The words that a guard gives back are those from the return address to the last
     // argument.
     theorem over_is(words: ℕ):
-        (words - 6 = 0) × (way(leb(words, 6), 0, words - 5) = 0) ∨ way(leb(words, 6), 0, words - 5) = Succ(words - 6)
+        (words - 6 = 0) × (way(Nat::le_bool(words, 6), 0, words - 5) = 0)
+            ∨ way(Nat::le_bool(words, 6), 0, words - 5) = Succ(words - 6)
     {
-        match bool_dec(leb(words, 6)) {
+        match bool_dec(Nat::le_bool(words, 6)) {
             Inl(yes) => Inl((few_words(words, le_of_leb(_, _, yes)), way_true(_, _, _, yes))),
             Inr(no) =>
                 Inr(way_false(_, _, _, no).trans(more_words(words, lt_of_not_le(6, words, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), no)))))),
@@ -405,7 +406,7 @@ namespace Native {
 
     theorem guard_regs(words: ℕ): of_regs(looking(words, [[Ty::bit]])) {
         let k := words - 6;
-        let over := way(leb(words, 6), 0, words - 5);
+        let over := way(Nat::le_bool(words, 6), 0, words - 5);
         let reg := λ (p: ℕ) (h: is_reg(p)) => reg_in(over, p, h);
         have stack: all_given(over, places_from(over)(15)) := given_from(over, over)(0, whole_run(over));
         have args: all_given(over, looking(words, [[Ty::bit]]).args) :=
@@ -423,11 +424,11 @@ namespace Native {
     theorem among(k: ℕ): (m, i: ℕ) → i < k → within(m + i, places_from(k)(m)) {
         match k {
             0 => λ _ i small => false_elim(below_zero(i, small)),
-            k + 1 with (ih) => λ m i small => match bool_dec(same(m, m + i)) {
+            k + 1 with (ih) => λ m i small => match bool_dec(Nat::eq_bool(m, m + i)) {
                 Inl(yes) => way_true(_, _, _, yes),
                 Inr(no) => way_false(_, _, _, no).trans(match i {
                     0 =>
-                        impossible_tf(eq_subst_l(λ (p: ℕ) => same(m, p), first_of_all(m), same_self(m)).symm.trans(no)),
+                        impossible_tf(eq_subst_l(λ (p: ℕ) => Nat::eq_bool(m, p), first_of_all(m), same_self(m)).symm.trans(no)),
                     i + 1 =>
                         eq_subst_l(λ (p: ℕ) => within(p, places_from(k)(Succ(m))), step_over(m, i), ih(Succ(m), i, below_pred(i, k, small))),
                 }),
@@ -474,8 +475,8 @@ namespace Native {
 
     theorem over_fits(
         words: ℕ,
-        h: (words - 6 = 0) × (way(leb(words, 6), 0, words - 5) = 0) ∨ way(leb(words, 6), 0, words - 5) = Succ(words - 6),
-    ): way(leb(words, 6), 0, words - 5) <= Succ(words - 6) {
+        h: (words - 6 = 0) × (way(Nat::le_bool(words, 6), 0, words - 5) = 0) ∨ way(Nat::le_bool(words, 6), 0, words - 5) = Succ(words - 6),
+    ): way(Nat::le_bool(words, 6), 0, words - 5) <= Succ(words - 6) {
         match h {
             Inl(h) => eq_subst_l(λ (k: ℕ) => k <= Succ(words - 6), h.snd, nothing_less(_)),
             Inr(h) => no_more_than(_, _, h.symm),

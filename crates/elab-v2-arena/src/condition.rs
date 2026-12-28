@@ -83,7 +83,7 @@ impl Module {
     /// Library names used only by `omega`'s `Bool`/`Decide` reflection pass.
     pub fn omega_bool_names() -> impl Iterator<Item = &'static str> {
         [
-            "Eq::symm", "leb", "same", "le_decb", "eq_dec", "leb_reflects", "same_reflects",
+            "Eq::symm", "Nat::le_bool", "Nat::eq_bool", "le_decb", "eq_dec", "leb_reflects", "same_reflects",
             "Condition::also", "Condition::unless",
             "Condition::also_left", "Condition::also_right", "Condition::also_yes",
             "Condition::unless_left", "Condition::unless_right",

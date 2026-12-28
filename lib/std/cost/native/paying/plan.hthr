@@ -105,7 +105,7 @@ namespace Native {
         match t {
             argument(k) => λ s => {
                 rw(source_of);
-                match small: leb(Succ(k), m) {
+                match small: Nat::le_bool(Succ(k), m) {
                     true => λ is => { rw(-(Option::some_inj(_, _, is))); h.arguments(k, le_of_leb(_, _, small)).symm },
                     false => match use: answers {
                         true => λ is => {

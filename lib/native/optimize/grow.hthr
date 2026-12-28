@@ -135,7 +135,7 @@ namespace Native::Optimize {
 
         // Classes `a` and `b` have the same value.
         fn unite_roots(p: Property, again: ℕ → ℕ → Graph(p) → Graph(p), a, b: ℕ, G: Graph(p)) → Graph(p) {
-            one_of(same(a, b), G, for_each(p, again(one_of(leb(a, b), a, b)), one_of(leb(a, b), users_of(p, G, b), users_of(p, G, a)))(join_roots(p, G, a, b)))
+            one_of(Nat::eq_bool(a, b), G, for_each(p, again(one_of(Nat::le_bool(a, b), a, b)), one_of(Nat::le_bool(a, b), users_of(p, G, b), users_of(p, G, a)))(join_roots(p, G, a, b)))
         }
 
         fn unite(p: Property, again: ℕ → ℕ → Graph(p) → Graph(p), a, b: ℕ, G: Graph(p)) → Graph(p) {
@@ -154,7 +154,7 @@ namespace Native::Optimize {
     ): Later(p, g, vals, Graph::unite(p, again, a, b, G)) {
         let a2 := Graph::root(p, G, a);
         let b2 := Graph::root(p, G, b);
-        one_of_is(Later(p, g, vals), same(a2, b2), G, _, later_self(p, g, vals, G, h), for_each_keeps(p, vals, again(one_of(leb(a2, b2), a2, b2)), k(_), _)(g, _, join_roots_holds(p, g, vals, G, h, a2, b2, w, root_is(p, g, vals, G, h, a, w, x), root_is(p, g, vals, G, h, b, w, y))))
+        one_of_is(Later(p, g, vals), Nat::eq_bool(a2, b2), G, _, later_self(p, g, vals, G, h), for_each_keeps(p, vals, again(one_of(Nat::le_bool(a2, b2), a2, b2)), k(_), _)(g, _, join_roots_holds(p, g, vals, G, h, a2, b2, w, root_is(p, g, vals, G, h, a, w, x), root_is(p, g, vals, G, h, b, w, y))))
     }
 
     // ## Constants
@@ -997,7 +997,7 @@ namespace Native::Optimize {
                 None => true,
                 Some(m) => match new {
                     None => false,
-                    Some(n) => leb(n.work + less, m.work),
+                    Some(n) => Nat::le_bool(n.work + less, m.work),
                 },
             }
         }
@@ -1191,7 +1191,7 @@ namespace Native::Optimize {
         fn is_there(n: ℕ, m: Option<ℕ>) → Bool {
             match m {
                 None => false,
-                Some(m) => same(m, n),
+                Some(m) => Nat::eq_bool(m, n),
             }
         }
 

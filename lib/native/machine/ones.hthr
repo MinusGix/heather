@@ -91,7 +91,7 @@ namespace Native {
     }
 
     theorem byte_right(x: BitVec(8)): byte_ones(x).to_nat() = x.count_ones() {
-        same_sound(_, _, all_words_right(x)(λ x => same(byte_ones(x).to_nat(), x.count_ones()), Refl()))
+        same_sound(_, _, all_words_right(x)(λ x => Nat::eq_bool(byte_ones(x).to_nat(), x.count_ones()), Refl()))
     }
 
     // ## The whole word
@@ -130,7 +130,7 @@ namespace Native {
         u, v: BitVec(64), a, b, l, m: ℕ,
         h: Small(u, a, l),
         g: Small(v, b, m),
-        fits: leb(l + m, 255),
+        fits: Nat::le_bool(l + m, 255),
     ): Small(u.add(v), a + b, l + m) {
         have small: a + b <= l + m := small_sum(a, b, l, m, h.snd, g.snd);
         have less: a + b < 2 ^ 64 :=

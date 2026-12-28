@@ -6,7 +6,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -692,7 +692,7 @@ namespace Places::Short {
                 ok(o, ys) => λ s m at_ w e s2 run => {
                     let ⟨i, is_, yes, no⟩ := run;
                     let is_ := num.same_(w, x, i, is_);
-                    match told_bool(same(i, 0)) {
+                    match told_bool(Nat::eq_bool(i, 0)) {
                         Inl(zero) => ran_as(two(s, m, at_, w, e, s2, no(zero)), λ _ h => ⟨i, (is_, (λ z => impossible_tf(Eq::trans(zero, z)), λ _ => h))⟩, λ _ _ h => match e {
                             None => join_is_right(F, n, o, E.fst, B.fst, h),
                             Some(l) => exits_right(F, xs, ys, E.snd, B.snd, l, h),

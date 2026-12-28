@@ -66,7 +66,7 @@ namespace Native {
     }
 
     theorem positive({ n: ℕ }, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.to_nat() {
-        not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(same, e, BitVec::to_nat_zero(n)).trans(same_self(0)), h)))
+        not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, BitVec::to_nat_zero(n)).trans(same_self(0)), h)))
     }
 
     // Division of longer words with the same numbers in them.
@@ -445,7 +445,7 @@ namespace Native {
             Inr(h) => match bool_dec(y.eq_bit(BitVec::of_nat(1))) {
                 Inl(g) => or_second(_, _, or_second(_, _, g)),
                 Inr(g) =>
-                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(same, e, one).trans(same_self(1)), g))))))),
+                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, one).trans(same_self(1)), g))))))),
             },
         }
     }
@@ -567,9 +567,9 @@ namespace Native {
         fits_signed(_, q, _, fits_between(wide), bound)
     }
 
-    theorem both_or_none(a, b: ℕ, h: a = b ∨ 0 < a ∧ 0 < b): same(a, 0) = same(b, 0) {
+    theorem both_or_none(a, b: ℕ, h: a = b ∨ 0 < a ∧ 0 < b): Nat::eq_bool(a, 0) = Nat::eq_bool(b, 0) {
         match h {
-            Inl(e) => map_eq(λ (k: ℕ) => same(k, 0), _, _, e),
+            Inl(e) => map_eq(λ (k: ℕ) => Nat::eq_bool(k, 0), _, _, e),
             Inr(⟨p, q⟩) => match (a, b) {
                 (0, _) => false_elim(below_zero(0, p)),
                 (_, 0) => false_elim(below_zero(0, q)),
@@ -583,7 +583,7 @@ namespace Native {
             Inl(h) => Inr(⟨by omega, h⟩),
             Inr(h) => Inl(by omega),
         };
-        have r: same(y.magnitude().to_nat(), BitVec::zero(n := n).to_nat()) = same(y.to_nat(), BitVec::zero(n := n).to_nat()) := {
+        have r: Nat::eq_bool(y.magnitude().to_nat(), BitVec::zero(n := n).to_nat()) = Nat::eq_bool(y.to_nat(), BitVec::zero(n := n).to_nat()) := {
             rw(BitVec::to_nat_zero(n));
             both_or_none(_, _, h)
         };

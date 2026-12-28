@@ -378,7 +378,7 @@ namespace Native::Owning::InHeap {
     struct StepOf(C: HeapCode, p, q: Program, plans: Plans) {
         code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → NewCode(C, q, plans, f, c, plans(f.name)),
         outside_: (f: Native::Routine) → p(f) = None → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None),
-        names_: (n: ℕ) → (takes: List<Bool>) → plans(n) = Some(takes) → leb(2 ^ 64, n) = false,
+        names_: (n: ℕ) → (takes: List<Bool>) → plans(n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false,
     }
 
     // What a routine gets for good are different blocks, and none of those that it reads. It may read one twice.

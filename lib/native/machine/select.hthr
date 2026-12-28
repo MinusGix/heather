@@ -84,7 +84,7 @@ namespace Native {
     fn version_of(now: Versions, area: ℕ) → ℕ {
         match now {
             [] => 0,
-            [v, .._] with (rest) => way(same(v.fst, area), v.snd, rest),
+            [v, .._] with (rest) => way(Nat::eq_bool(v.fst, area), v.snd, rest),
         }
     }
 
@@ -99,8 +99,8 @@ namespace Native {
 
     fn fresh_desc(now: Versions, d: Desc) → Desc {
         match d {
-            buffer(b) => way(same(b.version, version_of(now, b.area)), d, Desc::changed(b.size)),
-            thing(k, version) => way(same(version, version_of(now, k.area())), d, Desc::gone),
+            buffer(b) => way(Nat::eq_bool(b.version, version_of(now, b.area)), d, Desc::changed(b.size)),
+            thing(k, version) => way(Nat::eq_bool(version, version_of(now, k.area())), d, Desc::gone),
             _ => d,
         }
     }
@@ -475,12 +475,12 @@ namespace Native {
 
     fn choose_lane_at(m: ℕ, i: ℕ, w: Width, at_: ℕ → Desc, n: ℕ) → Chosen {
         let a := registers_of(at_(0));
-        Chosen::mk(and_then(and_then(Spread::whole(m, w), leb(Succ(i), m)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, w), n))), Spread::lane_code(w, i, a, n), Desc::word(Arg::at_(Spread::lane_place(w, i, n))), n + 4, [])
+        Chosen::mk(and_then(and_then(Spread::whole(m, w), Nat::le_bool(Succ(i), m)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, w), n))), Spread::lane_code(w, i, a, n), Desc::word(Arg::at_(Spread::lane_place(w, i, n))), n + 4, [])
     }
 
     fn choose_gather(m: ℕ, w: Width, at_: ℕ → Desc, n: ℕ) → Chosen {
         let count := registers_for(m, w);
-        Chosen::mk(and_then(and_then(Spread::whole(m, w), same(Spread::doubled_from(count, Spread::steps(w)), m)), all_words(n, m)(at_)), Spread::gather_from(λ q => word_arg(at_(q)), w, count, n), Desc::lanes(Spread::gathered(w, count, n), w), Spread::gathered_next(w, count, n), [])
+        Chosen::mk(and_then(and_then(Spread::whole(m, w), Nat::eq_bool(Spread::doubled_from(count, Spread::steps(w)), m)), all_words(n, m)(at_)), Spread::gather_from(λ q => word_arg(at_(q)), w, count, n), Desc::lanes(Spread::gathered(w, count, n), w), Spread::gathered_next(w, count, n), [])
     }
 
     fn choose_fold(m: ℕ, k: Arith, w: Width, at_: ℕ → Desc, n: ℕ) → Chosen {
@@ -491,7 +491,7 @@ namespace Native {
         match Spread::adds_up(k, w) {
             None => just(false, Desc::gone, n),
             Some(o) =>
-                Chosen::mk(and_then(Spread::whole(m, w), and_then(same(Spread::doubled_from(Succ(more), c.snd), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, more, c.snd, a, n), Desc::word(Arg::at_(Spread::together_place(w, more, c.snd, n))), Succ(Spread::together_place(w, more, c.snd, n)), []),
+                Chosen::mk(and_then(Spread::whole(m, w), and_then(Nat::eq_bool(Spread::doubled_from(Succ(more), c.snd), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, more, c.snd, a, n), Desc::word(Arg::at_(Spread::together_place(w, more, c.snd, n))), Succ(Spread::together_place(w, more, c.snd, n)), []),
         }
     }
 
@@ -506,7 +506,7 @@ namespace Native {
     fn choose_logic(m: ℕ, k: Logic, at_: ℕ → Desc, n: ℕ) → Chosen {
         let v := lane_width(at_(0));
         let w := lane_width(at_(1));
-        let to := way(leb(Spread::steps(v), Spread::steps(w)), w, v);
+        let to := way(Nat::le_bool(Spread::steps(v), Spread::steps(w)), w, v);
         let count := registers_for(m, to);
         let a := Spread::recut(v, to, registers_of(at_(0)), registers_for(m, v), n);
         let b := Spread::recut(w, to, registers_of(at_(1)), registers_for(m, w), a.next);
@@ -516,20 +516,20 @@ namespace Native {
     fn choose_invert(m: ℕ, at_: ℕ → Desc, n: ℕ) → Chosen {
         let w := lane_width(at_(0));
         let count := registers_for(m, w);
-        Chosen::mk(and_then(leb(1, count), has_answers(m, at_(0), n)), Spread::invert_code(registers_of(at_(0)), n, count), Desc::lanes(Spread::from_(n + 2), w), n + 2 + 2 * count, [])
+        Chosen::mk(and_then(Nat::le_bool(1, count), has_answers(m, at_(0), n)), Spread::invert_code(registers_of(at_(0)), n, count), Desc::lanes(Spread::from_(n + 2), w), n + 2 + 2 * count, [])
     }
 
     fn choose_any(m: ℕ, at_: ℕ → Desc, n: ℕ) → Chosen {
         let count := registers_for(m, lane_width(at_(0)));
         let more := count - 1;
-        Chosen::mk(and_then(leb(1, count), has_answers(m, at_(0), n)), Spread::any_code(registers_of(at_(0)), more, n), Desc::asked(Ask::mk(Cond::notEqual, Size::b32, Arg::at_(n + 2 * more), zero_arg)), n + 2 * more + 1, [])
+        Chosen::mk(and_then(Nat::le_bool(1, count), has_answers(m, at_(0), n)), Spread::any_code(registers_of(at_(0)), more, n), Desc::asked(Ask::mk(Cond::notEqual, Size::b32, Arg::at_(n + 2 * more), zero_arg)), n + 2 * more + 1, [])
     }
 
     fn choose_bits(m: ℕ, at_: ℕ → Desc, n: ℕ) → Chosen {
         let w := lane_width(at_(0));
         let b := Spread::recut(w, Width::w8, registers_of(at_(0)), registers_for(m, w), n);
         let more := b.count - 1;
-        Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), b.code ++ Spread::bits_code(m, b.at_, more, b.next), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), [])
+        Chosen::mk(and_then(and_then(Nat::le_bool(1, b.count), Nat::le_bool(b.count, 4)), has_answers(m, at_(0), n)), b.code ++ Spread::bits_code(m, b.at_, more, b.next), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), [])
     }
 
     // The answers as words of `w`.
@@ -542,7 +542,7 @@ namespace Native {
     fn choose_shorter(m: ℕ, from, to: Width, at_: ℕ → Desc, n: ℕ) → Chosen {
         let a := registers_of(at_(0));
         let c := Spread::shorter_cut(m, from, to, a, n);
-        Chosen::mk(and_then(and_then(leb(Succ(Spread::steps(from)), Spread::steps(to)), Spread::whole(m, to)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, from), n))), c.code, Desc::lanes(c.at_, to), c.next, [])
+        Chosen::mk(and_then(and_then(Nat::le_bool(Succ(Spread::steps(from)), Spread::steps(to)), Spread::whole(m, to)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, from), n))), c.code, Desc::lanes(c.at_, to), c.next, [])
     }
 
     fn choose_lanes(can: ℕ → Bool, touch: ℕ → List<ℕ>, m: ℕ, o: LaneOp, at_: ℕ → Desc, now: Versions, n: ℕ) → Chosen {
@@ -843,7 +843,8 @@ namespace Native {
     fn sorted_out(all, ms: List<ℕ × Arg>, base: ℕ) → Bool {
         match ms {
             [] => true,
-            [x, .._] with (rest) => and_then(and_then(leb(base, x.fst), gives_arg(move_for(all, x.fst), x.snd)), rest),
+            [x, .._] with (rest) =>
+                and_then(and_then(Nat::le_bool(base, x.fst), gives_arg(move_for(all, x.fst), x.snd)), rest),
         }
     }
 
@@ -1116,7 +1117,7 @@ namespace Native {
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(x, y), rest(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(x, y), rest(ys)),
             },
         }
     }
@@ -1253,7 +1254,7 @@ namespace Native {
     fn all_may(few: ℕ, may: ℕ → Bool, areas: List<ℕ>) → Bool {
         match areas {
             [] => true,
-            [a, .._] with (rest) => and_then(way(leb(few, a), true, may(a)), rest),
+            [a, .._] with (rest) => and_then(way(Nat::le_bool(few, a), true, may(a)), rest),
         }
     }
 
@@ -1261,7 +1262,7 @@ namespace Native {
 
     // Tables of constants have the number 0, and nothing may change them. That is up to the
     // author. The callers know of each other buffer that a routine changes (`agrees`).
-    fn not_table(a: ℕ) → Bool { same(a, 0).not() }
+    fn not_table(a: ℕ) → Bool { Nat::eq_bool(a, 0).not() }
 
     fn store_may(few: ℕ, may: ℕ → Bool, names: Names, o: Op, d: Desc) → Bool {
         way(is_store(o), may_through(few, may, names, store_area(o, d)), true)
@@ -1536,7 +1537,7 @@ namespace Native {
                 let from := x.next + results_from(f.ways);
                 let then :=
                     take_routes(names, k, numbered(sent), f.ways)(ls, 0, it.back, x.next, from, x.next + results_count(f), ways);
-                let ok := and_then(call_apart(few, sums, c.c), and_then(leb(f.ways.len(), 2 ^ 32), then.ok));
+                let ok := and_then(call_apart(few, sums, c.c), and_then(Nat::le_bool(f.ways.len(), 2 ^ 32), then.ok));
                 hand_over(x, Picked::mk(ok, and_then(call_may(few, may, sums, c.c), then.fits), Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
             },
         }

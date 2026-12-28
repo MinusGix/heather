@@ -194,7 +194,7 @@ record Buffered<W> {
 }
 
 fn keep<W: Write>(b: &mut Buffered<W>, t: Text) {
-    if leb(b.pending.len(), 4096) {
+    if Nat::le_bool(b.pending.len(), 4096) {
         b := b with { pending = b.pending ++ t };
     } else {
         b.inner.write(b.pending);
@@ -224,7 +224,7 @@ theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text, 
 
 // Whoever writes to it can't tell the difference.
 fn buffered_writes<W>(c: Write<W>, k: Writes<W>(c)) → Writes<Buffered<W>>(buffered(c := c)) {
-    Writes(text = buffered_text(c, k), adds = λ b t => buffered_adds(c, k, b, t, leb(b.pending.len(), 4096)))
+    Writes(text = buffered_text(c, k), adds = λ b t => buffered_adds(c, k, b, t, Nat::le_bool(b.pending.len(), 4096)))
 }
 
 theorem flushed<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>): k.text(flush(b, c := c)) = buffered_text(c, k, b) {

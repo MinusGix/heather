@@ -141,11 +141,11 @@ namespace BvDecide {
         ⟨λ h => equal_bits_eq(a, b, h), λ h e => impossible_ft(Eq::trans(h, equal_bits_of(a, b, e)))⟩
     }
 
-    theorem equal_numbers(a, b: ℕ): Reflects((a = b), same(a, b)) { same_reflects(a, b) }
+    theorem equal_numbers(a, b: ℕ): Reflects((a = b), Nat::eq_bool(a, b)) { same_reflects(a, b) }
 
-    theorem number_at_most(a, b: ℕ): Reflects(a <= b, leb(a, b)) { leb_reflects(a, b) }
+    theorem number_at_most(a, b: ℕ): Reflects(a <= b, Nat::le_bool(a, b)) { leb_reflects(a, b) }
 
-    theorem number_less(a, b: ℕ): Reflects(a < b, leb(Succ(a), b)) { leb_reflects(Succ(a), b) }
+    theorem number_less(a, b: ℕ): Reflects(a < b, Nat::le_bool(Succ(a), b)) { leb_reflects(Succ(a), b) }
 
     theorem signed_less_words(n: ℕ, x, y: BitVec(n)): Reflects(x.signed_lt(y), x.signed_lt_bit(y)) {
         BitVec::reflects_signed_lt(x, y)

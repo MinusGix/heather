@@ -111,7 +111,7 @@ fn first_from(low, high: ℕ, f: ℕ → Bool) → ℕ {
     }
 }
 
-theorem first_ex: first_from(0, 50, λ x => leb(50, x * x)) = 8 { Refl() }
+theorem first_ex: first_from(0, 50, λ x => Nat::le_bool(50, x * x)) = 8 { Refl() }
 
 fn digits(n: ℕ) → List<ℕ> { if n < 10 { [n] } else { Cons(n % 10, digits(n / 10)) } }
 

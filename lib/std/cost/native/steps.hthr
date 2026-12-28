@@ -90,7 +90,7 @@ namespace Native {
     fn first_top(most: ℕ → Option<Top>, n: ℕ, xs: List<Apart>) → Option<Top> {
         match xs {
             [] => None,
-            [x, .._] with (rest) => either_top(if_some(same(x.low, n), most(x.high)), rest),
+            [x, .._] with (rest) => either_top(if_some(Nat::eq_bool(x.low, n), most(x.high)), rest),
         }
     }
 
@@ -115,7 +115,7 @@ namespace Native {
     fn at_least(k: Option<ℕ>, d: ℕ) → Bool {
         match k {
             None => false,
-            Some(k) => leb(d, k),
+            Some(k) => Nat::le_bool(d, k),
         }
     }
 
@@ -131,19 +131,19 @@ namespace Native {
         match xs {
             [] => false,
             [x, .._] with (rest) =>
-                same(x.high, n) && at_least(plus_gap(note_at(notes, x.low).known, x.gap), d) || rest,
+                Nat::eq_bool(x.high, n) && at_least(plus_gap(note_at(notes, x.low).known, x.gap), d) || rest,
         }
     }
 
     // A number that `x + d` is at most, where `x + gap` is at most place `n`. If place `n` is what is left of `m` without `k`,
     // then `x + gap + k` is at most `m`.
     fn top_after(notes: Table<Note>, xs: List<Apart>, bits, d, n, gap: ℕ) → Option<Top> {
-        match leb(d, gap) {
+        match Nat::le_bool(d, gap) {
             true => highest(notes, xs, xs.len())(n),
             false => match note_at(notes, n).links.minus {
                 None => None,
                 Some(m) =>
-                    if_some(same(m.bits, bits) && leb(d, gap + m.less) && enough(notes, xs, m.whole, m.less), highest(notes, xs, xs.len())(m.whole)),
+                    if_some(Nat::eq_bool(m.bits, bits) && Nat::le_bool(d, gap + m.less) && enough(notes, xs, m.whole, m.less), highest(notes, xs, xs.len())(m.whole)),
             },
         }
     }
@@ -152,7 +152,7 @@ namespace Native {
         match xs {
             [] => None,
             [x, .._] with (rest) =>
-                either_top(if_some(same(x.low, n), top_after(notes, all, bits, d, x.high, x.gap)), rest),
+                either_top(if_some(Nat::eq_bool(x.low, n), top_after(notes, all, bits, d, x.high, x.gap)), rest),
         }
     }
 
@@ -227,7 +227,7 @@ namespace Native {
 
     // A fact about two words, or about what they were before, if both had the same type then.
     fn fact_about(x, y: ℕ, a, b: ℕ × ℕ, gap: ℕ) → Apart {
-        match same(a.snd, b.snd) {
+        match Nat::eq_bool(a.snd, b.snd) {
             true => Apart { low: a.fst, high: b.fst, gap: gap },
             false => Apart { low: x, high: y, gap: gap },
         }
@@ -245,7 +245,7 @@ namespace Native {
 
     fn note_of_wider(notes: Table<Note>, v, w, x: ℕ) → Note {
         let a := note_at(notes, x);
-        match leb(v, w) {
+        match Nat::le_bool(v, w) {
             true =>
                 Note { yes: no_facts, no: no_facts, known: a.known, most: a.most, links: Links { next: None, same: Some(original(notes, x, v)), minus: None } },
             false => only_most(a.most),
@@ -288,7 +288,7 @@ namespace Native {
     fn most_shifted(most: Option<Top>, places: Option<ℕ>) → Option<Top> {
         match places {
             None => most,
-            Some(k) => most_by_places(most, k, leb(k, 63)),
+            Some(k) => most_by_places(most, k, Nat::le_bool(k, 63)),
         }
     }
 
@@ -449,7 +449,7 @@ namespace Native {
         let a := original_is(e, h, x);
         let b := original_is(e, h, y);
         rw(fact_about);
-        match is: same(original(notes, x.n, bits(w)).snd, original(notes, y.n, bits(w)).snd) {
+        match is: Nat::eq_bool(original(notes, x.n, bits(w)).snd, original(notes, y.n, bits(w)).snd) {
             true => ⟨⟨a.inside, b.inside⟩, λ p q at_p at_q => {
                 let ⟨one, limit⟩ := a.is(p, at_p);
                 let ⟨two, _⟩ := b.is(q, at_q);
@@ -582,7 +582,7 @@ namespace Native {
         is: top_after(notes, xs, bits, d, n, gap) = Some(t),
     ): p + d <= t.worth(args) ∧ p + d < 2 ^ bits {
         rw(top_after) in is;
-        match near: leb(d, gap) {
+        match near: Nat::le_bool(d, gap) {
             true => {
                 have near: d <= gap := le_of_leb(_, _, near);
                 have top := highest_right(e, h, xs, all, _, n, b, t, at, is);
@@ -904,7 +904,7 @@ namespace Native {
     ): Holds(seen(args, e), note_of_wider(notes, bits(v), w, x.n), look(e, x).resize(w).to_nat()) {
         let note := note_holds(e, h, x);
         rw(note_of_wider);
-        match is: leb(bits(v), w) {
+        match is: Nat::le_bool(bits(v), w) {
             true => {
                 have same_number: look(e, x).resize(w).to_nat() = look(e, x).to_nat() :=
                     BitVec::resize_to_nat(bits(v), w, le_of_leb(_, _, is), look(e, x));
@@ -1026,7 +1026,7 @@ namespace Native {
             None => λ u is => le_trans(_, _, _, less, h(u, is)),
             Some(j) => {
                 rw(known(j, Refl())) in parts;
-                most_by_places_right(args, most, j, leb(j, 63), q, x, less, parts, h)
+                most_by_places_right(args, most, j, Nat::le_bool(j, 63), q, x, less, parts, h)
             },
         }
     }

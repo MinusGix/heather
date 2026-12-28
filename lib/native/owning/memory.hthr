@@ -535,7 +535,7 @@ namespace Native::Owning::InHeap {
             },
             [x, .._] with (ih) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => same(x, y) && ih(ys),
+                [y, ..ys] => Nat::eq_bool(x, y) && ih(ys),
             },
         }
     }
@@ -811,7 +811,7 @@ namespace Native::Owning::InHeap {
             Some(u) => match u {
                 thing(k) => match newest(now.things, k) {
                     None => false,
-                    Some(n) => same(n, v),
+                    Some(n) => Nat::eq_bool(n, v),
                 },
                 _ => true,
             },

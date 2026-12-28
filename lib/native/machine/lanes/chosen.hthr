@@ -483,13 +483,13 @@ namespace Native::Spread {
     {
         let v_ := lane_width(at_(0));
         let w := lane_width(at_(1));
-        let to := way(leb(steps(v_), steps(w)), w, v_);
+        let to := way(Nat::le_bool(steps(v_), steps(w)), w, v_);
         let count := registers_for(m, to);
         let t := both_true(_, _, ok);
         let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.fst);
         let b := answers_there(A, who, n, m, v.snd.fst, at_(1), s, h.snd.fst, t.snd);
         have whole_: count * lanes_in(to) = m :=
-            one_of_both(λ (to: Width) => registers_for(m, to) * lanes_in(to) = m, leb(steps(v_), steps(w)), w, v_, b.whole, a.whole);
+            one_of_both(λ (to: Width) => registers_for(m, to) * lanes_in(to) = m, Nat::le_bool(steps(v_), steps(w)), w, v_, b.whole, a.whole);
         let one := fitted(f, v_, to, registers_of(at_(0)), n, s, a.low, a.whole, whole_, a.shows);
         let c := recut(v_, to, registers_of(at_(0)), registers_for(m, v_), n);
         let t1 := run_all(c.code)(s);

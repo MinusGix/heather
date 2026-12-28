@@ -69,12 +69,14 @@ namespace Native {
     }
 
     // No buffer that may change has a byte in common with another one.
-    fn Separate(at_: ℕ → Range, may: ℕ → Bool) → Sort { (i, j: ℕ) → same(i, j) = false → may(i) → at_(i).Apart(at_(j)) }
+    fn Separate(at_: ℕ → Range, may: ℕ → Bool) → Sort {
+        (i, j: ℕ) → Nat::eq_bool(i, j) = false → may(i) → at_(i).Apart(at_(j))
+    }
 
     // ## What the test means
 
     fn clear_ranges(r, s: Range) → Bool {
-        same(r.size, 0).or(same(s.size, 0)).or(leb(r.size, s.start.sub(r.start).to_nat()).and(leb(s.size, r.start.sub(s.start).to_nat())))
+        Nat::eq_bool(r.size, 0).or(Nat::eq_bool(s.size, 0)).or(Nat::le_bool(r.size, s.start.sub(r.start).to_nat()).and(Nat::le_bool(s.size, r.start.sub(s.start).to_nat())))
     }
 
     theorem clear_is(p, m, a, q, n, b: Bits(64)):
@@ -87,7 +89,7 @@ namespace Native {
 
     theorem clear_cases(
         m, n: ℕ, a, b: Bool,
-        h: same(m, 0).or(same(n, 0)).or(a.and(b)) = true,
+        h: Nat::eq_bool(m, 0).or(Nat::eq_bool(n, 0)).or(a.and(b)) = true,
     ): m = 0 ∨ n = 0 ∨ (a = true) × (b = true) {
         match m {
             0 => Inl(Refl()),
@@ -120,7 +122,9 @@ namespace Native {
         h(s.start, near, eq_subst_l(λ (k: ℕ) => k < s.size, at_start(s.start), some))
     }
 
-    theorem far_apart(r, s: Range, some: 0 < s.size, h: r.Apart(s)): leb(r.size, s.start.sub(r.start).to_nat()) {
+    theorem far_apart(r, s: Range, some: 0 < s.size, h: r.Apart(s)):
+        Nat::le_bool(r.size, s.start.sub(r.start).to_nat())
+    {
         match below_or_ge(s.start.sub(r.start).to_nat(), r.size) {
             Inl(a) => false_elim(starts_in(r, s, some, a, h)),
             Inr(b) => leb_true(_, _, b),
@@ -130,7 +134,7 @@ namespace Native {
     theorem clear_found(
         m, n: ℕ, a, b: Bool,
         h: 0 < m → 0 < n → (a = true) × (b = true),
-    ): same(m, 0).or(same(n, 0)).or(a.and(b)) = true {
+    ): Nat::eq_bool(m, 0).or(Nat::eq_bool(n, 0)).or(a.and(b)) = true {
         match m {
             0 => Refl(),
             m + 1 => match n {

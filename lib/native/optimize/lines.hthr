@@ -58,7 +58,7 @@ namespace Native::Optimize {
             },
             Some(m) => match b {
                 None => false,
-                Some(n) => same(m, n),
+                Some(n) => Nat::eq_bool(m, n),
             },
         }
     }
@@ -137,7 +137,7 @@ namespace Native::Optimize {
     fn Line::early(k: ℕ, l: Line) → Bool {
         match l.base {
             None => true,
-            Some(n) => leb(Succ(n), k),
+            Some(n) => Nat::le_bool(Succ(n), k),
         }
     }
 

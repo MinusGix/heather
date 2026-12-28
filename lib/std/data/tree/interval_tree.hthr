@@ -21,7 +21,7 @@ struct Interval {
 }
 
 namespace Interval {
-    fn overlaps(i, j: Interval) → Bool { Bool::and(leb(i.lo, j.hi), leb(j.lo, i.hi)) }
+    fn overlaps(i, j: Interval) → Bool { Bool::and(Nat::le_bool(i.lo, j.hi), Nat::le_bool(j.lo, i.hi)) }
 
     fn Has(i: Interval, x: ℕ) → Sort { i.lo <= x ∧ x <= i.hi }
 

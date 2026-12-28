@@ -31,17 +31,19 @@ namespace DagTable {
     fn empty<A>(a, b: ℕ) → Option<A> { None }
 
     fn put<A>(t: DagTable<A>, a, b: ℕ, value: A, i, j: ℕ) → Option<A> {
-        match Bool::and(same(a, i), same(b, j)) {
+        match Bool::and(Nat::eq_bool(a, i), Nat::eq_bool(b, j)) {
             true => Some(value),
             false => t(i, j),
         }
     }
 
-    fn known<A>(t: DagTable<A>, a, b: ℕ) → Bool { Bool::or(same(a, b), Bool::or(t(a, b).is_some(), t(b, a).is_some())) }
+    fn known<A>(t: DagTable<A>, a, b: ℕ) → Bool {
+        Bool::or(Nat::eq_bool(a, b), Bool::or(t(a, b).is_some(), t(b, a).is_some()))
+    }
 
     // Mark a pair for binding on its second use, even if that use is reversed.
     fn mark_use(t: DagTable<Bool>, a, b: ℕ) → DagTable<Bool> {
-        match same(a, b) {
+        match Nat::eq_bool(a, b) {
             true => t,
             false => {
                 let again := t(a, b).is_some();
@@ -80,9 +82,9 @@ namespace DagGrind {
     fn edge(g: CCGraph, d: DagBuild, e: ProofEdge, visit: DagBuild → ℕ → ℕ → Option<DagBuild>) → Option<DagBuild> {
         match DagTable::known(d.seen, e.u, e.v) {
             true => Some(d),
-            false => match same(e.kind, 1) {
+            false => match Nat::eq_bool(e.kind, 1) {
                 true => Some(d.add(e.u, e.v, DagGiven(e.arg_a))),
-                false => match same(e.kind, 2) {
+                false => match Nat::eq_bool(e.kind, 2) {
                     false => None,
                     true => match apps(g, e.u, e.v) {
                         None => None,
@@ -155,7 +157,7 @@ namespace DagGrind {
     fn trial(ids: List<ℕ>, skip: ℕ, g: CCGraph, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
         match ids generalizing (u) {
             [] => Some(u.close(IncGrind::cong_edge)),
-            [i, ..t] with (ih) => match same(i, skip) {
+            [i, ..t] with (ih) => match Nat::eq_bool(i, skip) {
                 true => ih(u),
                 false => match g.eqs.get(i) {
                     None => None,
@@ -192,7 +194,7 @@ namespace DagGrind {
                 match try_drop(ids, ids, seed, g, a, b) {
                     DagBad => None,
                     DagMinimal => Some(ps),
-                    DagSmaller(qs) => match leb(1 + support(qs).len(), ids.len()) {
+                    DagSmaller(qs) => match Nat::le_bool(1 + support(qs).len(), ids.len()) {
                         true => ih(qs),
                         false => None,
                     },
@@ -221,7 +223,7 @@ namespace DagGrind {
     fn read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: ℕ) → Option<HGExpr> {
         match endpoints(g, a, b) {
             false => None,
-            true => match same(a, b) {
+            true => match Nat::eq_bool(a, b) {
                 true => replay_self(r, g, a),
                 false => match t(a, b) {
                     Some(pf) => Some(pf),
@@ -253,7 +255,7 @@ namespace DagGrind {
             true => match p.rule {
                 DagGiven(i) => match g.eqs.get(i) {
                     None => None,
-                    Some(e) => match Bool::and(same(e.lhs, p.a), same(e.rhs, p.b)) {
+                    Some(e) => match Bool::and(Nat::eq_bool(e.lhs, p.a), Nat::eq_bool(e.rhs, p.b)) {
                         false => None,
                         true => match e.proof {
                             None => None,

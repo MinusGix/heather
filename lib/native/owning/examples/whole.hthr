@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::tactic::ground;
 import native::native;
@@ -139,7 +139,7 @@ namespace Native::Owning::Whole {
             mk(n, us, os) => match r {
                 mk(m, vs, qs) => {
                     let f := Native::Routine::mk(n, us, os);
-                    let go: (b: Bool) → same(m, n) = b → (match b {
+                    let go: (b: Bool) → Nat::eq_bool(m, n) = b → (match b {
                         false => p(f),
                         true => match moved(vs, us, qs, os, same_all(same_ty, vs)(us), same_all(same_all(same_ty), qs)(os), c) {
                             None => p(f),
@@ -323,7 +323,7 @@ namespace Native::Owning::Whole {
 
     fn memory() → Places::Memory {
         Places::Memory::mk(
-            λ b => ! leb(3, b),
+            λ b => ! Nat::le_bool(3, b),
             λ a => match a.block {
                 0 => Places::Word::num(0),
                 b + 1 => match b {
@@ -368,8 +368,8 @@ namespace Native::Owning::Whole {
     // Each of the four addresses has another number.
     fn number_of(a: Places::Adr) → ℕ { a.block + a.block + a.index }
 
-    theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) = false, e: a = b): Empty {
-        impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(cong_fn(λ (x: Places::Adr) => same(number_of(x), number_of(b)), e), no)))
+    theorem differ(a, b: Places::Adr, no: Nat::eq_bool(number_of(a), number_of(b)) = false, e: a = b): Empty {
+        impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(cong_fn(λ (x: Places::Adr) => Nat::eq_bool(number_of(x), number_of(b)), e), no)))
     }
 
     // A place below another one: `up` of `Lies`, for each place.
@@ -423,7 +423,7 @@ namespace Native::Owning::Whole {
         (c: Places::Path) → Places::There(t(), c) → (d: Places::Path) → Places::There(t(), d) → SamePlace(fixed, c, d)
     {
         let Same := SamePlace(fixed);
-        let off: (c, d: Places::Path) → same(number_of(lies_at(c)), number_of(lies_at(d))) = false → Same(c, d) :=
+        let off: (c, d: Places::Path) → Nat::eq_bool(number_of(lies_at(c)), number_of(lies_at(d))) = false → Same(c, d) :=
             λ c d no e => false_elim(differ(_, _, no, e));
         at_each(λ (c: Places::Path) => (d: Places::Path) → Places::There(t(), d) → Same(c, d), at_each(Same([0]), λ _ => Inl(Refl()), off([0], [1], Refl()), off([0], [0, 1], Refl()), off([0], [1, 1], Refl())), at_each(Same([1]), off([1], [0], Refl()), λ _ => Inl(Refl()), off([1], [0, 1], Refl()), off([1], [1, 1], Refl())), at_each(Same([0, 1]), off([0, 1], [0], Refl()), off([0, 1], [1], Refl()), λ _ => Inl(Refl()), off([0, 1], [1, 1], Refl())), at_each(Same([1, 1]), off([1, 1], [0], Refl()), off([1, 1], [1], Refl()), off([1, 1], [0, 1], Refl()), λ _ => Inl(Refl())))
     }
@@ -435,7 +435,7 @@ namespace Native::Owning::Whole {
             → lies_at(d).block = 2
             → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::BothFixed(fixed, [1], d)
     {
-        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::BothFixed(fixed, [1], d), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
+        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::BothFixed(fixed, [1], d), λ e => impossible_ft(cong_fn(λ (n: ℕ) => Nat::eq_bool(n, 2), e)), λ e => impossible_ft(cong_fn(λ (n: ℕ) => Nat::eq_bool(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
     }
 
     theorem two_cells(i: ℕ, le: i <= 1): Places::There(t(), [i, ..[1]]) {

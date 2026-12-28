@@ -397,14 +397,14 @@ namespace Width {
             have step1 := BitVec::bit_at_resize(pack_s(n, x), n, i, hi);
             have step2 := BitVec::bit_at_tabulate(
                 container(n).bits(),
-                λ k => Bool::select(leb(n, k), x.sign_bit(), x.bit_at(k)),
+                λ k => Bool::select(Nat::le_bool(n, k), x.sign_bit(), x.bit_at(k)),
                 i,
                 by omega,
             );
-            have low: leb(n, i) = false := leb_false(n, i, hi);
+            have low: Nat::le_bool(n, i) = false := leb_false(n, i, hi);
             calc {
                 unpack_s(n, pack_s(n, x)).bit_at(i) = pack_s(n, x).bit_at(i) := step1,
-                _ = Bool::select(leb(n, i), x.sign_bit(), x.bit_at(i)) := step2,
+                _ = Bool::select(Nat::le_bool(n, i), x.sign_bit(), x.bit_at(i)) := step2,
                 _ = x.bit_at(i) := by rw(low),
             }
         }

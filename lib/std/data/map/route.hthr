@@ -31,7 +31,7 @@ fn Route::along<A: Route, B: Compare>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) 
 
 namespace Nat {
     // A number has as many bits as it takes to halve it down to 0.
-    fn bits(n: ℕ) → List<Bool> decreases n { if h: n = 0 { [] } else { [same(n % 2, 1), ..bits(n / 2)] } }
+    fn bits(n: ℕ) → List<Bool> decreases n { if h: n = 0 { [] } else { [Nat::eq_bool(n % 2, 1), ..bits(n / 2)] } }
 
     fn of_bits(p: List<Bool>) → ℕ {
         match p {

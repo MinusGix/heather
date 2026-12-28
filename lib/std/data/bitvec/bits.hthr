@@ -27,32 +27,32 @@ namespace BitVec {
         Eq::trans(tabulate_bits(n, x), tabulate_eq(n, f, g, h).trans(tabulate_bits(n, y)))
     }
 
-    fn single_bit(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => same(i, b)) }
+    fn single_bit(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => Nat::eq_bool(i, b)) }
 
-    fn mask_ge(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => leb(b, i)) }
+    fn mask_ge(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => Nat::le_bool(b, i)) }
 
-    fn mask_le(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => leb(i, b)) }
+    fn mask_le(n, b: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => Nat::le_bool(i, b)) }
 
     fn lowbit({ n: ℕ }, x: BitVec(n)) → BitVec(n) { x.band(zero(n := n).sub(x)) }
 
     theorem bit_at_single_same(n, b: ℕ, h: b < n): single_bit(n, b).bit_at(b) {
-        bit_at_tabulate(n, λ (i: ℕ) => same(i, b), b, h).trans(same_self(b))
+        bit_at_tabulate(n, λ (i: ℕ) => Nat::eq_bool(i, b), b, h).trans(same_self(b))
     }
 
     theorem bit_at_mask_ge_lt(n, b, i: ℕ, h: i < n, p: i < b): mask_ge(n, b).bit_at(i) = false {
-        bit_at_tabulate(n, leb(b), i, h).trans(leb_false(b, i, p))
+        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_false(b, i, p))
     }
 
     theorem bit_at_mask_ge_ge(n, b, i: ℕ, h: i < n, p: b <= i): mask_ge(n, b).bit_at(i) {
-        bit_at_tabulate(n, leb(b), i, h).trans(leb_true(b, i, p))
+        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_true(b, i, p))
     }
 
     theorem bit_at_mask_le_gt(n, b, i: ℕ, h: i < n, p: b < i): mask_le(n, b).bit_at(i) = false {
-        bit_at_tabulate(n, λ (v: ℕ) => leb(v, b), i, h).trans(leb_false(i, b, p))
+        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_false(i, b, p))
     }
 
     theorem bit_at_mask_le_le(n, b, i: ℕ, h: i < n, p: i <= b): mask_le(n, b).bit_at(i) {
-        bit_at_tabulate(n, λ (v: ℕ) => leb(v, b), i, h).trans(leb_true(i, b, p))
+        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_true(i, b, p))
     }
 
     theorem mask_le_eq_low_mask(n, b: ℕ): mask_le(n, b) = low_mask(Succ(b), n := n) { Refl() }
@@ -216,11 +216,11 @@ namespace BitVec {
     fn bits_from({ m, n: ℕ }, x: BitVec(m), skip: ℕ) → BitVec(n) { tabulate(n, λ (i: ℕ) => x.bit_at(skip + i)) }
 
     fn sign_bits({ m, n: ℕ }, x: BitVec(m)) → BitVec(n) {
-        tabulate(n, λ (i: ℕ) => choose_bit(leb(Succ(i), m), x.bit_at(i), x.sign_bit()))
+        tabulate(n, λ (i: ℕ) => choose_bit(Nat::le_bool(Succ(i), m), x.bit_at(i), x.sign_bit()))
     }
 
     fn join_bits({ m1, m2, n: ℕ }, lo: BitVec(m1), hi: BitVec(m2)) → BitVec(n) {
-        tabulate(n, λ (i: ℕ) => choose_bit(leb(Succ(i), m1), lo.bit_at(i), hi.bit_at(bit_index_after(i, m1))))
+        tabulate(n, λ (i: ℕ) => choose_bit(Nat::le_bool(Succ(i), m1), lo.bit_at(i), hi.bit_at(bit_index_after(i, m1))))
     }
 
     theorem bit_at_bits_from(m, n: ℕ, x: BitVec(m), skip, i: ℕ, h: i < n):
@@ -632,7 +632,7 @@ namespace BitVec {
     theorem bit_at_single_other(n, b, i: ℕ, ne: i = b → Empty): single_bit(n, b).bit_at(i) = false {
         match lt_or_ge(i, n) {
             Inl(h) =>
-                bit_at_tabulate(n, λ (v: ℕ) => same(v, b), i, h).trans(Reflects::eq_false(same(i, b), same_reflects(i, b), ne)),
+                bit_at_tabulate(n, λ (v: ℕ) => Nat::eq_bool(v, b), i, h).trans(Reflects::eq_false(Nat::eq_bool(i, b), same_reflects(i, b), ne)),
             Inr(h) => bit_at_ge(n, single_bit(n, b), i, h),
         }
     }

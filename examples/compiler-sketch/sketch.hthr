@@ -90,7 +90,7 @@ inductive Op: List<Ty> → Ty → Sort {
     store: Op([Ty::bytes, Ty::word(64), Ty::word(8)], Ty::bytes),
 }
 
-fn below_bit(n: ℕ, a, b: BitVec(n)) → Bool { leb(1 + a.to_nat(), b.to_nat()) }
+fn below_bit(n: ℕ, a, b: BitVec(n)) → Bool { Nat::le_bool(1 + a.to_nat(), b.to_nat()) }
 
 fn byte_at(xs: List<BitVec(8)>, i: ℕ) → BitVec(8) {
     match xs generalizing (i) {

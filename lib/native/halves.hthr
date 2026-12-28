@@ -309,24 +309,26 @@ namespace Native {
             by omega
         }
 
-        theorem moved(a, b, c, d: ℕ, h: a + d = b + c): leb(a, c) = leb(b, d) {
+        theorem moved(a, b, c, d: ℕ, h: a + d = b + c): Nat::le_bool(a, c) = Nat::le_bool(b, d) {
             match below_or_ge(c, a) {
                 Inl(low) => leb_false(a, c, low).trans(leb_false(b, d, by omega).symm),
                 Inr(high) => leb_true(a, c, high).trans(leb_true(b, d, by omega).symm),
             }
         }
 
-        theorem same_yes(n, m: ℕ, h: n = m): same(n, m) { Reflects::eq_true(same(n, m), same_reflects(n, m), h) }
+        theorem same_yes(n, m: ℕ, h: n = m): Nat::eq_bool(n, m) {
+            Reflects::eq_true(Nat::eq_bool(n, m), same_reflects(n, m), h)
+        }
 
-        theorem same_no(n, m: ℕ, h: m < n): same(n, m) = false {
-            Reflects::eq_false(same(n, m), same_reflects(n, m), λ is => by omega)
+        theorem same_no(n, m: ℕ, h: m < n): Nat::eq_bool(n, m) = false {
+            Reflects::eq_false(Nat::eq_bool(n, m), same_reflects(n, m), λ is => by omega)
         }
 
         fn digits_at_most(h, l, g, m: ℕ) → Bool {
-            match leb(Succ(h), g) {
+            match Nat::le_bool(Succ(h), g) {
                 true => true,
-                false => match same(h, g) {
-                    true => leb(l, m),
+                false => match Nat::eq_bool(h, g) {
+                    true => Nat::le_bool(l, m),
                     false => false,
                 },
             }
@@ -339,16 +341,16 @@ namespace Native {
             hm: m <= p,
             ha: h * Succ(p) + l = a,
             hb: g * Succ(p) + m = b,
-        ): digits_at_most(h, l, g, m) = leb(a, b) {
+        ): digits_at_most(h, l, g, m) = Nat::le_bool(a, b) {
             let over := λ (c: Bool) => match c {
                 true => true,
-                false => match same(h, g) {
-                    true => leb(l, m),
+                false => match Nat::eq_bool(h, g) {
+                    true => Nat::le_bool(l, m),
                     false => false,
                 },
             };
             let even := λ (c: Bool) => match c {
-                true => leb(l, m),
+                true => Nat::le_bool(l, m),
                 false => false,
             };
             match below_or_ge(h, g) {
@@ -369,7 +371,7 @@ namespace Native {
         theorem at_most_is(
             s: Terms, a: ℕ, t: Terms, b: ℕ,
             ha: a < 2 ^ 64, hb: b < 2 ^ 64, hs: s.weight() <= 4294967295, ht: t.weight() <= 4294967295,
-        ): s.at_most(a, t, b) = leb(s.worth() + a, t.worth() + b) {
+        ): s.at_most(a, t, b) = Nat::le_bool(s.worth() + a, t.worth() + b) {
             digits(4294967295, _, _, _, _, _, _, lower_small(s.low(a)), lower_small(t.low(b)), top_and_bottom(s, a, ha, hs), top_and_bottom(t, b, hb, ht))
         }
     }

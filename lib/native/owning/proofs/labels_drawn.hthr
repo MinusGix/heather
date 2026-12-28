@@ -13,7 +13,7 @@ namespace Native::Owning::Outline {
         le: base <= size,
         n: ℕ,
     ): entered(h, base, us, vs)(n) = entered(g, base, us, vs)(n) {
-        match low: leb(Succ(n), base) {
+        match low: Nat::le_bool(Succ(n), base) {
             true => x(n, le_trans(_, _, _, le_of_leb(_, _, low), le)),
             false => Refl(),
         }
@@ -134,11 +134,11 @@ namespace Native::Owning::Outline {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => {
                 let more :=
-                    λ (h: Places::has(both(xs, ys), n)) => (or_right(same(x, n), _, ih(h).fst), ih(h).snd);
-                let on: (b: Bool) → Places::has(ys, x) = b → Places::has(Bool::select(b, [x, ..both(xs, ys)], both(xs, ys)), n) → ((same(x, n) || Places::has(xs, n)) = true) × Places::has(ys, n) := λ b => match b {
+                    λ (h: Places::has(both(xs, ys), n)) => (or_right(Nat::eq_bool(x, n), _, ih(h).fst), ih(h).snd);
+                let on: (b: Bool) → Places::has(ys, x) = b → Places::has(Bool::select(b, [x, ..both(xs, ys)], both(xs, ys)), n) → ((Nat::eq_bool(x, n) || Places::has(xs, n)) = true) × Places::has(ys, n) := λ b => match b {
                     false => λ _ h => more(h),
                     true => λ there_ h => {
-                        match e: same(x, n) {
+                        match e: Nat::eq_bool(x, n) {
                             true =>
                                 (cong_fn(λ (c: Bool) => c || Places::has(xs, n), e), Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
                             false => more(h),
@@ -218,7 +218,7 @@ namespace Native::Owning::Outline {
             away(refs, ways, was, left) => match b {
                 these(_) => λ _ => no_owned(g, t),
                 away(refs2, ways2, was2, left2) => λ w => {
-                    match e: same_all(refs)(refs2) && same_hows(ways)(ways2) && same(left, left2) {
+                    match e: same_all(refs)(refs2) && same_hows(ways)(ways2) && Nat::eq_bool(left, left2) {
                         true => {
                             let two := Places::and_parts_(_, _, e);
                             let one := Places::and_parts_(_, _, two.fst);

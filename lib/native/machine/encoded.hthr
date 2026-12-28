@@ -43,7 +43,7 @@ namespace Native {
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), rest(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), rest(ys)),
             },
         }
     }
@@ -213,7 +213,7 @@ namespace Native {
             [] => rest,
             [x, .._] with (on) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), on(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), on(ys)),
             },
         }
     }
@@ -224,7 +224,7 @@ namespace Native {
             [] => λ _ => false,
             [x, ..xs] => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), taken(xs, rest)(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), taken(xs, rest)(ys)),
             },
         }
     }

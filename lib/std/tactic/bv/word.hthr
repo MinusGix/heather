@@ -154,7 +154,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), w: Wire,
         h: WordIs(value, n, x, w),
         k: ℕ,
-        inside: leb(Succ(k), n),
+        inside: Nat::le_bool(Succ(k), n),
     ): BitIs(value, x.bit_at(k), Spread(k, w)) {
         h(k, le_of_leb(Succ(k), n, inside))
     }
@@ -312,7 +312,7 @@ namespace BvDecide {
         less_is_borrow(n, x, y).trans(sub_read(n, x, y, false).right.trans(h(n)))
     }
 
-    theorem not_less(a, b: ℕ): leb(a, b) = ! leb(Succ(b), a) {
+    theorem not_less(a, b: ℕ): Nat::le_bool(a, b) = ! Nat::le_bool(Succ(b), a) {
         match lt_or_ge(b, a) {
             Inl(h) => by rw(leb_false(a, b, h), leb_true(Succ(b), a, h)),
             Inr(h) => by rw(leb_true(a, b, h), leb_false(Succ(b), a, nat_lift_le(a, b, h))),
@@ -396,7 +396,7 @@ namespace BvDecide {
 
     theorem outside_is(
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), k: ℕ,
-        past: leb(n, k),
+        past: Nat::le_bool(n, k),
     ): BitIs(value, x.bit_at(k), nothing()) {
         BitVec::bit_at_ge(n, x, k, le_of_leb(n, k, past))
     }

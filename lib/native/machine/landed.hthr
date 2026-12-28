@@ -516,7 +516,7 @@ namespace Native {
                 let c := both_true(_, _, b.fst);
                 have le_m: base <= m.fst := le_of_leb(_, _, c.fst);
                 rw(move_for);
-                match e: same(m.fst, k) {
+                match e: Nat::eq_bool(m.fst, k) {
                     true => {
                         have eq := same_sound(_, _, e);
                         match (by omega: False) {}
@@ -562,7 +562,7 @@ namespace Native {
 
     theorem before_it(base, k: ℕ, le: base + 1 <= k, e: base = k): False { by omega }
 
-    theorem not_before(base, k: ℕ, le: base + 1 <= k): same(base, k) = false {
+    theorem not_before(base, k: ℕ, le: base + 1 <= k): Nat::eq_bool(base, k) = false {
         not_true(_, λ e => before_it(base, k, le, same_sound(_, _, e)))
     }
 
@@ -578,7 +578,7 @@ namespace Native {
         le: low_ <= base,
         a: Arg,
         h: FromWord(all, [(base, a), ..ms], base),
-    ): and_then(leb(low_, base), gives_arg(move_for(all, base), a)) {
+    ): and_then(Nat::le_bool(low_, base), gives_arg(move_for(all, base), a)) {
         have mf: move_for(all, base) = Some(a) := { rw(h(base, by omega), move_for, same_self(base)); Refl() };
         rw(mf);
         both_hold(_, _, leb_true(_, _, le), same_arg_self(a))
@@ -1102,7 +1102,7 @@ namespace Native {
                 let b := both_true(_, _, h);
                 λ i on low_ => {
                     rw(within) in on;
-                    match eq_b: same(a, i) {
+                    match eq_b: Nat::eq_bool(a, i) {
                         true => {
                             have e := same_sound(a, i, eq_b);
                             rw(-e);
@@ -1132,7 +1132,7 @@ namespace Native {
                 let b := both_true(_, _, h);
                 λ i on => {
                     rw(within) in on;
-                    match eq_b: same(a, i) {
+                    match eq_b: Nat::eq_bool(a, i) {
                         true => { rw(-same_sound(a, i, eq_b)); b.fst },
                         false => ih(b.snd)(i, on),
                     }
@@ -1699,7 +1699,7 @@ namespace Native {
     theorem not_less(a, r: ℕ, h: a <= r): a < Succ(r) { by omega }
 
     // `way(leb(Succ(r), a), a, r)` is the larger one.
-    theorem larger(a, r: ℕ): (a <= way(leb(Succ(r), a), a, r)) × (r <= way(leb(Succ(r), a), a, r)) {
+    theorem larger(a, r: ℕ): (a <= way(Nat::le_bool(Succ(r), a), a, r)) × (r <= way(Nat::le_bool(Succ(r), a), a, r)) {
         match below_or_ge(r, a) {
             Inl(h) => { rw(leb_true(Succ(r), a, h)); (by omega, by omega) },
             Inr(h) => { rw(leb_false(Succ(r), a, by omega)); (h, by omega) },

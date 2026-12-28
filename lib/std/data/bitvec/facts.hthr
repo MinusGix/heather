@@ -92,8 +92,8 @@ namespace Word {
     // of a word as a sum doubles the work for every bit.
     theorem literal_value(
         j, n, x: ℕ,
-        small: leb(Succ(x), 2 ^ j),
-        fits: leb(j, n),
+        small: Nat::le_bool(Succ(x), 2 ^ j),
+        fits: Nat::le_bool(j, n),
     ): x = BitVec::of_nat(x, n := n).to_nat() {
         BitVec::to_nat_of_nat(n, x, le_trans(Succ(x), 2 ^ j, 2 ^ n, le_of_leb(Succ(x), 2 ^ j, small), Nat::large_power(j, n, fits))).symm
     }

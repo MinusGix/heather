@@ -66,19 +66,17 @@ theorem eval_ext(e: BExpr, f, g: ℕ → Bool, h: (i: ℕ) → f(i) = g(i)): eva
     }
 }
 
-theorem set_at(
-    env: ℕ → Bool, k: ℕ, b: Bool,
-    hb: env(k) = b,
-    i: ℕ, bit: Bool,
-): same(i, k) = bit → Bool::select(bit, b, env(i)) = env(i) {
+theorem set_at(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ, bit: Bool):
+    Nat::eq_bool(i, k) = bit → Bool::select(bit, b, env(i)) = env(i)
+{
     match bit {
-        false => λ (e: same(i, k) = false) => Refl(),
-        true => λ (e: same(i, k)) => cong_fn(env, same_sound(i, k, e)).trans(hb),
+        false => λ (e: Nat::eq_bool(i, k) = false) => Refl(),
+        true => λ (e: Nat::eq_bool(i, k)) => cong_fn(env, same_sound(i, k, e)).trans(hb),
     }
 }
 
 theorem set_agree(env: ℕ → Bool, k: ℕ, b: Bool, hb: env(k) = b, i: ℕ): set_bit(env, k, b, i) = env(i) {
-    set_at(env, k, b, hb, i, same(i, k), Refl())
+    set_at(env, k, b, hb, i, Nat::eq_bool(i, k), Refl())
 }
 
 theorem check_pick(
@@ -163,7 +161,7 @@ fn bool_taut_atoms() → ℕ { 12 }
 
 fn bx_atom(i: ℕ) → BExpr { BAtom(i) }
 
-fn bx_lit(n: ℕ) → BExpr { BLit(Bool::not(same(n, 0))) }
+fn bx_lit(n: ℕ) → BExpr { BLit(Bool::not(Nat::eq_bool(n, 0))) }
 
 fn bx_not(a: BExpr) → BExpr { BNot(a) }
 
@@ -300,7 +298,7 @@ fn bool_proposal(k: BoolRefs, kit: KitRefs, l, r: Reified) → TautResult {
 
 fn bool_decide(k: BoolRefs, kit: KitRefs, l, r: Reified) → TautResult {
     let n := r.t.count;
-    match leb(n, bool_taut_atoms()) {
+    match Nat::le_bool(n, bool_taut_atoms()) {
         false => TooManyAtoms,
         true => match refute(n, λ (i: ℕ) => false, l.e, r.e) {
             Some(w) => Counterexample(bool_witness_notes(r.t.handles, 0, w)),

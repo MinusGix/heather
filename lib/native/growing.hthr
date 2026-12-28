@@ -390,7 +390,8 @@ theorem comes_behind(
         rw(words.left, -h.known);
         next_room(count, h.long, few, low, h.small)
     };
-    have eq_size: same((4096 * count).to_nat(), 8 * (((4096 * count).to_nat()) / 8)) := by rw(-words.right, same_self);
+    have eq_size: Nat::eq_bool((4096 * count).to_nat(), 8 * (((4096 * count).to_nat()) / 8)) :=
+        by rw(-words.right, same_self);
     rw(Native::asks_pages, Native::comes_next, start, eq_size, same_self, leb_true(_, _, room), next_page_aligned(h, count, aligned, some, few));
     Refl()
 }

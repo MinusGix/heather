@@ -25,7 +25,7 @@ fn EGraph::cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
         None => false,
         Some(y) => match old {
             None => true,
-            Some(x) => leb(Succ(y.cost), x.cost),
+            Some(x) => Nat::le_bool(Succ(y.cost), x.cost),
         },
     }
 }

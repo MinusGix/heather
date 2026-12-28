@@ -64,7 +64,7 @@ fn root_n(F: Format, a: Finite(F), c: Int) → ℕ { a.mag * Nat::pow_sq(2, root
 fn root_m(F: Format, a: Finite(F), c: Int) → ℕ { Nat::isqrt(Nat::shr(root_n(F, a, c), root_exp(F, a, c).neg_part())) }
 
 fn root_lost(F: Format, a: Finite(F), c: Int, k: ℕ) → Bool {
-    ! leb(root_n(F, a, c), (k * k) * Nat::pow_sq(2, root_exp(F, a, c).neg_part()))
+    ! Nat::le_bool(root_n(F, a, c), (k * k) * Nat::pow_sq(2, root_exp(F, a, c).neg_part()))
 }
 
 fn Float::sqrt_h(F: Format, a: Finite(F)) → ℕ { root_m(F, a, qmin(F).pred()) }
@@ -79,7 +79,7 @@ fn Float::sqrt_fine(F: Format, a: Finite(F)) → Int {
     Int::shr(fq(F, a) - OfNat(sub(1 + (fprec(F) + fprec(F)), a.mag.width())), 1)
 }
 
-fn root_wide(F: Format, k: ℕ, st: Bool) → Bool { ! st || leb(Nat::pow_sq(2, fprec(F)), k) }
+fn root_wide(F: Format, k: ℕ, st: Bool) → Bool { ! st || Nat::le_bool(Nat::pow_sq(2, fprec(F)), k) }
 
 fn Float::sqrt_at(F: Format, a: Finite(F), m: Mode, c: Int, k: ℕ, st: Bool) → Float(F) {
     match Int::le_bool(qmin(F).pred(), c) && root_wide(F, k, st) {

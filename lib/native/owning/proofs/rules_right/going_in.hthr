@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -370,7 +370,7 @@ namespace Places {
             [] => IsRooted::no(λ h => in_some(h, Refl())),
             [i, ..c] with (ih) => match c {
                 [] => {
-                    let go: (b: Bool) → leb(Succ(i), n) = b → IsRooted(n, [i], b) := λ b => match b {
+                    let go: (b: Bool) → Nat::le_bool(Succ(i), n) = b → IsRooted(n, [i], b) := λ b => match b {
                         true => λ h => IsRooted::yes(in_one(n, i, le_of_leb(Succ(i), n, h))),
                         false =>
                             λ h => IsRooted::no(λ g => impossible_tf(Eq::trans(leb_true(Succ(i), n, in_single(i, g)), h))),
@@ -488,19 +488,16 @@ namespace Places {
         }
     }
 
-    theorem in_window(
-        a, m, b, l, i: ℕ,
-        from_: b <= a,
-        to: a + m <= b + l,
-        h: i < m,
-    ): (leb(b, a + i) && leb(Succ(a + i), b + l)) = true {
+    theorem in_window(a, m, b, l, i: ℕ, from_: b <= a, to: a + m <= b + l, h: i < m):
+        (Nat::le_bool(b, a + i) && Nat::le_bool(Succ(a + i), b + l)) = true
+    {
         and_true(_, _, leb_true(_, _, by omega), leb_true(_, _, by omega))
     }
 
     // A piece of a slice that was lent.
     theorem piece(
         { n: ℕ }, ps: ℕ → Cell, q: Path, a, m, j: ℕ,
-        some: same(m, 0) = false,
+        some: Nat::eq_bool(m, 0) = false,
         low: j < n,
         h: is_part(ps(j), q, a, m),
     ): PartIn(n, ps, q, a, m, Cell::part([j], a, m)) {
@@ -521,7 +518,7 @@ namespace Places {
         )
     }
 
-    theorem inner_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, some: same(m, 0) = false):
+    theorem inner_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, some: Nat::eq_bool(m, 0) = false):
         inner_part(n, ps, q, a, m) = Cell::none ∨ PartIn(n, ps, q, a, m, inner_part(n, ps, q, a, m))
     {
         match n {
@@ -548,7 +545,7 @@ namespace Places {
         }
     }
 
-    theorem node_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, some: same(m, 0) = false):
+    theorem node_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, some: Nat::eq_bool(m, 0) = false):
         node_part(inner(n, ps, q), a, m) = Cell::none ∨ PartIn(n, ps, q, a, m, node_part(inner(n, ps, q), a, m))
     {
         let go: (o: Option<Path>) → inner(n, ps, q) = o → node_part(o, a, m) = Cell::none ∨ PartIn(n, ps, q, a, m, node_part(o, a, m)) := λ o => match o {
@@ -580,7 +577,7 @@ namespace Places {
         }
     }
 
-    theorem no_cells(m, i: ℕ, none_: same(m, 0), h: i < m): False {
+    theorem no_cells(m, i: ℕ, none_: Nat::eq_bool(m, 0), h: i < m): False {
         below_zero(i, { rw(-(same_sound(m, 0, none_))); h })
     }
 
@@ -588,7 +585,7 @@ namespace Places {
         into_part(n, ps, q, a, m) = Cell::none ∨ PartIn(n, ps, q, a, m, into_part(n, ps, q, a, m))
     {
         let w := or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m));
-        let go: (b: Bool) → same(m, 0) = b → Bool::select(b, Cell::part(q, a, m), w) = Cell::none ∨ PartIn(n, ps, q, a, m, Bool::select(b, Cell::part(q, a, m), w)) := λ b => match b {
+        let go: (b: Bool) → Nat::eq_bool(m, 0) = b → Bool::select(b, Cell::part(q, a, m), w) = Cell::none ∨ PartIn(n, ps, q, a, m, Bool::select(b, Cell::part(q, a, m), w)) := λ b => match b {
             true =>
                 λ none_ => Inr(PartIn::mk(q, Refl(), λ i h => match no_cells(m, i, none_, h) {}, λ h => match no_cells(m, 0, none_, h) {}, side_true(_, _, _, none_))),
             false =>
@@ -1317,7 +1314,7 @@ namespace Places {
             true => Refl(),
             false => Refl(),
         };
-        go(same(m, 0))
+        go(Nat::eq_bool(m, 0))
     }
 
     theorem out_none(ps: ℕ → Cell, v: Cell): outward(ps, v) = Cell::none → v = Cell::none {
@@ -1390,13 +1387,13 @@ namespace Places {
         i, j: ℕ, y, z, p, q: Path, a: CellAt(k, f, s, c, y, p, i), b: CellAt(k, f, s, c, z, q, j),
         one: Under(y, [i]),
         two: Under(z, [j]),
-        h: (same(i, j) || (is_apart(f.know(Name::reg(a.a), Name::reg(b.a))) || every(k, λ i => not_in(f, a.a, i) || holds_none(k, f, i)))) = true,
+        h: (Nat::eq_bool(i, j) || (is_apart(f.know(Name::reg(a.a), Name::reg(b.a))) || every(k, λ i => not_in(f, a.a, i) || holds_none(k, f, i)))) = true,
     ): OneWay(count(c), spots(s, c), a.cell.j, b.cell.j) {
         let n := count(c);
         let ps := spots(s, c);
         let i_ := ours_root(a.cell, i, one);
         let j_ := ours_root(b.cell, j, two);
-        match yes: same(i, j) {
+        match yes: Nat::eq_bool(i, j) {
             true => Inl(i_.trans(same_sound(i, j, yes).trans(j_.symm))),
             false => match far: is_apart(f.know(Name::reg(a.a), Name::reg(b.a))) {
                 true => Inr({

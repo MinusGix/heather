@@ -30,7 +30,7 @@ namespace BvDecide {
             Num(n, c) => BitVec::of_nat(c, n := n).bit_at(i),
             Family(j) => value(j, i),
             Inverted(_) with (ih) => ! ih(i),
-            Join(n, _, _) with (lo, hi) => Bool::select(leb(Succ(i), n), lo(i), hi(i - n)),
+            Join(n, _, _) with (lo, hi) => Bool::select(Nat::le_bool(Succ(i), n), lo(i), hi(i - n)),
             Skip(k, _) with (ih) => ih(k + i),
             Spread(k, _) with (ih) => ih(k),
         }
@@ -55,9 +55,9 @@ namespace BvDecide {
     fn source(stride: ℕ, w: Wire, i: ℕ) → Origin {
         match w generalizing (i) {
             Num(n, c) => Known(BitVec::of_nat(c, n := n).bit_at(i)),
-            Family(j) => Bool::select(leb(Succ(i), stride), Reads(false, j * stride + i), Outside),
+            Family(j) => Bool::select(Nat::le_bool(Succ(i), stride), Reads(false, j * stride + i), Outside),
             Inverted(_) with (ih) => flipped(ih(i)),
-            Join(n, _, _) with (lo, hi) => Bool::select(leb(Succ(i), n), lo(i), hi(i - n)),
+            Join(n, _, _) with (lo, hi) => Bool::select(Nat::le_bool(Succ(i), n), lo(i), hi(i - n)),
             Skip(k, _) with (ih) => ih(k + i),
             Spread(k, _) with (ih) => ih(k),
         }
@@ -117,11 +117,11 @@ namespace BvDecide {
         match w {
             Num(n, c) => λ i => Refl(),
             Family(j) =>
-                λ i => Reflects::select(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, j * P.stride + i), Outside, λ (s: Origin) => Means(P, value, s, value(j, i)), λ (h: i < P.stride) => family_variable(P, value, j, i, h), λ (h: i < P.stride → Empty) => Triv),
+                λ i => Reflects::select(Nat::le_bool(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, j * P.stride + i), Outside, λ (s: Origin) => Means(P, value, s, value(j, i)), λ (h: i < P.stride) => family_variable(P, value, j, i, h), λ (h: i < P.stride → Empty) => Triv),
             Inverted(u) with (ih) =>
                 λ i => flipped_means(P, value, source(P.stride, u, i), carried(value, u, i), ih(i)),
             Join(n, lo, hi) with (l, r) =>
-                λ i => means_either(P, value, leb(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, i - n), carried(value, lo, i), carried(value, hi, i - n), l(i), r(i - n)),
+                λ i => means_either(P, value, Nat::le_bool(Succ(i), n), source(P.stride, lo, i), source(P.stride, hi, i - n), carried(value, lo, i), carried(value, hi, i - n), l(i), r(i - n)),
             Skip(k, u) with (ih) => λ i => ih(k + i),
             Spread(k, u) with (ih) => λ i => ih(k),
         }
@@ -257,7 +257,7 @@ namespace BvDecide {
             Unused => Some(BitVec::of_nat(0)),
             Says(b) => match s {
                 Known(c) => Bool::select(b.xor(c), Some(BitVec::of_nat(0)), None),
-                Reads(f, v) => Bool::select(same(l.index, v), Some(Bool::select(f.xor(b), l.yes, l.no)), None),
+                Reads(f, v) => Bool::select(Nat::eq_bool(l.index, v), Some(Bool::select(f.xor(b), l.yes, l.no)), None),
                 Outside => None,
             },
         }
@@ -310,7 +310,7 @@ namespace BvDecide {
         m: a = f.xor(flat(P, value, v)),
         t: Bool,
     ):
-        same(l.index, v) = t
+        Nat::eq_bool(l.index, v) = t
             → Dodges(P, value, Says(b), a, Bool::select(t, Some(Bool::select(f.xor(b), l.yes, l.no)), None))
     {
         match t {
@@ -336,7 +336,7 @@ namespace BvDecide {
             Unused => λ m r => Refl(),
             Says(b) => match s {
                 Known(c) => λ m => port_known(P, value, b, c, a, m, b.xor(c), Refl()),
-                Reads(f, v) => λ m => port_read(P, value, f, b, v, l, a, m, same(l.index, v), Refl()),
+                Reads(f, v) => λ m => port_read(P, value, f, b, v, l, a, m, Nat::eq_bool(l.index, v), Refl()),
                 Outside => λ m => Triv,
             },
         }
@@ -462,7 +462,7 @@ namespace BvDecide {
         n: Line(P, s),
         u: Rule(s.gate),
         i: ℕ,
-        h: leb(Succ(i), s.count),
+        h: Nat::le_bool(Succ(i), s.count),
         a, b, c, d: Variable(P),
         other: Clause(P),
     ) → Clause(P) {

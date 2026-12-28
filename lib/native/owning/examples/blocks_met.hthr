@@ -238,11 +238,11 @@ namespace Native::Owning::Blocks {
                                         Whole::with_each(in_step2, Program::empty, waits_is, first_code(waits_part, ()), waits_in2, λ _ d no => Option::none_ne_some(d, no, _))))))))))
     }
 
-    theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(2 ^ 64, n) = false {
+    theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → leb(2 ^ 64, n) = false := λ b => match b {
+            have by_side: (b: Bool) → Nat::eq_bool(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false := λ b => match b {
                 true =>
-                    λ is _ => carry(λ (n: ℕ) => leb(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                    λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ => small_plans(parts, Refl())(n, takes),
             };
             by_side(_, Refl())

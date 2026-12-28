@@ -12,10 +12,12 @@ namespace Native::Spread {
     // ## Which steps go part by part
 
     // Do lanes of `w` bits fill parts of `g` bits?
-    fn fills(w, g: ℕ) → Bool { same(g, w * (g / w)) }
+    fn fills(w, g: ℕ) → Bool { Nat::eq_bool(g, w * (g / w)) }
 
     // PSHUFD that stays in each half: 177 swaps the two words, 160 takes the lower one twice and 245 the upper one.
-    fn stays(which: ℕ) → Bool { way(same(which, 177), true, way(same(which, 160), true, same(which, 245))) }
+    fn stays(which: ℕ) → Bool {
+        way(Nat::eq_bool(which, 177), true, way(Nat::eq_bool(which, 160), true, Nat::eq_bool(which, 245)))
+    }
 
     fn two_in_parts(g: ℕ, o: VecTwo) → Bool {
         match o {
@@ -35,7 +37,7 @@ namespace Native::Spread {
     fn in_parts(g: ℕ, t: Step) → Bool {
         match t {
             step_two(o, _, _) => two_in_parts(g, o),
-            step_turn(which, _) => and_then(same(g, 64), stays(which)),
+            step_turn(which, _) => and_then(Nat::eq_bool(g, 64), stays(which)),
         }
     }
 
@@ -69,7 +71,7 @@ namespace Native::Spread {
     // ## Why
 
     // `<` of the processor's model and of `std` is the same.
-    theorem not_at_most(n, m: ℕ): leb(n, m).not() = leb(Succ(m), n) {
+    theorem not_at_most(n, m: ℕ): Nat::le_bool(n, m).not() = Nat::le_bool(Succ(m), n) {
         match n generalizing (m) {
             0 => Refl(),
             n + 1 with (ih) => match m {
@@ -314,9 +316,9 @@ namespace Native::Spread {
     }
 
     theorem turn_right(which: ℕ, ok: stays(which), v: Bits(128)): Turns(which, v) {
-        match a: same(which, 177) generalizing (ok) {
+        match a: Nat::eq_bool(which, 177) generalizing (ok) {
             true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 177, a), swaps(v)),
-            false => match b: same(which, 160) generalizing (ok) {
+            false => match b: Nat::eq_bool(which, 160) generalizing (ok) {
                 true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 160, b), lowers(v)),
                 false => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 245, ok), uppers(v)),
             },
@@ -361,7 +363,7 @@ namespace Native::Spread {
             [t, ..ts] with (ih) => λ k real ok old part same_ => {
                 let a := both_true(_, _, real);
                 let b := both_true(_, _, ok);
-                ih(Succ(k), a.snd, b.snd, _, _, λ j => match same(j, k) {
+                ih(Succ(k), a.snd, b.snd, _, _, λ j => match Nat::eq_bool(j, k) {
                     true => part_value_right(g, takes, k, t, a.fst, b.fst, i, inside, _, _, λ x => match x {
                         given(_) => Refl(),
                         from_step(j) => same_(j),

@@ -41,12 +41,12 @@ theorem step_bound(b: Bool, x, n: ℕ, h: x <= n): Bool::select(b, 0, Succ(x)) <
 theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
     match n {
         0 => le_base(0),
-        k + 1 with (ih) => step_bound(same(Succ(wrap(m, k)), m), wrap(m, k), k, ih),
+        k + 1 with (ih) => step_bound(Nat::eq_bool(Succ(wrap(m, k)), m), wrap(m, k), k, ih),
     }
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(Nat::eq_bool(Succ(x), m), λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {

@@ -388,11 +388,11 @@ theorem tie_mag_small(
     lt_of_mul_lt_mul_r(a.mag, b.mag, pow(2, a.bexp), lt_cast(finite_units(F, a), finite_units(F, a), finite_units(F, b), b.mag * pow(2, a.bexp), Refl(), cong_fn(λ (j: ℕ) => b.mag * pow(2, j), (e).symm), lt_of_mul_lt_mul_r(finite_units(F, a), finite_units(F, b), 2, h)))
 }
 
-theorem tie_low(b, h, m: ℕ, p: b = 0 ∨ h <= m): Bool::IsTrue(same(b, 0) || leb(h, Succ(m))) {
+theorem tie_low(b, h, m: ℕ, p: b = 0 ∨ h <= m): Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(h, Succ(m))) {
     match p {
-        Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(same(j, 0) || leb(h, Succ(m))), (e).symm, Triv),
+        Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(Nat::eq_bool(j, 0) || Nat::le_bool(h, Succ(m))), (e).symm, Triv),
         Inr(l) =>
-            for_r(same(b, 0), leb(h, Succ(m)), Bool::is_true_of_eq(leb(h, Succ(m)), leb_true(h, Succ(m), by omega))),
+            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, Succ(m)), Bool::is_true_of_eq(Nat::le_bool(h, Succ(m)), leb_true(h, Succ(m), by omega))),
     }
 }
 
@@ -435,7 +435,7 @@ theorem tie_last(F: Format, a, b: Finite(F), l: a.bexp < b.bexp, gap: mag_gap(F,
 }
 
 theorem tie_first(F: Format, b: ℕ, le: b <= F.span): Bool::IsTrue(canonical(F, fhalf(F), b)) {
-    canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), Bool::is_true_of_eq(leb(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left)
+    canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left)
 }
 
 theorem tie_carry_parity(
@@ -759,16 +759,16 @@ theorem tie_pick_even(
     par: OppParity(lsb(F, d.mag, d.bexp), lsb(F, u.mag, u.bexp)),
     fits: Round::Fits(F, true, x),
     bit: Bool,
-): same(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0) = bit → RoundsTo(F, NearestEven, x, match bit {
+): Nat::eq_bool(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0) = bit → RoundsTo(F, NearestEven, x, match bit {
     true => FFin(d),
     false => step_up(F, d, Some(u)),
 }) {
     let k := Nat::low_bit(lsb(F, d.mag, d.bexp));
     match bit {
         true =>
-            λ (e: same(k, 0)) => ⟨⟨nd, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(same_sound(k, 0, e))⟩, fits⟩,
+            λ (e: Nat::eq_bool(k, 0)) => ⟨⟨nd, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(same_sound(k, 0, e))⟩, fits⟩,
         false =>
-            λ (e: same(k, 0) = false) => ⟨⟨nu, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(par.left(ne_of_same(k, 0, e)))⟩, fits⟩,
+            λ (e: Nat::eq_bool(k, 0) = false) => ⟨⟨nu, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(par.left(ne_of_same(k, 0, e)))⟩, fits⟩,
     }
 }
 
@@ -794,7 +794,7 @@ theorem tie_cell_even(
         },
     };
     have small: x.abs() < ovf(F) := by linarith(Rat::abs_of_nonneg(x, p), hi, lt_ovf(F, u));
-    tie_pick_even(F, x, d, u, nd, nu, par, λ (has: Bool::IsTrue(has_inf(F.specials))) => Inl(small), same(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0), Refl())
+    tie_pick_even(F, x, d, u, nd, nu, par, λ (has: Bool::IsTrue(has_inf(F.specials))) => Inl(small), Nat::eq_bool(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0), Refl())
 }
 
 // Moving toward a nearest value preserves optimality. The old distance
@@ -1559,7 +1559,7 @@ theorem last_even_tie(
     h: Exceeds(F, x),
 ): RoundsTo(F, NearestEven, x, tie_cell(F, max_finite(F), None, true)) {
     let k := Nat::low_bit(lsb(F, max_mag(F), F.span));
-    let t := same(k, 0);
+    let t := Nat::eq_bool(k, 0);
     let a := Rat::abs_of_nonneg(x, Order::le_of_lt::<Rat>(last_positive(F, x, h)));
     last_even_pick(F, x, t, λ (p: t = true) => last_even(F, x, h, λ (q: Bool::IsTrue(has_inf(F.specials))) => Inr(And::mk(And::mk(Triv, same_sound(k, 0, p)), Rat::field.trans(a, e)))), λ (p: t = false) => last_over_even(F, x, h, ⟨l, λ (q: TieStays(F, true)) => false_elim(ne_of_same(k, 0, p, q.right))⟩))
 }
@@ -1618,10 +1618,11 @@ fn CellAfter(F: Format, k, b: ℕ, o: Option<Finite(F)>) → Sort {
     }
 }
 
-theorem GridCell::low_ok(b, h, k: ℕ, ok: b = 0 ∨ h <= k): Bool::IsTrue(same(b, 0) || leb(h, k)) {
+theorem GridCell::low_ok(b, h, k: ℕ, ok: b = 0 ∨ h <= k): Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(h, k)) {
     match ok {
-        Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(same(j, 0) || leb(h, k)), (e).symm, Triv),
-        Inr(l) => for_r(same(b, 0), leb(h, k), Bool::is_true_of_eq(leb(h, k), leb_true(h, k, l))),
+        Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(Nat::eq_bool(j, 0) || Nat::le_bool(h, k)), (e).symm, Triv),
+        Inr(l) =>
+            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, k), Bool::is_true_of_eq(Nat::le_bool(h, k), leb_true(h, k, l))),
     }
 }
 
@@ -1699,18 +1700,18 @@ theorem GridCell::after_case(
     F: Format, k, b: ℕ,
     ok: Bool::IsTrue(canonical(F, k, b)),
     carry: Bool,
-): same(Succ(k), ftop(F)) = carry → CellAfter(F, k, b, match carry {
+): Nat::eq_bool(Succ(k), ftop(F)) = carry → CellAfter(F, k, b, match carry {
     true => finite_checked(F, false, fhalf(F), Succ(b)),
     false => finite_checked(F, false, Succ(k), b),
 }) {
     match carry {
-        true => λ (h: same(Succ(k), ftop(F))) => {
+        true => λ (h: Nat::eq_bool(Succ(k), ftop(F))) => {
             let e := same_sound(Succ(k), ftop(F), h);
             let w := fbinade_top(F.frac, b).symm.trans(cong_fn(λ (v: ℕ) => v * pow(2, b), (e).symm));
             GridCell::after_test(F, k, b, fhalf(F), Succ(b), cong_fn(λ (v: ℕ) => v * 2, w), GridCell::last_carry(F, k, b, ok, e), ftruth_dec(canonical(F, fhalf(F), Succ(b))))
         },
         false =>
-            λ (h: same(Succ(k), ftop(F)) = false) => GridCell::after_test(F, k, b, Succ(k), b, Refl(), GridCell::last_step(F, k, b, ok, lt_of_le_of_ne(Succ(k), ftop(F), canonical_elim(F, k, b, ok).left, ne_of_same(Succ(k), ftop(F), h))), ftruth_dec(canonical(F, Succ(k), b))),
+            λ (h: Nat::eq_bool(Succ(k), ftop(F)) = false) => GridCell::after_test(F, k, b, Succ(k), b, Refl(), GridCell::last_step(F, k, b, ok, lt_of_le_of_ne(Succ(k), ftop(F), canonical_elim(F, k, b, ok).left, ne_of_same(Succ(k), ftop(F), h))), ftruth_dec(canonical(F, Succ(k), b))),
     }
 }
 
@@ -1718,7 +1719,7 @@ theorem GridCell::after(
     F: Format, k, b: ℕ,
     ok: Bool::IsTrue(canonical(F, k, b)),
 ): CellAfter(F, k, b, float_after(F, k, b)) {
-    GridCell::after_case(F, k, b, ok, same(Succ(k), ftop(F)), Refl())
+    GridCell::after_case(F, k, b, ok, Nat::eq_bool(Succ(k), ftop(F)), Refl())
 }
 
 theorem GridCell::next_H(

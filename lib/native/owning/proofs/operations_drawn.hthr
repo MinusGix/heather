@@ -133,7 +133,7 @@ namespace Native::Owning::Outline {
                     rw(is_);
                     let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: ℕ) → h(y) = Some(Value::mk(ref_ty(k), w)) → ApartIfAny(p, at_ref(k)(w)) → y < n → ∃ q: Place, RefAt(g, y, q) × ApartIfAny(p, q) :=
                         λ k w y at_ apart low => ⟨at_ref(k)(w), (⟨k, ⟨w, (Eq::trans(same_(y, low), at_), Refl())⟩⟩, apart)⟩;
-                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → FarAll(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
+                    let on: (i: Bool) → Nat::eq_bool(x, n) = i → (j: Bool) → Nat::eq_bool(y, n) = j → FarAll(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
                         None => rest,
                         Some(y) => [y, ..rest],
                     }) := λ i => match i {
@@ -235,7 +235,7 @@ namespace Native::Owning::Outline {
         let on: (now: Now) → a.now = now → (match now {
             these(_) => Stepped::no(Not::unpaired(size)),
             away(refs2, ways2, was, left) =>
-                if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, w) && same(left, l)), Not::unpaired(size)), Step::mk([], Is::good, Now::these([size]))),
+                if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, w) && Nat::eq_bool(left, l)), Not::unpaired(size)), Step::mk([], Is::good, Now::these([size]))),
         }) = Stepped::ok(step_) → Follows(L, a, size, h, s, step_) := λ now => match now {
             these(_) => λ _ e => Option::none_ne_some(step_, cong_fn(step_in, e), _),
             away(refs2, ways2, was, left) => λ now_ e => {

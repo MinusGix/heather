@@ -30,7 +30,7 @@ namespace Dot {
     fn moved(d: Dot, by': ℕ) → Dot { d with { at = d.at + by' } }
 }
 
-fn is_small(n: ℕ) → Bool { leb(Succ(n), 10) }
+fn is_small(n: ℕ) → Bool { Nat::le_bool(Succ(n), 10) }
 
 fn size<A>(xs: List<A>) → ℕ {
     match xs {
@@ -241,9 +241,9 @@ theorem rule_for_every_instance(n: ℕ, xs: List<ℕ>): keep_marked(n, n) = n �
 }
 
 // What the test on two numbers says about them, with and without an `if`.
-theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
+theorem not_one(m: ℕ, h: m < 2, e: Nat::eq_bool(m, 1) = false): m = 0 { by ground() }
 
-theorem is_one(m, n: ℕ, h: same(m + n, 1)): n <= 1 { by ground() }
+theorem is_one(m, n: ℕ, h: Nat::eq_bool(m + n, 1)): n <= 1 { by ground() }
 
 // Two claims about a call contradict each other, whatever the function says.
 fn count(a, b, c, d: Bool) → ℕ {
