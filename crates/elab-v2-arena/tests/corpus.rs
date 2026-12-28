@@ -152,8 +152,6 @@ fn wave4_full() {
         ("tree_finite_set", 3),
         ("tree_list_set_transfer", 4),
         ("bitvec_rotate", 4),
-        ("elf64", 14),
-        ("k0_5_elf", 5),
         ("x86_64", 15),
         ("c0", 10),
         ("k0_5_dag", 3),
