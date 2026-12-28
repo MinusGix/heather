@@ -921,123 +921,33 @@ namespace CReal {
         cproduct_cancel(x, y, u, p, q, resample_same_raw(x, f, cinv_later(c, s)), λ i => Rat::mul_recip(u.at(i), Rat::nonzero_of_gap(u.at(i), w.k, w.lower(f(i), le_add_r(i + c, s)))))
     }
 
-    // Keep `add`, `mul`, and `inv` behind an opaque barrier so the small reference
-    // kernel never unfolds nested `add`/`mul`/`cmul_bound`/`Rat::abs_ceil`/`.width()`
-    // approximations when comparing equivalent field expressions across superclass
-    // projections (e.g. `OrderedField` vs `OrderedRing` or `RingExpr::value`).
-    // Relations (`≈`, `<`, `<=`, `#`), constants (`0`, `1`, `of_nat`), and negation
-    // stay transparent so no relation bridge lemmas are needed.
-    struct Ops {
-        add: CReal → CReal → CReal,
-        mul: CReal → CReal → CReal,
-        inv: (x: CReal) → Apart(x, zero()) → CReal,
-        add_eq: ∀ x, y: CReal, Same(add(x, y), CReal::add(x, y)),
-        mul_eq: ∀ x, y: CReal, Same(mul(x, y), CReal::mul(x, y)),
-        inv_eq: ∀ x: CReal, ∀ h: Apart(x, zero()), Same(inv(x, h), CReal::inv(x, h)),
+    priv theorem mul_assoc_total(x, y, z: CReal): Same(mul(mul(x, y), z), mul(x, mul(y, z))) {
+        mul_assoc_raw(x, y, z, cmul_data(x, y), cmul_data(y, z), cmul_data(mul(x, y), z), cmul_data(x, mul(y, z)))
     }
 
-    theorem ops: Ops {
-        Ops {
-            add: CReal::add,
-            mul: CReal::mul,
-            inv: CReal::inv,
-            add_eq: λ x y => same_refl_raw(CReal::add(x, y)),
-            mul_eq: λ x y => same_refl_raw(CReal::mul(x, y)),
-            inv_eq: λ x h => same_refl_raw(CReal::inv(x, h)),
-        }
+    priv theorem mul_add_total(x, y, z: CReal): Same(mul(x, add(y, z)), add(mul(x, y), mul(x, z))) {
+        mul_add_raw(x, y, z, cmul_data(x, y), cmul_data(x, z), cmul_data(x, add(y, z)))
     }
 
-    priv theorem ops_of_nat_succ(n: ℕ): Same(of_nat(Succ(n)), ops.add(of_nat(n), one())) {
-        same_trans_raw(_, _, _, of_nat_succ_raw(n), same_sym_raw(_, _, ops.add_eq(of_nat(n), one())))
+    priv theorem add_mul_total(x, y, z: CReal): Same(mul(add(x, y), z), add(mul(x, z), mul(y, z))) {
+        same_trans_raw(_, _, _, mul_comm_raw(add(x, y), z), same_trans_raw(_, _, _, mul_add_total(z, x, y), add_respects_raw(_, _, _, _, mul_comm_raw(z, x), mul_comm_raw(z, y))))
     }
 
-    priv theorem ops_add_congr(
-        x, x2, y, y2: CReal,
-        h: Same(x, x2),
-        g: Same(y, y2),
-    ): Same(ops.add(x, y), ops.add(x2, y2)) {
-        same_trans_raw(_, _, _, ops.add_eq(x, y), same_trans_raw(_, _, _, add_respects_raw(x, x2, y, y2, h, g), same_sym_raw(_, _, ops.add_eq(x2, y2))))
+    priv theorem mul_pos_total(x, y: CReal, hx: Lt(zero(), x), hy: Lt(zero(), y)): Lt(zero(), mul(x, y)) {
+        mul_pos_raw(x, y, cmul_data(x, y), hx, hy)
     }
 
-    priv theorem ops_add_assoc(x, y, z: CReal): Same(ops.add(ops.add(x, y), z), ops.add(x, ops.add(y, z))) {
-        same_trans_raw(_, _, _, ops.add_eq(ops.add(x, y), z), same_trans_raw(_, _, _, add_respects_raw(_, _, _, _, ops.add_eq(x, y), same_refl_raw(z)), same_trans_raw(_, _, _, add_assoc_raw(x, y, z), same_trans_raw(_, _, _, add_respects_raw(_, _, _, _, same_refl_raw(x), same_sym_raw(_, _, ops.add_eq(y, z))), same_sym_raw(_, _, ops.add_eq(x, ops.add(y, z)))))))
+    priv theorem mul_inv_total(x: CReal, h: Apart(x, zero())): Same(mul(x, inv(x, h)), one()) {
+        mul_inv_away_raw(x, x.away_of_apart(h), cmul_data(x, inv(x, h)))
     }
 
-    priv theorem ops_add_comm(x, y: CReal): Same(ops.add(x, y), ops.add(y, x)) {
-        same_trans_raw(_, _, _, ops.add_eq(x, y), same_trans_raw(_, _, _, add_comm_raw(x, y), same_sym_raw(_, _, ops.add_eq(y, x))))
-    }
-
-    priv theorem ops_zero_add(x: CReal): Same(ops.add(zero(), x), x) {
-        same_trans_raw(_, _, _, ops.add_eq(zero(), x), zero_add_raw(x))
-    }
-
-    priv theorem ops_add_neg(x: CReal): Same(ops.add(x, neg(x)), zero()) {
-        same_trans_raw(_, _, _, ops.add_eq(x, neg(x)), add_neg_raw(x))
-    }
-
-    priv theorem ops_mul_congr(
-        x, x2, y, y2: CReal,
-        h: Same(x, x2),
-        g: Same(y, y2),
-    ): Same(ops.mul(x, y), ops.mul(x2, y2)) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, y), same_trans_raw(_, _, _, mul_respects_raw(x, x2, y, y2, h, g), same_sym_raw(_, _, ops.mul_eq(x2, y2))))
-    }
-
-    priv theorem ops_mul_assoc(x, y, z: CReal): Same(ops.mul(ops.mul(x, y), z), ops.mul(x, ops.mul(y, z))) {
-        same_trans_raw(_, _, _, ops.mul_eq(ops.mul(x, y), z), same_trans_raw(_, _, _, mul_respects_raw(_, _, _, _, ops.mul_eq(x, y), same_refl_raw(z)), same_trans_raw(_, _, _, mul_assoc_raw(x, y, z, cmul_data(x, y), cmul_data(y, z), cmul_data(mul(x, y), z), cmul_data(x, mul(y, z))), same_trans_raw(_, _, _, mul_respects_raw(_, _, _, _, same_refl_raw(x), same_sym_raw(_, _, ops.mul_eq(y, z))), same_sym_raw(_, _, ops.mul_eq(x, ops.mul(y, z)))))))
-    }
-
-    priv theorem ops_one_mul(x: CReal): Same(ops.mul(one(), x), x) {
-        same_trans_raw(_, _, _, ops.mul_eq(one(), x), one_mul_raw(x))
-    }
-
-    priv theorem ops_mul_one(x: CReal): Same(ops.mul(x, one()), x) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, one()), mul_one_raw(x))
-    }
-
-    priv theorem ops_zero_mul(x: CReal): Same(ops.mul(zero(), x), zero()) {
-        same_trans_raw(_, _, _, ops.mul_eq(zero(), x), zero_mul_raw(x))
-    }
-
-    priv theorem ops_mul_zero(x: CReal): Same(ops.mul(x, zero()), zero()) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, zero()), mul_zero_raw(x))
-    }
-
-    priv theorem ops_mul_comm(x, y: CReal): Same(ops.mul(x, y), ops.mul(y, x)) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, y), same_trans_raw(_, _, _, mul_comm_raw(x, y), same_sym_raw(_, _, ops.mul_eq(y, x))))
-    }
-
-    priv theorem ops_mul_add(x, y, z: CReal): Same(ops.mul(x, ops.add(y, z)), ops.add(ops.mul(x, y), ops.mul(x, z))) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, ops.add(y, z)), same_trans_raw(_, _, _, mul_respects_raw(_, _, _, _, same_refl_raw(x), ops.add_eq(y, z)), same_trans_raw(_, _, _, mul_add_raw(x, y, z, cmul_data(x, y), cmul_data(x, z), cmul_data(x, add(y, z))), same_trans_raw(_, _, _, add_respects_raw(_, _, _, _, same_sym_raw(_, _, ops.mul_eq(x, y)), same_sym_raw(_, _, ops.mul_eq(x, z))), same_sym_raw(_, _, ops.add_eq(ops.mul(x, y), ops.mul(x, z)))))))
-    }
-
-    priv theorem ops_add_mul(x, y, z: CReal): Same(ops.mul(ops.add(x, y), z), ops.add(ops.mul(x, z), ops.mul(y, z))) {
-        same_trans_raw(_, _, _, ops_mul_comm(ops.add(x, y), z), same_trans_raw(_, _, _, ops_mul_add(z, x, y), ops_add_congr(_, _, _, _, ops_mul_comm(z, x), ops_mul_comm(z, y))))
-    }
-
-    priv theorem ops_add_lt(x, y: CReal, h: Lt(x, y), z: CReal): Lt(ops.add(x, z), ops.add(y, z)) {
-        lt_respects_raw(_, _, _, _, same_sym_raw(_, _, ops.add_eq(x, z)), same_sym_raw(_, _, ops.add_eq(y, z)), add_lt_raw(x, y, z, h))
-    }
-
-    priv theorem ops_mul_pos(x, y: CReal, hx: Lt(zero(), x), hy: Lt(zero(), y)): Lt(zero(), ops.mul(x, y)) {
-        lt_respects_raw(_, _, _, _, same_refl_raw(zero()), same_sym_raw(_, _, ops.mul_eq(x, y)), mul_pos_raw(x, y, cmul_data(x, y), hx, hy))
-    }
-
-    priv theorem ops_pos_of_mul_pos(x, y: CReal, hx: Lt(zero(), x), h: Lt(zero(), ops.mul(x, y))): Lt(zero(), y) {
-        pos_of_mul_pos_raw(hx, lt_respects_raw(_, _, _, _, same_refl_raw(zero()), ops.mul_eq(x, y), h))
-    }
-
-    priv theorem ops_mul_inv(x: CReal, h: Apart(x, zero())): Same(ops.mul(x, ops.inv(x, h)), one()) {
-        same_trans_raw(_, _, _, ops.mul_eq(x, ops.inv(x, h)), same_trans_raw(_, _, _, mul_respects_raw(_, _, _, _, same_refl_raw(x), ops.inv_eq(x, h)), mul_inv_away_raw(x, x.away_of_apart(h), cmul_data(x, inv(x, h)))))
-    }
-
-    priv theorem ops_mul_apart_left({ x, y: CReal }, h: Apart(ops.mul(x, y), zero())): Apart(x, zero()) {
+    priv theorem mul_apart_left_raw({ x, y: CReal }, h: Apart(mul(x, y), zero())): Apart(x, zero()) {
         let R: OrderedRing<CReal> := OrderedRing {
             zero: zero(),
             one: one(),
-            add: ops.add,
+            add: add,
             neg: neg,
-            mul: ops.mul,
+            mul: mul,
             same: Same,
             lt: Lt,
             le: Le,
@@ -1046,21 +956,21 @@ namespace CReal {
             trans: λ a b c p q => same_trans_raw(a, b, c, p, q),
             of_nat: of_nat,
             of_nat_zero: same_refl_raw(zero()),
-            of_nat_succ: ops_of_nat_succ,
-            add_congr: λ a a2 b b2 p q => ops_add_congr(a, a2, b, b2, p, q),
-            add_assoc: ops_add_assoc,
-            add_comm: ops_add_comm,
-            zero_add: ops_zero_add,
-            mul_congr: λ a a2 b b2 p q => ops_mul_congr(a, a2, b, b2, p, q),
-            mul_assoc: ops_mul_assoc,
-            one_mul: ops_one_mul,
-            mul_one: ops_mul_one,
-            zero_mul: ops_zero_mul,
-            mul_zero: ops_mul_zero,
-            add_mul: ops_add_mul,
-            mul_add: ops_mul_add,
-            add_neg: ops_add_neg,
-            mul_comm: ops_mul_comm,
+            of_nat_succ: of_nat_succ_raw,
+            add_congr: λ a a2 b b2 p q => add_respects_raw(a, a2, b, b2, p, q),
+            add_assoc: add_assoc_raw,
+            add_comm: add_comm_raw,
+            zero_add: zero_add_raw,
+            mul_congr: λ a a2 b b2 p q => mul_respects_raw(a, a2, b, b2, p, q),
+            mul_assoc: mul_assoc_total,
+            one_mul: one_mul_raw,
+            mul_one: mul_one_raw,
+            zero_mul: zero_mul_raw,
+            mul_zero: mul_zero_raw,
+            add_mul: add_mul_total,
+            mul_add: mul_add_total,
+            add_neg: add_neg_raw,
+            mul_comm: mul_comm_raw,
             lt_congr: λ a a2 b b2 p ha hb => lt_respects_raw(a, a2, b, b2, ha, hb, p),
             lt_irrefl: lt_irrefl_raw,
             lt_trans: λ a b c p q => lt_trans_raw(a, b, c, p, q),
@@ -1072,13 +982,13 @@ namespace CReal {
             le_of_same: λ _ _ p => p.left,
             le_antisymm: λ a b p q => le_antisymm_raw(a, b, p, q),
             zero_lt_one: zero_lt_one_raw,
-            add_lt: λ a b p c => ops_add_lt(a, b, p, c),
-            mul_pos: λ a b ha hb => ops_mul_pos(a, b, ha, hb),
-            pos_of_mul_pos: λ a b ha p => ops_pos_of_mul_pos(a, b, ha, p),
+            add_lt: λ a b p c => add_lt_raw(a, b, c, p),
+            mul_pos: λ a b ha hb => mul_pos_total(a, b, ha, hb),
+            pos_of_mul_pos: λ a b ha p => pos_of_mul_pos_raw(ha, p),
         };
-        let u := ops.mul(y, ops.inv(ops.mul(x, y), h));
-        have prod_one: Same(ops.mul(x, u), one()) :=
-            R.trans(R.symm(R.mul_assoc(x, y, ops.inv(ops.mul(x, y), h))), ops_mul_inv(ops.mul(x, y), h));
+        let u := mul(y, inv(mul(x, y), h));
+        have prod_one: Same(mul(x, u), one()) :=
+            R.trans(R.symm(R.mul_assoc(x, y, inv(mul(x, y), h))), mul_inv_total(mul(x, y), h));
         OrderedRing::apart_of_unit::<CReal, R>(prod_one)
     }
 
@@ -1099,38 +1009,37 @@ namespace CReal {
 // ## Ordered field instance
 
 inst fn CReal::field → OrderedField<CReal> {
-    let O := CReal::ops;
     OrderedField {
         zero: CReal::zero(),
         one: CReal::one(),
-        add: O.add,
+        add: CReal::add,
         neg: CReal::neg,
-        mul: O.mul,
+        mul: CReal::mul,
         same: CReal::Same,
         lt: CReal::Lt,
         le: CReal::Le,
         apart: CReal::Apart,
-        inv: O.inv,
+        inv: CReal::inv,
         refl: CReal::same_refl_raw,
         symm: λ x y h => CReal::same_sym_raw(x, y, h),
         trans: λ x y z h g => CReal::same_trans_raw(x, y, z, h, g),
         of_nat: CReal::of_nat,
         of_nat_zero: CReal::same_refl_raw(CReal::zero()),
-        of_nat_succ: CReal::ops_of_nat_succ,
-        add_congr: λ x x2 y y2 h g => CReal::ops_add_congr(x, x2, y, y2, h, g),
-        add_assoc: CReal::ops_add_assoc,
-        add_comm: CReal::ops_add_comm,
-        zero_add: CReal::ops_zero_add,
-        mul_congr: λ x x2 y y2 h g => CReal::ops_mul_congr(x, x2, y, y2, h, g),
-        mul_assoc: CReal::ops_mul_assoc,
-        one_mul: CReal::ops_one_mul,
-        mul_one: CReal::ops_mul_one,
-        zero_mul: CReal::ops_zero_mul,
-        mul_zero: CReal::ops_mul_zero,
-        add_mul: CReal::ops_add_mul,
-        mul_add: CReal::ops_mul_add,
-        add_neg: CReal::ops_add_neg,
-        mul_comm: CReal::ops_mul_comm,
+        of_nat_succ: CReal::of_nat_succ_raw,
+        add_congr: λ x x2 y y2 h g => CReal::add_respects_raw(x, x2, y, y2, h, g),
+        add_assoc: CReal::add_assoc_raw,
+        add_comm: CReal::add_comm_raw,
+        zero_add: CReal::zero_add_raw,
+        mul_congr: λ x x2 y y2 h g => CReal::mul_respects_raw(x, x2, y, y2, h, g),
+        mul_assoc: CReal::mul_assoc_total,
+        one_mul: CReal::one_mul_raw,
+        mul_one: CReal::mul_one_raw,
+        zero_mul: CReal::zero_mul_raw,
+        mul_zero: CReal::mul_zero_raw,
+        add_mul: CReal::add_mul_total,
+        mul_add: CReal::mul_add_total,
+        add_neg: CReal::add_neg_raw,
+        mul_comm: CReal::mul_comm_raw,
         lt_congr: λ x x2 y y2 h hx hy => CReal::lt_respects_raw(x, x2, y, y2, hx, hy, h),
         lt_irrefl: CReal::lt_irrefl_raw,
         lt_trans: λ x y z h g => CReal::lt_trans_raw(x, y, z, h, g),
@@ -1142,17 +1051,17 @@ inst fn CReal::field → OrderedField<CReal> {
         le_of_same: λ _ _ h => h.left,
         le_antisymm: λ x y h g => CReal::le_antisymm_raw(x, y, h, g),
         zero_lt_one: CReal::zero_lt_one_raw,
-        add_lt: λ x y h z => CReal::ops_add_lt(x, y, h, z),
-        mul_pos: λ x y hx hy => CReal::ops_mul_pos(x, y, hx, hy),
-        pos_of_mul_pos: λ x y hx h => CReal::ops_pos_of_mul_pos(x, y, hx, h),
+        add_lt: λ x y h z => CReal::add_lt_raw(x, y, z, h),
+        mul_pos: λ x y hx hy => CReal::mul_pos_total(x, y, hx, hy),
+        pos_of_mul_pos: λ x y hx h => CReal::pos_of_mul_pos_raw(hx, h),
         apart_irrefl: CReal::apart_irrefl_raw,
         apart_symm: λ x y h => CReal::apart_sym_raw(x, y, h),
         apart_cotrans: λ x y h z => CReal::apart_cotrans_raw(x, y, h, z),
         apart_congr: λ x x2 y y2 h hx hy => CReal::apart_respects_raw(x, x2, y, y2, hx, hy, h),
         tight: λ x y h => CReal::same_of_not_apart_raw(x, y, h),
-        mul_inv: CReal::ops_mul_inv,
+        mul_inv: CReal::mul_inv_total,
         one_apart_zero: Inr(CReal::zero_lt_one_raw),
-        mul_apart_left: λ x y h => CReal::ops_mul_apart_left(h),
+        mul_apart_left: λ x y h => CReal::mul_apart_left_raw(h),
         apart_of_lt: λ x y h => Inl(h),
         lt_of_apart: λ x y h => h,
     }
@@ -1161,12 +1070,6 @@ inst fn CReal::field → OrderedField<CReal> {
 // ## Public algebra, sample, limit, reciprocal, and square-root laws
 
 namespace CReal {
-    theorem add_eq(x, y: CReal): x + y ≈ add(x, y) { ops.add_eq(x, y) }
-
-    theorem mul_eq(x, y: CReal): x * y ≈ mul(x, y) { ops.mul_eq(x, y) }
-
-    theorem inv_eq(x: CReal, h: x # 0): field.inv(x, h) ≈ inv(x, h) { ops.inv_eq(x, h) }
-
     theorem same_of_near(x, y: CReal, h: Near(x, y, 0)): x ≈ y { same_of_near_raw(x, y, h) }
 
     theorem near_of_same(x, y: CReal, h: x ≈ y): Near(x, y, 0) { near_of_same_raw(x, y, h) }
@@ -1245,7 +1148,7 @@ namespace CReal {
 
     // Computable reciprocal from an explicit tail separation witness
     theorem mul_inv_away(x: CReal, w: Away(x)): x * x.inv_away(w) ≈ 1 {
-        field.trans(mul_eq(x, x.inv_away(w)), mul_inv_away_raw(x, w, cmul_data(x, x.inv_away(w))))
+        mul_inv_away_raw(x, w, cmul_data(x, x.inv_away(w)))
     }
 
     // Square roots
@@ -1318,7 +1221,7 @@ namespace CReal {
         bounds: ∀ n: ℕ, RootBounds(x.at(n), y.at(f(n)), Rat::inv_pow2(Succ(n))),
     ): x * x ≈ y {
         let u := add(x, cunit_seq().step());
-        field.trans(mul_eq(x, x), csquare_bounds_aux(x, y, cmul_data(u, u), cmul_data(x, x), f, h, bounds))
+        csquare_bounds_aux(x, y, cmul_data(u, u), cmul_data(x, x), f, h, bounds)
     }
 
     priv theorem csqrt_later(n: ℕ): n <= Succ(n) + Succ(n) { by omega }
@@ -1366,11 +1269,11 @@ namespace CReal::of_rat {
     }
 
     theorem add(p, q: Rat): CReal::of_rat(p + q) ≈ CReal::of_rat(p) + CReal::of_rat(q) {
-        CReal::field.trans(CReal::same_of_terms(CReal::of_rat(p + q), CReal::add(CReal::of_rat(p), CReal::of_rat(q)), λ _ => Rat::field.refl(p + q)), CReal::field.symm(CReal::add_eq(_, _)))
+        CReal::same_of_terms(CReal::of_rat(p + q), CReal::of_rat(p) + CReal::of_rat(q), λ _ => Rat::field.refl(p + q))
     }
 
     theorem mul(p, q: Rat): CReal::of_rat(p * q) ≈ CReal::of_rat(p) * CReal::of_rat(q) {
-        CReal::field.trans(CReal::same_of_terms(CReal::of_rat(p * q), CReal::mul(CReal::of_rat(p), CReal::of_rat(q)), λ _ => Rat::field.refl(p * q)), CReal::field.symm(CReal::mul_eq(_, _)))
+        CReal::same_of_terms(CReal::of_rat(p * q), CReal::of_rat(p) * CReal::of_rat(q), λ _ => Rat::field.refl(p * q))
     }
 
     theorem neg(p: Rat): CReal::of_rat(-p) ≈ -CReal::of_rat(p) {

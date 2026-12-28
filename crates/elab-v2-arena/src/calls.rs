@@ -195,7 +195,7 @@ impl Arena {
     /// The same for a step on the way. If it fails, nothing has changed.
     pub(super) fn agree_by_arguments(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {
         if self.unsolved(x)? + self.unsolved(y)? == 0 { return Ok(false) }
-        if self.call(module, x)?.is_none() && self.call(module, y)?.is_none() && !self.same_match(x, y) { return Ok(false) }
+        if self.call(module, x)?.is_none() && self.call(module, y)?.is_none() && !self.same_match(x, y) && !self.same_observation(module, x, y) { return Ok(false) }
         let mark = self.mark();
         let open = self.open_other();
         // Arguments are often calls themselves, as in a chain of `::`, so
@@ -225,7 +225,7 @@ impl Arena {
     pub(super) fn same_call(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {
         // Unfold one side until it calls the function that the other side,
         // which has holes, calls.
-        if self.same_match(x, y) { return self.same_parts(module, x, y, d, defer) }
+        if self.same_match(x, y) || self.same_observation(module, x, y) { return self.same_parts(module, x, y, d, defer) }
         let first = if self.unsolved(x)? != 0 { self.call(module, x)? } else { None };
         let ((i, x), y) = match first {
             Some(call) => (call, y),
@@ -240,6 +240,11 @@ impl Arena {
     /// Whether both sides match on a value of one type.
     fn same_match(&self, x: E, y: E) -> bool {
         matches!((self.head_of(x), self.head_of(y)), (Rec(i, _), Rec(j, _)) if i == j)
+    }
+
+    /// Whether both sides call the same class or structure projection.
+    pub(super) fn same_observation(&self, module: &Module, x: E, y: E) -> bool {
+        matches!((self.head_of(x), self.head_of(y)), (Global(i, _), Global(j, _)) if i == j && module.observations.contains_key(&i))
     }
 
     fn same_parts(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {
