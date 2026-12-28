@@ -75,7 +75,7 @@ The error gives numbers that satisfy the hypotheses but not the goal:
 
 ```console
 $ target/release/heather check examples/first-steps/omega_broken.hthr
-examples/first-steps/omega_broken.hthr:6:5: error: omega: counterexample to mid <= hi [mid = 1, hi = 0, lo = 2]
+examples/first-steps/omega_broken.hthr:6:5: error: omega: counterexample to mid <= hi [hi = 0, lo = 2, mid = 1]
     by omega
     ^^^^^^^^
 ```
