@@ -367,7 +367,7 @@ impl Lifter {
         let res = match node.tag {
             Tag::Var | Tag::Const | Tag::Sort | Tag::Unit | Tag::Triv | Tag::Empty
             | Tag::SEmpty | Tag::Nat | Tag::Zero | Tag::NatLit | Tag::NatBig => false,
-            Tag::MkSquash => true,
+            Tag::MkSquash => self.in_loop,
             Tag::Pair => {
                 let [sigma_ty, a, b] = kids3(node);
                 let irr_sigma = db.view(sigma_ty).is_some_and(|s| {
@@ -506,8 +506,12 @@ impl Lifter {
                 } else {
                     db.make(Tag::MkSquash, &[ty2, body]).map_err(|_| "arena overflow")?
                 };
-                let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
-                self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true)?
+                if self.in_loop || !self.create {
+                    let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
+                    self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true)?
+                } else {
+                    expr2
+                }
             }
             Tag::Pair => {
                 let [sigma_ty, a, b] = kids3(node);
