@@ -409,6 +409,34 @@ impl Checker<'_> {
     fn is_proj(&self, id: u32) -> bool {
         matches!(self.env.lookup(&self.pending, id).map(|e| &e.kind), Ok(Kind::StructProj { .. }))
     }
+    fn stuck_proj(&self, id: u32, args: &[Expr]) -> bool {
+        let Ok(Entry { kind: Kind::StructProj { params, .. }, .. }) = self.env.lookup(&self.pending, id) else {
+            return false;
+        };
+        let Some(mut cur) = args.get(*params) else { return false; };
+        for _ in 0..16 {
+            let (mut h, mut n) = (cur, 0);
+            while let App(f, _) = &**h { h = f; n += 1; }
+            match &**h {
+                Var(_) => return true,
+                Const(cid, _) => match self.env.lookup(&self.pending, *cid) {
+                    Ok(Entry { kind: Kind::Axiom | Kind::Opaque, .. }) => return true,
+                    Ok(Entry { kind: Kind::StructProj { params, .. }, .. }) if n > *params => {
+                        let mut e = cur;
+                        for _ in 0..n - 1 - *params {
+                            let App(f, _) = &**e else { return false; };
+                            e = f;
+                        }
+                        let App(_, a) = &**e else { return false; };
+                        cur = a;
+                    }
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
     /// Try congruence on matching heads after cheap β/projection/recursor and
     /// single-step δ steps, without opening structures or unfolding the matched
     /// call. Returns `None` on a match, or `Some((l, r))` with the stepped terms.
@@ -448,7 +476,9 @@ impl Checker<'_> {
             }
             if let (Some((id, ls, xs)), Some((jd, rs, ys))) = (&p, &q)
                 && id == jd && ls == rs && xs.len() == ys.len()
-                && (before_eta || self.is_def(*id) || self.is_proj(*id))
+                && (before_eta
+                    || self.is_def(*id)
+                    || (self.is_proj(*id) && (!self.stuck_proj(*id, xs) || !self.stuck_proj(*jd, ys))))
                 && self.try_args(*id, ls, xs, ys)?
             {
                 return Ok(None);
@@ -467,8 +497,12 @@ impl Checker<'_> {
                     }
                 }
             }
-            let pl = if !stuck_l && let Some((id, ls, xs)) = &p && self.is_proj(*id) { self.step_elim(*id, ls, xs, true)? } else { None };
-            let pr = if !stuck_r && let Some((jd, rs, ys)) = &q && self.is_proj(*jd) { self.step_elim(*jd, rs, ys, true)? } else { None };
+            let pl = if !stuck_l && let Some((id, ls, xs)) = &p && self.is_proj(*id) && !self.stuck_proj(*id, xs) {
+                self.step_elim(*id, ls, xs, true)?
+            } else { None };
+            let pr = if !stuck_r && let Some((jd, rs, ys)) = &q && self.is_proj(*jd) && !self.stuck_proj(*jd, ys) {
+                self.step_elim(*jd, rs, ys, true)?
+            } else { None };
             if pl.is_none() { stuck_l = true; }
             if pr.is_none() { stuck_r = true; }
             if pl.is_some() || pr.is_some() {
