@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "63c840688e6bebc921949bfbaa51d92a5e2a441db7c5fb64ddd03e9408d45ac9"
+PIN = "5f1c752482edb99469bee49ad10ab21f23002d5b4f85f1ae1a086fae68261145"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"

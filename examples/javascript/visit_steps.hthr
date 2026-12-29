@@ -1,0 +1,55 @@
+// Certificates for longer traces. The proposed heap at every
+// suspension must be exactly the one computed by the generated loop.
+import self::visit_observations;
+
+namespace CollectionProbe {
+    fn walk(set: Bool, arg: Value, actions: List<Reaction>) → Visit::Walk<Objects> {
+        let rt := program(actions);
+        if set {
+            rt.set_for_each(Object(1), Object(2), start, arg)
+        } else {
+            rt.map_for_each(Object(0), Object(2), start, arg)
+        }
+    }
+
+    fn report(p: Visit::Progress<Objects>) → Option<Observation> {
+        match p {
+            More(_) => None,
+            Returned(out) => Some(summarize(out)),
+        }
+    }
+
+    fn from_cursor(
+        set: Bool,
+        arg: Value,
+        actions: List<Reaction>,
+        n: ℕ,
+        c: Visit::Cursor<Objects>,
+    ) → Option<Observation> {
+        report(Visit::proceed(walk(set, arg, actions), Visit::dispatch(program(actions).vm), n, c))
+    }
+
+    theorem launch(
+        setup: List<Request>, set: Bool, arg: Value, actions: List<Reaction>, n: ℕ, h: Heap,
+        ready: changes(setup).run(start) = (Ok(()), h),
+    ):
+        visit(setup, set, Object(if set { 1 } else { 0 }), Object(2), arg, actions, n) =
+        from_cursor(set, arg, actions, n, Visit::Next(if set { 1 } else { 0 }, 0, h))
+    {
+        rw(visit, ready);
+        match set {
+            _ => Refl(),
+        }
+    }
+
+    theorem checkpoint(
+        set: Bool, arg: Value, actions: List<Reaction>, n: ℕ, c, d: Visit::Cursor<Objects>,
+        step: Visit::proceed(walk(set, arg, actions), Visit::dispatch(program(actions).vm), 1, c) = Visit::More(d),
+    ): from_cursor(set, arg, actions, Succ(n), c) = from_cursor(set, arg, actions, n, d) {
+        let w := walk(set, arg, actions);
+        let f := Visit::dispatch(program(actions).vm);
+        have plus: Succ(n) = n + 1 := by omega;
+        rw(from_cursor, plus, Visit::split(w, f, n, 1, c), step);
+        Refl()
+    }
+}

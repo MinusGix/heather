@@ -19,7 +19,8 @@ def coordinates(file, code, generated):
 
 
 def arguments(site):
-    return ([site["receiver"]] if "receiver" in site else []) + site["arguments"]
+    outer = ([site["receiver"]] if "receiver" in site else []) + site["arguments"]
+    return [a for arg in outer for a in (arg, *arg.get("items", ()))]
 
 
 def stats(rules):
@@ -88,6 +89,16 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         rules.append(entry)
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules),
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
+
+
+def verify_upstream(index, source):
+    """Check source links against the complete unedited release, not the excerpt."""
+    lines = source.splitlines()
+    for rule in index["rules"]:
+        for step in rule["steps"]:
+            n = step["upstream"]
+            if not 1 <= n <= len(lines) or not lines[n - 1].endswith(step["text"]):
+                raise ValueError(f"{rule['name']} step {address(step['path'])}: wrong upstream line {n}")
 
 
 def address(path):

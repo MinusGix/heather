@@ -1,0 +1,181 @@
+// The source keeps numEntries. The generated walk uses a single
+// indexed read. Compare their interaction trees for every response.
+import self::visit_bound;
+import std::codata::coitree::core::{ Bisim };
+import std::codata::itree::core::{ ITree };
+
+namespace Visit {
+    theorem expand<T, R>(e: Events, step: T → Obs<T, R>(e), state: T, n: ℕ):
+        CoTree::approx(e, Succ(n), CoTree::unfold(e, step, state))
+        = Obs::fold(e, step(state), λ t => CoTree::approx(e, n, CoTree::unfold(e, step, t)))
+    {
+        Refl()
+    }
+
+    // If discarding auxiliary state commutes with one observation,
+    // it commutes with the execution at every depth.
+    theorem forgets<T, U, R>(
+        e: Events, step: T → Obs<T, R>(e), run: U → Obs<U, R>(e), drop: T → U,
+        law: ∀ t: T, run(drop(t)) = Obs::map(e, step(t), drop),
+        t: T,
+    ): Bisim(e, CoTree::unfold(e, run, drop(t)), CoTree::unfold(e, step, t)) {
+        λ n => match n generalizing (t) {
+            0 => Refl(),
+            Succ(i) with (ih) => {
+                let f := λ (u: U) => CoTree::approx(e, i, CoTree::unfold(e, run, u));
+                let g := λ (s: T) => CoTree::approx(e, i, CoTree::unfold(e, step, s));
+                rw(expand(e, run, drop(t), i), expand(e, step, t, i), law(t), Obs::fold_map(e, step(t), drop, f));
+                Obs::fold_same(e, step(t), λ s => f(drop(s)), g, ih)
+            },
+        }
+    }
+
+    fn current<S, A>(v: View<S, A>, c: Cursor<S>) → Sort {
+        match c {
+            Finished(_) => Unit,
+            Next(id, _, _) => id = v.id,
+        }
+    }
+
+    fn length<S, A>(v: View<S, A>, c: Cursor<S>) → ℕ {
+        match c {
+            Finished(_) => 0,
+            Next(_, _, h) => v.rows(h).len(),
+        }
+    }
+
+    struct Counted<S, A>(v: View<S, A>) {
+        position: Cursor<S>,
+        num_entries: ℕ,
+        receives: current(v, position),
+        fresh: num_entries = length(v, position),
+    }
+
+    fn begin<S, A>(v: View<S, A>, h: Collections<S>) → Counted(v) {
+        Counted::mk(Next(v.id, 0, h), v.rows(h).len(), Refl(), Refl())
+    }
+
+    fn refresh<S, A>(v: View<S, A>, i: ℕ, answer: Outcome<S>) → Counted(v) {
+        let next: Cursor<S> := match answer.fst {
+            Err(_) => Finished(answer),
+            Ok(_) => Next(v.id, i, answer.snd),
+        };
+        let size := match answer.fst {
+            Err(_) => 0,
+            Ok(_) => v.rows(answer.snd).len(),
+        };
+        Counted::mk(
+            next,
+            size,
+            match answer.fst {
+                Err(_) => (),
+                Ok(_) => Refl(),
+            },
+            match answer.fst {
+                _ => Refl(),
+            },
+        )
+    }
+
+    theorem fit<A>(i, n: ℕ, xs: Rows<A>, size: n = xs.len(), inside: i < n): ∥i < xs.len()∥ {
+        rw(size) in inside;
+        inside
+    }
+
+    fn test<S, A>(
+        v: View<S, A>,
+        i, n: ℕ,
+        h: Collections<S>,
+        size: n = v.rows(h).len(),
+    ) → Obs<Counted(v), Outcome<S>>(events<S>) {
+        match lt_or_ge(i, n) {
+            Inr(_) => ORet((Ok(Undefined), h)),
+            Inl(inside) => {
+                let row := at(v.rows(h), i, fit(i, n, v.rows(h), size, inside));
+                let next := Succ(i);
+                match row {
+                    Vacant => OTau(Counted::mk(Next(v.id, next, h), n, Refl(), size)),
+                    Live(key, x) => OVis(called(v, h, key, x), refresh(v, next)),
+                }
+            },
+        }
+    }
+
+    fn inspect<S, A>(v: View<S, A>, z: Counted(v)) → Obs<Counted(v), Outcome<S>>(events<S>) {
+        match z {
+            Counted::mk(c, n, _, fresh) => match c generalizing (fresh) {
+                Finished(out) => ORet(out),
+                Next(_, i, h) => test(v, i, n, h, fresh),
+            },
+        }
+    }
+
+    fn project<S, A>(v: View<S, A>, z: Counted(v)) → Cursor<S> { z.position }
+
+    theorem same_test<S, A>(v: View<S, A>, i, n: ℕ, h: Collections<S>, size: n = v.rows(h).len()):
+        at_row(v.id, i, h, v.cb, v.arg, v.args, v.rows(h).get(i))
+        = Obs::map(events<S>, test(v, i, n, h, size), project(v))
+    {
+        rw(test);
+        match lt_or_ge(i, n) {
+            Inr(past) => {
+                rw(size) in past;
+                rw(nth_past_end(v.rows(h), i, past));
+                Refl()
+            },
+            Inl(inside) => {
+                let valid := fit(i, n, v.rows(h), size, inside);
+                rw(at_nth(v.rows(h), i, valid));
+                match at(v.rows(h), i, valid) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem same_step<S, A>(w: Walk<S>, v: View<S, A>, scan: Scans(w, v), z: Counted(v)):
+        w.inspect(project(v, z)) = Obs::map(events<S>, inspect(v, z), project(v))
+    {
+        match z {
+            Counted::mk(c, n, receives, fresh) => match c generalizing (receives, fresh) {
+                Finished(out) => scan.done(out),
+                Next(id, i, h) => {
+                    have same: id = v.id := receives;
+                    have at: w.inspect(Next(id, i, h)) =
+                        at_row(v.id, i, h, v.cb, v.arg, v.args, v.rows(h).get(i)) := { rw(same); scan.at(i, h) };
+                    at.trans(same_test(v, i, n, h, fresh))
+                },
+            },
+        }
+    }
+
+    fn counted<S, A>(v: View<S, A>, h: Collections<S>) → CoTree<Outcome<S>>(events<S>) {
+        CoTree::unfold(events<S>, inspect(v), begin(v, h))
+    }
+
+    theorem bisim<S, A>(
+        w: Walk<S>, v: View<S, A>,
+        scan: Scans(w, v),
+        h: Collections<S>,
+        start: w.initial = Next(v.id, 0, h),
+    ): Bisim(events<S>, tree(w), counted(v, h)) {
+        rw(tree, start);
+        forgets(events<S>, inspect(v), w.inspect, project(v), same_step(w, v, scan), begin(v, h))
+    }
+
+    theorem map_bisim<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+    ): Bisim(events<S>, tree(rt.map_for_each(Object(id), cb, h, arg)), counted(map_view<S>(id, cb, arg), h)) {
+        bisim(_, _, scans_map(rt, id, cb, arg, h), h, map_start(rt, id, cb, arg, h, brand, valid))
+    }
+
+    theorem set_bisim<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+    ): Bisim(events<S>, tree(rt.set_for_each(Object(id), cb, h, arg)), counted(set_view<S>(id, cb, arg), h)) {
+        bisim(_, _, scans_set(rt, id, cb, arg, h), h, set_start(rt, id, cb, arg, h, brand, valid))
+    }
+}

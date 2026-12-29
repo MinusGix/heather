@@ -1,0 +1,233 @@
+// A singleton Set can provoke arbitrarily many calls without ever
+// containing two live entries. Deletion leaves the old row in place.
+import self::visit_laws;
+import self::collection_keys;
+import self::collection_size;
+
+namespace RepeatKey {
+    fn holes(n: ℕ) → Rows<Unit> {
+        match n {
+            0 => [],
+            Succ(_) with (xs) => [Vacant, ..xs],
+        }
+    }
+
+    fn singleton(n: ℕ, key: Value) → Rows<Unit> {
+        holes(n) ++ [Live(key, ())]
+    }
+
+    theorem skip(n: ℕ, test: Value → Bool): Rows::misses(holes(n), test) = true {
+        match n {
+            0 => Refl(),
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    theorem snoc(n: ℕ): holes(n) ++ [Vacant] = holes(Succ(n)) {
+        match n {
+            0 => Refl(),
+            Succ(k) with (ih) => cong_fn(λ (t: Rows<Unit>) => [Vacant, ..t], ih),
+        }
+    }
+
+    theorem head(n: ℕ, key: Value): singleton(n, key).get(n) = Some(Live(key, ())) {
+        match n {
+            0 => Refl(),
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    theorem one(n: ℕ, key: Value): Rows::count(singleton(n, key)) = 1 {
+        match n {
+            0 => Refl(),
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    theorem relocate(n: ℕ, key: Value, canonical: key.canonicalize_keyed_collection_key() = key):
+        Rows::put(Rows::erase(singleton(n, key), key), key, ()) = singleton(Succ(n), key)
+    {
+        let test := λ (v: Value) => v.same_value(key.canonicalize_keyed_collection_key());
+        have yes: test(key) = true := { rw(canonical); Value::object_is_iff(key, key).mpr(Refl()) };
+        have hit := Rows::hit_path(holes(n), key, (), [], test, skip(n, test), yes);
+        have empty := Rows::clear_path(holes(Succ(n)), test, skip(Succ(n), test));
+        rw(singleton, Rows::erase, Rows::seek, hit, snoc(n), Rows::put, Rows::seek, empty, canonical);
+        Refl()
+    }
+
+    // This closure ignores its arguments, as in
+    // s.forEach(() => { s.delete(key); return s.add(key) }).
+    fn move<S>(rt: Keyed<S>, id: ℕ, key: Value) → Eval<Collections<S>, Value> {
+        rt.set_delete(Object(id), key).bind(λ _ => rt.set_add(Object(id), key))
+    }
+
+    theorem moved<S>(
+        rt: Keyed<S>, id, n: ℕ, key: Value, s: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        canonical: key.canonicalize_keyed_collection_key() = key,
+        rows: s.sets(id) = singleton(n, key),
+    ): move(rt, id, key).run(s).fst = Ok(Object(id)) ∧ move(rt, id, key).run(s).snd.sets(id) = singleton(Succ(n), key) {
+        let t := rt.set_delete(Object(id), key).run(s).snd;
+        have del := rt.set_erase(id, key, s, brand);
+        have ins := rt.add(id, key, t, brand);
+        rw(move, Eval::bind, del.left);
+        ⟨ins.left, { rw(ins.right, del.right, rows); relocate(n, key, canonical) }⟩
+    }
+
+    // Object 0 is the closure. The target Set has a different identity.
+    fn closure<S>(rt: Keyed<S>, action: Eval<Collections<S>, Value>) → Keyed<S> {
+        let has: ℕ → Bool := λ i => i == 0;
+        let calls := Calls::mk(rt.vm.ops, has, λ _ _ _ _ => action);
+        Keyed::mk(calls, λ i slot => match i {
+            0 => false,
+            Succ(j) => rt.has_slot(Succ(j), slot),
+        })
+    }
+
+    fn machine<S>(rt: Keyed<S>, id: ℕ, key: Value) → Keyed<S> { closure(rt, move(rt, id, key)) }
+
+    fn loop<S>(rt: Keyed<S>, id: ℕ, key: Value, s: Collections<S>) → Visit::Walk<S> {
+        machine(rt, id, key).set_for_each(Object(id), Object(0), s)
+    }
+
+    theorem advance<S>(
+        rt: Keyed<S>, id, n: ℕ, key: Value, s, t: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        canonical: key.canonicalize_keyed_collection_key() = key,
+        rows: t.sets(id) = singleton(n, key),
+    ):
+        ∃ u: Collections<S>,
+        Visit::proceed(loop(rt, id, key, s), Visit::dispatch(machine(rt, id, key).vm), 1, Next(id, n, t))
+        = More(Next(id, Succ(n), u)) ∧ u.sets(id) = singleton(Succ(n), key)
+    {
+        let out := move(rt, id, key).run(t);
+        have done := moved(rt, id, n, key, t, brand, canonical, rows);
+        let req := Visit::Request::mk(Object(0), Undefined, [key, key, Object(id)], t);
+        have reply: Visit::dispatch(machine(rt, id, key).vm, req) = out := Refl();
+        ⟨out.snd, ⟨
+            {
+                rw(Visit::proceed, loop, Visit::set_step(machine(rt, id, key), id, n, Object(0), Undefined, s, t),
+                    rows, head(n, key), Visit::at_row, reply, Visit::after, done.left);
+                Refl()
+            },
+            done.right,
+        ⟩⟩
+    }
+
+    theorem after_n<S>(
+        rt: Keyed<S>, collection: ℕ, key: Value, s: Collections<S>,
+        brand: rt.has_slot(Succ(collection), SetData) = true,
+        canonical: key.canonicalize_keyed_collection_key() = key,
+        start: s.sets(Succ(collection)) = singleton(0, key),
+        n: ℕ,
+    ):
+        ∃ t: Collections<S>,
+        Visit::run(loop(rt, Succ(collection), key, s), machine(rt, Succ(collection), key), n)
+        = More(Next(Succ(collection), n, t)) ∧ t.sets(Succ(collection)) = singleton(n, key)
+    {
+        let id := Succ(collection);
+        let vm := machine(rt, id, key);
+        let w := loop(rt, id, key, s);
+        match n {
+            0 =>
+                ⟨s, cong_fn(λ c => Visit::More(c), Visit::set_start(vm, id, Object(0), Undefined, s, brand, Refl())), start⟩,
+            Succ(i) with (ih) => match ih {
+                ⟨t, prior, rows⟩ => {
+                    rw(Visit::run) in prior;
+                    have step := advance(rt, id, i, key, s, t, brand, canonical, rows);
+                    have count: Succ(i) = 1 + i := by omega;
+                    have split: Visit::run(w, vm, Succ(i))
+                        = Visit::proceed(w, Visit::dispatch(vm.vm), 1, Next(id, i, t)) := {
+                            rw(count, Visit::run, Visit::split(w, Visit::dispatch(vm.vm), 1, i, w.initial), prior);
+                            Refl()
+                        };
+                    match step {
+                        ⟨u, next, moved⟩ => ⟨u, split.trans(next), moved⟩,
+                    }
+                },
+            },
+        }
+    }
+
+    // Start from the result of the generated Set.add, so a caller need
+    // not provide a canonical value or assume the row representation.
+    theorem forever<S>(
+        rt: Keyed<S>, j: ℕ, x: Value, s: Collections<S>,
+        brand: rt.has_slot(Succ(j), SetData) = true,
+        empty: s.sets(Succ(j)) = [],
+        n: ℕ,
+    ):
+        {
+            let id := Succ(j);
+            let start := rt.set_add(Object(id), x).run(s).snd;
+            let key := x.canonicalize_keyed_collection_key();
+            let vm := machine(rt, id, key);
+            let p := Visit::run(loop(rt, id, key, start), vm, n);
+            (∀ out: Visit::Outcome<S>, p ≠ Returned(out))
+                ∧ ∃ t: Collections<S>, p = More(Next(id, n, t))
+                    ∧ vm.set_size(Object(id)).run(t) = (Ok(Number(JSNumber::one)), t)
+                    ∧ t.sets(id).get(n) = Some(Live(key, ()))
+        }
+    {
+        let id := Succ(j);
+        let start := rt.set_add(Object(id), x).run(s).snd;
+        let key := x.canonicalize_keyed_collection_key();
+        let vm := machine(rt, id, key);
+        have initial: start.sets(id) = singleton(0, key) := { rw(rt.add(id, x, s, brand).right, empty); Refl() };
+        match after_n(rt, j, key, start, brand, Value::canonical_idempotent(x), initial, n) {
+            ⟨t, step, rows⟩ => {
+                have size := vm.set_size_of(id, t, brand);
+                rw(rows, one(n, key), Collections::one) in size;
+                ⟨λ out eq => { have falsehood := step.symm.trans(eq); by ground },
+                    ⟨t, step, size, { rw(rows); head(n, key) }⟩⟩
+            },
+        }
+    }
+
+    // Re-adding the key without deleting it is a different program.
+    theorem unchanged<S>(
+        rt: Keyed<S>, id: ℕ, x: Value, h: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        rows: h.sets(id) = singleton(0, x.canonicalize_keyed_collection_key()),
+    ): rt.set_add(Object(id), x).run(h) = (Ok(Object(id)), h) {
+        let k := x.canonicalize_keyed_collection_key();
+        have hit: k.same_value(k) = true := Value::object_is_iff(k, k).mpr(Refl());
+        rw(Keyed::set_add, rt.checked(id, SetData, brand), Eval::pure_bind, Eval::bind,
+            Collections::read_set, rows, singleton, Rows::hit_path(holes(0), k, (), [], λ t => t.same_value(k), Refl(), hit));
+        Refl()
+    }
+
+    theorem once<S>(
+        rt: Keyed<S>, j: ℕ, x: Value, h: Collections<S>,
+        brand: rt.has_slot(Succ(j), SetData) = true,
+        rows: h.sets(Succ(j)) = singleton(0, x.canonicalize_keyed_collection_key()),
+    ):
+        {
+            let id := Succ(j);
+            let vm := closure(rt, rt.set_add(Object(id), x));
+            let w := vm.set_for_each(Object(id), Object(0), h);
+            Visit::run(w, vm, 1) = More(Next(id, 1, h))
+                ∧ Visit::run(w, vm, 2) = Returned((Ok(Undefined), h))
+        }
+    {
+        let id := Succ(j);
+        let vm := closure(rt, rt.set_add(Object(id), x));
+        let w := vm.set_for_each(Object(id), Object(0), h);
+        let f := Visit::dispatch(vm.vm);
+        let key := x.canonicalize_keyed_collection_key();
+        let req := Visit::Request::mk(Object(0), Undefined, [key, key, Object(id)], h);
+        have reply: f(req) = (Ok(Object(id)), h) := unchanged(rt, id, x, h, brand, rows);
+        have first: Visit::proceed(w, f, 1, w.initial) = More(Next(id, 1, h)) := {
+            rw(Visit::set_start(vm, id, Object(0), Undefined, h, brand, Refl()), Visit::proceed,
+                Visit::set_step(vm, id, 0, Object(0), Undefined, h, h), rows, head(0, key), Visit::at_row, reply);
+            Refl()
+        };
+        have end: Visit::proceed(w, f, 1, Next(id, 1, h)) = Returned((Ok(Undefined), h)) := {
+            rw(Visit::proceed, Visit::set_step(vm, id, 1, Object(0), Undefined, h, h), rows);
+            Refl()
+        };
+        have rest := Visit::split(w, f, 1, 1, w.initial);
+        rw(first) in rest;
+        ⟨first, rest.trans(end)⟩
+    }
+}

@@ -7,7 +7,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import catalogue
 import collection_probes
+import visit_model
+import visit_probes
 import contracts
 import delete_probes
 import draft
@@ -46,7 +49,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -190,13 +193,13 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 124)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 126)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -247,8 +250,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (136, 857))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (124, 801, 35))
+        self.assertEqual((full["blocks"], full["steps"]), (138, 885))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (126, 829, 35))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -855,10 +858,38 @@ class SourceMap(unittest.TestCase):
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
 
+    def test_source_link_checks_the_original_line_and_its_range(self):
+        step = {"upstream": 2, "path": (3, 1), "text": "1. Return *true*."}
+        index = {"rules": [{"name": "Foo", "steps": [step]}]}
+        source = "Intro\n    1. Return *true*.\n"
+        source_map.verify_upstream(index, source)
+        for pos in (0, 1, 3):
+            step["upstream"] = pos
+            with self.assertRaisesRegex(ValueError, rf"Foo step 3\.1: wrong upstream line {pos}"):
+                source_map.verify_upstream(index, source)
+
+    def test_review_index_follows_the_source_map(self):
+        page = catalogue.render(self.index)
+        verify({catalogue.PATH: page})
+        self.assertIn(r"[`\|\|`]", page)
+        for rule in self.index["rules"]:
+            first, last = rule["steps"][0], rule["steps"][-1]
+            self.assertIn(f"/spec.html#L{first['upstream']}-L{last['upstream']})", page)
+            for loc in rule["generated"]:
+                self.assertIn(f"({loc['file']}#L{loc['start']}-L{loc['end'] - 1})", page)
+        for edit in CORRECTIONS:
+            self.assertEqual(page.count(edit.reason), 1)
+        edge = page.split("## Calls without", 1)[-1]
+        self.assertIn("`Number::toString`", edge)
+        self.assertIn("`[[IsExtensible]]`", edge)
+        self.assertNotIn("`ToNumber`", edge)
+        visit = next(s for s in page.splitlines() if "[`Map.prototype.forEach`]" in s)
+        self.assertTrue(visit.endswith("| 14 | 3 | 2 |"))
+
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 124, "steps": 801, "tests": 292, "assertions": 35, "calls": 368,
-            "propagate": 225, "normal": 12, "refinements": 101, "from_assertions": 7, "suppressed": 3,
+            "rules": 126, "steps": 829, "tests": 298, "assertions": 35, "calls": 374,
+            "propagate": 229, "normal": 12, "refinements": 105, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1064,6 +1095,42 @@ class Collections(unittest.TestCase):
         rule = self.rules[name]
         self.assertIn(before, "\n".join(rule.steps))
         return replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+
+    def test_live_callback_arguments_are_derived_from_the_guard(self):
+        for owner in ("Map", "Set"):
+            name = f"{owner}.prototype.forEach"
+            sites = check_rule(self.rules[name], self.interfaces)
+            _, ((_, data),) = sites[7, 3, 1]
+            a, b, receiver = data["arguments"][2]["items"]
+            for arg in (a, b):
+                self.assertEqual((arg["inferred"], arg["refined"], arg["evidence"]),
+                                 ("Value|Empty", "Value", [(7, 3)]))
+            self.assertFalse(receiver["refine"])
+            for before, after, error in [
+                ("_index_]", "_numEntries_]", "missing bound"),
+                ("Set _numEntries_ to", "Set _index_ to", "cannot refresh"),
+                ("is not ~empty~", "is ~empty~", "cannot refine"),
+                ("If _e_.[[Key]]" if owner == "Map" else "If _e_", "If _callback_", "cannot refine"),
+            ]:
+                with self.subTest(owner=owner, change=after), self.assertRaisesRegex(ValueError, error):
+                    check_rule(self.changed(name, before, after), self.interfaces)
+
+    def test_for_each_reads_the_arguments_and_requires_a_fresh_length(self):
+        name = "Map.prototype.forEach"
+        rule = self.changed(name, "_e_.[[Value]], _e_.[[Key]]", "_e_.[[Key]], _e_.[[Value]]")
+        self.assertIn("[key, item, receiver]", visit_model.read(rule).emit())
+        renamed = self.changed(name, "_numEntries_", "_limit_")
+        self.assertEqual(visit_model.read(renamed), visit_model.read(self.rules[name]))
+        for before, after in [
+            ("_thisArg_, «", "_M_, «"),
+            ("_index_ + 1", "_index_ + 2"),
+            ("Perform ? Call", "Perform ! Call"),
+            ("Set _numEntries_ to the number of elements in _entries_", "Set _numEntries_ to _index_"),
+            ("[[MapData]]", "[[SetData]]"),
+            ("Return *undefined*", "Return _M_"),
+        ]:
+            with self.subTest(change=after), self.assertRaises(ValueError):
+                visit_model.read(self.changed(name, before, after))
 
     def test_slots_loop_bounds_and_short_circuit_evidence(self):
         for name, before, after, error in [
@@ -1498,6 +1565,21 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "direct mutation"):
             c.Case(c.Request("Compute"), edits=(c.Request("Compute"),))
 
+    def test_for_each_uses_finite_actions_and_an_explicit_return(self):
+        v = visit_probes
+        rows = list(v.cases())
+        self.assertEqual(len(rows), 224)
+        self.assertEqual(len({row.term() for row in rows}), len(rows))
+        self.assertEqual(len({json.dumps(row.input()) for row in rows}), len(rows))
+        churn = next(row for row in rows if row.owner == "Set" and len(row.actions) == 9)
+        self.assertEqual(churn.budget(), 10)
+        self.assertEqual(churn.actions[-1].answer, ("err", "twin"))
+        self.assertIn("Some(Observation::mk(Ok(Undefined)", v.returned([["ok", "undefined"], [], [], [], []]))
+        with self.assertRaisesRegex(ValueError, "direct Map or Set"):
+            v.Action((v.Request("Compute"),))
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            v.Action((), ("err", "error"))
+
     def test_lossless_ordered_trace(self):
         decode = collection_probes.observation
         data = [["err", "-0"], [["undefined", ["0"]]], [], [["0", "undefined"], ["true", "-0"]], ["symbol"]]
@@ -1510,6 +1592,34 @@ class CollectionTests(unittest.TestCase):
                     [*data[:3], [["null"]], data[4]], [*data[:4], ["unknown"]], [*data[:4], "false"]]:
             with self.assertRaises(ValueError):
                 decode(bad)
+
+    def test_unfinished_walk_and_forged_cursor_are_not_results(self):
+        v = visit_probes
+        add = v.Request("SetAdd", "NaN")
+        move = v.Action((v.Request("SetDelete", "NaN"), add))
+        case = v.Iteration("Set", (add,), (move,))
+        call = ["undefined", ["NaN", "NaN", "set"]]
+        data = [["ok", "undefined"], [call, call], [], [], ["NaN"]]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "reinsert.hthr"
+            probe_results.equations(v.VISITS, path, [(case, v.returned(data))])
+            text = path.read_text()
+            self.assertIn("checkpoint(", text)
+            self.assertEqual(probe_results.check(path).returncode, 0)
+            path.write_text(text.replace("Vacant", "Live(Object(3), ())", 1))
+            failed = probe_results.check(path)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Refl()", failed.stdout)
+            # The calls have both happened, but the final bound check is still pending.
+            direct = replace(v.VISITS, certificate=None)
+            probe_results.equations(direct, path, [(case, v.returned(data))])
+            self.assertEqual(probe_results.check(path).returncode, 0)
+            path.write_text(path.read_text().replace(case.term(), case.term()[:-2] + "2)"))
+            failed = probe_results.check(path)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Refl()", failed.stdout)
+            missing = v.returned([data[0], [call], *data[2:]])
+            self.assertEqual(classify(v.VISITS, [(case, missing)], Path(tmp)), {(case, missing)})
 
     def test_an_intermediate_heap_is_checked_even_when_cleared_next(self):
         c = collection_probes
@@ -2161,6 +2271,27 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_well_typed_iteration_errors_fail_the_laws(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "Map.prototype.forEach")
+        call = next(i for i, line in enumerate(rule.steps, 1) if "Perform ? Call" in line)
+        original = "_e_.[[Value]], _e_.[[Key]]"
+        swapped = rule.steps[call - 1].replace(original, "_e_.[[Key]], _e_.[[Value]]")
+        path = self.directory / VISITS.name
+        for broken in (
+            generate(read_algorithms(change_step(rule, call, swapped)))[VISITS],
+            VISITS.read_text().replace("Succ(index), answer.snd", "Succ(index), h"),
+        ):
+            self.assertNotEqual(broken, VISITS.read_text())
+            path.write_text(broken)
+            checked = self.check(path.name)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            failed = self.check("visit_laws.hthr")
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertIn("visit_laws.hthr", failed.stdout)
+        path.write_text(VISITS.read_text())
+        restored = self.check("visit_repeat.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_wrong_conversion_order_or_zero_rule_breaks_comparison_laws(self):
         rules = {r.name: r for r in read_algorithms(SNAPSHOT)}

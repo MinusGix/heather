@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "8246efd044eb4ca00056015a3de8c4ccd754516749e432e1bfb4fc13f3c280ce"
+SNAPSHOT_SHA256 = "711e9a5c7e3c317afc086cdb25a02d39adcb85b6864778d508e099b4ef389deb"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -118,7 +118,11 @@ UPSERT = {
     "sec-map.prototype.getorinsert": "Map.prototype.getOrInsert ( _key_, _value_ )",
     "sec-map.prototype.getorinsertcomputed": "Map.prototype.getOrInsertComputed ( _key_, _callback_ )",
 }
+VISITS = DIRECTORY / "visits.hthr"
+VISIT_HEADERS = {f"sec-{owner.lower()}.prototype.foreach": f"{owner}.prototype.forEach ( _callback_ [ , _thisArg_ ] )"
+                 for owner in ("Map", "Set")}
 COLLECTION_BUILTINS = {
+    **VISIT_HEADERS,
     **{"sec-map.prototype." + op: f"Map.prototype.{op} ( _key_ )" for op in ("delete", "get", "has")},
     "sec-map.prototype.set": "Map.prototype.set ( _key_, _value_ )",
     **{"sec-set.prototype." + op: f"Set.prototype.{op} ( _value_ )" for op in ("add", "delete", "has")},

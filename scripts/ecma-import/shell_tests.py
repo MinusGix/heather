@@ -22,12 +22,14 @@ MAP_HAS = "test/built-ins/Map/prototype/has"
 MAP_DELETE = "test/built-ins/Map/prototype/delete"
 MAP_GET = "test/built-ins/Map/prototype/get"
 MAP_SET = "test/built-ins/Map/prototype/set"
+MAP_FOREACH = "test/built-ins/Map/prototype/forEach"
 MAP_SIZE = "test/built-ins/Map/prototype/size"
 MAP_CLEAR = "test/built-ins/Map/prototype/clear"
 SET_ADD = "test/built-ins/Set/prototype/add"
 SET_DELETE = "test/built-ins/Set/prototype/delete"
 SET_HAS = "test/built-ins/Set/prototype/has"
 SET_CLEAR = "test/built-ins/Set/prototype/clear"
+SET_FOREACH = "test/built-ins/Set/prototype/forEach"
 SET_SIZE = "test/built-ins/Set/prototype/size"
 LOGICAL = "test/language/expressions/logical-assignment"
 SIMPLE = "test/language/expressions/assignment"
@@ -82,12 +84,14 @@ HELPERS = {
     MAP_DELETE: ("isConstructor.js", "propertyHelper.js"),
     MAP_GET: ("isConstructor.js", "propertyHelper.js"),
     MAP_SET: ("isConstructor.js", "nans.js", "propertyHelper.js"),
+    MAP_FOREACH: ("isConstructor.js", "propertyHelper.js"),
     MAP_SIZE: ("propertyHelper.js",),
     MAP_CLEAR: ("isConstructor.js", "propertyHelper.js"),
     SET_ADD: ("isConstructor.js", "nans.js", "propertyHelper.js"),
     SET_DELETE: ("isConstructor.js", "propertyHelper.js"),
     SET_HAS: ("isConstructor.js", "propertyHelper.js"),
     SET_CLEAR: ("isConstructor.js", "propertyHelper.js"),
+    SET_FOREACH: ("isConstructor.js", "propertyHelper.js"),
     SET_SIZE: ("propertyHelper.js",),
     OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     REFLECT_EXT: ("propertyHelper.js", "isConstructor.js"),
@@ -104,12 +108,14 @@ PINS = {
     MAP_DELETE: "0759f6eb28d6b3c4ada0705c31d095e75d8e0553b7a99072fa350c15c25d8a96",
     MAP_GET: "bba1c9ce5ac53a8dfeec8de81e0f8b8c9f74baa31d6503336bcf5341577d4ec9",
     MAP_SET: "459b5609daf683ae31febbd3fcfc968e817e9c18a90965e4e243aaa80c91d4eb",
+    MAP_FOREACH: "319f015a8a24fbc17f9bb5e0497bc43b563e1b00d3c48a19168f664608d0f8e3",
     MAP_SIZE: "5f231eb71f8814573f465cbb826998c9fa309883c629ef731ce4b8ba55b47480",
     MAP_CLEAR: "81f2051e7bd8ed42c0e7a11e7fb074305f1e46dff76a6802bfcf76195724feb2",
     SET_ADD: "c5ce2e004ed9522d36f8cea6ebd47a9611095c84157e884d8e4c684c3ba90487",
     SET_DELETE: "7964b6b1868a16240c6f96e7c01370dcb3084a29445db667fa5e71e3029430c5",
     SET_HAS: "5a01495efcbcd10b292baf559f56c07099d0f850e080612941b95274beebeadb",
     SET_CLEAR: "e96a76bdf116f5ce7e49bb5654bef860d5193dc047c26472f6d549451c31a702",
+    SET_FOREACH: "aa1d2fc8ed618955df49cf13b7ef4ebdc0f6704d6413b8c4bc0a34c3f3edb2f1",
     SET_SIZE: "3b11e2f187477494678fcf213a6efe20bdd2ebe2077689c480c1d2e8bb8562c0",
     LT: "1d59afdeb79bdd98270010e39f3ea010151ccf13fd84eb7010bce753084ddac8",
     GT: "2722f4ffbabaafe0ce1893f52e0e002476eecaba1a400cda96d887440b6908bc",
@@ -155,6 +161,7 @@ LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") 
                if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/"))})
 GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
+          "forEach": (MAP_FOREACH, SET_FOREACH),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),
           "order": (LT, GT, LE, GE, REL),
           "equality": (EQ, NE, STRICT_EQ, STRICT_NE),

@@ -14,7 +14,10 @@ import self::loose_observations;
 import self::order_observations;
 import self::order_tail;
 import self::collection_context;
-import self::collection_steps;
+import self::visit_counted;
+import self::visit_snapshot;
+import self::visit_repeat;
+import self::visit_steps;
 
 inductive Event {
     Evaluate(id: ℕ),

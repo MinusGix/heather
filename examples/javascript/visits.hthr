@@ -1,0 +1,69 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::traversal_data;
+
+// ECMA-262 #sec-map.prototype.foreach
+fn Keyed::map_for_each<S>(
+    rt: Keyed<S>,
+    receiver, callback: Value,
+    s: Collections<S>,
+    this_arg: Value := Undefined,
+) → Visit::Walk<S> {
+    let (check, after) := rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot).run(s);
+    let initial: Visit::Cursor<S> := match check {
+        Err(v) => Finished((Err(v), after)),
+        Ok(id) => if callback.is_callable(rt.vm.has_call) {
+            Next(id, 0, after)
+        } else {
+            Finished(rt.vm.ops.error(TypeError).run(after))
+        },
+    };
+    apply Visit::Walk::mk(initial);
+    λ cursor => match cursor {
+        Finished(out) => ORet(out),
+        Next(id, index, h) => match h.maps(id).get(index) {
+            None => ORet((Ok(Undefined), h)),
+            Some(Vacant) => OTau(Next(id, Succ(index), h)),
+            Some(Live(key, item)) => {
+                let req := Visit::Request::mk(callback, this_arg, [item, key, receiver], h);
+                OVis(req, λ answer => match answer.fst {
+                    Err(_) => Finished(answer),
+                    Ok(_) => Next(id, Succ(index), answer.snd),
+                })
+            },
+        },
+    }
+}
+
+// ECMA-262 #sec-set.prototype.foreach
+fn Keyed::set_for_each<S>(
+    rt: Keyed<S>,
+    receiver, callback: Value,
+    s: Collections<S>,
+    this_arg: Value := Undefined,
+) → Visit::Walk<S> {
+    let (check, after) := rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot).run(s);
+    let initial: Visit::Cursor<S> := match check {
+        Err(v) => Finished((Err(v), after)),
+        Ok(id) => if callback.is_callable(rt.vm.has_call) {
+            Next(id, 0, after)
+        } else {
+            Finished(rt.vm.ops.error(TypeError).run(after))
+        },
+    };
+    apply Visit::Walk::mk(initial);
+    λ cursor => match cursor {
+        Finished(out) => ORet(out),
+        Next(id, index, h) => match h.sets(id).get(index) {
+            None => ORet((Ok(Undefined), h)),
+            Some(Vacant) => OTau(Next(id, Succ(index), h)),
+            Some(Live(key, _)) => {
+                let req := Visit::Request::mk(callback, this_arg, [key, key, receiver], h);
+                OVis(req, λ answer => match answer.fst {
+                    Err(_) => Finished(answer),
+                    Ok(_) => Next(id, Succ(index), answer.snd),
+                })
+            },
+        },
+    }
+}

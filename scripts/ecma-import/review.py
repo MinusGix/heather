@@ -168,6 +168,7 @@ import conversions;
 import numbers;
 import order;
 import keyed;
+import visits;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")

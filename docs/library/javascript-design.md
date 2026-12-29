@@ -20,11 +20,15 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 124 algorithms from the
+The [generated index](../../examples/javascript/README.md) links all 126 algorithms to
+source lines in the pinned standard and to the definitions and proofs
+they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 It includes [two reviewed edits to loose equality](javascript-loose.md).
 The [Map and Set example](javascript-collections.md) follows a callback
 that can insert a key in the middle of the operation that requested it.
+[Live iteration](javascript-iteration.md) shows why a Set of size one
+can keep calling `forEach` forever.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for
@@ -133,9 +137,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 801 numbered steps and indexes 257 conditions and 35 assertions.
+the 829 numbered steps and indexes 263 conditions and 35 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 368 sites. Of these calls 225
+input types and completion markers at 374 sites. Of these calls 229
 propagate an abrupt completion with `?`. The twelve remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -156,11 +160,12 @@ Three calls in [the ordering rules](javascript-order.md) suppress the
 user-code effect. Each still has a `?`. Tracking the two primitive
 values to these calls justifies the annotation even when conversion throws.
 
-At 101 arguments or receivers, the declared input is too broad. The
+At 105 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
-steps it used. Seven rely on an explicit assertion. Four involve
+steps it used. In the two `forEach` rules it checks the values inside
+the callback's argument list against the live-row guard. Seven rely on an explicit assertion. Four involve
 `SameType` in `SameValueNonNumber`, the Function Environment Record in
 `MakeSuperPropertyReference` or exclusion of a private reference in
 `delete`. The model uses a proof argument, the type of the method scope
@@ -1025,7 +1030,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-124-rule count covers the released algorithms only.
+126-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1054,7 +1059,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 124 rules agreed, including the additional
+numeric guard. All 126 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1136,7 +1141,7 @@ absence only for this exact digest. Ten other changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 120 other comparisons have no such restriction.
+  patterns. The 122 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1165,22 +1170,22 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-124 blocks and 801 lines. Block, line, production and operation counts
+126 blocks and 829 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 218 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 237 | 2,935 | Generalize the refinements and branch joins |
-| Return | 140 | 2,599 | Completion Records, including empty values |
-| Set | 7 | 947 | Generalize local updates and Reference Record edits to internal slots |
-| Append | 2 | 146 | Model list identity across aliased references |
+| Let | 251 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 258 | 2,935 | Generalize the refinements and branch joins |
+| Return | 165 | 2,599 | Completion Records, including empty values |
+| Set | 28 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Append | 6 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
-| Perform | 18 | 822 | Operations that can call back into user code |
+| Perform | 35 | 822 | Operations that can call back into user code |
 | Assert | 35 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 13 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 6 | 390 | Invariants, measures and possible divergence |
+| For and Repeat | 23 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -1191,7 +1196,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 124 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 126 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1294,8 +1299,9 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 368 call
-sites in the selected trees. The earlier selection included 21 calls to
+The [call audit](../../scripts/ecma-import/dependencies.py) found 374 call
+sites in the selected trees. Each `forEach` rule adds a brand check,
+a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1444,11 +1450,11 @@ records and exotic objects. Prove that allocation preserves existing identities.
 environments and fresh identities. Model normal, throw, return, break and
 continue with their targets. Distinguish an empty completion from a value
 of `undefined`. Test a `finally` that replaces a pending return. Use
-structural recursion or a measure for total algorithms. For recursion
-through user code, compare a small-step relation with Heather's
-[interaction trees](../../lib/std/codata/itree/core.hthr). Exhausting fuel
-must leave the outcome undecided. Prove that a completed run persists at
-larger bounds.
+structural recursion or a measure for total algorithms. The
+[interaction trees for live iteration](javascript-iteration.md) permit an
+unbounded number of calls and retain resumable state at finite bounds.
+Extend this to a callback that can itself diverge, and relate the
+result to a small-step semantics for nested JavaScript calls.
 
 **4. Coercion, numerics and text.** The [comparison proof](javascript-order.md#when-does-a-tie-mean-equality)
 classifies when `x <= y && x >= y` agrees with `x == y` on primitives.

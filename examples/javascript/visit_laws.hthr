@@ -1,0 +1,103 @@
+// A finite observation can stop and resume at any step.
+import self::visits;
+import self::collection_laws;
+
+namespace Visit {
+    theorem unroll<S>(w: Walk<S>): CoTree::obs(events<S>, tree(w)) = w.inspect(w.initial) {
+        Refl()
+    }
+
+    fn resume<S>(w: Walk<S>, f: Request<S> → Outcome<S>, n: ℕ, p: Progress<S>) → Progress<S> {
+        match p {
+            Returned(out) => Returned(out),
+            More(c) => proceed(w, f, n, c),
+        }
+    }
+
+    theorem split<S>(w: Walk<S>, f: Request<S> → Outcome<S>, m, n: ℕ):
+        ∀ c: Cursor<S>, proceed(w, f, m + n, c) = resume(w, f, m, proceed(w, f, n, c))
+    {
+        match n {
+            0 => λ c => { have base: m + 0 = m := by omega; by rw(base) },
+            Succ(i) with (ih) => λ c => {
+                have step: m + Succ(i) = Succ(m + i) := by omega;
+                rw(step, proceed);
+                match w.inspect(c) {
+                    ORet(out) => Refl(),
+                    OTau(next) => ih(next),
+                    OVis(req, k) => ih(k(f(req))),
+                }
+            },
+        }
+    }
+
+    theorem stable<S>(
+        w: Walk<S>, f: Request<S> → Outcome<S>, n, m: ℕ, c: Cursor<S>, out: Outcome<S>,
+        done: proceed(w, f, n, c) = Returned(out),
+    ): proceed(w, f, n + m, c) = Returned(out) {
+        rw(add_comm(n, m), split(w, f, m, n, c), done);
+        Refl()
+    }
+
+    theorem unique<S>(
+        w: Walk<S>, f: Request<S> → Outcome<S>, n, m: ℕ, c: Cursor<S>, a, b: Outcome<S>,
+        first: proceed(w, f, n, c) = Returned(a),
+        second: proceed(w, f, m, c) = Returned(b),
+    ): a = b {
+        have l := stable(w, f, n, m, c, a, first);
+        have r := stable(w, f, m, n, c, b, second);
+        have both: Returned<S>(a) = Returned(b) := { rw(l.symm, r.symm, add_comm(n, m)); Refl() };
+        by ground
+    }
+
+    fn after<S>(id, i: ℕ, answer: Outcome<S>) → Cursor<S> {
+        match answer.fst {
+            Err(_) => Finished(answer),
+            Ok(_) => Next(id, Succ(i), answer.snd),
+        }
+    }
+
+    fn at_row<S, A>(
+        id, i: ℕ,
+        s: Collections<S>,
+        cb, arg: Value,
+        args: Value → A → List<Value>,
+        row: Option<Row<A>>,
+    ) → Tick<S> {
+        match row {
+            None => ORet((Ok(Undefined), s)),
+            Some(Vacant) => OTau(Next(id, Succ(i), s)),
+            Some(Live(k, v)) => OVis(Request::mk(cb, arg, args(k, v), s), after(id, i)),
+        }
+    }
+
+    theorem set_step<S>(rt: Keyed<S>, id, i: ℕ, cb, arg: Value, s, t: Collections<S>):
+        rt.set_for_each(Object(id), cb, s, arg).inspect(Next(id, i, t))
+        = at_row(id, i, t, cb, arg, λ k _ => [k, k, Object(id)], t.sets(id).get(i))
+    {
+        Refl()
+    }
+
+    theorem map_step<S>(rt: Keyed<S>, id, i: ℕ, cb, arg: Value, s, t: Collections<S>):
+        rt.map_for_each(Object(id), cb, s, arg).inspect(Next(id, i, t))
+        = at_row(id, i, t, cb, arg, λ k v => [v, k, Object(id)], t.maps(id).get(i))
+    {
+        Refl()
+    }
+
+    theorem set_start<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, s: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+    ): rt.set_for_each(Object(id), cb, s, arg).initial = Next(id, 0, s) {
+        by rw(Keyed::set_for_each, rt.checked(id, SetData, brand), valid)
+    }
+
+    theorem map_start<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+    ): rt.map_for_each(Object(id), cb, s, arg).initial = Next(id, 0, s) {
+        by rw(Keyed::map_for_each, rt.checked(id, MapData, brand), valid)
+    }
+}

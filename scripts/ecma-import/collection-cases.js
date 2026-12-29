@@ -22,11 +22,18 @@ function collectionCase([initial, request, edits, reply]) {
     throw new Error("unexpected collection value");
   }
 
+  const visiting = request[0].endsWith("ForEach");
+  // At most one new row per setup or callback edit. Fail explicitly
+  // if an engine repeats a visit without a corresponding insertion.
+  const limit = visiting ? initial.length + edits.reduce((n, [xs]) => n + xs.length, 0) : 1;
   function callback(...args) {
+    const index = calls.length;
+    if (index >= limit) throw new Error("too many collection callbacks");
     calls.push([encode(this), args.map(encode)]);
-    edits.forEach(step);
-    if (reply[0] === "err") throw objects[reply[1]];
-    return objects[reply[1]];
+    const [changes, result] = visiting ? (edits[index] ?? [[], reply]) : [edits, reply];
+    changes.forEach(step);
+    if (result[0] === "err") throw objects[result[1]];
+    return objects[result[1]];
   }
 
   function step([method, receiver, key, argument]) {
@@ -34,6 +41,7 @@ function collectionCase([initial, request, edits, reply]) {
     const op = {
       MapGet: "get", MapSet: "set", MapDelete: "delete", MapHas: "has", MapClear: "clear", MapSize: "size",
       SetAdd: "add", SetDelete: "delete", SetHas: "has", SetClear: "clear", SetSize: "size",
+      MapForEach: "forEach", SetForEach: "forEach",
       Insert: "getOrInsert", Compute: "getOrInsertComputed",
     }[method];
     const base = objects[receiver];
@@ -41,6 +49,7 @@ function collectionCase([initial, request, edits, reply]) {
     if (typeof proto[op] !== "function") throw new Error("engine lacks " + op);
     const args = op === "clear" ? [] : [objects[key]];
     if (method === "MapSet" || method === "Insert" || method === "Compute") args.push(objects[argument]);
+    if (op === "forEach" && argument !== null) args.push(objects[argument]);
     return Reflect.apply(proto[op], base, args);
   }
 

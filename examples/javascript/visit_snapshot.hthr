@@ -1,0 +1,140 @@
+// The unvisited suffix alone governs the rest of a traversal.
+import self::visit_bound;
+
+namespace Visit {
+    fn fold<S, A>(v: View<S, A>, f: Request<S> → Outcome<S>, xs: Rows<A>) → Collections<S> → Outcome<S> {
+        match xs {
+            [] => λ h => (Ok(Undefined), h),
+            [Vacant, .._] with (rest) => rest,
+            [Live(k, x), .._] with (rest) => λ h => {
+                let out := f(called(v, h, k, x));
+                match out.fst {
+                    Ok(_) => rest(out.snd),
+                    Err(_) => out,
+                }
+            },
+        }
+    }
+
+    fn suffix<A>(xs: Rows<A>, i: ℕ, ys: Rows<A>) → Sort {
+        ∀ j: ℕ, xs.get(i + j) = ys.get(j)
+    }
+
+    theorem here<A>(xs: Rows<A>, i: ℕ, ys: Rows<A>, rest: suffix(xs, i, ys)): xs.get(i) = ys.get(0) {
+        have start: i + 0 = i := by omega;
+        have item := rest(0);
+        rw(start) in item;
+        item
+    }
+
+    theorem later<A>(
+        xs: Rows<A>, i: ℕ, r: Row<A>, ys: Rows<A>,
+        rest: suffix(xs, i, [r, ..ys]),
+    ): suffix(xs, Succ(i), ys) {
+        λ j => {
+            have step: Succ(i) + j = i + Succ(j) := by omega;
+            rw(step);
+            rest(Succ(j))
+        }
+    }
+
+    // Deleting the current row or editing any already visited row is fine.
+    // A throwing callback may make arbitrary changes.
+    fn keeps_tail<S, A>(v: View<S, A>, f: Request<S> → Outcome<S>) → Sort {
+        ∀ h: Collections<S>, ∀ i: ℕ, ∀ k: Value, ∀ x: A, ∀ r: Value,
+            v.rows(h).get(i) = Some(Live(k, x))
+                → f(called(v, h, k, x)).fst = Ok(r)
+                → ∀ j: ℕ, v.rows(f(called(v, h, k, x)).snd).get(Succ(i) + j) = v.rows(h).get(Succ(i) + j)
+    }
+
+    theorem response<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        i: ℕ, ys: Rows<A>, out: Outcome<S>,
+        good: ∀ r: Value, out.fst = Ok(r)
+            → proceed(w, f, Succ(ys.len()), Next(v.id, Succ(i), out.snd)) = Returned(fold(v, f, ys, out.snd)),
+    ):
+        proceed(w, f, Succ(ys.len()), after(v.id, i, out)) =
+        Returned(match out.fst {
+            Ok(_) => fold(v, f, ys, out.snd),
+            Err(_) => out,
+        })
+    {
+        match out generalizing (good) {
+            (Err(e), t) => halted(w, v, f, scan, ys.len(), (Err(e), t)),
+            (Ok(r), _) => good(r, Refl()),
+        }
+    }
+
+    theorem remaining<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        ok: keeps_tail(v, f),
+        xs: Rows<A>,
+    ):
+        ∀ h: Collections<S>, ∀ i: ℕ, suffix(v.rows(h), i, xs)
+            → proceed(w, f, Succ(xs.len()), Next(v.id, i, h)) = Returned(fold(v, f, xs, h))
+    {
+        match xs {
+            [] => λ h i rest => { rw(proceed, scan.at(i, h), here(v.rows(h), i, [], rest)); Refl() },
+            [row, ..ys] with (ih) => λ h i rest => {
+                have live := here(v.rows(h), i, [row, ..ys], rest);
+                have tail := later(v.rows(h), i, row, ys, rest);
+                rw(proceed, scan.at(i, h), live);
+                match row {
+                    Vacant => ih(h, Succ(i), tail),
+                    Live(k, x) => {
+                        let out := f(called(v, h, k, x));
+                        apply response(w, v, f, scan, i, ys, out);
+                        λ r reply => ih(out.snd, Succ(i), λ j => ok(h, i, k, x, r, live, reply, j).trans(tail(j)))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem snapshot<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        ok: keeps_tail(v, f),
+        h: Collections<S>,
+        start: w.initial = Next(v.id, 0, h),
+    ): proceed(w, f, Succ(v.rows(h).len()), w.initial) = Returned(fold(v, f, v.rows(h), h)) {
+        rw(start);
+        apply remaining(w, v, f, scan, ok, v.rows(h), h, 0);
+        λ i => by rw(add_left_zero(i))
+    }
+
+    theorem read_only<S, A>(
+        v: View<S, A>, f: Request<S> → Outcome<S>,
+        pure: ∀ h: Collections<S>, ∀ k: Value, ∀ x: A, v.rows(f(called(v, h, k, x)).snd) = v.rows(h),
+    ): keeps_tail(v, f) {
+        λ h i k x r _ _ j => by rw(pure(h, k, x))
+    }
+
+    theorem map_snapshot<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        ok: keeps_tail(map_view<S>(id, cb, arg), dispatch(rt.vm)),
+    ):
+        run(rt.map_for_each(Object(id), cb, h, arg), rt, Succ(h.maps(id).len()))
+        = Returned(fold(map_view<S>(id, cb, arg), dispatch(rt.vm), h.maps(id), h))
+    {
+        snapshot(_, _, _, scans_map(rt, id, cb, arg, h), ok, h,
+            map_start(rt, id, cb, arg, h, brand, valid))
+    }
+
+    theorem set_snapshot<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        ok: keeps_tail(set_view<S>(id, cb, arg), dispatch(rt.vm)),
+    ):
+        run(rt.set_for_each(Object(id), cb, h, arg), rt, Succ(h.sets(id).len()))
+        = Returned(fold(set_view<S>(id, cb, arg), dispatch(rt.vm), h.sets(id), h))
+    {
+        snapshot(_, _, _, scans_set(rt, id, cb, arg, h), ok, h,
+            set_start(rt, id, cb, arg, h, brand, valid))
+    }
+}

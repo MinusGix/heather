@@ -106,6 +106,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     op = head[kind]
     params = [unwrap(p, "Param") for p in op["params"]]
     optional = {"Call": 2, "ToPrimitive": 1}.get(op.get("name"))
+    if kind == "BuiltinHead" and "Getter" not in op["path"] and builtin_path(op["path"]) in (
+            "Set.prototype.forEach", "Map.prototype.forEach"):
+        require(len(params) == 2, "expected callback and optional receiver")
+        optional = 1
     for i, p in enumerate(params):
         expected = "Optional" if i == optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
@@ -118,6 +122,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = builtin_path(op["path"])
         if not params:
             return name + " ( )"
+        if optional == 1:
+            return f"{name} ( _{params[0]['name']}_ [ , _{params[1]['name']}_ ] )"
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object"}
@@ -222,7 +228,7 @@ def audit(algorithm, calls, arities):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
     if algorithm.clause in COLLECTION_BUILTINS:
         extra["RequireInternalSlot"] = ("?", 2)
-        if algorithm.name == "Map.prototype.getOrInsertComputed":
+        if algorithm.name in ("Map.prototype.getOrInsertComputed", "Map.prototype.forEach", "Set.prototype.forEach"):
             extra["Call"] = ("?", 3)
     if algorithm.name == "CreateDataPropertyOrThrow":
         extra["CreateDataProperty"] = ("?", 3)

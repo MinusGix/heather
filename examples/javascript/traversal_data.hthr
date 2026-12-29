@@ -1,0 +1,60 @@
+// Live iteration. A handler supplies the callback completion paired
+// with the current heap. There is no preset number of requests.
+import self::keyed;
+import std::codata::itree::core::{ Events };
+import std::codata::coitree::core::{ Obs, CoTree };
+
+namespace Visit {
+    fn Outcome<S> → Sort { Result<Value, Value> × Collections<S> }
+
+    struct Request<S> {
+        callback: Value,
+        this_arg: Value,
+        arguments: List<Value>,
+        heap: Collections<S>,
+    }
+
+    fn events<S> → Events { Events::mk(Request<S>, λ _ => Outcome<S>) }
+
+    inductive Cursor<S> {
+        Next(id, index: ℕ, heap: Collections<S>),
+        Finished(outcome: Outcome<S>),
+    }
+
+    fn Tick<S> → Sort { Obs<Cursor<S>, Outcome<S>>(events<S>) }
+
+    struct Walk<S> {
+        initial: Cursor<S>,
+        inspect: Cursor<S> → Tick<S>,
+    }
+
+    fn tree<S>(w: Walk<S>) → CoTree<Outcome<S>>(events<S>) {
+        CoTree::unfold(events<S>, w.inspect, w.initial)
+    }
+
+    fn dispatch<S>(vm: Calls<Collections<S>>, req: Request<S>) → Outcome<S> {
+        vm.call(req.callback, req.this_arg, Some(req.arguments)).run(req.heap)
+    }
+
+    // A finite observation returns a result or the exact cursor to
+    // resume. Each inspection consumes one step, including a hole.
+    inductive Progress<S> {
+        More(cursor: Cursor<S>),
+        Returned(outcome: Outcome<S>),
+    }
+
+    fn proceed<S>(w: Walk<S>, handle: Request<S> → Outcome<S>, n: ℕ) → Cursor<S> → Progress<S> {
+        match n {
+            0 => λ c => More(c),
+            Succ(_) with (rest) => λ c => match w.inspect(c) {
+                ORet(out) => Returned(out),
+                OTau(next) => rest(next),
+                OVis(req, k) => rest(k(handle(req))),
+            },
+        }
+    }
+
+    fn run<S>(w: Walk<S>, rt: Keyed<S>, n: ℕ) → Progress<S> {
+        proceed(w, dispatch(rt.vm), n, w.initial)
+    }
+}

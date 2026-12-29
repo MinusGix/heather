@@ -29,6 +29,9 @@ target/release/heather check examples/javascript/keyed.hthr
 
 The [source reader](../../scripts/ecma-import/collections_model.py)
 takes 17 rules from the [pinned release](../../examples/javascript/spec.html).
+A [second reader](../../scripts/ecma-import/visit_model.py) handles
+[Map and Set `forEach`](javascript-iteration.md). It accounts for
+unbounded growth during callbacks.
 
 - `RequireInternalSlot` checks for an Object and for the named slot.
   The internal helper carries the checked identity into the next step.
@@ -60,7 +63,7 @@ one entry does not carry into the next loop.
 ## What the audit covers
 
 The [ESMeta comparison](../../scripts/ecma-import/compare-esmeta.py)
-rebuilds all 17 headers and step sequences from the extracted trees.
+rebuilds all 19 headers and step sequences from the extracted trees.
 ESMeta 0.7.3 represents an internal slot name as a String and the two
 non-negative results of the Set helpers as general mathematical values.
 The audit reports these normalizations. The importer keeps the narrower
@@ -68,7 +71,7 @@ source types. ESMeta leaves the two Set replacement instructions as prose.
 The comparison requires the exact sentences and the source reader checks
 which entry is replaced.
 
-[Edition review](../../scripts/ecma-import/review.py) compares all 17
+[Edition review](../../scripts/ecma-import/review.py) compares all 19
 with the pinned draft. Only the exact 2025 snapshot gets an exemption for
 the two absent Map insertion methods. Both are reported as additions.
 
@@ -165,6 +168,7 @@ From the repository root use a script shell, for instance
 ```sh
 scripts/ecma-import/compare-collections.py --engine node --replay
 scripts/ecma-import/compare-collections.py --upsert --engine node --replay
+scripts/ecma-import/compare-collections.py --for-each --engine node --replay
 ```
 
 Use a shell with both 2026 methods for the second command. Repeat
@@ -206,6 +210,7 @@ with a valid significand and exponent.
 
 | Inputs | Engines | Heather observations per engine | Test262 per shell |
 |---|---|---:|---:|
+| Map and Set `forEach` | QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156, Firefox 153 | 224 / 224 | 100 / 100 in 52 files |
 | Common Map and Set | QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156, Firefox 153 | 452 / 452 | 334 / 334 in 167 files |
 | `getOrInsert` and `getOrInsertComputed` | Node 26, Chromium 156, Firefox 153 | 409 / 409 | 65 / 65 in 33 files |
 

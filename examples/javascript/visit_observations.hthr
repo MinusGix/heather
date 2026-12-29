@@ -1,0 +1,55 @@
+// Run finite scripts against the same intrinsic calls and callback
+// trace as the insertion probes. Only a real return can match a JS run.
+import self::visit_laws;
+import self::collection_steps;
+
+namespace CollectionProbe {
+    struct Reaction {
+        edits: List<Request>,
+        result: Result<Value, Value>,
+    }
+
+    fn program(actions: List<Reaction>) → Machine {
+        let enabled := machine([], Ok(Undefined)).vm.has_call;
+        apply Keyed::mk(_, slot);
+        apply Calls::mk(ops, enabled);
+        λ i proof receiver args => {
+            apply Eval::mk;
+            λ h => {
+                let call := h.extra.extra.calls.len();
+                // The JS callback becomes a no-op once the script ends.
+                let action := match actions.get(call) {
+                    Some(a) => a,
+                    None => Reaction::mk([], Ok(Undefined)),
+                };
+                let vm := machine(action.edits, action.result).vm;
+                vm.invoke(i, proof, receiver, args).run(h)
+            }
+        }
+    }
+
+    fn visit(
+        setup: List<Request>,
+        set: Bool,
+        receiver, cb, arg: Value,
+        actions: List<Reaction>,
+        fuel: ℕ,
+    ) → Option<Observation> {
+        let rt := program(actions);
+        let (init, h) := changes(setup).run(start);
+        match init {
+            Err(_) => None,
+            Ok(_) => {
+                let w := if set {
+                    rt.set_for_each(receiver, cb, h, arg)
+                } else {
+                    rt.map_for_each(receiver, cb, h, arg)
+                };
+                match Visit::run(w, rt, fuel) {
+                    More(_) => None,
+                    Returned(out) => Some(summarize(out)),
+                }
+            },
+        }
+    }
+}

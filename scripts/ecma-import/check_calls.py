@@ -238,13 +238,16 @@ class Flow:
     # name or field -> (remaining type, source steps contributing to it)
     facts: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
-    # Immutable lengths and the strings or lists for which a loop
-    # index is in range. A bound on one does not confer it on another.
+    # Associate lengths and index bounds with their particular list or
+    # string. A loop may refresh a length only from that same list.
     lengths: dict = field(default_factory=dict)
     bounds: dict = field(default_factory=dict)
+    # Fresh indexed Map entries have either two live fields or two holes.
+    paired: set = field(default_factory=set)
 
     def copy(self):
-        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy(), self.lengths.copy(), self.bounds.copy())
+        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy(), self.lengths.copy(), self.bounds.copy(),
+                    self.paired.copy())
 
     def fact(self, text, catalog):
         # A slot's type is available only on the right kind of record.
@@ -262,24 +265,40 @@ class Flow:
         return infer(text, self.declared, catalog), frozenset()
 
     def check(self, arg, catalog):
-        ty, why = self.fact(arg["text"], catalog)
+        text = arg["text"]
+        if text.startswith("« ") and text.endswith(" »"):
+            # A list literal's outer type can conceal a possibly empty
+            # field. Check its elements in the same branch as the call.
+            arg["items"] = [argument(x, "Value", self.declared, catalog) for x in text[2:-2].split(", ")]
+            for item in arg["items"]:
+                self.check(item, catalog)
+        ty, why = self.fact(text, catalog)
         if arg["refine"]:
             if not members(ty) <= members(arg["expected"]):
                 raise ValueError(f"cannot refine {arg['text']} from {ty} to {arg['expected']}")
             arg.update(refined=ty, evidence=sorted(why))
 
     def assign(self, name, expr, catalog, path, *, new):
-        if new and (m := LIST_LENGTH.fullmatch(expr)):
-            if name in self.declared or self.fact(m[1], catalog)[0] != "List<SetCell>":
-                raise ValueError("expected a fresh binding for a Set data length")
+        if m := LIST_LENGTH.fullmatch(expr):
+            if self.fact(m[1], catalog)[0] not in DATA_SLOTS.values():
+                raise ValueError("expected a Map or Set data length")
+            if new and name in self.declared:
+                raise ValueError(f"duplicate binding {name}")
+            if not new and self.lengths.get(name) != m[1]:
+                raise ValueError(f"cannot refresh {name} from {m[1]}")
             self.declared[name], self.lengths[name] = "Index", m[1]
             return
         if new and (m := LIST_INDEX.fullmatch(expr)):
             if name in self.declared or m[1] not in self.bounds.get(m[2], ()):
                 raise ValueError(f"missing bound on {m[2]} for {m[1]}")
-            if self.declared[m[1]] != "List<SetCell>":
-                raise ValueError("expected indexed Set data")
-            self.declared[name] = "Value|Empty"
+            kind = self.declared[m[1]]
+            if kind == "List<MapEntry>":
+                self.paired.add(name)
+                self.declared[name] = "MapEntry"
+            elif kind == "List<SetCell>":
+                self.declared[name] = "Value|Empty"
+            else:
+                raise ValueError("expected indexed Map or Set data")
             return
         if not new and expr == f"{name} + 1" and self.declared.get(name) == "Index":
             if name in self.lengths:
@@ -302,6 +321,7 @@ class Flow:
                 raise ValueError(f"duplicate binding {name}")
             self.declared[name] = infer(expr, self.declared, catalog)
         else:
+            self.paired.discard(name.split(".", 1)[0])
             expected = infer(name, self.declared, catalog)
             if not members(ty) <= members(expected):
                 raise ValueError(f"assignment of {ty} to {name}: expected {expected}")
@@ -378,7 +398,12 @@ class Flow:
                 narrow(conjunction[3], TYPE_TESTS[conjunction[4]], True)
         elif match := re.fullmatch(rf"({LOCATION}) is (not )?(.+)", condition):
             if target := TYPE_TESTS.get(match[3]):
-                narrow(match[1], target, truth != bool(match[2]))
+                positive = truth != bool(match[2])
+                narrow(match[1], target, positive)
+                if target == "Empty" and match[1].endswith(".[[Key]]"):
+                    entry = match[1].removesuffix(".[[Key]]")
+                    if entry in self.paired:
+                        narrow(entry + ".[[Value]]", target, positive)
         elif m := re.fullmatch(rf"SameType\(({VAR}), ({VAR})\) is \*(true|false)\*", condition):
             if truth == (m[3] == "true"):
                 self.same[m[1]] = m[2], path
@@ -412,6 +437,7 @@ def join(paths):
         result.same = {k: v for k, v in result.same.items() if p.same.get(k) == v}
         result.lengths = {k: v for k, v in result.lengths.items() if p.lengths.get(k) == v}
         result.bounds = {k: v for k, v in result.bounds.items() if p.bounds.get(k) == v}
+        result.paired &= p.paired
     return result
 
 

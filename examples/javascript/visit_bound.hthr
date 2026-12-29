@@ -1,0 +1,155 @@
+// A bound on the number of rows, including holes, is a bound on
+// iteration. A bound on the number of live keys alone is insufficient.
+import self::visit_laws;
+
+namespace Visit {
+    struct View<S, A> {
+        id: ℕ,
+        cb: Value,
+        arg: Value,
+        rows: Collections<S> → Rows<A>,
+        args: Value → A → List<Value>,
+    }
+
+    fn set_view<S>(id: ℕ, cb, arg: Value) → View<S, Unit> {
+        View::mk(id, cb, arg, λ h => h.sets(id), λ k _ => [k, k, Object(id)])
+    }
+
+    fn map_view<S>(id: ℕ, cb, arg: Value) → View<S, Value> {
+        View::mk(id, cb, arg, λ h => h.maps(id), λ k v => [v, k, Object(id)])
+    }
+
+    struct Scans<S, A>(w: Walk<S>, v: View<S, A>) {
+        at: ∀ i: ℕ, ∀ h: Collections<S>,
+            w.inspect(Next(v.id, i, h)) = at_row(v.id, i, h, v.cb, v.arg, v.args, v.rows(h).get(i)),
+        done: ∀ out: Outcome<S>, w.inspect(Finished(out)) = ORet(out),
+    }
+
+    theorem scans_set<S>(rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>):
+        Scans(rt.set_for_each(Object(id), cb, h, arg), set_view<S>(id, cb, arg))
+    {
+        ⟨λ i t => set_step(rt, id, i, cb, arg, h, t), λ _ => Refl()⟩
+    }
+
+    theorem scans_map<S>(rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>):
+        Scans(rt.map_for_each(Object(id), cb, h, arg), map_view<S>(id, cb, arg))
+    {
+        ⟨λ i t => map_step(rt, id, i, cb, arg, h, t), λ _ => Refl()⟩
+    }
+
+    fn called<S, A>(v: View<S, A>, h: Collections<S>, key: Value, value: A) → Request<S> {
+        Request::mk(v.cb, v.arg, v.args(key, value), h)
+    }
+
+    // A callback may mutate the collection, the payloads and unrelated
+    // state. On an exception no invariant is required of the new heap.
+    struct Bound<S, A>(v: View<S, A>, f: Request<S> → Outcome<S>, limit: ℕ) {
+        valid: Collections<S> → Sort,
+        size: ∀ h: Collections<S>, valid(h) → v.rows(h).len() <= limit,
+        keep: ∀ h: Collections<S>, valid(h) → ∀ i: ℕ, ∀ k: Value, ∀ x: A, ∀ r: Value,
+            v.rows(h).get(i) = Some(Live(k, x)) → f(called(v, h, k, x)).fst = Ok(r) → valid(f(called(v, h, k, x)).snd),
+    }
+
+    theorem halted<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        n: ℕ, out: Outcome<S>,
+    ): proceed(w, f, Succ(n), Finished(out)) = Returned(out) {
+        rw(proceed, scan.done(out));
+        Refl()
+    }
+
+    fn Complete<S>(p: Progress<S>) → Sort {
+        ∃ h: Collections<S>, p = Returned((Ok(Undefined), h))
+            ∨ ∃ error: Value, p = Returned((Err(error), h))
+    }
+
+    theorem after_call<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        i, m: ℕ, out: Outcome<S>,
+        next: ∀ r: Value, out.fst = Ok(r)
+            → Complete(proceed(w, f, Succ(m), Next(v.id, Succ(i), out.snd))),
+    ): Complete(proceed(w, f, Succ(m), after(v.id, i, out))) {
+        match out generalizing (next) {
+            (Ok(r), _) => next(r, Refl()),
+            (Err(e), t) => ⟨t, Inr(⟨e, halted(w, v, f, scan, m, (Err(e), t))⟩)⟩,
+        }
+    }
+
+    theorem enough<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        limit: ℕ, inv: Bound(v, f, limit), n: ℕ,
+    ):
+        ∀ i: ℕ, limit <= i + n → ∀ h: Collections<S>, inv.valid(h)
+            → Complete(proceed(w, f, Succ(n), Next(v.id, i, h)))
+    {
+        match n {
+            0 => λ i enough h ok => {
+                have last: v.rows(h).len() <= i := { have bound := inv.size(h, ok); by omega };
+                rw(proceed, scan.at(i, h), nth_past_end(v.rows(h), i, last));
+                ⟨h, Inl(Refl())⟩
+            },
+            Succ(m) with (ih) => λ i enough h ok => {
+                have next: limit <= Succ(i) + m := by omega;
+                rw(proceed, scan.at(i, h));
+                match row: v.rows(h).get(i) {
+                    None => ⟨h, Inl(Refl())⟩,
+                    Some(Vacant) => ih(Succ(i), next, h, ok),
+                    Some(Live(k, x)) => {
+                        let out := f(called(v, h, k, x));
+                        apply after_call(w, v, f, scan, i, m, out);
+                        λ r reply => ih(Succ(i), next, out.snd, inv.keep(h, ok, i, k, x, r, row, reply))
+                    },
+                }
+            },
+        }
+    }
+
+    theorem map_bounded<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true, n: ℕ, inv: Bound(map_view<S>(id, cb, arg), dispatch(rt.vm), n),
+        start: inv.valid(h),
+    ): Complete(run(rt.map_for_each(Object(id), cb, h, arg), rt, Succ(n))) {
+        rw(run, map_start(rt, id, cb, arg, h, brand, valid));
+        enough(_, _, _, scans_map(rt, id, cb, arg, h), n, inv, n, 0, by omega, h, start)
+    }
+
+    theorem set_bounded<S>(
+        rt: Keyed<S>, id: ℕ, cb, arg: Value, h: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true, n: ℕ, inv: Bound(set_view<S>(id, cb, arg), dispatch(rt.vm), n),
+        start: inv.valid(h),
+    ): Complete(run(rt.set_for_each(Object(id), cb, h, arg), rt, Succ(n))) {
+        rw(run, set_start(rt, id, cb, arg, h, brand, valid));
+        enough(_, _, _, scans_set(rt, id, cb, arg, h), n, inv, n, 0, by omega, h, start)
+    }
+
+    // A common case needs no global limit. The handler can replace,
+    // delete and clear entries, provided the backing list never grows.
+    fn non_growing<S, A>(v: View<S, A>, f: Request<S> → Outcome<S>) → Sort {
+        ∀ h: Collections<S>, ∀ i: ℕ, ∀ k: Value, ∀ x: A, ∀ r: Value,
+            v.rows(h).get(i) = Some(Live(k, x))
+                → f(called(v, h, k, x)).fst = Ok(r)
+                → v.rows(f(called(v, h, k, x)).snd).len() <= v.rows(h).len()
+    }
+
+    fn local_bound<S, A>(v: View<S, A>, f: Request<S> → Outcome<S>, n: ℕ, ok: non_growing(v, f)) → Bound(v, f, n) {
+        let holds := λ (h: Collections<S>) => v.rows(h).len() <= n;
+        Bound::mk(holds, λ _ h => h, λ h small i k x r live done => le_trans(ok(h, i, k, x, r, live, done), small))
+    }
+
+    theorem completed<S, A>(
+        w: Walk<S>, v: View<S, A>, f: Request<S> → Outcome<S>,
+        scan: Scans(w, v),
+        safe: non_growing(v, f),
+        h: Collections<S>,
+        start: w.initial = Next(v.id, 0, h),
+    ): Complete(proceed(w, f, Succ(v.rows(h).len()), w.initial)) {
+        let n := v.rows(h).len();
+        rw(start);
+        enough(w, v, f, scan, n, local_bound(v, f, n, safe), n, 0, by omega, h, le_refl(n))
+    }
+}

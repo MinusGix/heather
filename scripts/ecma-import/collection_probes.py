@@ -190,14 +190,12 @@ def upserts():
 # A compact untrusted witness for an edit script. No intermediate
 # contents are assumptions. Each transition needs a separate Refl()
 # against the generated method, and the callback entry proves absence.
-def certificate(case):
-    if len(case.initial) + len(case.edits) < 3 or case.op != Request("Compute", case.op.key, "callback"):
-        return ["    { Refl() }"]
-    lines = ["    {"]
-    maps, sets = [], []
+class Witness:
+    def __init__(self):
+        self.maps, self.sets = [], []
 
-    def suggest(op):
-        data = sets if op.op.startswith("Set") else maps
+    def suggest(self, op):
+        data = self.sets if op.op.startswith("Set") else self.maps
         key = "0" if op.key == "-0" else op.key
         pos = next((i for i, r in enumerate(data) if r and r[0] == key), None)
         if op.op.endswith("Clear"):
@@ -207,19 +205,19 @@ def certificate(case):
                 return ""
             data[pos] = None
         elif pos is None:
-            data.append((key, "()" if data is sets else value(op.arg)))
+            data.append((key, "()" if data is self.sets else value(op.arg)))
         elif op.op == "MapSet":
             data[pos] = key, value(op.arg)
         else:
             return ""
         rows = sequence(data, lambda row: f"Live({value(row[0])}, {row[1]})" if row else "Vacant")
-        return f".put_set(1, {rows})" if data is sets else f".put_map(0, {rows})"
+        return f".put_set(1, {rows})" if data is self.sets else f".put_map(0, {rows})"
 
-    def walk(edits, prefix, start):
+    def walk(self, lines, edits, prefix, start):
         names = [start]
         for i, op in enumerate(edits):
             next_heap = prefix + str(i)
-            lines.append(f"        let {next_heap} := {names[-1]}{suggest(op)};")
+            lines.append(f"        let {next_heap} := {names[-1]}{self.suggest(op)};")
             names.append(next_heap)
         proof = "Refl()"
         for i in reversed(range(len(edits))):
@@ -228,13 +226,19 @@ def certificate(case):
                      f"Refl(), {proof})")
         return names[-1], proof
 
-    h, prepare = walk(case.initial, "in", "start")
+
+def certificate(case):
+    if len(case.initial) + len(case.edits) < 3 or case.op != Request("Compute", case.op.key, "callback"):
+        return ["    { Refl() }"]
+    lines = ["    {"]
+    state = Witness()
+    h, prepare = state.walk(lines, case.initial, "in", "start")
     key = "0" if case.op.key == "-0" else case.op.key
-    if any(r and r[0] == key for r in maps):
+    if any(r and r[0] == key for r in state.maps):
         return ["    { Refl() }"]
     x = value(case.op.key)
     lines.append(f"        let called := after_call({h}, {x});")
-    t, done = walk(case.edits, "out", "called")
+    t, done = state.walk(lines, case.edits, "out", "called")
     lines.append(f"        rw(scripted({sequence(case.initial, Request.term)}, {x}, "
                  f"{sequence(case.edits, Request.term)}, {completion(case.reply)}, {h}, {t},")
     lines.extend([f"            {prepare}, Refl(),", f"            {done}));", "        Refl() }"])
