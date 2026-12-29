@@ -368,9 +368,10 @@ fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
     // Shared helpers and lifted proof theorems belong to no declaration of their own in the source.
     let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#') && !is_lifted(&row.0)).count();
     let root = unit.widths.iter().position(|&width| { let here = left < width; left = left.saturating_sub(width); here });
-    let message = format!("the term that `{}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
-        rows[i].0, k::nesting::limit());
-    root.map_or_else(|| invalid(&message), |r| refuse(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
+    let owner = rows[i].0.split_once("#proof/").map_or(rows[i].0.as_str(), |(owner, _)| owner);
+    let message = format!("the term that `{owner}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
+        k::nesting::limit());
+    root.map_or_else(|| invalid(&message), |r| refuse_storage(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
 }
 
 /// Kind, interface and body of a row.
@@ -419,7 +420,10 @@ fn encode(decls: Output, names: &Hash, rows: &[Row], contents: &[Hash], unit: &U
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
         let mut envelope = vec![sig];
         envelope.extend(block);
-        interface.extend(wire::encode(&envelope).map_err(invalid)?);
+        interface.extend(wire::encode(&envelope).map_err(|e| match e {
+            k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+            e => invalid(e),
+        })?);
         parts.push((u16::from(*tag), interface, stored));
     }
     Ok(parts)
