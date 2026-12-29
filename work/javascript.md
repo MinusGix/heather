@@ -68,11 +68,13 @@ Each generated digit now has a proof of its radix bound. `correct_digits` exclud
 
 [Loose equality](../docs/library/javascript-loose.md) follows all 64 type pairs. Raw ESMeta steps expose both incorrect assertions in the 2026 release. TC39 #4067 supplies exact edits for steps 9 and 10. Both Rust kernels and Lean accepted 5,163 entries, including symmetry after reads, the traced Boolean throws and a failure of transitivity for every large odd integer string. The proof of integer spacing works for any format.
 
+A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equations) emits the unspecialized clause as a single unfolding. The table is the unique solution after both edits. If any default conversion can throw, both edits are necessary. This includes an actual proxy which throws any chosen value. Both Rust kernels and Lean accepted 5,212 entries.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Generate Heather witnesses that the specialized terms satisfy the recursive source equations.
+Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Compare the traced equalities and inequalities with proxy and browser observations.
 
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 72 operation signatures and step trees, 27 grammar targets and 296 call sites. The independent JSON translation of all 27 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 99 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.

@@ -129,6 +129,57 @@ properties of values from properties of expressions.
   [HTML collection getter](javascript-web.md). Its result compares
   equal to null and undefined while `??` keeps it.
 
+## Checking the recursive equations
+
+There are two translations of the same clause. Follow them with
+`translate.py --show IsLooselyEqual`. The [second reader](../../scripts/ecma-import/loose_unfold.py)
+keeps the tests in source order. It emits [one unfolding](../../examples/javascript/loose_unfold.hthr)
+with explicit conversion and recursive calls, including the `!` or `?`
+on each. The two Boolean markers are parameters. Regeneration takes
+the original pair from the excerpt and the corrected pair from the
+reviewed edits. Both readings must produce the same remaining body.
+
+[`LooseSpec::Satisfies`](../../examples/javascript/loose_spec.hthr)
+asks whether a candidate function can answer the recursive calls.
+For **every** pair of values and initial state, one unfolding using
+those answers must produce the candidate's own completion and final
+state. A throw under `?` is a valid completion. A throw under `!`
+breaks the assertion. A recursive call must also decrease a rank,
+the sum of two small weights.
+
+| Input | Left weight | Right weight |
+| --- | ---: | ---: |
+| Object | 4 | 4 |
+| Boolean | 3 | 3 |
+| String | 2 | 1 |
+| All others | 0 | 0 |
+
+The asymmetric weights make even the String/BigInt swap decrease.
+[`implements`](../../examples/javascript/loose_equations.hthr) proves
+that the table satisfies the corrected equations, including every
+decrease and every normal-completion assertion. Induction on the rank
+gives `unique`. Thus `determines` lets a client replace *any* solution
+by the compiled code, pointwise, including effects.
+
+A sharper check is `edits_iff`. Suppose a single object can throw
+during default primitive conversion in some state. Among the four
+choices of Boolean markers, **a solution exists exactly when both
+propagate**. First compare zero with the object. The equations force
+a throw. Now compare false with the same object from the same state.
+The recursive call must give that throw, so its marker has to be `?`.
+Repeat in the opposite order. `KeyProbe::source_impossible` supplies
+the premise with a scripted method and proves there is no solution
+for the published markers on that machine.
+
+This distinguishes two kinds of mistakes. In one [negative test](../../scripts/ecma-import/test.py)
+a failed BigInt parse returns true in both operand orders. The table
+still typechecks and satisfies the symmetry and effect laws. The
+equations reject it. A second test drops just one edit in the
+unfolding. That program typechecks too, but the implementation proof
+fails. Both readers still rely on the same source extraction, value
+operations and interpretation of mathematical equality. Neither
+theorem proves that the readers capture all of the surrounding prose.
+
 ## Why the three comparisons disagree
 
 [`JSNumber::integer_spacing`](../../examples/javascript/loose_integer.hthr)

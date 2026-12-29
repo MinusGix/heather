@@ -14,6 +14,7 @@ from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
 import loose
+import loose_unfold
 from number_conversion import numeric_operation
 from objects import ordinary
 from private_ops import private_operation
@@ -22,7 +23,7 @@ from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
-                    LOOSE, LOOSE_OPERATIONS, OBJECT_HEADERS, ORDINARY, OUTPUT,
+                    LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
                     RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
                     SUPER, SUPER_ACCESS, THIS_HEADERS, TRAVERSAL, TYPEOF, correct, extract, inventory, locate_edits,
@@ -436,14 +437,14 @@ def generate(algorithms, corrections=CORRECTIONS):
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
-              (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"),
+              (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False
     forms = []
-    for algorithm in correct(algorithms, corrections):
+    for raw, algorithm in zip(algorithms, correct(algorithms, corrections), strict=True):
         code, form = emit(algorithm)
         if form:
             forms.append(form)
@@ -460,6 +461,9 @@ def generate(algorithms, corrections=CORRECTIONS):
             if (fix.clause, fix.production) == algorithm.key:
                 notes.append(f"// Correction: {fix.reason}")
         files[destination(algorithm)].append("\n".join(notes + [code]))
+        if algorithm.clause == LOOSE:
+            equations = loose_unfold.generate(raw, algorithm, WEB_HOST)
+            files[LOOSE_UNFOLD].append("\n".join(notes + [equations]))
     if forms:
         parts.append(syntax(forms))
     generated = {path: "\n\n".join(blocks) + "\n" for path, blocks in files.items()}
@@ -473,13 +477,15 @@ def verify(files):
             raise ValueError(f"{path.name} is stale, review the source and regenerate with --write")
 
 
-def snippets(algorithm):
+def snippets(algorithm, original):
     body, form = emit(algorithm)
     if algorithm.name in COMPARISONS:
         yield OUTPUT, DISPATCH
     if algorithm.clause == ASSIGNMENT:
         yield OUTPUT, RIGHT
     yield destination(algorithm), body
+    if algorithm.clause == LOOSE:
+        yield LOOSE_UNFOLD, loose_unfold.generate(original, algorithm, WEB_HOST)
     if form:
         yield TRAVERSAL, form.congruence()
 
@@ -502,7 +508,7 @@ def explain(name, algorithms, corrections, generated):
         if before != after:
             reason = sites[original.key, i - original.first_line].reason
             lines.extend([f"    + {after}", f"      {reason}"])
-    for path, code in snippets(updated):
+    for path, code in snippets(updated, original):
         number = generated[path].count("\n", 0, generated[path].index(code)) + 1
         lines.extend(["", f"{path.name}:{number}", code])
     return "\n".join(lines)

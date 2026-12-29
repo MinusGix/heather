@@ -1,0 +1,149 @@
+// A single unfolding, with a candidate interpretation of recursive
+// calls. An invalid assertion is distinct from a JavaScript throw.
+import self::loose_data;
+
+namespace LooseSpec {
+    inductive Mode {
+        AssertNormal,
+        Propagate,
+    }
+
+    fn Output<S> → Sort { Result<Bool, Value> × S }
+
+    fn Interpretation<S> → Sort { Value → Value → S → Output<S> }
+
+    inductive Audit<S> {
+        Complete(result: Output<S>),
+        Broken(error: Value, state: S),
+        Nondecreasing,
+    }
+
+    inductive Tail {
+        Answer(bit: Bool),
+        Again(mode: Mode, x, y: Value),
+    }
+
+    inductive Plan<S> {
+        Ready(next: Tail),
+        Convert(mode: Mode, action: Eval<S, Value>, next: Value → Tail),
+    }
+
+    // A String on the left weighs more than one on the right. The
+    // String/BigInt swap decreases this sum without changing either type.
+    fn weight(v: Value, string: ℕ) → ℕ {
+        match v {
+            Object(_) => 4,
+            Boolean(_) => 3,
+            Str(_) => string,
+            _ => 0,
+        }
+    }
+
+    fn rank(x, y: Value) → ℕ { weight(x, 2) + weight(y, 1) }
+
+    fn on_error<S>(mode: Mode, e: Value, t: S) → Audit<S> {
+        match mode {
+            Propagate => Complete((Err(e), t)),
+            AssertNormal => Broken(e, t),
+        }
+    }
+
+    fn inspect<S>(mode: Mode, out: Output<S>) → Audit<S> {
+        match mode {
+            Propagate => Complete(out),
+            AssertNormal => match out.fst {
+                Ok(_) => Complete(out),
+                Err(e) => Broken(e, out.snd),
+            },
+        }
+    }
+
+    fn resume<S>(next: Tail, n: ℕ, f: Interpretation<S>, s: S) → Audit<S> {
+        match next {
+            Answer(b) => Complete((Ok(b), s)),
+            Again(mode, x, y) => match nat_le_dec(Succ(rank(x, y)), n) {
+                Inl(_) => inspect(mode, f(x, y, s)),
+                Inr(_) => Nondecreasing,
+            },
+        }
+    }
+
+    fn run<S>(plan: Plan<S>, n: ℕ, f: Interpretation<S>, s: S) → Audit<S> {
+        match plan {
+            Ready(next) => resume(next, n, f, s),
+            Convert(mode, action, next) => {
+                let (v, t) := action.run(s);
+                match v {
+                    Err(e) => on_error(mode, e, t),
+                    Ok(a) => resume(next(a), n, f, t),
+                }
+            },
+        }
+    }
+
+    fn Satisfies<S>(program: Value → Value → Plan<S>, f: Interpretation<S>) → Sort {
+        ∀ x, y: Value, ∀ s: S, run(program(x, y), rank(x, y), f, s) = Complete(f(x, y, s))
+    }
+
+    fn Below<S>(f, g: Interpretation<S>, n: ℕ) → Sort {
+        ∀ x, y: Value, rank(x, y) < n → ∀ s: S, f(x, y, s) = g(x, y, s)
+    }
+
+    theorem resume_congr<S>(
+        next: Tail, n: ℕ, f, g: Interpretation<S>, s: S,
+        same: Below(f, g, n),
+    ): resume(next, n, f, s) = resume(next, n, g, s) {
+        rw(resume);
+        match next {
+            Answer(_) => Refl(),
+            Again(mode, x, y) => match nat_le_dec(Succ(rank(x, y)), n) {
+                Inl(h) => by rw(same(x, y, h, s)),
+                Inr(_) => Refl(),
+            },
+        }
+    }
+
+    theorem run_congr<S>(
+        plan: Plan<S>, n: ℕ, f, g: Interpretation<S>, s: S,
+        same: Below(f, g, n),
+    ): run(plan, n, f, s) = run(plan, n, g, s) {
+        rw(run);
+        match plan {
+            Ready(next) => resume_congr(next, n, f, g, s, same),
+            Convert(_, action, next) => match action.run(s).fst {
+                Err(_) => Refl(),
+                Ok(v) => resume_congr(next(v), n, f, g, action.run(s).snd, same),
+            },
+        }
+    }
+
+    theorem complete_inj<S>(a, b: Output<S>, h: Complete(a) = Complete(b)): a = b { by ground(h) }
+
+    theorem agree_below<S>(
+        program: Value → Value → Plan<S>, f, g: Interpretation<S>,
+        first: Satisfies(program, f),
+        second: Satisfies(program, g),
+        n: ℕ,
+    ): Below(f, g, n) {
+        match n {
+            0 => λ x y h => false_elim(nat_succ_not_le_zero(rank(x, y), h)),
+            Succ(k) with (ih) => λ x y h s => {
+                have le := nat_lower_le(rank(x, y), k, h);
+                have same: Below(f, g, rank(x, y)) :=
+                    λ a b less => ih(a, b, le_trans(Succ(rank(a, b)), rank(x, y), k, less, le));
+                have eq := run_congr(program(x, y), rank(x, y), f, g, s, same);
+                rw(first(x, y, s), second(x, y, s)) in eq;
+                complete_inj(f(x, y, s), g(x, y, s), eq)
+            },
+        }
+    }
+
+    theorem unique<S>(
+        program: Value → Value → Plan<S>, f, g: Interpretation<S>,
+        first: Satisfies(program, f),
+        second: Satisfies(program, g),
+        x, y: Value, s: S,
+    ): f(x, y, s) = g(x, y, s) {
+        agree_below(program, f, g, first, second, Succ(rank(x, y)), x, y, le_refl(Succ(rank(x, y))), s)
+    }
+}

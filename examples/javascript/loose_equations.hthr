@@ -1,0 +1,253 @@
+// Relate the closed comparison to one unfolding of the corrected steps.
+import self::loose_unfold;
+import self::loose_laws;
+
+namespace LooseSpec {
+    fn model<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy) → Interpretation<S> {
+        λ x y s => vm.loosely_equal(host, symbol, policy, x, y).run(s)
+    }
+
+    theorem resumed<S>(
+        mode: Mode, x, y: Value, bound: ℕ, f: Interpretation<S>, s: S,
+        less: rank(x, y) < bound,
+    ): resume(Again(mode, x, y), bound, f, s) = inspect(mode, f(x, y, s)) {
+        rw(resume);
+        match nat_le_dec(Succ(rank(x, y)), bound) {
+            Inl(_) => Refl(),
+            Inr(no) => false_elim(no(less)),
+        }
+    }
+
+    theorem primitive_rank(p: Primitive, n: ℕ, short: n <= 3): weight(p.value(), n) <= 3 {
+        match p {
+            Plain(v) => match v {
+                PString(_) => short,
+                _ => by omega,
+            },
+            SymbolId(_) => by omega,
+        }
+    }
+
+    theorem primitive_again<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, n: ℕ, s: S,
+        smaller: rank(p.value(), q.value()) < n,
+    ):
+        resume(Again(AssertNormal, p.value(), q.value()), n, model(vm, host, symbol, policy), s) =
+        Complete((Ok(p.loose(q, policy)), s))
+    {
+        rw(resumed(AssertNormal, p.value(), q.value(), n, model(vm, host, symbol, policy), s, smaller));
+        rw(model, vm.normal_pair(host, symbol, policy, p, q));
+        Refl()
+    }
+
+    theorem convert_left<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, id: ℕ, q: Primitive, s: S,
+    ):
+        run(Convert(Propagate, vm.to_primitive(symbol, Object(id), None).map(Primitive::value),
+            λ v => Again(AssertNormal, v, q.value())), rank(Object(id), q.value()),
+            model(vm, host, symbol, policy), s) =
+        Complete(vm.to_primitive(symbol, Object(id), None).map(λ p => p.loose(q, policy)).run(s))
+    {
+        let act := vm.to_primitive(symbol, Object(id), None);
+        rw(run, Eval::map, Eval::bind);
+        match act.run(s).fst {
+            Err(_) => Refl(),
+            Ok(p) => {
+                have lim := primitive_rank(p, 2, by omega);
+                have smaller: rank(p.value(), q.value()) < rank(Object(id), q.value()) := {
+                    rw(rank);
+                    have size: weight(Object(id), 2) = 4 := Refl();
+                    rw(size);
+                    by omega
+                };
+                primitive_again(vm, host, symbol, policy, p, q, rank(Object(id), q.value()), act.run(s).snd, smaller)
+            },
+        }
+    }
+
+    theorem convert_right<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, id: ℕ, p: Primitive, s: S,
+    ):
+        run(Convert(Propagate, vm.to_primitive(symbol, Object(id), None).map(Primitive::value),
+            λ v => Again(AssertNormal, p.value(), v)), rank(p.value(), Object(id)),
+            model(vm, host, symbol, policy), s) =
+        Complete(vm.to_primitive(symbol, Object(id), None).map(λ q => p.loose(q, policy)).run(s))
+    {
+        let act := vm.to_primitive(symbol, Object(id), None);
+        rw(run, Eval::map, Eval::bind);
+        match act.run(s).fst {
+            Err(_) => Refl(),
+            Ok(q) => {
+                have lim := primitive_rank(q, 1, by omega);
+                have smaller: rank(p.value(), q.value()) < rank(p.value(), Object(id)) := {
+                    rw(rank);
+                    have size: weight(Object(id), 1) = 4 := Refl();
+                    rw(size);
+                    by omega
+                };
+                primitive_again(vm, host, symbol, policy, p, q, rank(p.value(), Object(id)), act.run(s).snd, smaller)
+            },
+        }
+    }
+
+    theorem bigint_string<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, k: ℤ, parsed: Option<ℤ>, s: S,
+    ):
+        run(
+            match parsed {
+                None => Ready(Answer(false)),
+                Some(n) => Ready(Again(AssertNormal, BigInt(k), BigInt(n))),
+            },
+            1,
+            model(vm, host, symbol, policy),
+            s,
+        ) =
+        Complete((
+            Ok(match parsed {
+                None => false,
+                Some(n) => BigInt(k).is_strictly_equal(BigInt(n)),
+            }),
+            s,
+        ))
+    {
+        match parsed {
+            _ => Refl(),
+        }
+    }
+
+    theorem implements<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy):
+        Satisfies(corrected(vm, host, symbol, policy), model(vm, host, symbol, policy))
+    {
+        λ x y s => match (x, y) {
+            (Object(id), Str(t)) => convert_left(vm, host, symbol, policy, id, Plain(PString(t)), s),
+            (Object(id), Symbol(k)) => convert_left(vm, host, symbol, policy, id, SymbolId(k), s),
+            (Object(id), Number(n)) => convert_left(vm, host, symbol, policy, id, Plain(PNumber(n)), s),
+            (Object(id), BigInt(k)) => convert_left(vm, host, symbol, policy, id, Plain(PBigInt(k)), s),
+            (Str(t), Object(id)) => convert_right(vm, host, symbol, policy, id, Plain(PString(t)), s),
+            (Symbol(k), Object(id)) => convert_right(vm, host, symbol, policy, id, SymbolId(k), s),
+            (Number(n), Object(id)) => convert_right(vm, host, symbol, policy, id, Plain(PNumber(n)), s),
+            (BigInt(k), Object(id)) => convert_right(vm, host, symbol, policy, id, Plain(PBigInt(k)), s),
+            (Object(id), Null) => {
+                have plan: corrected(vm, host, symbol, policy, Object(id), Null) = Ready(Answer(host.marked(Object(id)))) := {
+                    rw(corrected, body);
+                    match h: host.marked(Object(id)) {
+                        _ => by rw(h),
+                    }
+                };
+                by rw(plan)
+            },
+            (Object(id), Undefined) => {
+                have plan: corrected(vm, host, symbol, policy, Object(id), Undefined) = Ready(Answer(host.marked(Object(id)))) := {
+                    rw(corrected, body);
+                    match h: host.marked(Object(id)) {
+                        _ => by rw(h),
+                    }
+                };
+                by rw(plan)
+            },
+            (Null, Object(id)) => {
+                have plan: corrected(vm, host, symbol, policy, Null, Object(id)) = Ready(Answer(host.marked(Object(id)))) := {
+                    rw(corrected, body);
+                    match h: host.marked(Object(id)) {
+                        _ => by rw(h),
+                    }
+                };
+                by rw(plan)
+            },
+            (Undefined, Object(id)) => {
+                have plan: corrected(vm, host, symbol, policy, Undefined, Object(id)) = Ready(Answer(host.marked(Object(id)))) := {
+                    rw(corrected, body);
+                    match h: host.marked(Object(id)) {
+                        _ => by rw(h),
+                    }
+                };
+                by rw(plan)
+            },
+            (BigInt(k), Str(t)) => bigint_string(vm, host, symbol, policy, k, t.to_bigint(), s),
+            (Boolean(_), Boolean(_)) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem determines<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, f: Interpretation<S>,
+        valid: Satisfies(corrected(vm, host, symbol, policy), f),
+        x, y: Value, s: S,
+    ): f(x, y, s) = vm.loosely_equal(host, symbol, policy, x, y).run(s) {
+        unique(corrected(vm, host, symbol, policy), f, model(vm, host, symbol, policy),
+            valid, implements(vm, host, symbol, policy), x, y, s)
+    }
+
+    priv theorem must_propagate<S>(
+        mode: Mode, child, result: Output<S>, error: Value, t: S,
+        failed: child = (Err(error), t),
+        forced: inspect(mode, child) = Complete(result),
+    ): mode = Propagate {
+        rw(failed) in forced;
+        match mode {
+            Propagate => Refl(),
+            AssertNormal => {
+                have clash: Broken(error, t) = Complete(result) := forced;
+                impossible_ft(cong_fn(
+                    λ (a: Audit<S>) => match a {
+                        Complete(_) => true,
+                        _ => false,
+                    },
+                    clash,
+                ))
+            },
+        }
+    }
+
+    theorem edits_iff<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, id: ℕ, s, t: S, error: Value,
+        throws: vm.to_primitive(symbol, Object(id), None).run(s) = (Err(error), t),
+        on_x, on_y: Mode,
+    ):
+        (∃ f: Interpretation<S>, Satisfies(body(vm, host, symbol, policy, on_x, on_y), f))
+            ↔ on_x = Propagate ∧ on_y = Propagate
+    {
+        ⟨
+            λ solution => match solution {
+                ⟨f, valid⟩ => {
+                    let n := Number(JSNumber::zero(false));
+                    let obj := Object(id);
+                    let act := vm.to_primitive(symbol, obj, None).map(Primitive::value);
+                    have failed: ∀ next: Value → Tail,
+                        run(Convert(Propagate, act, next), 4, f, s) = Complete((Err(error), t)) := λ next => {
+                            rw(run, Eval::map, Eval::bind, throws);
+                            Refl()
+                        };
+                    have right := valid(n, obj, s).symm.trans(failed(λ v => Again(AssertNormal, n, v)));
+                    have left := valid(obj, n, s).symm.trans(failed(λ v => Again(AssertNormal, v, n)));
+                    let b := Boolean(false);
+                    ⟨must_propagate(on_x, f(n, obj, s), f(b, obj, s), error, t,
+                        complete_inj(_, _, right), valid(b, obj, s)),
+                        must_propagate(on_y, f(obj, n, s), f(obj, b, s), error, t,
+                            complete_inj(_, _, left), valid(obj, b, s))⟩
+                },
+            },
+            λ both => {
+                rw(both.left, both.right);
+                ⟨model(vm, host, symbol, policy), implements(vm, host, symbol, policy)⟩
+            },
+        ⟩
+    }
+
+    theorem no_source_solution<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, id: ℕ, s, t: S, error: Value,
+        throws: vm.to_primitive(symbol, Object(id), None).run(s) = (Err(error), t),
+    ): ¬(∃ f: Interpretation<S>, Satisfies(source(vm, host, symbol, policy), f)) {
+        λ solution => {
+            have forced :=
+                edits_iff(vm, host, symbol, policy, id, s, t, error, throws, AssertNormal, AssertNormal).mp(solution);
+            impossible_ft(cong_fn(
+                λ (m: Mode) => match m {
+                    AssertNormal => false,
+                    Propagate => true,
+                },
+                forced.left,
+            ))
+        }
+    }
+}

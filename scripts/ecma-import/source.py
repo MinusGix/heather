@@ -29,6 +29,7 @@ INSTANCES = DIRECTORY / "instances.hthr"
 EXTENSIBILITY = DIRECTORY / "extensibility.hthr"
 NUMBER_OPERATIONS = DIRECTORY / "numbers.hthr"
 LOOSE_OPERATIONS = DIRECTORY / "loose.hthr"
+LOOSE_UNFOLD = DIRECTORY / "loose_unfold.hthr"
 LOOSE = "sec-islooselyequal"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 

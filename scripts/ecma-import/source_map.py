@@ -50,7 +50,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     interfaces = catalog(declarations, algorithms)
     rules = []
     for original, rule in zip(algorithms, updated, strict=True):
-        locations = [coordinates(file, code, generated) for file, code in snippets(rule)]
+        locations = [coordinates(file, code, generated) for file, code in snippets(rule, original)]
         checked = check_rule(rule, interfaces)
         asserts = {p for p, (test, _) in checked.items() if test and test[0] == "assertion"}
         steps = []

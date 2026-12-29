@@ -973,6 +973,10 @@ in `CORRECTIONS`. This release needs [two such edits](javascript-loose.md).
 Steps 9 and 10 of `IsLooselyEqual` assert normal completion even when
 the other operand is an object whose conversion throws. Both edits are
 from [TC39 #4067](https://github.com/tc39/ecma262/pull/4067).
+The [two translations and a proof](javascript-loose.md#checking-the-recursive-equations)
+check the optimization against the recursive equations. With even one
+throwing object conversion, those equations have a solution exactly
+when both edits are in place.
 
 [The regression test](../../scripts/ecma-import/test.py) exercises the
 whole process on a synthetic error. It changes `null` to `+0` in step 3

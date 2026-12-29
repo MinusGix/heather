@@ -1,6 +1,7 @@
 // A traced Symbol.toPrimitive. The same machine and replies are used
 // for property key conversion and for loose equality.
 import self::loose_operators;
+import self::loose_equations;
 import self::key_observations;
 
 namespace KeyProbe {
@@ -27,5 +28,15 @@ namespace KeyProbe {
             ∧ compare(policy, Object(0), Boolean(b), false, [Method(Err(error))]) = thrown(error)
     {
         ⟨Refl(), Refl()⟩
+    }
+
+    theorem source_impossible(policy: NumericText::Policy, error: Value):
+        ¬(∃ f: LooseSpec::Interpretation<Heap>,
+            LooseSpec::Satisfies(LooseSpec::source(machine, Standard, 0, policy), f))
+    {
+        let s := ObjectHeap::empty(State::mk([Method(Err(error))], Ok(Undefined), [], []));
+        let e := machine.to_primitive(0, Object(0), None);
+        have throws: e.run(s) = (Err(error), e.run(s).snd) := Refl();
+        LooseSpec::no_source_solution(machine, Standard, 0, policy, 0, s, e.run(s).snd, error, throws)
     }
 }

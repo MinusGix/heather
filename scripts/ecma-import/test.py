@@ -13,6 +13,7 @@ import draft
 import key_probes
 import loose
 import loose_tree
+import loose_unfold
 import nonextensible
 import numeric_automaton
 import numeric_grammar
@@ -41,7 +42,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -186,7 +187,8 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, NUMBER_OPERATIONS, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS,
+                                        PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
@@ -868,10 +870,14 @@ class SourceMap(unittest.TestCase):
                     first, end = part["columns"]
                     self.assertEqual(line[first - 1:end - 1], part["text"])
                 self.assertGreater(step["upstream"], step["line"])
-            for block, (file, code) in zip(rule["generated"], snippets(self.effective[rule["name"]]), strict=True):
+            bodies = snippets(self.effective[rule["name"]], original)
+            for block, (file, code) in zip(rule["generated"], bodies, strict=True):
                 self.assertEqual(block["file"], file.name)
                 self.assertEqual(generated[block["file"]][block["start"] - 1:block["end"] - 1], code.splitlines())
         self.assertIn("GetValue step 3.4", source_map.uses(self.index, "[[Get]]"))
+        equality = next(r for r in self.index["rules"] if r["name"] == "IsLooselyEqual")
+        self.assertEqual([b["file"] for b in equality["generated"]],
+                         [LOOSE_OPERATIONS.name, LOOSE_UNFOLD.name])
         self.assertIn("assertions 4.1", source_map.uses(self.index, "[[Delete]]"))
         self.assertIn("normal_string", source_map.uses(self.index, "ToString"))
         with self.assertRaisesRegex(ValueError, "unknown interface"):
@@ -1049,6 +1055,28 @@ class LooseComparison(unittest.TestCase):
         cls.rules = read_algorithms(SNAPSHOT)
         cls.original = next(rule for rule in cls.rules if rule.name == "IsLooselyEqual")
         cls.rule, = correct([cls.original], CORRECTIONS)
+
+    def test_ordered_unfolding_preserves_each_completion_marker(self):
+        body, *modes = loose_unfold.read(self.original, WEB_HOST)
+        self.assertEqual(modes, ["AssertNormal", "AssertNormal"])
+        for x in (False, True):
+            for y in (False, True):
+                with self.subTest(left=x, right=y):
+                    fixes = [fix for fix, apply in zip(CORRECTIONS, (x, y), strict=True) if apply]
+                    edited, = correct([self.original], fixes)
+                    self.assertEqual(loose_unfold.read(edited, WEB_HOST),
+                                     (body, *["Propagate" if flag else "AssertNormal" for flag in (x, y)]))
+        for before, after in [("! ToNumber(_x_)", "? ToNumber(_x_)"),
+                              ("? ToPrimitive(_x_)", "! ToPrimitive(_x_)"),
+                              ("! IsLooselyEqual(_y_, _x_)", "? IsLooselyEqual(_y_, _x_)"),
+                              ("*undefined*, return *true*.", "*undefined*, return *false*.")]:
+            changed = replace(self.rule, steps=tuple(s.replace(before, after) for s in self.rule.steps))
+            with self.subTest(change=after), self.assertRaisesRegex(ValueError, "confined"):
+                loose_unfold.generate(self.original, changed, WEB_HOST)
+        steps = list(self.rule.steps)
+        steps[2], steps[3] = steps[3], steps[2]
+        with self.assertRaises(ValueError):
+            loose_unfold.read(replace(self.rule, steps=tuple(steps)), WEB_HOST)
 
     def test_each_boolean_assertion_has_an_independent_counterexample(self):
         interfaces = contracts.catalog(contracts.pinned(), self.rules)
@@ -1837,6 +1865,32 @@ class Check(unittest.TestCase):
         path.write_text(LOOSE_OPERATIONS.read_text())
         restored = self.check("loose_laws.hthr")
         self.assertEqual(restored.returncode, 0, restored.stdout)
+
+    def test_symmetric_bad_table_breaks_the_independent_equations(self):
+        table = self.directory / LOOSE_OPERATIONS.name
+        text = table.read_text()
+        self.assertEqual(text.count("None => false"), 2)
+        table.write_text(text.replace("None => false", "None => true"))
+        laws = self.check("loose_laws.hthr")
+        self.assertEqual(laws.returncode, 0, laws.stdout)
+        failed = self.check("loose_equations.hthr")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("loose_equations.hthr", failed.stdout)
+        table.write_text(text)
+        restored = self.check("loose_equations.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
+
+    def test_equations_detect_a_missing_edit_in_the_ordered_body(self):
+        raw = next(a for a in read_algorithms(SNAPSHOT) if a.name == "IsLooselyEqual")
+        partly, = correct([raw], [CORRECTIONS[0]])
+        body = loose_unfold.generate(raw, partly, WEB_HOST)
+        path = self.directory / LOOSE_UNFOLD.name
+        path.write_text("import self::loose_spec;\n" + body + "\n")
+        generated = self.check(path.name)
+        self.assertEqual(generated.returncode, 0, generated.stdout)
+        failed = self.check("loose_equations.hthr")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("loose_equations.hthr", failed.stdout)
 
     def test_both_sides_of_the_rounding_comparison_require_proofs(self):
         path = self.directory / "bits.hthr"
