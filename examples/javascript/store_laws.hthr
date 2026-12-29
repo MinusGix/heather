@@ -90,6 +90,49 @@ theorem DataChange::frozen(old, v: Value, e, extensible: Bool):
 }
 
 namespace ObjectHeap {
+    fn has_parent<S>(parent: Option<InternalMethods<S>>, key: PropertyKey) → Eval<S, Bool> {
+        match parent {
+            None => Eval::pure(false),
+            Some(p) => p.has(key),
+        }
+    }
+
+    theorem has_step<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, obj: ℕ,
+        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    ):
+        ordinary(call).has(obj, key, Eval::pure(parent)).run(heap) =
+        match heap.own(obj, key) {
+            None => has_parent(parent, key).run(heap),
+            Some(_) => (Ok(true), heap),
+        }
+    {
+        by ground(Ordinary::has, ordinary, Eval::bind, Eval::pure, has_parent)
+    }
+
+    theorem has_path<X>(heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, path: List<ℕ>):
+        has_parent(ordinary(call).chain(path), key).run(heap) = (Ok(heap.first(key, path).is_some()), heap)
+    {
+        match path {
+            [] => Refl(),
+            [obj, ..rest] with (ih) => {
+                have step := heap.has_step(call, key, obj, ordinary(call).chain(rest));
+                rw(step, first);
+                match heap.own(obj, key) {
+                    None => ih,
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    // HasProperty includes inherited properties and never calls a getter.
+    theorem has_find<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey):
+        has(call, obj, key).run(heap) = (Ok(heap.find(obj, key).is_some()), heap)
+    {
+        heap.has_path(call, key, [obj, ..heap.prototypes.parents(obj)])
+    }
+
     fn from_parent<S>(parent: Option<InternalMethods<S>>, key: PropertyKey, receiver: Value) → Eval<S, Value> {
         match parent {
             None => Eval::pure(Undefined),

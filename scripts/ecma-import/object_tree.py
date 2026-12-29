@@ -25,6 +25,8 @@ def expression(node):
         return "? " + expression(checked(node))
     if kind == "EnumLiteral":
         return "~" + data["name"] + "~"
+    if kind == "SymbolLiteral":
+        return "%Symbol." + data["sym"] + "%"
     if kind == "InvokeSyntaxDirectedOperationExpression":
         require(not data["args"] and data["tag"] == {"None": {}}, "unexpected syntax-directed arguments or tag")
         prefix = data["prefix"] + " " if data["prefix"] else ""

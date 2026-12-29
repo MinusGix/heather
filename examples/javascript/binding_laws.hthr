@@ -1,0 +1,239 @@
+// A reference to an identifier retains the selected environment through
+// evaluation of the right side. The property itself can still disappear.
+import self::bindings;
+import self::locations;
+import self::store_laws;
+
+fn ObjectEnvironment::methods<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    host: Host,
+    unscopables: ℕ,
+) → EnvironmentMethods<S> {
+    EnvironmentMethods::mk(
+        env.has_binding(ops, host, unscopables),
+        env.get_binding_value(ops),
+        env.set_mutable_binding(ops),
+    )
+}
+
+fn Target::identifier<S>(
+    chain: List<EnvironmentMethods<S>>,
+    name: JSString,
+    strict: Bool,
+    global: S → ℕ,
+) → LeftHand<S, Target<S, PropertyName<S>>> {
+    LeftHand::mk(RefRecord::identifier(chain, name, strict, global).map(Located), Some(name))
+}
+
+namespace RefRecord {
+    theorem here<S>(
+        env: EnvironmentMethods<S>, outer: List<EnvironmentMethods<S>>, name: JSString, strict: Bool, global: S → ℕ,
+        s, t: S,
+        found: env.has_binding(name).run(s) = (Ok(true), t),
+    ): identifier([env, ..outer], name, strict, global).run(s) = (Ok(Binding(env, name, strict)), t) {
+        rw(identifier, Eval::bind, found);
+        Refl()
+    }
+
+    theorem outside<S>(
+        env: EnvironmentMethods<S>, outer: List<EnvironmentMethods<S>>, name: JSString, strict: Bool, global: S → ℕ,
+        s, t: S,
+        hidden: env.has_binding(name).run(s) = (Ok(false), t),
+    ): identifier([env, ..outer], name, strict, global).run(s) = identifier(outer, name, strict, global).run(t) {
+        rw(identifier, Eval::bind, hidden);
+        Refl()
+    }
+}
+
+theorem PropertyOps::bound<S>(
+    ops: PropertyOps<S>, chain: List<EnvironmentMethods<S>>, name: JSString, strict: Bool, global: S → ℕ,
+    env: EnvironmentMethods<S>, right: RightHand<S>, s, t: S,
+    hit: RefRecord::identifier(chain, name, strict, global).run(s) = (Ok(Binding(env, name, strict)), t),
+):
+    ops.simple_assign(Single(Target::identifier(chain, name, strict, global), false), right).run(s) = {
+        let v <- right.for_target(Some(name));
+        <- env.set_mutable_binding(name, v, strict);
+        Eval::pure(v)
+    }.run(t)
+{
+    rw(PropertyOps::simple_assign, Target::identifier, Eval::map, Eval::bind, hit);
+    Refl()
+}
+
+namespace ObjectEnvironment {
+    // Get and Set must recheck the property after resolution. The
+    // effect of HasProperty, even when it returns false, is preserved.
+    theorem missing_read<S>(
+        env: ObjectEnvironment, ops: PropertyOps<S>, name: JSString, strict: Bool, s, t: S,
+        absent: ops.has(env.binding_object, StringKey(name)).run(s) = (Ok(false), t),
+    ):
+        env.get_binding_value(ops, name, strict).run(s) =
+        if strict { ops.error(ReferenceError).run(t) } else { (Ok(Undefined), t) }
+    {
+        rw(get_binding_value, PropertyOps::has_property, Eval::bind, absent);
+        match strict {
+            _ => Refl(),
+        }
+    }
+
+    theorem missing_strict<S>(
+        env: ObjectEnvironment, ops: PropertyOps<S>, name: JSString, v: Value, s, t: S,
+        absent: ops.has(env.binding_object, StringKey(name)).run(s) = (Ok(false), t),
+    ): env.set_mutable_binding(ops, name, v, true).run(s) = ops.error(ReferenceError).run(t) {
+        rw(set_mutable_binding, PropertyOps::has_property, Eval::bind, absent);
+        Refl()
+    }
+
+    theorem missing_sloppy<S>(
+        env: ObjectEnvironment, ops: PropertyOps<S>, name: JSString, v: Value, s, t: S,
+        absent: ops.has(env.binding_object, StringKey(name)).run(s) = (Ok(false), t),
+    ):
+        env.set_mutable_binding(ops, name, v, false).run(s) =
+        ops.set_object(env.binding_object, StringKey(name), v, false).run(t)
+    {
+        rw(set_mutable_binding, PropertyOps::has_property, Eval::bind, absent);
+        by ground(PropertyOps::set_object, Eval::bind, Eval::pure)
+    }
+}
+
+namespace ObjectHeap {
+    theorem set_absent<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, v: Value,
+        missing: heap.find(obj, key) = None,
+    ):
+        set(call, obj, key, v, Object(obj)).run(heap) =
+        if heap.extensible(obj) {
+            (Ok(true), heap.install(obj, key, DataProperty(v, true, true, true)))
+        } else {
+            (Ok(false), heap)
+        }
+    {
+        have own_absent: heap.own(obj, key) = None := by ground(find, first);
+        rw(set_find, missing, write_first);
+        by ground(receive)
+    }
+
+    // A sloppy write recreates a deleted binding on the original object,
+    // if that object is extensible. Either way it completes normally.
+    theorem recreate<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>),
+        env: ObjectEnvironment, name: JSString, v: Value,
+        missing: heap.find(env.binding_object, StringKey(name)) = None,
+    ):
+        env.set_mutable_binding(properties(call, allocate), name, v, false).run(heap) =
+        (Ok(()), if heap.extensible(env.binding_object) {
+            heap.install(env.binding_object, StringKey(name), DataProperty(v, true, true, true))
+        } else {
+            heap
+        })
+    {
+        let ops := properties(call, allocate);
+        have check := heap.has_find(call, env.binding_object, StringKey(name));
+        rw(missing) in check;
+        rw(env.missing_sloppy(ops, name, v, heap, heap, check), PropertyOps::set_object, properties, Eval::bind,
+            heap.set_absent(call, env.binding_object, StringKey(name), v, missing));
+        match heap.extensible(env.binding_object) {
+            _ => Refl(),
+        }
+    }
+}
+
+theorem ObjectEnvironment::allowed<S>(read: Eval<S, Bool>, b: Bool, s, t: S, done: read.run(s) = (Ok(b), t)):
+    read.bind(λ blocked => if blocked { Eval::pure(false) } else { Eval::pure(true) }).run(s) = (Ok(! b), t)
+{
+    rw(Eval::bind, done);
+    match b {
+        _ => Refl(),
+    }
+}
+
+theorem ObjectEnvironment::unscopables<S>(
+    ops: PropertyOps<S>, obj, symbol, table: ℕ, host: Host, name: JSString, marker: Value, s, t, u, w: S,
+    found: ops.has(obj, StringKey(name)).run(s) = (Ok(true), t),
+    get_table: ops.get(obj, SymbolKey(symbol), Object(obj)).run(t) = (Ok(Object(table)), u),
+    get_marker: ops.get(table, StringKey(name), Object(table)).run(u) = (Ok(marker), w),
+):
+    ObjectEnvironment::mk(obj, true).has_binding(ops, host, symbol, name).run(s) =
+    (Ok(! host.to_boolean(marker)), w)
+{
+    have blocked: ops.get_object(table, StringKey(name)).map(host.to_boolean).run(u) =
+        (Ok(host.to_boolean(marker)), w) := {
+            rw(Eval::map, PropertyOps::get_object, Eval::bind, get_marker);
+            Refl()
+        };
+    have present: ops.get_object(obj, SymbolKey(symbol)).run(t) = (Ok(Object(table)), u) := get_table;
+    rw(has_binding, PropertyOps::has_property, Eval::bind_ok(found), Eval::bind_ok(present));
+    allowed(ops.get_object(table, StringKey(name)).map(host.to_boolean), host.to_boolean(marker), u, w, blocked)
+}
+
+// A newly visible binding cannot redirect an assignment. Even a getter
+// or the right operand can introduce one without changing this equation.
+theorem PropertyOps::bound_logical<S>(
+    ops: PropertyOps<S>, op: ShortCircuit, host: Host, chain: List<EnvironmentMethods<S>>, name: JSString, strict: Bool,
+    global: S → ℕ, env: EnvironmentMethods<S>, old: Value, right: RightHand<S>, s, t, u: S,
+    hit: RefRecord::identifier(chain, name, strict, global).run(s) = (Ok(Binding(env, name, strict)), t),
+    read: env.get_binding_value(name, strict).run(t) = (Ok(old), u),
+):
+    ops.assign(op, host, Target::identifier(chain, name, strict, global), right).run(s) =
+    if op.keeps(host, old) {
+        (Ok(old), u)
+    } else {
+        {
+            let v <- right.for_target(Some(name));
+            <- env.set_mutable_binding(name, v, strict);
+            Eval::pure(v)
+        }.run(u)
+    }
+{
+    let left := Target::identifier(chain, name, strict, global);
+    have selected: left.evaluate.run(s) = (Ok(Located(Binding(env, name, strict))), t) := {
+        rw(Target::identifier, Eval::map, Eval::bind, hit);
+        Refl()
+    };
+    have fetch: ops.assignments().fetch(left).run(s) =
+        (Ok(ReadBack::mk(old, Located(Binding(env, name, strict)))), u) := {
+            by ground(AssignmentOps::fetch, PropertyOps::assignments, PropertyOps::get_value, Eval::bind, Eval::pure)
+        };
+    rw(assign, ShortCircuit::assign_step, fetch);
+    match op.keeps(host, old) {
+        _ => Refl(),
+    }
+}
+
+theorem ObjectHeap::deleted_binding<X>(
+    call: Accessor<X>, allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>),
+    chain: List<EnvironmentMethods<ObjectHeap<X>>>, name: JSString, strict: Bool, global: ObjectHeap<X> → ℕ,
+    env: ObjectEnvironment, host: Host, symbol: ℕ, right: RightHand<ObjectHeap<X>>, v: Value, s, t, u: ObjectHeap<X>,
+    hit: RefRecord::identifier(chain, name, strict, global).run(s) =
+        (Ok(Binding(env.methods(properties(call, allocate), host, symbol), name, strict)), t),
+    evaluated: right.for_target(Some(name)).run(t) = (Ok(v), u),
+    missing: u.find(env.binding_object, StringKey(name)) = None,
+):
+    properties(call, allocate).simple_assign(Single(Target::identifier(chain, name, strict, global), false), right).run(s) =
+    if strict {
+        properties(call, allocate).error(ReferenceError).run(u)
+    } else {
+        (Ok(v), if u.extensible(env.binding_object) {
+            u.install(env.binding_object, StringKey(name), DataProperty(v, true, true, true))
+        } else {
+            u
+        })
+    }
+{
+    let ops := properties(call, allocate);
+    let record := env.methods(ops, host, symbol);
+    have check := u.has_find(call, env.binding_object, StringKey(name));
+    rw(missing) in check;
+    rw(ops.bound(chain, name, strict, global, record, right, s, t, hit), Eval::bind, evaluated, ObjectEnvironment::methods);
+    match strict {
+        true => {
+            have thrown := env.missing_strict(ops, name, v, u, u, check);
+            by ground(Eval::bind, PropertyOps::error)
+        },
+        false => {
+            have written := u.recreate(call, allocate, env, name, v, missing);
+            by ground(Eval::bind, Eval::pure)
+        },
+    }
+}

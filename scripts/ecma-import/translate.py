@@ -6,12 +6,13 @@ import re
 import sys
 
 from assignment import RIGHT, assignment
+from bindings import binding
 from objects import ordinary
 from references import reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (ASSIGNMENT, CORRECTIONS, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS, REFERENCE_HEADERS,
-                    REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, correct, extract, inventory, parse, pinned_snapshot,
-                    read_algorithms, tally)
+from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CORRECTIONS, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
+                    REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, correct, extract, inventory, parse,
+                    pinned_snapshot, read_algorithms, tally)
 
 BOOL = {"*true*": "true", "*false*": "false"}
 NUMBERS = {"*NaN*": "JSNumber::nan", "*+0*<sub>𝔽</sub>": "JSNumber::zero(false)",
@@ -348,6 +349,8 @@ def emit(algorithm):
             return ordinary(algorithm), None
         if algorithm.clause in REFERENCE_HEADERS:
             return reference(algorithm), None
+        if algorithm.clause in BINDING_HEADERS:
+            return binding(algorithm), None
         steps = parse(algorithm.bind_parameters())
         if algorithm.production:
             return expression(algorithm, steps)
@@ -361,6 +364,8 @@ def destination(algorithm):
         return ORDINARY
     if algorithm.clause in REFERENCE_HEADERS:
         return REFERENCES
+    if algorithm.clause in BINDING_HEADERS:
+        return BINDINGS
     return OUTPUT
 
 
@@ -369,7 +374,7 @@ def generate(algorithms, corrections):
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
-             ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"))}
+             ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"), (BINDINGS, "algorithms"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False
@@ -413,7 +418,10 @@ def explain(name, algorithms, corrections, generated):
     edits = [fix for fix in corrections if (fix.clause, fix.production) == original.key]
     updated, = correct([original], edits)
     body, form = emit(updated)
-    lines = [f"#{original.clause}", original.header, "", SNAPSHOT.name]
+    contract = [original.header]
+    if original.receiver:
+        contract.append("for an Object Environment Record " + original.receiver)
+    lines = [f"#{original.clause}", *contract, "", SNAPSHOT.name]
     for i, (before, after) in enumerate(zip(original.steps, updated.steps), original.first_line):
         lines.append(f"{i:3} | {before}")
         if before != after:

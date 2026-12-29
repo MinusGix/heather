@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 40 algorithms from the
+The experiment takes 46 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -107,10 +107,12 @@ and produce a perfectly well-typed definition.
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
 | Evaluation of `=` | A single target or assignment pattern, including the optional web case |
-| `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Read and write complete data or accessor properties, including inherited ones |
+| `OrdinaryHasProperty`, `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Look up, read and write data or accessor properties, including inherited ones |
 | `IsPropertyReference`, `IsUnresolvableReference`, `IsPrivateReference`, `IsSuperReference`, `GetThisValue` | Classify a Reference Record and select the receiver |
-| `GetValue`, `PutValue`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
+| `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
+| `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
+| `HasBinding`, `GetBindingValue`, `SetMutableBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
 
 The importer selects a leaf clause by its ID and checks the heading.
 Value parameters are bound by position. A change to a type or the
@@ -439,8 +441,8 @@ One mutation test saves Symbol 0 instead of the key used for the read.
 The library still type-checks up to the proof of `one_key`, which fails.
 
 The application supplies the effects of `ToPropertyKey` on a non-key,
-allocation of a wrapper or error, environment methods, private access
-and the current global object. These are the meanings of calls used
+allocation of a wrapper or error, any other environment methods, private
+access and the current global object. These are the meanings of calls used
 by the rules. No theorem here claims to implement the entire lexical
 environment, boxing or object-to-primitive conversion machinery.
 `ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
@@ -471,6 +473,48 @@ outside the selection.
 [Which setter runs?](javascript-assignments.md) follows a key that
 changes during the right operand. It compares the resulting traces,
 exceptions and descriptors against four JavaScript shells.
+
+### What if the binding disappears?
+
+```js
+function f() {
+  var x = 0;
+  var scope = {x: 1};
+  with (scope) {
+    x = (delete scope.x, 2);
+  }
+  return [x, scope.x];
+}
+```
+
+The specified result in this non-strict script is `[0, 2]`. Looking up
+`x` again after the deletion would give `[2, undefined]`. You can follow
+the three decisions in the [generated rules](../../examples/javascript/bindings.hthr).
+
+1. `GetIdentifierReference` stops at the first environment whose
+   `HasBinding` returns true. For an object, `HasProperty` sees inherited
+   properties without reading them. In a `with` environment the subsequent
+   `Symbol.unscopables` check can still hide a name or run user code.
+2. The assignment keeps that environment and name across its right
+   operand. The [proofs](../../examples/javascript/binding_laws.hthr)
+   `bound` and `bound_logical` quantify over arbitrary intervening effects,
+   including the addition of a nearer binding. They also preserve the name
+   passed to an anonymous definition.
+3. `SetMutableBinding` checks the property again. If it is absent along
+   the entire prototype chain, `deleted_binding` proves the result. A
+   sloppy assignment recreates the property on the same extensible object.
+   A non-extensible object stays unchanged and the expression still returns
+   the right value. A strict assignment throws a ReferenceError. The latter
+   case can arise inside a strict function defined within `with`.
+
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`. There
+are several methods with this name in the standard. Both readers check
+the receiver type and bind its name independently of the parameters.
+The proof starts with the result of name resolution and the state reached
+by the right operand. Parsing `with`, building a function's scope chain,
+and evaluating the comma expression and deletion in `f` are separate
+tasks. The [shell comparisons](javascript-assignments.md) include the
+corresponding Test262 scripts.
 
 ## Proving a law once
 
@@ -569,16 +613,16 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Twenty-one of 34 selected clauses changed. Several variables were renamed,
+Twenty-seven of 40 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 40 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 46 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-also changed 21 clauses. Four changes deserve particular care.
+changed 25 clauses. Four changes deserve particular care.
 
 - `ToBoolean` refers to a replacement in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -600,7 +644,7 @@ also changed 21 clauses. Four changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 39 other comparisons have no such restriction.
+  patterns. The 45 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -629,17 +673,17 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-40 blocks and 240 lines. Block, line, production and operation counts
+46 blocks and 274 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 72 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 87 | 2,935 | Generalize the refinements and branch joins |
-| Return | 56 | 2,599 | Completion Records, including empty values |
+| Let | 84 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 98 | 2,935 | Generalize the refinements and branch joins |
+| Return | 65 | 2,599 | Completion Records, including empty values |
 | Set | 3 | 947 | Extend local updates and Reference Record edits to heap writes |
-| Perform | 9 | 822 | Operations that can call back into user code |
+| Perform | 10 | 822 | Operations that can call back into user code |
 | Assert | 7 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 4 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
@@ -653,7 +697,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 40 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 46 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All twelve signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -669,14 +713,14 @@ sentences in their own operations and reports which interpretations it
 used. It still walks the parsed block under the web condition.
 
 The [object reader](../../scripts/ecma-import/object_tree.py) compares
-four more signatures and step trees. ESMeta expands `a property key`
+five more signatures and step trees. ESMeta expands `a property key`
 to `a Symbol or a String`. It leaves the assertion of absence in
 `OrdinarySetWithOwnDescriptor` as prose. We check the exact sentence,
 then use the lookup check above. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of eleven more algorithms from structured
+recovers the numbered lines of sixteen more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -720,17 +764,20 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 138 call
-sites in the selected trees. Of those, 20 call modeled value algorithms.
+The [call audit](../../scripts/ecma-import/dependencies.py) found 152 call
+sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
 logical assignment. Simple assignment adds 12 sites. The object rules
-add 18 sites including nine dynamic method calls. The reference rules
-add 27, including six dynamic calls.
+add 21 sites including twelve dynamic method calls. The reference rules
+add 28, including seven dynamic calls. The binding rules add ten, of
+which the call to `HasBinding` is dynamic.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
-Use `--plan NAME` for an abstract operation or numeric method. It follows
+Use `--plan NAME` for an abstract operation or method. A concrete method
+needs its receiver, as in `--plan ObjectEnvironmentRecord.HasBinding`.
+The planner follows
 named calls, stops at operations we have already modeled and visits
 recursive callers once. It reports unparsed text, syntax-directed calls,
 method calls and `!` assertions at the operation that uses them.

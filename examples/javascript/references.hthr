@@ -56,6 +56,11 @@ fn Property::get_this_value<N>(ref: Property<N>) → Value {
     }
 }
 
+// ECMA-262 #sec-hasproperty
+fn PropertyOps::has_property<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey) → Eval<S, Bool> {
+    ops.has(obj, key)
+}
+
 // ECMA-262 #sec-get-o-p
 fn PropertyOps::get_object<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey) → Eval<S, Value> {
     ops.get(obj, key, Object(obj))

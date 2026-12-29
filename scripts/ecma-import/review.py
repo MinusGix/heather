@@ -77,6 +77,7 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restricti
 // Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
 import algorithms;
 import ordinary;
+import bindings;
 import references;"""]
     text = candidate.decode("utf-8")
     for rule in correct(read_algorithms(text), corrections):

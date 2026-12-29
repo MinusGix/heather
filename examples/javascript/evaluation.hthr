@@ -124,3 +124,12 @@ theorem Eval::map_map<S, A, B, C>(e: Eval<S, A>, f: A → B, g: B → C, s: S):
 {
     Eval::sequence(e, λ a => Eval::pure(f(a)), λ b => Eval::pure(g(b)), s).symm
 }
+
+theorem Eval::bind_ok<S, A, B>(
+    { e: Eval<S, A> }, { s, t: S }, { a: A },
+    done: e.run(s) = (Ok(a), t),
+    next: A → Eval<S, B>,
+): e.bind(next).run(s) = next(a).run(t) {
+    rw(Eval::bind, done);
+    Refl()
+}

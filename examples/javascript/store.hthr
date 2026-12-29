@@ -104,12 +104,13 @@ namespace ObjectHeap {
     }
 }
 
-// Specialize the parent's two internal methods at each node. Neither
+// Specialize the parent's internal methods at each node. Neither
 // traversing the chain nor building a method runs an accessor.
 fn Ordinary::chain<S>(vm: Ordinary<S>, path: List<ℕ>) → Option<InternalMethods<S>> {
     match path {
         [] => None,
         [id, .._] with (parent) => Some(InternalMethods::mk(
+            λ key => vm.has(id, key, Eval::pure(parent)),
             λ key receiver => vm.get(id, key, receiver, Eval::pure(parent)),
             λ key v receiver => vm.set(id, key, v, receiver, Eval::pure(parent)),
         )),
@@ -119,6 +120,11 @@ fn Ordinary::chain<S>(vm: Ordinary<S>, path: List<ℕ>) → Option<InternalMetho
 namespace ObjectHeap {
     // Re-read the current chain for each operation. A getter or the right
     // operand of an assignment may have changed it before the write.
+    fn has<X>(call: Accessor<X>, obj: ℕ, key: PropertyKey) → Eval<ObjectHeap<X>, Bool> {
+        let vm := ordinary(call);
+        Eval::mk(λ heap => vm.has(obj, key, Eval::pure(vm.chain(heap.prototypes.parents(obj)))).run(heap))
+    }
+
     fn get<X>(call: Accessor<X>, obj: ℕ, key: PropertyKey, receiver: Value) → Eval<ObjectHeap<X>, Value> {
         let vm := ordinary(call);
         Eval::mk(λ heap => vm.get(obj, key, receiver, Eval::pure(vm.chain(heap.prototypes.parents(obj)))).run(heap))

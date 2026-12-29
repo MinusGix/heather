@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "63c8146427578900f9bd9d84209455a3e87825f87fc223d63f73146b73a60b47"
+SNAPSHOT_SHA256 = "1d400229b5c329c5833b7f96263f803c66f9c4874461bf89a55a8eeb07744343"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -19,6 +19,7 @@ OUTPUT = DIRECTORY / "algorithms.hthr"
 TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
+BINDINGS = DIRECTORY / "bindings.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -30,6 +31,7 @@ ASSIGNED = "_V_: an ECMAScript language value, "
 RECEIVER = "_Receiver_: an ECMAScript language value, "
 MAY_THROW = "): either a normal completion containing a Boolean or a throw completion"
 OBJECT_HEADERS = {
+    "sec-ordinaryhasproperty": f"OrdinaryHasProperty ( {PROPERTY}{MAY_THROW}",
     "sec-createdataproperty": f"CreateDataProperty ( {PROPERTY}{ASSIGNED}{MAY_THROW}",
     "sec-ordinaryget": (f"OrdinaryGet ( {PROPERTY}{RECEIVER}): either a normal completion containing "
                         "an ECMAScript language value or a throw completion"),
@@ -45,6 +47,7 @@ REFERENCE_HEADERS = {
     **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
        ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
     "sec-getthisvalue": "GetThisValue " + REFERENCE + "an ECMAScript language value",
+    "sec-hasproperty": f"HasProperty ( {PROPERTY}{MAY_THROW}",
     "sec-get-o-p": f"Get ( {PROPERTY}{OP_RESULT}an ECMAScript language value or a throw completion",
     "sec-set-o-p-v-throw": (f"Set ( {PROPERTY}{ASSIGNED}_Throw_: a Boolean, {OP_RESULT}"
                             "~unused~ or a throw completion"),
@@ -57,6 +60,20 @@ REFERENCE_HEADERS = {
     "sec-evaluate-property-access-with-identifier-key": (
         f"EvaluatePropertyAccessWithIdentifierKey ( {BASE}_identifierName_: an |IdentifierName| Parse Node, "
         "_strict_: a Boolean, ): a Reference Record"),
+}
+OBJECT_RECORD = "sec-object-environment-records-"
+METHOD_HEADERS = {
+    OBJECT_RECORD + "hasbinding-n": f"HasBinding ( _N_: a String, {MAY_THROW}",
+    OBJECT_RECORD + "getbindingvalue-n-s": (f"GetBindingValue ( _N_: a String, _S_: a Boolean, {OP_RESULT}"
+                                         "an ECMAScript language value or a throw completion"),
+    OBJECT_RECORD + "setmutablebinding-n-v-s": (f"SetMutableBinding ( _N_: a String, {ASSIGNED}_S_: a Boolean, "
+                                              f"{OP_RESULT}~unused~ or a throw completion"),
+}
+BINDING_HEADERS = {
+    **METHOD_HEADERS,
+    "sec-getidentifierreference": (
+        "GetIdentifierReference ( _env_: an Environment Record or *null*, _name_: a String, "
+        f"_strict_: a Boolean, {OP_RESULT}a Reference Record or a throw completion"),
 }
 HEADERS = {
     "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
@@ -74,6 +91,7 @@ HEADERS = {
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
     **REFERENCE_HEADERS,
+    **BINDING_HEADERS,
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 PRODUCTIONS = {
@@ -118,6 +136,7 @@ class Algorithm:
     steps: tuple[str, ...]
     first_line: int
     parameters: tuple[tuple[str, str], ...] = ()
+    receiver: str = ""
 
     @property
     def key(self):
@@ -250,6 +269,18 @@ def read_algorithms(snapshot):
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
+        receiver = ""
+        if clause in METHOD_HEADERS:
+            # The receiver is bound by a separate "for" entry in the
+            # concrete method header, never by an argument of the call.
+            bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
+            if (not text.lstrip().startswith(f'<emu-clause id="{clause}" type="concrete method">')
+                    or text.count("<dt>for</dt>") != 1 or len(bound) != 1
+                    or not re.fullmatch("an Object Environment Record " + PARAMETER.pattern, bound[0])):
+                raise ValueError(f"{clause}: expected an Object Environment Record receiver")
+            receiver = bound[0].split()[-1]
+            if receiver in names:
+                raise ValueError(f"{clause}: duplicate binding {receiver}")
         expected = PRODUCTIONS.get(clause, {"": True})
         seen = {}
         # Consume every grammar and algorithm in the clause. Reject added
@@ -270,7 +301,7 @@ def read_algorithms(snapshot):
                 raise ValueError(f"{clause}: unexpected or duplicate production {production!r}")
             first = start + block.start(2) + len(body) - len(body.lstrip())
             steps = tuple(dedent(body).strip("\n").splitlines())
-            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first), params)
+            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first), params, receiver)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")
@@ -302,6 +333,11 @@ def parse(algorithm):
                 # the same level and both returns retain the same source line.
                 steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))
                 steps.append(Step(i, "Return " + match[3]))
+            elif match := re.fullmatch(r"1\. If (.+), return (.+); otherwise throw (.+)\.", line):
+                steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))
+                steps.append(Step(i, "Throw " + match[3]))
+            elif match := re.fullmatch(r"1\. If (.+), throw (.+)\.", line):
+                steps.append(Step(i, match[1], (Step(i, "Throw " + match[2]),)))
             elif match := re.fullmatch(r"1\. If (.+), return (.+)\.", line):
                 steps.append(Step(i, match[1], (Step(i, "Return " + match[2]),)))
             elif match := re.fullmatch(r"1\. (\[.+?\] )?If (.+), then", line):
@@ -320,7 +356,7 @@ def parse(algorithm):
                             or (i < len(lines) and lines[i].startswith(prefix))):
                         raise ValueError(f"{algorithm.label} step {start}: expected two terminal branches")
                     steps.extend(alternative)
-            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Set|Assert:|NOTE:) .+)\.", line):
+            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Throw|Set|Assert:|NOTE:) .+)\.", line):
                 steps.append(Step(i, match[1]))
             else:
                 raise ValueError(f"{algorithm.label} step {i}: unsupported step {line!r}")

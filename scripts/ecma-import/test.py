@@ -9,11 +9,11 @@ import unittest
 from assignment_probes import Case, cases, classify, observation
 from assignment_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
-from dependencies import Call, audit, plan, scan, signature
+from dependencies import Call, audit, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from review import ANNEX, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, WEB_SCOPE, agreement, web_replacement
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
+from source import (ASSIGNMENT, BINDINGS, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
                     TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
 from translate import destination, emit, explain, generate, translate, verify
@@ -55,11 +55,11 @@ EARLIER_BRANCH = SNAPSHOT.replace(
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 40)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 46)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -96,8 +96,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (43, 262))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (40, 240, 7))
+        self.assertEqual((full["blocks"], full["steps"]), (49, 296))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (46, 274, 7))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -219,6 +219,39 @@ class Import(unittest.TestCase):
         self.assertIn(before, SNAPSHOT)
         old = read_algorithms(SNAPSHOT.replace(before, earlier))
         self.assertEqual(generate(old, ())[REFERENCES], REFERENCES.read_text())
+
+    def test_identifier_lookup_checks_the_receiver_scope_and_effects(self):
+        renamed = SNAPSHOT.replace("_envRec_", "_record_").replace("_N_", "_identifier_")
+        renamed = renamed.replace("_bindingObject_", "_owner_").replace("_exists_", "_present_")
+        self.assertEqual(generate(read_algorithms(renamed), ())[BINDINGS], BINDINGS.read_text())
+        for before, after in [
+                ("Object Environment Record _envRec_</dd>", "Global Environment Record _envRec_</dd>"),
+                ("Object Environment Record _envRec_</dd>", "Object Environment Record _N_</dd>"),
+                ("_envRec_.[[BindingObject]]", "_N_.[[BindingObject]]"),
+                ("? HasProperty(_bindingObject_", "! HasProperty(_bindingObject_"),
+                ("? Get(_unscopables_, _N_)", "? Get(_foundBinding_, _N_)"),
+                ("%Symbol.unscopables%", "%Symbol.iterator%"),
+                ("_unscopables_ is an Object", "_unscopables_ is *true*"),
+                ("_bindingObject_, _N_, _V_, _S_", "_bindingObject_, _N_, _S_, _V_"),
+                ("GetIdentifierReference(_outer_", "GetIdentifierReference(_env_"),
+                ("_env_.HasBinding(_name_)", "_env_.HasBinding(_strict_)")]:
+            with self.subTest(change=after):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_concrete_methods_cannot_match_by_name_alone(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "HasBinding")
+        receiver = {"Param": {"name": "envRec", "ty": "an Object Environment Record", "kind": {"Normal": {}}}}
+        head = {"ConcreteMethodHead": {"concMethodName": "HasBinding", "receiver": receiver,
+                                     "params": [{"Param": {"name": "N", "ty": "a String", "kind": {"Normal": {}}}}],
+                                     "retTy": "either a normal completion containing a Boolean or a throw completion"}}
+        self.assertEqual(signature(head, rule.receiver), rule.header)
+        self.assertEqual(operation_name(head), "ObjectEnvironmentRecord.HasBinding")
+        receiver["Param"]["ty"] = "a Global Environment Record"
+        self.assertEqual(operation_name(head), "GlobalEnvironmentRecord.HasBinding")
+        with self.assertRaisesRegex(ValueError, "receiver"):
+            signature(head, rule.receiver)
 
     def test_descriptor_refinement_requires_the_right_evidence_and_effects(self):
         for before, after in [
@@ -567,7 +600,7 @@ class Check(unittest.TestCase):
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
         for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
-                     ORDINARY.name, REFERENCES.name]:
+                     ORDINARY.name, REFERENCES.name, BINDINGS.name]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -615,6 +648,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Ordinary_set_with_own_descriptor", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_strict_assignment_must_notice_a_disappearing_binding(self):
+        for file in DIRECTORY.glob("*.hthr"):
+            shutil.copy(file, self.directory)
+        before = "If _stillExists_ is *false* and _S_ is *true*"
+        after = "If _stillExists_ is *true* and _S_ is *true*"
+        bad = generate(read_algorithms(SNAPSHOT.replace(before, after)), ())[BINDINGS]
+        self.assertIn("if found && strict", bad)
+        (self.directory / BINDINGS.name).write_text(bad)
+        parsed = self.check(BINDINGS.name)
+        self.assertEqual(parsed.returncode, 0, parsed.stdout)
+        proof = self.check("binding_laws.hthr")
+        self.assertNotEqual(proof.returncode, 0)
+        self.assertIn("`Refl()` proves an equality only", proof.stdout)
+        self.assertIn("ReferenceError", proof.stdout)
 
     def test_the_type_guard_must_discharge_the_generated_proof(self):
         changed = SNAPSHOT.replace("_x_ is a Number and _y_ is a Number",

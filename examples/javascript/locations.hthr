@@ -24,7 +24,7 @@ fn ObjectHeap::properties<X>(
     call: Accessor<X>,
     allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>),
 ) → PropertyOps<ObjectHeap<X>> {
-    PropertyOps::mk(ObjectHeap::get(call), ObjectHeap::set(call), allocate)
+    PropertyOps::mk(ObjectHeap::has(call), ObjectHeap::get(call), ObjectHeap::set(call), allocate)
 }
 
 fn Target::left<S>(record: Eval<S, RefRecord<S, PropertyName<S>>>) → LeftHand<S, Target<S, PropertyName<S>>> {

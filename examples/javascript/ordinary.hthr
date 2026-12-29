@@ -2,6 +2,26 @@
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::descriptors;
 
+// ECMA-262 #sec-ordinaryhasproperty
+fn Ordinary::has<S>(
+    vm: Ordinary<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    prototype: Eval<S, Option<InternalMethods<S>>>,
+) → Eval<S, Bool> {
+    let own <- vm.own(obj, key);
+    match own {
+        None => {
+            let parent <- prototype;
+            match parent {
+                None => Eval::pure(false),
+                Some(p) => p.has(key),
+            }
+        },
+        Some(_) => Eval::pure(true),
+    }
+}
+
 // ECMA-262 #sec-createdataproperty
 fn Ordinary::create_data_property<S>(vm: Ordinary<S>, obj: ℕ, key: PropertyKey, value: Value) → Eval<S, Bool> {
     let change := NewData(value, true, true, true);

@@ -400,6 +400,136 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-hasproperty" type="abstract operation">
+      <h1>
+        HasProperty (
+          _O_: an Object,
+          _P_: a property key,
+        ): either a normal completion containing a Boolean or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to determine whether an object has a property with the specified property key. The property may be either own or inherited.</dd>
+      </dl>
+      <emu-alg>
+        1. Return ? <emu-meta effects="user-code">_O_.[[HasProperty]](_P_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+        <emu-clause id="sec-object-environment-records-hasbinding-n" type="concrete method">
+          <h1>
+            HasBinding (
+              _N_: a String,
+            ): either a normal completion containing a Boolean or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>an Object Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It determines if its associated binding object has a property whose name is _N_.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _bindingObject_ be _envRec_.[[BindingObject]].
+            1. Let _foundBinding_ be ? HasProperty(_bindingObject_, _N_).
+            1. If _foundBinding_ is *false*, return *false*.
+            1. If _envRec_.[[IsWithEnvironment]] is *false*, return *true*.
+            1. Let _unscopables_ be ? Get(_bindingObject_, %Symbol.unscopables%).
+            1. If _unscopables_ is an Object, then
+              1. Let _blocked_ be ToBoolean(? Get(_unscopables_, _N_)).
+              1. If _blocked_ is *true*, return *false*.
+            1. Return *true*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-object-environment-records-setmutablebinding-n-v-s" type="concrete method">
+          <h1>
+            SetMutableBinding (
+              _N_: a String,
+              _V_: an ECMAScript language value,
+              _S_: a Boolean,
+            ): either a normal completion containing ~unused~ or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>an Object Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It attempts to set the value of the Environment Record's associated binding object's property whose name is _N_ to the value _V_. A property named _N_ normally already exists but if it does not or is not currently writable, error handling is determined by _S_.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _bindingObject_ be _envRec_.[[BindingObject]].
+            1. Let _stillExists_ be ? HasProperty(_bindingObject_, _N_).
+            1. If _stillExists_ is *false* and _S_ is *true*, throw a *ReferenceError* exception.
+            1. Perform ? Set(_bindingObject_, _N_, _V_, _S_).
+            1. Return ~unused~.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-object-environment-records-getbindingvalue-n-s" type="concrete method">
+          <h1>
+            GetBindingValue (
+              _N_: a String,
+              _S_: a Boolean,
+            ): either a normal completion containing an ECMAScript language value or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>an Object Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It returns the value of its associated binding object's property whose name is _N_. The property should already exist but if it does not the result depends upon _S_.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _bindingObject_ be _envRec_.[[BindingObject]].
+            1. Let _value_ be ? HasProperty(_bindingObject_, _N_).
+            1. If _value_ is *false*, then
+              1. If _S_ is *false*, return *undefined*.
+              1. Throw a *ReferenceError* exception.
+            1. Return ? Get(_bindingObject_, _N_).
+          </emu-alg>
+        </emu-clause>
+
+      <emu-clause id="sec-getidentifierreference" type="abstract operation">
+        <h1>
+          GetIdentifierReference (
+            _env_: an Environment Record or *null*,
+            _name_: a String,
+            _strict_: a Boolean,
+          ): either a normal completion containing a Reference Record or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _env_ is *null*, then
+            1. Return the Reference Record { [[Base]]: ~unresolvable~, [[ReferencedName]]: _name_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
+          1. Let _exists_ be ? <emu-meta effects="user-code">_env_.HasBinding(_name_)</emu-meta>.
+          1. If _exists_ is *true*, then
+            1. Return the Reference Record { [[Base]]: _env_, [[ReferencedName]]: _name_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
+          1. Let _outer_ be _env_.[[OuterEnv]].
+          1. Return ? GetIdentifierReference(_outer_, _name_, _strict_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-ordinaryhasproperty" type="abstract operation">
+        <h1>
+          OrdinaryHasProperty (
+            _O_: an Object,
+            _P_: a property key,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _hasOwn_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>.
+          1. If _hasOwn_ is not *undefined*, return *true*.
+          1. Let _parent_ be ? <emu-meta effects="user-code">_O_.[[GetPrototypeOf]]()</emu-meta>.
+          1. If _parent_ is not *null*, then
+            1. Return ? <emu-meta effects="user-code">_parent_.[[HasProperty]](_P_)</emu-meta>.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-ordinaryget" type="abstract operation">
         <h1>
           OrdinaryGet (

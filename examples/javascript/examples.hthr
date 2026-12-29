@@ -1,6 +1,7 @@
 // Observable examples and a client of the general rewrite laws.
 import self::simplify;
 import self::assignment_observations;
+import self::binding_laws;
 import self::store_examples;
 
 inductive Event {

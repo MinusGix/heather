@@ -299,6 +299,11 @@ def reference(rule):
     reader = Reader(rule)
     if rule.name in (COMPUTED, NAMED):
         code = member(reader, rule.name == COMPUTED)
+    elif rule.name == "HasProperty":
+        reader.method(reader.names["_O_"], "[[HasProperty]]", [reader.names["_P_"]], 0)
+        code = """fn PropertyOps::has_property<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey) → Eval<S, Bool> {
+    ops.has(obj, key)
+}"""
     elif rule.name in ("Get", "Set"):
         code = get_or_set(reader, rule.name == "Set")
     elif rule.name in ("GetValue", "PutValue"):

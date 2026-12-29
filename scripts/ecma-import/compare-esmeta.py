@@ -14,8 +14,8 @@ from dependencies import audit, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from references import ENV_LINK
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION, ROOT, TARGET,
-                    parse, pinned_snapshot, read_algorithms)
+from source import (ASSIGNMENT, BINDING_HEADERS, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION,
+                    ROOT, TARGET, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from translate import generate, verify
 from value_steps import value_steps
@@ -62,8 +62,8 @@ def compare(directory, roots):
                 reader = assignment_witness if algorithm.clause == ASSIGNMENT else witness
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
-                require(signature(parsed["head"]) == algorithm.header, "signature mismatch")
-                if algorithm.clause in REFERENCE_HEADERS:
+                require(signature(parsed["head"], algorithm.receiver) == algorithm.header, "signature mismatch")
+                if algorithm.clause in REFERENCE_HEADERS or algorithm.clause in BINDING_HEADERS:
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
                                      for s in algorithm.steps)
                     actual = reference_steps(parsed["body"])
@@ -103,7 +103,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="ESMeta logs/extract directory")
     parser.add_argument("--plan", metavar="NAME", action="append", default=[],
-                        help="trace dependencies of an abstract operation or numeric method")
+                        help="trace an operation or method, e.g. ObjectEnvironmentRecord.HasBinding")
     try:
         args = parser.parse_args()
         compare(args.directory, args.plan)

@@ -32,8 +32,14 @@ fn Property::rename<N, M>(ref: Property<N>, name: M) → Property<M> {
 // available on that particular environment or name. The global object
 // is retrieved from the state only on a sloppy, unresolvable write.
 struct EnvironmentMethods<S> {
+    has_binding: JSString → Eval<S, Bool>,
     get_binding_value: JSString → Bool → Eval<S, Value>,
     set_mutable_binding: JSString → Value → Bool → Eval<S, Unit>,
+}
+
+struct ObjectEnvironment {
+    binding_object: ℕ,
+    is_with: Bool,
 }
 
 struct PrivateMethods<S> {
@@ -73,6 +79,7 @@ inductive Allocation {
 }
 
 struct PropertyOps<S> {
+    has: ℕ → PropertyKey → Eval<S, Bool>,
     get: ℕ → PropertyKey → Value → Eval<S, Value>,
     set: ℕ → PropertyKey → Value → Value → Eval<S, Bool>,
     allocate: Allocation → S → (ℕ × S),

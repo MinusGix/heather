@@ -1,0 +1,85 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::algorithms;
+
+// ECMA-262 #sec-object-environment-records-hasbinding-n
+fn ObjectEnvironment::has_binding<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    host: Host,
+    unscopables: ℕ,
+    name: JSString,
+) → Eval<S, Bool> {
+    let obj := env.binding_object;
+    let found <- ops.has_property(obj, StringKey(name));
+    if ! found {
+        return Eval::pure(false);
+    }
+    if ! env.is_with {
+        return Eval::pure(true);
+    }
+    let hidden <- ops.get_object(obj, SymbolKey(unscopables));
+    match hidden {
+        Object(id) => {
+            let blocked <- ops.get_object(id, StringKey(name)).map(host.to_boolean);
+            if blocked {
+                return Eval::pure(false);
+            }
+            Eval::pure(true)
+        },
+        _ => Eval::pure(true),
+    }
+}
+
+// ECMA-262 #sec-object-environment-records-getbindingvalue-n-s
+fn ObjectEnvironment::get_binding_value<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    name: JSString,
+    strict: Bool,
+) → Eval<S, Value> {
+    let obj := env.binding_object;
+    let found <- ops.has_property(obj, StringKey(name));
+    if ! found {
+        if ! strict {
+            return Eval::pure(Undefined);
+        }
+        ops.error(ReferenceError)
+    } else {
+        ops.get_object(obj, StringKey(name))
+    }
+}
+
+// ECMA-262 #sec-object-environment-records-setmutablebinding-n-v-s
+fn ObjectEnvironment::set_mutable_binding<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    name: JSString,
+    v: Value,
+    strict: Bool,
+) → Eval<S, Unit> {
+    let obj := env.binding_object;
+    let found <- ops.has_property(obj, StringKey(name));
+    if ! found && strict {
+        ops.error(ReferenceError)
+    } else {
+        <- ops.set_object(obj, StringKey(name), v, strict);
+        Eval::pure(())
+    }
+}
+
+// ECMA-262 #sec-getidentifierreference
+fn RefRecord::identifier<S>(
+    chain: List<EnvironmentMethods<S>>,
+    name: JSString,
+    strict: Bool,
+    global: S → ℕ,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    match chain {
+        [] => Eval::pure(Unresolvable(global, name, strict)),
+        [env, .._] with (outer) => {
+            let found <- env.has_binding(name);
+            if found { Eval::pure(Binding(env, name, strict)) } else { outer }
+        },
+    }
+}

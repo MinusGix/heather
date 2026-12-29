@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import ASSIGNMENT, OBJECT_HEADERS
+from source import ASSIGNMENT, BINDING_HEADERS, OBJECT_HEADERS
 from structured import require, unwrap
 
 
@@ -68,10 +68,15 @@ def operation_name(head):
     if "NumericMethodHead" in head:
         method = unwrap(head, "NumericMethodHead")
         return method["baseTy"].removeprefix("a ") + "::" + method["name"]
+    if "ConcreteMethodHead" in head:
+        method = unwrap(head, "ConcreteMethodHead")
+        receiver = unwrap(method["receiver"], "Param")["ty"]
+        record = receiver.removeprefix("a ").removeprefix("an ").replace(" ", "")
+        return record + "." + method["concMethodName"]
     return None
 
 
-def signature(head):
+def signature(head, receiver=""):
     """Rebuild a selected algorithm's header from its formal parameters."""
     kind, = head
     op = head[kind]
@@ -83,10 +88,18 @@ def signature(head):
         require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
                 "unexpected explicit type in built-in")
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
-    name = operation_name(head)
+    if receiver or kind == "ConcreteMethodHead":
+        require(kind == "ConcreteMethodHead", "expected a concrete method")
+        require(bool(receiver), "missing receiver")
+        require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
+                                                    "ty": "an Object Environment Record"}, "unexpected receiver")
+        name = op["concMethodName"]
+    else:
+        name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
-        if ("sec-" + name.lower() in OBJECT_HEADERS or name in ("Get", "Set")) and p["ty"] == "a Symbol or a String":
+        object_rule = "sec-" + name.lower() in OBJECT_HEADERS or name in ("Get", "Set", "HasProperty")
+        if object_rule and p["ty"] == "a Symbol or a String":
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
@@ -108,8 +121,11 @@ def audit(algorithm, calls, arities):
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
         if algorithm.name == "=":
             syntax.update({"AssignmentTargetType", "?DestructuringAssignmentEvaluation"})
-    if algorithm.name in ("Get", "Set", "GetValue", "PutValue"):
+    if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference"):
         syntax.add("InvokeMethodExpression")
+    if algorithm.clause in BINDING_HEADERS:
+        for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
+            extra[name] = ("?", arities[name])
     if algorithm.name in ("GetValue", "PutValue"):
         extra.update({"ToObject": ("?", 1), "ToPropertyKey": ("?", 1)})
         if algorithm.name == "GetValue":
@@ -146,7 +162,7 @@ def audit(algorithm, calls, arities):
 
 def plan(root, operations, modeled):
     """Breadth first, one line per reachable name, including recursive callers once."""
-    require(root in operations, f"no abstract operation or numeric method named {root!r}")
+    require(root in operations, f"no abstract operation or method named {root!r}")
     pending = deque([root])
     seen = set()
     reuse = set()

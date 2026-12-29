@@ -30,8 +30,10 @@ inductive DataChange {
     ValueOnly(value: Value),
 }
 
-// A parent delegates both operations with the original receiver.
+// Prototype lookup delegates to the parent's methods. Reads and writes
+// keep the original receiver throughout the chain.
 struct InternalMethods<S> {
+    has: PropertyKey → Eval<S, Bool>,
     get: PropertyKey → Value → Eval<S, Value>,
     set: PropertyKey → Value → Value → Eval<S, Bool>,
 }

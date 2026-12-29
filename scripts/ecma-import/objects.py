@@ -36,6 +36,7 @@ OPTION = {"optional descriptor": ("*undefined*", "descriptor", "desc"),
           "optional function": ("*undefined*", "function", "f")}
 NAMES = {"optional descriptor": "own", "optional parent": "parent", "change": "change"}
 SIGNATURES = {
+    "OrdinaryHasProperty": ("has", ["obj: ℕ", "key: PropertyKey"]),
     "CreateDataProperty": ("create_data_property", ["obj: ℕ", "key: PropertyKey", "value: Value"]),
     "OrdinaryGet": ("get", ["obj: ℕ", "key: PropertyKey", "receiver: Value"]),
     "OrdinarySetWithOwnDescriptor": ("set_with_own_descriptor",
@@ -99,6 +100,8 @@ def expr(scope, text):
         if method == "GetOwnProperty" and len(args) == 1:
             obj = arg(target, "object")
             return Term("optional descriptor", f"vm.own({obj}, {key})", True, (obj, key))
+        if method == "HasProperty" and len(args) == 1:
+            return Term("bool", f"{arg(target, 'parent')}.has({key})", True)
         if method == "DefineOwnProperty" and len(args) == 2:
             obj, change = arg(target, "object"), arg(args[1], "change")
             return Term("bool", f"vm.define({obj}, {key}, {change})", True)
@@ -175,7 +178,8 @@ def decision(step, rest, scope, result, join):
             binder = "current"
         no = branch(missing, name, absent)
         yes = branch(present, name, Term(kind, binder))
-        return match_term(subject.code, ("None", no), (f"Some({binder})", yes))
+        used = binder if re.search(rf"\b{binder}\b", yes) else "_"
+        return match_term(subject.code, ("None", no), (f"Some({used})", yes))
     if m := re.fullmatch(r"Is(Data|Accessor)Descriptor\((_\w+_)\) is \*(true|false)\*", text):
         subject = resolve(scope, m[2]).as_type("descriptor")
         positive = (m[1] == "Data") == (m[3] == "true")
