@@ -40,19 +40,17 @@ namespace NumericText {
 
     fn parse(text: JSString) → Option<Phase × Prefix> { scan(text.value, Q0, start) }
 
-    fn for_integer(q: Phase) → Bool {
+    fn accepts(integer: Bool, q: Phase) → Bool {
         match finish(q) {
+            Incomplete => false,
             EitherGoal => true,
-            _ => false,
+            NumberGoal => ! integer,
         }
     }
 
-    fn for_number(q: Phase) → Bool {
-        match finish(q) {
-            Incomplete => false,
-            _ => true,
-        }
-    }
+    fn for_integer(q: Phase) → Bool { accepts(true, q) }
+
+    fn for_number(q: Phase) → Bool { accepts(false, q) }
 
     fn pick(text: JSString, goal: Phase → Bool) → Option<Prefix> {
         match parse(text) {
@@ -97,7 +95,7 @@ namespace NumericText {
 
     theorem accepted(q: Phase, yes: for_integer(q) = true): live(q) = true ∧ for_number(q) = true {
         match q {
-            _ => by ground(live, for_integer, for_number, finish),
+            _ => by ground(live, for_integer, for_number, accepts, finish),
         }
     }
 

@@ -56,6 +56,8 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 [Numeric strings](../docs/library/javascript-numbers.md) use 25 productions checked against ESMeta and Unicode 17 space separators. A 24-state scanner proves every successful integer parse is a Number parse with the same exact digits and scale zero. The generator exposed a dependent early-return bug. The elaborator now checks direct exits against the branch type. See the regression in [leave.hthr](../crates/k1-cli/tests/leave.hthr).
 
+[One-unit classification](../docs/library/javascript-numbers.md#what-can-we-check-against-an-engine) holds for both grammars. All six engines gave the same 35 successes and values among 65,536 inputs. They also agreed on Number acceptance and BigInt value in 310 cases covering every scanner transition. Both Rust kernels and Lean accepted all 6,225 entries including 310 separate parse records.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

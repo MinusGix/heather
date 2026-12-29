@@ -1,0 +1,17 @@
+// Observable results of StringNumericLiteral recognition and StringIntegerLiteral MV.
+import self::numeric_laws;
+
+namespace NumericProbe {
+    struct Observation {
+        number: Bool,
+        integer: Option<ℤ>,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn observe(s: JSString) → Observation {
+        let number := NumericText::pick(s, NumericText::for_number);
+        let integer := NumericText::pick(s, NumericText::for_integer);
+        Observation::mk(number.is_some(), integer.map(NumericText::mv))
+    }
+}

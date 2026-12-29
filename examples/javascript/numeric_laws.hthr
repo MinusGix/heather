@@ -1,0 +1,77 @@
+// Reading one UTF-16 code unit.
+import self::numeric_text;
+
+namespace NumericText {
+    theorem scale_zero(p: Prefix, ok: whole(p) = true): scale(p) = OfNat(0) ∧ p.infinite = false {
+        rw(whole) in ok;
+        have exp: p.exponent = 0 := by ground;
+        have frac: p.fraction = 0 := by ground;
+        rw(scale, exp, frac);
+        match p.down {
+            _ => And::mk(Refl(), by ground),
+        }
+    }
+
+    fn singleton(c: ℕ) → Option<Prefix> {
+        if 55296 <= c && c <= 57343 {
+            return None;
+        }
+        if 48 <= c && c <= 57 {
+            return Some(update(start, WholeDigit(c - 48)));
+        }
+        if white(c) {
+            return Some(start);
+        }
+        None
+    }
+
+    theorem digit_test(c: ℕ, nz: Nat::eq_bool(c, 48) = false): (48 <= c && c <= 57) = (49 <= c && c <= 57) {
+        have different := ne_of_same(c, 48, nz);
+        match h: Nat::le_bool(48, c) {
+            true => {
+                have low := le_of_leb(48, c, h);
+                have higher: 49 <= c := by omega;
+                have next: Nat::le_bool(49, c) = true := leb_true(49, c, higher);
+                rw(next);
+                Refl()
+            },
+            false => {
+                have low := not_le_of_leb(48, c, h);
+                have next := leb_false(49, c, by omega);
+                rw(next);
+                Refl()
+            },
+        }
+    }
+
+    theorem single(c: CodeUnit, integer: Bool): pick(JSString::units([c]), accepts(integer)) = singleton(c.value) {
+        rw(pick, parse, JSString::units, scan, step, singleton);
+        match 55296 <= c.value && c.value <= 57343 {
+            true => Refl(),
+            false => match h: Nat::eq_bool(c.value, 43) {
+                true => { rw(same_sound(c.value, 43, h)); Refl() },
+                false => match h: Nat::eq_bool(c.value, 45) {
+                    true => { rw(same_sound(c.value, 45, h)); Refl() },
+                    false => match h: Nat::eq_bool(c.value, 46) {
+                        true => { rw(same_sound(c.value, 46, h)); Refl() },
+                        false => match h: Nat::eq_bool(c.value, 48) {
+                            true => { rw(same_sound(c.value, 48, h)); Refl() },
+                            false => {
+                                rw(digit_test(c.value, h));
+                                match 49 <= c.value && c.value <= 57 {
+                                    true => Refl(),
+                                    false => match h: Nat::eq_bool(c.value, 73) {
+                                        true => { rw(same_sound(c.value, 73, h)); Refl() },
+                                        false => match white(c.value) {
+                                            _ => Refl(),
+                                        },
+                                    },
+                                }
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+}

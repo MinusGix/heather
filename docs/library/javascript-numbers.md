@@ -84,3 +84,44 @@ The automaton compiler, its interpretation of grammar notation and
 its mapping from productions to actions are outside the proof. The
 independent grammar comparison and tests which deliberately change
 individual transitions exercise that boundary.
+
+## What can we check against an engine?
+
+[`NumericText::single`](../../examples/javascript/numeric_laws.hthr)
+gives both parsers' results for an arbitrary one-unit string. Each
+ASCII decimal digit supplies its digit. The 25 whitespace characters
+supply the initial empty record. Every other code unit fails, including
+any surrogate. `scale_zero` supplies the mathematical scale of a
+whole record even when its sign is negative.
+
+```sh
+scripts/ecma-import/compare-numeric.py --engine node --replay
+```
+
+Use more `--engine` flags to include another shell or pass
+`--chromium` and `--firefox` paths after the
+[browser setup](javascript-web.md). The comparison has three parts.
+
+* [The script](../../scripts/ecma-import/numeric-cases.js) runs both
+  conversions on **every** single UTF-16 code unit. It distinguishes
+  negative zero, NaN and BigInt syntax errors. The runner checks the
+  entire ordered list of successes, with both values. This sweep is
+  external. The universal proof is about the Heather parsers.
+* [The generator](../../scripts/ecma-import/numeric_probes.py) finds
+  shortest paths from the start and back from accepting states. This
+  gives a successful path for each of 193 labelled transitions. It adds
+  incomplete prefixes, illegal suffixes, every space around a signed
+  digit, surrogate pairs, lone surrogates and malformed numbers.
+  A separate regular expression proposes the full Number parse record,
+  down to the order of the digits and the sign of a zero exponent.
+  Heather checks each proposal in `target/ecma/numeric_records.hthr`.
+* [The observation](../../examples/javascript/numeric_observations.hthr)
+  in `target/ecma/numeric.hthr` checks Number **acceptance** and the
+  **exact integer** or failure for BigInt. For these inputs Number
+  acceptance is observable as a non-NaN result. This comparison does
+  not test binary64 rounding.
+
+QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox
+153 each returned the same 35 values for both one-unit conversions
+and agreed with all 310 targeted observations. The observations
+include short inputs shared with the sweep.

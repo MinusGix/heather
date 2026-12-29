@@ -58,7 +58,7 @@ namespace JSNumber {
 fn CodeUnit → Sort { Word(16) }
 
 namespace CodeUnit {
-    fn literal(n: ℕ, valid: ∥n < 2 ^ 16∥ := by omega) → CodeUnit { Restricted::mk(n, valid) }
+    fn literal(n: ℕ, valid: ∥n < 2 ^ 16∥ := by decide) → CodeUnit { Restricted::mk(n, valid) }
 
     fn of_bits(bits: u16) → CodeUnit { Restricted::mk(bits.to_nat(), bits.to_nat_lt_pow) }
 

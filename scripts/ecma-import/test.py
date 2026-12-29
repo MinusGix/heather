@@ -14,6 +14,7 @@ import key_probes
 import nonextensible
 import numeric_automaton
 import numeric_grammar
+import numeric_probes
 import private_probes
 import probe_results
 import scope_probes
@@ -1258,6 +1259,49 @@ class NumericGrammarTests(unittest.TestCase):
         row[ord("0")] = row[ord("0")][0], numeric_automaton.Move("WholeDigit", 1)
         with self.assertRaisesRegex(ValueError, "different digit actions"):
             numeric_automaton.check_quotient(states, smaller)
+
+    def test_numeric_accepting_paths_cover_every_transition(self):
+        states, spaces = numeric_grammar.compile_grammar(self.data)
+        rows = numeric_automaton.minimize(states)
+        missing = {(i, c) for i, (_, row) in enumerate(rows) for c in row}
+        self.assertEqual(len(missing), 193)
+        for text in numeric_probes.witnesses(rows):
+            i = 0
+            path = []
+            for ch in text:
+                c = numeric_automaton.SPACE if ord(ch) in spaces else ord(ch)
+                if c not in rows[i][1]:
+                    break
+                path.append((i, c))
+                i = rows[i][1][c][0]
+            else:
+                if rows[i][0] != "Incomplete":
+                    missing.difference_update(path)
+        self.assertFalse(missing)
+        with self.assertRaisesRegex(ValueError, "outside every accepting path"):
+            list(numeric_probes.witnesses([*rows, ("Incomplete", {})]))
+
+    def test_exact_one_unit_values_and_bad_observations(self):
+        spaces, cases = numeric_probes.corpus()
+        self.assertEqual(len(cases), len(set(cases)))
+        expected = sorted([[i, "0", "0"] for i in spaces] + [[48 + i, str(i), str(i)] for i in range(10)])
+        for altered in (expected[:-1], expected + [[0x85, "0", "0"]], [[9, "-0", "0"], *expected[1:]]):
+            with self.assertRaisesRegex(ValueError, "wrong one-unit"):
+                numeric_probes.check_sweep("example", altered, spaces)
+        for bad in (None, [None], [0, "0"], ["NaN", None], ["-0", "-0"], ["0", "01"], ["1", True]):
+            with self.assertRaises(ValueError):
+                numeric_probes.observation(bad)
+
+    def test_wrong_sign_digit_or_acceptance_does_not_replay(self):
+        spaces = numeric_grammar.spaces(self.data)
+        right, wrong = [], []
+        for s, actual in [("-010", ["-10", "10"]), ("0xFa", ["250", "249"]),
+                          ("1e0", ["1", "1"]), ("-.5", [None, None]), ("1\ud800", ["1", None])]:
+            case = numeric_probes.Case(s)
+            right.append((case, numeric_probes.predict(s, spaces)[1]))
+            wrong.append((case, numeric_probes.observation(actual)))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(numeric_probes.NUMERIC, right + wrong, Path(tmp)), set(wrong))
 
     def test_no_separator_reenable_or_forgotten_grammar_argument(self):
         for replacement in ("[+Sep]", "[?Sep]", ""):
