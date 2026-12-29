@@ -441,6 +441,39 @@ an ordinary right operand, including one that changes the state or
 throws. `Probe::nested_assignment` uses it. The theorem leaves the target
 and the syntax-dependent named evaluation intact.
 
+### When can we expand a logical assignment?
+
+Consider `x ??= rhs()` and `x ?? (x = rhs())`. If the read throws,
+[`expand_throw`](../../examples/javascript/expansion.hthr) proves that
+both expressions propagate the same exception and effects. If the value
+is kept, neither spelling writes. The interesting case is a successful
+read that selects the right operand.
+
+`PropertyOps::expand_iff` gives a necessary and sufficient condition for
+agreement on **every** right operand. It applies to `&&=` and `||=` too,
+including named evaluation of an anonymous definition. The target is a
+single reference expression for which ordinary simple assignment applies.
+
+1. Evaluating the target again after the read must succeed and leave
+   that state unchanged.
+2. For every value and possible state after the right operand, putting
+   that value through the second target must agree with putting it
+   through the saved reference. Equality compares both completion and
+   state. Different references may agree on every write.
+
+The necessity proof uses two throwing right operands to rule out an
+exception during the second lookup. A throw also exposes any change of
+state before the right operand. Finally, `write_probe` supplies a chosen
+value and state, then recovers the entire `PutValue` result from the
+assignment completion. This last argument quantifies over denotations
+of operands, including ones that can set the whole state. It does not
+assume that a JavaScript source program can construct every such operand.
+
+A stable lookup that returns the saved target with its resolved key
+suffices by `expand_stable`. The [counterexample with two scopes](javascript-assignments.md#which-binding-receives-the-write)
+uses plain objects. Both expressions return the same symbol, yet one
+changes the inner object and the other changes the outer one.
+
 ### Following a computed key
 
 Try `--show GetValue` followed by `--show PutValue`. Both have a step
@@ -672,8 +705,8 @@ are several methods with this name in the standard. Both readers check
 the receiver type and bind its name independently of the parameters.
 The proof starts with the result of name resolution and the state reached
 by the right operand. We supply the chain explicitly. The [shell
-comparisons](javascript-assignments.md) include the corresponding Test262
-scripts.
+comparisons](javascript-assignments.md#which-binding-receives-the-write)
+include traces of these decisions and the corresponding Test262 scripts.
 
 ### What survives deletion?
 

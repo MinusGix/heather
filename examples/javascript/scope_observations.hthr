@@ -1,0 +1,465 @@
+// Two nested object environments. The body is a function created
+// inside both with statements, so it can have its own strictness.
+// Objects 0, 1 and 2 are the outer object, inner object and mask.
+import self::expansion;
+import self::delete_laws;
+
+namespace ScopeProbe {
+    inductive ReadMode {
+        Load,
+        Logical(op: ShortCircuit),
+        Expanded(op: ShortCircuit),
+    }
+
+    inductive Operation {
+        Read(mode: ReadMode),
+        Write,
+        Erase,
+    }
+
+    inductive Scene {
+        Stable,
+        Hidden,
+        Missing,
+        PrimitiveMask,
+        EraseAtTable,
+        EraseAtMarker,
+        HideNext,
+        RevealNext,
+        HideRight,
+        RevealRight,
+        EraseRight,
+        AddRight,
+        FreezeRight,
+        ClosedRight,
+        Locked,
+        FailTable,
+        FailMarker,
+        FailRight,
+    }
+
+    inductive Event {
+        Has,
+        Table(receiver: Value),
+        Marker(receiver: Value),
+        Get(receiver: Value),
+        Right,
+        Set(receiver, argument: Value),
+        Delete,
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        hidden: Bool,
+        events: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn Heap → Sort { ObjectHeap<State> }
+
+    fn label → JSString { JSString::units([CodeUnit::literal(120)]) }
+
+    theorem label_x: label = JSString::ascii("x") { Refl() }
+
+    fn x → PropertyKey { StringKey(label) }
+
+    fn data(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    fn initial(scene: Scene, old: Value) → Heap {
+        let hidden := match scene {
+            Hidden => true,
+            RevealNext => true,
+            RevealRight => true,
+            _ => false,
+        };
+        let inner := match scene {
+            Missing => None,
+            AddRight => None,
+            Locked => Some(DataProperty(old, true, true, false)),
+            _ => Some(data(old)),
+        };
+        let own := λ (obj: ℕ, key: PropertyKey) => if obj == 0 && key == x {
+            Some(data(old))
+        } else if obj == 1 && key == x {
+            inner
+        } else if obj == 1 && key == SymbolKey(0) {
+            Some(AccessorProperty(Some(3), None, false, true))
+        } else if obj == 2 && key == x {
+            Some(AccessorProperty(Some(4), None, false, true))
+        } else {
+            None
+        };
+        ObjectHeap::mk(own, λ _ => true, Prototypes::empty, State::mk(hidden, [], []))
+    }
+
+    fn mark(heap: Heap, event: Event) → Heap {
+        let st := heap.extra;
+        heap with { extra = st with { events = st.events ++ [event] } }
+    }
+
+    fn hide(heap: Heap, hidden: Bool) → Heap {
+        heap with { extra = heap.extra with { hidden = hidden } }
+    }
+
+    fn allocate(kind: Allocation, heap: Heap) → ℕ × Heap {
+        let st := heap.extra;
+        (10 + st.errors.len(), heap with { extra = st with { errors = [kind, ..st.errors] } })
+    }
+
+    // The two getters are the only accessors. Deletion inside either
+    // callback edits a configurable own property on the raw inner object.
+    fn call(scene: Scene, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ heap => if id == 3 {
+            let t := mark(heap, Table(receiver));
+            match scene {
+                FailTable => (Err(Null), t),
+                PrimitiveMask => (Ok(Boolean(true)), t),
+                EraseAtTable => (Ok(Object(2)), t.remove(1, x)),
+                _ => (Ok(Object(2)), t),
+            }
+        } else {
+            let t := mark(heap, Marker(receiver));
+            let flag := Boolean(t.extra.hidden);
+            match scene {
+                FailMarker => (Err(Null), t),
+                EraseAtMarker => (Ok(flag), t.remove(1, x)),
+                HideNext => (Ok(flag), hide(t, true)),
+                RevealNext => (Ok(flag), hide(t, false)),
+                _ => (Ok(flag), t),
+            }
+        }
+    }
+
+    // In the instrumented cases a forwarding proxy records just the
+    // operations on x. Its target supplies the storage and descriptors.
+    fn trace<A>(proxy: Bool, obj: ℕ, key: PropertyKey, event: Event, action: Eval<Heap, A>) → Eval<Heap, A> {
+        if proxy && obj == 1 && key == x {
+            <- Eval::modify(λ heap => mark(heap, event));
+            action
+        } else {
+            action
+        }
+    }
+
+    fn properties(scene: Scene, proxy: Bool) → PropertyOps<Heap> {
+        let invoke := call(scene);
+        PropertyOps::mk(
+            λ i k => trace(proxy, i, k, Has, ObjectHeap::has(invoke, i, k)),
+            λ i k r => trace(proxy, i, k, Get(r), ObjectHeap::get(invoke, i, k, r)),
+            λ i k v r => trace(proxy, i, k, Set(r, v), ObjectHeap::set(invoke, i, k, v, r)),
+            allocate,
+        )
+    }
+
+    fn right(scene: Scene, old: Value) → RightHand<Heap> {
+        apply Expression;
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, Right);
+            let v := Direct(Symbol(1));
+            match scene {
+                FailRight => (Err(Null), t),
+                EraseRight => (Ok(v), t.remove(1, x)),
+                AddRight => (Ok(v), t.install(1, x, data(Boolean(false)))),
+                HideRight => (Ok(v), hide(t, true)),
+                RevealRight => (Ok(v), hide(t, false)),
+                FreezeRight => (Ok(v), t.install(1, x, DataProperty(old, false, true, true))),
+                ClosedRight => (Ok(v), t.remove(1, x) with { extensible = λ i => ! (i == 1) }),
+                _ => (Ok(v), t),
+            }
+        }
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+        inner: Option<OwnProperty>,
+        outer: Option<OwnProperty>,
+        hidden: Bool,
+        extensible: Bool,
+    }
+
+    generate decidable_eq(Observation);
+
+    struct Input {
+        scene: Scene,
+        old: Value,
+        strict: Bool,
+        proxy: Bool,
+    }
+
+    fn report(pair: Result<Value, Value> × Heap) → Observation {
+        let (answer, t) := pair;
+        Observation::mk(answer, t.extra.events, t.extra.errors, t.own(1, x), t.own(0, x), t.extra.hidden, t.extensible(1))
+    }
+}
+
+namespace ScopeProbe {
+    theorem erase_binding<S>(
+        ops: PropertyOps<S>, remove: Deletion<S>, target: Eval<S, DeleteTarget<S>>, env: EnvironmentMethods<S>,
+        name: JSString, s, t: S,
+        hit: target.run(s) = (Ok(ScopedName(env, name)), t),
+    ): ops.delete(remove, target).map(Boolean).run(s) = env.delete_binding(name).map(Boolean).run(t) {
+        rw(Eval::map, PropertyOps::delete, Eval::bind, hit);
+        Refl()
+    }
+
+    theorem write_binding<S>(
+        ops: PropertyOps<S>, left: LeftHand<S, Target<S, PropertyName<S>>>, right: RightHand<S>,
+        env: EnvironmentMethods<S>, name: JSString, strict: Bool, s, t: S,
+        hit: left.evaluate.run(s) = (Ok(Located(Binding(env, name, strict))), t),
+    ):
+        ops.simple_assign(Single(left, false), right).run(s) =
+        ops.assignments().write_right(Located(Binding(env, name, strict)), left.identifier, right).run(t)
+    {
+        rw(PropertyOps::simple_assign, Eval::bind, hit);
+        Refl()
+    }
+
+    theorem inside<S>(
+        first, second: EnvironmentMethods<S>, name: JSString, strict: Bool, global: S → ℕ, s, t: S,
+        yes: first.has_binding(name).run(s) = (Ok(true), t),
+    ):
+        Target::identifier([first, second], name, strict, global).evaluate.run(s) =
+        (Ok(Located(Binding(first, name, strict))), t)
+    {
+        have hit := RefRecord::here(first, [second], name, strict, global, s, t, yes);
+        rw(Target::identifier, Eval::map, Eval::bind, hit);
+        Refl()
+    }
+
+    theorem outside<S>(
+        first, second: EnvironmentMethods<S>, name: JSString, strict: Bool, global: S → ℕ, s, t: S,
+        no: first.has_binding(name).run(s) = (Ok(false), t),
+        yes: second.has_binding(name).run(t) = (Ok(true), t),
+    ):
+        Target::identifier([first, second], name, strict, global).evaluate.run(s) =
+        (Ok(Located(Binding(second, name, strict))), t)
+    {
+        have skip := RefRecord::outside(first, [second], name, strict, global, s, t, no);
+        have hit := RefRecord::here(second, [], name, strict, global, t, t, yes);
+        rw(Target::identifier, Eval::map, Eval::bind, skip, hit);
+        Refl()
+    }
+}
+
+namespace ScopeProbe::Input {
+    fn ops(c: Input) → PropertyOps<Heap> { properties(c.scene, c.proxy) }
+
+    fn remove(c: Input) → Deletion<Heap> {
+        λ i k => trace(c.proxy, i, k, Delete, ObjectHeap::delete(call(c.scene), i, k))
+    }
+
+    fn env(c: Input, obj: ℕ) → EnvironmentMethods<Heap> {
+        ObjectEnvironment::mk(obj, true).methods(c.ops(), c.remove(), Standard, 0)
+    }
+
+    fn chain(c: Input) → List<EnvironmentMethods<Heap>> { [c.env(1), c.env(0)] }
+
+    fn lhs(c: Input) → LeftHand<Heap, Target<Heap, PropertyName<Heap>>> {
+        Target::identifier(c.chain(), label, c.strict, λ _ => 5)
+    }
+
+    fn rhs(c: Input) → RightHand<Heap> { right(c.scene, c.old) }
+
+    fn action(c: Input, op: Operation) → Eval<Heap, Value> {
+        match op {
+            Read(Load) => c.ops().assignments().operand(c.lhs()).read(),
+            Write => c.ops().simple_assign(Single(c.lhs(), false), c.rhs()),
+            Read(Logical(logical)) => c.ops().assign(logical, Standard, c.lhs(), c.rhs()),
+            Read(Expanded(logical)) => c.ops().expand(logical, Standard, c.lhs(), c.rhs()),
+            Erase => c.ops().delete(c.remove(), DeleteTarget::identifier(c.chain(), label)).map(Boolean),
+        }
+    }
+
+    fn start(c: Input) → Heap { initial(c.scene, c.old) }
+
+    fn observe(c: Input, op: Operation) → Observation { report(c.action(op).run(c.start())) }
+
+    // Each proposed intermediate state is itself checked, including the
+    // whole store and both getter effects. No equality on closures is needed.
+    fn checkpoint(c: Input, hidden: Bool, events: List<Event>, errors: List<Allocation>) → Heap {
+        c.start() with { extra = State::mk(hidden, events, errors) }
+    }
+
+    theorem observed(
+        c: Input, op: Operation, a: Result<Value, Value>, t: Heap,
+        ran: c.action(op).run(c.start()) = (a, t),
+    ): c.observe(op) = report((a, t)) {
+        cong_fn(report, ran)
+    }
+
+    fn saved(c: Input, id: ℕ, v: Value) → ReadBack<Target<Heap, PropertyKey>> {
+        ReadBack::mk(v, Located(Binding(c.env(id), label, c.strict)))
+    }
+
+    fn fetched(c: Input, id: ℕ, a: Result<Value, Value>) → Result<ReadBack<Target<Heap, PropertyKey>>, Value> {
+        match a {
+            Err(e) => Err(e),
+            Ok(v) => Ok(c.saved(id, v)),
+        }
+    }
+
+    theorem picked(
+        c: Input, id: ℕ, t: Heap, a: Result<Value, Value>, u: Heap,
+        hit: c.lhs().evaluate.run(c.start()) = (Ok(Located(Binding(c.env(id), label, c.strict))), t),
+        read: c.env(id).get_binding_value(label, c.strict).run(t) = (a, u),
+    ): c.ops().assignments().fetch(c.lhs()).run(c.start()) = (c.fetched(id, a), u) {
+        rw(AssignmentOps::fetch, Eval::bind, hit);
+        have bind: c.ops().get_value(Located(Binding(c.env(id), label, c.strict))).run(t) =
+            (c.fetched(id, a), u) := {
+                rw(PropertyOps::get_value, Eval::bind, read);
+                match a {
+                    _ => Refl(),
+                }
+            };
+        bind
+    }
+
+    theorem inner(
+        c: Input, s, t: Heap,
+        first: c.env(1).has_binding(label).run(s) = (Ok(true), t),
+    ): c.lhs().evaluate.run(s) = (Ok(Located(Binding(c.env(1), label, c.strict))), t) {
+        inside(c.env(1), c.env(0), label, c.strict, λ _ => 5, s, t, first)
+    }
+
+    theorem outer(
+        c: Input, s, t: Heap,
+        first: c.env(1).has_binding(label).run(s) = (Ok(false), t),
+        second: c.env(0).has_binding(label).run(t) = (Ok(true), t),
+    ): c.lhs().evaluate.run(s) = (Ok(Located(Binding(c.env(0), label, c.strict))), t) {
+        outside(c.env(1), c.env(0), label, c.strict, λ _ => 5, s, t, first, second)
+    }
+
+    theorem write_at(
+        c: Input, s: Heap, id: ℕ, t: Heap,
+        hit: c.lhs().evaluate.run(s) = (Ok(Located(Binding(c.env(id), label, c.strict))), t),
+    ):
+        c.action(Write).run(s) =
+        c.ops().assignments().write_right(Located(Binding(c.env(id), label, c.strict)), Some(label), c.rhs()).run(t)
+    {
+        write_binding(c.ops(), c.lhs(), c.rhs(), c.env(id), label, c.strict, s, t, hit)
+    }
+
+    theorem erase_at(
+        c: Input, id: ℕ, t: Heap,
+        hit: DeleteTarget::identifier(c.chain(), label).run(c.start()) = (Ok(ScopedName(c.env(id), label)), t),
+    ): c.action(Erase).run(c.start()) = c.env(id).delete_binding(label).map(Boolean).run(t) {
+        erase_binding(c.ops(), c.remove(), DeleteTarget::identifier(c.chain(), label), c.env(id), label, c.start(), t, hit)
+    }
+}
+
+namespace ScopeProbe::Input {
+    fn next(
+        c: Input,
+        mode: ReadMode,
+        a: Result<ReadBack<Target<Heap, PropertyKey>>, Value>,
+        s: Heap,
+    ) → Result<Value, Value> × Heap {
+        match a {
+            Err(e) => (Err(e), s),
+            Ok(read) => match mode {
+                Load => (Ok(read.value), s),
+                Logical(op) => if op.keeps(Standard, read.value) {
+                    (Ok(read.value), s)
+                } else {
+                    c.ops().assignments().write_right(read.reference, Some(label), c.rhs()).run(s)
+                },
+                Expanded(op) => if op.keeps(Standard, read.value) {
+                    (Ok(read.value), s)
+                } else {
+                    c.action(Write).run(s)
+                },
+            },
+        }
+    }
+
+    // A certificate can only skip the second lookup after proving it
+    // selected a short-circuit branch, or after a throw.
+    theorem read_at(
+        c: Input, mode: ReadMode, a: Result<ReadBack<Target<Heap, PropertyKey>>, Value>, s: Heap,
+        done: c.ops().assignments().fetch(c.lhs()).run(c.start()) = (a, s),
+    ): c.action(Read(mode)).run(c.start()) = c.next(mode, a, s) {
+        have read := c.ops().assignments().read(c.lhs(), c.start());
+        match mode {
+            Load => {
+                rw(action, read, Eval::map, Eval::bind, done);
+                match a {
+                    _ => Refl(),
+                }
+            },
+            Logical(op) => {
+                rw(action, PropertyOps::assign, ShortCircuit::assign_step, done);
+                match a {
+                    _ => Refl(),
+                }
+            },
+            Expanded(op) => match a {
+                Err(e) => {
+                    have same := c.ops().expand_throw(op, Standard, c.lhs(), c.rhs(), c.start(), s, e, done);
+                    rw(action, same.symm, PropertyOps::assign, ShortCircuit::assign_step, done);
+                    Refl()
+                },
+                Ok(r) => c.ops().expand_after(op, Standard, c.lhs(), c.start(), done)(c.rhs()),
+            },
+        }
+    }
+}
+
+namespace ScopeProbe {
+    fn observe(op: Operation, scene: Scene, old: Value, strict, proxy: Bool) → Observation {
+        Input::mk(scene, old, strict, proxy).observe(op)
+    }
+}
+
+// In plain objects there is no proxy bookkeeping. Even if a caller
+// cannot see the getter count, the writes reach different objects.
+namespace ScopeProbe {
+    fn coalesced → Observation {
+        Observation::mk(Ok(Symbol(1)), [Table(Object(1)), Marker(Object(2)), Right], [],
+            Some(data(Symbol(1))), Some(data(Null)), true, true)
+    }
+
+    fn repeated → Observation {
+        Observation::mk(Ok(Symbol(1)), [
+            Table(Object(1)), Marker(Object(2)), Table(Object(1)), Marker(Object(2)), Right,
+        ], [], Some(data(Null)), Some(data(Symbol(1))), true, true)
+    }
+
+    theorem inner_updated(strict: Bool): observe(Read(Logical(Coalesce)), HideNext, Null, strict, false) = coalesced {
+        let c := Input::mk(HideNext, Null, strict, false);
+        let trace := [Table(Object(1)), Marker(Object(2))];
+        let t := c.checkpoint(true, trace, []);
+        let u := c.checkpoint(true, trace ++ [Right], []).install(1, x, data(Symbol(1)));
+        have hit := c.picked(1, t, Ok(Null), t, c.inner(c.start(), t, Refl()), Refl());
+        apply c.observed(Read(Logical(Coalesce)), Ok(Symbol(1)), u);
+        rw(c.read_at(Logical(Coalesce), c.fetched(1, Ok(Null)), t, hit));
+        Refl()
+    }
+
+    theorem outer_updated(strict: Bool): observe(Read(Expanded(Coalesce)), HideNext, Null, strict, false) = repeated {
+        let c := Input::mk(HideNext, Null, strict, false);
+        let trace := [Table(Object(1)), Marker(Object(2))];
+        let t := c.checkpoint(true, trace, []);
+        let u := c.checkpoint(true, trace ++ trace, []);
+        let last := c.checkpoint(true, trace ++ trace ++ [Right], []).install(0, x, data(Symbol(1)));
+        have hit := c.picked(1, t, Ok(Null), t, c.inner(c.start(), t, Refl()), Refl());
+        apply c.observed(Read(Expanded(Coalesce)), Ok(Symbol(1)), last);
+        have again := c.write_at(t, 0, u, c.outer(t, u, Refl(), Refl()));
+        rw(c.read_at(Expanded(Coalesce), c.fetched(1, Ok(Null)), t, hit));
+        again.trans(Refl())
+    }
+
+    theorem same_answer_wrong_object(strict: Bool):
+        observe(Read(Logical(Coalesce)), HideNext, Null, strict, false).result =
+        observe(Read(Expanded(Coalesce)), HideNext, Null, strict, false).result
+            ∧ observe(Read(Logical(Coalesce)), HideNext, Null, strict, false).inner ≠
+        observe(Read(Expanded(Coalesce)), HideNext, Null, strict, false).inner
+    {
+        rw(inner_updated, outer_updated);
+        And::mk(Refl(), by decide)
+    }
+}

@@ -11,6 +11,7 @@ import delete_probes
 import draft
 import key_probes
 import probe_results
+import scope_probes
 import super_probes
 import web
 import web_probes
@@ -904,6 +905,61 @@ class KeyTests(unittest.TestCase):
         with TemporaryDirectory(dir=TARGET) as tmp:
             rows = [match, (returned, error), (thrown, symbol), *wrong]
             self.assertEqual(classify(key_probes.KEYS, rows, Path(tmp)), set(wrong))
+
+
+class ScopeTests(unittest.TestCase):
+    def test_modes_and_events(self):
+        rows = list(scope_probes.cases())
+        self.assertEqual(len(rows), 360)
+        self.assertEqual(len({case.term() for case in rows}), len(rows))
+        self.assertEqual(sum(c.proxy for c in rows), 287)
+        for case in rows:
+            self.assertFalse(case.op == "delete" and case.strict)
+            self.assertTrue(scope_probes.prediction(case).startswith("Observation::mk("))
+        for event in (["table", "unknown"], ["marker", 2], ["set", "inner"], ["get", "outer", True], "glob"):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                scope_probes.event(event)
+        sample = [["ok", True], [], [], None, None, False, True]
+        for i, bad in [(0, ["ok", "error"]), (1, False), (2, ["ReferenceError"]), (3, []),
+                       (4, ["accessor", 2, None, True, True]), (5, 1), (6, 0)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                scope_probes.observation(sample[:i] + [bad] + sample[i + 1:])
+
+    def test_same_answer_different_binding(self):
+        direct = scope_probes.Case("??=", "HideNext", None, True, False)
+        expanded = replace(direct, op="??")
+        table = [["table", "inner"], ["marker", "mask"]]
+        old = ["data", None, True, True, True]
+        new = ["data", "replacement", True, True, True]
+
+        def trace(events, inner, outer):
+            return scope_probes.observation([["ok", "replacement"], events, [], inner, outer, True, True])
+
+        once = trace([*table, "right"], new, old)
+        twice = trace([*table, *table, "right"], old, new)
+        late = trace([*table, "right", *table], old, new)
+        self.assertEqual(scope_probes.prediction(direct), once)
+        self.assertEqual(scope_probes.prediction(expanded), twice)
+        probes = [direct, expanded, replace(direct, proxy=True), replace(expanded, proxy=True),
+                  replace(direct, scene="EraseAtMarker"), replace(direct, scene="EraseAtTable", strict=False),
+                  replace(direct, op="delete", scene="Locked", strict=False, proxy=True)]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            file = Path(tmp) / "scopes.hthr"
+            positives = [(case, scope_probes.prediction(case)) for case in probes]
+            negatives = [(direct, twice), (expanded, once), (direct, late), (expanded, late)]
+            probe_results.equations(scope_probes.SCOPES, file, positives, negatives)
+            result = probe_results.check(file)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            # Keep the same final result, but falsify the state at which
+            # GetBindingValue should start. This must fail independently.
+            certificate = file.read_text(encoding="utf-8")
+            good = "let selected := c.checkpoint(true, [Table(Object(1)), Marker(Object(2))], []);"
+            self.assertIn(good, certificate)
+            bad = good.replace("true", "false")
+            file.write_text(certificate.replace(good, bad, 1), encoding="utf-8")
+            result = probe_results.check(file)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("`Refl()` proves an equality only", result.stdout)
 
 
 class SuperTests(unittest.TestCase):

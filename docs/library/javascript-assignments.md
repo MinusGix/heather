@@ -206,6 +206,77 @@ the example above becomes `[["index", "convert"], null]`. The comparison
 checks the 48 model equations and eight inequalities in
 `target/ecma/deletions.hthr`.
 
+## Which binding receives the write?
+
+Change the visibility of the inner binding during the first lookup.
+Use a function created inside `with` so that its body can be strict.
+The outer source containing the `with` statements must be sloppy.
+
+```js
+function choose(expanded) {
+  let hidden = false;
+  const inner = {x: null}, outer = {x: null}, fresh = Symbol();
+  const mask = { get x() { const before = hidden; hidden = true; return before } };
+  Object.defineProperty(inner, Symbol.unscopables, {get() { return mask }});
+  const expression = expanded ? "x ?? (x = rhs())" : "x ??= rhs()";
+  const run = Function("outer", "inner",
+    'with (outer) { with (inner) { return function(rhs) { "use strict"; return ' +
+    expression + '; }; } }')(outer, inner);
+  const result = run(() => fresh);
+  return [result === fresh, inner.x === fresh, outer.x === fresh];
+}
+```
+
+| Source | `choose(false)`, direct | `choose(true)`, expanded |
+|---|---|---|
+| [Heather](../../examples/javascript/scope_observations.hthr), QuickJS and SpiderMonkey | `[true, true, false]` | `[true, false, true]` |
+| Both Node versions | `[true, false, true]` | `[true, false, true]` |
+
+The getter hides the inner name for **future** lookups. The logical
+assignment already has its reference. The expanded form looks up `x` a
+second time before `rhs()`. `ScopeProbe::same_answer_wrong_object` proves
+that just checking the completion would miss the difference. See the
+[general criterion for expansion](javascript-design.md#when-can-we-expand-a-logical-assignment).
+
+```sh
+scripts/ecma-import/compare-scopes.py --engine qjs --engine js128 --engine node --replay --test262 /path/to/test262
+```
+
+The [fixture](../../scripts/ecma-import/scope-cases.js) checks reads,
+writes, the three logical assignments and their expansions, and sloppy
+deletion. It includes disappearing properties, throwing getters, new
+bindings and an object that becomes non-extensible. It observes the
+result or exception, the two final descriptors, visibility, extensibility
+and the event sequence. The instrumented runs add a proxy to log calls
+to `has`, `get`, `set` and `deleteProperty` on `x`. Their Heather
+counterpart logs these method boundaries and delegates to the ordinary
+store. It assumes the transparent forwarding used here. General proxy
+invariants and compilation of the surrounding function are outside this
+experiment.
+
+| Shell | Plain | Instrumented | All |
+|---|---:|---:|---:|
+| QuickJS 2025-04-26 | 73/73 | 287/287 | 360/360 |
+| SpiderMonkey 128.14 | 58/73 | 135/287 | 193/360 |
+| Node 24.22.3 | 6/73 | 41/287 | 47/360 |
+| Node 26.15.1 | 6/73 | 41/287 | 47/360 |
+
+On the instrumented example, SpiderMonkey omitted the final `has`
+before the direct write. Both Node versions repeated the visibility
+lookup **after** `rhs()` in both forms. Many mismatches differ only in
+the event trace. The [predictions](../../scripts/ecma-import/scope_probes.py)
+must pass the same proof checks as the super experiment below. The four
+shells supplied 812 distinct observations. Inspect the 360 equations and
+452 inequalities in `target/ecma/scopes.hthr`.
+
+A proposed trace comes with intermediate heaps after lookup and read,
+and after a second lookup when the expansion needs one. The lemmas
+`picked`, `read_at`, `write_at` and `erase_at` connect those steps to
+the translated operations. Heather checks the entire intermediate store
+before projecting the final observation. Changing just the visibility
+flag in a proposed intermediate heap invalidates the proof. This keeps
+the reference kernel from repeating all the lookups for each output field.
+
 ## Computed super properties
 
 The [`super` rules](javascript-design.md#when-does-super-choose-its-prototype)

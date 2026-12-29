@@ -1,5 +1,6 @@
 """Check observations against the model. Keep disagreeing proposals for inspection."""
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 import os
 import re
@@ -17,6 +18,7 @@ class Probe:
     module: str
     namespace: str
     parameters: str = ""
+    certificate: Callable | None = None
 
 
 def bit(b):
@@ -34,7 +36,10 @@ def equations(probe, path, rows, differences=()):
         lines.append(f"    // {case}")
         lines.append(f"    theorem observation_{number}{probe.parameters}: {case.term()} =")
         lines.append(f"        {actual}")
-        lines.append("    { Refl() }")
+        if probe.certificate:
+            lines.extend(probe.certificate(case))
+        else:
+            lines.append("    { Refl() }")
         positions[len(lines)] = (case, actual)
     for number, (case, actual) in enumerate(differences, 1):
         # The model value already has a proof. Comparing two closed

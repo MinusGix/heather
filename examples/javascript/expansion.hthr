@@ -1,0 +1,235 @@
+// Can a logical assignment x ??= y be expanded to x ?? (x = y)?
+// Logical assignment retains the original reference. Expansion evaluates
+// the target a second time, even before a throwing right operand.
+import self::reference_laws;
+
+namespace PropertyOps {
+    fn expand<S>(
+        ops: PropertyOps<S>,
+        op: ShortCircuit,
+        host: Host,
+        left: LeftHand<S, Target<S, PropertyName<S>>>,
+        right: RightHand<S>,
+    ) → Eval<S, Value> {
+        op.eval(host, ops.assignments().operand(left), ops.simple_assign(Single(left, false), right).as_operand())
+    }
+
+    // Finish either form after it has chosen a target.
+    fn write_to<S>(
+        ops: PropertyOps<S>,
+        target: Target<S, PropertyName<S>>,
+        name: Option<JSString>,
+        right: RightHand<S>,
+    ) → Eval<S, Value> {
+        let v <- right.for_target(name);
+        <- ops.put_value(target, v);
+        Eval::pure(v)
+    }
+
+    // The assignment completion determines the outcome of PutValue.
+    // A success must have returned unit, and a throw keeps its payload.
+    fn forget_value<S>(answer: Result<Value, Value> × S) → Result<Unit, Value> × S {
+        match answer.fst {
+            Ok(_) => (Ok(()), answer.snd),
+            Err(e) => (Err(e), answer.snd),
+        }
+    }
+
+    theorem write_probe<S>(
+        ops: PropertyOps<S>, target: Target<S, PropertyName<S>>, name: Option<JSString>, v: Value, s, t: S,
+    ):
+        forget_value(ops.write_to(target, name, Expression(Eval::mk(λ _ => (Ok(Direct(v)), t)))).run(s)) =
+        ops.put_value(target, v).run(t)
+    {
+        have skip: ops.write_to(target, name, Expression(Eval::mk(λ _ => (Ok(Direct(v)), t)))).run(s) =
+            ops.put_value(target, v).bind(λ _ => Eval::pure(v)).run(t) := Refl();
+        rw(skip, Eval::bind);
+        match ops.put_value(target, v).run(t) {
+            (Ok(unit), _) => {
+                have one: unit = () := Refl();
+                by rw(one)
+            },
+            (Err(_), _) => Refl(),
+        }
+    }
+
+    theorem same_writes<S>(
+        ops: PropertyOps<S>, first, second: Target<S, PropertyName<S>>, name: Option<JSString>, s, t: S,
+    ):
+        (∀ right: RightHand<S>, ops.write_to(first, name, right).run(s) = ops.write_to(second, name, right).run(t))
+            ↔ s = t ∧ (∀ v: Value, ∀ u: S, ops.put_value(first, v).run(u) = ops.put_value(second, v).run(u))
+    {
+        ⟨
+            λ all => {
+                have same: (Err<Value, Value>(Null), s) = (Err<Value, Value>(Null), t) :=
+                    all(Expression(Operand::throwing(Null)));
+                have start: s = t := cong_fn(λ pair => pair.snd, same);
+                And::mk(start, λ v u => {
+                    have probe := all(Expression(Eval::mk(λ _ => (Ok(Direct(v)), u))));
+                    ops.write_probe(first, name, v, s, u).symm.trans(cong_fn(forget_value, probe)).trans(
+                        ops.write_probe(second, name, v, t, u)
+                    )
+                })
+            },
+            λ agree right => {
+                rw(agree.left, write_to);
+                apply Eval::then_eq(right.for_target(name), λ v => ops.put_value(first, v).bind(λ _ => Eval::pure(v)),
+                    λ v => ops.put_value(second, v).bind(λ _ => Eval::pure(v)), t);
+                λ v u => by rw(Eval::bind, agree.right(v, u))
+            },
+        ⟩
+    }
+}
+
+namespace PropertyOps {
+    // The second evaluation must succeed and preserve the state. Its
+    // target can be a different one if PutValue cannot tell the two apart.
+    fn repeatable<S>(
+        ops: PropertyOps<S>,
+        saved: Target<S, PropertyKey>,
+        after: S,
+        again: Result<Target<S, PropertyName<S>>, Value> × S,
+    ) → Sort {
+        match again.fst {
+            Err(_) => False,
+            Ok(second) => after = again.snd ∧ (∀ v: Value, ∀ t: S,
+                ops.put_value(saved.resolved(), v).run(t) = ops.put_value(second, v).run(t)),
+        }
+    }
+
+    fn resume_write<S>(
+        ops: PropertyOps<S>,
+        name: Option<JSString>,
+        right: RightHand<S>,
+        again: Result<Target<S, PropertyName<S>>, Value> × S,
+    ) → Result<Value, Value> × S {
+        match again.fst {
+            Ok(second) => ops.write_to(second, name, right).run(again.snd),
+            Err(e) => (Err(e), again.snd),
+        }
+    }
+
+    theorem try_again<S>(
+        ops: PropertyOps<S>, saved: Target<S, PropertyKey>, name: Option<JSString>, after: S,
+        again: Result<Target<S, PropertyName<S>>, Value> × S,
+    ):
+        (∀ right: RightHand<S>, ops.assignments().write_right(saved, name, right).run(after) =
+            ops.resume_write(name, right, again))
+            ↔ ops.repeatable(saved, after, again)
+    {
+        match again {
+            (Ok(second), s) => ops.same_writes(saved.resolved(), second, name, after, s),
+            (Err(e), s) => {
+                ⟨
+                    λ same => {
+                        have a: (Err<Value, Value>(Null), after) = (Err<Value, Value>(e), s) :=
+                            same(Expression(Operand::throwing(Null)));
+                        have b: (Err<Value, Value>(Undefined), after) = (Err<Value, Value>(e), s) :=
+                            same(Expression(Operand::throwing(Undefined)));
+                        have bad := a.trans(b.symm);
+                        have apart: Err<Value, Value>(Null) ≠ Err<Value, Value>(Undefined) := by decide;
+                        apart(cong_fn(λ pair => pair.fst, bad))
+                    },
+                    λ impossible => false_elim(impossible),
+                ⟩
+            },
+        }
+    }
+
+    // Compare two computations with a common short circuit.
+    theorem on_write<A, B>(
+        keep: Bool, value: B, direct, expanded, f, g: A → B,
+        left: ∀ x: A, direct(x) = if keep { value } else { f(x) },
+        right: ∀ x: A, expanded(x) = if keep { value } else { g(x) },
+    ): (∀ x: A, direct(x) = expanded(x)) ↔ (keep = false → ∀ x: A, f(x) = g(x)) {
+        match keep {
+            true => ⟨λ _ bad => false_elim(impossible_tf(bad)), λ _ x => left(x).trans(right(x).symm)⟩,
+            false => ⟨λ all _ x => left(x).symm.trans(all(x)).trans(right(x)),
+                λ good x => left(x).trans(good(Refl())(x)).trans(right(x).symm)⟩,
+        }
+    }
+
+    theorem assign_after<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, left: LeftHand<S, Target<S, PropertyName<S>>>, s: S,
+        { read: ReadBack<Target<S, PropertyKey>> }, { after: S },
+        success: ops.assignments().fetch(left).run(s) = (Ok(read), after),
+    ):
+        ∀ right: RightHand<S>, ops.assign(op, host, left, right).run(s) =
+        if op.keeps(host, read.value) {
+            (Ok(read.value), after)
+        } else {
+            ops.assignments().write_right(read.reference, left.identifier, right).run(after)
+        }
+    {
+        λ right => by rw(assign, ShortCircuit::assign_step, success)
+    }
+
+    theorem expand_after<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, left: LeftHand<S, Target<S, PropertyName<S>>>, s: S,
+        { read: ReadBack<Target<S, PropertyKey>> }, { after: S },
+        success: ops.assignments().fetch(left).run(s) = (Ok(read), after),
+    ):
+        ∀ right: RightHand<S>, ops.expand(op, host, left, right).run(s) =
+        if op.keeps(host, read.value) {
+            (Ok(read.value), after)
+        } else {
+            ops.resume_write(left.identifier, right, left.evaluate.run(after))
+        }
+    {
+        have value: ops.assignments().operand(left).read().run(s) = (Ok(read.value), after) := {
+            rw(ops.assignments().read(left, s), Eval::map, Eval::bind, success);
+            Refl()
+        };
+        λ right => {
+            have act := ops.simple_assign(Single(left, false), right).read_as_operand(after);
+            rw(expand, ShortCircuit::step, value);
+            match op.keeps(host, read.value) {
+                true => Refl(),
+                false => act,
+            }
+        }
+    }
+
+    theorem expand_iff<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, left: LeftHand<S, Target<S, PropertyName<S>>>, s: S,
+        { read: ReadBack<Target<S, PropertyKey>> }, { after: S },
+        success: ops.assignments().fetch(left).run(s) = (Ok(read), after),
+    ):
+        (∀ right: RightHand<S>, ops.assign(op, host, left, right).run(s) = ops.expand(op, host, left, right).run(s))
+            ↔ (op.keeps(host, read.value) = false → ops.repeatable(read.reference, after, left.evaluate.run(after)))
+    {
+        have store := ops.assign_after(op, host, left, s, success);
+        have cont := ops.expand_after(op, host, left, s, success);
+        have guard := on_write<RightHand<S>, Result<Value, Value> × S>(op.keeps(host, read.value),
+            (Ok(read.value), after), λ r => ops.assign(op, host, left, r).run(s), λ r => ops.expand(op, host, left, r).run(s),
+            λ r => ops.assignments().write_right(read.reference, left.identifier, r).run(after),
+            λ r => ops.resume_write(left.identifier, r, left.evaluate.run(after)), store, cont);
+        have writes := ops.try_again(read.reference, left.identifier, after, left.evaluate.run(after));
+        Iff::trans(guard, iff_imp_congr(Iff::refl, writes))
+    }
+}
+
+// When the original read throws, both spellings propagate that very
+// exception with the same state. The second evaluation cannot run.
+theorem PropertyOps::expand_throw<S>(
+    ops: PropertyOps<S>, op: ShortCircuit, host: Host, left: LeftHand<S, Target<S, PropertyName<S>>>,
+    right: RightHand<S>, s, t: S, e: Value,
+    failure: ops.assignments().fetch(left).run(s) = (Err(e), t),
+): ops.assign(op, host, left, right).run(s) = ops.expand(op, host, left, right).run(s) {
+    have value: ops.assignments().operand(left).read().run(s) = (Err(e), t) := {
+        rw(ops.assignments().read(left, s), Eval::map, Eval::bind, failure);
+        Refl()
+    };
+    by rw(assign, ShortCircuit::assign_step, failure, expand, ShortCircuit::step, value)
+}
+
+// An ordinary target with a stable, already converted name meets the
+// criterion even if a getter or the RHS changes the property's descriptor.
+theorem PropertyOps::expand_stable<S>(
+    ops: PropertyOps<S>, op: ShortCircuit, host: Host, left: LeftHand<S, Target<S, PropertyName<S>>>, s: S,
+    { read: ReadBack<Target<S, PropertyKey>> }, { after: S },
+    success: ops.assignments().fetch(left).run(s) = (Ok(read), after),
+    stable: left.evaluate.run(after) = (Ok(read.reference.resolved()), after),
+): ∀ right: RightHand<S>, ops.assign(op, host, left, right).run(s) = ops.expand(op, host, left, right).run(s) {
+    ops.expand_iff(op, host, left, s, success).mpr(λ _ => { rw(stable, repeatable); And::mk(Refl(), λ _ _ => Refl()) })
+}
