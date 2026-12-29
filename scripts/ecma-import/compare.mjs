@@ -12,16 +12,6 @@ const samples = [
   Symbol("x"), Symbol("x"), {}, {}, new Boolean(false), [],
 ];
 
-// Give the reference checker digits directly. Computing even the first
-// digit by decrementing a surrogate code unit is avoidable.
-function unit(n) {
-  let result = "BNil";
-  for (let bit = 15; bit >= 0; bit--) {
-    result = `BCons(${15 - bit}, ${Boolean(n & 1 << bit)}, ${result})`;
-  }
-  return result;
-}
-
 function parts(x) {
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, x);
@@ -40,8 +30,8 @@ function literal(value, id) {
     case "symbol": return `Symbol(${id})`;
     case "object": return `Object(${id})`;
     case "string": {
-      const units = Array.from({ length: value.length }, (_, i) => unit(value.charCodeAt(i)));
-      return `Value::string([${units.join(", ")}])`;
+      const units = Array.from({ length: value.length }, (_, i) => `CodeUnit::literal(${value.charCodeAt(i)})`);
+      return `Str(JSString::units([${units.join(", ")}]))`;
     }
     case "number": {
       if (Number.isNaN(value)) return "Number(JSNumber::nan)";
@@ -77,13 +67,6 @@ function pairProof(i, j) {
     const reason = proof(`v${a}`, `v${b}`);
     const argument = swap ? `λ h => (${reason})(h.symm)` : reason;
     return `v${i}.ordinary_apart(v${j}, ${argument}, Refl(), Refl(), Refl())`;
-  }
-  if (typeof x === "string" && typeof y === "string" && x && y) {
-    const l = x.charCodeAt(0), r = y.charCodeAt(0);
-    if (l !== r) {
-      const bit = 31 - Math.clz32(l ^ r);
-      return apart((a, b) => `Sample::diff_bit(${a}, ${b}, λ s => Sample::first_bit(s, ${bit}), Refl(), Refl())`, l < r);
-    }
   }
   if (Number.isFinite(x) && Number.isFinite(y) && x && y) {
     const l = parts(x), r = parts(y);
@@ -210,10 +193,18 @@ if (process.argv.length > 2) {
     throw new Error("usage: node scripts/ecma-import/compare.mjs [--test262 <checkout>]");
   }
   const { observeTest262 } = await import("./test262.mjs");
-  const identities = new Map();
+  const identities = new Map(), strings = new Map();
   function value(x) {
     if (!identities.has(x)) identities.set(x, identities.size);
-    return literal(x, identities.get(x));
+    const term = literal(x, identities.get(x));
+    if (typeof x !== "string") return term;
+    // Share the proof that each code unit and the length fit their bounds.
+    if (!strings.has(x)) {
+      const name = `text_${strings.size}`;
+      lines.push(`fn ${name} → Value { ${term} }`);
+      strings.set(x, name);
+    }
+    return strings.get(x);
   }
   report = observeTest262(process.argv[3], (tag, x, y, expected) => {
     const lhs = value(x), rhs = value(y);

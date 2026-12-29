@@ -258,7 +258,11 @@ the specification's primitive nouns and its identity test.
   The spec's “is” compares identities. JavaScript `===` has its own rule.
 - A string is a list of 16-bit code units of length below 2⁵³. A lone
   surrogate is valid. Heather's [`Char`](../../lib/std/text/char.hthr)
-  excludes surrogates. No Unicode normalization takes place.
+  excludes surrogates. No Unicode normalization takes place. Each
+  `CodeUnit` is a `Word(16)`, a natural number with an erased bound.
+  `JSString::bits_back` and `string_back` prove exact round trips with
+  lists of 16-bit vectors, including lone surrogates. Comparing fixed
+  strings now avoids building and decoding 16 bits per character.
 - Object and Symbol identities are separate tags carrying natural numbers.
   An identity says nothing about allocation, properties or a symbol's
   description. `Standard` declines the optional web rule. `Web(has_slot)`
@@ -920,8 +924,8 @@ calling the target. Node exercises the standard host.
 The [observation proofs](../../examples/javascript/observations.hthr)
 avoid expanding a large number one successor at a time. They establish
 the bounds for a power of two and its next representable neighbour
-symbolically. For two different strings a bit of a code unit can witness
-the difference. For a successful `===` or `!==` the driver reuses the
+symbolically. The driver emits strings as lists of bounded code units
+using `charCodeAt`. For a successful `===` or `!==` the driver reuses the
 proof of the comparison on the corresponding values. An incorrect
 witness still has to prove the equation with the engine's result.
 

@@ -1,6 +1,8 @@
 // The eight ECMAScript language types. Objects and symbols are opaque identities.
 import std::float::float;
 import std::data::bitvec::nat;
+import std::num::bounded;
+import std::data::list::pointwise;
 import std::data::list::equal;
 import std::text::string;
 import std::data::list::mem;
@@ -53,7 +55,70 @@ namespace JSNumber {
 }
 
 // Even a lone surrogate is a valid code unit. The spec caps the length at 2^53 - 1.
-fn JSString → Sort { Restricted<List<u16>>(λ units => units.len() < 2 ^ 53) }
+fn CodeUnit → Sort { Word(16) }
+
+namespace CodeUnit {
+    fn literal(n: ℕ, valid: ∥n < 2 ^ 16∥ := by omega) → CodeUnit { Restricted::mk(n, valid) }
+
+    fn of_bits(bits: u16) → CodeUnit { Restricted::mk(bits.to_nat(), bits.to_nat_lt_pow) }
+
+    fn bits(u: CodeUnit) → u16 { BitVec::of_nat(u.value) }
+
+    theorem bits_back(b: u16): of_bits(b).bits() = b { BitVec::of_nat_to_nat(b) }
+
+    theorem unit_back(u: CodeUnit): of_bits(u.bits()) = u {
+        let repr := finite_repr(2 ^ 16);
+        repr.inj(of_bits(u.bits()), u, BitVec::to_nat_of_nat(16, u.value, repr.self_fit(u)))
+    }
+}
+
+fn JSString → Sort { Restricted<List<CodeUnit>>(λ units => units.len() < 2 ^ 53) }
+
+fn JSString::units(xs: List<CodeUnit>, short: ∥xs.len() < 2 ^ 53∥ := by omega) → JSString {
+    Restricted::mk(xs, short)
+}
+
+fn JSString::from_bits(bits: List<u16>, short: ∥bits.len() < 2 ^ 53∥ := by omega) → JSString {
+    apply Restricted::mk(bits.map(CodeUnit::of_bits));
+    rw(len_map);
+    short
+}
+
+fn JSString::bits(s: JSString) → List<u16> { s.value.map(CodeUnit::bits) }
+
+theorem JSString::bits_back(bits: List<u16>, short: ∥bits.len() < 2 ^ 53∥): from_bits(bits, short).bits() = bits {
+    rw(JSString::bits, from_bits, map_map);
+    map_ext(bits, λ b => CodeUnit::of_bits(b).bits(), λ b => b, CodeUnit::bits_back).trans(map_id(bits))
+}
+
+theorem JSString::string_back(s: JSString): from_bits(s.bits(), { rw(bits, len_map); s.valid }) = s {
+    apply project_inj;
+    rw(from_bits, bits, map_map);
+    map_ext(s.value, λ u => CodeUnit::of_bits(u.bits()), λ u => u, CodeUnit::unit_back).trans(map_id(s.value))
+}
+
+fn JSString::encode(cs: List<Char>) → ∥cs.all(λ c => c.code < 128)∥ → List<CodeUnit> {
+    match cs {
+        [] => λ _ => [],
+        [c, ..rest] with (ih) => λ valid => {
+            have bounds := Bool::and_true_iff.mp(valid);
+            have ascii: c.code < 128 := le_of_leb(Succ(c.code), 128, bounds.left);
+            [Restricted::mk(c.code, by omega), ..ih(bounds.right)]
+        },
+    }
+}
+
+theorem JSString::ascii_units(cs: List<Char>, valid: ∥cs.all(λ c => c.code < 128)∥):
+    encode(cs, valid).map(λ u => u.value) = cs.map(λ c => c.code)
+{
+    match cs generalizing (valid) {
+        [] => Refl(),
+        [c, ..rest] with (ih) => {
+            have tail := ih(Bool::and_true_iff.mp(valid).right);
+            by rw(encode, List::map, tail)
+        },
+    }
+}
 
 // Names and fixed results from the specification use ASCII. This
 // constructor never truncates a code point or admits a surrogate.
@@ -62,30 +127,16 @@ fn JSString::ascii(
     valid: ∥text.chars.all(λ c => c.code < 128)∥ := by decide,
     short: ∥text.len() < 2 ^ 53∥ := by omega,
 ) → JSString {
-    let encode := λ (c: Char) => BitVec::of_nat<16>(c.code);
-    apply Restricted::mk(text.chars.map(encode));
-    rw(len_map);
+    apply Restricted::mk(encode(text.chars, valid));
+    have eq := cong_fn(λ (l: List<ℕ>) => l.len(), ascii_units(text.chars, valid));
+    have size := len_map(encode(text.chars, valid), λ (u: CodeUnit) => u.value).symm.trans(eq);
+    rw(size, len_map);
     short
-}
-
-theorem JSString::ascii_units(cs: List<Char>):
-    cs.all(λ c => c.code < 128) → cs.map(λ c => BitVec::of_nat<16>(c.code)).map(BitVec::to_nat) = cs.map(λ c => c.code)
-{
-    match cs {
-        [] => λ _ => Refl(),
-        [c, ..rest] with (ih) => λ valid => {
-            have bounds := Bool::and_true_iff.mp(valid);
-            have ascii: c.code < 128 := le_of_leb(Succ(c.code), 128, bounds.left);
-            have head := BitVec::to_nat_of_nat(16, c.code, by omega);
-            have tail := ih(bounds.right);
-            by rw(List::map, List::map, head, tail)
-        },
-    }
 }
 
 theorem JSString::ascii_codes(
     text: String, valid: ∥text.chars.all(λ c => c.code < 128)∥, short: ∥text.len() < 2 ^ 53∥,
-): ascii(text, valid, short).value.map(BitVec::to_nat) = text.chars.map(λ c => c.code) {
+): ascii(text, valid, short).value.map(λ u => u.value) = text.chars.map(λ c => c.code) {
     ascii_units(text.chars, valid)
 }
 
@@ -103,7 +154,7 @@ inductive Value {
 generate decidable_eq(Value);
 
 fn Value::string(units: List<u16>, short: ∥units.len() < 2 ^ 53∥ := by omega) → Value {
-    Str(Restricted::mk(units, short))
+    Str(JSString::from_bits(units, short))
 }
 
 // A host that opts in to the web rule specifies which object identities have

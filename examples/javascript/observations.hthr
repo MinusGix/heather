@@ -125,16 +125,6 @@ theorem Value::ordinary_apart(
 // An unequal projection witnesses unequal values. The total projections
 // below are used only in that direction.
 namespace Sample {
-    fn first_bit(x: Value, bit: ℕ) → Bool {
-        match x {
-            Str(s) => match s.value {
-                [] => false,
-                [c, .._] => c.get_or_zero(bit),
-            },
-            _ => false,
-        }
-    }
-
     fn negative(x: Value) → Bool {
         match x {
             Number(FFin(f)) => f.sign,
