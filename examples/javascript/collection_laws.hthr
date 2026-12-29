@@ -1,0 +1,277 @@
+// Observable results and final heaps of the generated keyed operations.
+import self::collection_search;
+
+theorem Eval::pure_bind<S, A, B>(v: A, f: A → Eval<S, B>): Eval::pure(v).bind(f) = f(v) { Refl() }
+
+namespace Collections {
+    theorem read_own<S>(s: Collections<S>, id: ℕ, xs: Rows<Value>): s.put_map(id, xs).maps(id) = xs {
+        rw(put_map);
+        by ground
+    }
+
+    theorem read_other<S>(
+        s: Collections<S>, id, j: ℕ, xs: Rows<Value>,
+        other: j ≠ id,
+    ): s.put_map(id, xs).maps(j) = s.maps(j) {
+        rw(put_map);
+        by ground
+    }
+}
+
+namespace Keyed {
+    theorem checked<S>(
+        rt: Keyed<S>, id: ℕ, slot: CollectionSlot,
+        brand: rt.has_slot(id, slot) = true,
+    ): rt.vm.ops.checked_slot(Object(id), slot, rt.has_slot) = Eval::pure(id) {
+        by rw(PropertyOps::checked_slot, brand)
+    }
+
+    theorem get<S>(rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_get(Object(id), x).run(s) = (
+            Ok(match Rows::lookup(s.maps(id), x) {
+                None => Undefined,
+                Some(v) => v,
+            }),
+            s,
+        )
+    {
+        rw(map_get, checked(rt, id, MapData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_map, Rows::lookup, Rows::seek);
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            _ => Refl(),
+        }
+    }
+
+    theorem has<S>(rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_has(Object(id), x).run(s) = (Ok(Boolean(Rows::lookup(s.maps(id), x).is_some())), s)
+    {
+        rw(map_has, checked(rt, id, MapData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_map, Rows::lookup, Rows::seek);
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            _ => Refl(),
+        }
+    }
+
+    theorem write<S>(rt: Keyed<S>, id: ℕ, x, v: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_set(Object(id), x, v).run(s) = (Ok(Object(id)), s.put_map(id, Rows::put(s.maps(id), x, v)))
+    {
+        rw(map_set, checked(rt, id, MapData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_map, Rows::put, Rows::seek);
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            _ => Refl(),
+        }
+    }
+
+    theorem set_has_iff<S>(
+        rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+    ): rt.set_has(Object(id), x).run(s) = (Ok(Boolean(set_data_has(s.sets(id), x))), s) {
+        rw(set_has, checked(rt, id, SetData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_set, Rows::presence, Rows::seek);
+        match Rows::locate(s.sets(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            _ => Refl(),
+        }
+    }
+
+    theorem get_after_set<S>(
+        rt: Keyed<S>, id: ℕ, x, y, v: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        same: ∥x.same_value_zero(y)∥,
+    ):
+        rt.map_set(Object(id), x, v).bind(λ _ => rt.map_get(Object(id), y)).run(s) =
+        (Ok(v), s.put_map(id, Rows::put(s.maps(id), x, v)))
+    {
+        rw(Eval::bind, write(rt, id, x, v, s, brand));
+        have h := get(rt, id, y, s.put_map(id, Rows::put(s.maps(id), x, v)), brand);
+        rw(Collections::read_own, Rows::read_after_put(_, x, y, v, same)) in h;
+        h
+    }
+
+    theorem bad_callback<S>(
+        rt: Keyed<S>, id: ℕ, x, cb: Value,
+        brand: rt.has_slot(id, MapData) = true,
+        invalid: cb.is_callable(rt.vm.has_call) = false,
+    ): rt.map_get_or_insert_computed(Object(id), x, cb) = rt.vm.ops.error(TypeError) {
+        by rw(map_get_or_insert_computed, checked(rt, id, MapData, brand), Eval::pure_bind, invalid)
+    }
+
+    theorem cached<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, v: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        present: Rows::lookup(s.maps(id), x) = Some(v),
+    ): rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Ok(v), s) {
+        rw(map_get_or_insert_computed, checked(rt, id, MapData, brand), Eval::pure_bind, valid);
+        have no: (! true) = false := Refl();
+        rw(no, Eval::bind, Collections::read_map);
+        rw(Rows::lookup, Rows::seek) in present;
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            Absent => by ground,
+            Found(_, _, current, _) => by ground,
+        }
+    }
+
+    // Continuation after a successful callback, before simplifying it
+    // to the generated Map.set operation.
+    fn save<S>(id: ℕ, x, v: Value) → Eval<Collections<S>, Value> {
+        let rows <- Collections::read_map<S>(id);
+        if let Found(pre, k, _, post) := Rows::seek(rows, x) {
+            return Collections::write_map<S>(id, pre ++ [Live(k, v), ..post]).map(λ _ => v);
+        }
+        let _ <- Collections::write_map(id, rows ++ [Live(x.canonicalize_keyed_collection_key(), v)]);
+        Eval::pure(v)
+    }
+
+    theorem save_via_set<S>(
+        rt: Keyed<S>, id: ℕ, x, v: Value, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+    ): save<S>(id, x, v).run(t) = rt.map_set(Object(id), x, v).map(λ _ => v).run(t) {
+        rw(save, Eval::map, Eval::bind, Collections::read_map, write(rt, id, x, v, t, brand));
+        rw(Rows::put);
+        match Rows::seek(t.maps(id), x) {
+            _ => Refl(),
+        }
+    }
+
+    // Run the generated Map.set in the state returned by the callback.
+    // This law is an equality of results and whole heaps, even on throw.
+    theorem miss<S>(
+        rt: Keyed<S>, id: ℕ, x, cb: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        absent: Rows::lookup(s.maps(id), x) = None,
+    ):
+        rt.map_get_or_insert_computed(Object(id), x, cb).run(s) =
+        rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()]))
+        .bind(λ v => rt.map_set(Object(id), x, v).map(λ _ => v)).run(s)
+    {
+        have done := Eval::then_eq(rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])),
+            λ v => save<S>(id, x, v), λ v => rt.map_set(Object(id), x, v).map(λ _ => v), s,
+            λ v => λ t => save_via_set(rt, id, x, v, t, brand));
+        rw(-done);
+        rw(map_get_or_insert_computed, checked(rt, id, MapData, brand), Eval::pure_bind, valid);
+        have no: (! true) = false := Refl();
+        rw(no, Eval::bind, Collections::read_map);
+        rw(Rows::lookup, Rows::seek) in absent;
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            Absent => Refl(),
+            Found(_, _, _, _) => by ground,
+        }
+    }
+
+    fn accepts<S>(rt: Keyed<S>, receiver: Value, slot: CollectionSlot) → Bool {
+        match receiver {
+            Object(id) => rt.has_slot(id, slot),
+            _ => false,
+        }
+    }
+
+    theorem bad_receiver<S>(
+        rt: Keyed<S>, receiver, x, cb: Value,
+        bad: rt.accepts(receiver, MapData) = false,
+    ): rt.map_get_or_insert_computed(receiver, x, cb) = rt.vm.ops.error(TypeError) {
+        match receiver {
+            Object(id) => { rw(accepts) in bad; by rw(map_get_or_insert_computed, PropertyOps::checked_slot, bad) },
+            _ => Refl(),
+        }
+    }
+
+    theorem callback_throw<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, err: Value, s, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        absent: Rows::lookup(s.maps(id), x) = None,
+        call: rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])).run(s) = (Err(err), t),
+    ): rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Err(err), t) {
+        by rw(miss(rt, id, x, cb, s, brand, valid, absent), Eval::bind, call)
+    }
+
+    theorem callback_done<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, v: Value, s, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        absent: Rows::lookup(s.maps(id), x) = None,
+        call: rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])).run(s) = (Ok(v), t),
+    ): rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Ok(v), t.put_map(id, Rows::put(t.maps(id), x, v))) {
+        rw(miss(rt, id, x, cb, s, brand, valid, absent), Eval::bind, call);
+        have saved: rt.map_set(Object(id), x, v).map(λ _ => v).run(t) =
+            (Ok(v), t.put_map(id, Rows::put(t.maps(id), x, v))) := by rw(Eval::map, Eval::bind, write(rt, id, x, v, t, brand));
+        saved
+    }
+
+    // When user code itself supplies the key, the answer goes into
+    // that *same* position. No row on either side need be unchanged
+    // from the original input. Both sides refer to the callback heap.
+    theorem reentrant<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, v, key, during: Value, s, t: Collections<S>, pre, post: Rows<Value>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        absent: Rows::lookup(s.maps(id), x) = None,
+        call: rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])).run(s) = (Ok(v), t),
+        inserted: Rows::seek(t.maps(id), x) = Found(pre, key, during, post),
+    ): rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Ok(v), t.put_map(id, pre ++ [Live(key, v), ..post])) {
+        by rw(callback_done(rt, id, x, cb, v, s, t, brand, valid, absent, call), Rows::put, inserted)
+    }
+
+    theorem direct<S>(rt: Keyed<S>, id: ℕ, x, v: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_get_or_insert(Object(id), x, v).run(s) = match Rows::lookup(s.maps(id), x) {
+            Some(found) => (Ok(found), s),
+            None => (Ok(v), s.put_map(id, Rows::put(s.maps(id), x, v))),
+        }
+    {
+        rw(map_get_or_insert, checked(rt, id, MapData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_map, Rows::lookup, Rows::put, Rows::seek);
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            _ => Refl(),
+        }
+    }
+
+    theorem constant<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, v: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        pure: rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])).run(s) = (Ok(v), s),
+    ): rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = rt.map_get_or_insert(Object(id), x, v).run(s) {
+        rw(direct(rt, id, x, v, s, brand));
+        match h: Rows::lookup(s.maps(id), x) {
+            None => callback_done(rt, id, x, cb, v, s, s, brand, valid, h, pure),
+            Some(old) => cached(rt, id, x, cb, old, s, brand, valid, h),
+        }
+    }
+
+    theorem winner<S>(
+        rt: Keyed<S>, id: ℕ, x, cb, v: Value, s, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        ok: rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Ok(v), t),
+    ): Rows::lookup(t.maps(id), x) = Some(v) {
+        match first: Rows::lookup(s.maps(id), x) {
+            Some(old) => { rw(cached(rt, id, x, cb, old, s, brand, valid, first)) in ok; by ground },
+            None => match h: rt.vm.call(cb, Undefined, Some([x.canonicalize_keyed_collection_key()])).run(s) {
+                (Err(error), after) => {
+                    rw(callback_throw(rt, id, x, cb, error, s, after, brand, valid, first, h)) in ok;
+                    by ground
+                },
+                (Ok(value), after) => {
+                    rw(callback_done(rt, id, x, cb, value, s, after, brand, valid, first, h)) in ok;
+                    have next := Rows::read_after_put(after.maps(id), x, x, value, Value::keys_iff(x, x).mpr(Refl()));
+                    have read := Collections::read_own(after, id, Rows::put(after.maps(id), x, value));
+                    by ground
+                },
+            },
+        }
+    }
+
+    theorem again<S>(
+        rt: Keyed<S>, id: ℕ, x, y, cb, other, v: Value, s, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        callable: other.is_callable(rt.vm.has_call) = true,
+        same: ∥x.same_value_zero(y)∥,
+        ok: rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = (Ok(v), t),
+    ): rt.map_get_or_insert_computed(Object(id), y, other).run(t) = (Ok(v), t) {
+        have got := winner(rt, id, x, cb, v, s, t, brand, valid, ok);
+        rw(Rows::lookup, Rows::equivalent(t.maps(id), x, y, same)) in got;
+        cached(rt, id, y, other, v, t, brand, callable, got)
+    }
+}

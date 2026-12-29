@@ -1,0 +1,238 @@
+// A key is normalized once on entry, so searching the actual rows
+// with SameValue is the same as a SameValueZero search on raw keys.
+import self::collection_rep;
+
+fn Row::canonical<A>(row: Row<A>) → Bool {
+    match row {
+        Vacant => true,
+        Live(k, _) => k == k.canonicalize_keyed_collection_key(),
+    }
+}
+
+namespace Rows {
+    theorem clear_keys<A>(xs: Rows<A>): clear(xs).all(Row::canonical) = true {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    theorem put_keys<A>(
+        xs: Rows<A>, x: Value, v: A,
+        good: xs.all(Row::canonical) = true,
+    ): put(xs, x, v).all(Row::canonical) = true {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(put);
+        match seek(xs, x) {
+            Absent => {
+                let k := x.canonicalize_keyed_collection_key();
+                have ok: Value.eq_bit(k, k.canonicalize_keyed_collection_key()) = true :=
+                    Reflects::eq_true(_, Value.eq_reflects(_, _), Value::canonical_idempotent(x).symm);
+                rw(List::all_append, good, List::all_one);
+                ok
+            },
+            Found(pre, k, old, post) => {
+                rw(h.left, List::all_append) in good;
+                rw(List::all_append);
+                good
+            },
+        }
+    }
+
+    theorem erase_keys<A>(
+        xs: Rows<A>, x: Value,
+        good: xs.all(Row::canonical) = true,
+    ): erase(xs, x).all(Row::canonical) = true {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(erase);
+        match seek(xs, x) {
+            Absent => good,
+            Found(pre, k, v, post) => {
+                rw(h.left, List::all_append, List::all) in good;
+                rw(List::all_append, List::all);
+                by ground(Row::canonical)
+            },
+        }
+    }
+
+    theorem as_zero<A>(
+        xs: Rows<A>, x: Value,
+        good: xs.all(Row::canonical) = true,
+    ): locate(xs, λ k => k.same_value_zero(x)) = seek(xs, x) {
+        match xs {
+            [] => Refl(),
+            [head, ..ys] with (ih) => match head {
+                Vacant => cong_fn(λ p => p.before(Vacant), ih(good)),
+                Live(k, v) => {
+                    rw(List::all, Row::canonical) in good;
+                    have tail: ys.all(Row::canonical) = true := by ground;
+                    have eq: Value.eq_bit(k, k.canonicalize_keyed_collection_key()) = true := by ground;
+                    have same: k.same_value_zero(x) = k.same_value(x.canonicalize_keyed_collection_key()) := {
+                        rw(Value::keys, -Value.eq_reflects(k, k.canonicalize_keyed_collection_key()).left(eq));
+                        Refl()
+                    };
+                    have more := ih(tail);
+                    rw(seek) in more;
+                    rw(seek, locate, same, more);
+                    Refl()
+                },
+            },
+        }
+    }
+
+    fn Good<A>(xs: Rows<A>, f: Value → Option<A>) → Sort {
+        xs.all(Row::canonical) = true ∧ Rep(xs, f)
+    }
+
+    theorem initial<A>: Good<A>([], λ _ => None) { ⟨Refl(), start⟩ }
+
+    theorem cleared<A>(xs: Rows<A>): Good(clear(xs), λ _ => None) { ⟨clear_keys(xs), forget(xs)⟩ }
+
+    theorem put_good<A>(
+        xs: Rows<A>, f: Value → Option<A>,
+        ok: Good(xs, f),
+        x: Value, v: A,
+    ): Good(put(xs, x, v), change(f, x, Some(v))) {
+        ⟨put_keys(xs, x, v, ok.left), written(xs, f, ok.right, x, v)⟩
+    }
+
+    theorem erase_good<A>(
+        xs: Rows<A>, f: Value → Option<A>,
+        ok: Good(xs, f),
+        x: Value,
+    ): Good(erase(xs, x), change(f, x, None)) {
+        ⟨erase_keys(xs, x, ok.left), erased(xs, f, ok.right, x)⟩
+    }
+}
+
+namespace Keyed {
+    theorem map_update<S>(
+        rt: Keyed<S>, id: ℕ, x, v: Value, s: Collections<S>, f: Value → Option<Value>,
+        brand: rt.has_slot(id, MapData) = true,
+        ok: Rows::Good(s.maps(id), f),
+    ):
+        Rows::Good(rt.map_set(Object(id), x, v).run(s).snd.maps(id), Rows::change(f, x, Some(v)))
+            ∧ Rows::Good(rt.map_delete(Object(id), x).run(s).snd.maps(id), Rows::change(f, x, None))
+    {
+        rw(write(rt, id, x, v, s, brand), map_erase(rt, id, x, s, brand).right, Collections::read_own);
+        ⟨Rows::put_good(s.maps(id), f, ok, x, v), Rows::erase_good(s.maps(id), f, ok, x)⟩
+    }
+
+    theorem set_update<S>(
+        rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, f: Value → Option<Unit>,
+        brand: rt.has_slot(id, SetData) = true,
+        ok: Rows::Good(s.sets(id), f),
+    ):
+        Rows::Good(rt.set_add(Object(id), x).run(s).snd.sets(id), Rows::change(f, x, Some(())))
+            ∧ Rows::Good(rt.set_delete(Object(id), x).run(s).snd.sets(id), Rows::change(f, x, None))
+    {
+        rw(add(rt, id, x, s, brand).right, set_erase(rt, id, x, s, brand).right);
+        ⟨Rows::put_good(s.sets(id), f, ok, x, ()), Rows::erase_good(s.sets(id), f, ok, x)⟩
+    }
+
+    theorem clear_size<S>(rt: Keyed<S>, id: ℕ, s: Collections<S>, brand: rt.has_slot(id, SetData) = true):
+        rt.set_clear(Object(id)).bind(λ _ => rt.set_size(Object(id))).run(s).fst = Ok(Number(JSNumber::zero(false)))
+    {
+        rw(Eval::bind, set_reset(rt, id, s, brand));
+        have h := set_size_of(rt, id, s.put_set(id, Rows::clear(s.sets(id))), brand);
+        rw(read_set, Rows::count_clear) in h;
+        cong_fn(λ a => a.fst, h)
+    }
+
+    theorem singleton<S>(rt: Keyed<S>, id: ℕ, x, y: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_set(Object(id), x, Undefined).bind(λ _ => rt.map_has(Object(id), y)).run(s.put_map(id, [])).fst =
+        Ok(Boolean(x.same_value_zero(y)))
+    {
+        rw(Eval::bind, write(rt, id, x, Undefined, s.put_map(id, []), brand));
+        let t := s.put_map(id, []);
+        have h := has(rt, id, y, t.put_map(id, Rows::put(t.maps(id), x, Undefined)), brand);
+        rw(Collections::read_own(t, id, Rows::put(t.maps(id), x, Undefined)), Collections::read_own(s, id, [])) in h;
+        have rep := Rows::written([], λ _ => None, Rows::start, x, Undefined);
+        have eq := Rows::observe(Rows::put([], x, Undefined), Rows::change(λ _ => None, x, Some(Undefined)), rep, y);
+        rw(eq, Rows::change) in h;
+        have bit: (if x.same_value_zero(y) { Some(Undefined) } else { None }).is_some() = x.same_value_zero(y) := {
+            match x.same_value_zero(y) {
+                _ => Refl(),
+            }
+        };
+        rw(bit) in h;
+        rw(Collections::read_own(s, id, []));
+        cong_fn(λ a => a.fst, h)
+    }
+
+    theorem has_equal<S>(
+        rt: Keyed<S>, id: ℕ, x, y: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        same: ∥x.same_value_zero(y)∥,
+    ): rt.map_has(Object(id), x).run(s) = rt.map_has(Object(id), y).run(s) {
+        rw(has(rt, id, x, s, brand), has(rt, id, y, s, brand));
+        by rw(Rows::lookup, Rows::equivalent(s.maps(id), x, y, same))
+    }
+
+    priv theorem same_result(
+        b, c: Bool,
+        yes: b = true,
+        eq: (Ok(Boolean(b)): Result<Value, Value>) = Ok(Boolean(c)),
+    ): c = true {
+        let bit := λ (a: Result<Value, Value>) => match a {
+            Ok(Boolean(v)) => v,
+            _ => false,
+        };
+        cong_fn(bit, eq).symm.trans(yes)
+    }
+
+    // A single Map is enough to distinguish any two different keys.
+    // Use undefined as the payload so get alone cannot tell the cases apart.
+    theorem same_key_iff<S>(rt: Keyed<S>, id: ℕ, x, y: Value, seed: S, brand: rt.has_slot(id, MapData) = true):
+        x.same_value_zero(y) ↔ ∀ s: Collections<S>,
+        rt.map_has(Object(id), x).run(s) = rt.map_has(Object(id), y).run(s)
+    {
+        ⟨λ same s => has_equal(rt, id, x, y, s, brand, same), λ equal => {
+            let empty := Collections::empty(seed);
+            let init := empty.put_map(id, []);
+            let fill := rt.map_set(Object(id), x, Undefined);
+            have h := Eval::then_eq(fill, λ _ => rt.map_has(Object(id), x),
+                λ _ => rt.map_has(Object(id), y), init, λ _ => equal);
+            have eq := singleton(rt, id, x, x, empty, brand).symm.trans(cong_fn(λ a => a.fst, h))
+                .trans(singleton(rt, id, x, y, empty, brand));
+            have self: x.same_value_zero(x) = true := Value::keys_iff(x, x).mpr(Refl());
+            same_result(_, _, self, eq)
+        }⟩
+    }
+
+    theorem set_equal<S>(
+        rt: Keyed<S>, id: ℕ, x, y, v: Value, t: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        same: ∥x.same_value_zero(y)∥,
+    ): rt.map_set(Object(id), x, v).run(t) = rt.map_set(Object(id), y, v).run(t) {
+        rw(write(rt, id, x, v, t, brand), write(rt, id, y, v, t, brand));
+        by rw(Rows::put, Rows::equivalent(t.maps(id), x, y, same), Value::keys_iff(x, y).mp(same))
+    }
+
+    theorem exchange<S>(
+        rt: Keyed<S>, id: ℕ, x, y, cb: Value, s: Collections<S>,
+        brand: rt.has_slot(id, MapData) = true,
+        valid: cb.is_callable(rt.vm.has_call) = true,
+        same: ∥x.same_value_zero(y)∥,
+    ):
+        rt.map_get_or_insert_computed(Object(id), x, cb).run(s) = rt.map_get_or_insert_computed(Object(id), y, cb).run(s)
+    {
+        have equal: Rows::lookup(s.maps(id), y) = Rows::lookup(s.maps(id), x) :=
+            by rw(Rows::lookup, Rows::equivalent(s.maps(id), x, y, same));
+        match first: Rows::lookup(s.maps(id), x) {
+            Some(old) => {
+                rw(cached(rt, id, x, cb, old, s, brand, valid, first));
+                cached(rt, id, y, cb, old, s, brand, valid, equal).symm
+            },
+            None => {
+                rw(miss(rt, id, x, cb, s, brand, valid, first), miss(rt, id, y, cb, s, brand, valid, equal));
+                rw(Value::keys_iff(x, y).mp(same));
+                Eval::then_eq(rt.vm.call(cb, Undefined, Some([y.canonicalize_keyed_collection_key()])),
+                    λ v => rt.map_set(Object(id), x, v).map(λ _ => v),
+                    λ v => rt.map_set(Object(id), y, v).map(λ _ => v), s, λ v t =>
+                    Eval::map_eq(rt.map_set(Object(id), x, v), rt.map_set(Object(id), y, v), λ _ => v, t,
+                        set_equal(rt, id, x, y, v, t, brand, same)))
+            },
+        }
+    }
+}

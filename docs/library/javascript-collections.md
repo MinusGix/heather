@@ -79,3 +79,81 @@ uses the library's nearest-even dyadic conversion to binary64. A general
 proof of correct rounding remains separate. The model exposes the internal
 lists for reasoning. Construction, iterators and weak references need
 their own rules. See the [design and feature list](javascript-design.md).
+
+## What the callback can do
+
+[Keyed::miss](../../examples/javascript/collection_laws.hthr) is a way
+to reason about a missing key without opening two loops. Take any receiver
+with the Map slot, any callable `f`, a key `x` missing from its data and
+an initial state `s`. The two sides below have equal results and equal
+final states.
+
+```text
+m.getOrInsertComputed(x, f)
+    =
+let v ← Call(f, undefined, « CanonicalizeKeyedCollectionKey(x) »)
+perform Map.prototype.set on m with (x, v)
+return v
+```
+
+Here `set` means the generated intrinsic. Looking up a public property
+named `set` could run a getter. The proof makes no assumption that `f`
+leaves the collection alone.
+
+| Hypothesis | Consequence |
+|---|---|
+| The receiver lacks the slot | `bad_receiver` gives the model's TypeError action, including allocation. |
+| The argument is non-callable | `bad_callback` gives the same action even on a hit. |
+| A live entry exists and the argument is callable | `cached` returns its payload with the initial heap. |
+| The callback throws | `callback_throw` preserves the thrown value and the entire state at the throw. |
+| The callback returns normally | `callback_done` writes into its final heap. If the callback inserted the key, `reentrant` keeps that position, the prefix, and the suffix. |
+| Calling the argument here would just return `v` without changing state | `constant` permits replacement by `getOrInsert(x, v)` for values already evaluated. |
+| The operation returned normally | `again` shows that a second call with an equivalent key and **any** callable returns the first result with no further effects. |
+
+The last row includes a first result of `undefined`. Replacing the
+presence test by `m.get(x) !== undefined` would invalidate the theorem.
+
+## What a client can forget
+
+The proof uses three views of a collection.
+
+1. [The ordered split](../../examples/javascript/collection_search.hthr)
+   preserves holes. `Rows::first_iff` says exactly what the search
+   returns. A hit reconstructs the original list with an unmatched prefix,
+   one live match and the untouched suffix. A miss excludes any match.
+   `seek_put` fixes the position after writing. `counts` and `length`
+   distinguish the live count from the number of rows.
+2. [The list of matches](../../examples/javascript/collection_rep.hthr)
+   counts even duplicates. An edit at an equivalent key replaces or drops
+   the first match. All other keys retain their whole list. This also
+   explains why a claim about deletion needs a hypothesis. Starting with
+   two live copies of a key, deleting one can reveal the other.
+3. [The functional view](../../examples/javascript/collection_keys.hthr)
+   associates each argument with `None` or `Some(payload)`.
+   `Rows::Good` requires normalized stored keys and exactly that list of
+   matches at every argument. It holds initially and after clearing.
+   `Keyed::map_update` and `set_update` preserve it through insertion and
+   deletion. `Rows::as_zero` then permits a direct `SameValueZero` search
+   over stored keys. The proofs about callbacks above do not need this
+   invariant.
+
+`Keyed::set_has_iff` connects `Set.prototype.has` with `SetDataHas`, which
+goes through a numeric index and uses the specification's identity test.
+`add_index` shows that adding a present value preserves its index and
+adding a missing one uses the old list length. `clear_size` gives `+0`.
+`index_after_clear` still gives the old length for the next insertion.
+
+## Can two keys ever be told apart?
+
+[Keyed::tests_iff](../../examples/javascript/collection_context.hthr)
+connects the collection algorithm to the
+[equality context proof](../../examples/javascript/comparison_context.hthr).
+Two values agree in all `Map.has` tests on a valid receiver exactly when
+they agree against every right operand of `===` and `==`. Loose comparison
+includes the result or throw and the state left by conversion. The Map
+and the comparisons can run in different machines.
+
+One Map suffices to separate unequal keys. Start with an empty Map and
+use the generated `set` to store `undefined` under the first key.
+`has` distinguishes the two arguments. `get` on this example would
+return `undefined` for both.

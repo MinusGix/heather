@@ -82,6 +82,8 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [Map and Set](../docs/library/javascript-collections.md) share a search for the first live entry. The reader validates each loop separately across the callback. ES2025 lacks the two Map insertion methods. The edition comparison names both additions and checks 120 bodies in full and two on common inputs.
 
+[The collection laws](../docs/library/javascript-collections.md#what-the-callback-can-do) reduce computed insertion to a call followed by the generated Map setter in the resulting state. Throws retain effects. `Keyed::tests_iff` relates all Map presence tests to all strict and loose comparisons. `Rows::Good` connects ordered storage with a function on keys. The two Rust kernels and Lean accepted all 5,279 entries in the collection context module.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 

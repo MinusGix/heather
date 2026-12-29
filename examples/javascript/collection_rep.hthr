@@ -1,0 +1,342 @@
+// Forget order for one client. Each argument retrieves the list of
+// all live payloads at its canonical key. Rep rules out duplicates.
+import self::collection_laws;
+
+namespace Rows {
+    fn collect<A>(xs: Rows<A>, y: Value) → List<A> {
+        match xs {
+            [] => [],
+            [Vacant, .._] with (more) => more,
+            [Live(k, v), .._] with (more) =>
+                if k.same_value(y.canonicalize_keyed_collection_key()) { [v, ..more] } else { more },
+        }
+    }
+
+    fn single<A>(m: Option<A>) → List<A> {
+        match m {
+            None => [],
+            Some(v) => [v],
+        }
+    }
+
+    fn Rep<A>(xs: Rows<A>, f: Value → Option<A>) → Sort {
+        ∀ y: Value, collect(xs, y) = single(f(y))
+    }
+
+    fn change<A>(f: Value → Option<A>, x: Value, new: Option<A>, y: Value) → Option<A> {
+        if x.same_value_zero(y) { new } else { f(y) }
+    }
+
+    theorem start<A>: Rep<A>([], λ _ => None) { λ _ => Refl() }
+
+    theorem collect_append<A>(xs, ys: Rows<A>, y: Value): collect(xs ++ ys, y) = collect(xs, y) ++ collect(ys, y) {
+        match xs {
+            [] => Refl(),
+            [row, ..tail] with (ih) => match row {
+                Vacant => ih,
+                Live(k, v) => {
+                    rw(List::append, collect, ih);
+                    match k.same_value(y.canonicalize_keyed_collection_key()) {
+                        _ => Refl(),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem empty<A>(
+        xs: Rows<A>, y: Value,
+        miss: misses(xs, λ k => k.same_value(y.canonicalize_keyed_collection_key())) = true,
+    ): collect(xs, y) = [] {
+        match xs {
+            [] => Refl(),
+            [row, ..tail] with (ih) => match row {
+                Vacant => ih(miss),
+                Live(k, v) => {
+                    rw(misses) in miss;
+                    rw(collect);
+                    match k.same_value(y.canonicalize_keyed_collection_key()) {
+                        true => impossible_ft(miss),
+                        false => ih(miss),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem collect_at<A>(xs: Rows<A>, y: Value):
+        collect(xs, y) = match seek(xs, y) {
+            Absent => [],
+            Found(_, _, v, post) => [v, ..collect(post, y)],
+        }
+    {
+        have h: First(xs, λ k => k.same_value(y.canonicalize_keyed_collection_key()), seek(xs, y)) := first(xs, _);
+        match seek(xs, y) {
+            Absent => empty(xs, y, h),
+            Found(pre, k, v, post) => {
+                have live: k.same_value(y.canonicalize_keyed_collection_key()) = true := h.right.right;
+                by rw(h.left, collect_append, empty(pre, y, h.right.left), collect, live)
+            },
+        }
+    }
+
+    theorem observe<A>(xs: Rows<A>, f: Value → Option<A>, rep: Rep(xs, f), y: Value): lookup(xs, y) = f(y) {
+        have h := collect_at(xs, y).symm.trans(rep(y));
+        rw(lookup);
+        match seek(xs, y) {
+            _ => match f(y) {
+                _ => by ground(single),
+            },
+        }
+    }
+
+    theorem forget<A>(xs: Rows<A>): Rep(clear(xs), λ _ => None) {
+        λ y => {
+            have h := collect_at(clear(xs), y);
+            rw(seek, after_clear) in h;
+            h
+        }
+    }
+
+    fn erase<A>(xs: Rows<A>, x: Value) → Rows<A> {
+        match seek(xs, x) {
+            Absent => xs,
+            Found(pre, _, _, post) => pre ++ [Vacant, ..post],
+        }
+    }
+
+    fn rest<A>(items: List<A>) → List<A> {
+        match items {
+            [] => [],
+            [_, ..vs] => vs,
+        }
+    }
+
+    theorem same_collect<A>(xs: Rows<A>, x, y: Value, same: ∥x.same_value_zero(y)∥): collect(xs, x) = collect(xs, y) {
+        match xs {
+            [] => Refl(),
+            [head, ..tail] with (ih) => match head {
+                Vacant => ih,
+                Live(k, v) => by rw(collect, Value::keys_iff(x, y).mp(same), ih),
+            },
+        }
+    }
+
+    theorem edit_same<A>(xs: Rows<A>, x: Value, v: A):
+        collect(put(xs, x, v), x) = [v, ..rest(collect(xs, x))] ∧ collect(erase(xs, x), x) = rest(collect(xs, x))
+    {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(put, erase, collect_at(xs, x));
+        match seek(xs, x) {
+            Absent => {
+                have hit: x.canonicalize_keyed_collection_key().same_value(x.canonicalize_keyed_collection_key()) = true :=
+                    Value::object_is_iff(x.canonicalize_keyed_collection_key(), x.canonicalize_keyed_collection_key()).mpr(Refl());
+                ⟨by rw(collect_append, empty(xs, x, h), collect, hit), empty(xs, x, h)⟩
+            },
+            Found(pre, k, old, post) => {
+                have hit: k.same_value(x.canonicalize_keyed_collection_key()) = true := h.right.right;
+                ⟨by rw(collect_append, empty(pre, x, h.right.left), collect, hit),
+                    by rw(collect_append, empty(pre, x, h.right.left))⟩
+            },
+        }
+    }
+
+    theorem key_match(
+        k, x, y: Value,
+        hit: k.same_value(x.canonicalize_keyed_collection_key()) = true,
+    ): k.same_value(y.canonicalize_keyed_collection_key()) = x.same_value_zero(y) {
+        rw(Value::object_is_iff(k, x.canonicalize_keyed_collection_key()).mp(hit), Value::keys);
+        Refl()
+    }
+
+    theorem edit_other<A>(xs: Rows<A>, x, y: Value, v: A, other: x.same_value_zero(y) = false):
+        collect(put(xs, x, v), y) = collect(xs, y) ∧ collect(erase(xs, x), y) = collect(xs, y)
+    {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(put, erase);
+        match seek(xs, x) {
+            Absent => {
+                have miss := key_match(x.canonicalize_keyed_collection_key(), x, y,
+                    Value::object_is_iff(_, _).mpr(Refl())).trans(other);
+                ⟨by rw(collect_append, collect, miss, append_nil), Refl()⟩
+            },
+            Found(pre, k, old, post) => {
+                have miss := key_match(k, x, y, h.right.right).trans(other);
+                rw(h.left);
+                ⟨by rw(collect_append, collect_append, collect, miss),
+                    by rw(collect_append, collect_append, collect, miss)⟩
+            },
+        }
+    }
+
+    theorem tail_empty<A>(xs: Rows<A>, f: Value → Option<A>, rep: Rep(xs, f), x: Value): rest(collect(xs, x)) = [] {
+        rw(rep(x));
+        match f(x) {
+            _ => Refl(),
+        }
+    }
+
+    theorem written<A>(
+        xs: Rows<A>, f: Value → Option<A>,
+        rep: Rep(xs, f),
+        x: Value, v: A,
+    ): Rep(put(xs, x, v), change(f, x, Some(v))) {
+        λ y => {
+            rw(change);
+            if same: x.same_value_zero(y) {
+                rw(-same_collect(put(xs, x, v), x, y, same), edit_same(xs, x, v).left, tail_empty(xs, f, rep, x));
+                Refl()
+            } else {
+                edit_other(xs, x, y, v, same).left.trans(rep(y))
+            }
+        }
+    }
+
+    theorem erased<A>(
+        xs: Rows<A>, f: Value → Option<A>,
+        rep: Rep(xs, f),
+        x: Value,
+    ): Rep(erase(xs, x), change(f, x, None)) {
+        λ y => {
+            rw(change, erase);
+            have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+            match seek(xs, x) {
+                Absent => {
+                    if same: x.same_value_zero(y) {
+                        same_collect(xs, x, y, same).symm.trans(empty(xs, x, h))
+                    } else {
+                        rep(y)
+                    }
+                },
+                Found(pre, k, old, post) => {
+                    if same: x.same_value_zero(y) {
+                        have gone := edit_same(xs, x, old).right.trans(tail_empty(xs, f, rep, x));
+                        rw(-same_collect(pre ++ [Vacant, ..post], x, y, same));
+                        gone
+                    } else {
+                        edit_other(xs, x, y, old, same).right.trans(rep(y))
+                    }
+                },
+            }
+        }
+    }
+}
+
+namespace Keyed {
+    theorem map_erase<S>(rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_delete(Object(id), x).run(s).fst = Ok(Boolean(Rows::lookup(s.maps(id), x).is_some()))
+            ∧ rt.map_delete(Object(id), x).run(s).snd.maps(id) = Rows::erase(s.maps(id), x)
+    {
+        rw(map_delete, checked(rt, id, MapData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_map, Rows::lookup, Rows::erase, Rows::seek);
+        match Rows::locate(s.maps(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            Absent => ⟨Refl(), Refl()⟩,
+            Found(pre, _, _, post) => ⟨Refl(), Collections::read_own(s, id, pre ++ [Vacant, ..post])⟩,
+        }
+    }
+
+    theorem delete_absent<S>(
+        rt: Keyed<S>, id: ℕ, x, y: Value, s: Collections<S>, f: Value → Option<Value>,
+        brand: rt.has_slot(id, MapData) = true,
+        rep: Rows::Rep(s.maps(id), f),
+        same: x.same_value_zero(y) = true,
+    ): rt.map_delete(Object(id), x).bind(λ _ => rt.map_has(Object(id), y)).run(s).fst = Ok(Boolean(false)) {
+        let t := rt.map_delete(Object(id), x).run(s).snd;
+        have change := map_erase(rt, id, x, s, brand);
+        have remove: t.maps(id) = Rows::erase(s.maps(id), x) := change.right;
+        have after := has(rt, id, y, t, brand);
+        have rep2 := Rows::erased(s.maps(id), f, rep, x);
+        have empty := Rows::observe(Rows::erase(s.maps(id), x), Rows::change(f, x, None), rep2, y);
+        rw(Rows::change, same) in empty;
+        rw(remove, empty) in after;
+        rw(Eval::bind, change.left);
+        cong_fn(λ a => a.fst, after)
+    }
+
+    theorem read_set<S>(s: Collections<S>, id: ℕ, xs: Rows<Unit>): s.put_set(id, xs).sets(id) = xs {
+        rw(Collections::put_set);
+        by ground
+    }
+
+    theorem set_erase<S>(rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, brand: rt.has_slot(id, SetData) = true):
+        rt.set_delete(Object(id), x).run(s).fst = Ok(Boolean(set_data_has(s.sets(id), x)))
+            ∧ rt.set_delete(Object(id), x).run(s).snd.sets(id) = Rows::erase(s.sets(id), x)
+    {
+        rw(set_delete, checked(rt, id, SetData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_set, Rows::presence, Rows::erase, Rows::seek);
+        match Rows::locate(s.sets(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            Absent => ⟨Refl(), Refl()⟩,
+            Found(pre, _, _, post) => ⟨Refl(), read_set(s, id, pre ++ [Vacant, ..post])⟩,
+        }
+    }
+
+    theorem add<S>(rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>, brand: rt.has_slot(id, SetData) = true):
+        rt.set_add(Object(id), x).run(s).fst = Ok(Object(id))
+            ∧ rt.set_add(Object(id), x).run(s).snd.sets(id) = Rows::put(s.sets(id), x, ())
+    {
+        rw(set_add, checked(rt, id, SetData, brand), Eval::pure_bind);
+        rw(Eval::bind, Collections::read_set, Rows::put, Rows::seek);
+        have h := Rows::first(s.sets(id), λ k => k.same_value(x.canonicalize_keyed_collection_key()));
+        match Rows::locate(s.sets(id), λ k => k.same_value(x.canonicalize_keyed_collection_key())) {
+            Absent => ⟨Refl(), read_set(s, id, s.sets(id) ++ [Live(x.canonicalize_keyed_collection_key(), ())])⟩,
+            Found(pre, k, (), post) => ⟨Refl(), h.left⟩,
+        }
+    }
+
+    theorem add_index<S>(
+        rt: Keyed<S>, id: ℕ, x, y: Value, s: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+        same: ∥x.same_value_zero(y)∥,
+    ):
+        set_data_index(rt.set_add(Object(id), x).run(s).snd.sets(id), y) =
+        match set_data_index(s.sets(id), x) {
+            None => Some(s.sets(id).len()),
+            Some(i) => Some(i),
+        }
+    {
+        rw(add(rt, id, x, s, brand).right, Rows::index, Rows::index, -Rows::equivalent(Rows::put(s.sets(id), x, ()), x, y, same), Rows::seek_put);
+        match Rows::seek(s.sets(id), x) {
+            _ => Refl(),
+        }
+    }
+
+    theorem map_reset<S>(rt: Keyed<S>, id: ℕ, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_clear(Object(id)).run(s) = (Ok(Undefined), s.put_map(id, Rows::clear(s.maps(id))))
+    {
+        by rw(map_clear, checked(rt, id, MapData, brand), Eval::pure_bind)
+    }
+
+    theorem set_reset<S>(rt: Keyed<S>, id: ℕ, s: Collections<S>, brand: rt.has_slot(id, SetData) = true):
+        rt.set_clear(Object(id)).run(s) = (Ok(Undefined), s.put_set(id, Rows::clear(s.sets(id))))
+    {
+        by rw(set_clear, checked(rt, id, SetData, brand), Eval::pure_bind)
+    }
+
+    // Clearing a Set does not reset its backing index. Even if the
+    // collection was full of holes, the next insertion goes at the end.
+    theorem index_after_clear<S>(
+        rt: Keyed<S>, id: ℕ, x: Value, s: Collections<S>,
+        brand: rt.has_slot(id, SetData) = true,
+    ):
+        set_data_index(rt.set_clear(Object(id)).bind(λ _ => rt.set_add(Object(id), x)).run(s).snd.sets(id), x) =
+        Some(s.sets(id).len())
+    {
+        rw(Eval::bind, set_reset(rt, id, s, brand));
+        have h :=
+            add_index(rt, id, x, x, s.put_set(id, Rows::clear(s.sets(id))), brand, Value::keys_iff(x, x).mpr(Refl()));
+        rw(read_set, Rows::index(Rows::clear(s.sets(id)), x), Rows::seek, Rows::after_clear, Rows::len_clear) in h;
+        h
+    }
+
+    theorem map_size_of<S>(rt: Keyed<S>, id: ℕ, s: Collections<S>, brand: rt.has_slot(id, MapData) = true):
+        rt.map_size(Object(id)).run(s) = (Ok(Collections::size(Rows::count(s.maps(id)))), s)
+    {
+        by rw(map_size, checked(rt, id, MapData, brand), Eval::pure_bind)
+    }
+
+    theorem set_size_of<S>(rt: Keyed<S>, id: ℕ, s: Collections<S>, brand: rt.has_slot(id, SetData) = true):
+        rt.set_size(Object(id)).run(s) = (Ok(Collections::size(Rows::count(s.sets(id)))), s)
+    {
+        by rw(set_size, checked(rt, id, SetData, brand), Eval::pure_bind)
+    }
+}

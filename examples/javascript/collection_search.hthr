@@ -1,0 +1,269 @@
+// Why a single split can implement the first successful iteration
+// of an ECMA-262 collection loop, even in a list containing holes.
+import self::keyed;
+import self::equality;
+
+namespace Rows {
+    fn misses<A>(xs: Rows<A>, test: Value → Bool) → Bool {
+        match xs {
+            [] => true,
+            [Vacant, .._] with (rest) => rest,
+            [Live(k, _), .._] with (rest) => if test(k) { false } else { rest },
+        }
+    }
+
+    fn First<A>(xs: Rows<A>, test: Value → Bool, pos: Position<A>) → Sort {
+        match pos {
+            Absent => misses(xs, test) = true,
+            Found(pre, k, v, post) => xs = pre ++ [Live(k, v), ..post] ∧ misses(pre, test) = true ∧ test(k) = true,
+        }
+    }
+
+    theorem ignore<A>(
+        head: Row<A>, xs: Rows<A>, test: Value → Bool,
+        skip: misses([head], test) = true,
+    ): misses([head, ..xs], test) = misses(xs, test) {
+        match head {
+            Vacant => Refl(),
+            Live(k, v) => {
+                rw(misses) in skip;
+                rw(misses);
+                match test(k) {
+                    true => impossible_ft(skip),
+                    false => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem earlier<A>(
+        head: Row<A>, xs: Rows<A>, test: Value → Bool, pos: Position<A>,
+        skip: misses([head], test) = true,
+        h: First(xs, test, pos),
+    ): First([head, ..xs], test, pos.before(head)) {
+        match pos {
+            Absent => ignore(head, xs, test, skip).trans(h),
+            Found(pre, k, v, post) =>
+                ⟨cong_cons(Refl(), h.left), ignore(head, pre, test, skip).trans(h.right.left), h.right.right⟩,
+        }
+    }
+
+    theorem first<A>(xs: Rows<A>, test: Value → Bool): First(xs, test, locate(xs, test)) {
+        match xs {
+            [] => Refl(),
+            [head, ..ys] with (ih) => match head {
+                Vacant => earlier(Vacant, ys, test, locate(ys, test), Refl(), ih),
+                Live(k, v) => {
+                    rw(locate);
+                    if yes: test(k) {
+                        ⟨Refl(), Refl(), yes⟩
+                    } else {
+                        have h := earlier(Live(k, v), ys, test, locate(ys, test), by rw(misses, yes), ih);
+                        rw(First, misses, yes) in h;
+                        h
+                    }
+                },
+            },
+        }
+    }
+
+    theorem clear_path<A>(xs: Rows<A>, test: Value → Bool, skip: misses(xs, test) = true): locate(xs, test) = Absent {
+        match xs {
+            [] => Refl(),
+            [head, ..ys] with (ih) => match head {
+                Vacant => { rw(locate, ih(skip)); Refl() },
+                Live(k, v) => {
+                    rw(misses) in skip;
+                    rw(locate);
+                    match test(k) {
+                        true => impossible_ft(skip),
+                        false => by rw(ih(skip)),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem hit_path<A>(
+        xs: Rows<A>, k: Value, v: A, ys: Rows<A>, test: Value → Bool,
+        skip: misses(xs, test) = true,
+        hit: test(k) = true,
+    ): locate(xs ++ [Live(k, v), ..ys], test) = Found(xs, k, v, ys) {
+        match xs {
+            [] => by rw(List::append, locate, hit),
+            [head, ..tail] with (ih) => match head {
+                Vacant => by rw(List::append, locate, ih(skip)),
+                Live(a, b) => {
+                    rw(misses) in skip;
+                    rw(List::append, locate);
+                    match test(a) {
+                        true => impossible_ft(skip),
+                        false => by rw(ih(skip)),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem first_iff<A>(
+        xs: Rows<A>, test: Value → Bool, pos: Position<A>,
+    ): locate(xs, test) = pos ↔ First(xs, test, pos) {
+        ⟨
+            λ found => {
+                have h := first(xs, test);
+                rw(found) in h;
+                h
+            },
+            λ h => match pos {
+                Absent => clear_path(xs, test, h),
+                Found(pre, k, v, post) => { rw(h.left); hit_path(pre, k, v, post, test, h.right.left, h.right.right) },
+            },
+        ⟩
+    }
+
+    theorem locate_congr<A>(
+        xs: Rows<A>, p, q: Value → Bool,
+        same: ∀ v: Value, p(v) = q(v),
+    ): locate(xs, p) = locate(xs, q) {
+        match xs {
+            [] => Refl(),
+            [head, ..ys] with (ih) => match head {
+                Vacant => by rw(locate, ih),
+                Live(k, v) => by rw(locate, same(k), ih),
+            },
+        }
+    }
+
+    // Only the argument is canonicalized. This is meaningful even
+    // for arbitrary incoming rows with duplicates or a negative zero.
+    fn seek<A>(xs: Rows<A>, x: Value) → Position<A> {
+        locate(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()))
+    }
+
+    theorem equivalent<A>(xs: Rows<A>, x, y: Value, same: ∥x.same_value_zero(y)∥): seek(xs, x) = seek(xs, y) {
+        rw(seek, Value::keys_iff(x, y).mp(same));
+        Refl()
+    }
+
+    theorem same_test<A>(xs: Rows<A>, x: Value):
+        locate(xs, λ k => k == x.canonicalize_keyed_collection_key()) = seek(xs, x)
+    {
+        locate_congr(xs, _, _, λ k => Value::object_is_eq(k, x.canonicalize_keyed_collection_key()).symm)
+    }
+
+    theorem index(xs: Rows<Unit>, x: Value):
+        set_data_index(xs, x) = match seek(xs, x) {
+            Absent => None,
+            Found(pre, _, _, _) => Some(pre.len()),
+        }
+    {
+        rw(set_data_index, same_test);
+        Refl()
+    }
+
+    theorem presence(xs: Rows<Unit>, x: Value):
+        set_data_has(xs, x) = match seek(xs, x) {
+            Absent => false,
+            Found(_, _, _, _) => true,
+        }
+    {
+        rw(set_data_has, index);
+        match seek(xs, x) {
+            _ => Refl(),
+        }
+    }
+
+    fn put<A>(xs: Rows<A>, x: Value, v: A) → Rows<A> {
+        match seek(xs, x) {
+            Absent => xs ++ [Live(x.canonicalize_keyed_collection_key(), v)],
+            Found(pre, k, _, post) => pre ++ [Live(k, v), ..post],
+        }
+    }
+
+    theorem seek_put<A>(xs: Rows<A>, x: Value, v: A):
+        seek(put(xs, x, v), x) = match seek(xs, x) {
+            Absent => Found(xs, x.canonicalize_keyed_collection_key(), v, []),
+            Found(pre, k, _, post) => Found(pre, k, v, post),
+        }
+    {
+        let key := x.canonicalize_keyed_collection_key();
+        let test := λ (k: Value) => k.same_value(key);
+        have h: First(xs, test, seek(xs, x)) := first(xs, test);
+        rw(put);
+        match seek(xs, x) {
+            Absent => hit_path(xs, key, v, [], test, h, Value::object_is_iff(key, key).mpr(Refl())),
+            Found(pre, k, old, post) => hit_path(pre, k, v, post, test, h.right.left, h.right.right),
+        }
+    }
+
+    theorem after_clear<A>(xs: Rows<A>, test: Value → Bool): locate(clear(xs), test) = Absent {
+        match xs {
+            [] => Refl(),
+            [_, ..ys] with (ih) => by rw(clear, List::map, locate, ih),
+        }
+    }
+
+    fn lookup<A>(xs: Rows<A>, x: Value) → Option<A> {
+        match seek(xs, x) {
+            Absent => None,
+            Found(_, _, v, _) => Some(v),
+        }
+    }
+
+    theorem read_after_put<A>(
+        xs: Rows<A>, x, y: Value, v: A,
+        same: ∥x.same_value_zero(y)∥,
+    ): lookup(put(xs, x, v), y) = Some(v) {
+        rw(lookup, -equivalent(put(xs, x, v), x, y, same), seek_put);
+        match seek(xs, x) {
+            _ => Refl(),
+        }
+    }
+
+    theorem count_clear<A>(xs: Rows<A>): count(clear(xs)) = 0 {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    theorem len_clear<A>(xs: Rows<A>): clear(xs).len() = xs.len() { len_map(xs, λ _ => Vacant) }
+
+    theorem count_append<A>(xs, ys: Rows<A>): count(xs ++ ys) = count(xs) + count(ys) {
+        match xs {
+            [] => Refl(),
+            [head, .._] with (ih) => match head {
+                Vacant => ih,
+                Live(_, _) => next_eq(ih),
+            },
+        }
+    }
+
+    theorem counts<A>(xs: Rows<A>, x: Value, v: A):
+        count(put(xs, x, v)) = match seek(xs, x) {
+            Absent => count(xs) + 1,
+            Found(_, _, _, _) => count(xs),
+        }
+    {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(put);
+        match seek(xs, x) {
+            Absent => count_append(xs, [Live(x.canonicalize_keyed_collection_key(), v)]),
+            Found(pre, k, _, post) => by rw(h.left, count_append, count_append),
+        }
+    }
+
+    theorem length<A>(xs: Rows<A>, x: Value, v: A):
+        put(xs, x, v).len() = match seek(xs, x) {
+            Absent => xs.len() + 1,
+            Found(_, _, _, _) => xs.len(),
+        }
+    {
+        have h: First(xs, λ k => k.same_value(x.canonicalize_keyed_collection_key()), seek(xs, x)) := first(xs, _);
+        rw(put);
+        match seek(xs, x) {
+            Absent => len_append(xs, [Live(x.canonicalize_keyed_collection_key(), v)]),
+            Found(pre, k, _, post) => by rw(h.left, len_append, len_append),
+        }
+    }
+}

@@ -1,0 +1,17 @@
+// Connect the two independent ways of characterizing SameValueZero.
+import self::collection_keys;
+import self::comparison_context;
+
+theorem Keyed::tests_iff<S, T>(
+    rt: Keyed<S>, id: ℕ, x, y: Value,
+    seed: S,
+    brand: rt.has_slot(id, MapData) = true,
+    vm: Calls<T>, host: Host, symbol: ℕ, policy: NumericText::Policy,
+):
+    (∀ s: Collections<S>, rt.map_has(Object(id), x).run(s) = rt.map_has(Object(id), y).run(s))
+        ↔ ∀ z: Value, x.is_strictly_equal(z) = y.is_strictly_equal(z)
+            ∧ ∀ t: T, vm.loosely_equal(host, symbol, policy, x, z).run(t) =
+    vm.loosely_equal(host, symbol, policy, y, z).run(t)
+{
+    rt.same_key_iff(id, x, y, seed, brand).symm.trans(vm.same_key_iff(host, symbol, policy, x, y))
+}
