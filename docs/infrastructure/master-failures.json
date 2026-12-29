@@ -9,7 +9,7 @@
     "commit": "318cda327d7ef09b6e28eb423b968cdfd4d9985e",
     "date": "2026-12-29T06:37:57Z",
     "failed": 3,
-    "summary": "Ran scripts/test --isolate heather-k1-cli on a clean checkout for products a_product_of_numbers_computes, symbols parameters_have_symbols (retired mul and add) and sets what_the_signs_refuse (the inner sum prints n instead of y). The isolated heather-k1-corpus k1_in_k1 core_in_order test now passes."
+    "summary": "Ran scripts/test --isolate heather-k1-cli on a clean checkout for products a_product_of_numbers_computes, symbols parameters_have_symbols (retired mul and add) and sets what_the_signs_refuse (the inner sum prints n instead of y). The isolated heather-k1-corpus k1_in_k1 core_in_order test now passes. All three CLI tests passed at 48f9dc492 after 1504e3c6f."
   },
   {
     "commit": "318cda327d7ef09b6e28eb423b968cdfd4d9985e",

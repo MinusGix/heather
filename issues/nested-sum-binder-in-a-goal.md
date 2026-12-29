@@ -1,6 +1,6 @@
 ---
 title: A nested sum in a goal prints a different inner binder than the test expects
-status: open
+status: closed
 labels: [diagnostics,tests]
 area: language
 created: 2026-12-29
@@ -22,3 +22,4 @@ The test and the printer agree on how to name the inner binder. Keep the coverag
 ## Log
 
 - 2026-12-29: The same assertion still fails on clean master `318cda327d7ef09b6e28eb423b968cdfd4d9985e` when run in isolation.
+- 2026-12-29: Upstream `1504e3c6f` made `Arena::binder` record the name of a reused node when the node had no label yet. The isolated test passed on clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222`.

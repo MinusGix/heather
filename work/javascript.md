@@ -20,3 +20,5 @@ Use `--plan GetValue` to explore concrete reference reads. Start with ordinary p
 [The design and feature list](../docs/library/javascript-design.md) include the pins and checks. Run `scripts/ecma-import/translate.py --show '??'` and check `examples/javascript/observations.hthr`. The optional Node comparison checks 2,432 equations. Test262 adds 172 value-level checks of `Object.is` across both modes. Node runs the harness. Both Rust kernels and the checker in Lean accepted the model and these equations.
 
 ESMeta 0.7.3 matched all 21 bodies and all nine grammar targets. The twelve value signatures and step trees agree after interpreting three sentences of prose. Heather proved agreement with a second translation from the JSON trees of all nine Evaluation algorithms. The call audit checks 52 sites. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for the two proof-writing limitations.
+
+Both Rust kernels and the checker in Lean accepted the combined model, 2,604 equations, nine ESMeta proofs and 21 draft comparisons on the `318cda327` base and again with the library at `48f9dc492` after the bit vector changes.

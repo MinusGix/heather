@@ -1,6 +1,6 @@
 ---
 title: The products and symbols fixtures use retired arithmetic wrappers
-status: open
+status: closed
 labels: [bug,tests]
 area: infrastructure
 created: 2026-12-29
@@ -27,3 +27,4 @@ Both tests pass. The products fixture still checks agreement between the infix o
 ## Log
 
 - 2026-12-29: Both tests still fail in isolation on clean master `318cda327d7ef09b6e28eb423b968cdfd4d9985e` with the same unknown names.
+- 2026-12-29: Upstream `1504e3c6f` introduced `times` and `plus` in the products fixture and used `x + y` in the symbols fixture. Both isolated tests passed on clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222`.
