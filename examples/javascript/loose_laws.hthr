@@ -1,0 +1,228 @@
+// The two operands of IsLooselyEqual have *already* been evaluated.
+import self::loose;
+import self::number_laws;
+import self::operators;
+
+theorem Calls::normal_pair<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Primitive):
+    vm.loosely_equal(host, symbol, policy, x.value(), y.value()) = Eval::pure(x.loose(y, policy))
+{
+    rw(loosely_equal, x.value_split, y.value_split);
+    Refl()
+}
+
+theorem Primitive::loose_comm(x, y: Primitive, policy: NumericText::Policy): x.loose(y, policy) = y.loose(x, policy) {
+    match (x, y) {
+        (Plain(PBool(a)), Plain(PBool(b))) => Value::strict_comm(Boolean(a), Boolean(b)),
+        (Plain(PBool(a)), Plain(PNumber(b))) => Value::strict_comm(Number(JSNumber::of_boolean(a)), Number(b)),
+        (Plain(PNumber(a)), Plain(PBool(b))) => Value::strict_comm(Number(a), Number(JSNumber::of_boolean(b))),
+        (Plain(PBool(a)), Plain(PString(b))) =>
+            Value::strict_comm(Number(JSNumber::of_boolean(a)), Number(b.to_number(policy))),
+        (Plain(PString(a)), Plain(PBool(b))) =>
+            Value::strict_comm(Number(a.to_number(policy)), Number(JSNumber::of_boolean(b))),
+        (Plain(PNumber(a)), Plain(PNumber(b))) => Value::strict_comm(Number(a), Number(b)),
+        (Plain(PString(a)), Plain(PNumber(b))) => Value::strict_comm(Number(a.to_number(policy)), Number(b)),
+        (Plain(PNumber(a)), Plain(PString(b))) => Value::strict_comm(Number(a), Number(b.to_number(policy))),
+        (Plain(PString(a)), Plain(PString(b))) => Value::strict_comm(Str(a), Str(b)),
+        (Plain(PBigInt(a)), Plain(PBigInt(b))) => Value::strict_comm(BigInt(a), BigInt(b)),
+        (SymbolId(a), SymbolId(b)) => Value::strict_comm(Symbol(a), Symbol(b)),
+        (SymbolId(_), Plain(q)) => match q {
+            _ => Refl(),
+        },
+        (Plain(p), SymbolId(_)) => match p {
+            _ => Refl(),
+        },
+        _ => Refl(),
+    }
+}
+
+namespace Calls {
+    priv theorem swap<S>(e: Eval<S, Primitive>, p: Primitive, policy: NumericText::Policy, s: S):
+        e.map(λ q => p.loose(q, policy)).run(s) = e.map(λ q => q.loose(p, policy)).run(s)
+    {
+        rw(Eval::map, Eval::bind);
+        match e.run(s).fst {
+            Err(_) => Refl(),
+            Ok(q) => by rw(p.loose_comm(q, policy)),
+        }
+    }
+
+    theorem loose_comm<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value, s: S):
+        vm.loosely_equal(host, symbol, policy, x, y).run(s) = vm.loosely_equal(host, symbol, policy, y, x).run(s)
+    {
+        rw(loosely_equal);
+        match (x.split(), y.split()) {
+            (Inl(p), Inl(q)) => by rw(p.loose_comm(q, policy)),
+            (Inr(a), Inr(b)) => by rw(Value::strict_comm(Object(a), Object(b))),
+            (Inr(id), Inl(b)) => match b.against_object() {
+                None => Refl(),
+                Some(q) => swap(vm.to_primitive(symbol, Object(id), None), q, policy, s).symm,
+            },
+            (Inl(a), Inr(id)) => match a.against_object() {
+                None => Refl(),
+                Some(p) => swap(vm.to_primitive(symbol, Object(id), None), p, policy, s),
+            },
+        }
+    }
+
+    theorem same_type<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value,
+        same: ∥x.same_type(y)∥,
+    ): vm.loosely_equal(host, symbol, policy, x, y) = Eval::pure(x.is_strictly_equal(y)) {
+        match (x, y) {
+            (Undefined, Undefined) => Refl(),
+            (Null, Null) => Refl(),
+            (Boolean(_), Boolean(_)) => Refl(),
+            (Number(_), Number(_)) => Refl(),
+            (BigInt(_), BigInt(_)) => Refl(),
+            (Str(_), Str(_)) => Refl(),
+            (Object(_), Object(_)) => Refl(),
+            (Symbol(_), Symbol(_)) => Refl(),
+            _ => impossible_ft(same),
+        }
+    }
+
+    theorem loose_self<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x: Value):
+        vm.loosely_equal(host, symbol, policy, x, x) = Eval::pure(! (x == Number(JSNumber::nan)))
+    {
+        have same: ∥x.same_type(x)∥ := match x {
+            _ => by decide,
+        };
+        rw(vm.same_type(host, symbol, policy, x, x, same), x.strict_self);
+        Refl()
+    }
+
+    theorem loose_null<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x: Value):
+        vm.loosely_equal(host, symbol, policy, x, Null) = Eval::pure(x.nullish() || host.marked(x))
+    {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem loose_undefined<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x: Value):
+        vm.loosely_equal(host, symbol, policy, x, Undefined) = vm.loosely_equal(host, symbol, policy, x, Null)
+    {
+        match x {
+            _ => Refl(),
+        }
+    }
+}
+
+// The only conversion that can run user code has an object on one
+// side and a primitive other than null or undefined on the other.
+fn Value::loose_conversion(x, y: Value) → Option<ℕ> {
+    match (x.split(), y.split()) {
+        (Inr(id), Inl(q)) => if q.value().nullish() { None } else { Some(id) },
+        (Inl(p), Inr(id)) => if p.value().nullish() { None } else { Some(id) },
+        _ => None,
+    }
+}
+
+theorem Primitive::skip_object(p: Primitive): p.against_object().is_some() = ! p.value().nullish() {
+    match p {
+        Plain(v) => match v {
+            _ => Refl(),
+        },
+        SymbolId(_) => Refl(),
+    }
+}
+
+namespace Calls {
+    theorem loose_effects<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value, s: S):
+        vm.loosely_equal(host, symbol, policy, x, y).map(λ _ => ()).run(s) =
+        match x.loose_conversion(y) {
+            None => (Ok(()), s),
+            Some(id) => vm.to_primitive(symbol, Object(id), None).map(λ _ => ()).run(s),
+        }
+    {
+        rw(loosely_equal, Value::loose_conversion);
+        match (x.split(), y.split()) {
+            (Inl(_), Inl(_)) => Refl(),
+            (Inr(_), Inr(_)) => Refl(),
+            (Inr(id), Inl(q)) => {
+                have skip := q.skip_object;
+                match q.against_object() {
+                    None => {
+                        have n: q.value().nullish() = true := by ground(skip);
+                        by rw(n)
+                    },
+                    Some(v) => {
+                        have n: q.value().nullish() = false := by ground(skip);
+                        rw(n);
+                        Eval::map_map(vm.to_primitive(symbol, Object(id), None), λ p => p.loose(v, policy), λ _ => (), s)
+                    },
+                }
+            },
+            (Inl(p), Inr(id)) => {
+                have skip := p.skip_object;
+                match p.against_object() {
+                    None => {
+                        have n: p.value().nullish() = true := by ground(skip);
+                        by rw(n)
+                    },
+                    Some(v) => {
+                        have n: p.value().nullish() = false := by ground(skip);
+                        rw(n);
+                        Eval::map_map(vm.to_primitive(symbol, Object(id), None), λ q => v.loose(q, policy), λ _ => (), s)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem boolean_number<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, b: Bool, y: Value):
+        vm.loosely_equal(host, symbol, policy, Boolean(b), y) =
+        vm.loosely_equal(host, symbol, policy, Number(JSNumber::of_boolean(b)), y)
+    {
+        match y {
+            Boolean(c) => match (b, c) {
+                (true, true) => cong_fn(λ (v: Bool) => Eval::pure<S>(v), Number(JSNumber::one).strict_self.symm),
+                (false, true) => Refl(),
+                (true, false) => Refl(),
+                (false, false) => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+
+    // TC39 #4067. Both Boolean branches must propagate a throw, including
+    // the effects performed before the exception.
+    theorem boolean_throw<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, b: Bool, id: ℕ, s, t: S, error: Value,
+        throws: vm.to_primitive(symbol, Object(id), None).run(s) = (Err(error), t),
+    ):
+        vm.loosely_equal(host, symbol, policy, Boolean(b), Object(id)).run(s) = (Err(error), t)
+            ∧ vm.loosely_equal(host, symbol, policy, Object(id), Boolean(b)).run(s) = (Err(error), t)
+    {
+        let coerce := vm.to_primitive(symbol, Object(id), None);
+        let compare := λ (p: Primitive) => Primitive::loose(Plain(PNumber(JSNumber::of_boolean(b))), p, policy);
+        have failed: coerce.map(compare).run(s) = (Err(error), t) := by rw(Eval::map, Eval::bind, throws);
+        ⟨failed, vm.loose_comm(host, symbol, policy, Object(id), Boolean(b), s).trans(failed)⟩
+    }
+}
+
+namespace JSNumber {
+    theorem integer_iff(f: Finite(binary64()), z: ℤ):
+        equals_integer(FFin(f), z) ↔ fval(binary64(), f) ≈ Rat::of_int(z)
+    {
+        let x := fval(binary64(), f);
+        let y := Rat::of_int(z);
+        ⟨Rat::same_of_bool(x, y), λ h => Reflects::eq_true(_, Int::eq_bool_reflects(x.cross(y), y.cross(x)), h)⟩
+    }
+
+    theorem at_most_one(
+        f: Finite(binary64()), a, b: ℤ,
+        x: equals_integer(FFin(f), a),
+        y: equals_integer(FFin(f), b),
+    ): a = b {
+        let left := integer_iff(f, a).mp(x);
+        let right := integer_iff(f, b).mp(y);
+        Rat::of_int_inj(a, b, Rat::field.trans(Rat::field.symm(left), right))
+    }
+
+    theorem one_integer: equals_integer(one, 1) { integer_iff(unit, 1).mpr(unit_value) }
+
+    theorem zero_integer(sign: Bool): equals_integer(zero(sign), 0) {
+        integer_iff(Finite::zero(binary64(), sign), 0).mpr(fzero_dyadic(binary64(), sign))
+    }
+}

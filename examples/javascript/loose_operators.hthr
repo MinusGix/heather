@@ -1,0 +1,69 @@
+// Operands can throw while being evaluated or while their values are
+// read. Coercion can throw only after both reads have succeeded.
+import self::loose_integer;
+import self::web_laws;
+
+namespace Calls {
+    theorem loose_eq_of_reads<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, a, b: Operand<S>, s: S, { t, u: S },
+        { x, y: Value },
+        first: a.read().run(s) = (Ok(x), t),
+        second: b.read().run(t) = (Ok(y), u),
+    ):
+        vm.loose_eq(host, symbol, policy, a, b).run(s) =
+        vm.loosely_equal(host, symbol, policy, x, y).map(Boolean).run(u)
+    {
+        let compare := λ (v, w: Value) => vm.loosely_equal(host, symbol, policy, w, v).map(Boolean);
+        rw(loose_eq, Operand::both_step(a, b, compare, s), first, second);
+        Eval::map_eq(vm.loosely_equal(host, symbol, policy, y, x), vm.loosely_equal(host, symbol, policy, x, y),
+            Boolean, u, vm.loose_comm(host, symbol, policy, y, x, u))
+    }
+
+    theorem not_loose_eq<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, a, b: Operand<S>, s: S):
+        host.logical_not(vm.loose_eq(host, symbol, policy, a, b).as_operand()).run(s) =
+        vm.loose_ne(host, symbol, policy, a, b).run(s)
+    {
+        rw(host.not_step(vm.loose_eq(host, symbol, policy, a, b).as_operand(), s));
+        rw(Eval::map, Eval::bind, Eval::read_as_operand(vm.loose_eq(host, symbol, policy, a, b), s));
+        let cmp := λ (x, y: Value) => vm.loosely_equal(host, symbol, policy, y, x);
+        let yes := λ (x, y: Value) => cmp(x, y).map(Boolean);
+        let no := λ (x, y: Value) => cmp(x, y).map(λ v => Boolean(! v));
+        rw(loose_eq, loose_ne, Operand::both_step(a, b, yes, s), Operand::both_step(a, b, no, s));
+        match a.read().run(s).fst {
+            Err(_) => Refl(),
+            Ok(x) => match b.read().run(a.read().run(s).snd).fst {
+                Err(_) => Refl(),
+                Ok(y) => Eval::map_map(cmp(x, y), Boolean, λ v => Boolean(! host.to_boolean(v)),
+                    b.read().run(a.read().run(s).snd).snd),
+            },
+        }
+    }
+
+    theorem null_test<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, a: Operand<S>, s: S):
+        vm.loose_eq(host, symbol, policy, a, Operand::literal(Null)).run(s) =
+        a.read().map(λ v => Boolean(v.nullish() || host.marked(v))).run(s)
+    {
+        let k := λ (x, y: Value) => vm.loosely_equal(host, symbol, policy, y, x).map(Boolean);
+        rw(loose_eq, Operand::both_step(a, Operand::literal(Null), k, s), Eval::map, Eval::bind);
+        match a.read().run(s).fst {
+            Err(_) => Refl(),
+            Ok(x) => {
+                let t := a.read().run(s).snd;
+                have e := vm.loose_comm(host, symbol, policy, Null, x, t);
+                rw(vm.loose_null(host, symbol, policy, x)) in e;
+                Eval::map_eq(vm.loosely_equal(host, symbol, policy, Null, x),
+                    Eval::pure(x.nullish() || host.marked(x)), Boolean, t, e)
+            },
+        }
+    }
+}
+
+theorem Browser::equal_null<D, S>(web: Browser<D>, doc: D, vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy):
+    vm.loosely_equal(web.host(), symbol, policy, web.collection(doc), Null) = Eval::pure(true)
+        ∧ vm.loosely_equal(web.host(), symbol, policy, web.collection(doc), Undefined) = Eval::pure(true)
+        ∧ web.collection(doc).nullish() = false
+{
+    have slot := web.marked(doc);
+    have loose: Eval::pure<S>(web.has_slot(web.all(doc))) = Eval::pure(true) := by rw(slot);
+    ⟨loose, loose, Refl()⟩
+}

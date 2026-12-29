@@ -1,0 +1,31 @@
+// A traced Symbol.toPrimitive. The same machine and replies are used
+// for property key conversion and for loose equality.
+import self::loose_operators;
+import self::key_observations;
+
+namespace KeyProbe {
+    fn compare(policy: NumericText::Policy, left, right: Value, negate: Bool, replies: List<Reply>) → Observation {
+        let a := Operand::literal<Heap>(left);
+        let b := Operand::literal<Heap>(right);
+        let initial := ObjectHeap::empty(State::mk(replies, Ok(Undefined), [], []));
+        let action := if negate {
+            machine.loose_ne(Standard, 0, policy, a, b)
+        } else {
+            machine.loose_eq(Standard, 0, policy, a, b)
+        };
+        summarize(action.run(initial))
+    }
+
+    fn thrown(error: Value) → Observation {
+        Observation::mk(Err(error), [
+            Get(SymbolKey(0), Object(0)), Invoke(Object(0), [Str(JSString::ascii("default"))]),
+        ], [])
+    }
+
+    theorem tc39_4067(policy: NumericText::Policy, b: Bool, error: Value):
+        compare(policy, Boolean(b), Object(0), false, [Method(Err(error))]) = thrown(error)
+            ∧ compare(policy, Object(0), Boolean(b), false, [Method(Err(error))]) = thrown(error)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

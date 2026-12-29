@@ -8,7 +8,7 @@ from object_tree import access, condition, expression
 from structured import require, unwrap, variable
 
 
-def reference_steps(body, *, allocation=False):
+def reference_steps(body, *, allocation=False, optional=None):
     def descend(node, prefix=""):
         steps = unwrap(unwrap(node, "BlockStep")["block"], "StepBlock")["steps"]
         for item in steps:
@@ -21,7 +21,10 @@ def reference_steps(body, *, allocation=False):
                 anchor = f'[id="{name}"] '
             step = sub["step"]
             lead = prefix + "1. " + anchor
-            if "IfStep" in step:
+            if optional and "YetStep" in step:
+                require(not prefix and not anchor, "unexpected nested optional step")
+                yield from optional(unwrap(unwrap(step, "YetStep")["expr"], "YetExpression"))
+            elif "IfStep" in step:
                 yield from conditional(step, lead + "If ", prefix)
             elif "RepeatStep" in step:
                 loop = unwrap(step, "RepeatStep")

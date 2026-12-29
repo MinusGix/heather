@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f385be662c75d43d261d04e633784d4574aac46ff969703e8fc754fc509f046f"
+SNAPSHOT_SHA256 = "29f52fd0c2f2dbf0c343793275836271fe7a0ef845552b8d2fbc6c9fd99182d3"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -28,6 +28,8 @@ PROPERTY_ACCESS = DIRECTORY / "property_access.hthr"
 INSTANCES = DIRECTORY / "instances.hthr"
 EXTENSIBILITY = DIRECTORY / "extensibility.hthr"
 NUMBER_OPERATIONS = DIRECTORY / "numbers.hthr"
+LOOSE_OPERATIONS = DIRECTORY / "loose.hthr"
+LOOSE = "sec-islooselyequal"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -180,6 +182,7 @@ HEADERS = {
     "sec-samevalue": f"SameValue {VALUES}",
     "sec-samevaluezero": f"SameValueZero {VALUES}",
     "sec-isstrictlyequal": f"IsStrictlyEqual {VALUES}",
+    LOOSE: "IsLooselyEqual ( _x_: an ECMAScript language value, _y_: an ECMAScript language value, " + MAY_THROW,
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
@@ -227,9 +230,8 @@ PRODUCTIONS = {
         "UnaryExpression : `!` UnaryExpression": "logical_not",
     },
     "sec-equality-operators-runtime-semantics-evaluation": {
-        # Known siblings outside this fragment. No definition is emitted for either.
-        "EqualityExpression : EqualityExpression `==` RelationalExpression": None,
-        "EqualityExpression : EqualityExpression `!=` RelationalExpression": None,
+        "EqualityExpression : EqualityExpression `==` RelationalExpression": "loose_eq",
+        "EqualityExpression : EqualityExpression `!=` RelationalExpression": "loose_ne",
         "EqualityExpression : EqualityExpression `===` RelationalExpression": "strict_eq",
         "EqualityExpression : EqualityExpression `!==` RelationalExpression": "strict_ne",
     },
@@ -328,7 +330,15 @@ def numbered(rule):
 
 # Reviewed differences from this edition. A correction edits exactly one
 # source step, before parsing, and never contains a fragment of Heather.
-CORRECTIONS: tuple[Correction, ...] = ()
+TC39_4067 = "https://github.com/tc39/ecma262/commit/8a3e4aae7c5026df76d278a265b5a8c524e18ca1"
+CORRECTIONS = (
+    Correction(LOOSE, "", "1. If _x_ is a Boolean, return ! IsLooselyEqual(! ToNumber(_x_), _y_).",
+               "1. If _x_ is a Boolean, return ? IsLooselyEqual(! ToNumber(_x_), _y_).",
+               "Propagate a throw converting the right operand. " + TC39_4067, (9,)),
+    Correction(LOOSE, "", "1. If _y_ is a Boolean, return ! IsLooselyEqual(_x_, ! ToNumber(_y_)).",
+               "1. If _y_ is a Boolean, return ? IsLooselyEqual(_x_, ! ToNumber(_y_)).",
+               "Propagate a throw converting the left operand. " + TC39_4067, (10,)),
+)
 
 
 def locate_edits(algorithms, corrections):

@@ -164,6 +164,16 @@ inductive Host {
     Web(has_slot: ℕ → Bool),
 }
 
+fn Host::marked(host: Host, value: Value) → Bool {
+    match value {
+        Object(id) => match host {
+            Standard => false,
+            Web(slot) => slot(id),
+        },
+        _ => false,
+    }
+}
+
 fn Value::non_number(x: Value) → Bool {
     match x {
         Number(_) => false,

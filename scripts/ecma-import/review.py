@@ -10,11 +10,12 @@ import subprocess
 import sys
 
 import draft
+import loose
 import numeric_grammar
 from assignment import assignment
 from conversions import expand_table
 from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
-                    pinned_snapshot, read_algorithms)
+                    numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
 
@@ -26,7 +27,11 @@ NOTE = (f'1. [id="{INSERTION}"] NOTE: This step is replaced in section '
 TYPE_INSERTION = "step-typeof-web-compat-insertion-point"
 TYPE_ANNEX = "sec-IsHTMLDDA-internal-slot-typeof"
 TYPE_NOTE = NOTE.replace(INSERTION, TYPE_INSERTION).replace(ANNEX, TYPE_ANNEX)
+LOOSE_INSERTION = "step-abstract-equality-comparison-web-compat-insertion-point"
+LOOSE_ANNEX = "sec-IsHTMLDDA-internal-slot-aec"
+LOOSE_NOTE = NOTE.replace(INSERTION, LOOSE_INSERTION).replace(ANNEX, LOOSE_ANNEX)
 WEB_RULES = {
+    "IsLooselyEqual": (LOOSE_INSERTION, LOOSE_ANNEX, LOOSE_NOTE, loose.LABEL, "IsLooselyEqual", "IsLooselyEqual"),
     "ToBoolean": (INSERTION, ANNEX, NOTE, WEB_LABEL, "ToBoolean", "ToBoolean"),
     "typeof": (TYPE_INSERTION, TYPE_ANNEX, TYPE_NOTE, TYPE_LABEL, "the `typeof` Operator",
                f'<emu-xref href="#{TYPEOF}">the evaluation semantics for `typeof`</emu-xref>'),
@@ -81,14 +86,17 @@ def web_replacement(rule, text):
                     r'namespace="annexB" normative>.*?^</emu-annex>$', text, re.M | re.S)
     if not web or f"<p>{WEB_SCOPE}</p>" not in web[0] or text.count(f'<emu-annex id="{annex}"') != 1:
         raise ValueError("missing normative web annex")
+    pair = rule.name == "IsLooselyEqual"
+    verb = "steps replace" if pair else "step replaces"
+    pattern = r"1\. Perform the following steps:\s*(1\. [^\n]+)\s*(1\. [^\n]+)" if pair else r"(1\. [^\n]+)"
     match = re.search(rf'<emu-annex id="{annex}">\s*<h1>Changes to {re.escape(title)}</h1>\s*'
-                      rf'<p>The following step replaces step <emu-xref href="#{insertion}"></emu-xref> '
-                      rf'of {re.escape(subject)}:</p>\s*<emu-alg {target}>\s*(1\. [^\n]+)\s*</emu-alg>\s*</emu-annex>',
+                      rf'<p>The following {verb} step <emu-xref href="#{insertion}"></emu-xref> '
+                      rf'of {re.escape(subject)}:</p>\s*<emu-alg {target}>\s*{pattern}\s*</emu-alg>\s*</emu-annex>',
                       web[0])
     if not match:
         raise ValueError(f"unrecognized {rule.name} replacement in Annex B")
     i = rule.steps.index(note)
-    expanded = (f"1. {label} If {WEB_HOST}, then", "  " + match[1])
+    expanded = (f"1. {label} If {WEB_HOST}, then", *("  " + step for step in match.groups()))
     return replace(rule, steps=rule.steps[:i] + expanded + rule.steps[i + 1:])
 
 
@@ -135,7 +143,15 @@ theorem {alias}_pattern_agrees<S>(
         parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
 
 
-def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restrictions=None, full=False):
+def pending(rules):
+    # Only the edition comparison recognizes an upstreamed correction.
+    # A third spelling, a moved step or a missing clause still fails in correct().
+    by_key = {rule.key: dict(numbered(rule)) for rule in rules}
+    return tuple(fix for fix in CORRECTIONS
+                 if by_key.get((fix.clause, fix.production), {}).get(fix.path) != fix.after)
+
+
+def agreement(candidate, corrections=None, *, show_links=False, restrictions=None, full=False):
     """One obligation per definition, restricted to common inputs. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
@@ -150,12 +166,12 @@ import bindings;
 import super_access;
 import conversions;
 import numbers;
+import loose;
 import references;"""]
     text = candidate.decode("utf-8")
     numeric_grammar.compare_candidate(text, full=full)
     headers = HEADERS
     if digest == ES2025:
-        corrections = (*corrections, CALL_METHOD)
         text = expand_table(text)
         # The projection to the two lists is the same on shared inputs.
         headers = {**HEADERS, INITIALIZE: HEADERS[INITIALIZE].replace(" or a built-in function object", "")}
@@ -164,6 +180,10 @@ import references;"""]
             restrictions.append(note)
         parts.append("// " + note)
     rules = read_algorithms(text, headers=headers)
+    if corrections is None:
+        corrections = pending(rules)
+    if digest == ES2025:
+        corrections = (*corrections, CALL_METHOD)
     needs_validation = any(r.clause == DATE and "ValidateStringOption" in "\n".join(r.steps) for r in rules)
     helper = None
     if needs_validation:

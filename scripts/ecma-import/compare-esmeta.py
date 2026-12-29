@@ -13,6 +13,7 @@ from assignment_tree import assignment_witness
 from call_sites import compare_calls
 from dependencies import audit, operation_name, plan, scan, signature
 from delete_tree import delete_witness
+from loose_tree import loose_steps, loose_witness
 from object_tree import object_steps
 from property_tree import property_witness
 from reference_tree import reference_steps
@@ -22,7 +23,7 @@ from source import (ASSIGNMENT, BINDING_HEADERS, CLASS_HEADERS, CONVERSION_HEADE
                     REFERENCE_HEADERS, RELATIONAL, RESOLVE, REVISION, ROOT, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from super_tree import super_witness
-from translate import generate, verify
+from translate import WEB_HOST, generate, verify
 from type_tree import TYPEOF_WEB, typeof_witness
 from value_steps import value_steps
 
@@ -72,6 +73,9 @@ def compare(directory, roots):
                     print(f"{name}: reviewed prose for Host::Web")
                     continue
                 require(not calls.prose, "unparsed Evaluation steps")
+                if algorithm.name in ("==", "!="):
+                    proofs.append(loose_witness(algorithm, parsed, grammar))
+                    continue
                 reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness,
                           MEMBER: property_witness, RELATIONAL: property_witness,
                           SUPER: super_witness}.get(algorithm.clause, witness)
@@ -79,6 +83,12 @@ def compare(directory, roots):
             else:
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 require(header == algorithm.header, f"signature mismatch in {header}")
+                if algorithm.name == "IsLooselyEqual":
+                    require(loose_steps(parsed["body"], calls.prose, WEB_HOST) == algorithm.steps,
+                            "different comparison rules before corrections")
+                    print("IsLooselyEqual: checked optional host guard, both slot tests and all 12 raw ! sites")
+                    values += 1
+                    continue
                 if (algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS | THIS_HEADERS | CLASS_HEADERS
                         or algorithm.clause in PRIVATE_HEADERS | EXT_HEADERS | NUMBER_HEADERS or algorithm.clause in (RESOLVE, MAKE_PRIVATE, MAKE_SUPER)):
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
@@ -119,7 +129,8 @@ def compare(directory, roots):
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("import contexts;\nimport super_access;\nimport property_access;\n\n" + "\n\n".join(proofs) + "\n", encoding="utf-8")
+    imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\n\n"
+    path.write_text(imports + "\n\n".join(proofs) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")

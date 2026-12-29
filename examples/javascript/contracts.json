@@ -31,6 +31,7 @@
     "sec-samevalue": 5915,
     "sec-samevaluezero": 5937,
     "sec-samevaluenonnumber": 5959,
+    "sec-islooselyequal": 6051,
     "sec-isstrictlyequal": 6089,
     "sec-get-o-p": 6143,
     "sec-getv": 6159,

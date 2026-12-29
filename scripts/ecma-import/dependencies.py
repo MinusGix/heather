@@ -170,6 +170,12 @@ def audit(algorithm, calls, arities):
     if algorithm.production:
         extra["GetValue"] = ("?", 1)
         syntax.add("?Evaluation")
+    if algorithm.name in ("==", "!="):
+        extra["IsLooselyEqual"] = ("?", 2)
+    # This audit sees the raw ESMeta tree. The 2026 source uses ! in
+    # all eight recursive calls, including the two corrected later.
+    if algorithm.name == "IsLooselyEqual":
+        extra.update({"IsLooselyEqual": ("!", 2), "ToNumber": ("!", 1), "ToPrimitive": ("?", 1)})
     if algorithm.clause == ASSIGNMENT:
         extra.update({"PutValue": ("?", 2), "IsAnonymousFunctionDefinition": ("", 1)})
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
@@ -269,7 +275,8 @@ def audit(algorithm, calls, arities):
                     f"unexpected arity or completion marker on {site.name}")
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
-    require(calls.assertions == (1 if algorithm.name in ("ToPropertyKey", "GetSuperBase") else 0),
+    expected = {"ToPropertyKey": 1, "GetSuperBase": 1, "IsLooselyEqual": 12}
+    require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")
 
 

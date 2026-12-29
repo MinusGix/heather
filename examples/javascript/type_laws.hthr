@@ -2,16 +2,6 @@
 // JSExpr would discard this distinction.
 import self::binding_laws;
 
-fn Host::marked(host: Host, value: Value) → Bool {
-    match value {
-        Object(id) => match host {
-            Standard => false,
-            Web(slot) => slot(id),
-        },
-        _ => false,
-    }
-}
-
 fn Value::type_name(value: Value, host: Host, has_call: ℕ → Bool) → Value {
     match value {
         Undefined => TypeName::undefined,

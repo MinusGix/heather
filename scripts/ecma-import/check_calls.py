@@ -151,7 +151,14 @@ def check_site(rule, site, variables, catalog):
         raise ValueError(f"wrong completion marker for {site.name}")
     data = {"name": site.name, "kind": site.kind, "marker": site.marker, "result": decl.result}
     normal = NORMAL.get((rule.name, site.name))
-    if site.marker == "!" or normal:
+    if rule.name == "IsLooselyEqual" and site.name in ("ToNumber", "IsLooselyEqual"):
+        if site.name == "ToNumber":
+            if site.marker != "!":
+                raise ValueError("expected ! ToNumber on a Boolean or String")
+            data["normal"] = "number_laws.hthr / Calls::normal_boolean or Calls::normal_text"
+        elif site.marker == "!":
+            data["normal"] = "loose_laws.hthr / Calls::normal_pair on two primitives"
+    elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
         data["normal"] = normal[2]
@@ -176,6 +183,7 @@ def guard(text):
 # Narrow only conditions in this fragment with a known interpretation.
 # The statement readers still check the complete spelling of every test.
 TYPE_TESTS = {
+    "either a String, a Number, a BigInt, or a Symbol": "String|Number|BigInt|Symbol",
     "a List of errors": "SyntaxErrors",
     "a Private Name": "PrivateName",
     "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
@@ -245,7 +253,20 @@ class Flow:
         self.facts[name] = ty, why | {path}
 
     def check_normal(self, site, data, catalog):
-        if site.name == "ToString":
+        if site.name == "IsLooselyEqual":
+            why = set()
+            for expr in site.args:
+                ty, reason = self.fact(expr, catalog)
+                # A nested ? propagates before the !. The successful
+                # return type in Heather is the smaller Primitive.
+                if not expr.startswith("? ToPrimitive(") and not members(ty) <= members("Primitive"):
+                    raise ValueError(f"! IsLooselyEqual can throw on {expr} of type {ty}")
+                why.update(reason)
+        elif site.name == "ToNumber":
+            ty, why = self.fact(site.args[0], catalog)
+            if not members(ty) <= {"String", "Boolean"}:
+                raise ValueError("! ToNumber requires a Boolean or String here")
+        elif site.name == "ToString":
             key, why = self.fact(site.args[0], catalog)
             if not members(key) <= members("Stringable"):
                 raise ValueError("! ToString requires a non-Symbol primitive")
@@ -276,7 +297,14 @@ class Flow:
                     after |= members("Object")
                 self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
 
-        if match := re.fullmatch(rf"({LOCATION}) is (not )?(.+)", condition):
+        # Both facts hold on the true edge. The false edge supplies
+        # neither fact. Only split two complete, recognized type tests.
+        conjunction = re.fullmatch(rf"({VAR}) is (.+) and ({VAR}) is (.+)", condition)
+        if conjunction and conjunction[2] in TYPE_TESTS and conjunction[4] in TYPE_TESTS:
+            if truth:
+                narrow(conjunction[1], TYPE_TESTS[conjunction[2]], True)
+                narrow(conjunction[3], TYPE_TESTS[conjunction[4]], True)
+        elif match := re.fullmatch(rf"({LOCATION}) is (not )?(.+)", condition):
             if target := TYPE_TESTS.get(match[3]):
                 narrow(match[1], target, truth != bool(match[2]))
         elif m := re.fullmatch(rf"SameType\(({VAR}), ({VAR})\) is \*(true|false)\*", condition):

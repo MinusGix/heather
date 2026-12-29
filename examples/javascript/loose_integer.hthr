@@ -1,0 +1,247 @@
+// Integer spacing follows from the bounded significand, independently
+// of the particular algorithm used to round a string to a Number.
+import self::loose_laws;
+
+namespace JSNumber {
+    priv theorem magnitude(F: Format, f: Finite(F), k: ℤ, exact: fval(F, f) ≈ Rat::of_int(k)):
+        f.mag * 2 ^ fq(F, f).pos_part() = k.nat_abs() * 2 ^ fq(F, f).neg_part()
+    {
+        let m := fsigned(F, f);
+        let p := 2 ^ fq(F, f).pos_part();
+        let q := 2 ^ fq(F, f).neg_part();
+        have raw: m * OfNat(p) * OfNat(1) = k * OfNat(Succ(q.pred())) := exact;
+        rw(pred_recover(q, pow_two_pos(fq(F, f).neg_part()))) in raw;
+        have abs := cong_fn(λ (i: ℤ) => i.nat_abs(), raw);
+        rw(nat_abs_mul, nat_abs_mul, nat_abs_mul, fsigned, nat_abs_of_sign) in abs;
+        have prod: f.mag * p * 1 = k.nat_abs() * q := abs;
+        rw(Int::times_one) in prod;
+        prod
+    }
+
+    priv theorem spacing(
+        m, limit, n, j, e: ℕ,
+        small: m < limit,
+        big: limit * 2 ^ j <= n,
+        product: m * 2 ^ e = n,
+    ): ∃ r: ℕ, n = r * 2 ^ Succ(j) {
+        have bigger: j < e := {
+            apply lt_of_not_le(j, e);
+            λ le => {
+                have a := mul_le_mono_l(m, 2 ^ e, 2 ^ j, pow_le_pow_r(2, e, j, two_positive, le));
+                have b := mul_lt_mono_l(2 ^ j, m, limit, pow_two_pos(j), small);
+                rw(mul_comm(2 ^ j, m), mul_comm(2 ^ j, limit)) in b;
+                rw(product) in a;
+                have impossible: n < n := by omega;
+                lt_irrefl(n, impossible)
+            }
+        };
+        let d := e - Succ(j);
+        have split: 2 ^ e = 2 ^ d * 2 ^ Succ(j) := { rw(-pow_add, sub_add_cancel(Succ(j), e, bigger)); Refl() };
+        ⟨m * 2 ^ d, by rw(-product, split, mul_assoc)⟩
+    }
+
+    theorem finite_spacing(
+        F: Format, f: Finite(F), k: ℤ, j: ℕ,
+        exact: fval(F, f) ≈ Rat::of_int(k),
+        big: ftop(F) * 2 ^ j <= k.nat_abs(),
+    ): ∃ r: ℕ, k.nat_abs() = r * 2 ^ Succ(j) {
+        have bound := canonical_elim(F, f.mag, f.bexp, f.ok).left;
+        have prod := magnitude(F, f, k, exact);
+        match fq(F, f) {
+            OfNat(e) => {
+                have mag: f.mag * 2 ^ e = k.nat_abs() * 1 := prod;
+                rw(Int::times_one) in mag;
+                spacing(f.mag, ftop(F), k.nat_abs(), j, e, bound, big, mag)
+            },
+            NegSucc(e) => {
+                have mag: f.mag * 1 = k.nat_abs() * 2 ^ Succ(e) := prod;
+                rw(Int::times_one) in mag;
+                have p := mul_le_mono_l(ftop(F), 1, 2 ^ j, pow_two_pos(j));
+                have q := mul_le_mono_l(k.nat_abs(), 1, 2 ^ Succ(e), pow_two_pos(Succ(e)));
+                rw(Int::times_one) in p;
+                rw(Int::times_one, -mag) in q;
+                have clash: f.mag < f.mag := by omega;
+                false_elim(lt_irrefl(f.mag, clash))
+            },
+        }
+    }
+
+    theorem integer_spacing(
+        n: JSNumber, k: ℤ, j: ℕ,
+        equal: equals_integer(n, k),
+        big: 2 ^ (53 + j) <= k.nat_abs(),
+    ): ∃ r: ℕ, k.nat_abs() = r * 2 ^ Succ(j) {
+        rw(pow_add) in big;
+        match n {
+            FFin(f) => finite_spacing(binary64(), f, k, j, integer_iff(f, k).mp(equal), big),
+            _ => impossible_ft(equal),
+        }
+    }
+
+    theorem integer_even(
+        n: JSNumber, k: ℤ,
+        equal: equals_integer(n, k),
+        big: 2 ^ 53 <= k.nat_abs(),
+    ): Nat::Even(k.nat_abs()) {
+        have wide: 2 ^ (53 + 0) <= k.nat_abs() := { rw(add_comm); big };
+        match integer_spacing(n, k, 0, equal, wide) {
+            ⟨r, eq⟩ => { rw(eq); mul_mod_self(r, 2, two_positive) },
+        }
+    }
+
+    theorem next_missing(n: JSNumber): ¬(equals_integer(n, OfNat(Succ(2 ^ 53)))) {
+        λ same => {
+            let m := 2 ^ 53;
+            have wide := le_succ_r(m, m, le_refl(m));
+            have even := integer_even(n, OfNat(Succ(m)), same, wide);
+            not_even_succ_of_even(m, even_pow_two(52), even)
+        }
+    }
+}
+
+theorem Calls::no_number<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, n: JSNumber):
+    vm.loosely_equal(host, symbol, policy, Number(n), BigInt(OfNat(Succ(2 ^ 53)))) = Eval::pure(false)
+{
+    have no := Bool::eq_false_of_not_true(_, JSNumber::next_missing(n));
+    cong_fn(λ (b: Bool) => Eval::pure<S>(b), no)
+}
+
+namespace Calls {
+    theorem number_string<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, n: JSNumber, text: JSString,
+    ):
+        vm.loosely_equal(host, symbol, policy, Number(n), Str(text)) =
+        Eval::pure(Number(n).is_strictly_equal(Number(text.to_number(policy))))
+    {
+        Refl()
+    }
+
+    theorem parsed_string<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, text: JSString, k: ℤ,
+        parsed: text.to_bigint() = Some(k),
+    ): vm.loosely_equal(host, symbol, policy, Str(text), BigInt(k)) = Eval::pure(true) {
+        have b: Plain(PString(text)).loose(Plain(PBigInt(k)), policy) = true := {
+            rw(Primitive::loose, parsed, Value::strict_self);
+            Refl()
+        };
+        cong_fn(λ (v: Bool) => Eval::pure<S>(v), b)
+    }
+
+    theorem odd_integer<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, n: JSNumber, k: ℤ,
+        big: 2 ^ 53 <= k.nat_abs(), odd: Nat::Odd(k.nat_abs()),
+    ): vm.loosely_equal(host, symbol, policy, Number(n), BigInt(k)) = Eval::pure(false) {
+        have c: JSNumber::equals_integer(n, k) = false := {
+            apply Bool::eq_false_of_not_true;
+            λ equal => not_even_and_odd(k.nat_abs(), ⟨JSNumber::integer_even(n, k, equal, big), odd⟩)
+        };
+        cong_fn(λ (v: Bool) => Eval::pure<S>(v), c)
+    }
+}
+
+theorem JSNumber::strict_non_nan(n: JSNumber, safe: n ≠ JSNumber::nan): Number(n).is_strictly_equal(Number(n)) = true {
+    apply Value::strict_iff(Number(n), Number(n)).mpr;
+    ⟨Refl(), λ bad => safe(cong_fn(
+        λ (v: Value) => match v {
+            Number(a) => a,
+            _ => JSNumber::nan,
+        },
+        bad,
+    ))⟩
+}
+
+// There is a counterexample for every successful parse of a sufficiently
+// large odd integer, in any radix and for every rounding policy.
+theorem Calls::lost_integer<S>(
+    vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, text: JSString, k: ℤ,
+    parsed: text.to_bigint() = Some(k),
+    big: 2 ^ 53 <= k.nat_abs(), odd: Nat::Odd(k.nat_abs()),
+):
+    vm.loosely_equal(host, symbol, policy, Number(text.to_number(policy)), Str(text)) = Eval::pure(true)
+        ∧ vm.loosely_equal(host, symbol, policy, Str(text), BigInt(k)) = Eval::pure(true)
+        ∧ vm.loosely_equal(host, symbol, policy, Number(text.to_number(policy)), BigInt(k)) = Eval::pure(false)
+{
+    let n := text.to_number(policy);
+    have safe := text.integer_precludes_nan(policy, k, parsed);
+    have ok := vm.number_string(host, symbol, policy, n, text);
+    rw(n.strict_non_nan(safe)) in ok;
+    ⟨ok, vm.parsed_string(host, symbol, policy, text, k, parsed),
+        vm.odd_integer(host, symbol, policy, n, k, big, odd)⟩
+}
+
+namespace NumericText {
+    priv fn hex_tail(k: ℕ) → List<ℕ> {
+        match k {
+            0 => [2],
+            Succ(_) with (tail) => [0, ..tail],
+        }
+    }
+
+    priv theorem hex_power(k: ℕ): magnitude(16, hex_tail(k)) = 2 * 16 ^ k {
+        match k {
+            0 => Refl(),
+            Succ(n) with (ih) => {
+                have m: magnitude(16, hex_tail(Succ(n))) = magnitude(16, hex_tail(n)) * 16 :=
+                    add_comm(_, 0);
+                rw(m, ih, mul_assoc);
+                Refl()
+            },
+        }
+    }
+
+    // 0x20000000000001
+    fn gap_text → JSString {
+        let z := CodeUnit::literal(48);
+        JSString::units([z, CodeUnit::literal(120), CodeUnit::literal(50),
+            z, z, z, z, z, z, z, z, z, z, z, z, CodeUnit::literal(49)])
+    }
+
+    priv fn gap_parse → Prefix { start with { radix = 16, digits = [1, ..hex_tail(12)] } }
+
+    priv theorem gap_scan: pick(gap_text, for_integer) = Some(gap_parse) { Refl() }
+
+    priv theorem power: 2 * 16 ^ Succ(12) = 2 ^ 53 {
+        have e := pow_add(2, 1, 4 * Succ(12));
+        have bits: 1 + 4 * Succ(12) = 53 := Refl();
+        rw(bits, pow_mul) in e;
+        e.symm
+    }
+
+    priv theorem last_digit(k: ℕ): magnitude(16, [1, ..hex_tail(k)]) = Succ(2 * 16 ^ Succ(k)) {
+        have final: magnitude(16, [1, ..hex_tail(k)]) = magnitude(16, hex_tail(k)) * 16 + 1 := Refl();
+        rw(final, hex_power, mul_assoc, add_comm(_, 1));
+        Refl()
+    }
+
+    priv theorem last_as(k, n: ℕ, value: 2 * 16 ^ Succ(k) = n): magnitude(16, [1, ..hex_tail(k)]) = Succ(n) {
+        have actual := last_digit(k);
+        rw(value) in actual;
+        actual
+    }
+
+    priv theorem gap_mag: magnitude(16, [1, ..hex_tail(12)]) = Succ(2 ^ 53) {
+        last_as(12, 2 ^ 53, power)
+    }
+
+    theorem gap_integer: gap_text.to_bigint() = Some(OfNat(Succ(2 ^ 53))) {
+        rw(JSString::to_bigint, gap_scan);
+        cong_fn(λ (n: ℕ) => Some(OfNat(n)), gap_mag)
+    }
+}
+
+theorem Calls::non_transitive<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy):
+    ∃ x, y, z: Value, vm.loosely_equal(host, symbol, policy, x, y) = Eval::pure(true)
+        ∧ vm.loosely_equal(host, symbol, policy, y, z) = Eval::pure(true)
+        ∧ vm.loosely_equal(host, symbol, policy, x, z) = Eval::pure(false)
+{
+    let text := NumericText::gap_text;
+    let m := 2 ^ 53;
+    let k := OfNat(Succ(m));
+    have odd: Nat::Odd(Succ(m)) := match even_or_odd(Succ(m)) {
+        Inl(p) => false_elim(not_even_succ_of_even(m, even_pow_two(52), p)),
+        Inr(p) => p,
+    };
+    have proof := vm.lost_integer(host, symbol, policy, text, k,
+        NumericText::gap_integer, le_succ_r(m, m, le_refl(m)), odd);
+    ⟨Number(text.to_number(policy)), Str(text), BigInt(k), proof⟩
+}

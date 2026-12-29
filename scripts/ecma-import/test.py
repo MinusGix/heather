@@ -11,6 +11,8 @@ import contracts
 import delete_probes
 import draft
 import key_probes
+import loose
+import loose_tree
 import nonextensible
 import numeric_automaton
 import numeric_grammar
@@ -39,12 +41,12 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
-from translate import destination, emit, explain, generate, snippets, translate, verify
+from translate import WEB_HOST, destination, emit, explain, generate, snippets, translate, verify
 from value_steps import term, value_steps
 
 SNAPSHOT = pinned_snapshot()
@@ -184,12 +186,12 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        EXTENSIBILITY, INSTANCES, NUMBER_OPERATIONS, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, NUMBER_OPERATIONS, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 96)
-        self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 99)
+        self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
         with self.assertRaisesRegex(ValueError, "expected unmodified"):
@@ -197,10 +199,10 @@ class Import(unittest.TestCase):
 
     def test_show_trace_from_a_step_to_the_emitted_definition(self):
         algorithms = read_algorithms(SNAPSHOT)
-        code = generate(algorithms, ())
+        code = generate(algorithms)
         for algorithm in algorithms:
             with self.subTest(rule=algorithm.name):
-                view = explain(algorithm.name, algorithms, (), code)
+                view = explain(algorithm.name, algorithms, CORRECTIONS, code)
                 self.assertIn(algorithm.clause, view)
                 for number, step in enumerate(algorithm.steps, algorithm.first_line):
                     self.assertTrue(SNAPSHOT.splitlines()[number - 1].endswith(step))
@@ -222,13 +224,16 @@ class Import(unittest.TestCase):
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == PROPERTY_ACCESS:
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == LOOSE_OPERATIONS:
+                    self.assertIn("fn Calls::loose", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
         self.assertIn("fn Value::compare(", explain("SameValue", algorithms, (), code))
         with self.assertRaisesRegex(ValueError, "selected operation"):
-            explain("==", algorithms, (), code)
-        repaired = explain("??", read_algorithms(BROKEN), [FIX], generate(read_algorithms(BROKEN), [FIX]))
+            explain("<", algorithms, (), code)
+        repaired = explain("??", read_algorithms(BROKEN), (*CORRECTIONS, FIX), generate(read_algorithms(BROKEN), (*CORRECTIONS, FIX)))
         self.assertIn(" | " + FIX.before, repaired)
         self.assertIn("    + " + FIX.after, repaired)
         self.assertIn(FIX.reason, repaired)
@@ -236,8 +241,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (114, 664))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (96, 568, 32))
+        self.assertEqual((full["blocks"], full["steps"]), (115, 687))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (99, 603, 32))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -260,7 +265,7 @@ class Import(unittest.TestCase):
                 self.assertIn(before, line)
                 changed = change_step(rule, n, line.replace(before, after))
                 with self.assertRaisesRegex(ValueError, "step"):
-                    generate(read_algorithms(changed), ())
+                    generate(read_algorithms(changed))
         old = "a Proxy exotic object _O_</dd>"
         self.assertIn(old, SNAPSHOT)
         with self.assertRaisesRegex(ValueError, "receiver"):
@@ -284,7 +289,7 @@ class Import(unittest.TestCase):
             with self.subTest(change=after):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
         init = next(a for a in read_algorithms(SNAPSHOT) if a.name == "InitializeInstanceElements")
         swapped = init.steps[3:6] + init.steps[:3] + init.steps[6:]
         with self.assertRaisesRegex(ValueError, "step"):
@@ -308,7 +313,7 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_public_and_private_syntax_consume_the_right_operands(self):
         rules = {r.name: r for r in read_algorithms(SNAPSHOT)}
@@ -332,7 +337,7 @@ class Import(unittest.TestCase):
                 self.assertIn(before, line)
                 bad = change_step(rule, step, line.replace(before, after))
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(bad), ())
+                    generate(read_algorithms(bad))
 
     def test_this_lookup_requires_a_real_outer_step_and_super_preserves_the_receiver(self):
         for before, after in [
@@ -351,22 +356,22 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
         rule = rules["super[]"]
         reordered = (rule.steps[0], *rule.steps[2:4], rule.steps[1], *rule.steps[4:])
         with self.assertRaises(ValueError):
             emit(replace(rule, steps=reordered))
         self.assertIn("for a Function Environment Record _envRec_", explain(
-            "HasThisBinding", list(rules.values()), (), generate(list(rules.values()), ())))
+            "HasThisBinding", list(rules.values()), (), generate(list(rules.values()))))
         earlier = SNAPSHOT.replace("~lexical~, return *false*.\n            1. Return *true*.",
                                    "~lexical~, return *false*; otherwise, return *true*.")
         self.assertNotEqual(earlier, SNAPSHOT)
-        self.assertEqual(generate(read_algorithms(earlier), ())[BINDINGS], BINDINGS.read_text())
+        self.assertEqual(generate(read_algorithms(earlier))[BINDINGS], BINDINGS.read_text())
 
     def test_delete_distinguishes_own_removal_from_reference_and_binding_dispatch(self):
         names = SNAPSHOT.replace("_ref_", "_place_").replace("_deleteStatus_", "_answer_")
-        self.assertEqual(generate(read_algorithms(names), ())[REFERENCES], REFERENCES.read_text())
+        self.assertEqual(generate(read_algorithms(names))[REFERENCES], REFERENCES.read_text())
         for before, after in [
                 ("_desc_.[[Configurable]]", "_desc_.[[Writable]]"),
                 ("Remove the own property with name _P_", "Remove the own property with name _O_"),
@@ -381,7 +386,7 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_date_receiver_hint_and_dispatch(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.clause == DATE)
@@ -427,10 +432,10 @@ class Import(unittest.TestCase):
             read_algorithms(SNAPSHOT.replace('id="sec-ordinarytoprimitive"', 'id="sec-another"'))
         first = '« *"toString"*, *"valueOf"* »'
         revision = SNAPSHOT.replace(first, '« *"valueOf"* »')
-        code = generate(read_algorithms(revision), ())[CONVERSIONS]
+        code = generate(read_algorithms(revision))[CONVERSIONS]
         self.assertIn('StringHint => [JSString::ascii("valueOf")]', code)
         hint = SNAPSHOT.replace('be *"default"*', 'be *"different"*')
-        code = generate(read_algorithms(hint), ())[CONVERSIONS]
+        code = generate(read_algorithms(hint))[CONVERSIONS]
         self.assertIn('None => Str(JSString::ascii("different"))', code)
         for before, after in [
             ("! ToString(_key_)", "? ToString(_key_)"),
@@ -447,7 +452,7 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_bang_is_local_to_the_proved_call(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "ToPropertyKey")
@@ -474,11 +479,11 @@ class Import(unittest.TestCase):
       </emu-table>"""
         start = SNAPSHOT.index("<emu-alg>", SNAPSHOT.index('<emu-clause id="sec-toobject"'))
         old = SNAPSHOT[:start] + table + SNAPSHOT[SNAPSHOT.index("</emu-alg>", start) + len("</emu-alg>"):]
-        self.assertEqual(generate(read_algorithms(expand_table(old)), ())[REFERENCES], REFERENCES.read_text())
+        self.assertEqual(generate(read_algorithms(expand_table(old)))[REFERENCES], REFERENCES.read_text())
         for bad in (old.replace("<td> Object", "<td> String"), old.replace("Throw a *TypeError*", "Return 7"),
                     old.replace("[[NumberData]]", "[[BooleanData]]"), old.replace("Argument Type", "Result")):
             with self.assertRaises(ValueError):
-                generate(read_algorithms(expand_table(bad)), ())
+                generate(read_algorithms(expand_table(bad)))
 
     def test_conversion_bindings_markers_and_receivers(self):
         for before, after in [
@@ -493,16 +498,16 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
         renamed = SNAPSHOT.replace("_argumentsList_", "_args_").replace("_func_", "_fn_")
-        self.assertEqual(generate(read_algorithms(renamed), ())[CONVERSIONS], CONVERSIONS.read_text())
+        self.assertEqual(generate(read_algorithms(renamed))[CONVERSIONS], CONVERSIONS.read_text())
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
         right = BROKEN.index("\n      <emu-grammar>CoalesceExpression")
         end = BROKEN.index("\n    </emu-clause>", right)
         swapped = BROKEN[:left] + BROKEN[right:end] + BROKEN[left:right] + BROKEN[end:]
-        self.assertEqual(generate(read_algorithms(swapped), [FIX]), generate(read_algorithms(BROKEN), [FIX]))
+        self.assertEqual(generate(read_algorithms(swapped), (*CORRECTIONS, FIX)), generate(read_algorithms(BROKEN), (*CORRECTIONS, FIX)))
 
     def test_only_paired_evaluation_and_read_can_be_lifted(self):
         # Both variables are in scope and have the right type. Re-reading
@@ -588,7 +593,7 @@ class Import(unittest.TestCase):
             with self.subTest(change=after):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaisesRegex(ValueError, "step"):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_earlier_assignment_domain_needs_a_corresponding_early_error(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "=")
@@ -608,20 +613,20 @@ class Import(unittest.TestCase):
 
     def test_reference_names_and_strictness(self):
         renamed = SNAPSHOT.replace("_V_", "_subject_").replace("_baseObj_", "_wrapper_")
-        self.assertEqual(generate(read_algorithms(renamed), ())[REFERENCES], REFERENCES.read_text())
+        self.assertEqual(generate(read_algorithms(renamed))[REFERENCES], REFERENCES.read_text())
         changed = renamed.replace("and _subject_.[[Strict]] is *true*", "and _subject_.[[Strict]] is *false*")
-        body = generate(read_algorithms(changed), ())[REFERENCES]
+        body = generate(read_algorithms(changed))[REFERENCES]
         self.assertIn("! success && ! strict", body)
         before = "1. If _V_.[[ThisValue]] is ~empty~, return *false*.\n          1. Return *true*."
         earlier = "1. If _V_.[[ThisValue]] is not ~empty~, return *true*; otherwise return *false*."
         self.assertIn(before, SNAPSHOT)
         old = read_algorithms(SNAPSHOT.replace(before, earlier))
-        self.assertEqual(generate(old, ())[REFERENCES], REFERENCES.read_text())
+        self.assertEqual(generate(old)[REFERENCES], REFERENCES.read_text())
 
     def test_identifier_lookup_checks_the_receiver_scope_and_effects(self):
         renamed = SNAPSHOT.replace("_envRec_", "_record_").replace("_N_", "_identifier_")
         renamed = renamed.replace("_bindingObject_", "_owner_").replace("_exists_", "_present_")
-        self.assertEqual(generate(read_algorithms(renamed), ())[BINDINGS], BINDINGS.read_text())
+        self.assertEqual(generate(read_algorithms(renamed))[BINDINGS], BINDINGS.read_text())
         for before, after in [
                 ("Object Environment Record _envRec_</dd>", "Global Environment Record _envRec_</dd>"),
                 ("Object Environment Record _envRec_</dd>", "Object Environment Record _N_</dd>"),
@@ -636,7 +641,7 @@ class Import(unittest.TestCase):
             with self.subTest(change=after):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_concrete_methods_cannot_match_by_name_alone(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "HasBinding")
@@ -670,7 +675,7 @@ class Import(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaisesRegex(ValueError, "step"):
-                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)))
 
     def test_intervening_effect_invalidates_an_earlier_lookup(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "OrdinarySetWithOwnDescriptor")
@@ -682,17 +687,17 @@ class Import(unittest.TestCase):
 
     def test_descriptor_literals_and_call_arguments_come_from_the_source(self):
         renamed = SNAPSHOT.replace("_Receiver_", "_thisValue_").replace("_desc_", "_propertyDesc_")
-        self.assertEqual(generate(read_algorithms(renamed), ())[ORDINARY], ORDINARY.read_text())
+        self.assertEqual(generate(read_algorithms(renamed))[ORDINARY], ORDINARY.read_text())
         changed = renamed.replace("[[Enumerable]]: *true*", "[[Enumerable]]: *false*")
         changed = changed.replace("« _V_ »", "« *undefined* »")
-        translated = generate(read_algorithms(changed), ())[ORDINARY]
+        translated = generate(read_algorithms(changed))[ORDINARY]
         self.assertIn("NewData(value, true, false, true)", translated)
         self.assertIn("DataProperty(Undefined, true, false, true)", translated)
         self.assertIn("vm.call(f, receiver, [Undefined])", translated)
 
     def test_correction_does_not_cross_from_coalesce_to_assignment(self):
         both = SNAPSHOT.replace(FIX.after, FIX.before)
-        repaired = translate(both, [FIX])
+        repaired = translate(both, (*CORRECTIONS, FIX))
         self.assertIn("l_val == Null", repaired)
         self.assertIn("read.value == Number(JSNumber::zero(false))", repaired)
         self.assertEqual(repaired.count(FIX.reason), 1)
@@ -826,7 +831,7 @@ class Import(unittest.TestCase):
             (BROKEN, [replace(FIX, after="1. Unsupported.")], "unsupported step"),
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
-                translate(source, fixes)
+                translate(source, (*CORRECTIONS, *fixes))
         algorithms = read_algorithms(BROKEN)
         rule = next(a for a in algorithms if a.production == FIX.production)
         with self.assertRaisesRegex(ValueError, "ambiguous"):
@@ -838,15 +843,16 @@ class SourceMap(unittest.TestCase):
     def setUpClass(cls):
         cls.rules = read_algorithms(SNAPSHOT)
         cls.named = {rule.name: rule for rule in cls.rules}
+        cls.effective = {rule.name: rule for rule in correct(cls.rules, CORRECTIONS)}
         cls.declarations = contracts.pinned()
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
-        cls.generated = generate(cls.rules, ())
-        cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, (), cls.generated, snippets)
+        cls.generated = generate(cls.rules)
+        cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 96, "steps": 568, "tests": 221, "assertions": 32, "calls": 269,
-            "propagate": 169, "normal": 2, "refinements": 80, "from_assertions": 7,
+            "rules": 99, "steps": 603, "tests": 240, "assertions": 32, "calls": 296,
+            "propagate": 183, "normal": 12, "refinements": 81, "from_assertions": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -862,7 +868,7 @@ class SourceMap(unittest.TestCase):
                     first, end = part["columns"]
                     self.assertEqual(line[first - 1:end - 1], part["text"])
                 self.assertGreater(step["upstream"], step["line"])
-            for block, (file, code) in zip(rule["generated"], snippets(original), strict=True):
+            for block, (file, code) in zip(rule["generated"], snippets(self.effective[rule["name"]]), strict=True):
                 self.assertEqual(block["file"], file.name)
                 self.assertEqual(generated[block["file"]][block["start"] - 1:block["end"] - 1], code.splitlines())
         self.assertIn("GetValue step 3.4", source_map.uses(self.index, "[[Get]]"))
@@ -948,7 +954,7 @@ class SourceMap(unittest.TestCase):
         rules = read_algorithms(source)
         boolean = replace(fix, before=after, after=before)
         string = replace(boolean, path=(4, 2), reason="String case.")
-        edits = [boolean, string]
+        edits = [*CORRECTIONS, boolean, string]
         generated = generate(rules, edits)
         report = explain(r.name, rules, edits, generated)
         self.assertLess(report.index("String case."), report.index("Boolean case."))
@@ -1035,6 +1041,81 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class LooseComparison(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = read_algorithms(SNAPSHOT)
+        cls.original = next(rule for rule in cls.rules if rule.name == "IsLooselyEqual")
+        cls.rule, = correct([cls.original], CORRECTIONS)
+
+    def test_each_boolean_assertion_has_an_independent_counterexample(self):
+        interfaces = contracts.catalog(contracts.pinned(), self.rules)
+        for keep, pair, path in [(0, "Object', 'Boolean", 10), (1, "Boolean', 'Object", 9)]:
+            partly, = correct([self.original], [CORRECTIONS[keep]])
+            with self.subTest(step=path):
+                with self.assertRaisesRegex(ValueError, pair + ".*can throw"):
+                    emit(partly)
+                with self.assertRaisesRegex(ValueError, f"step {path}: ! IsLooselyEqual can throw"):
+                    check_rule(partly, interfaces)
+        facts = check_rule(self.rule, interfaces)
+        normal = [(path, site.name) for path, (_, sites) in facts.items()
+                  for site, data in sites if "normal" in data and data["normal_from"]]
+        self.assertEqual(len(normal), 10)
+        self.assertIn(((7, 3), "IsLooselyEqual"), normal)
+        self.assertIn(((9,), "ToNumber"), normal)
+        self.assertNotIn(((9,), "IsLooselyEqual"), normal)
+
+    def test_exact_adoption_of_each_edit_in_another_edition(self):
+        text = SNAPSHOT
+        for fix in CORRECTIONS:
+            text = text.replace(fix.before, fix.after)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                translate(text)
+            self.assertNotIn(fix.reason, agreement(text.encode()))
+        self.assertNotIn("// Correction:", agreement(text.encode()))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            agreement(text.replace(CORRECTIONS[0].after, CORRECTIONS[0].after.replace("_x_", "_y_")).encode())
+
+    def test_every_tag_pair_and_recursive_cycle(self):
+        table = loose.specialize(self.rule, WEB_HOST)
+        self.assertEqual(len(table), 64)
+        self.assertEqual(sum(v == "web" for v in table.values()), 4)
+        self.assertEqual(sum(isinstance(v, loose.Read) for v in table.values()), 10)
+        self.assertEqual(table["Boolean", "Object"].other.tag, "Number")
+        self.assertTrue(table["Object", "Symbol"].left)
+        for before, after, message in [
+            ("! IsLooselyEqual(_y_, _x_)", "! IsLooselyEqual(_x_, _y_)", "non-decreasing"),
+            ("_n_ is *undefined*", "_n_ is *null*", "StringToBigInt"),
+            ("? ToPrimitive(_y_)", "! ToPrimitive(_y_)", "unsupported"),
+            ("ℝ(_x_) = ℝ(_y_)", "ℝ(_x_) = ℝ(_x_)", "mathematical"),
+            ("_x_ is not finite", "_x_ is finite", "non-finite"),
+            ("_x_ has an [[IsHTMLDDA]]", "_y_ has an [[IsHTMLDDA]]", "HTMLDDA"),
+        ]:
+            self.assertIn(before, "\n".join(self.rule.steps))
+            changed = tuple(line.replace(before, after) for line in self.rule.steps)
+            with self.subTest(change=after), self.assertRaisesRegex(ValueError, message):
+                emit(replace(self.rule, steps=changed))
+
+    def test_structured_numeric_call_keeps_both_markers(self):
+        x = {"ReferenceExpression": {"ref": {"Variable": {"name": "x", "nt": None}}}}
+        call = invoke("IsLooselyEqual", marked(False, invoke("ToNumber", x)), x)
+        self.assertEqual(loose_tree.condition({"PredicateCondition": {"expr": x, "negation": True,
+                                                                       "op": {"Finite": {}}}}), "_x_ is not finite")
+        for flag, marker in [(False, "!"), (True, "?")]:
+            step = {"ReturnStep": {"expr": marked(flag, call)}}
+            block = {"StepBlock": {"steps": [{"SubStep": {"directive": None, "step": step}}]}}
+            self.assertEqual(reference_steps({"BlockStep": {"block": block}}),
+                             (f"1. Return {marker} IsLooselyEqual(! ToNumber(_x_), _x_).",))
+
+    def test_operand_order_and_negation_are_checked(self):
+        for name in ("==", "!="):
+            rule = next(a for a in self.rules if a.name == name)
+            with self.assertRaisesRegex(ValueError, "unexpected reference step"):
+                emit(replace(rule, steps=tuple(s.replace("_rVal_, _lVal_", "_lVal_, _rVal_") for s in rule.steps)))
+        with self.assertRaisesRegex(ValueError, "expected negation"):
+            emit(replace(rule, steps=(*rule.steps[:5], rule.steps[5].replace("*false*", "*true*"), rule.steps[6])))
 
 
 class Dependencies(unittest.TestCase):
@@ -1740,6 +1821,23 @@ class Check(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
 
+    def test_wrong_result_in_the_primitive_table_breaks_a_client_proof(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "IsLooselyEqual")
+        self.assertIn("If _x_ is *null* and _y_ is *undefined*", rule.steps[2])
+        broken = change_step(rule, 3, rule.steps[2].replace("*true*", "*false*"))
+        code = generate(read_algorithms(broken))[LOOSE_OPERATIONS]
+        path = self.directory / LOOSE_OPERATIONS.name
+        path.write_text(code)
+        generated = self.check(path.name)
+        self.assertEqual(generated.returncode, 0, generated.stdout)
+        failed = self.check("loose_laws.hthr")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("loose_laws.hthr", failed.stdout)
+        self.assertIn("Refl()", failed.stdout)
+        path.write_text(LOOSE_OPERATIONS.read_text())
+        restored = self.check("loose_laws.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
+
     def test_both_sides_of_the_rounding_comparison_require_proofs(self):
         path = self.directory / "bits.hthr"
         one = 0x3ff0000000000000
@@ -1867,14 +1965,14 @@ class Check(unittest.TestCase):
         original = rule.steps[1]
         bug = original.replace("TypeError", "RangeError")
         changed = change_step(rule, 2, bug)
-        self.assertIn("ops.error(RangeError)", generate(read_algorithms(changed), ())[INSTANCES])
+        self.assertIn("ops.error(RangeError)", generate(read_algorithms(changed))[INSTANCES])
         path = self.directory / "review.hthr"
         path.write_text(agreement(changed.encode()), encoding="utf-8")
         result = self.check(path.name)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Ordinary_create_or_throw", result.stdout)
         fix = Correction(rule.clause, "", bug, original, "Restore the public field failure kind", path=(2,))
-        path.write_text(agreement(changed.encode(), (fix,)), encoding="utf-8")
+        path.write_text(agreement(changed.encode(), (*CORRECTIONS, fix)), encoding="utf-8")
         result = self.check(path.name)
         self.assertEqual(result.returncode, 0, result.stdout)
 
@@ -1882,7 +1980,7 @@ class Check(unittest.TestCase):
         before = "If _entry_.[[Kind]] is ~method~, throw a *TypeError*"
         self.assertEqual(SNAPSHOT.count(before), 1)
         changed = SNAPSHOT.replace(before, before.replace("TypeError", "RangeError"))
-        code = generate(read_algorithms(changed), ())[PRIVATE_ELEMENTS]
+        code = generate(read_algorithms(changed))[PRIVATE_ELEMENTS]
         self.assertIn("PrivateMethod(_)) => vm.ops.error(RangeError)", code)
         path = self.directory / "review.hthr"
         path.write_text(agreement(changed.encode()), encoding="utf-8")
@@ -1975,7 +2073,7 @@ class Check(unittest.TestCase):
     def test_strict_assignment_must_notice_a_disappearing_binding(self):
         before = "If _stillExists_ is *false* and _S_ is *true*"
         after = "If _stillExists_ is *true* and _S_ is *true*"
-        bad = generate(read_algorithms(SNAPSHOT.replace(before, after)), ())[BINDINGS]
+        bad = generate(read_algorithms(SNAPSHOT.replace(before, after)))[BINDINGS]
         self.assertIn("if found && strict", bad)
         (self.directory / BINDINGS.name).write_text(bad)
         parsed = self.check(BINDINGS.name)
@@ -2012,7 +2110,7 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Coalesce.assign(host, ops, left, right)", result.stdout)
         self.assertIn("Coalesce.keeps(host, read.value)", result.stdout)
-        corrected = translate(only_assignment, [replace(FIX, clause=rule.clause, production=rule.production)])
+        corrected = translate(only_assignment, (*CORRECTIONS, replace(FIX, clause=rule.clause, production=rule.production)))
         self.file.write_text(corrected, encoding="utf-8")
         self.assertEqual(self.check("assignment_laws.hthr").returncode, 0)
 
@@ -2037,14 +2135,14 @@ theorem zero_kept:
 }
 """, encoding="utf-8")
         # The direct translation and its traversal still agree with one another.
-        for path, code in generate(read_algorithms(BROKEN), ()).items():
+        for path, code in generate(read_algorithms(BROKEN)).items():
             (self.directory / path.name).write_text(code, encoding="utf-8")
         result = self.check(TRAVERSAL.name)
         self.assertEqual(result.returncode, 0, result.stdout)
         result = self.check("witness.hthr")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
-        model = generate(read_algorithms(BROKEN), [FIX])
+        model = generate(read_algorithms(BROKEN), (*CORRECTIONS, FIX))
         repaired = model[OUTPUT]
         self.assertIn(FIX.reason, repaired)
         self.assertEqual(repaired.replace(f"// Correction: {FIX.reason}\n", ""), translate(SNAPSHOT))

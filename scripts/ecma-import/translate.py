@@ -13,6 +13,7 @@ from bindings import binding
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
+import loose
 from number_conversion import numeric_operation
 from objects import ordinary
 from private_ops import private_operation
@@ -21,7 +22,7 @@ from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
-                    OBJECT_HEADERS, ORDINARY, OUTPUT,
+                    LOOSE, LOOSE_OPERATIONS, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
                     RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
                     SUPER, SUPER_ACCESS, THIS_HEADERS, TRAVERSAL, TYPEOF, correct, extract, inventory, locate_edits,
@@ -358,6 +359,10 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause == LOOSE:
+            return loose.comparison(algorithm, WEB_HOST), None
+        if algorithm.name in ("==", "!="):
+            return loose.evaluation(algorithm), None
         if algorithm.clause in (RESOLVE, MAKE_PRIVATE, MEMBER, RELATIONAL):
             return property_access(algorithm), None
         if algorithm.clause in THIS_HEADERS or algorithm.clause in (MAKE_SUPER, SUPER):
@@ -395,6 +400,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause == LOOSE or algorithm.name in ("==", "!="):
+        return LOOSE_OPERATIONS
     if algorithm.clause == RESOLVE:
         return PRIVATE_LOOKUP
     if algorithm.clause in (MAKE_PRIVATE, MEMBER, RELATIONAL):
@@ -422,14 +429,14 @@ def destination(algorithm):
     return OUTPUT
 
 
-def generate(algorithms, corrections):
+def generate(algorithms, corrections=CORRECTIONS):
     notice = f"""// Translated from tc39/ecma262@{REVISION}, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
-              (SUPER_ACCESS, "super_scope"),
+              (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
     parts = files[OUTPUT]

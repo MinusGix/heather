@@ -1,0 +1,110 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::loose_data;
+
+// ECMA-262 #sec-islooselyequal
+// Correction: Propagate a throw converting the right operand. https://github.com/tc39/ecma262/commit/8a3e4aae7c5026df76d278a265b5a8c524e18ca1
+// Correction: Propagate a throw converting the left operand. https://github.com/tc39/ecma262/commit/8a3e4aae7c5026df76d278a265b5a8c524e18ca1
+fn Primitive::loose(x, y: Primitive, policy: NumericText::Policy) → Bool {
+    match (x, y) {
+        (Plain(PUndef), Plain(PUndef)) => Value::is_strictly_equal(Undefined, Undefined),
+        (Plain(PUndef), Plain(PNull)) => true,
+        (Plain(PNull), Plain(PUndef)) => true,
+        (Plain(PNull), Plain(PNull)) => Value::is_strictly_equal(Null, Null),
+        (Plain(PBool(a)), Plain(PBool(b))) => Value::is_strictly_equal(Boolean(a), Boolean(b)),
+        (Plain(PBool(a)), Plain(PNumber(b))) => Value::is_strictly_equal(Number(JSNumber::of_boolean(a)), Number(b)),
+        (Plain(PBool(a)), Plain(PBigInt(b))) => JSNumber::equals_integer(JSNumber::of_boolean(a), b),
+        (Plain(PBool(a)), Plain(PString(b))) =>
+            Value::is_strictly_equal(Number(JSNumber::of_boolean(a)), Number(b.to_number(policy))),
+        (Plain(PNumber(a)), Plain(PBool(b))) => Value::is_strictly_equal(Number(a), Number(JSNumber::of_boolean(b))),
+        (Plain(PNumber(a)), Plain(PNumber(b))) => Value::is_strictly_equal(Number(a), Number(b)),
+        (Plain(PNumber(a)), Plain(PBigInt(b))) => JSNumber::equals_integer(a, b),
+        (Plain(PNumber(a)), Plain(PString(b))) => Value::is_strictly_equal(Number(a), Number(b.to_number(policy))),
+        (Plain(PBigInt(a)), Plain(PBool(b))) => JSNumber::equals_integer(JSNumber::of_boolean(b), a),
+        (Plain(PBigInt(a)), Plain(PNumber(b))) => JSNumber::equals_integer(b, a),
+        (Plain(PBigInt(a)), Plain(PBigInt(b))) => Value::is_strictly_equal(BigInt(a), BigInt(b)),
+        (Plain(PBigInt(a)), Plain(PString(b))) =>
+            match b.to_bigint() {
+                None => false,
+                Some(n) => Value::is_strictly_equal(BigInt(a), BigInt(n)),
+            },
+        (Plain(PString(a)), Plain(PBool(b))) =>
+            Value::is_strictly_equal(Number(a.to_number(policy)), Number(JSNumber::of_boolean(b))),
+        (Plain(PString(a)), Plain(PNumber(b))) => Value::is_strictly_equal(Number(a.to_number(policy)), Number(b)),
+        (Plain(PString(a)), Plain(PBigInt(b))) =>
+            match a.to_bigint() {
+                None => false,
+                Some(n) => Value::is_strictly_equal(BigInt(b), BigInt(n)),
+            },
+        (Plain(PString(a)), Plain(PString(b))) => Value::is_strictly_equal(Str(a), Str(b)),
+        (SymbolId(a), SymbolId(b)) => Value::is_strictly_equal(Symbol(a), Symbol(b)),
+        _ => false,
+    }
+}
+
+fn Primitive::against_object(input: Primitive) → Option<Primitive> {
+    match input {
+        Plain(PUndef) => None,
+        Plain(PNull) => None,
+        Plain(PBool(p)) => Some(Plain(PNumber(JSNumber::of_boolean(p)))),
+        Plain(PNumber(p)) => Some(Plain(PNumber(p))),
+        Plain(PBigInt(p)) => Some(Plain(PBigInt(p))),
+        Plain(PString(p)) => Some(Plain(PString(p))),
+        SymbolId(p) => Some(SymbolId(p)),
+    }
+}
+
+fn Calls::loosely_equal<S>(
+    vm: Calls<S>,
+    host: Host,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    x, y: Value,
+) → Eval<S, Bool> {
+    match (x.split(), y.split()) {
+        (Inl(a), Inl(b)) => Eval::pure(a.loose(b, policy)),
+        (Inr(a), Inr(b)) => Eval::pure(Value::is_strictly_equal(Object(a), Object(b))),
+        (Inr(id), Inl(b)) => match b.against_object() {
+            None => Eval::pure(host.marked(Object(id))),
+            Some(q) => vm.to_primitive(symbol, Object(id), None).map(λ p => p.loose(q, policy)),
+        },
+        (Inl(a), Inr(id)) => match a.against_object() {
+            None => Eval::pure(host.marked(Object(id))),
+            Some(p) => vm.to_primitive(symbol, Object(id), None).map(λ q => p.loose(q, policy)),
+        },
+    }
+}
+
+// ECMA-262 #sec-equality-operators-runtime-semantics-evaluation
+// EqualityExpression : EqualityExpression `==` RelationalExpression
+fn Calls::loose_eq<S>(
+    vm: Calls<S>,
+    host: Host,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    left, right: Operand<S>,
+) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    let r_ref <- right;
+    let r_val <- r_ref.get_value();
+    let equal <- vm.loosely_equal(host, symbol, policy, r_val, l_val);
+    Eval::pure(Boolean(equal))
+}
+
+// ECMA-262 #sec-equality-operators-runtime-semantics-evaluation
+// EqualityExpression : EqualityExpression `!=` RelationalExpression
+fn Calls::loose_ne<S>(
+    vm: Calls<S>,
+    host: Host,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    left, right: Operand<S>,
+) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    let r_ref <- right;
+    let r_val <- r_ref.get_value();
+    let equal <- vm.loosely_equal(host, symbol, policy, r_val, l_val);
+    Eval::pure(Boolean(! equal))
+}
