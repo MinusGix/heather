@@ -9,9 +9,10 @@ import re
 import subprocess
 import sys
 
+import draft
 from assignment import assignment
 from conversions import expand_table
-from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
+from source import (CORRECTIONS, DATE, DIRECTORY, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
                     pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -147,9 +148,21 @@ import references;"""]
     if digest == ES2025:
         corrections = (*corrections, CALL_METHOD)
         text = expand_table(text)
-    for rule in correct(read_algorithms(text), corrections):
+    rules = read_algorithms(text)
+    needs_validation = any(r.clause == DATE and "ValidateStringOption" in "\n".join(r.steps) for r in rules)
+    helper = None
+    if needs_validation:
+        # This candidate adds an operation. Read it from the candidate, too.
+        # Check the independent draft pin before instantiating the upgrade theorem.
+        verify({draft.OUTPUT: draft.generate(draft.SNAPSHOT.read_text(encoding="utf-8"))})
+        parts.append("import draft_laws;")
+        rules.extend(read_algorithms(text, headers=draft.HELPER, productions={}))
+    rules = correct(rules, corrections)
+    if needs_validation:
+        helper = rules.pop()
+    for rule in rules:
         for fix in corrections:
-            if rule.key == (fix.clause, fix.production):
+            if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
                 parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
         if rule.name in WEB_RULES:
             resolved = web_replacement(rule, text)
@@ -158,6 +171,9 @@ import references;"""]
                 print(f"#{annex} replaces #{insertion} under the optional web rule")
                 print(resolved.steps[rule.steps.index(note) + 1])
             rule = resolved
+        if rule.clause == DATE and helper:
+            parts.append(draft.comparison(helper, rule))
+            continue
         earlier = simple_only(rule, text)
         if earlier:
             if restrictions is not None:

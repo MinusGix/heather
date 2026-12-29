@@ -127,3 +127,19 @@ fn Calls::to_property_key<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, i
         Plain(x) => Eval::pure(StringKey(x.to_string(digits))),
     }
 }
+
+// ECMA-262 #sec-date.prototype-%symbol.toprimitive%
+fn Calls::date_to_primitive<S>(vm: Calls<S>, receiver, hint: Value) → Eval<S, Primitive> {
+    match receiver {
+        Object(obj) => {
+            if hint == Str(JSString::ascii("string")) || hint == Str(JSString::ascii("default")) {
+                vm.ordinary_to_primitive(obj, StringHint)
+            } else if hint == Str(JSString::ascii("number")) {
+                vm.ordinary_to_primitive(obj, NumberHint)
+            } else {
+                vm.ops.error(TypeError)
+            }
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}

@@ -1,0 +1,77 @@
+// A generic method. Any object can borrow it. Unsupported arguments
+// fail before any property lookup, including a call to ToString on a hint.
+import self::key_laws;
+
+fn Hint::invalid(v: Value) → Sort {
+    ∀ h: Option<Hint>, v ≠ Hint::argument(h)
+}
+
+theorem Hint::each(
+    v: Value, P: Value → Sort,
+    ok: ∀ h: Option<Hint>, P(Hint::argument(h)),
+    other: invalid(v) → P(v),
+): P(v) {
+    match Value.eq_dec(v, Hint::argument(None)) {
+        Inl(same) => { rw(same); ok(None) },
+        Inr(no_default) => match Value.eq_dec(v, Hint::argument(Some(StringHint))) {
+            Inl(same) => { rw(same); ok(Some(StringHint)) },
+            Inr(no_str) => match Value.eq_dec(v, Hint::argument(Some(NumberHint))) {
+                Inl(same) => { rw(same); ok(Some(NumberHint)) },
+                Inr(no_num) => {
+                    apply other;
+                    λ h => match h {
+                        None => no_default,
+                        Some(StringHint) => no_str,
+                        Some(NumberHint) => no_num,
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem Hint::excluded(input: Value, bad: invalid(input)):
+    Value.eq_bit(input, Str(JSString::ascii("string"))) = false
+        ∧ Value.eq_bit(input, Str(JSString::ascii("number"))) = false
+        ∧ Value.eq_bit(input, Str(JSString::ascii("default"))) = false
+{
+    have no := λ (h: Option<Hint>) =>
+        Reflects::eq_false(_, Value.eq_reflects(input, Hint::argument(h)), bad(h));
+    ⟨no(Some(StringHint)), no(Some(NumberHint)), no(None)⟩
+}
+
+namespace Calls {
+    theorem date_hint<S>(vm: Calls<S>, obj: ℕ, preferred: Option<Hint>):
+        vm.date_to_primitive(Object(obj), Hint::argument(preferred)) =
+        vm.ordinary_to_primitive(obj, match preferred {
+            None => StringHint,
+            Some(h) => h,
+        })
+    {
+        match preferred {
+            None => Refl(),
+            Some(h) => match h {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem date_receiver<S>(vm: Calls<S>, p: Primitive, hint: Value):
+        vm.date_to_primitive(p.value(), hint) = vm.ops.error(TypeError)
+    {
+        match p {
+            Plain(x) => match x {
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem date_invalid<S>(vm: Calls<S>, obj: ℕ, input: Value, bad: Hint::invalid(input)):
+        vm.date_to_primitive(Object(obj), input) = vm.ops.error(TypeError)
+    {
+        have absent := Hint::excluded(input, bad);
+        rw(date_to_primitive, absent.left, absent.right.right, absent.right.left);
+        Refl()
+    }
+}

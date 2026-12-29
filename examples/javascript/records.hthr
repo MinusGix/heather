@@ -71,6 +71,7 @@ inductive AssignmentTarget<S> {
 inductive Allocation {
     TypeError,
     ReferenceError,
+    RangeError,
     WrapBoolean(value: Bool),
     WrapNumber(value: JSNumber),
     WrapString(value: JSString),

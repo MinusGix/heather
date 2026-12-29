@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 56 algorithms from the
+The experiment takes 57 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -106,6 +106,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
+| `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
@@ -538,6 +539,29 @@ are unconditional in the choice of the two pure functions. Executing
 conversion on a numeric key still requires an implementation of
 `Number::toString` or `BigInt::toString` at radix 10.
 
+### Why is Date different?
+
+The Date conversion method works on borrowed receivers. Its only receiver
+test is for an object. It does not inspect `[[DateValue]]`. For example,
+
+```js
+const convert = Date.prototype[Symbol.toPrimitive];
+const x = { toString() { return "first" }, valueOf() { return 2 } };
+convert.call(x, "default");  // "first"
+convert.call(x, "number");   // 2
+convert.call(x, { toString() { return "string" } });  // TypeError
+```
+
+Run `scripts/ecma-import/translate.py --show 'Date.prototype[Symbol.toPrimitive]'`.
+The receiver and each argument are ordinary ECMAScript values. The
+[proofs](../../examples/javascript/date_laws.hthr) make the connection
+to the calling convention in `ToPrimitive`. For every object and
+every preferred type, `date_hint` gives the corresponding
+`OrdinaryToPrimitive` action. With no preference the Date method tries
+`toString` first. The ordinary fallback tries `valueOf` first. Both
+`date_invalid` and `date_receiver` give the error action directly.
+In the last example even a throwing `toString` on the hint cannot run.
+
 ### Why does `=` convert later?
 
 Simple assignment never calls `GetValue` on its left reference. Its
@@ -702,18 +726,45 @@ Usually the two functions are equal by reduction. A failed proof is a
 prompt to investigate. Equivalent algorithms can use different control
 flow.
 
-This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Thirty-seven of 50 selected clauses changed. Several variables were renamed,
+This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
+Thirty-eight of 51 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 56 rules agreed, including the additional definitions for loop
-iteration, hint strings and the pure part of `ToString`. Changing `null` to `+0` in the test
-above instead breaks the agreement proof for `??`.
+the accessor fields. All 57 rules agreed, including the additional
+definitions for loop iteration, hint strings and the pure part of
+`ToString`. Changing `null` to `+0` in the test above breaks the
+agreement proof for `??`.
+
+The draft Date method now calls `ValidateStringOption`. The release
+does not define it. We keep the [two draft clauses](../../examples/javascript/draft.html)
+and their [translation](../../examples/javascript/draft.hthr) separate.
+To check them offline, run
+
+```sh
+scripts/ecma-import/draft.py
+target/release/heather check examples/javascript/draft_laws.hthr
+```
+
+With `--source /path/to/draft/spec.html` the [draft importer](../../scripts/ecma-import/draft.py)
+also checks the whole-file pin and re-extracts both clauses.
+[`Draft::date_agrees`](../../examples/javascript/draft_laws.hthr) proves
+the same result and final state for all receivers, hints, and method bodies,
+including throws. The key point is that `~reject~` with `~required~`
+rejects missing and non-string hints before the call to `ToString`.
+The other mode can execute user code. `coerced_out_of_range` proves that
+a disallowed result allocates a RangeError **after** that code runs.
+
+The review command reads both the method and its helper from the
+candidate when the call is present. It compares the entire helper with
+the pinned draft and the method, calling that candidate helper, with
+the released method. The tests mutate the allowed strings, the validation
+mode and the error class on the coercing path. That last change leaves
+the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 30 clauses. Six changes deserve particular care.
+changed 31 clauses. Six changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -746,7 +797,7 @@ changed 30 clauses. Six changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 55 other comparisons have no such restriction.
+  patterns. The 56 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -775,19 +826,19 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-56 blocks and 352 lines. Block, line, production and operation counts
+57 blocks and 361 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 98 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 139 | 2,935 | Generalize the refinements and branch joins |
-| Return | 76 | 2,599 | Completion Records, including empty values |
+| Let | 101 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 141 | 2,935 | Generalize the refinements and branch joins |
+| Return | 77 | 2,599 | Completion Records, including empty values |
 | Set | 4 | 947 | Extend local updates and Reference Record edits to heap writes |
 | Perform | 10 | 822 | Operations that can call back into user code |
 | Assert | 12 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 7 | 533 | Generalize the branch join from named evaluation |
+| Else | 9 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 1 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
@@ -799,7 +850,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 56 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 57 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -822,7 +873,7 @@ then use the lookup check above. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of twenty-four more algorithms from structured
+recovers the numbered lines of twenty-five more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -872,7 +923,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 173 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 174 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -882,7 +933,8 @@ add 28, including seven dynamic calls. The binding rules add ten, of
 which the call to `HasBinding` is dynamic. `typeof` adds three, including
 the reference test. `GetV`, `GetMethod` and `Call` add six sites, including
 two dynamic calls. Primitive, string and key conversion account for the
-remaining twelve, including one `! ToString`.
+next twelve, including one `! ToString`. Date adds one more call to
+`OrdinaryToPrimitive`.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -1007,8 +1059,8 @@ through user code, compare a small-step relation with Heather's
 must leave the outcome undecided. Prove that a completed run persists at
 larger bounds.
 
-**4. Coercion, numerics and text.** Model `ToPrimitive` with observable
-method order before loose equality. Exercise a throwing conversion and a
+**4. Coercion, numerics and text.** Connect the effects of `ToPrimitive`
+to loose equality. Exercise a throwing conversion and a
 Number/BigInt comparison beyond 2⁵³. Relate rounded arithmetic and decimal
 conversion to the library's binary64 semantics. Prove code-unit and
 code-point operations separately, including unpaired surrogates.

@@ -23,6 +23,9 @@ def expression(node):
         return access(data["ref"])
     if kind == "ReturnIfAbruptExpression":
         return "? " + expression(checked(node))
+    if kind == "ThisLiteral":
+        require(data == {"hasArticle": True}, "expected the this value")
+        return "the *this* value"
     if kind == "EnumLiteral":
         return "~" + data["name"] + "~"
     if kind == "StringLiteral":

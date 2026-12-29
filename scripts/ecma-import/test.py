@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import draft
 import web
 import web_probes
 import web_source
@@ -20,8 +21,9 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
-                    TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT,
+                    TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, pinned_snapshot,
+                    read_algorithms, tally)
 from structured import witness
 from translate import destination, emit, explain, generate, translate, verify
 from value_steps import term, value_steps
@@ -149,7 +151,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 56)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 57)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -189,8 +191,43 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (59, 374))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (56, 352, 12))
+        self.assertEqual((full["blocks"], full["steps"]), (60, 383))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (57, 361, 12))
+
+    def test_date_receiver_hint_and_dispatch(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.clause == DATE)
+        self.assertEqual(rule.name, "Date.prototype[Symbol.toPrimitive]")
+        audit(rule, Calls([Call("OrdinaryToPrimitive", 2, "?")]), {})
+        for marker, count in (("", 2), ("!", 2), ("?", 1)):
+            with self.assertRaises(ValueError):
+                audit(rule, Calls([Call("OrdinaryToPrimitive", count, marker)]), {})
+        for before, after in (("the *this* value", "_hint_"), ("If _O_ is not", "If _hint_ is not"),
+                              ("Let _tryFirst_", "Let _hint_"), ("_O_, _tryFirst_", "_O_, _hint_"),
+                              ("? OrdinaryToPrimitive", "! OrdinaryToPrimitive")):
+            steps = tuple(line.replace(before, after) for line in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        changed = tuple(line.replace('*"default"*', '*"another"*') for line in rule.steps)
+        self.assertIn('JSString::ascii("another")', emit(replace(rule, steps=changed))[0])
+
+    def test_date_upgrade_requires_the_draft_helper(self):
+        excerpt = draft.SNAPSHOT.read_text(encoding="utf-8")
+        self.assertEqual(draft.generate(excerpt), draft.OUTPUT.read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            draft.generate(excerpt + "\n")
+        with self.assertRaises(ValueError):
+            draft.extract(excerpt.encode())
+        updated = clauses(excerpt, draft.SELECTED)
+        candidate = SNAPSHOT.replace(clauses(SNAPSHOT)[DATE], updated[DATE])
+        with self.assertRaisesRegex(ValueError, draft.VALIDATE):
+            agreement(candidate.encode())
+        for before, after in (("? ToString", "! ToString"), ("does not contain", "contains"),
+                              ("Return _defaultValue_", "Return _value_")):
+            new = updated[draft.VALIDATE].replace(before, after)
+            self.assertNotEqual(new, updated[draft.VALIDATE])
+            with self.assertRaises(ValueError):
+                agreement((candidate + new).encode())
 
     def test_nested_conversions(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -825,6 +862,26 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_date_upgrade_checks_both_sides_of_the_new_call(self):
+        for file in DIRECTORY.glob("*.hthr"):
+            shutil.copy(file, self.directory)
+        path = self.directory / "review.hthr"
+        candidate = SNAPSHOT.replace(clauses(SNAPSHOT)[DATE], draft.SNAPSHOT.read_text(encoding="utf-8"))
+        path.write_text(agreement(candidate.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for before, after, definition in [
+            ('*"number"*, *"default"* »', '*"number"*, *"other"* »', "candidate_date_to_primitive"),
+            ("~reject~, «", "~coerce~, «", "candidate_date_to_primitive"),
+            ("Else, throw a *RangeError*", "Else, throw a *TypeError*", "candidate_validate_string_option"),
+        ]:
+            with self.subTest(before=before):
+                self.assertEqual(candidate.count(before), 1)
+                path.write_text(agreement(candidate.replace(before, after).encode()), encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(definition, result.stdout)
 
     def test_review_distinguishes_renaming_from_a_changed_branch(self):
         self.file.write_bytes(OUTPUT.read_bytes())

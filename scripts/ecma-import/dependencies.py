@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import ASSIGNMENT, BINDING_HEADERS, OBJECT_HEADERS
+from source import ASSIGNMENT, BINDING_HEADERS, DATE, OBJECT_HEADERS
 from structured import require, unwrap
 
 
@@ -76,6 +76,16 @@ def operation_name(head):
     return None
 
 
+def builtin_path(path):
+    if "Base" in path:
+        return unwrap(path, "Base")["name"]
+    if "SymbolAccess" in path:
+        access = unwrap(path, "SymbolAccess")
+        return f"{builtin_path(access['base'])} [ %Symbol.{access['symbol']}% ]"
+    access = unwrap(path, "NormalAccess")
+    return builtin_path(access["base"]) + "." + access["name"]
+
+
 def signature(head, receiver=""):
     """Rebuild a selected algorithm's header from its formal parameters."""
     kind, = head
@@ -86,8 +96,7 @@ def signature(head, receiver=""):
         expected = "Optional" if i == optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
     if kind == "BuiltinHead":
-        path = unwrap(op["path"], "NormalAccess")
-        name = unwrap(path["base"], "Base")["name"] + "." + path["name"]
+        name = builtin_path(op["path"])
         require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
                 "unexpected explicit type in built-in")
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
@@ -141,6 +150,8 @@ def audit(algorithm, calls, arities):
         extra.update({"Get": ("?", 2), "Call": ("?", 2)})
     if algorithm.name == "ToPrimitive":
         extra.update({"GetMethod": ("?", 2), "Call": ("?", 3), "OrdinaryToPrimitive": ("?", 2)})
+    if algorithm.clause == DATE:
+        extra["OrdinaryToPrimitive"] = ("?", 2)
     if algorithm.name == "ToString":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("?", 1),
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})

@@ -1,0 +1,106 @@
+// The draft replaces a three-way string test by ValidateStringOption.
+// At this call site the argument is required and type mismatch rejects.
+// The default branch and numeric printers can never matter.
+import self::draft;
+import self::date_laws;
+
+namespace Draft {
+    // A supplied default bypasses the allow-list, even an empty one.
+    theorem default_value<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, handling: Mismatch, allowed: Option<List<JSString>>,
+        fallback: Option<JSString>,
+    ):
+        validate_string_option(vm, symbol, digits, Undefined, handling, allowed, Fallback(fallback)) =
+        Eval::pure(fallback)
+    {
+        Refl()
+    }
+
+    // The coercing path can run user code. A disallowed result gets a
+    // RangeError in the state *after* that conversion.
+    theorem coerced_out_of_range<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, input: Value, fallback: StringDefault, choices: List<JSString>,
+        text: JSString, s, t: S,
+        given: input ≠ Undefined,
+        converted: vm.to_string(symbol, digits, input).run(s) = (Ok(text), t),
+        rejected: includes(choices, text) = false,
+    ):
+        validate_string_option(vm, symbol, digits, input, Coerce, Some(choices), fallback).run(s) =
+        vm.ops.error(RangeError).run(t)
+    {
+        have present := Reflects::eq_false(_, Value.eq_reflects(input, Undefined), given);
+        have path: validate_string_option(vm, symbol, digits, input, Coerce, Some(choices), fallback).run(s) =
+            vm.to_string(symbol, digits, input).bind(finish(vm, false, Some(choices))).run(s) :=
+            by rw(validate_string_option, present);
+        rw(path, Eval::bind_ok(converted), finish, rejected);
+        Refl()
+    }
+
+    theorem allowed_string<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, text: JSString, choices: List<JSString>, s: S,
+    ):
+        validate_string_option(vm, symbol, digits, Str(text), Reject, Some(choices), Required).run(s) =
+        if includes(choices, text) { (Ok(Some(text)), s) } else { vm.ops.error(TypeError).run(s) }
+    {
+        have shift: validate_string_option(vm, symbol, digits, Str(text), Reject, Some(choices), Required).run(s) =
+            finish(vm, true, Some(choices), text).run(s) := Refl();
+        rw(shift, finish);
+        match includes(choices, text) {
+            _ => Refl(),
+        }
+    }
+
+    theorem valid_hint<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, preferred: Option<Hint>):
+        date_to_primitive(vm, symbol, digits, Object(obj), Hint::argument(preferred)) =
+        vm.date_to_primitive(Object(obj), Hint::argument(preferred))
+    {
+        match preferred {
+            None => Refl(),
+            Some(h) => match h {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem rejected_hint<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, hint: Value,
+        bad: Hint::invalid(hint),
+        s: S,
+    ):
+        validate_string_option(vm, symbol, digits, hint, Reject, Some(date_hints), Required).run(s)
+        = vm.ops.error(TypeError).run(s)
+    {
+        match hint generalizing (bad) {
+            Str(text) => {
+                have absent := Hint::excluded(Str(text), bad);
+                have missing: includes(date_hints, text) = false := {
+                    rw(includes, date_hints, List::any, absent.left, absent.right.left, absent.right.right);
+                    Refl()
+                };
+                rw(allowed_string(vm, symbol, digits, text, date_hints, s), missing);
+                Refl()
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem date_agrees<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, receiver, hint: Value, s: S):
+        date_to_primitive(vm, symbol, digits, receiver, hint).run(s) = vm.date_to_primitive(receiver, hint).run(s)
+    {
+        match receiver {
+            Object(obj) => {
+                let P := λ (v: Value) => date_to_primitive(vm, symbol, digits, Object(obj), v).run(s) =
+                    vm.date_to_primitive(Object(obj), v).run(s);
+                have yes: ∀ h: Option<Hint>, P(Hint::argument(h)) :=
+                    λ h => cong_fn(λ (e: Eval<S, Primitive>) => e.run(s), valid_hint(vm, symbol, digits, obj, h));
+                apply Hint::each(hint, P, yes);
+                λ bad => {
+                    rw(date_to_primitive, Eval::bind, rejected_hint(vm, symbol, digits, hint, bad, s),
+                        vm.date_invalid(obj, hint, bad));
+                    Refl()
+                }
+            },
+            _ => Refl(),
+        }
+    }
+}

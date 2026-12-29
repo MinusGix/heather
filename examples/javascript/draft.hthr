@@ -1,0 +1,84 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/draft.py --write.
+import self::conversions;
+
+namespace Draft {
+    inductive StringDefault {
+        Required,
+        Fallback(value: Option<JSString>),
+    }
+
+    inductive Mismatch {
+        Reject,
+        Coerce,
+    }
+
+    fn includes(choices: List<JSString>, text: JSString) → Bool { choices.any(λ s => Str(text) == Str(s)) }
+
+    fn finish<S>(
+        vm: Calls<S>,
+        reject: Bool,
+        allowed: Option<List<JSString>>,
+        text: JSString,
+    ) → Eval<S, Option<JSString>> {
+        let ok := match allowed {
+            None => true,
+            Some(choices) => includes(choices, text),
+        };
+        if ! ok {
+            vm.ops.error(if reject { TypeError } else { RangeError })
+        } else {
+            Eval::pure(Some(text))
+        }
+    }
+
+    fn validate_string_option<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        input: Value,
+        handling: Mismatch,
+        allowed: Option<List<JSString>>,
+        fallback: StringDefault,
+    ) → Eval<S, Option<JSString>> {
+        if input == Undefined {
+            return match fallback {
+                Required => vm.ops.error(TypeError),
+                Fallback(value) => Eval::pure(value),
+            };
+        }
+        let reject := match handling {
+            Reject => true,
+            Coerce => false,
+        };
+        let string := match input {
+            Str(_) => true,
+            _ => false,
+        };
+        if reject && ! string {
+            return vm.ops.error(TypeError);
+        }
+        let text <- vm.to_string(symbol, digits, input);
+        finish(vm, reject, allowed, text)
+    }
+
+    fn date_hints → List<JSString> {
+        [JSString::ascii("string"), JSString::ascii("number"), JSString::ascii("default")]
+    }
+
+    fn date_to_primitive<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        receiver, hint: Value,
+    ) → Eval<S, Primitive> {
+        match receiver {
+            Object(obj) => {
+                let checked <- validate_string_option(vm, symbol, digits, hint, Reject, Some(date_hints), Required);
+                let first := if checked == Some(JSString::ascii("number")) { NumberHint } else { StringHint };
+                vm.ordinary_to_primitive(obj, first)
+            },
+            _ => vm.ops.error(TypeError),
+        }
+    }
+}

@@ -1,0 +1,39 @@
+<!-- Excerpts from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->
+    <emu-clause id="sec-validatestringoption" type="abstract operation">
+      <h1>
+        ValidateStringOption (
+          _value_: an ECMAScript language value,
+          _typeMismatchHandling_: ~coerce~ or ~reject~,
+          _allowedValues_: ~any~ or a List of Strings,
+          _defaultValue_: a String, *undefined*, or ~required~,
+        ): either a normal completion containing either a String or *undefined*, or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _value_ is *undefined*, then
+          1. If _defaultValue_ is ~required~, throw a *TypeError* exception.
+          1. Return _defaultValue_.
+        1. If _typeMismatchHandling_ is ~reject~ and _value_ is not a String, throw a *TypeError* exception.
+        1. Set _value_ to ? ToString(_value_).
+        1. If _allowedValues_ is not ~any~ and _allowedValues_ does not contain _value_, then
+          1. If _typeMismatchHandling_ is ~reject~, throw a *TypeError* exception.
+          1. Else, throw a *RangeError* exception.
+        1. Return _value_.
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause oldids="sec-date.prototype-@@toprimitive" id="sec-date.prototype-%symbol.toprimitive%" type="built-in function">
+        <h1>Date.prototype [ %Symbol.toPrimitive% ] ( _hint_ )</h1>
+        <p>This method is called by ECMAScript language operators to convert a Date to a primitive value. The allowed values for _hint_ are *"default"*, *"number"*, and *"string"*. Dates are unique among built-in ECMAScript object in that they treat *"default"* as being equivalent to *"string"*, All other built-in ECMAScript objects treat *"default"* as being equivalent to *"number"*.</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be the *this* value.
+          1. If _obj_ is not an Object, throw a *TypeError* exception.
+          1. Set _hint_ to ? ValidateStringOption(_hint_, ~reject~, « *"string"*, *"number"*, *"default"* », ~required~).
+          1. If _hint_ is *"number"*, let _tryFirst_ be ~number~. Otherwise, let _tryFirst_ be ~string~.
+          1. Return ? OrdinaryToPrimitive(_obj_, _tryFirst_).
+        </emu-alg>
+        <p>This property has the attributes { [[Writable]]: *false*, [[Enumerable]]: *false*, [[Configurable]]: *true* }.</p>
+        <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
+      </emu-clause>

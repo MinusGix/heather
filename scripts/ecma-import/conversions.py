@@ -2,7 +2,7 @@
 import re
 
 from references import Reader, one_return
-from source import PARAMETER, clauses, parse
+from source import DATE, PARAMETER, clauses, parse
 
 WRAPPERS = {"Boolean": "Boolean", "Number": "Number", "String": "Str", "Symbol": "Symbol", "BigInt": "BigInt"}
 ERROR = "throw a *TypeError* exception."
@@ -308,6 +308,39 @@ def to_property_key(reader):
 }"""
 
 
+def date_receiver(reader):
+    obj = reader.bind("the *this* value")
+    reader.expect(f"If {obj} is not an Object, {ERROR}")
+    return obj, reader.names["_hint_"]
+
+
+def date_to_primitive(reader):
+    obj, hint = date_receiver(reader)
+    a, b = reader.match(f"If {hint} is either (.+) or (.+), then")
+    first, left = reader.match(r"Let (" + PARAMETER.pattern + r") be (~string~|~number~)\.", 1)
+    if first in reader.bound:
+        raise ValueError(f"duplicate hint binding {first}")
+    c, = reader.match(f"Else if {hint} is (.+), then")
+    right, = reader.match(f"Let {first} be " + r"(~string~|~number~)\.", 1)
+    reader.expect("Else,")
+    reader.expect("Throw a *TypeError* exception.", 1)
+    reader.expect(f"Return ? OrdinaryToPrimitive({obj}, {first}).")
+    return f"""fn Calls::date_to_primitive<S>(vm: Calls<S>, receiver, hint: Value) → Eval<S, Primitive> {{
+    match receiver {{
+        Object(obj) => {{
+            if hint == Str({string_literal(a)}) || hint == Str({string_literal(b)}) {{
+                vm.ordinary_to_primitive(obj, {HINTS[left]})
+            }} else if hint == Str({string_literal(c)}) {{
+                vm.ordinary_to_primitive(obj, {HINTS[right]})
+            }} else {{
+                vm.ops.error(TypeError)
+            }}
+        }},
+        _ => vm.ops.error(TypeError),
+    }}
+}}"""
+
+
 def conversion(rule):
     if rule.name == "ToObject":
         return to_object(rule)
@@ -324,6 +357,8 @@ def conversion(rule):
         code = to_string(reader)
     elif rule.name == "ToPropertyKey":
         code = to_property_key(reader)
+    elif rule.clause == DATE:
+        code = date_to_primitive(reader)
     else:
         raise ValueError(f"unsupported conversion {rule.name}")
     reader.finish()

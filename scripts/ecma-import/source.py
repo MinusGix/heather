@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "52774c7c03244b737c45139fb9f5c686370057ab419203ac383e942cc644fa9c"
+SNAPSHOT_SHA256 = "23372f2f009cbdb66acedf0baaa5fb1429972d853833716e9168be34ddf96bbf"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -47,6 +47,7 @@ OP_RESULT = "): either a normal completion containing "
 VALUE_RESULT = OP_RESULT + "an ECMAScript language value or a throw completion"
 ARGUMENT = "_argument_: an ECMAScript language value, "
 KEY = "_P_: a property key, "
+DATE = "sec-date.prototype-%symbol.toprimitive%"
 CONVERSION_HEADERS = {
     "sec-toobject": f"ToObject ( {ARGUMENT}{OP_RESULT}an Object or a throw completion",
     "sec-getv": f"GetV ( {ASSIGNED}{KEY}{VALUE_RESULT}",
@@ -59,6 +60,7 @@ CONVERSION_HEADERS = {
                         f"optional _preferredType_: ~string~ or ~number~, {VALUE_RESULT}"),
     "sec-tostring": f"ToString ( {ARGUMENT}{OP_RESULT}a String or a throw completion",
     "sec-topropertykey": f"ToPropertyKey ( {ARGUMENT}{OP_RESULT}a property key or a throw completion",
+    DATE: "Date.prototype [ %Symbol.toPrimitive% ] ( _hint_ )",
 }
 # Keep nested selections in the source excerpt exactly once. A parent
 # owns its own algorithms, never those belonging to a subclause.
@@ -159,6 +161,7 @@ class Algorithm:
     production: str
     steps: tuple[str, ...]
     first_line: int
+    header: str
     parameters: tuple[tuple[str, str], ...] = ()
     receiver: str = ""
 
@@ -174,14 +177,8 @@ class Algorithm:
     def name(self):
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
-        return HEADERS[self.clause].split()[0]
-
-    @property
-    def header(self):
-        if self.production:
-            return self.production
-        names = {canonical: actual for actual, canonical in self.parameters}
-        return PARAMETER.sub(lambda m: names[m[0]], HEADERS[self.clause])
+        name = self.header.partition(" (")[0]
+        return re.sub(r" \[ %([^%]+)% \]", r"[\1]", name)
 
     def bind_parameters(self):
         """The selected value algorithms have no local binders. Rename by position,
@@ -233,20 +230,21 @@ def correct(algorithms, corrections):
     return [replace(a, steps=tuple(edits.get((a.key, s), s) for s in a.steps)) for a in algorithms]
 
 
-def clauses(text):
+def clauses(text, wanted=HEADERS | PRODUCTIONS):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
-    ids = "|".join(map(re.escape, HEADERS | PRODUCTIONS))
-    pattern = rf'^(?=(?P<section>(?P<indent> *)<emu-clause id="(?P<id>{ids})"[^>\n]*>.*?^(?P=indent)</emu-clause>$))'
+    ids = "|".join(map(re.escape, wanted))
+    start = r'<emu-clause (?:oldids="[^"\n]+" )?id="'
+    pattern = rf'^(?=(?P<section>(?P<indent> *){start}(?P<id>{ids})"[^>\n]*>.*?^(?P=indent)</emu-clause>$))'
     found = {}
     for match in re.finditer(pattern, text, re.MULTILINE | re.DOTALL):
         clause, section = match["id"], match["section"]
-        nested = tuple(re.findall(r'<emu-clause id="([^"]+)"', section))
+        nested = tuple(re.findall(start + r'([^"]+)"', section))
         if (clause in found or nested != (clause, *CHILDREN.get(clause, ()))
                 or section.count("<emu-clause ") != len(nested)):
             raise ValueError(f"{clause}: duplicate or unexpected nested clause")
         found[clause] = section
-    missing = (HEADERS.keys() | PRODUCTIONS.keys()) - found.keys()
+    missing = wanted.keys() - found.keys()
     if missing:
         raise ValueError(f"missing clauses: {', '.join(sorted(missing))}")
     return found
@@ -284,10 +282,11 @@ def tally(bodies):
     return counts
 
 
-def read_algorithms(snapshot):
-    parts = clauses(snapshot)
+def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
+    wanted = headers | productions
+    parts = clauses(snapshot, wanted)
     algorithms = []
-    for clause in HEADERS | PRODUCTIONS:
+    for clause in wanted:
         text = parts[clause]
         start = snapshot.index(text)
         for child in CHILDREN.get(clause, ()):
@@ -297,7 +296,7 @@ def read_algorithms(snapshot):
             text = text.replace(parts[child], re.sub(r"[^\n]", " ", parts[child]))
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
-        contract = HEADERS.get(clause, "Runtime Semantics: Evaluation")
+        contract = headers.get(clause, "Runtime Semantics: Evaluation")
         names = PARAMETER.findall(actual)
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
@@ -314,7 +313,7 @@ def read_algorithms(snapshot):
             receiver = bound[0].split()[-1]
             if receiver in names:
                 raise ValueError(f"{clause}: duplicate binding {receiver}")
-        expected = PRODUCTIONS.get(clause, {"": True})
+        expected = productions.get(clause, {"": True})
         seen = {}
         # Consume every grammar and algorithm in the clause. Reject added
         # alternatives, including those without a grammar or algorithm.
@@ -333,7 +332,8 @@ def read_algorithms(snapshot):
                 raise ValueError(f"{clause}: unexpected or duplicate production {production!r}")
             first = start + block.start(2) + len(body) - len(body.lstrip())
             steps = tuple(dedent(body).strip("\n").splitlines())
-            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first), params, receiver)
+            seen[production] = Algorithm(clause, production, steps, 1 + snapshot.count("\n", 0, first),
+                                         production or actual, params, receiver)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")
