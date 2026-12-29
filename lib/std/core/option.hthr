@@ -206,13 +206,12 @@ theorem Option::bind_guard<A>(ok: Bool, next: Unit → Option<A>, h: ok = true):
     J(λ (b: Bool, p: ok == b) => Option::bind(Option::guard(ok), next) = Option::bind(Option::guard(b), next), Refl(), h)
 }
 
-theorem Option::bind_guard_some<A>(
-    ok: Bool, next: Unit → Option<A>, a: A,
-    h: Option::bind(Option::guard(ok), next) = Some(a),
-): ok = true ∧ next(Triv) = Some(a) {
+theorem Option::bind_guard_some<A>(ok: Bool, next: Unit → Option<A>, a: A):
+    Option::bind(Option::guard(ok), next) = Some(a) → ok = true ∧ next(Triv) = Some(a)
+{
     match ok {
-        true => And::mk(Refl(), h),
-        false => false_elim(Option::is_some_of_eq_some(None<A>, a, h)),
+        true => λ h => And::mk(Refl(), h),
+        false => λ h => false_elim(Option::is_some_of_eq_some(None<A>, a, h)),
     }
 }
 
