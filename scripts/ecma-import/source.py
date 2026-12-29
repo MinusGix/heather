@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e02180d3e0f50c10b9bec71a4e32f71287a8cdc4d9401560cbfe77af77d6885b"
+SNAPSHOT_SHA256 = "e55428bc680d2e19b62c97f3d12b790a0388638bc9fc365b66ae23149bf12f67"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -26,6 +26,7 @@ PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
 PRIVATE_LOOKUP = DIRECTORY / "private_lookup.hthr"
 PROPERTY_ACCESS = DIRECTORY / "property_access.hthr"
 INSTANCES = DIRECTORY / "instances.hthr"
+EXTENSIBILITY = DIRECTORY / "extensibility.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -87,7 +88,19 @@ CONVERSION_HEADERS = {
 }
 # Keep nested selections in the source excerpt exactly once. A parent
 # owns its own algorithms, never those belonging to a subclause.
-CHILDREN = {"sec-toprimitive": ("sec-ordinarytoprimitive",)}
+ORDINARY_EXT = "sec-ordinary-object-internal-methods-and-internal-slots-isextensible"
+PROXY_EXT = "sec-proxy-object-internal-methods-and-internal-slots-isextensible"
+INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object"}
+EXT_HEADERS = {
+    "sec-isextensible-o": f"IsExtensible ( _O_: an Object, {MAY_THROW}",
+    "sec-ordinaryisextensible": "OrdinaryIsExtensible ( _O_: an Object, ): a Boolean",
+    ORDINARY_EXT: "[[IsExtensible]] ( ): a normal completion containing a Boolean",
+    "sec-validatenonrevokedproxy": f"ValidateNonRevokedProxy ( _proxy_: a Proxy exotic object, {UNUSED}",
+    PROXY_EXT: f"[[IsExtensible]] ( {MAY_THROW}",
+    "sec-object.isextensible": "Object.isExtensible ( _O_ )",
+    "sec-reflect.isextensible": "Reflect.isExtensible ( _target_ )",
+}
+CHILDREN = {"sec-toprimitive": ("sec-ordinarytoprimitive",), ORDINARY_EXT: ("sec-ordinaryisextensible",)}
 REFERENCE_HEADERS = {
     **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
        ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
@@ -128,7 +141,7 @@ FUNCTION_METHODS = {
     FUNCTION_RECORD + "hassuperbinding": "HasSuperBinding ( ): a Boolean",
 }
 RECEIVERS = {**dict.fromkeys(METHOD_HEADERS, "an Object Environment Record"),
-             **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record")}
+             **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record"), **INTERNAL_RECEIVERS}
 THIS_HEADERS = {
     **FUNCTION_METHODS,
     "sec-getthisenvironment": "GetThisEnvironment ( ): an Environment Record",
@@ -158,6 +171,7 @@ HEADERS = {
     **OBJECT_HEADERS,
     **PRIVATE_HEADERS,
     **CLASS_HEADERS,
+    **EXT_HEADERS,
     RESOLVE: ("ResolvePrivateIdentifier ( _privateEnv_: a PrivateEnvironment Record, "
               "_identifier_: a String, ): a Private Name"),
     MAKE_PRIVATE: f"MakePrivateReference ( {BASE}_privateIdentifier_: a String, ): a Reference Record",
@@ -251,6 +265,9 @@ class Algorithm:
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
         name = self.header.partition(" (")[0]
+        if self.clause in INTERNAL_RECEIVERS:
+            owner = INTERNAL_RECEIVERS[self.clause].split()[1:]
+            return "".join(part[0].upper() + part[1:] for part in owner) + "." + name
         return re.sub(r" \[ %([^%]+)% \]", r"[\1]", name)
 
     def bind_parameters(self):
@@ -469,9 +486,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         receiver = ""
         if clause in RECEIVERS:
             # The receiver is bound by a separate "for" entry in the
-            # concrete method header, never by an argument of the call.
+            # method header, never by an argument of the call.
             bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
-            if (not text.lstrip().startswith(f'<emu-clause id="{clause}" type="concrete method">')
+            kind = "internal" if clause in INTERNAL_RECEIVERS else "concrete"
+            if (not text.lstrip().startswith(f'<emu-clause id="{clause}" type="{kind} method">')
                     or text.count("<dt>for</dt>") != 1 or len(bound) != 1
                     or not re.fullmatch(RECEIVERS[clause] + " " + PARAMETER.pattern, bound[0])):
                 raise ValueError(f"{clause}: expected {RECEIVERS[clause]} receiver")

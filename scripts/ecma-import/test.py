@@ -32,7 +32,7 @@ from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
-                    INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
+                    EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
@@ -176,11 +176,11 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        INSTANCES, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        EXTENSIBILITY, INSTANCES, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 86)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 93)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -228,8 +228,35 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (95, 597))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (86, 529, 27))
+        self.assertEqual((full["blocks"], full["steps"]), (102, 618))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (93, 550, 29))
+
+    def test_proxy_validation_trap_and_consistency(self):
+        rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
+        proxy = "ProxyExoticObject.[[IsExtensible]]"
+        for name, n, before, after in [
+                ("ValidateNonRevokedProxy", 1, "[[ProxyTarget]]", "[[ProxyHandler]]"),
+                ("ValidateNonRevokedProxy", 2, "is not", "is"),
+                ("OrdinaryIsExtensible", 1, "[[Extensible]]", "[[Prototype]]"),
+                (proxy, 1, "Perform ?", "Perform !"),
+                (proxy, 2, "[[ProxyTarget]]", "[[ProxyHandler]]"),
+                (proxy, 5, "_handler_", "_target_"),
+                (proxy, 7, "_target_", "_handler_"),
+                (proxy, 8, "_handler_", "_target_"),
+                (proxy, 9, "_target_", "_O_"),
+                (proxy, 10, "is not", "is"),
+                ("Reflect.isExtensible", 2, 'effects="user-code"', 'effects="other"')]:
+            with self.subTest(operation=name, step=n):
+                rule = rules[name]
+                line = rule.steps[n - 1]
+                self.assertIn(before, line)
+                changed = change_step(rule, n, line.replace(before, after))
+                with self.assertRaisesRegex(ValueError, "step"):
+                    generate(read_algorithms(changed), ())
+        old = "a Proxy exotic object _O_</dd>"
+        self.assertIn(old, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "receiver"):
+            read_algorithms(SNAPSHOT.replace(old, "an ordinary object _O_</dd>"))
 
     def test_instance_slots_loops_and_initializer(self):
         for before, after in [
@@ -810,8 +837,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 86, "steps": 529, "tests": 203, "assertions": 27, "calls": 252,
-            "propagate": 159, "normal": 2, "refinements": 73, "from_assertions": 7,
+            "rules": 93, "steps": 550, "tests": 210, "assertions": 29, "calls": 262,
+            "propagate": 167, "normal": 2, "refinements": 77, "from_assertions": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -838,7 +865,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 29)
+        self.assertEqual(len(data["interfaces"]), 30)
         method = self.interfaces["[[Set]]"]
         self.assertEqual((method.receiver, method.inputs, method.result),
                          ("Object", ("Key", "Value", "Value"), "Boolean"))
@@ -909,6 +936,22 @@ class SourceMap(unittest.TestCase):
         for wrong in (list(reversed(actual)), actual[:-1], [*actual, actual[0]]):
             with self.assertRaisesRegex(ValueError, "call"):
                 compare_calls(rule, wrong)
+
+    def test_internal_method_implementations_and_postconditions(self):
+        usage = source_map.uses(self.index, "[[IsExtensible]]")
+        self.assertIn("for an ordinary object: OrdinaryObject.[[IsExtensible]]", usage)
+        self.assertIn("for a Proxy exotic object: ProxyExoticObject.[[IsExtensible]]", usage)
+        self.assertEqual(source_map.uses(self.index, "IsExtensible").count("_target_  Object|Null → Object by 1, 2"), 2)
+        rule = self.named["ProxyExoticObject.[[IsExtensible]]"]
+        # A second call before copying the slot invalidates the reasoning
+        # from validation. It could have revoked the proxy.
+        changed = rule.steps[:1] + ("1. Perform ? IsExtensible(_O_).",) + rule.steps[1:]
+        with self.assertRaisesRegex(ValueError, "cannot refine"):
+            check_rule(replace(rule, steps=changed), self.interfaces)
+        data = json.loads(self.declarations)
+        data["interfaces"]["[[IsExtensible]]"]["header"] = "( ) → Object | Null"
+        with self.assertRaisesRegex(ValueError, "incompatible internal method"):
+            contracts.catalog(json.dumps(data), self.rules)
 
     def test_reject_bad_interfaces_and_missing_refinements_before_emission(self):
         def check(name, before, after, error):
@@ -1408,6 +1451,22 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_extensibility_drift_reaches_the_agreement_proof(self):
+        rules = {r.name: r for r in read_algorithms(SNAPSHOT)}
+        path = self.directory / "review.hthr"
+        for name, step, before, after, expected in [
+                ("Object.isExtensible", 1, "*false*", "*true*", "Extensibility_object_value"),
+                ("ProxyExoticObject.[[IsExtensible]]", 10, "TypeError", "RangeError", "ProxyStatus_is_extensible")]:
+            with self.subTest(operation=name):
+                rule = rules[name]
+                line = rule.steps[step - 1]
+                self.assertIn(before, line)
+                changed = change_step(rule, step, line.replace(before, after))
+                path.write_text(agreement(changed.encode()), encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("candidate_" + expected, result.stdout)
 
     def test_date_upgrade_checks_both_sides_of_the_new_call(self):
         path = self.directory / "review.hthr"

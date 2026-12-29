@@ -326,3 +326,58 @@ tests expected a TypeError, so each passed 0/2.
 ```sh
 python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group nonextensible
 ```
+
+## When does a proxy have to tell the truth?
+
+A trap for `isExtensible` can change the correct answer before returning
+it. Here the target starts out extensible. The trap reports false,
+and the operation succeeds.
+
+```js
+const target = {};
+const proxy = new Proxy(target, {
+  isExtensible(obj) {
+    Object.preventExtensions(obj);
+    return false;
+  },
+});
+Object.isExtensible(proxy)  // false
+```
+
+[`ProxyLink::answer`](../../examples/javascript/proxy_laws.hthr) proves
+a stronger property. For **every** successful proxy query, running the
+target operation from the state left by the handler returns the same
+Boolean **and the same final state**. The target itself can be another
+proxy. Its effects occur after the handler. If the target throws, its
+exception wins. If it returns a different Boolean, the caller creates
+a TypeError in the resulting state.
+
+The [source](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L15615-L15634)
+validates the proxy and immediately copies both slots. A
+[`ProxyStatus`](../../examples/javascript/proxy_data.hthr) has both slots
+or neither. The [translation](../../examples/javascript/extensibility.hthr)
+retains the validated pair as evidence for the caller. Forgetting the
+pair gives the specified unused result of `ValidateNonRevokedProxy`.
+The getter for the trap and the trap itself can revoke the proxy, yet
+the current invocation keeps using the saved target. A new invocation
+reads the current status. `Extensibility::with_proxy` composes a finite
+stack of such layers over a caller-supplied dispatch operation.
+
+`Object.isExtensible` and `Reflect.isExtensible` agree on objects.
+On primitives the former returns false and the latter throws. The
+[importer](../../scripts/ecma-import/extensibility.py) checks both calls,
+including which one invokes the internal method directly.
+
+```sh
+scripts/ecma-import/translate.py --show 'ProxyExoticObject.[[IsExtensible]]'
+target/release/heather check examples/javascript/proxy_laws.hthr
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group extensible
+```
+
+The three pinned Test262 directories contain 58 files. SpiderMonkey and
+both Node versions passed all 116 runs. One test creates the proxy in a
+separate realm and checks which TypeError constructor supplies the
+exception. The runner verifies that the other realm has distinct
+intrinsics. QuickJS passed 114 runs. Its shell had no realm factory,
+so the runner lists the other two runs as unsupported and exits nonzero.
+The Heather model leaves realm-specific allocation to the caller.

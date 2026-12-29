@@ -29,6 +29,9 @@ SUPER = "test/language/expressions/super"
 IN = "test/language/expressions/in"
 NONEXTENSIBLE = "test/language/statements/class"
 ELEMENTS = NONEXTENSIBLE + "/elements"
+OBJECT_EXT = "test/built-ins/Object/isExtensible"
+REFLECT_EXT = "test/built-ins/Reflect/isExtensible"
+PROXY_EXT = "test/built-ins/Proxy/isExtensible"
 # SuperCall and most of the class grammar are outside this comparison.
 # Keep related initializers, private operations, proxy and ordering tests.
 SELECT = {
@@ -47,6 +50,8 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    OBJECT_EXT: ("propertyHelper.js", "isConstructor.js"),
+    REFLECT_EXT: ("propertyHelper.js", "isConstructor.js"),
     IN: (DONE,),
     ELEMENTS: ("compareArray.js", "propertyHelper.js"),
     SIMPLE: ("propertyHelper.js",),
@@ -54,6 +59,9 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    OBJECT_EXT: "c2eacc3fbb1aebc143b1de99e475729016e8adaf156a08880002b98f0d66acf2",
+    REFLECT_EXT: "f1aa71d3211d93efd2524a1e05a0c373ab7d34f136b4f410bfaa7f7d6889433d",
+    PROXY_EXT: "e3e03837fab379e5868a70fd45b703dfac4fef8990aa17502efd75fb9c28e9aa",
     ELEMENTS: "0f73a1a8d73fdbd71d0217338b3e16324c8bbf32f37ff11700ea6d97ed34e46a",
     NONEXTENSIBLE: "0565748d4304c8467524c54f2531cd30e8b61b320607a816620c1cbade0bcdae",
     IN: "5090892029ef0576705dee15e2a023b4c6ccd0b38697fb3910f22521ba171cdd",
@@ -69,13 +77,14 @@ PINS = {
     SUPER: "dd2ec593d94294681dc7b9190c01655c9e6dbf8edd1239969fc74271f902483d",
 }
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
+          OBJECT_EXT: "Object.isExtensible", REFLECT_EXT: "Reflect.isExtensible", PROXY_EXT: "Proxy [[IsExtensible]]",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
           "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,), "private": (IN, ELEMENTS),
-          "nonextensible": (NONEXTENSIBLE,)}
+          "nonextensible": (NONEXTENSIBLE,), "extensible": (OBJECT_EXT, REFLECT_EXT, PROXY_EXT)}
 ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
@@ -194,19 +203,49 @@ def includes(source, scripts, folder):
     return "".join(scripts[name] for name in names)
 
 
+def realm_prelude(engine, directory, node):
+    """Require distinct intrinsics before using a shell's realm factory."""
+    probe = Path(directory) / "realm.js"
+    if node:
+        factory = 'require("node:vm").runInNewContext("globalThis")'
+    else:
+        probe.write_text('(typeof print === "function" ? print : console.log)(typeof newGlobal);\n', encoding="utf-8")
+        if shell(engine, probe) != "function":
+            return None
+        factory = "newGlobal()"
+    prelude = "globalThis.$262 = { createRealm() { return { global: " + factory + " }; } };\n"
+    check = """var other = $262.createRealm().global;
+if (other === globalThis || other.Proxy === Proxy || other.TypeError === TypeError ||
+    typeof other.Proxy !== "function" || typeof other.TypeError !== "function") throw 0;"""
+    probe.write_text(prelude + test_source(check, False, node=node), encoding="utf-8")
+    if shell(engine, probe) != "ok":
+        raise ValueError(f"separate realm check failed for {engine}")
+    return prelude
+
+
 def run_group(engine, folder, scripts, tests):
     harness = scripts["sta.js"] + scripts["assert.js"] + scripts.get("web", "")
     failed = defaultdict(list)
+    unsupported = {}
     count = 0
     with TemporaryDirectory(dir=TARGET) as directory:
         node = script_mode(engine, directory)
         for name, source in tests.items():
             extra = includes(source, scripts, folder)
+            prelude = ""
+            if "$262.createRealm()" in source:
+                prelude = realm_prelude(engine, directory, node)
+                if prelude is None:
+                    unsupported[name] = len(modes(source))
+                    continue
+                if not node:
+                    # The strict directive must still be the first statement.
+                    extra, prelude = prelude + extra, ""
             expected = "Test262:AsyncTestComplete" if asynchronous(source) else "ok"
             for strict in modes(source):
                 path = Path(directory) / name
                 program = test_source(source, strict, node=node, harness=harness + extra, done=scripts.get(DONE))
-                path.write_text(program, encoding="utf-8")
+                path.write_text(prelude + program, encoding="utf-8")
                 r = subprocess.run([engine, str(path)], capture_output=True, text=True, timeout=20)
                 if r.returncode < 0:
                     raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
@@ -218,10 +257,13 @@ def run_group(engine, folder, scripts, tests):
                     failed[name, result or "missing completion marker"].append("strict" if strict else "sloppy")
     failures = sum(map(len, failed.values()))
     label = LABELS[folder]
-    print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {len(tests)} files", flush=True)
+    files = len(tests) - len(unsupported)
+    print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {files} files", flush=True)
+    for name, n in unsupported.items():
+        print(f"  UNSUPPORTED {name}: {n} runs require a separate realm", flush=True)
     for (name, message), variants in failed.items():
         print(f"  FAIL {name} ({', '.join(variants)}): {message}", flush=True)
-    return failures
+    return failures + sum(unsupported.values())
 
 
 def run_tests(engine, root, folders=(LOGICAL, SIMPLE)):
@@ -242,6 +284,6 @@ if __name__ == "__main__":
     try:
         TARGET.mkdir(parents=True, exist_ok=True)
         if run_tests(args.engine, args.root, (*core, web) if args.annex_b else core):
-            sys.exit("Test262 failures above.")
+            sys.exit("Test262 failures or unsupported runs above.")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

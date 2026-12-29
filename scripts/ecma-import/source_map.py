@@ -4,7 +4,7 @@ import json
 
 from check_calls import check_rule
 from contracts import catalog
-from source import REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
+from source import RECEIVERS, REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
 
 
 def coordinates(file, code, generated):
@@ -80,8 +80,11 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
                 step["calls"].append(dict(data, text=effective[site.start:site.end],
                                           columns=(start + site.start, start + site.end)))
             steps.append(step)
-        rules.append({"name": rule.name, "clause": rule.clause, "production": rule.production,
-                      "header": rule.header, "generated": locations, "steps": steps})
+        entry = {"name": rule.name, "clause": rule.clause, "production": rule.production,
+                 "header": rule.header, "generated": locations, "steps": steps}
+        if rule.receiver:
+            entry.update(implements=rule.header.partition(" (")[0], receiver=RECEIVERS[rule.clause])
+        rules.append(entry)
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules),
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
@@ -119,4 +122,8 @@ def uses(index, name):
                     result.append(f"    !  {call['normal']} by {evidence}")
     if len(result) == 1:
         result.append("  No calls in the selected rules.")
+    for rule in index["rules"]:
+        if rule.get("implements") == name:
+            body = rule["generated"][0]
+            result.append(f"  Implementation for {rule['receiver']}: {rule['name']}  {body['file']}:{body['start']}")
     return "\n".join(result)

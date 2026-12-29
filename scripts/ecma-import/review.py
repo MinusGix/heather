@@ -143,6 +143,7 @@ import algorithms;
 import ordinary;
 import private_elements;
 import instances;
+import extensibility;
 import property_access;
 import bindings;
 import super_access;

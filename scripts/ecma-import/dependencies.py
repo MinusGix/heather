@@ -114,6 +114,12 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
                 "unexpected explicit type in built-in")
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
+    if kind == "InternalMethodHead":
+        spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object"}
+        require(receiver and not params and receiver_type in spelling, "unexpected internal method receiver or arguments")
+        require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
+                                                    "ty": spelling[receiver_type]}, "unexpected internal receiver")
+        return f"[[{op['methodName']}]] ( ): {op['retTy']}"
     if receiver or kind == "ConcreteMethodHead":
         require(kind == "ConcreteMethodHead", "expected a concrete method")
         require(bool(receiver), "missing receiver")
@@ -136,6 +142,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a PrivateElement"
         if name == "DefineField" and p["ty"] == "a Class Field Definition Record":
             return "a ClassFieldDefinition Record"
+        if name == "ValidateNonRevokedProxy" and p["ty"] == "a Proxy Exotic Object":
+            return "a Proxy exotic object"
         if (name == "InitializeInstanceElements"
                 and p["ty"] == "a Builtin Function Object or an E C M A Script Function Object"):
             return "an ECMAScript function object or a built-in function object"
@@ -198,6 +206,12 @@ def audit(algorithm, calls, arities):
         extra.update({"Call": ("?", 2), "PrivateFieldAdd": ("?", 3), "CreateDataPropertyOrThrow": ("?", 3)})
     if algorithm.name == "InitializeInstanceElements":
         extra.update({"PrivateMethodOrAccessorAdd": ("?", 2), "DefineField": ("?", 2)})
+    if algorithm.name in ("IsExtensible", "Reflect.isExtensible"):
+        syntax.add("InvokeMethodExpression")
+    if algorithm.name in ("Object.isExtensible", "ProxyExoticObject.[[IsExtensible]]"):
+        extra["IsExtensible"] = ("?", 1)
+    if algorithm.name == "ProxyExoticObject.[[IsExtensible]]":
+        extra.update({"Call": ("?", 3), "GetMethod": ("?", 2), "ValidateNonRevokedProxy": ("?", 1)})
     if algorithm.name == "GetV":
         extra["ToObject"] = ("?", 1)
     if algorithm.name == "GetMethod":

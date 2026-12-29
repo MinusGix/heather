@@ -8,9 +8,13 @@ from dataclasses import dataclass, field
 import re
 
 from call_sites import VAR, calls
-from source import FUNCTION_METHODS, numbered
+from contracts import TYPES
+from source import FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
 
-LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt", "Object", "Function"}
+# Proxy and callable are overlapping classes. Keep their intersection
+# when reasoning about the successful edge of either test.
+OBJECTS = {"PlainObject", "PlainFunction", "NonCallableProxy", "CallableProxy"}
+LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
@@ -19,8 +23,9 @@ NODES = {
     "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
-    "Object": {"Object", "Function"}, "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
-    "Primitive": LANGUAGE - {"Object", "Function"}, "Stringable": LANGUAGE - {"Object", "Function", "Symbol"},
+    "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
+    "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
+    "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
     "List<Value>": {"List<Value>", "List<String>"}, "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
 }
@@ -34,6 +39,8 @@ SLOTS = {
     "Initializer": ("ClassField", "Function|Empty"),
     "PrivateMethods": ("Function", "List<PrivateElement>"),
     "Fields": ("Function", "List<ClassField>"),
+    "ProxyTarget": ("Proxy", "Object|Null"),
+    "ProxyHandler": ("Proxy", "Object|Null"),
     "Names": ("PrivateEnvironment", "List<PrivateName>"),
     "OuterPrivateEnvironment": ("PrivateEnvironment", "PrivateEnvironment|Null"),
     "Description": ("PrivateName", "String"),
@@ -117,13 +124,15 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.name in ("Object.is", "Date.prototype[Symbol.toPrimitive]"):
+    if rule.name in ("Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
         types = catalog[rule.name].inputs
     bindings = {name: ty for (name, _), ty in zip(rule.parameters, types, strict=True)}
-    if rule.receiver:
+    if rule.clause in INTERNAL_RECEIVERS:
+        bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
+    elif rule.receiver:
         bindings[rule.receiver] = "FunctionEnvironment" if rule.clause in FUNCTION_METHODS else "ObjectEnvironment"
     return bindings
 
@@ -310,7 +319,7 @@ def check_rule(rule, catalog):
     def block(parent, flow):
         nonlocal current
         alternatives = []
-        for path, text, raw in blocks[parent]:
+        for index, (path, text, raw) in enumerate(blocks[parent]):
             current = path
             if not text.startswith("Else") and alternatives:
                 flow = join([*alternatives, flow])
@@ -362,6 +371,13 @@ def check_rule(rule, catalog):
                     raise ValueError(f"unsupported block {text!r}")
             elif m := re.fullmatch(rf"Let ({VAR}) be (.+)\.", text):
                 flow.assign(m[1], m[2], catalog, path, new=True)
+                # ValidateNonRevokedProxy implies a non-null target at
+                # this point. Carry the fact onto the immediate local
+                # copy only. Later calls could revoke the proxy.
+                if index and m[2] == f"{rule.receiver}.[[ProxyTarget]]":
+                    checked, previous, _ = blocks[parent][index - 1]
+                    if previous == f"Perform ? ValidateNonRevokedProxy({rule.receiver}).":
+                        flow.facts[m[1]] = "Object", frozenset((checked, path))
             elif m := re.fullmatch(rf"Set ({LOCATION}) to (.+)\.", text):
                 flow.assign(m[1], m[2], catalog, path, new=False)
             elif text.startswith(("Return ", "Throw ")):

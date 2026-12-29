@@ -18,7 +18,7 @@ from property_tree import property_witness
 from reference_tree import reference_steps
 from references import ENV_LINK
 from source import (ASSIGNMENT, BINDING_HEADERS, CLASS_HEADERS, CONVERSION_HEADERS, CORRECTIONS, DIRECTORY,
-                    DELETE, MAKE_PRIVATE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, PRIVATE_HEADERS, RECEIVERS,
+                    DELETE, EXT_HEADERS, MAKE_PRIVATE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, PRIVATE_HEADERS, RECEIVERS,
                     REFERENCE_HEADERS, RELATIONAL, RESOLVE, REVISION, ROOT, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from super_tree import super_witness
@@ -80,7 +80,7 @@ def compare(directory, roots):
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 require(header == algorithm.header, f"signature mismatch in {header}")
                 if (algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS | THIS_HEADERS | CLASS_HEADERS
-                        or algorithm.clause in PRIVATE_HEADERS or algorithm.clause in (RESOLVE, MAKE_PRIVATE, MAKE_SUPER)):
+                        or algorithm.clause in PRIVATE_HEADERS | EXT_HEADERS or algorithm.clause in (RESOLVE, MAKE_PRIVATE, MAKE_SUPER)):
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
                                      for s in algorithm.steps)
                     wrappers = algorithm.name == "ToObject"

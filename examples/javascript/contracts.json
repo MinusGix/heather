@@ -23,6 +23,7 @@
     "sec-toobject": 5672,
     "sec-topropertykey": 5694,
     "sec-iscallable": 5804,
+    "sec-isextensible-o": 5838,
     "sec-sametype": 5891,
     "sec-samevalue": 5915,
     "sec-samevaluezero": 5937,
@@ -54,11 +55,15 @@
     "sec-getidentifierreference": 11411,
     "sec-resolve-private-identifier": 11586,
     "sec-getthisenvironment": 11933,
+    "sec-ordinary-object-internal-methods-and-internal-slots-isextensible": 12652,
+    "sec-ordinaryisextensible": 12662,
     "sec-ordinaryhasproperty": 12856,
     "sec-ordinaryget": 12892,
     "sec-ordinaryset": 12934,
     "sec-ordinarysetwithowndescriptor": 12952,
     "sec-ordinarydelete": 13004,
+    "sec-proxy-object-internal-methods-and-internal-slots-isextensible": 15615,
+    "sec-validatenonrevokedproxy": 16107,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
     "sec-evaluate-property-access-with-identifier-key": 19352,
@@ -75,8 +80,10 @@
     "sec-assignment-operators-runtime-semantics-evaluation": 20743,
     "sec-comma-operator-runtime-semantics-evaluation": 21290,
     "sec-object.is": 30785,
+    "sec-object.isextensible": 30793,
     "sec-date.prototype-%symbol.toprimitive%": 35346,
-    "sec-canonicalizekeyedcollectionkey": 44841
+    "sec-canonicalizekeyedcollectionkey": 44841,
+    "sec-reflect.isextensible": 51467
   },
   "interfaces": {
     "Number::toString": {
@@ -168,6 +175,12 @@
       "kind": "method",
       "line": 3014,
       "header": "( ) → Object | Null"
+    },
+    "[[IsExtensible]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3036,
+      "header": "( ) → Boolean"
     },
     "[[GetOwnProperty]]": {
       "clause": "table-essential-internal-methods",

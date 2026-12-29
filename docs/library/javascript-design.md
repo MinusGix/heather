@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 86 algorithms from the
+The experiment takes 93 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -113,17 +113,26 @@ and a Private Name, but `[[Get]]` requires a property key.
 | 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
 
 The [interface reader](../../scripts/ecma-import/contracts.py) uses the
-selected headers and 29 additional declarations extracted from the same
+selected headers and 30 additional declarations extracted from the same
 revision. These include the tables of internal methods and abstract
 Environment Record methods. An interface says what callers can rely on.
 It does **not** count as a translated body. Use `--source` with the
 full pinned input to check the excerpt, its upstream line numbers and
 the declarations together.
 
+Try `--uses '[[IsExtensible]]'` for the internal method and
+`--uses IsExtensible` for the abstract operation. The first lists callers
+and the ordinary and proxy definitions separately. The second shows
+why the saved proxy target cannot be null. Validation in step 1 reaches
+the local copy in step 2 with no intervening call. Only the local copy
+retains this fact through a call into user code. The receiver determines
+which definition implements a method. Each implementation's parameters
+and result must match the common table signature.
+
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 529 numbered steps and indexes 176 conditions and 27 assertions.
+the 550 numbered steps and indexes 181 conditions and 29 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 252 sites. Of these calls 159
+input types and completion markers at 262 sites. Of these calls 167
 propagate an abrupt completion with `?`. The two `!` sites require an
 individual explanation of normal completion.
 
@@ -135,7 +144,7 @@ individual explanation of normal completion.
   its prototype query as a pure function. `MethodScope::base_cases`
   covers the possible results when a method binds `super`.
 
-At 73 arguments or receivers, the declared input is too broad. The
+At 77 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
@@ -199,6 +208,7 @@ and produce a perfectly well-typed definition.
 | `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
 | `InitializeInstanceElements`, `DefineField`, `CreateDataPropertyOrThrow` | [Install methods then fields](javascript-private.md#what-survives-a-failed-constructor), preserving effects up to the first failure |
+| `IsExtensible`, `OrdinaryIsExtensible`, `ValidateNonRevokedProxy`, two `[[IsExtensible]]` methods, `Object.isExtensible`, `Reflect.isExtensible` | [Check a proxy trap against the saved target](javascript-private.md#when-does-a-proxy-have-to-tell-the-truth), including revocation and the effects of the trap |
 | `ResolvePrivateIdentifier` and `MakePrivateReference` | Search for the nearest private declaration and form a strict reference |
 | Evaluation of `[i]`, `.x` and `.#x` after a member or call expression | Read the base before evaluating the index or choosing a private key |
 | Evaluation of `in` and `#x in` | Convert a public key after checking the right operand, or test the private list directly |
@@ -991,13 +1001,13 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 75 selected clauses, 59 changed. Several variables were renamed,
+Of 82 selected clauses, 64 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
-the field table of that edition. All 86 rules agreed, including the additional
+the field table of that edition. All 93 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1029,7 +1039,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 39 clauses. Nine changes deserve particular care.
+changed 42 clauses. Nine changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -1074,7 +1084,7 @@ changed 39 clauses. Nine changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 84 other comparisons have no such restriction.
+  patterns. The 91 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1103,20 +1113,20 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-86 blocks and 529 lines. Block, line, production and operation counts
+93 blocks and 550 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 166 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 174 | 2,935 | Generalize the refinements and branch joins |
-| Return | 111 | 2,599 | Completion Records, including empty values |
+| Let | 171 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 179 | 2,935 | Generalize the refinements and branch joins |
+| Return | 119 | 2,599 | Completion Records, including empty values |
 | Set | 7 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 2 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
-| Perform | 17 | 822 | Operations that can call back into user code |
-| Assert | 27 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Perform | 18 | 822 | Operations that can call back into user code |
+| Assert | 29 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 12 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 5 | 390 | Invariants, measures and possible divergence |
 
@@ -1129,7 +1139,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 86 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 93 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1159,7 +1169,7 @@ key for a state update. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of forty-two more algorithms from structured
+recovers the numbered lines of forty-nine more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -1225,7 +1235,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 252 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 262 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1243,6 +1253,8 @@ element operations add four lookups, two host checks and two calls to
 accessor functions. Private reference formation and recursive resolution
 add two calls. The property access productions add 24, and the two kinds
 of membership add eleven. Instance initialization and its helpers add six.
+The extensibility rules add ten, including the two dispatches to the
+internal method and the trap call inside a conversion to Boolean.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -1340,8 +1352,9 @@ its source locations to subexpressions inside tests and assignments.
 Turn the flow checker's evidence into proofs against the Heather types.
 For example, require an explicit witness that a successful call returning
 a key supplies a String or Symbol, then carry it through an update to a
-Reference Record. Check that each concrete implementation of an internal
-method meets its interface. Require an interpretation for every unknown
+Reference Record. Extend the signature checks for `[[IsExtensible]]` to other internal
+methods. Prove their behavioral invariants and identify the assumptions
+needed about arbitrary callbacks. Require an interpretation for every unknown
 node. Keep the existing proofs and mutation tests as acceptance tests.
 
 Extend the generated one-step lemmas beyond expression evaluation.

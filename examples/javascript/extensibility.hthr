@@ -1,0 +1,65 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::proxy_data;
+
+// ECMA-262 #sec-isextensible-o
+fn Extensibility::is_extensible<S>(methods: Extensibility<S>, obj: ℕ) → Eval<S, Bool> {
+    methods.query(obj)
+}
+
+// ECMA-262 #sec-ordinaryisextensible
+fn ObjectHeap::ordinary_is_extensible<X>(heap: ObjectHeap<X>, obj: ℕ) → Bool { heap.extensible(obj) }
+
+// ECMA-262 #sec-ordinary-object-internal-methods-and-internal-slots-isextensible
+fn ObjectHeap::is_extensible<X>(obj: ℕ) → Eval<ObjectHeap<X>, Bool> {
+    Eval::mk(λ s => (Ok(s.ordinary_is_extensible(obj)), s))
+}
+
+// ECMA-262 #sec-validatenonrevokedproxy
+fn ProxyStatus::validated<S>(proxy: ProxyStatus, ops: PropertyOps<S>) → Eval<S, ProxyLink> {
+    match proxy {
+        Revoked => ops.error(TypeError),
+        Live(link) => Eval::pure(link),
+    }
+}
+
+fn ProxyStatus::validate_non_revoked<S>(proxy: ProxyStatus, ops: PropertyOps<S>) → Eval<S, Unit> {
+    proxy.validated(ops).map(λ _ => ())
+}
+
+// ECMA-262 #sec-proxy-object-internal-methods-and-internal-slots-isextensible
+fn ProxyStatus::is_extensible<S>(
+    proxy: ProxyStatus,
+    vm: Calls<S>,
+    host: Host,
+    targets: Extensibility<S>,
+) → Eval<S, Bool> {
+    let link <- proxy.validated(vm.ops);
+    let handler := Object(link.handler);
+    let trap <- vm.get_method(handler, StringKey(JSString::ascii("isExtensible")));
+    match trap {
+        None => targets.is_extensible(link.target),
+        Some(id) => {
+            let reply <- vm.call(Object(id), handler, Some([Object(link.target)]));
+            let offered := host.to_boolean(reply);
+            let actual <- targets.is_extensible(link.target);
+            if offered == actual { Eval::pure(offered) } else { vm.ops.error(TypeError) }
+        },
+    }
+}
+
+// ECMA-262 #sec-object.isextensible
+fn Extensibility::object_value<S>(methods: Extensibility<S>, value: Value) → Eval<S, Bool> {
+    match value {
+        Object(id) => methods.is_extensible(id),
+        _ => Eval::pure(false),
+    }
+}
+
+// ECMA-262 #sec-reflect.isextensible
+fn Extensibility::reflect_value<S>(methods: Extensibility<S>, ops: PropertyOps<S>, value: Value) → Eval<S, Bool> {
+    match value {
+        Object(id) => methods.query(id),
+        _ => ops.error(TypeError),
+    }
+}

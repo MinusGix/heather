@@ -1,0 +1,20 @@
+// A proxy has both slots, or both are null. The current pair is
+// captured once per internal method, before consulting the handler.
+import self::store;
+import self::conversions;
+
+struct ProxyLink {
+    target: ℕ,
+    handler: ℕ,
+}
+
+inductive ProxyStatus {
+    Revoked,
+    Live(link: ProxyLink),
+}
+
+// The object selects an internal method. The state passed to that
+// method is the one at the time of the call, including earlier traps.
+struct Extensibility<S> {
+    query: ℕ → Eval<S, Bool>,
+}

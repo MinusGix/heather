@@ -6,7 +6,7 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 86 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
+The [design and feature list](../docs/library/javascript-design.md) follow 93 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 529 steps to 203 tests, 252 calls and their generated definitions. It follows 73 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 550 steps to 210 tests, 262 calls and their generated definitions. It follows 77 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -47,6 +47,8 @@ The [typed call index](../docs/library/javascript-design.md#which-rule-made-this
 [Class initialization](../docs/library/javascript-private.md#what-survives-a-failed-constructor) processes the two lists on the constructor. `duplicate_method` stops all field initializers. `duplicate_field` keeps effects of the initializer, including reentrant changes. `partial_install` explains why a failed constructor can leave a private field on a non-extensible object. The 2025 review records the narrower constructor domain. All three checkers accepted 5,467 entries including the draft and structured comparisons.
 
 The [private comparisons](../docs/library/javascript-private.md#what-do-actual-classes-do) cover 369 common cases and 85 browser cases. All three checkers accepted 6,093 entries including 454 predictions and 53 distinct differences. QuickJS disagreed about setter-only membership, SpiderMonkey 128 about setter receivers on proxies, and Chromium about direct installation on WindowProxy and Location. The four shells passed 158 Test262 runs apiece. Two tests for the Stage 3 non-extensibility proposal run separately and failed on all four.
+
+[The extensibility invariant](../docs/library/javascript-private.md#when-does-a-proxy-have-to-tell-the-truth) compares the trap with the saved target queried after the call, including the entire final state. The source map lists the ordinary and proxy implementations independently. Both Rust kernels and Lean accepted all 5,638 entries in the combined review. The engines passed 462 available runs. Two QuickJS runs required a separate realm unavailable in its shell.
 
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.

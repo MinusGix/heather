@@ -1,0 +1,204 @@
+// The handler can run arbitrary user code before the target is
+// consulted. A successful trap agrees with the target in that state.
+import self::extensibility;
+import self::call_laws;
+
+namespace Extensibility {
+    fn ordinary<X> → Extensibility<ObjectHeap<X>> {
+        Extensibility::mk(ObjectHeap::is_extensible)
+    }
+
+    // Install one additional proxy layer. Every new query observes its
+    // current status, including revocation by an earlier call.
+    fn with_proxy<S>(
+        targets: Extensibility<S>,
+        vm: Calls<S>,
+        host: Host,
+        id: ℕ,
+        status: S → ProxyStatus,
+    ) → Extensibility<S> {
+        Extensibility::mk(λ obj => if obj == id {
+            Eval::mk(λ s => status(s).is_extensible(vm, host, targets).run(s))
+        } else {
+            targets.is_extensible(obj)
+        })
+    }
+
+    theorem objects_agree<S>(methods: Extensibility<S>, ops: PropertyOps<S>, obj: ℕ):
+        methods.reflect_value(ops, Object(obj)) = methods.object_value(Object(obj))
+    {
+        Refl()
+    }
+
+    theorem primitive<S>(methods: Extensibility<S>, ops: PropertyOps<S>, x: Primitive):
+        methods.reflect_value(ops, x.value()) = ops.error(TypeError)
+            ∧ methods.object_value(x.value()) = Eval::pure(false)
+    {
+        match x {
+            Plain(p) => match p {
+                _ => And::mk(Refl(), Refl()),
+            },
+            SymbolId(_) => And::mk(Refl(), Refl()),
+        }
+    }
+}
+
+namespace ProxyStatus {
+    theorem revoked<S>(vm: Calls<S>, host: Host, targets: Extensibility<S>, s: S):
+        Revoked.is_extensible(vm, host, targets).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        Refl()
+    }
+}
+
+namespace ProxyLink {
+    fn lookup<S>(link: ProxyLink, vm: Calls<S>) → Eval<S, Option<ℕ>> {
+        vm.get_method(Object(link.handler), StringKey(JSString::ascii("isExtensible")))
+    }
+
+    fn invoke<S>(link: ProxyLink, vm: Calls<S>, id: ℕ) → Eval<S, Value> {
+        vm.call(Object(id), Object(link.handler), Some([Object(link.target)]))
+    }
+
+    // None means there was no trap. The getter may still have effects.
+    fn offer<S>(link: ProxyLink, vm: Calls<S>, host: Host) → Eval<S, Option<Bool>> {
+        let trap <- link.lookup(vm);
+        match trap {
+            None => Eval::pure(None),
+            Some(id) => link.invoke(vm, id).map(λ reply => Some(host.to_boolean(reply))),
+        }
+    }
+
+    fn confirm<S>(ops: PropertyOps<S>, actual: Eval<S, Bool>, offered: Option<Bool>) → Eval<S, Bool> {
+        match offered {
+            None => actual,
+            Some(b) => {
+                let answer <- actual;
+                if b == answer { Eval::pure(b) } else { ops.error(TypeError) }
+            },
+        }
+    }
+
+    theorem schedule<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, targets: Extensibility<S>, s: S,
+    ): Live(link).is_extensible(vm, host, targets).run(s) =
+        link.offer(vm, host).bind(confirm(vm.ops, targets.is_extensible(link.target))).run(s)
+    {
+        let actual := targets.is_extensible(link.target);
+        let finish := confirm(vm.ops, actual);
+        let propose := λ (trap: Option<ℕ>) => match trap {
+            None => Eval::pure<S>(None),
+            Some(id) => link.invoke(vm, id).map(λ reply => Some(host.to_boolean(reply))),
+        };
+        let respond := λ (trap: Option<ℕ>) => match trap {
+            None => actual,
+            Some(id) => link.invoke(vm, id).bind(λ reply => finish(Some(host.to_boolean(reply)))),
+        };
+        have step: Live(link).is_extensible(vm, host, targets).run(s) = link.lookup(vm).bind(respond).run(s) := Refl();
+        have same: ∀ m: Option<ℕ>, ∀ t: S, respond(m).run(t) = propose(m).bind(finish).run(t) :=
+            λ m t => match m {
+                None => Refl(),
+                Some(id) => Eval::sequence(
+                    link.invoke(vm, id), λ reply => Eval::pure(Some(host.to_boolean(reply))), finish, t,
+                ),
+            };
+        step.trans(Eval::then_eq(link.lookup(vm), respond, λ m => propose(m).bind(finish), s, same))
+            .trans(Eval::sequence(link.lookup(vm), propose, finish, s))
+    }
+
+    theorem confirm_answer<S>(
+        ops: PropertyOps<S>, actual: Eval<S, Bool>, offered: Option<Bool>, s, t: S, answer: Bool,
+        success: confirm(ops, actual, offered).run(s) = (Ok(answer), t),
+    ): actual.run(s) = (Ok(answer), t) {
+        match offered {
+            None => success,
+            Some(b) => by ground(confirm, Eval::bind, Eval::pure, PropertyOps::error),
+        }
+    }
+
+    theorem answer<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, targets: Extensibility<S>, s, t: S, result: Bool,
+        success: Live(link).is_extensible(vm, host, targets).run(s) = (Ok(result), t),
+    ): targets.is_extensible(link.target).run(link.offer(vm, host).run(s).snd) = (Ok(result), t) {
+        rw(schedule, Eval::bind) in success;
+        match h: link.offer(vm, host).run(s).fst {
+            Err(e) => { rw(h) in success; by ground },
+            Ok(b) => {
+                rw(h) in success;
+                confirm_answer(vm.ops, targets.is_extensible(link.target), b, _, t, result, success)
+            },
+        }
+    }
+
+    theorem missing_trap<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, targets: Extensibility<S>, s, t: S,
+        missing: link.lookup(vm).run(s) = (Ok(None), t),
+    ): Live(link).is_extensible(vm, host, targets).run(s) = targets.is_extensible(link.target).run(t) {
+        rw(schedule, offer, Eval::bind, missing);
+        Refl()
+    }
+
+    theorem offered<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, id: ℕ, reply: Value, s, t, u: S,
+        found: link.lookup(vm).run(s) = (Ok(Some(id)), t),
+        called: link.invoke(vm, id).run(t) = (Ok(reply), u),
+    ): link.offer(vm, host).run(s) = (Ok(Some(host.to_boolean(reply))), u) {
+        rw(offer, Eval::bind, found);
+        have step: link.invoke(vm, id).map(λ v => Some(host.to_boolean(v))).run(t) =
+            (Ok(Some(host.to_boolean(reply))), u) := { rw(Eval::map, Eval::bind, called); Refl() };
+        step
+    }
+
+    theorem compare_result<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, targets: Extensibility<S>, s, t, u: S, claim, actual: Bool,
+        done: link.offer(vm, host).run(s) = (Ok(Some(claim)), t),
+        checked: targets.is_extensible(link.target).run(t) = (Ok(actual), u),
+    ): Live(link).is_extensible(vm, host, targets).run(s) =
+        if claim == actual { (Ok(claim), u) } else { vm.ops.error(TypeError).run(u) }
+    {
+        have confirm_at: confirm(vm.ops, targets.is_extensible(link.target), Some(claim)).run(t) =
+            if claim == actual { (Ok(claim), u) } else { vm.ops.error(TypeError).run(u) } := {
+                rw(confirm, Eval::bind, checked);
+                match claim {
+                    _ => match actual {
+                        _ => Refl(),
+                    },
+                }
+            };
+        rw(schedule, Eval::bind, done);
+        confirm_at
+    }
+
+    theorem target_throws<S>(
+        link: ProxyLink, vm: Calls<S>, host: Host, targets: Extensibility<S>, s, t, u: S, claim: Option<Bool>,
+        ex: Value,
+        done: link.offer(vm, host).run(s) = (Ok(claim), t),
+        failed: targets.is_extensible(link.target).run(t) = (Err(ex), u),
+    ): Live(link).is_extensible(vm, host, targets).run(s) = (Err(ex), u) {
+        have confirm_at: confirm(vm.ops, targets.is_extensible(link.target), claim).run(t) = (Err(ex), u) :=
+            match claim {
+                None => failed,
+                Some(_) => { rw(confirm, Eval::bind, failed); Refl() },
+            };
+        rw(schedule, Eval::bind, done);
+        confirm_at
+    }
+
+    // IsExtensible tests the flag after the call. No hypothesis about
+    // its initial value is required. A trap that seals an open target
+    // and reports false is consistent.
+    theorem ordinary_result<X>(
+        link: ProxyLink, vm: Calls<ObjectHeap<X>>, host: Host, id: ℕ, reply: Value, s, t, u: ObjectHeap<X>,
+        found: link.lookup(vm).run(s) = (Ok(Some(id)), t),
+        called: link.invoke(vm, id).run(t) = (Ok(reply), u),
+    ): Live(link).is_extensible(vm, host, Extensibility::ordinary).run(s) =
+        if host.to_boolean(reply) == u.extensible(link.target) {
+            (Ok(host.to_boolean(reply)), u)
+        } else {
+            vm.ops.error(TypeError).run(u)
+        }
+    {
+        link.compare_result(vm, host, Extensibility::ordinary, s, u, u, host.to_boolean(reply), u.extensible(link.target),
+            link.offered(vm, host, id, reply, s, t, u, found, called), Refl())
+    }
+}

@@ -519,6 +519,21 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-isextensible-o" type="abstract operation">
+      <h1>
+        IsExtensible (
+          _O_: an Object,
+        ): either a normal completion containing a Boolean or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to determine whether additional properties can be added to _O_.</dd>
+      </dl>
+      <emu-alg>
+        1. Return ? <emu-meta effects="user-code">_O_.[[IsExtensible]]()</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-sametype" type="abstract operation">
       <h1>
         SameType (
@@ -1151,6 +1166,30 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-ordinary-object-internal-methods-and-internal-slots-isextensible" type="internal method">
+      <h1>[[IsExtensible]] ( ): a normal completion containing a Boolean</h1>
+      <dl class="header">
+        <dt>for</dt>
+        <dd>an ordinary object _O_</dd>
+      </dl>
+      <emu-alg>
+        1. Return OrdinaryIsExtensible(_O_).
+      </emu-alg>
+
+      <emu-clause id="sec-ordinaryisextensible" type="abstract operation">
+        <h1>
+          OrdinaryIsExtensible (
+            _O_: an Object,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return _O_.[[Extensible]].
+        </emu-alg>
+      </emu-clause>
+    </emu-clause>
+
       <emu-clause id="sec-ordinaryhasproperty" type="abstract operation">
         <h1>
           OrdinaryHasProperty (
@@ -1268,6 +1307,55 @@
           1. Return *false*.
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-proxy-object-internal-methods-and-internal-slots-isextensible" type="internal method">
+      <h1>[[IsExtensible]] ( ): either a normal completion containing a Boolean or a throw completion</h1>
+      <dl class="header">
+        <dt>for</dt>
+        <dd>a Proxy exotic object _O_</dd>
+      </dl>
+      <emu-alg>
+        1. Perform ? ValidateNonRevokedProxy(_O_).
+        1. Let _target_ be _O_.[[ProxyTarget]].
+        1. Let _handler_ be _O_.[[ProxyHandler]].
+        1. Assert: _handler_ is an Object.
+        1. Let _trap_ be ? GetMethod(_handler_, *"isExtensible"*).
+        1. If _trap_ is *undefined*, then
+          1. Return ? IsExtensible(_target_).
+        1. Let _booleanTrapResult_ be ToBoolean(? Call(_trap_, _handler_, « _target_ »)).
+        1. Let _targetResult_ be ? IsExtensible(_target_).
+        1. If _booleanTrapResult_ is not _targetResult_, throw a *TypeError* exception.
+        1. Return _booleanTrapResult_.
+      </emu-alg>
+      <emu-note>
+        <p>[[IsExtensible]] for Proxy objects enforces the following invariants:</p>
+        <ul>
+          <li>
+            The result of [[IsExtensible]] is a Boolean value.
+          </li>
+          <li>
+            [[IsExtensible]] applied to the Proxy object must return the same value as [[IsExtensible]] applied to the Proxy object's target object with the same argument.
+          </li>
+        </ul>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-validatenonrevokedproxy" type="abstract operation">
+      <h1>
+        ValidateNonRevokedProxy (
+          _proxy_: a Proxy exotic object,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It throws a *TypeError* exception if _proxy_ has been revoked.</dd>
+      </dl>
+      <emu-alg>
+        1. If _proxy_.[[ProxyTarget]] is *null*, throw a *TypeError* exception.
+        1. Assert: _proxy_.[[ProxyHandler]] is not *null*.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
 
       <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>
@@ -1786,6 +1874,15 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-object.isextensible" type="built-in function">
+        <h1>Object.isExtensible ( _O_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. If _O_ is not an Object, return *false*.
+          1. Return ? IsExtensible(_O_).
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause oldids="sec-date.prototype-@@toprimitive" id="sec-date.prototype-%symbol.toprimitive%" type="built-in function">
         <h1>Date.prototype [ %Symbol.toPrimitive% ] ( _hint_ )</h1>
         <p>This method is called by ECMAScript language operators to convert a Date to a primitive value. The allowed values for _hint_ are *"default"*, *"number"*, and *"string"*. Dates are unique among built-in ECMAScript object in that they treat *"default"* as being equivalent to *"string"*, All other built-in ECMAScript objects treat *"default"* as being equivalent to *"number"*.</p>
@@ -1816,6 +1913,15 @@
       <emu-alg>
         1. If _key_ is *-0*<sub>𝔽</sub>, return *+0*<sub>𝔽</sub>.
         1. Return _key_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-reflect.isextensible" type="built-in function">
+      <h1>Reflect.isExtensible ( _target_ )</h1>
+      <p>This function performs the following steps when called:</p>
+      <emu-alg>
+        1. If _target_ is not an Object, throw a *TypeError* exception.
+        1. Return ? <emu-meta effects="user-code">_target_.[[IsExtensible]]()</emu-meta>.
       </emu-alg>
     </emu-clause>
 

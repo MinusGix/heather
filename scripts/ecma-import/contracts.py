@@ -9,10 +9,10 @@ import json
 import re
 
 from call_sites import calls
-from source import DIRECTORY, PARAMETER, REVISION, SPEC_SHA256, clauses
+from source import DIRECTORY, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "7ab29c2a29b811fffbb72191c69c49a8538e8cc99d5d94c973fdfc4d8c250528"
+PIN = "e37a6c2e92502f3efc32817ec5dcd85e7fa6dcf4f0e9c74946a463fe23a5f32a"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -88,6 +88,7 @@ TYPES = {
     "an ECMAScript language value, but not a Number": "NonNumber",
     "a Number": "Number", "a BigInt": "BigInt", "a Boolean": "Boolean",
     "a String": "String", "an Object": "Object", "a function object": "Function",
+    "a Proxy exotic object": "Proxy", "an ordinary object": "Object",
     "an Object, *null*, or *undefined*": "Object|Null|Undefined",
     "either a function object or *undefined*": "Function|Undefined",
     "a Reference Record": "Reference", "a Super Reference Record": "SuperReference",
@@ -129,7 +130,7 @@ class Contract:
 
 def contract(name, kind, clause, header):
     """Read the checked header or the signature column of an internal method."""
-    if name.startswith("[["):
+    if name.startswith("[[") and clause not in INTERNAL_RECEIVERS:
         args, arrow, out = header.partition(") → ")
         if not arrow or not args.startswith("(") or kind != "method":
             raise ValueError(f"{name}: expected internal method signature")
@@ -156,6 +157,8 @@ def contract(name, kind, clause, header):
             inputs.append(TYPES[ty])
     receiver = {"method": "Environment", "syntax": "Node"}.get(kind, "")
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
+    if not checked and clause in INTERNAL_RECEIVERS:
+        checked = re.fullmatch(r"a normal completion containing (.+)", out)
     if name == "Evaluation" and out == "a Completion Record":
         # The selected operands are expressions. A successful evaluation
         # supplies a value or a reference. This excludes statement bodies.
@@ -177,7 +180,17 @@ def catalog(data, algorithms):
         for rule in algorithms:
             if rule.production or "): " not in rule.header:  # An untyped built-in function
                 continue
-            if rule.receiver:
+            if rule.clause in INTERNAL_RECEIVERS:
+                method = rule.header.partition(" (")[0]
+                specific = contract(method, "method", rule.clause, rule.header)
+                expected = result[method]
+                if (expected.kind != "method" or expected.receiver != "Object" or not specific.completion
+                        or specific.inputs != expected.inputs or specific.required != expected.required
+                        or specific.result != expected.result):
+                    raise ValueError(f"{rule.name}: incompatible internal method declaration")
+                result[rule.name] = Contract("method", TYPES[INTERNAL_RECEIVERS[rule.clause]], specific.inputs,
+                                             specific.required, specific.result, True, rule.clause)
+            elif rule.receiver:
                 # The current concrete method declarations even retain the
                 # parameter names in the abstract method table.
                 if interfaces[rule.name]["header"] != rule.header:
