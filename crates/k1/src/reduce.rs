@@ -1,6 +1,6 @@
 use super::*;
 
-const MAX_PENDING: usize = 4096;
+const MAX_PENDING: usize = 1 << 18;
 
 impl Checker<'_> {
     /// Call by name. Demand only the head and saturated eliminator targets.

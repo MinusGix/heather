@@ -48,6 +48,7 @@ import self::slots;
 import self::plan;
 import self::routine;
 import self::called;
+import self::world_goes;
 
 namespace Native {
     // The words that a routine starts with, one for each of these places.
@@ -56,9 +57,10 @@ namespace Native {
     theorem nothing_yet(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next, n: ℕ, s: Mach,
         h: Stocked(A, s.mem.bytes),
+        clear: ClearAreas(own, A.at_, s.mem.world),
         common: Common(next, who),
     ): Rel(own, f, may, A, who, next, n, Table::empty, Table::empty, [], no_values, s) {
-        Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ k => eq_subst_r(λ o => NotOld(next, [], or_gone(o)), Table::get_empty(k).symm, ()), h, common)
+        Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ k => eq_subst_r(λ o => NotOld(next, [], or_gone(o)), Table::get_empty(k).symm, ()), h, common, clear)
     }
 
     // The routine leaves by way `l`. What its callers were told of the buffers there is true.
@@ -89,22 +91,26 @@ namespace Native {
     // The words that the code starts with may be anything after the arguments.
     theorem picked_right(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), D: native::code::Native::Does,
-        sums: Routine → Summary, told: ℕ → Option<Homes>, all: List<BitVec(8)>,
+        sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all: List<BitVec(8)>,
         same_: A.constants = all,
         x: Edges, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params)), vs: Vals(params),
         r: Left(ways), w: Mach, out: x.out = after_params(params)(x.first),
         ok: Good(select_all(sums, may, told, all, x, params, ways, code)),
         stocked: Stocked(A, w.mem.bytes),
+        clear: ClearAreas(own, A.at_, w.mem.world),
         given: ParamsAt(A.at_, params)(vs)(x.first)(own_areas(params)(first_own))(w),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        Leaves(word_machine(f, calls_of(A, few_of(params), D, sums)), A, few_of(params), λ i => i, few_of(params), select_all(sums, may, told, all, x, params, ways, code).code, select_all(sums, may, told, all, x, params, ways, code).wrote, ways, r, ways_back(x.out, few_of(params), told), w)
+        Leaves(word_machine(f, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, w.mem.world))), A, few_of(params), λ i => i, few_of(params), select_all(sums, may, told, all, x, params, ways, code).code, select_all(sums, may, told, all, x, params, ways, code).wrote, ways, r, ways_back(x.out, few_of(params), told), w)
     {
         let n := x.out + most_words(ways);
         let few := few_of(params);
         let back := ways_back(x.out, few, told);
         let more := at_most_sum(x.out, most_words(ways));
-        eq_subst_r(λ (all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, λ i => i, few, select_all(sums, may, told, all, x, params, ways, code).code, select_all(sums, may, told, all, x, params, ways, code).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), D, sums, code)(no_access, n, few, [], param_descs(x, params), [], back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, both_true(_, _, ok.fits).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, [], homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, [], w, params)(Table::empty, Table::empty, x.first, first_own, no_values, vs, nothing_yet(A, λ i => i, few, n, w, stocked, Common::mk(own_after(buffers_in(params)), Refl())), given, eq_subst_r(λ (k: ℕ) => k <= n, out, more), le_refl(few)), goes), ok)
+        let Stopped := WorldOnTheWay(may, ways, r, w.mem.world);
+        eq_subst_r(λ (all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, λ i => i, few, select_all(sums, may, told, all, x, params, ways, code).code, select_all(sums, may, told, all, x, params, ways, code).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), own_after(buffers_in(params)), D, sums, WD, Stopped, code)(no_access, n, few, [], param_descs(x, params), [], back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, both_true(_, _, ok.fits).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, [], homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, [], w, params)(Table::empty, Table::empty, x.first, first_own, no_values, vs, nothing_yet(A, λ i => i, few, n, w, stocked, clear, Common::mk(own_after(buffers_in(params)), Refl())), given, eq_subst_r(λ (k: ℕ) => k <= n, out, more), le_refl(few)), goes, λ p l lw wt o' ear => ⟨p, (ear, WorldCame::mk(left_world_at_forget(ways)(r, l, p, lw), world_wrote_to_only(wt)))⟩), ok)
     }
 
     theorem returns_some(
@@ -177,7 +183,9 @@ namespace Native {
 
     theorem planned_right(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), D: native::code::Native::Does,
-        conv: Routine → Convention, sums: Routine → Summary, told: ℕ → Option<Homes>, all: List<BitVec(8)>,
+        conv: Routine → Convention, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all: List<BitVec(8)>,
         same_all: A.constants = all,
         v: Convention, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params)), plan: Plan,
         vs: Vals(params), r: Left(ways), s: Mach, first, m: ℕ,
@@ -185,16 +193,18 @@ namespace Native {
         ok: Good(select_all(sums, may, told, all, edges(first, params), params, ways, code)),
         passed: assign(m, conv, select_all(sums, may, told, all, edges(first, params), params, ways, code).code)(plan, known_last(v, edges(first, params), ways), known_first(v, edges(first, params))).ok,
         stocked: Stocked(A, s.mem.bytes),
+        clear: ClearAreas(own, A.at_, s.mem.world),
         given: ParamsAt(A.at_, params)(vs)(edges(first, params).first)(own_areas(params)(first_own))(first_words(v.kept ++ v.args, s)),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), assign(m, conv, select_all(sums, may, told, all, edges(first, params), params, ways, code).code)(plan, known_last(v, edges(first, params), ways), known_first(v, edges(first, params))).code)(Finishes(own, f, may, A, few_of(params), v, edges(first, params), ways, told, r, first_words(v.kept ++ v.args, s), s))(s)
+        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world))), assign(m, conv, select_all(sums, may, told, all, edges(first, params), params, ways, code).code)(plan, known_last(v, edges(first, params), ways), known_first(v, edges(first, params))).code)(Finishes(own, f, may, A, few_of(params), v, edges(first, params), ways, told, r, first_words(v.kept ++ v.args, s), s))(s)
     {
         let x := edges(first, params);
         let picked := select_all(sums, may, told, all, x, params, ways, code);
         let w := first_words(v.kept ++ v.args, s);
+        let K := calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world));
         let k :=
-            picked_right(f, A, D, sums, told, all, same_all, x, params, ways, code, vs, r, w, Refl(), ok, stocked, given, goes);
+            picked_right(f, A, D, sums, WD, told, all, same_all, x, params, ways, code, vs, r, w, Refl(), ok, stocked, clear, given, goes);
         let begun: Known(known_first(v, x), w, s) :=
             from_word_known(v.kept ++ v.args, w, s)(x.out, 0, λ i _ => map_eq(λ (j: ℕ) => s.at(nth_place(v.kept ++ v.args)(j)), _, _, from_zero(i)));
         let tested: assign(f.slots, conv, picked.code)(plan, known_last(v, x, ways), known_first(v, x)).ok :=
@@ -202,9 +212,9 @@ namespace Native {
         let Q :=
             Lands(A, few_of(params), λ i => i, few_of(params), ways, r, ways_back(x.out, few_of(params), told), picked.wrote, w);
         let E := Finishes(own, f, may, A, few_of(params), v, x, ways, told, r, w, s);
-        have done: Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), assign(f.slots, conv, picked.code)(plan, known_last(v, x, ways), known_first(v, x)).code)(E)(s) :=
-            ends_weaken(machine(f, conv, calls_of(A, few_of(params), D, sums)), _, Landed(known_last(v, x, ways), Q), E, λ l t g => finishes(f, A, sums, told, all, v, x, params, ways, code, r, w, w, s, t, l, g.witness, ok, g.proof.fst, λ _ _ => Refl(), Refl(), g.proof.snd.fst, g.proof.snd.snd), s, assign_right(f, conv, calls_of(A, few_of(params), D, sums), picked.code)(Q, w, k, plan, known_last(v, x, ways), known_first(v, x), s, tested, begun, Refl()));
-        eq_subst_r(λ (n: ℕ) => Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), assign(n, conv, picked.code)(plan, known_last(v, x, ways), known_first(v, x)).code)(E)(s), slots, done)
+        have done: Ends(machine(f, conv, K), assign(f.slots, conv, picked.code)(plan, known_last(v, x, ways), known_first(v, x)).code)(E)(s) :=
+            ends_weaken(machine(f, conv, K), _, Landed(known_last(v, x, ways), Q), E, λ l t g => finishes(f, A, sums, told, all, v, x, params, ways, code, r, w, w, s, t, l, g.witness, ok, g.proof.fst, λ _ _ => Refl(), Refl(), g.proof.snd.fst, g.proof.snd.snd), s, assign_right(f, conv, K, picked.code)(Q, w, k, plan, known_last(v, x, ways), known_first(v, x), s, tested, begun, Refl()));
+        eq_subst_r(λ (n: ℕ) => Ends(machine(f, conv, K), assign(n, conv, picked.code)(plan, known_last(v, x, ways), known_first(v, x)).code)(E)(s), slots, done)
     }
 
     // ## Without a plan
@@ -290,7 +300,9 @@ namespace Native {
 
     theorem unplanned_right(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), D: native::code::Native::Does,
-        conv: Routine → Convention, sums: Routine → Summary, told: ℕ → Option<Homes>, all: List<BitVec(8)>,
+        conv: Routine → Convention, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all: List<BitVec(8)>,
         same_all: A.constants = all,
         v: Convention, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params)), vs: Vals(params),
         r: Left(ways), s: Mach, first: ℕ,
@@ -301,14 +313,15 @@ namespace Native {
         ok: Good(select_all(sums, may, told, all, edges(first, params), params, ways, code)),
         places: unplanned_ok(up, words_of(edges(first, params), ways, select_all(sums, may, told, all, edges(first, params), params, ways, code).code), f.slots, conv, v, select_all(sums, may, told, all, edges(first, params), params, ways, code).code),
         stocked: Stocked(A, s.mem.bytes),
+        clear: ClearAreas(own, A.at_, s.mem.world),
         given: ParamsAt(A.at_, params)(vs)(edges(first, params).first)(own_areas(params)(first_own))(first_words(v.kept ++ v.args, s)),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), unplanned(up, conv, v, edges(first, params), ways, select_all(sums, may, told, all, edges(first, params), params, ways, code).code))(Finishes(own, f, may, A, few_of(params), v, edges(first, params), ways, told, r, first_words(v.kept ++ v.args, s), s))(s)
+        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world))), unplanned(up, conv, v, edges(first, params), ways, select_all(sums, may, told, all, edges(first, params), params, ways, code).code))(Finishes(own, f, may, A, few_of(params), v, edges(first, params), ways, told, r, first_words(v.kept ++ v.args, s), s))(s)
     {
         let x := edges(first, params);
         let picked := select_all(sums, may, told, all, x, params, ways, code);
-        let K := calls_of(A, few_of(params), D, sums);
+        let K := calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world));
         let ps := v.kept ++ v.args;
         let n := words_of(x, ways, picked.code);
         let a := both_true(_, _, places);
@@ -328,7 +341,7 @@ namespace Native {
         have given': ParamsAt(A.at_, params)(vs)(x.first)(own_areas(params)(first_own))(w') :=
             params_moved(A.at_, w, w', Refl(), params)(vs, x.first, x.first, own_areas(params)(first_own), λ j small => same_(x.first + j, small), given);
         let k :=
-            picked_right(f, A, D, sums, told, all, same_all, x, params, ways, code, vs, r, w', Refl(), ok, stocked, given', goes);
+            picked_right(f, A, D, sums, WD, told, all, same_all, x, params, ways, code, vs, r, w', Refl(), ok, stocked, clear, given', goes);
         let P := λ (l: ℕ) (w, t: Mach) => Known((known_last(v, x, ways))(l), w, t) × (t.mem = w.mem);
         have leads: Prepares(up, f, n, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), P) := λ l w t g mem => {
             let e :=
@@ -373,7 +386,9 @@ namespace Native {
     // Both ways to make the code are right, and which one it is doesn't matter.
     theorem finish_right(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), D: native::code::Native::Does,
-        conv: Routine → Convention, sums: Routine → Summary, told: ℕ → Option<Homes>, all: List<BitVec(8)>,
+        conv: Routine → Convention, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all: List<BitVec(8)>,
         same_all: A.constants = all,
         v: Convention, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params)), plan: Planned,
         vs: Vals(params), r: Left(ways), s: Mach,
@@ -381,10 +396,11 @@ namespace Native {
         ok: finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).ok,
         fits: select_all(sums, may, told, all, edges_for(v, params), params, ways, code).fits,
         stocked: Stocked(A, s.mem.bytes),
+        clear: ClearAreas(own, A.at_, s.mem.world),
         given: GivenInside(A, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v, params, vs, s),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).flow)(Finishes(own, f, may, A, few_of(params), from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v), edges_for(v, params), ways, told, r, first_words(from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v).kept ++ from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v).args, s), s))(s)
+        Ends(machine(f, conv, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world))), finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).flow)(Finishes(own, f, may, A, few_of(params), from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v), edges_for(v, params), ways, told, r, first_words(from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v).kept ++ from_inside(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v).args, s), s))(s)
     {
         let x := edges_for(v, params);
         let picked := select_all(sums, may, told, all, edges_for(v, params), params, ways, code);
@@ -398,12 +414,13 @@ namespace Native {
         let more := up + (n + flow_more(picked.code));
         let u' := from_inside(more, v);
         let safe := unplanned(up, conv, u', x, ways, picked.code);
+        let K := calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world));
         have enough: after_params(params)(0) <= v.args.len() := le_of_leb(_, _, both_true(_, _, o.fst).fst);
-        have by_: ((c: Bool) → done.ok = c → f.slots = all_slots(way(c, plan.own, more), v) → GivenInside(A, way(c, plan.own, more), v, params, vs, s) → Ends(machine(f, conv, calls_of(A, few_of(params), D, sums)), way(c, done.code, safe))(Finishes(own, f, may, A, few_of(params), from_inside(way(c, plan.own, more), v), x, ways, told, r, first_words(from_inside(way(c, plan.own, more), v).kept ++ from_inside(way(c, plan.own, more), v).args, s), s))(s)) := λ c => match c {
+        have by_: ((c: Bool) → done.ok = c → f.slots = all_slots(way(c, plan.own, more), v) → GivenInside(A, way(c, plan.own, more), v, params, vs, s) → Ends(machine(f, conv, K), way(c, done.code, safe))(Finishes(own, f, may, A, few_of(params), from_inside(way(c, plan.own, more), v), x, ways, told, r, first_words(from_inside(way(c, plan.own, more), v).kept ++ from_inside(way(c, plan.own, more), v).args, s), s))(s)) := λ c => match c {
             true =>
-                λ yes slots given => planned_right(f, A, D, conv, sums, told, all, same_all, u, params, ways, code, plan.moves, vs, r, s, x.first, all_slots(plan.own, v), slots, Good::mk(b.fst, fits), yes, stocked, given, goes),
+                λ yes slots given => planned_right(f, A, D, conv, sums, WD, told, all, same_all, u, params, ways, code, plan.moves, vs, r, s, x.first, all_slots(plan.own, v), slots, Good::mk(b.fst, fits), yes, stocked, clear, given, goes),
             false =>
-                λ no slots given => unplanned_right(f, A, D, conv, sums, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => more <= k, slots, room_for(more, v.over)), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, map_eq(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), _, _, no).symm.trans(b.snd)), stocked, given, goes),
+                λ no slots given => unplanned_right(f, A, D, conv, sums, WD, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => more <= k, slots, room_for(more, v.over)), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, map_eq(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), _, _, no).symm.trans(b.snd)), stocked, clear, given, goes),
         };
         by_(done.ok, Refl(), slots, given)
     }
@@ -569,20 +586,22 @@ namespace Native {
     // the tests passed, then a call of the machine code comes back with `r`.
     theorem routine_right(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), D: native::code::Native::Does,
-        conv: Routine → Convention, sums: Routine → Summary, told: ℕ → Option<Homes>, all: List<BitVec(8)>,
+        conv: Routine → Convention, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        told: ℕ → Option<Homes>, all: List<BitVec(8)>,
         same_all: A.constants = all,
         at_: Site, v: Convention, params: List<Ty>, ways: Ways, code: Native::Code(ways, Table::of_list(params)),
-        plan: Planned, vs: Vals(params), r: Left(ways), base, to: Linear,
-        program: InProgram(own, f, conv, calls_of(A, few_of(params), D, sums), base, at_),
-        regs: ℕ → Bits(64), x: View, o: World,
+        plan: Planned, vs: Vals(params), r: Left(ways), base, to: Linear, regs: ℕ → Bits(64), x: View, o: World,
+        program: InProgram(own, f, WorldOnTheWay(may, ways, r, o), conv, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, o)), base, at_),
         slots: f.slots = all_slots(finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v),
         ok: finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).ok,
         fits: select_all(sums, may, told, all, edges_for(v, params), params, ways, code).fits,
         h: Entry(own, f, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, may, A, base, to, routine_lines(at_, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)), ways), regs, x),
         given: GivenInside(A, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v, params, vs, entered(f, regs, Memory::mk(x.mem, o))),
+        clear_areas: ClearAreas(own, A.at_, o),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, may, A, few_of(params), v, ways, told, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), x)
+        ComesTo(own, frame_shown(f), WorldOnTheWay(may, ways, r, o), λ t w => ∃ l: ℕ, Came(own, f, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, may, A, few_of(params), v, ways, told, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), x)
     {
         let e := edges_for(v, params);
         let picked := select_all(sums, may, told, all, e, params, ways, code);
@@ -596,10 +615,10 @@ namespace Native {
         let room := both_true(_, _, places.snd);
         let clear := both_true(_, _, room.snd);
         let g :=
-            finish_right(f, A, D, conv, sums, told, all, same_all, v, params, ways, code, plan, vs, r, s, slots, ok, fits, h.stocked, given, goes);
+            finish_right(f, A, D, conv, sums, WD, told, all, same_all, v, params, ways, code, plan, vs, r, s, slots, ok, fits, h.stocked, clear_areas, given, goes);
         let c := entered_called(f, n, A, base, to, _, regs, x, o, h);
         let Q := Finishes(own, f, may, A, few_of(params), u, e, ways, told, r, first_words(u.kept ++ u.args, s), s);
-        Arrives::then(s, x, whole_runs(f, n, own_, conv, calls_of(A, few_of(params), D, sums), at_, to, h.to_low, d.flow, many, ways.len(), base, program, s, x, c, Q, g, λ l t g => (label_small(under(A, g.who_), g.w, ways)(r, _, l, g.arrives), known_both(_, _, _, _, g.there).fst.fst.trans(g.kept(0, first_there_(params, v.kept.len())).trans(entered_slot(f, regs, Memory::mk(x.mem, o), n, own_).trans(h.back))))), λ t w found => match found {
+        Arrives::then(s, x, whole_runs(f, n, own_, conv, calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, o)), at_, to, h.to_low, d.flow, many, ways.len(), base, program, s, x, c, Q, g, λ l t g => (label_small(under(A, g.who_), g.w, ways)(r, _, l, g.arrives), known_both(_, _, _, _, g.there).fst.fst.trans(g.kept(0, first_there_(params, v.kept.len())).trans(entered_slot(f, regs, Memory::mk(x.mem, o), n, own_).trans(h.back))))), λ t w found => match found {
             ⟨l, both⟩ => {
                 let g := both.fst;
                 let home := both.snd;

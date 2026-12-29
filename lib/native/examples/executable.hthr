@@ -1,0 +1,109 @@
+// Executable files: what `Elf::read_program` says about a valid executable, what malformed
+// files it refuses, and how a shifted entry point is distinguished by `Elf::read_program`.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import native::object::constants;
+import native::object::format;
+import native::object::write;
+import native::executable::format;
+
+namespace Elf::ExecutableExamples {
+    // `mov eax, 60; xor edi, edi; syscall` (exits cleanly with status 0).
+    fn tiny_code → List<u8> { b"\xb8\x3c\x00\x00\x00\x31\xff\x0f\x05" }
+
+    // 64-byte header + 2 * 56-byte program headers = 176 (0xb0) bytes before the first segment.
+    fn tiny_entry → ℕ { 0x40_00b0 }
+
+    fn tiny_program → Elf::Program {
+        Elf::Program::mk(tiny_entry, [Elf::Segment::mk(tiny_entry, Elf::May::run, tiny_code)])
+    }
+
+    fn tiny_file → List<u8> { Elf::program_bytes(tiny_program) }
+
+    theorem tiny_written: Elf::program_file(tiny_program) = Some(tiny_file) { Refl() }
+
+    theorem tiny_size: tiny_file.len() = 185 { Refl() }
+
+    theorem tiny_read: Elf::read_program(tiny_file) = Some(tiny_program) { Refl() }
+
+    fn with_byte(file: List<u8>, place, b: ℕ) → List<u8> {
+        file.take(place) ++ [BitVec::of_nat(b), ..file.drop(Succ(place))]
+    }
+
+    // ## Refused malformed executable files
+
+    theorem cut_short: Elf::read_program(tiny_file.take(184)) = None { Refl() }
+
+    // ELF magic byte 0 (`EI_MAG0`) must be 0x7f.
+    theorem bad_magic: Elf::read_program(with_byte(tiny_file, 0, 0x7e)) = None { Refl() }
+
+    // Machine at byte 18 must be `EM_X86_64` (62), not AArch64 (183).
+    theorem other_machine: Elf::read_program(with_byte(tiny_file, 18, 183)) = None { Refl() }
+
+    // Phdr 0 (`PT_GNU_STACK`) lives at bytes 64..120: `p_flags` at 68, `p_memsz` at 104, `p_align` at 112.
+    theorem executable_stack: Elf::read_program(with_byte(tiny_file, 68, 7)) = None { Refl() }
+
+    theorem nonzero_stack_memsz: Elf::read_program(with_byte(tiny_file, 104, 1)) = None { Refl() }
+
+    theorem nonzero_stack_align: Elf::read_program(with_byte(tiny_file, 112, 16)) = None { Refl() }
+
+    // Phdr 1 (`PT_LOAD`) lives at bytes 120..176: `p_flags` at 124, `p_offset` at 128,
+    // `p_vaddr` at 136, `p_filesz` at 152, `p_memsz` at 160.
+    // W^X: `PF_R | PF_W | PF_X` (7) is refused.
+    theorem rwx_segment: Elf::read_program(with_byte(tiny_file, 124, 7)) = None { Refl() }
+
+    // `e_entry` (bytes 24..32) must fall inside an executable (`May::run`) segment.
+    theorem entry_past_end: Elf::read_program(with_byte(tiny_file, 24, 0xb9)) = None { Refl() }
+
+    theorem entry_before_start: Elf::read_program(with_byte(tiny_file, 24, 0xaf)) = None { Refl() }
+
+    // Making the only segment read-only (`PF_R = 4`) leaves `e_entry` outside every `May::run` segment.
+    theorem entry_in_non_exec: Elf::read_program(with_byte(tiny_file, 124, 4)) = None { Refl() }
+
+    // `p_memsz` (byte 160) cannot be smaller than `p_filesz` (9).
+    theorem memsz_below_filesz: Elf::read_program(with_byte(tiny_file, 160, 8)) = None { Refl() }
+
+    // `p_offset` (byte 128) and `p_vaddr` must agree modulo `PAGE_SIZE` (4096).
+    theorem misaligned_offset: Elf::read_program(with_byte(tiny_file, 128, 0xb1)) = None { Refl() }
+
+    // `p_vaddr` must be at least `MIN_VADDR` (65536).
+    theorem vaddr_too_low: Elf::read_program(with_byte(with_byte(tiny_file, 26, 0), 138, 0)) = None { Refl() }
+
+    // ## Refused programs at write time
+
+    theorem entry_outside_refused:
+        Elf::program_file(Elf::Program::mk(0x40_00b9, [Elf::Segment::mk(tiny_entry, Elf::May::run, tiny_code)])) = None
+    {
+        Refl()
+    }
+
+    // Two segments sharing the same 4 KiB page are refused.
+    theorem same_page_refused:
+        Elf::program_file(Elf::Program::mk(0x40_00e8, [Elf::Segment::mk(0x40_00e8, Elf::May::run, tiny_code), Elf::Segment::mk(0x40_0100, Elf::May::write, [0])])) = None
+    {
+        Refl()
+    }
+
+    // ## A shifted entry point still parses, but does not match `tiny_entry`
+
+    // Shifting `e_entry` from 0x4000b0 to 0x4000b5 lands on `xor edi, edi` inside `.text`.
+    fn shifted_file → List<u8> { with_byte(tiny_file, 24, 0xb5) }
+
+    fn shifted_program → Elf::Program {
+        Elf::Program::mk(0x40_00b5, [Elf::Segment::mk(tiny_entry, Elf::May::run, tiny_code)])
+    }
+
+    theorem shifted_read: Elf::read_program(shifted_file) = Some(shifted_program) { Refl() }
+
+    theorem shifted_entry_is_not_tiny:
+        ((p: Elf::Program) → Elf::read_program(shifted_file) = Some(p) → p.entry = tiny_entry) → Empty
+    {
+        λ claim => {
+            have eq: 0x40_00b5 = 0x40_00b0 := claim(shifted_program, shifted_read);
+            by omega
+        }
+    }
+}

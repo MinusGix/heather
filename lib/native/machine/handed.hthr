@@ -333,7 +333,6 @@ namespace Native {
             A.few,
             A.full,
             A.fixed,
-            λ grows => false_elim(nowhere_grows(grows)),
         )
     }
 

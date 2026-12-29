@@ -183,11 +183,13 @@ namespace Elf {
         stops: Native::Fails(n.how)(tested, λ vs => FromStart(code, tables, start, facts, n.routine, vs, stack, AtStop)),
     }
 
-    // Where the code of the file is.
+    // Where the code of the file is, with sound rights and 64-byte alignment.
     struct Somewhere(code: List<u8>) {
         own: Rights,
+        sound: Rights::Sound(own),
         base: Linear,
         there: Loaded(own, base, code),
+        aligned: BitVec::to_nat(base) % 64 = 0,
     }
 
     // What the function does there with these arguments.
@@ -250,10 +252,13 @@ namespace Elf {
     theorem at_one(
         { code: List<u8> }, P: Rights → Linear → Sort(1),
         h: (i: Somewhere(code)) → P(i.own, i.base),
-        own: Rights, base: Linear,
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear,
         there: Loaded(own, base, code),
+        aligned: BitVec::to_nat(base) % 64 = 0,
     ): P(own, base) {
-        h(Somewhere::mk(own, base, there))
+        h(Somewhere::mk(own, sound, base, there, aligned))
     }
 
     theorem writes_from(
@@ -264,7 +269,7 @@ namespace Elf {
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params), r: Native::Left(g.ways),
         h: (i: Somewhere(code)) → ServesAt(tables, start, facts, g, stack, i.own, i.base, vs, r),
     ): FromStart(code, tables, start, facts, g, vs, stack, WritesResult(tables, start, g, vs, r)) {
-        λ file made room own x s => with_more(writes_with(facts, g, vs, made, front, inside, s, r), stack)(at_one(λ own base => ServesAt(tables, start, facts, g, stack, own, base, vs, r), h, own, _, code_along(facts.layout(tables), g, vs, made, s)))
+        λ file made room own x s => with_more(writes_with(facts, g, vs, made, front, inside, s, r), stack)(at_one(λ own base => ServesAt(tables, start, facts, g, stack, own, base, vs, r), h, own, s.sound, _, code_along(facts.layout(tables), g, vs, made, s), code_aligned(facts.layout(tables), g, vs, made, s)))
     }
 
     theorem stops_from(
@@ -275,7 +280,7 @@ namespace Elf {
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params),
         h: (i: Somewhere(code)) → StopsAt(tables, start, facts, g, stack, i.own, i.base, vs),
     ): FromStart(code, tables, start, facts, g, vs, stack, AtStop) {
-        λ file made room own x s => with_more(stops_with(facts, g, vs, made, front, inside, s), stack)(at_one(λ own base => StopsAt(tables, start, facts, g, stack, own, base, vs), h, own, _, code_along(facts.layout(tables), g, vs, made, s)))
+        λ file made room own x s => with_more(stops_with(facts, g, vs, made, front, inside, s), stack)(at_one(λ own base => StopsAt(tables, start, facts, g, stack, own, base, vs), h, own, s.sound, _, code_along(facts.layout(tables), g, vs, made, s), code_aligned(facts.layout(tables), g, vs, made, s)))
     }
 
     theorem in_code(fs: List<Named>, room: ℕ): all_right(fs, room) → (f: Named) → Mem(f, fs) → f.start <= room {
@@ -304,7 +309,7 @@ namespace Elf {
         named: e.name = name,
         i: Somewhere(code),
     ): Called(i.own, tables, i.base, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
-        let l := linked_there(written, i.base, i.there);
+        let l := linked_there(written, i.sound, i.base, i.there, i.aligned);
         same_claim(λ (a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
     }
 

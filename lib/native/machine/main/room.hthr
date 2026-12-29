@@ -193,12 +193,10 @@ namespace Native {
     struct Mine(own: Rights, v: View, words: ℕ, r: Range) {
         writes: own.Writes(r),
         apart: free_words(v, words).Apart(r),
-        // It isn't where memory from Linux can come.
-        before: r.Apart(later_range),
     }
 
     theorem mine_none(own: Rights, v: View, words: ℕ, e: Range, none: EmptyRange(e)): Mine(own, v, words, e) {
-        Mine::mk(λ a bad => match none(a, bad) {}, λ a _ bad => none(a, bad), λ a bad _ => none(a, bad))
+        Mine::mk(λ a bad => match none(a, bad) {}, λ a _ bad => none(a, bad))
     }
 
     // The memory and the stack with the arguments, `size` bytes of it. They are separate.
@@ -206,8 +204,6 @@ namespace Native {
         mine: Mine(own, v, words, Range::mk(room_start, r.bytes())),
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → v.mem(a) = 0,
         small: r.bytes() < 2 ^ 64,
-        // The part of the stack that calls use isn't where memory from Linux can come either.
-        calls: free_words(v, words).Apart(later_range),
         passed: Passed(r, v),
         places: first_places(r, conv),
     }
@@ -368,15 +364,6 @@ namespace Native {
             h.constants.few,
             Refl(),
             fixed,
-            λ _ => Clear::mk(
-                λ i => match i {
-                    0 => h.constants.before,
-                    i + 1 =>
-                        one_of(λ (s: Range) => s.Apart(later_range), one, other, third, _, _, _, _, mine1.before, mine2.before, mine3.before, none(Succ(i)).before),
-                },
-                b.region.calls,
-                h.constants.no_code,
-            ),
         )
     }
 
@@ -807,7 +794,7 @@ namespace Native {
         b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         world: World,
-        stand: Standing(world),
+        stand: Standing(world), empty: world.given = [],
         Stopped: World → Sort, after: Filled(r, texts) → Vals(back_types(status, ks)),
         serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after(m))),
         fits: (m: Filled(r, texts)) → Fits(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), world, Stopped),
@@ -871,7 +858,7 @@ namespace Native {
         let after := after(filled);
         let fits := fits(filled);
         let walk :=
-            serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given);
+            serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, world, x, arrived, given, ClearAreas::none(A.at_, empty));
         Proceeds::runs(world, v, λ w => x = w, call_steps(h.stack.sound, λ w => x = w, v, la, by_, to, h.stub.at_, h.stub.call, h.stub.goes, h.stub.low, push, Refl()), λ w is_ => {
             rw(-is_);
             // The rest of the way, with the world that the routine leaves.
@@ -896,7 +883,7 @@ namespace Native {
                 },
             };
             let run := Walk::proceeds(walk, stand);
-            Proceeds::then(Proceeds::allow(λ o' g => fits.waits(o', g.witness, g.proof.fst, ended(g.witness, g.proof.snd.witness, g.proof.snd.proof).fst), run), λ p w g => {
+            Proceeds::then(Proceeds::allow(λ o' g => fits.waits(o', g.witness, g.proof.fst, way_world_ended(ks, status, may, after, world, g.witness, g.proof.snd)), run), λ p w g => {
                 let e := ended(p, w, g.snd);
                 Proceeds::runs(p, w, AtEnd(back, status, is_), to_end(status, is_, h.stub.end, w, e.snd.fst, e.snd.snd), λ w a => Proceeds::exits(
                     Linux::Exiting(
@@ -917,12 +904,12 @@ namespace Native {
         b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         world: World,
-        stand: Standing(world),
+        stand: Standing(world), empty: world.given = [],
         after: Vals(back_types(status, ks)),
         serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, world), Inl(after)),
         Stopped: World → Sort,
         fits: Fits(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after), status_back(status, ks)(after), world, Stopped),
     ): Proceeds(own, λ _ _ => False, Stopped, world, v) {
-        main_walks_so(h, b, fixed, world, stand, Stopped, λ _ => after, serves, λ _ => fits)
+        main_walks_so(h, b, fixed, world, stand, empty, Stopped, λ _ => after, serves, λ _ => fits)
     }
 }

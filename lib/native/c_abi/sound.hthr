@@ -1,0 +1,969 @@
+// End-to-end C99 + System V AMD64 ABI soundness proofs for `Native::Header`.
+// Proves that every C99 `.h` declaration emitted by `lib/native/object/header.hthr` lowers
+// under ISO C99 struct/union/enum rules and System V AMD64 psABI §3.2.3 classification to
+// the exact `Native::plain_convention` (`Native::system_v`) proved by `Elf::Exported`.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::core::result::{ Result, Ok };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::text::decimal;
+import native::value;
+import native::outside;
+import native::code;
+import native::machine::laid;
+import native::machine::routine;
+import native::machine::convention;
+import native::machine::program;
+import native::object::placed;
+import native::object::guarded;
+import native::object::header;
+import self::types;
+import self::layout;
+import self::sysv;
+
+namespace Native::CAbi {
+    // ## Theorem 1: Pretty-printer agreement
+
+    // Every C99 declaration emitted by `Native::Header::emit_declaration` after its doc comment
+    // is byte-for-byte identical to `print_export_decl(decl_of_entry(entry))`.
+    theorem print_decl_matches_header(entry: Native::Header::ExportEntry):
+        Native::Header::emit_declaration(entry)
+        = Native::Header::emit_doc_comment(entry) ++ print_export_decl(Native::Header::decl_of_entry(entry))
+    {
+        Refl()
+    }
+
+    // ## Theorem 2: Parameter ABI agreement
+
+    fn count_buffers(ts: List<Native::Ty>) → ℕ {
+        match ts {
+            [] => 0,
+            [t, ..rest] => match t {
+                buffer(_) => 1 + count_buffers(rest),
+                _ => count_buffers(rest),
+            },
+        }
+    }
+
+    theorem count_buffers_append(xs, ys: List<Native::Ty>):
+        count_buffers(xs ++ ys) = count_buffers(xs) + count_buffers(ys)
+    {
+        match xs {
+            [] => Refl(),
+            [t, ..rest] with (ih) => match t {
+                buffer(w) => {
+                    have step: count_buffers([Native::Ty::buffer(w), ..rest] ++ ys) = 1 + count_buffers(rest ++ ys) :=
+                        Refl();
+                    rw(step, ih);
+                    by omega
+                },
+                word(_) => ih,
+                bit => ih,
+                thing(_) => ih,
+                owning(_) => ih,
+                lanes(_, _) => ih,
+            },
+        }
+    }
+
+    // Exact per-parameter ABI correspondence between compiled Heather parameter types `ts`
+    // (starting at buffer index `buf_idx`) and emitted C99 parameters `ps`:
+    // - `Ty::bit` lowers to `uint64_t` (avoiding C99 `_Bool` upper-bit UB),
+    // - `Ty::word(w)` lowers to `uint{bits}_t`,
+    // - `Ty::buffer(w)` lowers to `(const? uint{bits}_t *, uint64_t)` with `const` iff not in `wrote`.
+    inductive ParamsLower(wrote: List<ℕ>): ℕ → List<Native::Ty> → List<CParam> → Sort {
+        nil(buf_idx: ℕ): ParamsLower(wrote, buf_idx, [], []),
+        bit(
+            buf_idx: ℕ, name: List<u8>,
+            ts: List<Native::Ty>, ps: List<CParam>,
+            rest: ParamsLower(wrote, buf_idx, ts, ps),
+        ): ParamsLower(wrote, buf_idx, [Native::Ty::bit, ..ts], [CParam::mk(name, CType::uint(CIntWidth::w64)), ..ps]),
+        word(
+            buf_idx: ℕ, w: Native::Width, name: List<u8>,
+            ts: List<Native::Ty>, ps: List<CParam>,
+            rest: ParamsLower(wrote, buf_idx, ts, ps),
+        ): ParamsLower(
+            wrote,
+            buf_idx,
+            [Native::Ty::word(w), ..ts],
+            [CParam::mk(name, CType::uint(Native::Header::c_int_width(w))), ..ps],
+        ),
+        buffer(
+            buf_idx: ℕ, w: Native::Width, ptr_name, len_name: List<u8>,
+            ts: List<Native::Ty>, ps: List<CParam>,
+            rest: ParamsLower(wrote, buf_idx + 1, ts, ps),
+        ): ParamsLower(
+            wrote,
+            buf_idx,
+            [Native::Ty::buffer(w), ..ts],
+            [
+                CParam::mk(
+                    ptr_name,
+                    CType::ptr(! Native::changing(wrote)(Native::first_own + buf_idx), Native::Header::c_int_width(w)),
+                ),
+                CParam::mk(len_name, CType::uint(CIntWidth::w64)),
+                ..ps
+            ],
+        ),
+    }
+
+    theorem params_lower_append(
+        wrote: List<ℕ>, { k: ℕ }, { ts1: List<Native::Ty> }, { ps1: List<CParam> },
+        h1: ParamsLower(wrote, k, ts1, ps1),
+    ):
+        (ts2: List<Native::Ty>)
+            → (ps2: List<CParam>)
+            → ParamsLower(wrote, k + count_buffers(ts1), ts2, ps2)
+            → ParamsLower(wrote, k, ts1 ++ ts2, ps1 ++ ps2)
+    {
+        match h1 {
+            nil(k) => λ ts2 ps2 h2 => {
+                have kz: k + 0 = k := by omega;
+                rw(kz) in h2;
+                h2
+            },
+            bit(k, name, ts, ps, rest) with (ih) =>
+                λ ts2 ps2 h2 => ParamsLower::bit(k, name, ts ++ ts2, ps ++ ps2, ih(ts2, ps2, h2)),
+            word(k, w, name, ts, ps, rest) with (ih) =>
+                λ ts2 ps2 h2 => ParamsLower::word(k, w, name, ts ++ ts2, ps ++ ps2, ih(ts2, ps2, h2)),
+            buffer(k, w, ptr_name, len_name, ts, ps, rest) with (ih) => λ ts2 ps2 h2 => {
+                have kstep: k + (1 + count_buffers(ts)) = (k + 1) + count_buffers(ts) := by omega;
+                rw(kstep) in h2;
+                ParamsLower::buffer(k, w, ptr_name, len_name, ts ++ ts2, ps ++ ps2, ih(ts2, ps2, h2))
+            },
+        }
+    }
+
+    theorem params_lower_all_scalar(
+        wrote: List<ℕ>, { k: ℕ }, { ts: List<Native::Ty> }, { ps: List<CParam> },
+        h: ParamsLower(wrote, k, ts, ps),
+    ): ∀ p ∈ ps, p.ty.is_scalar() = true {
+        match h {
+            nil(_) => List::each_nil,
+            bit(_, _, _, _, _) with (ih) => List::each_cons.mpr(⟨Refl(), ih⟩),
+            word(_, _, _, _, _, _) with (ih) => List::each_cons.mpr(⟨Refl(), ih⟩),
+            buffer(_, _, _, _, _, _, _) with (ih) => List::each_cons.mpr(⟨Refl(), List::each_cons.mpr(⟨Refl(), ih⟩)⟩),
+        }
+    }
+
+    theorem params_lower_len(
+        wrote: List<ℕ>, { k: ℕ }, { ts: List<Native::Ty> }, { ps: List<CParam> },
+        h: ParamsLower(wrote, k, ts, ps),
+    ): ps.len() = Native::Header::way_c_words(ts) {
+        match h {
+            nil(_) => Refl(),
+            bit(_, _, _, _, _) with (ih) => by omega,
+            word(_, _, _, _, _, _) with (ih) => by omega,
+            buffer(_, _, _, _, _, _, _) with (ih) => by omega,
+        }
+    }
+
+    theorem process_one_ty_spec(
+        wrote: List<ℕ>, raw_name: List<u8>, param_idx: ℕ, t: Native::Ty, st: Native::Header::ParamState,
+        hc: Native::Header::is_c_ty(t) = true,
+    ):
+        let st' := Native::Header::process_one_ty(wrote, raw_name, param_idx, t, st);
+        ∃ delta: List<CParam>,
+        st'.params = st.params ++ delta
+            ∧ st'.buf_count = st.buf_count + count_buffers([t])
+            ∧ ParamsLower(wrote, st.buf_count, [t], delta)
+    {
+        let pair := Native::Header::c_name(raw_name, param_idx, st.taken);
+        match t {
+            bit => ⟨
+                [CParam::mk(pair.fst, CType::uint(CIntWidth::w64))],
+                ⟨Refl(), by omega, ParamsLower::bit(st.buf_count, pair.fst, [], [], ParamsLower::nil(st.buf_count))⟩,
+            ⟩,
+            word(w) => ⟨
+                [CParam::mk(pair.fst, CType::uint(Native::Header::c_int_width(w)))],
+                ⟨Refl(), by omega, ParamsLower::word(st.buf_count, w, pair.fst, [], [], ParamsLower::nil(st.buf_count))⟩,
+            ⟩,
+            buffer(w) => {
+                let writes := Native::changing(wrote)(Native::first_own + st.buf_count);
+                let len_pair := Native::Header::c_name(pair.fst ++ b"_length", param_idx, pair.snd);
+                ⟨
+                    [
+                        CParam::mk(pair.fst, CType::ptr(! writes, Native::Header::c_int_width(w))),
+                        CParam::mk(len_pair.fst, CType::uint(CIntWidth::w64)),
+                    ],
+                    ⟨
+                        Refl(),
+                        by omega,
+                        ParamsLower::buffer(
+                            st.buf_count,
+                            w,
+                            pair.fst,
+                            len_pair.fst,
+                            [],
+                            [],
+                            ParamsLower::nil(st.buf_count + 1),
+                        ),
+                    ⟩,
+                ⟩
+            },
+            thing(_) => false_elim(impossible_ft(hc)),
+            owning(_) => false_elim(impossible_ft(hc)),
+            lanes(_, _) => false_elim(impossible_ft(hc)),
+        }
+    }
+
+    theorem process_param_tys_spec(
+        wrote: List<ℕ>, base_name: List<u8>, single: Bool, param_idx, j: ℕ, ts: List<Native::Ty>,
+        st: Native::Header::ParamState,
+        hc: ∀ t ∈ ts, Native::Header::is_c_ty(t) = true,
+    ):
+        let st' := Native::Header::process_param_tys(wrote, base_name, single, param_idx, j, ts, st);
+        ∃ delta: List<CParam>,
+        st'.params = st.params ++ delta
+            ∧ st'.buf_count = st.buf_count + count_buffers(ts)
+            ∧ ParamsLower(wrote, st.buf_count, ts, delta)
+    {
+        match ts generalizing (j, st, hc) {
+            [] => ⟨[], ⟨append_nil(st.params).symm, by omega, ParamsLower::nil(st.buf_count)⟩⟩,
+            [t, ..rest] with (ih) => {
+                have both := List::each_cons.mp(hc);
+                let raw := if single { base_name } else { base_name ++ b"_" ++ j.decimal() };
+                let st1 := Native::Header::process_one_ty(wrote, raw, param_idx, t, st);
+                have ⟨d1, eq_p1, eq_b1, low1⟩ := process_one_ty_spec(wrote, raw, param_idx, t, st, both.left);
+                have ⟨d2, eq_p2, eq_b2, low2⟩ := ih(j + 1, st1, both.right);
+                have low2': ParamsLower(wrote, st.buf_count + count_buffers([t]), rest, d2) := { rw(-eq_b1); low2 };
+                have low_all: ParamsLower(wrote, st.buf_count, [t, ..rest], d1 ++ d2) :=
+                    params_lower_append(wrote, low1)(rest, d2, low2');
+                have eq_p: Native::Header::process_param_tys(wrote, base_name, single, param_idx, j + 1, rest, st1).params
+                    = st.params ++ d1 ++ d2 :=
+                    eq_p2.trans(cong_append_l(st1.params, st.params ++ d1, d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
+                have cb_step: count_buffers([t]) + count_buffers(rest) = count_buffers([t, ..rest]) :=
+                    count_buffers_append([t], rest).symm;
+                have eq_b: Native::Header::process_param_tys(wrote, base_name, single, param_idx, j + 1, rest, st1).buf_count
+                    = st.buf_count + count_buffers([t, ..rest]) := { rw(eq_b2, eq_b1); by omega };
+                ⟨d1 ++ d2, ⟨eq_p, eq_b, low_all⟩⟩
+            },
+        }
+    }
+
+    theorem each_append_split<A>(
+        { P: A → Sort }, { xs, ys: List<A> },
+        h: ∀ x ∈ xs ++ ys, P(x),
+    ): (∀ x ∈ xs, P(x)) ∧ (∀ x ∈ ys, P(x)) {
+        ⟨λ x m => h(x, mem_append_l(x, xs, ys, m)), λ x m => h(x, mem_append_r(x, xs, ys, m))⟩
+    }
+
+    theorem process_params_spec(
+        wrote: List<ℕ>, docs: List<Native::Header::ParamDoc>, i: ℕ, st: Native::Header::ParamState,
+        hc: ∀ t ∈ Native::Header::flat_param_types(docs), Native::Header::is_c_ty(t) = true,
+    ):
+        let st' := Native::Header::process_params(wrote, docs, i, st);
+        ∃ delta: List<CParam>,
+        st'.params = st.params ++ delta
+            ∧ st'.buf_count = st.buf_count + count_buffers(Native::Header::flat_param_types(docs))
+            ∧ ParamsLower(wrote, st.buf_count, Native::Header::flat_param_types(docs), delta)
+    {
+        match docs generalizing (i, st, hc) {
+            [] => ⟨[], ⟨append_nil(st.params).symm, by omega, ParamsLower::nil(st.buf_count)⟩⟩,
+            [p, ..rest] with (ih) => match p {
+                Native::Header::ParamDoc::mk(pname, ptext, passed, pby_ref) => match passed {
+                    None => ih(i + 1, st, hc),
+                    Some(ts) => {
+                        have ⟨hc_ts, hc_rest⟩ := each_append_split(hc);
+                        let st1 :=
+                            Native::Header::process_param_tys(wrote, pname, Nat::eq_bool(ts.len(), 1), i, 0, ts, st);
+                        have ⟨d1, eq_p1, eq_b1, low1⟩ :=
+                            process_param_tys_spec(wrote, pname, Nat::eq_bool(ts.len(), 1), i, 0, ts, st, hc_ts);
+                        have ⟨d2, eq_p2, eq_b2, low2⟩ := ih(i + 1, st1, hc_rest);
+                        have low2': ParamsLower(wrote, st.buf_count + count_buffers(ts), Native::Header::flat_param_types(rest), d2) := {
+                            rw(-eq_b1);
+                            low2
+                        };
+                        have low_all :=
+                            params_lower_append(wrote, low1)(Native::Header::flat_param_types(rest), d2, low2');
+                        have eq_p: Native::Header::process_params(wrote, rest, i + 1, st1).params = st.params ++ d1 ++ d2 :=
+                            eq_p2.trans(cong_append_l(st1.params, st.params ++ d1, d2, eq_p1)).trans(append_assoc(st.params, d1, d2));
+                        have cb_app := count_buffers_append(ts, Native::Header::flat_param_types(rest));
+                        have eq_b: Native::Header::process_params(wrote, rest, i + 1, st1).buf_count
+                            = st.buf_count + count_buffers(ts ++ Native::Header::flat_param_types(rest)) := {
+                                rw(eq_b2, eq_b1, cb_app);
+                                by omega
+                            };
+                        ⟨d1 ++ d2, ⟨eq_p, eq_b, low_all⟩⟩
+                    },
+                },
+            },
+        }
+    }
+
+    theorem range_from_eq_places_from(n, start: ℕ): range_from(n, start) = Native::places_from(n)(start) {
+        match n generalizing (start) {
+            0 => Refl(),
+            k + 1 with (ih) =>
+                cong_cons(start, start, range_from(k, Succ(start)), Native::places_from(k)(Succ(start)), Refl(), ih(Succ(start))),
+        }
+    }
+
+    theorem decl_params_lower(entry: Native::Header::ExportEntry, valid: Native::Header::EntryValid(entry)):
+        ParamsLower(entry.facts.wrote, 0, entry.export.f.params, Native::Header::decl_of_entry(entry).fn_decl.params)
+    {
+        have hc_flat: ∀ t ∈ Native::Header::flat_param_types(entry.doc.params), Native::Header::is_c_ty(t) = true := {
+            rw(valid.params_agree);
+            valid.params_c
+        };
+        let empty_st := Native::Header::ParamState::mk([], [], [], [], [], 0);
+        have ⟨delta, eq_p, _, low⟩ := process_params_spec(entry.facts.wrote, entry.doc.params, 0, empty_st, hc_flat);
+        have eq_p': Native::Header::decl_of_entry(entry).fn_decl.params = delta := eq_p;
+        rw(eq_p', -valid.params_agree);
+        low
+    }
+
+    // Theorem 2: For every valid export, every emitted C99 parameter is an INTEGER scalar/pointer
+    // matching `ParamsLower`, the parameter count equals `Native::args_count(f)`, and System V AMD64
+    // lowering yields the exact prefix of `Native::plain_convention(f).args` (`Native::system_v`).
+    theorem params_match_system_v(entry: Native::Header::ExportEntry, valid: Native::Header::EntryValid(entry)):
+        let f := entry.export.f;
+        let ps := Native::Header::decl_of_entry(entry).fn_decl.params;
+        ParamsLower(entry.facts.wrote, 0, f.params, ps)
+            ∧ (∀ p ∈ ps, p.ty.is_scalar() = true)
+            ∧ ps.len() = Native::args_count(f)
+            ∧ lower_params_checked(ps) = Some(Native::plain_convention(f).args.take(Native::args_count(f)))
+            ∧ lower_params(ps) = Native::plain_convention(f).args.take(Native::args_count(f))
+    {
+        let f := entry.export.f;
+        let ps := Native::Header::decl_of_entry(entry).fn_decl.params;
+        have low := decl_params_lower(entry, valid);
+        have all_sc: ∀ p ∈ ps, p.ty.is_scalar() = true := params_lower_all_scalar(entry.facts.wrote, low);
+        have len_eq: ps.len() = Native::args_count(f) :=
+            params_lower_len(entry.facts.wrote, low).trans(Native::Header::way_c_words_is_abi(f.params));
+        have places_eq: lower_params(ps) = Native::plain_convention(f).args.take(Native::args_count(f)) := {
+            have pfx := lower_params_eq_system_v_prefix(ps);
+            have rf := range_from_eq_places_from(ps.len() - 6, FIRST_STACK_SLOT);
+            rw(rf, len_eq) in pfx;
+            pfx
+        };
+        have chk_eq: lower_params_checked(ps) = Some(Native::plain_convention(f).args.take(Native::args_count(f))) :=
+            lower_params_checked_of_scalar(ps, all_sc).trans(cong_fn(Some, places_eq));
+        ⟨low, all_sc, len_eq, chk_eq, places_eq⟩
+    }
+
+    // ## Theorem 3: Return ABI, struct layout, and enum numbering agreement
+
+    theorem way_max_eq(a, b: ℕ): Native::way(Nat::le_bool(Succ(b), a), a, b) = max(a, b) {
+        match le_decb(a, b) {
+            Inl(le) => {
+                have h1: Nat::le_bool(a, b) = true := leb_true(a, b, le);
+                have h2: Nat::le_bool(Succ(b), a) = false := match hb: Nat::le_bool(Succ(b), a) {
+                    true => {
+                        have ge := le_of_leb(Succ(b), a, hb);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                    false => Refl(),
+                };
+                rw(max, h1, h2);
+                Refl()
+            },
+            Inr(gt) => {
+                have h2: Nat::le_bool(Succ(b), a) = true := leb_true(Succ(b), a, by omega);
+                have h1: Nat::le_bool(a, b) = false := match ha: Nat::le_bool(a, b) {
+                    true => {
+                        have le := le_of_leb(a, b, ha);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                    false => Refl(),
+                };
+                rw(max, h1, h2);
+                Refl()
+            },
+        }
+    }
+
+    theorem most_words_eq_most_c_words(ways: Native::Ways):
+        Native::most_words(ways) = Native::Header::most_c_words(ways)
+    {
+        match ways {
+            [] => Refl(),
+            [w, ..rest] with (ih) => {
+                have w_eq: Native::after_params(w)(0) = Native::Header::way_c_words(w) :=
+                    Native::Header::way_c_words_is_abi(w).symm;
+                have step: Native::most_words([w, ..rest])
+                    = Native::way(Nat::le_bool(Succ(Native::most_words(rest)), Native::after_params(w)(0)), Native::after_params(w)(0), Native::most_words(rest)) :=
+                    Refl();
+                rw(step, ih, w_eq);
+                way_max_eq(Native::Header::way_c_words(w), Native::Header::most_c_words(rest))
+            },
+        }
+    }
+
+    theorem rev_ne_nil<A>(xs: List<A>, ne: ¬(xs = [])): ¬(xs.rev() = []) {
+        match xs {
+            [] => λ _ => ne(Refl()),
+            [x, ..rest] => λ h => {
+                have parts := append_nil_parts(rest.rev(), [x], h);
+                cons_ne_nil(x, [], parts.snd)
+            },
+        }
+    }
+
+    theorem distinct_tys_acc_nonempty(ts, seen: List<Native::Ty>, ne: ¬(seen = [])):
+        ¬(Native::Header::distinct_tys_acc(ts, seen) = [])
+    {
+        match ts generalizing (seen, ne) {
+            [] => rev_ne_nil(seen, ne),
+            [t, ..rest] with (ih) => match h: Native::Header::has_ty(seen, t) {
+                true => ih(seen, ne),
+                false => ih([t, ..seen], λ eq => cons_ne_nil(t, seen, eq)),
+            },
+        }
+    }
+
+    theorem distinct_way_tys_nil_flatten(
+        ways: Native::Ways,
+        h: Native::Header::distinct_way_tys(ways) = [],
+    ): ways.flatten() = [] {
+        match hf: ways.flatten() {
+            [] => Refl(),
+            [t, ..rest] => {
+                rw(Native::Header::distinct_way_tys, hf) in h;
+                false_elim(distinct_tys_acc_nonempty(rest, [t], λ eq => cons_ne_nil(t, [], eq), h))
+            },
+        }
+    }
+
+    theorem flatten_nil_most_c_words(
+        ways: Native::Ways,
+        h: ways.flatten() = [],
+    ): Native::Header::most_c_words(ways) = 0 {
+        match ways {
+            [] => Refl(),
+            [w, ..rest] with (ih) => {
+                have parts := append_nil_parts(w, rest.flatten(), h);
+                have r0 := ih(parts.snd);
+                rw(Native::Header::most_c_words, parts.fst, r0);
+                Refl()
+            },
+        }
+    }
+
+    theorem c_ty_words_pos(t: Native::Ty, hc: Native::Header::is_c_ty(t) = true): 1 <= Native::Header::c_words(t) {
+        match t {
+            bit => by omega,
+            word(_) => by omega,
+            buffer(_) => by omega,
+            thing(_) => false_elim(impossible_ft(hc)),
+            owning(_) => false_elim(impossible_ft(hc)),
+            lanes(_, _) => false_elim(impossible_ft(hc)),
+        }
+    }
+
+    theorem most_c_words_le_one(
+        ways: Native::Ways,
+        all: ∀ w ∈ ways, Native::Header::way_c_words(w) <= 1,
+    ): Native::Header::most_c_words(ways) <= 1 {
+        match ways {
+            [] => by omega,
+            [w, ..rest] with (ih) => {
+                have both := List::each_cons.mp(all);
+                max_le(Native::Header::way_c_words(w), Native::Header::most_c_words(rest), 1, both.left, ih(both.right))
+            },
+        }
+    }
+
+    theorem flatten_nonempty_has_word(
+        ways: Native::Ways,
+        ne: ¬(ways.flatten() = []),
+        all_ok: ∀ w ∈ ways, w.all(Native::Header::is_c_ty) = true ∧ Native::Header::way_c_words(w) <= 1,
+    ): Native::Header::most_c_words(ways) = 1 {
+        match ways {
+            [] => false_elim(ne(Refl())),
+            [w, ..rest] with (ih) => {
+                have both := List::each_cons.mp(all_ok);
+                have rest_le1: Native::Header::most_c_words(rest) <= 1 := match rest {
+                    [] => by omega,
+                    [_, .._] => {
+                        have le_each: ∀ u ∈ rest, Native::Header::way_c_words(u) <= 1 :=
+                            λ u m => both.right(u, m).right;
+                        most_c_words_le_one(rest, le_each)
+                    },
+                };
+                match w {
+                    [] => {
+                        have eq1: Native::Header::most_c_words(rest) = 1 := ih(ne, both.right);
+                        rw(Native::Header::most_c_words, eq1);
+                        Refl()
+                    },
+                    [t, ..tw] => {
+                        have t_c: Native::Header::is_c_ty(t) = true :=
+                            List::all_iff.mp(both.left.left)(t, mem_head(t, tw));
+                        have t_pos: 1 <= Native::Header::c_words(t) := c_ty_words_pos(t, t_c);
+                        have w_eq1: Native::Header::way_c_words([t, ..tw]) = 1 := by omega;
+                        have m_eq: max(1, Native::Header::most_c_words(rest)) = 1 :=
+                            max_eq_l(1, Native::Header::most_c_words(rest), rest_le1);
+                        rw(Native::Header::most_c_words, w_eq1, m_eq);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem c_union_members_all_scalar(ways: Native::Ways, ctors: List<List<u8>>, i: ℕ, taken: List<List<u8>>):
+        ∀ m ∈ Native::Header::c_union_members(ways, ctors, i, taken), m.ty.is_scalar() = true
+    {
+        match ways generalizing (ctors, i, taken) {
+            [] => List::each_nil,
+            [w, ..w_rest] with (ih) => match ctors {
+                [] => List::each_nil,
+                [cname, ..c_rest] => match w {
+                    [] => ih(c_rest, i + 1, taken),
+                    [t, .._] => {
+                        let pair := Native::Header::c_name(cname, i, taken);
+                        List::each_cons.mpr(⟨Refl(), ih(c_rest, i + 1, pair.snd)⟩)
+                    },
+                },
+            },
+        }
+    }
+
+    theorem c_union_members_non_empty(
+        ways: Native::Ways, ctors: List<List<u8>>, i: ℕ, taken: List<List<u8>>,
+        same_len: ctors.len() = ways.len(),
+        ne: ¬(ways.flatten() = []),
+    ): ¬(Native::Header::c_union_members(ways, ctors, i, taken) = []) {
+        match ways generalizing (ctors, i, taken, same_len, ne) {
+            [] => false_elim(ne(Refl())),
+            [w, ..w_rest] with (ih) => match ctors {
+                [] => {
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+                [cname, ..c_rest] => match w {
+                    [] => ih(c_rest, i + 1, taken, by omega, ne),
+                    [t, .._] => λ eq => cons_ne_nil(_, _, eq),
+                },
+            },
+        }
+    }
+
+    // Proved System V AMD64 layout invariant for any C99 result struct emitted by Heather:
+    // total size is in `9..=16` (always 2 registers `[rax, rdx]`, never hidden `sret`),
+    // alignment is in `1..=8`, field 0 lies at offset `0` (`rax`), and the final logical
+    // field (`length` / `second` / `value`) lies at exact byte offset `8` (`rdx`).
+    struct ReturnStructValid(sd: CStructDecl) {
+        size_gt_8: 8 < struct_layout(sd.fields).size,
+        size_le_16: struct_layout(sd.fields).size <= 16,
+        align_pos: 1 <= struct_layout(sd.fields).align,
+        align_le_8: struct_layout(sd.fields).align <= 8,
+        first_at_0: struct_layout(sd.fields).offsets.get(0) = Some(0),
+        second_at_8: struct_layout(sd.fields).offsets.get(sd.fields.len().pred()) = Some(8),
+    }
+
+    fn OptReturnStructValid(o: Option<CStructDecl>) → Sort {
+        match o {
+            None => Unit,
+            Some(sd) => ReturnStructValid(sd),
+        }
+    }
+
+    // Proved C99 §6.7.2.2 enum agreement for multi-way returns: an enum is emitted iff
+    // `many_ways(ways) = true`, and arm `k < ways.len()` gets C enum value `k` matching `Native::way_number(k)`.
+    struct EnumValid(ways: Native::Ways, o: Option<CEnumDecl>) {
+        matches_many: o.is_some() = Native::many_ways(ways),
+        arms_numbered: (ed: CEnumDecl) → o = Some(ed)
+            → ed.names.len() = ways.len()
+                ∧ (∀ k < ways.len(), ∃ name: List<u8>, enum_value(ed, k) = Some((name, k))),
+    }
+
+    // For every arm `k < ways.len()` of a multi-way export, the C99 enum constant value equals `k`,
+    // matching `Native::way_number(k)` placed in `rax` by the compiled routine.
+    theorem enum_value_matches_way_number(
+        ways: Native::Ways, ed: CEnumDecl,
+        ev: EnumValid(ways, Some(ed)),
+        k: ℕ,
+        lt: k < ways.len(),
+    ):
+        ∃ name: List<u8>,
+        ∃ val: ℕ,
+        enum_value(ed, k) = Some((name, val)) ∧ val = k ∧ Native::way_number(val) = Native::way_number(k)
+    {
+        let ⟨name, h⟩ := ev.arms_numbered(ed, Refl()).right(k, lt);
+        ⟨name, k, h, Refl(), Refl()⟩
+    }
+
+    theorem padded_pair_struct_valid(name: List<u8>, a, b: CScalar):
+        ReturnStructValid(CStructDecl::mk(name, padded_pair_fields(a, b)))
+    {
+        have lay := padded_pair_layout(a, b);
+        have second_idx: padded_pair_fields(a, b).len().pred() = (if Nat::le_bool(8, scalar_size(a)) { 1 } else { 2 }) :=
+            match h8: Nat::le_bool(8, scalar_size(a)) {
+                true => { rw(padded_pair_fields, pad_fields, h8); Refl() },
+                false => { rw(padded_pair_fields, pad_fields, h8); Refl() },
+            };
+        ReturnStructValid::mk(
+            lay.right.right.right.right.right.right.right.left,
+            lay.right.right.right.right.right.right.right.right,
+            lay.right.right.right.right.left,
+            lay.right.right.right.right.right.left,
+            lay.right.left,
+            { rw(second_idx); lay.right.right.left },
+        )
+    }
+
+    theorem buffer_result_struct_valid(name: List<u8>, w: CIntWidth):
+        ReturnStructValid(CStructDecl::mk(name, buffer_result_fields(w)))
+    {
+        have lay := buffer_result_layout(w);
+        ReturnStructValid::mk(
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); Refl() },
+            { rw(lay); Refl() },
+        )
+    }
+
+    theorem tagged_scalar_struct_valid(name: List<u8>, t: CScalar):
+        ReturnStructValid(CStructDecl::mk(name, tagged_scalar_fields(t)))
+    {
+        have lay := tagged_scalar_layout(t);
+        ReturnStructValid::mk(
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); Refl() },
+            { rw(lay); Refl() },
+        )
+    }
+
+    theorem tagged_union_struct_valid(
+        name: List<u8>, ms: List<CUnionField>,
+        non_empty: ¬(ms = []),
+        all_scalar: ∀ m ∈ ms, m.ty.is_scalar() = true,
+    ): ReturnStructValid(CStructDecl::mk(name, tagged_union_fields(ms))) {
+        have lay := tagged_union_layout(ms, non_empty, all_scalar);
+        ReturnStructValid::mk(
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); by omega },
+            { rw(lay); Refl() },
+            { rw(lay); Refl() },
+        )
+    }
+
+    theorem enum_valid_of_ways(
+        export_name: List<u8>, ctors: List<List<u8>>, ways: Native::Ways,
+        ways_ok: Native::Header::ways_match(export_name, ctors, ways) = true,
+    ): EnumValid(ways, Native::Header::build_enum_decl(export_name, ways, ctors)) {
+        have wm := Native::Header::ways_match_ctors(export_name, ctors, ways, ways_ok);
+        match ways {
+            [] => EnumValid::mk(Refl(), λ ed h => false_elim(Option::none_ne_some(h))),
+            [_] => EnumValid::mk(Refl(), λ ed h => false_elim(Option::none_ne_some(h))),
+            [w0, w1, ..ws] => EnumValid::mk(
+                Refl(),
+                λ ed h => {
+                    have ed_eq: CEnumDecl::mk(Native::Header::ctor_full_names(export_name, [w0, w1, ..ws], ctors)) = ed :=
+                        Option::some_inj(h);
+                    have len_eq: ed.names.len() = [w0, w1, ..ws].len() := {
+                        rw(-ed_eq, Native::Header::ctor_full_names, len_map);
+                        wm.left(Refl())
+                    };
+                    ⟨len_eq, λ k lt => enum_value_in_bounds(ed, k, { rw(len_eq); lt })⟩
+                },
+            ),
+        }
+    }
+
+    theorem enum_valid_of_entry(entry: Native::Header::ExportEntry, valid: Native::Header::EntryValid(entry)):
+        EnumValid(entry.export.f.ways, Native::Header::decl_of_entry(entry).enum_decl)
+    {
+        enum_valid_of_ways(entry.export.name, entry.doc.ctor_names, entry.export.f.ways, valid.ways_ok)
+    }
+
+    theorem return_matches_system_v_ways(
+        export_name: List<u8>, ctors: List<List<u8>>, ways: Native::Ways, args_n: ℕ,
+        ret_ok: Native::Header::c_returnable(ways) = true,
+        ways_ok: Native::Header::ways_match(export_name, ctors, ways) = true,
+    ):
+        let res := Native::Header::build_result_decl(export_name, ways, ctors);
+        classify_return(res.ret, res.struct_decl)
+        = ReturnLowering::regs(
+            Native::result_places(Native::system_v(args_n, ways), ways).take(
+                Native::results_from(ways) + Native::most_words(ways),
+            ),
+        )
+            ∧ OptReturnStructValid(res.struct_decl)
+    {
+        have wm := Native::Header::ways_match_ctors(export_name, ctors, ways, ways_ok);
+        match ways {
+            [] => ⟨Refl(), Triv⟩,
+            [w] => {
+                have parts := Bool::and_true_split(ret_ok);
+                have all_c := List::all_iff.mp(parts.left);
+                have le2: Native::Header::way_c_words(w) <= 2 :=
+                    le_of_leb(Native::Header::way_c_words(w), 2, parts.right);
+                match w {
+                    [] => ⟨Refl(), Triv⟩,
+                    [t] => {
+                        have tc: Native::Header::is_c_ty(t) = true := all_c(t, mem_head(t, []));
+                        match t {
+                            bit => ⟨Refl(), Triv⟩,
+                            word(_) => ⟨Refl(), Triv⟩,
+                            buffer(wd) => ⟨
+                                buffer_result_sysv_return(export_name ++ b"_result", Native::Header::c_int_width(wd)),
+                                buffer_result_struct_valid(export_name ++ b"_result", Native::Header::c_int_width(wd)),
+                            ⟩,
+                            thing(_) => false_elim(impossible_ft(tc)),
+                            owning(_) => false_elim(impossible_ft(tc)),
+                            lanes(_, _) => false_elim(impossible_ft(tc)),
+                        }
+                    },
+                    [a, b] => {
+                        have ac: Native::Header::is_c_ty(a) = true := all_c(a, mem_head(a, [b]));
+                        have bc: Native::Header::is_c_ty(b) = true := all_c(b, mem_cons(b, a, [b], mem_head(b, [])));
+                        have ap: 1 <= Native::Header::c_words(a) := c_ty_words_pos(a, ac);
+                        have bp: 1 <= Native::Header::c_words(b) := c_ty_words_pos(b, bc);
+                        have a_w1: Native::words_in(a) = 1 := by omega;
+                        have b_w1: Native::words_in(b) = 1 := by omega;
+                        have mw: Native::most_words([[a, b]]) = 2 := {
+                            rw(Native::most_words, Native::after_params, a_w1, b_w1);
+                            Refl()
+                        };
+                        have rhs_eq:
+                            Native::result_places(Native::system_v(args_n, [[a, b]]), [[a, b]]).take(
+                                Native::results_from([[a, b]]) + Native::most_words([[a, b]]),
+                            ) = [REG_RAX, REG_RDX]
+                            := {
+                                rw(Native::result_places, Native::system_v, Native::result_regs, Native::rax_too, mw);
+                                Refl()
+                            };
+                        rw(rhs_eq);
+                        ⟨
+                            padded_pair_sysv_return(
+                                export_name ++ b"_result",
+                                Native::Header::c_scalar_of_ty(a),
+                                Native::Header::c_scalar_of_ty(b),
+                            ),
+                                padded_pair_struct_valid(
+                                    export_name ++ b"_result",
+                                    Native::Header::c_scalar_of_ty(a),
+                                    Native::Header::c_scalar_of_ty(b),
+                                ),
+                        ⟩
+                    },
+                    [a, b, c, ..rest] => {
+                        have ac: Native::Header::is_c_ty(a) = true := all_c(a, mem_head(a, [b, c, ..rest]));
+                        have bc: Native::Header::is_c_ty(b) = true :=
+                            all_c(b, mem_cons(b, a, [b, c, ..rest], mem_head(b, [c, ..rest])));
+                        have cc: Native::Header::is_c_ty(c) = true :=
+                            all_c(c, mem_cons(c, a, [b, c, ..rest], mem_cons(c, b, [c, ..rest], mem_head(c, rest))));
+                        have ap := c_ty_words_pos(a, ac);
+                        have bp := c_ty_words_pos(b, bc);
+                        have cp := c_ty_words_pos(c, cc);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                }
+            },
+            [w0, w1, ..ws] => {
+                let many := [w0, w1, ..ws];
+                have all_arms: ∀ w ∈ many, w.all(Native::Header::is_c_ty) = true ∧ Native::Header::way_c_words(w) <= 1 :=
+                    λ w m => {
+                        have arm := List::all_iff.mp(ret_ok)(w, m);
+                        have p := Bool::and_true_split(arm);
+                        ⟨p.left, le_of_leb(Native::Header::way_c_words(w), 1, p.right)⟩
+                    };
+                match hd: Native::Header::distinct_way_tys(many) {
+                    [] => {
+                        have flat0: many.flatten() = [] := distinct_way_tys_nil_flatten(many, hd);
+                        have mw0: Native::most_words(many) = 0 :=
+                            most_words_eq_most_c_words(many).trans(flatten_nil_most_c_words(many, flat0));
+                        have rhs_eq:
+                            Native::result_places(Native::system_v(args_n, many), many).take(
+                                Native::results_from(many) + Native::most_words(many),
+                            ) = [REG_RAX]
+                            := { rw(mw0, Native::result_places, Native::system_v); Refl() };
+                        rw(rhs_eq);
+                        ⟨Refl(), Triv⟩
+                    },
+                    [t] => {
+                        have flat_ne: ¬(many.flatten() = []) := λ f0 => {
+                            rw(Native::Header::distinct_way_tys, f0) in hd;
+                            nil_ne_cons(t, [], hd)
+                        };
+                        have mw1: Native::most_words(many) = 1 :=
+                            most_words_eq_most_c_words(many).trans(flatten_nonempty_has_word(many, flat_ne, all_arms));
+                        have rhs_eq:
+                            Native::result_places(Native::system_v(args_n, many), many).take(
+                                Native::results_from(many) + Native::most_words(many),
+                            ) = [REG_RAX, REG_RDX]
+                            := {
+                                rw(mw1, Native::result_places, Native::system_v, Native::result_regs, Native::rax_too);
+                                Refl()
+                            };
+                        rw(rhs_eq);
+                        ⟨
+                            tagged_scalar_sysv_return(export_name ++ b"_result", Native::Header::c_scalar_of_ty(t)),
+                                tagged_scalar_struct_valid(export_name ++ b"_result", Native::Header::c_scalar_of_ty(t)),
+                        ⟩
+                    },
+                    [t0, t1, ..ts] => {
+                        have flat_ne: ¬(many.flatten() = []) := λ f0 => {
+                            rw(Native::Header::distinct_way_tys, f0) in hd;
+                            nil_ne_cons(t0, [t1, ..ts], hd)
+                        };
+                        have mw1: Native::most_words(many) = 1 :=
+                            most_words_eq_most_c_words(many).trans(flatten_nonempty_has_word(many, flat_ne, all_arms));
+                        have rhs_eq:
+                            Native::result_places(Native::system_v(args_n, many), many).take(
+                                Native::results_from(many) + Native::most_words(many),
+                            ) = [REG_RAX, REG_RDX]
+                            := {
+                                rw(mw1, Native::result_places, Native::system_v, Native::result_regs, Native::rax_too);
+                                Refl()
+                            };
+                        let ms := Native::Header::c_union_members(many, ctors, 0, []);
+                        have ms_ne: ¬(ms = []) :=
+                            c_union_members_non_empty(many, ctors, 0, [], wm.left(Refl()), flat_ne);
+                        have ms_sc: ∀ m ∈ ms, m.ty.is_scalar() = true :=
+                            c_union_members_all_scalar(many, ctors, 0, []);
+                        rw(rhs_eq);
+                        ⟨
+                            tagged_union_sysv_return(export_name ++ b"_result", ms, ms_ne, ms_sc),
+                                tagged_union_struct_valid(export_name ++ b"_result", ms, ms_ne, ms_sc),
+                        ⟩
+                    },
+                }
+            },
+        }
+    }
+
+    // Theorem 3: For every valid export, System V AMD64 return classification agrees with
+    // `Native::result_places(Native::plain_convention(f), f.ways).take(Native::results_count(f))`,
+    // every emitted result struct fits in `<= 16` bytes with field 0 at offset `0` (`rax`) and
+    // field 1 at exact byte offset `8` (`rdx`), and multi-way enums number arms `0, 1, ...`.
+    theorem return_matches_system_v(entry: Native::Header::ExportEntry, valid: Native::Header::EntryValid(entry)):
+        let f := entry.export.f;
+        let decl := Native::Header::decl_of_entry(entry);
+        classify_return(decl.fn_decl.ret, decl.struct_decl)
+        = ReturnLowering::regs(
+            Native::result_places(Native::plain_convention(f), f.ways).take(Native::results_count(f)),
+        )
+            ∧ OptReturnStructValid(decl.struct_decl)
+            ∧ EnumValid(f.ways, decl.enum_decl)
+    {
+        have body := return_matches_system_v_ways(
+            entry.export.name,
+            entry.doc.ctor_names,
+            entry.export.f.ways,
+            Native::args_count(entry.export.f),
+            valid.return_ok,
+            valid.ways_ok,
+        );
+        ⟨body.left, body.right, enum_valid_of_entry(entry, valid)⟩
+    }
+
+    // ## Theorem 4: Whole-header soundness
+
+    // End-to-end C99 + System V AMD64 ABI soundness certificate for one exported function.
+    struct ExportAbiSound(entry: Native::Header::ExportEntry) {
+        decl_bytes: Native::Header::emit_declaration(entry)
+            = Native::Header::emit_doc_comment(entry) ++ print_export_decl(Native::Header::decl_of_entry(entry)),
+        params_lower: ParamsLower(
+            entry.facts.wrote,
+            0,
+            entry.export.f.params,
+            Native::Header::decl_of_entry(entry).fn_decl.params,
+        ),
+        params_scalar: ∀ p ∈ Native::Header::decl_of_entry(entry).fn_decl.params, p.ty.is_scalar() = true,
+        params_count: Native::Header::decl_of_entry(entry).fn_decl.params.len() = Native::args_count(entry.export.f),
+        params_checked: lower_params_checked(Native::Header::decl_of_entry(entry).fn_decl.params)
+            = Some(Native::plain_convention(entry.export.f).args.take(Native::args_count(entry.export.f))),
+        params_places: lower_params(Native::Header::decl_of_entry(entry).fn_decl.params)
+            = Native::plain_convention(entry.export.f).args.take(Native::args_count(entry.export.f)),
+        return_places: classify_return(
+            Native::Header::decl_of_entry(entry).fn_decl.ret,
+            Native::Header::decl_of_entry(entry).struct_decl,
+        ) = ReturnLowering::regs(
+            Native::result_places(Native::plain_convention(entry.export.f), entry.export.f.ways)
+                .take(Native::results_count(entry.export.f)),
+        ),
+        return_struct: OptReturnStructValid(Native::Header::decl_of_entry(entry).struct_decl),
+        return_enum: EnumValid(entry.export.f.ways, Native::Header::decl_of_entry(entry).enum_decl),
+    }
+
+    // Whole-header ABI soundness: every export satisfies `ExportAbiSound` and all globally
+    // visible C identifiers (functions and enum constants) are pairwise distinct.
+    struct HeaderAbiSound(entries: List<Native::Header::ExportEntry>) {
+        each: ∀ entry ∈ entries, ExportAbiSound(entry),
+        distinct_names: List::Distinct(Native::Header::all_c_names(entries)),
+    }
+
+    theorem export_abi_sound(
+        entry: Native::Header::ExportEntry,
+        valid: Native::Header::EntryValid(entry),
+    ): ExportAbiSound(entry) {
+        have p := params_match_system_v(entry, valid);
+        have r := return_matches_system_v(entry, valid);
+        ExportAbiSound::mk(
+            print_decl_matches_header(entry),
+            p.left,
+            p.right.left,
+            p.right.right.left,
+            p.right.right.right.left,
+            p.right.right.right.right,
+            r.left,
+            r.right.left,
+            r.right.right,
+        )
+    }
+
+    theorem header_abi_sound(
+        entries: List<Native::Header::ExportEntry>,
+        valid: Native::Header::HeaderValid(entries),
+    ): HeaderAbiSound(entries) {
+        HeaderAbiSound::mk(λ entry m => export_abi_sound(entry, valid.each(entry, m)), valid.distinct_names)
+    }
+
+    theorem emit_header_abi_sound(
+        entries: List<Native::Header::ExportEntry>, bytes: List<u8>,
+        h: Native::Header::emit_header(entries) = Ok(bytes),
+    ): HeaderAbiSound(entries) {
+        header_abi_sound(entries, Native::Header::header_ok_valid(entries, bytes, h))
+    }
+
+    theorem emit_header_strict_abi_sound(
+        entries: List<Native::Header::ExportEntry>, bytes: List<u8>,
+        h: Native::Header::emit_header_strict(entries) = Ok(bytes),
+    ): HeaderAbiSound(entries) {
+        header_abi_sound(entries, Native::Header::strict_header_ok_valid(entries, bytes, h).left)
+    }
+
+    theorem contents_header_abi_sound(
+        all: Native::Contents, entries: List<Native::Header::ContentsEntry>, bytes: List<u8>,
+        h: Native::Header::emit_contents_header(all, entries) = Ok(bytes),
+    ): HeaderAbiSound(Native::Header::resolve_entries(all, entries)) {
+        header_abi_sound(
+            Native::Header::resolve_entries(all, entries),
+            Native::Header::contents_header_ok_valid(all, entries, bytes, h),
+        )
+    }
+
+    // ## Concrete end-to-end checks
+
+    theorem sample_add_abi_sound: HeaderAbiSound([Native::Header::sample_add]) {
+        emit_header_abi_sound([Native::Header::sample_add], _, Native::Header::sample_add_header)
+    }
+
+    theorem sample_copied_abi_sound: ExportAbiSound(Native::Header::sample_copied) {
+        export_abi_sound(
+            Native::Header::sample_copied,
+            Native::Header::validate_entry_ok(Native::Header::sample_copied, Refl()),
+        )
+    }
+}

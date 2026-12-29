@@ -104,7 +104,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
         areas: List<ℕ>, m: Memory,
     ): Wrote(own, f, may, A, who, next, areas, m, m) {
-        Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), λ _ _ => Refl()))
+        Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), λ _ _ => Refl(), earlier_self(m.world), λ _ h => h, λ h => h))
     }
 
     theorem ran_nothing(
@@ -130,7 +130,7 @@ namespace Native {
         h: OnlyMay(own, f, may, A, a, b),
         g: OnlyMay(own, f, may, A, b, c),
     ): OnlyMay(own, f, may, A, a, c) {
-        OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, far)), λ k no => KeptThing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)))
+        OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, λ grows came => far(grows, g.came(la, came)))), λ k no => KeptThing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)), earlier_then(a.world, b.world, c.world, h.earlier, g.earlier), λ la came => g.came(la, h.came(la, came)), λ clear => g.clear(h.clear(clear)))
     }
 
     theorem wrote_then(
@@ -502,21 +502,24 @@ namespace Native {
         ws: List<ℕ>,
         can: may(who(a)),
         others: ∀ j < next, within(j, ws) = false → Nat::eq_bool(who(a), who(j)) = false,
-        m: Memory, w: Width, p: Bits(64), k: ℕ, v: BitVec(bits(w)),
+        m: Memory,
+        clear: ClearAreas(own, A.at_, m.world),
+        w: Width, p: Bits(64), k: ℕ, v: BitVec(bits(w)),
         in_: element(w, p, k).Inside(A.at_(who(a))),
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(bytes_of(w), element(w, p, k).start, v)) {
         have out_: ((la: Linear) → (A.at_(who(a)).Has(la) → Empty) → m.bytes.write(bytes_of(w), element(w, p, k).start, v)(la) = m.bytes(la)) :=
             λ la out => Bytewise::write_out(m.bytes, bytes_of(w), element(w, p, k).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
         let m' := m.write(bytes_of(w), element(w, p, k).start, v);
         have kept: ((k: Lent) → KeptThing(A.at_, k, m, m')) :=
-            λ _ => KeptThing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => A.clear(grows).areas(who(a), la, bad, in_)), λ _ had => had);
-        Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ _ _ => Refl()))
+            λ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ grows la in_ => out_(la, λ bad => ClearGiven::not_readable(clear(grows), la, in_, A.reads(who(a)).fst(la, bad))), λ _ had => had);
+        Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ _ _ => Refl(), earlier_self(m.world), λ _ h => h, λ h => h))
     }
 
     theorem store_right(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
         now: Versions, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, r: At, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ,
         v: BitVec(bits(w)), s: Mach,
+        clear: ClearAreas(own, A.at_, s.mem.world),
         h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
         e: Range::mk(at_address(s, r), size_of(w).bytes()) = element(w, arg_value(s, b.ptr), k),
         new: low_part(w, arg_value(s, x)) = v,
@@ -533,7 +536,7 @@ namespace Native {
         let after: s.mem.write(size_of(w).bytes(), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, arg_value(s, b.ptr), k).start, v) :=
             map_eq(λ (m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ (r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)));
         ChosenRight::mk(
-            Ran::mk((Inl(eq_subst_l(λ (r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))),
+            Ran::mk((Inl(eq_subst_l(λ (r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, clear, w, _, k, v, here.lies.inside(k, below)))),
             λ at' g => {
                 let there := h(at', g);
                 let same_len := length_replace(xs, k, v);
@@ -592,6 +595,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
         now: Versions, ahead: Bool, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, i, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ,
         v: BitVec(bits(w)), s: Mach,
+        clear: ClearAreas(own, A.at_, s.mem.world),
         h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
         q: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BitVec::to_nat(arg_value(Mach::mk(at', s.mem), i)) = k,
         new: (at': ℕ → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), x)) = v,
@@ -613,10 +617,10 @@ namespace Native {
                 have kept: Below(n, s.at, t.at) := ran_def(A, who, next, n, o, s, ()).at_;
                 have e': Range::mk(at_address(t, at_word(n)), size_of(w).bytes()) = element(w, arg_value(t, b.ptr), k) :=
                     Eq::trans(map_eq(λ (a: Linear) => Range::mk(a, size_of(w).bytes()), _, _, word_address(f := f, r, n, s)), Eq::trans(e, map_eq(λ (p: Bits(64)) => element(w, p, k), _, _, arg_kept(b.ptr, n, ptr, s, t.at, _, kept))));
-                there_first_right(A, who, next, n, now, r, _, _, _, s, store_right(A, who, next, n + 1, now, ok, w, b, ws, at_word(n), x, xs, k, v, t, λ at' g => h(at', below_then(n, _, _, _, kept, below_less(n, n + 1, _, _, by omega, g))), e', new(t.at, kept), below, low, can, others, arg_later(b.ptr, n, ptr)))
+                there_first_right(A, who, next, n, now, r, _, _, _, s, store_right(A, who, next, n + 1, now, ok, w, b, ws, at_word(n), x, xs, k, v, t, clear, λ at' g => h(at', below_then(n, _, _, _, kept, below_less(n, n + 1, _, _, by omega, g))), e', new(t.at, kept), below, low, can, others, arg_later(b.ptr, n, ptr)))
             },
             false =>
-                store_right(A, who, next, n, now, ok, w, b, ws, place_in(w, b.ptr, i), x, xs, k, v, s, h, e, new(s.at, here), below, low, can, others, ptr),
+                store_right(A, who, next, n, now, ok, w, b, ws, place_in(w, b.ptr, i), x, xs, k, v, s, clear, h, e, new(s.at, here), below, low, can, others, ptr),
         }
     }
 

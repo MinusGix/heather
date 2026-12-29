@@ -11,6 +11,9 @@ impl Type {
             Self::Buffer(bits) => format!("Native::Ty::buffer(Native::Width::w{bits})"),
         }
     }
+
+    /// How many registers it takes.
+    pub fn words(self) -> usize { if matches!(self, Self::Buffer(_)) { 2 } else { 1 } }
 }
 
 /// What `heather run` passes for a value.
@@ -35,6 +38,8 @@ pub(crate) struct Param {
     pub(super) name: String,
     pub text: String,
     pub passed: Vec<Type>,
+    /// Whether this parameter was erased (`Passed::Nothing`, e.g. a proof) rather than passed (`Passed::These`).
+    pub(super) erased: bool,
     pub proofs: Proofs,
 }
 
@@ -95,8 +100,81 @@ pub(super) struct Answer {
     /// The words of stack that the functions that it calls and the tests need, if that is
     /// always the same.
     pub(super) below: Option<u64>,
-    /// The words of stack for itself.
-    pub(super) own: u64,
+    /// One bit per source parameter from `GuardCode.tested`, and one per passed parameter from `GuardCode.open`.
+    pub(super) tested: Vec<bool>,
+    pub(super) open: Vec<bool>,
+}
+
+const RESERVED: &str = "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false alignas alignof asm and or not xor bitand bitor catch class compl constexpr delete explicit export final friend mutable namespace new noexcept nullptr operator private protected public template this throw try typename using virtual main";
+
+pub(super) fn valid(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// Why a function can't have this name in C.
+pub(in crate::build) fn bad_name(name: &str) -> Option<&'static str> {
+    let taken = RESERVED.split_whitespace().any(|word| word == name) || name.starts_with('_') || name.ends_with("_t");
+    if !valid(name) { Some("C names have only letters, digits and `_`. Rename the function") }
+    else if taken { Some("C has another meaning for this name. Rename the function") } else { None }
+}
+
+/// A name that C allows, and that isn't among `taken` (used to label buffer/bit notes in CLI stdout).
+fn c_name(name: &str, i: usize, taken: &mut Vec<String>) -> String {
+    let plain = valid(name) && name != "_";
+    let mut out = if plain { name.to_owned() } else { format!("x{i}") };
+    while taken.contains(&out) || RESERVED.split_whitespace().any(|word| word == out) { out.push('_') }
+    taken.push(out.clone());
+    out
+}
+
+impl Compiled<'_> {
+    /// The names of the values that the routine takes, as a list in Heather.
+    pub(super) fn value_names(&self) -> String {
+        let all = self.params.iter().flat_map(|p| (0..p.passed.len()).map(move |i| if p.passed.len() == 1 { p.name.clone() } else { format!("{}.{}", p.name, i + 1) }));
+        format!("[{}]", all.map(|name| short_literal(&name)).collect::<Vec<_>>().join(", "))
+    }
+
+    pub(super) fn part(&self) -> String { format!("Native::part({}::native)", self.name) }
+
+    /// The function as other files can call it, once it is compiled.
+    pub(super) fn exported(&self) -> String {
+        let asks = if self.guard.is_some() { format!("Some({}::tests.name)", self.name) } else { "None".into() };
+        format!("Native::Export::mk(b\"{0}\", {0}::native.routine, {1}, {asks})", self.name, self.separate.map_or("None".into(), |k| format!("Some({k})")))
+    }
+
+    /// Preconditions tested at each call and assumptions about the caller, for CLI stdout.
+    /// Untested preconditions include the author-facing reason why no test was generated.
+    pub(super) fn report_notes(&self) -> [Vec<String>; 2] {
+        let mut taken = Vec::new();
+        let (mut buffers, mut changed, mut assumed) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, p) in self.params.iter().enumerate() {
+            for (j, t) in p.passed.iter().enumerate() {
+                let own = if p.passed.len() == 1 { p.name.clone() } else { format!("{}_{j}", p.name) };
+                let name = c_name(&own, i, &mut taken);
+                match t {
+                    Type::Bit => assumed.push(format!("{name} is 0 or 1")),
+                    Type::Word(_) => {}
+                    Type::Buffer(_) => {
+                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + FIRST_OWN));
+                        let length = c_name(&format!("{name}_length"), i, &mut taken);
+                        assumed.push(format!("{name} points to {length} items that can be read{}, or {length} is 0", if writes { " and written" } else { "" }));
+                        if writes { changed.push(name.clone()) }
+                        buffers.push(name);
+                    }
+                }
+            }
+        }
+        let mut tested: Vec<_> = self.params.iter().filter(|p| matches!(p.proofs, Proofs::Tested)).map(Param::claim).collect();
+        assumed.extend(self.params.iter().filter_map(|p| match &p.proofs {
+            Proofs::Assumed(why) => Some(format!("{} (not tested: {why})", p.claim())),
+            _ => None,
+        }));
+        for (i, name) in changed.iter().enumerate() {
+            let others: Vec<_> = buffers.iter().filter(|b| !changed[..=i].contains(b)).cloned().collect();
+            if !others.is_empty() { tested.push(format!("{name} has no byte in common with {}", others.join(" or "))) }
+        }
+        [tested, assumed]
+    }
 }
 
 /// What a build should do besides code: keep the proof, say what the optimizer did, and leave out the

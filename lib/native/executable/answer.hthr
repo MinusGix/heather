@@ -346,7 +346,6 @@ namespace Elf {
             h.tables_.few,
             Refl(),
             h.tables_.fixed,
-            λ grows => false_elim(no_memory_there(grows)),
         )
     }
 

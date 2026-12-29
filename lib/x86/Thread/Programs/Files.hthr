@@ -3,14 +3,19 @@
 // `Elf::read_program` says what a file puts in memory. If Linux gives a program of such a file what
 // `Linux::Begins` says, then it does what `Elf::Started` says of the file too. So there is one assumption
 // about the start of a program, whether its proof goes by views or by system calls. This file is ours.
+// docs/native/elf-design.md explains the ELF64 design and roadmap.
 import native::executable::format;
 import native::executable::started;
+import native::object::constants;
 import native::object::format;
 import native::object::linked;
 import native::object::write;
 import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
+import std::core::option;
+import std::data::bytes;
 import std::data::list::list;
+import std::data::list::window;
 import std::num;
 import x86::Base::Bits;
 import x86::Config::Config;
@@ -53,7 +58,7 @@ namespace Elf {
 
     theorem checked<B>(
         ok: Bool, next: Unit → Option<B>, x: B,
-        h: bind(check(ok), next) = Some(x),
+        h: Option::bind(Option::guard(ok), next) = Some(x),
     ): (ok = true) × (next(()) = Some(x)) {
         match ok {
             true => (Refl(), h),
@@ -63,7 +68,7 @@ namespace Elf {
 
     theorem bound<A, B>(
         o: Option<A>, next: A → Option<B>, x: B,
-        h: bind(o, next) = Some(x),
+        h: Option::bind(o, next) = Some(x),
     ): Sigma(λ (a: A) => (o = Some(a)) × (next(a) = Some(x))) {
         match o {
             Some(a) => (a, (Refl(), h)),
@@ -93,12 +98,9 @@ namespace Elf {
 
     theorem size_of(
         file: List<u8>, at_, size: ℕ, content: List<u8>,
-        h: slice(file, at_, size) = Some(content),
+        h: List::slice(file, at_, size) = Some(content),
     ): content.len() = size {
-        let ⟨fits, is⟩ := checked(_, _, content, h);
-        have enough: size <= file.drop(at_).len() :=
-            by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::facts::index_sub_is(file.len(), at_));
-        Eq::trans(map_eq(λ (t: List<u8>) => t.len(), _, _, some_is(_, _, is)), len_take(file.drop(at_), size, enough))
+        List::slice_len(file, at_, size, content, h)
     }
 
     theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room {
@@ -106,7 +108,7 @@ namespace Elf {
     }
 
     theorem segment_behind(
-        file: List<u8>, end: ℕ, row: Row(segment_widths), s: Segment,
+        file: List<u8>, end: ℕ, row: Bytes::Row(segment_widths), s: Segment,
         h: read_segment(file, end, row) = Some(s),
     ): Behind(end, s) {
         let (kind, flags, at_, address, other, size, room, align, rest) := row;
@@ -127,7 +129,7 @@ namespace Elf {
     }
 
     // The parts of the image come one after another, as the segments do.
-    theorem segments_behind(file: List<u8>, rows: List<Row(segment_widths)>):
+    theorem segments_behind(file: List<u8>, rows: List<Bytes::Row(segment_widths)>):
         ∀ end <= 2 ^ 47, (segments: List<Segment>) → read_segments(file, rows)(end) = Some(segments) → Parts::ordered(segments.map(Part::of), end)
     {
         match rows {
@@ -155,13 +157,14 @@ namespace Elf {
         let rows := bound(_, _, program, header.snd.snd);
         let rows := bound(_, _, program, rows.snd.snd);
         let segments := bound(_, _, program, rows.snd.snd);
+        let entry_ok := checked(_, _, program, segments.snd.snd);
         have ordered :=
             segments_behind(file, rows.fst, 0, le_of_leb(0, 2 ^ 47, Refl()), segments.fst, segments.snd.fst);
-        eq_subst_r(λ (program: Program) => Image::of(program).ordered(), some_is(_, _, segments.snd.snd), ordered)
+        eq_subst_r(λ (program: Program) => Image::of(program).ordered(), some_is(_, _, entry_ok.snd), ordered)
     }
 
     // Each segment ends more than a page before the upper half.
-    theorem segments_low(file: List<u8>, rows: List<Row(segment_widths)>):
+    theorem segments_low(file: List<u8>, rows: List<Bytes::Row(segment_widths)>):
         (end: ℕ)
             → (segments: List<Segment>)
             → read_segments(file, rows)(end) = Some(segments)
@@ -197,8 +200,9 @@ namespace Elf {
         let rows := bound(_, _, program, header.snd.snd);
         let rows := bound(_, _, program, rows.snd.snd);
         let segments := bound(_, _, program, rows.snd.snd);
+        let entry_ok := checked(_, _, program, segments.snd.snd);
         have low := segments_low(file, rows.fst, 0, segments.fst, segments.snd.fst);
-        eq_subst_r(λ (program: Program) => (s: Segment) → Mem(s, program.segments) → s.address + s.content.len() + 4096 <= 2 ^ 47, some_is(_, _, segments.snd.snd), low, s, one)
+        eq_subst_r(λ (program: Program) => (s: Segment) → Mem(s, program.segments) → s.address + s.content.len() + 4096 <= 2 ^ 47, some_is(_, _, entry_ok.snd), low, s, one)
     }
 
     theorem same_nth<A>(xs: List<A>, i: ℕ): xs.get_opt(i) = xs.get(i) {

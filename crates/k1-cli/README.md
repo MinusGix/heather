@@ -150,7 +150,7 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
 - `out.write(f"{name}: {n} lines\n")` writes a text with values in it: texts, errors and numbers of the type `u64`. It needs no memory for that, since the parts go out one after the other. The same for `errors`.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
-  [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
+  [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor; [ELF object files and executables](../../docs/native/elf-design.md) covers the ELF64 format and roadmap.
 - `args: List<Text>` has the arguments of the command line, without the name of the program. `match args { [word, name] => …, _ => … }` takes them apart. *Example:* `fn main(args: List<Text>, out: &mut impl Write) → Result<Unit, Error> { for a in args { out.write(f"{a}\n")?; } Ok(()) }`.
 - Not there yet: files to write to, and numbers in ℕ. A long loop with [a number in the source](../../issues/constant-in-main-is-computed-by-the-kernel.md) can be refused. A function that calls itself is refused, since no number says how much stack it needs.
 
@@ -192,7 +192,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
   With `import native::vectors;` in the file, plain loops can get the vector registers. The part "stays one by one" says which loop didn't, and why.
   `--report --json` prints that for every function, for a script. A name such as `v5` stands for a value of a loop. Gains are guesses, by a price for each operation. `--without RULE` compiles without a rule, so that one can measure it.
   The kernel runs the compiler for the proof, with at most 100 million steps for each function. `--report` names the functions that need more than 75 million, and `steps` in the JSON has the number for each. The report itself may take ten times as long. [More about it](../../docs/native/compiler-design.md#what-the-optimizer-says)
-- [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
+- [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading; [ELF object files and executables](../../docs/native/elf-design.md) covers the ELF64 formalization and roadmap.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
   another name there.

@@ -571,7 +571,7 @@ inductive Proceeds(own: Rights, Q: World → Views, Stopped: World → Sort): Wo
     goes(o: World, v: View, K: Views, gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Proceeds(own, Q, Stopped, o, w)): Proceeds(own, Q, Stopped, o, v),
     // It asks something of the thing `i`. If an answer is left, and the call is one that comes back, the thread
     // goes on behind it with this answer.
-    calls(o: World, v: View, i: About, asks: Linux::Asks(o.may(own), v), about: o.numbers.about(Linux::request(v)) = i, waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::request(v))), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v),
+    calls(o: World, v: View, i: About, asks: Linux::Asks(o.may(own), v), about: o.numbers.about(Linux::request(v)) = i, waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::request(v))), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → ((la: Linear) → Linux::gained_at(Linux::request(v), a.word, la) → ¬o.may(own).Owned(la)) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v),
 }
 
 namespace Proceeds {
@@ -589,7 +589,7 @@ namespace Proceeds {
         asks: Linux::Asks(own, v),
         about: o.numbers.about(Linux::request(v)) = i,
         waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::request(v))),
-        next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u)),
+        next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → ((la: Linear) → Linux::gained_at(Linux::request(v), a.word, la) → ¬o.may(own).Owned(la)) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
         Proceeds::calls(o, v, i, Linux::Asks::with_more(Rights::having_within(own, o.given), asks), about, waits, next)
     }

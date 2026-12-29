@@ -38,6 +38,8 @@ import self::chosen;
 import self::landed;
 import self::names;
 import self::renamed;
+import self::routine;
+import self::world_goes;
 
 namespace Native {
     // ## What a call does
@@ -58,7 +60,7 @@ namespace Native {
 
     // The arguments are in the words, `D` says what the routine returns for them, and `Q`
     // holds for every way that this can look in words and memory.
-    struct MayCall(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, D: native::code::Native::Does, it: Summary, c: Call, xs: ℕ → Bits(64), m: Memory, Q: (ℕ → Bits(64)) → Memory → Sort, vs: Vals(c.f.params), r: Left(c.f.ways)) {
+    struct MayCall(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, D: native::code::Native::Does, Stopped: World → Sort, it: Summary, c: Call, xs: ℕ → Bits(64), m: Memory, Q: (ℕ → Bits(64)) → Memory → Sort, vs: Vals(c.f.params), r: Left(c.f.ways)) {
         who: ℕ → ℕ,
         means: Means(few, c.names, c.next, who),
         first: few <= c.next,
@@ -67,6 +69,8 @@ namespace Native {
         does: D(c.f, vs, r),
         given: ParamsAt(under(A, who), c.f.params)(vs)(0)(c.areas)(Mach::mk(xs, m)),
         stocked: Stocked(A, m.bytes),
+        clear: ClearAreas(own, A.at_, m.world),
+        on_way: (o': World) → WorldOnTheWay(changing(it.wrote), c.f.ways, r, m.world)(o') → Stopped(o'),
         then: (ys: ℕ → Bits(64)) → (m': Memory) → (l: ℕ) → Returned(own, f, may, A, few, who, it, c, r, m, ys, m', l) → Q(ys)(m'),
     }
 
@@ -80,10 +84,11 @@ namespace Native {
         few: ℕ,
         D: native::code::Native::Does,
         sums: Routine → Summary,
+        Stopped: World → Sort,
     ) → Calls {
-        Calls::mk(home_of(A), λ c xs m Q => call_fits(few, may, sums, c) × ∃ vs: Vals(c.f.params), ∃ r: Left(c.f.ways), MayCall(own, f, may, A, few, D, sums(c.f), c, xs, m, Q, vs, r), λ c xs m P Q h g => match g.snd {
+        Calls::mk(home_of(A), λ c xs m Q => call_fits(few, may, sums, c) × ∃ vs: Vals(c.f.params), ∃ r: Left(c.f.ways), MayCall(own, f, may, A, few, D, Stopped, sums(c.f), c, xs, m, Q, vs, r), λ c xs m P Q h g => match g.snd {
             ⟨vs, r, go⟩ =>
-                (g.fst, ⟨vs, r, MayCall::mk(go.who, go.means, go.first, go.known, go.size, go.does, go.given, go.stocked, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩),
+                (g.fst, ⟨vs, r, MayCall::mk(go.who, go.means, go.first, go.known, go.size, go.does, go.given, go.stocked, go.clear, go.on_way, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩),
         })
     }
 
@@ -278,7 +283,7 @@ namespace Native {
     // looks at them is right.
     theorem back_right(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ,
-        D: native::code::Native::Does, sums: Routine → Summary, { outs: Ways }, c: WordCall,
+        D: native::code::Native::Does, sums: Routine → Summary, Stopped: World → Sort, { outs: Ways }, c: WordCall,
         first: few <= c.c.next,
         ls: Routes(outs, c.c.f.ways), ways: ℕ → Way,
         reach: (l: ℕ) → Reaches(few, c.c.names, c.c.next, c.d, ways(l)),
@@ -288,7 +293,7 @@ namespace Native {
         small_: Nat::le_bool(c.c.f.ways.len(), 2 ^ 32),
         ok: Good(take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways)),
     ):
-        Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, who, c.c.next, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).code, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u)
+        Leaves(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, who, c.c.next, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).code, take_routes(c.c.names, c.c.next, numbered(c.c.areas), c.c.f.ways)(ls, 0, sums(c.c.f).back, c.d, c.d + results_from(c.c.f.ways), c.d + results_count(c.c.f), ways).wrote, outs, route(outs, c.c.f.ways)(ls, r), ways, u)
     {
         let os := c.c.f.ways;
         let a := results_from(os);
@@ -298,7 +303,7 @@ namespace Native {
             at_label_moved(under(A, came.who_), Mach::mk(ys, m'), u, back.mem, a, c.d + a, os)(r, c.c.next, l, moved, came.results);
         routes_right(
             A,
-            calls_of(A, few, D, sums),
+            calls_of(A, few, D, sums, Stopped),
             few,
             who,
             c.c.next,

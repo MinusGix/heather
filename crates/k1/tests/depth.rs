@@ -12,8 +12,9 @@ fn binary_and_computed_successors() {
     }
     replay(&common::fold(255, false), Limits::default()).unwrap();
     replay(&common::fold(255, true), Limits::default()).unwrap();
+    replay(&common::fold(10_000, true), Limits::default()).unwrap();
     assert_eq!(
-        replay(&common::fold(10_000, true), Limits::default()).err(),
+        replay(&common::fold(300_000, true), Limits::default()).err(),
         Some(Error::Depth)
     );
 }

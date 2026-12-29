@@ -128,7 +128,7 @@ namespace Native {
     ) → Areas(own, g, changing(wrote)) {
         have no: ((i: ℕ) → changing(wrote)(i) = true → Empty) :=
             λ i on => impossible_ft(chain(flip(map_eq(λ (xs: List<ℕ>) => within(i, xs), _, _, none)), on));
-        Areas::mk(A.at_, λ i _ _ on => false_elim(no(i, on)), λ i => (A.reads(i).fst, λ a x y => A.reads(i).snd(a, inside(a, x), y)), λ i on => false_elim(no(i, on)), A.constants, A.few, A.full, A.fixed, λ grows => Clear::mk(A.clear(grows).areas, λ a x => A.clear(grows).frame(a, inside(a, x)), A.clear(grows).code))
+        Areas::mk(A.at_, λ i _ _ on => false_elim(no(i, on)), λ i => (A.reads(i).fst, λ a x y => A.reads(i).snd(a, inside(a, x), y)), λ i on => false_elim(no(i, on)), A.constants, A.few, A.full, A.fixed)
     }
 
     theorem all_same(P: ℕ → ℕ → Sort, h: (i: ℕ) → P(i)(i), us: List<Ty>): (xs: List<ℕ>) → AllCarried(P, us)(xs, xs) {
@@ -308,7 +308,7 @@ namespace Native {
         have seen: (∀ p < 15 + over, e.at(seen_inside(m, p)) = s.at(p)) :=
             seen_same(F, m, over, room1, few, s, bare(y.mem), λ i small => chain(pushed_slot(F, m, over, room1, few, x, flip(arr.sp), on, gbase, i, small), flip(entered_slot(F, regs, bare(x.mem), i, small))));
         have given': GivenInside(B, m, u, g.params, vs, e) :=
-            given_again(A, B, λ i => Refl(), n, m, v, u, f_.params, vs, entered(f, regs, bare(x.mem)), e, λ i small => chain(seen(_, nth_given(over, u.args, given_args)(i)), chain(map_eq(s.at, _, _, args(i, small).fst), seen_before(f, n, k, size, regs, x.mem, _, eq_subst_r(λ (q: ℕ) => q < 15 + k, args(i, small).fst, with_more_slots(_, over, k, nth_given(over, u.args, given_args)(i), few))))), agree, λ _ => KeptThing::mk(Refl(), λ _ grows a in_ => out_same(a, λ bad => A.clear(grows).frame(a, inside(a, bad), in_)), λ _ had => had), given);
+            given_again(A, B, λ i => Refl(), n, m, v, u, f_.params, vs, entered(f, regs, bare(x.mem)), e, λ i small => chain(seen(_, nth_given(over, u.args, given_args)(i)), chain(map_eq(s.at, _, _, args(i, small).fst), seen_before(f, n, k, size, regs, x.mem, _, eq_subst_r(λ (q: ℕ) => q < 15 + k, args(i, small).fst, with_more_slots(_, over, k, nth_given(over, u.args, given_args)(i), few))))), agree, λ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ in_ => false_elim(impossible_ft(in_)), λ _ had => had), given);
         call_on(f.sound, x, _, by_, gbase, arr.at_, there, goes, low, λ a in_ => f.writes(a, inside(a, pushed(a, in_))), Eventually::weaken(serves(j, Refl(), rest_room(m, below, F.under, room), B, HasConstants::mk(has.same_, has.home), on, s.at, y, arrived, given'), λ w found => match found {
             ⟨l, t, came⟩ => {
                 have back_: ((p: ℕ) → within(p, u.kept) → t.at(seen_inside(m, p)) = s.at(p)) := λ p in_ => {
@@ -601,9 +601,10 @@ namespace Native {
         Came(own, f, n, may, A, few, v, ways, told, r, entered(f, regs, bare(m)), to, w, l, Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world)))
     {
         let t' := Mach::mk(t.at, Memory::mk(after_memory(f, m, t.mem.bytes), t.mem.world));
+        let clear_t := h.mem.clear(ClearAreas::none(A.at_, Refl()));
         have areas: ((i: ℕ) → t'.mem.bytes.Agree(t.mem.bytes, A.at_(i))) :=
             λ i a in_ => memory_out(f, m, t.mem.bytes, a, λ bad => A.reads(i).snd(a, bad, in_));
-        Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, h.home.slots, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem.bytes, a, out))), h.home.kept, h.home.row, h.home.up), h.who_, h.told_, label_carried(under(A, h.who_), under(A, h.who_), first_words(all_inside(n, v.results), t), first_words(all_inside(n, v.results), t'), SameThings::of(Refl(), λ k => kept_under(A, h.who_, h.told_.means.own_(_, seven(_, h.told_.means.all)), later_out(A, m, k, t.mem))), 0, 0, ways)(r, few, few, l, λ j _ => Refl(), all_same(λ i j => Carried(under(A, h.who_)(i), t.mem.bytes, under(A, h.who_)(j), t'.mem.bytes), λ i w p xs x => lies_same(w, t.mem.bytes, t'.mem.bytes, under(A, h.who_)(i), p, xs, x, areas(h.who_(i))), nth_way(ways)(l))(own_areas(nth_way(ways)(l))(few)), h.results), h.way_, λ i small => chain(h.kept(i, small), same_(i, small)), OnlyMay::mk(λ a out far => memory_same(f, m, t.mem.bytes, a, λ away => chain(h.mem.bytes(a, out, far), same_mem(a, away))), λ k no => KeptThing::then(KeptThing::mk(Refl(), λ _ grows a in_ => same_mem(a, λ bad => A.clear(grows).frame(a, bad, in_)), λ _ had => had), KeptThing::then(h.mem.things(k, no), later_out(A, m, k, t.mem))), h.mem.others))
+        Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, h.home.slots, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem.bytes, a, out))), h.home.kept, h.home.row, h.home.up), h.who_, h.told_, label_carried(under(A, h.who_), under(A, h.who_), first_words(all_inside(n, v.results), t), first_words(all_inside(n, v.results), t'), SameThings::of(Refl(), λ k => kept_under(A, h.who_, h.told_.means.own_(_, seven(_, h.told_.means.all)), later_out(A, m, k, t.mem, clear_t))), 0, 0, ways)(r, few, few, l, λ j _ => Refl(), all_same(λ i j => Carried(under(A, h.who_)(i), t.mem.bytes, under(A, h.who_)(j), t'.mem.bytes), λ i w p xs x => lies_same(w, t.mem.bytes, t'.mem.bytes, under(A, h.who_)(i), p, xs, x, areas(h.who_(i))), nth_way(ways)(l))(own_areas(nth_way(ways)(l))(few)), h.results), h.way_, λ i small => chain(h.kept(i, small), same_(i, small)), OnlyMay::mk(λ a out far => memory_same(f, m, t.mem.bytes, a, λ away => chain(h.mem.bytes(a, out, far), same_mem(a, away))), λ k no => KeptThing::then(KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ in_ => false_elim(impossible_ft(in_)), λ _ had => had), KeptThing::then(h.mem.things(k, no), later_out(A, m, k, t.mem, clear_t))), h.mem.others, h.mem.earlier, h.mem.came, h.mem.clear))
     }
 
     // `base` is where callers of `f` go. The guard takes what `q` takes, and has room. Both
@@ -693,7 +694,7 @@ namespace Native {
                     λ i small => same_arg(fr, n, v.over, size, a, _, nth_given(v.over, v.args, given_)(i), keeps(_, within_last(_, v.kept, v.args, nth_within(v.args)(i, lt_of_lt_of_le(_, _, _, small, h.fits)))));
                 have agree: ((i: ℕ) → y.mem.Agree(x.mem, A.at_(i))) :=
                     λ i b in_ => asked_mem(fr, n, Succ(v.over), size, a, b, λ bad => A.reads(i).snd(b, bad, in_));
-                ⟨t, Ready::mk(arrived_after(fr, A, n, v.over, size, a, arr), given_again(A, A, λ i => Refl(), n, n, v, v, f.params, vs, entered(fr, regs, bare(x.mem)), entered(fr, t.at, bare(y.mem)), args, agree, λ _ => KeptThing::mk(Refl(), λ _ grows b in_ => asked_mem(fr, n, Succ(v.over), size, a, b, λ bad => A.clear(grows).frame(b, bad, in_)), λ _ had => had), given), λ i small => same_arg(fr, n, v.over, size, a, _, nth_given(v.over, v.kept, given_kept)(i), keeps(_, within_first(_, v.kept, v.args, nth_within(v.kept)(i, small)))), asked_mem(fr, n, Succ(v.over), size, a))⟩
+                ⟨t, Ready::mk(arrived_after(fr, A, n, v.over, size, a, arr), given_again(A, A, λ i => Refl(), n, n, v, v, f.params, vs, entered(fr, regs, bare(x.mem)), entered(fr, t.at, bare(y.mem)), args, agree, λ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ in_ => false_elim(impossible_ft(in_)), λ _ had => had), given), λ i small => same_arg(fr, n, v.over, size, a, _, nth_given(v.over, v.kept, given_kept)(i), keeps(_, within_first(_, v.kept, v.args, nth_within(v.kept)(i, small)))), asked_mem(fr, n, Succ(v.over), size, a))⟩
             },
         })
     }

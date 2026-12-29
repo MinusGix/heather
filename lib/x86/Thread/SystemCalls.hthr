@@ -579,12 +579,12 @@ namespace Proceeds {
         { i: About },
         about: o.numbers.about(r) = i,
         waits: o.thing(i).answers = [] → Stopped(o.ask(i, r)),
-        next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u)),
+        next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(r, a) → ((la: Linear) → Linux::gained_at(r, a.word, la) → ¬o.may(own).Owned(la)) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
         let About := λ (r: Linux::Request) => o.numbers.about(r) = i;
         let Waits := λ (r: Linux::Request) => o.thing(i).answers = [] → Stopped(o.ask(i, r));
         let Next :=
-            λ (r: Linux::Request) => asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(r, a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u));
+            λ (r: Linux::Request) => asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(r, a) → ((la: Linear) → Linux::gained_at(r, a.word, la) → ¬o.may(own).Owned(la)) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, r), Linux::behind(v, asks.known.call, a, u));
         J(λ (r: Linux::Request) _ => About(r) → Waits(r) → Next(r) → Proceeds(own, Q, Stopped, o, v), λ about waits next => Proceeds::asks(o, v, i, asks, about, waits, next), is)(about, waits, next)
     }
 
@@ -597,7 +597,7 @@ namespace Proceeds {
         waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::Request::write(file, t))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::write(file, t)), Linux::behind(v, Linux::Service::write, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(w.asks(), Linux::Request::write(file, t), Linux::Writing::is(w), about, waits, λ _ a rest is _ => next(a, rest, is))
+        call(w.asks(), Linux::Request::write(file, t), Linux::Writing::is(w), about, waits, λ _ a rest is _ _ => next(a, rest, is))
     }
 
     theorem reads(
@@ -609,7 +609,7 @@ namespace Proceeds {
         waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::Request::read(file, room))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::read(file, room)), Linux::behind(v, Linux::Service::read, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(r.asks(), Linux::Request::read(file, room), Linux::Reading::is(r), about, waits, λ _ a rest is _ => next(a, rest, is))
+        call(r.asks(), Linux::Request::read(file, room), Linux::Reading::is(r), about, waits, λ _ a rest is _ _ => next(a, rest, is))
     }
 
     // The last call. Nothing comes after it.
@@ -630,7 +630,7 @@ namespace Proceeds {
         waits: o.thing(About::disk).answers = [] → Stopped(o.ask(About::disk, Linux::Request::open(Linux::seen(name)))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::disk).answers = [a, ..rest] → o.numbers.Free(Linux::Request::open(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::disk, Linux::Request::open(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(h.asks(), Linux::Request::open(Linux::seen(name)), Linux::Opening::is(h), Refl(), waits, λ _ => next)
+        call(h.asks(), Linux::Request::open(Linux::seen(name)), Linux::Opening::is(h), Refl(), waits, λ _ a rest is free _ => next(a, rest, is, free))
     }
 
     theorem closes(
@@ -641,7 +641,7 @@ namespace Proceeds {
         waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::Request::close(file))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::Request::close(file)), Linux::behind(v, Linux::Service::close, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(h.asks(), Linux::Request::close(file), Linux::Closing::is(h), about, waits, λ _ a rest is _ => next(a, rest, is))
+        call(h.asks(), Linux::Request::close(file), Linux::Closing::is(h), about, waits, λ _ a rest is _ _ => next(a, rest, is))
     }
 
     theorem tells(
@@ -651,7 +651,7 @@ namespace Proceeds {
         waits: o.thing(About::clock).answers = [] → Stopped(o.ask(About::clock, Linux::Request::time(clock))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::clock).answers = [a, ..rest] → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::clock, Linux::Request::time(clock)), Linux::behind(v, Linux::Service::time, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(h.asks(), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ => next(a, rest, is))
+        call(h.asks(), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ _ => next(a, rest, is))
     }
 
     theorem probes(
@@ -660,8 +660,10 @@ namespace Proceeds {
         waits: o.thing(About::startup).answers = [] → Stopped(o.ask(About::startup, Linux::Request::probe_fd(file))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::startup).answers = [a, ..rest] → o.numbers.Free(Linux::Request::probe_fd(file), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::startup, Linux::Request::probe_fd(file)), Linux::behind(v, Linux::Service::getfd, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(h.asks(), Linux::Request::probe_fd(file), Linux::Probing::is(h), Refl(), waits, λ _ => next)
+        call(h.asks(), Linux::Request::probe_fd(file), Linux::Probing::is(h), Refl(), waits, λ _ a rest is free _ => next(a, rest, is, free))
     }
+
+    theorem reserve_about(n: Numbers, t: List<Byte>): n.about(Linux::Request::reserve_fd(t)) = About::startup { Refl() }
 
     theorem reserves(
         { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View },
@@ -670,6 +672,11 @@ namespace Proceeds {
         waits: o.thing(About::startup).answers = [] → Stopped(o.ask(About::startup, Linux::Request::reserve_fd(Linux::seen(name)))),
         next: (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::startup).answers = [a, ..rest] → o.numbers.Free(Linux::Request::reserve_fd(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::startup, Linux::Request::reserve_fd(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u)),
     ): Proceeds(own, Q, Stopped, o, v) {
-        call(h.asks(), Linux::Request::reserve_fd(Linux::seen(name)), Linux::Reserving::is(h), Refl(), waits, λ _ => next)
+        let r := Linux::Request::reserve_fd(Linux::seen(name));
+        let asks := h.asks();
+        have about: o.numbers.about(r) = About::startup := reserve_about(o.numbers, Linux::seen(name));
+        have cont: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(About::startup).answers = [a, ..rest] → o.numbers.Free(r, a) → ((la: Linear) → Linux::gained_at(r, a.word, la) → ¬o.may(own).Owned(la)) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(About::startup, r), Linux::behind(v, asks.known.call, a, u)) :=
+            λ _ a rest is free _ u => next(a, rest, is, free, u);
+        call(asks, r, Linux::Reserving::is(h), about, waits, cont)
     }
 }

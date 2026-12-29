@@ -70,6 +70,17 @@ namespace Within {
         }
     }
 
+    theorem unmapped({ own, all: Rights }, sub: Rights::Within(own, all), a: Linear, h: ¬all.Owned(a)): ¬own.Owned(a) {
+        λ o => h(owned(sub, a, o))
+    }
+
+    theorem unmapped_no_code(own: Rights, la: Linear, h: ¬own.Owned(la)): own.code(la) = None {
+        match e: own.code(la) {
+            None => Refl(),
+            Some(b) => false_elim(h(Inr((b, e)))),
+        }
+    }
+
     theorem each<A>(P, P': A → Sort, f: (x: A) → P(x) → P'(x), xs: List<A>, h: Each(P, xs)): Each(P', xs) {
         match xs {
             [] => (),

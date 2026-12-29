@@ -101,17 +101,34 @@ namespace Native {
         }
     }
 
+    theorem append_empty_left<A>(xs, ys: List<A>, h: xs ++ ys = []): xs = [] {
+        match xs generalizing (h) {
+            [] => Refl(),
+            [_, .._] => false_elim(nil_cons(h.symm)),
+        }
+    }
+
+    theorem earlier_empty(
+        o', p: World, i: About,
+        earlier: Earlier(o', p),
+        empty: p.thing(i).asked = [],
+    ): o'.thing(i).asked = [] {
+        let g := earlier(i);
+        append_empty_left(o'.thing(i).asked, g.witness, g.proof.symm.trans(empty))
+    }
+
     // A walk that never touches `About::disk` or `About::startup` runs identically from any
     // initial open/closed state of standard descriptors 0, 1, 2.
     theorem Walk::proceeds_from(
-        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o_std, o_init: World }, { v: View },
-        h: Walk(own, asks, Q, o_std, v),
+        { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { Q: World → Views }, { o_std, o_init: World },
+        { v: View },
+        h: Walk(own, asks, Stopped, Q, o_std, v),
         stand: Standing(o_std),
         alike: AlikeWorld(o_std, o_init),
-        no_disk: (p: World) → Exists<View>(Q(p)) → p.thing(About::disk).asked = [],
-        no_startup: (p: World) → Exists<View>(Q(p)) → p.thing(About::startup).asked = [],
+        no_disk: (o': World) → Stopped(o') → o'.thing(About::disk).asked = [],
+        no_startup: (o': World) → Stopped(o') → o'.thing(About::startup).asked = [],
     ):
-        Proceeds(own, λ o' w => ∃ p: World, AlikeWorld(p, o') × Q(p)(w), λ o' => ∃ p': World, AlikeWorld(p', o') × OnTheWay(Q)(p'), o_init, v)
+        Proceeds(own, λ o' w => ∃ p: World, AlikeWorld(p, o') × Q(p)(w), λ o' => ∃ p': World, AlikeWorld(p', o') × Stopped(p'), o_init, v)
     {
         match h generalizing (o_init, stand, alike) {
             there(o_std, v, holds) => Proceeds::ends(o_init, v, ⟨o_std, (alike, holds)⟩),
@@ -119,7 +136,7 @@ namespace Native {
                 have gets': Eventually(o_init.may(own), K, v) := { rw(World::may, -alike.given); gets };
                 Proceeds::goes(o_init, v, K, gets', λ w k => later(w, k, o_init, stand, alike))
             },
-            asks_for(o_std, v, i, _, call, _, about, stays, next) with (later) => {
+            asks_for(o_std, v, i, _, call, _, about, stays, waits, _) with (later) => {
                 let r := Linux::request(v);
                 have sub: Rights::Within(o_std.may(own), o_init.may(own)) := {
                     rw(World::may, -alike.given);
@@ -128,19 +145,22 @@ namespace Native {
                 let call' := Linux::Asks::with_more(sub, call);
                 have about_std: o_std.numbers.about(r) = i := about(stand);
                 have about_init: o_init.numbers.about(r) = i := alike.slots.about(r).symm.trans(about_std);
-                let end_witness := Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags)));
                 have nd: ¬(o_std.numbers.about(r) = About::disk) := λ is_d =>
-                    ask_not_empty_eq(o_std, end_witness.witness, i, About::disk, about_std.symm.trans(is_d), r, end_witness.proof.fst, no_disk(end_witness.witness, end_witness.proof.snd));
+                    ask_not_empty_eq(o_std, o_std.ask(i, r), i, About::disk, about_std.symm.trans(is_d), r, earlier_self(_), no_disk(_, waits));
                 have ns: ¬(o_std.numbers.about(r) = About::startup) := λ is_s =>
-                    ask_not_empty_eq(o_std, end_witness.witness, i, About::startup, about_std.symm.trans(is_s), r, end_witness.proof.fst, no_startup(end_witness.witness, end_witness.proof.snd));
+                    ask_not_empty_eq(o_std, o_std.ask(i, r), i, About::startup, about_std.symm.trans(is_s), r, earlier_self(_), no_startup(_, waits));
                 let alike_next := alike.ask(i, r);
-                Proceeds::calls(o_init, v, i, call', about_init, λ _ => ⟨o_std.ask(i, r), (alike_next, end_witness)⟩, λ _ a rest has _ u => {
+                Proceeds::calls(o_init, v, i, call', about_init, λ _ => ⟨o_std.ask(i, r), (alike_next, waits)⟩, λ _ a rest has _ fresh u => {
                     have has_std: o_std.thing(i).answers = [a, ..rest] := { rw(alike.things(i)); has };
                     have same := World::gives_one(o_std.thing(i), r, a, rest, has_std);
                     have still: Standing(o_std.ask(i, r)) :=
                         stays(stand, free_not_disk_startup(o_std.numbers, r, Thing::ask(o_std.thing(i), r).fst, nd, ns));
+                    have fresh_std: FreshReply(own, o_std, r, Thing::ask(o_std.thing(i), r).fst) := λ la g => {
+                        rw(World::may, alike.given);
+                        fresh(la, { rw(-same); g })
+                    };
                     rw(-same);
-                    later(u, o_init.ask(i, r), still, alike_next)
+                    later(fresh_std, u, o_init.ask(i, r), still, alike_next)
                 })
             },
         }
@@ -155,7 +175,7 @@ namespace Native {
         b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         o_std, o_init: World,
-        stand: Standing(o_std),
+        stand: Standing(o_std), empty: o_std.given = [],
         alike: AlikeWorld(o_std, o_init),
         Stopped: World → Sort,
         asked_only: (w1, w2: World) → ((i: About) → w1.thing(i) = w2.thing(i)) → Stopped(w1) → Stopped(w2),
@@ -223,7 +243,7 @@ namespace Native {
         let after := after(filled);
         let fits := fits(filled);
         let walk :=
-            serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, o_std, x, arrived, given);
+            serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, o_std, x, arrived, given, ClearAreas::none(A.at_, empty));
         Proceeds::runs(o_init, v, λ w => x = w, call_steps(h.stack.sound, λ w => x = w, v, la, by_, to, h.stub.at_, h.stub.call, h.stub.goes, h.stub.low, push, Refl()), λ w is_ => {
             rw(-is_);
             let Q :=
@@ -246,9 +266,14 @@ namespace Native {
                     },
                 },
             };
-            let run :=
-                Walk::proceeds_from(walk, stand, alike, λ p ex => no_disk(filled, p, ended(p, ex.witness, ex.proof).fst), λ p ex => no_startup(filled, p, ended(p, ex.witness, ex.proof).fst));
-            Proceeds::then(Proceeds::allow(λ o' g => asked_only(g.witness, o', g.proof.fst.things, fits.waits(g.witness, g.proof.snd.witness, g.proof.snd.proof.fst, ended(g.proof.snd.witness, g.proof.snd.proof.snd.witness, g.proof.snd.proof.snd.proof).fst)), run), λ o' w g => {
+            let run := Walk::proceeds_from(
+                walk,
+                stand,
+                alike,
+                λ o' g => earlier_empty(o', g.witness, About::disk, g.proof.fst, no_disk(filled, g.witness, way_world_ended(ks, status, may, after, o_std, g.witness, g.proof.snd))),
+                λ o' g => earlier_empty(o', g.witness, About::startup, g.proof.fst, no_startup(filled, g.witness, way_world_ended(ks, status, may, after, o_std, g.witness, g.proof.snd))),
+            );
+            Proceeds::then(Proceeds::allow(λ o' g => asked_only(g.witness, o', g.proof.fst.things, fits.waits(g.witness, g.proof.snd.witness, g.proof.snd.proof.fst, way_world_ended(ks, status, may, after, o_std, g.proof.snd.witness, g.proof.snd.proof.snd))), run), λ o' w g => {
                 let p := g.witness;
                 let ap := g.proof.fst;
                 let e := ended(p, w, g.proof.snd);

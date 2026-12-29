@@ -1,11 +1,9 @@
 // From a routine that comes back to a program that may wait for ever.
 //
-// `Walk` says that the thread gets there with the answers of a world, and it takes default
-// answers when a list is empty. A real run stops at such a call. There this file says what a
-// run may have asked: the first part of what it would have asked in all.
+// `Walk` says that the thread gets there with the answers of a world, and carries `Stopped` for
+// any system call where a real run may wait for an answer.
 //
 //   Earlier          one world has asked what the other one asked first
-//   Walk::ends       the end of a walk exists, and everything that was asked is still in it
 //   Walk::proceeds   the same walk for `Proceeds`, which waits at a call without an answer
 //
 // docs/native/compiler-design.md, section 10, "System calls", explains it.
@@ -18,6 +16,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Linux;
+import x86::Thread::More;
 import x86::Thread::Proceeds;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
@@ -45,25 +44,6 @@ namespace Native {
         λ j => ⟨World::mine(i, j, r), World::one_more(o, i, r, j)⟩
     }
 
-    // A world on the way to `Q`: some view is in `Q` when more was asked.
-    fn OnTheWay(Q: World → Views) → World → Sort { λ o => ∃ p: World, Earlier(o, p) × Exists<View>(Q(p)) }
-
-    theorem further_on(Q: World → Views, o, p: World, h: Earlier(o, p), g: OnTheWay(Q)(p)): OnTheWay(Q)(o) {
-        ⟨g.witness, (earlier_then(o, p, g.witness, h, g.proof.fst), g.proof.snd)⟩
-    }
-
-    theorem Walk::ends(
-        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
-        h: Walk(own, asks, Q, o, v),
-    ): OnTheWay(Q)(o) {
-        match h {
-            there(o, v, holds) => ⟨o, (earlier_self(o), ⟨v, holds⟩)⟩,
-            by_itself(o, v, K, some, _, _) with (later) => later(some.witness, some.proof),
-            asks_for(o, v, i, _, _, _, _, _, _) with (later) =>
-                further_on(Q, o, _, earlier_ask(o, i, Linux::request(v)), later(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))),
-        }
-    }
-
     // The first answer of a list is the one that the thing gives.
     theorem first_answer(
         t: Thing, r: Linux::Request, a: Linux::Reply, rest: List<Linux::Reply>,
@@ -77,19 +57,21 @@ namespace Native {
 
     // **A walk for a run that may wait.** The program begins with its three files.
     theorem Walk::proceeds(
-        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
-        h: Walk(own, asks, Q, o, v),
-    ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), OnTheWay(Q), o, v) {
+        { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { Q: World → Views }, { o: World }, { v: View },
+        h: Walk(own, asks, Stopped, Q, o, v),
+    ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), Stopped, o, v) {
         match h {
             there(o, v, holds) => λ stand => Proceeds::ends(o, v, (stand, holds)),
             by_itself(o, v, K, _, gets, _) with (later) =>
                 λ stand => Proceeds::goes(o, v, K, gets, λ w k => later(w, k, stand)),
-            asks_for(o, v, i, _, call, _, about, stays, next) with (later) => λ stand => Proceeds::calls(o, v, i, call, about(stand), λ _ => Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))), λ _ a rest has free u => {
+            asks_for(o, v, i, _, call, _, about, stays, waits, _) with (later) => λ stand => Proceeds::calls(o, v, i, call, about(stand), λ _ => waits, λ _ a rest has free fresh u => {
                 let r := Linux::request(v);
                 let same := first_answer(o.thing(i), r, a, rest, has);
                 have still: Standing(o.ask(i, r)) :=
                     stays(stand, eq_subst_l(λ (a: Linux::Reply) => o.numbers.Free(r, a), same, free));
-                J(λ (a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), OnTheWay(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
+                have fresh': FreshReply(own, o, r, Thing::ask(o.thing(i), r).fst) :=
+                    eq_subst_l(λ (a: Linux::Reply) => FreshReply(own, o, r, a), same, fresh);
+                J(λ (a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), Stopped, o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(fresh', u, still), same)
             }),
         }
     }

@@ -9,7 +9,7 @@ updated: 2026-12-24
 
 `heather build` writes an object file, and a program needs an outside linker, usually `cc main.c hello.o`. Minus, 2026-12-24: "we also want to move from requiring any outside linker too but that's separate things."
 
-**What is there.** `heather run` starts a static Linux program without one, and it has a theorem: [`Elf::Runs`](../lib/native/executable/runs.hthr). [Section 12 of the design](../docs/native/compiler-design.md) explains the parts:
+**What is there.** `heather run` starts a static Linux program without one, and it has a theorem: [`Elf::Runs`](../lib/native/executable/runs.hthr). [ELF object files and executables](../docs/native/elf-design.md) and [Section 12 of the design](../docs/native/compiler-design.md) explain the parts:
 the format for a file with segments, a writer that is proved against it, what is assumed about Linux when it starts a program (`Elf::Started`), and the start code. The claim covers the program from its first instruction to its first system call.
 
 **What there is since then.** `fn main(out: &mut Output) → u8` becomes a program: `heather build main.hthr` writes it and `heather run main.hthr` starts it, without `cc` or `ld`. The proof is about the whole file, from its first instruction to its exit status

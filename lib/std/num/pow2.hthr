@@ -1,0 +1,120 @@
+// Decidable power-of-two test on natural numbers, with symbolic characterization and
+// divisibility lemmas (for alignments, page sizes, and table capacities).
+import std::core;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace Nat {
+    // True iff `n` is a power of two (`1, 2, 4, 8, ...`).
+    fn is_pow2(n: ℕ) → Bool {
+        match n {
+            0 => false,
+            _ => Nat::eq_bool(n, 2 ^ n.width().pred()),
+        }
+    }
+
+    theorem pow_two_mono(a, b: ℕ, h: a <= b): 2 ^ a <= 2 ^ b {
+        match b generalizing (a, h) {
+            0 => {
+                have eq: a = 0 := by omega;
+                rw(eq);
+                le_refl(1)
+            },
+            k + 1 with (ih) => match le_decb(a, k) {
+                Inl(le_k) => {
+                    have step := ih(a, le_k);
+                    have pos := pow_two_pos(k);
+                    have dbl := pow_two_succ_add(k);
+                    by omega
+                },
+                Inr(gt_k) => {
+                    have eq: a = Succ(k) := by omega;
+                    rw(eq);
+                    le_refl(2 ^ Succ(k))
+                },
+            },
+        }
+    }
+
+    theorem pow_two_lt_mono(a, b: ℕ, h: a < b): 2 ^ a < 2 ^ b {
+        have m := pow_two_mono(Succ(a), b, h);
+        have dbl := pow_two_succ_add(a);
+        have pos := pow_two_pos(a);
+        by omega
+    }
+
+    theorem pow_two_le_cancel(a, b: ℕ, h: 2 ^ a <= 2 ^ b): a <= b {
+        match le_decb(a, b) {
+            Inl(ok) => ok,
+            Inr(gt) => {
+                have lt := pow_two_lt_mono(b, a, by omega);
+                by omega
+            },
+        }
+    }
+
+    theorem pow_two_lt_cancel(a, b: ℕ, h: 2 ^ a < 2 ^ b): a < b {
+        match le_decb(Succ(a), b) {
+            Inl(ok) => ok,
+            Inr(ge) => {
+                have m := pow_two_mono(b, a, by omega);
+                by omega
+            },
+        }
+    }
+
+    theorem width_pow_two(k: ℕ): (2 ^ k).width() = Succ(k) {
+        have lt := lt_pow_width(2 ^ k);
+        have lo := pow_two_lt_cancel(k, (2 ^ k).width(), lt);
+        have le := pow_width_le(2 ^ k, pow_two_pos(k));
+        have dbl := pow_two_succ_add(k);
+        have hi := pow_two_le_cancel((2 ^ k).width(), Succ(k), by omega);
+        by omega
+    }
+
+    theorem is_pow2_pos(n: ℕ, h: n.is_pow2() = true): 0 < n {
+        match n {
+            0 => false_elim(impossible_ft(h)),
+            _ + 1 => by omega,
+        }
+    }
+
+    theorem is_pow2_pow(k: ℕ): (2 ^ k).is_pow2() = true {
+        have pos := pow_two_pos(k);
+        have w := width_pow_two(k);
+        have eq_pow: Nat::eq_bool(2 ^ k, 2 ^ (2 ^ k).width().pred()) = true := { rw(w); same_self(2 ^ k) };
+        match p: 2 ^ k {
+            0 => {
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+            m + 1 => eq_pow,
+        }
+    }
+
+    theorem is_pow2_iff(n: ℕ): n.is_pow2() = true ↔ ∃ k: ℕ, n = 2 ^ k {
+        ⟨
+            λ h => match n {
+                0 => false_elim(impossible_ft(h)),
+                m + 1 => ⟨Succ(m).width().pred(), same_sound(Succ(m), 2 ^ Succ(m).width().pred(), h)⟩,
+            },
+            λ ⟨k, eq⟩ => { rw(eq); is_pow2_pow(k) },
+        ⟩
+    }
+
+    theorem is_pow2_one: (1: ℕ).is_pow2() = true { Refl() }
+
+    theorem is_pow2_double(n: ℕ, h: n.is_pow2() = true): (n + n).is_pow2() = true {
+        let ⟨k, eq⟩ := is_pow2_iff(n).mp(h);
+        is_pow2_iff(n + n).mpr(⟨Succ(k), { rw(eq); pow_two_succ_add(k).symm }⟩)
+    }
+
+    // Any smaller power of two divides any larger power of two.
+    theorem is_pow2_dvd(a, b: ℕ, ha: a.is_pow2() = true, hb: b.is_pow2() = true, le: a <= b): a ∣ b {
+        let ⟨ja, ea⟩ := is_pow2_iff(a).mp(ha);
+        let ⟨jb, eb⟩ := is_pow2_iff(b).mp(hb);
+        rw(ea, eb);
+        rw(ea, eb) in le;
+        pow_dvd_pow_of_le(2, ja, jb, by omega, pow_two_le_cancel(ja, jb, le))
+    }
+}

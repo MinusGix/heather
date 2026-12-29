@@ -6,6 +6,7 @@ import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::data::list::window;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;
@@ -46,20 +47,75 @@ namespace Elf {
 
     fn text_at(data: List<u8>) → ℕ { 0x1_0000_0000 + before_segments(2) + data.len() }
 
+    // ## Alignment of the object's `.text`
+
+    // Zero bytes after `n` to reach the next 64-byte boundary.
+    fn pad_to_64(n: ℕ) → ℕ {
+        match n % 64 {
+            0 => 0,
+            r + 1 => 64 - Succ(r),
+        }
+    }
+
+    theorem pad_to_64_aligned(n: ℕ): (n + pad_to_64(n)) % 64 = 0 {
+        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(1, 64, Refl()));
+        have eq: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
+        match r: n % 64 {
+            0 => {
+                have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
+                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(1, 64, Refl())).right
+            },
+            k + 1 => {
+                have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
+                have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
+                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(1, 64, Refl())).right
+            },
+        }
+    }
+
     // ## The program
 
     fn words_for(g: Native::Routine, vs: Native::Vals(g.params)) → List<Bits(64)> {
         argument_words(g.params)(vs, buffers_at, 0)
     }
 
-    fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> {
-        start_lines(words_for(g, vs), home, data_of(g, vs).len(), start)
+    // How many bytes the start stub takes (independent of where the callee starts).
+    fn stub_size(g: Native::Routine, vs: Native::Vals(g.params)) → ℕ {
+        Native::code_size(start_lines(words_for(g, vs), home, data_of(g, vs).len(), 0))
     }
 
-    // `code` has the function at `start`.
+    // Zero bytes inserted between the start stub and the object's `.text` so `.text` starts
+    // on a 64-byte boundary (honoring its declared `sh_addralign = 64`).
+    fn pad_for(g: Native::Routine, vs: Native::Vals(g.params)) → ℕ {
+        pad_to_64(text_at(data_of(g, vs)) + stub_size(g, vs))
+    }
+
+    fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> {
+        start_lines(words_for(g, vs), home, data_of(g, vs).len(), pad_for(g, vs) + start)
+    }
+
+    theorem start_lines_size(ws: List<Bits(64)>, home: Linear, size, a, b: ℕ):
+        Native::code_size(start_lines(ws, home, size, a)) = Native::code_size(start_lines(ws, home, size, b))
+    {
+        let first := ins_lines(give_words(ws));
+        let last := after_call(home, size);
+        Native::size_append(first, [Native::call_line(_)] ++ last).trans(Native::size_append(first, [Native::call_line(_)] ++ last).symm)
+    }
+
+    theorem lines_for_size(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)):
+        Native::code_size(lines_for(start, g, vs)) = stub_size(g, vs)
+    {
+        start_lines_size(words_for(g, vs), home, data_of(g, vs).len(), pad_for(g, vs) + start, 0)
+    }
+
+    fn lead_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> {
+        Native::bytes_of_lines(lines_for(start, g, vs)) ++ List::replicate(pad_for(g, vs), 0)
+    }
+
+    // `code` has the function at `start`, starting on a 64-byte boundary after `lead_for`.
     fn call_of(code: List<u8>, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
         let data := data_of(g, vs);
-        Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, Native::bytes_of_lines(lines_for(start, g, vs)) ++ code)])
+        Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, lead_for(start, g, vs) ++ code)])
     }
 
     // Everything is data and goes through registers, the processor can read the code, the buffers don't

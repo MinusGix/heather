@@ -46,6 +46,29 @@ fn Linux::gained(r: Linux::Request, answer: Bits(64)) → List<Range> {
     }
 }
 
+// Whether the byte at `la` is newly gained by this answer to this request.
+fn Linux::gained_at(r: Linux::Request, answer: Bits(64), la: Linear) → Bool {
+    match r {
+        memory(start, size) => beq(answer, start) && Linux::Fills::within(start, size, la),
+        _ => false,
+    }
+}
+
+theorem Linux::gained_any(r: Linux::Request, answer: Bits(64), la: Linear):
+    Linux::gained(r, answer).any(λ range => Linux::Fills::within(range.start, range.size, la)) = Linux::gained_at(r, answer, la)
+{
+    match r {
+        memory(start, size) => match beq(answer, start) {
+            true => match in_r: Linux::Fills::within(start, size, la) {
+                true => { rw(List::any, in_r); Refl() },
+                false => { rw(List::any, in_r); Refl() },
+            },
+            false => Refl(),
+        },
+        _ => Refl(),
+    }
+}
+
 namespace Rights {
     theorem or_left(a, b: Bool, h: a = true): (a || b) = true { rw(h); Refl() }
 

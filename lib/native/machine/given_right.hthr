@@ -5,7 +5,6 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ sub, div, mod };
 import std::data::bitvec::core;
 import std::data::list::list;
 import std::memory::space;
@@ -64,10 +63,14 @@ import self::finished;
 import self::called_back;
 import self::callee;
 import self::handed;
+import x86::Thread::Inside;
 import self::encoded;
 import self::target;
 import self::arrives;
 import self::x86;
+import self::later;
+import self::waits;
+import self::world_goes;
 
 namespace Native {
     // ## Some instructions and a SYSCALL
@@ -197,20 +200,22 @@ namespace Native {
 
     // The thread asks the thing `i`, and goes on with its next answer.
     theorem Walk::answers(
-        { own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, r: Linux::Request,
-        call: Linux::Service, i: About,
+        { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { Q: World → Views }, o: World, v: View,
+        r: Linux::Request, call: Linux::Service, i: About,
         h: Asking(own, v, r, call),
         may_: asks = true,
         about: Standing(o) → o.numbers.about(r) = i,
         stays: Standing(o) → o.numbers.Free(r, Thing::ask(o.thing(i), r).fst) → Standing(o.ask(i, r)),
-        next: (u: Spoilt) → Walk(own, asks, Q, o.ask(i, r), Linux::behind(v, call, Thing::ask(o.thing(i), r).fst, u)),
-    ): Walk(own, asks, Q, o, v) {
+        waits: Stopped(o.ask(i, r)),
+        next: (u: Spoilt) → FreshReply(own, o, r, Thing::ask(o.thing(i), r).fst) → Walk(own, asks, Stopped, Q, o.ask(i, r), Linux::behind(v, call, Thing::ask(o.thing(i), r).fst, u)),
+    ): Walk(own, asks, Stopped, Q, o, v) {
         have back := h.back;
         rw(-h.service) in back;
         rw(-h.is) in about;
         rw(-h.is) in stays;
+        rw(-h.is) in waits;
         rw(-h.is, -h.service) in next;
-        Walk::calls(o, v, i, may_, h.asks, back, about, stays, next)
+        Walk::calls(o, v, i, may_, h.asks, back, about, stays, waits, λ fresh u => next(u, fresh))
     }
 
     // ## In memory
@@ -463,7 +468,9 @@ namespace Native {
         stays: Standing(o) → o.numbers.Free(c.request()(vs), reply_of(c, vs, k, o)) → Standing(world_after(c, vs, k, o)),
         // Nothing else changes than what its callers were told, and the memory that wasn't there before.
         grows: k = Lent::memory → Grows(A.at_),
-        mem: (answer: Bits(64)) → (bytes: List<Byte>) → (a: Linear) → ((i: ℕ) → changing(c.summary().wrote)(i) = true → A.at_(i).Has(a) → False) → (k = Lent::memory → later_range.Has(a) → False) → mem_after(call, c, x, answer, bytes)(a) = x.mem(a),
+        gained_mem: (answer: Bits(64)) → (a: Linear) → Linux::gained_at(c.request()(vs), answer, a) → k = Lent::memory,
+        gained_nil: (k = Lent::memory → False) → Linux::gained(c.request()(vs), reply_of(c, vs, k, o).word) = [],
+        mem: (answer: Bits(64)) → (bytes: List<Byte>) → (a: Linear) → ((i: ℕ) → changing(c.summary().wrote)(i) = true → A.at_(i).Has(a) → False) → (Linux::gained_at(c.request()(vs), answer, a) → False) → mem_after(call, c, x, answer, bytes)(a) = x.mem(a),
         others: (j: Lent) → changing(c.summary().wrote)(j.area()) = false → Nat::eq_bool(k.area(), j.area()) = false,
         kept: ForEach(c.convention().kept.len(), λ j => untouched(c, nth_place(c.convention().kept)(j))),
         // It returns by its one way, with what `LinuxCall::answered` says.
@@ -556,6 +563,7 @@ namespace Native {
         kept: x.kept = f.kept,
         back: x.mem.word(64, 8, slot_at(f, 0)) = to,
         a: Linux::Reply, u: Spoilt,
+        fresh: FreshReply(own, o, c.request()(vs), a),
     ):
         Behind(own, f, Linux::behind(w, call, a, u), after_call_regs(x.gpr, c, a, u), mem_after(call, c, x, a.word, a.bytes), to, there.add(BitVec::of_nat(2)))
     {
@@ -565,7 +573,7 @@ namespace Native {
         have regs_: v.gpr = g := { rw(Linux::behind, after_call_regs, at_call.gpr); Refl() };
         have mem_: v.mem = m := { rw(Linux::behind, mem_after, at_call.gpr, at_call.mem); Refl() };
         have quiet: m.Agree(x.mem, Range::mk(slot_at(f, 0), 8)) :=
-            λ b in_ => now.mem(a.word, a.bytes, b, λ i can has => A.writes(i, can).snd(b, slot_inside(f, 0, own_, b, in_), has), λ is_ has => A.clear(now.grows(is_)).frame(b, slot_inside(f, 0, own_, b, in_), has));
+            λ b in_ => now.mem(a.word, a.bytes, b, λ i can has => A.writes(i, can).snd(b, slot_inside(f, 0, own_, b, in_), has), λ gained => Within::unmapped(Rights::having_within(own, o.given), b, fresh(b, gained))(Inl(Inr(f.writes(b, slot_inside(f, 0, own_, b, in_))))));
         have at_: v.rip = there.add(BitVec::of_nat(2)) := { rw(Linux::behind, at_call.rip); Refl() };
         have sp_: v.gpr.rsp = slot_at(f, 0) := { rw(regs_, after_call_regs, numbers_rsp(c, x.gpr), sp); Refl() };
         Behind::mk(at_, regs_, mem_, sp_, at_call.kept.trans(kept), {
@@ -579,6 +587,8 @@ namespace Native {
         own: Rights, f: Frame(own), c: LinuxCall, A: Areas(own, f, changing(c.summary().wrote)), vs: Vals(c.params()),
         x: View, o: World, call: Linux::Service, k: Lent,
         now: CallFacts(own, f, c, A, vs, x, o, call, k),
+        clear: ClearAreas(own, A.at_, o),
+        fresh: FreshReply(own, o, c.request()(vs), reply_of(c, vs, k, o)),
         to: Linear, regs: ℕ → Bits(64),
         reg: ∀ l < 15, reg_words(x.gpr)(l) = regs(l),
         v, z: View, u: Spoilt,
@@ -598,12 +608,67 @@ namespace Native {
             rw(inside_same(p, small));
             same_(p, h).trans(reg(p, small).trans(entered_reg(f, regs, Memory::mk(x.mem, o), p, small).symm))
         };
-        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no later => now.mem(a.word, a.bytes, b, no, λ is_ => later(now.grows(is_))), λ j no => KeptThing::mk(other_things(k, o, _, j, now.others(j, no)), λ is_ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => A.clear(grows).areas(i, b, bad, in_), λ mine _ => one_memory(k, j, mine, is_, now.others(j, no))), λ b had => CameLater::still(o, _, _, b, had)), unlent_things(k, o, _)))
+        Came::mk(
+            home,
+            now.who,
+            now.told,
+            now.results(t, Refl(), same_, Refl()),
+            λ many => impossible_ft(now.once.symm.trans(many)),
+            λ j below => kept(_, for_each(_, _, now.kept, j, below)),
+            OnlyMay::mk(
+                λ b no later => now.mem(a.word, a.bytes, b, no, λ gained => later(now.grows(now.gained_mem(a.word, b, gained)), CameLater::gained(o, k.about(), c.request()(vs), b, gained))),
+                λ j no => KeptThing::mk(
+                    other_things(k, o, _, j, now.others(j, no)),
+                    λ is_ => {
+                        rw(world_after, World::ask, now.gained_nil(λ mine => one_memory(k, j, mine, is_, now.others(j, no))));
+                        Refl()
+                    },
+                    λ is_ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => ClearGiven::not_readable(clear(grows), b, in_, A.reads(i).fst(b, bad)), λ gained => one_memory(k, j, now.gained_mem(a.word, b, gained), is_, now.others(j, no))),
+                    λ b had => CameLater::still(o, _, _, b, had),
+                ),
+                unlent_things(k, o, _),
+                earlier_ask(o, k.about(), c.request()(vs)),
+                λ b had => CameLater::still(o, k.about(), c.request()(vs), b, had),
+                λ cl grows => ClearGiven::ask(k.about(), c.request()(vs), cl(grows), fresh),
+            ),
+        )
     }
 
     theorem own_slots(c: LinuxCall): 0 < all_slots(0, c.convention()) {
         match c {
             _ => by omega,
+        }
+    }
+
+    theorem at_label_world(area: ℕ → Range, os: Ways):
+        (r: Left(os))
+            → (ways: ℕ → Way)
+            → (l: ℕ)
+            → (s: Mach)
+            → AtLabel(area, os)(r)(ways)(l)(s)
+            → LeftWorld(os)(r)(s.mem.world)
+    {
+        match os {
+            [] => λ r _ _ _ _ => false_elim(r),
+            [us, ..rest] with (ih) => λ r ways l s h => match l generalizing (h) {
+                0 => match r generalizing (h) {
+                    Inl(v) => params_at_world(area, us)(v, ways(0).base, own_areas(us)(ways(0).next), s, h),
+                    Inr(_) => match h {},
+                },
+                l + 1 => match r generalizing (h) {
+                    Inl(_) => match h {},
+                    Inr(r') => ih(r', λ j => ways(Succ(j)), l, s, h),
+                },
+            },
+        }
+    }
+
+    theorem not_first(c: LinuxCall, l: ℕ, h: untouched(c, l)): 0 < l {
+        match l {
+            0 => match c {
+                _ => impossible_ft(h),
+            },
+            l + 1 => zero_below(l),
         }
     }
 
@@ -621,7 +686,7 @@ namespace Native {
         regs: ℕ → Bits(64),
         w: View,
     ) → Sort(1) {
-        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, 0, changing(c.summary().wrote), A, few_of(c.params()), c.convention(), c.ways(), c.summary().back, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), w)
+        ComesTo(own, frame_shown(f), WorldOnTheWay(changing(c.summary().wrote), c.ways(), r, o), λ t w => ∃ l: ℕ, Came(own, f, 0, changing(c.summary().wrote), A, few_of(c.params()), c.convention(), c.ways(), c.summary().back, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), w)
     }
 
     // What the caller left at `x`, and where the thread is now: only flags have changed since.
@@ -643,24 +708,42 @@ namespace Native {
         c: LinuxCall, A: Areas(own, f, changing(c.summary().wrote)), vs: Vals(c.params()), x: View, o: World,
         call: Linux::Service, k: Lent,
         now: CallFacts(own, f, c, A, vs, x, o, call, k),
+        clear: ClearAreas(own, A.at_, o),
         to, la: Linear, regs: ℕ → Bits(64), x': View,
         h: Entered(own, f, x, x', to, la, regs),
         code: Parts(own, la, c),
     ): HomeWith(own, f, c, A, vs, c.answered()(vs), x, o, to, regs, x') {
         let there := past_lines(la, number_lines(c));
+        let a := reply_of(c, vs, k, o);
+        let p := world_after(c, vs, k, o);
+        let t0 :=
+            Mach::mk(λ l => way(Nat::eq_bool(0, l), a.word, reg_words(x.gpr)(l)), Memory::mk(mem_after(call, c, x, a.word, a.bytes), p));
+        have lw0: LeftWorld(c.ways())(c.answered()(vs))(p) :=
+            at_label_world(under(A, now.who), c.ways())(c.answered()(vs), _, 0, first_words(all_inside(0, c.convention().results), t0), now.results(
+                t0,
+                Refl(),
+                λ l u_ => map_eq(λ (b: Bool) => way(b, a.word, reg_words(x.gpr)(l)), _, _, chosen_not(0, l, λ eq_ => {
+                    have pos := not_first(c, l, u_);
+                    rw(-eq_) in pos;
+                    by omega
+                })),
+                Refl(),
+            ));
+        have waits: WorldOnTheWay(changing(c.summary().wrote), c.ways(), c.answered()(vs), o)(p) :=
+            ⟨p, (earlier_self(p), WorldCame::mk(lw0, WorldOnlyMay::mk(earlier_ask(o, k.about(), c.request()(vs)), λ j no => other_things(k, o, _, j, now.others(j, no)), unlent_things(k, o, _))))⟩;
         Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x', at_call_some(x', c, there), numbers_set(own, f.sound, x', la, c, h.at_, code.numbers), λ w at_call => {
             let at_call := AtCall::since(h.same, at_call);
             have asks: Asking(own, w, c.request()(vs), call) :=
                 now.asks(w, there, at_call, { rw(at_call.rip); code.call });
-            Walk::answers(o, w, c.request()(vs), call, k.about(), asks, may_, now.about, now.stays, λ u => {
+            Walk::answers(o, w, c.request()(vs), call, k.about(), asks, may_, now.about, now.stays, waits, λ u fresh => {
                 let v := Linux::behind(w, call, reply_of(c, vs, k, o), u);
                 let v' := going_up(v);
                 let b :=
-                    call_behind(own, f, c, A, vs, x, o, call, k, now, h.own_, to, there, w, at_call, h.sp, h.kept, h.back, reply_of(c, vs, k, o), u);
+                    call_behind(own, f, c, A, vs, x, o, call, k, now, h.own_, to, there, w, at_call, h.sp, h.kept, h.back, reply_of(c, vs, k, o), u, fresh);
                 Walk::on_its_own(world_after(c, vs, k, o), v, _, back_some(v', to), clear_and_back(f, h.own_, to, h.low, v, _, b.rip, code.ret, b.sp, b.back), λ z came => {
                     let home' :=
                         came_home(f, to, v', z, _, Memory::mk(mem_after(call, c, x, reply_of(c, vs, k, o).word, reply_of(c, vs, k, o).bytes), world_after(c, vs, k, o)), came, b.regs, b.mem, b.sp, b.kept, Refl());
-                    Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, to, regs, h.reg, v', z, u, home')⟩)⟩)
+                    Walk::there(world_after(c, vs, k, o), z, ⟨_, (Refl(), ⟨0, call_came(own, f, c, A, vs, x, o, call, k, now, clear, fresh, to, regs, h.reg, v', z, u, home')⟩)⟩)
                 })
             })
         })
@@ -681,14 +764,14 @@ namespace Native {
     ):
         Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::asks(c).routine(), vs, c.answered()(vs))
     {
-        λ f may_ slots enough A home to regs o x arr given => {
+        λ f may_ slots enough A home to regs o x arr given clear => {
             let la := after_bytes(base, start);
             have reg: (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) :=
                 λ l below => some_same(_, _, reg_words_right(x.gpr, l, below).symm.trans(arr.regs(l, below)));
             have own_: 0 < f.slots := { rw(slots); own_slots(c) };
             have at_: Entered(own, f, x, x, to, la, regs) :=
                 Entered::mk(OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), arr.at_, own_, arr.sp, arr.kept, arr.back, arr.to_low, reg);
-            call_goes_home(own, f, may_(Refl()), c, A, vs, x, o, call, k, facts(f, A, regs, o, x, reg, given), to, la, regs, x, at_, parts_there(own, offers, la, c, there))
+            call_goes_home(own, f, may_(Refl()), c, A, vs, x, o, call, k, facts(f, A, regs, o, x, reg, given), clear, to, la, regs, x, at_, parts_there(own, offers, la, c, there))
         }
     }
 
@@ -713,15 +796,6 @@ namespace Native {
         have all: ForEach(15, P) :=
             (λ no => match (by omega: False) {}, (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ())))))))))))))));
         for_each(15, P, all, l, small)(some)
-    }
-
-    theorem not_first(c: LinuxCall, l: ℕ, h: untouched(c, l)): 0 < l {
-        match l {
-            0 => match c {
-                _ => impossible_ft(h),
-            },
-            l + 1 => zero_below(l),
-        }
     }
 
     // The code behind the call: an error into rax, and back.
@@ -757,7 +831,7 @@ namespace Native {
                 rw(inside_same(p, small));
                 same_(p, not_first(c, p, h'), small).trans(h.reg(p, small).trans(entered_reg(f, regs, m, p, small).symm))
             };
-            Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home, now.who, now.told, now.results(t, at_(0, by omega), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(_, k, _), λ _ _ => Refl()))⟩)⟩)
+            Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home, now.who, now.told, now.results(t, at_(0, by omega), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(_, k, _), λ _ _ => Refl(), earlier_self(o), λ _ had => had, λ cl => cl))⟩)⟩)
         })
     }
 
@@ -847,7 +921,7 @@ namespace Native {
     ):
         Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::asks(c).routine(), vs, c.done()(vs))
     {
-        λ f may_ slots enough A home to regs o x arr given => {
+        λ f may_ slots enough A home to regs o x arr given clear => {
             let la := after_bytes(base, start);
             have reg: (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) :=
                 λ l below => some_same(_, _, reg_words_right(x.gpr, l, below).symm.trans(arr.regs(l, below)));
@@ -874,7 +948,7 @@ namespace Native {
                         have may: c.allowed()(vs) = true := { rw(no.decides, is_); Refl() };
                         have at_w: w.rip = behind := { rw(h.snd); Refl() };
                         rw(LinuxCall::done, may);
-                        call_goes_home(own, f, may_(Refl()), c, A, vs, x, o, call, k, facts(may, f, A, regs, o, x, reg, given), to, behind, regs, w, entered_(behind, at_w), parts.call)
+                        call_goes_home(own, f, may_(Refl()), c, A, vs, x, o, call, k, facts(may, f, A, regs, o, x, reg, given), clear, to, behind, regs, w, entered_(behind, at_w), parts.call)
                     },
                 }
             })
@@ -948,6 +1022,14 @@ namespace Native {
             about_sink(k, o, t),
             λ stand _ => Standing::same(Refl(), stand),
             λ is_ => match Sink::no_memory(k, is_) {},
+            λ _ _ bad => match k {
+                output => impossible_ft(bad),
+                errors => impossible_ft(bad),
+            },
+            λ _ => match k {
+                output => Refl(),
+                errors => Refl(),
+            },
             λ _ _ _ _ _ => Refl(),
             λ j no => neither(_, _, no).fst,
             (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))),
@@ -1056,6 +1138,8 @@ namespace Native {
             about_input(o, n),
             λ stand _ => Standing::same(Refl(), stand),
             λ is_ => match one_memory(Lent::input, Lent::memory, is_, Refl(), Refl()) {},
+            λ _ _ bad => impossible_ft(bad),
+            λ _ => Refl(),
             λ answer bytes a no _ => {
                 rw(laid(answer, bytes));
                 overlay_outside(x.mem, x.gpr.rsi, n, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, {
@@ -1128,6 +1212,8 @@ namespace Native {
             λ _ => Refl(),
             λ stand free => Standing::opens(_, _, stand, free),
             λ is_ => match one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl()) {},
+            λ _ _ bad => impossible_ft(bad),
+            λ _ => Refl(),
             λ _ _ _ _ _ => Refl(),
             λ j no => neither(_, _, no).fst,
             (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ())))))))))),
@@ -1237,6 +1323,8 @@ namespace Native {
             λ stand => stand.about(vs.snd.fst, large),
             λ stand _ => Standing::same(Refl(), stand),
             λ is_ => match one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl()) {},
+            λ _ _ bad => impossible_ft(bad),
+            λ _ => Refl(),
             λ answer bytes a no _ => {
                 rw(laid(answer, bytes));
                 overlay_outside(x.mem, part, most, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, {
@@ -1338,6 +1426,8 @@ namespace Native {
             λ stand => stand.about(vs.snd.fst, large),
             λ stand _ => Standing::closes(vs.snd.fst, large, _, stand),
             λ is_ => match one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl()) {},
+            λ _ _ bad => impossible_ft(bad),
+            λ _ => Refl(),
             λ _ _ _ _ _ => Refl(),
             λ j no => neither(_, _, no).fst,
             (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))),
@@ -1378,26 +1468,6 @@ namespace Native {
     }
 
     // ## More memory
-
-    theorem new_later({ old, n: ℕ }, room: old + n <= Space::most): 8 * old + 8 * n <= 8 * Space::most { by omega }
-
-    // What comes next is in the range where memory can come.
-    theorem next_inside(
-        s: Space, start, size: BitVec(64),
-        next: comes_next(s, start, size),
-        a: Linear,
-        h: Range::mk(start, size.to_nat()).Has(a),
-    ): later_range.Has(a) {
-        let first := both_true(_, _, next);
-        let more := both_true(_, _, first.snd);
-        let old := s.words.len();
-        let n := size.to_nat() / 8;
-        have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
-        have here: start = later_start.add(BitVec::of_nat(8 * old)) :=
-            place_behind(start, old, same_sound(_, _, first.fst), old_bytes(room, Offsets::small_space));
-        rw(same_sound(_, _, more.fst), here) in h;
-        Range::part(later_start, 8 * Space::most, 8 * old, 8 * n, new_later(room), a, h)
-    }
 
     // What the thread gained holds all of it.
     theorem gained_there(
@@ -1489,11 +1559,15 @@ namespace Native {
             λ _ => Refl(),
             λ stand _ => Standing::same(Refl(), stand),
             λ _ => lies.grows,
+            λ _ _ _ => Refl(),
+            λ no => false_elim(no(Refl())),
             λ answer bytes a _ no => {
                 rw(laid(answer, bytes));
-                match beq(answer, start) {
-                    true =>
-                        laid_outside(x.mem, start, size.to_nat(), bytes, a, λ in_ => no(Refl(), next_inside(s, start, size, next, a, in_))),
+                match eq_ans: beq(answer, start) {
+                    true => laid_outside(x.mem, start, size.to_nat(), bytes, a, λ in_ => no({
+                        rw(Linux::gained_at, LinuxCall::request, eq_ans);
+                        leb_true(_, _, in_)
+                    })),
                     false => Refl(),
                 }
             },

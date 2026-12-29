@@ -59,7 +59,10 @@ import self::place;
 import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
+import x86::Thread::Linux;
 import x86::Std::Nat;
+import self::later;
+import self::world_goes;
 
 namespace Native {
     // ## Where a routine begins
@@ -110,7 +113,7 @@ namespace Native {
         o_: World,
         x: View,
     ) → Sort(1) {
-        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, o.slots(g), changing(o.sums(g).wrote), A, few_of(g.params), o.conv(g), g.ways, o.sums(g).back, r, entered(f, regs, Memory::mk(x.mem, o_)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o_)), x)
+        ComesTo(own, frame_shown(f), WorldOnTheWay(changing(o.sums(g).wrote), g.ways, r, o_), λ t w => ∃ l: ℕ, Came(own, f, o.slots(g), changing(o.sums(g).wrote), A, few_of(g.params), o.conv(g), g.ways, o.sums(g).back, r, entered(f, regs, Memory::mk(x.mem, o_)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o_)), x)
     }
 
     // The program starts at `base`. A call of `g` at `at_` with these arguments comes back
@@ -124,7 +127,7 @@ namespace Native {
         vs: Vals(g.params),
         r: Left(g.ways),
     ) → Sort(1) {
-        (f: Frame(own)) → (may_: o.asks → f.asks) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (o_: World) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, Memory::mk(x.mem, o_))) → Comes(o, g, r, f, A, to, regs, o_, x)
+        (f: Frame(own)) → (may_: o.asks → f.asks) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing(o.sums(g).wrote))) → HasConstants(own, f, changing(o.sums(g).wrote), A, o.constants, base) → (to: Linear) → (regs: ℕ → Bits(64)) → (o_: World) → (x: View) → Arrived(own, f, o.slots(g), changing(o.sums(g).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, Memory::mk(x.mem, o_))) → ClearAreas(own, A.at_, o_) → Comes(o, g, r, f, A, to, regs, o_, x)
     }
 
     // ## The instruction
@@ -162,7 +165,7 @@ namespace Native {
 
     // What the thread does from the called routine on, it does from the call on.
     theorem call_arrives(
-        { own: Rights }, { asks: Bool }, { world: Mach → World }, { R: Mach → Views },
+        { own: Rights }, { asks: Bool }, { Stopped: World → Sort }, { world: Mach → World }, { R: Mach → Views },
         sound: Rights::Sound(own),
         s: Mach, v: View, la, by_, to: Linear,
         at_: v.rip = la,
@@ -170,10 +173,10 @@ namespace Native {
         goes: past_lines(la, [call_line(by_)]) + by_ = to,
         low: Low(to),
         room: own.Writes(Range::mk(v.down(), 8)),
-        h: Arrives(own, asks, world, R, s, v.called(past_lines(la, [call_line(by_)]), to)),
-    ): Arrives(own, asks, world, R, s, v) {
+        h: Arrives(own, asks, Stopped, world, R, s, v.called(past_lines(la, [call_line(by_)]), to)),
+    ): Arrives(own, asks, Stopped, world, R, s, v) {
         let x := v.called(past_lines(la, [call_line(by_)]), to);
-        Arrives::runs(s, v, ⟨x, Refl()⟩, call_steps(sound, λ w => x = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w e => J(λ (w: View) (_: x = w) => Arrives(own, asks, world, R, s, w), h, e))
+        Arrives::runs(s, v, ⟨x, Refl()⟩, call_steps(sound, λ w => x = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w e => J(λ (w: View) (_: x = w) => Arrives(own, asks, Stopped, world, R, s, w), h, e))
     }
 
     // ## Memory across the call
@@ -211,8 +214,9 @@ namespace Native {
     // The memory from Linux isn't in the stack, so it is as the callee left it.
     theorem later_out(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), m: Bytewise, k: Lent, now: Memory,
+        clear: ClearAreas(own, A.at_, now.world),
     ): KeptThing(A.at_, k, now, Memory::mk(after_memory(f, m, now.bytes), now.world)) {
-        KeptThing::mk(Refl(), λ _ grows a in_ => memory_out(f, m, now.bytes, a, λ bad => A.clear(grows).frame(a, bad, in_)), λ _ had => had)
+        KeptThing::mk(Refl(), λ _ => Refl(), λ _ grows a in_ => memory_out(f, m, now.bytes, a, λ bad => ClearGiven::not_frame(f, clear(grows), a, in_, bad)), λ _ had => had)
     }
 
     // A routine that may change nothing leaves every byte alone.
@@ -224,9 +228,10 @@ namespace Native {
     ): m'.bytes(a) = m.bytes(a) {
         have out: (i: ℕ) → may(i) → A.at_(i).Has(a) → Empty := λ i on _ => impossible_ft(Eq::trans(none(i), on));
         if grows: Grows(A.at_) {
-            match bool_dec(has_byte(later_range, a)) {
-                Inl(yes) => h.things(Lent::memory, none(_)).bytes(Refl(), grows, a, le_of_leb(_, _, yes)),
-                Inr(no) => h.bytes(a, out, λ _ bad => impossible_tf(Eq::trans(leb_true(_, _, bad), no))),
+            match bool_dec(m'.world.given.any(λ r => Linux::Fills::within(r.start, r.size, a))) {
+                Inl(yes) =>
+                    h.things(Lent::memory, none(_)).bytes(Refl(), grows, a, eq_subst_r(λ (gs: List<Range>) => gs.any(λ r => Linux::Fills::within(r.start, r.size, a)), h.things(Lent::memory, none(_)).given(Refl()), yes)),
+                Inr(no) => h.bytes(a, out, λ _ bad => impossible_tf(Eq::trans(bad, no))),
             }
         } else {
             h.bytes(a, out, λ yes _ => grows(yes))
@@ -246,7 +251,7 @@ namespace Native {
         a: Linear,
         out: frame_range(inner(f, n, k, room, few)).Has(a) → Empty,
         no: (i: ℕ) → within(i, wrote) → i < areas.len() → A.at_(who(nth_place(areas)(i))).Has(a) → Empty,
-        far: Grows(A.at_) → later_range.Has(a) → Empty,
+        far: Grows(A.at_) → CameLater(t.mem.world, a) → Empty,
     ): w.mem(a) = v.mem(a) {
         let j := inner(f, n, k, room, few);
         have two: t.mem.bytes(a) = v.called(back, to).mem(a) :=
@@ -560,9 +565,9 @@ namespace Native {
     // The results reach the caller.
     theorem results_return(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), few: ℕ,
-        D: native::code::Native::Does, sums: Routine → Summary, { xs: ℕ → Bits(64) }, { m0: Memory },
-        { R: (ℕ → Bits(64)) → Memory → Sort }, c: Call, { vs: Vals(c.f.params) }, r: Left(c.f.ways),
-        go: MayCall(own, f, may, A, few, D, sums(c.f), c, xs, m0, R, vs, r), v: Convention,
+        D: native::code::Native::Does, { Stopped: World → Sort }, sums: Routine → Summary, { xs: ℕ → Bits(64) },
+        { m0: Memory }, { R: (ℕ → Bits(64)) → Memory → Sort }, c: Call, { vs: Vals(c.f.params) }, r: Left(c.f.ways),
+        go: MayCall(own, f, may, A, few, D, Stopped, sums(c.f), c, xs, m0, R, vs, r), v: Convention,
         regs_: of_regs(v),
         j: Frame(own), inside: frame_range(j).Inside(frame_range(f)),
         fit: CallFits(may, c.names, c.next, go.who, numbered(c.areas), sums(c.f).wrote), s: Mach, e: Mach, to: Linear,
@@ -596,7 +601,7 @@ namespace Native {
             map_eq(area_at(under(A, who), numbered(c.areas)), _, _, own_six).trans(common_there(A, who, numbered(c.areas), _, fit));
         have back_things: SameThings(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), t.mem, m) := SameThings::of(map_eq(A.at_, _, _, six_).trans(there_six.symm), λ k => {
             let h := things(k);
-            KeptThing::mk(h.thing, λ is_ grows => h.bytes(is_, map_eq(λ (r: Range) => r.start, _, _, there_six.symm).trans(grows)), h.came)
+            KeptThing::mk(h.thing, h.given, λ is_ grows => h.bytes(is_, map_eq(λ (r: Range) => r.start, _, _, there_six.symm).trans(grows)), h.came)
         });
         Returned::mk(who_, λ i small => renamed_old(who, c.next, _, i, small), told.homes, told.known, means, λ many => map_eq(λ (b: Bool) => u.at(nth_place(way(b, [0, ..v.results], v.results))(0)), _, _, many).trans(regs(0, first_reg(v.over)).trans(came.way_(many))), label_carried(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), first_words(all_inside(n, v.results), t), Mach::mk(λ i => u.at(nth_place(result_places(v, ways))(i)), m), back_things, 0, results_from(ways), ways)(r, all, c.next, l, λ i _ => map_eq(u.at, _, _, places_shifted(many_ways(ways), v.results, i)).trans(regs(_, nth_given(v.over, v.results, result_places_)(i)).trans(Eq::trans(map_eq(t.at, _, _, nth_inside(n, v.results)(i)), map_eq(λ (i: ℕ) => t.at(nth_place(all_inside(n, v.results))(i)), _, _, zero_first(i))))), carried, came.results), mem)
     }
@@ -637,12 +642,14 @@ namespace Native {
     // calls do what they mean.
     theorem calls_run(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), mine: ℕ,
-        D: native::code::Native::Does, o: Layout, below: Routine → ℕ, base: Linear,
+        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, below: Routine → ℕ, base: Linear,
         home: HasConstants(own, f, may, A, o.constants, base),
         here: ℕ,
         ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, f.under, g, vs, r),
         may_: o.asks → f.asks,
-    ): InProgram(own, f, o.conv, calls_of(A, mine, D, o.sums), after_bytes(base, here), Site::mk(here, o.start)) {
+    ):
+        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start))
+    {
         InProgram::mk(
             λ c k s v Q can h at_ there low => {
                 let g := c.f;
@@ -686,35 +693,43 @@ namespace Native {
                             go.means.own_(_, seven(mine, go.means.all));
                         have pushed: ((k: Lent) → KeptThing(A.at_, k, s.mem, x_)) := λ _ => KeptThing::mk(
                             Refl(),
+                            λ _ => Refl(),
                             λ _ grows a in_ => {
-                                have out: frame_range(f).Has(a) → Empty := λ bad => A.clear(grows).frame(a, bad, in_);
+                                have out: frame_range(f).Has(a) → Empty :=
+                                    λ bad => ClearGiven::not_frame(f, go.clear(grows), a, in_, bad);
                                 chain(Bytewise::write_out(v.mem, 8, v.down(), back, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushes(a, eq_subst_r(λ (p: Linear) => Range::mk(p, 8).Has(a), down_, bad)))))), h.mem(a, out))
                             },
                             λ _ had => had,
                         );
                         let given :=
                             args_arrive(A, who, n, v_, d.regs, j, inside, c.areas, it.wrote, fit, g.params, go.size, vs, s, x_, push_out, six, λ k => kept_under(A, who, six, pushed(k)), xs, can.snd.proof.fst, seen_same(f, n, over, room, few, s, x_, still), go.given);
-                        call_arrives(f.sound, s, v, _, by_, to, at_, there, call_goes(base, here, k, o.start(g)), d.low, room8, Arrives::as_(_, _, _, Refl(), d.serves(j, may_, Refl(), rest_room(n, below(g), f.under, d.fits), B, HasConstants::mk(home.same_, home_same.trans(home.home)), back, s.at, s.mem.world, x, arrived, given), λ t w found => match found {
+                        let same_start :=
+                            map_eq(λ (r: Range) => r.start, _, _, common_there(A, who, areas, it.wrote, fit));
+                        let clear_B := ClearAreas::rename(A.at_, B.at_, same_start, go.clear);
+                        call_arrives(f.sound, s, v, _, by_, to, at_, there, call_goes(base, here, k, o.start(g)), d.low, room8, Arrives::allow(s, x, go.on_way, Arrives::as_(_, _, _, Refl(), d.serves(j, may_, Refl(), rest_room(n, below(g), f.under, d.fits), B, HasConstants::mk(home.same_, home_same.trans(home.home)), back, s.at, s.mem.world, x, arrived, given, clear_B), λ t w found => match found {
                             ⟨l, came⟩ => {
                                 let bytes := after_memory(f, s.mem.bytes, w.mem);
                                 let m := Memory::mk(bytes, t.mem.world);
                                 let e := entered(j, s.at, x_);
+                                let clear_after :=
+                                    ClearAreas::rename(B.at_, A.at_, same_start.symm, came.mem.clear(clear_B));
                                 let same_ :=
                                     left_alone(A, who, n, over, room, few, v, h.sp, back, to, areas, it.wrote, fit, w, s.mem.world, t, came.home, came.mem);
-                                have same_out: ((a: Linear) → ((i: ℕ) → within(i, it.wrote) → i < areas.len() → A.at_(who(nth_place(areas)(i))).Has(a) → Empty) → (Grows(A.at_) → later_range.Has(a) → Empty) → bytes(a) = s.mem.bytes(a)) :=
+                                have same_out: ((a: Linear) → ((i: ℕ) → within(i, it.wrote) → i < areas.len() → A.at_(who(nth_place(areas)(i))).Has(a) → Empty) → (Grows(A.at_) → CameLater(t.mem.world, a) → Empty) → bytes(a) = s.mem.bytes(a)) :=
                                     λ a no far => memory_same(f, s.mem.bytes, w.mem, a, λ away => same_(a, λ bad => away(inside(a, bad)), no, far).trans(h.mem(a, away)));
                                 // What happened to a thing in the routine happened to it from here to there.
                                 have through: ((q: Lent) → KeptThing(B.at_, q, x_, t.mem) → KeptThing(A.at_, q, s.mem, m)) := λ q in_there => KeptThing::then(pushed(q), KeptThing::mk(
                                     in_there.thing,
+                                    in_there.given,
                                     λ is_ grows a in_ => {
                                         have out: frame_range(f).Has(a) → Empty :=
-                                            λ bad => A.clear(grows).frame(a, bad, in_);
+                                            λ bad => ClearGiven::not_frame(f, go.clear(grows), a, in_, bad);
                                         chain(memory_out(f, s.mem.bytes, w.mem, a, out), chain(came.home.mem(a, λ bad => out(inside(a, bad))), in_there.bytes(is_, chain(map_eq(λ (r: Range) => r.start, _, _, common_there(A, who, areas, it.wrote, fit)), grows), a, in_)))
                                     },
                                     in_there.came,
                                 ));
                                 have wrote: Wrote(own, f, may, A, who, c.next, all_contacts(c.names, areas, it.wrote), s.mem, m) :=
-                                    Wrote::mk(λ q low_ out a in_ => same_out(a, λ i on small bad => A.apart(_, _, fit.others(i, q, on, small, low_, out), fit.writes(i, on, small), a, bad, in_), λ grows bad => A.clear(grows).areas(who(q), a, in_, bad)), λ q out => through(q, came.mem.things(q, thing_out(may, c.names, c.next, who, areas, it.wrote, fit, le_trans(_, _, _, go.means.all, go.first), q, go.means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(q), go.means.all)), out))), OnlyMay::mk(λ a out far => same_out(a, λ i on small bad => out(_, fit.writes(i, on, small), bad), far), λ q no => through(q, came.mem.things(q, thing_may(may, c.names, c.next, who, areas, it.wrote, fit, q, no))), came.mem.others));
+                                    Wrote::mk(λ q low_ out a in_ => same_out(a, λ i on small bad => A.apart(_, _, fit.others(i, q, on, small, low_, out), fit.writes(i, on, small), a, bad, in_), λ grows bad => ClearGiven::not_readable(clear_after(grows), a, bad, A.reads(who(q)).fst(a, in_))), λ q out => through(q, came.mem.things(q, thing_out(may, c.names, c.next, who, areas, it.wrote, fit, le_trans(_, _, _, go.means.all, go.first), q, go.means.own_(_, lt_of_lt_of_le(_, _, _, lent_area(q), go.means.all)), out))), OnlyMay::mk(λ a out far => same_out(a, λ i on small bad => out(_, fit.writes(i, on, small), bad), far), λ q no => through(q, came.mem.things(q, thing_may(may, c.names, c.next, who, areas, it.wrote, fit, q, no))), came.mem.others, came.mem.earlier, came.mem.came, λ cl => ClearAreas::rename(B.at_, A.at_, same_start.symm, came.mem.clear(ClearAreas::rename(A.at_, B.at_, same_start, cl)))));
                                 have in_areas: ((i: ℕ) → bytes.Agree(t.mem.bytes, A.at_(i))) := λ i a in_ => {
                                     have out: frame_range(f).Has(a) → Empty := λ bad => A.reads(i).snd(a, bad, in_);
                                     memory_out(f, s.mem.bytes, w.mem, a, out).trans(came.home.mem(a, λ bad => out(inside(a, bad))))
@@ -747,9 +762,10 @@ namespace Native {
                                     in_areas,
                                     λ _ => KeptThing::mk(
                                         Refl(),
+                                        λ _ => Refl(),
                                         λ _ grows a in_ => {
                                             have out: frame_range(f).Has(a) → Empty :=
-                                                λ bad => A.clear(grows).frame(a, bad, in_);
+                                                λ bad => ClearGiven::not_frame(f, clear_after(grows), a, in_, bad);
                                             chain(memory_out(f, s.mem.bytes, w.mem, a, out), came.home.mem(a, λ bad => out(inside(a, bad))))
                                         },
                                         λ _ had => had,
@@ -761,14 +777,14 @@ namespace Native {
                                 have slots: (∀ i < f.slots, w.mem.word(64, 8, slot_at(f, i)) = u.at(15 + i)) := λ i small => match bool_dec(Nat::le_bool(over, i)) {
                                     Inl(q) => {
                                         have later: over <= i := le_of_leb(_, _, q);
-                                        chain(Bytewise::same_word(w.mem, v.mem, 64, 8, slot_at(f, i), λ a in_ => same_(a, λ bad => slot_apart(f, n, over, room, few, i, small, later, a, in_, bad), λ k _ _ bad => A.reads(who(nth_place(areas)(k))).snd(a, slot_inside(f, i, small, a, in_), bad), λ grows bad => A.clear(grows).frame(a, slot_inside(f, i, small, a, in_), bad))), chain(h.slots(i, small), flip(resumed_later(f, over, s, t, w.mem, m, 15 + i, more_slots_(over, i, later), slot_not_wide(i, f.slots, f.under, small, f.small)))))
+                                        chain(Bytewise::same_word(w.mem, v.mem, 64, 8, slot_at(f, i), λ a in_ => same_(a, λ bad => slot_apart(f, n, over, room, few, i, small, later, a, in_, bad), λ k _ _ bad => A.reads(who(nth_place(areas)(k))).snd(a, slot_inside(f, i, small, a, in_), bad), λ grows bad => ClearGiven::not_frame(f, clear_after(grows), a, bad, slot_inside(f, i, small, a, in_)))), chain(h.slots(i, small), flip(resumed_later(f, over, s, t, w.mem, m, 15 + i, more_slots_(over, i, later), slot_not_wide(i, f.slots, f.under, small, f.small)))))
                                     },
                                     Inr(q) =>
                                         resumed_first(f, over, s, t, w.mem, m, i, lt_of_not_le(i, over, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), q))), slot_not_wide(i, f.slots, f.under, small, f.small)),
                                 };
                                 ⟨u, (Refl(), (q, (Holds::mk(λ p small => Eq::trans(came.home.regs(p, small), map_eq(λ (x: Bits(64)) => Some(x), _, _, resumed_reg(f, over, s, t, w.mem, m, p, small))), came.home.sp.trans(inner_top(f, n, over, room, few)), slots, λ a out => memory_out(f, s.mem.bytes, w.mem, a, out), came.home.kept, row_same(came.home.row, λ p big => resumed_wide(f, over, s, t, w.mem, m, p, big)), came.home.up), came.home.rip)))⟩
                             },
-                        }))
+                        })))
                     },
                 }
             },

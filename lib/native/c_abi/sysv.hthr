@@ -1,0 +1,681 @@
+// Formal System V AMD64 psABI (§3.2.3) calling-convention classification and lowering.
+// Models eightbyte classification (`NO_CLASS`, `INTEGER`, `MEMORY`), register/stack parameter
+// placement matching `Native::system_v`, struct return lowering (`rax`/`rdx` vs hidden `sret`),
+// and C99 (§6.7.2.2) implicit enum numbering.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::mem;
+import self::types;
+import self::layout;
+
+namespace Native::CAbi {
+    // ## System V AMD64 register and stack-slot identifiers (matching `Native::system_v`)
+
+    fn REG_RAX → ℕ { 0 }
+
+    fn REG_RCX → ℕ { 1 }
+
+    fn REG_RDX → ℕ { 2 }
+
+    fn REG_RSI → ℕ { 3 }
+
+    fn REG_RDI → ℕ { 4 }
+
+    fn REG_R8 → ℕ { 5 }
+
+    fn REG_R9 → ℕ { 6 }
+
+    fn FIRST_STACK_SLOT → ℕ { 15 }
+
+    // System V AMD64 integer parameter register sequence: `rdi, rsi, rdx, rcx, r8, r9`.
+    fn SYSV_ARG_REGS → List<ℕ> { [REG_RDI, REG_RSI, REG_RDX, REG_RCX, REG_R8, REG_R9] }
+
+    // System V AMD64 integer return register sequence: `rax, rdx`.
+    fn SYSV_RET_REGS → List<ℕ> { [REG_RAX, REG_RDX] }
+
+    // ## psABI §3.2.3 eightbyte classification
+
+    // Eightbyte classes relevant to integer/pointer/aggregate C99 ABI (no x87/SSE floats).
+    inductive SysVClass {
+        no_class,
+        integer,
+        memory,
+    }
+
+    // psABI §3.2.3 class merge rule for two fields overlapping the same eightbyte:
+    // `no_class` is the identity, `memory` dominates, and `integer + integer = integer`.
+    fn merge_class(a, b: SysVClass) → SysVClass {
+        match (a, b) {
+            (no_class, x) => x,
+            (x, no_class) => x,
+            (memory, _) => memory,
+            (_, memory) => memory,
+            (integer, integer) => integer,
+        }
+    }
+
+    theorem merge_class_comm(a, b: SysVClass): merge_class(a, b) = merge_class(b, a) {
+        match (a, b) {
+            (no_class, no_class) => Refl(),
+            (no_class, integer) => Refl(),
+            (no_class, memory) => Refl(),
+            (integer, no_class) => Refl(),
+            (integer, integer) => Refl(),
+            (integer, memory) => Refl(),
+            (memory, no_class) => Refl(),
+            (memory, integer) => Refl(),
+            (memory, memory) => Refl(),
+        }
+    }
+
+    theorem merge_class_assoc(a, b, c: SysVClass):
+        merge_class(merge_class(a, b), c) = merge_class(a, merge_class(b, c))
+    {
+        match a {
+            no_class => Refl(),
+            integer => match b {
+                no_class => Refl(),
+                integer => match c {
+                    no_class => Refl(),
+                    integer => Refl(),
+                    memory => Refl(),
+                },
+                memory => match c {
+                    no_class => Refl(),
+                    integer => Refl(),
+                    memory => Refl(),
+                },
+            },
+            memory => match b {
+                no_class => match c {
+                    no_class => Refl(),
+                    integer => Refl(),
+                    memory => Refl(),
+                },
+                integer => match c {
+                    no_class => Refl(),
+                    integer => Refl(),
+                    memory => Refl(),
+                },
+                memory => match c {
+                    no_class => Refl(),
+                    integer => Refl(),
+                    memory => Refl(),
+                },
+            },
+        }
+    }
+
+    // Outcome of System V AMD64 return-value lowering:
+    // - `regs(places)`: returned directly in `places` (`[]`, `[rax]`, or `[rax, rdx]`), no hidden `rdi` pointer.
+    // - `hidden_sret`: MEMORY class — caller allocates return buffer and passes hidden pointer in `rdi`.
+    inductive ReturnLowering {
+        regs(places: List<ℕ>),
+        hidden_sret,
+    }
+
+    fn union_ty_class(u: CUnionTy) → SysVClass {
+        match u {
+            scalar(_) => SysVClass::integer,
+            byte_array(len) => match len {
+                0 => SysVClass::no_class,
+                _ + 1 => SysVClass::integer,
+            },
+        }
+    }
+
+    fn union_members_class(ms: List<CUnionField>) → SysVClass {
+        match ms {
+            [] => SysVClass::no_class,
+            [m, ..rest] => merge_class(union_ty_class(m.ty), union_members_class(rest)),
+        }
+    }
+
+    fn field_class(t: CType) → SysVClass {
+        match t {
+            void => SysVClass::memory,
+            bool_ => SysVClass::integer,
+            uint(_) => SysVClass::integer,
+            ptr(_, _) => SysVClass::integer,
+            byte_array(len) => match len {
+                0 => SysVClass::no_class,
+                _ + 1 => SysVClass::integer,
+            },
+            struct_ref(_) => SysVClass::memory,
+            union_(ms) => union_members_class(ms),
+        }
+    }
+
+    // Walk a struct's fields in C99 layout order, merging each field's class into
+    // eightbyte 0 (`[0, 8)`) and/or eightbyte 1 (`[8, 16)`).
+    fn classify_struct_fields(fields: List<CField>, cur: ℕ, eb0, eb1: SysVClass) → SysVClass × SysVClass {
+        match fields {
+            [] => (eb0, eb1),
+            [f, ..rest] => {
+                let fa := ctype_align(f.ty);
+                let fs := ctype_size(f.ty);
+                let off := align_up(cur, fa);
+                let fc := field_class(f.ty);
+                let eb0' := match fs {
+                    0 => match fc {
+                        memory => SysVClass::memory,
+                        _ => eb0,
+                    },
+                    _ + 1 => if off < 8 { merge_class(eb0, fc) } else { eb0 },
+                };
+                let eb1' := match fs {
+                    0 => eb1,
+                    _ + 1 => if 8 < off + fs { merge_class(eb1, fc) } else { eb1 },
+                };
+                classify_struct_fields(rest, off + fs, eb0', eb1')
+            },
+        }
+    }
+
+    fn classify_struct_return(fields: List<CField>) → ReturnLowering {
+        let lay := struct_layout(fields);
+        if Nat::le_bool(lay.size, 16) {
+            match classify_struct_fields(fields, 0, SysVClass::no_class, SysVClass::no_class) {
+                (no_class, no_class) => ReturnLowering::regs([]),
+                (integer, no_class) => ReturnLowering::regs([REG_RAX]),
+                (integer, integer) => ReturnLowering::regs([REG_RAX, REG_RDX]),
+                _ => ReturnLowering::hidden_sret,
+            }
+        } else {
+            ReturnLowering::hidden_sret
+        }
+    }
+
+    // System V AMD64 psABI §3.2.3 return-value classification.
+    fn classify_return(ret: CType, decl: Option<CStructDecl>) → ReturnLowering {
+        match ret {
+            void => ReturnLowering::regs([]),
+            bool_ => ReturnLowering::regs([REG_RAX]),
+            uint(_) => ReturnLowering::regs([REG_RAX]),
+            ptr(_, _) => ReturnLowering::regs([REG_RAX]),
+            struct_ref(name) => match decl {
+                None => ReturnLowering::hidden_sret,
+                Some(sd) => if bytes_eq(sd.name, name) {
+                    classify_struct_return(sd.fields)
+                } else {
+                    ReturnLowering::hidden_sret
+                },
+            },
+            byte_array(_) => ReturnLowering::hidden_sret,
+            union_(_) => ReturnLowering::hidden_sret,
+        }
+    }
+
+    // ## System V AMD64 parameter lowering
+
+    // Place assigned to the `idx`-th INTEGER parameter: `rdi, rsi, rdx, rcx, r8, r9`, then stack slots `15, 16, ...`.
+    fn sysv_int_arg_place(idx: ℕ) → ℕ {
+        match idx {
+            0 => REG_RDI,
+            1 => REG_RSI,
+            2 => REG_RDX,
+            3 => REG_RCX,
+            4 => REG_R8,
+            5 => REG_R9,
+            k + 6 => FIRST_STACK_SLOT + k,
+        }
+    }
+
+    fn range_from(n, start: ℕ) → List<ℕ> {
+        match n {
+            0 => [],
+            k + 1 => [start, ..range_from(k, Succ(start))],
+        }
+    }
+
+    fn sysv_int_places_from(n, idx: ℕ) → List<ℕ> {
+        match n {
+            0 => [],
+            k + 1 => [sysv_int_arg_place(idx), ..sysv_int_places_from(k, idx + 1)],
+        }
+    }
+
+    fn lower_params_from(ps: List<CParam>, idx: ℕ) → List<ℕ> {
+        match ps {
+            [] => [],
+            [_, ..rest] => [sysv_int_arg_place(idx), ..lower_params_from(rest, idx + 1)],
+        }
+    }
+
+    // Lower a list of scalar/pointer C99 parameters to System V AMD64 places.
+    fn lower_params(ps: List<CParam>) → List<ℕ> { lower_params_from(ps, 0) }
+
+    // Checked parameter lowering: returns `Some(places)` iff every parameter is an INTEGER scalar/pointer.
+    fn lower_params_checked_from(ps: List<CParam>, idx: ℕ) → Option<List<ℕ>> {
+        match ps {
+            [] => Some([]),
+            [p, ..rest] => if p.ty.is_scalar() {
+                lower_params_checked_from(rest, idx + 1).map(λ more => [sysv_int_arg_place(idx), ..more])
+            } else {
+                None
+            },
+        }
+    }
+
+    fn lower_params_checked(ps: List<CParam>) → Option<List<ℕ>> { lower_params_checked_from(ps, 0) }
+
+    // ## C99 §6.7.2.2 implicit enum numbering
+
+    // ISO C99 §6.7.2.2: enumerators without explicit initializers take values `0, 1, 2, ...` in order.
+    fn enum_value(e: CEnumDecl, idx: ℕ) → Option<List<u8> × ℕ> { e.names.get(idx).map(λ name => (name, idx)) }
+
+    theorem enum_value_at(
+        e: CEnumDecl, idx: ℕ, name: List<u8>,
+        h: e.names.get(idx) = Some(name),
+    ): enum_value(e, idx) = Some((name, idx)) {
+        rw(enum_value, h);
+        Refl()
+    }
+
+    theorem enum_value_in_bounds(e: CEnumDecl, idx: ℕ, h: idx < e.names.len()):
+        ∃ name: List<u8>, enum_value(e, idx) = Some((name, idx))
+    {
+        let ⟨name, got⟩ := nth_present(e.names, idx, h);
+        ⟨name, enum_value_at(e, idx, name, got)⟩
+    }
+
+    // ## Parameter-lowering theorems
+
+    theorem range_from_len(n, start: ℕ): range_from(n, start).len() = n {
+        match n generalizing (start) {
+            0 => Refl(),
+            k + 1 with (ih) => next_eq(ih(Succ(start))),
+        }
+    }
+
+    theorem lower_params_from_eq(ps: List<CParam>, idx: ℕ):
+        lower_params_from(ps, idx) = sysv_int_places_from(ps.len(), idx)
+    {
+        match ps generalizing (idx) {
+            [] => Refl(),
+            [_, ..rest] with (ih) =>
+                cong_cons(
+                    sysv_int_arg_place(idx),
+                    sysv_int_arg_place(idx),
+                    lower_params_from(rest, idx + 1),
+                    sysv_int_places_from(rest.len(), idx + 1),
+                    Refl(),
+                    ih(idx + 1),
+                ),
+        }
+    }
+
+    theorem c_param_places_len_from(ps: List<CParam>, idx: ℕ): lower_params_from(ps, idx).len() = ps.len() {
+        match ps generalizing (idx) {
+            [] => Refl(),
+            [_, ..rest] with (ih) => next_eq(ih(idx + 1)),
+        }
+    }
+
+    theorem c_param_places_len(ps: List<CParam>): lower_params(ps).len() = ps.len() { c_param_places_len_from(ps, 0) }
+
+    theorem lower_params_checked_from_scalar(ps: List<CParam>, idx: ℕ):
+        (∀ p ∈ ps, p.ty.is_scalar() = true) → lower_params_checked_from(ps, idx) = Some(lower_params_from(ps, idx))
+    {
+        match ps generalizing (idx) {
+            [] => λ _ => Refl(),
+            [p, ..rest] with (ih) => λ all => {
+                have both := List::each_cons.mp(all);
+                have step := ih(idx + 1, both.right);
+                rw(lower_params_checked_from, both.left, step);
+                Refl()
+            },
+        }
+    }
+
+    theorem lower_params_checked_of_scalar(
+        ps: List<CParam>,
+        h: ∀ p ∈ ps, p.ty.is_scalar() = true,
+    ): lower_params_checked(ps) = Some(lower_params(ps)) {
+        lower_params_checked_from_scalar(ps, 0, h)
+    }
+
+    theorem sysv_int_places_stack(m, k: ℕ): sysv_int_places_from(m, k + 6) = range_from(m, FIRST_STACK_SLOT + k) {
+        match m generalizing (k) {
+            0 => Refl(),
+            j + 1 with (ih) => {
+                have place_eq: sysv_int_arg_place(k + 6) = FIRST_STACK_SLOT + k := {
+                    have k6: k + 6 = Succ(Succ(Succ(Succ(Succ(Succ(k)))))) := by omega;
+                    rw(k6);
+                    Refl()
+                };
+                have step_idx: (k + 6) + 1 = (k + 1) + 6 := by omega;
+                have step_slot: Succ(FIRST_STACK_SLOT + k) = FIRST_STACK_SLOT + (k + 1) := by omega;
+                have tail_eq: sysv_int_places_from(j, (k + 6) + 1) = range_from(j, Succ(FIRST_STACK_SLOT + k)) := {
+                    rw(step_idx, step_slot);
+                    ih(k + 1)
+                };
+                cong_cons(
+                    sysv_int_arg_place(k + 6),
+                    FIRST_STACK_SLOT + k,
+                    sysv_int_places_from(j, (k + 6) + 1),
+                    range_from(j, Succ(FIRST_STACK_SLOT + k)),
+                    place_eq,
+                    tail_eq,
+                )
+            },
+        }
+    }
+
+    theorem sysv_int_places_eq_prefix(n: ℕ):
+        sysv_int_places_from(n, 0) = (SYSV_ARG_REGS ++ range_from(n - 6, FIRST_STACK_SLOT)).take(n)
+    {
+        match n {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            3 => Refl(),
+            4 => Refl(),
+            5 => Refl(),
+            k + 6 => {
+                have sub_eq: (6 + k) - 6 = k := by omega;
+                have lhs_step: sysv_int_places_from(6 + k, 0)
+                    = [REG_RDI, REG_RSI, REG_RDX, REG_RCX, REG_R8, REG_R9, ..sysv_int_places_from(k, 6)] := Refl();
+                have stack_eq: sysv_int_places_from(k, 6) = range_from(k, FIRST_STACK_SLOT) :=
+                    sysv_int_places_stack(k, 0);
+                have take_eq: (SYSV_ARG_REGS ++ range_from(k, FIRST_STACK_SLOT)).take(6 + k)
+                    = SYSV_ARG_REGS ++ range_from(k, FIRST_STACK_SLOT) := {
+                        have len_eq: (SYSV_ARG_REGS ++ range_from(k, FIRST_STACK_SLOT)).len() = 6 + k := {
+                            have la := len_append(SYSV_ARG_REGS, range_from(k, FIRST_STACK_SLOT));
+                            have lr := range_from_len(k, FIRST_STACK_SLOT);
+                            by omega
+                        };
+                        rw(-len_eq);
+                        take_len(SYSV_ARG_REGS ++ range_from(k, FIRST_STACK_SLOT))
+                    };
+                rw(lhs_step, stack_eq, sub_eq, take_eq);
+                Refl()
+            },
+        }
+    }
+
+    // Lowering any `n` scalar/pointer C99 parameters yields the exact `n`-element prefix of
+    // `[rdi, rsi, rdx, rcx, r8, r9] ++ [15, 16, ...]`, matching `Native::system_v`.
+    theorem lower_params_eq_system_v_prefix(ps: List<CParam>):
+        lower_params(ps) = (SYSV_ARG_REGS ++ range_from(ps.len() - 6, FIRST_STACK_SLOT)).take(ps.len())
+    {
+        lower_params_from_eq(ps, 0).trans(sysv_int_places_eq_prefix(ps.len()))
+    }
+
+    // ## Struct return-classification theorems
+
+    theorem field_class_scalar(s: CScalar): field_class(s.to_ctype()) = SysVClass::integer {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem union_members_class_scalar(ms: List<CUnionField>):
+        ¬(ms = []) → (∀ m ∈ ms, m.ty.is_scalar() = true) → union_members_class(ms) = SysVClass::integer
+    {
+        match ms {
+            [] => λ ne _ => false_elim(ne(Refl())),
+            [m, ..rest] with (ih) => λ _ all => {
+                have both := List::each_cons.mp(all);
+                have mc: union_ty_class(m.ty) = SysVClass::integer := match m.ty {
+                    scalar(_) => Refl(),
+                    byte_array(_) => false_elim(impossible_ft(both.left)),
+                };
+                match rest {
+                    [] => { rw(union_members_class, mc); Refl() },
+                    [m2, ..rest2] => {
+                        have rc: union_members_class([m2, ..rest2]) = SysVClass::integer :=
+                            ih(λ eq => cons_ne_nil(m2, rest2, eq), both.right);
+                        have step: union_members_class([m, m2, ..rest2])
+                            = merge_class(union_ty_class(m.ty), union_members_class([m2, ..rest2])) := Refl();
+                        rw(step, mc, rc);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem classify_second_scalar(b: CScalar):
+        classify_struct_fields([CField::mk(b"second", b.to_ctype())], 8, SysVClass::integer, SysVClass::no_class)
+        = (SysVClass::integer, SysVClass::integer)
+    {
+        match b {
+            bool_ => Refl(),
+            uint(w) => match w {
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+                w64 => Refl(),
+            },
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    // Padded 2-scalar return structs ALWAYS classify as `[rax, rdx]` (never `hidden_sret`).
+    theorem padded_pair_sysv_return(name: List<u8>, a, b: CScalar):
+        classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, padded_pair_fields(a, b))))
+        = ReturnLowering::regs([REG_RAX, REG_RDX])
+    {
+        have lay := padded_pair_layout(a, b);
+        have le16: Nat::le_bool(struct_layout(padded_pair_fields(a, b)).size, 16) = true :=
+            leb_true(struct_layout(padded_pair_fields(a, b)).size, 16, lay.right.right.right.right.right.right.right.right);
+        have cls: classify_struct_fields(padded_pair_fields(a, b), 0, SysVClass::no_class, SysVClass::no_class)
+            = (SysVClass::integer, SysVClass::integer) := match a {
+                bool_ => classify_second_scalar(b),
+                uint(w) => match w {
+                    w8 => classify_second_scalar(b),
+                    w16 => classify_second_scalar(b),
+                    w32 => classify_second_scalar(b),
+                    w64 => classify_second_scalar(b),
+                },
+                ptr(_, _) => classify_second_scalar(b),
+            };
+        rw(classify_return, bytes_eq_refl, classify_struct_return, le16, cls);
+        Refl()
+    }
+
+    // Buffer-return structs `{ uintN_t *items; uint64_t length; }` ALWAYS classify as `[rax, rdx]`.
+    theorem buffer_result_sysv_return(name: List<u8>, w: CIntWidth):
+        classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, buffer_result_fields(w))))
+        = ReturnLowering::regs([REG_RAX, REG_RDX])
+    {
+        rw(classify_return, bytes_eq_refl);
+        Refl()
+    }
+
+    // Tagged single-scalar structs `{ uint64_t way; <t> value; }` ALWAYS classify as `[rax, rdx]`.
+    theorem tagged_scalar_sysv_return(name: List<u8>, t: CScalar):
+        classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, tagged_scalar_fields(t))))
+        = ReturnLowering::regs([REG_RAX, REG_RDX])
+    {
+        rw(classify_return, bytes_eq_refl);
+        match t {
+            bool_ => Refl(),
+            uint(w) => match w {
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+                w64 => Refl(),
+            },
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem classify_struct_return_of(
+        fields: List<CField>, lay: StructLayout, cls: SysVClass × SysVClass,
+        h_lay: struct_layout(fields) = lay,
+        h_cls: classify_struct_fields(fields, 0, SysVClass::no_class, SysVClass::no_class) = cls,
+    ):
+        classify_struct_return(fields)
+        = (if Nat::le_bool(lay.size, 16) {
+            match cls {
+                (no_class, no_class) => ReturnLowering::regs([]),
+                (integer, no_class) => ReturnLowering::regs([REG_RAX]),
+                (integer, integer) => ReturnLowering::regs([REG_RAX, REG_RDX]),
+                _ => ReturnLowering::hidden_sret,
+            }
+        } else {
+            ReturnLowering::hidden_sret
+        })
+    {
+        cong_args(
+            λ (l: StructLayout) (c: SysVClass × SysVClass) => if Nat::le_bool(l.size, 16) {
+                match c {
+                    (no_class, no_class) => ReturnLowering::regs([]),
+                    (integer, no_class) => ReturnLowering::regs([REG_RAX]),
+                    (integer, integer) => ReturnLowering::regs([REG_RAX, REG_RDX]),
+                    _ => ReturnLowering::hidden_sret,
+                }
+            } else {
+                ReturnLowering::hidden_sret
+            },
+            h_lay,
+            h_cls,
+        )
+    }
+
+    theorem classify_struct_fields_singleton(name: List<u8>, ty: CType, cur: ℕ, eb0, eb1: SysVClass):
+        let fa := ctype_align(ty);
+        let fs := ctype_size(ty);
+        let off := align_up(cur, fa);
+        let fc := field_class(ty);
+        classify_struct_fields([CField::mk(name, ty)], cur, eb0, eb1)
+        = (
+            match fs {
+                0 => match fc {
+                    memory => SysVClass::memory,
+                    _ => eb0,
+                },
+                _ + 1 => if off < 8 { merge_class(eb0, fc) } else { eb0 },
+            },
+            match fs {
+                0 => eb1,
+                _ + 1 => if 8 < off + fs { merge_class(eb1, fc) } else { eb1 },
+            },
+        )
+    {
+        Refl()
+    }
+
+    theorem classify_struct_fields_way(f: CField):
+        classify_struct_fields([CField::mk(b"way", CType::uint(CIntWidth::w64)), f], 0, SysVClass::no_class, SysVClass::no_class)
+        = classify_struct_fields([f], 8, SysVClass::integer, SysVClass::no_class)
+    {
+        Refl()
+    }
+
+    // Tagged multi-payload union structs `{ uint64_t way; union { <scalars...> } value; }`
+    // ALWAYS classify as `[rax, rdx]` (never `hidden_sret`).
+    theorem tagged_union_sysv_return(
+        name: List<u8>, ms: List<CUnionField>,
+        non_empty: ¬(ms = []),
+        all_scalar: ∀ m ∈ ms, m.ty.is_scalar() = true,
+    ):
+        classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, tagged_union_fields(ms))))
+        = ReturnLowering::regs([REG_RAX, REG_RDX])
+    {
+        have lay := tagged_union_layout(ms, non_empty, all_scalar);
+        have up := ctype_union_scalar_props(ms, non_empty, all_scalar);
+        have u_cls: union_members_class(ms) = SysVClass::integer :=
+            union_members_class_scalar(ms, non_empty, all_scalar);
+        have off8: align_up(8, ctype_align(CType::union_(ms))) = 8 :=
+            align_up_exact(8, ctype_align(CType::union_(ms)), by omega, up.right.right.right.right);
+        have sz_pos: 1 <= ctype_size(CType::union_(ms)) := up.left;
+        let sz := ctype_size(CType::union_(ms));
+        let fc_val := field_class(CType::union_(ms));
+        have step :=
+            classify_struct_fields_singleton(b"value", CType::union_(ms), 8, SysVClass::integer, SysVClass::no_class);
+        have fc: fc_val = SysVClass::integer := u_cls;
+        have eval_step:
+            (
+                match sz {
+                    0 => match fc_val {
+                        memory => SysVClass::memory,
+                        _ => SysVClass::integer,
+                    },
+                    _ + 1 =>
+                        if align_up(8, ctype_align(CType::union_(ms))) < 8 { merge_class(SysVClass::integer, fc_val) } else { SysVClass::integer },
+                },
+                match sz {
+                    0 => SysVClass::no_class,
+                    _ + 1 =>
+                        if 8 < align_up(8, ctype_align(CType::union_(ms))) + sz { merge_class(SysVClass::no_class, fc_val) } else { SysVClass::no_class },
+                },
+            ) = (
+                match sz {
+                    0 => SysVClass::integer,
+                    _ + 1 => SysVClass::integer,
+                },
+                match sz {
+                    0 => SysVClass::no_class,
+                    _ + 1 => if 8 < 8 + sz { SysVClass::integer } else { SysVClass::no_class },
+                },
+            ) := cong_args(
+                λ (o: ℕ) (c: SysVClass) => (
+                    match sz {
+                        0 => match c {
+                            memory => SysVClass::memory,
+                            _ => SysVClass::integer,
+                        },
+                        _ + 1 => if o < 8 { merge_class(SysVClass::integer, c) } else { SysVClass::integer },
+                    },
+                    match sz {
+                        0 => SysVClass::no_class,
+                        _ + 1 => if 8 < o + sz { merge_class(SysVClass::no_class, c) } else { SysVClass::no_class },
+                    },
+                ),
+                off8,
+                fc,
+            );
+        have tail:
+            (
+                match sz {
+                    0 => SysVClass::integer,
+                    _ + 1 => SysVClass::integer,
+                },
+                match sz {
+                    0 => SysVClass::no_class,
+                    _ + 1 => if 8 < 8 + sz { SysVClass::integer } else { SysVClass::no_class },
+                },
+            ) = (SysVClass::integer, SysVClass::integer)
+            := match sz_eq: sz {
+                0 => {
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+                k + 1 => {
+                    have gt8: 8 < 8 + Succ(k) := by omega;
+                    if h: 8 < 8 + Succ(k) {
+                        Refl()
+                    } else {
+                        false_elim(h(gt8))
+                    }
+                },
+            };
+        have cls_u: classify_struct_fields([CField::mk(b"value", CType::union_(ms))], 8, SysVClass::integer, SysVClass::no_class)
+            = (SysVClass::integer, SysVClass::integer) := step.trans(eval_step.trans(tail));
+        have cls_all: classify_struct_fields(tagged_union_fields(ms), 0, SysVClass::no_class, SysVClass::no_class)
+            = (SysVClass::integer, SysVClass::integer) :=
+            classify_struct_fields_way(CField::mk(b"value", CType::union_(ms))).trans(cls_u);
+        have sr: classify_struct_return(tagged_union_fields(ms)) = ReturnLowering::regs([REG_RAX, REG_RDX]) :=
+            classify_struct_return_of(tagged_union_fields(ms), StructLayout::mk([0, 8], 16, 8), (SysVClass::integer, SysVClass::integer), lay, cls_all);
+        have cr: classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, tagged_union_fields(ms))))
+            = (if bytes_eq(name, name) { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret }) := Refl();
+        cr.trans(
+            map_eq(
+                λ (b: Bool) => if b { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret },
+                _,
+                _,
+                bytes_eq_refl(name),
+            ).trans(sr),
+        )
+    }
+}

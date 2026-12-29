@@ -219,7 +219,7 @@ namespace Native {
         p: Bits(64), xs: List<BitVec(bits(w))>,
         long: xs.len() = n,
         now: Lies(w, m', the_part(w, start, n), p, xs),
-        same_: ∀ a: Linear, later_range.Has(a) → (the_part(w, start, n).Has(a) → Empty) → m'(a) = m(a),
+        same_: ∀ a: Linear, (the_part(w, start, n).Has(a) → Empty) → m'(a) = m(a),
     ): Lies(Width::w64, m', space_range(put_items(w, ws, start, xs)), later_start, put_items(w, ws, start, xs)) {
         let ys := put_items(w, ws, start, xs);
         have size: ys.len() = ws.len() := put_items_long(w, xs, ws, start);
@@ -230,7 +230,7 @@ namespace Native {
             have around: ¬(start <= i ∧ i < start + n) → m'.word(bits(w), bytes_of(w), element(w, later_start, i).start) = item_nth(w, ys, i) := λ out => {
                 have out_: ¬(start <= i ∧ i < start + xs.len()) :=
                     eq_subst_r(λ (k: ℕ) => ¬(start <= i ∧ i < start + k), long, out);
-                Eq::trans(Bytewise::same_word(m', m, bits(w), bytes_of(w), _, λ a in_ => same_(a, words_inside(few, a, item_in_memory(w, i, _, low, a, in_)), λ bad => out(run_has(w, start, n, i, ws.len(), there, few, low, a, in_, bad)))), Eq::trans(there_nth(w, h, i, low), outside_stays(w, xs)(ws, start, i, there_, out_).symm))
+                Eq::trans(Bytewise::same_word(m', m, bits(w), bytes_of(w), _, λ a in_ => same_(a, λ bad => out(run_has(w, start, n, i, ws.len(), there, few, low, a, in_, bad)))), Eq::trans(there_nth(w, h, i, low), outside_stays(w, xs)(ws, start, i, there_, out_).symm))
             };
             match lt_or_ge(i, start) {
                 Inl(lower) => around(λ both => Offsets::not_there(both, Inl(lower))),
