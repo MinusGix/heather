@@ -200,20 +200,26 @@ fn Option::guard(ok: Bool) → Option<Unit> {
 
 theorem Option::guard_true: Option::guard(true) = Some(Triv) { Refl() }
 
-theorem Option::bind_guard<A>(ok: Bool, next: Unit → Option<A>, h: ok = true):
-    Option::bind(Option::guard(ok), next) = next(Triv)
+theorem Option::bind_guard<A>(ok: Bool, next: Unit → Option<A>, h: ok == true):
+    Option::bind(Option::guard(ok), next) == next(Triv)
 {
-    J(λ (b: Bool, p: ok == b) => Option::bind(Option::guard(ok), next) = Option::bind(Option::guard(b), next), Refl(), h)
+    J(λ (b: Bool, p: ok == b) => Option::bind(Option::guard(ok), next) == Option::bind(Option::guard(b), next), Refl(), h)
+}
+
+theorem Option::bind_guard_of<A>(ok: Bool, next: Unit → Option<A>, a: A):
+    Option::bind(Option::guard(ok), next) == Some(a) → ok == true ∧ next(Triv) == Some(a)
+{
+    match ok {
+        true => λ h => And::mk(Refl(), h),
+        false => λ h => false_elim(Option::is_some_of_eq_some(None<A>, a, h)),
+    }
 }
 
 theorem Option::bind_guard_some<A>(
     ok: Bool, next: Unit → Option<A>, a: A,
-    h: Option::bind(Option::guard(ok), next) = Some(a),
-): ok = true ∧ next(Triv) = Some(a) {
-    match ok {
-        true => And::mk(Refl(), h),
-        false => false_elim(Option::is_some_of_eq_some(None<A>, a, h)),
-    }
+    h: Option::bind(Option::guard(ok), next) == Some(a),
+): ok == true ∧ next(Triv) == Some(a) {
+    Option::bind_guard_of(ok, next, a, h)
 }
 
 inst fn bind_option() → Bind(λ A => Option<A>) { Bind::mk(λ A B o f => Option::bind(o, f)) }

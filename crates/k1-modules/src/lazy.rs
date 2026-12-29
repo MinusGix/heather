@@ -1313,7 +1313,7 @@ mod tests {
             assert_eq!(elab.constructors_of(&ty_of("mutual_b")), strs(&["os"]));
             let dep_ty = ty_of("dependent");
             let Node::Pi(dom, body) = &*dep_ty else { panic!("expected Pi") };
-            assert_eq!(elab.constructors_of_in(&[dom.clone()], body), strs(&["Red", "Blue"]));
+            assert_eq!(elab.constructors_of_in(std::slice::from_ref(dom), body), strs(&["Red", "Blue"]));
             assert_eq!(elab.constructors_of(&ty_of("local_use")), strs(&["One", "Two"]));
             assert_eq!(elab.constructors_of(&ty_of("not_ind")), None);
             assert_eq!(elab.constructors_of(&ty_of("coind")), None);
