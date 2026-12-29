@@ -471,7 +471,7 @@ namespace Native {
         match ms {
             [] => λ _ => [],
             [m, .._] with (rest) =>
-                λ at_ => routine_lines(Site::mk(at_, to), m.done, m.f.ways) ++ rest(at_ + built_size(m)),
+                λ at_ => routine_lines(Site::inline(at_, to), m.done, m.f.ways) ++ rest(at_ + built_size(m)),
         }
     }
 

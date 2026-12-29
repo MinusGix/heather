@@ -377,7 +377,7 @@ impl Questions {
             // A question says no more than what the code depends on. Then its answer is still
             // known after other parts of the program have changed, and in other programs.
             let tables = if r.whole { "Some(tables)" } else { "None" };
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {tables}, doors, [{}], {}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, {}, {tables}, doors, [{}], {}, {}) }}\n", code.inline_tables, before.join(", "), r.guard, r.part);
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let first = trial.len() - these.len();

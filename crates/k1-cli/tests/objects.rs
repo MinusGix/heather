@@ -125,9 +125,17 @@ fn a_c_program_links_and_calls_proved_code() {
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
-    // `sum` is the first symbol for others, after `object[172]` rows, and would start one byte later.
-    let byte = bytes[384 + 24 * usize::from(object[172]) + 8];
-    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap() + 1;
+    // `sum` is the first global symbol (`sh_info` in `SHT_SYMTAB`), and would start one byte later.
+    let e_shoff = u64::from_le_bytes(object[40..48].try_into().unwrap()) as usize;
+    let e_shentsize = u16::from_le_bytes(object[58..60].try_into().unwrap()) as usize;
+    let e_shnum = u16::from_le_bytes(object[60..62].try_into().unwrap()) as usize;
+    let symtab = (0..e_shnum).map(|i| e_shoff + i * e_shentsize)
+        .find(|&sh| u32::from_le_bytes(object[sh + 4..sh + 8].try_into().unwrap()) == 2)
+        .expect("SHT_SYMTAB");
+    let sym_off = u64::from_le_bytes(object[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
+    let first_global = u32::from_le_bytes(object[symtab + 44..symtab + 48].try_into().unwrap()) as usize;
+    let byte = bytes[sym_off + 24 * first_global + 8];
+    let later = u8::from_str_radix(&proof[byte..byte + 2], 16).unwrap().wrapping_add(1);
     at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
@@ -1228,16 +1236,70 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     at.write("caller.c", CHOSEN_CALLER);
     let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
-    // The table is there once, for all three functions. Zeros follow it, and not where an instruction has the same three bytes.
-    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count();
-    assert_eq!(count, 1);
-    // `odd` tests its precondition first, and its own code has another name.
+    let obj = fs::read(at.0.join("chosen.o")).unwrap();
+    // Parse ELF64 section headers to inspect `.text` and `.rodata` directly.
+    let e_shoff = u64::from_le_bytes(obj[40..48].try_into().unwrap()) as usize;
+    let e_shentsize = u16::from_le_bytes(obj[58..60].try_into().unwrap()) as usize;
+    let e_shnum = u16::from_le_bytes(obj[60..62].try_into().unwrap()) as usize;
+    let e_shstrndx = u16::from_le_bytes(obj[62..64].try_into().unwrap()) as usize;
+    let strtab_sh = e_shoff + e_shstrndx * e_shentsize;
+    let strtab_off = u64::from_le_bytes(obj[strtab_sh + 24..strtab_sh + 32].try_into().unwrap()) as usize;
+    let strtab_sz = u64::from_le_bytes(obj[strtab_sh + 32..strtab_sh + 40].try_into().unwrap()) as usize;
+    let shstrtab = &obj[strtab_off..strtab_off + strtab_sz];
+    let sec_info = |want: &str| {
+        (0..e_shnum).map(|i| e_shoff + i * e_shentsize).find_map(|sh| {
+            let name_off = u32::from_le_bytes(obj[sh..sh + 4].try_into().unwrap()) as usize;
+            let name_end = shstrtab[name_off..].iter().position(|&b| b == 0).unwrap();
+            let name = std::str::from_utf8(&shstrtab[name_off..name_off + name_end]).unwrap();
+            (name == want).then(|| {
+                let sh_type = u32::from_le_bytes(obj[sh + 4..sh + 8].try_into().unwrap());
+                let sh_flags = u64::from_le_bytes(obj[sh + 8..sh + 16].try_into().unwrap());
+                let sh_offset = u64::from_le_bytes(obj[sh + 24..sh + 32].try_into().unwrap()) as usize;
+                let sh_size = u64::from_le_bytes(obj[sh + 32..sh + 40].try_into().unwrap()) as usize;
+                (sh_type, sh_flags, &obj[sh_offset..sh_offset + sh_size])
+            })
+        }).unwrap_or_else(|| panic!("missing section {want}"))
+    };
+    let (ro_type, ro_flags, rodata) = sec_info(".rodata");
+    assert_eq!(ro_type, 1, ".rodata must be SHT_PROGBITS");
+    assert_eq!(ro_flags, 2, ".rodata must have SHF_ALLOC only (no W, no X)");
+    let (_, _, text) = sec_info(".text");
+    // The deduplicated table lives in `.rodata`, never in `.text`.
+    assert_eq!(rodata.windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count(), 1);
+    assert_eq!(text.windows(5).filter(|w| *w == [5, 6, 255, 0, 0]).count(), 0);
+    // Inspect with `readelf -S -r -s -W` to verify standard ELF tooling agrees.
+    let readelf = Command::new("readelf").args(["-S", "-r", "-s", "-W", "chosen.o"]).current_dir(&at.0).output().unwrap();
+    assert!(readelf.status.success(), "{}", String::from_utf8_lossy(&readelf.stderr));
+    let info = String::from_utf8_lossy(&readelf.stdout);
+    assert!(info.contains(".rodata") && info.contains(".rela.text"), "{info}");
+    assert!(info.contains("R_X86_64_PC32") && info.contains(".rodata"), "{info}");
+    // `odd` tests its precondition first, and its own code has another name; `tables` lives in `.rodata` (`r`).
     let names = at.symbols("chosen.o");
-    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "t tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
-    for level in ["-O0", "-O2"] {
-        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
+    assert!(["T odd", "t chosen::odd", "t chosen::odd::preconditions", "r tables"].iter().all(|name| names.iter().any(|n| n == name)), "{names:?}");
+    assert!(!names.iter().any(|n| n == "t tables"), "tables should be in .rodata, not .text: {names:?}");
+    for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
+        let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "chosen.o", "-o", "caller"]);
         at.run("./caller", &[]);
     }
+    // `heather run` also patches `.rodata` relocations into its `PF_R` `.rodata` segment and can return slices from it.
+    let xdg = at.0.join("xdg");
+    fs::create_dir(&xdg).unwrap();
+    std::os::unix::fs::symlink(fs::canonicalize(format!("{ROOT}/target/k1-cache")).unwrap(), xdg.join("heather")).unwrap();
+    let run_fn = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .arg("run")
+            .args(args)
+            .env("HEATHER_LIB_DIR", format!("{ROOT}/lib"))
+            .env("XDG_CACHE_HOME", &xdg)
+            .current_dir(&at.0)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run_fn(&["chosen.hthr::at", "2"]), "255\n");
+    assert_eq!(run_fn(&["chosen.hthr::or_small", "1,2", "true"]), "[5, 6, 255]\n");
 }
 
 /// Each routine is compiled by itself and sees only its own tables. `both` finds the short one at the start
@@ -1359,6 +1421,7 @@ fn obj_bytes → ℕ {{\n\
         b\"\\x01\\x02\\x03\\x04\",\n\
         64,\n\
         [Elf::Rela::mk(3, 2, Elf::RelaKind::pc32, 0xffff_ffff_ffff_fffc)],\n\
+        [],\n\
         [],\n\
         [Elf::Named::mk(b\"get_const\", Elf::What::function, 0, 8)],\n\
         [],\n\
@@ -1549,7 +1612,7 @@ namespace Native {
         Answers(compile_with(Target::usual, usual_convention, plans, parts), room(compile_with(Target::usual, usual_convention, plans, parts), levels(parts))(f), f, vs, r)
     {
         let c := compile_with(Target::usual, usual_convention, plans, parts);
-        λ own base sound l => answers_there(own, base, c.layout, parts, parts_answer(own, base, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, sound, l)), f, found, none, vs, r, h)
+        λ own base sound l => answers_there(own, base, base, c.layout, parts, parts_answer(own, base, base, c.layout, plans, parts, compiled_there(Target::usual, usual_convention, plans, parts, usual_known, ok, own, base, sound, l)), f, found, none, vs, r, h)
     }
 
     theorem f_512_right(x, y: u64):

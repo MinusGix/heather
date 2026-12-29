@@ -118,39 +118,29 @@ namespace Elf {
     fn first_place(g: Native::Routine, vs: Native::Vals(g.params)) → Linear { BitVec::of_nat(text_at) }
 
     theorem begins_there(
-        { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
-        vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
-        written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::PartOf(tables, code, 0),
-        inside: start <= code.len(),
+        { own: Rights }, facts: Native::Facts, { tables, raw_code: List<u8> }, { relas: List<Rela> },
+        g: Native::Routine, vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
+        written: call_file(raw_code, tables, relas, start, facts.layout(tables), g, vs) = Some(file),
+        inside: start <= raw_code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
         words: ℕ,
         enough: words + call_slots(facts, tables, g) <= room,
         small: 8 * room < 2 ^ 31,
-    ): Begins(own, facts, tables, g, vs, start, room - call_slots(facts, tables, g), first_place(g, vs), x) {
-        begins(facts, g, vs, written, front, inside, s, words, enough, small)
-    }
-
-    theorem code_along(
-        { own: Rights }, o: Native::Layout, { code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params),
-        { start: ℕ }, { file: List<u8> },
-        written: call_file(code, start, o, g, vs) = Some(file),
-        { room: ℕ }, { x: View },
-        s: Started(file, room, own, x),
-    ): Loaded(own, code_at(first_place(g, vs), start, g, vs), code) {
-        code_goes_along(o, g, vs, written, s)
+    ):
+        Begins(own, facts, tables, g, vs, start, room - call_slots(facts, tables, g), first_place(g, vs), rodata_home, x)
+    {
+        begins(facts, g, vs, written, inside, s, words, enough, small)
     }
 
     // The program is about to write `r`.
     fn WritesResult(
         tables: List<u8>,
-        start: ℕ,
         g: Native::Routine,
         vs: Native::Vals(g.params),
         r: Native::Left(g.ways),
     ) → Rights → Views {
-        λ own w => Writes(own, g, r, Range::mk(code_at(first_place(g, vs), start, g, vs), tables.len()), data_of(g, vs).len(), w)
+        λ own w => Writes(own, g, r, Range::mk(rodata_home, tables.len()), data_of(g, vs).len(), w)
     }
 
     // The program is about to stop.
@@ -166,6 +156,7 @@ namespace Elf {
     // Then the thread gets to `Q`.
     fn FromStart(
         code, tables: List<u8>,
+        relas: List<Rela>,
         start: ℕ,
         facts: Native::Facts,
         g: Native::Routine,
@@ -173,23 +164,29 @@ namespace Elf {
         stack: Option<ℕ>,
         Q: Rights → Views,
     ) → Sort(1) {
-        (file: List<u8>) → call_file(code, start, facts.layout(tables), g, vs) = Some(file) → (room: ℕ) → (own: Rights) → (x: View) → Started(file, room, own, x) → WithStack(stack, λ words => WithRoom(call_slots(facts, tables, g), room, words, own, Q(own), x))
+        (file: List<u8>) → call_file(code, tables, relas, start, facts.layout(tables), g, vs) = Some(file) → (room: ℕ) → (own: Rights) → (x: View) → Started(file, room, own, x) → WithStack(stack, λ words => WithRoom(call_slots(facts, tables, g), room, words, own, Q(own), x))
     }
 
     // **What a program does that calls `f`**, for all arguments. It writes the result, or it gets to an
     // instruction that stops it if a tested precondition doesn't hold.
-    struct Runs(code, tables: List<u8>, start: ℕ, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<ℕ>) {
-        writes: Native::Implements(n.how)(f, λ vs r => FromStart(code, tables, start, facts, n.routine, vs, stack, WritesResult(tables, start, n.routine, vs, r))),
-        stops: Native::Fails(n.how)(tested, λ vs => FromStart(code, tables, start, facts, n.routine, vs, stack, AtStop)),
+    struct Runs(code, tables: List<u8>, relas: List<Rela>, start: ℕ, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<ℕ>) {
+        writes: Native::Implements(n.how)(f, λ vs r => FromStart(code, tables, relas, start, facts, n.routine, vs, stack, WritesResult(tables, n.routine, vs, r))),
+        stops: Native::Fails(n.how)(tested, λ vs => FromStart(code, tables, relas, start, facts, n.routine, vs, stack, AtStop)),
     }
 
-    // Where the code of the file is, with sound rights and 64-byte alignment.
-    struct Somewhere(code: List<u8>) {
+    // Where the patched code and read-only `.rodata` of the file live, with sound rights and alignment.
+    struct Somewhere(code, tables: List<u8>, relas: List<Rela>) {
         own: Rights,
         sound: Rights::Sound(own),
         base: Linear,
-        there: Loaded(own, base, code),
+        rodata: Linear,
+        live: List<u8>,
+        patched: (resolve: ℕ → Option<Linear>) → resolve(2) = Some(rodata) → Patched(code, live, base, relas, resolve),
+        there: Loaded(own, base, live),
+        rodata_sec: ReadOnlySection(own, rodata, tables.len()),
         aligned: BitVec::to_nat(base) % 64 = 0,
+        rodata_aligned: BitVec::to_nat(rodata) % 16 = 0,
+        apart: Range::mk(base, code.len()).Apart(Range::mk(rodata, tables.len())),
     }
 
     // What the function does there with these arguments.
@@ -200,11 +197,11 @@ namespace Elf {
         g: Native::Routine,
         stack: Option<ℕ>,
         own: Rights,
-        base: Linear,
+        base, rodata: Linear,
         vs: Native::Vals(g.params),
         r: Native::Left(g.ways),
     ) → Sort(1) {
-        WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, base, Native::after_bytes(base, start), g, vs, r))
+        WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, rodata, Native::after_bytes(base, start), g, vs, r))
     }
 
     fn StopsAt(
@@ -214,73 +211,76 @@ namespace Elf {
         g: Native::Routine,
         stack: Option<ℕ>,
         own: Rights,
-        base: Linear,
+        base, rodata: Linear,
         vs: Native::Vals(g.params),
     ) → Sort(1) {
-        WithStack(stack, λ words => Native::Refuses(own, facts.layout(tables), words, base, Native::after_bytes(base, start), g, vs))
+        WithStack(stack, λ words => Native::Refuses(own, facts.layout(tables), words, rodata, Native::after_bytes(base, start), g, vs))
     }
 
     theorem writes_with(
-        { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
+        { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, { relas: List<Rela> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
-        written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::PartOf(tables, code, 0),
+        written: call_file(code, tables, relas, start, facts.layout(tables), g, vs) = Some(file),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
         r: Native::Left(g.ways), words: ℕ,
-        does: Native::Handles(own, facts.layout(tables), words, code_at(first_place(g, vs), start, g, vs), Native::after_bytes(code_at(first_place(g, vs), start, g, vs), start), g, vs, r),
-    ): WithRoom(call_slots(facts, tables, g), room, words, own, WritesResult(tables, start, g, vs, r)(own), x) {
-        λ enough small => writes_it(facts, g, begins_there(facts, g, vs, written, front, inside, s, words, enough, small), r, words, below_it(_, _, _, enough), does)
+        does: Native::Handles(own, facts.layout(tables), words, rodata_home, Native::after_bytes(code_at(first_place(g, vs), start, g, vs), start), g, vs, r),
+    ): WithRoom(call_slots(facts, tables, g), room, words, own, WritesResult(tables, g, vs, r)(own), x) {
+        λ enough small => writes_it(facts, g, begins_there(facts, g, vs, written, inside, s, words, enough, small), r, words, below_it(_, _, _, enough), does)
     }
 
     theorem stops_with(
-        { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
+        { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, { relas: List<Rela> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
-        written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::PartOf(tables, code, 0),
+        written: call_file(code, tables, relas, start, facts.layout(tables), g, vs) = Some(file),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
         words: ℕ,
-        does: Native::Refuses(own, facts.layout(tables), words, code_at(first_place(g, vs), start, g, vs), Native::after_bytes(code_at(first_place(g, vs), start, g, vs), start), g, vs),
+        does: Native::Refuses(own, facts.layout(tables), words, rodata_home, Native::after_bytes(code_at(first_place(g, vs), start, g, vs), start), g, vs),
     ): WithRoom(call_slots(facts, tables, g), room, words, own, AtStop(own), x) {
-        λ enough small => stops_it(facts, g, begins_there(facts, g, vs, written, front, inside, s, words, enough, small), words, below_it(_, _, _, enough), does)
+        λ enough small => stops_it(facts, g, begins_there(facts, g, vs, written, inside, s, words, enough, small), words, below_it(_, _, _, enough), does)
     }
 
-    // What holds wherever the code is holds at this place. The kernel should not compute the place, so it is a variable here.
+    // What holds wherever the code and `.rodata` are holds at these places.
     theorem at_one(
-        { code: List<u8> }, P: Rights → Linear → Sort(1),
-        h: (i: Somewhere(code)) → P(i.own, i.base),
+        { code, tables: List<u8> }, { relas: List<Rela> }, P: Rights → Linear → Linear → Sort(1),
+        h: (i: Somewhere(code, tables, relas)) → P(i.own, i.base, i.rodata),
         own: Rights,
         sound: Rights::Sound(own),
-        base: Linear,
-        there: Loaded(own, base, code),
-        aligned: BitVec::to_nat(base) % 64 = 0,
-    ): P(own, base) {
-        h(Somewhere::mk(own, sound, base, there, aligned))
+        base, rodata: Linear, live: List<u8>,
+        patched: (resolve: ℕ → Option<Linear>) → resolve(2) = Some(rodata) → Patched(code, live, base, relas, resolve),
+        there: Loaded(own, base, live),
+        rodata_sec: ReadOnlySection(own, rodata, tables.len()),
+        aligned: BitVec::to_nat(base) % 64 = 0, rodata_aligned: BitVec::to_nat(rodata) % 16 = 0,
+        apart: Range::mk(base, code.len()).Apart(Range::mk(rodata, tables.len())),
+    ): P(own, base, rodata) {
+        h(Somewhere::mk(own, sound, base, rodata, live, patched, there, rodata_sec, aligned, rodata_aligned, apart))
     }
 
     theorem writes_from(
-        { code, tables: List<u8> },
-        front: Native::PartOf(tables, code, 0),
-        start: ℕ,
+        { code, tables: List<u8> }, { relas: List<Rela> }, start: ℕ,
         inside: start <= code.len(),
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params), r: Native::Left(g.ways),
-        h: (i: Somewhere(code)) → ServesAt(tables, start, facts, g, stack, i.own, i.base, vs, r),
-    ): FromStart(code, tables, start, facts, g, vs, stack, WritesResult(tables, start, g, vs, r)) {
-        λ file made room own x s => with_more(writes_with(facts, g, vs, made, front, inside, s, r), stack)(at_one(λ own base => ServesAt(tables, start, facts, g, stack, own, base, vs, r), h, own, s.sound, _, code_along(facts.layout(tables), g, vs, made, s), code_aligned(facts.layout(tables), g, vs, made, s)))
+        h: (i: Somewhere(code, tables, relas)) → ServesAt(tables, start, facts, g, stack, i.own, i.base, i.rodata, vs, r),
+    ): FromStart(code, tables, relas, start, facts, g, vs, stack, WritesResult(tables, g, vs, r)) {
+        λ file made room own x s => {
+            let lt := live_there(facts.layout(tables), g, vs, made, s);
+            with_more(writes_with(facts, g, vs, made, inside, s, r), stack)(at_one(λ own base rodata => ServesAt(tables, start, facts, g, stack, own, base, rodata, vs, r), h, own, s.sound, code_at(first_place(g, vs), start, g, vs), rodata_home, lt.live, lt.patched, lt.there, lt.rodata_sec, lt.aligned, lt.rodata_aligned, lt.apart))
+        }
     }
 
     theorem stops_from(
-        { code, tables: List<u8> },
-        front: Native::PartOf(tables, code, 0),
-        start: ℕ,
+        { code, tables: List<u8> }, { relas: List<Rela> }, start: ℕ,
         inside: start <= code.len(),
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params),
-        h: (i: Somewhere(code)) → StopsAt(tables, start, facts, g, stack, i.own, i.base, vs),
-    ): FromStart(code, tables, start, facts, g, vs, stack, AtStop) {
-        λ file made room own x s => with_more(stops_with(facts, g, vs, made, front, inside, s), stack)(at_one(λ own base => StopsAt(tables, start, facts, g, stack, own, base, vs), h, own, s.sound, _, code_along(facts.layout(tables), g, vs, made, s), code_aligned(facts.layout(tables), g, vs, made, s)))
+        h: (i: Somewhere(code, tables, relas)) → StopsAt(tables, start, facts, g, stack, i.own, i.base, i.rodata, vs),
+    ): FromStart(code, tables, relas, start, facts, g, vs, stack, AtStop) {
+        λ file made room own x s => {
+            let lt := live_there(facts.layout(tables), g, vs, made, s);
+            with_more(stops_with(facts, g, vs, made, inside, s), stack)(at_one(λ own base rodata => StopsAt(tables, start, facts, g, stack, own, base, rodata, vs), h, own, s.sound, code_at(first_place(g, vs), start, g, vs), rodata_home, lt.live, lt.patched, lt.there, lt.rodata_sec, lt.aligned, lt.rodata_aligned, lt.apart))
+        }
     }
 
     theorem in_code(fs: List<Named>, room: ℕ): all_right(fs, room) → (f: Named) → Mem(f, fs) → f.start <= room {
@@ -297,55 +297,56 @@ namespace Elf {
         }
     }
 
-    // Wherever the code is, the function does there what the object file says.
+    // Wherever the patched code and `.rodata` are, the function does there what the object file says.
     theorem called_there(
-        { code, tables, file, name: List<u8> }, { inside, fs: List<Named> },
-        written: object(code, inside, fs) = Some(file),
+        { spec: ExtendedSpec }, { file, name: List<u8> },
+        written: object_extended(spec) = Some(file),
+        no_data: spec.data = [], no_bss: spec.bss_size = 0, no_ext: spec.externs = [],
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> },
         { stack: Option<ℕ> },
-        shared: Exported(file, tables, name, n, facts, tested, stack),
+        shared: Exported(file, spec.rodata, name, n, facts, tested, stack),
         e: Named,
-        in_: Mem(e, fs),
+        in_: Mem(e, spec.fs),
         named: e.name = name,
-        i: Somewhere(code),
-    ): Called(i.own, tables, i.base, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
-        let l := linked_there(written, i.sound, i.base, i.there, i.aligned);
-        same_claim(λ (a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
+        i: Somewhere(spec.code, spec.rodata, spec.relas),
+    ): Called(i.own, spec.rodata, i.rodata, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
+        let obj := extended_object_of(spec);
+        let z := BitVec::of_nat(0, n := 64);
+        let pl := extended_place(i.base, i.rodata, z, z);
+        let addr := extended_address(i.base, λ _ => i.base, extended_global_symbols(spec));
+        have ro_sym: sym_addr(obj, pl, addr, 2) = Some(i.rodata) :=
+            map_eq(Some, _, _, Linear::plus_zero(i.rodata));
+        let l :=
+            linked_there_extended(written, no_data, no_bss, no_ext, i.sound, i.base, i.rodata, i.live, i.patched(sym_addr(obj, pl, addr), ro_sym), i.there, i.rodata_sec, i.aligned, i.rodata_aligned, i.apart);
+        have sym_in: Mem(symbol_of(e), obj.symbols) :=
+            Mem::append.mpr(Inl(mem_map(e, spec.fs, symbol_of, in_)));
+        same_claim(λ (a: Linear) => Called(i.own, spec.rodata, i.rodata, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(addr, _, _, named.symm), l.symbols(symbol_of(e), sym_in)), shared(i.own, _, l))
     }
 
-    // **A program that calls a function of an object file does what the function does.** `e` is the
-    // function's name in the file, and the file starts with the tables.
+    // **A program that calls a function of an extended object file does what the function does.**
     theorem runs(
-        { code, tables, file, name: List<u8> }, { inside, fs: List<Named> },
-        written: object(code, inside, fs) = Some(file),
-        front: Native::PartOf(tables, code, 0),
+        { spec: ExtendedSpec }, { file, name: List<u8> },
+        written: object_extended(spec) = Some(file),
+        no_data: spec.data = [], no_bss: spec.bss_size = 0, no_ext: spec.externs = [],
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> },
         { stack: Option<ℕ> },
-        shared: Exported(file, tables, name, n, facts, tested, stack),
+        shared: Exported(file, spec.rodata, name, n, facts, tested, stack),
         e: Named,
-        in_: Mem(e, fs),
+        in_: Mem(e, spec.fs),
         named: e.name = name,
-    ): Runs(code, tables, e.start, facts, A, f, n, tested, stack) {
+    ): Runs(spec.code, spec.rodata, spec.relas, e.start, facts, A, f, n, tested, stack) {
         let g := n.routine;
-        have fits: e.start <= code.len() :=
-            in_code(fs, code.len())(can_write_parts(code, inside, fs, when_written(_, _, _, written).fst).shared, e, in_);
-        let there := called_there(written, n, shared, e, in_, named);
+        have fits: e.start <= spec.code.len() :=
+            in_code(spec.fs, spec.code.len())(can_write_extended_parts(spec, when_written(_, _, _, written).fst).shared, e, in_);
+        let there := called_there(written, no_data, no_bss, no_ext, n, shared, e, in_, named);
         let serves :=
-            Native::implements_all(n.how)(f, λ (i: Somewhere(code)) => ServesAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).serves);
+            Native::implements_all(n.how)(f, λ (i: Somewhere(spec.code, spec.rodata, spec.relas)) => ServesAt(spec.rodata, e.start, facts, g, stack, i.own, i.base, i.rodata), λ i => there(i).serves);
         let stops :=
-            Native::fails_all(n.how)(tested, λ (i: Somewhere(code)) => StopsAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).stops);
-        Runs::mk(Native::implements_each(n.how)(f, _, _, writes_from(front, e.start, fits, facts, g, stack), serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => stops_from(front, e.start, fits, facts, g, stack, vs), stops))
+            Native::fails_all(n.how)(tested, λ (i: Somewhere(spec.code, spec.rodata, spec.relas)) => StopsAt(spec.rodata, e.start, facts, g, stack, i.own, i.base, i.rodata), λ i => there(i).stops);
+        Runs::mk(Native::implements_each(n.how)(f, _, _, writes_from(e.start, fits, facts, g, stack), serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => stops_from(e.start, fits, facts, g, stack, vs), stops))
     }
 
     // ## A file with one function
-
-    theorem tables_first(tables, padding, others, codes, stubs: List<u8>):
-        Native::PartOf(tables, (((tables ++ padding) ++ others) ++ codes) ++ stubs, 0)
-    {
-        have all: (((tables ++ padding) ++ others) ++ codes) ++ stubs = tables ++ padding ++ others ++ codes ++ stubs :=
-            append_assoc((tables ++ padding) ++ others, codes, stubs).trans(append_assoc(tables ++ padding, others, codes ++ stubs).trans(append_assoc(tables, padding, others ++ codes ++ stubs)));
-        eq_subst_l(λ (bytes: List<u8>) => Native::PartOf(tables, bytes, 0), all, part_between([], tables, padding ++ others ++ codes ++ stubs))
-    }
 
     // The function's name in the file.
     fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(all, Native::code_of(all).len()) }
@@ -357,7 +358,7 @@ namespace Elf {
         facts: Native::Facts,
         vs: Native::Vals(e.f.params),
     ) → Option<List<u8>> {
-        call_file(Native::file_code(all, [e]), name_of(all, e).start, facts.layout(all.tables), e.f, vs)
+        call_file(Native::file_code(all, [e]), all.tables, Native::all_relas(all), name_of(all, e).start, facts.layout(all.tables), e.f, vs)
     }
 
     // **The program that `heather run` starts.** The object file is only there for its theorem.
@@ -367,7 +368,9 @@ namespace Elf {
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> },
         { stack: Option<ℕ> },
         shared: Exported(file, all.tables, e.name, n, facts, tested, stack),
-    ): Runs(Native::file_code(all, [e]), all.tables, name_of(all, e).start, facts, A, f, n, tested, stack) {
-        runs(made.written, tables_first(all.tables, _, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl())
+    ):
+        Runs(Native::file_code(all, [e]), all.tables, Native::all_relas(all), name_of(all, e).start, facts, A, f, n, tested, stack)
+    {
+        runs(made.written, Refl(), Refl(), Refl(), n, shared, name_of(all, e), Inl(Refl()), Refl())
     }
 }

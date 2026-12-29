@@ -292,6 +292,22 @@ namespace Elf {
                     },
                 }
             },
+            λ no a inside => {
+                let h := here(program, ordered, s, one, a, inside);
+                have there := h.there;
+                rw(Image::rights);
+                match on: stack.covers(a) {
+                    true => Refl(),
+                    false => {
+                        rw(there);
+                        match kind: s.may {
+                            read => Refl(),
+                            write => Refl(),
+                            run => false_elim(no(kind)),
+                        }
+                    },
+                }
+            },
         )
     }
 

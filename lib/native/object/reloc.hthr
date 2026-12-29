@@ -1,0 +1,663 @@
+// Symbolic bridge from ELF `SHT_RELA` (`R_X86_64_PC32`) relocations to compiled x86-64
+// routine machine code: walking a `Finished` routine emits one `R_X86_64_PC32` entry per
+// `PlaceStep::address` pointing into `.rodata` (section symbol 2) with 64-bit two's-complement
+// addend `i - 4`. Any linker satisfying `Elf::Patched` on the raw routine bytes produces the
+// exact bytes of `routine_lines(Site::linked(text_base, home, ...))` and proves `ConstNear`
+// for every constant reference.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::num::facts;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::resize;
+import std::data::bitvec::shift_nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Asm;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::machine::convention;
+import native::machine::flow;
+import native::machine::laid;
+import native::machine::place;
+import native::machine::ins;
+import native::machine::x86;
+import native::machine::routine;
+import native::machine::encoded;
+import native::machine::hand_lines;
+import native::machine::all_lines;
+import native::machine::routine_there;
+import self::format;
+import self::linked;
+
+namespace Native {
+    // ## Two's-complement `.rodata` addend (`i - 4` mod 2^64)
+
+    // For a 7-byte RIP-relative `lea reg, [rip + disp32]` at offset `k`, the 4-byte displacement
+    // sits at `P = text_base + k + 3` while `rip` after the instruction is `text_base + k + 7 = P + 4`.
+    // Thus `R_X86_64_PC32` computes `S + A - P = (home + i) - (P + 4)` when `A = i - 4 (mod 2^64)`.
+    // Computing `A` in 64-bit `BitVec` arithmetic avoids saturating `ℕ` subtraction for `i < 4`.
+    fn rodata_addend(i: ℕ) → ℕ { BitVec::of_nat(i, n := 64).sub(BitVec::of_nat(4, n := 64)).to_nat() }
+
+    // ## BitVec bridge between `Elf::Patched` and x86-64 `Near` / `distance`
+
+    theorem near_neg(
+        x: Bits(64),
+        h: x.unsigned_lt_bit(BitVec::of_nat(0xffff_ffff_8000_0000)) = false,
+    ): x = signed_far(Bits::zext(32, x)) {
+        by bv_decide
+    }
+
+    theorem fits_signed32_near(d: Linear, h: Elf::FitsSigned32(d)): Native::Bytes::Near(d) {
+        match h {
+            Inl(lt) => Native::Bytes::near_small(d, leb_true(Succ(d.to_nat()), 0x8000_0000, lt)),
+            Inr(ge) => near_neg(d, leb_false(Succ(d.to_nat()), 0xffff_ffff_8000_0000, by omega)),
+        }
+    }
+
+    theorem div_256_twice(d: Linear): d.shift_right(16).to_nat() = (d.to_nat() / 256) / 256 {
+        have sr16: d.shift_right(16) = d.shift_right(8).shift_right(8) := BitVec::shift_right_add(d, 8, 8);
+        map_eq(λ (v: BitVec(64)) => v.to_nat(), _, _, sr16).trans(BitVec::to_nat_shift_right(64, d.shift_right(8), 8).trans(map_eq(λ (n: ℕ) => n / 256, _, _, BitVec::to_nat_shift_right(64, d, 8))))
+    }
+
+    theorem div_256_thrice(d: Linear): d.shift_right(24).to_nat() = ((d.to_nat() / 256) / 256) / 256 {
+        have sr24: d.shift_right(24) = d.shift_right(16).shift_right(8) := BitVec::shift_right_add(d, 16, 8);
+        map_eq(λ (v: BitVec(64)) => v.to_nat(), _, _, sr24).trans(BitVec::to_nat_shift_right(64, d.shift_right(16), 8).trans(map_eq(λ (n: ℕ) => n / 256, _, _, div_256_twice(d))))
+    }
+
+    theorem write_le_4_eq_distance(d: Linear): Bytes::write_le(4)(d.to_nat()) = distance(d) {
+        have b0: BitVec::of_nat(d.to_nat() % 256, n := 8) = d.slice(0, 8) := BitVec::of_nat_mod(8, d.to_nat());
+        have b1: BitVec::of_nat((d.to_nat() / 256) % 256, n := 8) = d.slice(8, 8) :=
+            BitVec::of_nat_mod(8, d.to_nat() / 256).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 8), _, _, BitVec::to_nat_shift_right(64, d, 8).symm));
+        have b2: BitVec::of_nat(((d.to_nat() / 256) / 256) % 256, n := 8) = d.slice(16, 8) :=
+            BitVec::of_nat_mod(8, (d.to_nat() / 256) / 256).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 8), _, _, div_256_twice(d).symm));
+        have b3: BitVec::of_nat((((d.to_nat() / 256) / 256) / 256) % 256, n := 8) = d.slice(24, 8) :=
+            BitVec::of_nat_mod(8, ((d.to_nat() / 256) / 256) / 256).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 8), _, _, div_256_thrice(d).symm));
+        cong_args(λ (x0: Byte) (xs: List<Byte>) => [x0, ..xs], b0, cong_args(λ (x1: Byte) (xs: List<Byte>) => [x1, ..xs], b1, cong_args(λ (x2: Byte) (xs: List<Byte>) => [x2, ..xs], b2, map_eq(λ (x3: Byte) => [x3], _, _, b3))))
+    }
+
+    theorem pc32_bv_algebra(p, home, iv: Bits(64)):
+        home + (iv - BitVec::of_nat(4)) - (p + BitVec::of_nat(3)) = home + iv - (p + BitVec::of_nat(7))
+    {
+        by bv_decide
+    }
+
+    theorem pc32_rodata_disp(text_base, home: Linear, here, k, i: ℕ):
+        Elf::reloc_value(Elf::RelaKind::pc32, after_bytes(text_base, here + k).add(BitVec::of_nat(3)), home, rodata_addend(i)) = constant_at(home, i).sub(after_bytes(after_bytes(text_base, here + k), 7))
+    {
+        have add_eq: BitVec::of_nat(rodata_addend(i), n := 64) = BitVec::of_nat(i, n := 64).sub(BitVec::of_nat(4, n := 64)) :=
+            BitVec::of_nat_to_nat(BitVec::of_nat(i, n := 64).sub(BitVec::of_nat(4, n := 64)));
+        map_eq(λ (a: Linear) => home.add(a).sub(after_bytes(text_base, here + k).add(BitVec::of_nat(3))), _, _, add_eq).trans(pc32_bv_algebra(after_bytes(text_base, here + k), home, BitVec::of_nat(i, n := 64)))
+    }
+
+    // ## Basic `bytes_of_lines` laws
+
+    theorem bytes_of_lines_append(xs, ys: List<AsmLine>):
+        bytes_of_lines(xs ++ ys) = bytes_of_lines(xs) ++ bytes_of_lines(ys)
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) =>
+                map_eq(λ (bs: List<Byte>) => x.bytes ++ bs, _, _, ih).trans(append_assoc(x.bytes, bytes_of_lines(xs), bytes_of_lines(ys)).symm),
+        }
+    }
+
+    theorem len_bytes_of_lines(xs: List<AsmLine>): bytes_of_lines(xs).len() = code_size(xs) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) =>
+                len_append(x.bytes, bytes_of_lines(xs)).trans(cong_args(λ (a, b: ℕ) => a + b, Elf::length_same(x.bytes).symm, ih)),
+        }
+    }
+
+    // ## Relocation walker mirroring `routine_lines`
+
+    fn step_relas(base_off, k: ℕ, i: PlaceStep) → List<Elf::Rela> {
+        match i {
+            simple(_) => [],
+            call(_) => [],
+            address(_, idx) => [Elf::Rela::mk(base_off + k + 3, 2, Elf::RelaKind::pc32, rodata_addend(idx))],
+        }
+    }
+
+    fn piece_relas(base_off: ℕ, is_: List<PlaceStep>) → ℕ → List<Elf::Rela> {
+        match is_ {
+            [] => λ _ => [],
+            [i, .._] with (rest) => λ k => step_relas(base_off, k, i) ++ rest(k + step_size(i)),
+        }
+    }
+
+    fn rows_relas(base_off: ℕ, rows: List<Row<PlaceStep, Test>>) → ℕ → List<Elf::Rela> {
+        match rows {
+            [] => λ _ => [],
+            [r, ..more] with (rest) =>
+                λ k => piece_relas(base_off, r.piece.ins)(k) ++ rest(k + piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more))),
+        }
+    }
+
+    // Relocations for a single finished routine placed at section offset `base_off`.
+    fn routine_relas(base_off: ℕ, f: Finished) → List<Elf::Rela> {
+        rows_relas(base_off, ordered(f.flow))(code_size(lines_of(stack_alloc(f.slots))))
+    }
+
+    // ## Decidable equality on `List<Elf::Rela>` (used by per-routine `made` checks)
+
+    fn same_rela_kind(a, b: Elf::RelaKind) → Bool {
+        match a {
+            abs64 => match b {
+                abs64 => true,
+                _ => false,
+            },
+            pc32 => match b {
+                pc32 => true,
+                _ => false,
+            },
+            plt32 => match b {
+                plt32 => true,
+                _ => false,
+            },
+        }
+    }
+
+    theorem same_rela_kind_right(a, b: Elf::RelaKind, h: same_rela_kind(a, b) = true): a = b {
+        match a generalizing (h) {
+            abs64 => match b generalizing (h) {
+                abs64 => Refl(),
+                pc32 => impossible_ft(h),
+                plt32 => impossible_ft(h),
+            },
+            pc32 => match b generalizing (h) {
+                abs64 => impossible_ft(h),
+                pc32 => Refl(),
+                plt32 => impossible_ft(h),
+            },
+            plt32 => match b generalizing (h) {
+                abs64 => impossible_ft(h),
+                pc32 => impossible_ft(h),
+                plt32 => Refl(),
+            },
+        }
+    }
+
+    fn same_rela(a, b: Elf::Rela) → Bool {
+        and_then(Nat::eq_bool(a.offset, b.offset), and_then(Nat::eq_bool(a.symbol, b.symbol), and_then(same_rela_kind(a.kind, b.kind), Nat::eq_bool(a.addend, b.addend))))
+    }
+
+    theorem same_rela_right(a, b: Elf::Rela, h: same_rela(a, b) = true): a = b {
+        match a generalizing (h) {
+            Elf::Rela::mk(ao, as_, ak, aa) => match b generalizing (h) {
+                Elf::Rela::mk(bo, bs, bk, ba) => {
+                    let p1 := both_true(_, _, h);
+                    let p2 := both_true(_, _, p1.snd);
+                    let p3 := both_true(_, _, p2.snd);
+                    have eo: ao = bo := same_sound(ao, bo, p1.fst);
+                    have es: as_ = bs := same_sound(as_, bs, p2.fst);
+                    have ek: ak = bk := same_rela_kind_right(ak, bk, p3.fst);
+                    have ea: aa = ba := same_sound(aa, ba, p3.snd);
+                    by rw(eo, es, ek, ea)
+                },
+            },
+        }
+    }
+
+    fn same_relas(xs: List<Elf::Rela>) → List<Elf::Rela> → Bool {
+        match xs {
+            [] => λ ys => match ys {
+                [] => true,
+                [_, .._] => false,
+            },
+            [x, .._] with (rest) => λ ys => match ys {
+                [] => false,
+                [y, ..ys] => and_then(same_rela(x, y), rest(ys)),
+            },
+        }
+    }
+
+    theorem same_relas_right(xs: List<Elf::Rela>): (ys: List<Elf::Rela>) → same_relas(xs)(ys) = true → xs = ys {
+        match xs {
+            [] => λ ys h => match ys {
+                [] => Refl(),
+                [_, .._] => impossible_ft(h),
+            },
+            [x, ..xs] with (ih) => λ ys h => match ys {
+                [] => impossible_ft(h),
+                [y, ..ys] => {
+                    let p := both_true(_, _, h);
+                    cong_args(λ (a: Elf::Rela) (as_: List<Elf::Rela>) => [a, ..as_], same_rela_right(x, y, p.fst), ih(ys, p.snd))
+                },
+            },
+        }
+    }
+
+    // ## Shift and range invariants on `step_relas`, `piece_relas`, `rows_relas`, `routine_relas`
+
+    theorem relas_from_append(
+        n: ℕ, xs, ys: List<Elf::Rela>,
+        hx: Elf::RelasFrom(n, xs),
+        hy: Elf::RelasFrom(n, ys),
+    ): Elf::RelasFrom(n, xs ++ ys) {
+        λ r in_r => match Mem::append.mp(in_r) {
+            Inl(in_x) => hx(r, in_x),
+            Inr(in_y) => hy(r, in_y),
+        }
+    }
+
+    theorem relas_below_append(
+        n: ℕ, xs, ys: List<Elf::Rela>,
+        hx: Elf::RelasBelow(n, xs),
+        hy: Elf::RelasBelow(n, ys),
+    ): Elf::RelasBelow(n, xs ++ ys) {
+        λ r in_r => match Mem::append.mp(in_r) {
+            Inl(in_x) => hx(r, in_x),
+            Inr(in_y) => hy(r, in_y),
+        }
+    }
+
+    theorem relas_from_weaken(
+        m, n: ℕ, rs: List<Elf::Rela>,
+        le: m <= n,
+        h: Elf::RelasFrom(n, rs),
+    ): Elf::RelasFrom(m, rs) {
+        λ r in_r => le_trans(m, n, r.offset, le, h(r, in_r))
+    }
+
+    theorem relas_below_weaken(
+        m, n: ℕ, rs: List<Elf::Rela>,
+        le: m <= n,
+        h: Elf::RelasBelow(m, rs),
+    ): Elf::RelasBelow(n, rs) {
+        λ r in_r => le_trans(r.offset + r.kind.width(), m, n, h(r, in_r), le)
+    }
+
+    theorem step_relas_from(base_off, k: ℕ, i: PlaceStep): Elf::RelasFrom(base_off + k, step_relas(base_off, k, i)) {
+        match i {
+            simple(_) => λ _ no => false_elim(no),
+            call(_) => λ _ no => false_elim(no),
+            address(_, idx) => λ r in_r => match in_r {
+                Inl(eq) => {
+                    have off_eq: r.offset = base_off + k + 3 := map_eq(λ (u: Elf::Rela) => u.offset, _, _, eq.symm);
+                    by omega
+                },
+                Inr(no) => false_elim(no),
+            },
+        }
+    }
+
+    theorem step_relas_below(base_off, k: ℕ, i: PlaceStep):
+        Elf::RelasBelow(base_off + k + step_size(i), step_relas(base_off, k, i))
+    {
+        match i {
+            simple(_) => λ _ no => false_elim(no),
+            call(_) => λ _ no => false_elim(no),
+            address(_, idx) => λ r in_r => match in_r {
+                Inl(eq) => {
+                    have off_eq: r.offset = base_off + k + 3 := map_eq(λ (u: Elf::Rela) => u.offset, _, _, eq.symm);
+                    have w_eq: r.kind.width() = 4 := map_eq(λ (u: Elf::Rela) => u.kind.width(), _, _, eq.symm);
+                    by omega
+                },
+                Inr(no) => false_elim(no),
+            },
+        }
+    }
+
+    theorem piece_relas_from(base_off: ℕ, is_: List<PlaceStep>):
+        (k: ℕ) → Elf::RelasFrom(base_off + k, piece_relas(base_off, is_)(k))
+    {
+        match is_ {
+            [] => λ _ _ no => false_elim(no),
+            [i, ..is_] with (ih) =>
+                λ k => relas_from_append(base_off + k, step_relas(base_off, k, i), piece_relas(base_off, is_)(k + step_size(i)), step_relas_from(base_off, k, i), relas_from_weaken(base_off + k, base_off + (k + step_size(i)), _, by omega, ih(k + step_size(i)))),
+        }
+    }
+
+    theorem piece_relas_below(base_off: ℕ, is_: List<PlaceStep>, e: Onward<Test>, next: Goto):
+        (k: ℕ) → Elf::RelasBelow(base_off + k + piece_size(step_sizing(), is_, e, next), piece_relas(base_off, is_)(k))
+    {
+        match is_ {
+            [] => λ _ _ no => false_elim(no),
+            [i, ..is_] with (ih) => λ k => {
+                let rest_sz := piece_size(step_sizing(), is_, e, next);
+                have step_b: Elf::RelasBelow(base_off + k + (step_size(i) + rest_sz), step_relas(base_off, k, i)) :=
+                    relas_below_weaken(base_off + k + step_size(i), base_off + k + (step_size(i) + rest_sz), _, by omega, step_relas_below(base_off, k, i));
+                have rest_b: Elf::RelasBelow(base_off + k + (step_size(i) + rest_sz), piece_relas(base_off, is_)(k + step_size(i))) :=
+                    relas_below_weaken(base_off + (k + step_size(i)) + rest_sz, base_off + k + (step_size(i) + rest_sz), _, by omega, ih(k + step_size(i)));
+                relas_below_append(_, _, _, step_b, rest_b)
+            },
+        }
+    }
+
+    theorem starts_end_ge(rows: List<Row<PlaceStep, Test>>): (k: ℕ) → k <= starts_of(step_sizing(), rows)(k).end {
+        match rows {
+            [] => λ k => le_refl(k),
+            [r, ..more] with (ih) =>
+                λ k => le_trans(k, k + piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more)), _, by omega, ih(k + piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more)))),
+        }
+    }
+
+    theorem starts_end_shift(rows: List<Row<PlaceStep, Test>>):
+        (a, b: ℕ) → starts_of(step_sizing(), rows)(a + b).end = a + starts_of(step_sizing(), rows)(b).end
+    {
+        match rows {
+            [] => λ _ _ => Refl(),
+            [r, ..more] with (ih) => λ a b => {
+                let sz := piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more));
+                have eq_k: (a + b) + sz = a + (b + sz) := by omega;
+                map_eq(λ (n: ℕ) => starts_of(step_sizing(), more)(n).end, _, _, eq_k).trans(ih(a, b + sz))
+            },
+        }
+    }
+
+    theorem rows_relas_from(base_off: ℕ, rows: List<Row<PlaceStep, Test>>):
+        (k: ℕ) → Elf::RelasFrom(base_off + k, rows_relas(base_off, rows)(k))
+    {
+        match rows {
+            [] => λ _ _ no => false_elim(no),
+            [r, ..more] with (ih) => λ k => {
+                let sz := piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more));
+                relas_from_append(base_off + k, piece_relas(base_off, r.piece.ins)(k), rows_relas(base_off, more)(k + sz), piece_relas_from(base_off, r.piece.ins)(k), relas_from_weaken(base_off + k, base_off + (k + sz), _, by omega, ih(k + sz)))
+            },
+        }
+    }
+
+    theorem rows_relas_below(base_off: ℕ, rows: List<Row<PlaceStep, Test>>):
+        (k: ℕ) → Elf::RelasBelow(base_off + starts_of(step_sizing(), rows)(k).end, rows_relas(base_off, rows)(k))
+    {
+        match rows {
+            [] => λ _ _ no => false_elim(no),
+            [r, ..more] with (ih) => λ k => {
+                let sz := piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more));
+                have end_ge: k + sz <= starts_of(step_sizing(), more)(k + sz).end := starts_end_ge(more)(k + sz);
+                relas_below_append(base_off + starts_of(step_sizing(), more)(k + sz).end, piece_relas(base_off, r.piece.ins)(k), rows_relas(base_off, more)(k + sz), relas_below_weaken(base_off + k + sz, base_off + starts_of(step_sizing(), more)(k + sz).end, _, by omega, piece_relas_below(base_off, r.piece.ins, r.piece.last, next_of(more))(k)), ih(k + sz))
+            },
+        }
+    }
+
+    theorem routine_relas_from(base_off: ℕ, f: Finished): Elf::RelasFrom(base_off, routine_relas(base_off, f)) {
+        let start := code_size(lines_of(stack_alloc(f.slots)));
+        relas_from_weaken(base_off, base_off + start, _, by omega, rows_relas_from(base_off, ordered(f.flow))(start))
+    }
+
+    theorem routine_relas_below(base_off: ℕ, f: Finished, ways: Ways):
+        Elf::RelasBelow(base_off + routine_size(f, ways), routine_relas(base_off, f))
+    {
+        let start := code_size(lines_of(stack_alloc(f.slots)));
+        let rows := ordered(f.flow);
+        relas_below_weaken(base_off + starts_of(step_sizing(), rows)(start).end, base_off + routine_size(f, ways), _, by omega, rows_relas_below(base_off, rows)(start))
+    }
+
+    // ## Unshifting relocations
+
+    theorem step_relas_unshift(d, base_off, k: ℕ, i: PlaceStep, le: d <= base_off + k):
+        Elf::unshift_relas(d, step_relas(base_off, k, i)) = step_relas(0, (base_off + k) - d, i)
+    {
+        match i {
+            simple(_) => Refl(),
+            call(_) => Refl(),
+            address(_, idx) => {
+                have off_eq: (base_off + k + 3) - d = 0 + ((base_off + k) - d) + 3 := by omega;
+                map_eq(λ (n: ℕ) => [Elf::Rela::mk(n, 2, Elf::RelaKind::pc32, rodata_addend(idx))], _, _, off_eq)
+            },
+        }
+    }
+
+    theorem piece_relas_unshift(d, base_off: ℕ, is_: List<PlaceStep>):
+        (k: ℕ)
+            → d <= base_off + k
+            → Elf::unshift_relas(d, piece_relas(base_off, is_)(k)) = piece_relas(0, is_)((base_off + k) - d)
+    {
+        match is_ {
+            [] => λ _ _ => Refl(),
+            [i, ..is_] with (ih) => λ k le => {
+                have k_eq: (base_off + (k + step_size(i))) - d = ((base_off + k) - d) + step_size(i) := by omega;
+                Elf::unshift_relas_append(d, step_relas(base_off, k, i), piece_relas(base_off, is_)(k + step_size(i))).trans(cong_args(λ (a, b: List<Elf::Rela>) => a ++ b, step_relas_unshift(d, base_off, k, i, le), ih(k + step_size(i), by omega).trans(map_eq(λ (n: ℕ) => piece_relas(0, is_)(n), _, _, k_eq))))
+            },
+        }
+    }
+
+    theorem rows_relas_unshift(d, base_off: ℕ, rows: List<Row<PlaceStep, Test>>):
+        (k: ℕ)
+            → d <= base_off + k
+            → Elf::unshift_relas(d, rows_relas(base_off, rows)(k)) = rows_relas(0, rows)((base_off + k) - d)
+    {
+        match rows {
+            [] => λ _ _ => Refl(),
+            [r, ..more] with (ih) => λ k le => {
+                let sz := piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more));
+                have k_eq: (base_off + (k + sz)) - d = ((base_off + k) - d) + sz := by omega;
+                Elf::unshift_relas_append(d, piece_relas(base_off, r.piece.ins)(k), rows_relas(base_off, more)(k + sz)).trans(cong_args(λ (a, b: List<Elf::Rela>) => a ++ b, piece_relas_unshift(d, base_off, r.piece.ins)(k, le), ih(k + sz, by omega).trans(map_eq(λ (n: ℕ) => rows_relas(0, more)(n), _, _, k_eq))))
+            },
+        }
+    }
+
+    theorem routine_relas_unshift(base_off: ℕ, f: Finished):
+        Elf::unshift_relas(base_off, routine_relas(base_off, f)) = routine_relas(0, f)
+    {
+        let start := code_size(lines_of(stack_alloc(f.slots)));
+        have k_eq: (base_off + start) - base_off = start := by omega;
+        rows_relas_unshift(base_off, base_off, ordered(f.flow))(start, by omega).trans(map_eq(λ (n: ℕ) => rows_relas(0, ordered(f.flow))(n), _, _, k_eq))
+    }
+
+    // ## Universal symbolic bridge: `Patched` on raw routine bytes yields `Site::linked` bytes + `ConstNear`
+
+    theorem patched_address_step(
+        text_base, home: Linear, here: ℕ, to: Routine → ℕ, k, d, idx: ℕ, live: List<u8>, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+        p: Elf::Patched(bytes_of_lines(address_from(Site::raw(here, to), k, d, idx)), live, after_bytes(text_base, here + k), step_relas(0, 0, Step::address(d, idx)), resolve),
+    ):
+        (live = bytes_of_lines(address_from(Site::linked(text_base, home, here, to), k, d, idx))) × Native::Bytes::ConstNear(Site::linked(text_base, home, here, to))(k, Step::address(d, idx))
+    {
+        let b0: Byte := BitVec::of_nat(way(Nat::le_bool(8, reg_number(d)), 76, 72));
+        let b1: Byte := BitVec::of_nat(141);
+        let b2: Byte := BitVec::of_nat(8 * way(Nat::le_bool(8, reg_number(d)), reg_number(d) - 8, reg_number(d)) + 5);
+        let r := Elf::Rela::mk(3, 2, Elf::RelaKind::pc32, rodata_addend(idx));
+        let disp := Site::linked(text_base, home, here, to).const_disp(k, idx);
+        let ⟨s, res, fits, sl⟩ := p.applied(r, Inl(Refl()));
+        have s_eq: s = home := Option::some_inj(res.symm.trans(ro_sym));
+        have val_eq: Elf::reloc_value(Elf::RelaKind::pc32, after_bytes(text_base, here + k).add(BitVec::of_nat(3)), s, rodata_addend(idx)) = disp :=
+            map_eq(λ (a: Linear) => Elf::reloc_value(Elf::RelaKind::pc32, after_bytes(text_base, here + k).add(BitVec::of_nat(3)), a, rodata_addend(idx)), _, _, s_eq).trans(pc32_rodata_disp(text_base, home, here, k, idx));
+        have fits_disp: Elf::FitsSigned32(disp) := eq_subst_r(Elf::FitsSigned32, val_eq, fits);
+        have near_disp: Native::Bytes::Near(disp) := fits_signed32_near(disp, fits_disp);
+        have rb_eq: Elf::reloc_bytes(Elf::RelaKind::pc32, after_bytes(text_base, here + k).add(BitVec::of_nat(3)), s, rodata_addend(idx)) = distance(disp) :=
+            map_eq(λ (a: Linear) => Bytes::write_le(4)(a.to_nat()), _, _, val_eq).trans(write_le_4_eq_distance(disp));
+        have sl_disp: live.slice(3, 4) = Some(distance(disp)) := sl.trans(cong_fn(Some<List<u8>>, rb_eq));
+        have len7: live.len() = 7 := p.same_len;
+        have u0: live.get(0) = Some(b0) := p.untouched(0, by omega, Refl());
+        have u1: live.get(1) = Some(b1) := p.untouched(1, by omega, Refl());
+        have u2: live.get(2) = Some(b2) := p.untouched(2, by omega, Refl());
+        have live_eq: live = [b0, b1, b2, ..distance(disp)] := match live generalizing (len7, u0, u1, u2, sl_disp) {
+            [c0, c1, c2, c3, c4, c5, c6] => {
+                have e0: c0 = b0 := Option::some_inj(u0);
+                have e1: c1 = b1 := Option::some_inj(u1);
+                have e2: c2 = b2 := Option::some_inj(u2);
+                have tail_eq: [c3, c4, c5, c6] = distance(disp) := Option::some_inj(sl_disp);
+                cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], e0, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], e1, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], e2, tail_eq)))
+            },
+            _ => false_elim(by omega),
+        };
+        (live_eq.trans(append_nil([b0, b1, b2, ..distance(disp)]).symm), near_disp)
+    }
+
+    theorem patched_step(
+        text_base, home: Linear, here: ℕ, to: Routine → ℕ, k: ℕ, i: PlaceStep, live: List<u8>,
+        resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+        p: Elf::Patched(bytes_of_lines(code_of_step(Site::raw(here, to), k, i)), live, after_bytes(text_base, here + k), step_relas(0, 0, i), resolve),
+    ):
+        (live = bytes_of_lines(code_of_step(Site::linked(text_base, home, here, to), k, i))) × Native::Bytes::ConstNear(Site::linked(text_base, home, here, to))(k, i)
+    {
+        match i generalizing (p) {
+            simple(ins) => (Elf::patched_nil_eq(_, _, _, _, p), ()),
+            call(c) => (Elf::patched_nil_eq(_, _, _, _, p), ()),
+            address(d, idx) => patched_address_step(text_base, home, here, to, k, d, idx, live, resolve, ro_sym, p),
+        }
+    }
+
+    theorem patched_piece(
+        text_base, home: Linear, here: ℕ, to: Routine → ℕ, is_: List<PlaceStep>, e: Onward<Test>, at_goto: Goto → ℕ,
+        next: Goto, resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+    ):
+        (k: ℕ)
+            → (live: List<u8>)
+            → Elf::Patched(bytes_of_lines(piece_lines(step_coding(Site::raw(here, to)), is_, e)(k, at_goto, next)), live, after_bytes(text_base, here + k), piece_relas(0, is_)(0), resolve)
+            → (live = bytes_of_lines(piece_lines(step_coding(Site::linked(text_base, home, here, to)), is_, e)(k, at_goto, next))) × Native::Bytes::PieceAt(Native::Bytes::ConstNear(Site::linked(text_base, home, here, to)), step_sizing(), is_)(k)
+    {
+        let raw := Site::raw(here, to);
+        let lnk := Site::linked(text_base, home, here, to);
+        match is_ {
+            [] => λ k live p => (Elf::patched_nil_eq(_, _, _, _, p), ()),
+            [i, ..rest] with (ih) => λ k live p => {
+                let head_raw := bytes_of_lines(code_of_step(raw, k, i));
+                let tail_raw := bytes_of_lines(piece_lines(step_coding(raw), rest, e)(k + step_size(i), at_goto, next));
+                have split_raw: bytes_of_lines(piece_lines(step_coding(raw), [i, ..rest], e)(k, at_goto, next)) = head_raw ++ tail_raw :=
+                    bytes_of_lines_append(code_of_step(raw, k, i), piece_lines(step_coding(raw), rest, e)(k + step_size(i), at_goto, next));
+                have p': Elf::Patched(head_raw ++ tail_raw, live, after_bytes(text_base, here + k), step_relas(0, 0, i) ++ piece_relas(0, rest)(step_size(i)), resolve) :=
+                    eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, live, after_bytes(text_base, here + k), step_relas(0, 0, i) ++ piece_relas(0, rest)(step_size(i)), resolve), split_raw, p);
+                have len_h: head_raw.len() = step_size(i) :=
+                    len_bytes_of_lines(code_of_step(raw, k, i)).trans(step_sized(raw, i, k));
+                have below_h: Elf::RelasBelow(head_raw.len(), step_relas(0, 0, i)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, step_relas(0, 0, i)), len_h, step_relas_below(0, 0, i));
+                have from_t: Elf::RelasFrom(head_raw.len(), piece_relas(0, rest)(step_size(i))) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasFrom(n, piece_relas(0, rest)(step_size(i))), len_h, piece_relas_from(0, rest)(step_size(i)));
+                let sp :=
+                    Elf::patched_split(head_raw, tail_raw, live, after_bytes(text_base, here + k), step_relas(0, 0, i), piece_relas(0, rest)(step_size(i)), resolve, p', below_h, from_t);
+                let lres := patched_step(text_base, home, here, to, k, i, sp.live_x, resolve, ro_sym, sp.left);
+                have add_k: (here + k) + step_size(i) = here + (k + step_size(i)) := by omega;
+                have base_eq: after_bytes(text_base, here + k).add(BitVec::of_nat(head_raw.len())) = after_bytes(text_base, here + (k + step_size(i))) :=
+                    map_eq(λ (n: ℕ) => after_bytes(text_base, here + k).add(BitVec::of_nat(n)), _, _, len_h).trans(after_two(text_base, here + k, step_size(i)).trans(map_eq(λ (n: ℕ) => after_bytes(text_base, n), _, _, add_k)));
+                have k0: (0 + step_size(i)) - step_size(i) = 0 := by omega;
+                have relas_eq: Elf::unshift_relas(head_raw.len(), piece_relas(0, rest)(step_size(i))) = piece_relas(0, rest)(0) :=
+                    map_eq(λ (n: ℕ) => Elf::unshift_relas(n, piece_relas(0, rest)(step_size(i))), _, _, len_h).trans(piece_relas_unshift(step_size(i), 0, rest)(step_size(i), by omega).trans(map_eq(λ (n: ℕ) => piece_relas(0, rest)(n), _, _, k0)));
+                have right_p: Elf::Patched(tail_raw, sp.live_y, after_bytes(text_base, here + (k + step_size(i))), piece_relas(0, rest)(0), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(tail_raw, sp.live_y, after_bytes(text_base, here + (k + step_size(i))), rs, resolve), relas_eq, eq_subst_r(λ (a: Linear) => Elf::Patched(tail_raw, sp.live_y, a, Elf::unshift_relas(head_raw.len(), piece_relas(0, rest)(step_size(i))), resolve), base_eq, sp.right));
+                let rres := ih(k + step_size(i), sp.live_y, right_p);
+                (sp.eq.trans(cong_args(λ (a, b: List<u8>) => a ++ b, lres.fst, rres.fst).trans(bytes_of_lines_append(code_of_step(lnk, k, i), piece_lines(step_coding(lnk), rest, e)(k + step_size(i), at_goto, next)).symm)), (lres.snd, rres.snd))
+            },
+        }
+    }
+
+    theorem patched_rows(
+        text_base, home: Linear, here: ℕ, to: Routine → ℕ, rows: List<Row<PlaceStep, Test>>, at_goto: Goto → ℕ,
+        resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+    ):
+        (k: ℕ)
+            → (live: List<u8>)
+            → Elf::Patched(bytes_of_lines(rows_lines(step_coding(Site::raw(here, to)), rows)(k, at_goto)), live, after_bytes(text_base, here + k), rows_relas(0, rows)(0), resolve)
+            → (live = bytes_of_lines(rows_lines(step_coding(Site::linked(text_base, home, here, to)), rows)(k, at_goto))) × Native::Bytes::RowsAt(Native::Bytes::ConstNear(Site::linked(text_base, home, here, to)), step_sizing(), rows)(k)
+    {
+        let raw := Site::raw(here, to);
+        let lnk := Site::linked(text_base, home, here, to);
+        match rows {
+            [] => λ k live p => (Elf::patched_nil_eq(_, _, _, _, p), ()),
+            [r, ..more] with (ih) => λ k live p => {
+                let sz := piece_size(step_sizing(), r.piece.ins, r.piece.last, next_of(more));
+                let head_lines := piece_lines(step_coding(raw), r.piece.ins, r.piece.last)(k, at_goto, next_of(more));
+                let tail_lines := rows_lines(step_coding(raw), more)(k + sz, at_goto);
+                let head_raw := bytes_of_lines(head_lines);
+                let tail_raw := bytes_of_lines(tail_lines);
+                have split_raw: bytes_of_lines(rows_lines(step_coding(raw), [r, ..more])(k, at_goto)) = head_raw ++ tail_raw :=
+                    bytes_of_lines_append(head_lines, tail_lines);
+                have p': Elf::Patched(head_raw ++ tail_raw, live, after_bytes(text_base, here + k), piece_relas(0, r.piece.ins)(0) ++ rows_relas(0, more)(sz), resolve) :=
+                    eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, live, after_bytes(text_base, here + k), piece_relas(0, r.piece.ins)(0) ++ rows_relas(0, more)(sz), resolve), split_raw, p);
+                have len_h: head_raw.len() = sz :=
+                    len_bytes_of_lines(head_lines).trans(piece_sized(step_coding(raw), step_sized(raw), λ _ => Refl(), r.piece.ins, r.piece.last)(k, at_goto, next_of(more)));
+                have below_h: Elf::RelasBelow(head_raw.len(), piece_relas(0, r.piece.ins)(0)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasBelow(n, piece_relas(0, r.piece.ins)(0)), len_h, piece_relas_below(0, r.piece.ins, r.piece.last, next_of(more))(0));
+                have from_t: Elf::RelasFrom(head_raw.len(), rows_relas(0, more)(sz)) :=
+                    eq_subst_l(λ (n: ℕ) => Elf::RelasFrom(n, rows_relas(0, more)(sz)), len_h, rows_relas_from(0, more)(sz));
+                let sp :=
+                    Elf::patched_split(head_raw, tail_raw, live, after_bytes(text_base, here + k), piece_relas(0, r.piece.ins)(0), rows_relas(0, more)(sz), resolve, p', below_h, from_t);
+                let lres :=
+                    patched_piece(text_base, home, here, to, r.piece.ins, r.piece.last, at_goto, next_of(more), resolve, ro_sym)(k, sp.live_x, sp.left);
+                have add_k: (here + k) + sz = here + (k + sz) := by omega;
+                have base_eq: after_bytes(text_base, here + k).add(BitVec::of_nat(head_raw.len())) = after_bytes(text_base, here + (k + sz)) :=
+                    map_eq(λ (n: ℕ) => after_bytes(text_base, here + k).add(BitVec::of_nat(n)), _, _, len_h).trans(after_two(text_base, here + k, sz).trans(map_eq(λ (n: ℕ) => after_bytes(text_base, n), _, _, add_k)));
+                have k0: (0 + sz) - sz = 0 := by omega;
+                have relas_eq: Elf::unshift_relas(head_raw.len(), rows_relas(0, more)(sz)) = rows_relas(0, more)(0) :=
+                    map_eq(λ (n: ℕ) => Elf::unshift_relas(n, rows_relas(0, more)(sz)), _, _, len_h).trans(rows_relas_unshift(sz, 0, more)(sz, by omega).trans(map_eq(λ (n: ℕ) => rows_relas(0, more)(n), _, _, k0)));
+                have right_p: Elf::Patched(tail_raw, sp.live_y, after_bytes(text_base, here + (k + sz)), rows_relas(0, more)(0), resolve) :=
+                    eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(tail_raw, sp.live_y, after_bytes(text_base, here + (k + sz)), rs, resolve), relas_eq, eq_subst_r(λ (a: Linear) => Elf::Patched(tail_raw, sp.live_y, a, Elf::unshift_relas(head_raw.len(), rows_relas(0, more)(sz)), resolve), base_eq, sp.right));
+                let rres := ih(k + sz, sp.live_y, right_p);
+                (sp.eq.trans(cong_args(λ (a, b: List<u8>) => a ++ b, lres.fst, rres.fst).trans(bytes_of_lines_append(piece_lines(step_coding(lnk), r.piece.ins, r.piece.last)(k, at_goto, next_of(more)), rows_lines(step_coding(lnk), more)(k + sz, at_goto)).symm)), (lres.snd, rres.snd))
+            },
+        }
+    }
+
+    // **Universal symbolic relocation theorem for a single routine.**
+    // Given `Patched` on the raw routine bytes (compiled with `Site::raw`, zeroed `lea` slots)
+    // and `routine_relas(0, f)` where symbol 2 resolves to `.rodata`'s base `home`, the live bytes
+    // equal `bytes_of_lines(routine_lines(Site::linked(text_base, home, here, to), f, ways))` and
+    // every constant reference in `f` fits in a signed 32-bit displacement (`ConstNear`).
+    theorem patched_routine_lines(
+        text_base, home: Linear, here: ℕ, to: Routine → ℕ, f: Finished, ways: Ways, live: List<u8>,
+        resolve: ℕ → Option<Linear>,
+        ro_sym: resolve(2) = Some(home),
+        p: Elf::Patched(bytes_of_lines(routine_lines(Site::raw(here, to), f, ways)), live, after_bytes(text_base, here), routine_relas(0, f), resolve),
+    ):
+        (live = bytes_of_lines(routine_lines(Site::linked(text_base, home, here, to), f, ways))) × Native::Bytes::RowsAt(Native::Bytes::ConstNear(Site::linked(text_base, home, here, to)), step_sizing(), ordered(f.flow))(code_size(lines_of(stack_alloc(f.slots))))
+    {
+        let raw := Site::raw(here, to);
+        let lnk := Site::linked(text_base, home, here, to);
+        let start_ls := lines_of(stack_alloc(f.slots));
+        let size := code_size(start_ls);
+        let rs := returns(f.slots, many_ways(ways), ways.len())(0);
+        let rows := ordered(f.flow);
+        let s := starts_of(step_sizing(), rows)(size);
+        let mid_raw_ls := stand(step_coding(raw), rows, s, starts(rs)(s.end), size);
+        let mid_lnk_ls := stand(step_coding(lnk), rows, s, starts(rs)(s.end), size);
+        let end_ls := all_lines(rs);
+        let start_bs := bytes_of_lines(start_ls);
+        let mid_raw_bs := bytes_of_lines(mid_raw_ls);
+        let end_bs := bytes_of_lines(end_ls);
+        // Split 1: stack_alloc ++ (stand ++ returns)
+        have split1_raw: bytes_of_lines(routine_lines(raw, f, ways)) = start_bs ++ bytes_of_lines(mid_raw_ls ++ end_ls) :=
+            bytes_of_lines_append(start_ls, mid_raw_ls ++ end_ls);
+        have p1: Elf::Patched(start_bs ++ bytes_of_lines(mid_raw_ls ++ end_ls), live, after_bytes(text_base, here), [] ++ routine_relas(0, f), resolve) :=
+            eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, live, after_bytes(text_base, here), routine_relas(0, f), resolve), split1_raw, p);
+        have len_start: start_bs.len() = size := len_bytes_of_lines(start_ls);
+        have below1: Elf::RelasBelow(start_bs.len(), []) := λ _ no => false_elim(no);
+        have from1: Elf::RelasFrom(start_bs.len(), routine_relas(0, f)) :=
+            eq_subst_l(λ (n: ℕ) => Elf::RelasFrom(n, rows_relas(0, rows)(size)), len_start, rows_relas_from(0, rows)(size));
+        let sp1 :=
+            Elf::patched_split(start_bs, bytes_of_lines(mid_raw_ls ++ end_ls), live, after_bytes(text_base, here), [], routine_relas(0, f), resolve, p1, below1, from1);
+        have eq_start: sp1.live_x = start_bs := Elf::patched_nil_eq(_, _, _, _, sp1.left);
+        have base1_eq: after_bytes(text_base, here).add(BitVec::of_nat(start_bs.len())) = after_bytes(text_base, here + size) :=
+            map_eq(λ (n: ℕ) => after_bytes(text_base, here).add(BitVec::of_nat(n)), _, _, len_start).trans(after_two(text_base, here, size));
+        have k0: (0 + size) - size = 0 := by omega;
+        have relas1_eq: Elf::unshift_relas(start_bs.len(), routine_relas(0, f)) = rows_relas(0, rows)(0) ++ [] :=
+            map_eq(λ (n: ℕ) => Elf::unshift_relas(n, rows_relas(0, rows)(size)), _, _, len_start).trans(rows_relas_unshift(size, 0, rows)(size, by omega).trans(map_eq(λ (n: ℕ) => rows_relas(0, rows)(n), _, _, k0).trans(append_nil(rows_relas(0, rows)(0)).symm)));
+        // Split 2: stand ++ returns
+        have split2_raw: bytes_of_lines(mid_raw_ls ++ end_ls) = mid_raw_bs ++ end_bs :=
+            bytes_of_lines_append(mid_raw_ls, end_ls);
+        have p2: Elf::Patched(mid_raw_bs ++ end_bs, sp1.live_y, after_bytes(text_base, here + size), rows_relas(0, rows)(0) ++ [], resolve) :=
+            eq_subst_r(λ (bs: List<u8>) => Elf::Patched(bs, sp1.live_y, after_bytes(text_base, here + size), rows_relas(0, rows)(0) ++ [], resolve), split2_raw, eq_subst_r(λ (rs: List<Elf::Rela>) => Elf::Patched(bytes_of_lines(mid_raw_ls ++ end_ls), sp1.live_y, after_bytes(text_base, here + size), rs, resolve), relas1_eq, eq_subst_r(λ (a: Linear) => Elf::Patched(bytes_of_lines(mid_raw_ls ++ end_ls), sp1.live_y, a, Elf::unshift_relas(start_bs.len(), routine_relas(0, f)), resolve), base1_eq, sp1.right)));
+        have len_mid_eq: size + mid_raw_bs.len() = s.end :=
+            map_eq(λ (n: ℕ) => size + n, _, _, len_bytes_of_lines(mid_raw_ls)).trans(flow_sized(raw, f.flow, size, starts(rs)(s.end)));
+        have s_shift: s.end = size + starts_of(step_sizing(), rows)(0).end :=
+            map_eq(λ (n: ℕ) => starts_of(step_sizing(), rows)(n).end, size, size + 0, by omega).trans(starts_end_shift(rows)(size, 0));
+        have mid_end_eq: starts_of(step_sizing(), rows)(0).end = mid_raw_bs.len() := by omega;
+        have below2: Elf::RelasBelow(mid_raw_bs.len(), rows_relas(0, rows)(0)) :=
+            eq_subst_r(λ (n: ℕ) => Elf::RelasBelow(n, rows_relas(0, rows)(0)), mid_end_eq, rows_relas_below(0, rows)(0));
+        have from2: Elf::RelasFrom(mid_raw_bs.len(), []) := λ _ no => false_elim(no);
+        let sp2 :=
+            Elf::patched_split(mid_raw_bs, end_bs, sp1.live_y, after_bytes(text_base, here + size), rows_relas(0, rows)(0), [], resolve, p2, below2, from2);
+        let mid_res :=
+            patched_rows(text_base, home, here, to, rows, where_(s.at_, starts(rs)(s.end)), resolve, ro_sym)(size, sp2.live_x, sp2.left);
+        have eq_end: sp2.live_y = end_bs := Elf::patched_nil_eq(_, _, _, _, sp2.right);
+        have live_eq: live = bytes_of_lines(routine_lines(lnk, f, ways)) :=
+            sp1.eq.trans(cong_args(λ (a, b: List<u8>) => a ++ b, eq_start, sp2.eq.trans(cong_args(λ (a, b: List<u8>) => a ++ b, mid_res.fst, eq_end).trans(bytes_of_lines_append(mid_lnk_ls, end_ls).symm))).trans(bytes_of_lines_append(start_ls, mid_lnk_ls ++ end_ls).symm));
+        (live_eq, mid_res.snd)
+    }
+}

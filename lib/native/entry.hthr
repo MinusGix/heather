@@ -8,6 +8,7 @@ import self::elf::parse;
 import self::elf::bridge;
 import self::elf::sound;
 import self::object::exported;
+import self::object::reloc;
 import self::object::header;
 import self::c_abi::sound;
 import self::object::outcome;

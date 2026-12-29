@@ -37,7 +37,7 @@ const QUESTIONS: &str = "the questions";
 
 /// The modules that a proof is written with, and then those for an object file.
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "copies"], &["native", "machine", "names"]];
-const OBJECT: [&[&str]; 9] = [&["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const OBJECT: [&[&str]; 10] = [&["native", "guard"], &["native", "object", "format"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];

@@ -216,7 +216,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
     };
     routines::choosing(workspace, questions, probe, |questions, client| {
         let refuse = |why: &str| refusal(main, why);
-        let mut code = Code::default();
+        let mut code = Code { inline_tables: true, ..Code::default() };
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);

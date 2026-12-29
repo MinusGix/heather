@@ -92,7 +92,7 @@ namespace Native {
         let better := Optimize::improved_parts(rules, parts);
         let plans := choose_plan(usual_convention);
         have as_many: levels(better) = levels(parts) := cong_fn(λ (n: ℕ) => Succ(n), len_map(parts, _));
-        λ own base sound l => serves_more(own, c.layout, _, _, _, _, f, vs, r, le_same(_, _, chain(cong_fn(λ (k: ℕ) => room(c, k)(f), as_many), need)), answers_there(own, base, c.layout, better, parts_answer(own, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_known, ok, own, base, sound, l)), f, better_part(rules, parts, f, found), chain(cong_fn(λ (k: ℕ) => calls_end(c.calls, k)(f), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
+        λ own base sound l => serves_more(own, c.layout, _, _, _, _, f, vs, r, le_same(_, _, chain(cong_fn(λ (k: ℕ) => room(c, k)(f), as_many), need)), answers_there(own, base, base, c.layout, better, parts_answer(own, base, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_known, ok, own, base, sound, l)), f, better_part(rules, parts, f, found), chain(cong_fn(λ (k: ℕ) => calls_end(c.calls, k)(f), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
     }
 
     theorem native_compiles(
@@ -107,12 +107,13 @@ namespace Native {
     // The same where someone else put the routines together, and tested each by itself. How
     // much stack they need is worked out from the code before the optimizer.
     theorem better_answers(
-        rules: Optimize::Rules, own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>,
-        h: InMemory(own, base, o, plans, Optimize::improved_parts(rules, parts)),
+        rules: Optimize::Rules, own: Rights, base, home: Linear, o: Layout, plans: Part → Picked → Planned,
+        parts: List<Part>,
+        h: InMemory(own, base, home, o, plans, Optimize::improved_parts(rules, parts)),
         tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) = Some(c) → Optimize::calls_no_more(Optimize::in_program(rules, parts), Part::mk(f, c)),
-    ): AnswersTo(own, base, o, parts) {
+    ): AnswersTo(own, base, home, o, parts) {
         let t := Optimize::in_program(rules, parts);
-        λ depth f found vs r runs => serves_more(own, o, _, _, _, _, f, vs, r, Optimize::less_room(callees(Optimize::improved_parts(rules, parts)), callees(parts), o.slots, Optimize::callees_improved(t, parts, tested), depth)(f), parts_answer(own, base, o, plans, Optimize::improved_parts(rules, parts), h)(depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(t, parts, Optimize::in_program_ours(rules, parts), Succ(depth))(f, vs, r, runs)))
+        λ depth f found vs r runs => serves_more(own, o, _, _, _, _, f, vs, r, Optimize::less_room(callees(Optimize::improved_parts(rules, parts)), callees(parts), o.slots, Optimize::callees_improved(t, parts, tested), depth)(f), parts_answer(own, base, home, o, plans, Optimize::improved_parts(rules, parts), h)(depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(t, parts, Optimize::in_program_ours(rules, parts), Succ(depth))(f, vs, r, runs)))
     }
 
     struct Before(t: Optimize::Improver, parts: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {

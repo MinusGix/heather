@@ -9,13 +9,13 @@ impl Code {
     /// table is meant: one can begin with another, and the two be apart in this program.
     pub(super) fn link(&mut self, k: usize) -> Option<bool> {
         let sizes = |of: &[u8]| self.given.iter().filter(|g| of.contains(&g.0)).map(|g| g.1).sum::<usize>();
-        let given = Self::after_tables(self.tables.len());
+        let given = if self.inline_tables { Self::after_tables(self.tables.len()) } else { 0 };
         let entrances = given + sizes(&self.given.iter().map(|g| g.0).collect::<Vec<_>>());
         let at = k.checked_sub(1).map_or(entrances + self.entrances, |last| self.routines[last].start + self.routines[last].code.len());
         let r = &self.routines[k];
         let unused = bytes_until(&r.good_starts, at);
         let start = at + unused;
-        // By itself, it has only its own tables in front of it, and the routines that it calls. A
+        // By itself, it has only its own tables, and the routines that it calls. A
         // table that is somewhere in those before it isn't there twice. As `find_bytes` and `with_table`
         // of the compiler, each begins at a multiple of 16.
         let find = |all: &[u8], table: &[u8]| (0..=all.len()).step_by(16).find(|&at| all[at..].starts_with(table));
@@ -25,7 +25,7 @@ impl Code {
         moved.sort_unstable();
         moved.dedup();
         if moved.windows(2).any(|two| two[0].0 == two[1].0) { return Some(false) }
-        let own_given = Self::after_tables(own.len());
+        let own_given = if self.inline_tables { Self::after_tables(own.len()) } else { 0 };
         let own_entrances = own_given + sizes(&r.leaves);
         let place = |call: bool, to: u32| Some(match to {
             // Only a call goes to a routine. All else is the address of a table.
@@ -56,8 +56,13 @@ impl Code {
             let to = place(call, far.wrapping_add(ALONE + next as u32))?;
             field.copy_from_slice(&(to as u32).wrapping_sub((start + next) as u32).to_le_bytes());
         }
+        let relas: Vec<(usize, u64)> = r.relas.iter().map(|&(off, addend)| {
+            let i_own = addend.wrapping_add(4) as usize;
+            let i_global = moved.iter().find(|m| m.0 == i_own)?.1;
+            Some((start + off, (i_global as u64).wrapping_sub(4)))
+        }).collect::<Option<_>>()?;
         let r = &mut self.routines[k];
-        (r.unused, r.start, r.code) = (unused, start, code);
+        (r.unused, r.start, r.code, r.relas) = (unused, start, code, relas);
         Some(true)
     }
     pub(super) fn front(&self) -> String {
@@ -65,7 +70,7 @@ impl Code {
         let others = if self.given.is_empty() { "Nil".into() } else { format!("Native::Given::numbered({:?})", self.given.iter().map(|g| g.0).collect::<Vec<_>>()) };
         let enter: Vec<_> = self.called.iter().filter(|c| c.enters).map(Called::part).collect();
         let doors = if enter.is_empty() { "Nil".into() } else { format!("Native::entrances_in([{}])", enter.join(", ")) };
-        format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {tables} }}\n\n    // Then come the routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n    // Then the second entrances of routines that work on a part of the memory.\n    fn doors → List<Native::Entrance> {{ {doors} }}\n\n")
+        format!("    // The tables of constants.\n    fn tables → List<u8> {{ {tables} }}\n\n    // The routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n    // The second entrances of routines that work on a part of the memory.\n    fn doors → List<Native::Entrance> {{ {doors} }}\n\n")
     }
     pub(super) fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
     pub(super) fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
@@ -631,7 +636,7 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
         out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}::exported: Elf::Exported(file, tables, b\"{name}\", {name}::native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
         // Only `heather run` makes a program, and it has one function.
         if let Some(program) = program {
-            out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
+            out += &format!("\n    // Whoever starts a program that calls `{name}` gets what `{}` returns.\n    theorem started: Elf::Runs(Native::file_code(all, exports), tables, Native::all_relas(all), (Elf::name_of(all, export)).start, facts, _, _, {name}::native, {tested}, {stack}) {{ Elf::file_runs(written, {name}::native, {name}::exported) }}\n", f.path);
             out += &format!("\n    // This is the program for these arguments.\n    fn program_file → List<u8> {{ {} }}\n\n    theorem program_right: Elf::is_program(Elf::program_for(all, export, facts, given), program_file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem program_written: Elf::program_for(all, export, facts, given) = Some(program_file) {{ Elf::program_is(Elf::program_for(all, export, facts, given), program_file, program_right) }}\n", literal(program));
         }
     }

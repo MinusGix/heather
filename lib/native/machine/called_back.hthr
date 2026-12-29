@@ -391,8 +391,8 @@ namespace Native {
 
     // What a caller has to know of a routine that it calls with these arguments, when it
     // has `room` words of stack below its own slots.
-    struct Callable(own: Rights, o: Layout, below: ℕ, base: Linear, room: ℕ, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
-        serves: Serves(own, o, below, base, after_bytes(base, o.start(g)), g, vs, r),
+    struct Callable(own: Rights, o: Layout, below: ℕ, base, home: Linear, room: ℕ, g: Routine, vs: Vals(g.params), r: Left(g.ways)) {
+        serves: Serves(own, o, below, home, after_bytes(base, o.start(g)), g, vs, r),
         fits: Succ(o.slots(g)) + below <= room,
         low: Low(after_bytes(base, o.start(g))),
         regs: of_regs(o.conv(g)),
@@ -642,13 +642,14 @@ namespace Native {
     // calls do what they mean.
     theorem calls_run(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), mine: ℕ,
-        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, below: Routine → ℕ, base: Linear,
-        home: HasConstants(own, f, may, A, o.constants, base),
-        here: ℕ,
-        ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, f.under, g, vs, r),
+        D: native::code::Native::Does, { Stopped: World → Sort }, o: Layout, below: Routine → ℕ, base, home_la: Linear,
+        home: HasConstants(own, f, may, A, o.constants, home_la),
+        here: ℕ, const_disp: ℕ → ℕ → Bits(64),
+        const_goes: (k, i: ℕ) → after_bytes(after_bytes(after_bytes(base, here), k), 7) + const_disp(k, i) = constant_at(home_la, i),
+        ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, home_la, f.under, g, vs, r),
         may_: o.asks → f.asks,
     ):
-        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start))
+        InProgram(own, f, Stopped, o.conv, calls_of(A, mine, D, o.sums, Stopped), after_bytes(base, here), Site::mk(here, o.start, const_disp))
     {
         InProgram::mk(
             λ c k s v Q can h at_ there low => {
@@ -788,7 +789,7 @@ namespace Native {
                     },
                 }
             },
-            map_eq(λ (a: Linear) => after_bytes(a, here), _, _, home.home),
+            λ k i => const_goes(k, i).trans(map_eq(λ (a: Linear) => constant_at(a, i), _, _, home.home.symm)),
         )
     }
 }

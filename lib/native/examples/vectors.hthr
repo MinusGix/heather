@@ -55,7 +55,7 @@ namespace Native::Vectors {
         Finished::mk(done.ok, code, done.code, own)
     }
 
-    fn bytes(f: Finished) → ℕ { bytes_of_lines(routine_lines(Site::mk(0, λ _ => 0), f, routine.ways)).len() }
+    fn bytes(f: Finished) → ℕ { bytes_of_lines(routine_lines(Site::inline(0, λ _ => 0), f, routine.ways)).len() }
 
     // The plan passed, and the routine has this many bytes and slots.
     fn Has(code: WordFlow, size, slots: ℕ) → Sort {
