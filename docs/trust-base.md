@@ -419,7 +419,7 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
    changes what a line of yours means.
 4. Compiled programs rely on the x86/Linux model assumptions above (`Shows`, `Linux::Begins`,
    `Undisturbed`, `Heeds`), and functions on `Nat` are refused rather than compiled.
-5. The tests run the small kernel on `std`, `k1`, the ELF64 format/writer specs, and the C99/System V AMD64 ABI layout/classification model, but not on full `native`, `x86`, and
+5. The tests run the small kernel on `std`, `k1`, the general ELF64 parser and format/writer specs, and the C99/System V AMD64 ABI layout/classification model, but not on full `native`, `x86`, and
    `std/cost/native`, and it leaves some proofs about words unfinished.
 6. The two kernels share their universe-level code.
 7. Cached checks (`--cache`, `.k1s`/`.k1t`) and compiled build artifacts (`.k1b`) trust what is in
