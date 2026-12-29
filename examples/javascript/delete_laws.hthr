@@ -116,6 +116,24 @@ namespace PropertyOps {
     }
 }
 
+// A throwing index still wins on either nullish base. If it succeeds,
+// even a throwing conversion cannot run. Preserve effects of the base too.
+theorem PropertyOps::delete_nullish<S>(
+    ops: PropertyOps<S>, remove: Deletion<S>, base, key: Operand<S>, strict: Bool,
+    convert: Value → Eval<S, PropertyKey>, v: Value, s, t: S, read: base.read().run(s) = (Ok(v), t),
+    nullish: v.nullish(),
+):
+    ops.delete(remove, DeleteTarget::computed(base, key, strict, convert)).run(s) =
+    key.read().bind(λ _ => ops.error(TypeError)).run(t)
+{
+    rw(DeleteTarget::computed, delete, Eval::bind, read);
+    match v {
+        Undefined => by ground(Eval::bind, Eval::pure, to_object),
+        Null => by ground(Eval::bind, Eval::pure, to_object),
+        _ => by ground(Value::nullish),
+    }
+}
+
 // The key expression can throw even when the base is null. Once its
 // value exists the object check wins over any pending key conversion.
 theorem PropertyOps::delete_null_computed<S>(
@@ -125,8 +143,7 @@ theorem PropertyOps::delete_null_computed<S>(
     ops.delete(remove, DeleteTarget::computed(Operand::literal(Null), key, strict, convert)).run(s) =
     key.read().bind(λ _ => ops.error(TypeError)).run(s)
 {
-    by ground(DeleteTarget::computed, delete, Operand::literal, Operand::read,
-        ReferenceOrValue::get_value, to_object, Eval::bind, Eval::pure)
+    ops.delete_nullish(remove, Operand::literal(Null), key, strict, convert, Null, s, s, Refl(), by decide)
 }
 
 // Unlike assignment to an identifier, delete delegates directly to the
@@ -161,4 +178,32 @@ theorem ObjectHeap::delete_inherited<X>(
     have found := heap.has_after_delete(heap, call, obj, key, kept);
     rw(inherited) in found;
     ⟨kept, found⟩
+}
+
+// The deletion sees the heap after conversion, including edits to
+// the very descriptor being deleted.
+theorem PropertyOps::delete_at<S>(
+    ops: PropertyOps<S>, remove: Deletion<S>, base, key: Operand<S>, strict: Bool,
+    convert: Value → Eval<S, PropertyKey>, obj: ℕ, raw: Value, name: PropertyKey, s, t, u, w: S,
+    b: base.read().run(s) = (Ok(Object(obj)), t),
+    k: key.read().run(t) = (Ok(raw), u),
+    resolved: PropertyName::of_value(raw, convert).resolve().run(u) = (Ok(name), w),
+):
+    ops.delete(remove, DeleteTarget::computed(base, key, strict, convert)).run(s) =
+    {
+        let ok <- remove(obj, name);
+        if ! ok && strict { ops.error(TypeError) } else { Eval::pure(ok) }
+    }.run(w)
+{
+    let pending := PropertyName::of_value(raw, convert);
+    have member: DeleteTarget::computed(base, key, strict, convert).run(s) =
+        (Ok(Member(Property::mk(Object(obj), pending, strict, None))), u) := {
+            by ground(DeleteTarget::computed, Eval::bind, Eval::pure)
+        };
+    have at := ops.delete_member(remove, obj, pending, strict, u);
+    rw(delete, Eval::bind, member);
+    at.trans(Eval::bind_ok(resolved, λ k => {
+        let ok <- remove(obj, k);
+        if ! ok && strict { ops.error(TypeError) } else { Eval::pure(ok) }
+    }))
 }

@@ -3,11 +3,13 @@
 // the original setter and the replacement setter. Object 5 has
 // method 6 under the well-known Symbol.toPrimitive (symbol 3).
 import self::key_laws;
+import self::delete_laws;
 
 namespace AssignmentProbe {
     inductive Operator {
         Simple,
         Logical(op: ShortCircuit),
+        Erase,
     }
 
     inductive Fixture {
@@ -34,6 +36,12 @@ namespace AssignmentProbe {
         NullBase,
         NullThrowKey,
         NullThrowRight,
+        UndefinedBase,
+        UndefinedThrowKey,
+        Shadow,
+        InstallByKey,
+        LockByKey,
+        LockAndThrow,
     }
 
     inductive Event {
@@ -44,6 +52,8 @@ namespace AssignmentProbe {
         Right,
         Setter(id: ℕ, receiver, argument: Value),
     }
+
+    generate decidable_eq(Event);
 
     struct State {
         events: List<Event>,
@@ -80,6 +90,8 @@ namespace AssignmentProbe {
             NoGetter => heap.install(1, p, AccessorProperty(None, Some(3), false, true)),
             ParentData => parent.install(0, p, data),
             ParentAccessor => parent.install(0, p, field),
+            Shadow => parent.install(0, p, field).install(1, p, data),
+            InstallByKey => heap,
             FreezeDuringRight => heap.install(1, p, data),
             ChangeParent => parent.install(0, p, field),
             _ => heap.install(1, primary(test), field),
@@ -106,6 +118,8 @@ namespace AssignmentProbe {
                 NullBase => (Ok(Direct(Null)), t),
                 NullThrowKey => (Ok(Direct(Null)), t),
                 NullThrowRight => (Ok(Direct(Null)), t),
+                UndefinedBase => (Ok(Direct(Undefined)), t),
+                UndefinedThrowKey => (Ok(Direct(Undefined)), t),
                 _ => (Ok(Direct(Object(1))), t),
             }
         }
@@ -121,6 +135,11 @@ namespace AssignmentProbe {
                 NullBase => (Ok(Direct(Object(5))), t),
                 NullThrowKey => (Ok(Direct(Object(5))), t),
                 NullThrowRight => (Ok(Direct(Object(5))), t),
+                UndefinedBase => (Ok(Direct(Object(5))), t),
+                UndefinedThrowKey => (Ok(Direct(Object(5))), t),
+                InstallByKey => (Ok(Direct(Object(5))), t),
+                LockByKey => (Ok(Direct(Object(5))), t),
+                LockAndThrow => (Ok(Direct(Object(5))), t),
                 FailConversion => (Ok(Direct(Object(5))), t),
                 FailRight => (Ok(Direct(Object(5))), t),
                 FailGetter => (Ok(Direct(Object(5))), t),
@@ -133,9 +152,14 @@ namespace AssignmentProbe {
         apply Eval::mk;
         λ heap => if id == 6 {
             let t := mark(heap, Convert(receiver, args));
+            let locked := AccessorProperty(Some(2), Some(3), false, false);
             match test {
                 FailConversion => (Err(Null), t),
                 NullThrowKey => (Err(Null), t),
+                UndefinedThrowKey => (Err(Null), t),
+                InstallByKey => (Ok(p.value()), t.install(1, p, DataProperty(old, true, false, true))),
+                LockByKey => (Ok(p.value()), t.install(1, p, locked)),
+                LockAndThrow => (Err(Null), t.install(1, p, locked)),
                 _ => (Ok(if t.extra.changed { q.value() } else { primary(test).value() }), t),
             }
         } else if id == 2 {
@@ -191,6 +215,10 @@ namespace AssignmentProbe {
         let action := match op {
             Simple => ops.simple_assign(Single(left, false), rhs),
             Logical(logical) => ops.assign(logical, Standard, left, rhs),
+            Erase => {
+                let target := DeleteTarget::computed(base(test), index(test), strict, vm.to_property_key(3, digits));
+                ops.delete(ObjectHeap::delete(call(test, old)), target).map(Boolean)
+            },
         };
         action.run(initial(test, old))
     }
@@ -203,6 +231,8 @@ namespace AssignmentProbe {
         parent: Option<OwnProperty>,
         other: Option<OwnProperty>,
     }
+
+    generate decidable_eq(Observation);
 
     fn observe(digits: DecimalFormat, op: Operator, test: Fixture, old: Value, strict: Bool) → Observation {
         let (result, heap) := execute(digits, op, test, old, strict);
@@ -240,6 +270,15 @@ namespace AssignmentProbe {
         observe(digits, Simple, NullThrowKey, Null, true) = Observation::mk(
             Err(Object(10)), [Base, Index, Right], [TypeError],
             Some(AccessorProperty(Some(2), Some(3), false, true)), None, None,
+        )
+    {
+        Refl()
+    }
+
+    theorem refuse_after_lock(digits: DecimalFormat):
+        observe(digits, Erase, LockByKey, Null, true) = Observation::mk(
+            Err(Object(10)), [Base, Index, Convert(Object(5), [Str(JSString::ascii("string"))])], [TypeError],
+            Some(AccessorProperty(Some(2), Some(3), false, false)), None, None,
         )
     {
         Refl()

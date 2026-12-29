@@ -27,7 +27,7 @@ output(JSON.stringify({batch}.map({prefix}Case)));
     return list(map(decode, results))
 
 
-def run(description, probe, inputs, decode, group, *, predict=None):
+def run(description, probe, inputs, decode, group, *, predict=None, fixture=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--engine", action="append", help="script shell (default node), may be repeated")
     parser.add_argument("--test262", type=Path, help="also run the pinned Test262 scripts for this group")
@@ -44,7 +44,7 @@ def run(description, probe, inputs, decode, group, *, predict=None):
         TARGET.mkdir(parents=True, exist_ok=True)
         engines = list(dict.fromkeys(args.engine or ["node"]))
         cases = list(inputs)
-        answers = {engine: observe(engine, probe.prefix, cases, decode) for engine in engines}
+        answers = {engine: observe(engine, fixture or probe.prefix, cases, decode) for engine in engines}
         failures = compare(probe, cases, answers, args.replay, predict)
         if args.test262:
             for engine in engines:

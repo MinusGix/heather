@@ -172,6 +172,40 @@ Only a subset of that behavior is covered by the
 runner reports each failed file and mode and exits nonzero when there
 are discrepancies.
 
+### Can converting the key change the error?
+
+```js
+function deletion(base) {
+  const log = [];
+  const key = { [Symbol.toPrimitive]() { log.push("convert"); throw null } };
+  function index() { log.push("index"); return key }
+  try { delete base[index()] }
+  catch (e) { return [log, e === null ? null : e.name] }
+}
+```
+
+For `null` and `undefined`, [`delete_nullish`](../../examples/javascript/delete_laws.hthr)
+predicts `[["index"], "TypeError"]`. An exception thrown by `index()`
+itself would propagate. On an object base the conversion can run and
+mutate the very property under discussion. `delete_at` proves that
+the removal starts with the state **after** conversion. In
+[`refuse_after_lock`](../../examples/javascript/assignment_observations.hthr)
+the hook makes a configurable accessor non-configurable and the strict
+deletion throws. Neither the getter nor the setter runs.
+
+```sh
+scripts/ecma-import/compare-delete.py --engine node --engine qjs --replay --test262 /path/to/test262
+```
+
+The [48 cases](../../scripts/ecma-import/delete_probes.py) use the
+same descriptors, observations and keys as the assignment comparison.
+SpiderMonkey and both Node builds matched all 48. QuickJS matched 40,
+despite passing the entire pinned Test262 group. It called the hook on
+both nullish bases in both modes. When the hook throws, the result in
+the example above becomes `[["index", "convert"], null]`. The comparison
+checks the 48 model equations and eight inequalities in
+`target/ecma/deletions.hthr`.
+
 ## Computed super properties
 
 The [`super` rules](javascript-design.md#when-does-super-choose-its-prototype)

@@ -24,7 +24,8 @@ class Case:
         return [self.op, self.fixture, self.old, self.strict]
 
     def term(self):
-        return f"observe(digits, {OPS[self.op]}, {self.fixture}, {value(self.old)}, {bit(self.strict)})"
+        op = "Erase" if self.op == "delete" else OPS[self.op]
+        return f"observe(digits, {op}, {self.fixture}, {value(self.old)}, {bit(self.strict)})"
 
     def __str__(self):
         return f"{self.op} {self.fixture} old={json.dumps(self.old)} {'strict' if self.strict else 'sloppy'}"

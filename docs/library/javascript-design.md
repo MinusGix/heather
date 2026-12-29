@@ -708,7 +708,10 @@ environment, without reading `x`.
 Run `scripts/ecma-import/translate.py --show delete` to see the steps.
 The input for `[[Delete]]` is a typed action, so an exotic object can
 throw or run user code. `ObjectHeap::delete` instantiates that action with
-the generated `OrdinaryDelete` and a single-cell heap edit.
+the generated `OrdinaryDelete` and a single-cell heap edit. `delete_at`
+uses the heap after the conversion hook. `delete_nullish` proves that on
+either nullish base the key is read but never converted. This produces
+[a difference even on a shell that passed the pinned Test262 group](javascript-assignments.md#can-converting-the-key-change-the-error).
 
 ### When does super choose its prototype?
 

@@ -44,6 +44,7 @@ function assignmentCase([op, test, old, strict]) {
       install(child, data);
       break;
     case "Missing":
+    case "InstallByKey":
       break;
     case "Frozen":
       install(child, { value: old });
@@ -59,9 +60,11 @@ function assignmentCase([op, test, old, strict]) {
       break;
     case "ParentData":
     case "ParentAccessor":
+    case "Shadow":
     case "ChangeParent":
       Object.setPrototypeOf(child, parent);
       install(parent, test === "ParentData" ? data : accessor);
+      if (test === "Shadow") install(child, data);
       break;
     default:
       install(child, accessor);
@@ -70,12 +73,15 @@ function assignmentCase([op, test, old, strict]) {
   function base() {
     events.push("base");
     if (test === "FailBase") throw null;
+    if (test === "UndefinedBase" || test === "UndefinedThrowKey") return undefined;
     return ["NullBase", "NullThrowKey", "NullThrowRight"].includes(test) ? null : child;
   }
   const key = {
     [Symbol.toPrimitive](hint) {
       events.push(["convert", value(this), ...arguments]);
-      if (test === "FailConversion" || test === "NullThrowKey") throw null;
+      if (test === "InstallByKey") install(child, data);
+      if (test === "LockByKey" || test === "LockAndThrow") install(child, { configurable: false });
+      if (["FailConversion", "NullThrowKey", "UndefinedThrowKey", "LockAndThrow"].includes(test)) throw null;
       return changed ? other : primary;
     }
   };
@@ -87,6 +93,11 @@ function assignmentCase([op, test, old, strict]) {
       case "NullBase":
       case "NullThrowKey":
       case "NullThrowRight":
+      case "UndefinedBase":
+      case "UndefinedThrowKey":
+      case "InstallByKey":
+      case "LockByKey":
+      case "LockAndThrow":
       case "FailConversion":
       case "FailRight":
       case "FailGetter":
@@ -118,7 +129,8 @@ function assignmentCase([op, test, old, strict]) {
   }
 
   const directive = strict ? '"use strict";\n' : "";
-  const run = Function("base", "index", "right", directive + "return base()[index()] " + op + " right()");
+  const expr = op === "delete" ? "delete base()[index()]" : "base()[index()] " + op + " right()";
+  const run = Function("base", "index", "right", directive + "return " + expr);
   let result;
   try {
     result = ["ok", value(run(base, index, right))];

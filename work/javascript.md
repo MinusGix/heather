@@ -34,6 +34,8 @@ The pinned Test262 runner now checks global script semantics before scoring a sh
 
 The [moving super comparison](../docs/library/javascript-assignments.md#which-prototype-receives-the-write) proves all 246 predicted traces and 217 inequalities against the four shells. On 21 inputs no engine matched the model. `SuperProbe::saved_base` checks a case where all four produced different traces.
 
+`delete_nullish` and `delete_at` cover a key with side effects. In the [48 computed deletion cases](../docs/library/javascript-assignments.md#can-converting-the-key-change-the-error), QuickJS converted the key in eight nullish cases. All other observations agreed.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

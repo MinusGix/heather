@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import delete_probes
 import draft
 import key_probes
 import probe_results
@@ -949,6 +950,30 @@ class SuperTests(unittest.TestCase):
 
 
 class AssignmentTests(unittest.TestCase):
+    def test_deletion_sees_the_effects_of_key_conversion(self):
+        rows = list(delete_probes.cases())
+        self.assertEqual(len(rows), 48)
+        self.assertEqual(len({case.term() for case in rows}), len(rows))
+        predictions = [(case, delete_probes.prediction(case)) for case in rows]
+        null = Case("delete", "NullThrowKey", None, False)
+        undefined = Case("delete", "UndefinedBase", None, True)
+        first = ["accessor", 2, 3, False, True]
+        index = ["base", "index"]
+        early = [*index, ["convert", "key", "string"]]
+        correct = observation([["throw", "error"], index, ["TypeError"], first, None, None])
+        for c in [null, undefined]:
+            self.assertIn((c, correct), predictions)
+        alternatives = [
+            (null, observation([["throw", None], early, [], first, None, None])),
+            (undefined, observation([["throw", "error"], early, ["TypeError"], first, None, None])),
+            (Case("delete", "LockByKey", None, True), observation([["ok", True], early, [], None, None, None])),
+        ]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            file = Path(tmp) / "deletions.hthr"
+            probe_results.equations(delete_probes.DELETIONS, file, predictions, alternatives)
+            result = probe_results.check(file)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_cases_and_error_observations(self):
         all_cases = list(cases())
         self.assertEqual(len(set(all_cases)), 220)
