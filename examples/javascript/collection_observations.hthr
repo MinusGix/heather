@@ -1,0 +1,229 @@
+// Executable counterpart of scripts/ecma-import/collection-cases.js.
+// The fixture has a Map, a Set, one callback and distinct opaque values.
+import self::keyed;
+import self::extensibility;
+import self::locations;
+import self::class_data;
+import self::collection_size;
+
+namespace CollectionProbe {
+    inductive Method {
+        MapGet,
+        MapHas,
+        MapDelete,
+        MapSet,
+        MapClear,
+        MapSize,
+        Insert,
+        Compute,
+        SetHas,
+        SetDelete,
+        SetAdd,
+        SetClear,
+        SetSize,
+    }
+
+    struct Request {
+        method: Method,
+        receiver: Value,
+        key: Value,
+        argument: Value,
+    }
+
+    struct Invocation {
+        receiver: Value,
+        args: List<Value>,
+    }
+
+    struct Trace {
+        calls: List<Invocation>,
+        errors: List<Allocation>,
+    }
+
+    fn Objects → Sort { ObjectHeap<Trace> }
+
+    fn Heap → Sort { Collections<Objects> }
+
+    fn Machine → Sort { Keyed<Objects> }
+
+    // The ordinary property store lives in the extra state of the
+    // collection heap. Only allocation is observable in these tests.
+    fn lift<A>(e: Eval<Objects, A>) → Eval<Heap, A> {
+        apply Eval::mk;
+        λ h => {
+            let (answer, objects) := e.run(h.extra);
+            (answer, h with { extra = objects })
+        }
+    }
+
+    fn allocate(kind: Allocation, h: Heap) → ℕ × Heap {
+        let t := h.extra.extra;
+        let next := t with { errors = t.errors ++ [kind] };
+        (8 + t.errors.len(), h with { extra = h.extra with { extra = next } })
+    }
+
+    fn mark(receiver: Value, args: List<Value>) → Eval<Objects, Value> {
+        apply Eval::mk;
+        λ h => {
+            let t := h.extra;
+            let next := t with { calls = t.calls ++ [Invocation::mk(receiver, args)] };
+            (Ok(receiver), h with { extra = next })
+        }
+    }
+
+    fn ops → PropertyOps<Heap> {
+        let call: Accessor<Trace> := λ _ => mark;
+        PropertyOps::mk(
+            λ i k => lift(ObjectHeap::has(call, i, k)),
+            λ i k r => lift(ObjectHeap::get(call, i, k, r)),
+            λ i k v r => lift(ObjectHeap::set(call, i, k, v, r)),
+            allocate,
+        )
+    }
+
+    fn slot(i: ℕ, name: CollectionSlot) → Bool {
+        match name {
+            MapData => i == 0,
+            SetData => i == 1,
+        }
+    }
+
+    fn step(rt: Machine, op: Request) → Eval<Heap, Value> {
+        let obj := op.receiver;
+        match op.method {
+            MapGet => rt.map_get(obj, op.key),
+            MapHas => rt.map_has(obj, op.key),
+            MapSet => rt.map_set(obj, op.key, op.argument),
+            MapDelete => rt.map_delete(obj, op.key),
+            MapClear => rt.map_clear(obj),
+            MapSize => rt.map_size(obj),
+            Insert => rt.map_get_or_insert(obj, op.key, op.argument),
+            Compute => rt.map_get_or_insert_computed(obj, op.key, op.argument),
+            SetHas => rt.set_has(obj, op.key),
+            SetAdd => rt.set_add(obj, op.key),
+            SetDelete => rt.set_delete(obj, op.key),
+            SetClear => rt.set_clear(obj),
+            SetSize => rt.set_size(obj),
+        }
+    }
+
+    fn perform(rt: Machine, edits: List<Request>) → Eval<Heap, Unit> {
+        Eval::for_each(edits, λ op => step(rt, op).map(λ _ => ()))
+    }
+
+    // The edit language uses only intrinsics that cannot invoke user
+    // code. Run them on the same heap without registering a callback.
+    fn direct → Machine {
+        Keyed::mk(Calls::mk(ops, λ _ => false, λ _ h => impossible_ft(h)), slot)
+    }
+
+    fn changes(edits: List<Request>) → Eval<Heap, Unit> { perform(direct, edits) }
+
+    fn machine(edits: List<Request>, result: Result<Value, Value>) → Machine {
+        let f := λ (receiver: Value, args: List<Value>) => {
+            let _ <- lift(mark(receiver, args));
+            <- changes(edits);
+            Eval::mk(λ s => (result, s))
+        };
+        // An already revoked callable Proxy still passes IsCallable.
+        // Only an actual call reaches ValidateNonRevokedProxy.
+        let invoke := λ (i: ℕ, receiver: Value, args: List<Value>) =>
+            if i == 7 {
+                ProxyStatus::validate_non_revoked(Revoked, ops).bind(λ _ => f(receiver, args))
+            } else {
+                f(receiver, args)
+            };
+        Keyed::mk(Calls::mk(ops, λ i => i == 2 || i == 7, λ i _ => invoke(i)), slot)
+    }
+
+    fn live<A>(xs: Rows<A>) → List<Value × A> {
+        match xs {
+            [] => [],
+            [Vacant, .._] with (rest) => rest,
+            [Live(k, v), .._] with (rest) => [(k, v), ..rest],
+        }
+    }
+
+    struct Observation {
+        answer: Result<Value, Value>,
+        trace: Trace,
+        entries: List<Value × Value>,
+        elements: List<Value>,
+    }
+
+    fn execute(
+        initial: List<Request>,
+        op: Request,
+        edits: List<Request>,
+        result: Result<Value, Value>,
+    ) → Eval<Heap, Value> {
+        <- changes(initial);
+        step(machine(edits, result), op)
+    }
+
+    fn start → Heap { Collections::empty(ObjectHeap::empty(Trace::mk([], []))) }
+
+    fn observe(initial: List<Request>, op: Request, edits: List<Request>, result: Result<Value, Value>) → Observation {
+        let (answer, h) := execute(initial, op, edits, result).run(start);
+        Observation::mk(answer, h.extra.extra, live(h.maps(0)), live(h.sets(1)).map(λ p => p.fst))
+    }
+
+    // Use proved binary64 values for the small sizes in the fixture.
+    // Larger counts always fall back to the actual conversion.
+    fn small(n: ℕ) → Value {
+        match n {
+            0 => Number(JSNumber::zero(false)),
+            1 => Number(JSNumber::one),
+            2 => Collections::second,
+            _ => Collections::size(n),
+        }
+    }
+
+    theorem converted(n: ℕ): Collections::size(n) = small(n) {
+        match n {
+            0 => Refl(),
+            1 => Collections::one,
+            2 => Collections::two,
+            Succ(Succ(Succ(_))) => Refl(),
+        }
+    }
+
+    fn getter(set: Bool) → Request {
+        if set { Request::mk(SetSize, Object(1), Undefined, Undefined) } else { Request::mk(MapSize, Object(0), Undefined, Undefined) }
+    }
+
+    fn measure(initial: List<Request>, set: Bool) → Observation {
+        let (setup, h) := changes(initial).run(start);
+        let n := if set { Rows::count(h.sets(1)) } else { Rows::count(h.maps(0)) };
+        let r := match setup {
+            Ok(_) => Ok(small(n)),
+            Err(e) => Err(e),
+        };
+        Observation::mk(r, h.extra.extra, live(h.maps(0)), live(h.sets(1)).map(λ p => p.fst))
+    }
+
+    theorem measured(initial: List<Request>, set: Bool):
+        observe(initial, getter(set), [], Ok(Undefined)) = measure(initial, set)
+    {
+        rw(observe, execute, Eval::bind, measure);
+        let h := changes(initial).run(start).snd;
+        let obs :=
+            λ (v: Value) => Observation::mk(Ok(v), h.extra.extra, live(h.maps(0)), live(h.sets(1)).map(λ p => p.fst));
+        match changes(initial).run(start).fst {
+            Err(_) => Refl(),
+            Ok(_) => match set {
+                false => cong_fn(obs, converted(Rows::count(h.maps(0)))),
+                true => cong_fn(obs, converted(Rows::count(h.sets(1)))),
+            },
+        }
+    }
+
+    theorem two_keys:
+        observe([Request::mk(MapSet, Object(0), Null, Undefined),
+            Request::mk(MapSet, Object(0), Undefined, Null)],
+            getter(false), [], Ok(Undefined)) =
+        Observation::mk(Ok(Collections::second), Trace::mk([], []), [(Null, Undefined), (Undefined, Null)], [])
+    {
+        by rw(measured)
+    }
+}

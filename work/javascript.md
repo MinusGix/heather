@@ -84,6 +84,8 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [The collection laws](../docs/library/javascript-collections.md#what-the-callback-can-do) reduce computed insertion to a call followed by the generated Map setter in the resulting state. Throws retain effects. `Keyed::tests_iff` relates all Map presence tests to all strict and loose comparisons. `Rows::Good` connects ordered storage with a function on keys. The two Rust kernels and Lean accepted all 5,279 entries in the collection context module.
 
+[Collection probes](../docs/library/javascript-collections.md#how-to-compare-real-calls) cover 452 common inputs in six runtimes and 409 upsert inputs in three. Every observation agreed. The two Rust kernels accepted all equations. Four shells passed 334 common Test262 runs each and Node 26 also passed 65 upsert runs. A test corrupts a proposed intermediate entry before a clear and checks that its proof fails.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 

@@ -157,3 +157,60 @@ One Map suffices to separate unequal keys. Start with an empty Map and
 use the generated `set` to store `undefined` under the first key.
 `has` distinguishes the two arguments. `get` on this example would
 return `undefined` for both.
+
+## How to compare real calls
+
+From the repository root use a script shell, for instance
+
+```sh
+scripts/ecma-import/compare-collections.py --engine node --replay
+scripts/ecma-import/compare-collections.py --upsert --engine node --replay
+```
+
+Use a shell with both 2026 methods for the second command. Repeat
+`--engine` for other shells. The [browser setup](javascript-web.md)
+supports `--chromium PATH` and `--firefox PATH`. To also run the scripts
+in [Test262 at 3bdf15a](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7)
+add `--test262 PATH` to a command with a shell. The importer checks
+the files and harness content before executing them.
+
+The [JavaScript fixture](../../scripts/ecma-import/collection-cases.js)
+uses the intrinsics with explicit receivers. It records a result or
+exception, each callback's actual receiver and arguments, and both
+collections in iteration order. It tests two objects of the same shape,
+two symbols with the same description, both signs of zero, `NaN` and
+Proxies around real collections. A revoked callable Proxy still passes
+the callability test. Only a miss reaches
+`ValidateNonRevokedProxy` and throws. The callback can change either
+collection and then return or throw.
+
+The [Heather fixture](../../examples/javascript/collection_observations.hthr)
+executes the same edits with the translated methods. The correspondence
+here uses an ordered projection of the live entries. It does not assume
+a particular iterator implementation. The equations are written under
+`target/ecma` in `collections.hthr` and `upserts.hthr`. For long scripts the
+[driver](../../scripts/ecma-import/collection_probes.py) proposes concrete
+intermediate heaps to avoid repeatedly reducing the same list of edits.
+[The certificate](../../examples/javascript/collection_steps.hthr)
+requires equality with each generated step. If a suggested row is wrong
+even a following `clear` cannot hide the error.
+
+The two size getters count live entries. The fixture uses a
+[proved conversion](../../examples/javascript/collection_size.hthr)
+to check zero, one and two against independent binary64 literals.
+`CollectionProbe::measured` justifies this shortcut for both getters.
+`Collections::exact_cell` works for any format at an even half-step
+with a valid significand and exponent.
+
+### Results for the pinned rules
+
+| Inputs | Engines | Heather observations per engine | Test262 per shell |
+|---|---|---:|---:|
+| Common Map and Set | QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156, Firefox 153 | 452 / 452 | 334 / 334 in 167 files |
+| `getOrInsert` and `getOrInsertComputed` | Node 26, Chromium 156, Firefox 153 | 409 / 409 | 65 / 65 in 33 files |
+
+Each row uses the same cases for all listed engines. The older three
+shells lack both insertion methods. Test262 ran only in the listed script
+shells. Its counts include strict and non-strict runs as requested by
+each file. The Heather counts include one equation per input even when
+all engines proposed the same answer.

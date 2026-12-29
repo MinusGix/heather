@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import collection_probes
 import contracts
 import delete_probes
 import draft
@@ -1482,6 +1483,63 @@ class Dependencies(unittest.TestCase):
         args[1]["Param"]["kind"] = {"Optional": {}}
         with self.assertRaisesRegex(ValueError, "parameter kind"):
             signature(head)
+
+
+class CollectionTests(unittest.TestCase):
+    def test_inputs_are_unique_and_holes_are_exercised(self):
+        c = collection_probes
+        for build, count in [(c.cases, 452), (c.upserts, 409)]:
+            samples = list(build())
+            self.assertEqual(len(samples), count)
+            self.assertEqual(len({row.term() for row in samples}), count)
+            self.assertEqual(len({json.dumps(row.input()) for row in samples}), count)
+        self.assertTrue(any(r.edits and r.reply[0] == "err" for r in c.upserts()))
+        self.assertTrue(any(any(e.op == "MapClear" for e in r.edits) for r in c.upserts()))
+        with self.assertRaisesRegex(ValueError, "direct mutation"):
+            c.Case(c.Request("Compute"), edits=(c.Request("Compute"),))
+
+    def test_lossless_ordered_trace(self):
+        decode = collection_probes.observation
+        data = [["err", "-0"], [["undefined", ["0"]]], [], [["0", "undefined"], ["true", "-0"]], ["symbol"]]
+        term = decode(data)
+        self.assertIn("Ok", decode([["ok", "undefined"], [], [], [], []]))
+        self.assertIn("Err(Number(JSNumber::zero(true)))", term)
+        self.assertIn("Invocation::mk(Undefined, [Number(JSNumber::zero(false))])", term)
+        self.assertNotEqual(term, decode([*data[:3], list(reversed(data[3])), data[4]]))
+        for bad in [[["err", "error"], *data[1:]], [*data[:2], ["SyntaxError"], *data[3:]],
+                    [*data[:3], [["null"]], data[4]], [*data[:4], ["unknown"]], [*data[:4], "false"]]:
+            with self.assertRaises(ValueError):
+                decode(bad)
+
+    def test_an_intermediate_heap_is_checked_even_when_cleared_next(self):
+        c = collection_probes
+        case = c.Case(c.Request("Compute", "-0", "callback"),
+                      edits=(c.Request("MapSet", "0", "twin"), c.Request("MapClear"), c.Request("SetAdd", "true")))
+        actual = c.observation([["ok", "undefined"], [["undefined", ["0"]]], [], [["0", "undefined"]], ["true"]])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "intermediate.hthr"
+            probe_results.equations(c.UPSERT, path, [(case, actual)])
+            self.assertEqual(probe_results.check(path).returncode, 0)
+            text = path.read_text()
+            before = "let out0 := called.put_map(0, [Live(Number(JSNumber::zero(false)), Object(4))]);"
+            self.assertIn(before, text)
+            path.write_text(text.replace(before, before.replace("Object(4)", "Object(3)")))
+            run = probe_results.check(path)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("Refl()", run.stdout)
+
+    def test_wrong_callback_or_lost_edits_are_disagreements(self):
+        c = collection_probes
+        case = c.Case(c.Request("Compute", "-0", "callback"),
+                      edits=(c.Request("MapSet", "0", "null"), c.Request("MapSet", "true", "twin")),
+                      reply=("ok", "false"))
+        data = [["ok", "false"], [["undefined", ["0"]]], [], [["0", "false"], ["true", "twin"]], []]
+        wrong = [[data[0], [], *data[2:]], [data[0], [["undefined", ["-0"]]], *data[2:]],
+                 [*data[:3], list(reversed(data[3])), []], [*data[:3], [["0", "null"], ["true", "twin"]], []]]
+        rows = [(case, c.observation(x)) for x in wrong]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            rejected = classify(c.UPSERT, [(case, c.observation(data)), *rows], Path(tmp))
+            self.assertEqual(rejected, set(rows))
 
 
 class KeyTests(unittest.TestCase):

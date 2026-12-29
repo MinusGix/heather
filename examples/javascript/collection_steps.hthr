@@ -1,0 +1,58 @@
+// A certificate for a callback that mutates a Map several times.
+// Each step has to check in the generated implementation.
+import self::collection_observations;
+import self::collection_laws;
+
+namespace CollectionProbe {
+    fn after_call(h: Heap, x: Value) → Heap {
+        lift(mark(Undefined, [x.canonicalize_keyed_collection_key()])).run(h).snd
+    }
+
+    fn summarize(output: Result<Value, Value> × Heap) → Observation {
+        let (answer, h) := output;
+        Observation::mk(answer, h.extra.extra, live(h.maps(0)), live(h.sets(1)).map(λ p => p.fst))
+    }
+
+    fn commit(x: Value, reply: Result<Value, Value>, t: Heap) → Observation {
+        match reply {
+            Err(e) => summarize((Err(e), t)),
+            Ok(v) => summarize((Ok(v), t.put_map(0, Rows::put(t.maps(0), x, v)))),
+        }
+    }
+
+    theorem invoked(
+        x: Value, edits: List<Request>, reply: Result<Value, Value>, h, t: Heap,
+        done: changes(edits).run(after_call(h, x)) = (Ok(()), t),
+    ):
+        machine(edits, reply).vm.call(Object(2), Undefined, Some([x.canonicalize_keyed_collection_key()])).run(h) =
+        (reply, t)
+    {
+        let resume := λ (_: Unit) => Eval::mk(λ (after: Heap) => (reply, after));
+        Eval::bind_ok(done, resume)
+    }
+
+    theorem scripted(
+        initial: List<Request>, x: Value, edits: List<Request>, reply: Result<Value, Value>, h, t: Heap,
+        setup: changes(initial).run(start) = (Ok(()), h),
+        absent: Rows::lookup(h.maps(0), x) = None,
+        done: changes(edits).run(after_call(h, x)) = (Ok(()), t),
+    ): observe(initial, Request::mk(Compute, Object(0), x, Object(2)), edits, reply) = commit(x, reply, t) {
+        rw(observe, execute, Eval::bind, setup);
+        have called := invoked(x, edits, reply, h, t, done);
+        match reply {
+            Err(e) =>
+                cong_fn(summarize, machine(edits, Err(e)).callback_throw(0, x, Object(2), e, h, t, Refl(), Refl(), absent, called)),
+            Ok(v) =>
+                cong_fn(summarize, machine(edits, Ok(v)).callback_done(0, x, Object(2), v, h, t, Refl(), Refl(), absent, called)),
+        }
+    }
+
+    theorem prepend(
+        op: Request, tail: List<Request>, h, t, u: Heap,
+        first: step(direct, op).map(λ _ => ()).run(h) = (Ok(()), t),
+        more: changes(tail).run(t) = (Ok(()), u),
+    ): changes([op, ..tail]).run(h) = (Ok(()), u) {
+        rw(changes, perform, Eval::for_each, Eval::bind, first);
+        more
+    }
+}
