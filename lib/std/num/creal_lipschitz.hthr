@@ -483,10 +483,6 @@ theorem neg_near(x, y: CReal, r: Rat, h: Near(x, y, r)): Near(real_neg(x), real_
     λ (m, n: ℕ) => J(λ (a: Rat, p: -x.at(m) = a) => (a - real_neg(y).at(n)).abs() <= r + errsum(m, n), J(λ (b: Rat, q: -y.at(n) = b) => (-x.at(m) - b).abs() <= r + errsum(m, n), neg_samples(x.at(m), y.at(n), r + errsum(m, n), h(m, n)), real_neg_at(y, n)), real_neg_at(x, m))
 }
 
-fn real_id(x: CReal) → CReal { x }
-
-theorem id_near(x, y: CReal, r: Rat, h: Near(x, y, r)): Near(real_id(x), real_id(y), r) { h }
-
 theorem same_link(a, b: ℕ → CReal, h: (j: ℕ) → RealSame(a(j), b(j))): Linked(a, b, 0, 0) {
     λ (n, j: ℕ, p: n + 0 <= j) => near_widen(a(j), b(j), 0, 0 + errsum(n, n), equal_near(a(j), b(j), h(j)), OrderedRing::le_add::<Rat>(0, err_nonneg(n, n)))
 }
@@ -532,5 +528,5 @@ theorem ext_even(
     x, y: CReal,
     p: Negates(x, y),
 ): RealSame(ext(g, y), ext(g, x)) {
-    real_parity(g, real_id, id_near, h, x, y, p)
+    real_parity(g, λ z => z, λ _ _ _ q => q, h, x, y, p)
 }

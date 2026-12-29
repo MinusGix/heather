@@ -107,60 +107,60 @@ theorem CReal::operations: CReal::Operations {
 
 inst fn CReal::field → OrderedField<CReal> { CReal::operations.field }
 
-theorem CReal::same_iff(x, y: CReal): x ≈ y ↔ RealSame(x, y) { CReal::operations.same_iff(x, y) }
+theorem CReal::same_iff({ x, y: CReal }): x ≈ y ↔ RealSame(x, y) { CReal::operations.same_iff(x, y) }
 
-theorem CReal::lt_iff(x, y: CReal): x < y ↔ CReal::Lt(x, y) { CReal::operations.lt_iff(x, y) }
+theorem CReal::lt_iff({ x, y: CReal }): x < y ↔ CReal::Lt(x, y) { CReal::operations.lt_iff(x, y) }
 
-theorem CReal::le_iff(x, y: CReal): x <= y ↔ CReal::Le(x, y) {
-    ⟨λ h back => CReal::field.not_lt_of_le(h, CReal::lt_iff(y, x).mpr(back)), λ h => CReal::field.le_of_not_lt(λ back => h(CReal::lt_iff(y, x).mp(back)))⟩
+theorem CReal::le_iff({ x, y: CReal }): x <= y ↔ CReal::Le(x, y) {
+    ⟨λ h back => CReal::field.not_lt_of_le(h, CReal::lt_iff.mpr(back)), λ h => CReal::field.le_of_not_lt(λ back => h(CReal::lt_iff.mp(back)))⟩
 }
 
-theorem CReal::add_eq(x, y: CReal): x + y ≈ cadd(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.add_eq(x, y)) }
+theorem CReal::add_eq({ x, y: CReal }): x + y ≈ cadd(x, y) { CReal::same_iff.mpr(CReal::operations.add_eq(x, y)) }
 
-theorem CReal::neg_eq(x: CReal): -x ≈ real_neg(x) { CReal::same_iff(_, _).mpr(CReal::operations.neg_eq(x)) }
+theorem CReal::neg_eq({ x: CReal }): -x ≈ real_neg(x) { CReal::same_iff.mpr(CReal::operations.neg_eq(x)) }
 
-theorem CReal::mul_eq(x, y: CReal): x * y ≈ cmul(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.mul_eq(x, y)) }
+theorem CReal::mul_eq({ x, y: CReal }): x * y ≈ cmul(x, y) { CReal::same_iff.mpr(CReal::operations.mul_eq(x, y)) }
 
 // The rational numbers inside the real ones: the same sums, products and order.
 namespace CReal::of_rat {
     theorem congr({ p, q: Rat }, h: p ≈ q): CReal::of_rat(p) ≈ CReal::of_rat(q) {
-        CReal::same_iff(_, _).mpr(of_rat_respects(p, q, h))
+        CReal::same_iff.mpr(of_rat_respects(p, q, h))
     }
 
     theorem lt({ p, q: Rat }, h: p < q): CReal::of_rat(p) < CReal::of_rat(q) {
-        CReal::lt_iff(_, _).mpr(of_rat_lt(p, q, h))
+        CReal::lt_iff.mpr(of_rat_lt(p, q, h))
     }
 
     theorem le({ p, q: Rat }, h: p <= q): CReal::of_rat(p) <= CReal::of_rat(q) {
-        CReal::le_iff(_, _).mpr(of_rat_le(p, q, h))
+        CReal::le_iff.mpr(of_rat_le(p, q, h))
     }
 
     theorem lt_of_lt({ p, q: Rat }, h: CReal::of_rat(p) < CReal::of_rat(q)): p < q {
-        lt_of_of_rat_lt(p, q, CReal::lt_iff(_, _).mp(h))
+        lt_of_of_rat_lt(p, q, CReal::lt_iff.mp(h))
     }
 
     theorem le_of_le({ p, q: Rat }, h: CReal::of_rat(p) <= CReal::of_rat(q)): p <= q {
-        le_of_of_rat_le(p, q, CReal::le_iff(_, _).mp(h))
+        le_of_of_rat_le(p, q, CReal::le_iff.mp(h))
     }
 
     theorem add(p, q: Rat): CReal::of_rat(p + q) ≈ CReal::of_rat(p) + CReal::of_rat(q) {
         calc {
-            CReal::of_rat(p + q) ≈ cadd(CReal::of_rat(p), CReal::of_rat(q)) := CReal::same_iff(_, _).mpr(of_rat_add(p, q)),
-            _ ≈ CReal::of_rat(p) + CReal::of_rat(q) := CReal::field.symm(CReal::add_eq(_, _)),
+            CReal::of_rat(p + q) ≈ cadd(CReal::of_rat(p), CReal::of_rat(q)) := CReal::same_iff.mpr(of_rat_add(p, q)),
+            _ ≈ CReal::of_rat(p) + CReal::of_rat(q) := CReal::field.symm(CReal::add_eq),
         }
     }
 
     theorem mul(p, q: Rat): CReal::of_rat(p * q) ≈ CReal::of_rat(p) * CReal::of_rat(q) {
         calc {
-            CReal::of_rat(p * q) ≈ cmul(CReal::of_rat(p), CReal::of_rat(q)) := CReal::same_iff(_, _).mpr(of_rat_mul(p, q)),
-            _ ≈ CReal::of_rat(p) * CReal::of_rat(q) := CReal::field.symm(CReal::mul_eq(_, _)),
+            CReal::of_rat(p * q) ≈ cmul(CReal::of_rat(p), CReal::of_rat(q)) := CReal::same_iff.mpr(of_rat_mul(p, q)),
+            _ ≈ CReal::of_rat(p) * CReal::of_rat(q) := CReal::field.symm(CReal::mul_eq),
         }
     }
 
     theorem neg(p: Rat): CReal::of_rat(-p) ≈ -CReal::of_rat(p) {
         calc {
-            CReal::of_rat(-p) ≈ real_neg(CReal::of_rat(p)) := CReal::same_iff(_, _).mpr(of_rat_neg(p)),
-            _ ≈ -CReal::of_rat(p) := CReal::field.symm(CReal::neg_eq(_)),
+            CReal::of_rat(-p) ≈ real_neg(CReal::of_rat(p)) := CReal::same_iff.mpr(of_rat_neg(p)),
+            _ ≈ -CReal::of_rat(p) := CReal::field.symm(CReal::neg_eq),
         }
     }
 
@@ -169,7 +169,7 @@ namespace CReal::of_rat {
     }
 
     theorem of_nat(n: ℕ): CReal::of_rat(Rat::of_nat(n)) ≈ CReal::field.of_nat(n) {
-        CReal::field.symm(CReal::same_iff(_, _).mpr(CReal::operations.of_nat_eq(n)))
+        CReal::field.symm(CReal::same_iff.mpr(CReal::operations.of_nat_eq(n)))
     }
 
     theorem zero: CReal::of_rat(0) ≈ 0 { by linarith(of_nat(0)) }
