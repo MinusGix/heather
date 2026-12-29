@@ -1645,6 +1645,22 @@ class Check(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
 
+    def test_carry_digit_and_radix_evidence_in_the_generated_table(self):
+        path = self.directory / numeric_grammar.OUTPUT.name
+        original = path.read_text()
+        good = self.check(path.name)
+        self.assertEqual(good.returncode, 0, good.stdout)
+        for before, after in (("Q3, WholeDigit(0)", "Q3, WholeDigit(10)"),
+                              ("Q8, Radix(2)", "Q8, Radix(8)"),
+                              ("Q1, Minus", "Q3, Minus"),
+                              ("c, 49, 57, 48, 10", "c, 49, 58, 48, 10")):
+            with self.subTest(after=after):
+                self.assertIn(before, original)
+                path.write_text(original.replace(before, after, 1))
+                rejected = self.check(path.name)
+                self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+                self.assertRegex(rejected.stdout, r"error: (?:`Refl\(\)`|type mismatch|K1 rejected declaration)")
+
     def test_proposal_correction_only_matches_the_intended_projected_step(self):
         path = self.directory / nonextensible.OUTPUT.name
         original = "If ? IsExtensible(_O_) is *false*, throw a *TypeError* exception."

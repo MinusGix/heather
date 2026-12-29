@@ -58,6 +58,8 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 [One-unit classification](../docs/library/javascript-numbers.md#what-can-we-check-against-an-engine) holds for both grammars. All six engines gave the same 35 successes and values among 65,536 inputs. They also agreed on Number acceptance and BigInt value in 310 cases covering every scanner transition. Both Rust kernels and Lean accepted all 6,225 entries including 310 separate parse records.
 
+Each generated digit now has a proof of its radix bound. `correct_digits` excludes signs on binary, octal and hex literals. `nondecimal_is_integer` recovers an identical integer parse whenever the Number parser accepts one of those bases. Four invalid mutations fail to check.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

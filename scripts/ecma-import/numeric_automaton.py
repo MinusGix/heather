@@ -195,7 +195,7 @@ def condition(a, b):
     return f"c == {a}" if a == b else f"{a} <= c && c <= {b}"
 
 
-def show_row(row):
+def show_row(row, base):
     # A run of consecutive digit values can be decoded by subtracting a
     # constant. Never put a gap or a change of radix inside the interval.
     groups = defaultdict(list)
@@ -213,7 +213,14 @@ def show_row(row):
             action += f"({codes[0] - offset})" if len(codes) == 1 else f"(c - {offset})"
         elif arg is not None:
             action += f"({arg})"
-        yield f"                if {test} {{\n                    return Some(Arc::mk(Q{dest}, {action}, Refl()));\n                }}"
+        proof = "Refl()"
+        if kind.endswith("Digit") and len(codes) > 1:
+            if len(list(ranges(codes))) != 1:
+                raise ValueError("gap in a digit class")
+            limit = 10 if kind == "ExponentDigit" else base
+            test = "digit: " + test
+            proof = f"interval_digit(c, {codes[0]}, {codes[-1]}, {offset}, {limit}, digit, Refl(), Refl())"
+        yield f"                if {test} {{\n                    return Some(Arc::mk(Q{dest}, {action}, Refl(), Refl(), {proof}));\n                }}"
 
 
 def can_reach_integer(rows):
@@ -223,6 +230,72 @@ def can_reach_integer(rows):
         live.update(i for i, (_, row) in enumerate(rows) if any(j in previous for j, _ in row.values()))
         if previous == live:
             return live
+
+
+def labels(rows):
+    """Facts about arriving prefixes, joining the two signs and all four bases."""
+    incoming = [set() for _ in rows]
+    pending = [(0, 10, False)]
+    while pending:
+        i, base, negative = pending.pop()
+        if (base, negative) in incoming[i]:
+            continue
+        incoming[i].add((base, negative))
+        for j, move in rows[i][1].values():
+            following = move.value if move.kind == "Radix" else base
+            pending.append((j, following, negative or move.kind == "Minus"))
+    for cases in incoming:
+        bases = {b for b, _ in cases}
+        if not bases:
+            raise ValueError("unreachable numeric phase")
+        # A shared trailing-whitespace state has no single base. In
+        # that state the strict digit bound below prohibits any digit.
+        yield (bases.pop() if len(bases) == 1 else 0), any(negative for _, negative in cases)
+
+
+def guards(rows):
+    facts = list(labels(rows))
+    lines = ["    // Zero marks a join with no single radix.", "    fn base(q: Phase) → ℕ {", "        match q {"]
+    for i, (n, _) in enumerate(facts):
+        lines.append(f"            Q{i} => {n},")
+    lines += ["        }", "    }", "", "    fn signed(q: Phase) → Bool {", "        match q {"]
+    for i, (_, signed) in enumerate(facts):
+        lines.append(f"            Q{i} => {str(signed).lower()},")
+    lines.extend("""        }
+    }
+
+    fn follows(q, next: Phase, a: Action) → Bool {
+        let b := base(q);
+        let same := base(next) == 0 || base(next) == b;
+        match a {
+            Radix(n) => (n == 2 || n == 8 || n == 16) && ! signed(q) && base(next) == n,
+            Minus => b == 10 && signed(next) && same,
+            _ => same && (! signed(q) || signed(next)),
+        }
+    }
+
+    fn digit_fits(q: Phase, a: Action) → Bool {
+        match a {
+            WholeDigit(d) => d < base(q),
+            FractionDigit(d) => d < base(q),
+            ExponentDigit(d) => d < 10,
+            _ => true,
+        }
+    }
+
+    theorem interval_digit(
+        c, lo, hi, offset, radix: ℕ,
+        test: lo <= c ∧ c <= hi,
+        within: Nat::le_bool(Succ(hi), offset + radix) = true,
+        positive: Nat::le_bool(1, radix) = true,
+    ): Nat::le_bool(Succ(c - offset), radix) = true {
+        have bound := test.right;
+        have limit := le_of_leb(Succ(hi), offset + radix, within);
+        have nonzero := le_of_leb(1, radix, positive);
+        leb_true(Succ(c - offset), radix, by omega)
+    }
+""".splitlines())
+    return lines
 
 
 def emit(rows, white):
@@ -246,8 +319,9 @@ def emit(rows, white):
     lines += ["        }", "    }", "", "    fn integral(a: Action) → Bool {", "        match a {",
               "            WholeDigit(_) => true,", "            Radix(_) => true,", "            Minus => true,",
               "            Skip => true,", "            _ => false,", "        }", "    }", "",
-              "    struct Arc(q: Phase) {", "        next: Phase,", "        action: Action,",
-              "        preserves: (! live(next) || live(q) && integral(action)) = true,", "    }",
+              *guards(rows), "", "    struct Arc(q: Phase) {", "        next: Phase,", "        action: Action,",
+              "        preserves: (! live(next) || live(q) && integral(action)) = true,",
+              "        compatible: follows(q, next, action) = true,", "        fits: digit_fits(q, action) = true,", "    }",
               "", "    fn white(c: ℕ) → Bool {"]
     for a, b in ranges(white):
         lines.append(f"        if {condition(a, b)} {{\n            return true;\n        }}")
@@ -260,8 +334,8 @@ def emit(rows, white):
               "    fn step(q: Phase, c: ℕ) → Option<Arc(q)> {",
               "        if 55296 <= c && c <= 57343 {", "            return None;", "        }",
               "        match q {"]
-    for i, (_, row) in enumerate(rows):
+    for i, ((_, row), (base, _)) in enumerate(zip(rows, labels(rows), strict=True)):
         lines.append(f"            Q{i} => {{")
-        lines.extend(show_row(row))
+        lines.extend(show_row(row, base))
         lines += ["                None", "            },"]
     return "\n".join(lines + ["        }", "    }", "}", ""])

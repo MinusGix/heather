@@ -80,6 +80,24 @@ the generator proposed both the transition and the liveness annotation.
 `invalid_unit` applies to any character rejected in every state, including
 the underscore and U+0085.
 
+The [radix proofs](../../examples/javascript/numeric_invariants.hthr)
+check two more claims about every transition. The base associated with a
+state must agree with the prefix, and a signed prefix can only reach a
+state that allows a sign. A state shared across multiple bases has a
+bound of zero. It cannot emit a digit. The generator supplies evidence
+that a whole digit or fraction digit is below the current base, and an
+exponent digit is below ten. For a range of digit characters the proof
+uses the bounds from the branch condition.
+
+* `correct_digits` applies to **every** successful parse. It gives the
+  possible bases, rules out signs outside decimal, and bounds every
+  stored digit. `magnitude_bound` puts the value of a list of `n`
+  such digits strictly below its base to the power `n`.
+* `nondecimal_is_integer` gives a partial converse to
+  `integer_is_numeric`. For binary, octal and hexadecimal, recognition
+  by the Number grammar suffices for recovery of the identical unsigned
+  integer record. The decimal string `"1e0"` shows why the base matters.
+
 The automaton compiler, its interpretation of grammar notation and
 its mapping from productions to actions are outside the proof. The
 independent grammar comparison and tests which deliberately change

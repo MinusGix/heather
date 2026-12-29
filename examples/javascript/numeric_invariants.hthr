@@ -1,0 +1,201 @@
+// Witnesses carried by scanner transitions constrain the resulting prefix.
+import self::numeric_laws;
+
+namespace NumericText {
+    fn digits_in(b: ℕ, ds: List<ℕ>) → Bool { ds.all(λ d => d < b) }
+
+    fn proper(p: Prefix) → Sort {
+        p.radix = 10 ∨ ((p.radix = 2 ∨ p.radix = 8 ∨ p.radix = 16) ∧ p.negative = false)
+    }
+
+    struct Legal(q: Phase, p: Prefix) {
+        mode: base(q) = 0 ∨ base(q) = p.radix,
+        sign: signed(q) = false → p.negative = false,
+        radix: proper(p),
+        digits: digits_in(p.radix, p.digits) = true,
+    }
+
+    theorem known_mode(
+        q, r: Phase, p: Prefix,
+        legal: Legal(q, p),
+        same: (Nat::eq_bool(base(r), 0) || Nat::eq_bool(base(r), base(q))) = true,
+    ): base(r) = 0 ∨ base(r) = p.radix {
+        match Bool::or_true_iff.mp(same) {
+            Inl(stop) => Inl(same_sound(base(r), 0, stop)),
+            Inr(eq) => { rw(same_sound(base(r), base(q), eq)); legal.mode },
+        }
+    }
+
+    theorem push_digit(
+        q: Phase, p: Prefix,
+        legal: Legal(q, p),
+        d: ℕ,
+        ok: Nat::le_bool(Succ(d), base(q)) = true,
+    ): digits_in(p.radix, [d, ..p.digits]) = true {
+        have bound: d < base(q) := le_of_leb(Succ(d), base(q), ok);
+        have fit: d < p.radix := match legal.mode {
+            Inl(none) => by omega,
+            Inr(fixed) => by omega,
+        };
+        Bool::and_true_iff.mpr(And::mk(leb_true(Succ(d), p.radix, fit), legal.digits))
+    }
+
+    theorem other_base(n: ℕ, ok: (n == 2 || n == 8 || n == 16) = true): n = 2 ∨ n = 8 ∨ n = 16 {
+        match Bool::or_true_iff.mp(ok) {
+            Inr(x) => Inr(Inr(same_sound(n, 16, x))),
+            Inl(either) => match Bool::or_true_iff.mp(either) {
+                Inl(x) => Inl(same_sound(n, 2, x)),
+                Inr(x) => Inr(Inl(same_sound(n, 8, x))),
+            },
+        }
+    }
+
+    theorem next_sign(
+        q, r: Phase, p: Prefix,
+        legal: Legal(q, p),
+        ok: (! signed(q) || signed(r)) = true,
+    ): signed(r) = false → p.negative = false {
+        λ no => legal.sign(by ground)
+    }
+
+    theorem legal_step(
+        q, r: Phase, p: Prefix,
+        legal: Legal(q, p),
+        a: Action,
+        ok: follows(q, r, a) = true,
+        digit: digit_fits(q, a) = true,
+    ): Legal(r, update(p, a)) {
+        rw(follows) in ok;
+        match a {
+            Radix(n) => {
+                have pair := Bool::and_true_iff.mp(ok);
+                have facts := Bool::and_true_iff.mp(pair.left);
+                have sign := legal.sign(Bool::not_true_iff(signed(q)).mp(facts.right));
+                Legal::mk(Inr(same_sound(base(r), n, pair.right)), λ _ => sign,
+                    Inr(And::mk(other_base(n, facts.left), sign)), Refl())
+            },
+            Minus => {
+                have pair := Bool::and_true_iff.mp(ok);
+                have facts := Bool::and_true_iff.mp(pair.left);
+                have ten := same_sound(base(q), 10, facts.left);
+                have fixed: p.radix = 10 := match legal.mode {
+                    Inl(_) => by ground,
+                    Inr(eq) => eq.symm.trans(ten),
+                };
+                Legal::mk(known_mode(q, r, p, legal, pair.right),
+                    λ no => impossible_ft(no.symm.trans(facts.right)), Inl(fixed), legal.digits)
+            },
+            WholeDigit(d) => {
+                have pair := Bool::and_true_iff.mp(ok);
+                Legal::mk(known_mode(q, r, p, legal, pair.left), next_sign(q, r, p, legal, pair.right),
+                    legal.radix, push_digit(q, p, legal, d, digit))
+            },
+            FractionDigit(d) => {
+                have pair := Bool::and_true_iff.mp(ok);
+                Legal::mk(known_mode(q, r, p, legal, pair.left), next_sign(q, r, p, legal, pair.right),
+                    legal.radix, push_digit(q, p, legal, d, digit))
+            },
+            _ => {
+                have pair := Bool::and_true_iff.mp(ok);
+                Legal::mk(known_mode(q, r, p, legal, pair.left), next_sign(q, r, p, legal, pair.right),
+                    legal.radix, legal.digits)
+            },
+        }
+    }
+
+    fn legal_result(result: Option<Phase × Prefix>) → Sort {
+        match result {
+            None => Unit,
+            Some((q, p)) => Legal(q, p),
+        }
+    }
+
+    theorem scan_legal(input: List<CodeUnit>): ∀ q: Phase, ∀ p: Prefix, Legal(q, p) → legal_result(scan(input, q, p)) {
+        match input {
+            [] => λ _ _ legal => legal,
+            [c, .._] with (ih) => λ q p legal => {
+                rw(scan);
+                match step(q, c.value) {
+                    None => (),
+                    Some(arc) => ih(arc.next, update(p, arc.action),
+                        legal_step(q, arc.next, p, legal, arc.action, arc.compatible, arc.fits)),
+                }
+            },
+        }
+    }
+
+    theorem correct_digits(
+        text: JSString, goal: Phase → Bool, p: Prefix,
+        ok: pick(text, goal) = Some(p),
+    ): proper(p) ∧ digits_in(p.radix, p.digits) = true {
+        have valid: legal_result(parse(text)) := scan_legal(text.value, Q0, start,
+            Legal::mk(Inr(Refl()), λ _ => Refl(), Inl(Refl()), Refl()));
+        rw(pick) in ok;
+        match parse(text) {
+            None => by ground,
+            Some((q, r)) => match goal(q) {
+                false => by ground,
+                true => {
+                    have record: Legal(q, r) := valid;
+                    have same: p = r := by ground;
+                    rw(same);
+                    And::mk(record.radix, record.digits)
+                },
+            },
+        }
+    }
+
+    theorem decimal_only(q: Phase, yes: for_number(q) = true, no: for_integer(q) = false): base(q) = 10 {
+        match q {
+            _ => by ground(base, for_number, for_integer, accepts, finish),
+        }
+    }
+
+    theorem nondecimal_is_integer(
+        text: JSString, p: Prefix,
+        ok: pick(text, for_number) = Some(p),
+        ne: p.radix ≠ 10,
+    ): pick(text, for_integer) = Some(p) ∧ p.negative = false ∧ whole(p) = true {
+        have valid: legal_result(parse(text)) := scan_legal(text.value, Q0, start,
+            Legal::mk(Inr(Refl()), λ _ => Refl(), Inl(Refl()), Refl()));
+        have sign: p.negative = false := match correct_digits(text, for_number, p, ok).left {
+            Inl(ten) => match ne(ten) {},
+            Inr(other) => other.right,
+        };
+        have integer: pick(text, for_integer) = Some(p) := {
+            rw(pick) in ok;
+            rw(pick);
+            match parse(text) {
+                None => by ground,
+                Some((q, r)) => match yes: for_number(q) {
+                    false => by ground,
+                    true => match no: for_integer(q) {
+                        true => ok,
+                        false => {
+                            have record: Legal(q, r) := valid;
+                            have ten := decimal_only(q, yes, no);
+                            have same: p = r := by ground;
+                            have mode := record.mode;
+                            by ground
+                        },
+                    },
+                },
+            }
+        };
+        And::mk(integer, And::mk(sign, integer_is_numeric(text, p, integer).right))
+    }
+
+    theorem magnitude_bound(b: ℕ, ds: List<ℕ>): digits_in(b, ds) = true → magnitude(b, ds) < b ^ ds.len() {
+        match ds {
+            [] => λ _ => le_refl(1),
+            [d, ..rest] with (ih) => λ valid => {
+                have pair: Nat::le_bool(Succ(d), b) = true ∧ digits_in(b, rest) = true := Bool::and_true_iff.mp(valid);
+                have digit := le_of_leb(Succ(d), b, pair.left);
+                have next := mul_le_mono_r(b, Succ(magnitude(b, rest)), b ^ rest.len(), ih(pair.right));
+                rw(mul_succ_left) in next;
+                have last: magnitude(b, rest) * b + d < b ^ rest.len() * b := by omega;
+                last
+            },
+        }
+    }
+}

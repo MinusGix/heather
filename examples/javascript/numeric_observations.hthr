@@ -1,5 +1,5 @@
 // Observable results of StringNumericLiteral recognition and StringIntegerLiteral MV.
-import self::numeric_laws;
+import self::numeric_invariants;
 
 namespace NumericProbe {
     struct Observation {
