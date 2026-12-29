@@ -176,7 +176,7 @@ fn Series::enclose(s: Series, k, p: ℕ) → DyadicInterval {
 
 fn DyadicInterval::small(T: DyadicInterval, p: ℕ) → Bool {
     match T {
-        Bnd(lo, hi) => dleb(dshift(dmax(dneg(lo), hi), OfNat(p)), done()),
+        Bnd(lo, hi) => dleb(dshift(dmax(dneg(lo), hi), OfNat(p)), done),
         Whole => true,
     }
 }

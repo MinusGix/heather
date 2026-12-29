@@ -93,7 +93,7 @@ theorem Series::constant(s: Series, h: ∀ k: ℕ, s.ratio(k) ≈ 0, g: 0 < s.st
     res
 }
 
-theorem exp_rat_zero(): RealSame(exp_rat(0), cone()) {
+theorem exp_rat_zero: RealSame(exp_rat(0), cone()) {
     csame_of_terms(exp_rat(0), cone(), Series::constant(exp_series(0), λ (k: ℕ) => by ring, le_add_l(1, 1)))
 }
 
@@ -145,8 +145,8 @@ fn binade_of(a, b: ℕ) → Binade {
 
 fn binade_balanced(r: Binade) → Sort { r.a < r.b + r.b ∧ r.b < r.a + r.a }
 
-theorem ln2_small(): 2 <= 9 { by omega }
+theorem ln2_small: 2 <= 9 { by omega }
 
-fn ln2_series() → Series { atanh2(2, 1, ln2_small) }
+fn ln2_series → Series { atanh2(2, 1, ln2_small) }
 
-fn real_ln2() → CReal { ln2_series().real() }
+fn real_ln2 → CReal { ln2_series.real() }

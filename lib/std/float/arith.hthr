@@ -144,7 +144,7 @@ fn Float::add(F: Format, x, y: Float(F), m: Mode) → Float(F) {
     }
 }
 
-fn Float::sub(F: Format, x, y: Float(F), m: Mode) → Float(F) { Float::add(F, x, float_neg(F, y), m) }
+fn Float::sub(F: Format, x, y: Float(F), m: Mode) → Float(F) { Float::add(F, x, Float::neg(F, y), m) }
 
 fn Float::mul(F: Format, x, y: Float(F), m: Mode) → Float(F) {
     match x {
@@ -238,7 +238,7 @@ fn Float::sqrt(F: Format, x: Float(F), m: Mode, nan: Bool::IsTrue(has_nan(F.spec
 
 // Special values in every mode, including formats with only a NaN.
 theorem Float::add_nan(F: Format, x: Float(F), h: Bool::IsTrue(has_nan(F.specials)), m: Mode):
-    is_nan(F, Float::add(F, x, NaN(h), m)) ∧ is_nan(F, Float::add(F, NaN(h), x, m))
+    Float::is_nan(F, Float::add(F, x, NaN(h), m)) ∧ Float::is_nan(F, Float::add(F, NaN(h), x, m))
 {
     match x {
         FFin(_) => ⟨Refl(), Refl()⟩,
@@ -248,7 +248,7 @@ theorem Float::add_nan(F: Format, x: Float(F), h: Bool::IsTrue(has_nan(F.special
 }
 
 theorem Float::mul_nan(F: Format, x: Float(F), h: Bool::IsTrue(has_nan(F.specials)), m: Mode):
-    is_nan(F, Float::mul(F, x, NaN(h), m)) ∧ is_nan(F, Float::mul(F, NaN(h), x, m))
+    Float::is_nan(F, Float::mul(F, x, NaN(h), m)) ∧ Float::is_nan(F, Float::mul(F, NaN(h), x, m))
 {
     match x {
         FFin(_) => ⟨Refl(), Refl()⟩,
@@ -258,7 +258,7 @@ theorem Float::mul_nan(F: Format, x: Float(F), h: Bool::IsTrue(has_nan(F.special
 }
 
 theorem Float::div_nan(F: Format, x: Float(F), h, nan: Bool::IsTrue(has_nan(F.specials)), m: Mode):
-    is_nan(F, Float::div(F, x, NaN(h), m, nan)) ∧ is_nan(F, Float::div(F, NaN(h), x, m, nan))
+    Float::is_nan(F, Float::div(F, x, NaN(h), m, nan)) ∧ Float::is_nan(F, Float::div(F, NaN(h), x, m, nan))
 {
     match x {
         FFin(_) => ⟨Refl(), Refl()⟩,
@@ -278,7 +278,7 @@ theorem Float::add_inf_same(
 
 theorem Float::add_inf_opp(
     F: Format, n: Bool, h, g: Bool::IsTrue(has_inf(F.specials)), m: Mode,
-): is_nan(F, Float::add(F, Inf(n, h), Inf(! n, g), m)) {
+): Float::is_nan(F, Float::add(F, Inf(n, h), Inf(! n, g), m)) {
     match n {
         false => Refl(),
         true => Refl(),
@@ -292,8 +292,8 @@ theorem Float::add_inf_fin(F: Format, n: Bool, h: Bool::IsTrue(has_inf(F.special
 }
 
 theorem Float::mul_zero_inf(F: Format, z, n: Bool, h: Bool::IsTrue(has_inf(F.specials)), m: Mode):
-    is_nan(F, Float::mul(F, FFin(fzero(F, z)), Inf(n, h), m))
-        ∧ is_nan(F, Float::mul(F, Inf(n, h), FFin(fzero(F, z)), m))
+    Float::is_nan(F, Float::mul(F, FFin(fzero(F, z)), Inf(n, h), m))
+        ∧ Float::is_nan(F, Float::mul(F, Inf(n, h), FFin(fzero(F, z)), m))
 {
     ⟨Refl(), Refl()⟩
 }
@@ -305,15 +305,15 @@ theorem Float::mul_inf(
     Refl()
 }
 
-theorem Float::div_zero_zero(
-    F: Format, a, b: Bool, nan: Bool::IsTrue(has_nan(F.specials)), m: Mode,
-): is_nan(F, Float::div(F, FFin(fzero(F, a)), FFin(fzero(F, b)), m, nan)) {
+theorem Float::div_zero_zero(F: Format, a, b: Bool, nan: Bool::IsTrue(has_nan(F.specials)), m: Mode):
+    Float::is_nan(F, Float::div(F, FFin(fzero(F, a)), FFin(fzero(F, b)), m, nan))
+{
     Refl()
 }
 
 theorem Float::div_inf_inf(
     F: Format, a, b: Bool, h, g: Bool::IsTrue(has_inf(F.specials)), nan: Bool::IsTrue(has_nan(F.specials)), m: Mode,
-): is_nan(F, Float::div(F, Inf(a, h), Inf(b, g), m, nan)) {
+): Float::is_nan(F, Float::div(F, Inf(a, h), Inf(b, g), m, nan)) {
     Refl()
 }
 
@@ -326,7 +326,7 @@ theorem Float::div_fin_inf(
 
 theorem Float::fma_inf_zero(
     F: Format, z, n: Bool, h: Bool::IsTrue(has_inf(F.specials)), c: Float(F), m: Mode,
-): is_nan(F, Float::fma(F, Inf(n, h), FFin(fzero(F, z)), c, m)) {
+): Float::is_nan(F, Float::fma(F, Inf(n, h), FFin(fzero(F, z)), c, m)) {
     Refl()
 }
 
@@ -338,12 +338,12 @@ theorem Float::sqrt_inf(
 
 theorem Float::sqrt_neg_inf(
     F: Format, h: Bool::IsTrue(has_inf(F.specials)), nan: Bool::IsTrue(has_nan(F.specials)), m: Mode,
-): is_nan(F, Float::sqrt(F, Inf(true, h), m, nan)) {
+): Float::is_nan(F, Float::sqrt(F, Inf(true, h), m, nan)) {
     Refl()
 }
 
 theorem Float::sqrt_nan(
     F: Format, h, nan: Bool::IsTrue(has_nan(F.specials)), m: Mode,
-): is_nan(F, Float::sqrt(F, NaN(h), m, nan)) {
+): Float::is_nan(F, Float::sqrt(F, NaN(h), m, nan)) {
     Refl()
 }

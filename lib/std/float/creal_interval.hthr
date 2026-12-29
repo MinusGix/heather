@@ -30,7 +30,7 @@ theorem DyadicInterval::point_has_real(d: Dyadic): DyadicInterval::point(d).has_
 
 fn DyadicInterval::excludes_zero(I: DyadicInterval) → Bool {
     match I {
-        Bnd(lo, hi) => dltb(dzero(), lo) || dltb(hi, dzero()),
+        Bnd(lo, hi) => dltb(dzero, lo) || dltb(hi, dzero),
         Whole => false,
     }
 }

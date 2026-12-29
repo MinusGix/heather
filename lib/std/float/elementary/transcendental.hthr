@@ -10,7 +10,7 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
     let m := atanh_m(r.a, r.b);
     match nat_le_dec(x + x, 1 + m) {
         Inl(h) =>
-            atanh2(r.a, r.b, h).enclose_auto(p).add(DyadicInterval::of_int(r.e).mul(ln2_series().enclose_auto(p), p), p),
+            atanh2(r.a, r.b, h).enclose_auto(p).add(DyadicInterval::of_int(r.e).mul(ln2_series.enclose_auto(p), p), p),
         Inr(_) => Whole,
     }
 }
@@ -49,7 +49,7 @@ fn log_pos(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
 fn Float::exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> {
     match x {
         FFin(a) => match a.mag {
-            0 => Some(Round::exact(F, m, done(), false)),
+            0 => Some(Round::exact(F, m, done, false)),
             _ + 1 => exp_fin(F, m, a, tries),
         },
         Inf(n, h) => match n {
@@ -78,7 +78,7 @@ fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Bool::IsTrue(has
 }
 
 theorem Float::exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
-    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(Round::exact(F, m, done(), false))
+    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(Round::exact(F, m, done, false))
 {
     Refl()
 }

@@ -1,10 +1,14 @@
 import self::dyadic;
+import std::core::equality;
+import std::num::operators;
 
 inductive Specials {
     Ieee,
     NanOnly,
     FiniteOnly,
 }
+
+generate decidable_eq(Specials);
 
 fn has_inf(s: Specials) → Bool {
     match s {
@@ -68,25 +72,25 @@ theorem ftop_pos(F: Format): 0 < ftop(F) { pow_two_pos(fprec(F)) }
 
 fn full_format(k: ℕ, e: Int, span: ℕ, s: Specials) → Format { Format::mk(k, e, span, 0, s, pow_two_pos(k)) }
 
-fn binary16() → Format { full_format(10, NegSucc(13), 29, Ieee) }
+fn binary16 → Format { full_format(10, NegSucc(13), 29, Ieee) }
 
-fn binary32() → Format { full_format(23, NegSucc(125), 253, Ieee) }
+fn binary32 → Format { full_format(23, NegSucc(125), 253, Ieee) }
 
-fn binary64() → Format { full_format(52, NegSucc(1021), 2045, Ieee) }
+fn binary64 → Format { full_format(52, NegSucc(1021), 2045, Ieee) }
 
-fn bfloat16() → Format { full_format(7, NegSucc(125), 253, Ieee) }
+fn bfloat16 → Format { full_format(7, NegSucc(125), 253, Ieee) }
 
-fn e5m2() → Format { full_format(2, NegSucc(13), 29, Ieee) }
+fn e5m2 → Format { full_format(2, NegSucc(13), 29, Ieee) }
 
-theorem two_four(): 2 <= 4 { by omega }
+theorem two_four: 2 <= 4 { by omega }
 
-fn e4m3() → Format { Format::mk(3, NegSucc(5), 14, 1, NanOnly, le_trans(2, 4, pow(2, 3), two_four, lt_two_pow(3))) }
+fn e4m3 → Format { Format::mk(3, NegSucc(5), 14, 1, NanOnly, le_trans(2, 4, pow(2, 3), two_four, lt_two_pow(3))) }
 
-fn e3m2() → Format { full_format(2, NegSucc(1), 6, FiniteOnly) }
+fn e3m2 → Format { full_format(2, NegSucc(1), 6, FiniteOnly) }
 
-fn e2m3() → Format { full_format(3, OfNat(0), 2, FiniteOnly) }
+fn e2m3 → Format { full_format(3, OfNat(0), 2, FiniteOnly) }
 
-fn e2m1() → Format { full_format(1, OfNat(0), 2, FiniteOnly) }
+fn e2m1 → Format { full_format(1, OfNat(0), 2, FiniteOnly) }
 
 fn max_mag(F: Format) → ℕ { sub(ftop(F), Succ(F.cut)) }
 
@@ -127,7 +131,7 @@ inductive Float(F: Format) {
     NaN(has: Bool::IsTrue(has_nan(F.specials))),
 }
 
-fn is_finite(F: Format, x: Float(F)) → Bool {
+fn Float::is_finite(F: Format, x: Float(F)) → Bool {
     match x {
         FFin(_) => true,
         Inf(_, _) => false,
@@ -135,7 +139,7 @@ fn is_finite(F: Format, x: Float(F)) → Bool {
     }
 }
 
-fn is_nan(F: Format, x: Float(F)) → Bool {
+fn Float::is_nan(F: Format, x: Float(F)) → Bool {
     match x {
         FFin(_) => false,
         Inf(_, _) => false,
@@ -143,7 +147,7 @@ fn is_nan(F: Format, x: Float(F)) → Bool {
     }
 }
 
-fn is_inf(F: Format, x: Float(F)) → Bool {
+fn Float::is_inf(F: Format, x: Float(F)) → Bool {
     match x {
         FFin(_) => false,
         Inf(_, _) => true,
@@ -159,7 +163,7 @@ fn finite(F: Format, x: Float(F)) → Option<Finite(F)> {
     }
 }
 
-fn float_neg(F: Format, x: Float(F)) → Float(F) {
+fn Float::neg(F: Format, x: Float(F)) → Float(F) {
     match x {
         FFin(f) => FFin(fneg(F, f)),
         Inf(n, has) => Inf(! n, has),
@@ -359,7 +363,7 @@ theorem fval_neg(F: Format, x: Finite(F)): fval(F, fneg(F, x)) ≈ -fval(F, x) {
     Rat::field.trans(fdyadic_neg(F, x), drat_neg(fdyadic(F, x)))
 }
 
-theorem fzero_dyadic(F: Format, neg: Bool): Dyadic::Same(fdyadic(F, fzero(F, neg)), dzero()) {
+theorem fzero_dyadic(F: Format, neg: Bool): Dyadic::Same(fdyadic(F, fzero(F, neg)), dzero) {
     match neg {
         false => dzero_mant(fq(F, fzero(F, false))),
         true => dzero_mant(fq(F, fzero(F, true))),
@@ -370,7 +374,7 @@ theorem fzeros_differ(F: Format, e: fzero(F, false) = fzero(F, true)): Empty {
     impossible_ft(cong_fn(λ (f: Finite(F)) => f.neg, e))
 }
 
-theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) = false): is_inf(F, x) = false {
+theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) = false): Float::is_inf(F, x) = false {
     match x {
         FFin(_) => Refl(),
         Inf(_, h) => Eq::trans(eq_true_of_is_true(has_inf(F.specials), h), none),
@@ -378,7 +382,7 @@ theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) = false): is_i
     }
 }
 
-theorem not_nan(F: Format, x: Float(F), none: has_nan(F.specials) = false): is_nan(F, x) = false {
+theorem not_nan(F: Format, x: Float(F), none: has_nan(F.specials) = false): Float::is_nan(F, x) = false {
     match x {
         FFin(_) => Refl(),
         Inf(_, _) => Refl(),
@@ -556,4 +560,110 @@ theorem lsb_shift(k, m, b, j: ℕ):
         0 => flsb_shift_zero(m, b, j),
         i + 1 => λ (p: 1 <= Succ(i) ∨ Nat::Even(j)) => Refl(),
     }
+}
+
+// ## Core typeclass instances
+
+instance({ F: Format }) Setoid<Finite(F)> {
+    same := Finite::Same(F),
+    refl := fsame_refl(F),
+    symm := λ x y h => fsame_sym(F, x, y, h),
+    trans := λ x y z h g => fsame_trans(F, x, y, z, h, g),
+}
+
+instance({ F: Format }) Order<Finite(F)> {
+    le := Finite::Le(F),
+    lt := Finite::Lt(F),
+    le_refl := fle_refl(F),
+    le_trans := λ x y z h g => fle_trans(F, x, y, z, h, g),
+    le_of_same := λ x y h => fle_of_same(F, x, y, h),
+    le_antisymm := λ x y h g => Rat::field.le_antisymm(h, g),
+    lt_congr := λ x x2 y y2 h hx hy => flt_respects(F, x, x2, y, y2, hx, hy, h),
+    lt_irrefl := flt_irrefl(F),
+    lt_trans := λ x y z h g => flt_trans(F, x, y, z, h, g),
+    lt_split := λ x y h z => flt_cotrans(F, x, y, z, h),
+    le_of_not_lt := λ x y h => fle_of_not_lt(F, y, x, h),
+    not_lt_of_le := λ x y h => fnot_lt_of_le(F, x, y, h),
+}
+
+inst fn Finite::same_decide({ F: Format }, { x, y: Finite(F) }) → Decide<x ≈ y> {
+    @Rat::same_decide(fval(F, x), fval(F, y))
+}
+
+inst fn Finite::le_decide({ F: Format }, { x, y: Finite(F) }) → Decide<x <= y> {
+    @Rat::le_decide(fval(F, x), fval(F, y))
+}
+
+inst fn Finite::lt_decide({ F: Format }, { x, y: Finite(F) }) → Decide<x < y> {
+    @Rat::lt_decide(fval(F, x), fval(F, y))
+}
+
+inst fn Finite::dec_eq({ F: Format }) → DecEq<Finite(F)> {
+    DecEq::along(λ f => (f.neg, (f.mag, f.bexp)), λ x y e => finite_ext(F, x, y, cong_fn(λ p => p.fst, e), cong_fn(λ p => p.snd.fst, e), cong_fn(λ p => p.snd.snd, e)))
+}
+
+instance({ F: Format }) Operator::Neg<Finite(F)> {
+    neg := fneg(F),
+}
+
+priv fn float_key(F: Format, x: Float(F)) → Option<Finite(F)> × Option<Bool> {
+    match x {
+        FFin(f) => (Some(f), None),
+        Inf(n, _) => (None, Some(n)),
+        NaN(_) => (None, None),
+    }
+}
+
+priv theorem float_key_inj(F: Format, x, y: Float(F), e: float_key(F, x) = float_key(F, y)): x = y {
+    let fin_tag := λ (p: Option<Finite(F)> × Option<Bool>) => match p.fst {
+        Some(_) => true,
+        None => false,
+    };
+    let inf_tag := λ (p: Option<Finite(F)> × Option<Bool>) => match p.snd {
+        Some(_) => true,
+        None => false,
+    };
+    match x {
+        FFin(f) => match y {
+            FFin(g) => {
+                have ef: f = g := cong_fn(
+                    λ p => match p.fst {
+                        Some(u) => u,
+                        None => f,
+                    },
+                    e,
+                );
+                rw(ef);
+                Refl()
+            },
+            Inf(_, _) => impossible_tf(cong_fn(fin_tag, e)),
+            NaN(_) => impossible_tf(cong_fn(fin_tag, e)),
+        },
+        Inf(n, h) => match y {
+            FFin(_) => impossible_ft(cong_fn(fin_tag, e)),
+            Inf(m, g) => {
+                have en: n = m := cong_fn(
+                    λ p => match p.snd {
+                        Some(u) => u,
+                        None => n,
+                    },
+                    e,
+                );
+                rw(en, ftruth_unique(has_inf(F.specials), h, g));
+                Refl()
+            },
+            NaN(_) => impossible_tf(cong_fn(inf_tag, e)),
+        },
+        NaN(h) => match y {
+            FFin(_) => impossible_ft(cong_fn(fin_tag, e)),
+            Inf(_, _) => impossible_ft(cong_fn(inf_tag, e)),
+            NaN(g) => { rw(ftruth_unique(has_nan(F.specials), h, g)); Refl() },
+        },
+    }
+}
+
+inst fn Float::dec_eq({ F: Format }) → DecEq<Float(F)> { DecEq::along(float_key(F), float_key_inj(F)) }
+
+instance({ F: Format }) Operator::Neg<Float(F)> {
+    neg := Float::neg(F),
 }

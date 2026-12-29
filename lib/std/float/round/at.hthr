@@ -304,7 +304,7 @@ fn PosOpt(F: Format, o: Option<Finite(F)>) → Sort {
     }
 }
 
-theorem sign_false(): false = false { Refl() }
+theorem sign_false: false = false { Refl() }
 
 theorem checked_pos(
     F: Format, m, b: ℕ, h: Bool::IsTrue(canonical(F, m, b)) ∨ (Bool::IsTrue(canonical(F, m, b)) → Empty),
@@ -460,7 +460,7 @@ theorem Round::mag_sign(F: Format, mode: Mode, m: ℕ, e: Int, st: Bool): SignIs
     Round::cell_sign(F, mode, fbinade_of(F, m, e), count_of(F, m, e), st || lost_of(F, m, e))
 }
 
-theorem negate_positive_sign(F: Format, x: Float(F)): SignIs(F, x, false) → SignIs(F, float_neg(F, x), true) {
+theorem negate_positive_sign(F: Format, x: Float(F)): SignIs(F, x, false) → SignIs(F, Float::neg(F, x), true) {
     match x {
         FFin(f) => λ (h: f.neg = false) => Bool::not_true_iff(f.neg).mpr(h),
         Inf(n, p) => λ (h: n = false) => Bool::not_true_iff(n).mpr(h),

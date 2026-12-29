@@ -40,13 +40,13 @@ fn hash(xs: List<u64>) → u64 {
 theorem hash_in_order: hash([1, 2]) ≠ hash([2, 1]) { λ h => by omega }
 
 // Adding floating point numbers is refused for the same reason. This is `1` and 2⁻²⁴ twice.
-fn plus(x, y: Float(binary32())) → Float(binary32()) { Float::add(binary32(), x, y, NearestEven) }
+fn plus(x, y: Float(binary32)) → Float(binary32) { Float::add(binary32, x, y, NearestEven) }
 
-fn one → Float(binary32()) { FFin(Finite::mk(false, 2 ^ 23, 126, ())) }
+fn one → Float(binary32) { FFin(Finite::mk(false, 2 ^ 23, 126, ())) }
 
-fn tiny → Float(binary32()) { FFin(Finite::mk(false, 2 ^ 23, 102, ())) }
+fn tiny → Float(binary32) { FFin(Finite::mk(false, 2 ^ 23, 102, ())) }
 
-fn magnitude(x: Float(binary32())) → ℕ {
+fn magnitude(x: Float(binary32)) → ℕ {
     match x {
         FFin(a) => a.mag,
         Inf(_, _) => 0,

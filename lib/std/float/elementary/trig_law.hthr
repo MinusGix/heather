@@ -68,11 +68,11 @@ theorem Sin::sum_neg(x: Rat, n: ℕ): sin_series(-x).sum(n) ≈ -sin_series(x).s
 
 theorem Trig::zero_ratio(i: ℕ): -(0 * 0) * Rat::inv_succ(i) ≈ 0 { by ring }
 
-theorem Sin::rat_zero(): RealSame(sin_rat(0), czero()) {
+theorem Sin::rat_zero: RealSame(sin_rat(0), czero()) {
     csame_of_terms(sin_rat(0), czero(), Series::constant(sin_series(0), λ (k: ℕ) => Trig::zero_ratio(sin_den(k)), le_refl(1)))
 }
 
-theorem Cos::rat_zero(): RealSame(cos_rat(0), cone()) {
+theorem Cos::rat_zero: RealSame(cos_rat(0), cone()) {
     csame_of_terms(cos_rat(0), cone(), Series::constant(cos_series(0), λ (k: ℕ) => Trig::zero_ratio(cos_den(k)), le_refl(1)))
 }
 

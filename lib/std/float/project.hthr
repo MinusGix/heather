@@ -1,4 +1,5 @@
 import self::round::at;
+import std::core::equality;
 
 // P3109 separates overflow of the unbounded rounding from saturation.
 // For rational inputs propagation and finite saturation agree.
@@ -7,6 +8,8 @@ inductive Saturation {
     SatPropagate,
     SatNone,
 }
+
+generate decidable_eq(Saturation);
 
 fn OverUp(F: Format, mode: Mode, x: Rat) → Sort {
     match mode {
@@ -78,7 +81,7 @@ fn sat_up(F: Format, sat: Saturation) → Float(F) {
     }
 }
 
-fn sat_down(F: Format, sat: Saturation) → Float(F) { float_neg(F, sat_up(F, sat)) }
+fn sat_down(F: Format, sat: Saturation) → Float(F) { Float::neg(F, sat_up(F, sat)) }
 
 fn fproject_at(F: Format, sat: Saturation, hi, lo: Bool, r: Float(F)) → Float(F) {
     match hi {
@@ -479,7 +482,7 @@ theorem min_above_of_over(
     h: OverDown(F, mode, x),
 ): Round::Above(F, x, fneg(F, max_finite(F))) {
     let e := fval_neg(F, max_finite(F));
-    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => by linarith(e, neg_max_le(F, g))⟩
+    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => (by linarith(e, neg_max_le(F, g)): fval(F, fneg(F, max_finite(F))) <= fval(F, g))⟩
 }
 
 theorem fzero_nonneg(F: Format): 0 <= fval(F, fzero(F, false)) {
@@ -642,7 +645,7 @@ theorem sat_up_fin(F: Format, sat: Saturation): fin_or(F, sat_up(F, sat), max_fi
 }
 
 theorem fin_or_negative(F: Format, r: Float(F), d: Finite(F)):
-    fin_or(F, float_neg(F, r), fneg(F, d)) = fneg(F, fin_or(F, r, d))
+    fin_or(F, Float::neg(F, r), fneg(F, d)) = fneg(F, fin_or(F, r, d))
 {
     match r {
         FFin(_) => Refl(),

@@ -1,4 +1,5 @@
 import std::float::float;
+import std::core::equality;
 
 // Binary{K,P,s,d}. The signed envelope of an unsigned format is restricted
 // to its nonnegative half by the encoding and projection operations.
@@ -7,10 +8,14 @@ inductive Signedness {
     Unsigned,
 }
 
+generate decidable_eq(Signedness);
+
 inductive Domain {
     FiniteDomain,
     ExtendedDomain,
 }
+
+generate decidable_eq(Domain);
 
 // Signed NaN occupies the negative zero code. Unsigned NaN uses the top
 // code, immediately above positive infinity in an extended domain.
@@ -67,20 +72,20 @@ fn p3109(K, P: ℕ, s: Signedness, d: Domain) → Format {
     Format::mk(P.pred(), OfNat(1) - OfNat(p3109_bias(K, P, s)), div(n, h).pred(), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
 }
 
-fn binary8p1se() → Format { p3109(8, 1, Signed, ExtendedDomain) }
+fn binary8p1se → Format { p3109(8, 1, Signed, ExtendedDomain) }
 
-fn binary8p2se() → Format { p3109(8, 2, Signed, ExtendedDomain) }
+fn binary8p2se → Format { p3109(8, 2, Signed, ExtendedDomain) }
 
-fn binary8p3se() → Format { p3109(8, 3, Signed, ExtendedDomain) }
+fn binary8p3se → Format { p3109(8, 3, Signed, ExtendedDomain) }
 
-fn binary8p4se() → Format { p3109(8, 4, Signed, ExtendedDomain) }
+fn binary8p4se → Format { p3109(8, 4, Signed, ExtendedDomain) }
 
-fn binary8p5se() → Format { p3109(8, 5, Signed, ExtendedDomain) }
+fn binary8p5se → Format { p3109(8, 5, Signed, ExtendedDomain) }
 
-fn binary8p3sf() → Format { p3109(8, 3, Signed, FiniteDomain) }
+fn binary8p3sf → Format { p3109(8, 3, Signed, FiniteDomain) }
 
-fn binary8p4sf() → Format { p3109(8, 4, Signed, FiniteDomain) }
+fn binary8p4sf → Format { p3109(8, 4, Signed, FiniteDomain) }
 
-fn binary8p1uf() → Format { p3109(8, 1, Unsigned, FiniteDomain) }
+fn binary8p1uf → Format { p3109(8, 1, Unsigned, FiniteDomain) }
 
-fn binary8p3ue() → Format { p3109(8, 3, Unsigned, ExtendedDomain) }
+fn binary8p3ue → Format { p3109(8, 3, Unsigned, ExtendedDomain) }

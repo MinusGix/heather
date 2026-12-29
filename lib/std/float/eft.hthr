@@ -102,10 +102,10 @@ theorem nearest_away_mono(
             Inr(lt) => false_elim(by linarith),
             Inl(e) => match Rat::le_total(0, x) {
                 Inl(h) =>
-                    by linarith(Rat::abs_of_nonneg(u, faithful_nonneg(F, x, f, h, p)), Rat::abs_of_nonneg(v, faithful_nonneg(F, y, g, Rat::field.le_trans(h, xy), q)), b.right(f, nearest_respects(F, x, y, e, f, a.left))),
+                    (by linarith(Rat::abs_of_nonneg(u, faithful_nonneg(F, x, f, h, p)), Rat::abs_of_nonneg(v, faithful_nonneg(F, y, g, Rat::field.le_trans(h, xy), q)), b.right(f, nearest_respects(F, x, y, e, f, a.left))): u <= v),
                 Inr(h) => {
                     have k: y <= 0 := by linarith(e, h);
-                    by linarith(Rat::abs_of_nonpos(v, faithful_nonpos(F, y, g, k, q)), Rat::abs_of_nonpos(u, faithful_nonpos(F, x, f, h, p)), a.right(g, nearest_respects(F, y, x, Rat::field.symm(e), g, b.left)))
+                    (by linarith(Rat::abs_of_nonpos(v, faithful_nonpos(F, y, g, k, q)), Rat::abs_of_nonpos(u, faithful_nonpos(F, x, f, h, p)), a.right(g, nearest_respects(F, y, x, Rat::field.symm(e), g, b.left))): u <= v)
                 },
             },
         },
@@ -284,7 +284,7 @@ theorem rounds_mono(
     xy: x <= y,
     lt: m = NearestEven → x < y,
     r, s: Float(F),
-): RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s) {
+): RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → Float::Le(F, r, s) {
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
         FFin(f) => λ (a: RoundsTo(F, m, x, FFin(f))) => match s {
@@ -315,7 +315,7 @@ theorem rounds_mono(
 }
 
 theorem rounds_mono_lt(F: Format, m: Mode, x, y: Rat, xy: x < y, r, s: Float(F)):
-    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s)
+    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → Float::Le(F, r, s)
 {
     rounds_mono(F, m, x, y, Order::le_of_lt::<Rat>(xy), λ (e: m = NearestEven) => xy, r, s)
 }
@@ -333,7 +333,7 @@ theorem inf_sign_antisymm(n, k: Bool): n = true ∨ k = false → k = true ∨ n
     }
 }
 
-theorem float_le_antisymm(F: Format, r, s: Float(F)): float_Le(F, r, s) → float_Le(F, s, r) → float_Same(F, r, s) {
+theorem float_le_antisymm(F: Format, r, s: Float(F)): Float::Le(F, r, s) → Float::Le(F, s, r) → Float::Same(F, r, s) {
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
         FFin(f) => match s {
@@ -355,13 +355,13 @@ theorem rounds_unique_non_even(
     x: Rat, r, s: Float(F),
     a: RoundsTo(F, m, x, r),
     b: RoundsTo(F, m, x, s),
-): float_Same(F, r, s) {
+): Float::Same(F, r, s) {
     let lt := λ (e: m = NearestEven) => false_elim::<x < x>(no(e));
     float_le_antisymm(F, r, s, rounds_mono(F, m, x, x, Rat::field.le_refl(x), lt, r, s, a, b), rounds_mono(F, m, x, x, Rat::field.le_refl(x), lt, s, r, b, a))
 }
 
 theorem rounds_exact_unique(F: Format, m: Mode, f: Finite(F), r: Float(F)):
-    RoundsTo(F, m, fval(F, f), r) → float_Same(F, r, FFin(f))
+    RoundsTo(F, m, fval(F, f), r) → Float::Same(F, r, FFin(f))
 {
     let x := fval(F, f);
     let h := rounds_exact(F, m, f);
@@ -789,7 +789,8 @@ theorem Eft::double_bound_H(F: Format, x, y: Finite(F), h: fval(F, x) <= fval(F,
 {
     let a := Finite::half_grid(F, x);
     let b := Finite::half_grid(F, y);
-    dmant_le_of_le(a, b + b, qmin(F) - OfNat(1), by linarith(eft_val_grid(F, x), double_grid(F, y), h))
+    let e := qmin(F) - OfNat(1);
+    dmant_le_of_le(a, b + b, e, (by linarith(eft_val_grid(F, x), double_grid(F, y), h): drat(Dyadic::mk(a, e)) <= drat(Dyadic::mk(b + b, e))))
 }
 
 theorem sterbenz_rep(

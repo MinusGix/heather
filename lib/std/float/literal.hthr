@@ -94,7 +94,7 @@ theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, man
     literal_reflect(Int::of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), Rat::cross(drat(Dyadic::mk(Int::of_sign(s, m), q)), scaled(base, bp, mant, exp)), Rat::cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(Int::of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive))
 }
 
-theorem literal_false(): Reflects(Empty, false) {
+theorem literal_false: Reflects(Empty, false) {
     ⟨λ (h: false = true) => impossible_ft(h), λ (h: false = false, e: Empty) => e⟩
 }
 

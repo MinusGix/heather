@@ -4,7 +4,7 @@ import std::float::eft;
 
 // Round only if both ends of the enclosure agree. Signed zeros agree
 // numerically, and NaN never certifies a real result.
-fn float_agree(F: Format, a, b: Float(F)) → Bool {
+fn Float::agree(F: Format, a, b: Float(F)) → Bool {
     match a {
         FFin(f) => match b {
             FFin(g) => Rat::same_bool(fval(F, f), fval(F, g)),
@@ -20,7 +20,7 @@ fn float_agree(F: Format, a, b: Float(F)) → Bool {
     }
 }
 
-fn float_le_bool(F: Format, a, b: Float(F)) → Bool {
+fn Float::le_bool(F: Format, a, b: Float(F)) → Bool {
     match a {
         FFin(f) => match b {
             FFin(g) => Rat::le_bool(fval(F, f), fval(F, g)),
@@ -65,7 +65,7 @@ fn Round::box(F: Format, m: Mode, I: DyadicInterval) → Option<Float(F)> {
     match I {
         Bnd(lo, hi) => {
             let a := round_dyadic(F, m, lo);
-            match float_agree(F, a, round_dyadic(F, m, hi)) {
+            match Float::agree(F, a, round_dyadic(F, m, hi)) {
                 true => Some(a),
                 false => None,
             }
@@ -78,7 +78,7 @@ fn faithful_box(F: Format, I: DyadicInterval) → Option<Float(F)> {
     match I {
         Bnd(lo, hi) => {
             let a := round_dyadic(F, TowardNeg, hi);
-            match float_le_bool(F, a, round_dyadic(F, TowardPos, lo)) {
+            match Float::le_bool(F, a, round_dyadic(F, TowardPos, lo)) {
                 true => Some(a),
                 false => None,
             }
@@ -121,7 +121,7 @@ fn faithful_real(F: Format, e: Enclosed, tries: ℕ) → Option<Float(F)> {
 fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
     match h {
         OfNat(n) => round_h(F, m, n, true),
-        NegSucc(n) => float_neg(F, round_h(F, mode_conj(m), n, true)),
+        NegSucc(n) => Float::neg(F, round_h(F, mode_conj(m), n, true)),
     }
 }
 
@@ -208,7 +208,7 @@ theorem sign_order(n, m: Bool): Reflects((n = true ∨ m = false), n || ! m) {
     }
 }
 
-theorem float_agree_reflects(F: Format, a, b: Float(F)): Reflects(float_Same(F, a, b), float_agree(F, a, b)) {
+theorem float_agree_reflects(F: Format, a, b: Float(F)): Reflects(Float::Same(F, a, b), Float::agree(F, a, b)) {
     match a {
         FFin(f) => match b {
             FFin(g) => Int::eq_bool_reflects(Rat::cross(fval(F, f), fval(F, g)), Rat::cross(fval(F, g), fval(F, f))),
@@ -224,15 +224,15 @@ theorem float_agree_reflects(F: Format, a, b: Float(F)): Reflects(float_Same(F, 
     }
 }
 
-theorem float_same_of_agree(F: Format, a, b: Float(F), h: float_agree(F, a, b)): float_Same(F, a, b) {
+theorem float_same_of_agree(F: Format, a, b: Float(F), h: Float::agree(F, a, b)): Float::Same(F, a, b) {
     float_agree_reflects(F, a, b).left(h)
 }
 
-theorem float_agree_of_same(F: Format, a, b: Float(F), h: float_Same(F, a, b)): float_agree(F, a, b) {
-    Reflects::eq_true(float_agree(F, a, b), float_agree_reflects(F, a, b), h)
+theorem float_agree_of_same(F: Format, a, b: Float(F), h: Float::Same(F, a, b)): Float::agree(F, a, b) {
+    Reflects::eq_true(Float::agree(F, a, b), float_agree_reflects(F, a, b), h)
 }
 
-theorem float_le_reflects(F: Format, a, b: Float(F)): Reflects(float_Le(F, a, b), float_le_bool(F, a, b)) {
+theorem float_le_reflects(F: Format, a, b: Float(F)): Reflects(Float::Le(F, a, b), Float::le_bool(F, a, b)) {
     match a {
         FFin(f) => match b {
             FFin(g) => Int::le_bool_reflects(Rat::cross(fval(F, f), fval(F, g)), Rat::cross(fval(F, g), fval(F, f))),
@@ -248,12 +248,12 @@ theorem float_le_reflects(F: Format, a, b: Float(F)): Reflects(float_Le(F, a, b)
     }
 }
 
-theorem float_le_of_le_bool(F: Format, a, b: Float(F), h: float_le_bool(F, a, b)): float_Le(F, a, b) {
+theorem float_le_of_le_bool(F: Format, a, b: Float(F), h: Float::le_bool(F, a, b)): Float::Le(F, a, b) {
     float_le_reflects(F, a, b).left(h)
 }
 
-theorem float_le_bool_of_le(F: Format, a, b: Float(F), h: float_Le(F, a, b)): float_le_bool(F, a, b) {
-    Reflects::eq_true(float_le_bool(F, a, b), float_le_reflects(F, a, b), h)
+theorem float_le_bool_of_le(F: Format, a, b: Float(F), h: Float::Le(F, a, b)): Float::le_bool(F, a, b) {
+    Reflects::eq_true(Float::le_bool(F, a, b), float_le_reflects(F, a, b), h)
 }
 
 // A rational predicate extends to a real when it holds throughout an
@@ -338,7 +338,7 @@ theorem rounds_real_mono(
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
-): float_Le(F, r, s) {
+): Float::Le(F, r, s) {
     let l := CReal::of_rat(a.lo);
     let u := CReal::of_rat(b.hi);
     let le := le_of_of_rat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
@@ -351,7 +351,7 @@ theorem rounds_real_mono_lt(
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
-): float_Le(F, r, s) {
+): Float::Le(F, r, s) {
     rounds_real_mono(F, m, x, y, cle_of_lt(x, y, xy), λ (e: m = NearestEven) => xy, r, s, a, b)
 }
 
@@ -361,7 +361,7 @@ theorem rounds_real_unique_non_even(
     x: CReal, r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, x, s),
-): float_Same(F, r, s) {
+): Float::Same(F, r, s) {
     let w := Around::meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
     rounds_unique_non_even(F, m, no, w.value, r, s, w.proof.left, w.proof.right)
 }
@@ -471,7 +471,7 @@ theorem tie_parity(
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { (c: Finite(F)) → Finite::Lt(F, a, c) → Finite::Lt(F, c, b) → Empty }
 
 theorem tie_nn(F: Format, a: Finite(F), nn: 0 <= fval(F, a)): Finite::half_grid(F, a) = Eft::mag(F, a) {
-    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, by linarith(fzero_val(F, false), nn)))
+    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, (by linarith(fzero_val(F, false), nn): fval(F, fzero(F, false)) <= fval(F, a))))
 }
 
 theorem tie_pos_parity(
@@ -612,7 +612,7 @@ theorem rounds_fin_le(F: Format, mode: Mode, x, y: Rat, xy: x <= y, f, g: Finite
 // A finite result cannot lie beyond a rounded infinity. At an exact
 // overflow midpoint the strict inequality comes from the tie policy.
 theorem rounds_le(F: Format, m: Mode, x, y: Rat, xy: x <= y, r, s: Float(F)):
-    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → float_Le(F, r, s)
+    RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → Float::Le(F, r, s)
 {
     match r {
         NaN(_) => λ (a: Empty) => false_elim(a),
@@ -647,7 +647,7 @@ theorem rounds_unique(
     F: Format, m: Mode, x: Rat, r, s: Float(F),
     a: RoundsTo(F, m, x, r),
     b: RoundsTo(F, m, x, s),
-): float_Same(F, r, s) {
+): Float::Same(F, r, s) {
     float_le_antisymm(F, r, s, rounds_le(F, m, x, x, Rat::field.le_refl(x), r, s, a, b), rounds_le(F, m, x, x, Rat::field.le_refl(x), s, r, b, a))
 }
 
@@ -657,7 +657,7 @@ theorem rounds_real_le(
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
-): float_Le(F, r, s) {
+): Float::Le(F, r, s) {
     let l := CReal::of_rat(a.lo);
     let u := CReal::of_rat(b.hi);
     let le := le_of_of_rat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
@@ -668,7 +668,7 @@ theorem rounds_real_unique(
     F: Format, m: Mode, x: CReal, r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, x, s),
-): float_Same(F, r, s) {
+): Float::Same(F, r, s) {
     let w := Around::meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
     rounds_unique(F, m, w.value, r, s, w.proof.left, w.proof.right)
 }
@@ -712,7 +712,7 @@ struct RoundedEndpoints(F: Format, pick: Dyadic → Float(F), x: CReal, r: Float
     lower: CReal::Le(CReal::of_rat(drat(lo)), x),
     upper: CReal::Le(x, CReal::of_rat(drat(hi))),
     result: r = pick(lo),
-    agree: float_Same(F, r, pick(hi)),
+    agree: Float::Same(F, r, pick(hi)),
 }
 
 theorem Round::box_agree(
@@ -720,16 +720,16 @@ theorem Round::box_agree(
     l: CReal::Le(CReal::of_rat(drat(a)), x),
     u: CReal::Le(x, CReal::of_rat(drat(b))),
     bit: Bool,
-): float_agree(F, pick(a), pick(b)) = bit → Round::success(F, RoundedEndpoints(F, pick, x), match bit {
+): Float::agree(F, pick(a), pick(b)) = bit → Round::success(F, RoundedEndpoints(F, pick, x), match bit {
     true => Some(pick(a)),
     false => None,
 }) {
     let r := pick(a);
     let s := pick(b);
     match bit {
-        false => λ (p: float_agree(F, r, s) = false) => Triv,
+        false => λ (p: Float::agree(F, r, s) = false) => Triv,
         true =>
-            λ (p: float_agree(F, r, s)) => RoundedEndpoints::mk(a, b, l, u, Refl(), float_same_of_agree(F, r, s, p)),
+            λ (p: Float::agree(F, r, s)) => RoundedEndpoints::mk(a, b, l, u, Refl(), float_same_of_agree(F, r, s, p)),
     }
 }
 
@@ -741,7 +741,7 @@ theorem Round::box_spec(F: Format, m: Mode, x: CReal, I: DyadicInterval):
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ (p: Bnd(a, b).has_real(x)) => Round::box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, float_agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
+            λ (p: Bnd(a, b).has_real(x)) => Round::box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, Float::agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
     }
 }
 
@@ -1148,7 +1148,7 @@ theorem inf_segment(
 
 // Every rounding fibre is convex, including saturation and signed zero.
 theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: x <= q, u: q <= y, r, s: Float(F)):
-    float_Same(F, r, s) → RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → RoundsTo(F, m, q, r)
+    Float::Same(F, r, s) → RoundsTo(F, m, x, r) → RoundsTo(F, m, y, s) → RoundsTo(F, m, q, r)
 {
     match r {
         NaN(_) => λ (e: Empty) => false_elim(e),
@@ -1172,7 +1172,7 @@ theorem rounded_endpoints(
     l: CReal::Le(CReal::of_rat(drat(a)), x),
     u: CReal::Le(x, CReal::of_rat(drat(b))),
     result: r = pick(a),
-    agree: float_Same(F, r, pick(b)),
+    agree: Float::Same(F, r, pick(b)),
     ok: (d: Dyadic) → RoundsTo(F, m, drat(d), pick(d)),
 ): RoundsToReal(F, m, x, r) {
     let v := drat(a);
@@ -1227,7 +1227,7 @@ theorem finite_bracket(
                 false_elim(by linarith(r, (adj.right(g, Rat::lt_of_not_le(a, fval(F, g), no)): b <= fval(F, g)), h)),
         }⟩,
         Order::le_of_lt::<Rat>(r),
-        λ (g: Finite(F), h: x <= fval(F, g)) => adj.right(g, by linarith(l, h)),
+        λ (g: Finite(F), h: x <= fval(F, g)) => adj.right(g, (by linarith(l, h): fval(F, d) < fval(F, g))),
     ⟩
 }
 
