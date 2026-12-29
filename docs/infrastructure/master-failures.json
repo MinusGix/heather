@@ -31,8 +31,8 @@
   },
   {
     "commit": "4fba1abcadc1e057b18f0a6b6f69c85965563b97",
-    "date": "2026-12-29T14:43:04Z",
-    "failed": 8,
-    "summary": "Eight failures reproduced with scripts/test --isolate in a clean checkout. In heather-k1-cli native_read, a_block_is_used_up_by_a_change gets a K1 rejection and long_functions_are_read names f::native#proof/right. In heather-k1-modules read_back native_reads_back, err8_ne_ok and err10_ne_ok still read back as u64 (8,741 of 8,743 passed). In heather-k1-corpus k1_in_k1, core_in_order counts 262 slots after bool, the host 264. In heather-k1-cli race, programs_in_bench_give_the_answers_of_c rejects kruskal_lists during compilation. In heather-k1-corpus, algebra_bounds and algebra_without_axioms stop at the selective import in std::num::creal. In growth the ring test with 16 unknowns takes 657,988 steps in the small kernel, up from 530,250."
+    "date": "2026-12-29T14:53:12Z",
+    "failed": 9,
+    "summary": "Nine isolated failures on clean master. Native readback (native_reads_back) and two native reader diagnostics (a_block_is_used_up_by_a_change, long_functions_are_read), core_in_order (262 vs 264 slots after bool), programs_in_bench_give_the_answers_of_c (kruskal_lists), algebra_bounds and algebra_without_axioms (selective import), growth (ring with 16 unknowns) and prop_inductive_and_prop_struct_scope_controls (public theorem exposes HiddenProp)."
   }
 ]
