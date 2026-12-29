@@ -99,9 +99,9 @@ namespace BitLevels {
         match l {
             top(_) => λ _ => Triv,
             level(ws, above) with (ih) => λ q => ⟨
-                ih(squash_map(q, λ h => h.left)),
-                Squash::recover_with(squash_map(q, λ h => h.right.left), le_dec(ws.len(), above.room())),
-                λ i => Squash::recover_with(squash_map(q, λ h => h.right.right(i)), above.has(i).eq_dec(occupied(word(ws, i)))),
+                ih(Squash::map(q, λ h => h.left)),
+                Squash::recover_with(Squash::map(q, λ h => h.right.left), le_dec(ws.len(), above.room())),
+                λ i => Squash::recover_with(Squash::map(q, λ h => h.right.right(i)), above.has(i).eq_dec(occupied(word(ws, i)))),
             ⟩,
         }
     }

@@ -100,10 +100,10 @@ theorem len_eq_put_at<A>(
 
 theorem written<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): xs.replace(i, v).get(i) = Some(v) {
     match xs generalizing (i, h) {
-        [] => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
+        [] => false_elim(UnsquashEmpty(Squash::map(h, below_empty(i)))),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            j + 1 => ih(j, squash_map(h, below_tail(j, t.len()))),
+            j + 1 => ih(j, Squash::map(h, below_tail(j, t.len()))),
         },
     }
 }
@@ -143,11 +143,11 @@ struct Element<A>(xs: List<A>, i: ℕ) {
 
 fn read_index<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → Element<A>(xs, i) {
     match xs generalizing (i, h) {
-        [] => false_elim(UnsquashEmpty(squash_map(h, below_empty(i)))),
+        [] => false_elim(UnsquashEmpty(Squash::map(h, below_empty(i)))),
         [x, ..t] with (ih) => match i {
             0 => Element::mk(x, Refl()),
             j + 1 => {
-                have low: ∥j < t.len()∥ := squash_map(h, below_tail(j, t.len()));
+                have low: ∥j < t.len()∥ := Squash::map(h, below_tail(j, t.len()));
                 Element::mk(ih(j, low).val, ih(j, low).found)
             },
         },

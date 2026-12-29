@@ -282,15 +282,15 @@ theorem iff_exists_congr<A>(P, Q: A → Sort, h: Pi(λ (x: A) => P(x) ↔ Q(x)))
 // dependent and exposes its squash-headed result restriction. These are the
 // ordinary constant-motive views clients should use when dependency is not
 // doing real work.
-fn squash_map<A, B>(q: Squash(A), f: A → B) → Squash(B) {
+fn Squash::map<A, B>(q: Squash(A), f: A → B) → Squash(B) {
     ElimSquash(λ (z: Squash(A)) => B, λ (x: A) => Squash::mk(f(x)), q)
 }
 
-fn squash_bind<A, B>(q: Squash(A), f: A → Squash(B)) → Squash(B) {
+fn Squash::bind<A, B>(q: Squash(A), f: A → Squash(B)) → Squash(B) {
     ElimSquash(λ (z: Squash(A)) => B, λ (x: A) => f(x), q)
 }
 
-fn squash_join<A>(q: Squash(Squash(A))) → Squash(A) { squash_bind<Squash(A), A>(q, λ (x: Squash(A)) => x) }
+fn Squash::join<A>(q: Squash(Squash(A))) → Squash(A) { Squash::bind<Squash(A), A>(q, λ (x: Squash(A)) => x) }
 
 // Recover an explicit witness from a squashed proposition given an explicit
 // decision `P ∨ ¬P`. This is the dictionary-free base of `Squash::recover`
@@ -300,43 +300,43 @@ fn squash_join<A>(q: Squash(Squash(A))) → Squash(A) { squash_bind<Squash(A), A
 fn Squash::recover_with<P>(q: Squash(P), dec: P ∨ ¬P) → P {
     match dec {
         Inl(p) => p,
-        Inr(no) => false_elim(UnsquashEmpty(squash_map(q, no))),
+        Inr(no) => false_elim(UnsquashEmpty(Squash::map(q, no))),
     }
 }
 
 theorem Squash::recover_with_inl<P>(q: Squash(P), p: P): Squash::recover_with(q, Inl(p)) = p { Refl() }
 
 theorem iff_squash_congr<P, Q>(h: P ↔ Q): Squash(P) ↔ Squash(Q) {
-    Iff::mk(mp = λ (p: Squash(P)) => squash_map(p, h.mp), mpr = λ (q: Squash(Q)) => squash_map(q, h.mpr))
+    Iff::mk(mp = λ (p: Squash(P)) => Squash::map(p, h.mp), mpr = λ (q: Squash(Q)) => Squash::map(q, h.mpr))
 }
 
 // Introduction laws pin the computational behavior. The remaining laws are
 // judgmental because every term at a fixed squash type is definitionally
 // irrelevant after both sides normalize.
-theorem squash_map_intro<A, B>(a: A, f: A → B): squash_map<A, B>(Squash::mk(a), f) = Squash::mk(f(a)) { Refl() }
+theorem Squash::map_intro<A, B>(a: A, f: A → B): Squash::map<A, B>(Squash::mk(a), f) = Squash::mk(f(a)) { Refl() }
 
-theorem squash_bind_intro<A, B>(a: A, f: A → Squash(B)): squash_bind<A, B>(Squash::mk(a), f) = f(a) { Refl() }
+theorem Squash::bind_intro<A, B>(a: A, f: A → Squash(B)): Squash::bind<A, B>(Squash::mk(a), f) = f(a) { Refl() }
 
-theorem squash_join_intro<A>(q: Squash(A)): squash_join<A>(Squash::mk(q)) = q { Refl() }
+theorem Squash::join_intro<A>(q: Squash(A)): Squash::join<A>(Squash::mk(q)) = q { Refl() }
 
-theorem squash_unique<A>(x, y: Squash(A)): x == y { Refl() }
+theorem Squash::unique<A>(x, y: Squash(A)): x == y { Refl() }
 
-theorem squash_map_id<A>(q: Squash(A)): squash_map<A, A>(q, λ (x: A) => x) = q { Refl(q) }
+theorem Squash::map_id<A>(q: Squash(A)): Squash::map<A, A>(q, λ (x: A) => x) = q { Refl(q) }
 
-theorem squash_map_comp<A, B, C>(q: Squash(A), f: A → B, g: B → C):
-    squash_map<B, C>(squash_map<A, B>(q, f), g) = squash_map<A, C>(q, λ (x: A) => g(f(x)))
+theorem Squash::map_comp<A, B, C>(q: Squash(A), f: A → B, g: B → C):
+    Squash::map<B, C>(Squash::map<A, B>(q, f), g) = Squash::map<A, C>(q, λ (x: A) => g(f(x)))
 {
-    squash_unique(squash_map<B, C>(squash_map<A, B>(q, f), g), squash_map<A, C>(q, λ (x: A) => g(f(x))))
+    Squash::unique(Squash::map<B, C>(Squash::map<A, B>(q, f), g), Squash::map<A, C>(q, λ (x: A) => g(f(x))))
 }
 
-theorem squash_bind_left_id<A, B>(a: A, f: A → Squash(B)): squash_bind<A, B>(Squash::mk(a), f) = f(a) { Refl() }
+theorem Squash::bind_left_id<A, B>(a: A, f: A → Squash(B)): Squash::bind<A, B>(Squash::mk(a), f) = f(a) { Refl() }
 
-theorem squash_bind_right_id<A>(q: Squash(A)): squash_bind<A, A>(q, λ (x: A) => Squash::mk(x)) = q { Refl(q) }
+theorem Squash::bind_right_id<A>(q: Squash(A)): Squash::bind<A, A>(q, λ (x: A) => Squash::mk(x)) = q { Refl(q) }
 
-theorem squash_bind_assoc<A, B, C>(q: Squash(A), f: A → Squash(B), g: B → Squash(C)):
-    squash_bind<B, C>(squash_bind<A, B>(q, f), g) = squash_bind<A, C>(q, λ (x: A) => squash_bind<B, C>(f(x), g))
+theorem Squash::bind_assoc<A, B, C>(q: Squash(A), f: A → Squash(B), g: B → Squash(C)):
+    Squash::bind<B, C>(Squash::bind<A, B>(q, f), g) = Squash::bind<A, C>(q, λ (x: A) => Squash::bind<B, C>(f(x), g))
 {
-    squash_unique(squash_bind<B, C>(squash_bind<A, B>(q, f), g), squash_bind<A, C>(q, λ (x: A) => squash_bind<B, C>(f(x), g)))
+    Squash::unique(Squash::bind<B, C>(Squash::bind<A, B>(q, f), g), Squash::bind<A, C>(q, λ (x: A) => Squash::bind<B, C>(f(x), g)))
 }
 
 // A function respects equality.

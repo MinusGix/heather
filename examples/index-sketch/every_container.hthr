@@ -42,7 +42,7 @@ instance<K, m: ℕ, n: ℕ> Indexed<Matrix<K, m, n>> {
     Name := ℕ × ℕ,
     Item := K,
     within := λ A at => at.fst < m ∧ at.snd < n,
-    get := λ A at h => A.entry(at.fst, at.snd, squash_map(h, λ h => h.left), squash_map(h, λ h => h.right)),
+    get := λ A at h => A.entry(at.fst, at.snd, Squash::map(h, λ h => h.left), Squash::map(h, λ h => h.right)),
 }
 
 theorem nothing_there<V>(h: ∃ v: V, None<V> = Some(v)): Empty {
@@ -54,7 +54,7 @@ theorem nothing_there<V>(h: ∃ v: V, None<V> = Some(v)): Empty {
 fn Option::here<V>(o: Option<V>, h: ∥∃ v: V, o = Some(v)∥) → V {
     match o generalizing (h) {
         Some(v) => v,
-        None => false_elim(UnsquashEmpty(squash_map(h, λ h => nothing_there(h)))),
+        None => false_elim(UnsquashEmpty(Squash::map(h, λ h => nothing_there(h)))),
     }
 }
 
@@ -91,7 +91,7 @@ fn Index::follow<C: Indexed>(
     inst step: Index::Step(xs, ys),
     kept: ∥step.kept(i.at)∥ := by ground,
 ) → Index(ys) {
-    Index { at: step.to(i.at), inside: squash_bind(kept, λ k => squash_map(i.inside, λ there => step.inside(i.at, k, there))) }
+    Index { at: step.to(i.at), inside: Squash::bind(kept, λ k => Squash::map(i.inside, λ there => step.inside(i.at, k, there))) }
 }
 
 inst fn append_step<A>({ xs, new: List<A> }) → Index::Step(xs, xs ++ new) {

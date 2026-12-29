@@ -51,7 +51,7 @@ namespace PackedRepr {
     theorem abs_encode<T>(
         { w: ℕ }, p: PackedRepr<T>(w), x: T, ok: Squash(p.inv(p.encode(x))),
     ): p.abs(p.encode(x), ok) = x {
-        cong_fn(p.abs(p.encode(x)), squash_unique(ok, Squash::mk(p.encode_ok(x)))).trans(p.roundtrip(x))
+        cong_fn(p.abs(p.encode(x)), Squash::unique(ok, Squash::mk(p.encode_ok(x)))).trans(p.roundtrip(x))
     }
 
     theorem decode_with_encode<T>(
@@ -100,7 +100,7 @@ namespace PackedRepr {
     ) → Option<T> {
         match d {
             Inl(_) => None,
-            Inr(apart) => Some(p.abs(b, squash_map(ok, λ (e: p.Niche(niche, b)) => match e {
+            Inr(apart) => Some(p.abs(b, Squash::map(ok, λ (e: p.Niche(niche, b)) => match e {
                 Inl(at) => false_elim(apart(at)),
                 Inr(kept) => kept,
             }))),
@@ -140,7 +140,7 @@ namespace PackedRepr {
     ): p.niche_abs(niche, p.encode(x), ok, d) = Some(x) {
         match d {
             Inl(at) => false_elim(outside(J(λ (b: BitVec(w), e: p.encode(x) = b) => p.inv(b), p.encode_ok(x), at))),
-            Inr(apart) => cong_fn(λ (y: T) => Some(y), abs_encode(p, x, squash_map(ok, λ (e: p.Niche(niche, p.encode(x))) => match e {
+            Inr(apart) => cong_fn(λ (y: T) => Some(y), abs_encode(p, x, Squash::map(ok, λ (e: p.Niche(niche, p.encode(x))) => match e {
                 Inl(at) => false_elim(apart(at)),
                 Inr(kept) => kept,
             }))),

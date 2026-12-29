@@ -68,7 +68,7 @@ fn List::places<A>(xs: List<A>, ks: List<ℕ>, inside: ∥∀ k ∈ ks, k < xs.l
     match ks {
         [] => [],
         [k, ..rest] =>
-            [Index::of(xs, k, squash_map(inside, λ all => List::each_cons.mp(all).left)), ..xs.places(rest, squash_map(inside, λ all => List::each_cons.mp(all).right))],
+            [Index::of(xs, k, Squash::map(inside, λ all => List::each_cons.mp(all).left)), ..xs.places(rest, Squash::map(inside, λ all => List::each_cons.mp(all).right))],
     }
 }
 
@@ -77,14 +77,14 @@ namespace Graph<A> {
 
     // Where one can go from `i`
     fn next(g: Graph<A>, i: Index(g.nodes)) → List<Index(g.nodes)> {
-        g.nodes.places(g.nodes[i].next, squash_map(g.links, λ all => all(_, i.mem)))
+        g.nodes.places(g.nodes[i].next, Squash::map(g.links, λ all => all(_, i.mem)))
     }
 
     // A new node, with edges to nodes that are there
     fn add(g: Graph<A>, item: A, next: List<Index(g.nodes)>) → Graph<A> {
         Graph {
             nodes: g.nodes ++ [Node { item: item, next: next.map(λ i => i.at) }],
-            links: squash_map(g.links, λ all => Links::push(all, List::each_map.mpr(λ i _ => i.below)))
+            links: Squash::map(g.links, λ all => Links::push(all, List::each_map.mpr(λ i _ => i.below)))
         }
     }
 
@@ -102,7 +102,7 @@ namespace Graph<A> {
         let node := g.nodes[i];
         Graph {
             nodes: g.nodes.replace(i.at, Node { item: node.item, next: [to.at, ..node.next] }),
-            links: squash_map(g.links, λ all => Links::set(all, List::each_cons.mpr(⟨to.below, all(_, i.mem)⟩)))
+            links: Squash::map(g.links, λ all => Links::set(all, List::each_cons.mpr(⟨to.below, all(_, i.mem)⟩)))
         }
     }
 }

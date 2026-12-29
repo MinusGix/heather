@@ -14,7 +14,7 @@ struct Buffer(A: Sort, n: ℕ) {
 
 namespace Buffer {
     theorem within<A>(n: ℕ, b: Buffer(A, n), i: ℕ, h: ∥i < n∥): ∥i < b.items.len()∥ {
-        squash_map(h, λ h => lt_of_lt_of_le(h, b.room))
+        Squash::map(h, λ h => lt_of_lt_of_le(h, b.room))
     }
 
     theorem keeps_room<A>(

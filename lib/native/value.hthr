@@ -222,8 +222,8 @@ namespace Native {
 
     fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o = Some(t) {
         match o {
-            None => λ q => false_elim(UnsquashEmpty(squash_map(q, has_some(None, t)))),
-            Some(u) => λ q => cong_fn(Some, found_ty(u, t, squash_map(q, Option::some_inj))),
+            None => λ q => false_elim(UnsquashEmpty(Squash::map(q, has_some(None, t)))),
+            Some(u) => λ q => cong_fn(Some, found_ty(u, t, Squash::map(q, Option::some_inj))),
         }
     }
 

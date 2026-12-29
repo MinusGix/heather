@@ -60,12 +60,12 @@ namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Nat
     // Each part can be tested, so a proof of it doesn't have to be stored.
     theorem recover(q: ∥Sound(homes, room, keys, count)∥): Sound(homes, room, keys, count) {
         Sound {
-            some_home: Squash::recover_with(squash_map(q, λ s => s.some_home), le_dec(_, _)),
-            laid: Squash::recover_with(squash_map(q, λ s => s.laid), List::same_or_not(Option::same_or_not(known_or_not), _, _)),
-            ordered: Increasing::recover(squash_map(q, λ s => s.ordered)),
-            placed: Squash::recover_with(squash_map(q, λ s => s.placed), List::same_or_not(known_or_not, _, _)),
-            counted: Squash::recover_with(squash_map(q, λ s => s.counted), eq_dec(_, _)),
-            fits: Squash::recover_with(squash_map(q, λ s => s.fits), le_dec(_, _))
+            some_home: Squash::recover_with(Squash::map(q, λ s => s.some_home), le_dec(_, _)),
+            laid: Squash::recover_with(Squash::map(q, λ s => s.laid), List::same_or_not(Option::same_or_not(known_or_not), _, _)),
+            ordered: Increasing::recover(Squash::map(q, λ s => s.ordered)),
+            placed: Squash::recover_with(Squash::map(q, λ s => s.placed), List::same_or_not(known_or_not, _, _)),
+            counted: Squash::recover_with(Squash::map(q, λ s => s.counted), eq_dec(_, _)),
+            fits: Squash::recover_with(Squash::map(q, λ s => s.fits), le_dec(_, _))
         }
     }
 }

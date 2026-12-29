@@ -44,8 +44,8 @@ namespace TrieMap<K: Route, V: Type> {
     fn put(m: TrieMap<K, V>, k: K, o: Option<V>) → TrieMap<K, V> {
         TrieMap {
             trie: m.trie.put(k, o),
-            pruned: squash_map(m.pruned, λ h => Trie::pruned_set(K.path(k), o.map(λ v => (k, v)), h)),
-            in_place: squash_map(m.in_place, λ h => Trie::in_place_put(k, o, h)),
+            pruned: Squash::map(m.pruned, λ h => Trie::pruned_set(K.path(k), o.map(λ v => (k, v)), h)),
+            in_place: Squash::map(m.in_place, λ h => Trie::in_place_put(k, o, h)),
         }
     }
 
@@ -64,8 +64,8 @@ namespace TrieMap<K: Route, V: Type> {
     fn change<W>(m: TrieMap<K, V>, f: K → V → Option<W>) → TrieMap<K, W> {
         TrieMap {
             trie: m.trie.change(f),
-            pruned: squash_map(m.pruned, λ h => Trie::pruned_filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)), h)),
-            in_place: squash_map(m.in_place, λ h => Trie::in_place_change(f, h)),
+            pruned: Squash::map(m.pruned, λ h => Trie::pruned_filter_map(λ e => f(e.fst, e.snd).map(λ w => (e.fst, w)), h)),
+            in_place: Squash::map(m.in_place, λ h => Trie::in_place_change(f, h)),
         }
     }
 
@@ -79,8 +79,8 @@ namespace TrieMap<K: Route, V: Type> {
     ) → TrieMap<K, X> {
         TrieMap {
             trie: m.trie.join(n.trie, f, left, right),
-            pruned: squash_bind(m.pruned, λ h => squash_map(n.pruned, λ g => Trie::pruned_join(f, left, right, h, g))),
-            in_place: squash_bind(m.in_place, λ h => squash_map(n.in_place, λ g => Trie::in_place_join(f, left, right, h, g))),
+            pruned: Squash::bind(m.pruned, λ h => Squash::map(n.pruned, λ g => Trie::pruned_join(f, left, right, h, g))),
+            in_place: Squash::bind(m.in_place, λ h => Squash::map(n.in_place, λ g => Trie::in_place_join(f, left, right, h, g))),
         }
     }
 

@@ -898,8 +898,8 @@ namespace Native {
         let vals := Table::mk(SkewList::mk(
             ts.size,
             spine,
-            squash_map(ts.valid, λ h => alike_items_valid(ts.spine, spine, w).trans(h)),
-            squash_map(ts.size_ok, λ h => alike_items_len(ts.spine, spine, w).trans(h)),
+            Squash::map(ts.valid, λ h => alike_items_valid(ts.spine, spine, w).trans(h)),
+            Squash::map(ts.size_ok, λ h => alike_items_len(ts.spine, spine, w).trans(h)),
         ));
         Env::mk(vals, Squash::mk(Fits::mk(Refl(), λ n => if low: n < ts.size {
             rw(Table::get_there(vals, n, low), Table::get_there(ts, n, low));

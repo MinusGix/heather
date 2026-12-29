@@ -145,7 +145,7 @@ namespace Native::Owning::InHeap {
         { ts: Scope }, e: Env(ts), v: ℕ, x: Value,
         is: e.vals.get(v) = Some(x),
     ): ts.get(v) = Some(x.ty) {
-        found_some(_, _, squash_map(e.fits, λ (h: Native::Fits(ts, e.vals)) => h.types(v).symm.trans(cong_fn(ty_of, is))))
+        found_some(_, _, Squash::map(e.fits, λ (h: Native::Fits(ts, e.vals)) => h.types(v).symm.trans(cong_fn(ty_of, is))))
     }
 
     fn newest_is(o: Option<Ty>, now: Now, v: ℕ) → Bool {

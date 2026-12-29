@@ -177,7 +177,7 @@ inst fn Index::Follows::then<A>(
 namespace Index<A>({ xs, ys: List<A> }) {
     // The same item in `ys`. If it can be gone, say why it isn't, or test it before.
     fn follow(i: Index(xs), inst f: Index::Follows(xs, ys), kept: ∥f.way.kept(i.at)∥ := by ground) → Index(ys) {
-        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(f.way.same(i.at, xs[i], k, i.found))) }
+        Index { at: f.way.to(i.at), inside: Squash::map(kept, λ k => nth_some_below(f.way.same(i.at, xs[i], k, i.found))) }
     }
 
     // What is there now.

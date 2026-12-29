@@ -49,11 +49,11 @@ namespace Equalities<R> {
     ) → Equalities<R> {
         match known {
             Inl(same) =>
-                Equalities { state: s.state, given: [UfEdge::mk(a, b, reason), ..s.given], right: squash_map(s.right, λ r => UfImage::right_known(r, in_a, in_b, same)) },
+                Equalities { state: s.state, given: [UfEdge::mk(a, b, reason), ..s.given], right: Squash::map(s.right, λ r => UfImage::right_known(r, in_a, in_b, same)) },
             Inr(apart) => Equalities {
                 state: s.state.join(a, b, reason),
                 given: [UfEdge::mk(a, b, reason), ..s.given],
-                right: squash_map(s.right, λ r => {
+                right: Squash::map(s.right, λ r => {
                     rw(UnionFind::union_size(s.state.forest, a, b));
                     UfImage::right_join(r, reason, in_a, in_b, apart)
                 }),
@@ -85,7 +85,7 @@ namespace Equalities<R> {
 
     // One more number, `s.size()`, which equals only itself.
     fn push(s: Equalities<R>) → Equalities<R> {
-        Equalities { state: s.state.push(), given: s.given, right: squash_map(s.right, λ r => UfImage::right_push(r)) }
+        Equalities { state: s.state.push(), given: s.given, right: Squash::map(s.right, λ r => UfImage::right_push(r)) }
     }
 }
 
@@ -168,7 +168,7 @@ namespace Equalities<R> {
 
     // What holds for each union-find whose trees are right, and can be decided, holds here.
     theorem by_right<P>(s: Equalities<R>, h: UfImage::Right(s.size(), s.state, s.given) → P, inst d: Decide<P>): P {
-        Squash::recover(d, squash_map(s.right, h))
+        Squash::recover(d, Squash::map(s.right, h))
     }
 
     theorem root_below(s: Equalities<R>, { i: ℕ }, in_i: i < s.size()): s.root(i) < s.size() {
@@ -303,7 +303,7 @@ namespace Equalities<R> {
         s: Equalities<R>, { a, b: ℕ }, { path: List<UfStep<R>> },
         h: s.explain(a, b) = Some(path),
     ): Walk(path, a, b) {
-        Squash::recover_with(squash_map(s.right, λ r => UfImage::explain_right(r, h).left), Walk::dec(path, a, b))
+        Squash::recover_with(Squash::map(s.right, λ r => UfImage::explain_right(r, h).left), Walk::dec(path, a, b))
     }
 
     // and has only equalities that were added.
@@ -311,7 +311,7 @@ namespace Equalities<R> {
         s: Equalities<R>, { a, b: ℕ }, { path: List<UfStep<R>> },
         h: s.explain(a, b) = Some(path),
     ): ∥OfLinks(path, s.given)∥ {
-        squash_map(s.right, λ r => UfImage::explain_right(r, h).right)
+        Squash::map(s.right, λ r => UfImage::explain_right(r, h).right)
     }
 
     // Each equality that was added holds.
@@ -330,7 +330,7 @@ namespace Equalities<R> {
         given: OfLinks(path, s.given),
     ): s.equal(a, b) {
         Squash::recover_with(
-            squash_map(s.right, λ r => {
+            Squash::map(s.right, λ r => {
                 let ⟨in_b, same⟩ := UfImage::walk_together(r, path, in_a, walk, given);
                 equal_iff(s, in_a, in_b).mpr(same)
             }),
@@ -348,6 +348,6 @@ namespace Equalities<R> {
         { a, b: ℕ },
         h: s.equal(a, b),
     ): value(a) = value(b) {
-        Squash::recover_with(squash_map(s.right, λ r => UfImage::explain_values(r, value, all, UfImage::explain_some(h))), A.eq_decide(value(a), value(b)).dec)
+        Squash::recover_with(Squash::map(s.right, λ r => UfImage::explain_values(r, value, all, UfImage::explain_some(h))), A.eq_decide(value(a), value(b)).dec)
     }
 }

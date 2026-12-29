@@ -77,7 +77,7 @@ namespace Native::Optimize {
         h: e.vals.get(n) = Some(Value::mk(t, v)),
     ): There(λ (x: Place(ts, t)) => look(e, x) = v, place_at(ts, t, n)) {
         let is: ts.get(n) = Some(t) :=
-            found_some(_, _, squash_map(e.fits, λ (f: Fits(ts, e.vals)) => Eq::trans(f.types(n).symm, cong_fn(ty_of, h))));
+            found_some(_, _, Squash::map(e.fits, λ (f: Fits(ts, e.vals)) => Eq::trans(f.types(n).symm, cong_fn(ty_of, h))));
         let go: (u: Option<Ty>) → (q: ts.get(n) = u) → There(λ (x: Place(ts, t)) => look(e, x) = v, place_if(ts, t, n, u)(q)) := λ u => match u {
             None => λ q => Option::none_ne_some(Eq::trans(q.symm, is)),
             Some(u) => λ q => {
