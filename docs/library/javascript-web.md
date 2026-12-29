@@ -116,3 +116,66 @@ interface has no additional setter in another specification. It does
 not parse arbitrary Bikeshed, HTML prose or Web IDL. K1 checks theorems
 about the resulting definitions. Reviewing the selections and the
 specialization is still necessary.
+
+## Comparing real browsers
+
+The [browser cases](../../scripts/ecma-import/web-cases.mjs) run in
+temporary headless browser profiles. Each experiment gets a fresh
+same-origin blank frame. No site or account is needed. Supply one or
+both executables. This optional check uses Node 24, Python 3.11 or
+later and the release build of Heather.
+
+```sh
+npm install --prefix target/ecma/browser --ignore-scripts --save-exact puppeteer-core@26.3.0
+scripts/ecma-import/compare-web.py --chromium /path/to/chromium \
+  --firefox /path/to/firefox --test262 target/ecma/test262 --replay
+```
+
+Omit `--test262` to skip the extra eight [pinned Annex B runs](javascript-assignments.md).
+Those execute with `$262.IsHTMLDDA` supplied by the frame's own document.
+The callability probe makes `Reflect.apply` read a throwing `length` getter
+on the argument list. The target passes the callability check before that
+getter runs. This avoids invoking the collection. Values are classified
+by strict identity inside the frame, before JSON serialization can lose
+the distinction between the collection and `undefined`.
+
+[The Heather experiment](../../examples/javascript/web_observations.hthr)
+uses a store projected to one property name, `"all"`. Every reference
+in the experiment has that key and uses the base as receiver. There are
+19 individual queries plus 80 assignments, from four operators, strict or
+sloppy code, a normal or throwing right operand, and five setups.
+
+- The attribute is unshadowed.
+- An image named `all` is present.
+- The right side adds that image.
+- The right side removes that image.
+- The target is a plain writable property initialized with the collection.
+
+Each assignment records completion, the count of right side evaluations,
+the next read of the target and the document read after removing the
+image. The right side returns `true` or throws `null` **after** its effects.
+
+| Tested version | Matches the model | Test262 Annex B |
+| --- | ---: | ---: |
+| Firefox 153.5.1 ESR | 99/99 | 8/8 |
+| Chromium 156.0.8078.79 | 93/99 | 8/8 |
+
+All six differences had an image present at write time or descriptor
+inspection. Chromium reported `writable: true` on the named property
+and returned `true` from `Reflect.set`. Firefox and the model returned
+`false` for each. Four strict writes completed normally in Chromium in
+place of the model's TypeError. They were `=` and `&&=` with an image
+already present, plus `=` and `||=` when the right side inserted it.
+Both browsers still read the image and returned the collection after
+removal. [Web IDL issue 1536](https://github.com/whatwg/webidl/issues/1536)
+discusses a related distinction when a legacy platform object is a
+**prototype**. Here the document itself is the receiver.
+
+The command exits nonzero on disagreement. [The comparison](../../scripts/ecma-import/probe_results.py)
+sends every distinct answer to Heather and counts only failed `Refl()`
+proofs as mismatches. See `target/ecma/web-candidates.hthr` for all
+proposals, `web-disagreements.hthr` for the six rejected ones, and
+`web.hthr` for the 99 accepted ones. Both Rust kernels replayed the
+accepted equations at the normal limits. A match is evidence about a
+particular input and implementation. It cannot establish that the
+Web IDL correction is the intended one.

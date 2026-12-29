@@ -8,8 +8,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import web
+import web_probes
 import web_source
-from assignment_probes import Case, cases, classify, observation
+from assignment_probes import ASSIGNMENTS, Case, cases, observation
+from probe_results import classify
 from shell_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, operation_name, plan, scan, signature
@@ -57,6 +59,26 @@ EARLIER_BRANCH = SNAPSHOT.replace(
 
 
 class Web(unittest.TestCase):
+    def test_browser_cases(self):
+        probes = web_probes
+        cases = probes.assignments()
+        self.assertEqual(len(set(cases)), 80)
+        self.assertEqual(len(probes.FACTS), 19)
+        self.assertEqual(probes.accessor([True, False, True, True]), "Some((true, false, true, true))")
+        for invalid in (0, "true", None):
+            with self.assertRaises(ValueError):
+                probes.named(["image", invalid, True, True])
+        data = [["throw", "TypeError"], 1, "image", "collection"]
+        for i, invalid in [(0, ["ok", "TypeError"]), (0, ["throw", "undefined"]), (1, True),
+                           (2, "Object(10)"), (3, "TypeError")]:
+            with self.assertRaises(ValueError):
+                probes.observation(data[:i] + [invalid] + data[i + 1:])
+        case = probes.Assignment("&&=", "Image", True, False)
+        rejection = case, probes.observation(data)
+        success = case, probes.observation([["ok", "true"], *data[1:]])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(probes.WEB, [success, rejection], Path(tmp)), {success})
+
     def test_exact_regeneration(self):
         self.assertEqual(web.generate(web.snapshot()).encode(), web.OUTPUT.read_bytes())
         with self.assertRaisesRegex(ValueError, "expected unmodified whatwg/html"):
@@ -698,9 +720,9 @@ class AssignmentTests(unittest.TestCase):
         saved = row([["set", 3, "child", "replacement"]])
         repeated = row(["convert:string", ["set", 4, "child", "replacement"]])
         with TemporaryDirectory(dir=TARGET) as tmp:
-            self.assertEqual(classify([repeated, saved], Path(tmp)), {repeated})
+            self.assertEqual(classify(ASSIGNMENTS, [repeated, saved], Path(tmp)), {repeated})
             with self.assertRaises(ValueError):
-                classify([(case, "unboundName")], Path(tmp))
+                classify(ASSIGNMENTS, [(case, "unboundName")], Path(tmp))
 
 
 class Check(unittest.TestCase):

@@ -14,7 +14,7 @@ The [design and feature list](../docs/library/javascript-design.md) follow 48 al
 
 `PropertyOps::comma_unbound` shows why removing `null,` from `typeof (null, x)` can change a throw into a string. `Value::type_undefined` characterizes that string for an already obtained value. The review of the pinned 2025 edition applies TC39's real editorial correction of the test for the internal call method. The 2026 pin remains untouched.
 
-[The web importer](../docs/library/javascript-web.md) checks the HTML and Web IDL contracts. `Browser::logical` accounts for the callable, falsy collection. `DocumentAll::stable` covers two calls to the getter and `shadow` explains how the property can return an image. Web IDL writes use an explicit local hypothesis about a missing return.
+[The web importer](../docs/library/javascript-web.md) checks the HTML and Web IDL contracts. `Browser::logical` accounts for the callable, falsy collection. `DocumentAll::stable` covers two calls to the getter and `shadow` explains how the property can return an image. Web IDL writes use an explicit local hypothesis about a missing return. Firefox matched all 99 observations. Chromium differed on six involving an image named `all`. Both passed the eight pinned Annex B runs.
 
 ## Remaining
 The caller supplies conversion of non-key values, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.

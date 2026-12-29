@@ -61,7 +61,7 @@ also exercise a short-circuiting left value for each logical operator.
 Each observation records the completion, ordered events including the
 receiver and setter argument, any error class and three own descriptors.
 
-The [driver](../../scripts/ecma-import/assignment_probes.py) proposes one
+The [driver](../../scripts/ecma-import/probe_results.py) proposes one
 Heather equation per distinct input and observation. Each equation has
 to hold by reduction. A failure at a generated `Refl()` identifies a
 disagreement. Other errors stop the comparison. The driver retries the

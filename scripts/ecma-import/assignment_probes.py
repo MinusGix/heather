@@ -1,17 +1,16 @@
-"""Propose equations for assignment observations and locate failed proofs."""
+"""Translate script-shell observations into assignment equations."""
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import re
-import subprocess
 from tempfile import TemporaryDirectory
 
 from shell_tests import shell
-from source import DIRECTORY, ROOT, TARGET
+from probe_results import Probe, bit
+from source import TARGET
 
 
 SCRIPT = Path(__file__).with_name("assignment-cases.js")
-OUT = TARGET / "ecma"
+ASSIGNMENTS = Probe("assignments", "assignment", "assignment_observations", "AssignmentProbe")
 OPS = {"=": "Simple", "&&=": "Logical(AndAlso)", "||=": "Logical(OrElse)", "??=": "Logical(Coalesce)"}
 TESTS = ("ChangeKey", "ConstantKey", "SymbolName", "OwnData", "Missing", "Frozen", "Closed", "NoSetter", "NoGetter",
          "ParentData", "ParentAccessor", "ReplaceSetter", "FreezeDuringRight", "ChangeParent", "FailBase", "FailName",
@@ -45,12 +44,6 @@ def cases():
             for old in values:
                 for strict in (False, True):
                     yield Case(op, fixture, old, strict)
-
-
-def bit(b):
-    if type(b) is not bool:
-        raise ValueError("expected a Boolean")
-    return "true" if b else "false"
 
 
 def value(v):
@@ -122,53 +115,3 @@ output(JSON.stringify({batch}.map(assignmentCase)));
     if not isinstance(results, list) or len(results) != len(inputs):
         raise ValueError(f"{engine}: expected one result per input")
     return list(map(observation, results))
-
-
-def equations(path, rows):
-    lines = ["import assignment_observations;", "", "namespace AssignmentProbe {"]
-    positions = {}
-    for number, (case, actual) in enumerate(rows, 1):
-        lines.append(f"    // {case}")
-        lines.append(f"    theorem observation_{number}: {case.term()} =")
-        lines.append(f"        {actual}")
-        lines.append("    { Refl() }")
-        positions[len(lines)] = (case, actual)
-    path.write_text("\n".join(lines + ["}", ""]), encoding="utf-8")
-    return positions
-
-
-def check(path, wire=None):
-    cmd = ["scripts/capped", TARGET / "release/heather", "check", "--cache", TARGET / "k1-cache",
-           "--root", DIRECTORY, path]
-    if wire:
-        cmd += ["--wire-out", wire]
-    return subprocess.run(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-
-
-def classify(rows, directory=OUT):
-    """Each distinct answer is proposed once. Never choose a winner by
-    voting. Only a failed Refl at the generated proof is a disagreement."""
-    rejected = set()
-    # Heather reports up to 100 errors. Retry any residual batch instead
-    # of assuming that all the unreported observations were accepted.
-    remaining = list(rows)
-    file = directory / "assignment-candidates.hthr"
-    while remaining:
-        positions = equations(file, remaining)
-        run = check(file)
-        if run.returncode == 0:
-            break
-        failures = set()
-        for line in run.stdout.splitlines():
-            if ": error:" not in line:
-                continue
-            match = re.fullmatch(r"(.+):(\d+):\d+: error: `Refl\(\)` proves an equality only.*", line)
-            if not match or (ROOT / match[1]).resolve() != file or int(match[2]) not in positions:
-                raise ValueError(run.stdout[:1600])
-            failures.add(positions[int(match[2])])
-        if not failures:
-            raise ValueError(run.stdout[:1600])
-        rejected.update(failures)
-        remaining = [row for row in remaining if row not in failures]
-        file = directory / "assignment-recheck.hthr"
-    return rejected

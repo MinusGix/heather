@@ -1,0 +1,126 @@
+// Optional engine comparison. Install puppeteer-core under target/ecma/browser.
+// Each observation gets a fresh same-origin about:blank document.
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const { default: puppeteer } = createRequire(resolve("target/ecma/browser/package.json"))("puppeteer-core");
+
+function run({ assignments, tests }) {
+  function fresh(f) {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    try {
+      return f(frame.contentWindow);
+    } finally {
+      frame.remove();
+    }
+  }
+
+  function documentCase(realm, input) {
+    const doc = realm.document;
+    const all = doc.all;
+    const image = doc.createElement("img");
+    image.name = "all";
+    function tag(x) {
+      // An actual HTMLAllCollection would otherwise look like undefined in JSON.
+      if (x === undefined) return "undefined";
+      if (x === all) return "collection";
+      if (x === image) return "image";
+      if (x === true) return "true";
+      if (x === null) return "null";
+      throw new Error("Unknown document.all result");
+    }
+
+    if (!input) {
+      const proto = Object.getOwnPropertyDescriptor(realm.Document.prototype, "all");
+      // Reflect.apply checks IsCallable before getting the arguments' length.
+      // A throwing length getter avoids calling the target.
+      const token = {};
+      let callable;
+      try {
+        Reflect.apply(all, null, { get length() { throw token; } });
+        throw new Error("unexpected normal return from Reflect.apply");
+      } catch (e) {
+        if (e !== token && !(e instanceof TypeError)) throw e;
+        callable = e === token;
+      }
+      const facts = {
+        type: typeof all,
+        callable,
+        truth: Boolean(all),
+        strict: all === undefined,
+        nullish: (all ?? true) === true,
+        repeated: doc.all === all,
+        own: Object.hasOwn(doc, "all"),
+        descriptor: [typeof proto.get === "function", proto.set !== undefined, proto.enumerable, proto.configurable],
+        bareDirect: tag(proto.get.call(doc)),
+        set: Reflect.set(doc, "all", true),
+        afterSet: tag(doc.all),
+      };
+      doc.body.append(image);
+      const named = Object.getOwnPropertyDescriptor(doc, "all");
+      Object.assign(facts, {
+        namedType: typeof doc.all,
+        namedOwn: Object.hasOwn(doc, "all"),
+        namedDescriptor: [tag(named.value), named.writable, named.enumerable, named.configurable],
+        namedGet: tag(doc.all),
+        direct: tag(proto.get.call(doc)),
+        namedSet: Reflect.set(doc, "all", true),
+        afterNamedSet: tag(doc.all),
+      });
+      image.remove();
+      facts.revealed = tag(doc.all);
+      return facts;
+    }
+
+    const [op, scene, strict, throws] = input;
+    if (!["=", "&&=", "||=", "??="].includes(op)) throw new Error("bad operator");
+    if (scene === "Image" || scene === "RemoveImage") doc.body.append(image);
+    const target = scene === "Box" ? { all } : doc;
+    let calls = 0;
+    function right() {
+      calls++;
+      if (scene === "AddImage") doc.body.append(image);
+      if (scene === "RemoveImage") image.remove();
+      if (throws) throw null;
+      return true;
+    }
+    const assign = realm.Function("target", "right",
+      (strict ? '"use strict";' : '') + `return target.all ${op} right();`);
+    let result;
+    try {
+      result = ["ok", tag(assign(target, right))];
+    } catch (e) {
+      if (e !== null && !(e instanceof realm.TypeError)) throw e;
+      result = ["throw", e === null ? "null" : "TypeError"];
+    }
+    const after = tag(target.all);
+    image.remove();
+    return [result, calls, after, tag(doc.all)];
+  }
+
+  const facts = fresh(realm => documentCase(realm));
+  const observations = assignments.map(input => fresh(realm => documentCase(realm, input)));
+  const answers = tests.map(source => fresh(realm => {
+    let result;
+    realm.print = text => { result = text; };
+    realm.eval(source);
+    if (typeof result !== "string") throw new Error("no Test262 result");
+    return result;
+  }));
+  return { facts, observations, answers };
+}
+
+const [engine, executable] = process.argv.slice(2);
+const browser = await puppeteer.launch({ browser: engine, executablePath: resolve(executable), headless: true });
+try {
+  const page = await browser.newPage();
+  await page.setOfflineMode(true);
+  await page.setContent("<!DOCTYPE html><title>Heather web comparison</title><body></body>");
+  let batch = "";
+  for await (const chunk of process.stdin.setEncoding("utf8")) batch += chunk;
+  const observations = await page.evaluate(run, JSON.parse(batch));
+  console.log(JSON.stringify({ version: await browser.version(), ...observations }));
+} finally {
+  await browser.close();
+}

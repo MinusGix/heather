@@ -1,0 +1,182 @@
+// Counterpart of web-cases.mjs. 0 is Document.prototype, 1 the
+// document, 2 the getter, 3 the collection, 4 an image, 5 a plain box.
+import self::web_laws;
+import self::assignment_observations;
+
+namespace WebProbe {
+    inductive Scene {
+        Bare,
+        Image,
+        AddImage,
+        RemoveImage,
+        Box,
+    }
+
+    // Everything in the experiment addresses the same key, "all".
+    // A cell stores just that key's descriptor for one object.
+    struct State {
+        own: ℕ → Option<OwnProperty>,
+        named: Option<ℕ>,
+        rights: ℕ,
+        allocations: List<Allocation>,
+    }
+
+    fn web → Browser<Unit> {
+        Browser::mk(λ _ => 3, λ i => i == 3, λ i => i == 2 || i == 3, λ _ => Refl(), λ _ => Refl())
+    }
+
+    fn all → Value { web.collection(()) }
+
+    fn initial(scene: Scene) → State {
+        let named := match scene {
+            Image => Some(4),
+            RemoveImage => Some(4),
+            _ => None,
+        };
+        let cells := λ (i: ℕ) => if i == 0 {
+            Some(DocumentAll::descriptor(2))
+        } else if i == 5 {
+            Some(DataProperty(all, true, true, true))
+        } else {
+            None
+        };
+        State::mk(cells, named, 0, [])
+    }
+
+    fn allocate(kind: Allocation, s: State) → ℕ × State {
+        (10 + s.allocations.len(), s with { allocations = [kind, ..s.allocations] })
+    }
+
+    fn define(obj: ℕ, _key: PropertyKey, change: DataChange) → Eval<State, Bool> {
+        apply Eval::mk;
+        λ s => match change.apply_to(true, s.own(obj)) {
+            Refuse => (Ok(false), s),
+            Unchanged => (Ok(true), s),
+            Install(d) => (Ok(true), s with { own = λ i => if i == obj { Some(d) } else { s.own(i) } }),
+        }
+    }
+
+    // The only installed accessor is Document.prototype.all. It needs
+    // a Document receiver. Calling the collection itself is outside this test.
+    fn getter(id: ℕ, receiver: Value, _args: List<Value>) → Eval<State, Value> {
+        apply Eval::mk;
+        λ heap => {
+            if id == 2 && receiver == Object(1) {
+                return (Ok(all), heap);
+            }
+            let (error, after) := allocate(TypeError, heap);
+            (Err(Object(error)), after)
+        }
+    }
+
+    fn vm → Ordinary<State> {
+        Ordinary::mk(λ i k => Eval::mk(λ s => (Ok(s.own(i)), s)), define, getter)
+    }
+
+    fn parent(obj: ℕ) → Eval<State, Option<InternalMethods<State>>> {
+        Eval::pure(vm.chain(if obj == 1 { [0] } else { [] }))
+    }
+
+    fn get_all → Eval<State, Value> {
+        Eval::mk(λ s => DocumentAll::read(vm, 1, s.named, parent(1)).run(s))
+    }
+
+    fn set_all(v: Value) → Eval<State, Bool> {
+        Eval::mk(λ s => DocumentAll::write(vm, 1, s.named, v, parent(1)).run(s))
+    }
+
+    fn operations → PropertyOps<State> {
+        PropertyOps::mk(
+            λ obj k => vm.has(obj, k, parent(obj)),
+            λ obj k r => if obj == 1 { get_all } else { vm.get(obj, k, r, parent(obj)) },
+            λ obj k v r => if obj == 1 { set_all(v) } else { vm.set(obj, k, v, r, parent(obj)) },
+            allocate,
+        )
+    }
+
+    fn right(scene: Scene, throws: Bool) → RightHand<State> {
+        apply Expression;
+        apply Eval::mk;
+        λ heap => {
+            let named := match scene {
+                AddImage => Some(4),
+                RemoveImage => None,
+                _ => heap.named,
+            };
+            let after := heap with { named = named, rights = heap.rights + 1 };
+            (if throws { Err(Null) } else { Ok(Direct(Boolean(true))) }, after)
+        }
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        rights: ℕ,
+        final_value: Result<Value, Value>,
+        revealed: Result<Value, Value>,
+    }
+
+    fn observe(op: AssignmentProbe::Operator, scene: Scene, strict, throws: Bool) → Observation {
+        let obj := match scene {
+            Box => 5,
+            _ => 1,
+        };
+        let field := Property::mk(Object(obj), Key<State>(DocumentAll::key), strict, None);
+        let rhs := right(scene, throws);
+        let action := match op {
+            Simple => operations.simple_assign(Single(field.left(), false), rhs),
+            Logical(logical) => operations.assign(logical, web.host(), field.left(), rhs),
+        };
+        let (result, heap) := action.run(initial(scene));
+        let (final_value, t) := operations.get_object(obj, DocumentAll::key).run(heap);
+        let removed := t with { named = None };
+        Observation::mk(result, heap.rights, final_value, get_all.run(removed).fst)
+    }
+
+    fn kind(scene: Scene) → Result<Value, Value> {
+        let ref := Property::mk(Object(1), Key<State>(DocumentAll::key), false, None);
+        operations.type_of(web.host(), web.has_call, ref.left().evaluate).run(initial(scene)).fst
+    }
+
+    fn own(scene: Scene) → Option<OwnProperty> {
+        let s := initial(scene);
+        DocumentAll::lookup(s.own(1), s.named, false)
+    }
+
+    fn attribute → Option<Bool × Bool × Bool × Bool> {
+        match initial(Bare).own(0) {
+            Some(AccessorProperty(get, set, en, conf)) => Some((get.is_some(), set.is_some(), en, conf)),
+            _ => None,
+        }
+    }
+
+    fn after_set(scene: Scene, remove: Bool) → Result<Value, Value> {
+        let (result, s) := set_all(Boolean(true)).run(initial(scene));
+        match result {
+            Err(e) => Err(e),
+            Ok(_) => get_all.run(if remove { s with { named = None } } else { s }).fst,
+        }
+    }
+
+    // The image is inserted by the RHS. Even a sloppy assignment that
+    // returns true can leave the new image visible and the getter intact.
+    theorem inserted:
+        observe(Logical(OrElse), AddImage, false, false) =
+        Observation::mk(Ok(Boolean(true)), 1, Ok(Object(4)), Ok(Object(3)))
+    {
+        Refl()
+    }
+
+    theorem held:
+        observe(Logical(OrElse), Box, true, false) =
+        Observation::mk(Ok(Boolean(true)), 1, Ok(Boolean(true)), Ok(Object(3)))
+    {
+        Refl()
+    }
+
+    theorem shadowed:
+        observe(Logical(AndAlso), Image, true, false) =
+        Observation::mk(Err(Object(10)), 1, Ok(Object(4)), Ok(Object(3)))
+    {
+        Refl()
+    }
+}
