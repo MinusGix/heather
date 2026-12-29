@@ -14,6 +14,8 @@ The [design and feature list](../docs/library/javascript-design.md) follow 48 al
 
 `PropertyOps::comma_unbound` shows why removing `null,` from `typeof (null, x)` can change a throw into a string. `Value::type_undefined` characterizes that string for an already obtained value. The review of the pinned 2025 edition applies TC39's real editorial correction of the test for the internal call method. The 2026 pin remains untouched.
 
+[The web importer](../docs/library/javascript-web.md) checks the HTML and Web IDL contracts. `Browser::logical` accounts for the callable, falsy collection. `DocumentAll::stable` covers two calls to the getter and `shadow` explains how the property can return an image. Web IDL writes use an explicit local hypothesis about a missing return.
+
 ## Remaining
 The caller supplies conversion of non-key values, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
@@ -23,4 +25,4 @@ Try concrete key conversion with `--plan ToPropertyKey`. Exercise the binding la
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 34 operation signatures and step trees, 14 grammar targets and 155 call sites. The independent JSON translation of all 14 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 48 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
-Both Rust kernels and the checker in Lean accepted the 46-rule model together with 2,604 Node and Test262 equations, 220 assignment equations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.
+Both Rust kernels and the checker in Lean accepted the 48-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

@@ -1,0 +1,165 @@
+// What follows from the HTML and Web IDL contracts? Distinguish the
+// value returned by the attribute getter from the property document.all.
+import self::platform;
+import self::type_laws;
+import self::simple_laws;
+
+namespace Browser {
+    theorem falsy<D>(web: Browser<D>, doc: D): web.host().to_boolean(web.collection(doc)) = false {
+        have slot := web.marked(doc);
+        by rw(host, collection, Host::web_object, slot)
+    }
+
+    theorem callable_object<D>(web: Browser<D>, doc: D): web.collection(doc).is_callable(web.has_call) = true {
+        web.callable(doc)
+    }
+
+    theorem type_of<D, S>(web: Browser<D>, doc: D, ops: PropertyOps<S>, s: S):
+        ops.type_of(web.host(), web.has_call, Eval::pure(Immediate(web.collection(doc)))).run(s) =
+        (Ok(TypeName::undefined), s)
+    {
+        have name := web.collection(doc).marked_type(web.host(), web.has_call, web.marked(doc));
+        by rw(ops.type_of_value(web.host(), web.has_call, web.collection(doc), s), name)
+    }
+
+    theorem distinct<D>(web: Browser<D>, doc: D):
+        web.collection(doc).is_strictly_equal(Undefined) = false ∧ web.collection(doc).nullish() = false
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem keeps<D>(web: Browser<D>, doc: D, op: ShortCircuit):
+        op.keeps(web.host(), web.collection(doc)) = match op {
+            AndAlso => true,
+            OrElse => false,
+            Coalesce => true,
+        }
+    {
+        match op {
+            AndAlso => by rw(ShortCircuit::keeps, web.falsy(doc)),
+            OrElse => by rw(ShortCircuit::keeps, web.falsy(doc)),
+            Coalesce => Refl(),
+        }
+    }
+
+    // Any fetch that returns this object will suppress both the RHS
+    // and the write of &&= and ??=. Only ||= continues to the RHS.
+    theorem logical<D, S, R, K>(
+        web: Browser<D>, doc: D, op: ShortCircuit, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>,
+        right: RightHand<S>, ref: K, s, t: S,
+        read: ops.fetch(left).run(s) = (Ok(ReadBack::mk(web.collection(doc), ref)), t),
+    ):
+        op.assign(web.host(), ops, left, right).run(s) = match op {
+            AndAlso => (Ok(web.collection(doc)), t),
+            OrElse => ops.write_right(ref, left.identifier, right).run(t),
+            Coalesce => (Ok(web.collection(doc)), t),
+        }
+    {
+        rw(op.assign_step(web.host(), ops, left, right, s), read, web.keeps(doc, op));
+        match op {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace DocumentAll {
+    // A named image can hide the inherited getter even though that
+    // getter, when invoked, still has to return the same collection.
+    theorem shadow<S>(
+        vm: Ordinary<S>, obj, image: ℕ, parent: Eval<S, Option<InternalMethods<S>>>, s, t: S,
+        absent: vm.own(obj, key).run(s) = (Ok(None), t),
+    ): read(vm, obj, Some(image), parent).run(s) = (Ok(Object(image)), t) {
+        rw(read, Ordinary::get, Eval::map, Eval::bind, absent);
+        Refl()
+    }
+
+    theorem write_ordinary<S>(
+        vm: Ordinary<S>, obj: ℕ, named: Option<ℕ>, v: Value, parent: Eval<S, Option<InternalMethods<S>>>,
+    ): write(vm, obj, named, v, parent) = vm.set(obj, key, v, Object(obj), parent) {
+        Refl()
+    }
+
+    fn parent<X>(
+        heap: ObjectHeap<X>,
+        call: Accessor<X>,
+        obj: ℕ,
+    ) → Eval<ObjectHeap<X>, Option<InternalMethods<ObjectHeap<X>>>> {
+        Eval::pure(ObjectHeap::ordinary(call).chain(heap.prototypes.parents(obj)))
+    }
+
+    theorem unshadowed<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj, getter: ℕ,
+        found: heap.find(obj, key) = Some(descriptor(getter)),
+    ): read(ObjectHeap::ordinary(call), obj, None, parent(heap, call, obj)).run(heap) =
+        call(getter, Object(obj), []).run(heap)
+    {
+        have ordinary: read(ObjectHeap::ordinary(call), obj, None, parent(heap, call, obj)).run(heap) =
+            ObjectHeap::get(call, obj, key, Object(obj)).run(heap) := Refl();
+        by rw(ordinary, heap.get_find(call, obj, key, Object(obj)), found)
+    }
+
+    // [[Set]] ignores the named result. Even a visible image cannot
+    // supply a writable own property or bypass the readonly descriptor.
+    theorem readonly<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj, getter: ℕ, named: Option<ℕ>, v: Value,
+        found: heap.find(obj, key) = Some(descriptor(getter)),
+    ): write(ObjectHeap::ordinary(call), obj, named, v, parent(heap, call, obj)).run(heap) = (Ok(false), heap) {
+        have ordinary: write(ObjectHeap::ordinary(call), obj, named, v, parent(heap, call, obj)).run(heap) =
+            ObjectHeap::set(call, obj, key, v, Object(obj)).run(heap) := Refl();
+        by rw(ordinary, heap.set_find(call, obj, key, v, Object(obj)), found)
+    }
+}
+
+namespace DocumentAll {
+    // Between two reads the state may change. [SameObject] fixes only
+    // the identity, not the contents or the number of elements.
+    theorem stable<D, X>(
+        web: Browser<D>, doc: D, call: Accessor<X>, obj, getter: ℕ, a, b, c: ObjectHeap<X>,
+        first: a.find(obj, key) = Some(descriptor(getter)),
+        second: b.find(obj, key) = Some(descriptor(getter)),
+        before: call(getter, Object(obj), []).run(a) = (Ok(web.collection(doc)), b),
+        after: call(getter, Object(obj), []).run(b) = (Ok(web.collection(doc)), c),
+    ):
+        read(ObjectHeap::ordinary(call), obj, None, parent(a, call, obj)).as_operand().strict_eq(
+            read(ObjectHeap::ordinary(call), obj, None, parent(b, call, obj)).as_operand()
+        ).run(a) = (Ok(Boolean(true)), c)
+    {
+        let x := read(ObjectHeap::ordinary(call), obj, None, parent(a, call, obj));
+        let y := read(ObjectHeap::ordinary(call), obj, None, parent(b, call, obj));
+        have one := x.read_as_operand(a).trans(unshadowed(a, call, obj, getter, first)).trans(before);
+        have two := y.read_as_operand(b).trans(unshadowed(b, call, obj, getter, second)).trans(after);
+        have same: web.collection(doc).is_strictly_equal(web.collection(doc)) = true :=
+            web.collection(doc).strict_self;
+        x.as_operand().strict_eq_of_reads(y.as_operand(), a, one, two).trans(
+            cong_fn(λ answer => (Ok<Value, Value>(Boolean(answer)), c), same)
+        )
+    }
+
+    // If the descriptor remains readonly after the RHS, document.all ||= v
+    // completes with v in sloppy code, even though v was never stored.
+    // In strict code the TypeError is allocated in the post-RHS state.
+    theorem or_readonly<S, D>(
+        web: Browser<D>, doc: D, ops: PropertyOps<S>, obj: ℕ, strict: Bool, right: RightHand<S>, v: Value, s, t, u: S,
+        read: ops.get(obj, key, Object(obj)).run(s) = (Ok(web.collection(doc)), t),
+        rhs: right.for_target(None).run(t) = (Ok(v), u),
+        refused: ops.set(obj, key, v, Object(obj)).run(u) = (Ok(false), u),
+    ):
+        ops.assign(OrElse, web.host(), Property::mk(Object(obj), Key(key), strict, None).left(), right).run(s) =
+        if strict { ops.error(TypeError).run(u) } else { (Ok(v), u) }
+    {
+        have step: ops.assign(OrElse, web.host(), Property::mk(Object(obj), Key(key), strict, None).left(), right).run(s) =
+            ops.at_key(OrElse, web.host(), obj, key, strict, None, right).run(s) :=
+            ops.one_key(OrElse, web.host(), obj, Key(key), strict, None, right, s);
+        have receiver: Property::mk(Object(obj), key, strict, None).get_this_value() = Object(obj) := Refl();
+        rw(step, PropertyOps::at_key, receiver, Eval::bind_ok(read), web.keeps(doc, OrElse));
+        have finish := Eval::bind_ok(rhs, ops.save(obj, key, Object(obj), strict));
+        have last: ops.save(obj, key, Object(obj), strict, v).run(u) =
+            if strict { ops.error(TypeError).run(u) } else { (Ok(v), u) } := {
+                rw(PropertyOps::save, Eval::bind_ok(refused));
+                match strict {
+                    _ => Refl(),
+                }
+            };
+        finish.trans(last)
+    }
+}

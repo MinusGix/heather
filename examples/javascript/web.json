@@ -1,0 +1,56 @@
+{
+  "html": {
+    "source": "https://github.com/whatwg/html/blob/dfb63a41172a0a91253f9165cf6db69cd6a396ca/source",
+    "sha256": "127c1fc3b2b77fb15bfc4ff06a024a22015e9cc9d5f2960d301154d78d2d4054",
+    "facts": {
+      "interface": "Document",
+      "attribute": "all",
+      "type": "HTMLAllCollection",
+      "extensions": [
+        "SameObject"
+      ],
+      "readonly": true,
+      "method": "Call",
+      "slot": "IsHTMLDDA",
+      "overrideBuiltIns": true,
+      "namedSetter": false,
+      "singleNamedImage": "element"
+    }
+  },
+  "webidl": {
+    "source": "https://github.com/whatwg/webidl/blob/fac975b6f6c86c94723696d68ab12e367d42091b/index.bs",
+    "sha256": "8674b86b9f0e04b8c374f9cba9cc7f109b1580aa82ef9cab6fbb634778ecb812",
+    "facts": {
+      "SameObject": "stable identity per receiver",
+      "setterExceptions": [
+        "LegacyLenientSetter",
+        "PutForwards",
+        "Replaceable"
+      ],
+      "regular": {
+        "enumerable": true,
+        "configurable": true
+      },
+      "visible": {
+        "unsupported": false,
+        "own": false,
+        "override": true
+      },
+      "named": {
+        "writable": false,
+        "enumerable": true,
+        "configurable": true
+      },
+      "ignoreNamedOnRead": false,
+      "ignoreNamedOnWrite": true,
+      "OrdinarySetWithOwnDescriptor": "Perform"
+    }
+  },
+  "ecma": {
+    "source": "https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html",
+    "sha256": "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0",
+    "facts": {
+      "setReturn": "Boolean"
+    }
+  }
+}

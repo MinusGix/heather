@@ -1,11 +1,14 @@
 """Offline importer tests. Build the release checker first for the correction test."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import web
+import web_source
 from assignment_probes import Case, cases, classify, observation
 from shell_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
@@ -51,6 +54,69 @@ EARLIER_BRANCH = SNAPSHOT.replace(
         1. Else,
           1. Return _lVal_.""",
 )
+
+
+class Web(unittest.TestCase):
+    def test_exact_regeneration(self):
+        self.assertEqual(web.generate(web.snapshot()).encode(), web.OUTPUT.read_bytes())
+        with self.assertRaisesRegex(ValueError, "expected unmodified whatwg/html"):
+            web_source.extract({"html": b"changed"})
+        data = json.loads(web.snapshot())
+        data["webidl"]["source"] = "different edition"
+        with self.assertRaisesRegex(ValueError, "unexpected pin"):
+            web.generate(json.dumps(data))
+
+    def test_correction(self):
+        text = web.snapshot()
+        with self.assertRaisesRegex(ValueError, "without a Boolean result"):
+            web.generate(text, None)
+        for bad in (replace(web.FORWARD, revision="different"), replace(web.FORWARD, reason=""),
+                    replace(web.FORWARD, section="other"), replace(web.FORWARD, after="Perform")):
+            with self.assertRaisesRegex(ValueError, "stale or incomplete"):
+                web.generate(text, bad)
+        fixed = text.replace('"Perform"', '"Return"')
+        with self.assertRaisesRegex(ValueError, "stale or incomplete"):
+            web.generate(fixed)
+        self.assertNotIn(web.FORWARD.reason, web.generate(fixed, None))
+        self.assertIn(web.FORWARD.reason, web.generate(text))
+
+    def test_changes_propagate_or_stop(self):
+        for name, path, value, expected in (
+            ("webidl", "named.writable", True, "DataProperty(Object(id), true, true, true)"),
+            ("webidl", "ignoreNamedOnWrite", False, "lookup(own, named, false)"),
+            ("webidl", "regular.enumerable", False, "AccessorProperty(Some(getter), None, false, true)"),
+            ("webidl", "visible.own", True, "if own { true }"),
+            ("webidl", "ignoreNamedOnRead", 0, None),
+            ("webidl", "named.extra", True, None),
+            ("webidl", "setterExceptions", [], None),
+            ("html", "extensions", ["Replaceable"], None),
+            ("html", "namedSetter", True, None),
+            ("html", "slot", "Different", None),
+            ("ecma", "setReturn", "unused", None),
+        ):
+            with self.subTest(path=path):
+                data = json.loads(web.snapshot())
+                at = data[name]["facts"]
+                *parents, field = path.split(".")
+                for part in parents:
+                    at = at[part]
+                at[field] = value
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        web.generate(json.dumps(data))
+                else:
+                    self.assertNotIn(expected, web.generate(web.snapshot()))
+                    self.assertIn(expected, web.generate(json.dumps(data)))
+
+    def test_selectors(self):
+        doc = 'aa <p id="test">text &amp; <b>more</b>\n  text</p>'
+        self.assertEqual(web_source.fragment(doc, '<p id="test">', "</p>"), "text & more text")
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            web_source.fragment(doc + doc, '<p id="test">', "</p>")
+        with self.assertRaisesRegex(ValueError, "got 2"):
+            web_source.one("text", doc, "ambiguous")
+        with self.assertRaisesRegex(ValueError, "expected a Boolean"):
+            web_source.flag("no")
 
 
 class Import(unittest.TestCase):

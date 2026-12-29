@@ -291,7 +291,10 @@ algorithm to a table. `Value::type_undefined` says that the answer is
 `"undefined"` has nine code units. `JSString::ascii_codes` proves that
 constructing the result literals preserves every code unit. A separate
 predicate on object identities tells both algorithms about `[[Call]]`.
-A marked object can be callable.
+A marked object can be callable. The [web comparison](javascript-web.md)
+imports the HTML and Web IDL contracts for `document.all`, where that
+combination occurs. It distinguishes the getter from the property that
+can be hidden by an image with the name `all`.
 
 ## A simplifier that returns its proof
 
