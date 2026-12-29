@@ -1,0 +1,187 @@
+// Proofs used by scripts/ecma-import/compare.mjs. The reference kernel can
+// reason about 2^52 symbolically without reducing one successor at a time.
+import self::examples;
+
+namespace Sample {
+    fn normal(
+        F: Format,
+        neg: Bool,
+        mag, bexp: ℕ,
+        above: fhalf(F) <= mag,
+        below: mag <= max_mag(F),
+        exp: bexp <= F.span,
+    ) → Float(F) {
+        have top :=
+            le_trans(Succ(mag), Succ(max_mag(F)), ftop(F), nat_lift_le(mag, max_mag(F), below), max_mag_bounds(F).right);
+        have lo := Bool::is_true_of_eq(Nat::le_bool(fhalf(F), mag), leb_true(fhalf(F), mag, above));
+        have enough := for_r(Nat::eq_bool(bexp, 0), Nat::le_bool(fhalf(F), mag), lo);
+        have ok := canonical_intro(F, mag, bexp, top, exp, enough, below);
+        FFin(Finite::mk(neg, mag, bexp, ok))
+    }
+
+    theorem gap(h, t, m: ℕ, h2: 2 <= h, twice: t = h + h, max: m + 1 = t): Succ(h) <= m { by omega }
+
+    theorem half_more(f: Format, no_cut: f.cut = 0, room: 2 <= fhalf(f)): Succ(fhalf(f)) <= max_mag(f) {
+        have sub1: max_mag(f) + Succ(f.cut) = ftop(f) :=
+            sub_add_cancel(Succ(f.cut), ftop(f), fcut_bound(fhalf(f), ftop(f), f.cut, top_double(f), f.cut_ok));
+        rw(no_cut) in sub1;
+        gap(fhalf(f), ftop(f), max_mag(f), room, top_double(f), sub1)
+    }
+
+    theorem room(f: Format, bits: 1 <= f.frac): 2 <= fhalf(f) {
+        le_trans(2, Succ(f.frac), fhalf(f), nat_lift_le(1, f.frac, bits), lt_two_pow(f.frac))
+    }
+
+    // The first two significands at an exponent. A format with at least
+    // one fraction bit and no reserved significands always has both.
+    fn edge(
+        f: Format,
+        negative: Bool,
+        bexp: ℕ,
+        next: Bool,
+        valid: bexp <= f.span,
+        no_cut: f.cut = 0,
+        bits: 1 <= f.frac,
+    ) → Float(f) {
+        let m := fhalf(f);
+        if next {
+            have high := half_more(f, no_cut, room(f, bits));
+            normal(f, negative, Succ(m), bexp, le_succ_r(m, m, le_refl(m)), high, valid)
+        } else {
+            normal(f, negative, m, bexp, le_refl(m), max_mag_bounds(f).left, valid)
+        }
+    }
+
+    fn magnitude(f: Format, x: Float(f)) → ℕ {
+        match x {
+            FFin(n) => n.mag,
+            _ => 0,
+        }
+    }
+
+    theorem neighbors(f: Format, negative: Bool, bexp: ℕ, valid: bexp <= f.span, no_cut: f.cut = 0, bits: 1 <= f.frac):
+        edge(f, negative, bexp, false, valid, no_cut, bits) ≠ edge(f, negative, bexp, true, valid, no_cut, bits)
+    {
+        λ e => {
+            have same: fhalf(f) = Succ(fhalf(f)) := cong_fn(magnitude(f), e);
+            by omega
+        }
+    }
+
+    fn power(negative: Bool, bexp: ℕ, next: Bool, valid: bexp <= 2045 := by omega) → Value {
+        Number(edge(binary64(), negative, bexp, next, valid, Refl(), by omega))
+    }
+
+    theorem power_next(negative: Bool, bexp: ℕ, valid: bexp <= 2045 := by omega):
+        power(negative, bexp, false, valid) ≠ power(negative, bexp, true, valid)
+    {
+        λ e => neighbors(binary64(), negative, bexp, valid, Refl(), by omega)(cong_fn(
+            λ (v: Value) => match v {
+                Number(n) => n,
+                _ => JSNumber::nan,
+            },
+            e,
+        ))
+    }
+}
+
+fn Value::comparisons(x, y: Value) → Bool × (Bool × Bool) {
+    (x.is_strictly_equal(y), (x.object_is(y), x.same_value_zero(y)))
+}
+
+// Away from negative zero and NaN, just one equality test is needed.
+theorem Value::regular(
+    x, y: Value, b: Bool,
+    same: Value.eq_bit(x, y) = b,
+    nx: Value.eq_bit(x, Number(JSNumber::nan)) = false, zx: Value.eq_bit(x, Number(JSNumber::zero(true))) = false,
+    zy: Value.eq_bit(y, Number(JSNumber::zero(true))) = false,
+): x.comparisons(y) = (b, (b, b)) {
+    have key_x: x.canonicalize_keyed_collection_key() = x :=
+        { rw(Value::canonicalize_keyed_collection_key); by rw(zx) };
+    have key_y: y.canonicalize_keyed_collection_key() = y :=
+        { rw(Value::canonicalize_keyed_collection_key); by rw(zy) };
+    rw(Value::comparisons, Value::strict_keys, Value::keys, key_x, key_y, Value::object_is_eq, nx, same);
+    match b {
+        _ => Refl(),
+    }
+}
+
+theorem Value::ordinary_self(
+    x: Value,
+    nx: Value.eq_bit(x, Number(JSNumber::nan)) = false, zx: Value.eq_bit(x, Number(JSNumber::zero(true))) = false,
+): x.comparisons(x) = (true, (true, true)) {
+    x.regular(x, true, Reflects::eq_true(_, Value.eq_reflects(x, x), Refl()), nx, zx, zx)
+}
+
+theorem Value::ordinary_apart(
+    x, y: Value,
+    apart: ¬(x = y),
+    nx: Value.eq_bit(x, Number(JSNumber::nan)) = false, zx: Value.eq_bit(x, Number(JSNumber::zero(true))) = false,
+    zy: Value.eq_bit(y, Number(JSNumber::zero(true))) = false,
+): x.comparisons(y) = (false, (false, false)) {
+    x.regular(y, false, Reflects::eq_false(_, Value.eq_reflects(x, y), apart), nx, zx, zy)
+}
+
+// An unequal projection witnesses unequal values. The total projections
+// below are used only in that direction.
+namespace Sample {
+    fn first_bit(x: Value, bit: ℕ) → Bool {
+        match x {
+            Str(s) => match s.value {
+                [] => false,
+                [c, .._] => c.get_or_zero(bit),
+            },
+            _ => false,
+        }
+    }
+
+    fn negative(x: Value) → Bool {
+        match x {
+            Number(FFin(f)) => f.neg,
+            _ => false,
+        }
+    }
+
+    fn exponent(x: Value) → ℕ {
+        match x {
+            Number(FFin(f)) => f.bexp,
+            _ => 0,
+        }
+    }
+
+    theorem diff_bit(x, y: Value, f: Value → Bool, a: f(x) = true, b: f(y) = false): ¬(x = y) {
+        λ h => impossible_tf(a.symm.trans(cong_fn(f, h)).trans(b))
+    }
+
+    theorem diff_exponent(x, y: Value, h: Nat::eq_bool(exponent(x), exponent(y)) = false): ¬(x = y) {
+        λ e => ne_of_same(exponent(x), exponent(y), h, cong_fn(exponent, e))
+    }
+}
+
+fn observe(e: JSExpr<Operand<Trace>>) → Result<Value, Value> × Trace {
+    e.eval(Standard, λ x => x).run([])
+}
+
+// Reuse the checked comparison. The specification reads left then right
+// and asks IsStrictlyEqual about the values in reverse order.
+theorem observed_eq(a, b: Value, { answer, same, key: Bool }, checked: b.comparisons(a) = (answer, (same, key))):
+    observe(StrictEq(Input(Probe::access(0, Ok(a))), Input(Probe::access(1, Ok(b))))) =
+    (Ok(Boolean(answer)), [Evaluate(0), Get(0), Evaluate(1), Get(1)])
+{
+    have h: b.is_strictly_equal(a) = answer := cong_fn(λ t => t.fst, checked);
+    by rw(-h)
+}
+
+theorem observed_ne(a, b: Value, { answer, same, key: Bool }, checked: b.comparisons(a) = (answer, (same, key))):
+    observe(StrictNe(Input(Probe::access(0, Ok(a))), Input(Probe::access(1, Ok(b))))) =
+    (Ok(Boolean(! answer)), [Evaluate(0), Get(0), Evaluate(1), Get(1)])
+{
+    have h: b.is_strictly_equal(a) = answer := cong_fn(λ t => t.fst, checked);
+    have step: observe(StrictNe(Input(Probe::access(0, Ok(a))), Input(Probe::access(1, Ok(b))))) =
+        (if b.is_strictly_equal(a) { Eval::pure<Trace>(Boolean(false)) } else { Eval::pure<Trace>(Boolean(true)) })
+        .as_operand().read().run([Evaluate(0), Get(0), Evaluate(1), Get(1)]) := Refl();
+    rw(step, h);
+    match answer {
+        _ => Refl(),
+    }
+}

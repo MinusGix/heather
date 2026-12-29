@@ -1,0 +1,242 @@
+// Client proofs about the generated algorithms. Every equality between runs
+// compares both the completion and the final state, for any state type.
+import self::equality;
+
+fn Value::nullish(x: Value) → Bool { x == Undefined || x == Null }
+
+inductive ShortCircuit {
+    AndAlso,
+    OrElse,
+    Coalesce,
+}
+
+namespace ShortCircuit {
+    fn eval<S>(op: ShortCircuit, host: Host, left, right: Operand<S>) → Eval<S, Value> {
+        match op {
+            AndAlso => host.logical_and(left, right),
+            OrElse => host.logical_or(left, right),
+            Coalesce => left.coalesce(right),
+        }
+    }
+
+    fn keeps(op: ShortCircuit, host: Host, v: Value) → Bool {
+        match op {
+            AndAlso => ! host.to_boolean(v),
+            OrElse => host.to_boolean(v),
+            Coalesce => ! v.nullish(),
+        }
+    }
+
+    // The only place the proofs below need to inspect the three algorithms.
+    theorem step<S>(op: ShortCircuit, host: Host, left, right: Operand<S>, s: S):
+        op.eval(host, left, right).run(s) = {
+            let (answer, after) := left.read().run(s);
+            match answer {
+                Err(e) => (Err(e), after),
+                Ok(v) => if op.keeps(host, v) { (Ok(v), after) } else { right.read().run(after) },
+            }
+        }
+    {
+        have run: op.eval(host, left, right).run(s) =
+            left.read().bind(λ v => if op.keeps(host, v) { Eval::pure(v) } else { right.read() }).run(s) :=
+            match op {
+                _ => by Operand::bind_read,
+            };
+        rw(run, Eval::bind);
+        match left.read().run(s).fst {
+            Err(_) => Refl(),
+            Ok(v) => match op.keeps(host, v) {
+                _ => Refl(),
+            },
+        }
+    }
+
+    // Regrouping a chain preserves each read and stops at the same exception.
+    theorem assoc<S>(op: ShortCircuit, host: Host, a, b, c: Operand<S>, s: S):
+        op.eval(host, op.eval(host, a, b).as_operand(), c).run(s) =
+        op.eval(host, a, op.eval(host, b, c).as_operand()).run(s)
+    {
+        rw(step, step, Eval::read_as_operand, step);
+        match a.read().run(s).fst {
+            Err(_) => Refl(),
+            Ok(v) => if h: op.keeps(host, v) { Refl() } else { by rw(Eval::read_as_operand, step) },
+        }
+    }
+}
+
+// A throwing right operand distinguishes two operators whenever just one
+// keeps the left value. This proves necessity as well as sufficiency.
+theorem ShortCircuit::same_rights<S>(
+    first, second: ShortCircuit, host: Host, left: Operand<S>, s: S, { v: Value }, { after: S },
+    read: left.read().run(s) = (Ok(v), after),
+):
+    (∀ right: Operand<S>, first.eval(host, left, right).run(s) = second.eval(host, left, right).run(s))
+        ↔ first.keeps(host, v) = second.keeps(host, v)
+{
+    ⟨
+        λ same => {
+            have witness := same(Operand::throwing(v));
+            rw(ShortCircuit::step, ShortCircuit::step, read) in witness;
+            match (first.keeps(host, v), second.keeps(host, v)) {
+                (true, true) => Refl(),
+                (false, false) => Refl(),
+                _ => by ground(witness, Operand::throwing, Operand::read, Eval::bind),
+            }
+        },
+        λ same right => by rw(ShortCircuit::step, ShortCircuit::step, read, same),
+    ⟩
+}
+
+// Exactly when x || y can be replaced by x ?? y for arbitrary y, once x succeeds.
+theorem Host::or_coalesce_iff<S>(
+    host: Host, left: Operand<S>, s: S, { v: Value }, { after: S },
+    read: left.read().run(s) = (Ok(v), after),
+):
+    (∀ right: Operand<S>, host.logical_or(left, right).run(s) = left.coalesce(right).run(s))
+        ↔ v.nullish() ∨ host.to_boolean(v)
+{
+    apply Iff::trans(ShortCircuit::same_rights(OrElse, Coalesce, host, left, s, read));
+    match v {
+        Undefined => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+        Null => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+        _ => ⟨λ h => Inr(h), λ h => match h {
+            Inl(n) => impossible_ft(n),
+            Inr(t) => t,
+        }⟩,
+    }
+}
+
+theorem Host::boolean(host: Host, b: Bool): host.to_boolean(Boolean(b)) = b { Refl() }
+
+theorem Host::not_step<S>(host: Host, arg: Operand<S>, s: S):
+    host.logical_not(arg).run(s) =
+    arg.read().map(λ v => Boolean(! host.to_boolean(v))).run(s)
+{
+    rw(Host::logical_not, Operand::bind_read);
+    rw(Eval::map, Eval::bind);
+    match arg.read().run(s).fst {
+        Err(_) => Refl(),
+        Ok(v) => match host.to_boolean(v) {
+            _ => Refl(),
+        },
+    }
+}
+
+// !!e reads e once. The successful result is a Boolean even for an object.
+theorem Host::double_not<S>(host: Host, arg: Operand<S>, s: S):
+    host.logical_not(host.logical_not(arg).as_operand()).run(s)
+    = arg.read().map(λ v => Boolean(host.to_boolean(v))).run(s)
+{
+    // workaround: [[rw-misses-a-nested-call-in-a-projection]]. Give the outer operand explicitly.
+    rw(Host::not_step(host, host.logical_not(arg).as_operand(), s));
+    rw(Eval::map, Eval::bind, Eval::read_as_operand(host.logical_not(arg), s));
+    rw(Host::not_step(host, arg, s), Eval::map, Eval::bind);
+    match arg.read().run(s).fst {
+        Err(_) => Refl(),
+        Ok(v) => match host.to_boolean(v) {
+            _ => Refl(),
+        },
+    }
+}
+
+// c ? e : e still has to read c. The comma operator does that even for a getter.
+theorem Host::same_arms<S>(host: Host, condition, arm: Operand<S>, s: S):
+    host.conditional(condition, arm, arm).run(s) = condition.comma(arm).run(s)
+{
+    rw(Host::conditional, Operand::comma, Operand::bind_read);
+    rw(Operand::bind_read(condition, λ _ => arm.read(), s), Eval::bind);
+    match condition.read().run(s).fst {
+        Err(_) => Refl(),
+        Ok(v) => match host.to_boolean(v) {
+            _ => Refl(),
+        },
+    }
+}
+
+// The optional browser rule applies exactly to the marked identities.
+theorem Host::web_object(has_slot: ℕ → Bool, id: ℕ): Web(has_slot).to_boolean(Object(id)) = ! has_slot(id) {
+    rw(Host::to_boolean);
+    match has_slot(id) {
+        _ => Refl(),
+    }
+}
+
+// Classify every value by its tag, independently of the order of the tests in ToBoolean.
+theorem Host::truth_table(host: Host, v: Value): host.to_boolean(v) = match v {
+    Undefined => false,
+    Null => false,
+    Boolean(b) => b,
+    Number(n) => ! (n == JSNumber::nan || n == JSNumber::zero(false) || n == JSNumber::zero(true)),
+    BigInt(n) => ! (n == 0),
+    Str(s) => non_empty(s.value),
+    Symbol(_) => true,
+    Object(id) => match host {
+        Standard => true,
+        Web(has_slot) => ! has_slot(id),
+    },
+} {
+    match (v, host) {
+        (Number(n), _) => by ground(Host::to_boolean),
+        (BigInt(n), _) => by ground(Host::to_boolean),
+        (Str(Restricted::mk(units, _)), _) => match (units, host) {
+            _ => Refl(),
+        },
+        (Object(id), Web(marked)) => Host::web_object(marked, id),
+        (_, Web(_)) => Refl(),
+        _ => Refl(),
+    }
+}
+
+// The right operand is the literal undefined value. No identifier lookup occurs.
+theorem Operand::discard_comma<S>(arg: Operand<S>, s: S):
+    arg.discard().run(s) = arg.comma(Operand::literal(Undefined)).run(s)
+{
+    Refl()
+}
+
+// Negating === leaves the order of reads and either exception intact.
+theorem Host::not_strict_eq<S>(host: Host, left, right: Operand<S>, s: S):
+    host.logical_not(left.strict_eq(right).as_operand()).run(s) = left.strict_ne(right).run(s)
+{
+    // workaround: [[rw-misses-a-nested-call-in-a-projection]]. Give the outer operand explicitly.
+    rw(Host::not_step(host, left.strict_eq(right).as_operand(), s));
+    rw(Eval::map, Eval::bind, Eval::read_as_operand(left.strict_eq(right), s));
+    rw(Operand::strict_eq, Operand::strict_ne);
+    let eq := λ (v, w: Value) => Eval::pure<S>(Boolean(w.is_strictly_equal(v)));
+    let ne :=
+        λ (v, w: Value) => if w.is_strictly_equal(v) { Eval::pure<S>(Boolean(false)) } else { Eval::pure<S>(Boolean(true)) };
+    rw(Operand::both_step(left, right, eq, s), Operand::both_step(left, right, ne, s));
+    match left.read().run(s).fst {
+        Err(_) => Refl(),
+        Ok(v) => match right.read().run(left.read().run(s).snd).fst {
+            Err(_) => Refl(),
+            Ok(w) => match w.is_strictly_equal(v) {
+                _ => Refl(),
+            },
+        },
+    }
+}
+
+// The algorithm passes the two values to IsStrictlyEqual in reverse order.
+// Symmetry lets a client state the result in evaluation order.
+theorem Operand::strict_eq_of_reads<S>(
+    a, b: Operand<S>, s: S, { t, u: S }, { v, w: Value },
+    first: a.read().run(s) = (Ok(v), t),
+    second: b.read().run(t) = (Ok(w), u),
+): a.strict_eq(b).run(s) = (Ok(Boolean(v.is_strictly_equal(w))), u) {
+    let eq := λ (x, y: Value) => Eval::pure<S>(Boolean(y.is_strictly_equal(x)));
+    rw(Operand::strict_eq, Operand::both_step(a, b, eq, s), first, second);
+    by rw(Value::strict_comm)
+}
+
+// x !== x detects NaN provided both reads return the same value.
+theorem Operand::nan_test<S>(
+    x: Operand<S>, s: S, { t, u: S }, { v: Value },
+    first: x.read().run(s) = (Ok(v), t),
+    second: x.read().run(t) = (Ok(v), u),
+): x.strict_ne(x).run(s) = (Ok(Boolean(v == Number(JSNumber::nan))), u) {
+    rw(-Host::not_strict_eq(Standard, x, x, s));
+    rw(Host::not_step(Standard, x.strict_eq(x).as_operand(), s), Eval::map, Eval::bind);
+    rw(Eval::read_as_operand(x.strict_eq(x), s), x.strict_eq_of_reads(x, s, first, second));
+    by rw(Value::strict_self, Bool::not_not)
+}

@@ -1,0 +1,140 @@
+// Object.is, strict equality and the equivalence used by Map and Set.
+import self::algorithms;
+
+theorem JSNumber::same_value_eq(x, y: JSNumber): JSNumber::same_value(x, y) = (x == y) {
+    by ground(JSNumber::same_value)
+}
+
+theorem JSNumber::strict_self(x: JSNumber): JSNumber::equal(x, x) = ! (x == JSNumber::nan) {
+    by ground(JSNumber::equal)
+}
+
+theorem Value::object_is_eq(x, y: Value): x.object_is(y) = (x == y) {
+    match (x, y) {
+        (Number(a), Number(b)) => JSNumber::same_value_eq(a, b),
+        (_, Number(_)) => Refl(),
+        _ => Refl(),
+    }
+}
+
+// NaN is the unique value for which x === x is false.
+theorem Value::strict_self(x: Value): x.is_strictly_equal(x) = ! (x == Number(JSNumber::nan)) {
+    have self_eq := Reflects::eq_true(_, Value.eq_reflects(x, x), Refl());
+    match x {
+        Number(n) => JSNumber::strict_self(n),
+        _ => self_eq,
+    }
+}
+
+theorem JSNumber::keys(x, y: JSNumber):
+    JSNumber::same_value_zero(x, y) =
+    (Number(x).canonicalize_keyed_collection_key() == Number(y).canonicalize_keyed_collection_key())
+{
+    by ground(JSNumber::same_value_zero, Value::canonicalize_keyed_collection_key)
+}
+
+theorem Value::keys(x, y: Value):
+    x.same_value_zero(y) = x.canonicalize_keyed_collection_key().object_is(y.canonicalize_keyed_collection_key())
+{
+    rw(Value::object_is_eq);
+    match (x, y) {
+        (Number(a), Number(b)) => JSNumber::keys(a, b),
+        (Number(_), _) => by ground(Value::canonicalize_keyed_collection_key),
+        (_, Number(_)) => by ground(Value::canonicalize_keyed_collection_key),
+        _ => Refl(),
+    }
+}
+
+// Object.is sees both signs of zero and identifies NaN with itself.
+theorem Value::object_is_iff(x, y: Value): x.object_is(y) ↔ x = y {
+    rw(Value::object_is_eq);
+    ⟨Value.eq_reflects(x, y).left, λ h => Reflects::eq_true(_, Value.eq_reflects(x, y), h)⟩
+}
+
+// A collection can normalize once and then compare keys by Heather equality.
+theorem Value::keys_iff(x, y: Value):
+    x.same_value_zero(y) ↔ x.canonicalize_keyed_collection_key() = y.canonicalize_keyed_collection_key()
+{
+    by rw(Value::keys, Value::object_is_iff)
+}
+
+theorem Value::canonical_idempotent(x: Value):
+    x.canonicalize_keyed_collection_key().canonicalize_keyed_collection_key() = x.canonicalize_keyed_collection_key()
+{
+    rw(Value::canonicalize_keyed_collection_key);
+    if h: x == Number(JSNumber::zero(true)) { Refl() } else { Refl() }
+}
+
+// Strict equality uses the same keys, except that NaN never compares equal.
+theorem JSNumber::strict_keys(x, y: JSNumber):
+    JSNumber::equal(x, y) = (JSNumber::same_value_zero(x, y) && ! (x == JSNumber::nan))
+{
+    by ground(JSNumber::equal, JSNumber::same_value_zero)
+}
+
+theorem Value::strict_keys(x, y: Value):
+    x.is_strictly_equal(y) = (x.same_value_zero(y) && ! (x == Number(JSNumber::nan)))
+{
+    match (x, y) {
+        (Number(a), Number(b)) => JSNumber::strict_keys(a, b),
+        (Number(_), _) => Refl(),
+        _ => Bool::and_true_r(x.same_value_zero(y)).symm,
+    }
+}
+
+theorem Value::strict_iff(x, y: Value):
+    x.is_strictly_equal(y)
+        ↔ x.canonicalize_keyed_collection_key() = y.canonicalize_keyed_collection_key()
+            ∧ x ≠ Number(JSNumber::nan)
+{
+    rw(Value::strict_keys);
+    have bit := Value.eq_reflects(x, Number(JSNumber::nan));
+    ⟨
+        λ h => {
+            have parts := Bool::and_true_split(h);
+            ⟨Value::keys_iff(x, y).mp(parts.left), bit.right(Bool::not_true_split(_, parts.right))⟩
+        },
+        λ h => Bool::and_true_of(_, _, Value::keys_iff(x, y).mpr(h.left),
+            Bool::not_true_iff(_).mpr(Reflects::eq_false(_, bit, h.right))),
+    ⟩
+}
+
+// Only NaN can normalize to the NaN key.
+theorem Value::key_nan(
+    x: Value,
+    h: x.canonicalize_keyed_collection_key() = Number(JSNumber::nan),
+): x = Number(JSNumber::nan) {
+    rw(Value::canonicalize_keyed_collection_key) in h;
+    if e: x == Number(JSNumber::zero(true)) {
+        have apart: Number(JSNumber::zero(false)) ≠ Number(JSNumber::nan) := by decide;
+        false_elim(apart(h))
+    } else {
+        h
+    }
+}
+
+theorem Value::strict_symm(x, y: Value, h: x.is_strictly_equal(y)): y.is_strictly_equal(x) {
+    have parts := Value::strict_iff(x, y).mp(h);
+    apply Value::strict_iff(y, x).mpr;
+    ⟨parts.left.symm, λ n => {
+        have same := parts.left;
+        rw(n) in same;
+        parts.right(Value::key_nan(x, same))
+    }⟩
+}
+
+theorem Value::strict_trans(
+    x, y, z: Value,
+    h: x.is_strictly_equal(y),
+    k: y.is_strictly_equal(z),
+): x.is_strictly_equal(z) {
+    have xy := Value::strict_iff(x, y).mp(h);
+    have yz := Value::strict_iff(y, z).mp(k);
+    Value::strict_iff(x, z).mpr(⟨xy.left.trans(yz.left), xy.right⟩)
+}
+
+theorem Value::strict_comm(x, y: Value): x.is_strictly_equal(y) = y.is_strictly_equal(x) {
+    have forward := Value::strict_symm(x, y);
+    have backward := Value::strict_symm(y, x);
+    by ground(forward, backward)
+}

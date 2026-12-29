@@ -1,0 +1,71 @@
+// Simplify at one root or throughout an expression in a context that reads the result.
+// A bare property and its value need not behave alike before GetValue.
+import self::operators;
+import self::traversal;
+
+// A branch selected by a literal can be read directly.
+theorem JSExpr::choose<A, S>(keep: Bool, yes, no: JSExpr<A>, host: Host, input: A → Operand<S>, s: S):
+    (if keep { yes.eval(host, input) } else { no.eval(host, input) }).as_operand().read().run(s)
+    = (if keep { yes } else { no }).eval(host, input).run(s)
+{
+    match keep {
+        true => Eval::read_as_operand(yes.eval(host, input), s),
+        false => Eval::read_as_operand(no.eval(host, input), s),
+    }
+}
+
+namespace ValueRewrite {
+    fn unchanged<A>(e: JSExpr<A>, host: Host) → ValueRewrite(e, host) { ValueRewrite::mk(e, λ S input s => Refl()) }
+
+    fn and_literal<A>(v: Value, b: JSExpr<A>, host: Host) → ValueRewrite(LogicalAnd(Literal(v), b), host) {
+        let keep := AndAlso.keeps(host, v);
+        ValueRewrite::mk(if keep { Literal(v) } else { b }, λ S input s => JSExpr::choose(keep, Literal(v), b, host, input, s))
+    }
+
+    fn or_literal<A>(v: Value, b: JSExpr<A>, host: Host) → ValueRewrite(LogicalOr(Literal(v), b), host) {
+        let keep := OrElse.keeps(host, v);
+        ValueRewrite::mk(if keep { Literal(v) } else { b }, λ S input s => JSExpr::choose(keep, Literal(v), b, host, input, s))
+    }
+
+    fn coalesce_literal<A>(v: Value, b: JSExpr<A>, host: Host) → ValueRewrite(Coalesce(Literal(v), b), host) {
+        let keep := ShortCircuit::Coalesce.keeps(host, v);
+        ValueRewrite::mk(if keep { Literal(v) } else { b }, λ S input s => JSExpr::choose(keep, Literal(v), b, host, input, s))
+    }
+
+    fn condition_literal<A>(
+        v: Value,
+        yes, no: JSExpr<A>,
+        host: Host,
+    ) → ValueRewrite(Conditional(Literal(v), yes, no), host) {
+        let keep := host.to_boolean(v);
+        ValueRewrite::mk(if keep { yes } else { no }, λ S input s => JSExpr::choose(keep, yes, no, host, input, s))
+    }
+
+    fn not_eq<A>(a, b: JSExpr<A>, host: Host) → ValueRewrite(LogicalNot(StrictEq(a, b)), host) {
+        ValueRewrite::mk(StrictNe(a, b), λ S input s => {
+            // Use the generated equations to expose only the three operators at the root.
+            rw(JSExpr::eval, JSExpr::logical_not_operand(StrictEq(a, b), host, input), JSExpr::strict_ne_operand(a, b, host, input));
+            rw(JSExpr::strict_eq_operand(a, b, host, input));
+            let left := a.operand(host, input);
+            let right := b.operand(host, input);
+            rw(Eval::read_as_operand(host.logical_not(left.strict_eq(right).as_operand()), s));
+            rw(Eval::read_as_operand(left.strict_ne(right), s));
+            Host::not_strict_eq(host, left, right, s)
+        })
+    }
+}
+
+fn JSExpr::fold_root<A>(e: JSExpr<A>, host: Host) → ValueRewrite(e, host) {
+    match e {
+        LogicalAnd(Literal(v), b) => ValueRewrite::and_literal(v, b, host),
+        LogicalOr(Literal(v), b) => ValueRewrite::or_literal(v, b, host),
+        Coalesce(Literal(v), b) => ValueRewrite::coalesce_literal(v, b, host),
+        Conditional(Literal(v), yes, no) => ValueRewrite::condition_literal(v, yes, no, host),
+        LogicalNot(StrictEq(a, b)) => ValueRewrite::not_eq(a, b, host),
+        _ => ValueRewrite::unchanged(e, host),
+    }
+}
+
+fn JSExpr::simplify<A>(e: JSExpr<A>, host: Host) → ValueRewrite(e, host) {
+    e.everywhere(host, λ x => x.fold_root(host))
+}

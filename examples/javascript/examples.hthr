@@ -1,0 +1,148 @@
+// Observable examples and a client of the general rewrite laws.
+import self::simplify;
+
+inductive Event {
+    Evaluate(id: ℕ),
+    Get(id: ℕ),
+}
+
+fn Trace → Sort { List<Event> }
+
+// probe(i).x records the call and the getter separately. Either can throw.
+namespace Probe {
+    fn access(id: ℕ, answer: Result<Value, Value>) → Operand<Trace> {
+        let getter: Eval<Trace, Value> := Eval::mk(λ trace => (answer, trace ++ [Get(id)]));
+        Eval::mk(λ trace => (Ok(Reference(getter)), trace ++ [Evaluate(id)]))
+    }
+
+    fn fail(id: ℕ, error: Value) → Operand<Trace> {
+        Eval::mk(λ trace => (Err(error), trace ++ [Evaluate(id)]))
+    }
+
+    fn zero → Value { Number(JSNumber::zero(false)) }
+
+    // probe(1).x ?? probe(2).x returns the actual zero. || would read the throwing getter.
+    theorem zero_kept: access(1, Ok(zero)).coalesce(access(2, Err(Null))).run([]) = (Ok(zero), [Evaluate(1), Get(1)]) {
+        Refl()
+    }
+
+    theorem zero_replaced:
+        Standard.logical_or(access(1, Ok(zero)), access(2, Err(Null))).run([]) =
+        (Err(Null), [Evaluate(1), Get(1), Evaluate(2), Get(2)])
+    {
+        Refl()
+    }
+
+    theorem before_read: Standard.logical_and(fail(1, Null), access(2, Ok(zero))).run([]) = (Err(Null), [Evaluate(1)]) {
+        Refl()
+    }
+
+    // Discarding an expression's value still calls its getter.
+    theorem void_throws: access(1, Err(Object(7))).discard().run([]) = (Err(Object(7)), [Evaluate(1), Get(1)]) {
+        Refl()
+    }
+
+    theorem chosen_arm:
+        Standard.conditional(access(1, Ok(BigInt(0))), fail(2, Null), access(3, Ok(Symbol(4)))).run([]) =
+        (Ok(Symbol(4)), [Evaluate(1), Get(1), Evaluate(3), Get(3)])
+    {
+        Refl()
+    }
+
+    // Use the iff with an actual getter and an arbitrary right operand.
+    theorem null_defaults(right: Operand<Trace>):
+        Standard.logical_or(access(1, Ok(Null)), right).run([]) = access(1, Ok(Null)).coalesce(right).run([])
+    {
+        have read: access(1, Ok(Null)).read().run([]) = (Ok(Null), [Evaluate(1), Get(1)]) := Refl();
+        Host::or_coalesce_iff(Standard, access(1, Ok(Null)), [], read).mpr(Inl(Refl()))(right)
+    }
+
+    // Different signs of zero make Object.is disagree with strict equality.
+    theorem signs:
+        zero.is_strictly_equal(Number(JSNumber::zero(true))) ∧ ¬zero.object_is(Number(JSNumber::zero(true)))
+    {
+        by decide
+    }
+
+    theorem nan_key:
+        Number(JSNumber::nan).same_value_zero(Number(JSNumber::nan))
+            ∧ ¬Number(JSNumber::nan).is_strictly_equal(Number(JSNumber::nan))
+    {
+        by decide
+    }
+
+    // A getter returning the old flag and then toggling it.
+    fn toggling → Operand<Bool> {
+        Eval::pure(Reference(Eval::mk(λ b => (Ok(Boolean(b)), ! b))))
+    }
+
+    theorem toggle_read(b: Bool): toggling.read().run(b) = (Ok(Boolean(b)), ! b) { Refl() }
+
+    // Neither read returns NaN, yet obj.x !== obj.x is true.
+    theorem toggle_twice(b: Bool): toggling.strict_ne(toggling).run(b) = (Ok(Boolean(true)), b) {
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    theorem lone_surrogate: Standard.to_boolean(Value::string([55296])) { Refl() }
+
+    theorem different_spellings: ¬Value::string([233]).object_is(Value::string([101, 769])) {
+        rw(Value::object_is_iff);
+        λ h => impossible_tf(cong_fn(
+            λ (v: Value) => match v {
+                Str(s) => s.value.len() == 1,
+                _ => false,
+            },
+            h,
+        ))
+    }
+
+    // A marked object is falsy on this host. It is still not nullish.
+    theorem web_compat:
+        let host := Web(λ id => id == 7);
+        let obj := access(1, Ok(Object(7)));
+        let other := fail(2, Null);
+        host.logical_or(obj, other).run([]) = (Err(Null), [Evaluate(1), Get(1), Evaluate(2)])
+            ∧ obj.coalesce(other).run([]) = (Ok(Object(7)), [Evaluate(1), Get(1)])
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}
+
+// The getter is run by && itself. A bare input can still be a reference.
+namespace Probe {
+    fn property(id: ℕ) → Operand<Trace> { access(id, Ok(Object(id))) }
+
+    fn expr → JSExpr<ℕ> { LogicalAnd(Literal(Boolean(true)), Input(1)) }
+
+    theorem simplified: expr.fold_root(Standard).result = Input(1) { Refl() }
+
+    theorem read_unchanged(input: ℕ → Operand<Trace>, s: Trace):
+        expr.eval(Standard, input).run(s) = input(1).read().run(s)
+    {
+        expr.fold_root(Standard).sound(Trace, input, s)
+    }
+
+    theorem raw_traces:
+        expr.operand(Standard, property).run([]).snd = [Evaluate(1), Get(1)]
+            ∧ expr.fold_root(Standard).result.operand(Standard, property).run([]).snd = [Evaluate(1)]
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // !(true && (a === (null ? b : c))) reduces to a !== c.
+    fn nested → JSExpr<ℕ> {
+        LogicalNot(LogicalAnd(Literal(Boolean(true)), StrictEq(Input(1), Conditional(Literal(Null), Input(2), Input(3)))))
+    }
+
+    theorem nested_result: nested.simplify(Standard).result = StrictNe(Input(1), Input(3)) { Refl() }
+
+    theorem nested_law<S>(input: ℕ → Operand<S>, s: S):
+        nested.eval(Standard, input).run(s) = StrictNe(Input(1), Input(3)).eval(Standard, input).run(s)
+    {
+        have same := nested.simplify(Standard).sound(S, input, s);
+        rw(nested_result) in same;
+        same
+    }
+}
