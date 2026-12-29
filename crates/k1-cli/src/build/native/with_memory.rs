@@ -160,9 +160,9 @@ fn written(uses: &[bool]) -> String {
 fn natives_of(questions: &Questions, client: &Client<'_>, code: &mut Code, names: &[&str]) -> Result<Vec<usize>, String> {
     let asked: String = names.iter().enumerate().map(|(i, f)| format!("    fn needed_{i} → Native::NativeCode(_, _) {{ {f}::native }}\n")).collect();
     let mut trial = ask(client, "find what the memory needs", &questions.question(&asked)).map_err(|e| e.to_string())?;
-    let first = trial.len() - names.len();
     (0..names.len()).map(|i| {
-        let id = trial.body(first + i).and_then(|body| match &**body { Node::Const(id, _) => Some(*id), _ => None });
+        let idx = trial.find(&format!("Proof::needed_{i}")).ok_or("the memory's own routines aren't there")?;
+        let id = trial.body(idx).and_then(|body| match &**body { Node::Const(id, _) => Some(*id), _ => None });
         let (id, name) = id.and_then(|id| { let symbol = trial.import(id)?; Some((id, format!("{}::{}", symbol.module, symbol.name))) }).ok_or("the memory's own routines aren't there")?;
         let of = name.strip_suffix("::native").unwrap_or(&name).to_owned();
         code.callee(&mut trial, Need { id, name, of }).ok_or_else(|| "the memory's own routines aren't code".to_owned())

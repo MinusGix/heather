@@ -7,8 +7,8 @@ fn CReal::far(
     x: CReal,
     k, s: ℕ,
     h: Rat::inv_succ(k) + (Rat::inv_pow2(s) + Rat::inv_pow2(s)) <= x.at(s).abs(),
-) → CAway(x) {
-    CAway {
+) → CReal::Away(x) {
+    CReal::Away {
         k: k,
         start: s,
         lower: λ j later => {
@@ -21,7 +21,7 @@ fn CReal::far(
 }
 
 // Looks for `1/2^m` below `|x|`. After too many `tries` the answer is `slow`.
-fn CReal::away(x: CReal, slow: CAway(x), tries: ℕ) → ℕ → CAway(x) {
+fn CReal::away(x: CReal, slow: CReal::Away(x), tries: ℕ) → ℕ → CReal::Away(x) {
     match tries {
         0 => λ _ => slow,
         t + 1 with (later) => λ m => match @Rat::le_decide(Rat::inv_succ(pow(2, m)) + (Rat::inv_pow2(m + 2) + Rat::inv_pow2(m + 2)), x.at(m + 2).abs()).dec {
@@ -42,30 +42,23 @@ priv theorem inverse_unique<K: OrderedField>(
 }
 
 namespace CReal({ x, y: CReal }) {
-    theorem apart(h: x # 0, same: x ≈ y): CReal::Apart(y, czero()) {
-        match field.lt_of_apart(h) {
-            Inl(low) => Inl(lt_iff(_, _).mp(field.lt_congr(low, same, field.symm(CReal::of_rat::zero)))),
-            Inr(high) => Inr(lt_iff(_, _).mp(field.lt_congr(high, field.symm(CReal::of_rat::zero), same))),
-        }
-    }
+    theorem apart(h: x # 0, same: x ≈ y): y # 0 { field.apart_congr(h, same, field.refl(0)) }
 
-    theorem inv_eq({ h: x # 0 }, same: x ≈ y, w: CAway(y)): field.inv(x, h) ≈ cinv_gap(y, w) {
-        have one: cmul(y, cinv_gap(y, w)) ≈ CReal::of_rat(1) :=
-            same_iff(_, _).mpr(cmul_inv_gap(y, w, cmul_data(y, cinv_gap(y, w))));
-        inverse_unique(same, field.mul_inv(x, h), mul_eq(_, _), field.trans(one, CReal::of_rat::one))
+    theorem inv_away_eq({ h: x # 0 }, same: x ≈ y, w: CReal::Away(y)): field.inv(x, h) ≈ y.inv_away(w) {
+        inverse_unique(same, field.mul_inv(x, h), field.refl(_), y.mul_inv_away(w))
     }
 }
 
 namespace Approx({ x: CReal }) {
-    fn inverse({ y: CReal }, { h: x # 0 }, same: x ≈ y, w: CAway(y)) → Approx(CReal::field.inv(x, h)) {
-        of_real(cinv_gap(y, w), CReal::inv_eq(same, w))
+    fn inverse({ y: CReal }, { h: x # 0 }, same: x ≈ y, w: CReal::Away(y)) → Approx(CReal::field.inv(x, h)) {
+        of_real(y.inv_away(w), CReal::inv_away_eq(same, w))
     }
 
     inst fn inv({ h: x # 0 }, inst wx: Approx(x)) → Approx(CReal::field.inv(x, h)) {
-        short(inverse(same(wx), wx.real().away(caway_of_apart(_, CReal::apart(h, same(wx))), 1000, 0)))
+        short(inverse(same(wx), wx.real().away(wx.real().away_of_apart(CReal::apart(h, same(wx))), 1000, 0)))
     }
 
-    inst fn abs(inst wx: Approx(x)) → Approx(cabs(x)) { of_real(cabs(wx.real()), CReal::abs_congr(same(wx))) }
+    inst fn abs(inst wx: Approx(x)) → Approx(x.abs()) { of_real(wx.real().abs(), CReal::abs_congr(same(wx))) }
 
     inst fn max({ y: CReal }, inst wx: Approx(x), inst wy: Approx(y)) → Approx(CReal::max.max(x, y)) {
         let half: Approx((2: CReal)⁻¹) := inv(wx = numeral);

@@ -210,11 +210,14 @@ impl Filter {
     }
 }
 
+/// Shape of a non-block, non-mutual declaration's emitted rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TermsKind { Plain, Opaque, Measured }
+
 /// How to import a root from its checked declarations.
 enum Shape {
-    /// The form is that of the last one. With the flag that is the equation of a
-    /// function with a measure, and the form is also that of the function.
-    Terms(Form, bool),
+    /// The form is that of the main function (and its `_eq` when `Opaque` or `Measured`).
+    Terms(Form, TermsKind),
     Block(BlockForm),
     /// Functions or theorems that call each other, with a form for each row.
     Together(Vec<Form>),
@@ -322,8 +325,8 @@ impl<'a> Unit<'a> {
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
         // What callers see of a header besides the type, as in the name and the
         // default of a parameter.
-        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, h: &s::Header, lends: Option<&Lends>| {
-            let mut facts = vec![tag, public as u8, instance as u8, hidden as u8];
+        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, opaque: bool, h: &s::Header, lends: Option<&Lends>| {
+            let mut facts = vec![tag, public as u8, instance as u8, hidden as u8, opaque as u8];
             // Defaults refer to universes by name, callers supply them by position.
             facts.extend((h.universes.len() as u64).to_le_bytes());
             for u in &h.universes { field(&mut facts, ast[u.kind].as_bytes()); }
@@ -346,9 +349,9 @@ impl<'a> Unit<'a> {
             digest(&facts)
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
-        let form_of = |h: &s::Header, function: bool, lends, instance, private| {
+        let form_of = |h: &s::Header, function: bool, lends, instance, private, opaque| {
             let params = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect();
-            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
+            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, opaque, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
         };
         for &id in &ast.roots {
             let (scope, id) = leaf(&ast, id);
@@ -386,30 +389,31 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
-                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, false));
+                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, TermsKind::Plain));
                     widths.push(1);
                     derives.push(req);
                     continue
                 }
                 Item::Axiom(h, _) => (h, 0),
-                Item::Fn(h, ..) if hidden || modifier == Some("interface") => (h, MODULE_OPAQUE),
+                Item::Fn(h, ..) if modifier == Some("interface") => (h, MODULE_OPAQUE),
                 Item::Fn(h, ..) => (h, 1),
                 Item::Theorem(h, ..) => (h, 2),
                 Item::Mutual(ids) if ast.is_recursion(id) => {
                     let mut members = vec![];
                     for &id in ids {
                         let (decl, modifier) = (&ast[id], Module::modifier(&ast, id));
+                        if ast.is_opaque(id) { return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`")) }
                         let hidden = modifier == Some("priv");
                         let (h, tag, lends) = match &decl.kind.item {
-                            Item::Fn(h, result, _) => (h, if hidden || modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
+                            Item::Fn(h, result, _) => (h, if modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
                             Item::Theorem(h, ..) => (h, 2, None),
                             _ => return Err(refuse(decl.span, "unsupported declaration")),
                         };
-                        let facts = headed(tag, decl.kind.public, false, hidden, h, lends.as_ref());
+                        let facts = headed(tag, decl.kind.public, false, hidden, false, h, lends.as_ref());
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden)));
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden, false)));
                     }
                     let (theorem, count) = (members[0].1 == 2, members.len() as u32);
                     // What they share is hidden if all of them are.
@@ -424,9 +428,11 @@ impl<'a> Unit<'a> {
                     if !theorem {
                         made.extend(members.iter().map(|(name, _, facts, form)| ((format!("{name}_eq"), 2, *facts), Form { lends: None, notation: None, called: None, ..form.clone() })));
                     }
-                    let opaque = |name: &str| members.iter().any(|m| m.1 == MODULE_OPAQUE && name.strip_prefix(&*m.0).is_some_and(|end| end.is_empty() || end == "_eq"))
-                        || tag == MODULE_OPAQUE && name.starts_with(&all);
-                    private.extend(made.iter().map(|m| &m.0.0).filter(|name| opaque(name)).cloned());
+                    let hide = |name: &str| members.iter().any(|m|
+                        (m.3.private && name == m.0)
+                        || ((m.3.private || m.1 == MODULE_OPAQUE) && name.strip_prefix(&*m.0) == Some("_eq"))
+                    ) || (shared.private || tag == MODULE_OPAQUE) && name.starts_with(&all);
+                    private.extend(made.iter().map(|m| &m.0.0).filter(|name| hide(name)).cloned());
                     let (new, all): (Vec<_>, Vec<_>) = made.into_iter().unzip();
                     forms.insert(widths.len(), Shape::Together(all));
                     widths.push(new.len());
@@ -493,24 +499,29 @@ impl<'a> Unit<'a> {
                 // Another declaration before it is no reason for another name.
                 format!("$instance{}", rows.iter().filter(|row| row.0.starts_with("$instance")).count())
             } else { format!("{scope}{}", ast[h.name.kind]) };
+            let opaque = matches!(decl.kind.item, Item::Fn(..)) && ast.is_opaque(id);
+            let measured = ast.has_equation(id);
+            if opaque && measured {
+                return Err(refuse(decl.span, "`opaque fn` cannot have `decreases`"));
+            }
             if hidden { private.insert(name.clone()); }
-            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, h, lends.as_ref());
+            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, opaque, h, lends.as_ref());
             // The loops in a function are declarations of their own.
             let before = rows.len();
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
                 for (i, inner) in Module::loop_names(&ast, *body).into_iter().enumerate() {
                     let row = format!("{name}::{inner}");
-                    if tag == MODULE_OPAQUE { private.insert(row.clone()); }
+                    if hidden || tag == MODULE_OPAQUE { private.insert(row.clone()); }
                     rows.push((row, if i % 2 == 0 { tag } else { 2 }, facts));
                 }
             }
             let loops = rows.len() - before;
-            let measured = ast.has_equation(id);
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
+            let kind = if measured { TermsKind::Measured } else if opaque { TermsKind::Opaque } else { TermsKind::Plain };
+            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden, opaque), kind));
             if measured {
-                if tag == MODULE_OPAQUE {
+                if hidden || tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
                     private.insert(format!("{name}#agrees"));
                     private.insert(format!("{name}_eq"));
@@ -520,6 +531,13 @@ impl<'a> Unit<'a> {
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}#agrees"), 2, facts));
+                rows.push((format!("{name}_eq"), 2, facts));
+            } else if opaque {
+                private.insert(format!("{name}#def"));
+                if hidden { private.insert(format!("{name}_eq")); }
+                widths.push(loops + 3);
+                rows.push((format!("{name}#def"), 2, facts));
+                rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
                 widths.push(loops + 1);
@@ -636,15 +654,17 @@ impl Import<'_> {
 // Before `#nat/0` is installed, + elaborates to structural recursion.
 // Replay sibling prefixes in that same environment, preserving dependency
 // order within each phase.
+pub(crate) fn is_lifted(name: &str) -> bool { name.contains("#proof/") }
+
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
     let mut phase = segment.phase;
     let mut row = 0;
     let mut first = 0;
     let mut start = 0;
-    for (root, width) in unit.widths.iter().enumerate() {
+    for (root, &width) in unit.widths.iter().enumerate() {
         let mut new = phase;
         let before = row;
-        while *width != 0 && segment.declarations()[row].name.starts_with('#') {
+        while width != 0 && segment.declarations()[row].name.starts_with('#') {
             new = new.max(phase_of(&segment.declarations()[row].name));
             row += 1;
         }
@@ -656,7 +676,11 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
             start = before;
             phase = new;
         }
-        row += width;
+        let mut seen = 0;
+        while seen < width {
+            if !is_lifted(&segment.declarations()[row].name) { seen += 1; }
+            row += 1;
+        }
     }
     plan.push(Import::new(unit, segment, first..unit.widths.len(), start..row, phase));
 }
@@ -705,8 +729,10 @@ fn access(open: bool, private: bool) -> Access {
 
 // Aligned with the slots of the import plan.
 fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
-    deps.iter().flat_map(|dep| dep.rows.iter()
-        .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
+    deps.iter().flat_map(|dep| dep.rows.iter().map(|&i| {
+        let name = &dep.segment.declarations()[i].name;
+        dep.segment.private.contains(name) || is_lifted(name)
+    })).collect()
 }
 
 /// The class of an operator, as the module that linked it meant it. `named`
@@ -821,28 +847,62 @@ fn print(rows: &Output) -> Result<Hash> {
 }
 
 fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restarts: usize) -> Result<Compiled> {
-    // Helpers are emitted immediately before the root that requested them.
-    // Record their source boundary and kinds, including roots after blocks.
-    let mut output = Vec::new();
+    // Helpers and lifted proof theorems are emitted before the declaration
+    // that produced them. Record their source boundary and kinds, including
+    // roots after blocks.
+    let total: usize = pass.roots.iter().map(Vec::len).sum();
+    let first = m.len().checked_sub(total).ok_or_else(|| invalid("declaration count"))?;
+    let mut output = Vec::with_capacity(total);
     let mut layout = Vec::new();
     for (rows, &width) in pass.roots.into_iter().zip(&unit.widths) {
         let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
         if extra != 0 {
-            layout.extend(u32::try_from(output.len()).map_err(invalid)?.to_le_bytes());
-            layout.push(u8::try_from(extra).map_err(invalid)?);
-            for row in &rows[..extra] {
-                layout.push(match row {
-                    (Decl::Def { reducible: true, .. }, None) => 1,
-                    (Decl::Def { reducible: false, .. }, None) => 2,
-                    (Decl::Axiom { .. }, Some(Decl::IndBlock(_))) => nominal::IND,
-                    (Decl::Axiom { .. }, None) => nominal::GENERATED,
-                    _ => return Err(invalid("unexpected helper")),
-                });
+            let base = output.len();
+            let lifted: usize = (0..rows.len())
+                .filter(|&i| m.lifted_name((first + base + i) as u32).is_some())
+                .count();
+            let shared = extra.checked_sub(lifted).ok_or_else(|| invalid("declaration count"))?;
+            if shared != 0 {
+                layout.extend(u32::try_from(base).map_err(invalid)?.to_le_bytes());
+                layout.push(u8::try_from(shared).map_err(invalid)?);
+                for row in &rows[..shared] {
+                    layout.push(match row {
+                        (Decl::Def { reducible: true, .. }, None) => 1,
+                        (Decl::Def { reducible: false, .. }, None) => 2,
+                        (Decl::Axiom { .. }, Some(Decl::IndBlock(_))) => nominal::IND,
+                        (Decl::Axiom { .. }, None) => nominal::GENERATED,
+                        _ => return Err(invalid("unexpected helper")),
+                    });
+                }
+            }
+            if lifted != 0 {
+                let mut i = shared;
+                while i < rows.len() {
+                    let Some(name) = m.lifted_name((first + base + i) as u32) else { i += 1; continue };
+                    let run_start = i;
+                    let mut names = vec![name];
+                    i += 1;
+                    while i < rows.len() && let Some(next) = m.lifted_name((first + base + i) as u32) {
+                        names.push(next);
+                        i += 1;
+                    }
+                    for row in &rows[run_start..i] {
+                        if !matches!(row, (Decl::Def { reducible: false, .. }, None)) {
+                            return Err(invalid("unexpected lifted proof"));
+                        }
+                    }
+                    layout.extend(u32::try_from(base + run_start).map_err(invalid)?.to_le_bytes());
+                    layout.push(0);
+                    layout.extend(u16::try_from(names.len()).map_err(invalid)?.to_le_bytes());
+                    for name in names {
+                        layout.extend(u16::try_from(name.len()).map_err(invalid)?.to_le_bytes());
+                        layout.extend(name.as_bytes());
+                    }
+                }
             }
         }
         output.extend(rows);
     }
-    let first = m.len().checked_sub(output.len()).ok_or_else(|| invalid("declaration count"))?;
     let mut learned = BTreeMap::new();
     for i in 0..output.len() {
         let found = m.learned((first + i) as u32).map_err(rejected)?;

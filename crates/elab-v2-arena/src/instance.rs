@@ -361,18 +361,47 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         if self.a.equal_within(self.module, x, y) || self.only_proves(class, &mut vec![], d)? { return Ok(true) }
         let class = self.a.whnf(self.module, class, d)?;
-        let (Global(id, ls), args) = self.a.head_args(class) else { return Ok(false) };
-        if !self.module.families.get(&id).is_some_and(|f| f.class) { return Ok(false) }
-        let mut parts = [x, y];
-        for x in &mut parts { *x = self.a.whnf(self.module, *x, d)?; }
-        let [(f, xs), (g, ys)] = parts.map(|x| self.a.head_args(x));
-        let Global(ctor, _) = f else { return Ok(false) };
-        if self.module.built_by(ctor) != Some(id) || !matches!(g, Global(c, _) if c == ctor) || xs.len() != ys.len() { return Ok(false) }
-        let mut rest = self.a.fields(self.module, ctor, ls, &args)?;
-        for (&x, &y) in xs[args.len()..].iter().zip(&ys[args.len()..]) {
-            let Pi(field, next) = self.a.get(rest) else { return Ok(false) };
-            if !self.differ_in_proofs(field, x, y, d + 1)? { return Ok(false) }
-            rest = self.a.sub(next, x)?;
+        if let Pi(dom, cod) = self.a.get(class) {
+            self.ctx.push((None, dom));
+            let v = self.a.put(Var(0))?;
+            let sx = self.a.shift(x, 1)?;
+            let sy = self.a.shift(y, 1)?;
+            let x1 = self.a.put(App(sx, v))?;
+            let y1 = self.a.put(App(sy, v))?;
+            let ok = self.differ_in_proofs(cod, x1, y1, d + 1);
+            self.ctx.pop();
+            return ok;
+        }
+        // Try structural spine congruence before unfolding so identical heads
+        // (e.g. `List::eq_bit_by(d1, a, b)` vs `List::eq_bit_by(d2, a, b)`)
+        // whose arguments differ only in proof fields match directly.
+        if self.same_head_differ_in_proofs(x, y, d)? { return Ok(true) }
+        let x = self.a.whnf(self.module, x, d)?;
+        let y = self.a.whnf(self.module, y, d)?;
+        if self.a.equal_within(self.module, x, y) { return Ok(true) }
+        self.same_head_differ_in_proofs(x, y, d)
+    }
+
+    fn same_head_differ_in_proofs(&mut self, x: E, y: E, d: usize) -> Result<bool> {
+        let (f, xs) = self.a.head_args(x);
+        let (g, ys) = self.a.head_args(y);
+        let (id, ls, jd, rs) = match (f, g) {
+            (Global(id, ls), Global(jd, rs)) | (Rec(id, ls), Rec(jd, rs)) => (id, ls, jd, rs),
+            _ => return Ok(false),
+        };
+        if id != jd || xs.len() != ys.len() { return Ok(false) }
+        if ls != rs {
+            let hf = self.a.put(f)?;
+            let hg = self.a.put(g)?;
+            if !self.a.equal_within(self.module, hf, hg) { return Ok(false) }
+        }
+        let Ok(raw_ty) = self.module.db.borrow().decl_type(id) else { return Ok(false) };
+        let mut rest = self.a.import(self.module, raw_ty, ls, 0)?;
+        for (&ax, &ay) in xs.iter().zip(&ys) {
+            let ty = self.a.whnf(self.module, rest, d)?;
+            let Pi(dom, next) = self.a.get(ty) else { return Ok(false) };
+            if !self.differ_in_proofs(dom, ax, ay, d + 1)? { return Ok(false) }
+            rest = self.a.sub(next, ax)?;
         }
         Ok(true)
     }
@@ -382,12 +411,13 @@ impl Elab<'_, '_> {
     fn only_proves(&mut self, ty: E, seen: &mut Vec<u32>, d: usize) -> Result<bool> {
         self.a.tick(d)?;
         let orders = self.orders();
-        let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id), d)?;
+        let prop_projs = &self.module.prop_projections;
+        let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id) || prop_projs.contains(&id), d)?;
         let (head, args) = self.a.head_args(ty);
         Ok(match head {
-            Id(..) | SEq(..) | Empty(_) | Unit(_) | Squash(_) => true,
+            Id(..) | SEq(..) | Empty(_) | SEmpty(_) | Unit(_) | Squash(_) => true,
             Pi(_, rest) => self.only_proves(rest, seen, d + 1)?,
-            Global(id, _) if orders.contains(&id) => true,
+            Global(id, _) if orders.contains(&id) || prop_projs.contains(&id) => true,
             Global(id, ls) => {
                 let Some(f) = self.module.families.get(&id) else { return Ok(false) };
                 let ctors: Vec<_> = f.constructors().collect();

@@ -39,13 +39,13 @@ fn float_le_bool(F: Format, a, b: Float(F)) → Bool {
 struct Around(x: CReal, P: Rat → Sort) {
     lo: Rat,
     hi: Rat,
-    lower: CReal::Le(CReal::of_rat(lo), x),
-    upper: CReal::Le(x, CReal::of_rat(hi)),
+    lower: CReal::of_rat(lo) <= x,
+    upper: x <= CReal::of_rat(hi),
     holds: (q: Rat) → lo <= q → q <= hi → P(q),
 }
 
 theorem Around::rat(q: Rat, P: Rat → Sort, h: Around(CReal::of_rat(q), P)): P(q) {
-    h.holds(q, le_of_of_rat_le(h.lo, q, h.lower), le_of_of_rat_le(q, h.hi, h.upper))
+    h.holds(q, CReal::of_rat::le_of_le(h.lower), CReal::of_rat::le_of_le(h.upper))
 }
 
 fn RoundsToReal(F: Format, m: Mode, x: CReal, r: Float(F)) → Sort { Around(x, λ (q: Rat) => RoundsTo(F, m, q, r)) }
@@ -121,12 +121,12 @@ fn faithful_real(F: Format, e: Enclosed, tries: ℕ) → Option<Float(F)> {
 fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
     match h {
         OfNat(n) => round_h(F, m, n, true),
-        NegSucc(n) => float_neg(F, round_h(F, mode_conj(m), n, true)),
+        NegSucc(n) => Float::neg(F, round_h(F, mode_conj(m), n, true)),
     }
 }
 
 fn real_round_cell(F: Format, x: CReal, h: Int, k: ℕ) → Sort {
-    CReal::Le(CReal::of_rat(fgrid(F, h) + Rat::inv_pow2(k)), x) ∧ CReal::Le(x, CReal::of_rat(fgrid(F, h + OfNat(1)) - Rat::inv_pow2(k)))
+    CReal::of_rat(fgrid(F, h) + Rat::inv_pow2(k)) <= x ∧ x <= CReal::of_rat(fgrid(F, h + OfNat(1)) - Rat::inv_pow2(k))
 }
 
 struct OffGrid(F: Format, x: CReal) {
@@ -137,7 +137,7 @@ struct OffGrid(F: Format, x: CReal) {
 
 fn interval_narrow(I: DyadicInterval, k: ℕ) → Sort {
     match I {
-        Bnd(lo, hi) => drat(hi) - drat(lo) < Rat::inv_pow2(k),
+        Bnd(lo, hi) => hi.to_rat() - lo.to_rat() < Rat::inv_pow2(k),
         Whole => Empty,
     }
 }
@@ -263,11 +263,11 @@ theorem Around::of_rat(
     resp: (a, b: Rat) → a ≈ b → P(b) → P(a),
     h: P(q),
 ): Around(CReal::of_rat(q), P) {
-    Around::mk(q, q, cle_refl(CReal::of_rat(q)), cle_refl(CReal::of_rat(q)), λ (a: Rat, l: q <= a, u: a <= q) => resp(a, q, Rat::field.le_antisymm(u, l), h))
+    Around::mk(q, q, CReal::field.le_refl(_), CReal::field.le_refl(_), λ (a: Rat, l: q <= a, u: a <= q) => resp(a, q, Rat::field.le_antisymm(u, l), h))
 }
 
-theorem Around::respects(x, y: CReal, e: RealSame(x, y), P: Rat → Sort, h: Around(x, P)): Around(y, P) {
-    Around::mk(h.lo, h.hi, cle_trans(CReal::of_rat(h.lo), x, y, h.lower, e.left), cle_trans(y, x, CReal::of_rat(h.hi), e.right, h.upper), h.holds)
+theorem Around::respects(x, y: CReal, e: x ≈ y, P: Rat → Sort, h: Around(x, P)): Around(y, P) {
+    Around::mk(h.lo, h.hi, by linarith(h.lower, e), by linarith(e, h.upper), h.holds)
 }
 
 theorem Around::mono(x: CReal, P, Q: Rat → Sort, f: (q: Rat) → P(q) → Q(q), h: Around(x, P)): Around(x, Q) {
@@ -276,7 +276,7 @@ theorem Around::mono(x: CReal, P, Q: Rat → Sort, f: (q: Rat) → P(q) → Q(q)
 
 theorem Around::above(
     x: CReal, P: Rat → Sort, b: Rat,
-    hb: CReal::Le(CReal::of_rat(b), x),
+    hb: CReal::of_rat(b) <= x,
     h: Around(x, P),
 ): Around(x, λ (q: Rat) => b <= q ∧ P(q)) {
     match Rat::le_total(h.lo, b) {
@@ -289,7 +289,7 @@ theorem Around::above(
 
 theorem Around::below(
     x: CReal, P: Rat → Sort, b: Rat,
-    hb: CReal::Le(x, CReal::of_rat(b)),
+    hb: x <= CReal::of_rat(b),
     h: Around(x, P),
 ): Around(x, λ (q: Rat) => q <= b ∧ P(q)) {
     match Rat::le_total(h.hi, b) {
@@ -301,7 +301,7 @@ theorem Around::below(
 }
 
 theorem Around::cross(x: CReal, P, Q: Rat → Sort, h: Around(x, P), g: Around(x, Q)): h.lo <= g.hi {
-    le_of_of_rat_le(h.lo, g.hi, cle_trans(CReal::of_rat(h.lo), x, CReal::of_rat(g.hi), h.lower, g.upper))
+    CReal::of_rat::le_of_le(by linarith(h.lower, g.upper))
 }
 
 theorem Around::ends(x: CReal, P: Rat → Sort, h: Around(x, P)): P(h.lo) ∧ P(h.hi) {
@@ -322,7 +322,7 @@ theorem Around::meet(
 
 theorem rounds_real_respects(
     F: Format, m: Mode, x, y: CReal,
-    e: RealSame(x, y),
+    e: x ≈ y,
     r: Float(F),
     h: RoundsToReal(F, m, x, r),
 ): RoundsToReal(F, m, y, r) {
@@ -333,26 +333,24 @@ theorem rounds_real_respects(
 // endpoint of the second, even if the enclosures overlap.
 theorem rounds_real_mono(
     F: Format, m: Mode, x, y: CReal,
-    xy: CReal::Le(x, y),
-    lt: m = NearestEven → CReal::Lt(x, y),
+    xy: x <= y,
+    lt: m = NearestEven → x < y,
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
 ): float_Le(F, r, s) {
-    let l := CReal::of_rat(a.lo);
-    let u := CReal::of_rat(b.hi);
-    let le := le_of_of_rat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
-    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => Rat::lt_of_not_le(a.lo, b.hi, λ (h: b.hi <= a.lo) => cle_trans(y, u, x, b.upper, cle_trans(u, l, x, of_rat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
+    have le: a.lo <= b.hi := CReal::of_rat::le_of_le(by linarith(a.lower, xy, b.upper));
+    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => Rat::lt_of_not_le(a.lo, b.hi, λ (h: b.hi <= a.lo) => by linarith(b.upper, CReal::of_rat::le(h), a.lower, lt(e))), r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
 }
 
 theorem rounds_real_mono_lt(
     F: Format, m: Mode, x, y: CReal,
-    xy: CReal::Lt(x, y),
+    xy: x < y,
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
 ): float_Le(F, r, s) {
-    rounds_real_mono(F, m, x, y, cle_of_lt(x, y, xy), λ (e: m = NearestEven) => xy, r, s, a, b)
+    rounds_real_mono(F, m, x, y, Order::le_of_lt::<CReal>(xy), λ (e: m = NearestEven) => xy, r, s, a, b)
 }
 
 theorem rounds_real_unique_non_even(
@@ -471,7 +469,7 @@ theorem tie_parity(
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { (c: Finite(F)) → Finite::Lt(F, a, c) → Finite::Lt(F, c, b) → Empty }
 
 theorem tie_nn(F: Format, a: Finite(F), nn: 0 <= fval(F, a)): Finite::half_grid(F, a) = Eft::mag(F, a) {
-    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, fzero(F, false), a, by linarith(fzero_val(F, false), nn)))
+    half_grid_of_nonneg(F, a, half_grid_le_of_le(F, Finite::zero(F, false), a, by linarith(fzero_val(F, false), nn)))
 }
 
 theorem tie_pos_parity(
@@ -511,15 +509,20 @@ theorem tie_pos_impossible(
     tie_pos_parity(F, a, b, p, q, lt, gap).right(ea, eb)
 }
 
-theorem tie_flip_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)): Finite::Lt(F, fneg(F, b), fneg(F, a)) {
-    (by linarith(fval_neg(F, b), fval_neg(F, a), (h: fval(F, a) < fval(F, b))): fval(F, fneg(F, b)) < fval(F, fneg(F, a)))
+theorem tie_flip_lt(F: Format, a, b: Finite(F), h: Finite::Lt(F, a, b)):
+    Finite::Lt(F, Finite::neg(F, b), Finite::neg(F, a))
+{
+    (by linarith(fval_neg(F, b), fval_neg(F, a), (h: fval(F, a) < fval(F, b))): fval(F, Finite::neg(F, b)) < fval(F, Finite::neg(F, a)))
 }
 
-theorem tie_flip_gap(F: Format, a, b: Finite(F), gap: tie_gap(F, a, b)): tie_gap(F, fneg(F, b), fneg(F, a)) {
-    λ (c: Finite(F), l: Finite::Lt(F, fneg(F, b), c), r: Finite::Lt(F, c, fneg(F, a))) => gap(fneg(F, c), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, v, fneg(F, c)), fneg_neg(F, a), tie_flip_lt(F, c, fneg(F, a), r)), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, fneg(F, c), v), fneg_neg(F, b), tie_flip_lt(F, fneg(F, b), c, l)))
+theorem tie_flip_gap(
+    F: Format, a, b: Finite(F),
+    gap: tie_gap(F, a, b),
+): tie_gap(F, Finite::neg(F, b), Finite::neg(F, a)) {
+    λ (c: Finite(F), l: Finite::Lt(F, Finite::neg(F, b), c), r: Finite::Lt(F, c, Finite::neg(F, a))) => gap(Finite::neg(F, c), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, v, Finite::neg(F, c)), fneg_neg(F, a), tie_flip_lt(F, c, Finite::neg(F, a), r)), eq_subst_r(λ (v: Finite(F)) => Finite::Lt(F, Finite::neg(F, c), v), fneg_neg(F, b), tie_flip_lt(F, Finite::neg(F, b), c, l)))
 }
 
-theorem tie_flip_nn(F: Format, a: Finite(F), p: fval(F, a) <= 0): 0 <= fval(F, fneg(F, a)) {
+theorem tie_flip_nn(F: Format, a: Finite(F), p: fval(F, a) <= 0): 0 <= fval(F, Finite::neg(F, a)) {
     by linarith(fval_neg(F, a), p)
 }
 
@@ -564,7 +567,7 @@ theorem nearest_even_no_lt(
         Inl(p) =>
             tie_pos_impossible(F, a, b, faithful_nonneg(F, x, a, p, fa), faithful_nonneg(F, x, b, p, fb), lt, gap, ea, eb),
         Inr(p) =>
-            tie_pos_impossible(F, fneg(F, b), fneg(F, a), tie_flip_nn(F, b, faithful_nonpos(F, x, b, p, fb)), tie_flip_nn(F, a, faithful_nonpos(F, x, a, p, fa)), tie_flip_lt(F, a, b, lt), tie_flip_gap(F, a, b, gap), eb, ea),
+            tie_pos_impossible(F, Finite::neg(F, b), Finite::neg(F, a), tie_flip_nn(F, b, faithful_nonpos(F, x, b, p, fb)), tie_flip_nn(F, a, faithful_nonpos(F, x, a, p, fa)), tie_flip_lt(F, a, b, lt), tie_flip_gap(F, a, b, gap), eb, ea),
     }
 }
 
@@ -653,14 +656,12 @@ theorem rounds_unique(
 
 theorem rounds_real_le(
     F: Format, m: Mode, x, y: CReal,
-    xy: CReal::Le(x, y),
+    xy: x <= y,
     r, s: Float(F),
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, y, s),
 ): float_Le(F, r, s) {
-    let l := CReal::of_rat(a.lo);
-    let u := CReal::of_rat(b.hi);
-    let le := le_of_of_rat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
+    have le: a.lo <= b.hi := CReal::of_rat::le_of_le(by linarith(a.lower, xy, b.upper));
     rounds_le(F, m, a.lo, b.hi, le, r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
 }
 
@@ -709,16 +710,16 @@ theorem Round::search_sound(
 struct RoundedEndpoints(F: Format, pick: Dyadic → Float(F), x: CReal, r: Float(F)) {
     lo: Dyadic,
     hi: Dyadic,
-    lower: CReal::Le(CReal::of_rat(drat(lo)), x),
-    upper: CReal::Le(x, CReal::of_rat(drat(hi))),
+    lower: CReal::of_rat(lo.to_rat()) <= x,
+    upper: x <= CReal::of_rat(hi.to_rat()),
     result: r = pick(lo),
     agree: float_Same(F, r, pick(hi)),
 }
 
 theorem Round::box_agree(
     F: Format, pick: Dyadic → Float(F), x: CReal, a, b: Dyadic,
-    l: CReal::Le(CReal::of_rat(drat(a)), x),
-    u: CReal::Le(x, CReal::of_rat(drat(b))),
+    l: CReal::of_rat(a.to_rat()) <= x,
+    u: x <= CReal::of_rat(b.to_rat()),
     bit: Bool,
 ): float_agree(F, pick(a), pick(b)) = bit → Round::success(F, RoundedEndpoints(F, pick, x), match bit {
     true => Some(pick(a)),
@@ -1022,7 +1023,7 @@ theorem feven_same(F: Format, f, g: Finite(F), h: Finite::Same(F, f, g), e: Fini
     match Rat::le_total(0, fval(F, f)) {
         Inl(p) => feven_nn(F, f, g, p, by linarith(p, (u: fval(F, f) <= fval(F, g))), u, v, e),
         Inr(p) =>
-            feven_nn(F, fneg(F, f), fneg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, by linarith((v: fval(F, g) <= fval(F, f)), p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
+            feven_nn(F, Finite::neg(F, f), Finite::neg(F, g), tie_flip_nn(F, f, p), tie_flip_nn(F, g, by linarith((v: fval(F, g) <= fval(F, f)), p)), round_neg_le(F, g, f, v), round_neg_le(F, f, g, u), e),
     }
 }
 
@@ -1169,14 +1170,14 @@ theorem rounds_segment(F: Format, m: Mode, x, q, y: Rat, l: x <= q, u: q <= y, r
 
 theorem rounded_endpoints(
     F: Format, m: Mode, x: CReal, a, b: Dyadic, r: Float(F), pick: Dyadic → Float(F),
-    l: CReal::Le(CReal::of_rat(drat(a)), x),
-    u: CReal::Le(x, CReal::of_rat(drat(b))),
+    l: CReal::of_rat(a.to_rat()) <= x,
+    u: x <= CReal::of_rat(b.to_rat()),
     result: r = pick(a),
     agree: float_Same(F, r, pick(b)),
-    ok: (d: Dyadic) → RoundsTo(F, m, drat(d), pick(d)),
+    ok: (d: Dyadic) → RoundsTo(F, m, d.to_rat(), pick(d)),
 ): RoundsToReal(F, m, x, r) {
-    let v := drat(a);
-    let w := drat(b);
+    let v := a.to_rat();
+    let w := b.to_rat();
     let h := eq_subst_r(RoundsTo(F, m, v), result.symm, ok(a));
     Around::mk(v, w, l, u, λ (q: Rat, lo: v <= q, hi: q <= w) => rounds_segment(F, m, v, q, w, lo, hi, r, pick(b), agree, h, ok(b)))
 }
@@ -1435,7 +1436,7 @@ theorem last_exceeds(F: Format, x: Rat, h: fval(F, max_finite(F)) < x): Exceeds(
 }
 
 theorem last_positive(F: Format, x: Rat, h: Exceeds(F, x)): 0 < x {
-    by linarith(fzero_val(F, false), h(fzero(F, false)))
+    by linarith(fzero_val(F, false), h(Finite::zero(F, false)))
 }
 
 theorem last_below(F: Format, x: Rat, h: Exceeds(F, x)): Round::Below(F, x, max_finite(F)) {
@@ -2035,7 +2036,7 @@ theorem Round::signed_evidence(
 
 theorem rounded_box_valid(
     F: Format, m: Mode, x: CReal, r: Float(F), pick: Dyadic → Float(F),
-    ok: (d: Dyadic) → RoundsTo(F, m, drat(d), pick(d)),
+    ok: (d: Dyadic) → RoundsTo(F, m, d.to_rat(), pick(d)),
     w: RoundedEndpoints(F, pick, x, r),
 ): RoundsToReal(F, m, x, r) {
     rounded_endpoints(F, m, x, w.lo, w.hi, r, pick, w.lower, w.upper, w.result, w.agree, ok)

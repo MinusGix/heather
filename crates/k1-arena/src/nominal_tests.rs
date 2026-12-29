@@ -1235,3 +1235,90 @@ fn matching_forgets_what_an_attempt_refused() {
     // The same through a definition, which is unfolded after the attempt.
     assert_eq!(ask(1), waits);
 }
+
+#[test]
+fn projection_redex_congruence_does_not_unfold_field_def() {
+    let mut db = Arena::default();
+    let struct_of = |fields: Vec<Expr>| Decl::IndBlock(IndBlock {
+        eta: true,
+        univ_params: 0,
+        params: vec![],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: L::zero(),
+            ctors: vec![CtorDecl {
+                fields: fields.into_iter().map(FieldDecl::Plain).collect(),
+                result_indices: vec![],
+            }],
+        }],
+    });
+    // Box { val: Nat, tag: Nat } -> 0: Box, 1: mk, 2: val, 3: tag, 4: rec
+    let box_id = insert(&mut db, &struct_of(vec![nat(), nat()]), GAS).unwrap().start;
+    let box_ty = || con(box_id);
+    let box_mk = |a: Expr, b: Expr| con(box_id + 1).apps([a, b]);
+    let box_val = |x: Expr| con(box_id + 2).app(x);
+    let op_ty = || pi(box_ty(), box_ty());
+    // Ops { f: Box -> Box, g: Box -> Box } -> ops_id..+5
+    let ops_id = insert(&mut db, &struct_of(vec![op_ty(), op_ty()]), GAS).unwrap().start;
+    // Super { ops: Ops } -> super_id..+4
+    let super_id = insert(&mut db, &struct_of(vec![con(ops_id)]), GAS).unwrap().start;
+
+    // Expensive function: unfolding it blows past small fuel.
+    let exp_nat = ElimNat(
+        lam(nat(), nat()),
+        box_val(var(0)),
+        lam(nat(), lam(nat(), ElimNat(lam(nat(), nat()), var(0), lam(nat(), lam(nat(), Succ(var(0)).expr())), var(0)).expr())),
+        lit(25),
+    ).expr();
+    let heavy_body = lam(box_ty(), box_mk(exp_nat, zero()));
+    let heavy_id = insert(&mut db, &Decl::Def { univ_params: 0, ty: op_ty(), body: heavy_body, reducible: true }, GAS).unwrap().start;
+    let light_a = insert(&mut db, &Decl::Def { univ_params: 0, ty: op_ty(), body: lam(box_ty(), box_mk(zero(), zero())), reducible: true }, GAS).unwrap().start;
+    let light_b = insert(&mut db, &Decl::Def { univ_params: 0, ty: op_ty(), body: lam(box_ty(), box_mk(lit(1), zero())), reducible: true }, GAS).unwrap().start;
+
+    let inst_ops = insert(&mut db, &Decl::Def {
+        univ_params: 0,
+        ty: con(ops_id),
+        body: con(ops_id + 1).apps([con(heavy_id), con(light_b)]),
+        reducible: true,
+    }, GAS).unwrap().start;
+    let inst_super = insert(&mut db, &Decl::Def {
+        univ_params: 0,
+        ty: con(super_id),
+        body: con(super_id + 1).app(con(inst_ops)),
+        reducible: true,
+    }, GAS).unwrap().start;
+    let inst_light = insert(&mut db, &Decl::Def {
+        univ_params: 0,
+        ty: con(ops_id),
+        body: con(ops_id + 1).apps([con(light_a), con(light_b)]),
+        reducible: true,
+    }, GAS).unwrap().start;
+
+    // Different superclass projection chains over `Box` (eta struct) meet at `heavy`
+    // without unfolding `heavy` or opening `Box`.
+    let proj_super = |x: Expr| con(ops_id + 2).apps([con(super_id + 2).app(con(inst_super)), x]);
+    let proj_ops = |x: Expr| con(ops_id + 2).apps([con(inst_ops), x]);
+    let mut fuel = k1::Fuel::new(10_000);
+    assert_eq!(
+        db.agree(0, &[box_ty()], &proj_super(proj_ops(var(0))), &con(heavy_id).app(con(heavy_id).app(var(0))), &mut fuel),
+        Ok(true),
+    );
+    // Negative controls: different fields and different arguments must not match.
+    let mut fuel = k1::Fuel::new(100_000);
+    assert_eq!(
+        db.agree(0, &[box_ty()], &con(ops_id + 2).apps([con(inst_light), var(0)]), &con(ops_id + 3).apps([con(inst_light), var(0)]), &mut fuel),
+        Ok(false),
+    );
+    assert_eq!(
+        db.agree(0, &[], &con(ops_id + 2).apps([con(inst_light), box_mk(zero(), zero())]), &con(ops_id + 3).apps([con(inst_light), box_mk(zero(), zero())]), &mut fuel),
+        Ok(false),
+    );
+    // Matching a projection on a hole against a projection on a constructor must
+    // step the constructor projection instead of over-constraining the whole struct.
+    let a = box_val(var(0));
+    let b = box_val(box_mk(lit(3), lit(4)));
+    let pairs = db.matching(0, &[box_ty()], &[0], (&a, &b), &mut k1::Fuel::new(GAS)).unwrap().unwrap();
+    let pairs: Vec<_> = pairs.into_iter().map(|p| (p.left, p.right)).collect();
+    assert_eq!(pairs, vec![(a, b)]);
+}
+

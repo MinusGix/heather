@@ -7,7 +7,7 @@ const IMPORTS: &str = "import std::algebra;\n\
     import std::data::bitvec;\n\
     import std::float::dyadic;\n\
     import std::num;\n\
-    import std::num::creal::field;\n\
+    import std::num::creal;\n\
     import std::num::natural;\n\
     import std::num::rat;\n\
     import std::number::modular;\n\

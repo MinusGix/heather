@@ -434,7 +434,7 @@ impl Elab<'_, '_> {
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
         if self.is_own(p) { return None }
         let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
-        if matches!(self.module.definitions.get(id as usize), Some(Some(_))) {
+        if matches!(self.module.definitions.get(id as usize), Some(Some(_))) || self.module.equations.contains_key(&id) {
             if self.module.record_info {
                 self.note_path_global(p, id);
             }

@@ -65,7 +65,7 @@ impl Ast<'_> {
         use Surface::*;
         let (span, why) = match *note {
             // The elaborator and the module loader look these up.
-            Class(..) | Extends(..) | Instance(_) | Prop(_) | Decreases(..) | LoopMeasure(..) | CompoundAssign(..)
+            Class(..) | Extends(..) | Instance(_) | Prop(_) | PropField(_) | OpaqueFn(_) | Decreases(..) | LoopMeasure(..) | CompoundAssign(..)
             | Generate(_) | GeneratorCall(_) | Index(_) | Range(..) | Arguments(..) | Over(..) | Each(..) | NotIn(_) | Brackets(_) | Sign(_) => return None,
             // `splice_sections` writes these out.
             Section(..) => return None,

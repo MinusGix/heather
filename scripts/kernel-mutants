@@ -56,7 +56,15 @@ CHOSEN = [(SAME, *c) for c in [
     ("`same` skips the universes of a constant", REST, unless("(Const(i, _), Const(j, _)) if i == j")),
     ("`same` says yes at its limit", "Ok(todo.is_empty())", "Ok(true)"),
     ("`same` trusts the hash", "let mut todo = vec![(a.clone(), b.clone())];", "if true { return Ok(true); } let mut todo = vec![(a.clone(), b.clone())];"),
+    # `same_calls`: projection- and recursor-aware head congruence before unfolding.
+    ("`same_calls` skips universe levels", "&& id == jd && ls == rs && xs.len() == ys.len()", "&& id == jd && xs.len() == ys.len()"),
+    ("`same_calls` skips head identity", "&& id == jd && ls == rs && xs.len() == ys.len()", "&& ls == rs && xs.len() == ys.len()"),
+    ("`same_calls` takes wrong projection field", "let Some(val) = made.get(params + field) else { return Ok(None) };", "let Some(val) = made.get(params) else { return Ok(None) };"),
+    ("`same_calls` says yes on trial exhaustion", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(false),", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(true),"),
 ]] + [(f"crates/k1-arena/src/{file}.rs", *c) for file, *c in [
+    # Projection-aware `unlike` / `project`.
+    ("calls", "`unlike` skips universe levels", "&& p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "&& p.id == q.id && p.args.len() == q.args.len()"),
+    ("calls", "`project` takes wrong projection field", "let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;", "let mut u = *made.get(params).ok_or(Error::InvalidBlock)?;"),
     # From where on the type of an open term is remembered.
     ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
     ("judge", "a type is remembered from one variable too far in", KEY, "self.vm.env_from(n.innermost().saturating_sub(1))?"),

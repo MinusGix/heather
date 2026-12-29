@@ -48,7 +48,7 @@ fn dy_exact(s: Bool, m: ℕ, q: Int, base, mant: ℕ, exp: Int) → Bool {
 
 fn exact_scaled(F: Format, r: Float(F), base, mant: ℕ, exp: Int) → Bool {
     match r {
-        FFin(f) => dy_exact(f.neg, f.mag, fq(F, f), base, mant, exp),
+        FFin(f) => dy_exact(f.sign, f.mag, fq(F, f), base, mant, exp),
         Inf(_, _) => false,
         NaN(_) => false,
     }
@@ -89,9 +89,9 @@ theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c
 }
 
 theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):
-    Reflects(drat(Dyadic::mk(Int::of_sign(s, m), q)) ≈ scaled(base, bp, mant, exp), dy_exact(s, m, q, base, mant, exp))
+    Reflects(Dyadic::mk(Int::of_sign(s, m), q).to_rat() ≈ scaled(base, bp, mant, exp), dy_exact(s, m, q, base, mant, exp))
 {
-    literal_reflect(Int::of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), Rat::cross(drat(Dyadic::mk(Int::of_sign(s, m), q)), scaled(base, bp, mant, exp)), Rat::cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(Int::of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive))
+    literal_reflect(Int::of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), Rat::cross(Dyadic::mk(Int::of_sign(s, m), q).to_rat(), scaled(base, bp, mant, exp)), Rat::cross(scaled(base, bp, mant, exp), Dyadic::mk(Int::of_sign(s, m), q).to_rat()), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive))
 }
 
 theorem literal_false(): Reflects(Empty, false) {
@@ -102,7 +102,7 @@ theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, 
     Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp))
 {
     match r {
-        FFin(f) => dy_exact_reflects(f.neg, f.mag, fq(F, f), base, bp, mant, exp),
+        FFin(f) => dy_exact_reflects(f.sign, f.mag, fq(F, f), base, bp, mant, exp),
         Inf(_, _) => literal_false,
         NaN(_) => literal_false,
     }

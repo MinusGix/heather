@@ -6,12 +6,12 @@ std::cost::growth::starts_for_100
 std::cost::kruskal::towns_cost
 std::cost::lower_bound::eleven
 std::cost::lower_bound::lower_bound::loop
+std::cost::lower_bound::lower_bound::loop#proof/0
 std::cost::lower_bound::lower_bound::loop_eq
 std::cost::lower_bound::lower_bound_finds
 std::cost::lower_bound::lower_bound_rounds
 std::cost::merge_sort::by_age
 std::cost::merge_sort::merge_sort#agrees
-std::cost::merge_sort::merge_sort_eq
 std::cost::merge_sort::ten_cards
 std::cost::methods::lower_bound_is_halves
 # std::cost::processor: examples that count cycles in unary, up to some thousand (issues/small-kernel-repeats-shared-terms.md)

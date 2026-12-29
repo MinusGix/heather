@@ -128,11 +128,22 @@ pub(crate) struct Family {
     pub(crate) hidden: Vec<(usize, Vec<bool>)>,
     /// What the arguments of a field are called, `""` for those without a name.
     pub(crate) called: Vec<(usize, Vec<Argument>)>,
+    /// Field indices (offset by parents) marked `prop`.
+    pub(crate) prop_fields: Vec<usize>,
 }
 
 impl Family {
     /// Whether a constructor of this type takes a value of it, or of one declared with it.
     pub(crate) fn recursive(&self) -> bool { self.members > 1 || self.ctors.iter().any(|c| !c.children.is_empty()) }
+}
+
+/// The fields marked `prop`, when `parents` come before them.
+pub(crate) fn prop_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<usize> {
+    ast.syntax.iter().filter_map(|note| {
+        let s::Surface::PropField(name) = note else { return None };
+        let i = fields.iter().position(|f| f.kind.name.span == name.span)?;
+        Some(parents + i)
+    }).collect()
 }
 
 /// The fields that hide arguments, when `parents` come before them.
@@ -406,6 +417,7 @@ pub(crate) struct Member {
     pub operators: Vec<(String, usize)>,
     pub hidden: Vec<(usize, Vec<bool>)>,
     pub called: Vec<(usize, Vec<Argument>)>,
+    pub prop_fields: Vec<usize>,
 }
 
 pub(crate) fn is_class(ast: &s::Ast<'_>, h: &s::Header) -> bool {
@@ -556,7 +568,7 @@ impl Module {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
                 let first = range.start;
-                self.register_coind(range, block, Member { name, class, prop: false, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![] });
+                self.register_coind(range, block, Member { name, class, prop: false, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![] });
                 if self.record_info {
                     for (span, member) in all_rec_refs {
                         self.push_global_info(span, first + u32::from(member));
@@ -578,7 +590,8 @@ impl Module {
             let ctors = shapes.into_iter().map(|shape| (self.published(&name, &shape), shape)).collect();
             let hidden = if let Item::Struct(_, _, fs) = item { hidden_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
             let called = if let Item::Struct(_, _, fs) = item { called_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
-            metadata.push(Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called });
+            let prop_fields = if let Item::Struct(_, _, fs) = item { prop_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
+            metadata.push(Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called, prop_fields });
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -612,7 +625,7 @@ impl Module {
             self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
         }
         self.families.insert(range.start, Family {
-            class: false, prop: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], called: vec![], indices: block.indices.len(),
+            class: false, prop: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![], indices: block.indices.len(),
             co: true, first: range.start, members: 1, first_ctor: range.start + 1,
         });
     }
@@ -632,7 +645,7 @@ impl Module {
         for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + size;
         for (i, member) in members.into_iter().enumerate() {
-            let Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called } = member;
+            let Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called, prop_fields } = member;
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
@@ -669,6 +682,9 @@ impl Module {
                 for proj in id + 2..range.end {
                     self.observations.insert(proj, (id, false));
                 }
+                for &field in &prop_fields {
+                    self.prop_projections.insert(id + 2 + field as u32);
+                }
             } else {
                 self.recursors.insert(rec, id);
             }
@@ -676,7 +692,7 @@ impl Module {
             self.families.insert(id, Family {
                 class, prop, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, projections, indices: block.members[i].indices.len(),
                 ctors: ctors.into_iter().map(|c| c.1).collect(),
-                operators, hidden, called, co: false, first: range.start, members: size, first_ctor,
+                operators, hidden, called, prop_fields, co: false, first: range.start, members: size, first_ctor,
             });
             if operates { self.operator_classes.push(id); }
         }

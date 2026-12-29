@@ -47,6 +47,8 @@ pub struct Module {
     /// so only the kernel computes it.
     pub(crate) along_measures: Option<u32>,
     pub(crate) observations: HashMap<u32, (u32, bool)>,
+    /// Record projections marked `prop` (relation fields whose applied values are propositions).
+    pub(crate) prop_projections: heather_k1::hash::HashSet<u32>,
     pub(crate) instances: Trie,
     pub(crate) delta: RegistryDelta,
     pub(crate) reads: std::cell::RefCell<RegistryReads>,
@@ -61,6 +63,12 @@ pub struct Module {
     pub(crate) unknown: heather_k1::hash::HashSet<u32>,
     /// What is declared as `priv`. See [Module::knows].
     pub(crate) private: heather_k1::hash::HashSet<u32>,
+    /// Mirror of `db` where local `interface fn`s are sealed as `Axiom`s, so
+    /// exported signatures and transparent definitions cannot depend on their bodies.
+    pub(crate) sealed_db: Option<std::cell::RefCell<k1_arena::Arena>>,
+    pub(crate) sealed_late: std::cell::Cell<usize>,
+    pub(crate) interface_defs: Vec<(u32, k1_arena::ExprId)>,
+    pub(crate) sealed_mode: std::cell::Cell<bool>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     pub(crate) explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
@@ -154,6 +162,7 @@ impl Module {
             recursors: HashMap::default(),
             along_measures: None,
             observations: HashMap::default(),
+            prop_projections: Default::default(),
             instances: Trie::default(),
             derivations: Default::default(),
             generating: None,
@@ -166,6 +175,10 @@ impl Module {
             notations: vec![],
             unknown: Default::default(),
             private: Default::default(),
+            sealed_db: None,
+            sealed_late: std::cell::Cell::new(0),
+            interface_defs: vec![],
+            sealed_mode: std::cell::Cell::new(false),
             explaining: false,
             format_on_demand: false,
             told_less: Default::default(),
@@ -480,6 +493,20 @@ impl Module {
                 Err(e) => { self.scope.truncate(start); return Err(e) }
             };
             let first = self.count as u32;
+            let has_interface = Self::has_interface_fn(ast, root);
+            if has_interface && self.sealed_db.is_none() {
+                self.sealed_db = Some(self.db.borrow().copy().into());
+                self.sealed_late.set(self.late.len());
+            }
+            let seal_body = !self.interface_defs.is_empty()
+                && !matches!(ast[root].kind.item, Item::Theorem(..))
+                && !has_interface;
+            if seal_body {
+                for &(id, _) in &self.interface_defs {
+                    if let Some(slot) = self.definitions.get_mut(id as usize) { *slot = None; }
+                }
+                self.sealed_mode.set(true);
+            }
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
@@ -487,9 +514,18 @@ impl Module {
             if watched { k1_arena::tally::start() }
             let result = self.elaborate(ast, root, &mut emit, scratch);
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
+            if seal_body {
+                for &(id, body) in &self.interface_defs {
+                    if let Some(slot) = self.definitions.get_mut(id as usize) { *slot = Some(body); }
+                }
+                self.sealed_mode.set(false);
+            }
             timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
-            let result = result.and_then(|()| self.mark_spec(ast, root));
+            let result = result
+                .and_then(|()| self.mark_spec(ast, root))
+                .and_then(|()| self.check_sealed(ast, root, first))
+                .and_then(|()| self.check_private_in_public(ast, root, first));
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
@@ -646,8 +682,12 @@ impl Module {
             accept(block);
             return Ok(());
         }
+        let opaque = matches!(item, Item::Fn(..)) && ast.is_opaque(root);
         // An axiom with a measure is a theorem whose proof was left out.
         if !matches!(item, Item::Axiom(..)) && let Some(measure) = decreases::measure_for(ast, root) {
+            if opaque {
+                return Err(Box::<Error>::from("`opaque fn` cannot have `decreases`").at(ast[measure].span));
+            }
             return match item {
                 Item::Fn(h, t, b) | Item::Theorem(h, t, b) => {
                     self.decreases_fn(ast, root, h, *t, *b, measure, accept, scratch)
@@ -665,7 +705,13 @@ impl Module {
         let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
             else if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
+        if self.written.get_mut().is_none() {
+            self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+            if opaque {
+                self.fresh(&format!("{name}#def")).map_err(|e| e.at(h.name.span))?;
+                self.fresh(&format!("{name}_eq")).map_err(|e| e.at(h.name.span))?;
+            }
+        }
         arena.levels.bind(ast, &[h])?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
@@ -772,40 +818,125 @@ impl Module {
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
+        let lift_enabled = matches!(item, Item::Fn(..))
+            && !opaque
+            && !(!self.interface_defs.is_empty() && Self::has_interface_fn(ast, root));
         let inputs = (|| {
-            let loops = self.export_loops(&named, arena, memo, univ_params)?;
+            let mut before: Vec<Decl> = Vec::new();
+            let mut lifted_meta: Vec<(u32, String)> = Vec::new();
+            let mut loop_meta: Vec<(u32, usize)> = Vec::new();
+            let first = self.tactics.as_ref().filter(|s| !s.pending.is_empty()).map_or(self.count, |s| s.env.len()) as u32;
+            let mut lifter = if lift_enabled {
+                Some(lift::Lifter::new(self.db.get_mut(), first, univ_params)?)
+            } else {
+                None
+            };
+            if let Some(lifter) = &mut lifter {
+                let levels = (0..univ_params)
+                    .map(|i| self.db.get_mut().intern_level(&k::LevelExpr::param(i)))
+                    .collect::<k::Result<Vec<_>>>()
+                    .map_err(|_| "level")?;
+                for (idx, loops::Named { name: loop_name, found, .. }) in named.iter().enumerate() {
+                    let (l_ty, l_term) = (arena.export(self, found.ty, memo, 0)?, arena.export(self, found.term, memo, 0)?);
+                    lifter.set_next_id(first + before.len() as u32);
+                    let outer_uses = found.uses.len() + found.calls.len();
+                    let (l_term, loop_lifted) = lifter.lift_loop_def(self, loop_name, l_term, outer_uses, found.packed)?;
+                    for (lname, ldecl) in loop_lifted {
+                        let lid = first + before.len() as u32;
+                        lifted_meta.push((lid, lname));
+                        before.push(ldecl);
+                    }
+                    let loop_id = first + before.len() as u32;
+                    lifter.note_type(loop_id, l_ty);
+                    loop_meta.push((loop_id, idx));
+                    memo[found.term.index()] = Some(self.db.get_mut().constant(loop_id, &levels).map_err(|_| "arena overflow")?);
+                    let (eq_proof, eq_ty) = (arena.export(self, found.equation.0, memo, 0)?, arena.export(self, found.equation.1, memo, 0)?);
+                    let (eq_ty, eq_proof) = lifter.reuse_loop_eq(self, eq_ty, eq_proof)?;
+                    lifter.note_type(loop_id + 1, eq_ty);
+                    before.extend([Decl::Def(l_ty, l_term), Decl::Theorem(eq_ty, eq_proof)]);
+                }
+            } else {
+                let loops = self.export_loops(&named, arena, memo, univ_params)?;
+                for idx in 0..named.len() {
+                    loop_meta.push((first + 2 * idx as u32, idx));
+                }
+                before = loops;
+            }
             let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
-            let mut ty = export(ty)?;
-            let mut body = body.map(export).transpose()?;
+            let raw_ty = export(ty)?;
+            let raw_body = body.map(export).transpose()?;
+            let mut ty = raw_ty;
+            let mut body = raw_body;
+            let mut doms = Vec::with_capacity(ctx.len());
             // Export each domain independently of the depth of the telescope.
             for &(_, dom) in ctx.iter().rev() {
                 let dom = arena.zonk(dom)?;
                 let dom = arena.export(self, dom, memo, 0)?;
+                doms.push(dom);
                 ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
                 if let Some(x) = body {
                     body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
             }
-            Ok((ty, body, defaults, loops))
+            doms.reverse();
+            if let (Some(lifter), Some(b)) = (&mut lifter, body) {
+                lifter.set_next_id(first + before.len() as u32);
+                let (b_lifted, body_lifted) = lifter.lift_fn_body(self, &name, b, doms.len())?;
+                for (lname, ldecl) in body_lifted {
+                    let lid = first + before.len() as u32;
+                    lifted_meta.push((lid, lname));
+                    before.push(ldecl);
+                }
+                body = Some(b_lifted);
+            }
+            let opaque_def = if opaque {
+                let rb = raw_body.expect("opaque fn body");
+                let b = body.expect("opaque fn body");
+                let k = doms.len();
+                let db = self.db.get_mut();
+                let mut lhs_open = db.var(k as u32)?;
+                for j in 0..k {
+                    let v = db.var((k - 1 - j) as u32)?;
+                    lhs_open = db.make(k1_arena::Tag::App, &[lhs_open, v])?;
+                }
+                let mut eq_ty_open = db.make(k1_arena::Tag::Id, &[raw_ty, lhs_open, rb])?;
+                let mut refl_proof = db.make(k1_arena::Tag::Refl, &[raw_ty, rb])?;
+                for &dom in doms.iter().rev() {
+                    eq_ty_open = db.make(k1_arena::Tag::Pi, &[dom, eq_ty_open])?;
+                    refl_proof = db.make(k1_arena::Tag::Lam, &[dom, refl_proof])?;
+                }
+                let sigma_ty = db.make(k1_arena::Tag::Sigma, &[ty, eq_ty_open])?;
+                let pair_body = db.make(k1_arena::Tag::Pair, &[sigma_ty, b, refl_proof])?;
+                Some((Decl::Theorem(sigma_ty, pair_body), raw_ty, rb, doms))
+            } else {
+                None
+            };
+            Ok((ty, body, defaults, before, lifted_meta, loop_meta, opaque_def))
         })();
-        let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
-            Ok(pair) => pair,
+        let (ty, body, defaults, before, lifted_meta, loop_meta, opaque_def) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+            Ok(tuple) => tuple,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
                 return Err(e);
             }
         };
-        let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-            Some(b) => Decl::Theorem(ty, b),
-            None => Decl::Axiom(ty),
+        let (decl, opaque_parts) = match opaque_def {
+            Some((def_decl, raw_ty, raw_body, doms)) => (def_decl, Some((raw_ty, raw_body, doms))),
+            None => (
+                match body {
+                    Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+                    Some(b) => Decl::Theorem(ty, b),
+                    None => Decl::Axiom(ty),
+                },
+                None,
+            ),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
         let checking = trace::phase_of(trace::KERNEL, "declarations");
-        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+        let id = if !before.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &before, &checked, arena.fuel, accept)
                 .map(|range| range.start)
                 .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
         } else {
@@ -821,11 +952,66 @@ impl Module {
                 } else { REJECTED };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
+        if let Some((raw_ty, raw_body, doms)) = opaque_parts {
+            let (f_decl, eq_decl) = (|| -> k::Result<(Decl, Decl)> {
+                let db = self.db.get_mut();
+                let levels: Vec<_> = (0..univ_params).map(|i| db.intern_level(&k::LevelExpr::param(i))).collect::<k::Result<_>>()?;
+                let def_ref = db.constant(id, &levels)?;
+                let fst = db.make(k1_arena::Tag::Fst, &[def_ref])?;
+                let f_decl = Decl::Def(ty, fst);
+                let f_id = db.add(univ_params, f_decl, GAS)?;
+                let f_ref = db.constant(f_id, &levels)?;
+                let k = doms.len();
+                let mut lhs = f_ref;
+                for j in 0..k {
+                    let v = db.var((k - 1 - j) as u32)?;
+                    lhs = db.make(k1_arena::Tag::App, &[lhs, v])?;
+                }
+                let mut eq_ty = db.make(k1_arena::Tag::Id, &[raw_ty, lhs, raw_body])?;
+                for &dom in doms.iter().rev() {
+                    eq_ty = db.make(k1_arena::Tag::Pi, &[dom, eq_ty])?;
+                }
+                let snd = db.make(k1_arena::Tag::Snd, &[def_ref])?;
+                let eq_decl = Decl::Theorem(eq_ty, snd);
+                let eq_id = db.add(univ_params, eq_decl, GAS)?;
+                debug_assert_eq!(f_id, id + 1);
+                debug_assert_eq!(eq_id, id + 2);
+                Ok((f_decl, eq_decl))
+            })().map_err(|e| Error::kernel(e, REJECTED).at(ast[t].span))?;
+            let (def_id, f_id, eq_id) = (id, id + 1, id + 2);
+            if univ_params != 0 { self.record_params(def_id..eq_id + 1, univ_params); }
+            self.count = eq_id as usize + 1;
+            self.register_loops(def_id, univ_params, named);
+            let modes = decreases::modes(ast, h);
+            self.register(&format!("{name}#def"), def_id, vec![]);
+            self.private.insert(def_id);
+            self.register(&name, f_id, modes.clone());
+            self.declare_notation(ast, h, f_id)?;
+            if !defaults.is_empty() { self.defaults.insert(f_id, defaults); }
+            if let Some(lends) = lends { self.lends.insert(f_id, lends); }
+            self.called.insert(f_id, Called::of(ast, h));
+            self.register(&format!("{name}_eq"), eq_id, modes);
+            self.equations.insert(f_id, eq_id);
+            accept(checked);
+            accept(Checked::Term(CheckedTerm { decl: f_decl, univ_params }));
+            accept(Checked::Term(CheckedTerm { decl: eq_decl, univ_params }));
+            return Ok(());
+        }
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
         self.count = id as usize + 1;
-        self.register_loops(id, univ_params, named);
+        for (lid, lname) in lifted_meta {
+            if univ_params != 0 { self.arities.insert(lid, univ_params); }
+            self.register(&lname, lid, vec![]);
+            self.private.insert(lid);
+        }
+        for ((loop_id, _), loops::Named { name, modes: [modes, eq], .. }) in loop_meta.into_iter().zip(named) {
+            self.record_params(loop_id..loop_id + 2, univ_params);
+            self.register(&format!("{name}_eq"), loop_id + 1, eq);
+            self.register(&name, loop_id, modes);
+            self.loops.extend([loop_id, loop_id + 1]);
+        }
         if matches!(item, Item::Theorem(..)) {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
@@ -857,6 +1043,292 @@ impl Module {
         self.delta.instances.push(registry::InstanceRow {
             class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
         });
+    }
+
+    fn has_interface_fn(ast: &s::Ast<'_>, root: s::DeclId) -> bool {
+        match &ast[root].kind.item {
+            Item::Fn(..) => Self::modifier(ast, root) == Some("interface"),
+            Item::Mutual(ids) if ast.is_recursion(root) => {
+                ids.iter().any(|&id| matches!(ast[id].kind.item, Item::Fn(..)) && Self::modifier(ast, id) == Some("interface"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Mirror late-hydrated imported slots into `sealed_db`.
+    pub(crate) fn sync_sealed(&self) -> k::Result<()> {
+        let Some(sealed) = &self.sealed_db else { return Ok(()) };
+        let mut db = sealed.borrow_mut();
+        let done = self.sealed_late.get();
+        for &id in &self.late[done..] {
+            if db.is_vacant(id) {
+                db.open(id)?;
+                let res = self.mirror(&mut db, id);
+                let close = db.close();
+                res?;
+                close?;
+            }
+        }
+        self.sealed_late.set(self.late.len());
+        Ok(())
+    }
+
+    /// Verify that exported signatures, nominal blocks, and non-`interface`
+    /// definitions in `first..self.count` still typecheck with all local
+    /// `interface fn`s sealed as opaque `Axiom`s.
+    fn check_sealed(&mut self, ast: &s::Ast<'_>, root: s::DeclId, first: u32) -> Result<()> {
+        if self.sealed_db.is_none() || first >= self.count as u32 { return Ok(()) }
+        self.sync_sealed().map_err(|e| Error::kernel(e, "sealed sync"))?;
+        let mut interface_slots = heather_k1::hash::HashSet::default();
+        match &ast[root].kind.item {
+            Item::Fn(h, ..) if Self::modifier(ast, root) == Some("interface") => {
+                let main = self.names.peek(&self.qualified(ast[h.name.kind]));
+                for slot in first..self.count as u32 {
+                    if self.loops.contains(&slot)
+                        || self.lifted_name(slot).is_some()
+                        || Some(slot) == main
+                        || (ast.has_equation(root) && Some(slot + 1) == main)
+                    {
+                        interface_slots.insert(slot);
+                    }
+                }
+            }
+            Item::Mutual(ids) if ast.is_recursion(root) => {
+                let mut all_interface = true;
+                let mut earliest = None;
+                for &id in ids {
+                    let Item::Fn(h, ..) = &ast[id].kind.item else { all_interface = false; continue };
+                    let mut qual = self.scope.clone();
+                    for n in Self::qualifier(ast, id) { qual.push_str(ast[n.kind]); qual.push_str("::"); }
+                    qual.push_str(ast[h.name.kind]);
+                    if let Some(slot) = self.names.peek(&qual) {
+                        earliest = Some(earliest.map_or(slot, |e: u32| e.min(slot)));
+                        if Self::modifier(ast, id) == Some("interface") { interface_slots.insert(slot); }
+                        else { all_interface = false; }
+                    }
+                }
+                if all_interface && let Some(start) = earliest {
+                    for slot in first..start {
+                        if self.definitions.get(slot as usize).is_some_and(Option::is_some)
+                            && self.declared_name(slot).is_some_and(|n| n.contains("#all"))
+                        {
+                            interface_slots.insert(slot);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut sealed = self.sealed_db.take().unwrap().into_inner();
+        let snapshot = sealed.copy();
+        let mut new_iface = Vec::new();
+        let mut slot = first;
+        let run = (|| -> Result<()> {
+            while slot < self.count as u32 {
+                if self.is_vacant(slot) {
+                    sealed.leave(slot + 1);
+                    slot += 1;
+                    continue
+                }
+                let decl = if interface_slots.contains(&slot) {
+                    if let Some(&Some(body)) = self.definitions.get(slot as usize) {
+                        new_iface.push((slot, body));
+                    }
+                    let ty = self.db.borrow().export(self.db.borrow().decl_type(slot).map_err(|e| Error::kernel(e, "sealed export"))?)
+                        .map_err(|e| Error::kernel(e, "sealed export"))?;
+                    k::Decl::Axiom { univ_params: self.arity(slot), ty }
+                } else {
+                    self.entry(slot).map_err(|e| Error::kernel(e, "sealed export"))?
+                };
+                slot = omega::replay(&mut sealed, &decl, CERTIFICATE_GAS).map_err(|_| {
+                    Box::new(Error {
+                        message: format!(
+                            "`{}` relies on unfolding an `interface fn`, which is opaque outside this module",
+                            self.title(ast, root),
+                        ),
+                        ..Error::from("")
+                    })
+                })?;
+            }
+            Ok(())
+        })();
+        match run {
+            Ok(()) => {
+                self.sealed_db = Some(sealed.into());
+                self.interface_defs.extend(new_iface);
+                Ok(())
+            }
+            Err(e) => {
+                self.sealed_db = Some(snapshot.into());
+                Err(e)
+            }
+        }
+    }
+
+    fn nominal_owner(&self, id: u32) -> Option<u32> {
+        if self.families.contains_key(&id) { return Some(id) }
+        if let Some(&(owner, _)) = self.observations.get(&id) { return Some(owner) }
+        if let Some(&owner) = self.recursors.get(&id) { return Some(owner) }
+        self.built_by(id)
+    }
+
+    fn private_nominal_in(&self, root: k1_arena::ExprId, allow_classes: bool) -> Option<u32> {
+        let db = self.db.borrow();
+        let (mut seen, mut todo) = (heather_k1::hash::HashSet::default(), vec![root]);
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            let Some(node) = db.view(x) else { continue };
+            if node.tag == k1_arena::Tag::Const {
+                let cid = node.operands[0];
+                if self.private.contains(&cid)
+                    && let Some(owner) = self.nominal_owner(cid)
+                    && self.private.contains(&owner)
+                    && !(allow_classes && self.families.get(&owner).is_some_and(|f| f.class))
+                {
+                    return Some(owner);
+                }
+            }
+            todo.extend(node.children());
+        }
+        None
+    }
+
+    /// Reject public declarations whose exported signature (or public-class
+    /// `inst fn` body) leaks a `priv` nominal type that importers cannot name.
+    fn check_private_in_public(&self, ast: &s::Ast<'_>, root: s::DeclId, first: u32) -> Result<()> {
+        if Self::modifier(ast, root) == Some("priv") || ast.arguments_of(root).is_some() { return Ok(()) }
+        if matches!(ast[root].kind.item, Item::Register(..) | Item::LinkedDesignation(..)) { return Ok(()) }
+        let end = self.count as u32;
+        if first >= end { return Ok(()) }
+        let report = |id: u32, priv_ty: u32| -> Result<()> {
+            Err(Box::new(Error {
+                message: format!(
+                    "public declaration `{}` exposes private type `{}`",
+                    self.global_name(id),
+                    self.global_name(priv_ty),
+                ),
+                ..Error::from("")
+            }))
+        };
+        if ast[root].kind.instance {
+            let id = end - 1;
+            if self.private.contains(&id) { return Ok(()) }
+            let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+            // Skip if the instance is for a private class (importers cannot reach the class anyway).
+            let mut target = ty;
+            while let Some(node) = self.db.borrow().view(target) {
+                if node.tag != k1_arena::Tag::Pi { break }
+                target = node.children().nth(1).unwrap();
+            }
+            while let Some(node) = self.db.borrow().view(target) {
+                if node.tag != k1_arena::Tag::App { break }
+                target = node.children().next().unwrap();
+            }
+            let class_id = match self.db.borrow().view(target) {
+                Some(node) if node.tag == k1_arena::Tag::Const => Some(node.operands[0]),
+                _ => None,
+            };
+            if class_id.is_some_and(|c| self.private.contains(&c)) {
+                return Ok(());
+            }
+            if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+            // Check associated-type (Sort-valued) fields of the instance constructor:
+            // value- and proof-level method bodies may use internal `priv struct` helpers
+            // (just like public `fn` bodies), whereas associated types become part of the
+            // public type-level interface.
+            if let Some(cid) = class_id
+                && let Some(fam) = self.families.get(&cid)
+                && let Some(&Some(mut body)) = self.definitions.get(id as usize)
+            {
+                let (head, args) = {
+                    let db = self.db.borrow();
+                    while let Some(node) = db.view(body) {
+                        if node.tag != k1_arena::Tag::Lam { break }
+                        body = node.children().nth(1).unwrap();
+                    }
+                    let mut args = Vec::new();
+                    let mut cur = body;
+                    while let Some(node) = db.view(cur) {
+                        if node.tag != k1_arena::Tag::App { break }
+                        let mut kids = node.children();
+                        let f = kids.next().unwrap();
+                        let x = kids.next().unwrap();
+                        args.push(x);
+                        cur = f;
+                    }
+                    args.reverse();
+                    let head = db.view(cur).and_then(|n| (n.tag == k1_arena::Tag::Const).then_some(n.operands[0]));
+                    (head, args)
+                };
+                if let Some(ctor) = head
+                    && self.built_by(ctor) == Some(cid)
+                    && let Ok(mut ctor_ty) = self.db.borrow().decl_type(ctor)
+                {
+                    let mut idx = 0usize;
+                    while let Some(node) = self.db.borrow().view(ctor_ty) {
+                        if node.tag != k1_arena::Tag::Pi { break }
+                        let mut kids = node.children();
+                        let dom = kids.next().unwrap();
+                        let cod = kids.next().unwrap();
+                        if idx >= fam.params.len() && let Some(&arg) = args.get(idx) {
+                            let is_type_field = {
+                                let db = self.db.borrow();
+                                let mut d = dom;
+                                while let Some(dn) = db.view(d) {
+                                    if dn.tag != k1_arena::Tag::Pi { break }
+                                    d = dn.children().nth(1).unwrap();
+                                }
+                                db.view(d).is_some_and(|dn| dn.tag == k1_arena::Tag::Sort)
+                            };
+                            if is_type_field && let Some(p) = self.private_nominal_in(arg, false) {
+                                return report(id, p);
+                            }
+                        }
+                        idx += 1;
+                        ctor_ty = cod;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        match &ast[root].kind.item {
+            Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) => {
+                for id in first..end {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+                }
+            }
+            Item::Mutual(_) if !ast.is_recursion(root) => {
+                for id in first..end {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
+                }
+            }
+            Item::Mutual(ids) => {
+                for &mid in ids {
+                    if Self::modifier(ast, mid) == Some("priv") { continue }
+                    let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &ast[mid].kind.item else { continue };
+                    let mut qual = self.scope.clone();
+                    for n in Self::qualifier(ast, mid) { qual.push_str(ast[n.kind]); qual.push_str("::"); }
+                    qual.push_str(ast[h.name.kind]);
+                    if let Some(id) = self.names.peek(&qual) {
+                        let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                        let allow_classes = matches!(ast[mid].kind.item, Item::Theorem(..));
+                        if let Some(p) = self.private_nominal_in(ty, allow_classes) { return report(id, p) }
+                    }
+                }
+            }
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
+                let name = self.qualified(ast[h.name.kind]);
+                if let Some(id) = self.names.peek(&name) {
+                    let ty = self.db.borrow().decl_type(id).map_err(|e| Error::kernel(e, "private check"))?;
+                    let allow_classes = matches!(ast[root].kind.item, Item::Theorem(..));
+                    if let Some(p) = self.private_nominal_in(ty, allow_classes) { return report(id, p) }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 

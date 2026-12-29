@@ -54,7 +54,7 @@ impl Names {
 
     pub fn reserve(&mut self, n: usize) { self.short.reserve(n) }
 
-    fn peek(&self, name: &str) -> Option<u32> {
+    pub(super) fn peek(&self, name: &str) -> Option<u32> {
         match Self::inline(name) {
             Some(key) => self.short.get(&key),
             None => self.long.get(name),
@@ -428,6 +428,11 @@ impl Module {
     }
 
     pub(super) fn declared_name(&self, id: u32) -> Option<&str> { self.names.name(id) }
+
+    /// The name of a proof theorem lifted out of a definition, if `id` is one.
+    pub fn lifted_name(&self, id: u32) -> Option<&str> {
+        self.names.name(id).filter(|n| n.contains("#proof/"))
+    }
 
     /// Whether a global has this name, seen from here. Printing asks this, so
     /// unlike a lookup it doesn't make a driver load anything.
