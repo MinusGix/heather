@@ -229,7 +229,7 @@ namespace Elf {
         la.add(BitVec::of_nat(n)).to_nat() = BitVec::to_nat(la) + n
     {
         have gap: 2 ^ 47 <= 2 ^ 64 := Nat::large_power(47, 64, Refl());
-        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % bv_limit(64), _, _, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, gap))))
+        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, _, _, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, gap))))
     }
 
     theorem loaded_parts(

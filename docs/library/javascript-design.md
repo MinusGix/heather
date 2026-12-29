@@ -240,9 +240,11 @@ Take(left, λ v => Branch(! v.nullish(), Yield(v), Read(right)))
 `ReadRule::congr` proves by induction that if corresponding operands
 agree after being read from every starting state, the two runs of this
 tree agree. The proof follows the continuation at the state left by the
-read. A throw ends the run on both sides. Each operator has to agree
-with the interpretation of its tree for both the original and the
-replacement inputs. Heather checks that agreement by reduction.
+read. A throw ends the run on both sides. `Operand::ReadEq` names
+this pointwise agreement. Each operator has to agree with the
+interpretation of its tree for both the original and the replacement
+inputs. The two `Refl()` arguments to `ReadRule::respects` check
+these equations by reduction before projecting either run.
 
 The importer derives [the traversal](../../examples/javascript/traversal.hthr)
 from the same steps as the operator. It looks for a `? Evaluation`

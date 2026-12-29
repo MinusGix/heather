@@ -358,8 +358,8 @@ class Check(unittest.TestCase):
         path.write_text(wrong, encoding="utf-8")
         result = self.check(path.name)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("error: type mismatch", result.stdout)
-        self.assertIn("expected: host.conditional(condition.before, yes.before, no.before)", result.stdout)
+        self.assertIn("`Refl()` proves an equality only", result.stdout)
+        self.assertIn("== host.conditional(condition.before, yes.before, no.before)", result.stdout)
         self.assertIn("Read(no), Read(yes)", result.stdout)
 
     def test_a_well_typed_bug_fails_the_proof_then_a_local_correction_repairs_it(self):

@@ -1972,10 +1972,10 @@ theorem equation_self(n: ℕ): Nat::equation(n, n) = Nat::reflexive_answer(n) {
 theorem lt_of_le_lt(a, b, c: ℕ, h: a <= b, g: b < c): a < c { by omega }
 
 // What two steps of `calc` give together.
-inst fn nat_le_le() → RelTransitive<ℕ>(<=) { RelTransitive::mk(le_trans) }
+inst fn nat_le_le → RelTransitive<ℕ>(<=) { RelTransitive::mk(le_trans) }
 
-inst fn nat_lt_lt() → RelTransitive<ℕ>(<) { RelTransitive::mk(lt_trans) }
+inst fn nat_lt_lt → RelTransitive<ℕ>(<) { RelTransitive::mk(lt_trans) }
 
-inst fn nat_le_lt() → Trans<ℕ>(<=, <, <) { Trans::mk(lt_of_le_lt) }
+inst fn nat_le_lt → Trans<ℕ>(<=, <, <) { Trans::mk(lt_of_le_lt) }
 
-inst fn nat_lt_le() → Trans<ℕ>(<, <=, <) { Trans::mk(lt_of_lt_of_le) }
+inst fn nat_lt_le → Trans<ℕ>(<, <=, <) { Trans::mk(lt_of_lt_of_le) }

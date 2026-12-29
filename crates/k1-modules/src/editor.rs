@@ -539,7 +539,7 @@ impl PinnedUpstream {
             let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
             (slots, view, runs)
         };
-        pinned.slot_names = slots.iter().filter(|s| !s.name.starts_with('#')).map(|s| s.text().to_owned()).collect();
+        pinned.slot_names = slots.iter().filter(|s| !s.name.starts_with('#') && !is_lifted(&s.name)).map(|s| s.text().to_owned()).collect();
         (pinned.slots, pinned.view, pinned.runs) = (slots, view, runs);
         Ok(pinned)
     }

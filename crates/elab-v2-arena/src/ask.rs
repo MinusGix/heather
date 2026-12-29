@@ -35,6 +35,7 @@ type Export = (Question, Vec<Unknown>);
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Question {
     params: u16,
+    sealed: bool,
     ctx: Vec<k::Expr>,
     terms: Vec<k::Expr>,
     /// Which unknowns the kernel may take to be whatever makes the terms equal.
@@ -147,7 +148,8 @@ impl Arena {
     }
 
     /// Ask about `terms`, unless the answer is known.
-    fn answer(&mut self, module: &Module, question: Question, terms: &[E]) -> Answer {
+    fn answer(&mut self, module: &Module, mut question: Question, terms: &[E]) -> Answer {
+        question.sealed = module.sealed_mode.get() && module.sealed_db.is_some();
         // Keep half the steps, so that a term too slow for the kernel can
         // still be compared some other way.
         let half = (self.levels.fuel / 2) as u64;
@@ -158,8 +160,18 @@ impl Arena {
         }
         let _kernel = trace::phase_of(trace::KERNEL, "questions");
         let mut fuel = k::Fuel::new(half);
-        let Question { params, ctx, terms: sent, holes } = &question;
-        let answer = {
+        let Question { params, sealed, ctx, terms: sent, holes } = &question;
+        let answer = if *sealed {
+            module.sync_sealed().and_then(|()| {
+                let mut db = module.sealed_db.as_ref().unwrap().borrow_mut();
+                match &sent[..] {
+                    [x] => db.evaluate(*params, ctx, x, &mut fuel).map(Answer::Head),
+                    [x, y] if !holes.is_empty() => db.matching(*params, ctx, holes, (x, y), &mut fuel).map(Answer::Matching),
+                    [x, y] => db.agree(*params, ctx, x, y, &mut fuel).map(Answer::Same),
+                    _ => unreachable!("one term or two"),
+                }
+            })
+        } else {
             let mut db = module.db.borrow_mut();
             match &sent[..] {
                 [x] => db.evaluate(*params, ctx, x, &mut fuel).map(Answer::Head),
@@ -206,7 +218,7 @@ impl Arena {
             let Some(t) = self.send(root, base, &unknowns)? else { return Ok(None) };
             terms.push(t);
         }
-        Ok(Some((Question { params: self.levels.tactic_params(), ctx, terms, holes: vec![] }, unknowns)))
+        Ok(Some((Question { params: self.levels.tactic_params(), sealed: false, ctx, terms, holes: vec![] }, unknowns)))
     }
 
     /// The type of a variable or hole, and how many variables it can mention.

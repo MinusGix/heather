@@ -415,12 +415,12 @@ namespace Sha2 {
 namespace Sha2 {
     fn spelling(k: ℕ, w: BitVec(byte_width(k))) → List<BitVec(8)> { BitVec::bytes_be(k, w).value }
 
-    // Keep doubled folded at the call site. Converting mul(bv_limit(8), y)
+    // Keep doubled folded at the call site. Converting mul(2 ^ 8, y)
     // there can unfold 256 additions in the uncached checker.
     theorem byte_step(
         x, y, width, radix, c: ℕ,
         e: x = y,
-        h: bv_limit(width) = radix,
+        h: 2 ^ width = radix,
     ): x * radix + c = c + doubled(y, width) {
         add_comm(x * radix, c).trans(cong_fn(λ x => c + x, mul_comm(x, radix).trans(cong_args(λ (u, v: ℕ) => u * v, (h).symm, e))))
     }

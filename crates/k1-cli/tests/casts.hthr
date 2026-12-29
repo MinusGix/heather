@@ -4,7 +4,7 @@ import std::core;
 import std::data::bitvec;
 import std::float::dyadic;
 import std::num;
-import std::num::creal::field;
+import std::num::creal;
 import std::num::natural;
 import std::num::rat;
 import std::number::modular;

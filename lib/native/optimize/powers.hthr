@@ -56,13 +56,13 @@ namespace Native::Optimize {
         let power: d.to_nat() = 2 ^ k := one_shifted(n, k, h);
         let one: BitVec::of_nat(1, n := n).to_nat() = 1 := BitVec::to_nat_of_nat(n, 1, powers_grow(0, n, { by omega }));
         let some := pow_two_pos(k);
-        let less := Word::sub_known(n, d, 1);
+        let less := BitVec::sub_known(n, d, 1);
         let value: (d - 1).to_nat() + 1 = 2 ^ k := { by omega };
         let small: m.to_nat() < 2 ^ k :=
             carry(λ (v: ℕ) => v < 2 ^ k, _, _, Eq::trans(BitVec::to_nat_band_low_mask(n, k, m), cong_fn(λ (x: BitVec(n)) => x.to_nat(), BitVec::band_self(n, m))), mod_lt(m.to_nat(), 2 ^ k, some));
         let in_: (d - 1) & m = d - 1 := BitVec::band_low_mask_of_lt(n, k, d - 1, { by omega });
         let large: (d - 1).to_nat() <= m.to_nat() :=
-            carry(λ (x: BitVec(n)) => x.to_nat() <= m.to_nat(), _, _, in_, Word::band_known(n, d - 1, m).right);
+            carry(λ (x: BitVec(n)) => x.to_nat() <= m.to_nat(), _, _, in_, BitVec::band_known(n, d - 1, m).right);
         BitVec::to_nat_inj({ by omega })
     }
 

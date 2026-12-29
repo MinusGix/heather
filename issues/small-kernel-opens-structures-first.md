@@ -5,7 +5,7 @@ labels: [kernel,performance,tactics]
 area: kernel
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-29
 ---
 
 The small kernel compares two terms of a structure by comparing their fields, before it looks whether they are written the same or start with the same function
@@ -93,3 +93,5 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   - The first version sorted the edges as a finite set of `(cost, (a, b))`. That one line, `Weighted::links`, didn't finish with 100 million steps, and it does now that the edges are sorted by a relation on them.
   - `Link::swap` gives a structure that holds proofs. As a `fn` it was opened, and `take_least` didn't finish. As a `theorem` it isn't, and it does.
 - 2026-12-24: The growth test has `signs of quotients` (`0 < e / 2 / 2 / …` over any `OrderedField`) under this issue now: twice the size takes 6.2 times the steps. Before, the largest size stopped at the limit of 10 million, which hid it. I haven't looked whether structures are the reason.
+- 2026-12-28: Added projection- and recursor-aware head congruence (`same_calls`) to `crates/k1/src/check.rs` before `Pi`/`Sigma`/`Struct` eta and `rigid_inner`, and stepped `StructProj` redexes in `crates/k1-arena/src/calls.rs`. `OrderedField<CReal>` is now transparent with `CReal::ops` removed (`mathematics_in_the_small_kernel` finishes all 7,086 declarations with 0 unfinished), and `unfinished/std.txt` dropped from 1,085 entries to 737 (at the 4M write threshold; 721 at 5M, including newly unlocked `std::world` / `std::memory` proofs whose dependencies now finish). Remaining entries are dominated by unary word arithmetic (`2^64`) and proof fields carried by definitions (`issues/proofs-in-definitions-as-theorems.md`).
+- 2026-12-29: A library client on the JavaScript branch shows another cost of reducing projections. With the kernel at `4fba1abca`, the proof of `ReadPair::strict_ne` from `9de72315e` reaches the default 100-million-step limit when the two read trees are compared underneath `.as_operand().read().run(s)`. So does `ValueRewrite::strict_ne`. The fast kernel finishes both. Naming the relation `Operand::ReadEq` lets the latter finish. Taking the two equations of actions as inputs to `ReadRule::respects` lets both finish by checking those equations before projecting the run. See [the proof](../examples/javascript/contexts.hthr) and [the two arguments](../examples/javascript/traversal.hthr).

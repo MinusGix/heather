@@ -44,7 +44,7 @@ namespace ValueRewrite {
     fn not_eq<A>(a, b: JSExpr<A>, host: Host) → ValueRewrite(LogicalNot(StrictEq(a, b)), host) {
         ValueRewrite::mk(StrictNe(a, b), λ S input s => {
             // Use the generated equations to expose only the three operators at the root.
-            rw(JSExpr::eval, JSExpr::logical_not_operand(StrictEq(a, b), host, input), JSExpr::strict_ne_operand(a, b, host, input));
+            rw(JSExpr::logical_not_operand(StrictEq(a, b), host, input), JSExpr::strict_ne_operand(a, b, host, input));
             rw(JSExpr::strict_eq_operand(a, b, host, input));
             let left := a.operand(host, input);
             let right := b.operand(host, input);

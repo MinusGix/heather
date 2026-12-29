@@ -90,7 +90,7 @@ fn Pade::tau(x, v: Rat, n: ℕ) → Rat { (v ^ n) * Pade::sign(x, n) }
 
 fn Pade::int_err(x: Rat, u, v: Int, n: ℕ) → CReal {
     let r := PadeInts::of(u, v, n);
-    csub(cmul(CReal::of_rat(Rat::of_int(r.q0)), exp_rat(x)), CReal::of_rat(Rat::of_int(r.p0)))
+    CReal::of_rat(Rat::of_int(r.q0)) * exp_rat(x) - CReal::of_rat(Rat::of_int(r.p0))
 }
 
 fn Pade::beta_ratio(r: Rat, k: ℕ) → Rat { r * Rat::inv_succ(4 * k + 5) }
@@ -107,7 +107,7 @@ fn Pade::beta(x, v: Rat) → Series {
 }
 
 fn ApartLattice(x: CReal, nu, dd: Rat) → Sort {
-    ∀ g: Int, CReal::Le(csub(x, CReal::of_rat(Rat::of_int(g) * nu)), CReal::of_rat(-dd)) ∨ CReal::Le(CReal::of_rat(dd), csub(x, CReal::of_rat(Rat::of_int(g) * nu)))
+    ∀ g: Int, x - CReal::of_rat(Rat::of_int(g) * nu) <= CReal::of_rat(-dd) ∨ CReal::of_rat(dd) <= x - CReal::of_rat(Rat::of_int(g) * nu)
 }
 
 theorem Pade::frac_index(n, k: ℕ): 1 + (n + k) <= 1 + (n + n + k + 1) { by omega }
@@ -193,6 +193,6 @@ theorem Pade::sum_bound(
     Rat::field.le_trans(Series::sum_dominated(s, t, Pade::dom(x, n), k), Rat::le_add_of_dist(t.sum(k), t.sum(j), t.err(j), Series::sum_close(t, j, k, le_refl(j), h)))
 }
 
-theorem Pade::rem_coarse(x: Rat, n: ℕ): CReal::Le(cabs(Pade::rem(x, n)), CReal::of_rat(Pade::K(x))) {
-    cle_of_terms(cabs(Pade::rem(x, n)), CReal::of_rat(Pade::K(x)), λ (i: ℕ) => Pade::sum_bound(x, n, Pade::rem_series(x, n).index(i), Series::index_start(Pade::rem_series(x, n), i)))
+theorem Pade::rem_coarse(x: Rat, n: ℕ): Pade::rem(x, n).abs() <= CReal::of_rat(Pade::K(x)) {
+    CReal::le_of_terms(Pade::rem(x, n).abs(), CReal::of_rat(Pade::K(x)), λ (i: ℕ) => Pade::sum_bound(x, n, Pade::rem_series(x, n).index(i), Series::index_start(Pade::rem_series(x, n), i)))
 }

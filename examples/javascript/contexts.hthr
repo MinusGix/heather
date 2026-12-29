@@ -1,10 +1,15 @@
 // A client can apply any proved local rewrite throughout a tree of these operators.
 import self::algorithms;
 
+// The observation shared by value contexts and assignment right operands.
+fn Operand::ReadEq<S>(before, after: Operand<S>) → Sort {
+    ∀ s: S, before.read().run(s) = after.read().run(s)
+}
+
 // A rewrite comes with a proof about every implementation of the inputs.
 struct ValueRewrite<A>(e: JSExpr<A>, host: Host) {
     result: JSExpr<A>,
-    sound: ∀ S: Sort, ∀ input: A → Operand<S>, ∀ s: S, e.eval(host, input).run(s) = result.eval(host, input).run(s),
+    sound: ∀ S: Sort, ∀ input: A → Operand<S>, e.operand(host, input).ReadEq(result.operand(host, input)),
 }
 
 // A rule may read an operand and branch on the value. It cannot inspect the
@@ -59,7 +64,7 @@ theorem ReadRule::congr<A, S>(
 struct ReadPair<S> {
     before: Operand<S>,
     after: Operand<S>,
-    agree: ∀ s: S, before.read().run(s) = after.read().run(s),
+    agree: before.ReadEq(after),
 }
 
 fn ValueRewrite::pair<A, S>(
@@ -71,11 +76,16 @@ fn ValueRewrite::pair<A, S>(
     ReadPair::mk(e.operand(host, input), r.result.operand(host, input), r.sound(S, input))
 }
 
-theorem ReadRule::respects<S>(rule: ReadRule<ReadPair<S>>, s: S):
-    rule.interpret(λ p => p.before).as_operand().read().run(s) = rule.interpret(λ p => p.after).as_operand().read().run(s)
-{
-    rw(Eval::read_as_operand, Eval::read_as_operand);
-    rule.congr(λ p => p.before, λ p => p.after, λ p => p.agree, s)
+theorem ReadRule::respects<S>(
+    { before, after: Eval<S, Value> }, rule: ReadRule<ReadPair<S>>,
+    first: rule.interpret(λ p => p.before) = before,
+    second: rule.interpret(λ p => p.after) = after,
+): before.as_operand().ReadEq(after.as_operand()) {
+    rw(-first, -second);
+    λ s => {
+        rw(Eval::read_as_operand, Eval::read_as_operand);
+        rule.congr(λ p => p.before, λ p => p.after, λ p => p.agree, s)
+    }
 }
 
 fn ValueRewrite::then<A>(

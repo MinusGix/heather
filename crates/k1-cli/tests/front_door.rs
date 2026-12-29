@@ -507,13 +507,12 @@ fn trivial_alias_wrappers_are_found() {
 }
 
 fn unit_arg_types_or_instances(path: &str, text: &str) -> Vec<String> {
-    // Earlier `lib/std/num/` modules still carry `inst fn foo() →` (and `sub_repr.hthr` has `Num{Iff,And,Or}()`); all other modules omit `()`.
-    let legacy_inst = path.starts_with("lib/std/num/");
+    // Only `lib/std/num/creal.hthr` still carries legacy `inst fn foo() →`; all other modules omit `()`.
+    let legacy_inst = path == "lib/std/num/creal.hthr";
     let mut hits = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let s = raw.trim();
-        if path != "lib/std/num/sub_repr.hthr"
-            && let Some(rest) = s.strip_prefix("fn ")
+        if let Some(rest) = s.strip_prefix("fn ")
             && let Some((head, after)) = rest.split_once("()")
             && !head.is_empty() && head.chars().all(|c| in_name(c) || ":<> ,".contains(c))
             && let Some(ret) = after.trim_start().strip_prefix("→").map(str::trim_start)

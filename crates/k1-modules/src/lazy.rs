@@ -45,7 +45,7 @@ impl Catalog {
         let mut names = HashMap::default();
         let mut next = vec![END; slots.len()];
         for (i, s) in slots.iter().enumerate().rev() {
-            if s.name.starts_with('#') { continue }
+            if s.name.starts_with('#') || is_lifted(&s.name) { continue }
             next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
         }
         let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
@@ -286,10 +286,14 @@ impl<'a> Index<'a> {
                     for row in &mut rows[first..] { row.width = count; }
                 }
                 let first = rows.len();
-                for local in locals.by_ref().take(width) {
-                    rows.push(Row { part, root, local, first, width });
+                let mut seen = 0;
+                while seen < width {
+                    let Some(local) = locals.next() else { return Err(invalid("import boundary")) };
+                    if !is_lifted(&dep.segment.declarations()[local].name) { seen += 1; }
+                    rows.push(Row { part, root, local, first, width: 0 });
                 }
-                if rows.len() != first + width { return Err(invalid("import boundary")) }
+                let count = rows.len() - first;
+                for row in &mut rows[first..] { row.width = count; }
             }
         }
         // Validate the entire namespace, including unused registrations,
@@ -499,16 +503,29 @@ impl<'a> Index<'a> {
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
                 m.import_block(slot, form, block, |i| seg.learned.get(&(r.local + i)), &mut global).map_err(invalid)
             }
-            Shape::Terms(form, measured) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
+            Shape::Terms(form, kind) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
+                let slot = slot + j as u32;
+                if is_lifted(&sig.name) {
+                    let form = Form { private: true, ..Form::default() };
+                    let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
+                    return m.import_term(slot, &sig.name, &form, None, bytes, &mut global).map_err(invalid);
+                }
                 let learned = seg.learned.get(&local);
                 let left = r.width - j;
-                // After a function with a measure come `f#agrees` and `f_eq`.
-                let main = left == if *measured { 3 } else { 1 };
-                let equation = (*measured && main).then_some(2);
-                let slot = slot + j as u32;
-                let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
-                    Form { lends: None, notation: None, called: None, ..form.clone() }
+                // After a measured function come `f#agrees` and `f_eq`; after an opaque function comes `f_eq`.
+                let (main, eq_offset) = match kind {
+                    TermsKind::Plain => (left == 1, None),
+                    TermsKind::Opaque => (left == 2, Some(1)),
+                    TermsKind::Measured => (left == 3, Some(2)),
+                };
+                let equation = eq_offset.filter(|_| main && sig.reducible());
+                let form = if main {
+                    Form { equation, ..form.clone() }
+                } else if left == 1 {
+                    Form { lends: None, notation: None, called: None, opaque: false, ..form.clone() }
+                } else if *kind == TermsKind::Opaque && left == 3 {
+                    Form { private: true, ..Form::default() }
                 } else {
                     // Only a loop has parameters there.
                     Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }
@@ -519,8 +536,9 @@ impl<'a> Index<'a> {
             }),
             Shape::Together(forms) => forms.iter().enumerate().try_for_each(|(j, form)| {
                 let sig = &seg.declarations()[r.local + j];
+                let form = if sig.reducible() { form.clone() } else { Form { equation: None, ..form.clone() } };
                 let bytes = if sig.opens(live) { seg.body_bytes(r.local + j)? } else { seg.signature_bytes(r.local + j) };
-                m.import_term(slot + j as u32, &sig.name, form, None, bytes, &mut global).map_err(invalid)
+                m.import_term(slot + j as u32, &sig.name, &form, None, bytes, &mut global).map_err(invalid)
             }),
         }
     }
@@ -751,7 +769,15 @@ impl Statements<'_> {
                     if width != 0 { while rows.next_if(|sig| sig.name.starts_with('#')).is_some() { installs = true; } }
                     // Proofs take most of the time and don't matter here,
                     // unless the arithmetic of later statements comes from them.
-                    let sig = if width == 0 { None } else { rows.nth(width - 1) };
+                    let mut sig = None;
+                    let mut seen = 0;
+                    while seen < width {
+                        let next_sig = rows.next();
+                        if next_sig.is_some_and(|s| !is_lifted(&s.name)) {
+                            seen += 1;
+                            sig = next_sig;
+                        }
+                    }
                     if width == 1 && !installs && let Some(sig) = sig { state_checked(&mut ast, 0, sig); }
                     let stated = width == 1 && states(&ast, roots[i]);
                     attempt(m, load, |m| elaborate(m, &mut ast))?;
@@ -898,6 +924,11 @@ impl Elaborated<'_> {
     /// How many declarations the source has.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize { self.output.len() }
+
+    /// The declaration with this name, if any.
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.rows.iter().position(|(n, ..)| n == name)
+    }
 
     /// The body of declaration `i`, if it is a definition.
     pub fn body(&self, i: usize) -> Option<&Expr> {

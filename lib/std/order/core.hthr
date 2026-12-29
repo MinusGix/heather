@@ -1,0 +1,151 @@
+// Orders, each with more laws than the one before:
+//
+//   Preorder        steps with `<=` can be put after each other
+//   PartialOrder    `x <= y` and `y <= x` give `x ≈ y`, as for sets with `⊆`
+//   Order           any two values can be compared, as far as that goes for real numbers
+//
+// These are about *the* order of a type, the one that `<=` means. A type has one. For any
+// other relation, such as `∣` on numbers or an order turned around, `std::order::order` has
+// the same classes with the relation as an argument: `Relation::Preorder<A>(r)`.
+export import std::core::relation::setoid;
+// `<A: Order + Decidable(<)>` belongs to an order.
+export import std::core::bool;
+import std::core::relation::laws;
+
+class Preorder<A> {
+    le as <=: A → A → Sort,
+    le_refl(x: A): x <= x,
+    le_trans({ x, y, z: A }, h: x <= y, g: y <= z): x <= z,
+}
+
+class PartialOrder<A: Setoid> extends Preorder<A> {
+    le_of_same({ x, y: A }, h: x ≈ y): x <= y,
+    le_antisymm({ x, y: A }, h: x <= y, g: y <= x): x ≈ y,
+}
+
+// A larger argument never gives a smaller value.
+fn Monotone<A: Preorder, B: Preorder>(f: A → B) → Sort { ∀ x, y: A, x <= y → f(x) <= f(y) }
+
+// `<` comes first, and `x <= y` means that `y < x` is false. No law decides between
+// `x < y` and `y <= x`, so the real numbers have an order too.
+class Order<A: Setoid> extends PartialOrder<A> {
+    lt as <: A → A → Sort,
+    lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
+    lt_irrefl: ∀ x: A, ¬(x < x),
+    lt_trans: ∀ { x, y, z: A }, x < y → y < z → x < z,
+    // Any `z` is above `x` or below `y`.
+    lt_split: ∀ { x, y: A }, x < y → ∀ z: A, x < z ∨ z < y,
+    le_of_not_lt: ∀ { x, y: A }, ¬(y < x) → x <= y,
+    not_lt_of_le: ∀ { x, y: A }, x <= y → ¬(y < x),
+}
+
+namespace Order<K: Order> {
+    theorem le_of_lt({ x, y: K }, h: x < y): x <= y { K.le_of_not_lt(λ back => K.lt_irrefl(x, K.lt_trans(h, back))) }
+
+    theorem not_le_of_lt({ x, y: K }, h: x < y): ¬(y <= x) { λ back => K.not_lt_of_le(back, h) }
+
+    theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2 {
+        K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(back, K.symm(hy), K.symm(hx))))
+    }
+
+    theorem lt_of_lt_of_le({ x, y, z: K }, h: x < y, g: y <= z): x < z {
+        match K.lt_split(h, z) {
+            Inl(xz) => xz,
+            Inr(zy) => match K.not_lt_of_le(g, zy) {},
+        }
+    }
+
+    theorem lt_of_le_of_lt({ x, y, z: K }, h: x <= y, g: y < z): x < z {
+        match K.lt_split(g, x) {
+            Inl(yx) => match K.not_lt_of_le(h, yx) {},
+            Inr(xz) => xz,
+        }
+    }
+
+    // Nothing decides between `x <= y` and `y <= x`, but a proof of some
+    // `z <= w` may look at both cases.
+    theorem le_of_either(x, y: K, { z, w: K }, up: x <= y → z <= w, down: y <= x → z <= w): z <= w {
+        K.le_of_not_lt(λ bad => {
+            have up_never: ¬(x <= y) := λ h => K.not_lt_of_le(up(h), bad);
+            have down_never: ¬(y <= x) := λ h => K.not_lt_of_le(down(h), bad);
+            up_never(K.le_of_not_lt(λ back => down_never(le_of_lt(back))))
+        })
+    }
+
+    theorem lt_of_lt_of_same({ x, y, z: K }, h: x < y, same: y ≈ z): x < z { K.lt_congr(h, K.refl(x), same) }
+
+    theorem lt_of_same_of_lt({ x, y, z: K }, same: x ≈ y, h: y < z): x < z { K.lt_congr(h, K.symm(same), K.refl(z)) }
+
+    theorem le_of_le_of_same({ x, y, z: K }, h: x <= y, same: y ≈ z): x <= z { K.le_congr(h, K.refl(x), same) }
+
+    theorem le_of_same_of_le({ x, y, z: K }, same: x ≈ y, h: y <= z): x <= z { K.le_congr(h, K.symm(same), K.refl(z)) }
+
+    // The steps that `calc` can put after each other.
+    instance Trans<K>(K.lt, K.lt, K.lt) { rel_chain := K.lt_trans }
+
+    instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }
+
+    instance Trans<K>(K.le, K.lt, K.lt) { rel_chain := K.lt_of_le_of_lt }
+
+    instance Trans<K>(K.le, K.le, K.le) { rel_chain := K.le_trans }
+
+    instance Trans<K>(K.lt, K.same, K.lt) { rel_chain := K.lt_of_lt_of_same }
+
+    instance Trans<K>(K.same, K.lt, K.lt) { rel_chain := K.lt_of_same_of_lt }
+
+    instance Trans<K>(K.le, K.same, K.le) { rel_chain := K.le_of_le_of_same }
+
+    instance Trans<K>(K.same, K.le, K.le) { rel_chain := K.le_of_same_of_le }
+}
+
+register rw Order::lt_congr;
+
+register rw Order::le_congr;
+
+class Max<A: PartialOrder> {
+    max: A → A → A,
+    le_max_left: ∀ x, y: A, x <= max(x, y),
+    le_max_right: ∀ x, y: A, y <= max(x, y),
+    max_le: ∀ { x, y, z: A }, x <= z → y <= z → max(x, y) <= z,
+}
+
+namespace Max<K: PartialOrder + Max> {
+    theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y {
+        K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y))
+    }
+
+    theorem max_eq_left({ x, y: K }, h: y <= x): K.max(x, y) ≈ x {
+        K.le_antisymm(K.max_le(K.le_refl(x), h), K.le_max_left(x, y))
+    }
+
+    theorem max_congr({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
+        K.le_antisymm(
+            K.max_le(K.le_trans(K.le_of_same(h), K.le_max_left(y, z)), K.le_max_right(y, z)),
+            K.max_le(K.le_trans(K.le_of_same(K.symm(h)), K.le_max_left(x, z)), K.le_max_right(x, z)),
+        )
+    }
+}
+
+class Min<A: PartialOrder> {
+    min: A → A → A,
+    min_le_left: ∀ x, y: A, min(x, y) <= x,
+    min_le_right: ∀ x, y: A, min(x, y) <= y,
+    le_min: ∀ { x, y, z: A }, z <= x → z <= y → z <= min(x, y),
+}
+
+namespace Min<K: PartialOrder + Min> {
+    theorem min_eq_left({ x, y: K }, h: x <= y): K.min(x, y) ≈ x {
+        K.le_antisymm(K.min_le_left(x, y), K.le_min(K.le_refl(x), h))
+    }
+
+    theorem min_eq_right({ x, y: K }, h: y <= x): K.min(x, y) ≈ y {
+        K.le_antisymm(K.min_le_right(x, y), K.le_min(h, K.le_refl(y)))
+    }
+
+    theorem min_congr({ x, y, z: K }, h: x ≈ y): K.min(x, z) ≈ K.min(y, z) {
+        K.le_antisymm(
+            K.le_min(K.le_trans(K.min_le_left(x, z), K.le_of_same(h)), K.min_le_right(x, z)),
+            K.le_min(K.le_trans(K.min_le_left(y, z), K.le_of_same(K.symm(h))), K.min_le_right(y, z)),
+        )
+    }
+}

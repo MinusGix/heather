@@ -1,5 +1,7 @@
 use super::*;
 
+type HeadCall = (u32, Vec<L>, Vec<Expr>);
+
 // Avoid unfolding shared terms and freshly allocated monomorphic atoms.
 // Never use recursive Expr equality on untrusted terms.
 fn same_atom(a: &Expr, b: &Expr) -> bool {
@@ -231,18 +233,20 @@ impl Checker<'_> {
         match &*ty {
             Unit(_) | Empty(_) | SEq(..) | SEmpty(_) | Squash(_) => Ok(true),
             Pi(dom, cod) => {
+                let Some((a, b)) = self.same_calls(a, b, true)? else { return Ok(true); };
                 let x = var(0);
-                let left = self.f.shift(a, 1, 0)?.app(x.clone());
-                let right = self.f.shift(b, 1, 0)?.app(x);
+                let left = self.f.shift(&a, 1, 0)?.app(x.clone());
+                let right = self.f.shift(&b, 1, 0)?.app(x);
                 self.under(dom, |c| c.equal(&left, &right, cod))
             }
             Sigma(dom, cod) => {
+                let Some((a, b)) = self.same_calls(a, b, true)? else { return Ok(true); };
                 let fst = Fst(a.clone()).expr();
                 if !self.equal(&fst, &Fst(b.clone()).expr(), dom)? {
                     return Ok(false);
                 }
                 let snd_ty = self.f.sub(cod, &fst)?;
-                self.equal(&Snd(a.clone()).expr(), &Snd(b.clone()).expr(), &snd_ty)
+                self.equal(&Snd(a).expr(), &Snd(b).expr(), &snd_ty)
             }
             Const(..) | App(..) => {
                 let (h, mut args) = ty.spine();
@@ -250,6 +254,7 @@ impl Checker<'_> {
                     && let Kind::Struct { params, fields } = self.env.lookup(&self.pending, *id)?.kind
                 {
                     if fields == 0 { return Ok(true); }
+                    let Some((a, b)) = self.same_calls(a, b, true)? else { return Ok(true); };
                     let ctor = self.env.lookup(&self.pending, id + 1)?;
                     let mut tail = self.f.levels(&ctor.ty, ls)?;
                     debug_assert_eq!(args.len(), params);
@@ -306,6 +311,208 @@ impl Checker<'_> {
         }
         Ok(todo.is_empty())
     }
+    fn head_call(&mut self, mut e: Expr) -> Result<Option<HeadCall>> {
+        let mut args = vec![];
+        loop {
+            self.f.tick()?;
+            match &*e {
+                App(f, a) => { args.push(a.clone()); e = f.clone(); }
+                Lam(_, body) if !args.is_empty() => e = self.f.sub(body, &args.pop().unwrap())?,
+                Const(id, ls) => {
+                    self.f.charge(e.bulk())?;
+                    args.reverse();
+                    return Ok(Some((*id, ls.clone(), args)));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+    fn as_made(&mut self, mut e: Expr, want_ctor: Option<u32>) -> Result<Option<HeadCall>> {
+        self.f.enter()?;
+        let r = (|| loop {
+            let Some((id, ls, args)) = self.head_call(e)? else { return Ok(None) };
+            let kind = &self.env.lookup(&self.pending, id)?.kind;
+            if want_ctor == Some(id) || (want_ctor.is_none() && matches!(kind, Kind::Ctor { .. })) {
+                return Ok(Some((id, ls, args)));
+            }
+            if let Some(next) = self.step_elim(id, &ls, &args, true)? { e = next; continue; }
+            if let Some(next) = self.step_elim(id, &ls, &args, false)? { e = next; continue; }
+            let Kind::Def(body) = &self.env.lookup(&self.pending, id)?.kind else { return Ok(None) };
+            let body = body.clone();
+            self.f.charge(args.len())?;
+            e = self.f.levels(&body, &ls)?.apps(args);
+        })();
+        self.f.leave();
+        r
+    }
+    fn step_elim(&mut self, id: u32, ls: &[L], args: &[Expr], unfold_proj: bool) -> Result<Option<Expr>> {
+        match self.env.lookup(&self.pending, id)?.kind {
+            Kind::StructProj { ctor, params, field } => {
+                if args.len() <= params { return Ok(None); }
+                let made = if unfold_proj {
+                    let Some((_, _, made)) = self.as_made(args[params].clone(), Some(ctor))? else { return Ok(None) };
+                    made
+                } else {
+                    let Some((cid, _, made)) = self.head_call(args[params].clone())? else { return Ok(None) };
+                    if cid != ctor { return Ok(None); }
+                    made
+                };
+                let Some(val) = made.get(params + field) else { return Ok(None) };
+                self.f.charge(args.len() - params)?;
+                Ok(Some(val.apps(args[params + 1..].iter().cloned())))
+            }
+            Kind::Rec { prefix, indices, .. } if !unfold_proj => {
+                let pos = prefix + indices;
+                if args.len() <= pos { return Ok(None); }
+                let Some((cid, cls, cargs)) = self.as_made(args[pos].clone(), None)? else { return Ok(None) };
+                let scrut = Const(cid, cls).expr().apps(cargs);
+                let Some((val, used)) = self.iota(id, ls, args, &scrut)? else { return Ok(None) };
+                self.f.charge(args.len() - used)?;
+                Ok(Some(val.apps(args[used..].iter().cloned())))
+            }
+            _ => Ok(None),
+        }
+    }
+    fn same_args(&mut self, id: u32, ls: &[L], xs: &[Expr], ys: &[Expr]) -> Result<bool> {
+        let entry = self.env.lookup(&self.pending, id)?;
+        if ls.len() != entry.univ_params as usize { return Ok(false); }
+        let target = match entry.kind { Kind::StructProj { params, .. } => Some(params), _ => None };
+        let mut ty = self.f.levels(&entry.ty.clone(), ls)?;
+        for (i, (x, y)) in xs.iter().zip(ys).enumerate() {
+            let Pi(dom, cod) = &*self.whnf(&ty)? else { return Ok(false) };
+            if !(if target == Some(i) { self.rigid(x, y)? } else { self.equal(x, y, dom)? }) {
+                return Ok(false);
+            }
+            ty = self.f.sub(cod, x)?;
+        }
+        Ok(true)
+    }
+    fn try_args(&mut self, id: u32, ls: &[L], xs: &[Expr], ys: &[Expr]) -> Result<bool> {
+        let cap = if self.is_proj(id) { 1 << 11 } else { 1 << 16 };
+        let limit = if self.trying { self.f.remaining().min(cap) } else { (self.f.remaining() / 8).min(cap) };
+        if limit == 0 { return Ok(false); }
+        let portion = self.f.portion(limit);
+        let mut whole = std::mem::replace(&mut self.f, portion);
+        let outer = std::mem::replace(&mut self.trying, true);
+        let answer = self.same_args(id, ls, xs, ys);
+        self.trying = outer;
+        whole.charge((limit - self.f.remaining()) as usize)?;
+        self.f = whole;
+        match answer {
+            Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(false),
+            other => other,
+        }
+    }
+    fn is_def(&self, id: u32) -> bool {
+        matches!(self.env.lookup(&self.pending, id).map(|e| &e.kind), Ok(Kind::Def(_)))
+    }
+    fn is_proj(&self, id: u32) -> bool {
+        matches!(self.env.lookup(&self.pending, id).map(|e| &e.kind), Ok(Kind::StructProj { .. }))
+    }
+    /// Try congruence on matching heads after cheap β/projection/recursor and
+    /// single-step δ steps, without opening structures or unfolding the matched
+    /// call. Returns `None` on a match, or `Some((l, r))` with the stepped terms.
+    fn same_calls(&mut self, a: &Expr, b: &Expr, before_eta: bool) -> Result<Option<(Expr, Expr)>> {
+        let head_const = |mut e: &Expr| {
+            while let App(f, _) = &**e { e = f; }
+            match &**e { Const(id, _) => Some(*id), _ => None }
+        };
+        let reducible = |id: u32| self.env.lookup(&self.pending, id).is_ok_and(|e| matches!(
+            e.kind, Kind::Def(_) | Kind::StructProj { .. } | Kind::Rec { .. } | Kind::Proj { .. }
+        ));
+        let (ha, hb) = (head_const(a), head_const(b));
+        if ha.is_none() && hb.is_none() {
+            return Ok(Some((a.clone(), b.clone())));
+        }
+        if !before_eta && ha.is_none_or(|id| !reducible(id)) && hb.is_none_or(|id| !reducible(id)) {
+            return Ok(Some((a.clone(), b.clone())));
+        }
+        let (mut l, mut r) = (a.clone(), b.clone());
+        let (mut p, mut q) = (self.head_call(l.clone())?, self.head_call(r.clone())?);
+        let (mut seen_l, mut seen_r): (Vec<HeadCall>, Vec<HeadCall>) = (vec![], vec![]);
+        let (mut direct_l, mut direct_r) = (false, false);
+        let (mut stuck_l, mut stuck_r) = (false, false);
+        let (mut changed_l, mut changed_r) = (false, false);
+        for _ in 0..64 {
+            let dl = if !direct_l && let Some((id, ls, xs)) = &p { self.step_elim(*id, ls, xs, false)? } else { None };
+            let dr = if !direct_r && let Some((jd, rs, ys)) = &q { self.step_elim(*jd, rs, ys, false)? } else { None };
+            if dl.is_none() { direct_l = true; }
+            if dr.is_none() { direct_r = true; }
+            if dl.is_some() || dr.is_some() {
+                changed_l = false;
+                changed_r = false;
+                if let Some(t) = dl { l = t; p = self.head_call(l.clone())?; direct_l = false; stuck_l = false; changed_l = true; }
+                if let Some(t) = dr { r = t; q = self.head_call(r.clone())?; direct_r = false; stuck_r = false; changed_r = true; }
+                if self.same(&l, &r)? { return Ok(None); }
+                continue;
+            }
+            if let (Some((id, ls, xs)), Some((jd, rs, ys))) = (&p, &q)
+                && id == jd && ls == rs && xs.len() == ys.len()
+                && (before_eta || self.is_def(*id) || self.is_proj(*id))
+                && self.try_args(*id, ls, xs, ys)?
+            {
+                return Ok(None);
+            }
+            if changed_l && let Some((id, ls, xs)) = &p {
+                for (jd, rs, ys) in &seen_r {
+                    if id == jd && ls == rs && xs.len() == ys.len() && self.try_args(*id, ls, xs, ys)? {
+                        return Ok(None);
+                    }
+                }
+            }
+            if changed_r && let Some((jd, rs, ys)) = &q {
+                for (id, ls, xs) in &seen_l {
+                    if id == jd && ls == rs && xs.len() == ys.len() && self.try_args(*id, ls, xs, ys)? {
+                        return Ok(None);
+                    }
+                }
+            }
+            let pl = if !stuck_l && let Some((id, ls, xs)) = &p && self.is_proj(*id) { self.step_elim(*id, ls, xs, true)? } else { None };
+            let pr = if !stuck_r && let Some((jd, rs, ys)) = &q && self.is_proj(*jd) { self.step_elim(*jd, rs, ys, true)? } else { None };
+            if pl.is_none() { stuck_l = true; }
+            if pr.is_none() { stuck_r = true; }
+            if pl.is_some() || pr.is_some() {
+                changed_l = false;
+                changed_r = false;
+                if let Some(t) = pl { l = t; p = self.head_call(l.clone())?; direct_l = false; stuck_l = false; changed_l = true; }
+                if let Some(t) = pr { r = t; q = self.head_call(r.clone())?; direct_r = false; stuck_r = false; changed_r = true; }
+                if self.same(&l, &r)? { return Ok(None); }
+                continue;
+            }
+            let (Some((id, ..)), Some((jd, ..))) = (&p, &q) else { break };
+            let (id, jd) = (*id, *jd);
+            let (dl, dr) = (self.is_def(id), self.is_def(jd));
+            if !dl && !dr { break; }
+            changed_l = false;
+            changed_r = false;
+            if dl && (!dr || id >= jd) {
+                let (id, ls, xs) = p.take().unwrap();
+                let Kind::Def(body) = &self.env.lookup(&self.pending, id)?.kind else { unreachable!() };
+                let body = body.clone();
+                self.f.charge(xs.len())?;
+                l = self.f.levels(&body, &ls)?.apps(xs.iter().cloned());
+                if seen_l.len() < 8 { seen_l.push((id, ls, xs)); }
+                p = self.head_call(l.clone())?;
+                direct_l = false;
+                stuck_l = false;
+                changed_l = true;
+            }
+            if dr && (!dl || jd >= id) {
+                let (jd, rs, ys) = q.take().unwrap();
+                let Kind::Def(body) = &self.env.lookup(&self.pending, jd)?.kind else { unreachable!() };
+                let body = body.clone();
+                self.f.charge(ys.len())?;
+                r = self.f.levels(&body, &rs)?.apps(ys.iter().cloned());
+                if seen_r.len() < 8 { seen_r.push((jd, rs, ys)); }
+                q = self.head_call(r.clone())?;
+                direct_r = false;
+                stuck_r = false;
+                changed_r = true;
+            }
+            if self.same(&l, &r)? { return Ok(None); }
+        }
+        Ok(Some((l, r)))
+    }
     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         if self.same(a, b)? { return Ok(true); }
         let t = self.infer(a)?;
@@ -322,9 +529,9 @@ impl Checker<'_> {
     }
     fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         if self.same(a, b)? { return Ok(true); }
+        let Some((mut left, mut right)) = self.same_calls(a, b, false)? else { return Ok(true); };
         // Computed successors can greatly outnumber the input syntax.
         // Charge each predecessor comparison without nesting Rust calls.
-        let (mut left, mut right) = (a.clone(), b.clone());
         let (x, y) = loop {
             self.f.charge(1 + left.bulk() + right.bulk())?;
             if same_atom(&left, &right) {

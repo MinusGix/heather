@@ -1,6 +1,6 @@
 // A frame has a large carrier, small order and joins indexed by small types.
 // We use inequalities both ways for equality. The carrier needs no extensionality.
-export import std::algebra::order;
+export import std::order::core;
 export import std::order::order;
 import std::core::logic;
 import std::core::bool;

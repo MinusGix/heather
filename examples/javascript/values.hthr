@@ -9,7 +9,7 @@ import std::tactic::ground;
 fn JSNumber → Sort { Float(binary64()) }
 
 namespace JSNumber {
-    fn zero(negative: Bool) → JSNumber { FFin(fzero(binary64(), negative)) }
+    fn zero(negative: Bool) → JSNumber { FFin(Finite::zero(binary64(), negative)) }
 
     fn nan → JSNumber { NaN(()) }
 
@@ -25,7 +25,7 @@ namespace JSNumber {
 
     fn fields(n: JSNumber) → Fields {
         match n {
-            FFin(f) => Digits(f.neg, f.mag, f.bexp),
+            FFin(f) => Digits(f.sign, f.mag, f.bexp),
             Inf(s, _) => Infinity(s),
             NaN(_) => NotANumber,
         }

@@ -1,10 +1,6 @@
 import self::core;
 
 // Numeric interpretation of the least significant digit.
-fn bv_limit(n: ℕ) → ℕ { 2 ^ n }
-
-theorem bv_limit_step(n: ℕ): bv_limit(Succ(n)) = bv_limit(n) + bv_limit(n) { mul_two(bv_limit(n)) }
-
 theorem bv_next_even(q: ℕ): (q + q) + 1 = Succ((q + q) + 0) { by omega }
 
 theorem bv_next_odd(q: ℕ): (Succ(q) + Succ(q)) + 0 = Succ((q + q) + 1) { by omega }
@@ -65,24 +61,24 @@ namespace BitVec {
         add_comm(x.to_nat() + x.to_nat(), Nat::of_bit(b))
     }
 
-    theorem to_nat_lt_pow({ n: ℕ }, x: BitVec(n)): x.to_nat() < bv_limit(n) {
+    theorem to_nat_lt_pow({ n: ℕ }, x: BitVec(n)): x.to_nat() < 2 ^ n {
         match x {
             BNil => le_refl(1),
             BCons(k, b, t) with (ih) =>
-                bv_digit_bound(t.to_nat(), Nat::of_bit(b), bv_limit(k), bv_limit(Succ(k)), ih, bv_limit_step(k), small_bit(b)),
+                bv_digit_bound(t.to_nat(), Nat::of_bit(b), 2 ^ k, 2 ^ Succ(k), ih, pow_two_succ_add(k), small_bit(b)),
         }
     }
 
-    theorem to_nat_of_nat_mod(n, x: ℕ): of_nat(x, n := n).to_nat() = x % bv_limit(n) {
+    theorem to_nat_of_nat_mod(n, x: ℕ): of_nat(x, n := n).to_nat() = x % 2 ^ n {
         match n generalizing (x) {
             0 => mod_one(x).symm,
             k + 1 with (ih) =>
-                cong_fn(λ (q: ℕ) => q + q + Nat::of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), bv_limit(k), bv_limit(Succ(k)), odd_bit(x), pow_two_pos(k), bv_limit_step(k)).symm.trans(cong_fn(λ (v: ℕ) => v % bv_limit(Succ(k)), digit_parts(x)))),
+                cong_fn(λ (q: ℕ) => q + q + Nat::of_bit(odd_bit(x)), ih(high_bits(x))).trans(bv_digit_mod(high_bits(x), 2 ^ k, 2 ^ Succ(k), odd_bit(x), pow_two_pos(k), pow_two_succ_add(k)).symm.trans(cong_fn(λ (v: ℕ) => v % 2 ^ Succ(k), digit_parts(x)))),
         }
     }
 
-    theorem to_nat_of_nat(n, x: ℕ, h: x < bv_limit(n)): of_nat(x, n := n).to_nat() = x {
-        to_nat_of_nat_mod(n, x).trans(mod_of_lt(x, bv_limit(n), h))
+    theorem to_nat_of_nat(n, x: ℕ, h: x < 2 ^ n): of_nat(x, n := n).to_nat() = x {
+        to_nat_of_nat_mod(n, x).trans(mod_of_lt(x, 2 ^ n, h))
     }
 
     theorem high_bits_cons(t: ℕ, b: Bool): high_bits(t + t + Nat::of_bit(b)) = t {
@@ -122,11 +118,11 @@ namespace BitVec {
         }
     }
 
-    theorem to_nat_all_ones(n: ℕ): all_ones(n := n).to_nat() + 1 = bv_limit(n) {
+    theorem to_nat_all_ones(n: ℕ): all_ones(n := n).to_nat() + 1 = 2 ^ n {
         match n {
             0 => Refl(),
             k + 1 with (ih) =>
-                bv_ones_step(all_ones(n := k).to_nat(), bv_limit(k), bv_limit(Succ(k)), ih, bv_limit_step(k)),
+                bv_ones_step(all_ones(n := k).to_nat(), 2 ^ k, 2 ^ Succ(k), ih, pow_two_succ_add(k)),
         }
     }
 
@@ -201,24 +197,21 @@ namespace BitVec {
 
 // Reduction modulo the width is precisely the equivalence induced by of_nat.
 namespace BitVec {
-    theorem to_nat_of_nat_le(n, x: ℕ): of_nat(x, n := n).to_nat() <= x {
-        rw(to_nat_of_nat_mod(n, x));
-        mod_le(x, bv_limit(n))
-    }
+    theorem to_nat_of_nat_le(n, x: ℕ): of_nat(x, n := n).to_nat() <= x { rw(to_nat_of_nat_mod(n, x)); mod_le(x, 2 ^ n) }
 
-    theorem of_nat_modeq(n, x, y: ℕ, h: (x % bv_limit(n)) = (y % bv_limit(n))): of_nat(x, n := n) = of_nat(y, n := n) {
+    theorem of_nat_modeq(n, x, y: ℕ, h: (x % 2 ^ n) = (y % 2 ^ n)): of_nat(x, n := n) = of_nat(y, n := n) {
         to_nat_inj(to_nat_of_nat_mod(n, x).trans((h).trans(to_nat_of_nat_mod(n, y).symm)))
     }
 
-    theorem modeq_of_of_nat(n, x, y: ℕ, h: of_nat(x, n := n) = of_nat(y, n := n)): x % bv_limit(n) = y % bv_limit(n) {
+    theorem modeq_of_of_nat(n, x, y: ℕ, h: of_nat(x, n := n) = of_nat(y, n := n)): x % 2 ^ n = y % 2 ^ n {
         to_nat_of_nat_mod(n, x).symm.trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x, n := n), of_nat(y, n := n), h).trans(to_nat_of_nat_mod(n, y)))
     }
 
-    theorem of_nat_mod(n, x: ℕ): of_nat(x % bv_limit(n), n := n) = of_nat(x, n := n) {
-        of_nat_modeq(n, x % bv_limit(n), x, mod_mod(x, bv_limit(n), pow_two_pos(n)))
+    theorem of_nat_mod(n, x: ℕ): of_nat(x % 2 ^ n, n := n) = of_nat(x, n := n) {
+        of_nat_modeq(n, x % 2 ^ n, x, mod_mod(x, 2 ^ n, pow_two_pos(n)))
     }
 
-    theorem of_nat_pow_two(n: ℕ): of_nat(bv_limit(n), n := n) = zero(n := n) {
-        to_nat_inj(to_nat_of_nat_mod(n, bv_limit(n)).trans(mod_self(bv_limit(n), pow_two_pos(n)).trans(to_nat_zero(n).symm)))
+    theorem of_nat_pow_two(n: ℕ): of_nat(2 ^ n, n := n) = zero(n := n) {
+        to_nat_inj(to_nat_of_nat_mod(n, 2 ^ n).trans(mod_self(2 ^ n, pow_two_pos(n)).trans(to_nat_zero(n).symm)))
     }
 }

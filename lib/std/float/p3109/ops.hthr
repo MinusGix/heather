@@ -207,7 +207,7 @@ fn sat_inf_up(F: Format, sat: Saturation) → Float(F) {
     }
 }
 
-fn sat_inf_down(F: Format, sat: Saturation) → Float(F) { float_neg(F, sat_inf_up(F, sat)) }
+fn sat_inf_down(F: Format, sat: Saturation) → Float(F) { Float::neg(F, sat_inf_up(F, sat)) }
 
 // Keep the rational projection abstract when proving the sign invariant.
 fn project_x_by(
@@ -230,8 +230,8 @@ fn project_x_by(
             Signed => sat_inf_down(F, sat),
             Unsigned => match sat {
                 SatNone => NaN(hn),
-                SatFinite => FFin(fzero(F, false)),
-                SatPropagate => FFin(fzero(F, false)),
+                SatFinite => FFin(Finite::zero(F, false)),
+                SatPropagate => FFin(Finite::zero(F, false)),
             },
         },
     }
@@ -396,7 +396,7 @@ fn DatumOf(F: Format, s: Signedness, a: Float(F)) → Sort {
 }
 
 theorem max_finite_nonneg(F: Format): 0 <= fval(F, max_finite(F)) {
-    Order::le_of_lt::<Rat>(dpos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)))
+    Order::le_of_lt::<Rat>(Dyadic::pos_of_mant(max_mag(F), fq(F, max_finite(F)), le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)))
 }
 
 theorem sat_inf_pick_unsigned(
@@ -470,8 +470,7 @@ theorem P3109Code::unsigned_of_nonneg(F: Format, r: Float(F)): Float::NonNeg(F, 
     match r {
         FFin(f) => λ (h: 0 <= fval(F, f)) => {
             let e := fq(F, f);
-            let z := Dyadic::mk(OfNat(0), e);
-            P3109Code::unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e, dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
+            P3109Code::unsigned_mant(f.sign, f.mag, Dyadic::mant_le_of_le(0, fsigned(F, f), e, Dyadic::ordered_ring.le_trans(Dyadic::ordered_ring.le_of_same(Dyadic::zero_mant(e)), h)))
         },
         Inf(n, _) => λ (h: n = false) => h,
         NaN(_) => λ (h: Unit) => h,
@@ -746,9 +745,9 @@ theorem Quot::fraction(n, j: ℕ): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNa
     let y := Rat::of_int(OfNat(n));
     let p := x * Rat::of_int(d);
     have den: d * 1 = 1 * d := by ring;
-    have h1 := drat_int(d);
+    have h1 := Dyadic::to_rat_int(d);
     have h2 := Rat::same_scaled(y, p, d, Refl(), den);
-    have h3 := drat_int(OfNat(n));
+    have h3 := Dyadic::to_rat_int(OfNat(n));
     (by ring(h1, h2, h3): x * dnat_at(Succ(j), OfNat(0)) ≈ dnat_at(n, OfNat(0) + OfNat(0)))
 }
 

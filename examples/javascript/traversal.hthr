@@ -4,34 +4,33 @@ import self::contexts;
 
 // Each read tree must interpret to the generated operator on both sets of operands.
 
-theorem ReadPair::discard<S>(arg: ReadPair<S>, s: S):
-    arg.before.discard().as_operand().read().run(s) =
-    arg.after.discard().as_operand().read().run(s)
+theorem ReadPair::discard<S>(arg: ReadPair<S>):
+    arg.before.discard().as_operand().ReadEq(arg.after.discard().as_operand())
 {
     ReadRule::respects(
         Take(arg, λ _ => {
             Yield(Undefined)
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::logical_not<S>(host: Host, arg: ReadPair<S>, s: S):
-    host.logical_not(arg.before).as_operand().read().run(s) =
-    host.logical_not(arg.after).as_operand().read().run(s)
+theorem ReadPair::logical_not<S>(host: Host, arg: ReadPair<S>):
+    host.logical_not(arg.before).as_operand().ReadEq(host.logical_not(arg.after).as_operand())
 {
     ReadRule::respects(
         Take(arg, λ read2 => {
             let old_value := host.to_boolean(read2);
             Branch(old_value, Yield(Boolean(false)), Yield(Boolean(true)))
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::strict_eq<S>(left, right: ReadPair<S>, s: S):
-    left.before.strict_eq(right.before).as_operand().read().run(s) =
-    left.after.strict_eq(right.after).as_operand().read().run(s)
+theorem ReadPair::strict_eq<S>(left, right: ReadPair<S>):
+    left.before.strict_eq(right.before).as_operand().ReadEq(left.after.strict_eq(right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ l_val => {
@@ -39,13 +38,13 @@ theorem ReadPair::strict_eq<S>(left, right: ReadPair<S>, s: S):
                 Yield(Boolean(r_val.is_strictly_equal(l_val)))
             })
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::strict_ne<S>(left, right: ReadPair<S>, s: S):
-    left.before.strict_ne(right.before).as_operand().read().run(s) =
-    left.after.strict_ne(right.after).as_operand().read().run(s)
+theorem ReadPair::strict_ne<S>(left, right: ReadPair<S>):
+    left.before.strict_ne(right.before).as_operand().ReadEq(left.after.strict_ne(right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ l_val => {
@@ -54,68 +53,69 @@ theorem ReadPair::strict_ne<S>(left, right: ReadPair<S>, s: S):
                 Branch(r, Yield(Boolean(false)), Yield(Boolean(true)))
             })
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::logical_and<S>(host: Host, left, right: ReadPair<S>, s: S):
-    host.logical_and(left.before, right.before).as_operand().read().run(s) =
-    host.logical_and(left.after, right.after).as_operand().read().run(s)
+theorem ReadPair::logical_and<S>(host: Host, left, right: ReadPair<S>):
+    host.logical_and(left.before, right.before).as_operand().ReadEq(host.logical_and(left.after, right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ l_val => {
             Branch(! host.to_boolean(l_val), Yield(l_val), Read(right))
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::logical_or<S>(host: Host, left, right: ReadPair<S>, s: S):
-    host.logical_or(left.before, right.before).as_operand().read().run(s) =
-    host.logical_or(left.after, right.after).as_operand().read().run(s)
+theorem ReadPair::logical_or<S>(host: Host, left, right: ReadPair<S>):
+    host.logical_or(left.before, right.before).as_operand().ReadEq(host.logical_or(left.after, right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ l_val => {
             Branch(host.to_boolean(l_val), Yield(l_val), Read(right))
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::coalesce<S>(left, right: ReadPair<S>, s: S):
-    left.before.coalesce(right.before).as_operand().read().run(s) =
-    left.after.coalesce(right.after).as_operand().read().run(s)
+theorem ReadPair::coalesce<S>(left, right: ReadPair<S>):
+    left.before.coalesce(right.before).as_operand().ReadEq(left.after.coalesce(right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ l_val => {
             Branch(! (l_val == Undefined || l_val == Null), Yield(l_val), Read(right))
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::conditional<S>(host: Host, condition, yes, no: ReadPair<S>, s: S):
-    host.conditional(condition.before, yes.before, no.before).as_operand().read().run(s) =
-    host.conditional(condition.after, yes.after, no.after).as_operand().read().run(s)
+theorem ReadPair::conditional<S>(host: Host, condition, yes, no: ReadPair<S>):
+    host.conditional(condition.before, yes.before, no.before).as_operand().ReadEq(host.conditional(condition.after, yes.after, no.after).as_operand())
 {
     ReadRule::respects(
         Take(condition, λ read2 => {
             let l_val := host.to_boolean(read2);
             Branch(l_val, Read(yes), Read(no))
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
-theorem ReadPair::comma<S>(left, right: ReadPair<S>, s: S):
-    left.before.comma(right.before).as_operand().read().run(s) =
-    left.after.comma(right.after).as_operand().read().run(s)
+theorem ReadPair::comma<S>(left, right: ReadPair<S>):
+    left.before.comma(right.before).as_operand().ReadEq(left.after.comma(right.after).as_operand())
 {
     ReadRule::respects(
         Take(left, λ _ => {
             Read(right)
         }),
-        s,
+        Refl(),
+        Refl(),
     )
 }
 
@@ -124,8 +124,8 @@ fn ValueRewrite::discard<A>(
     { host: Host },
     a: ValueRewrite(x, host),
 ) → ValueRewrite(Discard(x), host) {
-    ValueRewrite::mk(Discard(a.result), λ S input s => {
-        ReadPair::discard(a.pair(input), s)
+    ValueRewrite::mk(Discard(a.result), λ S input => {
+        ReadPair::discard(a.pair(input))
     })
 }
 
@@ -134,8 +134,8 @@ fn ValueRewrite::logical_not<A>(
     { host: Host },
     a: ValueRewrite(x, host),
 ) → ValueRewrite(LogicalNot(x), host) {
-    ValueRewrite::mk(LogicalNot(a.result), λ S input s => {
-        ReadPair::logical_not(host, a.pair(input), s)
+    ValueRewrite::mk(LogicalNot(a.result), λ S input => {
+        ReadPair::logical_not(host, a.pair(input))
     })
 }
 
@@ -145,8 +145,8 @@ fn ValueRewrite::strict_eq<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(StrictEq(x, y), host) {
-    ValueRewrite::mk(StrictEq(a.result, b.result), λ S input s => {
-        ReadPair::strict_eq(a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(StrictEq(a.result, b.result), λ S input => {
+        ReadPair::strict_eq(a.pair(input), b.pair(input))
     })
 }
 
@@ -156,8 +156,8 @@ fn ValueRewrite::strict_ne<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(StrictNe(x, y), host) {
-    ValueRewrite::mk(StrictNe(a.result, b.result), λ S input s => {
-        ReadPair::strict_ne(a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(StrictNe(a.result, b.result), λ S input => {
+        ReadPair::strict_ne(a.pair(input), b.pair(input))
     })
 }
 
@@ -167,8 +167,8 @@ fn ValueRewrite::logical_and<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(LogicalAnd(x, y), host) {
-    ValueRewrite::mk(LogicalAnd(a.result, b.result), λ S input s => {
-        ReadPair::logical_and(host, a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(LogicalAnd(a.result, b.result), λ S input => {
+        ReadPair::logical_and(host, a.pair(input), b.pair(input))
     })
 }
 
@@ -178,8 +178,8 @@ fn ValueRewrite::logical_or<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(LogicalOr(x, y), host) {
-    ValueRewrite::mk(LogicalOr(a.result, b.result), λ S input s => {
-        ReadPair::logical_or(host, a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(LogicalOr(a.result, b.result), λ S input => {
+        ReadPair::logical_or(host, a.pair(input), b.pair(input))
     })
 }
 
@@ -189,8 +189,8 @@ fn ValueRewrite::coalesce<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(Coalesce(x, y), host) {
-    ValueRewrite::mk(Coalesce(a.result, b.result), λ S input s => {
-        ReadPair::coalesce(a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(Coalesce(a.result, b.result), λ S input => {
+        ReadPair::coalesce(a.pair(input), b.pair(input))
     })
 }
 
@@ -201,8 +201,8 @@ fn ValueRewrite::conditional<A>(
     b: ValueRewrite(y, host),
     c: ValueRewrite(z, host),
 ) → ValueRewrite(Conditional(x, y, z), host) {
-    ValueRewrite::mk(Conditional(a.result, b.result, c.result), λ S input s => {
-        ReadPair::conditional(host, a.pair(input), b.pair(input), c.pair(input), s)
+    ValueRewrite::mk(Conditional(a.result, b.result, c.result), λ S input => {
+        ReadPair::conditional(host, a.pair(input), b.pair(input), c.pair(input))
     })
 }
 
@@ -212,8 +212,8 @@ fn ValueRewrite::comma<A>(
     a: ValueRewrite(x, host),
     b: ValueRewrite(y, host),
 ) → ValueRewrite(Comma(x, y), host) {
-    ValueRewrite::mk(Comma(a.result, b.result), λ S input s => {
-        ReadPair::comma(a.pair(input), b.pair(input), s)
+    ValueRewrite::mk(Comma(a.result, b.result), λ S input => {
+        ReadPair::comma(a.pair(input), b.pair(input))
     })
 }
 

@@ -892,7 +892,7 @@ namespace Elf::Raw {
 
     theorem of_nat_to_nat_le(w, x: ℕ): BitVec::of_nat(x, n := w).to_nat() <= x {
         rw(BitVec::to_nat_of_nat_mod(w, x));
-        mod_le(x, bv_limit(w))
+        mod_le(x, 2 ^ w)
     }
 
     theorem zero_plus_fits(n: u64, ok: 64 <= n.to_nat()): BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat() {

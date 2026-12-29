@@ -93,8 +93,8 @@ theorem Series::constant(s: Series, h: ∀ k: ℕ, s.ratio(k) ≈ 0, g: 0 < s.st
     res
 }
 
-theorem exp_rat_zero(): RealSame(exp_rat(0), cone()) {
-    csame_of_terms(exp_rat(0), cone(), Series::constant(exp_series(0), λ (k: ℕ) => by ring, le_add_l(1, 1)))
+theorem exp_rat_zero(): exp_rat(0) ≈ 1 {
+    CReal::same_of_terms(exp_rat(0), 1, Series::constant(exp_series(0), λ (k: ℕ) => by ring, le_add_l(1, 1)))
 }
 
 fn atanh_gap(a, b: ℕ) → ℕ { sub(a, b) + sub(b, a) }

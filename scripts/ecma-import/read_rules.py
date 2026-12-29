@@ -141,13 +141,13 @@ class Form:
         if lines[0].startswith("let "):
             lines = ["{", *indent(lines), "}"]
         tree = "\n".join(indent(indent(lines)))
-        return f"""theorem ReadPair::{self.name}<S>({self.parameters("ReadPair<S>")}, s: S):
-    {before}.read().run(s) =
-    {after}.read().run(s)
+        return f"""theorem ReadPair::{self.name}<S>({self.parameters("ReadPair<S>")}):
+    {before}.ReadEq({after})
 {{
     ReadRule::respects(
 {tree},
-        s,
+        Refl(),
+        Refl(),
     )
 }}"""
 
@@ -166,13 +166,13 @@ import self::contexts;
         changes = "abc"[:form.arity]
         params = ",\n    ".join(f"{a}: ValueRewrite({x}, host)" for a, x in zip(changes, xs))
         result = ", ".join(f"{a}.result" for a in changes)
-        inputs = (["host"] if form.host else []) + [f"{a}.pair(input)" for a in changes] + ["s"]
+        inputs = (["host"] if form.host else []) + [f"{a}.pair(input)" for a in changes]
         parts.append(f"""fn ValueRewrite::{form.name}<A>(
     {{ {', '.join(xs)}: JSExpr<A> }},
     {{ host: Host }},
     {params},
 ) → ValueRewrite({form.variant}({', '.join(xs)}), host) {{
-    ValueRewrite::mk({form.variant}({result}), λ S input s => {{
+    ValueRewrite::mk({form.variant}({result}), λ S input => {{
         ReadPair::{form.name}({', '.join(inputs)})
     }})
 }}""")

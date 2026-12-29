@@ -137,7 +137,7 @@ namespace Sample {
 
     fn negative(x: Value) → Bool {
         match x {
-            Number(FFin(f)) => f.neg,
+            Number(FFin(f)) => f.sign,
             _ => false,
         }
     }

@@ -373,7 +373,7 @@ namespace Native::Optimize {
                     let h := yes_le(_, _, t);
                     let low := mul_le_mono(_, _, _, _, powers(_, _, j.fst), i.fst);
                     let high := mul_le_mono(_, _, _, _, powers(_, _, j.snd), i.snd);
-                    let known := Word::shift_left_known(n, x, y);
+                    let known := BitVec::shift_left_known(n, x, y);
                     (by omega, by omega)
                 },
                 λ _ => all_right(n, _),
@@ -388,7 +388,7 @@ namespace Native::Optimize {
         j: Within(b, y),
     ): Within(Range::right(n, a, b), x.shift_right(y).to_nat()) {
         let P := λ (r: Range) => Within(r, x.shift_right(y).to_nat());
-        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, Word::shift_right_known(n, x, y).left, i.snd)))
+        either_way(P, _, _, _, λ _ => carry(λ (m: ℕ) => Within(Range::mk(a.lo / (2 ^ b.hi), a.hi / (2 ^ b.lo)), m), _, _, BitVec::to_nat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), λ _ => (nonneg(_), le_trans(_, _, _, BitVec::shift_right_known(n, x, y).left, i.snd)))
     }
 
     theorem shift_within(

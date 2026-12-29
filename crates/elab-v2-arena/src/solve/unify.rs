@@ -941,6 +941,15 @@ impl Arena {
         if !self.within_bars && (self.in_bars(module, a) || self.in_bars(module, b)) {
             return self.compare_proofs(module, a, b, d, defer).map(|()| None)
         }
+        // If both sides called the same class projection and one settled on a
+        // concrete instance while the other waits on an instance hole, try
+        // matching their original arguments so the carrier type can be inferred.
+        if self.eager && !self.trying && wait_a.is_some() != wait_b.is_some()
+            && self.same_observation(module, original.0, original.1)
+            && self.agree_by_arguments(module, original.0, original.1, d, defer)?
+        {
+            return Ok(None);
+        }
         // The other side may be the function that the instance will name, so
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
