@@ -1,9 +1,14 @@
 // Counterpart of web-cases.mjs. 0 is Document.prototype, 1 the
 // document, 2 the getter, 3 the collection, 4 an image, 5 a plain box.
 import self::web_laws;
-import self::assignment_observations;
 
 namespace WebProbe {
+    // Only these four assignment expressions occur in web-cases.mjs.
+    inductive Operator {
+        Simple,
+        Logical(op: ShortCircuit),
+    }
+
     inductive Scene {
         Bare,
         Image,
@@ -115,7 +120,7 @@ namespace WebProbe {
         revealed: Result<Value, Value>,
     }
 
-    fn observe(op: AssignmentProbe::Operator, scene: Scene, strict, throws: Bool) → Observation {
+    fn observe(op: Operator, scene: Scene, strict, throws: Bool) → Observation {
         let obj := match scene {
             Box => 5,
             _ => 1,

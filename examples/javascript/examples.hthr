@@ -1,5 +1,6 @@
 // Observable examples and a client of the general rewrite laws.
 import self::simplify;
+import self::assignment_observations;
 import self::web_observations;
 import self::store_examples;
 import self::key_observations;
