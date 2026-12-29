@@ -10,7 +10,7 @@ from source import TARGET
 
 
 SCRIPT = Path(__file__).with_name("assignment-cases.js")
-ASSIGNMENTS = Probe("assignments", "assignment", "assignment_observations", "AssignmentProbe")
+ASSIGNMENTS = Probe("assignments", "assignment", "assignment_observations", "AssignmentProbe", "(digits: DecimalFormat)")
 OPS = {"=": "Simple", "&&=": "Logical(AndAlso)", "||=": "Logical(OrElse)", "??=": "Logical(Coalesce)"}
 TESTS = ("ChangeKey", "ConstantKey", "SymbolName", "OwnData", "Missing", "Frozen", "Closed", "NoSetter", "NoGetter",
          "ParentData", "ParentAccessor", "ReplaceSetter", "FreezeDuringRight", "ChangeParent", "FailBase", "FailName",
@@ -29,7 +29,7 @@ class Case:
         return [self.op, self.fixture, self.old, self.strict]
 
     def term(self):
-        return f"observe({OPS[self.op]}, {self.fixture}, {value(self.old)}, {bit(self.strict)})"
+        return f"observe(digits, {OPS[self.op]}, {self.fixture}, {value(self.old)}, {bit(self.strict)})"
 
     def __str__(self):
         return f"{self.op} {self.fixture} old={json.dumps(self.old)} {'strict' if self.strict else 'sloppy'}"
@@ -53,7 +53,7 @@ def value(v):
         return "Null"
     if type(v) is str:
         names = {"parent": "Object(0)", "child": "Object(1)", "error": "Object(10)", "replacement": "Symbol(1)",
-                 "undefined": "Undefined"}
+                 "undefined": "Undefined", "key": "Object(5)"}
         if v in names:
             return names[v]
     raise ValueError(f"unknown value {v!r}")
@@ -80,9 +80,12 @@ def descriptor(raw):
 
 
 def event(e):
-    names = {"base": "Base", "index": "Index", "right": "Right", "convert:string": "Convert"}
+    names = {"base": "Base", "index": "Index", "right": "Right"}
     if type(e) is str and e in names:
         return names[e]
+    if (isinstance(e, list) and len(e) == 3 and e[0] == "convert"
+            and e[2] in ("string", "number", "default")):
+        return f'Convert({value(e[1])}, [Str(JSString::ascii("{e[2]}"))])'
     if isinstance(e, list) and len(e) == 2 and e[0] == "get":
         return f"Getter({value(e[1])})"
     if isinstance(e, list) and len(e) == 4 and e[0] == "set" and type(e[1]) is int and e[1] in (3, 4):

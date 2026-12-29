@@ -791,16 +791,20 @@ class AssignmentTests(unittest.TestCase):
 
     def test_replay_the_matching_subset_without_accepting_a_second_conversion(self):
         case = Case("??=", "ChangeKey", None, False)
-        events = ["base", "index", "convert:string", ["get", "child"], "right"]
+        conversion = ["convert", "key", "string"]
+        events = ["base", "index", conversion, ["get", "child"], "right"]
 
-        def row(writes):
-            return case, observation([["ok", "replacement"], events + writes, [],
+        def row(writes, prefix=events):
+            return case, observation([["ok", "replacement"], prefix + writes, [],
                                       ["accessor", 2, 3, False, True], None, ["accessor", None, 4, False, True]])
 
-        saved = row([["set", 3, "child", "replacement"]])
-        repeated = row(["convert:string", ["set", 4, "child", "replacement"]])
+        write = [["set", 3, "child", "replacement"]]
+        saved = row(write)
+        rejected = [row([conversion, ["set", 4, "child", "replacement"]])]
+        for wrong in [["convert", "child", "string"], ["convert", "key", "default"]]:
+            rejected.append(row(write, events[:2] + [wrong] + events[3:]))
         with TemporaryDirectory(dir=TARGET) as tmp:
-            self.assertEqual(classify(ASSIGNMENTS, [repeated, saved], Path(tmp)), {repeated})
+            self.assertEqual(classify(ASSIGNMENTS, [*rejected, saved], Path(tmp)), set(rejected))
             with self.assertRaises(ValueError):
                 classify(ASSIGNMENTS, [(case, "unboundName")], Path(tmp))
 

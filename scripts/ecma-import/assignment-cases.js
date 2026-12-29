@@ -8,6 +8,7 @@ function assignmentCase([op, test, old, strict]) {
   let changed = false;
 
   function value(v) {
+    if (v === key) return "key";
     if (v === child) return "child";
     if (v === parent) return "parent";
     if (v === replacement) return "replacement";
@@ -73,7 +74,7 @@ function assignmentCase([op, test, old, strict]) {
   }
   const key = {
     [Symbol.toPrimitive](hint) {
-      events.push("convert:" + hint);
+      events.push(["convert", value(this), ...arguments]);
       if (test === "FailConversion" || test === "NullThrowKey") throw null;
       return changed ? other : primary;
     }

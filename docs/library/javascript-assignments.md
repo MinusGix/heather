@@ -76,8 +76,14 @@ remaining proofs together and writes three files in `target/ecma`.
 Engine votes have no role in the proof. A disagreement calls for checking
 the edition, the translation, the fixtures and the engine. The model and
 the JavaScript describe the same setup separately. Their correspondence
-is a review obligation. The model currently supplies the key object's
-conversion as an action. The actual JS hook must receive the hint `"string"`.
+is a review obligation.
+
+The key object has its own data property under `Symbol.toPrimitive`.
+The generated `ToPropertyKey` looks it up and calls the method. The trace
+includes the receiver and the entire argument list, so passing the base
+object as `this` or using the hint `"default"` would fail the equation.
+The model takes the decimal printers as parameters. The equations hold
+for **every** choice of printers because no fixture formats a number.
 
 ## Observations on four shells
 

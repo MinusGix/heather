@@ -1,6 +1,7 @@
 """Propose one theorem per distinct observation. Retain the failed proposals."""
 from collections import defaultdict
 from dataclasses import dataclass
+import os
 import re
 import subprocess
 
@@ -15,6 +16,7 @@ class Probe:
     prefix: str
     module: str
     namespace: str
+    parameters: str = ""
 
 
 def bit(b):
@@ -28,7 +30,7 @@ def equations(probe, path, rows):
     positions = {}
     for number, (case, actual) in enumerate(rows, 1):
         lines.append(f"    // {case}")
-        lines.append(f"    theorem observation_{number}: {case.term()} =")
+        lines.append(f"    theorem observation_{number}{probe.parameters}: {case.term()} =")
         lines.append(f"        {actual}")
         lines.append("    { Refl() }")
         positions[len(lines)] = (case, actual)
@@ -98,7 +100,11 @@ def compare(probe, inputs, observations, replay):
             raise ValueError(run.stdout[:1600])
         print(f"Heather accepted {len(agreed)} equations in {path}.", flush=True)
         if replay:
+            # The reference replay checks hundreds of independent proofs in parallel.
+            # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
+            env = os.environ.copy()
+            env.setdefault("CPU_SECONDS", "600")
             for options in (["--arena"], []):
                 subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
-                               cwd=ROOT, check=True)
+                               cwd=ROOT, check=True, env=env)
     return len(rejected)
