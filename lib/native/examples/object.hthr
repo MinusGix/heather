@@ -212,7 +212,7 @@ namespace Elf {
     fn ext_rela → Rela { Rela::mk(3, 2, RelaKind::pc32, 0xffff_ffff_ffff_fffc) }
 
     fn ext_spec → ExtendedSpec {
-        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [ext_rela], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
+        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [ext_rela], [], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
     }
 
     fn ext_file → List<u8> { file_of(7, extended_parts_of(ext_spec)) }
@@ -238,6 +238,7 @@ namespace Elf {
                 Rela::mk(13, 2, RelaKind::pc32, 0xffff_ffff_ffff_fffc),
                 Rela::mk(18, 6, RelaKind::plt32, 0xffff_ffff_ffff_fffc),
             ],
+            [],
             [],
             [Named::mk(b"call_ext", What::function, 0, 23)],
             [b"ext_helper"],
@@ -330,7 +331,7 @@ namespace Elf {
 
     // Overlapping relocations (`[0, 4)` and `[2, 6)`) are refused by both writer and reader.
     fn overlap_spec → ExtendedSpec {
-        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [Rela::mk(0, 2, RelaKind::pc32, 0), Rela::mk(2, 2, RelaKind::pc32, 0)], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
+        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [Rela::mk(0, 2, RelaKind::pc32, 0), Rela::mk(2, 2, RelaKind::pc32, 0)], [], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
     }
 
     theorem ext_overlapping_relas_writer: object_extended(overlap_spec) = None { Refl() }

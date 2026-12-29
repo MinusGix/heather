@@ -268,6 +268,7 @@ impl Env {
             ctx: vec![],
             universes,
             f: Fuel::new(fuel),
+            trying: false,
         }
     }
     /// Checks against this immutable prefix without publishing anything.
@@ -349,6 +350,7 @@ struct Checker<'a> {
     ctx: Vec<Expr>,
     universes: u16,
     f: Fuel,
+    trying: bool,
 }
 impl Checker<'_> {
     fn next(&self) -> Result<u32> {

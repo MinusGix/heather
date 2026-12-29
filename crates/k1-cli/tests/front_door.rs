@@ -892,7 +892,7 @@ fn no_new_inferable_explicit_params() {
         ("lib/std/data/uf/union_find.hthr", 9),
         ("lib/std/data/vec/array.hthr", 1),
         ("lib/std/data/vec/ring_buffer.hthr", 17),
-        ("lib/std/float/dyadic.hthr", 7),
+        ("lib/std/float/dyadic.hthr", 3),
         ("lib/std/float/eft.hthr", 42),
         ("lib/std/float/elementary/exp_law.hthr", 2),
         ("lib/std/float/elementary/trig_law.hthr", 5),

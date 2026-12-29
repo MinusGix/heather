@@ -361,7 +361,7 @@ impl Module {
             (format!("{name}::{ctor}"), Shape { name: ctor, shared: true, fields: made.fields.len(), labels, children: vec![] })
         }).collect();
         let ty = Type { name, class: false, prop: false, labels: vec![], modes: vec![], parents: vec![], ctors, projections: vec![], defaults: vec![],
-            field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![] };
+            field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![] };
         self.register_block(range, block, vec![ty], vec![], |_, _, _, _| ());
         accept(checked);
         Ok(())

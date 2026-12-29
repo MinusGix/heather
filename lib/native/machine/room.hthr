@@ -50,18 +50,19 @@ import native::value;
 import native::outside;
 import native::code;
 import native::program;
+import std::tactic::bv_decide;
 import self::arrives;
 import self::alone;
 import self::called;
 import self::called_back;
 import self::callee::{ Native::nowhere };
 import self::convention;
+import self::does;
 import self::encoded;
 import self::finished;
 import self::frame;
 import self::given_right;
 import self::facts;
-import self::handed;
 import self::handed;
 import self::ins;
 import self::laid;
@@ -83,6 +84,14 @@ namespace Native {
         behind: ℕ,
     }
 
+    // Where the call stack lives at runtime: either Linux's initial stack (`system`), or a
+    // dedicated zero-disk-byte `PF_R | PF_W` BSS `PT_LOAD` segment (`segment`) with a large
+    // unmapped guard gap below it.
+    inductive StackMode {
+        system,
+        segment,
+    }
+
     fn Room::none → Room { Room::mk(Width::w8, 0, false, 0) }
 
     fn Room::second(r: Room) → ℕ {
@@ -97,79 +106,115 @@ namespace Native {
     // In front of both there are 251 MiB for the program itself.
     fn room_at → ℕ { 0x1000_0000 }
 
-    fn room_start → Linear { BitVec::of_nat(room_at) }
+    fn room_start(bias: ℕ) → Linear { after_bytes(bv(bias, 64), room_at) }
 
     // The second row is always in the same place, too, so it has at most 1 MiB. Nobody knows what is in it: with arguments,
     // the first eight bytes are the address of the stack.
     fn second_at → ℕ { 0x0FF0_0000 }
 
-    fn second_start → Linear { BitVec::of_nat(second_at) }
+    fn second_start(bias: ℕ) → Linear { after_bytes(bv(bias, 64), second_at) }
 
     // ## In front of the call
 
     // The routine gets a row as a C function would: its address and its length are two arguments, for the first
-    // row and then for the second.
-    fn setup_second(r: Room) → List<Instr> {
+    // row and then for the second. Both addresses use RIP-relative `lea` so `_start` is position-independent.
+    fn setup_first(pc, count: ℕ) → List<AsmLine> {
+        [address_line(4, from_to(pc, 7, room_at)), line_of(Asm::movImm(Size::b32, Gpr::rsi, count))]
+    }
+
+    fn setup_second(pc: ℕ, r: Room) → List<AsmLine> {
         match r.behind {
             0 => [],
-            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdx, second_at), Asm::movImm(Size::b32, Gpr::rcx, r.behind)],
+            _ + 1 => [address_line(2, from_to(pc, 7, second_at)), line_of(Asm::movImm(Size::b32, Gpr::rcx, r.behind))],
         }
     }
 
-    fn setup(r: Room) → List<Instr> {
+    fn setup(pc: ℕ, r: Room) → List<AsmLine> {
         match r.count {
             0 => [],
-            _ + 1 =>
-                [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)] ++ setup_second(r),
-        }
-    }
-
-    // The first row is in the arguments, if there is one.
-    fn Passed(r: Room, w: View) → Sort {
-        match r.count {
-            0 => Unit,
-            _ + 1 => (w.gpr.rdi = room_start) × (w.gpr.rsi = BitVec::of_nat(r.count)),
-        }
-    }
-
-    // And so is the second.
-    fn SecondPassed(r: Room, w: View) → Sort {
-        match r.count {
-            0 => Unit,
-            _ + 1 => match r.behind {
-                0 => Unit,
-                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::of_nat(r.behind)),
+            _ + 1 => {
+                let first := setup_first(pc, r.count);
+                first ++ setup_second(pc + code_size(first), r)
             },
         }
     }
 
-    // The registers with the stack, `n` bytes of it. Its address is there twice, as a word and as the start of a buffer. With
-    // two rows there are only two registers left, and the word is in the second row.
-    fn ArgsPassed(r: Room, w: View, n: ℕ) → Sort {
+    theorem encoded_setup_first(pc, count: ℕ): FromEncoder(setup_first(pc, count)) {
+        (Inl(Refl()), (Inr(Refl()), ()))
+    }
+
+    theorem encoded_setup_second(pc: ℕ, r: Room): FromEncoder(setup_second(pc, r)) {
+        match r {
+            Room::mk(_, _, _, behind) => match behind {
+                0 => (),
+                _ + 1 => (Inl(Refl()), (Inr(Refl()), ())),
+            },
+        }
+    }
+
+    theorem encoded_setup(pc: ℕ, r: Room): FromEncoder(setup(pc, r)) {
+        match r {
+            Room::mk(width, count, args, behind) => match count {
+                0 => (),
+                n + 1 =>
+                    encoded_both(_, _, encoded_setup_first(pc, Succ(n)), encoded_setup_second(pc + code_size(setup_first(pc, Succ(n))), Room::mk(width, Succ(n), args, behind))),
+            },
+        }
+    }
+
+    // The first row is in the arguments, if there is one.
+    fn Passed(bias: ℕ, r: Room, w: View) → Sort {
+        match r.count {
+            0 => Unit,
+            _ + 1 => (w.gpr.rdi = room_start(bias)) × (w.gpr.rsi = BitVec::of_nat(r.count)),
+        }
+    }
+
+    // And so is the second.
+    fn SecondPassed(bias: ℕ, r: Room, w: View) → Sort {
+        match r.count {
+            0 => Unit,
+            _ + 1 => match r.behind {
+                0 => Unit,
+                _ + 1 => (w.gpr.rdx = second_start(bias)) × (w.gpr.rcx = BitVec::of_nat(r.behind)),
+            },
+        }
+    }
+
+    // The registers with the initial kernel stack at `argv_base`, `n` bytes of it. Its address is there twice, as a
+    // word and as the start of a buffer. With two rows there are only two registers left, and the word is in the
+    // second row.
+    fn ArgsPassed(r: Room, w: View, argv_base: Linear, n: ℕ) → Sort {
         match r.args {
             false => Unit,
             true => match r.count {
-                0 => (w.gpr.rdi = w.gpr.rsp) × (w.gpr.rsi = w.gpr.rsp) × (w.gpr.rdx = bv(n, 64)),
+                0 => (w.gpr.rdi = argv_base) × (w.gpr.rsi = argv_base) × (w.gpr.rdx = bv(n, 64)),
                 _ + 1 => match r.behind {
-                    0 => (w.gpr.rdx = w.gpr.rsp) × (w.gpr.rcx = w.gpr.rsp) × (w.gpr.r8 = bv(n, 64)),
-                    _ + 1 => (w.gpr.r8 = w.gpr.rsp) × (w.gpr.r9 = bv(n, 64)),
+                    0 => (w.gpr.rdx = argv_base) × (w.gpr.rcx = argv_base) × (w.gpr.r8 = bv(n, 64)),
+                    _ + 1 => (w.gpr.r8 = argv_base) × (w.gpr.r9 = bv(n, 64)),
                 },
             },
         }
     }
 
     // The thread is behind these instructions.
-    struct WithRoom(r: Room, v, w: View, there: Linear) {
+    struct WithRoom(bias: ℕ, r: Room, v, w: View, there: Linear) {
         rip: w.rip = there,
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
-        passed: Passed(r, w),
-        second: SecondPassed(r, w),
-        args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n),
+        passed: Passed(bias, r, w),
+        second: SecondPassed(bias, r, w),
+        args: (argv_base: Linear) → (n: ℕ) → ArgsPassed(r, v, argv_base, n) → ArgsPassed(r, w, argv_base, n),
     }
 
     theorem small_word(n: ℕ, small: n < 2 ^ 32): Bits::zext(64, BitVec::of_nat(n, n := 32)) = BitVec::of_nat(n) {
         cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), BitVec::to_nat_of_nat(32, n, small))
+    }
+
+    theorem rip_lea_target(bias, pc, target: ℕ, rip: Linear, at_: rip = after_bytes(bv(bias, 64), pc)):
+        Act::moved(after_bytes(rip, 7), from_to(pc, 7, target)) = after_bytes(bv(bias, 64), target)
+    {
+        Does::moved_is(after_bytes(rip, 7), from_to(pc, 7, target)).trans(cong_fn(λ (a: Linear) => after_bytes(a, 7) + from_to(pc, 7, target), at_).trans(jump_there(bv(bias, 64), pc, 7, target)))
     }
 
     // The registers of what comes behind the first row, and of the arguments behind both.
@@ -180,80 +225,81 @@ namespace Native {
         r9: w.gpr.r9 = v.gpr.r9,
     }
 
-    struct FirstSet(count: ℕ, v, w: View) {
+    struct FirstSet(bias, count: ℕ, v, w: View) {
         same: SameBehind(v, w),
-        rdi: w.gpr.rdi = room_start,
+        rdi: w.gpr.rdi = room_start(bias),
         rsi: w.gpr.rsi = BitVec::of_nat(count),
         rdx: w.gpr.rdx = v.gpr.rdx,
         rcx: w.gpr.rcx = v.gpr.rcx,
     }
 
-    struct SecondSet(start, n: ℕ, v, w: View) {
+    struct SecondSet(bias, target, n: ℕ, v, w: View) {
         same: SameBehind(v, w),
         rdi: w.gpr.rdi = v.gpr.rdi,
         rsi: w.gpr.rsi = v.gpr.rsi,
-        rdx: w.gpr.rdx = BitVec::of_nat(start),
+        rdx: w.gpr.rdx = after_bytes(bv(bias, 64), target),
         rcx: w.gpr.rcx = BitVec::of_nat(n),
     }
 
     theorem first_runs(
         own: Rights,
         sound: Rights::Sound(own),
-        count: ℕ,
+        bias, pc, count: ℕ,
         small: count < 2 ^ 32,
-        v: View, la: Linear,
-        at_: v.rip = la,
-        there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)])),
+        v: View,
+        at_: v.rip = after_bytes(bv(bias, 64), pc),
+        there: Lines(own, after_bytes(bv(bias, 64), pc), setup_first(pc, count)),
     ):
-        Eventually(own, λ w => FirstSet(count, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))), v)
+        Eventually(own, λ w => FirstSet(bias, count, v, w) × (w.rip = past_lines(after_bytes(bv(bias, 64), pc), setup_first(pc, count))), v)
     {
-        let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
-        let j := Asm::movImm(Size::b32, Gpr::rsi, count);
-        let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ (w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::of_nat(count) } });
-        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
+        let la := after_bytes(bv(bias, 64), pc);
+        let l1 := address_line(4, from_to(pc, 7, room_at));
+        let l2 := line_of(Asm::movImm(Size::b32, Gpr::rsi, count));
+        let one := first_line(own, la, l1, [l2], there);
+        let P1 := λ (w: View) => FirstSet(bias, count, v, w with { gpr = w.gpr with { rsi = BitVec::of_nat(count) } });
+        Eventually::then(line_does(own, sound, P1, v, la, l1.bytes, l1.instr, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), rip_lea_target(bias, pc, room_at, v.rip, at_), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(bias, count, v, w), x, _, l2.bytes, l2.instr, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
     }
 
     theorem second_runs(
         own: Rights,
         sound: Rights::Sound(own),
-        start, n: ℕ,
-        at_most: start < 2 ^ 32, small: n < 2 ^ 32,
-        v: View, la: Linear,
-        at_: v.rip = la,
-        there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)])),
+        bias, pc, target, n: ℕ,
+        small: n < 2 ^ 32,
+        v: View,
+        at_: v.rip = after_bytes(bv(bias, 64), pc),
+        there: Lines(own, after_bytes(bv(bias, 64), pc), [address_line(2, from_to(pc, 7, target)), line_of(Asm::movImm(Size::b32, Gpr::rcx, n))]),
     ):
-        Eventually(own, λ w => SecondSet(start, n, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))), v)
+        Eventually(own, λ w => SecondSet(bias, target, n, v, w) × (w.rip = past_lines(after_bytes(bv(bias, 64), pc), [address_line(2, from_to(pc, 7, target)), line_of(Asm::movImm(Size::b32, Gpr::rcx, n))])), v)
     {
-        let i := Asm::movImm(Size::b32, Gpr::rdx, start);
-        let j := Asm::movImm(Size::b32, Gpr::rcx, n);
-        let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ (w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::of_nat(n) } });
-        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), small_word(start, at_most), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(start, n, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
+        let la := after_bytes(bv(bias, 64), pc);
+        let l1 := address_line(2, from_to(pc, 7, target));
+        let l2 := line_of(Asm::movImm(Size::b32, Gpr::rcx, n));
+        let one := first_line(own, la, l1, [l2], there);
+        let P1 := λ (w: View) => SecondSet(bias, target, n, v, w with { gpr = w.gpr with { rcx = BitVec::of_nat(n) } });
+        Eventually::then(line_does(own, sound, P1, v, la, l1.bytes, l1.instr, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), rip_lea_target(bias, pc, target, v.rip, at_), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(bias, target, n, v, w), x, _, l2.bytes, l2.instr, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
     }
 
     theorem args_kept(
-        width: Width, k: ℕ, args: Bool, count: ℕ, v, w: View,
-        h: FirstSet(count, v, w),
-        n: ℕ,
-        a: ArgsPassed(Room::mk(width, Succ(k), args, 0), v, n),
-    ): ArgsPassed(Room::mk(width, Succ(k), args, 0), w, n) {
+        width: Width, k: ℕ, args: Bool, bias, count: ℕ, v, w: View,
+        h: FirstSet(bias, count, v, w),
+        argv_base: Linear, n: ℕ,
+        a: ArgsPassed(Room::mk(width, Succ(k), args, 0), v, argv_base, n),
+    ): ArgsPassed(Room::mk(width, Succ(k), args, 0), w, argv_base, n) {
         match args {
             false => (),
-            true =>
-                (h.rdx.trans(a.fst.trans(h.same.sp.symm)), (h.rcx.trans(a.snd.fst.trans(h.same.sp.symm)), h.same.r8.trans(a.snd.snd))),
+            true => (h.rdx.trans(a.fst), (h.rcx.trans(a.snd.fst), h.same.r8.trans(a.snd.snd))),
         }
     }
 
     theorem args_kept_behind(
         width: Width, k, j: ℕ, args: Bool, v, w: View,
         h: SameBehind(v, w),
-        n: ℕ,
-        a: ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), v, n),
-    ): ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), w, n) {
+        argv_base: Linear, n: ℕ,
+        a: ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), v, argv_base, n),
+    ): ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), w, argv_base, n) {
         match args {
             false => (),
-            true => (h.r8.trans(a.fst.trans(h.sp.symm)), h.r9.trans(a.snd)),
+            true => (h.r8.trans(a.fst), h.r9.trans(a.snd)),
         }
     }
 
@@ -261,30 +307,324 @@ namespace Native {
         SameBehind::mk(h.sp.trans(g.sp), h.mem.trans(g.mem), h.r8.trans(g.r8), h.r9.trans(g.r9))
     }
 
+    theorem past_lines_append(la: Linear, xs, ys: List<AsmLine>):
+        past_lines(past_lines(la, xs), ys) = past_lines(la, xs ++ ys)
+    {
+        rw(past_size(la, xs ++ ys), size_append(xs, ys), past_size(past_lines(la, xs), ys), past_size(la, xs), after_two(la, code_size(xs), code_size(ys)));
+        Refl()
+    }
+
     theorem setup_runs(
         own: Rights,
         sound: Rights::Sound(own),
-        r: Room,
+        bias, pc: ℕ, r: Room,
         small: r.count < 2 ^ 32, behind: r.second() < 2 ^ 32,
-        v: View, la: Linear,
-        at_: v.rip = la,
-        there: Lines(own, la, lines_of(setup(r))),
-    ): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
+        v: View,
+        at_: v.rip = after_bytes(bv(bias, 64), pc),
+        there: Lines(own, after_bytes(bv(bias, 64), pc), setup(pc, r)),
+    ): Eventually(own, λ w => WithRoom(bias, r, v, w, past_lines(after_bytes(bv(bias, 64), pc), setup(pc, r))), v) {
+        let la := after_bytes(bv(bias, 64), pc);
         match r {
             Room::mk(width, count, args, more) => match count {
-                0 => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), (), λ _ h => h)),
+                0 => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), (), λ _ _ h => h)),
                 n + 1 => match more {
-                    0 =>
-                        Eventually::weaken(first_runs(own, sound, Succ(n), small, v, la, at_, there), λ w h => WithRoom::mk(h.snd, h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, Succ(n), v, w, h.fst))),
+                    0 => {
+                        have eq_app: setup_first(pc, Succ(n)) ++ [] = setup_first(pc, Succ(n)) := append_nil(_);
+                        have there' := eq_subst_r(λ (ls: List<AsmLine>) => Lines(own, la, ls), eq_app, there);
+                        Eventually::weaken(first_runs(own, sound, bias, pc, Succ(n), small, v, at_, there'), λ w h => WithRoom::mk(h.snd.trans(cong_fn(past_lines(la), eq_app.symm)), h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, bias, Succ(n), v, w, h.fst)))
+                    },
                     k + 1 => {
                         let r := Room::mk(width, Succ(n), args, Succ(k));
-                        let two :=
-                            two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, Succ(n))], setup_second(r), there);
-                        Eventually::then(first_runs(own, sound, Succ(n), small, v, la, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, second_at, Succ(k), le_of_leb(Refl()), behind, x, _, h.snd, two.snd), λ w g => {
+                        let first := setup_first(pc, Succ(n));
+                        let pc2 := pc + code_size(first);
+                        let rest := setup_second(pc2, r);
+                        let two := lines_append(own, la, first, rest, there);
+                        have mid: past_lines(la, first) = after_bytes(bv(bias, 64), pc2) :=
+                            past_size(la, first).trans(after_two(bv(bias, 64), pc, code_size(first)));
+                        have snd_there: Lines(own, after_bytes(bv(bias, 64), pc2), rest) :=
+                            eq_subst_r(λ (a: Linear) => Lines(own, a, rest), after_two(bv(bias, 64), pc, code_size(first)), two.snd);
+                        Eventually::then(first_runs(own, sound, bias, pc, Succ(n), small, v, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, bias, pc2, second_at, Succ(k), behind, x, h.snd.trans(mid), snd_there), λ w g => {
                             let same := SameBehind::then(h.fst.same, g.fst.same);
-                            WithRoom::mk(g.snd, same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
+                            have end_eq: past_lines(after_bytes(bv(bias, 64), pc2), rest) = past_lines(la, first ++ rest) :=
+                                cong_fn(λ (a: Linear) => past_lines(a, rest), mid.symm).trans(past_lines_append(la, first, rest));
+                            WithRoom::mk(g.snd.trans(end_eq), same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
                         }))
                     },
+                },
+            },
+        }
+    }
+
+    // ## Switching to a dedicated stack segment
+
+    // Switch RSP to the top of the dedicated BSS stack segment:
+    // - `system`: emit nothing (keep Linux's initial stack);
+    // - `segment` with `pie = false`: `movabs rsp, top` (10 bytes);
+    // - `segment` with `pie = true`: `lea r10, [rip - (pc + 7)]; movabs rsp, top; add rsp, r10`
+    //   (20 bytes), computing the exact load bias `r10 = bv(bias, 64)` from page 0 without `auxv`
+    //   and adding it to the 64-bit pre-relocation stack top `top`.
+    fn switch_stack(mode: StackMode, pie: Bool, pc, top: ℕ) → List<AsmLine> {
+        match mode {
+            system => [],
+            segment => match pie {
+                false => [line_of(Asm::movImm(Size::b64, Gpr::rsp, top))],
+                true => [
+                    address_line(7, from_to(pc, 7, 0)),
+                    line_of(Asm::movImm(Size::b64, Gpr::rsp, top)),
+                    line_of(Asm::alu(AluOp::add, Size::b64, Gpr::rsp, Gpr::r10)),
+                ],
+            },
+        }
+    }
+
+    theorem encoded_switch_stack(mode: StackMode, pie: Bool, pc, top: ℕ):
+        FromEncoder(switch_stack(mode, pie, pc, top))
+    {
+        match mode {
+            system => (),
+            segment => match pie {
+                false => (Inr(Refl()), ()),
+                true => (Inl(Refl()), (Inr(Refl()), (Inr(Refl()), ()))),
+            },
+        }
+    }
+
+    fn stack_rsp(mode: StackMode, bias, top: ℕ, initial: Linear) → Linear {
+        match mode {
+            system => initial,
+            segment => after_bytes(bv(bias, 64), top),
+        }
+    }
+
+    fn switched_gprs(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs) → Gprs {
+        match mode {
+            system => g,
+            segment => match pie {
+                false => g with { rsp = after_bytes(bv(bias, 64), top) },
+                true => g with { rsp = after_bytes(bv(bias, 64), top), r10 = bv(bias, 64) },
+            },
+        }
+    }
+
+    // The thread behind `switch_stack`: only `rip`, `rsp` (in `segment` mode), and scratch `r10`
+    // (in `segment` + `pie` mode) have changed; all argument registers, memory, `kept`, `vec`, and
+    // `df` are preserved.
+    struct SwitchedStack(mode: StackMode, pie: Bool, bias, top: ℕ, v, w: View, there: Linear) {
+        rip: w.rip = there,
+        gpr: w.gpr = switched_gprs(mode, pie, bias, top, v.gpr),
+        mem: w.mem = v.mem,
+        kept: w.kept = v.kept,
+        vec: w.vec = v.vec,
+        df: w.flags.df = v.flags.df,
+    }
+
+    theorem switched_rsp(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs):
+        switched_gprs(mode, pie, bias, top, g).rsp = stack_rsp(mode, bias, top, g.rsp)
+    {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_rdi(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs):
+        switched_gprs(mode, pie, bias, top, g).rdi = g.rdi
+    {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_rsi(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs):
+        switched_gprs(mode, pie, bias, top, g).rsi = g.rsi
+    {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_rdx(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs):
+        switched_gprs(mode, pie, bias, top, g).rdx = g.rdx
+    {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_rcx(mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs):
+        switched_gprs(mode, pie, bias, top, g).rcx = g.rcx
+    {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_r8(
+        mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs,
+    ): switched_gprs(mode, pie, bias, top, g).r8 = g.r8 {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem switched_r9(
+        mode: StackMode, pie: Bool, bias, top: ℕ, g: Gprs,
+    ): switched_gprs(mode, pie, bias, top, g).r9 = g.r9 {
+        match mode {
+            system => Refl(),
+            segment => match pie {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem SwitchedStack::rsp(
+        { mode: StackMode }, { pie: Bool }, { bias, top: ℕ }, { v, w: View }, { there: Linear },
+        h: SwitchedStack(mode, pie, bias, top, v, w, there),
+    ): w.gpr.rsp = stack_rsp(mode, bias, top, v.gpr.rsp) {
+        cong_fn(λ (g: Gprs) => g.rsp, h.gpr).trans(switched_rsp(mode, pie, bias, top, v.gpr))
+    }
+
+    theorem SwitchedStack::passed(
+        { mode: StackMode }, { pie: Bool }, { bias, top: ℕ }, { v, w: View }, { there: Linear },
+        h: SwitchedStack(mode, pie, bias, top, v, w, there),
+        r: Room,
+        p: Passed(bias, r, v),
+    ): Passed(bias, r, w) {
+        match r generalizing (p) {
+            Room::mk(_, count, _, _) => match count generalizing (p) {
+                0 => (),
+                _ + 1 =>
+                    (cong_fn(λ (g: Gprs) => g.rdi, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr)).trans(p.fst), cong_fn(λ (g: Gprs) => g.rsi, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr)).trans(p.snd)),
+            },
+        }
+    }
+
+    theorem SwitchedStack::second(
+        { mode: StackMode }, { pie: Bool }, { bias, top: ℕ }, { v, w: View }, { there: Linear },
+        h: SwitchedStack(mode, pie, bias, top, v, w, there),
+        r: Room,
+        s: SecondPassed(bias, r, v),
+    ): SecondPassed(bias, r, w) {
+        match r generalizing (s) {
+            Room::mk(_, count, _, behind) => match count generalizing (s) {
+                0 => (),
+                _ + 1 => match behind generalizing (s) {
+                    0 => (),
+                    _ + 1 =>
+                        (cong_fn(λ (g: Gprs) => g.rdx, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr)).trans(s.fst), cong_fn(λ (g: Gprs) => g.rcx, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr)).trans(s.snd)),
+                },
+            },
+        }
+    }
+
+    theorem SwitchedStack::args(
+        { mode: StackMode }, { pie: Bool }, { bias, top: ℕ }, { v, w: View }, { there: Linear },
+        h: SwitchedStack(mode, pie, bias, top, v, w, there),
+        r: Room, argv_base: Linear, n: ℕ,
+        a: ArgsPassed(r, v, argv_base, n),
+    ): ArgsPassed(r, w, argv_base, n) {
+        let eq_rdi := cong_fn(λ (g: Gprs) => g.rdi, h.gpr).trans(switched_rdi(mode, pie, bias, top, v.gpr));
+        let eq_rsi := cong_fn(λ (g: Gprs) => g.rsi, h.gpr).trans(switched_rsi(mode, pie, bias, top, v.gpr));
+        let eq_rdx := cong_fn(λ (g: Gprs) => g.rdx, h.gpr).trans(switched_rdx(mode, pie, bias, top, v.gpr));
+        let eq_rcx := cong_fn(λ (g: Gprs) => g.rcx, h.gpr).trans(switched_rcx(mode, pie, bias, top, v.gpr));
+        let eq_r8 := cong_fn(λ (g: Gprs) => g.r8, h.gpr).trans(switched_r8(mode, pie, bias, top, v.gpr));
+        let eq_r9 := cong_fn(λ (g: Gprs) => g.r9, h.gpr).trans(switched_r9(mode, pie, bias, top, v.gpr));
+        match r generalizing (a) {
+            Room::mk(_, count, args, behind) => match args generalizing (a) {
+                false => (),
+                true => match count generalizing (a) {
+                    0 => (eq_rdi.trans(a.fst), (eq_rsi.trans(a.snd.fst), eq_rdx.trans(a.snd.snd))),
+                    _ + 1 => match behind generalizing (a) {
+                        0 => (eq_rdx.trans(a.fst), (eq_rcx.trans(a.snd.fst), eq_r8.trans(a.snd.snd))),
+                        _ + 1 => (eq_r8.trans(a.fst), eq_r9.trans(a.snd)),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem zero_plus_word(x: Bits(64)): bv(0, 64) + x = x { by bv_decide }
+
+    theorem swap_word_add(a, b: Bits(64)): a + b = b + a { by bv_decide }
+
+    theorem switch_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        mode: StackMode, pie: Bool, bias, pc, top: ℕ,
+        no_bias: pie = false → bias = 0,
+        v: View,
+        at_: v.rip = after_bytes(bv(bias, 64), pc),
+        there: Lines(own, after_bytes(bv(bias, 64), pc), switch_stack(mode, pie, pc, top)),
+    ):
+        Eventually(own, λ w => SwitchedStack(mode, pie, bias, top, v, w, past_lines(after_bytes(bv(bias, 64), pc), switch_stack(mode, pie, pc, top))), v)
+    {
+        let la := after_bytes(bv(bias, 64), pc);
+        match mode generalizing (there) {
+            system => Eventually::now(v, SwitchedStack::mk(at_, Refl(), Refl(), Refl(), Refl(), Refl())),
+            segment => match pie generalizing (no_bias, there) {
+                false => {
+                    have bz: bias = 0 := no_bias(Refl());
+                    have top_eq: BitVec::of_nat(top) = after_bytes(bv(bias, 64), top) := {
+                        rw(bz, after_bytes);
+                        zero_plus_word(bv(top, 64)).symm
+                    };
+                    let l := line_of(Asm::movImm(Size::b64, Gpr::rsp, top));
+                    let P :=
+                        λ (w: View) => (w.gpr = v.gpr with { rsp = after_bytes(bv(bias, 64), top) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
+                    Eventually::weaken(line_does(own, sound, P, v, la, l.bytes, l.instr, Refl(), at_, there, λ u => ((), (cong_fn(λ (sp: Linear) => v.gpr with { rsp = sp }, top_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ w h => SwitchedStack::mk(h.snd, h.fst.fst, h.fst.snd.fst, h.fst.snd.snd.fst, h.fst.snd.snd.snd.fst, h.fst.snd.snd.snd.snd))
+                },
+                true => {
+                    let l1 := address_line(7, from_to(pc, 7, 0));
+                    let l2 := line_of(Asm::movImm(Size::b64, Gpr::rsp, top));
+                    let l3 := line_of(Asm::alu(AluOp::add, Size::b64, Gpr::rsp, Gpr::r10));
+                    let s1 := first_line(own, la, l1, [l2, l3], there);
+                    let s2 := first_line(own, _, l2, [l3], s1.snd);
+                    let P1 :=
+                        λ (w: View) => (w.gpr = v.gpr with { r10 = bv(bias, 64) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
+                    let P2 :=
+                        λ (w: View) => (w.gpr = v.gpr with { rsp = bv(top, 64), r10 = bv(bias, 64) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
+                    let P3 :=
+                        λ (w: View) => (w.gpr = v.gpr with { rsp = after_bytes(bv(bias, 64), top), r10 = bv(bias, 64) }) × (w.mem = v.mem) × (w.kept = v.kept) × (w.vec = v.vec) × (w.flags.df = v.flags.df);
+                    have bias_eq: Act::moved(after_bytes(v.rip, 7), from_to(pc, 7, 0)) = bv(bias, 64) :=
+                        rip_lea_target(bias, pc, 0, v.rip, at_).trans(after_none(bv(bias, 64)));
+                    Eventually::then(line_does(own, sound, P1, v, la, l1.bytes, l1.instr, Refl(), at_, s1.fst, λ u => ((), (cong_fn(λ (b: Linear) => v.gpr with { r10 = b }, bias_eq), (Refl(), (Refl(), (Refl(), Refl())))))), λ x1 h1 => Eventually::then(line_does(own, sound, P2, x1, _, l2.bytes, l2.instr, Refl(), h1.snd, s2.fst, λ u => ((), (cong_fn(λ (g: Gprs) => g with { rsp = bv(top, 64) }, h1.fst.fst), (h1.fst.snd.fst, (h1.fst.snd.snd.fst, (h1.fst.snd.snd.snd.fst, h1.fst.snd.snd.snd.snd)))))), λ x2 h2 => Eventually::weaken(
+                        line_does(own, sound, P3, x2, _, l3.bytes, l3.instr, Refl(), h2.snd, s2.snd, λ u => {
+                            have g2 := h2.fst.fst;
+                            have rsp2: x2.gpr.rsp = bv(top, 64) := cong_fn(λ (g: Gprs) => g.rsp, g2);
+                            have r10_2: x2.gpr.r10 = bv(bias, 64) := cong_fn(λ (g: Gprs) => g.r10, g2);
+                            have sum_eq: x2.gpr.rsp + x2.gpr.r10 = after_bytes(bv(bias, 64), top) := {
+                                rw(rsp2, r10_2, after_bytes);
+                                swap_word_add(bv(top, 64), bv(bias, 64))
+                            };
+                            ((), (cong_args(λ (g: Gprs) (sp: Linear) => g with { rsp = sp }, g2, sum_eq), (h2.fst.snd.fst, (h2.fst.snd.snd.fst, (h2.fst.snd.snd.snd.fst, h2.fst.snd.snd.snd.snd)))))
+                        }),
+                        λ w h3 => SwitchedStack::mk(h3.snd, h3.fst.fst, h3.fst.snd.fst, h3.fst.snd.snd.fst, h3.fst.snd.snd.snd.fst, h3.fst.snd.snd.snd.snd),
+                    )))
                 },
             },
         }

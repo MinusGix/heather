@@ -7,6 +7,10 @@ import std::data::bytes;
 import std::data::list::list;
 import std::word;
 import native::elf::parse;
+import native::object::format::{ Elf::Object, Elf::What, Elf::read };
+import native::object::write::{ Elf::Named, Elf::file_of, Elf::object_of, Elf::parts_of };
+import native::executable::format::{ Elf::May, Elf::Program, Elf::Segment, Elf::read_program };
+import native::elf::bridge;
 
 namespace Elf::RawExamples {
     // `mov eax, 60; xor edi, edi; syscall` (9 bytes).
@@ -323,5 +327,246 @@ namespace Elf::RawExamples {
             ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 160, 200)) = Elf::Raw::ERR_BAD_SHDR_OOB
     {
         ⟨Refl(), Refl()⟩
+    }
+
+    // ## Layer 2 positive tests (symtab, sym_name, rela, dynamic, and count queries)
+
+    // 7. `ET_REL` with `.strtab`, `.symtab`, and `.rela`.
+    fn l2_strtab → List<u8> { b"\0foo\0" }
+
+    fn l2_sym_null → Elf::Raw::Sym { Elf::Raw::Sym::mk(0, 0, 0, 0, 0, 0) }
+
+    fn l2_sym_foo → Elf::Raw::Sym { Elf::Raw::Sym::mk(1, 0x12, 0, 0, 0, 9) }
+
+    fn l2_rela_0 → Elf::Raw::Rela { Elf::Raw::Rela::mk(1, 2, 1, 0) }
+
+    fn l2_rel_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_REL, Elf::Raw::EM_X86_64, 0, 0, Elf::Raw::EHDR_SIZE, 0, Elf::Raw::EHDR_SIZE, 0, 0, Elf::Raw::SHDR_SIZE, 4, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn l2_shdr_strtab → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_STRTAB, 0, 0, 320, 5, 0, 0, 1, 0) }
+
+    fn l2_shdr_symtab → Elf::Raw::Shdr {
+        Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_SYMTAB, 0, 0, 325, 48, 1, 1, 8, Elf::Raw::SYM_SIZE)
+    }
+
+    fn l2_shdr_rela → Elf::Raw::Shdr {
+        Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_RELA, 0x40, 0, 373, 24, 2, 0, 8, Elf::Raw::RELA_SIZE)
+    }
+
+    fn l2_rel_file → List<u8> {
+        Elf::Raw::write_header(l2_rel_header) ++ Elf::Raw::write_shdr(rel_shdr_null) ++ Elf::Raw::write_shdr(l2_shdr_strtab) ++ Elf::Raw::write_shdr(l2_shdr_symtab) ++ Elf::Raw::write_shdr(l2_shdr_rela) ++ l2_strtab ++ Elf::Raw::write_sym(l2_sym_null) ++ Elf::Raw::write_sym(l2_sym_foo) ++ Elf::Raw::write_rela(l2_rela_0)
+    }
+
+    fn l2_rel_expected → Elf::Raw::RawElf {
+        Elf::Raw::RawElf::mk(l2_rel_header, [], [rel_shdr_null, l2_shdr_strtab, l2_shdr_symtab, l2_shdr_rela])
+    }
+
+    theorem layer2_rel_parses: Elf::Raw::parse_elf(l2_rel_file) = Some(l2_rel_expected) { Refl() }
+
+    theorem layer2_rel_validates_base: Elf::Raw::validate_elf64_u64(l2_rel_file) = Elf::Raw::ERR_OK { Refl() }
+
+    theorem layer2_rel_validates_deep: Elf::Raw::validate_elf64_deep_u64(l2_rel_file) = Elf::Raw::ERR_OK { Refl() }
+
+    theorem layer2_rel_count_symbols: Elf::Raw::count_symbols_u64(l2_rel_file) = 2 { Refl() }
+
+    theorem layer2_rel_count_relas: Elf::Raw::count_relas_u64(l2_rel_file) = 1 { Refl() }
+
+    theorem layer2_rel_count_dynamic: Elf::Raw::count_dynamic_u64(l2_rel_file) = 0 { Refl() }
+
+    theorem layer2_sym_and_rela_queries:
+        Elf::Raw::parse_symtab(l2_rel_file, l2_shdr_symtab) = Some([l2_sym_null, l2_sym_foo])
+            ∧ l2_sym_foo.bind() = Elf::Raw::STB_GLOBAL
+            ∧ l2_sym_foo.sym_type() = Elf::Raw::STT_FUNC
+            ∧ l2_rel_expected.sym_name(l2_rel_file, l2_shdr_symtab, l2_sym_foo) = Some(b"foo")
+            ∧ Elf::Raw::parse_rela(l2_rel_file, l2_shdr_rela) = Some([l2_rela_0])
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // 8. `ET_DYN` with both `PT_DYNAMIC` and `SHT_DYNAMIC` plus a trailing entry after `DT_NULL`.
+    fn l2_dyn_needed → Elf::Raw::Dyn { Elf::Raw::Dyn::mk(Elf::Raw::DT_NEEDED, 1) }
+
+    fn l2_dyn_null → Elf::Raw::Dyn { Elf::Raw::Dyn::mk(Elf::Raw::DT_NULL, 0) }
+
+    fn l2_dyn_after → Elf::Raw::Dyn { Elf::Raw::Dyn::mk(Elf::Raw::DT_STRSZ, 8) }
+
+    fn l2_dyn_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_DYN, Elf::Raw::EM_X86_64, 0, Elf::Raw::EHDR_SIZE, 120, 0, Elf::Raw::EHDR_SIZE, Elf::Raw::PHDR_SIZE, 1, Elf::Raw::SHDR_SIZE, 3, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn l2_phdr_dyn → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_DYNAMIC, Elf::Raw::PF_R + Elf::Raw::PF_W, 312, 0x1138, 0x1138, 48, 48, 8)
+    }
+
+    fn l2_shdr_dynstr → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_STRTAB, 0, 0, 360, 8, 0, 0, 1, 0) }
+
+    fn l2_shdr_dyn → Elf::Raw::Shdr {
+        Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_DYNAMIC, 0, 0, 312, 48, 1, 0, 8, Elf::Raw::DYN_SIZE)
+    }
+
+    fn l2_dyn_file → List<u8> {
+        Elf::Raw::write_header(l2_dyn_header) ++ Elf::Raw::write_phdr(l2_phdr_dyn) ++ Elf::Raw::write_shdr(rel_shdr_null) ++ Elf::Raw::write_shdr(l2_shdr_dynstr) ++ Elf::Raw::write_shdr(l2_shdr_dyn) ++ Elf::Raw::write_dyn(l2_dyn_needed) ++ Elf::Raw::write_dyn(l2_dyn_null) ++ Elf::Raw::write_dyn(l2_dyn_after) ++ b"\0lib.so\0"
+    }
+
+    fn l2_dyn_expected → Elf::Raw::RawElf {
+        Elf::Raw::RawElf::mk(l2_dyn_header, [l2_phdr_dyn], [rel_shdr_null, l2_shdr_dynstr, l2_shdr_dyn])
+    }
+
+    theorem layer2_dyn_parses_and_truncates_at_null:
+        Elf::Raw::parse_elf(l2_dyn_file) = Some(l2_dyn_expected)
+            ∧ Elf::Raw::validate_elf64_deep_u64(l2_dyn_file) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::parse_dynamic_segment(l2_dyn_file, l2_phdr_dyn) = Some([l2_dyn_needed, l2_dyn_null, l2_dyn_after])
+            ∧ Elf::Raw::parse_dynamic_section(l2_dyn_file, l2_shdr_dyn) = Some([l2_dyn_needed, l2_dyn_null, l2_dyn_after])
+            ∧ l2_dyn_expected.dynamic_entries(l2_dyn_file) = Some([l2_dyn_needed, l2_dyn_null])
+            ∧ Elf::Raw::count_dynamic_u64(l2_dyn_file) = 2
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // ## Layer 2 negative tests (base-valid, rejected by `validate_elf64_deep_u64` with 16..=22)
+
+    // `ERR_BAD_SYMTAB_SIZE = 16`: `.symtab` `sh_entsize` at byte 248 lowered from 24 to 16.
+    theorem reject_deep_symtab_size:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 248, 16)) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 248, 16)) = Elf::Raw::ERR_BAD_SYMTAB_SIZE
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `ERR_BAD_SYMTAB_LINK = 17`: `.symtab` `sh_link` at byte 232 pointed to `SHT_NULL`.
+    theorem reject_deep_symtab_link:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 232, 0)) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 232, 0)) = Elf::Raw::ERR_BAD_SYMTAB_LINK
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `ERR_BAD_SYM_NAME = 18`: `.strtab` trailing NUL at byte 324 overwritten with `'a'`.
+    theorem reject_deep_sym_name:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 324, 0x61)) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 324, 0x61)) = Elf::Raw::ERR_BAD_SYM_NAME
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `ERR_BAD_RELA_SIZE = 19`: `.rela` `sh_size` at byte 288 set to 20 (`20 % 24 != 0`).
+    theorem reject_deep_rela_size_base_ok:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 288, 20)) = Elf::Raw::ERR_OK
+    {
+        Refl()
+    }
+
+    theorem reject_deep_rela_size:
+        Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 288, 20)) = Elf::Raw::ERR_BAD_RELA_SIZE
+    {
+        Refl()
+    }
+
+    // `ERR_BAD_RELA_LINK = 20`: `.rela` `sh_link` at byte 296 pointed to `.strtab` (`SHT_STRTAB`).
+    theorem reject_deep_rela_link_base_ok:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 296, 1)) = Elf::Raw::ERR_OK
+    {
+        Refl()
+    }
+
+    theorem reject_deep_rela_link:
+        Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 296, 1)) = Elf::Raw::ERR_BAD_RELA_LINK
+    {
+        Refl()
+    }
+
+    // `ERR_BAD_RELA_SYM = 21`: `.rela` entry `r_sym` at byte 385 bumped to 5 (`>= 2` symbols).
+    theorem reject_deep_rela_sym_base_ok:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_rel_file, 385, 5)) = Elf::Raw::ERR_OK
+    {
+        Refl()
+    }
+
+    theorem reject_deep_rela_sym:
+        Elf::Raw::validate_elf64_deep_u64(with_byte(l2_rel_file, 385, 5)) = Elf::Raw::ERR_BAD_RELA_SYM
+    {
+        Refl()
+    }
+
+    // `ERR_BAD_DYNAMIC = 22`: `SHT_DYNAMIC` (`sh_entsize = 12` at byte 304) and `PT_DYNAMIC` (`p_filesz = 20` at byte 96).
+    theorem reject_deep_dynamic_section:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_dyn_file, 304, 12)) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::validate_elf64_deep_u64(with_byte(l2_dyn_file, 304, 12)) = Elf::Raw::ERR_BAD_DYNAMIC
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem reject_deep_dynamic_segment:
+        Elf::Raw::validate_elf64_u64(with_byte(l2_dyn_file, 96, 20)) = Elf::Raw::ERR_OK
+            ∧ Elf::Raw::validate_elf64_deep_u64(with_byte(l2_dyn_file, 96, 20)) = Elf::Raw::ERR_BAD_DYNAMIC
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // ## Bridge examples (`Elf::Linkable` and `Elf::Startable`)
+
+    // Linkable x86-64 `ET_REL` emitted by Heather's object writer passes `Elf::read`,
+    // `Elf::Raw::parse_elf`, `Elf::Linkable::object`, and `validate_elf64_deep_u64`.
+    fn linkable_obj_file → List<u8> {
+        Elf::file_of(3, Elf::parts_of(tiny_code, [], [Elf::Named::mk(b"exit0", Elf::What::function, 0, 9)]))
+    }
+
+    fn linkable_obj → Elf::Object {
+        Elf::object_of(tiny_code, [], [Elf::Named::mk(b"exit0", Elf::What::function, 0, 9)])
+    }
+
+    theorem bridge_linkable_reads:
+        native::object::format::Elf::read(linkable_obj_file) = Some(linkable_obj)
+            ∧ Elf::Raw::parse_elf(linkable_obj_file).bind(Elf::Linkable::object(linkable_obj_file)) = Some(linkable_obj)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem bridge_linkable_validates: Elf::Raw::validate_elf64_deep_u64(linkable_obj_file) = Elf::Raw::ERR_OK {
+        Refl()
+    }
+
+    theorem bridge_linkable_symbol_count: Elf::Raw::count_symbols_u64(linkable_obj_file) = 2 { Refl() }
+
+    // Startable static x86-64 `ET_EXEC` with NX `PT_GNU_STACK` and one RX `PT_LOAD`.
+    fn startable_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_EXEC, Elf::Raw::EM_X86_64, 0x40_00b0, Elf::Raw::EHDR_SIZE, 0, 0, Elf::Raw::EHDR_SIZE, Elf::Raw::PHDR_SIZE, 2, 0, 0, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn startable_stack → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_GNU_STACK, Elf::Raw::PF_R + Elf::Raw::PF_W, 0, 0, 0, 0, 0, 0)
+    }
+
+    fn startable_load → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_LOAD, Elf::Raw::PF_R + Elf::Raw::PF_X, 176, 0x40_00b0, 0x40_00b0, 9, 9, 4096)
+    }
+
+    fn startable_file → List<u8> {
+        Elf::Raw::write_header(startable_header) ++ Elf::Raw::write_phdr(startable_stack) ++ Elf::Raw::write_phdr(startable_load) ++ tiny_code
+    }
+
+    fn startable_prog → Elf::Program {
+        Elf::Program::mk(0x40_00b0, [Elf::Segment::mk(0x40_00b0, Elf::May::run, tiny_code)])
+    }
+
+    theorem bridge_startable_example:
+        Elf::read_program(startable_file) = Some(startable_prog)
+            ∧ Elf::Raw::parse_elf(startable_file).bind(Elf::Startable::program(startable_file)) = Some(startable_prog)
+            ∧ Elf::Raw::validate_elf64_deep_u64(startable_file) = Elf::Raw::ERR_OK
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // General valid ELF64 outside Heather's stricter subsets: `exec_file` has no `PT_GNU_STACK`
+    // and is `ET_EXEC`, so `Elf::Raw::parse_elf` accepts it while `Linkable` and `Startable` refuse it.
+    theorem bridge_raw_outside_strict:
+        Elf::Raw::parse_elf(exec_file) = Some(exec_expected)
+            ∧ Elf::Linkable::object(exec_file, exec_expected) = None
+            ∧ Elf::Startable::program(exec_file, exec_expected) = None
+            ∧ native::object::format::Elf::read(exec_file) = None
+            ∧ Elf::read_program(exec_file) = None
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
     }
 }

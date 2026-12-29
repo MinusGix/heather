@@ -9,20 +9,20 @@ inductive DyadicInterval {
 
 fn DyadicInterval::has(I: DyadicInterval, x: Rat) → Sort {
     match I {
-        Bnd(lo, hi) => drat(lo) <= x ∧ x <= drat(hi),
+        Bnd(lo, hi) => lo.to_rat() <= x ∧ x <= hi.to_rat(),
         Whole => Unit,
     }
 }
 
 fn DyadicInterval::point(d: Dyadic) → DyadicInterval { Bnd(d, d) }
 
-theorem DyadicInterval::point_has(d: Dyadic): DyadicInterval::point(d).has(drat(d)) {
-    ⟨Rat::field.le_refl(drat(d)), Rat::field.le_refl(drat(d))⟩
+theorem DyadicInterval::point_has(d: Dyadic): DyadicInterval::point(d).has(d.to_rat()) {
+    ⟨Rat::field.le_refl(d.to_rat()), Rat::field.le_refl(d.to_rat())⟩
 }
 
 fn DyadicInterval::neg(I: DyadicInterval) → DyadicInterval {
     match I {
-        Bnd(lo, hi) => Bnd(dneg(hi), dneg(lo)),
+        Bnd(lo, hi) => Bnd(-hi, -lo),
         Whole => Whole,
     }
 }
@@ -30,7 +30,7 @@ fn DyadicInterval::neg(I: DyadicInterval) → DyadicInterval {
 fn DyadicInterval::add(I, J: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
         Bnd(a, b) => match J {
-            Bnd(c, d) => Bnd(ddown(dadd(a, c), p), dup(dadd(b, d), p)),
+            Bnd(c, d) => Bnd((a + c).down(p), (b + d).up(p)),
             Whole => Whole,
         },
         Whole => Whole,
@@ -41,13 +41,13 @@ fn DyadicInterval::sub(u, v: DyadicInterval, p: ℕ) → DyadicInterval {
     u.add(v.neg(), p)
 }
 
-fn mul_lo(a, b, c, d: Dyadic) → Dyadic { dmin(dmin(dmul(a, c), dmul(a, d)), dmin(dmul(b, c), dmul(b, d))) }
+fn mul_lo(a, b, c, d: Dyadic) → Dyadic { (a * c).min(a * d).min((b * c).min(b * d)) }
 
-fn mul_hi(a, b, c, d: Dyadic) → Dyadic { dmax(dmax(dmul(a, c), dmul(a, d)), dmax(dmul(b, c), dmul(b, d))) }
+fn mul_hi(a, b, c, d: Dyadic) → Dyadic { (a * c).max(a * d).max((b * c).max(b * d)) }
 
-fn DyadicInterval::box(l, u, v, w: Dyadic, p: ℕ) → DyadicInterval { Bnd(ddown(dmin(l, v), p), dup(dmax(u, w), p)) }
+fn DyadicInterval::box(l, u, v, w: Dyadic, p: ℕ) → DyadicInterval { Bnd(l.min(v).down(p), u.max(w).up(p)) }
 
-fn corner_row(a, c, d: Dyadic) → DyadicInterval { Bnd(dmin(dmul(a, c), dmul(a, d)), dmax(dmul(a, c), dmul(a, d))) }
+fn corner_row(a, c, d: Dyadic) → DyadicInterval { Bnd((a * c).min(a * d), (a * c).max(a * d)) }
 
 fn row_hull(I, J: DyadicInterval, p: ℕ) → DyadicInterval {
     match I {
@@ -69,20 +69,20 @@ fn mul_bnd_pick(
     fallback: DyadicInterval,
     a, b, c, d: Dyadic,
     p: ℕ,
-    ha: Dyadic::Le(dzero, a) ∨ (Dyadic::Le(dzero, a) → False),
-    hc: Dyadic::Le(dzero, c) ∨ (Dyadic::Le(dzero, c) → False),
+    ha: (0: Dyadic) <= a ∨ ((0: Dyadic) <= a → False),
+    hc: (0: Dyadic) <= c ∨ ((0: Dyadic) <= c → False),
 ) → DyadicInterval {
     match ha {
         Inr(_) => fallback,
         Inl(_) => match hc {
-            Inl(_) => Bnd(ddown(dmul(a, c), p), dup(dmul(b, d), p)),
+            Inl(_) => Bnd((a * c).down(p), (b * d).up(p)),
             Inr(_) => fallback,
         },
     }
 }
 
 fn mul_bnd_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, a, b, c, d: Dyadic, p: ℕ) → DyadicInterval {
-    mul_bnd_pick(mul_box_by(row, a, b, c, d, p), a, b, c, d, p, dle_dec(dzero, a), dle_dec(dzero, c))
+    mul_bnd_pick(mul_box_by(row, a, b, c, d, p), a, b, c, d, p, @Dyadic::le_decide(0, a).dec, @Dyadic::le_decide(0, c).dec)
 }
 
 fn DyadicInterval::mul_by(row: Dyadic → Dyadic → Dyadic → DyadicInterval, I, J: DyadicInterval, p: ℕ) → DyadicInterval {
@@ -100,7 +100,7 @@ fn DyadicInterval::mul(I, J: DyadicInterval, p: ℕ) → DyadicInterval { Dyadic
 fn DyadicInterval::below(I, J: DyadicInterval) → Bool {
     match I {
         Bnd(_, b) => match J {
-            Bnd(c, _) => Rat::lt_bool(drat(b), drat(c)),
+            Bnd(c, _) => b.to_rat().lt_bool(c.to_rat()),
             Whole => false,
         },
         Whole => false,
@@ -110,7 +110,7 @@ fn DyadicInterval::below(I, J: DyadicInterval) → Bool {
 fn DyadicInterval::below_eq(I, J: DyadicInterval) → Bool {
     match I {
         Bnd(_, b) => match J {
-            Bnd(c, _) => Rat::le_bool(drat(b), drat(c)),
+            Bnd(c, _) => b.to_rat().le_bool(c.to_rat()),
             Whole => false,
         },
         Whole => false,
@@ -123,30 +123,30 @@ theorem DyadicInterval::lt_of_below(I, J: DyadicInterval, x, y: Rat): I.has(x) �
         Bnd(a, b) => match J {
             Whole => λ (hx: Bnd(a, b).has(x), hy: Unit, h: false = true) => impossible_ft(h),
             Bnd(c, d) =>
-                λ (hx: Bnd(a, b).has(x), hy: Bnd(c, d).has(y), h: Rat::lt_bool(drat(b), drat(c))) => by linarith(hx.right, Rat::lt_of_bool(drat(b), drat(c), h), hy.left),
+                λ (hx: Bnd(a, b).has(x), hy: Bnd(c, d).has(y), h: b.to_rat().lt_bool(c.to_rat())) => by linarith(hx.right, Rat::lt_of_bool(b.to_rat(), c.to_rat(), h), hy.left),
         },
     }
 }
 
-fn DyadicInterval::recip_pos(lo, hi: Dyadic, p: ℕ) → DyadicInterval { Bnd(drecip_down(hi, p), drecip_up(lo, p)) }
+fn DyadicInterval::recip_pos(lo, hi: Dyadic, p: ℕ) → DyadicInterval { Bnd(hi.recip_down(p), lo.recip_up(p)) }
 
 fn recip_bnd_pick(
     a, b: Dyadic,
     p: ℕ,
-    l: Dyadic::Le(a, dzero) ∨ (Dyadic::Le(a, dzero) → False),
-    u: Dyadic::Le(dzero, b) ∨ (Dyadic::Le(dzero, b) → False),
+    l: a <= (0: Dyadic) ∨ (a <= (0: Dyadic) → False),
+    u: (0: Dyadic) <= b ∨ ((0: Dyadic) <= b → False),
 ) → DyadicInterval {
     match l {
         Inr(_) => DyadicInterval::recip_pos(a, b, p),
         Inl(_) => match u {
             Inl(_) => Whole,
-            Inr(_) => DyadicInterval::recip_pos(dneg(b), dneg(a), p).neg(),
+            Inr(_) => DyadicInterval::recip_pos(-b, -a, p).neg(),
         },
     }
 }
 
 fn DyadicInterval::recip_bnd(lo, hi: Dyadic, p: ℕ) → DyadicInterval {
-    recip_bnd_pick(lo, hi, p, dle_dec(lo, dzero), dle_dec(dzero, hi))
+    recip_bnd_pick(lo, hi, p, @Dyadic::le_decide(lo, 0).dec, @Dyadic::le_decide(0, hi).dec)
 }
 
 fn DyadicInterval::recip(I: DyadicInterval, p: ℕ) → DyadicInterval {
@@ -156,7 +156,7 @@ fn DyadicInterval::recip(I: DyadicInterval, p: ℕ) → DyadicInterval {
     }
 }
 
-fn DyadicInterval::of_int(n: Int) → DyadicInterval { DyadicInterval::point(Dyadic::mk(n, OfNat(0))) }
+fn DyadicInterval::of_int(n: Int) → DyadicInterval { DyadicInterval::point(Dyadic::of_int(n)) }
 
 fn DyadicInterval::of_rat_by(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, q: Rat, p: ℕ) → DyadicInterval {
     op(DyadicInterval::of_int(q.num), DyadicInterval::of_int(OfNat(q.den())).recip(p), p)
@@ -262,16 +262,16 @@ theorem DyadicInterval::neg_has(u: DyadicInterval, x: Rat): u.has(x) → u.neg()
     match u {
         Whole => λ (h: Unit) => Triv,
         Bnd(a, b) =>
-            λ (h: Bnd(a, b).has(x)) => ⟨by linarith(drat_neg(b), h.right), by linarith(drat_neg(a), h.left)⟩,
+            λ (h: Bnd(a, b).has(x)) => ⟨by linarith(Dyadic::to_rat_neg(b), h.right), by linarith(Dyadic::to_rat_neg(a), h.left)⟩,
     }
 }
 
 theorem DyadicInterval::outward(
     a, b: Dyadic, p: ℕ, x: Rat,
-    l: drat(a) <= x,
-    h: x <= drat(b),
-): Bnd(ddown(a, p), dup(b, p)).has(x) {
-    ⟨by linarith(ddown_le(a, p), l), by linarith(h, dle_up(b, p))⟩
+    l: a.to_rat() <= x,
+    h: x <= b.to_rat(),
+): Bnd(a.down(p), b.up(p)).has(x) {
+    ⟨by linarith((Dyadic::down_le(a, p): a.down(p).to_rat() <= a.to_rat()), l), by linarith(h, (Dyadic::le_up(b, p): b.to_rat() <= b.up(p).to_rat()))⟩
 }
 
 theorem DyadicInterval::add_has(u, v: DyadicInterval, p: ℕ, x, y: Rat): u.has(x) → v.has(y) → u.add(v, p).has(x + y) {
@@ -280,7 +280,7 @@ theorem DyadicInterval::add_has(u, v: DyadicInterval, p: ℕ, x, y: Rat): u.has(
         Bnd(a, b) => match v {
             Whole => λ (h: Bnd(a, b).has(x), g: Unit) => Triv,
             Bnd(c, d) =>
-                λ (h: Bnd(a, b).has(x), g: Bnd(c, d).has(y)) => DyadicInterval::outward(dadd(a, c), dadd(b, d), p, x + y, by linarith(drat_add(a, c), h.left, g.left), by linarith(drat_add(b, d), h.right, g.right)),
+                λ (h: Bnd(a, b).has(x), g: Bnd(c, d).has(y)) => DyadicInterval::outward(a + c, b + d, p, x + y, by linarith(Dyadic::to_rat_add(a, c), h.left, g.left), by linarith(Dyadic::to_rat_add(b, d), h.right, g.right)),
         },
     }
 }
@@ -299,29 +299,30 @@ theorem DyadicInterval::le_of_below_eq(I, J: DyadicInterval, x, y: Rat): I.has(x
         Bnd(a, b) => match J {
             Whole => λ (hx: Bnd(a, b).has(x), hy: Unit, h: false = true) => impossible_ft(h),
             Bnd(c, d) =>
-                λ (hx: Bnd(a, b).has(x), hy: Bnd(c, d).has(y), h: Rat::le_bool(drat(b), drat(c))) => by linarith(hx.right, Rat::le_of_bool(drat(b), drat(c), h), hy.left),
+                λ (hx: Bnd(a, b).has(x), hy: Bnd(c, d).has(y), h: b.to_rat().le_bool(c.to_rat())) => by linarith(hx.right, Rat::le_of_bool(b.to_rat(), c.to_rat(), h), hy.left),
         },
     }
 }
 
 theorem DyadicInterval::of_int_has(n: Int): DyadicInterval::of_int(n).has(Rat::of_int(n)) {
-    DyadicInterval::has_respects(DyadicInterval::of_int(n), drat(Dyadic::of_int(n)), Rat::of_int(n), drat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
+    DyadicInterval::has_respects(DyadicInterval::of_int(n), Dyadic::of_int(n).to_rat(), Rat::of_int(n), Dyadic::to_rat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
 }
 
 theorem DyadicInterval::recip_pos_has(
     a, b: Dyadic, p: ℕ, x: Rat,
-    pos: Dyadic::Lt(dzero, a),
+    pos: (0: Dyadic) < a,
     h: Bnd(a, b).has(x),
 ): DyadicInterval::recip_pos(a, b, p).has(x.recip()) {
-    have apos: 0 < drat(a) := by linarith((pos: drat(dzero) < drat(a)), drat_zero);
+    have apos: 0 < a.to_rat() := by linarith((pos: (0: Dyadic).to_rat() < a.to_rat()), Dyadic::to_rat_zero);
     have xp: 0 < x := by linarith(apos, h.left);
-    have bp: 0 < drat(b) := by linarith(xp, h.right);
-    ⟨by linarith(drecip_bounds(b, p, bp).left, Rat::recip_le_recip(x, drat(b), xp, h.right)), by linarith(Rat::recip_le_recip(drat(a), x, apos, h.left), drecip_bounds(a, p, apos).right)⟩
+    have bp: 0 < b.to_rat() := by linarith(xp, h.right);
+    have bpos: (0: Dyadic) < b := (by linarith(bp, Dyadic::to_rat_zero): (0: Dyadic).to_rat() < b.to_rat());
+    ⟨by linarith(Dyadic::recip_bounds(b, p, bpos).left, Rat::recip_le_recip(x, b.to_rat(), xp, h.right)), by linarith(Rat::recip_le_recip(a.to_rat(), x, apos, h.left), Dyadic::recip_bounds(a, p, pos).right)⟩
 }
 
 // For a fixed factor the product is monotone or antitone, according to
 // its sign. Apply this twice to reduce both bounds to four corners.
-fn RowBound(l, u: Dyadic, z: Rat) → Sort { drat(l) <= z ∧ z <= drat(u) }
+fn RowBound(l, u: Dyadic, z: Rat) → Sort { l.to_rat() <= z ∧ z <= u.to_rat() }
 
 theorem mul_le_nonneg_l(a, b, c: Rat, h: a <= b, hc: 0 <= c): c * a <= c * b {
     by linarith(OrderedRing::mul_le::<Rat>(h, hc), (by ring: c * a ≈ a * c), (by ring: c * b ≈ b * c))
@@ -338,18 +339,18 @@ theorem mul_le_nonpos_l(a, b, c: Rat, h: a <= b, hc: c <= 0): c * b <= c * a {
 
 theorem mul_row_at(
     a, c, d, l, u: Dyadic,
-    lc: drat(l) ≈ drat(a) * drat(c),
-    ud: drat(u) ≈ drat(a) * drat(d),
+    lc: l.to_rat() ≈ a.to_rat() * c.to_rat(),
+    ud: u.to_rat() ≈ a.to_rat() * d.to_rat(),
     y: Rat,
     h: Bnd(c, d).has(y),
-): RowBound(dmin(l, u), dmax(l, u), drat(a) * y) {
-    let z := drat(a) * y;
-    match @Rat::le_decide(0, drat(a)).dec {
+): RowBound(l.min(u), l.max(u), a.to_rat() * y) {
+    let z := a.to_rat() * y;
+    match @Rat::le_decide(0, a.to_rat()).dec {
         Inl(p) =>
-            ⟨dmin_le_of(l, u, z, Inl(by linarith(lc, mul_le_nonneg_l(drat(c), y, drat(a), h.left, p)))), dle_max_of(l, u, z, Inr(by linarith(ud, mul_le_nonneg_l(y, drat(d), drat(a), h.right, p))))⟩,
+            ⟨Dyadic::min_le_of(l, u, z, Inl(by linarith(lc, mul_le_nonneg_l(c.to_rat(), y, a.to_rat(), h.left, p)))), Dyadic::le_max_of(l, u, z, Inr(by linarith(ud, mul_le_nonneg_l(y, d.to_rat(), a.to_rat(), h.right, p))))⟩,
         Inr(q) => {
-            have ha: drat(a) <= 0 := Order::le_of_lt::<Rat>(Rat::lt_of_not_le(drat(a), 0, q));
-            ⟨dmin_le_of(l, u, z, Inr(by linarith(ud, mul_le_nonpos_l(y, drat(d), drat(a), h.right, ha)))), dle_max_of(l, u, z, Inl(by linarith(lc, mul_le_nonpos_l(drat(c), y, drat(a), h.left, ha))))⟩
+            have ha: a.to_rat() <= 0 := Order::le_of_lt::<Rat>(Rat::lt_of_not_le(a.to_rat(), 0, q));
+            ⟨Dyadic::min_le_of(l, u, z, Inr(by linarith(ud, mul_le_nonpos_l(y, d.to_rat(), a.to_rat(), h.right, ha)))), Dyadic::le_max_of(l, u, z, Inl(by linarith(lc, mul_le_nonpos_l(c.to_rat(), y, a.to_rat(), h.left, ha))))⟩
         },
     }
 }
@@ -357,39 +358,38 @@ theorem mul_row_at(
 theorem mul_box_bounds(
     a, b, l, u, v, w: Dyadic, p: ℕ, x, y: Rat,
     h: Bnd(a, b).has(x),
-    r: RowBound(l, u, drat(a) * y),
-    s: RowBound(v, w, drat(b) * y),
+    r: RowBound(l, u, a.to_rat() * y),
+    s: RowBound(v, w, b.to_rat() * y),
 ): DyadicInterval::box(l, u, v, w, p).has(x * y) {
     let z := x * y;
     match @Rat::le_decide(0, y).dec {
         Inl(t) =>
-            DyadicInterval::outward(dmin(l, v), dmax(u, w), p, z, dmin_le_of(l, v, z, Inl(by linarith(r.left, OrderedRing::mul_le::<Rat>(h.left, t)))), dle_max_of(u, w, z, Inr(by linarith(OrderedRing::mul_le::<Rat>(h.right, t), s.right)))),
+            DyadicInterval::outward(l.min(v), u.max(w), p, z, Dyadic::min_le_of(l, v, z, Inl(by linarith(r.left, OrderedRing::mul_le::<Rat>(h.left, t)))), Dyadic::le_max_of(u, w, z, Inr(by linarith(OrderedRing::mul_le::<Rat>(h.right, t), s.right)))),
         Inr(q) => {
             have hy: y <= 0 := Order::le_of_lt::<Rat>(Rat::lt_of_not_le(y, 0, q));
-            DyadicInterval::outward(dmin(l, v), dmax(u, w), p, z, dmin_le_of(l, v, z, Inr(by linarith(s.left, mul_le_nonpos_r(x, drat(b), y, h.right, hy)))), dle_max_of(u, w, z, Inl(by linarith(mul_le_nonpos_r(drat(a), x, y, h.left, hy), r.right))))
+            DyadicInterval::outward(l.min(v), u.max(w), p, z, Dyadic::min_le_of(l, v, z, Inr(by linarith(s.left, mul_le_nonpos_r(x, b.to_rat(), y, h.right, hy)))), Dyadic::le_max_of(u, w, z, Inl(by linarith(mul_le_nonpos_r(a.to_rat(), x, y, h.left, hy), r.right))))
         },
     }
 }
 
-theorem corner_row_has(a, c, d: Dyadic, y: Rat, h: Bnd(c, d).has(y)): corner_row(a, c, d).has(drat(a) * y) {
-    mul_row_at(a, c, d, dmul(a, c), dmul(a, d), drat_mul(a, c), drat_mul(a, d), y, h)
+theorem corner_row_has(a, c, d: Dyadic, y: Rat, h: Bnd(c, d).has(y)): corner_row(a, c, d).has(a.to_rat() * y) {
+    mul_row_at(a, c, d, a * c, a * d, Dyadic::to_rat_mul(a, c), Dyadic::to_rat_mul(a, d), y, h)
 }
 
-theorem row_hull_has(
-    a, b: Dyadic, I, J: DyadicInterval, p: ℕ, x, y: Rat,
-    h: Bnd(a, b).has(x),
-): I.has(drat(a) * y) → J.has(drat(b) * y) → row_hull(I, J, p).has(x * y) {
+theorem row_hull_has(a, b: Dyadic, I, J: DyadicInterval, p: ℕ, x, y: Rat, h: Bnd(a, b).has(x)):
+    I.has(a.to_rat() * y) → J.has(b.to_rat() * y) → row_hull(I, J, p).has(x * y)
+{
     match I {
-        Whole => λ (r: Unit, s: J.has(drat(b) * y)) => Triv,
+        Whole => λ (r: Unit, s: J.has(b.to_rat() * y)) => Triv,
         Bnd(l, u) => match J {
-            Whole => λ (r: RowBound(l, u, drat(a) * y), s: Unit) => Triv,
+            Whole => λ (r: RowBound(l, u, a.to_rat() * y), s: Unit) => Triv,
             Bnd(v, w) => mul_box_bounds(a, b, l, u, v, w, p, x, y, h),
         },
     }
 }
 
 fn CornerLaw(row: Dyadic → Dyadic → Dyadic → DyadicInterval) → Sort {
-    (i: Dyadic) → (j: Dyadic) → (k: Dyadic) → (v: Rat) → Bnd(j, k).has(v) → row(i, j, k).has(drat(i) * v)
+    (i: Dyadic) → (j: Dyadic) → (k: Dyadic) → (v: Rat) → Bnd(j, k).has(v) → row(i, j, k).has(i.to_rat() * v)
 }
 
 theorem checked_corners: CornerLaw(corner_row) { corner_row_has }
@@ -409,19 +409,18 @@ theorem mul_bnd_has(
     fb: fallback.has(x * y),
     h: Bnd(a, b).has(x),
     g: Bnd(c, d).has(y),
-    ha: Dyadic::Le(dzero, a) ∨ (Dyadic::Le(dzero, a) → False),
-    hc: Dyadic::Le(dzero, c) ∨ (Dyadic::Le(dzero, c) → False),
+    ha: (0: Dyadic) <= a ∨ ((0: Dyadic) <= a → False), hc: (0: Dyadic) <= c ∨ ((0: Dyadic) <= c → False),
 ): mul_bnd_pick(fallback, a, b, c, d, p, ha, hc).has(x * y) {
     match ha {
         Inr(_) => fb,
         Inl(pa) => match hc {
             Inr(_) => fb,
             Inl(pc) => {
-                have a0: 0 <= drat(a) := by linarith((pa: drat(dzero) <= drat(a)), drat_zero);
-                have c0: 0 <= drat(c) := by linarith((pc: drat(dzero) <= drat(c)), drat_zero);
+                have a0: 0 <= a.to_rat() := by linarith((pa: (0: Dyadic).to_rat() <= a.to_rat()), Dyadic::to_rat_zero);
+                have c0: 0 <= c.to_rat() := by linarith((pc: (0: Dyadic).to_rat() <= c.to_rat()), Dyadic::to_rat_zero);
                 have x0: 0 <= x := by linarith(a0, h.left);
                 have y0: 0 <= y := by linarith(c0, g.left);
-                DyadicInterval::outward(dmul(a, c), dmul(b, d), p, x * y, by linarith(drat_mul(a, c), OrderedRing::mul_le::<Rat>(h.left, c0), mul_le_nonneg_l(drat(c), y, x, g.left, x0)), by linarith(drat_mul(b, d), OrderedRing::mul_le::<Rat>(h.right, y0), mul_le_nonneg_l(y, drat(d), drat(b), g.right, (by linarith(x0, h.right): 0 <= drat(b)))))
+                DyadicInterval::outward(a * c, b * d, p, x * y, by linarith(Dyadic::to_rat_mul(a, c), OrderedRing::mul_le::<Rat>(h.left, c0), mul_le_nonneg_l(c.to_rat(), y, x, g.left, x0)), by linarith(Dyadic::to_rat_mul(b, d), OrderedRing::mul_le::<Rat>(h.right, y0), mul_le_nonneg_l(y, d.to_rat(), b.to_rat(), g.right, (by linarith(x0, h.right): 0 <= b.to_rat()))))
             },
         },
     }
@@ -437,7 +436,7 @@ theorem DyadicInterval::mul_by_has(
         Bnd(a, b) => match J {
             Whole => λ (h: Bnd(a, b).has(x), g: Unit) => Triv,
             Bnd(c, d) =>
-                λ (h: Bnd(a, b).has(x), g: Bnd(c, d).has(y)) => mul_bnd_has(a, b, c, d, p, x, y, mul_box_by(row, a, b, c, d, p), mul_box_by_has(row, law, a, b, c, d, p, x, y, h, g), h, g, dle_dec(dzero, a), dle_dec(dzero, c)),
+                λ (h: Bnd(a, b).has(x), g: Bnd(c, d).has(y)) => mul_bnd_has(a, b, c, d, p, x, y, mul_box_by(row, a, b, c, d, p), mul_box_by_has(row, law, a, b, c, d, p, x, y, h, g), h, g, @Dyadic::le_decide(0, a).dec, @Dyadic::le_decide(0, c).dec),
         },
     }
 }
@@ -449,14 +448,14 @@ theorem DyadicInterval::mul_has(u, v: DyadicInterval, p: ℕ, x, y: Rat): u.has(
 theorem recip_bnd_pick_has(
     a, b: Dyadic, p: ℕ, x: Rat,
     h: Bnd(a, b).has(x),
-    l: Dyadic::Le(a, dzero) ∨ (Dyadic::Le(a, dzero) → False), u: Dyadic::Le(dzero, b) ∨ (Dyadic::Le(dzero, b) → False),
+    l: a <= (0: Dyadic) ∨ (a <= (0: Dyadic) → False), u: (0: Dyadic) <= b ∨ ((0: Dyadic) <= b → False),
 ): recip_bnd_pick(a, b, p, l, u).has(x.recip()) {
     match l {
-        Inr(no) => DyadicInterval::recip_pos_has(a, b, p, x, Rat::lt_of_not_le(drat(dzero), drat(a), no), h),
+        Inr(no) => DyadicInterval::recip_pos_has(a, b, p, x, Dyadic::lt_of_not_le(0, a, no), h),
         Inl(_) => match u {
             Inl(_) => Triv,
             Inr(no) =>
-                DyadicInterval::has_respects(DyadicInterval::recip_pos(dneg(b), dneg(a), p).neg(), -((-x).recip()), x.recip(), by ring(Rat::recip_neg(x)), DyadicInterval::neg_has(DyadicInterval::recip_pos(dneg(b), dneg(a), p), (-x).recip(), DyadicInterval::recip_pos_has(dneg(b), dneg(a), p, -x, dneg_pos(b, Rat::lt_of_not_le(drat(b), drat(dzero), no)), DyadicInterval::neg_has(Bnd(a, b), x, h)))),
+                DyadicInterval::has_respects(DyadicInterval::recip_pos(-b, -a, p).neg(), -((-x).recip()), x.recip(), by ring(Rat::recip_neg(x)), DyadicInterval::neg_has(DyadicInterval::recip_pos(-b, -a, p), (-x).recip(), DyadicInterval::recip_pos_has(-b, -a, p, -x, (by linarith(Dyadic::lt_of_not_le(b, 0, no)): (0: Dyadic) < -b), DyadicInterval::neg_has(Bnd(a, b), x, h)))),
         },
     }
 }
@@ -465,7 +464,7 @@ theorem DyadicInterval::recip_has(I: DyadicInterval, p: ℕ, x: Rat): I.has(x) �
     match I {
         Whole => λ (h: Unit) => Triv,
         Bnd(a, b) =>
-            λ (h: Bnd(a, b).has(x)) => recip_bnd_pick_has(a, b, p, x, h, dle_dec(a, dzero), dle_dec(dzero, b)),
+            λ (h: Bnd(a, b).has(x)) => recip_bnd_pick_has(a, b, p, x, h, @Dyadic::le_decide(a, 0).dec, @Dyadic::le_decide(0, b).dec),
     }
 }
 

@@ -4,6 +4,7 @@ mod blame;
 mod block;
 mod leave;
 mod condition;
+mod lift;
 mod loops;
 mod kept;
 mod lend;

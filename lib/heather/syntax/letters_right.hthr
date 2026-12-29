@@ -334,7 +334,7 @@ namespace Automaton {
             have not_t: c != 'ᵀ' := λ is => is_t(transposed(x, c, same).mpr(is));
             // The program asks first, and then the specification.
             if l: _ {
-                if a: _ { Refl() } else { false_elim(a(⟨letters_is.mp(l), λ same => not_t(Condition::yes(DecEq::decides, same))⟩)) }
+                if a: _ { Refl() } else { false_elim(a(⟨letters_is.mp(l), not_t⟩)) }
             } else if n: _ {
                 if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { Refl() } else { impossible_ft(b.symm.trans(numerals_is.mp(n))) }
             } else if s: _ {

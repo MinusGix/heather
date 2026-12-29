@@ -292,6 +292,22 @@ namespace Elf {
                     },
                 }
             },
+            λ no a inside => {
+                let h := here(program, ordered, s, one, a, inside);
+                have there := h.there;
+                rw(Image::rights);
+                match on: stack.covers(a) {
+                    true => Refl(),
+                    false => {
+                        rw(there);
+                        match kind: s.may {
+                            read => Refl(),
+                            write => Refl(),
+                            run => false_elim(no(kind)),
+                        }
+                    },
+                }
+            },
         )
     }
 
@@ -334,6 +350,21 @@ record Elf::Is(file: List<u8>, image: Image) {
     program: Elf::Program,
     says: Elf::read_program(file) = Some(program),
     same: Image::of(program) = image,
+}
+
+// The file is a zero-relocation static PIE executable (`ET_DYN` + `PT_DYNAMIC` + `DF_1_PIE`)
+// whose pre-relocation image is `image`.
+fn Elf::IsPie(file: List<u8>, image: Image) → Sort {
+    ∃ p: Elf::PieProgram, Elf::read_pie_program(file) = Some(p) ∧ p.dynamic.pie = true ∧ p.dynamic.relas = [] ∧ Image::of(p.as_program()) = image
+}
+
+theorem Elf::IsPie::of(
+    file: List<u8>, p: Elf::PieProgram, image: Image,
+    says: Elf::read_pie_program(file) = Some(p),
+    pie: p.dynamic.pie = true, no_relas: p.dynamic.relas = [],
+    same: Image::of(p.as_program()) = image,
+): Elf::IsPie(file, image) {
+    ⟨p, says, pie, no_relas, same⟩
 }
 
 fn Hello::file → List<u8> { Elf::program_bytes(Elf::one_part(Hello::code.bytes() ++ Hello::text)) }

@@ -32,7 +32,7 @@ theorem middle(x, y: CReal, h: x < y): x < (x + y) / 2 ∧ (x + y) / 2 < y { ⟨
 theorem still_pos(x: CReal, h: 0 < x): 0 < 1 / x + x ^ 2 { by positivity }
 ```
 
-**Absolute values.** `|x| <= e` says that `x` is between `-e` and `e`. The size itself is `cabs(x)`.
+**Absolute values.** `|x| <= e` says that `x` is between `-e` and `e`. The size itself is `CReal::abs(x)` (or `x.abs()`).
 
 ```heather
 theorem triangle({ x, y, a, b: CReal }, hx: |x| <= a, hy: |y| <= b): |x + y| <= a + b { by linarith }
@@ -84,7 +84,7 @@ theorem e_or_pi: power<CReal>(pi, exp(1), pi::pos) < exp(pi) { approx::lt(Refl()
 ```
 
 `approx(x, n)` works for whatever is made of rational numbers, `+ - * /`, `exp`, `log`, `sqrt`, `sin`, `cos`,
-`pi`, `power`, `max` and `cabs`. Its theorem is `approx::near(x, n): |x - CReal::of_rat(approx(x, n))| <= CReal::of_rat(Rat::inv_pow2(n))`.
+`pi`, `power`, `max` and `CReal::abs`. Its theorem is `approx::near(x, n): |x - CReal::of_rat(approx(x, n))| <= CReal::of_rat(Rat::inv_pow2(n))`.
 
 A thousand binary places of `pi` are no trouble in a proof, and neither are `exp(100)` and `cos(1000)`.
 How far each function gets is in [this issue](../../../../issues/interval-log-and-reduction.md).

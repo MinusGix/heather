@@ -331,10 +331,10 @@ impl Checker<'_> {
                 return Ok(true);
             }
             Val::Bind { tag: tag @ (Pi | Sigma), dom, body, env } => {
-                let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
+                let Some((l, r)) = self.unlike(x, y, true)? else { return Ok(true) };
                 if self.fills(x, y)? { return Ok(true); }
                 self.f.enter()?;
-                let ok = self.same_eta(x, y, tag, (dom, body, env))?;
+                let ok = self.same_eta(l, r, tag, (dom, body, env))?;
                 self.f.leave();
                 return Ok(ok);
             }
@@ -344,10 +344,10 @@ impl Checker<'_> {
                     && let Some(&Kind::Struct { params, fields }) = self.db.kinds.get(&id)
                 {
                     if params != args.len() { return Err(Error::Mismatch); }
-                    let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
+                    let Some((l, r)) = self.unlike(x, y, true)? else { return Ok(true) };
                     if self.fills(x, y)? { return Ok(true); }
                     self.f.enter()?;
-                    let ok = self.same_struct(x, y, (id, ls), &args, fields)?;
+                    let ok = self.same_struct(l, r, (id, ls), &args, fields)?;
                     self.f.leave();
                     return Ok(ok);
                 }

@@ -169,10 +169,10 @@ namespace Native {
     // Non-disk variant of `main_walks_so`: runs from `o_init` (with arbitrary initial fds 0, 1, 2)
     // alongside `o_std` (which has `Standing(o_std)`), using `Walk::proceeds_from`.
     theorem main_walks_from(
-        { own: Rights }, { o: Layout }, { base, la: Linear }, { below, name: ℕ }, { r: Room }, { ks: List<Lent> },
+        { own: Rights }, { o: Layout }, { base, la: Linear }, { bias, below, name: ℕ }, { r: Room }, { ks: List<Lent> },
         { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
         h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v),
-        b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
+        b: RoomFor(own, bias, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         o_std, o_init: World,
         stand: Standing(o_std), empty: o_std.given = [],
@@ -225,20 +225,22 @@ namespace Native {
                 rw(-down) in bad;
                 mine.apart(a, slot_inside(fr, n, le_refl(_), a, bad), in_)
             })));
-        have same: bytes_at(x.mem, v.gpr.rsp, b.argv.size) = bytes_at(v.mem, v.gpr.rsp, b.argv.size) :=
-            bytes_same(x.mem, v.mem, b.argv.size)(v.gpr.rsp, as_it_was(_, b.argv.mine));
-        have has: Arguments::words(v.gpr.rsp, bytes_at(x.mem, v.gpr.rsp, b.argv.size)) = texts :=
+        have same: bytes_at(x.mem, b.argv.base, b.argv.size) = bytes_at(v.mem, b.argv.base, b.argv.size) :=
+            bytes_same(x.mem, v.mem, b.argv.size)(b.argv.base, as_it_was(_, b.argv.mine));
+        have has: Arguments::words(b.argv.base, bytes_at(x.mem, b.argv.base, b.argv.size)) = texts :=
             { rw(same); b.argv.has };
-        have still: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → x.mem(a) = 0 :=
+        have still: (a: Linear) → Range::mk(room_start(bias), r.bytes()).Has(a) → x.mem(a) = 0 :=
             λ a in_ => as_it_was(_, b.region.mine, a, in_).trans(b.region.zeros(a, in_));
-        have kept: r.keeps_address() → Arguments::word(bytes_at(x.mem, second_start, r.second()), 0) = v.gpr.rsp :=
-            λ on => { rw(bytes_same(x.mem, v.mem, r.second())(second_start, as_it_was(_, b.second.mine))); b.second.kept(on) };
-        have blank_inside: blank_range(r).Inside(second_range(r)) := blank_in_second(r, b.second.fits);
-        have blank: (a: Linear) → blank_range(r).Has(a) → x.mem(a) = 0 :=
+        have kept: r.keeps_address() → Arguments::word(bytes_at(x.mem, second_start(bias), r.second()), 0) = b.argv.base :=
+            λ on => { rw(bytes_same(x.mem, v.mem, r.second())(second_start(bias), as_it_was(_, b.second.mine))); b.second.kept(on) };
+        have blank_inside: blank_range(bias, r).Inside(second_range(bias, r)) :=
+            blank_in_second(bias, r, b.second.fits);
+        have blank: (a: Linear) → blank_range(bias, r).Has(a) → x.mem(a) = 0 :=
             λ a in_ => as_it_was(_, b.second.mine, a, blank_inside(a, in_)).trans(b.second.blank(a, in_));
-        let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.argv.size, b.argv.few, has, kept, b.second.fits, blank);
+        let filled :=
+            filled_from(bias, r, x.mem, still, b.argv.base, b.argv.size, b.argv.few, has, kept, b.second.fits, blank);
         have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, o_std), entered(fr, words_, Memory::mk(x.mem, o_std))) :=
-            main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, o_std), still, v.gpr.rsp, b.argv.size, b.argv.few, has, Refl(), kept, b.second.fits, blank, Refl(), Refl(), word_from(low(4, by omega), passed_is(r, v, b.region.passed).left), word_from(low(3, by omega), passed_is(r, v, b.region.passed).right), word_from(low(2, by omega), second_is(r, v, b.second.passed).left), word_from(low(1, by omega), second_is(r, v, b.second.passed).right), args_in(r, v, words_, b.argv.size, low(4, by omega), low(3, by omega), low(2, by omega), low(1, by omega), low(5, by omega), low(6, by omega), b.argv.args), b.region.places, b.region.small, b.second.small);
+            main_finds(fr, A, bias, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, o_std), still, b.argv.base, b.argv.size, b.argv.few, has, Refl(), kept, b.second.fits, blank, Refl(), Refl(), word_from(low(4, by omega), passed_is(bias, r, v, b.region.passed).left), word_from(low(3, by omega), passed_is(bias, r, v, b.region.passed).right), word_from(low(2, by omega), second_is(bias, r, v, b.second.passed).left), word_from(low(1, by omega), second_is(bias, r, v, b.second.passed).right), args_in(r, v, words_, b.argv.base, b.argv.size, low(4, by omega), low(3, by omega), low(2, by omega), low(1, by omega), low(5, by omega), low(6, by omega), b.argv.args), b.region.places, b.region.small, b.second.small);
         have slots: fr.slots = all_slots(n, o.conv(f)) := { rw(main_frame, all_slots, h.stub.plain); by omega };
         let after := after(filled);
         let fits := fits(filled);

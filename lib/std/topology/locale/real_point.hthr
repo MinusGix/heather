@@ -1,5 +1,5 @@
 import self::real_locale;
-export import std::num::creal::field;
+export import std::num::creal;
 import std::num::creal::approx;
 
 // An inhabited, directed family of rational basic opens containing x.

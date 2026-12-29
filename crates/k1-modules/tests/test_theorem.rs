@@ -264,7 +264,7 @@ fn zero_wire_segment_and_read_back_footprint() {
     let stmts = build.statements().unwrap();
     let read_back = stmts.read_back("a").unwrap();
     let rb_names: Vec<&str> = read_back.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(rb_names, ["secret", "pub_ok"]);
+    assert_eq!(rb_names, ["pub_ok"]);
     assert!(read_back.iter().all(|(_, r)| r.problem.is_none()));
 }
 

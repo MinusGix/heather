@@ -1284,8 +1284,9 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
 #[test]
 fn equal_spellings_with_universes_are_not_evaluated() {
     let mut env = Env::default();
-    // `count.{u}` counts its argument down.
-    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(var(0)))), var(0)).expr());
+    // `count.{u}` counts its argument down while mentioning `u` in its step body.
+    let step = lam(nat(), lam(nat(), lam(Unit(L::param(0)).expr(), succ(var(1))).app(Triv(L::param(0)).expr())));
+    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), step, var(0)).expr());
     add(&mut env, Decl::Def { univ_params: 1, ty: pi(nat(), nat()), body: count, reducible: true });
     add(&mut env, axiom(pi(nat(), ty())));
     let at = |level: L| con(1).app(Const(0, vec![level]).expr().app(lit(100_000)));
@@ -1610,6 +1611,94 @@ fn env_to_draft_is_one_way_copy() {
     let owned = Draft::from_env(env);
     assert_eq!(owned.len(), 1);
     assert_eq!(owned.infer(0, &con(0), GAS), Ok(nat()));
+}
+
+#[test]
+fn same_calls_projection_and_negative_controls() {
+    let mut env = Env::default();
+    let struct_decl = |fields: Vec<Expr>| Decl::IndBlock(IndBlock {
+        eta: true,
+        univ_params: 0,
+        params: vec![],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: z(),
+            ctors: vec![CtorDecl {
+                fields: fields.into_iter().map(FieldDecl::Plain).collect(),
+                result_indices: vec![],
+            }],
+        }],
+    });
+    // 0..5: Box { val: Nat, tag: Nat }
+    let box_id = env.add(&struct_decl(vec![nat(), nat()]), GAS).unwrap().start;
+    let box_ty = || con(box_id);
+    let box_mk = |a: Expr, b: Expr| con(box_id + 1).apps([a, b]);
+    let box_val = |x: Expr| con(box_id + 2).app(x);
+    let op_ty = || pi(box_ty(), box_ty());
+    // Ops { f: Box -> Box, g: Box -> Box }
+    let ops_id = env.add(&struct_decl(vec![op_ty(), op_ty()]), GAS).unwrap().start;
+    // Super { ops: Ops }
+    let super_id = env.add(&struct_decl(vec![con(ops_id)]), GAS).unwrap().start;
+    // Polymorphic wrapper defined BEFORE `heavy` (models `RingExpr::value` being older than `CReal::mul`).
+    let poly_apply = env.add(&def(
+        pi(op_ty(), pi(box_ty(), box_ty())),
+        lam(op_ty(), lam(box_ty(), var(1).app(var(0)))),
+    ), GAS).unwrap().start;
+    // Universe-polymorphic identity function for negative universe control.
+    let poly_id = env.add(&Decl::Def {
+        univ_params: 1,
+        ty: pi(Sort(L::param(0)).expr(), Sort(L::param(0)).expr()),
+        body: lam(Sort(L::param(0)).expr(), var(0)),
+        reducible: true,
+    }, GAS).unwrap().start;
+    // Expensive function whose body blows past small fuel if unfolded.
+    let big_count = ElimNat(
+        lam(nat(), nat()),
+        box_val(var(0)),
+        lam(nat(), lam(nat(), succ(var(0)))),
+        lit(200_000),
+    ).expr();
+    let heavy_id = env.add(&def(op_ty(), lam(box_ty(), box_mk(big_count, zero()))), GAS).unwrap().start;
+    let light_a = env.add(&def(op_ty(), lam(box_ty(), box_mk(zero(), zero()))), GAS).unwrap().start;
+    let light_b = env.add(&def(op_ty(), lam(box_ty(), box_mk(lit(1), zero()))), GAS).unwrap().start;
+    let inst_ops = env.add(&def(con(ops_id), con(ops_id + 1).apps([con(heavy_id), con(light_b)])), GAS).unwrap().start;
+    let inst_super = env.add(&def(con(super_id), con(super_id + 1).app(con(inst_ops))), GAS).unwrap().start;
+    let inst_light = env.add(&def(con(ops_id), con(ops_id + 1).apps([con(light_a), con(light_b)])), GAS).unwrap().start;
+    let opaque_box = env.add(&axiom(box_ty()), GAS).unwrap().start;
+
+    let proj_super = |x: Expr| con(ops_id + 2).apps([con(super_id + 2).app(con(inst_super)), x]);
+    let proj_ops = |x: Expr| con(ops_id + 2).apps([con(inst_ops), x]);
+    // 1. Nested superclass projection chain meets `heavy` without unfolding `heavy` or opening `Box`.
+    assert_eq!(
+        env.def_eq(0, &proj_super(proj_ops(con(opaque_box))), &con(heavy_id).app(con(heavy_id).app(con(opaque_box))), 5_000),
+        Ok(true),
+    );
+    // 2. Older polymorphic caller meets newer `heavy` via `seen_l`/`seen_r` without unfolding `heavy`'s body.
+    assert_eq!(
+        env.def_eq(0, &con(poly_apply).apps([con(heavy_id), con(opaque_box)]), &con(heavy_id).app(con(opaque_box)), 5_000),
+        Ok(true),
+    );
+    // 3. Negative controls: different heads, different fields, different args, different universes.
+    assert_eq!(
+        env.def_eq(0, &con(ops_id + 2).apps([con(inst_light), con(opaque_box)]), &con(ops_id + 3).apps([con(inst_light), con(opaque_box)]), GAS),
+        Ok(false),
+    );
+    assert_eq!(
+        env.def_eq(0, &con(light_a).app(con(opaque_box)), &con(light_b).app(con(opaque_box)), GAS),
+        Ok(false),
+    );
+    assert_eq!(
+        env.def_eq(0, &box_mk(zero(), zero()), &box_mk(lit(1), zero()), GAS),
+        Ok(false),
+    );
+    let u0 = Const(poly_id, vec![L::zero().succ().unwrap()]).expr().app(Sort(L::zero()).expr());
+    let u1 = Const(poly_id, vec![L::zero().succ().unwrap().succ().unwrap()]).expr().app(Sort(L::zero().succ().unwrap()).expr());
+    assert!(matches!(env.def_eq(0, &u0, &u1, GAS), Ok(false) | Err(Error::Mismatch)));
+    // 4. Trial fuel exhaustion falls back cleanly without falsely saying Ok(true).
+    assert_eq!(
+        env.def_eq(0, &con(heavy_id).app(box_mk(zero(), zero())), &con(heavy_id).app(box_mk(lit(1), zero())), 2_000),
+        Err(Error::Fuel),
+    );
 }
 
 #[test]

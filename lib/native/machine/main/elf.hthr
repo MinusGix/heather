@@ -1,5 +1,6 @@
 import std::num::nat;
 import std::tactic::bv_decide;
+import x86::Thread::Encoded;
 import native::executable::format;
 import self::frame;
 import self::room;
@@ -8,24 +9,87 @@ import self::fds;
 namespace Native {
     // ## The file
 
-    // The program is page-separated: the ELF header and program header table sit in a read-only
-    // (`PF_R`) segment at `0x400000`, and the executable code segment starts on the next page at
-    // `0x401000`. Inside the code segment, the startup prologue runs first and then what the
-    // compiler made, aligned to a multiple of 64.
+    // The program is page-separated: for `ET_EXEC` (`pie = false`), the ELF header sits at
+    // `0x400000` and the executable code segment at `0x401000`; for static PIE (`pie = true`),
+    // the ELF header and `PT_DYNAMIC` table sit at `0` and the executable code segment at `0x1000`
+    // (relocated uniformly at load time by an arbitrary page-aligned `bias`). Inside the code
+    // segment, the startup prologue runs first and then what the compiler made, aligned to 64.
     fn main_start → ℕ { 0x401000 }
 
+    fn pie_start → ℕ { 0x1000 }
+
+    fn entry_at(pie: Bool) → ℕ { if pie { pie_start } else { main_start } }
+
     // Where the search for arguments starts: right after the startup fd-reservation prologue when
-    // the program is lent `disk`, or at `main_start` otherwise. Keep the symbolic term first so
-    // `Nat::add` never unfolds `main_start` when `reserves` is abstract.
-    fn search_start(reserves: Bool) → ℕ { reserve_size(reserves) + main_start }
+    // the program is lent `disk`, or at `entry_at(pie)` otherwise. Keep the symbolic term first so
+    // `Nat::add` never unfolds `entry_at(pie)` when `reserves` is abstract.
+    fn search_start(pie, reserves: Bool) → ℕ { reserve_size(reserves) + entry_at(pie) }
+
+    // File-relative address of the 7-byte RIP-relative `lea rdx, [rip + disp32]` inside
+    // `hands_over` (41 bytes of `LastText::code` + 9 bytes of `hands_over` prefix).
+    fn hands_pc(pie, reserves: Bool) → ℕ { search_start(pie, reserves) + 50 }
 
     // Where the code behind the search for the arguments is.
-    fn code_start(r: Room, reserves: Bool) → ℕ { arguments_size(r) + search_start(reserves) }
+    fn code_start(pie: Bool, r: Room, reserves: Bool) → ℕ { arguments_size(r) + search_start(pie, reserves) }
 
-    fn setup_size(r: Room) → ℕ { code_size(lines_of(setup(r))) }
+    // The dedicated call-stack BSS segment starts at 56 GiB for `ET_EXEC`, leaving >23 GiB unmapped
+    // below it (after `room_at + r.bytes() <= 0x08_1000_0000`) and >6 GiB above it before
+    // `later_start` (`0x10_0000_0000`).
+    fn stack_at → ℕ { 0x0E_0000_0000 }
+
+    // Virtual base of the dedicated call-stack BSS segment. For `ET_EXEC` (`pie = false`), keep it
+    // at `stack_at` (56 GiB). For static PIE (`pie = true`), place it right after the static BSS
+    // segments with a 1 MiB unmapped guard gap so Linux `binfmt_elf`'s contiguous `ET_DYN`
+    // `total_mapping_size` reservation stays compact (~257 MiB) under `RLIMIT_AS`.
+    fn stack_base(pie: Bool, r: Room) → ℕ {
+        if pie {
+            match r.count {
+                0 => room_at,
+                _ + 1 => room_at + Elf::align_page(r.bytes()) + 0x10_0000,
+            }
+        } else {
+            stack_at
+        }
+    }
+
+    // Stack for the routine and its address to return to. The routines that it calls need
+    // `below` words more.
+    fn main_words(c: Compiled, below: ℕ, f: Routine) → ℕ { below + Succ(c.layout.slots(f)) }
+
+    // Page-aligned byte size of the dedicated stack segment (at least one 4 KiB page, and
+    // <= 2 GiB whenever `8 * main_words < 2^31`).
+    fn stack_bytes(c: Compiled, below: ℕ, f: Routine) → ℕ { Elf::align_page(8 * main_words(c, below, f)) }
+
+    fn stack_top(pie: Bool, r: Room, c: Compiled, below: ℕ, f: Routine) → ℕ {
+        stack_base(pie, r) + stack_bytes(c, below, f)
+    }
+
+    fn setup_at(pie: Bool, r: Room, reserves: Bool) → List<AsmLine> { setup(code_start(pie, r, reserves), r) }
+
+    fn switch_pc(pie: Bool, r: Room, reserves: Bool) → ℕ {
+        code_start(pie, r, reserves) + code_size(setup_at(pie, r, reserves))
+    }
+
+    fn switch_at(pie: Bool, r: Room, reserves: Bool, stack: StackMode, top: ℕ) → List<AsmLine> {
+        switch_stack(stack, pie, switch_pc(pie, r, reserves), top)
+    }
+
+    fn prologue(pie: Bool, r: Room, reserves: Bool, stack: StackMode, top: ℕ) → List<AsmLine> {
+        setup_at(pie, r, reserves) ++ switch_at(pie, r, reserves, stack, top)
+    }
+
+    fn prologue_size(pie: Bool, r: Room, reserves: Bool, stack: StackMode, top: ℕ) → ℕ {
+        code_size(prologue(pie, r, reserves, stack, top))
+    }
+
+    theorem encoded_prologue(
+        pie: Bool, r: Room, reserves: Bool, stack: StackMode, top: ℕ,
+    ): FromEncoder(prologue(pie, r, reserves, stack, top)) {
+        encoded_both(_, _, encoded_setup(code_start(pie, r, reserves), r), encoded_switch_stack(stack, pie, switch_pc(pie, r, reserves), top))
+    }
 
     // From the end of the first lines, which are `n` bytes, up to the next multiple of 64.
-    // `main_start` (`0x401000`) is already a multiple of 64.
+    // Both `main_start` (`0x401000`) and `pie_start` (`0x1000`) are multiples of 64.
     fn padding(r: Room, reserves: Bool, n: ℕ) → ℕ {
         (64 - (reserve_size(reserves) + arguments_size(r) + n) % 64) % 64
     }
@@ -33,32 +97,93 @@ namespace Native {
     // What comes in front of it, without that.
     fn end_size(status: Bool) → ℕ { Code::bytes(end_code(status)).length() }
 
-    fn filled(r: Room, reserves: Bool, status: Bool) → ℕ {
-        padding(r, reserves, setup_size(r) + 5 + end_size(status))
+    theorem end_size_pos(status: Bool): 0 < end_size(status) {
+        match status {
+            true => by omega,
+            false => by omega,
+        }
+    }
+
+    fn filled(pie: Bool, r: Room, reserves: Bool, status: Bool, stack: StackMode, top: ℕ) → ℕ {
+        padding(r, reserves, prologue_size(pie, r, reserves, stack, top) + 5 + end_size(status))
     }
 
     // How many bytes are in front of the program.
-    fn front(r: Room, reserves: Bool, status: Bool) → ℕ {
-        setup_size(r) + (5 + (end_size(status) + filled(r, reserves, status)))
+    fn front(pie: Bool, r: Room, reserves: Bool, status: Bool, stack: StackMode, top: ℕ) → ℕ {
+        prologue_size(pie, r, reserves, stack, top) + (5 + (end_size(status) + filled(pie, r, reserves, status, stack, top)))
     }
 
-    fn first_code(r: Room, reserves: Bool, status: Bool, start: ℕ) → List<AsmLine> {
-        lines_of(setup(r)) ++ [call_line(from_to(setup_size(r), 5, front(r, reserves, status) + start))]
+    fn first_code(
+        pie: Bool,
+        r: Room,
+        reserves: Bool,
+        status: Bool,
+        stack: StackMode,
+        top: ℕ,
+        start: ℕ,
+    ) → List<AsmLine> {
+        prologue(pie, r, reserves, stack, top) ++ [call_line(from_to(prologue_size(pie, r, reserves, stack, top), 5, front(pie, r, reserves, status, stack, top) + start))]
     }
 
-    fn front_pad(r: Room, reserves: Bool, status: Bool) → List<Byte> { zeros(filled(r, reserves, status)) }
-
-    fn call_bytes(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool) → List<Byte> {
-        bytes_of_lines(first_code(r, reserves, status, c.layout.start(f))) ++ Code::bytes(end_code(status)) ++ front_pad(r, reserves, status) ++ c.bytes
+    fn front_pad(pie: Bool, r: Room, reserves: Bool, status: Bool, stack: StackMode, top: ℕ) → List<Byte> {
+        zeros(filled(pie, r, reserves, status, stack, top))
     }
 
-    fn main_bytes(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool) → List<Byte> {
-        reserve_bytes(reserves) ++ (Code::bytes(arguments_code(r)) ++ call_bytes(c, r, reserves, f, status))
+    // For static PIE (`pie = true`), append a 1-byte `int3` guard after `c.bytes` so that
+    // `(entry_at + bias) + main_bytes.length() <= 2^47` (from `shifted.ordered()`) implies the
+    // strict inequality `base + c.bytes.length() < 2^47` required by `Loaded.low`.
+    fn tail_pad(pie: Bool) → List<Byte> { if pie { [bv(0xCC, 8)] } else { [] } }
+
+    fn tail_size(pie: Bool) → ℕ { if pie { 1 } else { 0 } }
+
+    theorem tail_pad_len(pie: Bool): tail_pad(pie).length() = tail_size(pie) {
+        match pie {
+            true => Refl(),
+            false => Refl(),
+        }
     }
 
-    // Stack for the routine and its address to return to. The routines that it calls need
-    // `below` words more.
-    fn main_words(c: Compiled, below: ℕ, f: Routine) → ℕ { below + Succ(c.layout.slots(f)) }
+    fn call_bytes(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → List<Byte> {
+        let top := stack_top(pie, r, c, below, f);
+        bytes_of_lines(first_code(pie, r, reserves, status, stack, top, c.layout.start(f))) ++ Code::bytes(end_code(status)) ++ front_pad(pie, r, reserves, status, stack, top) ++ c.bytes ++ tail_pad(pie)
+    }
+
+    fn main_bytes(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → List<Byte> {
+        reserve_bytes(reserves) ++ (Code::bytes(arguments_code(hands_pc(pie, reserves), r)) ++ call_bytes(pie, c, below, r, reserves, f, status, stack))
+    }
+
+    theorem hands_lea_right(pie, reserves: Bool):
+        AsmLine::RightWith(LastText::features, address_line(2, from_to(hands_pc(pie, reserves), 7, second_at)))
+    {
+        match pie {
+            false => match reserves {
+                false => AsmLine::encoded_right(LastText::features, _, Refl()),
+                true => AsmLine::encoded_right(LastText::features, _, Refl()),
+            },
+            true => match reserves {
+                false => AsmLine::encoded_right(LastText::features, _, Refl()),
+                true => AsmLine::encoded_right(LastText::features, _, Refl()),
+            },
+        }
+    }
 
     // Its memory begins as zeros, and `Filled` says so.
     fn room_part(r: Room) → List<x86::Thread::Image::Part> {
@@ -84,26 +209,69 @@ namespace Native {
         }
     }
 
-    // As much as there is between the two rows.
-    fn second_most → ℕ { 0x10_0000 }
-
-    fn main_written(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool) → Elf::Written {
-        Elf::Written::mk(main_start, [Elf::Stored::mk(main_start, Elf::May::run, main_bytes(c, r, reserves, f, status), 0), ..room_stored(r)])
-    }
-
-    fn header_part(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool) → x86::Thread::Image::Part {
-        x86::Thread::Image::Part {
-            start: Elf::header_at,
-            use: Use::read,
-            bytes: Elf::separated_header(main_written(c, r, reserves, f, status)),
+    fn stack_part(stack: StackMode, base, size: ℕ) → List<x86::Thread::Image::Part> {
+        match stack {
+            system => [],
+            segment => [x86::Thread::Image::Part { start: base, use: Use::write, bytes: List::replicate(size, 0) }],
         }
     }
 
-    fn main_part(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool) → x86::Thread::Image::Part {
-        x86::Thread::Image::Part { start: main_start, use: Use::run, bytes: main_bytes(c, r, reserves, f, status) }
+    fn stack_stored(stack: StackMode, base, size: ℕ) → List<Elf::Stored> {
+        match stack {
+            system => [],
+            segment => [Elf::Stored::mk(base, Elf::May::write, [], size)],
+        }
+    }
+
+    // As much as there is between the two rows.
+    fn second_most → ℕ { 0x10_0000 }
+
+    fn main_written(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → Elf::Written {
+        Elf::Written::mk(entry_at(pie), [Elf::Stored::mk(entry_at(pie), Elf::May::run, main_bytes(pie, c, below, r, reserves, f, status, stack), 0), ..(room_stored(r) ++ stack_stored(stack, stack_base(pie, r), stack_bytes(c, below, f)))])
+    }
+
+    fn header_part(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → x86::Thread::Image::Part {
+        let w := main_written(pie, c, below, r, reserves, f, status, stack);
+        if pie {
+            x86::Thread::Image::Part { start: 0, use: Use::read, bytes: Elf::pie_header(w, []) }
+        } else {
+            x86::Thread::Image::Part { start: Elf::header_at, use: Use::read, bytes: Elf::separated_header(w) }
+        }
+    }
+
+    fn main_part(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → x86::Thread::Image::Part {
+        x86::Thread::Image::Part { start: entry_at(pie), use: Use::run, bytes: main_bytes(pie, c, below, r, reserves, f, status, stack) }
     }
 
     fn main_program_with(
+        pie: Bool,
         hdr: x86::Thread::Image::Part,
         c: Compiled,
         below: ℕ,
@@ -111,37 +279,63 @@ namespace Native {
         reserves: Bool,
         f: Routine,
         status: Bool,
+        stack: StackMode,
     ) → Executable {
         Executable {
-            image: Image { entry: main_start, parts: [hdr, main_part(c, r, reserves, f, status), ..room_part(r)] },
+            image: Image {
+                entry: entry_at(pie),
+                parts: [hdr, main_part(pie, c, below, r, reserves, f, status, stack), ..(room_part(r) ++ stack_part(stack, stack_base(pie, r), stack_bytes(c, below, f)))],
+            },
             features: main_features,
-            room: 8 * main_words(c, below, f)
+            room: match stack {
+                system => 8 * main_words(c, below, f),
+                segment => 0,
+            }
         }
     }
 
-    fn main_program(c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool) → Executable {
-        main_program_with(header_part(c, r, reserves, f, status), c, below, r, reserves, f, status)
+    fn main_program(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → Executable {
+        main_program_with(pie, header_part(pie, c, below, r, reserves, f, status, stack), c, below, r, reserves, f, status, stack)
     }
 
     // What is tested of a whole program, beside the compiler's own tests: the first lines have
     // an encoding, the routine looks for its memory where it is, these numbers are small,
     // nothing is expected on the stack, nothing writes to the constants, and a status is in RAX.
-    fn all_small(call, places: Bool, end, start, words, count, over: ℕ, writes: Bool) → Bool {
-        call && places && Nat::le_bool(end, second_at) && Nat::le_bool(start, second_at) && Nat::le_bool(Succ(words), 2 ^ 31) && Nat::le_bool(Succ(count), 2 ^ 32) && Nat::eq_bool(over, 0) && (! writes)
+    fn all_small(call, places: Bool, end, start, len, words, count, over: ℕ, writes: Bool) → Bool {
+        call && places && Nat::le_bool(end, second_at) && Nat::le_bool(start, len) && Nat::le_bool(Succ(words), 2 ^ 31) && Nat::le_bool(Succ(count), 2 ^ 32) && Nat::eq_bool(over, 0) && (! writes)
     }
 
-    fn main_ok(c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool) → Bool {
-        (Nat::le_bool(r.second(), second_most) && (! r.keeps_address() || Nat::le_bool(8, r.second()))) && ((! status || Nat::eq_bool(nth_place(c.layout.conv(f).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(r, reserves, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start + main_bytes(c, r, reserves, f, status).length(), code_start(r, reserves) + (front(r, reserves, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0)))
+    fn main_ok(
+        pie: Bool,
+        c: Compiled,
+        below: ℕ,
+        r: Room,
+        reserves: Bool,
+        f: Routine,
+        status: Bool,
+        stack: StackMode,
+    ) → Bool {
+        let top := stack_top(pie, r, c, below, f);
+        (Nat::le_bool(r.second(), second_most) && (! r.keeps_address() || Nat::le_bool(8, r.second()))) && ((! status || Nat::eq_bool(nth_place(c.layout.conv(f).results)(0), 0)) && all_small(well_encoded(Target::usual, first_code(pie, r, reserves, status, stack, top, c.layout.start(f))), first_places(r, c.layout.conv(f)), entry_at(pie) + main_bytes(pie, c, below, r, reserves, f, status, stack).length(), c.layout.start(f), c.bytes.length(), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0)))
     }
 
-    struct MainFine(c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool) {
+    struct MainFine(pie: Bool, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, stack: StackMode) {
         second: r.second() <= second_most,
         keeps: r.keeps_address() → 8 <= r.second(),
         first: status = true → nth_place(c.layout.conv(f).results)(0) = 0,
-        call: well_encoded(Target::usual, first_code(r, reserves, status, c.layout.start(f))),
+        call: well_encoded(Target::usual, first_code(pie, r, reserves, status, stack, stack_top(pie, r, c, below, f), c.layout.start(f))),
         places: first_places(r, c.layout.conv(f)),
-        size: main_start + main_bytes(c, r, reserves, f, status).length() <= second_at,
-        start: code_start(r, reserves) + (front(r, reserves, status) + c.layout.start(f)) <= second_at,
+        size: entry_at(pie) + main_bytes(pie, c, below, r, reserves, f, status, stack).length() <= second_at,
+        start: c.layout.start(f) <= c.bytes.length(),
         words: 8 * main_words(c, below, f) < 2 ^ 31,
         count: r.count < 2 ^ 32,
         plain: c.layout.conv(f).over = 0,
@@ -161,11 +355,11 @@ namespace Native {
         }
     }
 
-    struct Small(call, places: Bool, end, start, words, count, over: ℕ, writes: Bool) {
+    struct Small(call, places: Bool, end, start, len, words, count, over: ℕ, writes: Bool) {
         call: call = true,
         places: places = true,
         end: end <= second_at,
-        start: start <= second_at,
+        start: start <= len,
         words: words < 2 ^ 31,
         count: count < 2 ^ 32,
         over: over = 0,
@@ -173,11 +367,11 @@ namespace Native {
     }
 
     theorem are_small(
-        call, places: Bool, end, start, words, count, over: ℕ, writes: Bool,
-        h: all_small(call, places, end, start, words, count, over, writes),
-    ): Small(call, places, end, start, words, count, over, writes) {
+        call, places: Bool, end, start, len, words, count, over: ℕ, writes: Bool,
+        h: all_small(call, places, end, start, len, words, count, over, writes),
+    ): Small(call, places, end, start, len, words, count, over, writes) {
         let t :=
-            all_of_them(call, places, Nat::le_bool(end, second_at), Nat::le_bool(start, second_at), Nat::le_bool(Succ(words), 2 ^ 31), Nat::le_bool(Succ(count), 2 ^ 32), Nat::eq_bool(over, 0), writes, h);
+            all_of_them(call, places, Nat::le_bool(end, second_at), Nat::le_bool(start, len), Nat::le_bool(Succ(words), 2 ^ 31), Nat::le_bool(Succ(count), 2 ^ 32), Nat::eq_bool(over, 0), writes, h);
         let u := t.snd.snd.snd;
         Small::mk(t.fst, t.snd.fst, le_of_leb(t.snd.snd.fst), le_of_leb(u.fst), le_of_leb(u.snd.fst), le_of_leb(u.snd.snd.fst), same_zero(_, u.snd.snd.snd.fst), u.snd.snd.snd.snd)
     }
@@ -187,14 +381,15 @@ namespace Native {
     theorem or_so(a, b: Bool, h: (! a || b) = true, on: a = true): b = true { by ground(h, on) }
 
     theorem main_fine(
-        c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
-        h: main_ok(c, below, r, reserves, f, status),
-    ): MainFine(c, below, r, reserves, f, status) {
+        pie: Bool, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, stack: StackMode,
+        h: main_ok(pie, c, below, r, reserves, f, status, stack),
+    ): MainFine(pie, c, below, r, reserves, f, status, stack) {
         let two := both_true(_, _, h);
         let row := both_true(_, _, two.fst);
         let g := if_so(status, _, _, two.snd);
+        let top := stack_top(pie, r, c, below, f);
         let t :=
-            are_small(well_encoded(Target::usual, first_code(r, reserves, status, c.layout.start(f))), first_places(r, c.layout.conv(f)), main_start + main_bytes(c, r, reserves, f, status).length(), code_start(r, reserves) + (front(r, reserves, status) + c.layout.start(f)), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0), g.snd);
+            are_small(well_encoded(Target::usual, first_code(pie, r, reserves, status, stack, top, c.layout.start(f))), first_places(r, c.layout.conv(f)), entry_at(pie) + main_bytes(pie, c, below, r, reserves, f, status, stack).length(), c.layout.start(f), c.bytes.length(), 8 * main_words(c, below, f), r.count, c.layout.conv(f).over, changing(c.layout.sums(f).wrote)(0), g.snd);
         MainFine::mk(le_of_leb(row.fst), λ on => le_of_leb(or_so(r.keeps_address(), _, row.snd, on)), λ on => same_zero(_, g.fst(on)), t.call, t.places, t.end, t.start, t.words, t.count, t.over, t.writes)
     }
 
@@ -210,36 +405,58 @@ namespace Native {
     theorem le_then(a, b, c: ℕ, h: a <= b, g: b < c): a < c { by omega }
 
     theorem few_inside(
-        a, s, e, p, x, y, z, n, k, m: ℕ,
+        a, s, e, p, x, y, z, n, t, k, m: ℕ,
         h: a + k <= m,
-        all: k = (s + 5) + (e + (p + n)),
+        all: k = (s + 5) + (e + (p + (n + t))),
         parts: n = (x + y) + z,
     ): x <= m {
         by omega
     }
 
-    theorem ends_inside(
-        a, s, e, p, n, k, m: ℕ,
-        h: a + k <= m,
-        all: k = (s + 5) + (e + (p + n)),
-    ): a + ((s + (5 + (e + p))) + n) <= m {
-        by omega
-    }
-
-    theorem call_inside(a, s, e, p, n, k, m: ℕ, h: a + k <= m, all: k = (s + 5) + (e + (p + n))): a + (s + 5) <= m {
-        by omega
-    }
-
-    // An address up to 2 GiB.
-    theorem low_small(n: ℕ, h: n <= 2 ^ 31): Low(BitVec::of_nat(n)) {
-        have small: n < 2 ^ 47 := by omega;
-        have eq: BitVec::of_nat(n, n := 64).to_nat() = n := small_address(small);
+    // Any canonical user-space address below 2^47.
+    theorem low_nat(n: ℕ, h: n < 2 ^ 47): Low(BitVec::of_nat(n)) {
+        have eq: BitVec::of_nat(n, n := 64).to_nat() = n := small_address(h);
         rw(Low, eq);
-        small
+        h
     }
 
-    theorem low_after(la, k: ℕ, h: la + k <= 2 ^ 31): Low(after_bytes(BitVec::of_nat(la), k)) {
-        low_at(_, _, BitVec::of_nat_add(64, la, k).symm, low_small(la + k, h))
+    theorem low_at_bias(bias, off: ℕ, h: bias + off < 2 ^ 47): Low(after_bytes(bv(bias, 64), off)) {
+        low_at(_, _, BitVec::of_nat_add(64, bias, off).symm, low_nat(bias + off, h))
+    }
+
+    theorem shifted_linear(x, bias: ℕ): bv(x + bias, 64) = after_bytes(bv(bias, 64), x) {
+        cong_fn(λ (n: ℕ) => bv(n, 64), add_comm(x, bias)).trans(BitVec::of_nat_add(64, bias, x))
+    }
+
+    theorem mem_shifted(
+        p: x86::Thread::Image::Part, parts: List<x86::Thread::Image::Part>, bias: ℕ,
+    ): Mem(p, parts) → Mem(p.shifted(bias), parts.map(λ q => q.shifted(bias))) {
+        match parts {
+            [] => λ bad => bad,
+            [q, .._] with (ih) => λ one => match one {
+                Inl(same) => Inl(cong_fn(λ (x: x86::Thread::Image::Part) => x.shifted(bias), same)),
+                Inr(rest) => Inr(ih(rest)),
+            },
+        }
+    }
+
+    theorem ordered_part_end(
+        parts: List<x86::Thread::Image::Part>, from: ℕ,
+        ordered: Parts::ordered(parts, from),
+        p: x86::Thread::Image::Part,
+        one: Mem(p, parts),
+    ): p.start + p.bytes.length() <= 0x8000_0000_0000 {
+        match parts generalizing (from, ordered, one) {
+            [] => match one {},
+            [q, ..rest] with (ih) => {
+                let ⟨_, more⟩ := Bool::and_true_split(ordered);
+                match one {
+                    Inl(same) =>
+                        eq_subst_l(λ (x: x86::Thread::Image::Part) => x.start + x.bytes.length() <= 0x8000_0000_0000, same, Parts::ends_low(rest, q.start + q.bytes.length(), more)),
+                    Inr(later) => ih(q.start + q.bytes.length(), more, later),
+                }
+            },
+        }
     }
 
     // ## Where its parts are
@@ -278,13 +495,105 @@ namespace Native {
         }
     }
 
+    theorem align_page_ge(n: ℕ): n <= Elf::align_page(n) { rw(Elf::align_page); by omega }
+
+    theorem align_page_le_2g_of(n, m: ℕ, hm: m = n % Elf::page, h: n < 2 ^ 31):
+        n + match m {
+            0 => 0,
+            r + 1 => Elf::page - Succ(r),
+        } <= 2 ^ 31
+    {
+        match m generalizing (hm) {
+            0 => (by omega: n + 0 <= 2 ^ 31),
+            k + 1 => {
+                have dm := div_mul_add_mod(n, 4096);
+                have ml := std::num::nat::mod_lt(n, 4096, by omega);
+                have mod_eq: n % 4096 = Succ(k) := hm.symm;
+                (by omega: n + (4096 - Succ(k)) <= 2 ^ 31)
+            },
+        }
+    }
+
+    theorem align_page_le_2g(n: ℕ, h: n < 2 ^ 31): Elf::align_page(n) <= 2 ^ 31 {
+        align_page_le_2g_of(n, n % Elf::page, Refl(), h)
+    }
+
     theorem main_written_few(
-        c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool,
-    ): main_written(c, r, reserves, f, status).parts.len() <= 70 {
+        pie: Bool, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+    ): main_written(pie, c, below, r, reserves, f, status, mode).parts.len() <= 68 {
         match r {
             Room::mk(_, count, _, behind) => match count {
-                0 => by omega,
+                0 => match mode {
+                    system => by omega,
+                    segment => by omega,
+                },
                 _ + 1 => match behind {
+                    0 => match mode {
+                        system => by omega,
+                        segment => by omega,
+                    },
+                    _ + 1 => match mode {
+                        system => by omega,
+                        segment => by omega,
+                    },
+                },
+            },
+        }
+    }
+
+    theorem header_before_main(
+        pie: Bool, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+    ):
+        header_part(pie, c, below, r, reserves, f, status, mode).start + header_part(pie, c, below, r, reserves, f, status, mode).bytes.length() <= main_part(pie, c, below, r, reserves, f, status, mode).start
+    {
+        match pie {
+            false => {
+                let w := main_written(false, c, below, r, reserves, f, status, mode);
+                have few := main_written_few(false, c, below, r, reserves, f, status, mode);
+                have fits: Elf::separated_header(w).len() <= 4096 :=
+                    Elf::separated_header_fits(w, by omega);
+                have same := list_length_eq_len(Elf::separated_header(w));
+                have step: 0x40_0000 + Elf::separated_header(w).len() <= 0x40_0000 + 4096 :=
+                    add_le_mono_l(0x40_0000, _, 4096, fits);
+                eq_subst_l(λ (n: ℕ) => 0x40_0000 + n <= main_start, same, step)
+            },
+            true => {
+                let w := main_written(true, c, below, r, reserves, f, status, mode);
+                have few := main_written_few(true, c, below, r, reserves, f, status, mode);
+                have fits: Elf::pie_header(w, []).len() <= 4096 := Elf::pie_header_fits(w, few);
+                have same := list_length_eq_len(Elf::pie_header(w, []));
+                eq_subst_l(λ (n: ℕ) => 0 + n <= pie_start, same, fits)
+            },
+        }
+    }
+
+    theorem room_before_stack(pie: Bool, r: Room, few: r.count < 2 ^ 32): room_at + r.bytes() <= stack_base(pie, r) {
+        have rsz := room_size(r, few);
+        match pie {
+            false => by omega,
+            true => match r {
+                Room::mk(w, count, args, behind) => match count {
+                    0 => {
+                        have b0: 0 * bytes_of(w) = 0 := by omega;
+                        rw(stack_base, Room::bytes, b0);
+                        by omega
+                    },
+                    n + 1 => {
+                        have ge := align_page_ge(Room::mk(w, Succ(n), args, behind).bytes());
+                        by omega
+                    },
+                },
+            },
+        }
+    }
+
+    theorem second_before_stack(
+        pie: Bool, r: Room, second: r.second() <= second_most,
+    ): second_at + r.second() <= stack_base(pie, r) {
+        match pie {
+            false => by omega,
+            true => match r {
+                Room::mk(_, count, _, _) => match count {
                     0 => by omega,
                     _ + 1 => by omega,
                 },
@@ -292,44 +601,51 @@ namespace Native {
         }
     }
 
-    theorem header_before_main(c: Compiled, r: Room, reserves: Bool, f: Routine, status: Bool):
-        header_part(c, r, reserves, f, status).start + header_part(c, r, reserves, f, status).bytes.length() <= main_part(c, r, reserves, f, status).start
-    {
-        let w := main_written(c, r, reserves, f, status);
-        have fits: Elf::separated_header(w).len() <= 4096 :=
-            Elf::separated_header_fits(w, main_written_few(c, r, reserves, f, status));
-        have same := list_length_eq_len(Elf::separated_header(w));
-        have step: 0x40_0000 + Elf::separated_header(w).len() <= 0x40_0000 + 4096 :=
-            add_le_mono_l(0x40_0000, _, 4096, fits);
-        eq_subst_l(λ (n: ℕ) => 0x40_0000 + n <= main_start, same, step)
+    theorem stack_ordered(
+        from, base, stack_sz: ℕ, mode: StackMode,
+        before: from <= base,
+        fits: base + stack_sz <= 0x8000_0000_0000,
+    ): Parts::ordered(stack_part(mode, base, stack_sz), from) {
+        match mode {
+            system => leb_true((by omega: from <= 0x8000_0000_0000)),
+            segment => {
+                have b1: ble(from, base) = true := leb_true(before);
+                have b2: ble(base + stack_sz, 0x8000_0000_0000) = true := leb_true(fits);
+                rw(stack_part, Parts::ordered, zeros_long(stack_sz), b1, b2);
+                Refl()
+            },
+        }
     }
 
-    // The header comes first, then the program, and then its memory.
+    // The header comes first, then the program, then its memory, and (in `segment` mode) its stack.
     theorem parts_ordered(
-        hdr, p: x86::Thread::Image::Part, r: Room,
+        hdr, p: x86::Thread::Image::Part, r: Room, mode: StackMode, base, stack_sz: ℕ,
         hdr_before: hdr.start + hdr.bytes.length() <= p.start,
         h: p.start + p.bytes.length() <= second_at, few: r.count < 2 ^ 32, second: r.second() <= second_most,
-    ): Parts::ordered([hdr, p, ..room_part(r)], 0) {
-        have ends := room_ends(r, few);
+        room_before: room_at + r.bytes() <= base,
+        stack_fits: base + stack_sz <= 0x8000_0000_0000,
+    ): Parts::ordered([hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))], 0) {
+        have rsz := room_size(r, few);
         have bh: ble(0, hdr.start) = true := leb_true(by omega);
         have b0: ble(hdr.start + hdr.bytes.length(), p.start) = true := leb_true(hdr_before);
-        match r {
-            Room::mk(w, count, args, behind) => match count {
+        match r generalizing (room_before) {
+            Room::mk(w, count, args, behind) => match count generalizing (room_before) {
                 0 => {
                     have rp: room_part(Room::mk(w, 0, args, behind)) = [] := Refl();
-                    have b1: ble(p.start + p.bytes.length(), 0x8000_0000_0000) = true := leb_true(by omega);
-                    rw(rp, Parts::ordered, bh, b0, b1);
+                    have tail :=
+                        stack_ordered(p.start + p.bytes.length(), base, stack_sz, mode, by omega, stack_fits);
+                    rw(rp, List::append, Parts::ordered, bh, b0, tail);
                     Refl()
                 },
-                n + 1 => match behind {
+                n + 1 => match behind generalizing (room_before) {
                     0 => {
                         let p1 :=
                             x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: List::replicate(Room::mk(w, Succ(n), args, 0).bytes(), 0) };
                         have rp: room_part(Room::mk(w, Succ(n), args, 0)) = [p1] := Refl();
                         have b1: ble(p.start + p.bytes.length(), room_at) = true := leb_true(by omega);
-                        have b2: ble(room_at + Room::mk(w, Succ(n), args, 0).bytes(), 0x8000_0000_0000) = true :=
-                            leb_true(ends);
-                        rw(rp, Parts::ordered, zeros_long(Room::mk(w, Succ(n), args, 0).bytes()), bh, b0, b1, b2);
+                        have tail :=
+                            stack_ordered(room_at + Room::mk(w, Succ(n), args, 0).bytes(), base, stack_sz, mode, room_before, stack_fits);
+                        rw(rp, List::append, Parts::ordered, zeros_long(Room::mk(w, Succ(n), args, 0).bytes()), bh, b0, b1, tail);
                         Refl()
                     },
                     j + 1 => {
@@ -340,9 +656,9 @@ namespace Native {
                         have rp: room_part(Room::mk(w, Succ(n), args, Succ(j))) = [p1, p2] := Refl();
                         have b1: ble(p.start + p.bytes.length(), second_at) = true := leb_true(h);
                         have b2: ble(second_at + Succ(j), room_at) = true := leb_true(by omega);
-                        have b3: ble(room_at + Room::mk(w, Succ(n), args, Succ(j)).bytes(), 0x8000_0000_0000) = true :=
-                            leb_true(ends);
-                        rw(rp, Parts::ordered, zeros_long(Succ(j)), zeros_long(Room::mk(w, Succ(n), args, Succ(j)).bytes()), bh, b0, b1, b2, b3);
+                        have tail :=
+                            stack_ordered(room_at + Room::mk(w, Succ(n), args, Succ(j)).bytes(), base, stack_sz, mode, room_before, stack_fits);
+                        rw(rp, List::append, Parts::ordered, zeros_long(Succ(j)), zeros_long(Room::mk(w, Succ(n), args, Succ(j)).bytes()), bh, b0, b1, b2, tail);
                         Refl()
                     },
                 },
@@ -375,13 +691,26 @@ namespace Native {
         here
     }
 
+    theorem part_there_shifted(
+        start, size, entry, bias: ℕ, parts: List<x86::Thread::Image::Part>,
+        ordered: (Image { entry: entry, parts: parts }).shifted(bias).ordered(),
+        there: Mem(x86::Thread::Image::Part { start: start, use: Use::write, bytes: List::replicate(size, 0) }, parts),
+        a: Linear,
+        inside: Range::mk(after_bytes(bv(bias, 64), start), size).Has(a),
+    ): (Image { entry: entry, parts: parts }).shifted(bias).at(a) = Some((Use::write, bv(0, 8))) {
+        have in_ := eq_subst_l(λ (p: Linear) => Range::mk(p, size).Has(a), shifted_linear(start, bias), inside);
+        part_there(start + bias, size, entry + bias, parts.map(λ q => q.shifted(bias)), ordered, mem_shifted(x86::Thread::Image::Part { start: start, use: Use::write, bytes: List::replicate(size, 0) }, parts, bias, there), a, in_)
+    }
+
     // Each byte of its memory is a zero that it may write to.
     theorem room_there(
-        hdr, p: x86::Thread::Image::Part, r: Room, entry: ℕ,
-        ordered: Parts::ordered([hdr, p, ..room_part(r)], 0),
+        hdr, p: x86::Thread::Image::Part, r: Room, mode: StackMode, base, stack_sz, entry, bias: ℕ,
+        ordered: (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))] }).shifted(bias).ordered(),
         a: Linear,
-        inside: Range::mk(room_start, r.bytes()).Has(a),
-    ): (Image { entry: entry, parts: [hdr, p, ..room_part(r)] }).at(a) = Some((Use::write, bv(0, 8))) {
+        inside: Range::mk(room_start(bias), r.bytes()).Has(a),
+    ):
+        (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))] }).shifted(bias).at(a) = Some((Use::write, bv(0, 8)))
+    {
         match r {
             Room::mk(w, count, args, behind) => match count {
                 0 => {
@@ -391,9 +720,9 @@ namespace Native {
                 },
                 n + 1 => match behind {
                     0 =>
-                        part_there(room_at, Room::mk(w, Succ(n), args, 0).bytes(), entry, _, ordered, Inr(Inr(Inl(Refl()))), a, inside),
+                        part_there_shifted(room_at, Room::mk(w, Succ(n), args, 0).bytes(), entry, bias, _, ordered, Inr(Inr(Inl(Refl()))), a, inside),
                     j + 1 =>
-                        part_there(room_at, Room::mk(w, Succ(n), args, Succ(j)).bytes(), entry, _, ordered, Inr(Inr(Inr(Inl(Refl())))), a, inside),
+                        part_there_shifted(room_at, Room::mk(w, Succ(n), args, Succ(j)).bytes(), entry, bias, _, ordered, Inr(Inr(Inr(Inl(Refl())))), a, inside),
                 },
             },
         }
@@ -401,20 +730,65 @@ namespace Native {
 
     // And so is each byte of the second row.
     theorem second_there(
-        hdr, p: x86::Thread::Image::Part, r: Room, entry: ℕ,
-        ordered: Parts::ordered([hdr, p, ..room_part(r)], 0),
+        hdr, p: x86::Thread::Image::Part, r: Room, mode: StackMode, base, stack_sz, entry, bias: ℕ,
+        ordered: (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))] }).shifted(bias).ordered(),
         a: Linear,
-        inside: second_range(r).Has(a),
-    ): (Image { entry: entry, parts: [hdr, p, ..room_part(r)] }).at(a) = Some((Use::write, bv(0, 8))) {
+        inside: second_range(bias, r).Has(a),
+    ):
+        (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))] }).shifted(bias).at(a) = Some((Use::write, bv(0, 8)))
+    {
         match r {
             Room::mk(w, count, args, behind) => match count {
                 0 => match (by omega: False) {},
                 n + 1 => match behind {
                     0 => match (by omega: False) {},
-                    j + 1 => part_there(second_at, Succ(j), entry, _, ordered, Inr(Inr(Inl(Refl()))), a, inside),
+                    j + 1 =>
+                        part_there_shifted(second_at, Succ(j), entry, bias, _, ordered, Inr(Inr(Inl(Refl()))), a, inside),
                 },
             },
         }
+    }
+
+    // In `segment` mode, each byte of the dedicated stack segment is a zero that it may write to.
+    theorem stack_there(
+        hdr, p: x86::Thread::Image::Part, r: Room, base, stack_sz, entry, bias: ℕ,
+        ordered: (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(StackMode::segment, base, stack_sz))] }).shifted(bias).ordered(),
+        a: Linear,
+        inside: Range::mk(after_bytes(bv(bias, 64), base), stack_sz).Has(a),
+    ):
+        (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(StackMode::segment, base, stack_sz))] }).shifted(bias).at(a) = Some((Use::write, bv(0, 8)))
+    {
+        match r {
+            Room::mk(_, count, _, behind) => match count {
+                0 => part_there_shifted(base, stack_sz, entry, bias, _, ordered, Inr(Inr(Inl(Refl()))), a, inside),
+                _ + 1 => match behind {
+                    0 =>
+                        part_there_shifted(base, stack_sz, entry, bias, _, ordered, Inr(Inr(Inr(Inl(Refl())))), a, inside),
+                    _ + 1 =>
+                        part_there_shifted(base, stack_sz, entry, bias, _, ordered, Inr(Inr(Inr(Inr(Inl(Refl()))))), a, inside),
+                },
+            },
+        }
+    }
+
+    theorem stack_seg_end(
+        hdr, p: x86::Thread::Image::Part, r: Room, base, stack_sz, entry, bias: ℕ,
+        ordered: (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(StackMode::segment, base, stack_sz))] }).shifted(bias).ordered(),
+    ): (base + bias) + stack_sz <= 0x8000_0000_0000 {
+        let seg := x86::Thread::Image::Part { start: base, use: Use::write, bytes: List::replicate(stack_sz, 0) };
+        have one: Mem(seg, [hdr, p, ..(room_part(r) ++ stack_part(StackMode::segment, base, stack_sz))]) := match r {
+            Room::mk(_, count, _, behind) => match count {
+                0 => Inr(Inr(Inl(Refl()))),
+                _ + 1 => match behind {
+                    0 => Inr(Inr(Inr(Inl(Refl())))),
+                    _ + 1 => Inr(Inr(Inr(Inr(Inl(Refl()))))),
+                },
+            },
+        };
+        have h :=
+            ordered_part_end(_, 0, ordered, seg.shifted(bias), mem_shifted(seg, [hdr, p, ..(room_part(r) ++ stack_part(StackMode::segment, base, stack_sz))], bias, one));
+        rw(Part::shifted, zeros_long(stack_sz)) in h;
+        h
     }
 
     theorem target_first: Target::usual.Offered(main_features) {
@@ -435,10 +809,23 @@ namespace Native {
         }
     }
 
-    theorem size_of_first(r: Room, reserves: Bool, status: Bool, start: ℕ):
-        bytes_of_lines(first_code(r, reserves, status, start)).length() = setup_size(r) + 5
+    theorem size_of_first(pie: Bool, r: Room, reserves: Bool, status: Bool, mode: StackMode, top, start: ℕ):
+        bytes_of_lines(first_code(pie, r, reserves, status, mode, top, start)).length() = prologue_size(pie, r, reserves, mode, top) + 5
     {
-        size_bytes(_).trans(size_append(lines_of(setup(r)), _))
+        size_bytes(_).trans(size_append(prologue(pie, r, reserves, mode, top), _))
+    }
+
+    theorem past_setup(pie: Bool, bias: ℕ, r: Room, reserves: Bool):
+        past_lines(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), setup_at(pie, r, reserves)) = after_bytes(bv(bias, 64), switch_pc(pie, r, reserves))
+    {
+        past_size(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), setup_at(pie, r, reserves)).trans(after_two(bv(bias, 64), code_start(pie, r, reserves), code_size(setup_at(pie, r, reserves))))
+    }
+
+    theorem past_prologue(pie: Bool, bias: ℕ, r: Room, reserves: Bool, mode: StackMode, top: ℕ):
+        past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, top)) = after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), prologue_size(pie, r, reserves, mode, top))
+    {
+        rw(past_size(after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, top)), switch_pc, -after_two(bv(bias, 64), code_start(pie, r, reserves), code_size(setup_at(pie, r, reserves))), after_two(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), code_size(setup_at(pie, r, reserves)), code_size(switch_at(pie, r, reserves, mode, top))), prologue_size, prologue, size_append(setup_at(pie, r, reserves), switch_at(pie, r, reserves, mode, top)));
+        Refl()
     }
 
     // ## The address of the stack in the second row
@@ -457,13 +844,75 @@ namespace Native {
         }
     }
 
+    theorem in_order_apart_bias(bias, p, m, q, n: ℕ, order: p + m <= q, ends: (q + bias) + n <= 2 ^ 47):
+        Range::mk(after_bytes(bv(bias, 64), p), m).Apart(Range::mk(after_bytes(bv(bias, 64), q), n))
+    {
+        have h := in_order_apart(p + bias, m, q + bias, n, by omega, ends);
+        have h1 :=
+            eq_subst_r(λ (a: Linear) => Range::mk(a, m).Apart(Range::mk(BitVec::of_nat(q + bias), n)), shifted_linear(p, bias), h);
+        eq_subst_r(λ (b: Linear) => Range::mk(after_bytes(bv(bias, 64), p), m).Apart(Range::mk(b, n)), shifted_linear(q, bias), h1)
+    }
+
+    theorem room_second_apart(
+        hdr, p: x86::Thread::Image::Part, r: Room, mode: StackMode, base, stack_sz, entry, bias: ℕ,
+        ordered: (Image { entry: entry, parts: [hdr, p, ..(room_part(r) ++ stack_part(mode, base, stack_sz))] }).shifted(bias).ordered(),
+        second: r.second() <= second_most,
+    ): Range::mk(room_start(bias), r.bytes()).Apart(second_range(bias, r)) {
+        match r generalizing (ordered, second) {
+            Room::mk(w, count, args, behind) => match count generalizing (ordered, second) {
+                0 => λ a in_ _ => {
+                    have b0: 0 * bytes_of(w) = 0 := by omega;
+                    rw(Range::Has, Room::bytes, b0) in in_;
+                    by omega
+                },
+                n + 1 => match behind generalizing (ordered, second) {
+                    0 => λ a _ in_ => {
+                        have z: Room::mk(w, Succ(n), args, 0).second() = 0 := Refl();
+                        rw(Range::Has, second_range, z) in in_;
+                        by omega
+                    },
+                    j + 1 => {
+                        let r' := Room::mk(w, Succ(n), args, Succ(j));
+                        let rseg :=
+                            x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: List::replicate(r'.bytes(), 0) };
+                        have hend :=
+                            ordered_part_end(_, 0, ordered, rseg.shifted(bias), mem_shifted(rseg, [hdr, p, ..(room_part(r') ++ stack_part(mode, base, stack_sz))], bias, Inr(Inr(Inr(Inl(Refl()))))));
+                        rw(Part::shifted, zeros_long(r'.bytes())) in hend;
+                        Range::swap(_, _, in_order_apart_bias(bias, second_at, Succ(j), room_at, r'.bytes(), by omega, hend))
+                    },
+                },
+            },
+        }
+    }
+
+    // The `words` bytes below `bias + sbase + sz` lie inside the dedicated stack segment
+    // `[bias + sbase, bias + sbase + sz)`.
+    theorem free_in_stack_segment(bias, sbase, words, sz: ℕ, fits: words <= sz):
+        Range::mk(after_bytes(bv(bias, 64), sbase + sz) + Asm::back(words), words).Inside(Range::mk(after_bytes(bv(bias, 64), sbase), sz))
+    {
+        let base := sz - words;
+        have assoc: (sbase + sz) + bias = ((sbase + bias) + base) + words := by omega;
+        have h1: after_bytes(bv(bias, 64), sbase + sz) = bv((sbase + bias) + base, 64) + bv(words, 64) :=
+            shifted_linear(sbase + sz, bias).symm.trans(cong_fn(λ (k: ℕ) => bv(k, 64), assoc).trans(BitVec::of_nat_add(64, (sbase + bias) + base, words)));
+        have h2: bv((sbase + bias) + base, 64) = after_bytes(bv(bias, 64), sbase) + bv(base, 64) :=
+            BitVec::of_nat_add(64, sbase + bias, base).trans(cong_fn(λ (a: Linear) => a + bv(base, 64), shifted_linear(sbase, bias)));
+        have start_eq: after_bytes(bv(bias, 64), sbase + sz) + Asm::back(words) = after_bytes(bv(bias, 64), sbase) + bv(base, 64) := {
+            rw(Asm::back, h1, BitVec::add_add_neg(bv((sbase + bias) + base, 64), bv(words, 64)), h2);
+            Refl()
+        };
+        λ a in_ => {
+            rw(start_eq) in in_;
+            Range::part(after_bytes(bv(bias, 64), sbase), sz, base, words, by omega, a, in_)
+        }
+    }
+
     // All else in memory is as it was.
     theorem kept_out(
-        r: Room, v: View, a: Linear,
-        out: r.keeps_address() → address_range.Has(a) → False,
-    ): with_address(r, v)(a) = v.mem(a) {
+        bias: ℕ, r: Room, v: View, a: Linear,
+        out: r.keeps_address() → address_range(bias).Has(a) → False,
+    ): with_address(bias, r, v)(a) = v.mem(a) {
         rw(with_address);
-        if on: r.keeps_address() { Bytewise::write_out(v.mem, 8, second_start, v.gpr.rsp, a, leb_false(not_has(_, 8, out(on)))) } else { Refl() }
+        if on: r.keeps_address() { Bytewise::write_out(v.mem, 8, second_start(bias), v.gpr.rsp, a, leb_false(not_has(_, 8, out(on)))) } else { Refl() }
     }
 
     theorem zero_least(n: ℕ): 0 <= n { by omega }
@@ -475,18 +924,18 @@ namespace Native {
     }
 
     theorem address_apart(
-        r: Room,
+        bias: ℕ, r: Room,
         on: r.keeps_address(), fits: r.address_size() <= r.second(), small: r.second() < 2 ^ 64,
         a: Linear,
-        in_: blank_range(r).Has(a),
-        bad: address_range.Has(a),
+        in_: blank_range(bias, r).Has(a),
+        bad: address_range(bias).Has(a),
     ): False {
         have size: r.address_size() = 8 := by rw(Room::address_size, on);
         have parts: r.second() = r.address_size() + r.blank_size() :=
             Offsets::past_is(r.second(), r.address_size(), fits);
-        have far := Offsets::offset_in(a, second_start, r.address_size(), r.blank_size(), by omega, in_);
-        have near: (a - second_start).to_nat() < 8 := bad;
-        have low: r.address_size() <= (a - second_start).to_nat() := far.left;
+        have far := Offsets::offset_in(a, second_start(bias), r.address_size(), r.blank_size(), by omega, in_);
+        have near: (a - second_start(bias)).to_nat() < 8 := bad;
+        have low: r.address_size() <= (a - second_start(bias)).to_nat() := far.left;
         by omega
     }
 
@@ -505,236 +954,329 @@ namespace Native {
 
     // A program finds there what the start code has put there.
     theorem kept_word(
-        r: Room, v: View,
+        bias: ℕ, r: Room, v: View,
         on: r.keeps_address(), room: 8 <= r.second(), small: r.second() <= second_most,
-    ): Arguments::word(bytes_at(with_address(r, v), second_start, r.second()), 0) = v.gpr.rsp {
-        have at_first: Arguments::word(bytes_at(with_address(r, v), second_start, r.second()), 0) = with_address(r, v).word(64, 8, second_start) := {
-            rw(native::machine::stack::Native::word_there(with_address(r, v), second_start, r.second(), 0, room, by omega), Linear::plus_zero(second_start));
+    ): Arguments::word(bytes_at(with_address(bias, r, v), second_start(bias), r.second()), 0) = v.gpr.rsp {
+        have at_first: Arguments::word(bytes_at(with_address(bias, r, v), second_start(bias), r.second()), 0) = with_address(bias, r, v).word(64, 8, second_start(bias)) := {
+            rw(native::machine::stack::Native::word_there(with_address(bias, r, v), second_start(bias), r.second(), 0, room, by omega), Linear::plus_zero(second_start(bias)));
             Refl()
         };
-        have there: with_address(r, v) = v.mem.write(8, second_start, v.gpr.rsp) := {
+        have there: with_address(bias, r, v) = v.mem.write(8, second_start(bias), v.gpr.rsp) := {
             rw(Native::with_address, on);
             Refl()
         };
-        rw(at_first, there, Bytewise::word_kept(v.mem, second_start, v.gpr.rsp));
+        rw(at_first, there, Bytewise::word_kept(v.mem, second_start(bias), v.gpr.rsp));
         Refl()
     }
 
-    // How the thread gets to the call of the routine, and what is there. `args` are the arguments of the program,
-    // and the stack has `most` bytes from the stack pointer on.
-    struct StartCode(own: Rights, o: Layout, base: Linear, f: Routine, status: Bool, below: ℕ, r: Room, reserves: Bool, by_: Bits(64), v: View, most: ℕ, words: List<List<Byte>>) {
+    // How the thread gets to the call of the routine, and what is there. `words` are the arguments
+    // of the program, and the stack has `most` bytes from the stack pointer on.
+    struct StartCode(own: Rights, o: Layout, base: Linear, f: Routine, status: Bool, pie: Bool, bias, below: ℕ, r: Room, reserves: Bool, mode: StackMode, top: ℕ, by_: Bits(64), v: View, most: ℕ, words: List<List<Byte>>) {
         sound: Rights::Sound(own),
-        at_: v.rip = bv(main_start, 64),
-        reserves_part: reserves = true → own.Holds(bv(main_start, 64), Code::bytes(reserve_code)) × Linux::Text(own, v.mem, bv(main_start, 64) + bv(88, 64), reserve_path),
-        searches: own.Holds(bv(search_start(reserves), 64), Code::bytes(arguments_code(r))),
+        at_: v.rip = after_bytes(bv(bias, 64), entry_at(pie)),
+        reserves_part: reserves = true → own.Holds(after_bytes(bv(bias, 64), entry_at(pie)), Code::bytes(reserve_code)) × Linux::Text(own, v.mem, after_bytes(bv(bias, 64), entry_at(pie)) + bv(88, 64), reserve_path),
+        reserves_low: reserves = true → Bits::toNat(after_bytes(bv(bias, 64), entry_at(pie)) + bv(90, 64)) < 2 ^ 47,
+        searches: own.Holds(after_bytes(bv(bias, 64), search_start(pie, reserves)), Code::bytes(arguments_code(hands_pc(pie, reserves), r))),
         given: LastText::Given(own, v, most, words),
         any_filled: Filled(r, words),
-        first: Lines(own, bv(code_start(r, reserves), 64), lines_of(setup(r))),
+        first: Lines(own, after_bytes(bv(bias, 64), code_start(pie, r, reserves)), setup_at(pie, r, reserves)),
+        switch: Lines(own, after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, top)),
         small: r.count < 2 ^ 32,
         second: r.second() < 2 ^ 32,
-        can: CanKeep(own, r),
-        begins: (u: View) → Searched(r, v, most, words, bv(search_start(reserves), 64) + bv(arguments_size(r), 64), u) → (w: View) → WithRoom(r, u, w, past_lines(bv(code_start(r, reserves), 64), lines_of(setup(r)))) → Begun(own, o, base, after_bytes(bv(code_start(r, reserves), 64), setup_size(r)), f, status, below, by_, w) × RoomFor(own, r, below + Succ(o.slots(f)), o.conv(f), w, words),
-    }
-
-    theorem reserve_done_low: Bits::toNat(bv(main_start, 64) + bv(90, 64)) < 2 ^ 47 {
-        le_of_leb(Refl())
+        can: CanKeep(own, bias, r),
+        begins: (u: View) → Searched(bias, r, v, most, words, after_bytes(bv(bias, 64), search_start(pie, reserves)) + bv(arguments_size(r), 64), u) → (w0: View) → WithRoom(bias, r, u, w0, past_lines(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), setup_at(pie, r, reserves))) → (w: View) → SwitchedStack(mode, pie, bias, top, w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, top))) → Begun(own, o, base, after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), prologue_size(pie, r, reserves, mode, top)), f, status, below, by_, w) × RoomFor(own, bias, r, below + Succ(o.slots(f)), o.conv(f), w, words),
     }
 
     theorem main_any_filled(
-        hdr: x86::Thread::Image::Part, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
-        fine: MainFine(c, below, r, reserves, f, status),
+        pie: Bool, bias: ℕ, hdr: x86::Thread::Image::Part, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine,
+        status: Bool, mode: StackMode,
+        fine: MainFine(pie, c, below, r, reserves, f, status, mode),
         { command: Command }, { stack: Stack }, { v: View },
-        begins: Linux::Begins(main_program_with(hdr, c, below, r, reserves, f, status), command, stack, v),
-        ordered: main_program_with(hdr, c, below, r, reserves, f, status).image.ordered(),
-        most: stack.above < 2 ^ 64, first_second: Range::mk(room_start, r.bytes()).Apart(second_range(r)),
+        begins: Linux::Begins(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias), command, stack, v),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).image.ordered(),
+        most: stack.above < 2 ^ 64,
+        first_second: Range::mk(room_start(bias), r.bytes()).Apart(second_range(bias, r)),
     ): Filled(r, command.words()) {
-        let part := main_part(c, r, reserves, f, status);
+        let part := main_part(pie, c, below, r, reserves, f, status, mode);
+        let sbase := stack_base(pie, r);
+        let sz := stack_bytes(c, below, f);
         let fits0 := size_fits(r, fine.keeps);
         have fsec := fine.second;
-        have address_in: r.keeps_address() → address_range.Inside(second_range(r)) :=
-            λ on => fewer_bytes(second_start, 8, r.second(), fine.keeps(on));
-        have second_stack0: second_range(r).Apart(Range::mk(v.gpr.rsp, stack.above)) :=
-            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, up)).symm.trans(second_there(hdr, part, r, main_start, ordered, a, in_)));
-        have zeros0: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → with_address(r, v)(a) = 0 :=
-            λ a in_ => kept_out(r, v, a, λ on bad => first_second(a, in_, address_in(on)(a, bad))).trans(begins.parts(a, _, _, room_there(hdr, part, r, main_start, ordered, a, in_)));
-        have has0: Arguments::words(v.gpr.rsp, bytes_at(with_address(r, v), v.gpr.rsp, stack.above)) = command.words() := {
-            rw(bytes_same(with_address(r, v), v.mem, stack.above)(v.gpr.rsp, λ a up => kept_out(r, v, a, λ on bad => second_stack0(a, address_in(on)(a, bad), up))));
+        have address_in: r.keeps_address() → address_range(bias).Inside(second_range(bias, r)) :=
+            λ on => fewer_bytes(second_start(bias), 8, r.second(), fine.keeps(on));
+        have second_stack0: second_range(bias, r).Apart(Range::mk(v.gpr.rsp, stack.above)) :=
+            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, up)).symm.trans(second_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_)));
+        have zeros0: (a: Linear) → Range::mk(room_start(bias), r.bytes()).Has(a) → with_address(bias, r, v)(a) = 0 :=
+            λ a in_ => kept_out(bias, r, v, a, λ on bad => first_second(a, in_, address_in(on)(a, bad))).trans(begins.parts(a, _, _, room_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_)));
+        have has0: Arguments::words(v.gpr.rsp, bytes_at(with_address(bias, r, v), v.gpr.rsp, stack.above)) = command.words() := {
+            rw(bytes_same(with_address(bias, r, v), v.mem, stack.above)(v.gpr.rsp, λ a up => kept_out(bias, r, v, a, λ on bad => second_stack0(a, address_in(on)(a, bad), up))));
             words_are(all_on_stack(begins))
         };
-        have blank0: (a: Linear) → blank_range(r).Has(a) → with_address(r, v)(a) = 0 :=
-            λ a in_ => kept_out(r, v, a, λ on bad => address_apart(r, on, fits0, by omega, a, in_, bad)).trans(begins.parts(a, _, _, second_there(hdr, part, r, main_start, ordered, a, blank_in_second(r, fits0)(a, in_))));
-        filled_from(r, with_address(r, v), zeros0, v.gpr.rsp, stack.above, most, has0, λ on => kept_word(r, v, on, fine.keeps(on), fine.second), fits0, blank0)
+        have blank0: (a: Linear) → blank_range(bias, r).Has(a) → with_address(bias, r, v)(a) = 0 :=
+            λ a in_ => kept_out(bias, r, v, a, λ on bad => address_apart(bias, r, on, fits0, by omega, a, in_, bad)).trans(begins.parts(a, _, _, second_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, blank_in_second(bias, r, fits0)(a, in_))));
+        filled_from(bias, r, with_address(bias, r, v), zeros0, v.gpr.rsp, stack.above, most, has0, λ on => kept_word(bias, r, v, on, fine.keeps(on), fine.second), fits0, blank0)
+    }
+
+    // Rights and disjointness for the active call stack at `w`, in either `system` or `segment` mode.
+    struct StackPlacement(own: Rights, bias: ℕ, r: Room, w: View, argv_base: Linear, far, words: ℕ) {
+        writes: own.Writes(free_words(w, words)),
+        apart_room: free_words(w, words).Apart(Range::mk(room_start(bias), r.bytes())),
+        apart_argv: free_words(w, words).Apart(Range::mk(argv_base, far)),
+        apart_second: free_words(w, words).Apart(second_range(bias, r)),
+    }
+
+    theorem stack_placed(
+        pie: Bool, bias: ℕ, hdr: x86::Thread::Image::Part, c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine,
+        status: Bool, mode: StackMode,
+        count_small: r.count < 2 ^ 32, second_small: r.second() <= second_most,
+        words_small: 8 * main_words(c, below, f) < 2 ^ 31,
+        { command: Command }, { stack: Stack }, { v, w: View },
+        begins: Linux::Begins(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias), command, stack, v),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).image.ordered(),
+        w_rsp: w.gpr.rsp = stack_rsp(mode, bias, stack_top(pie, r, c, below, f), v.gpr.rsp),
+        far: ℕ,
+        fits: far <= stack.above,
+    ):
+        StackPlacement(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), bias, r, w, v.gpr.rsp, far, main_words(c, below, f))
+    {
+        let words := 8 * main_words(c, below, f);
+        let sbase := stack_base(pie, r);
+        let sz := stack_bytes(c, below, f);
+        let inside := fewer_bytes(v.gpr.rsp, far, stack.above, fits);
+        have rsz := room_size(r, count_small);
+        have words_le_sz: words <= sz := align_page_ge(words);
+        have sz_le_2g: sz <= 2 ^ 31 := align_page_le_2g(words, words_small);
+        match mode generalizing (begins, ordered, w_rsp) {
+            system => {
+                let part := main_part(pie, c, below, r, reserves, f, status, StackMode::system);
+                StackPlacement::mk(
+                    { rw(free_words, w_rsp); λ a in_ => begins.room(words, le_refl(_), a, in_) },
+                    { rw(free_words, w_rsp); λ a on_stack in_ => none_some(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm.trans(room_there(hdr, part, r, StackMode::system, sbase, sz, entry_at(pie), bias, ordered, a, in_))) },
+                    { rw(free_words, w_rsp); λ a down up => above_apart(begins, words, le_refl(_), a, down, inside(a, up)) },
+                    { rw(free_words, w_rsp); λ a on_stack in_ => none_some(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm.trans(second_there(hdr, part, r, StackMode::system, sbase, sz, entry_at(pie), bias, ordered, a, in_))) },
+                )
+            },
+            segment => {
+                let program :=
+                    main_program_with(pie, hdr, c, below, r, reserves, f, status, StackMode::segment).at(bias);
+                let part := main_part(pie, c, below, r, reserves, f, status, StackMode::segment);
+                have seg_end: (sbase + bias) + sz <= 0x8000_0000_0000 :=
+                    stack_seg_end(hdr, part, r, sbase, sz, entry_at(pie), bias, ordered);
+                have in_seg: free_words(w, main_words(c, below, f)).Inside(Range::mk(after_bytes(bv(bias, 64), sbase), sz)) := {
+                    rw(free_words, w_rsp);
+                    free_in_stack_segment(bias, sbase, words, sz, words_le_sz)
+                };
+                have seg_room: Range::mk(room_start(bias), r.bytes()).Apart(Range::mk(after_bytes(bv(bias, 64), sbase), sz)) :=
+                    in_order_apart_bias(bias, room_at, r.bytes(), sbase, sz, room_before_stack(pie, r, count_small), seg_end);
+                have seg_second: second_range(bias, r).Apart(Range::mk(after_bytes(bv(bias, 64), sbase), sz)) :=
+                    in_order_apart_bias(bias, second_at, r.second(), sbase, sz, second_before_stack(pie, r, second_small), seg_end);
+                StackPlacement::mk(
+                    λ a in_ => program.image.writes(stack, program.features, a, _, stack_there(hdr, part, r, sbase, sz, entry_at(pie), bias, ordered, a, in_seg(a, in_))),
+                    λ a on_stack in_ => seg_room(a, in_, in_seg(a, on_stack)),
+                    λ a on_stack up => none_some(begins.apart(a, above_covered(begins, a, inside(a, up))).symm.trans(stack_there(hdr, part, r, sbase, sz, entry_at(pie), bias, ordered, a, in_seg(a, on_stack)))),
+                    λ a on_stack in_ => seg_second(a, in_, in_seg(a, on_stack)),
+                )
+            },
+        }
     }
 
     theorem main_after_setup(
-        hdr: x86::Thread::Image::Part, c: Compiled,
+        pie: Bool, bias: ℕ, hdr: x86::Thread::Image::Part, c: Compiled,
         tables: TablesFirst(c),
-        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
-        fine: MainFine(c, below, r, reserves, f, status),
+        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+        fine: MainFine(pie, c, below, r, reserves, f, status, mode),
         { command: Command }, { stack: Stack }, { v: View },
-        begins: Linux::Begins(main_program_with(hdr, c, below, r, reserves, f, status), command, stack, v),
-        ordered: main_program_with(hdr, c, below, r, reserves, f, status).image.ordered(),
-        sound: Rights::Sound(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack)),
-        offers: Target::usual.Offered(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack).features),
-        size31: code_start(r, reserves) + call_bytes(c, r, reserves, f, status).length() <= 2 ^ 31,
-        whole: call_bytes(c, r, reserves, f, status).length() = (setup_size(r) + 5) + (end_size(status) + (filled(r, reserves, status) + c.bytes.length())),
-        call_line_there: Lines(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), after_bytes(bv(code_start(r, reserves), 64), setup_size(r)), [call_line(from_to(setup_size(r), 5, front(r, reserves, status) + c.layout.start(f)))]),
-        end_held: main_program_with(hdr, c, below, r, reserves, f, status).rights(stack).Holds(after_bytes(after_bytes(bv(code_start(r, reserves), 64), setup_size(r)), 5), Code::bytes(end_code(status)) ++ (front_pad(r, reserves, status) ++ c.bytes)),
-        text: Linux::Text(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), v.mem, after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), c.bytes),
-        holds_all: main_program_with(hdr, c, below, r, reserves, f, status).rights(stack).Holds(after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), c.layout.constants),
+        begins: Linux::Begins(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias), command, stack, v),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).image.ordered(),
+        sound: Rights::Sound(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack)),
+        offers: Target::usual.Offered(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack).features),
+        c_end_low: bias + (code_start(pie, r, reserves) + (front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) + c.bytes.length())) < 2 ^ 47,
+        call_ret_low: bias + (code_start(pie, r, reserves) + (prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f)) + 5)) < 2 ^ 47,
+        call_line_there: Lines(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f))), [call_line(from_to(prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f)), 5, front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) + c.layout.start(f)))]),
+        end_held: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack).Holds(after_bytes(after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f))), 5), Code::bytes(end_code(status)) ++ (front_pad(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) ++ (c.bytes ++ tail_pad(pie)))),
+        text: Linux::Text(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), v.mem, after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), c.bytes),
+        holds_all: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack).Holds(after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), c.layout.constants),
         few: c.layout.constants.length() < 2 ^ 64, most: stack.above < 2 ^ 64,
-        writes: main_program_with(hdr, c, below, r, reserves, f, status).rights(stack).Writes(Range::mk(v.gpr.rsp, stack.above)),
-        second_writes: main_program_with(hdr, c, below, r, reserves, f, status).rights(stack).Writes(second_range(r)),
-        first_second: Range::mk(room_start, r.bytes()).Apart(second_range(r)),
+        writes: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack).Writes(Range::mk(v.gpr.rsp, stack.above)),
+        second_writes: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack).Writes(second_range(bias, r)),
+        first_second: Range::mk(room_start(bias), r.bytes()).Apart(second_range(bias, r)),
         u: View,
-        found: Searched(r, v, stack.above, command.words(), bv(search_start(reserves), 64) + bv(arguments_size(r), 64), u),
+        found: Searched(bias, r, v, stack.above, command.words(), after_bytes(bv(bias, 64), search_start(pie, reserves)) + bv(arguments_size(r), 64), u),
+        w0: View,
+        ready: WithRoom(bias, r, u, w0, past_lines(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), setup_at(pie, r, reserves))),
         w: View,
-        ready: WithRoom(r, u, w, past_lines(bv(code_start(r, reserves), 64), lines_of(setup(r)))),
+        switched: SwitchedStack(mode, pie, bias, stack_top(pie, r, c, below, f), w0, w, past_lines(after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, stack_top(pie, r, c, below, f)))),
     ):
-        Begun(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), c.layout, after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), after_bytes(bv(code_start(r, reserves), 64), setup_size(r)), f, status, below, from_to(setup_size(r), 5, front(r, reserves, status) + c.layout.start(f)), w) × RoomFor(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words())
+        Begun(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), c.layout, after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f))), f, status, below, from_to(prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f)), 5, front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) + c.layout.start(f)), w) × RoomFor(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), bias, r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words())
     {
-        let program := main_program_with(hdr, c, below, r, reserves, f, status);
+        let program := main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias);
         let own := program.rights(stack);
-        let part := main_part(c, r, reserves, f, status);
-        let la := bv(code_start(r, reserves), 64);
+        let part := main_part(pie, c, below, r, reserves, f, status, mode);
+        let sbase := stack_base(pie, r);
+        let sz := stack_bytes(c, below, f);
+        let top := stack_top(pie, r, c, below, f);
+        let la := after_bytes(bv(bias, 64), code_start(pie, r, reserves));
         let to := c.layout.start(f);
-        let size := setup_size(r);
-        let by_ := from_to(size, 5, front(r, reserves, status) + to);
-        let pad := front_pad(r, reserves, status);
+        let size := prologue_size(pie, r, reserves, mode, top);
+        let fr := front(pie, r, reserves, status, mode, top);
+        let by_ := from_to(size, 5, fr + to);
+        let pad := front_pad(pie, r, reserves, status, mode, top);
         let all := c.layout.constants;
         let gap := zeros(gap_after(all.len()));
         let after := tables.after;
-        let words := 8 * main_words(c, below, f);
         have rsz := room_size(r, fine.count);
         have fsec := fine.second;
-        have address_in: r.keeps_address() → address_range.Inside(second_range(r)) :=
-            λ on => fewer_bytes(second_start, 8, r.second(), fine.keeps(on));
-        have sp: w.gpr.rsp = v.gpr.rsp := ready.sp.trans(found.sp);
-        have mem: w.mem = with_address(r, v) := ready.mem.trans(found.mem);
-        have as_it_was: (a: Linear) → (second_range(r).Has(a) → False) → w.mem(a) = v.mem(a) :=
-            λ a out => { rw(mem); kept_out(r, v, a, λ on in_ => out(address_in(on)(a, in_))) };
-        have stack_: own.Writes(free_words(w, main_words(c, below, f))) := {
-            rw(free_words, sp);
-            λ a in_ => begins.room(words, le_refl(_), a, in_)
-        };
-        have mine: own.Writes(Range::mk(room_start, r.bytes())) :=
-            λ a in_ => program.image.writes(stack, program.features, a, _, room_there(hdr, part, r, main_start, ordered, a, in_));
-        have apart: free_words(w, main_words(c, below, f)).Apart(Range::mk(room_start, r.bytes())) := {
-            rw(free_words, sp);
-            λ a on_stack in_ => none_some(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm.trans(room_there(hdr, part, r, main_start, ordered, a, in_)))
-        };
-        have text': Linux::Text(own, w.mem, after_bytes(la, front(r, reserves, status)), all) := {
+        have address_in: r.keeps_address() → address_range(bias).Inside(second_range(bias, r)) :=
+            λ on => fewer_bytes(second_start(bias), 8, r.second(), fine.keeps(on));
+        have sp0: w0.gpr.rsp = v.gpr.rsp := ready.sp.trans(found.sp);
+        have w_rsp: w.gpr.rsp = stack_rsp(mode, bias, top, v.gpr.rsp) :=
+            switched.rsp.trans(cong_fn(stack_rsp(mode, bias, top), sp0));
+        have mem: w.mem = with_address(bias, r, v) := switched.mem.trans(ready.mem.trans(found.mem));
+        have as_it_was: (a: Linear) → (second_range(bias, r).Has(a) → False) → w.mem(a) = v.mem(a) :=
+            λ a out => { rw(mem); kept_out(bias, r, v, a, λ on in_ => out(address_in(on)(a, in_))) };
+        let far := found.size;
+        let inside := fewer_bytes(v.gpr.rsp, far, stack.above, found.fits);
+        let sp_placed :=
+            stack_placed(pie, bias, hdr, c, below, r, reserves, f, status, mode, fine.count, fine.second, fine.words, begins, ordered, w_rsp, far, found.fits);
+        have mine: own.Writes(Range::mk(room_start(bias), r.bytes())) :=
+            λ a in_ => program.image.writes(stack, program.features, a, _, room_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_));
+        have text': Linux::Text(own, w.mem, after_bytes(la, fr), all) := {
             have t0 := text;
             rw(tables.is_) in t0;
             kept_text(v.mem, w.mem, all)(_, λ a in_ => as_it_was(a, λ bad => code_fixed(own, sound, _, all, holds_all, a, in_, second_writes(a, bad))), text_first(all, gap)(_, text_first(in_front(all), after)(_, t0)))
         };
-        let far := found.size;
-        let inside := fewer_bytes(v.gpr.rsp, far, stack.above, found.fits);
-        have texts: Mine(own, w, main_words(c, below, f), Range::mk(w.gpr.rsp, far)) := Mine::mk(
-            { rw(sp); λ a in_ => writes(a, inside(a, in_)) },
-            { rw(free_words, sp); λ a down up => above_apart(begins, words, le_refl(_), a, down, inside(a, up)) },
-        );
-        have separate: Range::mk(room_start, r.bytes()).Apart(Range::mk(w.gpr.rsp, far)) := {
-            rw(sp);
-            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, inside(a, up))).symm.trans(room_there(hdr, part, r, main_start, ordered, a, in_)))
-        };
-        have second_far: second_range(r).Apart(Range::mk(v.gpr.rsp, far)) :=
-            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, inside(a, up))).symm.trans(second_there(hdr, part, r, main_start, ordered, a, in_)));
-        have has: Arguments::words(w.gpr.rsp, bytes_at(w.mem, w.gpr.rsp, far)) = command.words() := {
-            rw(sp, bytes_same(w.mem, v.mem, far)(v.gpr.rsp, λ a up => as_it_was(a, λ bad => second_far(a, bad, up))));
+        have texts: Mine(own, w, main_words(c, below, f), Range::mk(v.gpr.rsp, far)) :=
+            Mine::mk(λ a in_ => writes(a, inside(a, in_)), sp_placed.apart_argv);
+        have separate: Range::mk(room_start(bias), r.bytes()).Apart(Range::mk(v.gpr.rsp, far)) :=
+            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, inside(a, up))).symm.trans(room_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_)));
+        have second_far: second_range(bias, r).Apart(Range::mk(v.gpr.rsp, far)) :=
+            λ a in_ up => none_some(begins.apart(a, above_covered(begins, a, inside(a, up))).symm.trans(second_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_)));
+        have has: Arguments::words(v.gpr.rsp, bytes_at(w.mem, v.gpr.rsp, far)) = command.words() := {
+            rw(bytes_same(w.mem, v.mem, far)(v.gpr.rsp, λ a up => as_it_was(a, λ bad => second_far(a, bad, up))));
             words_are(found.all)
         };
         have fstart := fine.start;
-        have begun: Begun(own, c.layout, after_bytes(la, front(r, reserves, status)), after_bytes(la, size), f, status, below, by_, w) :=
+        have to_low: bias + (code_start(pie, r, reserves) + (fr + to)) < 2 ^ 47 := by omega;
+        have begun: Begun(own, c.layout, after_bytes(la, fr), after_bytes(la, size), f, status, below, by_, w) :=
             Begun::mk(
-                EntryStub::mk(ready.rip.trans(past_size(la, lines_of(setup(r)))), call_line_there, jump_there(la, size, 5, front(r, reserves, status) + to).trans(after_two(la, front(r, reserves, status), to).symm), low_at(_, _, after_two(la, front(r, reserves, status), to), low_after(code_start(r, reserves), front(r, reserves, status) + to, by omega)), low_at(_, _, after_two(la, size, 5), low_after(code_start(r, reserves), size + 5, call_inside(_, _, _, _, _, _, _, size31, whole))), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), (pad ++ c.bytes), end_held)), fine.first, fine.plain),
-                StackRoom::mk(sound, offers, stack_, fine.words),
+                EntryStub::mk(switched.rip.trans(past_prologue(pie, bias, r, reserves, mode, top)), call_line_there, jump_there(la, size, 5, fr + to).trans(after_two(la, fr, to).symm), low_at(_, _, after_two(la, fr, to).trans(after_two(bv(bias, 64), code_start(pie, r, reserves), fr + to)), low_at_bias(bias, code_start(pie, r, reserves) + (fr + to), to_low)), low_at(_, _, after_two(la, size, 5).trans(after_two(bv(bias, 64), code_start(pie, r, reserves), size + 5)), low_at_bias(bias, code_start(pie, r, reserves) + (size + 5), call_ret_low)), x86::Thread::Program::Program(sound = sound, right = end_right(status), placed = Code::placed_in(own, _, end_code(status), pad ++ (c.bytes ++ tail_pad(pie)), end_held)), fine.first, fine.plain),
+                StackRoom::mk(sound, offers, sp_placed.writes, fine.words),
                 LoadedConstants::mk(holds_all, text', few),
             );
-        have zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → w.mem(a) = 0 :=
-            λ a in_ => as_it_was(a, λ bad => first_second(a, in_, bad)).trans(begins.parts(a, _, _, room_there(hdr, part, r, main_start, ordered, a, in_)));
-        have second_apart: free_words(w, main_words(c, below, f)).Apart(second_range(r)) := {
-            rw(free_words, sp);
-            λ a on_stack in_ => none_some(begins.apart(a, stack.under(a, begins.below(words, le_refl(_), a, on_stack))).symm.trans(second_there(hdr, part, r, main_start, ordered, a, in_)))
-        };
-        have second_mine: Mine(own, w, main_words(c, below, f), second_range(r)) :=
-            Mine::mk(second_writes, second_apart);
+        have zeros: (a: Linear) → Range::mk(room_start(bias), r.bytes()).Has(a) → w.mem(a) = 0 :=
+            λ a in_ => as_it_was(a, λ bad => first_second(a, in_, bad)).trans(begins.parts(a, _, _, room_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_)));
+        have second_mine: Mine(own, w, main_words(c, below, f), second_range(bias, r)) :=
+            Mine::mk(second_writes, sp_placed.apart_second);
         let fits := size_fits(r, fine.keeps);
-        have blank: (a: Linear) → blank_range(r).Has(a) → w.mem(a) = 0 := λ a in_ => {
+        have blank: (a: Linear) → blank_range(bias, r).Has(a) → w.mem(a) = 0 := λ a in_ => {
             rw(mem);
-            kept_out(r, v, a, λ on bad => address_apart(r, on, fits, by omega, a, in_, bad)).trans(begins.parts(a, _, _, second_there(hdr, part, r, main_start, ordered, a, blank_in_second(r, fits)(a, in_))))
+            kept_out(bias, r, v, a, λ on bad => address_apart(bias, r, on, fits, by omega, a, in_, bad)).trans(begins.parts(a, _, _, second_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, blank_in_second(bias, r, fits)(a, in_))))
         };
-        have kept: r.keeps_address() → Arguments::word(bytes_at(w.mem, second_start, r.second()), 0) = w.gpr.rsp := λ on => {
-            rw(mem, sp);
-            kept_word(r, v, on, fine.keeps(on), fine.second)
+        have kept: r.keeps_address() → Arguments::word(bytes_at(w.mem, second_start(bias), r.second()), 0) = v.gpr.rsp := λ on => {
+            rw(mem);
+            kept_word(bias, r, v, on, fine.keeps(on), fine.second)
         };
-        have room: RoomFor(own, r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words()) :=
+        have room: RoomFor(own, bias, r, below + Succ(c.layout.slots(f)), c.layout.conv(f), w, command.words()) :=
             RoomFor::mk(
-                MemoryRegion::mk(Mine::mk(mine, apart), zeros, by omega, ready.passed, fine.places),
-                ArgvStack::mk(far, texts, le_then(far, stack.above, 2 ^ 64, found.fits, most), ready.args(far, found.passed), has, separate),
-                SecondRow::mk(second_mine, ready.second, by omega, kept, fits, blank, first_second, {
-                    rw(sp);
-                    second_far
-                }),
+                MemoryRegion::mk(Mine::mk(mine, sp_placed.apart_room), zeros, by omega, switched.passed(r, ready.passed), fine.places),
+                ArgvStack::mk(v.gpr.rsp, far, texts, le_then(far, stack.above, 2 ^ 64, found.fits, most), switched.args(r, v.gpr.rsp, far, ready.args(v.gpr.rsp, far, found.passed)), has, separate),
+                SecondRow::mk(second_mine, switched.second(r, ready.second), by omega, kept, fits, blank, first_second, second_far),
             );
         (begun, room)
     }
 
-    // Linux has put the file into memory, and the thread is at its first instruction.
+    theorem c_end_below(
+        pie: Bool, bias, cs, s, e, p, n, k, ent, mlen: ℕ,
+        no_bias: pie = false → bias = 0,
+        part_end: (ent + bias) + mlen <= 0x8000_0000_0000,
+        both: ent + mlen = cs + k,
+        small: cs + k <= 2 ^ 31,
+        whole: k = (s + 5) + (e + (p + (n + tail_size(pie)))),
+    ): bias + (cs + ((s + (5 + (e + p))) + n)) < 2 ^ 47 {
+        match pie generalizing (no_bias, whole) {
+            true => {
+                have ts: tail_size(true) = 1 := Refl();
+                rw(ts) in whole;
+                by omega
+            },
+            false => {
+                have bz: bias = 0 := no_bias(Refl());
+                by omega
+            },
+        }
+    }
+
+    // Linux has put the file into memory at load bias `bias`, and the thread is at its first
+    // instruction.
     theorem main_begins_with(
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
         hdr: x86::Thread::Image::Part, c: Compiled,
         tables: TablesFirst(c),
-        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
-        hdr_before: hdr.start + hdr.bytes.length() <= main_part(c, r, reserves, f, status).start,
-        fine: MainFine(c, below, r, reserves, f, status),
+        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+        fine: MainFine(pie, c, below, r, reserves, f, status, mode),
         { command: Command }, { stack: Stack }, { v: View },
-        begins: Linux::Begins(main_program_with(hdr, c, below, r, reserves, f, status), command, stack, v),
+        begins: Linux::Begins(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias), command, stack, v),
+        ordered: main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).image.ordered(),
     ):
-        Loaded(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), (c).bytes) × StartCode(main_program_with(hdr, c, below, r, reserves, f, status).rights(stack), (c).layout, after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), f, status, below, r, reserves, from_to(setup_size(r), 5, front(r, reserves, status) + (c).layout.start(f)), v, stack.above, command.words())
+        Loaded(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), (c).bytes) × StartCode(main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias).rights(stack), (c).layout, after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), f, status, pie, bias, below, r, reserves, mode, stack_top(pie, r, c, below, f), from_to(prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f)), 5, front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) + (c).layout.start(f)), v, stack.above, command.words())
     {
-        let program := main_program_with(hdr, c, below, r, reserves, f, status);
+        let program := main_program_with(pie, hdr, c, below, r, reserves, f, status, mode).at(bias);
         let own := program.rights(stack);
         have offers: Target::usual.Offered(own.features) := λ f is_ => target_first(f, is_);
-        let entry_ := bv(main_start, 64);
-        let start_ := bv(search_start(reserves), 64);
-        let la := bv(code_start(r, reserves), 64);
+        let entry_ := after_bytes(bv(bias, 64), entry_at(pie));
+        let start_ := after_bytes(bv(bias, 64), search_start(pie, reserves));
+        let la := after_bytes(bv(bias, 64), code_start(pie, r, reserves));
+        let sbase := stack_base(pie, r);
+        let sz := stack_bytes(c, below, f);
+        let top := stack_top(pie, r, c, below, f);
         let to := c.layout.start(f);
-        let size := setup_size(r);
-        let by_ := from_to(size, 5, front(r, reserves, status) + to);
-        let part := main_part(c, r, reserves, f, status);
-        let first := first_code(r, reserves, status, to);
+        let size := prologue_size(pie, r, reserves, mode, top);
+        let fr := front(pie, r, reserves, status, mode, top);
+        let by_ := from_to(size, 5, fr + to);
+        let part := main_part(pie, c, below, r, reserves, f, status, mode);
+        let first := first_code(pie, r, reserves, status, mode, top, to);
         let end := Code::bytes(end_code(status));
         let e := end_size(status);
-        let pad := front_pad(r, reserves, status);
-        let gap_ := filled(r, reserves, status);
+        let pad := front_pad(pie, r, reserves, status, mode, top);
+        let gap_ := filled(pie, r, reserves, status, mode, top);
+        let tail := tail_pad(pie);
         have pad_size: pad.length() = gap_ := zeros_count(_);
-        have ordered: program.image.ordered() :=
-            parts_ordered(hdr, part, r, hdr_before, fine.size, fine.count, fine.second);
+        have tail_len: tail.length() = tail_size(pie) := tail_pad_len(pie);
         have res_len: reserve_bytes(reserves).length() = reserve_size(reserves) := reserve_bytes_len(reserves);
-        have both_sizes: main_start + main_bytes(c, r, reserves, f, status).length() = code_start(r, reserves) + call_bytes(c, r, reserves, f, status).length() := {
-            rw(main_bytes, code_start, search_start, length_append(reserve_bytes(reserves), _), res_len, length_append(Code::bytes(arguments_code(r)), call_bytes(c, r, reserves, f, status)));
+        have args_len: Code::bytes(arguments_code(hands_pc(pie, reserves), r)).length() = arguments_size(r) :=
+            arguments_code_len(hands_pc(pie, reserves), r);
+        have both_sizes: entry_at(pie) + main_bytes(pie, c, below, r, reserves, f, status, mode).length() = code_start(pie, r, reserves) + call_bytes(pie, c, below, r, reserves, f, status, mode).length() := {
+            rw(main_bytes, code_start, search_start, length_append(reserve_bytes(reserves), _), res_len, length_append(Code::bytes(arguments_code(hands_pc(pie, reserves), r)), call_bytes(pie, c, below, r, reserves, f, status, mode)), args_len);
             by omega
         };
-        have size31: code_start(r, reserves) + call_bytes(c, r, reserves, f, status).length() <= 2 ^ 31 := {
+        have size31: code_start(pie, r, reserves) + call_bytes(pie, c, below, r, reserves, f, status, mode).length() <= 2 ^ 31 := {
             have fsize := fine.size;
             rw(both_sizes) in fsize;
             by omega
         };
+        have part_end: (entry_at(pie) + bias) + main_bytes(pie, c, below, r, reserves, f, status, mode).length() <= 0x8000_0000_0000 :=
+            ordered_part_end(_, 0, ordered, part.shifted(bias), Inr(Inl(Refl())));
         have after_res: entry_.add(BitVec::of_nat(reserve_bytes(reserves).length())) = start_ := {
-            have eq: entry_ + bv(reserve_bytes(reserves).length(), 64) = start_ := {
-                rw(res_len, search_start, add_comm(reserve_size(reserves), main_start), -BitVec::of_nat_add(64, main_start, reserve_size(reserves)));
-                Refl()
-            };
-            eq
+            rw(res_len);
+            after_two(bv(bias, 64), entry_at(pie), reserve_size(reserves)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(entry_at(pie), reserve_size(reserves))))
         };
-        have behind: start_.add(BitVec::of_nat(arguments_size(r))) = la := {
-            rw(code_start, add_comm(arguments_size(r), search_start(reserves)));
-            BitVec::of_nat_add(64, search_start(reserves), arguments_size(r)).symm
-        };
+        have behind: start_.add(BitVec::of_nat(arguments_size(r))) = la :=
+            after_two(bv(bias, 64), search_start(pie, reserves), arguments_size(r)).trans(cong_fn(after_bytes(bv(bias, 64)), add_comm(search_start(pie, reserves), arguments_size(r))));
         let sound := program.image.sound(stack, program.features, ordered, begins.ends);
+        have part_runs: own.Holds(entry_, main_bytes(pie, c, below, r, reserves, f, status, mode)) := {
+            have r0 :=
+                program.image.runs(stack, program.features, ordered, begins.apart, part.shifted(bias), Inr(Inl(Refl())), Refl());
+            rw(Part::shifted, shifted_linear(entry_at(pie), bias)) in r0;
+            r0
+        };
+        have part_text: Linux::Text(own, v.mem, entry_, main_bytes(pie, c, below, r, reserves, f, status, mode)) := {
+            have t0 := begins.part(ordered, part.shifted(bias), Inr(Inl(Refl())));
+            rw(Part::shifted, shifted_linear(entry_at(pie), bias)) in t0;
+            t0
+        };
         let part_held :=
-            held_parts(own, reserve_bytes(reserves), Code::bytes(arguments_code(r)) ++ call_bytes(c, r, reserves, f, status))(entry_, program.image.runs(stack, program.features, ordered, begins.apart, part, Inr(Inl(Refl())), Refl()));
-        let part_text := begins.part(ordered, part, Inr(Inl(Refl())));
+            held_parts(own, reserve_bytes(reserves), Code::bytes(arguments_code(hands_pc(pie, reserves), r)) ++ call_bytes(pie, c, below, r, reserves, f, status, mode))(entry_, part_runs);
         have reserves_part: reserves = true → own.Holds(entry_, Code::bytes(reserve_code)) × Linux::Text(own, v.mem, entry_ + bv(88, 64), reserve_path) := λ on => {
             have r_eq: reserve_bytes(reserves) = Code::bytes(reserve_code) ++ reserve_path := {
                 rw(reserve_bytes, on);
@@ -750,43 +1292,63 @@ namespace Native {
         have psnd := part_held.snd;
         rw(after_res) in psnd;
         let all_held :=
-            held_parts(own, Code::bytes(arguments_code(r)), call_bytes(c, r, reserves, f, status))(start_, psnd);
-        have held: own.Holds(la, call_bytes(c, r, reserves, f, status)) := {
+            held_parts(own, Code::bytes(arguments_code(hands_pc(pie, reserves), r)), call_bytes(pie, c, below, r, reserves, f, status, mode))(start_, psnd);
+        have held: own.Holds(la, call_bytes(pie, c, below, r, reserves, f, status, mode)) := {
             have hs := all_held.snd;
-            rw(behind) in hs;
+            rw(args_len, behind) in hs;
             hs
         };
-        let one := held_parts(own, bytes_of_lines(first), end ++ pad ++ c.bytes)(la, held);
-        let two := held_parts(own, end, pad ++ c.bytes)(_, one.snd);
-        let three := held_parts(own, pad, c.bytes)(_, two.snd);
-        have first_size: bytes_of_lines(first).length() = size + 5 := size_of_first(r, reserves, status, to);
+        let one := held_parts(own, bytes_of_lines(first), end ++ pad ++ c.bytes ++ tail)(la, held);
+        let two := held_parts(own, end, pad ++ c.bytes ++ tail)(_, one.snd);
+        let three := held_parts(own, pad, c.bytes ++ tail)(_, two.snd);
+        let four := held_parts(own, c.bytes, tail)(_, three.snd);
+        have first_size: bytes_of_lines(first).length() = size + 5 :=
+            size_of_first(pie, r, reserves, status, mode, top, to);
         have after_first: la.add(BitVec::of_nat(bytes_of_lines(first).length())) = after_bytes(after_bytes(la, size), 5) := {
             have eq: after_bytes(la, size + 5) = after_bytes(after_bytes(la, size), 5) := after_two(la, size, 5).symm;
             rw(first_size);
             eq
         };
-        have base: la.add(BitVec::of_nat(bytes_of_lines(first).length())).add(BitVec::of_nat(e)).add(BitVec::of_nat(pad.length())) = after_bytes(la, front(r, reserves, status)) := {
+        have base: la.add(BitVec::of_nat(bytes_of_lines(first).length())).add(BitVec::of_nat(e)).add(BitVec::of_nat(pad.length())) = after_bytes(la, fr) := {
             have pp_eg: after_bytes(after_bytes(la, size), 5).add(BitVec::of_nat(e)).add(BitVec::of_nat(gap_)) = after_bytes(after_bytes(after_bytes(la, size), 5), e + gap_) :=
                 Linear::plus_plus(after_bytes(after_bytes(la, size), 5), e, gap_);
             rw(after_first, pad_size, pp_eg, after_two(after_bytes(la, size), 5, e + gap_), after_two(la, size, 5 + (e + gap_)));
             Refl()
         };
-        have whole: call_bytes(c, r, reserves, f, status).length() = (size + 5) + (e + (gap_ + c.bytes.length())) := {
-            rw(call_bytes, length_append(_, _), first_size, length_append(end, _), length_append(pad, c.bytes), pad_size);
+        have whole: call_bytes(pie, c, below, r, reserves, f, status, mode).length() = (size + 5) + (e + (gap_ + (c.bytes.length() + tail_size(pie)))) := {
+            rw(call_bytes, length_append(_, _), first_size, length_append(end, _), length_append(pad, _), length_append(c.bytes, tail), pad_size, tail_len);
             Refl()
         };
+        have end_pos: 0 < e := end_size_pos(status);
+        have call_ret_low: bias + (code_start(pie, r, reserves) + (size + 5)) < 2 ^ 47 := {
+            have h1 := part_end;
+            have h2 := both_sizes;
+            have h3 := whole;
+            by omega
+        };
+        have c_end_low: bias + (code_start(pie, r, reserves) + (fr + c.bytes.length())) < 2 ^ 47 :=
+            c_end_below(pie, bias, code_start(pie, r, reserves), size, e, gap_, c.bytes.length(), call_bytes(pie, c, below, r, reserves, f, status, mode).length(), entry_at(pie), main_bytes(pie, c, below, r, reserves, f, status, mode).length(), no_bias, part_end, both_sizes, size31, whole);
+        have reserves_low: reserves = true → Bits::toNat(entry_ + bv(90, 64)) < 2 ^ 47 := λ on => {
+            have rs: reserve_size(reserves) = 90 := { rw(on); Refl() };
+            have mlen: main_bytes(pie, c, below, r, reserves, f, status, mode).length() = 90 + (arguments_size(r) + call_bytes(pie, c, below, r, reserves, f, status, mode).length()) := {
+                rw(main_bytes, length_append(reserve_bytes(reserves), _), res_len, rs, length_append(Code::bytes(arguments_code(hands_pc(pie, reserves), r)), call_bytes(pie, c, below, r, reserves, f, status, mode)), args_len);
+                Refl()
+            };
+            have bound: bias + (entry_at(pie) + 90) < 2 ^ 47 := by omega;
+            low_at(_, _, after_two(bv(bias, 64), entry_at(pie), 90), low_at_bias(bias, entry_at(pie) + 90, bound))
+        };
         have after_res_text :=
-            Linux::Text::later(entry_, reserve_bytes(reserves), Code::bytes(arguments_code(r)) ++ call_bytes(c, r, reserves, f, status), part_text);
+            Linux::Text::later(entry_, reserve_bytes(reserves), Code::bytes(arguments_code(hands_pc(pie, reserves), r)) ++ call_bytes(pie, c, below, r, reserves, f, status, mode), part_text);
         rw(after_res) in after_res_text;
         have more :=
-            Linux::Text::later(start_, Code::bytes(arguments_code(r)), call_bytes(c, r, reserves, f, status), after_res_text);
-        rw(behind) in more;
+            Linux::Text::later(start_, Code::bytes(arguments_code(hands_pc(pie, reserves), r)), call_bytes(pie, c, below, r, reserves, f, status, mode), after_res_text);
+        rw(args_len, behind) in more;
         have later :=
-            Linux::Text::later(_, pad, c.bytes, Linux::Text::later(_, end, pad ++ c.bytes, Linux::Text::later(la, bytes_of_lines(first), end ++ pad ++ c.bytes, more)));
+            Linux::Text::later(_, pad, c.bytes ++ tail, Linux::Text::later(_, end, pad ++ c.bytes ++ tail, Linux::Text::later(la, bytes_of_lines(first), end ++ pad ++ c.bytes ++ tail, more)));
         rw(base) in later;
-        have text: Linux::Text(own, v.mem, after_bytes(la, front(r, reserves, status)), c.bytes) := later;
-        have there: own.Holds(after_bytes(la, front(r, reserves, status)), c.bytes) := {
-            have th := three.snd;
+        have text: Linux::Text(own, v.mem, after_bytes(la, fr), c.bytes) := text_first(c.bytes, tail)(_, later);
+        have there: own.Holds(after_bytes(la, fr), c.bytes) := {
+            have th := four.fst;
             rw(base) in th;
             th
         };
@@ -794,16 +1356,20 @@ namespace Native {
         let gap := zeros(gap_after(all.len()));
         let after := tables.after;
         let loaded :=
-            Loaded::mk(offers, there, low_at(_, _, after_two(la, front(r, reserves, status), c.bytes.length()), low_after(code_start(r, reserves), front(r, reserves, status) + c.bytes.length(), ends_inside(_, _, _, _, _, _, _, size31, whole))));
+            Loaded::mk(offers, there, low_at(_, _, after_two(la, fr, c.bytes.length()).trans(after_two(bv(bias, 64), code_start(pie, r, reserves), fr + c.bytes.length())), low_at_bias(bias, code_start(pie, r, reserves) + (fr + c.bytes.length()), c_end_low)));
         let lines :=
-            lines_append(own, la, lines_of(setup(r)), [call_line(by_)], code_there(own, Target::usual, offers, la, first, encoded_both(_, _, encoded_lines(setup(r)), (Inl(Refl()), ())), fine.call, one.fst));
+            lines_append(own, la, prologue(pie, r, reserves, mode, top), [call_line(by_)], code_there(own, Target::usual, offers, la, first, encoded_both(_, _, encoded_prologue(pie, r, reserves, mode, top), (Inl(Refl()), ())), fine.call, one.fst));
+        let prologue_lines :=
+            lines_append(own, la, setup_at(pie, r, reserves), switch_at(pie, r, reserves, mode, top), lines.fst);
+        have switch_lines: Lines(own, after_bytes(bv(bias, 64), switch_pc(pie, r, reserves)), switch_at(pie, r, reserves, mode, top)) :=
+            eq_subst_r(λ (a: Linear) => Lines(own, a, switch_at(pie, r, reserves, mode, top)), after_two(bv(bias, 64), code_start(pie, r, reserves), code_size(setup_at(pie, r, reserves))), prologue_lines.snd);
         have c_parts: c.bytes.length() = (all.length() + gap.length()) + after.length() := {
             rw(tables.is_, in_front, length_append(all ++ gap, after), length_append(all, gap));
             Refl()
         };
         have few: all.length() < 2 ^ 64 := {
             have fi :=
-                few_inside(_, _, _, _, all.length(), gap.length(), after.length(), _, _, _, size31, whole, c_parts);
+                few_inside(_, _, _, _, all.length(), gap.length(), after.length(), _, _, _, _, size31, whole, c_parts);
             by omega
         };
         have ends_ := begins.ends;
@@ -818,43 +1384,57 @@ namespace Native {
                 all: all_on_stack(begins), reads: λ a in_ => Inr(writes(a, in_)), low: { rw(pointer); begins.ends }
             };
         let image := program.image;
-        have second_writes: own.Writes(second_range(r)) :=
-            λ a in_ => image.writes(stack, program.features, a, _, second_there(hdr, part, r, main_start, ordered, a, in_));
+        have second_writes: own.Writes(second_range(bias, r)) :=
+            λ a in_ => image.writes(stack, program.features, a, _, second_there(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, a, in_));
         have second_few: r.second() < 2 ^ 32 := {
             have fs := fine.second;
             by omega
         };
-        have address_in: r.keeps_address() → address_range.Inside(second_range(r)) :=
-            λ on => fewer_bytes(second_start, 8, r.second(), fine.keeps(on));
-        have holds_all: own.Holds(after_bytes(la, front(r, reserves, status)), all) := {
+        have address_in: r.keeps_address() → address_range(bias).Inside(second_range(bias, r)) :=
+            λ on => fewer_bytes(second_start(bias), 8, r.second(), fine.keeps(on));
+        have holds_all: own.Holds(after_bytes(la, fr), all) := {
             have th := there;
             rw(tables.is_) in th;
             held_parts(own, all, gap)(_, held_parts(own, in_front(all), after)(_, th).fst).fst
         };
-        have rsz := room_size(r, fine.count);
-        have fsec := fine.second;
-        have first_second: Range::mk(room_start, r.bytes()).Apart(second_range(r)) :=
-            Range::swap(_, _, in_order_apart(second_at, r.second(), room_at, r.bytes(), by omega, by omega));
-        have end_held: own.Holds(after_bytes(after_bytes(la, size), 5), end ++ (pad ++ c.bytes)) := {
+        have first_second: Range::mk(room_start(bias), r.bytes()).Apart(second_range(bias, r)) :=
+            room_second_apart(hdr, part, r, mode, sbase, sz, entry_at(pie), bias, ordered, fine.second);
+        have end_held: own.Holds(after_bytes(after_bytes(la, size), 5), end ++ (pad ++ (c.bytes ++ tail))) := {
             have os := one.snd;
             rw(after_first) in os;
             os
         };
         have any_filled :=
-            main_any_filled(hdr, c, below, r, reserves, f, status, fine, begins, ordered, most, first_second);
-        (loaded, StartCode::mk(sound, begins.entry, reserves_part, all_held.fst, given, any_filled, lines.fst, fine.count, second_few, λ on a in_ => second_writes(a, address_in(on)(a, in_)), main_after_setup(hdr, c, tables, below, r, reserves, f, status, fine, begins, ordered, sound, offers, size31, whole, lines.snd, end_held, text, holds_all, few, most, writes, second_writes, first_second)))
+            main_any_filled(pie, bias, hdr, c, below, r, reserves, f, status, mode, fine, begins, ordered, most, first_second);
+        have entry_rip: v.rip = entry_ := begins.entry.trans(shifted_linear(entry_at(pie), bias));
+        (loaded, StartCode::mk(sound, entry_rip, reserves_part, reserves_low, all_held.fst, given, any_filled, prologue_lines.fst, switch_lines, fine.count, second_few, λ on a in_ => second_writes(a, address_in(on)(a, in_)), main_after_setup(pie, bias, hdr, c, tables, below, r, reserves, f, status, mode, fine, begins, ordered, sound, offers, c_end_low, call_ret_low, lines.snd, end_held, text, holds_all, few, most, writes, second_writes, first_second)))
+    }
+
+    theorem main_ordered_exec(
+        c: Compiled, below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+        fine: MainFine(false, c, below, r, reserves, f, status, mode),
+    ): main_program(false, c, below, r, reserves, f, status, mode).at(0).image.ordered() {
+        have sz_le_2g: stack_bytes(c, below, f) <= 2 ^ 31 :=
+            align_page_le_2g(8 * main_words(c, below, f), fine.words);
+        have ord0: main_program(false, c, below, r, reserves, f, status, mode).image.ordered() :=
+            parts_ordered(header_part(false, c, below, r, reserves, f, status, mode), main_part(false, c, below, r, reserves, f, status, mode), r, mode, stack_base(false, r), stack_bytes(c, below, f), header_before_main(false, c, below, r, reserves, f, status, mode), fine.size, fine.count, fine.second, room_before_stack(false, r, fine.count), by omega);
+        rw(Executable::at, Image::shifted_zero(_));
+        ord0
     }
 
     theorem main_begins(
+        pie: Bool, bias: ℕ,
+        no_bias: pie = false → bias = 0,
         c: Compiled,
         tables: TablesFirst(c),
-        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool,
-        fine: MainFine(c, below, r, reserves, f, status),
+        below: ℕ, r: Room, reserves: Bool, f: Routine, status: Bool, mode: StackMode,
+        fine: MainFine(pie, c, below, r, reserves, f, status, mode),
         { command: Command }, { stack: Stack }, { v: View },
-        begins: Linux::Begins(main_program(c, below, r, reserves, f, status), command, stack, v),
+        begins: Linux::Begins(main_program(pie, c, below, r, reserves, f, status, mode).at(bias), command, stack, v),
+        ordered: main_program(pie, c, below, r, reserves, f, status, mode).at(bias).image.ordered(),
     ):
-        Loaded(main_program(c, below, r, reserves, f, status).rights(stack), after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), (c).bytes) × StartCode(main_program(c, below, r, reserves, f, status).rights(stack), (c).layout, after_bytes(bv(code_start(r, reserves), 64), front(r, reserves, status)), f, status, below, r, reserves, from_to(setup_size(r), 5, front(r, reserves, status) + (c).layout.start(f)), v, stack.above, command.words())
+        Loaded(main_program(pie, c, below, r, reserves, f, status, mode).at(bias).rights(stack), after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), (c).bytes) × StartCode(main_program(pie, c, below, r, reserves, f, status, mode).at(bias).rights(stack), (c).layout, after_bytes(after_bytes(bv(bias, 64), code_start(pie, r, reserves)), front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f))), f, status, pie, bias, below, r, reserves, mode, stack_top(pie, r, c, below, f), from_to(prologue_size(pie, r, reserves, mode, stack_top(pie, r, c, below, f)), 5, front(pie, r, reserves, status, mode, stack_top(pie, r, c, below, f)) + (c).layout.start(f)), v, stack.above, command.words())
     {
-        main_begins_with(header_part(c, r, reserves, f, status), c, tables, below, r, reserves, f, status, header_before_main(c, r, reserves, f, status), fine, begins)
+        main_begins_with(pie, bias, no_bias, header_part(pie, c, below, r, reserves, f, status, mode), c, tables, below, r, reserves, f, status, mode, fine, begins, ordered)
     }
 }

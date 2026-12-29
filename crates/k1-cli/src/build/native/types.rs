@@ -265,6 +265,8 @@ pub(super) struct Routine {
     pub(super) leaves: Vec<u8>,
     pub(super) tables: Vec<Vec<u8>>,
     pub(super) references: Vec<usize>,
+    /// `.rodata` relocations (`(offset, addend)` for `R_X86_64_PC32` against section symbol 2).
+    pub(super) relas: Vec<(usize, u64)>,
     pub(super) code: Vec<u8>,
     /// Whether the compiler is done with it.
     pub(super) made: bool,
@@ -285,10 +287,13 @@ pub(super) const CALLS: &str = "it calls a function without machine code: ";
 /// All that goes in one file.
 #[derive(Default)]
 pub(super) struct Code {
+    /// Whether constant tables live inline at the start of `.text` (Standalone executables)
+    /// rather than in `.rodata` with `SHT_RELA` relocations (relocatable `.o` objects).
+    pub(super) inline_tables: bool,
     pub(super) called: Vec<Called>,
-    /// The tables of constants that they use, which are before them in the file.
+    /// The tables of constants that they use (in `.rodata` for `.o`, or before the code for Standalone).
     pub(super) tables: Vec<u8>,
-    /// After the tables: the routines whose code the compiler doesn't make, such as `copy`, by
+    /// After the tables (or at 0 for `.o`): the routines whose code the compiler doesn't make, such as `copy`, by
     /// their number, and how long each is.
     pub(super) given: Vec<(u8, usize)>,
     /// Then the size of all entrances.
@@ -327,7 +332,14 @@ impl Routine {
     }
     /// The whole routine, as the proof writes it.
     pub(super) fn written(&self, code: &str) -> String { self.written_at(code, self.unused, self.start) }
-    pub(super) fn written_at(&self, code: &str, unused: usize, start: usize) -> String { format!("Native::Placed::mk({}, {}, {}, {unused}, {start}, {}, {code})", short_literal(&self.name), self.part, self.guard, self.facts()) }
+    pub(super) fn written_at(&self, code: &str, unused: usize, start: usize) -> String {
+        let relas = if code == "Nil" || self.relas.is_empty() {
+            "Nil".into()
+        } else {
+            format!("[{}]", self.relas.iter().map(|(off, add)| format!("Elf::Rela::mk({off}, 2, Elf::RelaKind::pc32, {add})")).collect::<Vec<_>>().join(", "))
+        };
+        format!("Native::Placed::mk({}, {}, {}, {unused}, {start}, {}, {code}, {relas})", short_literal(&self.name), self.part, self.guard, self.facts())
+    }
 
     /// Take apart what `Native::outcome` says after the first byte.
     pub(super) fn fill(&mut self, mut bytes: &[u8]) -> Option<()> {
@@ -342,6 +354,7 @@ impl Routine {
         self.leaves = listed(&mut bytes)?;
         self.tables = (0..four_in(&mut bytes)?).map(|_| { let n = four_in(&mut bytes)?; Some(bytes.split_off(..n)?.to_vec()) }).collect::<Option<_>>()?;
         self.references = (0..four_in(&mut bytes)?).map(|_| four_in(&mut bytes)).collect::<Option<_>>()?;
+        self.relas = (0..four_in(&mut bytes)?).map(|_| Some((four_in(&mut bytes)?, number_in(&mut bytes)?))).collect::<Option<_>>()?;
         self.code = bytes.to_vec();
         self.made = true;
         Some(())

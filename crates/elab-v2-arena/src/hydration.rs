@@ -103,6 +103,8 @@ pub struct Form {
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
+    /// Whether it is `opaque fn` (never unfolded automatically; uses its `_eq`).
+    pub opaque: bool,
     /// How far after a function the equation comes that a measure gives it.
     pub equation: Option<u32>,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
@@ -153,6 +155,7 @@ struct MemberForm {
     operators: Vec<(String, usize)>,
     hidden: Vec<(usize, Vec<bool>)>,
     called: Vec<(usize, Vec<nominal::Argument>)>,
+    prop_fields: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -176,7 +179,7 @@ impl BlockForm {
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
                 class: nominal::is_class(ast, h), prop: nominal::is_prop(ast, h), sign: Module::notation_of(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
-                operators: vec![], hidden: vec![], called: vec![],
+                operators: vec![], hidden: vec![], called: vec![], prop_fields: vec![],
             };
             match item {
                 Item::Inductive(_, _, cs) => form.ctors.extend(cs.iter().map(|c| {
@@ -196,6 +199,7 @@ impl BlockForm {
                             .filter_map(|(i, f)| Some((parents.len() + i, Lends::of_field(ast, f.kind.value)?))).collect();
                         form.hidden = nominal::hidden_fields(ast, fs, parents.len());
                         form.called = nominal::called_fields(ast, fs, parents.len());
+                        form.prop_fields = nominal::prop_fields(ast, fs, parents.len());
                         form.operators = ast.syntax.iter().filter_map(|note| {
                             let s::Surface::Alias(name, op) = note else { return None };
                             let i = fs.iter().position(|f| f.kind.name.span == name.span)?;
@@ -365,7 +369,7 @@ impl Module {
             m.record_params(id..id + 1, arity);
             m.count = id as usize + 1;
             m.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
-            if let Decl::Def(_, body) = decl { m.unfolds(id, body); }
+            if let Decl::Def(_, body) = decl && !form.opaque { m.unfolds(id, body); }
             let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
             let modes = m.calling(form, ty);
             if form.instance {
@@ -419,6 +423,7 @@ impl Module {
                                 }).collect(),
                             })).collect(),
                             defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(), called: f.called.clone(),
+                            prop_fields: f.prop_fields.clone(),
                             operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
@@ -437,6 +442,7 @@ impl Module {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
                     let [f] = form.members.as_slice() else { return Err("import block".into()) };
+                    if form.private { m.private.extend(range.clone()); }
                     let params = f.expanded(b.params.len())?;
                     let first = range.start;
                     m.import_defaults(first, params.iter().map(|p| p.1.as_str()), learned(0), global)?;
@@ -445,6 +451,7 @@ impl Module {
                         modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                         labels: params.into_iter().map(|p| p.1).collect(),
                         ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],
+                        prop_fields: vec![],
                     });
                 }
                 Checked::Term(_) => return Err("import block".into()),

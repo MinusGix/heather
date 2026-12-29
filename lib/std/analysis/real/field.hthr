@@ -15,7 +15,7 @@ inst fn CReal::complete → CauchyComplete<CReal> {
             ⟨x, λ e he => {
                 let ⟨k, small⟩ := CReal::small_pow2(he);
                 let ⟨j, near⟩ := limit(k);
-                ⟨j, λ n hn => Bound::weaken(CReal::near_iff.mp(near(n, hn)), CReal::field.refl(_), Order::le_of_lt(small))⟩
+                ⟨j, λ n hn => Bound::weaken(CReal::near_iff.mp(near(n, hn)), CReal::field.refl(_), CReal.le_of_lt(small))⟩
             }⟩
         },
     }

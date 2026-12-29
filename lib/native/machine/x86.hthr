@@ -300,11 +300,24 @@ namespace Native {
 
     fn call_line(by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::of_nat(232), ..distance(by_)], Asm::call(by_)) }
 
-    // Where a routine lies in its program: `here` bytes from the start, and `to` says where
-    // each routine that it calls starts. The constants are the first bytes of the program.
+    // Where a routine lies in its program: `here` bytes from the start of the code, `to` says
+    // where each routine that it calls starts, and `const_disp(k, i)` is the 64-bit signed
+    // displacement from `rip` after a 7-byte `lea` at offset `k` to constant byte `i`.
     struct Site {
         here: ℕ,
         to: Routine → ℕ,
+        const_disp: ℕ → ℕ → Bits(64),
+    }
+
+    // Constants lie at the start of the same section as the code.
+    fn Site::inline(here: ℕ, to: Routine → ℕ) → Site { Site::mk(here, to, λ k i => from_to(here + k, 7, i)) }
+
+    // Unrelocated object code: `lea` displacement slots hold zero until linked.
+    fn Site::raw(here: ℕ, to: Routine → ℕ) → Site { Site::mk(here, to, λ _ _ => BitVec::of_nat(0)) }
+
+    // Linked code at `text_base` with constants in `.rodata` at `home`.
+    fn Site::linked(text_base, home: Linear, here: ℕ, to: Routine → ℕ) → Site {
+        Site::mk(here, to, λ k i => constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7))
     }
 
     fn call_from(at_: Site, k: ℕ, c: Call) → List<AsmLine> { [call_line(from_to(at_.here + k, 5, at_.to(c.f)))] }
@@ -321,7 +334,21 @@ namespace Native {
         AsmLine::mk([BitVec::of_nat(way(Nat::le_bool(8, reg_number(d)), 76, 72)), BitVec::of_nat(141), BitVec::of_nat(8 * way(Nat::le_bool(8, reg_number(d)), reg_number(d) - 8, reg_number(d)) + 5), ..distance(by_)], Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))))
     }
 
-    fn address_from(at_: Site, k, d, i: ℕ) → List<AsmLine> { [address_line(d, from_to(at_.here + k, 7, i))] }
+    fn address_from(at_: Site, k, d, i: ℕ) → List<AsmLine> { [address_line(d, at_.const_disp(k, i))] }
+
+    theorem add_sub_cancel_left(p, q: Bits(64)): p + (q - p) = q { by bv_decide }
+
+    theorem inline_const_goes(home: Linear, here, k, i: ℕ):
+        after_bytes(after_bytes(after_bytes(home, here), k), 7) + from_to(here + k, 7, i) = constant_at(home, i)
+    {
+        cong_fn(λ (a: Linear) => after_bytes(a, 7) + from_to(here + k, 7, i), after_two(home, here, k)).trans(jump_there(home, here + k, 7, i))
+    }
+
+    theorem linked_const_goes(text_base, home: Linear, here, k, i: ℕ):
+        after_bytes(after_bytes(after_bytes(text_base, here), k), 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)) = constant_at(home, i)
+    {
+        cong_fn(λ (a: Linear) => after_bytes(a, 7) + (constant_at(home, i) - after_bytes(after_bytes(text_base, here + k), 7)), after_two(text_base, here, k)).trans(add_sub_cancel_left(after_bytes(after_bytes(text_base, here + k), 7), constant_at(home, i)))
+    }
 
     theorem address_does(
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
@@ -377,11 +404,11 @@ namespace Native {
         (c: Call) → (k: ℕ) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(f.slots, K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → GoesPast(f, Stopped, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), s, v)
     }
 
-    // The rest of the program is there as well: the routines, and the constants, which it
-    // starts with.
+    // The rest of the program is there as well: the routines, and the constants at `K.home`,
+    // reached by `at_.const_disp`.
     struct InProgram(own: Rights, f: Frame(own), Stopped: World → Sort, conv: Routine → Convention, K: Calls, base: Linear, at_: Site) {
         calls: CallsRun(f, Stopped, conv, K, base, at_),
-        here: base = after_bytes(K.home, at_.here),
+        const_goes: (k, i: ℕ) → after_bytes(after_bytes(base, k), 7) + at_.const_disp(k, i) = constant_at(K.home, i),
     }
 
     theorem address_runs(
@@ -394,11 +421,9 @@ namespace Native {
         here: v.rip = after_bytes(base, k),
         there: Lines(own, after_bytes(base, k), address_from(at_, k, d, i)),
     ): GoesPast(f, Stopped, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
-        let by_ := from_to(at_.here + k, 7, i);
-        have begins: v.rip = after_bytes(K.home, at_.here + k) :=
-            here.trans(cong_fn(λ (a: Linear) => after_bytes(a, k), program.here).trans(after_two(K.home, at_.here, k)));
-        have goes: after_bytes(v.rip, 7).add(by_) = constant_at(K.home, i) :=
-            cong_fn(λ (a: Linear) => after_bytes(a, 7).add(by_), begins).trans(jump_there(K.home, at_.here + k, 7, i));
+        let by_ := at_.const_disp(k, i);
+        have goes: after_bytes(v.rip, 7) + by_ = constant_at(K.home, i) :=
+            cong_fn(λ (a: Linear) => after_bytes(a, 7) + by_, here).trans(program.const_goes(k, i));
         Arrives::runs(s, v, gets_some(frame_shown(f), s.set(d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, s.set(d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does(frame_shown(f).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(s.set(d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 

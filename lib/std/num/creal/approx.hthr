@@ -1,5 +1,5 @@
 // A real number `x` and its rational approximations: `x.at(n)` is within `1 / 2^n` of it.
-export import std::num::creal::field;
+export import std::num::creal;
 export import std::algebra::bound;
 
 // The number `x` to `n` binary places.
@@ -60,17 +60,17 @@ theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= Rat::inv_pow2(m
 
 // A rational bound of all approximations, up to their own error, is one of `x`.
 theorem CReal::le_rat({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, x.at(m) <= q + Rat::inv_pow2(m)): x <= CReal::of_rat(q) {
-    CReal::le_iff.mpr(λ gap => {
+    λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
-    })
+    }
 }
 
 theorem CReal::rat_le({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, q - Rat::inv_pow2(m) <= x.at(m)): CReal::of_rat(q) <= x {
-    CReal::le_iff.mpr(λ gap => {
+    λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
-    })
+    }
 }
 
 theorem CReal::near_at(x: CReal, n: ℕ): |x - CReal::of_rat(x.at(n))| <= CReal::of_rat(Rat::inv_pow2(n)) {
@@ -90,12 +90,6 @@ inst fn CReal::archimedean → Archimedean<CReal> {
     }
 }
 
-// The rational numbers lie dense among the real ones.
-theorem CReal::between({ x, y: CReal }, h: x < y): ∃ q: Rat, x < CReal::of_rat(q) ∧ CReal::of_rat(q) < y {
-    let ⟨q, low, high⟩ := point_between(x, y, CReal::lt_iff.mp(h));
-    ⟨q, CReal::lt_iff.mpr(low), CReal::lt_iff.mpr(high)⟩
-}
-
 theorem CReal::pow2_pos(n: ℕ): 0 < CReal::of_rat(Rat::inv_pow2(n)) {
     CReal::field.lt_congr(CReal::of_rat::lt(Rat::inv_pow2_pos(n)), CReal::of_rat::zero, CReal::field.refl(_))
 }
@@ -107,10 +101,10 @@ theorem CReal::small_pow2({ e: CReal }, he: 0 < e): ∃ n: ℕ, CReal::of_rat(Ra
 }
 
 // How far two real numbers are apart, said by their approximations.
-theorem CReal::near_iff({ x, y: CReal }, { r: Rat }): Near(x, y, r) ↔ |x - y| <= CReal::of_rat(r) {
+theorem CReal::near_iff({ x, y: CReal }, { r: Rat }): CReal::Near(x, y, r) ↔ |x - y| <= CReal::of_rat(r) {
     ⟨
         λ h => Bound::of_close(λ e he => {
-            let ⟨d, pos, total⟩ := OrderedField::quarter(he);
+            let ⟨d, pos, total⟩ := CReal.quarter(he);
             let ⟨n, small⟩ := CReal::small_pow2(pos);
             have close: |CReal::of_rat(x.at(n)) - CReal::of_rat(y.at(n))| <= CReal::of_rat(r + (Rat::inv_pow2(n) + Rat::inv_pow2(n))) :=
                 CReal::of_rat::near(Rat::abs_iff.mpr(h(n, n)));
@@ -122,35 +116,15 @@ theorem CReal::near_iff({ x, y: CReal }, { r: Rat }): Near(x, y, r) ↔ |x - y| 
     ⟩
 }
 
-// `cabs(x)` is the size of `x`, and it computes.
-namespace CReal {
-    theorem abs_of_nonneg({ x: CReal }, h: 0 <= x): cabs(x) ≈ x {
-        have low: CReal::NonNeg(x) :=
-            le_iff.mp(Order::le_congr(h, field.symm(CReal::of_rat::zero), field.refl(x)));
-        same_iff.mpr(cabs_of_nonneg(x, low))
-    }
-
-    theorem abs_congr({ x, y: CReal }, h: x ≈ y): cabs(x) ≈ cabs(y) {
-        same_iff.mpr(cabs_respects(x, y, same_iff.mp(h)))
-    }
-
-    theorem abs_neg(x: CReal): cabs(-x) ≈ cabs(x) {
-        calc {
-            cabs(-x) ≈ cabs(real_neg(x)) := abs_congr(neg_eq),
-            _ ≈ cabs(x) := same_iff.mpr(csame_of_terms(cabs(real_neg(x)), cabs(x), λ n => Rat::field.trans(Rat::abs_congr(cneg_at(x, n)), Rat::abs_neg(x.at(n))))),
-        }
-    }
-
-    theorem abs_iff(x, e: CReal): |x| <= e ↔ cabs(x) <= e {
-        have up: x <= cabs(x) := le_iff.mpr(cle_abs(x));
-        have down: -x <= cabs(x) :=
-            Order::le_congr(le_iff.mpr(cneg_le_abs(x)), field.symm(neg_eq), field.refl(_));
-        ⟨λ h => Order::le_of_either(0, x,
-            λ pos => by linarith(abs_of_nonneg(pos), h),
-            λ neg => by linarith(abs_of_nonneg((by linarith: 0 <= -x)), abs_neg(x), h)), λ h => by linarith⟩
-    }
+// `CReal::abs(x)` is the size of `x`, and it computes.
+theorem CReal::abs_iff(x, e: CReal): |x| <= e ↔ x.abs() <= e {
+    have up: x <= x.abs() := CReal::le_abs(x);
+    have down: -x <= x.abs() := CReal::neg_le_abs(x);
+    ⟨λ h => Order::le_of_either((0: CReal), x,
+        λ pos => by linarith(CReal::abs_of_nonneg(pos), h),
+        λ neg => by linarith(CReal::abs_of_nonneg((by linarith: 0 <= -x)), CReal::abs_neg(x), h)), λ h => by linarith⟩
 }
 
-inst fn CReal::max → Max<CReal> { Max::of_abs(cabs, CReal::abs_iff) }
+inst fn CReal::max → Max<CReal> { Max::of_abs(CReal::abs, CReal::abs_iff) }
 
-inst fn CReal::min → Min<CReal> { Min::of_abs(cabs, CReal::abs_iff) }
+inst fn CReal::min → Min<CReal> { Min::of_abs(CReal::abs, CReal::abs_iff) }

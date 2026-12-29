@@ -6,7 +6,7 @@ import std::core::pair;
 export import self::equivalence;
 
 class Setoid<A> {
-    same as ≈: A → A → Sort,
+    prop same as ≈: A → A → Sort,
     refl: ∀ x: A, x ≈ x,
     symm: ∀ { x, y: A }, x ≈ y → y ≈ x,
     trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,

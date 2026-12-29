@@ -137,6 +137,11 @@ impl Ast<'_> {
     pub fn shares_name(&self, constructor: Name) -> bool {
         self[constructor.kind] == "mk" || self.shared.binary_search(&constructor.span.start).is_ok()
     }
+
+    /// Whether this declaration was written with `opaque`.
+    pub fn is_opaque(&self, id: DeclId) -> bool {
+        self.syntax.iter().any(|s| matches!(s, Surface::OpaqueFn(d) if *d == id))
+    }
 }
 
 impl<'s> Ast<'s> {
@@ -217,6 +222,10 @@ pub enum Surface {
     Class(DeclId, Vec<(ExprId, Option<Name>)>),
     /// `prop inductive` or `prop struct`.
     Prop(DeclId),
+    /// `prop field:` inside a `struct` or `class`.
+    PropField(Name),
+    /// `opaque fn`.
+    OpaqueFn(DeclId),
     Instance(DeclId),
     Section(DeclId, Vec<Node<Param>>),
     Definition(DeclId),

@@ -111,8 +111,8 @@ namespace Elf {
     // wherever the file and the stack are. The caller leaves `stack` words free below the
     // routine's own. The arguments and the results are where a C compiler puts them, and
     // `facts` says which buffers change. The function may change the arguments that are on the
-    // stack. `tables` are the constants of all functions in the file. They are the first bytes
-    // of its code, and the caller lets the thread read them.
+    // stack. `tables` are the constants of all functions in the file. They are in `.rodata`
+    // at `l.rodata()`, and the caller lets the thread read them.
     fn Exported(
         file, tables, name: List<u8>,
         { A: Sort },
@@ -122,7 +122,7 @@ namespace Elf {
         tested: List<Bool>,
         stack: Option<ℕ>,
     ) → Sort(1) {
-        (own: Rights) → (address: List<u8> → Linear) → (l: Linked(file, own, address)) → Called(own, tables, l.code(), address(name), facts, A, f, n, tested, stack)
+        (own: Rights) → (address: List<u8> → Linear) → (l: Linked(file, own, address)) → Called(own, tables, l.rodata(), address(name), facts, A, f, n, tested, stack)
     }
 
     theorem with_more(
@@ -163,7 +163,7 @@ namespace Native {
         have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → ServesAlone(own, one(x), words, home, at_, f, vs, r) → ServesAlone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {
-                Placed::mk(name, part, guard, unused, start, seen, code) => match guard {
+                Placed::mk(name, part, guard, unused, start, seen, code, relas) => match guard {
                     true => λ no _ => false_elim(none_is_some(_, no)),
                     false =>
                         λ is_ h => Elf::same_claim(λ (x: Facts) => ServesAlone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h),
@@ -173,29 +173,29 @@ namespace Native {
         by_place(_, known, h)
     }
 
-    // The code of a file, in memory from `base` on.
-    struct FileThere(own: Rights, base: Linear, all: Contents) {
-        answers: AnswersTo(own, base, file_layout(all), routines(all)),
+    // The code of a file in memory from `base` on, with its `.rodata` constants at `home`.
+    struct FileThere(own: Rights, base, home: Linear, all: Contents) {
+        answers: AnswersTo(own, base, home, file_layout(all), routines(all)),
         low: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → Low(after_bytes(base, file_layout(all).start(f))),
     }
 
     // A routine answers whatever the function returns, with that much stack.
     theorem answers_all(
-        own: Rights, base: Linear, all: Contents,
-        h: FileThere(own, base, all),
+        own: Rights, base, home: Linear, all: Contents,
+        h: FileThere(own, base, home, all),
         f: Routine,
         found: IsPart(routines(all), f),
         vs: Vals(f.params), r: Left(f.ways),
         goes: Returns(program_of(routines(all)))(f, vs, r),
     ):
-        Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => ServesAlone(own, file_layout(all), words, base, after_bytes(base, file_layout(all).start(f)), f, vs, r))
+        Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => ServesAlone(own, file_layout(all), words, home, after_bytes(base, file_layout(all).start(f)), f, vs, r))
     {
         let o := file_layout(all);
         let parts := routines(all);
-        let K := λ (words: ℕ) => ServesAlone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
+        let K := λ (words: ℕ) => ServesAlone(own, o, words, home, after_bytes(base, o.start(f)), f, vs, r);
         match bool_dec(calls_end(callees(parts), parts.len())(f)) {
             Inl(ends) =>
-                Elf::same_claim(λ (b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
+                Elf::same_claim(λ (b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, home, o, parts, h.answers, f, found, ends, vs, r, goes))),
             Inr(more) =>
                 Elf::same_claim(λ (b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), more.symm, Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof))))),
         }
@@ -208,11 +208,11 @@ namespace Elf {
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), all: Native::Contents, facts: Native::Facts,
         known: Native::seen_by_callers(Native::find(all, n.routine)) = Some(facts),
         h: Native::LinkedCode(A, f, n, Native::program_of(Native::routines(all))),
-        own: Rights, base: Linear,
-        there: Native::FileThere(own, base, all),
+        own: Rights, base, home: Linear,
+        there: Native::FileThere(own, base, home, all),
     ):
-        Starts(own, all.tables, base, Native::after_bytes(base, Native::file_layout(all).start(n.routine)), facts, A, f, n, [], Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine))
+        Starts(own, all.tables, home, Native::after_bytes(base, Native::file_layout(all).start(n.routine)), facts, A, f, n, [], Native::stack_below(Native::file_layout(all), Native::routines(all), n.routine))
     {
-        Starts::mk(Native::implements_each(n.how)(f, _, _, λ vs r goes => with_more(λ words => Native::serves_callers(own, all, n.routine, facts, known, words, _, _, vs, r), _, Native::answers_all(own, base, all, there, n.routine, ⟨_, h.found⟩, vs, r, goes)), Native::runs(n, Native::program_of(Native::routines(all)), h)), Native::fails_never(n.how)(_))
+        Starts::mk(Native::implements_each(n.how)(f, _, _, λ vs r goes => with_more(λ words => Native::serves_callers(own, all, n.routine, facts, known, words, _, _, vs, r), _, Native::answers_all(own, base, home, all, there, n.routine, ⟨_, h.found⟩, vs, r, goes)), Native::runs(n, Native::program_of(Native::routines(all)), h)), Native::fails_never(n.how)(_))
     }
 }

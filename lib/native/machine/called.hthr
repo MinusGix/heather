@@ -6,10 +6,12 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::tactic::bv_decide;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
+import x86::Insn::General::Arithmetic;
 import x86::State::Control;
 import x86::State::Regs;
 import x86::Std::BitVec;
@@ -18,6 +20,7 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
+import x86::Thread::Act::{ Need };
 import x86::Thread::Arith;
 import x86::Thread::Asm;
 import x86::Thread::Bytes;
@@ -60,26 +63,70 @@ namespace Native {
     struct Resized(v, w: View, sp: Linear) {
         regs: all_regs(w.gpr) = all_regs(v.gpr),
         sp: w.gpr.rsp = sp,
-        mem: w.mem = v.mem,
+        mem: (a: Linear) → w.mem(a) = v.mem(a),
         kept: w.kept = v.kept,
         vec: w.vec = v.vec,
         up: w.flags.df = v.flags.df,
     }
 
-    fn stack_ins(o: AluOp, n: ℕ) → Instr {
-        Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))
+    theorem word_same(
+        m, m': Bytewise,
+        h: (a: Linear) → m(a) = m'(a),
+        la: Linear,
+    ): m.word(64, 8, la) = m'.word(64, 8, la) {
+        Bytewise::same_word(m, m', 64, 8, la, λ a _ => h(a))
+    }
+
+    theorem resized_trans(
+        { v, x, w: View }, { sp1, sp2: Linear },
+        a: Resized(v, x, sp1),
+        b: Resized(x, w, sp2),
+    ): Resized(v, w, sp2) {
+        Resized::mk(b.regs.trans(a.regs), b.sp, λ la => b.mem(la).trans(a.mem(la)), b.kept.trans(a.kept), b.vec.trans(a.vec), b.up.trans(a.up))
     }
 
     theorem stack_added(own: Rights, v: View, n: ℕ, u: Undefined):
         Does(own, Act::run(u, stack_ins(AluOp::add, n)), v, λ _ w => Resized(v, w, v.gpr.rsp.add(BitVec::of_nat(8 * n))))
     {
-        ((), Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))
+        ((), Resized::mk(Refl(), Refl(), λ _ => Refl(), Refl(), Refl(), Refl()))
     }
 
     theorem stack_taken(own: Rights, v: View, n: ℕ, u: Undefined):
         Does(own, Act::run(u, stack_ins(AluOp::sub, n)), v, λ _ w => Resized(v, w, v.gpr.rsp.sub(BitVec::of_nat(8 * n))))
     {
-        ((), Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))
+        ((), Resized::mk(Refl(), Refl(), λ _ => Refl(), Refl(), Refl(), Refl()))
+    }
+
+    theorem probe_byte_word(m: Bytewise, la: Linear): m.word(8, 1, la) = m(la) {
+        BitVec::ext_bit_at(λ i h => word_bit(m, 8, 1, la, 0, i, h, le_of_leb(Refl()), h).trans(cong_fn(λ (x: Linear) => m(x).bit(i), Linear::plus_zero(la))))
+    }
+
+    theorem probe_or_zero(x: Byte): (x | bv(0, 8)).lane(8, 0) = x { by bv_decide }
+
+    theorem probe_mem(m: Bytewise, la, a: Linear):
+        m.write(1, la, AluOp::apply(m.word(8, 1, la), bv(0, 8), AluOp::or))(a) = m(a)
+    {
+        match h: blt(Bits::toNat(a - la), 1) {
+            false => Refl(),
+            true => {
+                have at_: a = la := one_away(la, a, h);
+                rw(at_, -nothing_away(la));
+                probe_or_zero(m.word(8, 1, la)).trans(probe_byte_word(m, la))
+            },
+        }
+    }
+
+    theorem probe_does(own: Rights, v: View, may: own.writes(v.gpr.rsp), u: Undefined):
+        Does(own, Act::run(u, probe_ins), v, λ _ w => Resized(v, w, v.gpr.rsp))
+    {
+        let la := v.gpr.rsp;
+        have reads: Need::Met(own, Need::reads(la, 1)) :=
+            Rights::reading(la, 1, λ a in_ => Inr({ rw(Range::only(la, a, in_)); may }));
+        have writes: Need::Met(own, Need::writes(la, 1)) :=
+            Rights::writing(la, 1, λ a in_ => { rw(Range::only(la, a, in_)); may });
+        let old := v.mem.word(8, 1, la);
+        let val := old | bv(0, 8);
+        ((reads, (writes, ())), Resized::mk(Refl(), Refl(), λ a => probe_mem(v.mem, la, a), Refl(), Refl(), changed_up(u.flags, AluOp::flags(old, bv(0, 8), val, AluOp::or), alu_up(old, bv(0, 8), val, AluOp::or))(v.flags)))
     }
 
     // The thread is back at the caller: the return address is off the stack.
@@ -110,22 +157,105 @@ namespace Native {
     // ## Room on the stack
 
     theorem resized_some(v: View, sp, to: Linear): ∃ w: View, Resized(v, w, sp) × (w.rip = to) {
-        ⟨v with { gpr = v.gpr with { rsp = sp }, rip = to }, (Resized::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()), Refl())⟩
+        ⟨v with { gpr = v.gpr with { rsp = sp }, rip = to }, (Resized::mk(Refl(), Refl(), λ _ => Refl(), Refl(), Refl(), Refl()), Refl())⟩
+    }
+
+    theorem sub_step(
+        own: Rights,
+        sound: Rights::Sound(own),
+        sp: Linear, v: View, la: Linear, k: ℕ,
+        top: sp + BitVec::of_nat(8 * k) = v.gpr.rsp,
+        at_: v.rip = la,
+        there: Lines(own, la, [line_of(stack_ins(AluOp::sub, k))]),
+    ): Eventually(own, λ w => Resized(v, w, sp) × (w.rip = past_line(la, line_of(stack_ins(AluOp::sub, k)).bytes)), v) {
+        Eventually::weaken(line_does(own, sound, λ w => Resized(v.at(past_line(v.rip, or_none(encoded(stack_ins(AluOp::sub, k))))), w, _), v, la, _, stack_ins(AluOp::sub, k), Refl(), at_, there, λ u => stack_taken(own, _, k, u)), λ w g => (Resized::mk(g.fst.regs, g.fst.sp.trans(Eq::trans(cong_fn(λ (a: Linear) => a.sub(BitVec::of_nat(8 * k)), top), BitVec::add_sub_cancel(sp, _))), g.fst.mem, g.fst.kept, g.fst.vec, g.fst.up), g.snd))
+    }
+
+    theorem sub_and_probe(
+        own: Rights,
+        sound: Rights::Sound(own),
+        target: Linear, v: View, la: Linear, k: ℕ,
+        may: own.writes(target),
+        top: target + BitVec::of_nat(8 * k) = v.gpr.rsp,
+        at_: v.rip = la,
+        there: Lines(own, la, [line_of(stack_ins(AluOp::sub, k)), line_of(probe_ins)]),
+    ):
+        Eventually(own, λ w => Resized(v, w, target) × (w.rip = past_lines(la, [line_of(stack_ins(AluOp::sub, k)), line_of(probe_ins)])), v)
+    {
+        let two := first_line(own, la, line_of(stack_ins(AluOp::sub, k)), [line_of(probe_ins)], there);
+        Eventually::then(sub_step(own, sound, target, v, la, k, top, at_, two.fst), λ x gx => {
+            have x_may: own.writes(x.gpr.rsp) := { rw(gx.fst.sp); may };
+            Eventually::weaken(line_does(own, sound, λ w => Resized(x.at(past_line(x.rip, or_none(encoded(probe_ins)))), w, x.gpr.rsp), x, _, _, probe_ins, Refl(), gx.snd, two.snd, λ u => probe_does(own, _, x_may, u)), λ w gw => (resized_trans(gx.fst, Resized::mk(gw.fst.regs, gw.fst.sp.trans(gx.fst.sp), gw.fst.mem, gw.fst.kept, gw.fst.vec, gw.fst.up)), gw.snd))
+        })
+    }
+
+    theorem page_step_eq(p, rem: ℕ): 8 * (p * page_slots + rem) + 8 * page_slots = 8 * (Succ(p) * page_slots + rem) {
+        have mul: Succ(p) * page_slots = page_slots + p * page_slots := Refl();
+        rw(mul);
+        by omega
+    }
+
+    theorem probe_steps(
+        own: Rights,
+        sound: Rights::Sound(own),
+        sp: Linear, n: ℕ,
+        writes: own.Writes(Range::mk(sp, 8 * n)),
+        pages, rem: ℕ,
+    ):
+        (v: View)
+            → (la: Linear)
+            → pages * page_slots + rem <= n
+            → sp + BitVec::of_nat(8 * (pages * page_slots + rem)) = v.gpr.rsp
+            → v.rip = la
+            → Lines(own, la, lines_of(stack_probes(pages, rem)))
+            → Eventually(own, λ w => Resized(v, w, sp) × (w.rip = past_lines(la, lines_of(stack_probes(pages, rem)))), v)
+    {
+        match pages {
+            0 => λ v la fits top at_ there => match rem generalizing (fits, top, there) {
+                0 =>
+                    Eventually::now(v, (Resized::mk(Refl(), Eq::trans(top, Linear::plus_zero(sp)), λ _ => Refl(), Refl(), Refl(), Refl()), at_)),
+                k + 1 =>
+                    sub_and_probe(own, sound, sp, v, la, Succ(k), writes(sp, Range::begins(sp, 8 * n, by omega)), top, at_, there),
+            },
+            p + 1 with (ih) => λ v la fits top at_ there => {
+                let rest_slots := p * page_slots + rem;
+                let mid := sp + BitVec::of_nat(8 * rest_slots);
+                let a := first_line(own, la, line_of(stack_ins(AluOp::sub, page_slots)), _, there);
+                let b := first_line(own, _, line_of(probe_ins), _, a.snd);
+                have step_lines: Lines(own, la, [line_of(stack_ins(AluOp::sub, page_slots)), line_of(probe_ins)]) :=
+                    ((a.fst.fst.fst, (b.fst.fst.fst, ())), (a.fst.snd.fst, (b.fst.snd.fst, ())));
+                have mid_top: mid + BitVec::of_nat(8 * page_slots) = v.gpr.rsp :=
+                    Linear::plus_plus(sp, 8 * rest_slots, 8 * page_slots).trans(cong_fn(λ (m: ℕ) => sp + BitVec::of_nat(m), page_step_eq(p, rem)).trans(top));
+                have mul: Succ(p) * page_slots = page_slots + p * page_slots := Refl();
+                have below: 8 * rest_slots < 8 * n := { rw(mul) in fits; by omega };
+                have mid_may: own.writes(mid) := writes(mid, Range::at(sp, 8 * n, 8 * rest_slots, below));
+                have rest_fits: rest_slots <= n := { rw(mul) in fits; by omega };
+                Eventually::then(sub_and_probe(own, sound, mid, v, la, page_slots, mid_may, mid_top, at_, step_lines), λ y gy => Eventually::weaken(ih(y, _, rest_fits, gy.fst.sp.symm, gy.snd, b.snd), λ w gw => (resized_trans(gy.fst, gw.fst), gw.snd)))
+            },
+        }
     }
 
     theorem make_room(
         own: Rights,
         sound: Rights::Sound(own),
         sp: Linear, v: View, la: Linear, n: ℕ,
+        writes: own.Writes(Range::mk(sp, 8 * n)),
         top: sp + BitVec::of_nat(8 * n) = v.gpr.rsp,
         at_: v.rip = la,
-        there: Lines(own, la, lines_of(stack_by(AluOp::sub, n))),
-    ): Eventually(own, λ w => Resized(v, w, sp) × (w.rip = past_lines(la, lines_of(stack_by(AluOp::sub, n)))), v) {
-        match n {
-            0 =>
-                Eventually::now(v, (Resized::mk(Refl(), Eq::trans(top, Linear::plus_zero(sp)), Refl(), Refl(), Refl(), Refl()), at_)),
-            n + 1 =>
-                Eventually::weaken(line_does(own, sound, λ w => Resized(v.at(past_line(v.rip, or_none(encoded(stack_ins(AluOp::sub, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::sub, Succ(n)), Refl(), at_, there, λ u => stack_taken(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, g.fst.sp.trans(Eq::trans(cong_fn(λ (a: Linear) => a.sub(BitVec::of_nat(8 * Succ(n))), top), BitVec::add_sub_cancel(sp, _))), g.fst.mem, g.fst.kept, g.fst.vec, g.fst.up), g.snd)),
+        there: Lines(own, la, lines_of(stack_alloc(n))),
+    ): Eventually(own, λ w => Resized(v, w, sp) × (w.rip = past_lines(la, lines_of(stack_alloc(n)))), v) {
+        rw(stack_alloc);
+        rw(stack_alloc) in there;
+        match Nat::le_bool(n, page_slots) generalizing (there) {
+            true => match n generalizing (top, there) {
+                0 =>
+                    Eventually::now(v, (Resized::mk(Refl(), Eq::trans(top, Linear::plus_zero(sp)), λ _ => Refl(), Refl(), Refl(), Refl()), at_)),
+                k + 1 => sub_step(own, sound, sp, v, la, Succ(k), top, at_, there),
+            },
+            false => {
+                have split: (n / page_slots) * page_slots + n % page_slots = n := div_mul_add_mod(n, page_slots);
+                probe_steps(own, sound, sp, n, writes, n / page_slots, n % page_slots)(v, la, at_most_same(_, _, split), cong_fn(λ (m: ℕ) => sp + BitVec::of_nat(8 * m), split).trans(top), at_, there)
+            },
         }
     }
 
@@ -140,7 +270,7 @@ namespace Native {
     {
         match n {
             0 =>
-                Eventually::now(v, (Resized::mk(Refl(), Linear::plus_zero(v.gpr.rsp), Refl(), Refl(), Refl(), Refl()), at_)),
+                Eventually::now(v, (Resized::mk(Refl(), Linear::plus_zero(v.gpr.rsp), λ _ => Refl(), Refl(), Refl(), Refl()), at_)),
             n + 1 =>
                 Eventually::weaken(line_does(own, sound, λ w => Resized(v.at(past_line(v.rip, or_none(encoded(stack_ins(AluOp::add, Succ(n)))))), w, _), v, la, _, stack_ins(AluOp::add, Succ(n)), Refl(), at_, there, λ u => stack_added(own, _, Succ(n), u)), λ w g => (Resized::mk(g.fst.regs, g.fst.sp, g.fst.mem, g.fst.kept, g.fst.vec, g.fst.up), g.snd)),
         }
@@ -277,8 +407,8 @@ namespace Native {
             have sp: y.gpr.rsp = slot_at(f, n) :=
                 r.fst.sp.trans(cong_fn(λ (a: Linear) => a.add(BitVec::of_nat(8 * n)), g.fst.sp));
             have there: y.mem.word(64, 8, slot_at(f, n)) = to :=
-                cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, n)), r.fst.mem).trans(g.fst.slots(n, own_).trans(tagged_slot(many, k, s, n).trans(back)));
-            Eventually::weaken(ret_runs(f, n, own_, to, low, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, q.sp.trans(cong_fn(λ (a: Linear) => a.add(BitVec::of_nat(8)), sp).trans(next_slot(f, n))), λ l below_ => cong_fn(λ (xs: List<Bits(64)>) => xs.get(l), q.regs.trans(r.fst.regs)).trans(g.fst.regs(l, below_)), λ j below_ => cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, j)), q.mem.trans(r.fst.mem)).trans(g.fst.slots(j, below_)), λ a out => cong_fn(λ (m: Bytewise) => m(a), q.mem.trans(r.fst.mem)).trans(g.fst.mem(a, out)), q.kept.trans(r.fst.kept.trans(g.fst.kept)), row_seen(g.fst.row, q.vec.trans(r.fst.vec)), λ was => q.up.trans(r.fst.up.trans(g.fst.up(was)))))
+                word_same(y.mem, x.mem, r.fst.mem, slot_at(f, n)).trans(g.fst.slots(n, own_).trans(tagged_slot(many, k, s, n).trans(back)));
+            Eventually::weaken(ret_runs(f, n, own_, to, low, y, _, r.snd, b.snd, sp, there), λ z q => Home::mk(q.rip, q.sp.trans(cong_fn(λ (a: Linear) => a.add(BitVec::of_nat(8)), sp).trans(next_slot(f, n))), λ l below_ => cong_fn(λ (xs: List<Bits(64)>) => xs.get(l), q.regs.trans(r.fst.regs)).trans(g.fst.regs(l, below_)), λ j below_ => cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, j)), q.mem).trans(word_same(y.mem, x.mem, r.fst.mem, slot_at(f, j))).trans(g.fst.slots(j, below_)), λ a out => cong_fn(λ (m: Bytewise) => m(a), q.mem).trans(r.fst.mem(a)).trans(g.fst.mem(a, out)), q.kept.trans(r.fst.kept.trans(g.fst.kept)), row_seen(g.fst.row, q.vec.trans(r.fst.vec)), λ was => q.up.trans(r.fst.up.trans(g.fst.up(was)))))
         }))
     }
 
@@ -358,6 +488,10 @@ namespace Native {
         up: StillUp(f, v),
     }
 
+    theorem frame_writes({ own: Rights }, f: Frame(own), n: ℕ, own_: n < f.slots): own.Writes(Range::mk(f.sp, 8 * n)) {
+        λ a in_ => f.writes(a, Range::part(f.low, 8 * (f.under + f.slots), 8 * f.under, 8 * n, by omega)(a, eq_subst_r(λ (x: Linear) => Range::mk(x, 8 * n).Has(a), f.starts, in_)))
+    }
+
     theorem whole_runs(
         { own: Rights }, f: Frame(own), n: ℕ,
         own_: n < f.slots,
@@ -373,7 +507,7 @@ namespace Native {
     ):
         ComesTo(own, frame_shown(f), Stopped, λ t w => ∃ l: ℕ, Q(l)(t) × Home(own, f, n, tagged(many, l, t), to, w), s, v)
     {
-        let start := lines_of(stack_by(AluOp::sub, n));
+        let start := lines_of(stack_alloc(n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);
         let rows := ordered(flow);
@@ -394,9 +528,9 @@ namespace Native {
             order_right(own, f.sound, base, z, flow, good_order(flow), starts(rs)(end), size, lows, first_start(rs, end), b.fst);
         have low_there: LowLabels(λ l => [after_bytes(base, starts(rs)(end, l))]) :=
             λ l a in_ => low_at(_, _, only_one(a, _, in_), lows(l));
-        Arrives::runs(s, v, resized_some(v, f.sp, _), make_room(own, f.sound, f.sp, v, base, n, h.sp, h.at_, a.fst), λ x g => {
+        Arrives::runs(s, v, resized_some(v, f.sp, _), make_room(own, f.sound, f.sp, v, base, n, frame_writes(f, n, own_), h.sp, h.at_, a.fst), λ x g => {
             have now: Holds(own, f, s, x) :=
-                Holds::mk(λ l below_ => cong_fn(λ (xs: List<Bits(64)>) => xs.get(l), g.fst.regs).trans(h.regs(l, below_)), g.fst.sp, λ j below_ => cong_fn(λ (m: Bytewise) => m.word(64, 8, slot_at(f, j)), g.fst.mem).trans(h.slots(j, below_)), λ a _ => cong_fn(λ (m: Bytewise) => m(a), g.fst.mem.trans(h.mem)), g.fst.kept.trans(h.kept), row_seen(h.row, g.fst.vec), λ was => g.fst.up.trans(h.up(was)));
+                Holds::mk(λ l below_ => cong_fn(λ (xs: List<Bits(64)>) => xs.get(l), g.fst.regs).trans(h.regs(l, below_)), g.fst.sp, λ j below_ => word_same(x.mem, v.mem, g.fst.mem, slot_at(f, j)).trans(h.slots(j, below_)), λ a _ => g.fst.mem(a).trans(cong_fn(λ (m: Bytewise) => m(a), h.mem)), g.fst.kept.trans(h.kept), row_seen(h.row, g.fst.vec), λ was => g.fst.up.trans(h.up(was)));
             Arrives::then(s, x, laid_runs(own, f.sound, written(f, conv, K, base, at_, program), flow)(Q, s, e, after_bytes(base, size), λ l => [after_bytes(base, starts(rs)(end, l))], x, laid, low_there, now, g.snd.trans(past_size(base, start))), λ t y g => match g {
                 ⟨l, r⟩ => {
                     let k := good(l, t, r.fst);

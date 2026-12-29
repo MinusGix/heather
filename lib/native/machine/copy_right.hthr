@@ -243,13 +243,13 @@ namespace Native {
     theorem copy_serves(
         own: Rights,
         offers: Target::usual.Offered(own.features),
-        start: ℕ, all: List<BitVec(8)>, asks: Bool, words: ℕ, base: Linear,
+        start: ℕ, all: List<BitVec(8)>, asks: Bool, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), Given::copy.bytes()),
         vs: Vals(Given::copy.params()),
     ):
-        Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::copy.routine(), vs, Inl((std::data::list::copied::copied(vs.fst, vs.snd.fst), ())))
+        Serves(own, alone_layout(Given::copy, start, all, asks), words, home, after_bytes(base, start), Given::copy.routine(), vs, Inl((std::data::list::copied::copied(vs.fst, vs.snd.fst), ())))
     {
-        λ f may_ slots enough A home to regs o x arr given clear => {
+        λ f may_ slots enough A has to regs o x arr given clear => {
             let la := after_bytes(base, start);
             let n := CopyOver::count(x);
             let g := copied_regs(x);

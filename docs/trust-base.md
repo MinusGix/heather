@@ -45,9 +45,9 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
+| Size, without tests and command-line tools | 2,667 lines of Rust | 6,451 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | [one](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [two](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -224,8 +224,8 @@ what you trust, and every one belongs in this table.
 | Stopping `(4034 + x) / 256` with an unknown `x` after one step | going down 4034 steps, each of which waits for the next | the kernel checks that a step gives no answer before it has the last one; comparing takes the same single steps; tests with unknown `x` | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
-| Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |
-| Comparing fields of an eta structure directly (`as_made` in [`calls.rs`](../crates/k1-arena/src/calls.rs), used in `same_struct` in [`judge.rs`](../crates/k1-arena/src/judge.rs)) | applying each structure projection and reducing `proj (ctor args...)` | `as_made` only unfolds definitions until the structure's constructor is at the head and extracts argument `params + j`, falling back to projections otherwise; code review and tests | in use |
+| Comparing the arguments of two calls before unfolding them, including stepping structure projections (`unlike` / `project` in [`calls.rs`](../crates/k1-arena/src/calls.rs)) | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function, and stepping a saturated `StructProj` on a constructor extracts the field without unfolding it; a "no" decides nothing; tests where each argument, field or universe differs | in use |
+| Comparing fields of an eta structure directly (`as_made` in [`calls.rs`](../crates/k1-arena/src/calls.rs), used in `same_struct` in [`judge.rs`](../crates/k1-arena/src/judge.rs)) | applying each structure projection and reducing `proj (ctor args...)` | `as_made` only unfolds definitions and steps structure projections until the structure's constructor is at the head and extracts argument `params + j`, falling back to projections otherwise; code review and tests | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
 | Remembering the inferred type of an open term across contexts ([`judge.rs`](../crates/k1-arena/src/judge.rs)) | re-inferring the term under each binder it doesn't mention | keyed by `(node, env_from(n.innermost()))` using `Node::free`, which fixes every free variable the term mentions; cross-checked on the library by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Remembering an open call across contexts ([`value.rs`](../crates/k1-arena/src/value.rs)) | building and evaluating the call again under each binder it doesn't mention | keyed by `(node, outside(env, n.innermost()))`, dropping only inner entries the call cannot mention; cross-checked by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
@@ -240,7 +240,7 @@ what you trust, and every one belongs in this table.
    accept a
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
-5. The small kernel doesn't get it.
+5. The small kernel doesn't get arithmetic, word, or caching shortcuts (it keeps only the two syntactic/congruence checks below).
 
 ### The shortcut in the small kernel
 
@@ -254,6 +254,15 @@ terms for the same, the kernel would accept a false proof, so you do trust it. A
 "no" decides nothing. The hashes in it are there for speed: two numbers with the same
 hash can be found in a few seconds, so equal hashes never decide either. The tests in
 `crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
+
+Alongside `same`, `same_calls` in `crates/k1/src/check.rs` applies congruence before opening
+structures or unfolding head definitions: after cheap β, `StructProj`/`Rec` ι, and single-step δ
+reductions, if both sides meet at the same constant with equal universe levels and equal arguments
+(checked at the constant's exact telescope domains), it answers yes without unfolding the call
+body. Like `same`, a "no" or trial-fuel exhaustion decides nothing and falls back to ordinary
+reduction; it uses no caches or hashes, mirrors the formally verified strategy in
+[`lean/k1/K1/Checker.lean`](../lean/k1/K1/Checker.lean), and is covered by negative tests in
+`crates/k1/src/tests.rs` and `scripts/kernel-mutants`.
 
 **After a change to a kernel,** two scripts test it beyond the ordinary tests. `scripts/kernel-damage --base COMMIT`
 damages the library in many places and compares what the small kernel says with and without the change, or with `--fast` the
@@ -332,12 +341,12 @@ function returns, or the program stops because something that is tested at the e
 processor and the system, and on these:
 
 - **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
-  [`Elf::read`](../lib/native/object/format.hthr). They put the code section in memory unchanged, in the lower half of the
-  addresses, where the program may run it and read it (for its tables of constants), and a symbol's address is where its section starts plus the symbol's value.
+  [`Elf::read`](../lib/native/object/format.hthr). They put each loaded section (`.text` RX, `.rodata` R, `.data`/`.bss` RW) in memory at its required alignment in the lower half of the
+  addresses, pairwise disjoint, apply every `SHT_RELA` relocation (`R_X86_64_PC32` from `.text` into `.rodata`, plus `R_X86_64_{64,PLT32}` in the format spec) leaving non-relocated bytes unchanged (`Patched`), and place each symbol at its section base plus its value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
-  write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
+  write is proved (`can_be_linked`, `can_be_linked_extended`). That your linker meets them is not. Four of them were tried.
 - **The processor has `cmov` and `sse2`** ([`target.hthr`](../lib/native/machine/target.hthr)), which every 64-bit x86-64 processor has (x86-64-v1 baseline). The model names those features explicitly, so the theorem asks for them (`Loaded`). Standalone programs (`heather build` and `heather run`) also require `syscall` in long mode ([`Start.hthr`](../lib/x86/Thread/Start.hthr)).
-- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
+- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves; routine prologues with frames > 4096 bytes probe every 4 KiB page via `or byte ptr [rsp], 0`), and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
 - **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
@@ -353,16 +362,16 @@ plain C. It is there to check these assumptions.
 `heather run` writes a program that calls the function and starts it, without a linker. The theorem (`Elf::Runs` in [`lib/native/executable`](../lib/native/executable/runs.hthr)) says: when Linux has started this
 file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
 
-- **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
-  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
-- **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
+- **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr) (and [`Elf::read_pie_program`](../lib/native/executable/format.hthr) for `--pie` static PIE executables). Linux puts each segment in memory at its address (shifted by any page-aligned load bias `bias` for `--pie` `ET_DYN` executables)
+  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`, and [`Started::begins_pie`](../lib/x86/Thread/Programs/Started.hthr) for high ASLR biases).
+- **There is enough stack.** The theorem names the number of words, except for functions that call themselves. With `heather build --stack segment`, the binary allocates its stack in a dedicated `PF_R | PF_W` BSS `PT_LOAD` segment with an unmapped guard gap below and switches `rsp` after capturing `argv`, so the theorem asks for `room = 0` bytes of kernel stack below initial `rsp` (`0 <= stack.below` holds for any `RLIMIT_STACK`).
 - **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest ([ELF object files and executables](native/elf-design.md) describes unifying `heather run` onto `Standalone` to move this I/O into proved Heather and reduce loader assumptions).
 
-**A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
-in the same order for each of the output and the errors, and then for its end with the status that `main` returns. It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say
+**A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` / `Standalone::MadePie` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
+in the same order for each of the output and the errors, and then for its end with the status that `main` returns (for `--pie`, quantified over every valid page-aligned ASLR load bias `bias`). It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say
 is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
 
-**A program with a vector** has `main` as if there were memory without end, and a computer has not. So its theorem (`MadeSo` in [`promised.hthr`](../lib/native/promised.hthr)) says that the program does something that keeps a promise: what `main` says. Or Linux refused to give more memory, and then all that it wrote is a beginning of that,
+**A program with a vector** has `main` as if there were memory without end, and a computer has not. So its theorem (`MadeSo` / `MadePieSo` in [`promised.hthr`](../lib/native/promised.hthr)) says that the program does something that keeps a promise: what `main` says. Or Linux refused to give more memory, and then all that it wrote is a beginning of that,
 then `out of memory`, and the status 71 ([the promise in full](native/program-memory.md#a-program-that-says-nothing-about-memory)). One thing more is assumed for it than for the others: that Linux gives memory as documented (`mmap`, below).
 
 ### Proofs about machine code in `lib/x86/Thread`
@@ -376,7 +385,7 @@ assumptions. They use no axioms. They rest on:
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
 - **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
-  place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says, a stack disjoint from the image segments in the lower half of canonical addresses (`<= 2^47`, with **no** assumption on where the stack sits), and its arguments (`argc >= 0`, including empty `argv` via `execve(path, {NULL}, envp)`)
+  place (`Shows`). For every whole or `heather run` program, Linux gives it what the file says (shifted by any valid page-aligned ASLR load bias for `--pie`), a stack disjoint from the image segments in the lower half of canonical addresses (`<= 2^47`, with **no** assumption on where the stack sits, and `room = 0` bytes required below initial `rsp` under `--stack segment`), and its arguments (`argc >= 0`, including empty `argv` via `execve(path, {NULL}, envp)`)
   ([a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
   It does **not** assume that file descriptors `0`, `1` and `2` are open at `execve`: `Process::open_at_start: InitialFds`
   allows any subset of `{0, 1, 2}` to be open (`Process::numbers` assumes only `open(2)` fresh-descriptor allocation and that
@@ -419,7 +428,7 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
    changes what a line of yours means.
 4. Compiled programs rely on the x86/Linux model assumptions above (`Shows`, `Linux::Begins`,
    `Undisturbed`, `Heeds`), and functions on `Nat` are refused rather than compiled.
-5. The tests run the small kernel on `std`, `k1`, the general ELF64 parser and format/writer specs, and the C99/System V AMD64 ABI layout/classification model, but not on full `native`, `x86`, and
+5. The tests run the small kernel on `std`, `k1`, the general ELF64 parser/table codecs, `Linkable`/`Startable`/`PieStartable` refinement bridges, object/executable/static-PIE format & writer specs, and the C99/System V AMD64 ABI layout/classification model, but not on full `native`, `x86`, and
    `std/cost/native`, and it leaves some proofs about words unfinished.
 6. The two kernels share their universe-level code.
 7. Cached checks (`--cache`, `.k1s`/`.k1t`) and compiled build artifacts (`.k1b`) trust what is in

@@ -49,6 +49,6 @@ test theorem matrix_2x2_det:
     Refl()
 }
 
-test theorem float_e2m1_neg_zero: -Round::exact(e2m1, NearestEven, dzero, true) = FFin(fzero(e2m1, false)) {
+test theorem float_e2m1_neg_zero: -Round::exact(e2m1, NearestEven, 0, true) = FFin(Finite::zero(e2m1, false)) {
     Refl()
 }

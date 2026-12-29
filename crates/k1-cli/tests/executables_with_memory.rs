@@ -356,3 +356,199 @@ fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
     // exits cleanly with status 126 rather than running `main` with unreserved fd 0.
     assert_eq!(run("exec 0<&-; ulimit -n 0; exec ./show"), (Some(126), String::new(), String::new()));
 }
+
+/// `--stack segment` works with `RoomVec` (`Growing` `mmap` heap): the dedicated BSS stack at
+/// `0x0e00000000` sits cleanly below `later_start` (`0x10_0000_0000`), `Executable.room = 0`, and
+/// `mmap` heap growth works cleanly under a small `ulimit -s`.
+#[test]
+fn segment_stack_works_with_growing_heap() {
+    let at = Place::new("segment-growing");
+    at.write("grow.hthr", &format!("{WITH_VECTOR}{}", r#"fn squares(n: u64) → RoomVec<u64> {
+    let mut all := RoomVec::new<u64>();
+    for i in n { all.push(i * i); }
+    all
+}
+
+fn sum_of(all: RoomVec<u64>) → u64 {
+    let mut total: u64 := 0;
+    for i in all.len { total := total + all[i]; }
+    total
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut count: u64 := 0;
+    for a in args { count := count + BitVec::of_nat(a.len()); }
+    let all := squares(count);
+    write_number(&mut out, sum_of(all))?;
+    out.write(b"\n")
+}
+"#));
+    at.beside(&["build", "grow.hthr", "--stack", "segment", "--out", "grow_seg", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("Native::StackMode::segment"), "{proof}");
+    assert!(proof.contains("theorem made: whole.MadeSo(promise, file)"), "{proof}");
+
+    // Verify `Executable.room = 0` directly in the kernel.
+    at.write("check_room.hthr", "import proof;\n\ntheorem zero_room: Proof::whole.file().room = 0 { Refl() }\n");
+    at.beside(&["check", "check_room.hthr"]);
+
+    // Verify `readelf -lW` shows the zero-file-byte BSS stack at `0x0e00000000` disjoint from `later_start` (`0x10_0000_0000`).
+    let readelf = Command::new("readelf").args(["-lW"]).arg(at.0.join("grow_seg")).output().unwrap();
+    assert!(readelf.status.success(), "readelf failed: {}", String::from_utf8_lossy(&readelf.stderr));
+    let listing = String::from_utf8(readelf.stdout).unwrap();
+    let stack_line = listing.lines().find(|l| l.contains("LOAD") && l.contains("0x0000000e00000000")).expect("readelf missing 0x0e00000000 LOAD");
+    assert!(stack_line.contains("0x000000") && stack_line.contains(" RW ") && !stack_line.contains("RWE"), "{stack_line}");
+
+    let elf = fs::read(at.0.join("grow_seg")).unwrap();
+    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    let (phoff, phentsize, phnum) = (usize::try_from(u64_at(32)).unwrap(), usize::from(u16_at(54)), usize::from(u16_at(56)));
+    let stack_memsz = (0..phnum)
+        .filter_map(|i| {
+            let b = phoff + i * phentsize;
+            (u32_at(b) == 1 && u64_at(b + 16) == 0x0e_0000_0000).then(|| {
+                assert_eq!((u32_at(b + 4), u64_at(b + 8), u64_at(b + 32)), (6, 0, 0));
+                u64_at(b + 40)
+            })
+        })
+        .next()
+        .expect("missing BSS stack PT_LOAD");
+    assert!(stack_memsz >= 4096 && stack_memsz % 4096 == 0, "bad stack memsz: {stack_memsz:#x}");
+    assert!(0x0e_0000_0000 + stack_memsz < 0x10_0000_0000, "stack segment must stay below later_start = 0x10_0000_0000");
+
+    // Exercise both small and large inputs (forcing `Growing` `mmap` heap expansion across multiple pages),
+    // both normally and under `ulimit -s 64`.
+    let sum_sq = |n: u64| -> u64 { (0..n).map(|i| i * i).sum() };
+    let big = "a".repeat(20_000);
+    for (args, n) in [(&["hello", "world"][..], 10u64), (&[big.as_str()][..], 20_000u64)] {
+        let expected = format!("{}\n", sum_sq(n));
+        let out = Command::new(at.0.join("grow_seg")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap()), (Some(0), expected.clone(), String::new()));
+        let limited = Command::new("env")
+            .current_dir(&at.0)
+            .args(["-i", "sh", "-c", &format!("ulimit -s 64 && exec ./grow_seg {}", args.join(" "))])
+            .output()
+            .unwrap();
+        assert_eq!((limited.status.code(), String::from_utf8(limited.stdout).unwrap(), String::from_utf8(limited.stderr).unwrap()), (Some(0), expected, String::new()));
+    }
+
+    // Also confirm the output-only `whole.keeps_less(keeps_on_linux(...))` proof path builds and checks with `--stack segment`.
+    at.write("only_out.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(out: &mut Output) {
+    let mut all := RoomVec::new<u64>();
+    for i in (8: u64) { all.push(i + 1); }
+    let _ := write_number(&mut out, all[7]);
+}
+"#));
+    at.beside(&["build", "only_out.hthr", "--stack", "segment", "--out", "only_out", "--proof", "only_out_proof.hthr"]);
+    at.beside(&["check", "only_out_proof.hthr"]);
+    assert!(at.read("only_out_proof.hthr").contains("Native::StackMode::segment"));
+    let out = Command::new(at.0.join("only_out")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"8"[..], &b""[..]));
+}
+
+/// `--pie` works with `RoomVec` (`Growing` `mmap` heap), both with the default system stack and
+/// composed with `--stack segment`, producing proved `MadePieSo` certificates and executing heap
+/// growth cleanly under `ulimit -s 64`.
+#[test]
+fn static_pie_works_with_growing_heap_and_segment_stack() {
+    let at = Place::new("pie-growing");
+    at.write("grow.hthr", &format!("{WITH_VECTOR}{}", r#"fn squares(n: u64) → RoomVec<u64> {
+    let mut all := RoomVec::new<u64>();
+    for i in n { all.push(i * i); }
+    all
+}
+
+fn sum_of(all: RoomVec<u64>) → u64 {
+    let mut total: u64 := 0;
+    for i in all.len { total := total + all[i]; }
+    total
+}
+
+fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+    let mut count: u64 := 0;
+    for a in args { count := count + BitVec::of_nat(a.len()); }
+    let all := squares(count);
+    write_number(&mut out, sum_of(all))?;
+    out.write(b"\n")
+}
+"#));
+
+    // 1. `--pie` (system stack) + `MadePieSo` proof.
+    at.beside(&["build", "grow.hthr", "--pie", "--out", "grow_pie", "--proof", "proof_pie.hthr"]);
+    at.beside(&["check", "proof_pie.hthr"]);
+    let proof_pie = at.read("proof_pie.hthr");
+    assert!(proof_pie.contains("theorem passes: whole.pie_passes(file) = true"), "{proof_pie}");
+    assert!(proof_pie.contains("theorem made: whole.MadePieSo(promise, file)"), "{proof_pie}");
+
+    // 2. `--pie --stack segment` + `MadePieSo` proof + `pie_file().room = 0`.
+    at.beside(&["build", "grow.hthr", "--pie", "--stack", "segment", "--out", "grow_pie_seg", "--proof", "proof_pie_seg.hthr"]);
+    at.beside(&["check", "proof_pie_seg.hthr"]);
+    let proof_seg = at.read("proof_pie_seg.hthr");
+    assert!(proof_seg.contains("Native::StackMode::segment"), "{proof_seg}");
+    assert!(proof_seg.contains("theorem made: whole.MadePieSo(promise, file)"), "{proof_seg}");
+    at.write("check_pie_seg_room.hthr", "import proof_pie_seg;\n\ntheorem zero_room: Proof::whole.pie_file().room = 0 { Refl() }\n");
+    at.beside(&["check", "check_pie_seg_room.hthr"]);
+
+    // Verify `readelf -h -lW -dW` on both binaries.
+    for (bin, expect_seg_stack) in [("grow_pie", false), ("grow_pie_seg", true)] {
+        let p = at.0.join(bin);
+        let h = String::from_utf8(Command::new("readelf").args(["-h"]).arg(&p).output().unwrap().stdout).unwrap();
+        assert!(h.contains("Type:") && h.contains("DYN") && h.contains("0x1000"), "{bin}:\n{h}");
+        let d = String::from_utf8(Command::new("readelf").args(["-dW"]).arg(&p).output().unwrap().stdout).unwrap();
+        assert!(d.contains("FLAGS_1") && d.contains("PIE") && d.contains("(NULL)"), "{bin}:\n{d}");
+        let l = String::from_utf8(Command::new("readelf").args(["-lW"]).arg(&p).output().unwrap().stdout).unwrap();
+        assert!(l.lines().any(|line| line.contains("LOAD") && line.contains("0x001000 0x0000000000001000") && line.contains(" R E ")), "{bin}:\n{l}");
+        assert!(!l.contains("INTERP"), "{bin}:\n{l}");
+        let has_stack_seg = l.lines().any(|line| {
+            line.contains("LOAD")
+                && line.contains("0x0000000010000000")
+                && line.contains("0x000000")
+                && line.contains(" RW ")
+                && !line.contains("RWE")
+        });
+        assert_eq!(has_stack_seg, expect_seg_stack, "{bin}:\n{l}");
+    }
+
+    // Run both on small and large inputs (forcing multi-page `mmap` heap growth), and run
+    // `grow_pie_seg` under `ulimit -s 64`.
+    let sum_sq = |n: u64| -> u64 { (0..n).map(|i| i * i).sum() };
+    let big = "a".repeat(20_000);
+    for (args, n) in [(&["hello", "world"][..], 10u64), (&[big.as_str()][..], 20_000u64)] {
+        let expected = format!("{}\n", sum_sq(n));
+        for bin in ["grow_pie", "grow_pie_seg"] {
+            let out = Command::new(at.0.join(bin)).args(args).output().unwrap();
+            assert_eq!(
+                (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap()),
+                (Some(0), expected.clone(), String::new()),
+                "{bin} n={n}",
+            );
+        }
+        let limited = Command::new("env")
+            .current_dir(&at.0)
+            .args(["-i", "sh", "-c", &format!("ulimit -s 64 && exec ./grow_pie_seg {}", args.join(" "))])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (limited.status.code(), String::from_utf8(limited.stdout).unwrap(), String::from_utf8(limited.stderr).unwrap()),
+            (Some(0), expected, String::new()),
+            "grow_pie_seg ulimit -s 64 n={n}",
+        );
+    }
+
+    // Also confirm the output-only `AllOrOutOfMemory` / `keeps_less` path with `--pie --stack segment`.
+    at.write("only_out.hthr", &format!("{WITH_VECTOR}{}", r#"fn main(out: &mut Output) {
+    let mut all := RoomVec::new<u64>();
+    for i in (8: u64) { all.push(i + 1); }
+    let _ := write_number(&mut out, all[7]);
+}
+"#));
+    at.beside(&["build", "only_out.hthr", "--pie", "--stack", "segment", "--out", "only_out_pie", "--proof", "only_out_pie_proof.hthr"]);
+    at.beside(&["check", "only_out_pie_proof.hthr"]);
+    assert!(at.read("only_out_pie_proof.hthr").contains("theorem made: whole.MadePieSo(promise, file)"));
+    let out = Command::new(at.0.join("only_out_pie")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"8"[..], &b""[..]));
+}
+
+

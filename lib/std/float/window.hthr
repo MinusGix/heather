@@ -13,7 +13,7 @@ fn Window::up(
     g: Finite(fwindow(F, j, c)),
     ok: Bool::IsTrue(canonical(F, g.mag, g.bexp + j)),
 ) → Finite(F) {
-    Finite::mk(g.neg, g.mag, g.bexp + j, ok)
+    Finite::mk(g.sign, g.mag, g.bexp + j, ok)
 }
 
 fn Window::down(
@@ -22,7 +22,7 @@ fn Window::down(
     g: Finite(F),
     ok: Bool::IsTrue(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j))),
 ) → Finite(fwindow(F, j, c)) {
-    Finite::mk(g.neg, g.mag, sub(g.bexp, j), ok)
+    Finite::mk(g.sign, g.mag, sub(g.bexp, j), ok)
 }
 
 fn Window::lo(F: Format, j, c: ℕ) → Finite(fwindow(F, j, c)) { min_normal(fwindow(F, j, c)) }
@@ -65,9 +65,9 @@ theorem window_q(F: Format, j, c, b: ℕ): qmin(fwindow(F, j, c)) + OfNat(b) = q
     by ring(window_qmin(F, j, c))
 }
 
-theorem Window::same(m, e, k: Int, h: e = k): drat(Dyadic::mk(m, e)) ≈ drat(Dyadic::mk(m, k)) {
+theorem Window::same(m, e, k: Int, h: e = k): Dyadic::mk(m, e).to_rat() ≈ Dyadic::mk(m, k).to_rat() {
     rw(-h);
-    Rat::field.refl(drat(Dyadic::mk(m, e)))
+    Rat::field.refl(Dyadic::mk(m, e).to_rat())
 }
 
 theorem Window::up_val(
@@ -108,11 +108,11 @@ theorem units_lt_lead(F: Format, m, b, k: ℕ, fits: 1 + m <= ftop(F), p: b < k)
     lt_of_lt_of_le(lt_cast(pow(2, b) * m, m * pow(2, b), pow(2, b) * ftop(F), fhalf(F) * pow(2, 1 + b), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
-theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, dscale(n, j)) {
+theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, Dyadic::scale(n, j)) {
     let q := qmin(F) - OfNat(1);
     let w := qmin(fwindow(F, j, c)) - OfNat(1);
     have eq: q + OfNat(j) = w := by ring(window_qmin(F, j, c));
-    Rat::field.symm(dalign_at(n, q, j, w, eq))
+    Rat::field.symm(Dyadic::align_at(n, q, j, w, eq))
 }
 
 fn Window::threshold(F: Format, b: ℕ) → ℕ { (1 + (max_mag(F) + max_mag(F))) * pow(2, b) }

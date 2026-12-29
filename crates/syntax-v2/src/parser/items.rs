@@ -43,6 +43,15 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 return self.error("`inductive` or `struct` after `prop`");
             }
         }
+        let opaque = !register && !export && !instance && !prop
+            && modifier.is_none_or(|m| self.ast[m.kind] == "priv")
+            && self.kind() == Ident && self.word() == "opaque";
+        if opaque {
+            self.bump();
+            if self.kind() != Fn {
+                return self.error("`fn` after `opaque`");
+            }
+        }
         let id = DeclId(self.ast.decls.len() as u32);
         if let Some(m) = modifier {
             let valid = match self.ast[m.kind] {
@@ -58,6 +67,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.ast.syntax.push(Surface::Modifier(id, m));
         }
         if prop { self.ast.syntax.push(Surface::Prop(id)); }
+        if opaque { self.ast.syntax.push(Surface::OpaqueFn(id)); }
         let item = match self.kind() {
             Import | Ident if imports && (export || (!public && self.kind() == Import)) => {
                 self.import(id)?
@@ -319,7 +329,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let mut fields = Vec::new();
         while !self.eat(RBrace) {
             let start = self.start();
+            let prop = sep == Colon && self.kind() == Ident && self.word() == "prop"
+                && self.ast.tokens.get(self.pos.0 as usize + 1)
+                    .is_some_and(|t| matches!(t.kind, Ident | Var | Const | Implicit | By) && &self.source[t.span] != "as");
+            if prop { self.bump(); }
             let name = if matches!(self.kind(), Var | Const | Implicit | By) { self.symbol() } else { self.name()? };
+            if prop { self.ast.syntax.push(Surface::PropField(name)); }
             if sep == Colon && self.keyword("as") {
                 let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
                 self.ast.syntax.push(Surface::Alias(name, op));

@@ -1,10 +1,9 @@
 # std::cost: examples that count in unary, and what rests on the equations of merge_sort and of the loop of lower_bound (issues/small-kernel-repeats-shared-terms.md)
 std::cost::lower_bound::lower_bound::loop
+std::cost::lower_bound::lower_bound::loop#proof/0
 std::cost::lower_bound::lower_bound::loop_eq
 std::cost::lower_bound::lower_bound_finds
 std::cost::lower_bound::lower_bound_rounds
-std::cost::merge_sort::merge_sort#agrees
-std::cost::merge_sort::merge_sort_eq
 std::cost::methods::lower_bound_is_halves
 # std::cost::processor: examples that count cycles in unary, up to some thousand (issues/small-kernel-repeats-shared-terms.md)
 std::cost::processor::Processor::fnv1a_has_room

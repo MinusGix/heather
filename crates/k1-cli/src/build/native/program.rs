@@ -175,6 +175,33 @@ impl Shape {
 
 fn nested(all: Vec<String>, open: &str, close: &str, none: &str) -> String { all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into()) }
 
+/// Where the program's call stack lives at runtime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StackMode {
+    /// Use the kernel-provided stack from `execve` (default).
+    #[default]
+    System,
+    /// Place the call stack in a dedicated `PF_R | PF_W` BSS `PT_LOAD` segment.
+    Segment,
+}
+
+impl StackMode {
+    /// As `Native::StackMode` in Heather.
+    pub(super) fn written(self) -> &'static str {
+        match self {
+            Self::System => "Native::StackMode::system",
+            Self::Segment => "Native::StackMode::segment",
+        }
+    }
+}
+
+/// Build options specific to standalone executables (`--stack`, `--pie`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Options {
+    pub stack: StackMode,
+    pub pie: bool,
+}
+
 /// The file, and the proof about it.
 pub(crate) struct Program { pub file: Vec<u8>, pub proof: String }
 
@@ -192,18 +219,18 @@ pub(crate) fn there(source: &str) -> bool {
 }
 
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
-pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
+pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool, options: Options) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
-    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
-        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
+    let [file, proof] = once(workspace, exports, &format!("program {keep_proof} {:?} {}", options.stack, options.pie), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
+        |questions| anew(workspace, main, questions, blocks, options).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }
 
-fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool) -> Result<Program, String> {
+fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool, options: Options) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     let probe = |questions: &Questions| -> Option<String> {
         let module = &questions.modules[0];
@@ -216,12 +243,12 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
     };
     routines::choosing(workspace, questions, probe, |questions, client| {
         let refuse = |why: &str| refusal(main, why);
-        let mut code = Code::default();
+        let mut code = Code { inline_tables: true, ..Code::default() };
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
         // A `main` that calls itself has native code of its own already.
         let known = natives(&function, &code);
         if *questions.natives.borrow() != known { questions.begin(client, known)?; }
-        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
+        if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code, options)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
@@ -240,9 +267,11 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
             room: {},
             lent: [{}],
             status: {},
+            stack: {},
         }}
-    }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
-        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
+    }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, options.stack.written(), rules = questions.rules);
+        let outcome = if options.pie { "whole.pie_outcome()" } else { "whole.outcome()" };
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ {outcome} }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -250,7 +279,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
             [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
             _ => return Err(refuse("the compiler gave no answer")),
         };
-        let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file);
+        let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file, options.pie);
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Program { file, proof: questions.alone(proof) })
     })
@@ -418,8 +447,13 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
 }
 
 /// The module that says what the file is.
-fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8], pie: bool) -> String {
     let (each, made) = made(code, true);
+    let (passes, made_ty, made_call) = if pie {
+        ("pie_passes", "MadePie", "made_pie")
+    } else {
+        ("passes", "Made", "made")
+    };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {}
@@ -435,10 +469,10 @@ namespace Proof {{
     fn file → List<u8> {{ {} }}
 
     // This is the file with it.
-    theorem passes: whole.passes(file) = true {{ chain(Refl(), Refl()) }}
+    theorem passes: whole.{passes}(file) = true {{ chain(Refl(), Refl()) }}
 
     // Whoever starts the file gets what `main` says.
-    theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
+    theorem made: whole.{made_ty}(main, file) {{ whole.{made_call}(right, main, does, file, passes) }}
 }}
 ", questions.head, links(code), said_of(main, shape, "whole", "main", "does"), literal(file))
 }

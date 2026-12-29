@@ -124,13 +124,13 @@ namespace Elf {
 
     fn item(s: Segment, a: Linear) → Option<u8> { s.content.get(a.sub(s.start()).to_nat()) }
 
-    // The program may read `h`, write to `d` and to the stack, and run `t`. It may also use these features of the processor.
-    fn rights_for(h, d, t: Segment, stack: Range, features: List<Feature>) → Rights {
-        Rights::mk(λ a => is_in(h.range(), a) || is_in(t.range(), a), λ a => is_in(d.range(), a) || is_in(stack, a), λ a => item(t, a), features)
+    // The program may read `h` and `r`, write to `d` and to the stack, and run `t`. It may also use these features of the processor.
+    fn rights_for(h, d, t, r: Segment, stack: Range, features: List<Feature>) → Rights {
+        Rights::mk(λ a => is_in(h.range(), a) || is_in(t.range(), a) || is_in(r.range(), a), λ a => is_in(d.range(), a) || is_in(stack, a), λ a => item(t, a), features)
     }
 
-    fn memory_of(h, d, t: Segment) → Bytewise {
-        λ a => native::op::Native::or_zero(if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) })
+    fn memory_of(h, d, t, r: Segment) → Bytewise {
+        λ a => native::op::Native::or_zero(if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) })
     }
 
     theorem item_at(s: Segment, i: ℕ, small: i < 2 ^ 64): item(s, s.start().add(BitVec::of_nat(i))) = s.content.get(i) {
@@ -154,73 +154,79 @@ namespace Elf {
         by omega
     }
 
-    // The four parts are one after another, below 2^47.
-    struct InOrder(h, d, t: Segment, low: Linear, room: ℕ) {
+    // The five parts are one after another, below 2^47.
+    struct InOrder(h, d, t, r: Segment, low: Linear, room: ℕ) {
         zero: h.address + h.content.len() <= d.address,
         first: d.address + d.content.len() <= t.address,
-        then: t.address + t.content.len() <= BitVec::to_nat(low),
+        second: t.address + t.content.len() <= r.address,
+        then: r.address + r.content.len() <= BitVec::to_nat(low),
         last: BitVec::to_nat(low) + 8 * room < 2 ^ 47,
     }
 
     // The same as ranges.
-    struct Parted(h, d, t: Segment, stack: Range) {
+    struct Parted(h, d, t, r: Segment, stack: Range) {
         h_low: Low(h.range(), h.address, h.address + h.content.len()),
         d_low: Low(d.range(), d.address, d.address + d.content.len()),
         t_low: Low(t.range(), t.address, t.address + t.content.len()),
+        r_low: Low(r.range(), r.address, r.address + r.content.len()),
         stack_low: Low(stack, BitVec::to_nat(stack.start), BitVec::to_nat(stack.start) + stack.size),
         h_d: h.range().Apart(d.range()),
         h_t: h.range().Apart(t.range()),
+        h_r: h.range().Apart(r.range()),
         d_t: d.range().Apart(t.range()),
+        d_r: d.range().Apart(r.range()),
+        t_r: t.range().Apart(r.range()),
         stack_h: stack.Apart(h.range()),
         stack_d: stack.Apart(d.range()),
         stack_t: stack.Apart(t.range()),
+        stack_r: stack.Apart(r.range()),
     }
-
-    theorem zero_top(z, a, b, c, n, m, k, top: ℕ, z0: z <= a, h: a + k <= b, g: b + n <= c, l: c + m < top): z <= top {
-        by omega
-    }
-
-    theorem first_top(a, b, c, n, m, top: ℕ, h: a <= b, g: b + n <= c, l: c + m < top): a <= top { by omega }
-
-    theorem then_top(b, c, m, top: ℕ, g: b <= c, l: c + m < top): b < top { by omega }
 
     theorem lt_weaken({ a, b: ℕ }, h: a < b): a <= b { by omega }
 
-    theorem past_both(a, b, c, n: ℕ, h: a <= b, g: b + n <= c): a <= c { by omega }
-
-    theorem past_three(z, a, b, c, k, n: ℕ, z0: z <= a, h: a + k <= b, g: b + n <= c): z <= c { by omega }
-
     theorem parted(
-        h, d, t: Segment, low: Linear, room: ℕ,
-        o: InOrder(h, d, t, low, room),
-    ): Parted(h, d, t, Range::mk(low, 8 * room)) {
+        h, d, t, r: Segment, low: Linear, room: ℕ,
+        o: InOrder(h, d, t, r, low, room),
+    ): Parted(h, d, t, r, Range::mk(low, 8 * room)) {
+        have h_z := o.zero;
+        have d_t := o.first;
+        have t_r := o.second;
+        have r_s := o.then;
+        have s_top := o.last;
         have hl: Low(h.range(), h.address, h.address + h.content.len()) :=
-            low_range(_, _, _, Refl(), zero_top(_, _, _, _, _, _, _, _, o.zero, o.first, o.then, o.last));
+            low_range(_, _, _, Refl(), by omega);
         have dl: Low(d.range(), d.address, d.address + d.content.len()) :=
-            low_range(_, _, _, Refl(), first_top(_, _, _, _, _, _, o.first, o.then, o.last));
+            low_range(_, _, _, Refl(), by omega);
         have tl: Low(t.range(), t.address, t.address + t.content.len()) :=
-            low_range(_, _, _, Refl(), lt_weaken(then_top(_, _, _, _, o.then, o.last)));
+            low_range(_, _, _, Refl(), by omega);
+        have rl: Low(r.range(), r.address, r.address + r.content.len()) :=
+            low_range(_, _, _, Refl(), by omega);
         have sl: Low(Range::mk(low, 8 * room), BitVec::to_nat(low), BitVec::to_nat(low) + 8 * room) :=
-            Low::mk(Refl(), Refl(), lt_weaken(o.last));
+            Low::mk(Refl(), Refl(), lt_weaken(s_top));
         Parted::mk(
             hl,
             dl,
             tl,
+            rl,
             sl,
-            before(hl, dl, o.zero),
-            before(hl, tl, past_both(_, _, _, _, o.zero, o.first)),
-            before(dl, tl, o.first),
-            Range::swap(_, _, before(hl, sl, past_three(_, _, _, _, _, _, o.zero, o.first, o.then))),
-            Range::swap(_, _, before(dl, sl, past_both(_, _, _, _, o.first, o.then))),
-            Range::swap(_, _, before(tl, sl, o.then)),
+            before(hl, dl, h_z),
+            before(hl, tl, by omega),
+            before(hl, rl, by omega),
+            before(dl, tl, d_t),
+            before(dl, rl, by omega),
+            before(tl, rl, t_r),
+            Range::swap(_, _, before(hl, sl, by omega)),
+            Range::swap(_, _, before(dl, sl, by omega)),
+            Range::swap(_, _, before(tl, sl, by omega)),
+            Range::swap(_, _, before(rl, sl, r_s)),
         )
     }
 
     theorem writes_out_header(
-        features: List<Feature>, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
+        features: List<Feature>, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
         a: Linear,
-        w: rights_for(h, d, t, stack, features).writes(a),
+        w: rights_for(h, d, t, r, stack, features).writes(a),
     ): h.range().Has(a) → Empty {
         λ in_ => match either_is(_, _, w) {
             Inl(x) => p.h_d(a, in_, is_in_has(_, _, x)),
@@ -229,14 +235,26 @@ namespace Elf {
     }
 
     theorem writes_out(
-        features: List<Feature>, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
+        features: List<Feature>, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
         a: Linear,
-        w: rights_for(h, d, t, stack, features).writes(a),
+        w: rights_for(h, d, t, r, stack, features).writes(a),
     ): t.range().Has(a) → Empty {
         λ in_ => match either_is(_, _, w) {
             Inl(x) => p.d_t(a, is_in_has(_, _, x), in_),
             Inr(x) => p.stack_t(a, is_in_has(_, _, x), in_),
+        }
+    }
+
+    theorem writes_out_rodata(
+        features: List<Feature>, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
+        a: Linear,
+        w: rights_for(h, d, t, r, stack, features).writes(a),
+    ): r.range().Has(a) → Empty {
+        λ in_ => match either_is(_, _, w) {
+            Inl(x) => p.d_r(a, is_in_has(_, _, x), in_),
+            Inr(x) => p.stack_r(a, is_in_has(_, _, x), in_),
         }
     }
 
@@ -259,22 +277,25 @@ namespace Elf {
     }
 
     theorem rights_sound(
-        { features: List<Feature> }, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
-    ): Rights::Sound(rights_for(h, d, t, stack, features)) {
+        { features: List<Feature> }, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
+    ): Rights::Sound(rights_for(h, d, t, r, stack, features)) {
         Rights::Sound::mk(
             λ a own_ => match own_ {
                 Inl(Inl(x)) => match either_is(_, _, x) {
-                    Inl(x) => below_all(p.h_low, a, is_in_has(_, _, x)),
-                    Inr(x) => below_all(p.t_low, a, is_in_has(_, _, x)),
+                    Inl(x1) => match either_is(_, _, x1) {
+                        Inl(xh) => below_all(p.h_low, a, is_in_has(_, _, xh)),
+                        Inr(xt) => below_all(p.t_low, a, is_in_has(_, _, xt)),
+                    },
+                    Inr(xr) => below_all(p.r_low, a, is_in_has(_, _, xr)),
                 },
                 Inl(Inr(x)) => match either_is(_, _, x) {
-                    Inl(x) => below_all(p.d_low, a, is_in_has(_, _, x)),
-                    Inr(x) => below_all(p.stack_low, a, is_in_has(_, _, x)),
+                    Inl(xd) => below_all(p.d_low, a, is_in_has(_, _, xd)),
+                    Inr(xs) => below_all(p.stack_low, a, is_in_has(_, _, xs)),
                 },
                 Inr((b, x)) => below_all(p.t_low, a, item_some(t, a, b, x)),
             },
-            λ a w => item_none(t, a, writes_out(features, h, d, t, stack, p, a, w)),
+            λ a w => item_none(t, a, writes_out(features, h, d, t, r, stack, p, a, w)),
         )
     }
 
@@ -285,32 +306,33 @@ namespace Elf {
     theorem read_not_write(m: May, h: m = May::read, g: m = May::write): Empty { by ground(h, g) }
 
     theorem header_mapped(
-        { features: List<Feature> }, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
+        { features: List<Feature> }, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
         may: h.may = May::read,
-    ): Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t), h) {
+    ): Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r), h) {
         Mapped::mk(
-            λ a in_ => Inl(or_first(_, _, is_in_true(_, _, in_))),
+            λ a in_ => Inl(or_first(_, _, or_first(_, _, is_in_true(_, _, in_)))),
             λ i small => {
                 let a := h.start().add(BitVec::of_nat(i));
                 have in_: is_in(h.range(), a) :=
                     is_in_true(h.range(), a, Range::at(h.start(), h.content.len(), i, small));
                 have is_: item(h, a) = h.content.get(i) :=
                     item_at(h, i, size_low(_, _, _, _, p.h_low.size, p.h_low.low, small));
-                Eq::trans(not_past(h.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) }, in_).trans(is_)))
+                Eq::trans(not_past(h.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, in_).trans(is_)))
             },
             λ no => false_elim(read_not_run(_, may, no)),
             λ no => false_elim(read_not_write(_, may, no)),
-            λ _ a in_ can => writes_out_header(features, h, d, t, stack, p, a, can, in_),
+            λ _ a in_ can => writes_out_header(features, h, d, t, r, stack, p, a, can, in_),
+            λ _ a in_ => item_none(t, a, λ in_t => p.h_t(a, in_, in_t)),
         )
     }
 
     theorem data_mapped(
-        { features: List<Feature> }, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
+        { features: List<Feature> }, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
         may: d.may = May::write,
-    ): Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t), d) {
-        have can: (a: Linear) → d.range().Has(a) → rights_for(h, d, t, stack, features).writes(a) :=
+    ): Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r), d) {
+        have can: (a: Linear) → d.range().Has(a) → rights_for(h, d, t, r, stack, features).writes(a) :=
             λ a in_ => or_first(_, _, is_in_true(_, _, in_));
         Mapped::mk(
             λ a in_ => Inr(can(a, in_)),
@@ -322,77 +344,117 @@ namespace Elf {
                     is_in_true(d.range(), a, Range::at(d.start(), d.content.len(), i, small));
                 have is_: item(d, a) = d.content.get(i) :=
                     item_at(d, i, size_low(_, _, _, _, p.d_low.size, p.d_low.low, small));
-                have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) }) = item(d, a) :=
-                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else { item(t, a) }, in_));
+                have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(d, a) :=
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, in_));
                 Eq::trans(not_past(d.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(is_)))
             },
             λ no => false_elim(not_same(_, may, no)),
             λ _ => can,
             λ no => false_elim(no(may)),
+            λ _ a in_ => item_none(t, a, λ in_t => p.d_t(a, in_, in_t)),
         )
     }
 
     theorem text_mapped(
-        { features: List<Feature> }, h, d, t: Segment, stack: Range,
-        p: Parted(h, d, t, stack),
+        { features: List<Feature> }, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
         may: t.may = May::run, offers: Native::Target::usual.Offered(features),
         low: t.address + t.content.len() < 2 ^ 47,
-    ): Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t), t) {
-        let own := rights_for(h, d, t, stack, features);
+    ): Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r), t) {
+        let own := rights_for(h, d, t, r, stack, features);
         have each: ∀ i < t.content.len(), item(t, t.start().add(BitVec::of_nat(i))) = t.content.get(i) :=
             λ i small => item_at(t, i, size_low(_, _, _, _, p.t_low.size, p.t_low.low, small));
         Mapped::mk(
-            λ a in_ => Inl(or_true(_, _, is_in_true(_, _, in_))),
+            λ a in_ => Inl(or_first(_, _, or_true(_, _, is_in_true(_, _, in_)))),
             λ i small => {
                 let a := t.start().add(BitVec::of_nat(i));
                 have out_h: is_in(h.range(), a) = false :=
                     not_in(h.range(), a, λ in_h => p.h_t(a, in_h, Range::at(t.start(), t.content.len(), i, small)));
                 have out_d: is_in(d.range(), a) = false :=
                     not_in(d.range(), a, λ in_d => p.d_t(a, in_d, Range::at(t.start(), t.content.len(), i, small)));
-                have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) }) = item(t, a) :=
-                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else { item(t, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else { item(t, a) }, out_d));
+                have in_t: is_in(t.range(), a) = true :=
+                    is_in_true(t.range(), a, Range::at(t.start(), t.content.len(), i, small));
+                have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(t, a) :=
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_d).trans(cong_fn(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, in_t)));
                 Eq::trans(not_past(t.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(each(i, small))))
             },
             λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => cong_fn(λ (n: ℕ) => item(t, t.start().add(BitVec::of_nat(n))), Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < 2 ^ 47, p.t_low.start, low)),
             λ no => false_elim(not_same(_, no, may)),
-            λ _ a in_ can => writes_out(features, h, d, t, stack, p, a, can, in_),
+            λ _ a in_ can => writes_out(features, h, d, t, r, stack, p, a, can, in_),
+            λ no => false_elim(no(may)),
+        )
+    }
+
+    theorem rodata_mapped(
+        { features: List<Feature> }, h, d, t, r: Segment, stack: Range,
+        p: Parted(h, d, t, r, stack),
+        may: r.may = May::read,
+    ): Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r), r) {
+        Mapped::mk(
+            λ a in_ => Inl(or_true(_, _, is_in_true(_, _, in_))),
+            λ i small => {
+                let a := r.start().add(BitVec::of_nat(i));
+                have out_h: is_in(h.range(), a) = false :=
+                    not_in(h.range(), a, λ in_h => p.h_r(a, in_h, Range::at(r.start(), r.content.len(), i, small)));
+                have out_d: is_in(d.range(), a) = false :=
+                    not_in(d.range(), a, λ in_d => p.d_r(a, in_d, Range::at(r.start(), r.content.len(), i, small)));
+                have out_t: is_in(t.range(), a) = false :=
+                    not_in(t.range(), a, λ in_t => p.t_r(a, in_t, Range::at(r.start(), r.content.len(), i, small)));
+                have is_: item(r, a) = r.content.get(i) :=
+                    item_at(r, i, size_low(_, _, _, _, p.r_low.size, p.r_low.low, small));
+                have pick: (if is_in(h.range(), a) { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }) = item(r, a) :=
+                    cong_fn(λ (b: Bool) => if b { item(h, a) } else if is_in(d.range(), a) { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_h).trans(cong_fn(λ (b: Bool) => if b { item(d, a) } else if is_in(t.range(), a) { item(t, a) } else { item(r, a) }, out_d).trans(cong_fn(λ (b: Bool) => if b { item(t, a) } else { item(r, a) }, out_t)));
+                Eq::trans(not_past(r.content)(i, small), cong_fn(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), pick.trans(is_)))
+            },
+            λ no => false_elim(read_not_run(_, may, no)),
+            λ no => false_elim(read_not_write(_, may, no)),
+            λ _ a in_ can => writes_out_rodata(features, h, d, t, r, stack, p, a, can, in_),
+            λ _ a in_ => item_none(t, a, λ in_t => p.t_r(a, in_t, in_)),
         )
     }
 
     // What the first thread has. `v` says what is in the registers that nothing is assumed of.
-    fn first_view(entry: ℕ, h, d, t: Segment, top: Linear, v: View) → View {
-        v with { rip = BitVec::of_nat(entry), gpr = v.gpr with { rsp = top }, mem = memory_of(h, d, t) }
+    fn first_view(entry: ℕ, h, d, t, r: Segment, top: Linear, v: View) → View {
+        v with { rip = BitVec::of_nat(entry), gpr = v.gpr with { rsp = top }, mem = memory_of(h, d, t, r) }
     }
 
-    // Every program of three such segments (read-only header, writable data, executable code) can
-    // be started like this, with the stack anywhere after them.
-    theorem three_started(
+    // Every program of four such segments (read-only header, writable data, executable code, read-only `.rodata`)
+    // can be started like this, with the stack anywhere after them.
+    theorem four_started(
         features: List<Feature>,
         offers: Native::Target::usual.Offered(features),
-        { file: List<u8> }, entry: ℕ, h, d, t: Segment,
-        reads: read_program(file) = Some(Program::mk(entry, [h, d, t])),
-        h_may: h.may = May::read, d_may: d.may = May::write, t_may: t.may = May::run,
+        { file: List<u8> }, entry: ℕ, h, d, t, r: Segment,
+        reads: read_program(file) = Some(Program::mk(entry, [h, d, t, r])),
+        h_may: h.may = May::read, d_may: d.may = May::write, t_may: t.may = May::run, r_may: r.may = May::read,
         low: Linear, room: ℕ,
-        order: InOrder(h, d, t, low, room),
+        order: InOrder(h, d, t, r, low, room),
         v: View,
     ):
-        Started(file, room, rights_for(h, d, t, Range::mk(low, 8 * room), features), first_view(entry, h, d, t, low.add(BitVec::of_nat(8 * room)), v))
+        Started(file, room, rights_for(h, d, t, r, Range::mk(low, 8 * room), features), first_view(entry, h, d, t, r, low.add(BitVec::of_nat(8 * room)), v))
     {
         let stack := Range::mk(low, 8 * room);
-        let p := parted(h, d, t, low, room, order);
+        let p := parted(h, d, t, r, low, room, order);
+        have t_lt: t.address + t.content.len() < 2 ^ 47 := {
+            have o2 := order.second;
+            have o3 := order.then;
+            have o4 := order.last;
+            by omega
+        };
         Started::mk(
-            Program::mk(entry, [h, d, t]),
+            Program::mk(entry, [h, d, t, r]),
             reads,
-            rights_sound(h, d, t, stack, p),
+            rights_sound(h, d, t, r, stack, p),
             Refl(),
             λ s in_ => match in_ {
                 Inl(same_) =>
-                    eq_subst_l(Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t)), same_, header_mapped(h, d, t, stack, p, h_may)),
+                    eq_subst_l(Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r)), same_, header_mapped(h, d, t, r, stack, p, h_may)),
                 Inr(Inl(same_)) =>
-                    eq_subst_l(Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t)), same_, data_mapped(h, d, t, stack, p, d_may)),
+                    eq_subst_l(Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r)), same_, data_mapped(h, d, t, r, stack, p, d_may)),
                 Inr(Inr(Inl(same_))) =>
-                    eq_subst_l(Mapped(rights_for(h, d, t, stack, features), memory_of(h, d, t)), same_, text_mapped(h, d, t, stack, p, t_may, offers, then_top(_, _, _, _, order.then, order.last))),
-                Inr(Inr(Inr(no))) => false_elim(no),
+                    eq_subst_l(Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r)), same_, text_mapped(h, d, t, r, stack, p, t_may, offers, t_lt)),
+                Inr(Inr(Inr(Inl(same_)))) =>
+                    eq_subst_l(Mapped(rights_for(h, d, t, r, stack, features), memory_of(h, d, t, r)), same_, rodata_mapped(h, d, t, r, stack, p, r_may)),
+                Inr(Inr(Inr(Inr(no)))) => false_elim(no),
             },
             low,
             Refl(),
@@ -401,7 +463,8 @@ namespace Elf {
                 Inl(same_) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_h),
                 Inr(Inl(same_)) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_d),
                 Inr(Inr(Inl(same_))) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_t),
-                Inr(Inr(Inr(no))) => false_elim(no),
+                Inr(Inr(Inr(Inl(same_)))) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_r),
+                Inr(Inr(Inr(Inr(no)))) => false_elim(no),
             },
         )
     }
@@ -418,26 +481,28 @@ namespace Elf {
     // whatever features of the processor it may use, such as system calls. It needs those of the
     // target.
     theorem can_be_started(
-        { code: List<u8> }, { start: ℕ }, { o: Native::Layout }, { g: Native::Routine }, { vs: Native::Vals(g.params) },
-        { file: List<u8> },
-        written: call_file(code, start, o, g, vs) = Some(file),
+        { raw_code, tables: List<u8> }, { relas: List<Rela> }, { start: ℕ }, { o: Native::Layout },
+        { g: Native::Routine }, { vs: Native::Vals(g.params) }, { file: List<u8> },
+        written: call_file(raw_code, tables, relas, start, o, g, vs) = Some(file),
         low: Linear, room: ℕ,
-        after: text_at + (lead_for(start, g, vs) ++ code).len() <= BitVec::to_nat(low),
+        after: rodata_at + rodata_content(tables).len() <= BitVec::to_nat(low),
         below: BitVec::to_nat(low) + 8 * room < 2 ^ 47,
         v: View,
         features: List<Feature>,
         offers: Native::Target::usual.Offered(features),
     ): SomeStart(file, room, features) {
         let data := data_of(g, vs);
-        let w_elf := call_of(code, start, g, vs).written();
+        let w := is_written(raw_code, tables, relas, o, g, vs, start, file, written);
+        let w_elf := call_of(w.live, tables, start, g, vs).written();
         let h := Segment::mk(header_at, May::read, separated_header(w_elf));
         let d := Segment::mk(data_at, May::write, data);
-        let t := Segment::mk(text_at, May::run, lead_for(start, g, vs) ++ code);
-        let w := is_written(code, o, g, vs, start, file, written);
+        let t := Segment::mk(text_at, May::run, lead_for(start, g, vs) ++ w.live);
+        let r := Segment::mk(rodata_at, May::read, rodata_content(tables));
         have h_fits: separated_header(w_elf).len() <= page := separated_header_fits(w_elf, by omega);
         have h_before_d: header_at + separated_header(w_elf).len() <= data_at :=
             add_le_mono_l(header_at, separated_header(w_elf).len(), page, h_fits);
-        have order: InOrder(h, d, t, low, room) := InOrder::mk(h_before_d, w.data_before_text, after, below);
-        SomeStart::mk(rights_for(h, d, t, Range::mk(low, 8 * room), features), Refl(), _, three_started(features, offers, text_at, h, d, t, w.reads, Refl(), Refl(), Refl(), low, room, order, v))
+        have order: InOrder(h, d, t, r, low, room) :=
+            InOrder::mk(h_before_d, w.data_before_text, w.text_before_rodata, after, below);
+        SomeStart::mk(rights_for(h, d, t, r, Range::mk(low, 8 * room), features), Refl(), _, four_started(features, offers, text_at, h, d, t, r, w.reads, Refl(), Refl(), Refl(), Refl(), low, room, order, v))
     }
 }

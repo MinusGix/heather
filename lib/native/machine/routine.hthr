@@ -190,8 +190,34 @@ namespace Native {
 
     // ## Bytes
 
-    fn stack_by(o: AluOp, n: ℕ) → List<Instr> {
-        way(Nat::eq_bool(n, 0), [], [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))])
+    // How many 8-byte slots fit in one 4096-byte stack page.
+    fn page_slots → ℕ { 512 }
+
+    fn stack_ins(o: AluOp, n: ℕ) → Instr {
+        Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))
+    }
+
+    // `or byte ptr [rsp], 0`: touches the page at `rsp` without changing memory or any GPR.
+    fn probe_ins → Instr {
+        Instr::arithmetic(Arithmetic::alu(AluOp::or, Size::b8, Ndd::inPlace(RmwOperands::mem(Lock::unlocked, Does::near(Gpr::rsp, bv(0, 64)), RegImm::imm(bv(0, 8)))), FlagEffect::set))
+    }
+
+    fn stack_by(o: AluOp, n: ℕ) → List<Instr> { way(Nat::eq_bool(n, 0), [], [stack_ins(o, n)]) }
+
+    // Step down `pages` full 4096-byte pages, probing `[rsp]` after each decrement, then
+    // the remaining `rem` slots, also probed when non-zero.
+    fn stack_probes(pages, rem: ℕ) → List<Instr> {
+        match pages {
+            0 => way(Nat::eq_bool(rem, 0), [], [stack_ins(AluOp::sub, rem), probe_ins]),
+            _ + 1 with (rest) => [stack_ins(AluOp::sub, page_slots), probe_ins, ..rest],
+        }
+    }
+
+    // Allocate `n` 8-byte slots on the stack. Frames up to one page (4096 bytes) use a
+    // single `sub rsp, 8 * n` with no probe; larger frames step down one page at a time,
+    // probing `[rsp]` after each decrement so every guard page is touched in order.
+    fn stack_alloc(n: ℕ) → List<Instr> {
+        way(Nat::le_bool(n, page_slots), stack_by(AluOp::sub, n), stack_probes(n / page_slots, n % page_slots))
     }
 
     // The end of the routine for each way to return.
@@ -229,7 +255,7 @@ namespace Native {
 
     // The room on the stack, the flow, and then the returns, one for each way.
     fn whole_lines(at_: Site, n: ℕ, flow: PlaceFlow, many: Bool, count: ℕ) → List<AsmLine> {
-        let start := lines_of(stack_by(AluOp::sub, n));
+        let start := lines_of(stack_alloc(n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);
         let rows := ordered(flow);
@@ -243,7 +269,7 @@ namespace Native {
 
     // How long it is, wherever it lies.
     fn routine_size(f: Finished, ways: Ways) → ℕ {
-        starts_of(step_sizing(), ordered(f.flow))(code_size(lines_of(stack_by(AluOp::sub, f.slots)))).end + code_size(all_lines(returns(f.slots, many_ways(ways), ways.len())(0)))
+        starts_of(step_sizing(), ordered(f.flow))(code_size(lines_of(stack_alloc(f.slots)))).end + code_size(all_lines(returns(f.slots, many_ways(ways), ways.len())(0)))
     }
 
     theorem flow_sized(at_: Site, flow: PlaceFlow, k: ℕ, out: ℕ → ℕ):
@@ -255,7 +281,7 @@ namespace Native {
     theorem routine_sized(at_: Site, f: Finished, ways: Ways):
         code_size(routine_lines(at_, f, ways)) = routine_size(f, ways)
     {
-        let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
+        let size := code_size(lines_of(stack_alloc(f.slots)));
         size_append(_, _).trans(cong_fn(λ (n: ℕ) => size + n, size_append(_, _)).trans(add_assoc_r(size, _, _).trans(cong_fn(λ (n: ℕ) => n + code_size(all_lines(returns(f.slots, many_ways(ways), ways.len())(0))), flow_sized(at_, f.flow, size, _)))))
     }
 }

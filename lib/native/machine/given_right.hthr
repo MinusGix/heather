@@ -757,14 +757,14 @@ namespace Native {
     theorem call_serves(
         own: Rights,
         offers: Target::usual.Offered(own.features),
-        c: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base: Linear,
+        c: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), c.asking()),
         vs: Vals(c.params()), call: Linux::Service, k: Lent,
         facts: FactsOf(own, c, vs, call, k),
     ):
-        Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::asks(c).routine(), vs, c.answered()(vs))
+        Serves(own, alone_layout(Given::asks(c), start, all, true), words, home, after_bytes(base, start), Given::asks(c).routine(), vs, c.answered()(vs))
     {
-        λ f may_ slots enough A home to regs o x arr given clear => {
+        λ f may_ slots enough A has to regs o x arr given clear => {
             let la := after_bytes(base, start);
             have reg: (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) :=
                 λ l below => some_same(_, _, reg_words_right(x.gpr, l, below).symm.trans(arr.regs(l, below)));
@@ -913,15 +913,15 @@ namespace Native {
         one: (g.fst = Gpr::rdi) ∨ (g.fst = Gpr::rdx),
         read: well_encoded(Target::usual, lines_of(LinuxCall::comparing(g))),
         read': well_encoded(Target::usual, lines_of(c.skipping())),
-        start: ℕ, all: List<BitVec(8)>, words: ℕ, base: Linear,
+        start: ℕ, all: List<BitVec(8)>, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), c.bytes()),
         vs: Vals(c.params()), call: Linux::Service, k: Lent, value: Bits(64),
         facts: c.allowed()(vs) = true → FactsOf(own, c, vs, call, k),
         refuses: (f: Frame(own)) → (A: Areas(own, f, changing(c.summary().wrote))) → (regs: ℕ → Bits(64)) → (o: World) → (x: View) → (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) → GivenInside(A, 0, c.convention(), c.params(), vs, entered(f, regs, Memory::mk(x.mem, o))) → NotAsked(own, f, c, A, vs, x, o, g, value),
     ):
-        Serves(own, alone_layout(Given::asks(c), start, all, true), words, base, after_bytes(base, start), Given::asks(c).routine(), vs, c.done()(vs))
+        Serves(own, alone_layout(Given::asks(c), start, all, true), words, home, after_bytes(base, start), Given::asks(c).routine(), vs, c.done()(vs))
     {
-        λ f may_ slots enough A home to regs o x arr given clear => {
+        λ f may_ slots enough A has to regs o x arr given clear => {
             let la := after_bytes(base, start);
             have reg: (∀ l < 15, reg_words(x.gpr)(l) = regs(l)) :=
                 λ l below => some_same(_, _, reg_words_right(x.gpr, l, below).symm.trans(arr.regs(l, below)));
@@ -1615,26 +1615,26 @@ namespace Native {
     theorem done_serves(
         own: Rights,
         offers: Target::usual.Offered(own.features),
-        k: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base: Linear,
+        k: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), k.bytes()),
         vs: Vals(k.params()),
         right: k.duty()(vs) = true,
     ):
-        Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::asks(k).routine(), vs, k.done()(vs))
+        Serves(own, alone_layout(Given::asks(k), start, all, true), words, home, after_bytes(base, start), Given::asks(k).routine(), vs, k.done()(vs))
     {
         match k {
             LinuxCall::write(k) =>
-                call_serves(own, offers, LinuxCall::write(k), start, all, words, base, there, vs, Linux::Service::write, k.lent(), λ f A regs o x reg given => write_facts(f, k, A, vs, regs, o, x, reg, given)),
+                call_serves(own, offers, LinuxCall::write(k), start, all, words, base, home, there, vs, Linux::Service::write, k.lent(), λ f A regs o x reg given => write_facts(f, k, A, vs, regs, o, x, reg, given)),
             LinuxCall::receive =>
-                call_serves(own, offers, LinuxCall::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given)),
+                call_serves(own, offers, LinuxCall::receive, start, all, words, base, home, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::open =>
-                serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::open, Lent::disk, BitVec::of_nat(vs.snd.fst.len()), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, home, there, vs, Linux::Service::open, Lent::disk, BitVec::of_nat(vs.snd.fst.len()), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::fetch =>
-                serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may), le_of_leb(right)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, home, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may), le_of_leb(right)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::close =>
-                serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, home, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::more =>
-                call_serves(own, offers, LinuxCall::more, start, all, words, base, there, vs, Linux::Service::more, Lent::memory, λ f A regs o x reg given => more_facts(f, A, vs, right, regs, o, x, reg, given)),
+                call_serves(own, offers, LinuxCall::more, start, all, words, base, home, there, vs, Linux::Service::more, Lent::memory, λ f A regs o x reg given => more_facts(f, A, vs, right, regs, o, x, reg, given)),
         }
     }
 
@@ -1654,15 +1654,15 @@ namespace Native {
     theorem asked_serves(
         own: Rights,
         offers: Target::usual.Offered(own.features),
-        k: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base: Linear,
+        k: LinuxCall, start: ℕ, all: List<BitVec(8)>, words: ℕ, base, home: Linear,
         there: own.Holds(after_bytes(base, start), k.bytes()),
         vs: Vals(k.params()), r: Left(k.ways()),
         does: k.does()(vs) = Some(r),
     ):
-        Serves(own, alone_layout(Given::asks(k), start, all, true), words, base, after_bytes(base, start), Given::asks(k).routine(), vs, r)
+        Serves(own, alone_layout(Given::asks(k), start, all, true), words, home, after_bytes(base, start), Given::asks(k).routine(), vs, r)
     {
         let told := did_right(k, vs, r, does);
         rw(-told.snd);
-        done_serves(own, offers, k, start, all, words, base, there, vs, told.fst)
+        done_serves(own, offers, k, start, all, words, base, home, there, vs, told.fst)
     }
 }

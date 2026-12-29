@@ -115,7 +115,7 @@ fn nan_or_zero_at(
 ) → Float(F) {
     match d {
         Inl(h) => NaN(h),
-        Inr(_) => FFin(fzero(F, false)),
+        Inr(_) => FFin(Finite::zero(F, false)),
     }
 }
 
@@ -124,14 +124,14 @@ fn nan_or_zero(F: Format) → Float(F) { nan_or_zero_at(F, ftruth_dec(has_nan(F.
 fn unsigned_low(F: Format, mode: Mode, sat: Saturation) → Float(F) {
     match sat {
         SatNone => match mode {
-            TowardZero => FFin(fzero(F, false)),
-            TowardPos => FFin(fzero(F, false)),
+            TowardZero => FFin(Finite::zero(F, false)),
+            TowardPos => FFin(Finite::zero(F, false)),
             NearestEven => nan_or_zero(F),
             NearestAway => nan_or_zero(F),
             TowardNeg => nan_or_zero(F),
         },
-        SatFinite => FFin(fzero(F, false)),
-        SatPropagate => FFin(fzero(F, false)),
+        SatFinite => FFin(Finite::zero(F, false)),
+        SatPropagate => FFin(Finite::zero(F, false)),
     }
 }
 
@@ -203,10 +203,10 @@ fn round_dir(F: Format, x: Rat, away: Bool) → Float(F) {
     }
 }
 
-fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, Round::rat(F, TowardZero, x), fzero(F, false)) }
+fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, Round::rat(F, TowardZero, x), Finite::zero(F, false)) }
 
 fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
-    (x.abs() - fval(F, ftrunc(F, x)).abs()) * drat(Dyadic::mk(OfNat(1), OfNat(N) - fq(F, ftrunc(F, x))))
+    (x.abs() - fval(F, ftrunc(F, x)).abs()) * Dyadic::mk(1, OfNat(N) - fq(F, ftrunc(F, x))).to_rat()
 }
 
 fn floor_nat(q: Rat) → ℕ { Nat::DivMod::quot(Nat::ldiv(q.num.nat_abs(), q.den())) }
@@ -323,7 +323,7 @@ theorem exceeds_reflects(F: Format, x: Rat): Reflects(Exceeds(F, x), max_val(F).
 }
 
 theorem neg_max_le(F: Format, g: Finite(F)): -max_val(F) <= fval(F, g) {
-    by linarith(fval_neg(F, g), (fval_le_max(F, fneg(F, g)): fval(F, fneg(F, g)) <= max_val(F)))
+    by linarith(fval_neg(F, g), (fval_le_max(F, Finite::neg(F, g)): fval(F, Finite::neg(F, g)) <= max_val(F)))
 }
 
 theorem undercuts_of_lt_neg_max(F: Format, x: Rat, p: x < -max_val(F)): Undercuts(F, x) {
@@ -331,7 +331,7 @@ theorem undercuts_of_lt_neg_max(F: Format, x: Rat, p: x < -max_val(F)): Undercut
 }
 
 theorem lt_neg_max_of_undercuts(F: Format, x: Rat, p: Undercuts(F, x)): x < -max_val(F) {
-    by linarith(fval_neg(F, max_finite(F)), p(fneg(F, max_finite(F))))
+    by linarith(fval_neg(F, max_finite(F)), p(Finite::neg(F, max_finite(F))))
 }
 
 theorem undercuts_reflects(F: Format, x: Rat): Reflects(Undercuts(F, x), x.lt_bool(-max_val(F))) {
@@ -480,12 +480,12 @@ theorem max_below_of_over(F: Format, mode: Mode, x: Rat, h: OverUp(F, mode, x)):
 theorem min_above_of_over(
     F: Format, mode: Mode, x: Rat,
     h: OverDown(F, mode, x),
-): Round::Above(F, x, fneg(F, max_finite(F))) {
+): Round::Above(F, x, Finite::neg(F, max_finite(F))) {
     let e := fval_neg(F, max_finite(F));
-    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => (by linarith(e, neg_max_le(F, g)): fval(F, fneg(F, max_finite(F))) <= fval(F, g))⟩
+    ⟨by linarith(e, lt_min_of_over(F, mode, x, h)), λ (g: Finite(F), p: x <= fval(F, g)) => (by linarith(e, neg_max_le(F, g)): fval(F, Finite::neg(F, max_finite(F))) <= fval(F, g))⟩
 }
 
-theorem fzero_nonneg(F: Format): 0 <= fval(F, fzero(F, false)) {
+theorem fzero_nonneg(F: Format): 0 <= fval(F, Finite::zero(F, false)) {
     Rat::field.le_of_same(Rat::field.symm(fzero_val(F, false)))
 }
 
@@ -645,7 +645,7 @@ theorem sat_up_fin(F: Format, sat: Saturation): fin_or(F, sat_up(F, sat), max_fi
 }
 
 theorem fin_or_negative(F: Format, r: Float(F), d: Finite(F)):
-    fin_or(F, Float::neg(F, r), fneg(F, d)) = fneg(F, fin_or(F, r, d))
+    fin_or(F, Float::neg(F, r), Finite::neg(F, d)) = Finite::neg(F, fin_or(F, r, d))
 {
     match r {
         FFin(_) => Refl(),
@@ -655,9 +655,9 @@ theorem fin_or_negative(F: Format, r: Float(F), d: Finite(F)):
 }
 
 theorem sat_down_fin(F: Format, sat: Saturation):
-    fin_or(F, sat_down(F, sat), fneg(F, max_finite(F))) = fneg(F, max_finite(F))
+    fin_or(F, sat_down(F, sat), Finite::neg(F, max_finite(F))) = Finite::neg(F, max_finite(F))
 {
-    fin_or_negative(F, sat_up(F, sat), max_finite(F)).trans(eq_subst_r(λ (v: Finite(F)) => fneg(F, fin_or(F, sat_up(F, sat), max_finite(F))) = fneg(F, v), sat_up_fin(F, sat), Refl()))
+    fin_or_negative(F, sat_up(F, sat), max_finite(F)).trans(eq_subst_r(λ (v: Finite(F)) => Finite::neg(F, fin_or(F, sat_up(F, sat), max_finite(F))) = Finite::neg(F, v), sat_up_fin(F, sat), Refl()))
 }
 
 theorem sat_fin_eq(F: Format, f, d: Finite(F), r: Float(F), h: FFin(f) = r, p: fin_or(F, r, d) = d): f = d {
@@ -673,7 +673,7 @@ theorem project_faithful(
             Inl(eq_subst_r(Round::Below(F, x), sat_fin_eq(F, f, max_finite(F), sat_up(F, sat), u.right, sat_up_fin(F, sat)), max_below_of_over(F, mode, x, u.left))),
         Inr(r) => match r {
             Inl(d) =>
-                Inr(eq_subst_r(Round::Above(F, x), sat_fin_eq(F, f, fneg(F, max_finite(F)), sat_down(F, sat), d.right, sat_down_fin(F, sat)), min_above_of_over(F, mode, x, d.left))),
+                Inr(eq_subst_r(Round::Above(F, x), sat_fin_eq(F, f, Finite::neg(F, max_finite(F)), sat_down(F, sat), d.right, sat_down_fin(F, sat)), min_above_of_over(F, mode, x, d.left))),
             Inr(p) => rounds_faithful(F, mode, x, f, p.right.right),
         },
     }

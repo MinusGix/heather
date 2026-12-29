@@ -13,24 +13,59 @@ const TRIAL: u64 = 1 << 20;
 
 impl Checker<'_> {
     /// Look for a quick yes, and return `None` if there is one. Otherwise
-    /// return both terms with the definitions at their heads unfolded.
+    /// return both terms with projection redexes and head definitions stepped.
     ///
-    /// They unfold one at a time, the newest first. An older definition can't
-    /// mention a newer, so this is how two sides reach a call they share.
-    pub(super) fn unlike(&mut self, x: T, y: T) -> Result<Option<(T, T)>> {
+    /// Reducible `StructProj` redexes (such as class method projections over an
+    /// instance) step first without unfolding the projected field, avoiding
+    /// comparing unrelated struct fields. Same-head argument congruence then runs
+    /// on definitions (and closed reducible heads before eta-expansion).
+    fn is_def(&self, id: u32) -> bool {
+        self.db.prefix.get(id as usize).is_some_and(|e| e.body.is_some())
+    }
+    fn is_reducible(&self, id: u32) -> bool {
+        self.is_def(id) || matches!(
+            self.db.kinds.get(&id),
+            Some(Kind::StructProj { .. } | Kind::Rec { .. } | Kind::Proj { .. })
+        )
+    }
+
+    pub(super) fn unlike(&mut self, x: T, y: T, before_eta: bool) -> Result<Option<(T, T)>> {
         if self.alike(x, y)? { return Ok(None); }
         let (mut l, mut r) = (x, y);
-        while let (Some(p), Some(q)) = (self.as_call(l)?, self.as_call(r)?) {
-            let order = p.id.cmp(&q.id);
-            if order.is_eq() && p.ls == q.ls && p.args.len() == q.args.len() && self.try_arguments(l, r, &p, &q)? {
+        loop {
+            let (p, q) = (self.as_applied(l)?, self.as_applied(r)?);
+            let pl = match &p {
+                Some(p) if self.open.is_none() || !self.written_hole(r)? => self.project(l, p)?,
+                _ => None,
+            };
+            let pr = match &q {
+                Some(q) if self.open.is_none() || !self.written_hole(l)? => self.project(r, q)?,
+                _ => None,
+            };
+            if pl.is_some() || pr.is_some() {
+                if let Some(t) = pl { l = t; }
+                if let Some(t) = pr { r = t; }
+                if self.alike(l, r)? { return Ok(None); }
+                continue;
+            }
+            if let (Some(p), Some(q)) = (&p, &q)
+                && p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()
+                && (self.is_def(p.id) || (before_eta && self.open.is_none() && self.is_reducible(p.id)))
+                && self.try_arguments(l, r, p, q)?
+            {
                 return Ok(None);
             }
+            let (Some(p), Some(q)) = (p, q) else { break };
+            if self.open.is_some() && (self.written_hole(l)? || self.written_hole(r)?) { break; }
+            let (dp, dq) = (self.is_def(p.id), self.is_def(q.id));
+            if !dp && !dq { break; }
+            if (!dp && !self.is_reducible(p.id)) || (!dq && !self.is_reducible(q.id)) { break; }
             // Keep a fast operation whole, so that it stays fast.
-            if order.is_ge() {
+            if dp && (!dq || p.id >= q.id) {
                 let Some(t) = self.unfold(l, &p)? else { break };
                 l = t;
             }
-            if order.is_le() {
+            if dq && (!dp || q.id >= p.id) {
                 let Some(t) = self.unfold(r, &q)? else { break };
                 r = t;
             }
@@ -39,21 +74,46 @@ impl Checker<'_> {
         Ok(Some((l, r)))
     }
 
-    /// The arguments of the constructor `ctor`, if unfolding definitions is
-    /// enough to find it at the head of a term.
+    /// Step a saturated `StructProj` whose target unfolds (through `Def`s and
+    /// outer `StructProj`s) to its structure constructor, without unfolding the
+    /// projected field itself.
+    fn project(&mut self, t: T, call: &Call) -> Result<Option<T>> {
+        let Some(&Kind::StructProj { ctor, params, field }) = self.db.kinds.get(&call.id) else {
+            return Ok(None);
+        };
+        let Some(&target) = call.args.get(params) else { return Ok(None) };
+        if self.vm.stuck_proj.contains(&t) { return Ok(None); }
+        if let Some(&u) = self.vm.unfolded.get(&t) { return Ok(Some(u)); }
+        let Some(made) = self.as_made(target, ctor)? else {
+            self.vm.stuck_proj.insert(t);
+            return Ok(None);
+        };
+        let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;
+        self.f.charge(call.args.len() - params)?;
+        for &x in &call.args[params + 1..] { u = self.vm.apply(u, x)?; }
+        self.vm.unfolded.insert(t, u);
+        Ok(Some(u))
+    }
+
+    /// The arguments of the constructor `ctor`, if unfolding definitions and
+    /// stepping structure projections is enough to find it at the head of a term.
     pub(super) fn as_made(&mut self, mut t: T, ctor: u32) -> Result<Option<Arc<[T]>>> {
-        loop {
+        self.f.enter()?;
+        let r = (|| loop {
             let Some(c) = self.as_applied(t)? else { return Ok(None) };
             if c.id == ctor { return Ok(Some(c.args)); }
-            if self.db.prefix.get(c.id as usize).is_none_or(|c| c.body.is_none()) { return Ok(None); }
+            if let Some(u) = self.project(t, &c)? { t = u; continue; }
+            if self.db.prefix.get(c.id as usize).is_none_or(|e| e.body.is_none()) { return Ok(None); }
             let Some(u) = self.unfold(t, &c)? else { return Ok(None) };
             t = u;
-        }
+        })();
+        self.f.leave();
+        r
     }
 
     /// Evaluate two terms, unless there is a quick yes.
     pub(super) fn unlike_values(&mut self, x: T, y: T) -> Result<Option<(V, V)>> {
-        let Some((l, r)) = self.unlike(x, y)? else { return Ok(None) };
+        let Some((l, r)) = self.unlike(x, y, false)? else { return Ok(None) };
         let (l, r) = (self.force(l)?, self.force(r)?);
         self.vm.settle(x, l);
         self.vm.settle(y, r);
@@ -93,7 +153,11 @@ impl Checker<'_> {
     fn same_spines(&mut self, p: &Call, q: &Call) -> Result<bool> {
         self.f.enter()?;
         let ty = self.const_ty(p.id, p.ls)?;
-        let ok = self.same_arguments(ty, &p.args, &q.args, None)?.is_some();
+        let target = match self.db.kinds.get(&p.id) {
+            Some(&Kind::StructProj { params, .. }) => Some(params),
+            _ => None,
+        };
+        let ok = self.same_arguments(ty, &p.args, &q.args, target)?.is_some();
         self.f.leave();
         Ok(ok)
     }
