@@ -269,3 +269,62 @@ const a = box(), b = box();
 a.key <= 2n && a.key >= 2n; // true
 b.key == 2n;                // false
 ```
+
+## Can any comparison distinguish two primitives?
+
+Consider replacing one **value** in a relational comparison. The
+other operand may run arbitrary terminating JavaScript. For example,
+`false` is interchangeable with `null` here, even when the other
+operand is an object with a throwing conversion hook. The same
+substitution would change `false == 0` to `null == 0`.
+
+[`Comparison::key`](../../examples/javascript/order_key.hthr) gives a
+complete classification.
+
+| Input | Key for the four relational operators |
+|---|---|
+| Any Symbol | One common Symbol |
+| String | Its exact sequence of UTF-16 units |
+| BigInt | Its integer value, still a BigInt |
+| `undefined` | Number NaN |
+| `null`, `false`, either sign of zero | Number +0 |
+| `true` | Number 1 |
+| Remaining Numbers | Their value, including infinities and NaN |
+
+Two primitive values have the same key if and only if they pass three
+probes. [`Calls::probes_iff`](../../examples/javascript/order_context.hthr)
+uses the generated `<=` and `>=` operators for each probe. Compare each
+candidate with the **same** right operand. Record the two Booleans,
+or that a comparison threw. Run each test from the same initial state.
+
+1. Compare with `"!"`. Symbols throw. Strings have an ordinary order.
+   The other cases are unordered because neither numeric grammar
+   accepts this text.
+2. Compare with `"0.0"`. A non-NaN Number has an ordinary order.
+   A BigInt and NaN are both unordered.
+3. Compare with the first candidate itself, except when that candidate
+   is NaN or `undefined`. Then compare with `0n` instead. The normal
+   self-comparison detects an exact tie. A self-comparison with NaN
+   would leave an arbitrary BigInt indistinguishable, while `0n`
+   gives an ordered result for every BigInt.
+
+[`Calls::transfer`](../../examples/javascript/order_context.hthr)
+lifts a successful test to either side of any of the four operators,
+with any other operand, state type, host calls and rounding policy.
+A failing test already supplies a distinguishing expression. This
+does not license dropping effects that produced the candidate value.
+
+**Why use the candidate in the last probe?** For any fixed finite
+list of primitive probes and any rounding policy,
+[`Calls::no_fixed_list`](../../examples/javascript/order_tail.hthr)
+constructs consecutive BigInts `n` and `n + 1n` with identical
+observations against every listed probe, in both directions. But
+`n <= n` is true and `n + 1n <= n` is false. The construction takes
+a maximum of strict upper bounds on finite comparison values.
+Infinities, invalid parses, NaN and Symbols require no bound.
+This rules out every fixed finite list. It leaves open what other
+strategies could achieve with input-dependent probes.
+
+```sh
+target/release/heather check examples/javascript/order_tail.hthr
+```

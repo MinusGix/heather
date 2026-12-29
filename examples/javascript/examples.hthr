@@ -12,7 +12,7 @@ import self::proposal_observations;
 import self::round_observations;
 import self::loose_observations;
 import self::order_observations;
-import self::tie_laws;
+import self::order_tail;
 
 inductive Event {
     Evaluate(id: ℕ),

@@ -78,6 +78,8 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [The tie theorem](../docs/library/javascript-order.md#when-does-a-tie-mean-equality) characterizes exactly when `x <= y && x >= y` has the same result and state as `x == y` for repeatable primitive reads. The proof includes every binary64 value and unbounded BigInts. Both Rust kernels and Lean accepted 5,491 entries.
 
+[Three probes](../docs/library/javascript-order.md#can-any-comparison-distinguish-two-primitives) characterize relational substitution for primitives. The last one depends on the first candidate. A constructive theorem supplies consecutive BigInts escaping any fixed finite list. Both Rust kernels and Lean accepted 5,566 entries.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 

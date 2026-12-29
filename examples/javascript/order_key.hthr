@@ -1,0 +1,356 @@
+// Which distinctions can a relational comparison observe? Keep
+// Symbols, UTF-16 strings, exact integers and Numbers separate.
+import self::tie_laws;
+
+inductive Comparison {
+    Reject,
+    Text(s: JSString),
+    Integer(k: ℤ),
+    Binary(n: JSNumber),
+}
+
+fn Primitive::comparison(p: Primitive) → Comparison {
+    match p {
+        SymbolId(_) => Reject,
+        Plain(PString(s)) => Text(s),
+        Plain(PBigInt(k)) => Integer(k),
+        Plain(PUndef) => Binary(JSNumber::nan),
+        Plain(PNull) => Binary(JSNumber::zero(false)),
+        Plain(PBool(b)) => Binary(JSNumber::of_boolean(b)),
+        Plain(PNumber(n)) => Binary(n),
+    }
+}
+
+namespace Comparison {
+    fn repr(v: Comparison) → Primitive {
+        match v {
+            Reject => SymbolId(0),
+            Text(s) => Plain(PString(s)),
+            Integer(k) => Plain(PBigInt(k)),
+            Binary(n) => Plain(PNumber(n)),
+        }
+    }
+
+    fn key(v: Comparison) → Value { v.repr().value().canonicalize_keyed_collection_key() }
+
+    theorem left(p, q: Primitive, policy: NumericText::Policy):
+        p.comparison().repr().order(q, policy) = p.order(q, policy)
+    {
+        match p {
+            Plain(v) => match v {
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    theorem right(p, q: Primitive, policy: NumericText::Policy):
+        p.order(q.comparison().repr(), policy) = p.order(q, policy)
+    {
+        rw(-q.comparison().repr().swap(p, policy), left, q.swap(p, policy));
+        Refl()
+    }
+
+    priv fn normalize(p: Primitive) → Primitive {
+        if p.value() == Number(JSNumber::zero(true)) {
+            Plain(PNumber(JSNumber::zero(false)))
+        } else {
+            p
+        }
+    }
+
+    priv theorem normalized(p: Primitive): normalize(p).value() = p.value().canonicalize_keyed_collection_key() {
+        rw(normalize, Value::canonicalize_keyed_collection_key);
+        if h: p.value() == Number(JSNumber::zero(true)) { Refl() } else { Refl() }
+    }
+
+    priv theorem recover(p, q: Primitive, h: p.value() = q.value()): p = q {
+        have pair := p.value_split.symm.trans(cong_fn(Value::split, h)).trans(q.value_split);
+        by ground(pair)
+    }
+
+    theorem signless(p, q: Primitive, policy: NumericText::Policy): normalize(p).order(q, policy) = p.order(q, policy) {
+        rw(normalize);
+        if h: p.value() == Number(JSNumber::zero(true)) {
+            rw(recover(p, Plain(PNumber(JSNumber::zero(true))), h));
+            match q {
+                Plain(data) => match data {
+                    _ => Refl(),
+                },
+                SymbolId(_) => Refl(),
+            }
+        } else {
+            Refl()
+        }
+    }
+
+    theorem substitute(
+        p, q, z: Primitive, policy: NumericText::Policy,
+        equal: p.comparison().key() = q.comparison().key(),
+    ): p.order(z, policy) = q.order(z, policy) {
+        have same := recover(normalize(p.comparison().repr()), normalize(q.comparison().repr()),
+            normalized(p.comparison().repr()).trans(equal).trans(normalized(q.comparison().repr()).symm));
+        rw(-left(p, z, policy), -left(q, z, policy), -signless(p.comparison().repr(), z, policy),
+            -signless(q.comparison().repr(), z, policy), same);
+        Refl()
+    }
+
+    inductive Family {
+        Symbolic,
+        Lexical,
+        Integral,
+        Floating,
+        Missing,
+    }
+
+    fn family(v: Comparison) → Family {
+        match v {
+            Reject => Symbolic,
+            Text(_) => Lexical,
+            Integer(_) => Integral,
+            Binary(NaN(_)) => Missing,
+            Binary(_) => Floating,
+        }
+    }
+
+    fn invalid → Primitive { Plain(PString(JSString::ascii("!"))) }
+
+    fn decimal → Primitive { Plain(PString(JSString::ascii("0.0"))) }
+
+    fn zero → Primitive { Plain(PBigInt(0)) }
+
+    // NaN and exact integers both reject these two numeric texts.
+    // The third comparison separates them.
+    fn broad(kind: Family) → Family {
+        match kind {
+            Missing => Integral,
+            _ => kind,
+        }
+    }
+
+    fn identify(bad, dec: Option<JSOrder>) → Family {
+        match bad {
+            None => Symbolic,
+            Some(Unordered) => match dec {
+                Some(Unordered) => Integral,
+                _ => Floating,
+            },
+            _ => Lexical,
+        }
+    }
+
+    priv theorem lexical(o: JSOrder, dec: Option<JSOrder>, h: o ≠ Unordered): identify(Some(o), dec) = Lexical {
+        match o {
+            Unordered => false_elim(h(Refl())),
+            _ => Refl(),
+        }
+    }
+
+    priv theorem floating(a: JSOrder, ha: a ≠ Unordered): identify(Some(Unordered), Some(a)) = Floating {
+        match a {
+            Unordered => false_elim(ha(Refl())),
+            _ => Refl(),
+        }
+    }
+
+    priv theorem ordered(a, b: Rat): Numeric::classify(Numeric::FiniteValue(a), Numeric::FiniteValue(b)) ≠ Unordered {
+        JSOrder::tests_ordered(a.lt_bool(b), b.lt_bool(a))
+    }
+
+    theorem identify_repr(v: Comparison, policy: NumericText::Policy):
+        identify(v.repr().order(invalid, policy), v.repr().order(decimal, policy)) = broad(v.family())
+    {
+        match v {
+            Reject => Refl(),
+            Text(s) =>
+                lexical(s.order(JSString::ascii("!")), v.repr().order(decimal, policy), JSOrder::tests_ordered(_, _)),
+            Integer(_) => Refl(),
+            Binary(x) => match x {
+                FFin(f) => {
+                    let a := fval(binary64(), f);
+                    let z := JSNumber::zero(false);
+                    floating(AsNumber(FFin(f)).order(AsNumber(z)),
+                        ordered(a, fval(binary64(), Finite::zero(binary64(), false))))
+                },
+                Inf(s, _) => match s {
+                    _ => Refl(),
+                },
+                NaN(_) => Refl(),
+            },
+        }
+    }
+
+    theorem identify_primitive(p: Primitive, policy: NumericText::Policy):
+        identify(p.order(invalid, policy), p.order(decimal, policy)) = broad(p.comparison().family())
+    {
+        have known := p.comparison().identify_repr(policy);
+        rw(left, left) in known;
+        known
+    }
+
+    priv theorem decode(o, r: JSOrder, same: Some(o) = Some(r), h: o = Equal): r = Equal {
+        have eq: o = r := by ground(same);
+        eq.symm.trans(h)
+    }
+
+    priv theorem missing(x: JSNumber, h: Binary(x).family() = Missing): x = JSNumber::nan {
+        match x {
+            NaN(p) => by rw(ftruth_unique(true, p, ())),
+            _ => by ground(family, h),
+        }
+    }
+
+    priv theorem binary_key(
+        x, y: JSNumber, policy: NumericText::Policy,
+        tag: Binary(x).family() = Binary(y).family(),
+        at_x: Binary(x).repr().order(Binary(x).repr(), policy) = Binary(y).repr().order(Binary(x).repr(), policy),
+    ): Binary(x).key() = Binary(y).key() {
+        if h: x == JSNumber::nan {
+            rw(h) in tag;
+            rw(h, missing(y, tag.symm));
+            Refl()
+        } else {
+            have same := JSNumber::strict_self(x);
+            rw(Reflects::eq_false(_, JSNumber.eq_reflects(x, JSNumber::nan), h)) in same;
+            have tied := JSNumber::tie_iff(x, x).mpr(same);
+            have equal := decode(AsNumber(x).order(AsNumber(x)), AsNumber(y).order(AsNumber(x)), at_x, tied);
+            have strict := JSNumber::tie_iff(y, x).mp(equal);
+            Value::strict_iff(Number(y), Number(x)).mp(strict).left.symm
+        }
+    }
+
+    priv theorem recover_key(
+        x, y: Comparison, policy: NumericText::Policy,
+        tag: x.family() = y.family(),
+        at_x: x.repr().order(x.repr(), policy) = y.repr().order(x.repr(), policy),
+    ): x.key() = y.key() {
+        match (x, y) {
+            (Reject, Reject) => Refl(),
+            (Binary(a), Binary(b)) => binary_key(a, b, policy, tag, at_x),
+            (Text(a), Text(b)) => {
+                have tied := decode(a.order(a), b.order(a), at_x, a.tie_iff(a).mpr(Refl()));
+                rw(b.tie_iff(a).mp(tied));
+                Refl()
+            },
+            (Integer(a), Integer(b)) => {
+                let i := Rat::of_int(a);
+                let j := Rat::of_int(b);
+                have tied := decode(AsBigInt(a).order(AsBigInt(a)), AsBigInt(b).order(AsBigInt(a)), at_x,
+                    Numeric::tie_iff(i, i).mpr(Rat::field.refl(i)));
+                have eq := Rat::of_int_inj(b, a, Numeric::tie_iff(j, i).mp(tied));
+                rw(eq);
+                Refl()
+            },
+            _ => by ground(family, tag),
+        }
+    }
+
+    fn At(p, q: Primitive, policy: NumericText::Policy, z: Primitive) → Sort {
+        p.order(z, policy) = q.order(z, policy)
+    }
+
+    fn pivot(p: Primitive) → Primitive {
+        match p.comparison().family() {
+            Missing => zero,
+            _ => p,
+        }
+    }
+
+    priv theorem depends(a, b: Family, h: broad(a) = broad(b)):
+        a = b ∨ (a = Integral ∧ b = Missing) ∨ (a = Missing ∧ b = Integral)
+    {
+        match (a, b) {
+            _ => by ground(broad, h),
+        }
+    }
+
+    priv theorem integral_value(x: Comparison, h: x.family() = Integral): ∃ k: ℤ, x = Integer(k) {
+        match x {
+            Integer(k) => ⟨k, Refl()⟩,
+            _ => by ground(family, h),
+        }
+    }
+
+    priv theorem missing_value(x: Comparison, h: x.family() = Missing): x = Binary(JSNumber::nan) {
+        match x {
+            Binary(a) => by rw(missing(a, h)),
+            _ => by ground(family, h),
+        }
+    }
+
+    priv theorem distinguishes(
+        k, n: ℤ, policy: NumericText::Policy,
+        clash: Integer(k).repr().order(Integer(n).repr(), policy) = Binary(JSNumber::nan).repr().order(Integer(n).repr(), policy),
+    ): Empty {
+        have bad: Some(AsBigInt(k).order(AsBigInt(n))) = Some(Unordered) := clash;
+        have eq: AsBigInt(k).order(AsBigInt(n)) = Unordered := by ground(bad);
+        ordered(Rat::of_int(k), Rat::of_int(n), eq)
+    }
+
+    priv fn anchor(v: Comparison) → Primitive {
+        match v.family() {
+            Missing => zero,
+            _ => v.repr(),
+        }
+    }
+
+    priv theorem pivot_step(p, q: Primitive, policy: NumericText::Policy):
+        q.comparison().repr().order(anchor(p.comparison()), policy) = q.order(pivot(p), policy)
+    {
+        rw(left, pivot, anchor);
+        match p.comparison().family() {
+            Missing => Refl(),
+            _ => right(q, p, policy),
+        }
+    }
+
+    priv theorem refined(
+        x, y: Comparison, policy: NumericText::Policy,
+        hints: broad(x.family()) = broad(y.family()),
+        test: x.repr().order(anchor(x), policy) = y.repr().order(anchor(x), policy),
+    ): x.key() = y.key() {
+        match depends(x.family(), y.family(), hints) {
+            Inl(same) => {
+                rw(anchor) in test;
+                match h: x.family() {
+                    Missing => {
+                        have z := missing_value(x, h);
+                        have w := missing_value(y, same.symm.trans(h));
+                        by rw(z, w)
+                    },
+                    _ => recover_key(x, y, policy, same, test),
+                }
+            },
+            Inr(Inl(pair)) => match integral_value(x, pair.left) {
+                ⟨k, eq⟩ => {
+                    rw(eq, missing_value(y, pair.right)) in test;
+                    false_elim(distinguishes(k, k, policy, test))
+                },
+            },
+            Inr(Inr(pair)) => match integral_value(y, pair.right) {
+                ⟨k, eq⟩ => {
+                    rw(eq, missing_value(x, pair.left)) in test;
+                    false_elim(distinguishes(k, 0, policy, test.symm))
+                },
+            },
+        }
+    }
+
+    theorem three(p, q: Primitive, policy: NumericText::Policy):
+        At(p, q, policy, invalid) ∧ At(p, q, policy, decimal) ∧ At(p, q, policy, pivot(p))
+            ↔ p.comparison().key() = q.comparison().key()
+    {
+        ⟨
+            λ facts => {
+                have tag := identify_primitive(p, policy);
+                have a: p.order(invalid, policy) = q.order(invalid, policy) := facts.left;
+                have b: p.order(decimal, policy) = q.order(decimal, policy) := facts.right.left;
+                rw(a, b, identify_primitive) in tag;
+                have test := pivot_step(p, p, policy).trans(facts.right.right).trans(pivot_step(p, q, policy).symm);
+                refined(p.comparison(), q.comparison(), policy, tag.symm, test)
+            },
+            λ same => ⟨substitute(p, q, invalid, policy, same), substitute(p, q, decimal, policy, same),
+                substitute(p, q, pivot(p), policy, same)⟩,
+        ⟩
+    }
+}

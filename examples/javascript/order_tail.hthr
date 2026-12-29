@@ -1,0 +1,179 @@
+// Fixed probes cannot replace the input-dependent probe. Compute a
+// threshold above which all nonnegative BigInts give the same answers.
+import self::order_context;
+import std::num::rat::grid;
+
+namespace Comparison {
+    fn whole(n: ℕ) → Primitive { Plain(PBigInt(OfNat(n))) }
+
+    fn against(z: Primitive, policy: NumericText::Policy) → Option<Numeric::Extended> {
+        match z {
+            Plain(PString(s)) => match s.to_bigint() {
+                None => Some(Numeric::Missing),
+                Some(k) => Some(AsBigInt(k).extend()),
+            },
+            _ => z.numeric(policy).map(Numeric::extend),
+        }
+    }
+
+    fn facing(n: ℕ, y: Option<Numeric::Extended>) → Option<JSOrder> {
+        y.map(λ r => Numeric::classify(Numeric::FiniteValue(Rat::of_nat(n)), r))
+    }
+
+    theorem whole_order(n: ℕ, z: Primitive, policy: NumericText::Policy):
+        whole(n).order(z, policy) = facing(n, against(z, policy))
+    {
+        match z {
+            Plain(p) => match p {
+                PString(s) => {
+                    rw(whole, Primitive::order, Primitive::integer_text, against);
+                    match s.to_bigint() {
+                        _ => Refl(),
+                    }
+                },
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+
+    fn above(y: Option<Numeric::Extended>) → ℕ {
+        match y {
+            Some(FiniteValue(r)) => Rat::archimedean_witness(r).index,
+            _ => 0,
+        }
+    }
+
+    theorem beyond(n: ℕ, r: Rat, high: Rat::archimedean_witness(r).index <= n):
+        Numeric::classify(Numeric::FiniteValue(Rat::of_nat(n)), Numeric::FiniteValue(r)) = Greater
+    {
+        let bound := Rat::archimedean_witness(r);
+        have gt := Order::lt_of_lt_of_le::<Rat>(bound.proof, Rat::of_int_le(OfNat(bound.index), OfNat(n), high));
+        have lt := Numeric::exact_iff(r, Rat::of_nat(n)).mpr(gt);
+        Numeric::exact_swap(r, Rat::of_nat(n)).symm.trans(cong_fn(JSOrder::reverse, lt))
+    }
+
+    theorem past(
+        n, m: ℕ, y: Option<Numeric::Extended>,
+        hn: above(y) <= n,
+        hm: above(y) <= m,
+    ): facing(n, y) = facing(m, y) {
+        match y {
+            Some(FiniteValue(r)) =>
+                cong_fn(λ (o: JSOrder) => Some(o), beyond(n, r, hn).trans(beyond(m, r, hm).symm)),
+            _ => Refl(),
+        }
+    }
+
+    fn threshold(zs: List<Primitive>, policy: NumericText::Policy) → ℕ {
+        match zs {
+            [] => 0,
+            [z, .._] with (rest) => max(above(against(z, policy)), rest),
+        }
+    }
+
+    theorem finite_tests(zs: List<Primitive>, policy: NumericText::Policy, n, m: ℕ):
+        threshold(zs, policy) <= n
+            → threshold(zs, policy) <= m
+            → ∀ z: Primitive, z ∈ zs → At(whole(n), whole(m), policy, z)
+    {
+        match zs {
+            [] => λ _ _ _ bad => false_elim(bad),
+            [a, ..rest] with (ih) => λ hn hm z mem => {
+                let first := above(against(a, policy));
+                let tail := threshold(rest, policy);
+                have bn: max(first, tail) <= n := hn;
+                have bm: max(first, tail) <= m := hm;
+                match mem {
+                    Inl(eq) => {
+                        have step := past(n, m, against(a, policy), by omega, by omega);
+                        rw(eq, whole_order, whole_order);
+                        step
+                    },
+                    Inr(later) => ih(by omega, by omega, z, later),
+                }
+            },
+        }
+    }
+
+    theorem self(n: ℕ, policy: NumericText::Policy): whole(n).order(whole(n), policy) = Some(Equal) {
+        let r := Rat::of_nat(n);
+        cong_fn(λ (o: JSOrder) => Some(o), Numeric::tie_iff(r, r).mpr(Rat::field.refl(r)))
+    }
+
+    theorem next(n: ℕ, policy: NumericText::Policy): whole(Succ(n)).order(whole(n), policy) = Some(Greater) {
+        let a := Rat::of_nat(n);
+        let b := Rat::of_nat(Succ(n));
+        have gt: a < b := Rat::of_int_lt(OfNat(n), OfNat(Succ(n)), le_refl(Succ(n)));
+        have lt := Numeric::exact_iff(a, b).mpr(gt);
+        have step := Numeric::exact_swap(a, b).symm.trans(cong_fn(JSOrder::reverse, lt));
+        cong_fn(λ (o: JSOrder) => Some(o), step)
+    }
+
+    theorem no_fixed_list(zs: List<Primitive>, policy: NumericText::Policy):
+        ∃ p, q: Primitive, (∀ z: Primitive, z ∈ zs → At(p, q, policy, z))
+            ∧ p.order(p, policy) = Some(Equal)
+            ∧ q.order(p, policy) = Some(Greater)
+    {
+        let n := threshold(zs, policy);
+        ⟨whole(n), whole(Succ(n)), finite_tests(zs, policy, n, Succ(n), le_refl(n), by omega),
+            self(n, policy), next(n, policy)⟩
+    }
+}
+
+namespace Calls {
+    priv theorem agree_at<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, s: S, p, q, z, w: Primitive, op: Relation,
+        same: p.order(z, policy) = q.order(w, policy),
+    ):
+        op.run(vm, symbol, policy, Operand::literal(p.value()), Operand::literal(z.value())).run(s) =
+        op.run(vm, symbol, policy, Operand::literal(q.value()), Operand::literal(w.value())).run(s)
+    {
+        let f := λ (o: Option<JSOrder>) => vm.finish_order(o).map(λ r => Boolean(op.holds(r))).run(s);
+        let x := Operand::literal<S>(p.value());
+        let y := Operand::literal<S>(q.value());
+        let a := Operand::literal<S>(z.value());
+        let b := Operand::literal<S>(w.value());
+        vm.compare_after_reads(symbol, policy, op, x, a, p, z, s, s, s, Refl(), Refl())
+            .trans(cong_fn(f, same))
+            .trans(vm.compare_after_reads(symbol, policy, op, y, b, q, w, s, s, s, Refl(), Refl()).symm)
+    }
+
+    theorem no_fixed_list<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, s: S, zs: List<Primitive>,
+    ): ∃ x, y: Operand<S>,
+        (∀ z: Primitive, z ∈ zs → ∀ op: Relation,
+            op.run(vm, symbol, policy, x, Operand::literal(z.value())).run(s) =
+            op.run(vm, symbol, policy, y, Operand::literal(z.value())).run(s)
+                ∧ op.run(vm, symbol, policy, Operand::literal(z.value()), x).run(s) =
+            op.run(vm, symbol, policy, Operand::literal(z.value()), y).run(s))
+            ∧ vm.le(symbol, policy, x, x).run(s) = (Ok(Boolean(true)), s)
+            ∧ vm.le(symbol, policy, y, x).run(s) = (Ok(Boolean(false)), s)
+    {
+        match Comparison::no_fixed_list(zs, policy) {
+            ⟨p, q, tests, equal, greater⟩ => {
+                let x := Operand::literal<S>(p.value());
+                let y := Operand::literal<S>(q.value());
+                have tie := vm.compare_after_reads(symbol, policy, Le, x, x, p, p, s, s, s, Refl(), Refl());
+                have after := vm.compare_after_reads(symbol, policy, Le, y, x, q, p, s, s, s, Refl(), Refl());
+                rw(equal) in tie;
+                rw(greater) in after;
+                ⟨
+                    x,
+                    y,
+                    λ z mem op => {
+                        have same: p.order(z, policy) = q.order(z, policy) := tests(z, mem);
+                        have back: z.order(p, policy) = z.order(q, policy) := {
+                            rw(-p.swap(z, policy), -q.swap(z, policy), same);
+                            Refl()
+                        };
+                        ⟨vm.agree_at(symbol, policy, s, p, q, z, z, op, same),
+                            vm.agree_at(symbol, policy, s, z, z, p, q, op, back)⟩
+                    },
+                    tie,
+                    after,
+                ⟩
+            },
+        }
+    }
+}

@@ -943,6 +943,10 @@ observable reads can invalidate a law.
   characterizes key equality by agreement in every strict and loose
   comparison, including the state after a throwing conversion. Two
   strict probes suffice to distinguish any pair of different keys.
+- [`Calls::probes_iff`](javascript-order.md#can-any-comparison-distinguish-two-primitives)
+  classifies which primitives are interchangeable in all relational
+  comparisons. Three right operands suffice when one can depend on
+  the first candidate. Every fixed finite list fails for some pair.
 
 ### When does `x !== x` detect NaN?
 

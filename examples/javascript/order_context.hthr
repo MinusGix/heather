@@ -1,0 +1,175 @@
+// Lift the comparison key to expressions with reads, calls and throws.
+import self::order_key;
+
+namespace Calls {
+    priv theorem compare_fixed<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive,
+        same: p.comparison().key() = q.comparison().key(),
+        y: Value, s: S,
+    ): vm.order_values(symbol, policy, p.value(), y).run(s) = vm.order_values(symbol, policy, q.value(), y).run(s) {
+        let f := λ (v, z: Primitive) => vm.finish_order(v.order(z, policy));
+        let convert := vm.to_primitive(symbol, y, Some(NumberHint));
+        have other := convert.then_eq(f(p), f(q), s, λ z t =>
+            cong_fn(λ (o: Option<JSOrder>) => vm.finish_order(o).run(t), Comparison::substitute(p, q, z, policy, same)));
+        rw(order_values, vm.already_primitive(symbol, p, Some(NumberHint)), vm.already_primitive(symbol, q, Some(NumberHint)));
+        other
+    }
+
+    priv theorem fixed_second<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive,
+        same: p.comparison().key() = q.comparison().key(),
+        x: Value, s: S,
+    ): vm.order_values(symbol, policy, x, p.value()).run(s) = vm.order_values(symbol, policy, x, q.value()).run(s) {
+        let prim := λ (v: Value) => vm.to_primitive(symbol, v, Some(NumberHint));
+        let continue := λ (v, z: Primitive) =>
+            prim(v.value()).bind(λ w => vm.finish_order(z.order(w, policy)));
+        prim(x).then_eq(continue(p), continue(q), s, λ z t => {
+            have step: z.order(p, policy) = z.order(q, policy) := {
+                rw(-p.swap(z, policy), -q.swap(z, policy), Comparison::substitute(p, q, z, policy, same));
+                Refl()
+            };
+            have left: prim(p.value()) = Eval::pure(p) := vm.already_primitive(symbol, p, Some(NumberHint));
+            have right: prim(q.value()) = Eval::pure(q) := vm.already_primitive(symbol, q, Some(NumberHint));
+            let finish := λ (e: Eval<S, Primitive>) => e.bind(λ w => vm.finish_order(z.order(w, policy))).run(t);
+            have eq := cong_fn(λ (o: Option<JSOrder>) => vm.finish_order(o).run(t), step);
+            cong_fn(finish, left).trans(eq).trans(cong_fn(finish, right).symm)
+        })
+    }
+
+    priv theorem replace_order<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, op: Relation, a, b, c, d: Operand<S>, s: S,
+        step: vm.ordering(symbol, policy, a, b).run(s) = vm.ordering(symbol, policy, c, d).run(s),
+    ): op.run(vm, symbol, policy, a, b).run(s) = op.run(vm, symbol, policy, c, d).run(s) {
+        let f := λ (o: JSOrder) => Boolean(op.holds(o));
+        rw(vm.one_order(symbol, policy, op, a, b, s), vm.one_order(symbol, policy, op, c, d, s));
+        Eval::map_eq(vm.ordering(symbol, policy, a, b), vm.ordering(symbol, policy, c, d), f, s, step)
+    }
+
+    theorem use_key<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, op: Relation, p, q: Primitive,
+        same: p.comparison().key() = q.comparison().key(),
+        z: Operand<S>, s: S,
+    ):
+        op.run(vm, symbol, policy, Operand::literal(p.value()), z).run(s) =
+        op.run(vm, symbol, policy, Operand::literal(q.value()), z).run(s)
+            ∧ op.run(vm, symbol, policy, z, Operand::literal(p.value())).run(s) =
+        op.run(vm, symbol, policy, z, Operand::literal(q.value())).run(s)
+    {
+        let a := Operand::literal<S>(p.value());
+        let b := Operand::literal<S>(q.value());
+        let first := λ (v: Primitive) (y: Value) => vm.order_values(symbol, policy, v.value(), y);
+        let last := λ (v: Primitive) (x: Value) => vm.order_values(symbol, policy, x, v.value());
+        ⟨vm.replace_order(symbol, policy, op, a, z, b, z, s, z.read().then_eq(first(p), first(q), s,
+            λ y t => vm.compare_fixed(symbol, policy, p, q, same, y, t))),
+            vm.replace_order(symbol, policy, op, z, a, z, b, s, z.read().then_eq(last(p), last(q), s,
+                λ x t => vm.fixed_second(symbol, policy, p, q, same, x, t)))⟩
+    }
+
+    priv fn read_bit<S>(out: Result<Value, Value> × S) → Option<Bool> {
+        match out.fst {
+            Ok(Boolean(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    priv fn recover_order(a, b: Option<Bool>) → Option<JSOrder> {
+        match (a, b) {
+            (Some(true), Some(true)) => Some(Equal),
+            (Some(true), Some(false)) => Some(Less),
+            (Some(false), Some(true)) => Some(Greater),
+            (Some(false), Some(false)) => Some(Unordered),
+            _ => None,
+        }
+    }
+
+    // Alternative runs from the same initial state. No inspection of
+    // the generated TypeError or of the heap is needed.
+    fn probe<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        p, z: Primitive,
+        s: S,
+    ) → (Option<Bool> × Option<Bool>) {
+        let x := Operand::literal<S>(p.value());
+        let y := Operand::literal<S>(z.value());
+        (read_bit(vm.le(symbol, policy, x, y).run(s)), read_bit(vm.ge(symbol, policy, x, y).run(s)))
+    }
+
+    priv theorem recover_bits<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, z: Primitive, s: S):
+        recover_order(vm.probe(symbol, policy, p, z, s).fst, vm.probe(symbol, policy, p, z, s).snd) =
+        p.order(z, policy)
+    {
+        let x := Operand::literal<S>(p.value());
+        let y := Operand::literal<S>(z.value());
+        have first: vm.le(symbol, policy, x, y).run(s) =
+            vm.finish_order(p.order(z, policy)).map(λ o => Boolean(Le.holds(o))).run(s) :=
+            vm.compare_after_reads(symbol, policy, Le, x, y, p, z, s, s, s, Refl(), Refl());
+        have second: vm.ge(symbol, policy, x, y).run(s) =
+            vm.finish_order(p.order(z, policy)).map(λ o => Boolean(Ge.holds(o))).run(s) :=
+            vm.compare_after_reads(symbol, policy, Ge, x, y, p, z, s, s, s, Refl(), Refl());
+        rw(probe, first, second);
+        match p.order(z, policy) {
+            None => Refl(),
+            Some(o) => match o {
+                _ => Refl(),
+            },
+        }
+    }
+
+    priv theorem bits<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q, z: Primitive, s: S,
+        le: vm.le(symbol, policy, Operand::literal(p.value()), Operand::literal(z.value())).run(s) =
+            vm.le(symbol, policy, Operand::literal(q.value()), Operand::literal(z.value())).run(s),
+        ge: vm.ge(symbol, policy, Operand::literal(p.value()), Operand::literal(z.value())).run(s) =
+            vm.ge(symbol, policy, Operand::literal(q.value()), Operand::literal(z.value())).run(s),
+    ): vm.probe(symbol, policy, p, z, s) = vm.probe(symbol, policy, q, z, s) {
+        by rw(probe, le, ge)
+    }
+
+    priv theorem at_probe<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q, z: Primitive, s: S,
+        test: vm.probe(symbol, policy, p, z, s) = vm.probe(symbol, policy, q, z, s),
+    ): Comparison::At(p, q, policy, z) {
+        let read := λ (r: Option<Bool> × Option<Bool>) => recover_order(r.fst, r.snd);
+        vm.recover_bits(symbol, policy, p, z, s).symm.trans(cong_fn(read, test))
+            .trans(vm.recover_bits(symbol, policy, q, z, s))
+    }
+
+    fn Passes<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, s: S) → Sort {
+        let eq := λ (z: Primitive) => vm.probe(symbol, policy, p, z, s) = vm.probe(symbol, policy, q, z, s);
+        eq(Comparison::invalid) ∧ eq(Comparison::decimal) ∧ eq(Comparison::pivot(p))
+    }
+
+    theorem probes_iff<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, s: S):
+        vm.Passes(symbol, policy, p, q, s) ↔ p.comparison().key() = q.comparison().key()
+    {
+        ⟨λ tests => Comparison::three(p, q, policy).mp(
+            ⟨vm.at_probe(symbol, policy, p, q, Comparison::invalid, s, tests.left),
+                vm.at_probe(symbol, policy, p, q, Comparison::decimal, s, tests.right.left),
+                vm.at_probe(symbol, policy, p, q, Comparison::pivot(p), s, tests.right.right)⟩
+        ),
+            λ same => {
+                have any: ∀ z: Primitive, vm.probe(symbol, policy, p, z, s) =
+                    vm.probe(symbol, policy, q, z, s) := λ z => vm.bits(symbol, policy, p, q, z, s,
+                        vm.use_key(symbol, policy, Le, p, q, same, Operand::literal(z.value()), s).left,
+                        vm.use_key(symbol, policy, Ge, p, q, same, Operand::literal(z.value()), s).left);
+                ⟨any(Comparison::invalid), any(Comparison::decimal), any(Comparison::pivot(p))⟩
+            }⟩
+    }
+
+    // Three probes in one machine suffice for replacement in
+    // either operand position, even in a different machine.
+    theorem transfer<S, T>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, s: S,
+        tests: vm.Passes(symbol, policy, p, q, s),
+        other: Calls<T>, id: ℕ, rounding: NumericText::Policy, t: T, op: Relation, z: Operand<T>,
+    ):
+        op.run(other, id, rounding, Operand::literal(p.value()), z).run(t) =
+        op.run(other, id, rounding, Operand::literal(q.value()), z).run(t)
+            ∧ op.run(other, id, rounding, z, Operand::literal(p.value())).run(t) =
+        op.run(other, id, rounding, z, Operand::literal(q.value())).run(t)
+    {
+        other.use_key(id, rounding, op, p, q, vm.probes_iff(symbol, policy, p, q, s).mp(tests), z, t)
+    }
+}
