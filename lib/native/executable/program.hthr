@@ -29,10 +29,10 @@ import self::start;
 namespace Elf {
     // ## Where things are
 
-    // First comes what the program may write to: room for the registers that the function
-    // leaves, and its buffers. Then comes the code. So all addresses are known before the code
-    // is.
-    fn data_at → ℕ { 0x40_0000 + before_segments(2) }
+    // First comes the read-only ELF header at `0x40_0000`, then on the next page what the
+    // program may write to (`0x40_1000`): room for the registers that the function leaves, and
+    // its buffers. Then comes the code at `0x1_0000_0000`. All addresses are fixed constants.
+    fn data_at → ℕ { 0x40_1000 }
 
     fn home → Linear { BitVec::of_nat(data_at) }
 
@@ -45,7 +45,7 @@ namespace Elf {
         List::replicate(kept_size, 0) ++ buffer_bytes(g.params)(vs)
     }
 
-    fn text_at(data: List<u8>) → ℕ { 0x1_0000_0000 + before_segments(2) + data.len() }
+    fn text_at → ℕ { 0x1_0000_0000 }
 
     // ## Alignment of the object's `.text`
 
@@ -87,7 +87,7 @@ namespace Elf {
     // Zero bytes inserted between the start stub and the object's `.text` so `.text` starts
     // on a 64-byte boundary (honoring its declared `sh_addralign = 64`).
     fn pad_for(g: Native::Routine, vs: Native::Vals(g.params)) → ℕ {
-        pad_to_64(text_at(data_of(g, vs)) + stub_size(g, vs))
+        pad_to_64(text_at + stub_size(g, vs))
     }
 
     fn lines_for(start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> {
@@ -115,7 +115,7 @@ namespace Elf {
     // `code` has the function at `start`, starting on a 64-byte boundary after `lead_for`.
     fn call_of(code: List<u8>, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
         let data := data_of(g, vs);
-        Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, lead_for(start, g, vs) ++ code)])
+        Program::mk(text_at, [Segment::mk(data_at, May::write, data), Segment::mk(text_at, May::run, lead_for(start, g, vs) ++ code)])
     }
 
     // Everything is data and goes through registers, the processor can read the code, the buffers don't
@@ -131,6 +131,6 @@ namespace Elf {
         g: Native::Routine,
         vs: Native::Vals(g.params),
     ) → Option<List<u8>> {
-        if can_call(start, o, g, vs) { program_file(call_of(code, start, g, vs)) } else { None }
+        if can_call(start, o, g, vs) { separated_program_file(call_of(code, start, g, vs)) } else { None }
     }
 }

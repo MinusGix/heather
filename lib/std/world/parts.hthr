@@ -89,6 +89,7 @@ theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
             17 => λ no => cons_is_some(no),
             21 => λ no => cons_is_some(no),
             28 => λ no => cons_is_some(no),
+            32 => λ no => cons_is_some(no),
             _ => λ no => cons_is_some(no),
         }
     }

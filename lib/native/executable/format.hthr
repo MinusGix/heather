@@ -498,4 +498,343 @@ namespace Elf {
     ): read_program(file) = Some(p) {
         written_reads(p.written(), file, written).trans(map_eq(λ (ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments)))
     }
+
+    // ## Page-separated writing
+
+    //
+    // Puts the ELF header and program header table in their own read-only (`PF_R`) segment at
+    // `header_at` (`0x40_0000`, `p_offset = 0`), and pads each non-empty segment up to the next
+    // 4 KiB page boundary so headers and executable/writable segments never share a page. Pure
+    // BSS segments (`bytes = []`) take zero bytes in the file (`p_offset = 0`).
+
+    fn header_at → ℕ { 0x40_0000 }
+
+    // Zero bytes after `n` to reach the next page boundary.
+    fn pad_to_page(n: ℕ) → ℕ {
+        match n % page {
+            0 => 0,
+            r + 1 => page - Succ(r),
+        }
+    }
+
+    fn align_page(n: ℕ) → ℕ { n + pad_to_page(n) }
+
+    // Bytes occupied by the ELF header and program header table: `PT_GNU_STACK`, the `PF_R`
+    // header `PT_LOAD`, and `count` user `PT_LOAD` segments.
+    fn separated_header_size(count: ℕ) → ℕ { EHDR_SIZE + Succ(Succ(count)) * PHDR_SIZE }
+
+    fn header_segment_row(count: ℕ) → Bytes::Row(segment_widths) {
+        let size := separated_header_size(count);
+        (PT_LOAD, (may_number(May::read), (0, (header_at, (header_at, (size, (size, (page, ()))))))))
+    }
+
+    fn Stored::separated_place_of(s: Stored, next: ℕ) → ℕ {
+        match s.bytes {
+            [] => 0,
+            [_, .._] => align_page(next),
+        }
+    }
+
+    fn Stored::separated_next(s: Stored, next: ℕ) → ℕ {
+        match s.bytes {
+            [] => next,
+            [_, .._] => align_page(next) + s.bytes.len(),
+        }
+    }
+
+    fn separated_segment_rows(ss: List<Stored>) → ℕ → List<Bytes::Row(segment_widths)> {
+        match ss {
+            [] => λ _ => [],
+            [s, .._] with (more) =>
+                λ at_ => [segment_row(s, s.separated_place_of(at_)), ..more(s.separated_next(at_))],
+        }
+    }
+
+    fn separated_segment_bytes(ss: List<Stored>) → ℕ → List<u8> {
+        match ss {
+            [] => λ _ => [],
+            [s, .._] with (more) => λ at_ => match s.bytes {
+                [] => more(at_),
+                [_, .._] => List::replicate(pad_to_page(at_), 0) ++ s.bytes ++ more(align_page(at_) + s.bytes.len()),
+            },
+        }
+    }
+
+    fn separated_all_placed(ss: List<Stored>) → (at_, end: ℕ) → Bool {
+        match ss {
+            [] => λ _ _ => true,
+            [s, .._] with (more) =>
+                λ at_ end => well_placed(s.separated_place_of(at_), s.address, s.size(), end) && more(s.separated_next(at_), s.address + s.size()),
+        }
+    }
+
+    fn separated_table_of(ss: List<Stored>) → List<Bytes::Row(segment_widths)> {
+        [stack_row, header_segment_row(ss.len()), ..separated_segment_rows(ss)(separated_header_size(ss.len()))]
+    }
+
+    fn separated_header(w: Written) → List<u8> {
+        Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(Succ(w.parts.len())))) ++ Bytes::write_rows(segment_widths, separated_table_of(w.parts))
+    }
+
+    fn separated_bytes(w: Written) → List<u8> {
+        separated_header(w) ++ separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()))
+    }
+
+    fn Written::separated_program(w: Written) → Program {
+        Program::mk(w.entry, [Segment::mk(header_at, May::read, separated_header(w)), ..w.parts.map(Stored::segment)])
+    }
+
+    fn can_store_separated(w: Written) → Bool {
+        let hlen := separated_header_size(w.parts.len());
+        Nat::le_bool(w.parts.len(), 998) && entry_in_stored(w.entry, w.parts) && well_placed(0, header_at, hlen, 0) && separated_all_placed(w.parts)(hlen, header_at + hlen) && Bytes::rows_fit(segment_widths, separated_table_of(w.parts)) && Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(w.parts.len()))))
+    }
+
+    fn separated_file(w: Written) → Option<List<u8>> {
+        if can_store_separated(w) { Some(separated_bytes(w)) } else { None }
+    }
+
+    fn separated_program_bytes(p: Program) → List<u8> { separated_bytes(p.written()) }
+
+    fn can_start_separated(p: Program) → Bool { can_store_separated(p.written()) }
+
+    fn separated_program_file(p: Program) → Option<List<u8>> { separated_file(p.written()) }
+
+    // ## What the format says about a page-separated file
+
+    theorem separated_segment_rows_count(ss: List<Stored>):
+        (at_: ℕ) → separated_segment_rows(ss)(at_).len() = ss.len()
+    {
+        match ss {
+            [] => λ _ => Refl(),
+            [s, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(s.separated_next(at_))),
+        }
+    }
+
+    theorem separated_table_count(ss: List<Stored>): separated_table_of(ss).len() = Succ(Succ(ss.len())) {
+        map_eq(λ (k: ℕ) => Succ(Succ(k)), _, _, separated_segment_rows_count(ss)(_))
+    }
+
+    theorem separated_table_size(ss: List<Stored>):
+        Bytes::write_rows(segment_widths, separated_table_of(ss)).len() = Succ(Succ(ss.len())) * PHDR_SIZE
+    {
+        Bytes::rows_len(segment_widths, separated_table_of(ss)).trans(map_eq(λ (k: ℕ) => k * PHDR_SIZE, _, _, separated_table_count(ss)))
+    }
+
+    theorem separated_header_len(w: Written): separated_header(w).len() = EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE {
+        table_end(_, _, _, _, Bytes::row_len(header_widths)(_), separated_table_size(w.parts))
+    }
+
+    theorem separated_header_fits(w: Written, few: w.parts.len() <= 70): separated_header(w).len() <= page {
+        have hlen := separated_header_len(w);
+        have bound: EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE <= page := {
+            have h1: 2 + w.parts.len() <= 72 := add_le_mono_l(2, w.parts.len(), 70, few);
+            have h2: (2 + w.parts.len()) * PHDR_SIZE <= 72 * PHDR_SIZE :=
+                mul_le_mono(2 + w.parts.len(), 72, PHDR_SIZE, PHDR_SIZE, h1, le_refl(PHDR_SIZE));
+            have h3: EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE <= EHDR_SIZE + 72 * PHDR_SIZE :=
+                add_le_mono_l(EHDR_SIZE, _, _, h2);
+            have h4: EHDR_SIZE + 72 * PHDR_SIZE = page := by omega;
+            eq_subst_r(λ (m: ℕ) => EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE <= m, h4, h3)
+        };
+        eq_subst_l(λ (m: ℕ) => m <= page, hlen, bound)
+    }
+
+    theorem header_segment_read_at(
+        header, rest: List<u8>, at_, end, addr, size, align: ℕ,
+        at_z: at_ = 0,
+        hlen: header.len() = size,
+        align_ok: Nat::eq_bool(align, page) = true,
+        placed: well_placed(at_, addr, size, end),
+    ):
+        read_segment(header ++ rest, end, (PT_LOAD, (may_number(May::read), (at_, (addr, (addr, (size, (size, (align, ()))))))))) = Some(Segment::mk(addr, May::read, header))
+    {
+        have fits := leb_refl(size);
+        have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(size, size) && Nat::eq_bool(align, page)) = true :=
+            by rw(fits, align_ok);
+        have sliced0: List::slice(header ++ rest, 0, size) = Some(header) :=
+            eq_subst_r(λ (k: ℕ) => List::slice(header ++ rest, 0, k) = Some(header), hlen, List::slice_middle([], header, rest));
+        have sliced: List::slice(header ++ rest, at_, size) = Some(header) :=
+            eq_subst_l(λ (k: ℕ) => List::slice(header ++ rest, k, size) = Some(header), at_z, sliced0);
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), _, _, sub_self(size))))))
+    }
+
+    theorem header_segment_read(
+        header, rest: List<u8>, count: ℕ,
+        hlen: header.len() = separated_header_size(count),
+        placed: well_placed(0, header_at, separated_header_size(count), 0),
+    ): read_segment(header ++ rest, 0, header_segment_row(count)) = Some(Segment::mk(header_at, May::read, header)) {
+        have row_eq: header_segment_row(count) = (PT_LOAD, (may_number(May::read), (0, (header_at, (header_at, (separated_header_size(count), (separated_header_size(count), (page, ())))))))) :=
+            Refl();
+        map_eq(read_segment(header ++ rest, 0), _, _, row_eq).trans(header_segment_read_at(header, rest, 0, 0, header_at, separated_header_size(count), page, Refl(), hlen, same_self(page), placed))
+    }
+
+    theorem separated_segments_read(ss: List<Stored>):
+        (front: List<u8>)
+            → (at_, end: ℕ)
+            → front.len() = at_
+            → separated_all_placed(ss)(at_, end) = true
+            → read_segments(front ++ separated_segment_bytes(ss)(at_), separated_segment_rows(ss)(at_))(end) = Some(ss.map(Stored::segment))
+    {
+        match ss {
+            [] => λ _ _ _ _ _ => Refl(),
+            [s, ..ss] with (ih) => λ front at_ end there placed => match s {
+                Stored::mk(address, may, bytes, zeros) => match bytes {
+                    [] => {
+                        let s0 := Stored::mk(address, may, [], zeros);
+                        let rest := separated_segment_bytes(ss)(at_);
+                        let t := both(_, _, placed);
+                        have first: read_segment(front ++ rest, end, segment_row(s0, 0)) = Some(s0.segment()) :=
+                            segment_read(s0, end, front, rest, t.fst);
+                        have others: read_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + s0.size()) = Some(ss.map(Stored::segment)) :=
+                            ih(front, at_, address + s0.size(), there, t.snd);
+                        have others: read_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + s0.segment().content.len()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_l(λ (n: ℕ) => read_segments(front ++ rest, separated_segment_rows(ss)(at_))(address + n) = Some(ss.map(Stored::segment)), with_zeros_length([], zeros), others);
+                        found(_, _, _, first).trans(found(_, _, _, others))
+                    },
+                    [b, ..bs] => {
+                        let s1 := Stored::mk(address, may, [b, ..bs], zeros);
+                        let pad := List::replicate(pad_to_page(at_), (0: u8));
+                        let rest := separated_segment_bytes(ss)(align_page(at_) + s1.bytes.len());
+                        let front' := front ++ pad;
+                        let file := front ++ (pad ++ s1.bytes ++ rest);
+                        let t := both(_, _, placed);
+                        have front'_len: front'.len() = align_page(at_) :=
+                            len_append(front, pad).trans(sums(_, _, _, _, there, len_replicate(pad_to_page(at_), (0: u8))));
+                        have file_eq: file = front' ++ s1.bytes ++ rest :=
+                            append_assoc(front, pad, s1.bytes ++ rest).symm;
+                        have first': read_segment(front' ++ s1.bytes ++ rest, end, segment_row(s1, align_page(at_))) = Some(s1.segment()) :=
+                            eq_subst_r(λ (k: ℕ) => read_segment(front' ++ s1.bytes ++ rest, end, segment_row(s1, k)) = Some(s1.segment()), front'_len, segment_read(s1, end, front', rest, eq_subst_l(λ (k: ℕ) => well_placed(k, address, s1.size(), end), front'_len, t.fst)));
+                        have first: read_segment(file, end, segment_row(s1, align_page(at_))) = Some(s1.segment()) :=
+                            eq_subst_l(λ (f: List<u8>) => read_segment(f, end, segment_row(s1, align_page(at_))) = Some(s1.segment()), file_eq, first');
+                        have next_len: (front' ++ s1.bytes).len() = align_page(at_) + s1.bytes.len() :=
+                            len_append(front', s1.bytes).trans(sums(_, _, _, _, front'_len, Refl()));
+                        have file_eq2: (front' ++ s1.bytes) ++ rest = file :=
+                            append_assoc(front', s1.bytes, rest).trans(file_eq.symm);
+                        have others: read_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.size()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_r(λ (f: List<u8>) => read_segments(f, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.size()) = Some(ss.map(Stored::segment)), file_eq2, ih(front' ++ s1.bytes, _, _, next_len, t.snd));
+                        have others: read_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + s1.segment().content.len()) = Some(ss.map(Stored::segment)) :=
+                            eq_subst_l(λ (n: ℕ) => read_segments(file, separated_segment_rows(ss)(align_page(at_) + s1.bytes.len()))(address + n) = Some(ss.map(Stored::segment)), with_zeros_length([b, ..bs], zeros), others);
+                        found(_, _, _, first).trans(found(_, _, _, others))
+                    },
+                },
+            },
+        }
+    }
+
+    theorem separated_table_there(
+        ss: List<Stored>, rest: List<u8>,
+        fits: Bytes::rows_fit(segment_widths, separated_table_of(ss)),
+    ):
+        Bytes::read_rows(segment_widths, Succ(Succ(ss.len())))(Bytes::write_rows(segment_widths, separated_table_of(ss)) ++ rest) = Some(separated_table_of(ss))
+    {
+        eq_subst_r(λ (k: ℕ) => Bytes::read_rows(segment_widths, k)(Bytes::write_rows(segment_widths, separated_table_of(ss)) ++ rest) = Some(separated_table_of(ss)), separated_table_count(ss), Bytes::rows_read(segment_widths, separated_table_of(ss), rest)(fits))
+    }
+
+    theorem separated_stack_first(ss: List<Stored>):
+        after_stack(separated_table_of(ss)) = Some([header_segment_row(ss.len()), ..separated_segment_rows(ss)(separated_header_size(ss.len()))])
+    {
+        have def_eq: separated_table_of(ss) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), header_segment_row(ss.len()), ..separated_segment_rows(ss)(separated_header_size(ss.len()))] :=
+            Refl();
+        map_eq(after_stack, _, _, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+    }
+
+    struct CanStoreSeparated(w: Written) {
+        few: Nat::le_bool(w.parts.len(), 998),
+        entry: entry_in_stored(w.entry, w.parts) = true,
+        header_placed: well_placed(0, header_at, separated_header_size(w.parts.len()), 0) = true,
+        placed: separated_all_placed(w.parts)(separated_header_size(w.parts.len()), header_at + separated_header_size(w.parts.len())) = true,
+        table: Bytes::rows_fit(segment_widths, separated_table_of(w.parts)),
+        header: Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(w.parts.len())))) = true,
+    }
+
+    theorem can_store_separated_parts(w: Written, h: can_store_separated(w)): CanStoreSeparated(w) {
+        let a := both(_, _, h);
+        let b := both(_, _, a.fst);
+        let c := both(_, _, b.fst);
+        let d := both(_, _, c.fst);
+        let e := both(_, _, d.fst);
+        CanStoreSeparated::mk(e.fst, e.snd, d.snd, c.snd, b.snd, a.snd)
+    }
+
+    theorem separated_ehdr(
+        w: Written,
+        fits: Bytes::row_fits(header_widths)(program_header_row(w.entry, Succ(Succ(w.parts.len())))) = true,
+    ):
+        Bytes::read_row(header_widths)(separated_bytes(w)) = Some((program_header_row(w.entry, Succ(Succ(w.parts.len()))), Bytes::write_rows(segment_widths, separated_table_of(w.parts)) ++ separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()))))
+    {
+        let row := program_header_row(w.entry, Succ(Succ(w.parts.len())));
+        let ehdr := Bytes::write_row(header_widths)(row);
+        let table := Bytes::write_rows(segment_widths, separated_table_of(w.parts));
+        let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
+        have split: separated_bytes(w) = ehdr ++ (table ++ rest) := append_assoc(ehdr, table, rest);
+        map_eq(Bytes::read_row(header_widths), _, _, split).trans(Bytes::row_read(header_widths)(row, table ++ rest, fits))
+    }
+
+    theorem read_segments_cons(
+        file: List<u8>, row: Bytes::Row(segment_widths), rows: List<Bytes::Row(segment_widths)>, end: ℕ, seg: Segment,
+        segs: List<Segment>,
+        first: read_segment(file, end, row) = Some(seg),
+        others: read_segments(file, rows)(seg.address + seg.content.len()) = Some(segs),
+    ): read_segments(file, [row, ..rows])(end) = Some([seg, ..segs]) {
+        found(_, _, _, first).trans(found(_, _, _, others))
+    }
+
+    theorem separated_all_segments_at(
+        w: Written, addr: ℕ,
+        first: read_segment(separated_header(w) ++ separated_segment_bytes(w.parts)(separated_header_size(w.parts.len())), 0, header_segment_row(w.parts.len())) = Some(Segment::mk(addr, May::read, separated_header(w))),
+        placed: separated_all_placed(w.parts)(separated_header_size(w.parts.len()), addr + separated_header_size(w.parts.len())) = true,
+    ):
+        read_segments(separated_header(w) ++ separated_segment_bytes(w.parts)(separated_header_size(w.parts.len())), [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0) = Some([Segment::mk(addr, May::read, separated_header(w)), ..w.parts.map(Stored::segment)])
+    {
+        let hlen := separated_header_len(w);
+        let file := separated_header(w) ++ separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
+        have others: read_segments(file, separated_segment_rows(w.parts)(separated_header_size(w.parts.len())))(addr + separated_header_size(w.parts.len())) = Some(w.parts.map(Stored::segment)) :=
+            separated_segments_read(w.parts)(separated_header(w), separated_header_size(w.parts.len()), addr + separated_header_size(w.parts.len()), hlen, placed);
+        have others: read_segments(file, separated_segment_rows(w.parts)(separated_header_size(w.parts.len())))(addr + separated_header(w).len()) = Some(w.parts.map(Stored::segment)) :=
+            eq_subst_l(λ (k: ℕ) => read_segments(file, separated_segment_rows(w.parts)(separated_header_size(w.parts.len())))(addr + k) = Some(w.parts.map(Stored::segment)), hlen, others);
+        read_segments_cons(file, header_segment_row(w.parts.len()), separated_segment_rows(w.parts)(separated_header_size(w.parts.len())), 0, Segment::mk(addr, May::read, separated_header(w)), w.parts.map(Stored::segment), first, others)
+    }
+
+    theorem separated_all_segments(
+        w: Written,
+        header_placed: well_placed(0, header_at, separated_header_size(w.parts.len()), 0) = true,
+        placed: separated_all_placed(w.parts)(separated_header_size(w.parts.len()), header_at + separated_header_size(w.parts.len())) = true,
+    ):
+        read_segments(separated_bytes(w), [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0) = Some([Segment::mk(header_at, May::read, separated_header(w)), ..w.parts.map(Stored::segment)])
+    {
+        let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
+        have def_eq: separated_bytes(w) = separated_header(w) ++ rest := Refl();
+        map_eq(λ (f: List<u8>) => read_segments(f, [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0), _, _, def_eq).trans(separated_all_segments_at(w, header_at, header_segment_read(separated_header(w), rest, w.parts.len(), separated_header_len(w), header_placed), placed))
+    }
+
+    theorem separated_there(w: Written, ok: CanStoreSeparated(w)):
+        read_program(separated_bytes(w)) = Some(w.separated_program())
+    {
+        let n := w.parts.len();
+        let row := program_header_row(w.entry, Succ(Succ(n)));
+        let table := Bytes::write_rows(segment_widths, separated_table_of(w.parts));
+        let rest := separated_segment_bytes(w.parts)(separated_header_size(n));
+        program_steps(separated_bytes(w), table ++ rest, row, w.entry, Succ(Succ(n)), separated_table_of(w.parts), [header_segment_row(n), ..separated_segment_rows(w.parts)(separated_header_size(n))], [Segment::mk(header_at, May::read, separated_header(w)), ..w.parts.map(Stored::segment)], separated_ehdr(w, ok.header), header_starts(w.entry, Succ(n), ok.few), separated_table_there(w.parts, rest, ok.table), separated_stack_first(w.parts), separated_all_segments(w, ok.header_placed, ok.placed), entry_in_map(w.entry, w.parts).trans(ok.entry))
+    }
+
+    // The format says of a page-separated file that it puts the read-only header at `0x40_0000`
+    // followed by the program's segments.
+    theorem separated_reads(
+        w: Written, file: List<u8>,
+        written: separated_file(w) = Some(file),
+    ): read_program(file) = Some(w.separated_program()) {
+        let made := when_written(_, _, _, written);
+        Eq::trans(map_eq(read_program, _, _, made.snd), separated_there(w, can_store_separated_parts(w, made.fst)))
+    }
+
+    theorem separated_program_reads(
+        p: Program, file: List<u8>, written: separated_program_file(p) = Some(file),
+    ): read_program(file) = Some(p.written().separated_program()) {
+        separated_reads(p.written(), file, written)
+    }
+
+    theorem separated_program_segments(p: Program):
+        p.written().separated_program() = Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..p.segments])
+    {
+        map_eq(λ (ss: List<Segment>) => Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..ss]), _, _, same_segments(p.segments))
+    }
 }

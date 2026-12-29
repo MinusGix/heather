@@ -115,7 +115,7 @@ namespace Native {
 
 namespace Elf {
     // Where the code of the file starts in the program.
-    fn first_place(g: Native::Routine, vs: Native::Vals(g.params)) → Linear { BitVec::of_nat(text_at(data_of(g, vs))) }
+    fn first_place(g: Native::Routine, vs: Native::Vals(g.params)) → Linear { BitVec::of_nat(text_at) }
 
     theorem begins_there(
         { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,

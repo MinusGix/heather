@@ -4,6 +4,7 @@ import std::core;
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::bytes;
 import std::data::list::list;
 import native::object::constants;
 import native::object::format;
@@ -106,4 +107,76 @@ namespace Elf::ExecutableExamples {
             by omega
         }
     }
+
+    // ## Page-separated executable files (`Elf::separated_file`)
+
+    fn sep_entry → ℕ { 0x40_1000 }
+
+    fn sep_written → Elf::Written {
+        Elf::Written::mk(sep_entry, [Elf::Stored::mk(sep_entry, Elf::May::run, tiny_code, 0)])
+    }
+
+    fn sep_file → List<u8> { Elf::separated_bytes(sep_written) }
+
+    theorem sep_written_ok: Elf::separated_file(sep_written) = Some(sep_file) { Refl() }
+
+    // 4096 bytes of header + page padding, followed by 9 bytes of `tiny_code`.
+    theorem sep_size: sep_file.len() = 4105 { Refl() }
+
+    // Program headers: `PT_GNU_STACK` (RW), `PF_R` header at `0x400000` (`p_offset = 0`),
+    // and `PF_R | PF_X` code at `0x401000` (`p_offset = 0x1000`).
+    theorem sep_phdrs:
+        Bytes::read_rows(segment_widths, 3)(sep_file.drop(EHDR_SIZE)) = Some([
+            (PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))),
+            (PT_LOAD, (PF_R, (0, (0x40_0000, (0x40_0000, (232, (232, (4096, ())))))))),
+            (PT_LOAD, (PF_R + PF_X, (0x1000, (0x40_1000, (0x40_1000, (9, (9, (4096, ())))))))),
+        ])
+    {
+        Refl()
+    }
+
+    // Concrete roundtrip through `Elf::read_program`.
+    theorem sep_read: Elf::read_program(sep_file) = Some(sep_written.separated_program()) { Refl() }
+
+    // Pure BSS (`bytes = []`, `zeros = 65536`) adds 0 bytes to the file and reads back cleanly.
+    fn bss_written → Elf::Written {
+        Elf::Written::mk(sep_entry, [
+            Elf::Stored::mk(sep_entry, Elf::May::run, tiny_code, 0),
+            Elf::Stored::mk(0x1000_0000, Elf::May::write, [], 65536),
+        ])
+    }
+
+    fn bss_file → List<u8> { Elf::separated_bytes(bss_written) }
+
+    theorem bss_written_ok: Elf::separated_file(bss_written) = Some(bss_file) { Refl() }
+
+    // Same file size (4105 bytes) despite the 64 KiB BSS segment.
+    theorem bss_size: bss_file.len() = 4105 { Refl() }
+
+    theorem bss_phdrs:
+        Bytes::read_rows(segment_widths, 4)(bss_file.drop(EHDR_SIZE)) = Some([
+            (PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))),
+            (PT_LOAD, (PF_R, (0, (0x40_0000, (0x40_0000, (288, (288, (4096, ())))))))),
+            (PT_LOAD, (PF_R + PF_X, (0x1000, (0x40_1000, (0x40_1000, (9, (9, (4096, ())))))))),
+            (PT_LOAD, (PF_R + PF_W, (0, (0x1000_0000, (0x1000_0000, (0, (65536, (4096, ())))))))),
+        ])
+    {
+        Refl()
+    }
+
+    theorem bss_read: Elf::read_program(bss_file) = Some(bss_written.separated_program()) {
+        Elf::separated_reads(bss_written, bss_file, bss_written_ok)
+    }
+
+    // Small-BSS concrete roundtrip evaluated directly by `Refl()`.
+    fn small_bss_written → Elf::Written {
+        Elf::Written::mk(sep_entry, [
+            Elf::Stored::mk(sep_entry, Elf::May::run, tiny_code, 0),
+            Elf::Stored::mk(0x1000_0000, Elf::May::write, [], 16),
+        ])
+    }
+
+    fn small_bss_file → List<u8> { Elf::separated_bytes(small_bss_written) }
+
+    theorem small_bss_read: Elf::read_program(small_bss_file) = Some(small_bss_written.separated_program()) { Refl() }
 }
