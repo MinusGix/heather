@@ -685,6 +685,25 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-object-environment-records-deletebinding-n" type="concrete method">
+          <h1>
+            DeleteBinding (
+              _N_: a String,
+            ): either a normal completion containing a Boolean or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>an Object Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It can only delete bindings that correspond to properties of the environment object whose [[Configurable]] attribute have the value *true*.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _bindingObject_ be _envRec_.[[BindingObject]].
+            1. Return ? <emu-meta effects="user-code">_bindingObject_.[[Delete]](_N_)</emu-meta>.
+          </emu-alg>
+        </emu-clause>
+
       <emu-clause id="sec-getidentifierreference" type="abstract operation">
         <h1>
           GetIdentifierReference (
@@ -805,6 +824,25 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-ordinarydelete" type="abstract operation">
+        <h1>
+          OrdinaryDelete (
+            _O_: an Object,
+            _P_: a property key,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]](_P_)</emu-meta>.
+          1. If _desc_ is *undefined*, return *true*.
+          1. If _desc_.[[Configurable]] is *true*, then
+            1. Remove the own property with name _P_ from _O_.
+            1. Return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-evaluate-property-access-with-expression-key" type="abstract operation" oldids="sec-evaluate-expression-key-property-access">
       <h1>
         EvaluatePropertyAccessWithExpressionKey (
@@ -838,6 +876,36 @@
         1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _propertyNameString_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
       </emu-alg>
     </emu-clause>
+
+      <emu-clause id="sec-delete-operator-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>UnaryExpression : `delete` UnaryExpression</emu-grammar>
+        <emu-alg>
+          1. Let _ref_ be ? Evaluation of |UnaryExpression|.
+          1. If _ref_ is not a Reference Record, return *true*.
+          1. If IsUnresolvableReference(_ref_) is *true*, then
+            1. Assert: _ref_.[[Strict]] is *false*.
+            1. Return *true*.
+          1. If IsPropertyReference(_ref_) is *true*, then
+            1. Assert: IsPrivateReference(_ref_) is *false*.
+            1. If IsSuperReference(_ref_) is *true*, throw a *ReferenceError* exception.
+            1. [id="step-delete-operator-toobject"] Let _baseObj_ be ? ToObject(_ref_.[[Base]]).
+            1. If _ref_.[[ReferencedName]] is not a property key, then
+              1. Set _ref_.[[ReferencedName]] to ? ToPropertyKey(_ref_.[[ReferencedName]]).
+            1. Let _deleteStatus_ be ? <emu-meta effects="user-code">_baseObj_.[[Delete]](_ref_.[[ReferencedName]])</emu-meta>.
+            1. If _deleteStatus_ is *false* and _ref_.[[Strict]] is *true*, throw a *TypeError* exception.
+            1. Return _deleteStatus_.
+          1. Let _base_ be _ref_.[[Base]].
+          1. Assert: _base_ is an Environment Record.
+          1. Return ? <emu-meta effects="user-code">_base_.DeleteBinding(_ref_.[[ReferencedName]])</emu-meta>.
+        </emu-alg>
+        <emu-note>
+          <p>When a `delete` operator occurs within strict mode code, a *SyntaxError* exception is thrown if its |UnaryExpression| is a direct reference to a variable, function argument, or function name. In addition, if a `delete` operator occurs within strict mode code and the property to be deleted has the attribute { [[Configurable]]: *false* } (or otherwise cannot be deleted), a *TypeError* exception is thrown.</p>
+        </emu-note>
+        <emu-note>
+          <p>The object that may be created in step <emu-xref href="#step-delete-operator-toobject"></emu-xref> is not accessible outside of the above abstract operation and the ordinary object [[Delete]] internal method. An implementation might choose to avoid the actual creation of that object.</p>
+        </emu-note>
+      </emu-clause>
 
       <emu-clause id="sec-void-operator-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>

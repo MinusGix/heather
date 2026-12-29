@@ -28,6 +28,10 @@ fn Property::rename<N, M>(ref: Property<N>, name: M) → Property<M> {
     Property::mk(ref.base, name, ref.strict, ref.this_value)
 }
 
+// [[Delete]] requires no receiver. Its Boolean result matters even for
+// code which would ignore the status of a failed assignment.
+fn Deletion<S> → Sort { ℕ → PropertyKey → Eval<S, Bool> }
+
 // An environment and a private name are interpreted by the operations
 // available on that particular environment or name. The global object
 // is retrieved from the state only on a sloppy, unresolvable write.
@@ -35,6 +39,7 @@ struct EnvironmentMethods<S> {
     has_binding: JSString → Eval<S, Bool>,
     get_binding_value: JSString → Bool → Eval<S, Value>,
     set_mutable_binding: JSString → Value → Bool → Eval<S, Unit>,
+    delete_binding: JSString → Eval<S, Bool>,
 }
 
 struct ObjectEnvironment {
@@ -57,6 +62,16 @@ inductive RefRecord<S, N> {
 inductive Target<S, N> {
     Immediate(value: Value),
     Located(ref: RefRecord<S, N>),
+}
+
+// Operands of delete after early errors. An identifier is necessarily
+// sloppy and there is no private-name case. A super reference survives
+// syntax checking and can still throw during Evaluation.
+inductive DeleteTarget<S> {
+    NonReference(value: Value),
+    MissingName(name: JSString),
+    ScopedName(env: EnvironmentMethods<S>, name: JSString),
+    Member(ref: Property<PropertyName<S>>),
 }
 
 // The syntax selects the branch of simple assignment. In a pattern the

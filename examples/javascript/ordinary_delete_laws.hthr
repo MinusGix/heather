@@ -1,0 +1,130 @@
+// Deleting a shadowing property can reveal a prototype's descriptor.
+// No user code runs until a subsequent Get reaches a live getter.
+import self::binding_laws;
+
+theorem Prototypes::higher(
+    ps: Prototypes, obj, p: ℕ, tail: List<ℕ>,
+    suffix: ps.parents(p) = tail,
+    bound: [p, ..tail].len() <= ps.parents(obj).len(),
+): (p ≠ obj) ∧ (tail.len() <= ps.parents(obj).len()) {
+    rw(len_cons) in bound;
+    have apart: p ≠ obj := λ same => {
+        rw(same) in suffix;
+        rw(suffix) in bound;
+        by omega
+    };
+    And::mk(apart, by omega)
+}
+
+namespace ObjectHeap {
+    theorem removed<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey): heap.remove(obj, key).own(obj, key) = None {
+        have reflexive := Reflects::eq_true(_, PropertyKey.eq_reflects(key, key), Refl());
+        rw(remove, reflexive);
+        by ground
+    }
+
+    theorem remove_frame<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, i: ℕ, k: PropertyKey,
+        other: (i == obj && k == key) = false,
+    ): heap.remove(obj, key).own(i, k) = heap.own(i, k) {
+        rw(remove, other);
+        Refl()
+    }
+
+    theorem delete_own<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey):
+        delete(call, obj, key).run(heap) =
+        match heap.own(obj, key) {
+            None => (Ok(true), heap),
+            Some(d) => if d.configurable() { (Ok(true), heap.remove(obj, key)) } else { (Ok(false), heap) },
+        }
+    {
+        rw(delete, Ordinary::delete, ordinary, Eval::bind);
+        match heap.own(obj, key) {
+            None => Refl(),
+            Some(d) => match d.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    // Even if a getter is exposed by the first deletion, repeating
+    // the deletion never consults it. A refusal stays a refusal.
+    theorem delete_twice<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey): { <- delete(call, obj, key); delete(call, obj, key) }.run(heap) = delete(call, obj, key).run(heap) {
+        have erased := heap.remove(obj, key).delete_own(call, obj, key);
+        rw(heap.removed(obj, key)) in erased;
+        have result := heap.delete_own(call, obj, key);
+        rw(result, Eval::bind, result);
+        match heap.own(obj, key) {
+            None => result,
+            Some(d) => match d.configurable() {
+                true => erased,
+                false => result,
+            },
+        }
+    }
+
+    // Consistency forces every proper ancestor to have a strictly
+    // shorter parent list. None of their own properties can change.
+    theorem first_remove<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, path: List<ℕ>):
+        ∀ current: ℕ, heap.prototypes.parents(current) = path
+            → path.len() <= heap.prototypes.parents(obj).len()
+            → heap.remove(obj, key).first(key, path) = heap.first(key, path)
+    {
+        match path {
+            [] => λ _ _ _ => Refl(),
+            [p, ..tail] with (ih) => λ current next bound => {
+                have suffix := heap.prototypes.consistent(current, p, tail, next);
+                have higher := heap.prototypes.higher(obj, p, tail, suffix, bound);
+                have neq: Nat::eq_bool(p, obj) = false := Bool::eq_false_of_not_true(Nat::eq_bool(p, obj),
+                    λ h => higher.left(same_sound(p, obj, h)));
+                have frame := heap.remove_frame(obj, key, p, key, { rw(neq); Refl() });
+                rw(first, frame);
+                match heap.own(p, key) {
+                    None => ih(p, suffix, higher.right),
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem exposed<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey):
+        heap.remove(obj, key).find(obj, key) = heap.first(key, heap.prototypes.parents(obj))
+    {
+        have unchanged := heap.first_remove(obj, key, heap.prototypes.parents(obj), obj, Refl(), by omega);
+        rw(find, first, heap.removed(obj, key));
+        unchanged
+    }
+
+    // A successful delete reveals the ancestor search, even when the
+    // object had no own property to begin with.
+    theorem delete_reveals<X>(heap, after: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey):
+        delete(call, obj, key).run(heap) = (Ok(true), after)
+            → after.find(obj, key) = heap.first(key, heap.prototypes.parents(obj))
+    {
+        rw(heap.delete_own(call, obj, key));
+        have reveal := heap.exposed(obj, key);
+        have absent: heap.own(obj, key) = None → heap.find(obj, key) = heap.first(key, heap.prototypes.parents(obj)) :=
+            λ missing => by rw(find, first, missing);
+        by ground
+    }
+
+    theorem has_after_delete<X>(
+        heap, after: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey,
+        deleted: delete(call, obj, key).run(heap) = (Ok(true), after),
+    ): has(call, obj, key).run(after) = (Ok(heap.first(key, heap.prototypes.parents(obj)).is_some()), after) {
+        by rw(after.has_find(call, obj, key), heap.delete_reveals(after, call, obj, key, deleted))
+    }
+
+    // A newly exposed getter observes the post-deletion heap and the
+    // original receiver, regardless of how far up the chain it lives.
+    theorem read_after_delete<X>(
+        heap, after: ObjectHeap<X>, call: Accessor<X>, obj, getter: ℕ, key: PropertyKey, receiver: Value,
+        setter: Option<ℕ>, enumerable, configurable: Bool,
+        deleted: delete(call, obj, key).run(heap) = (Ok(true), after),
+        inherited: heap.first(key, heap.prototypes.parents(obj)) =
+            Some(AccessorProperty(Some(getter), setter, enumerable, configurable)),
+    ): get(call, obj, key, receiver).run(after) = call(getter, receiver, []).run(after) {
+        rw(after.get_find(call, obj, key, receiver), heap.delete_reveals(after, call, obj, key, deleted), inherited);
+        Refl()
+    }
+}

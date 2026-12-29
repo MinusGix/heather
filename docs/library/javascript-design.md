@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 57 algorithms from the
+The experiment takes 60 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -107,6 +107,7 @@ and produce a perfectly well-typed definition.
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
+| `OrdinaryDelete` and Evaluation of `delete` | Check configurability, remove one own property and turn a strict refusal into a throw |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
@@ -116,7 +117,7 @@ and produce a perfectly well-typed definition.
 | `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
 | `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
-| `HasBinding`, `GetBindingValue`, `SetMutableBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
+| `HasBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
 
 The importer selects a clause by its ID and checks the heading.
 `OrdinaryToPrimitive` is nested inside `ToPrimitive`. The reader keeps
@@ -668,10 +669,44 @@ Run `scripts/ecma-import/translate.py --show SetMutableBinding`. There
 are several methods with this name in the standard. Both readers check
 the receiver type and bind its name independently of the parameters.
 The proof starts with the result of name resolution and the state reached
-by the right operand. Parsing `with`, building a function's scope chain,
-and evaluating the comma expression and deletion in `f` are separate
-tasks. The [shell comparisons](javascript-assignments.md) include the
-corresponding Test262 scripts.
+by the right operand. We supply the chain explicitly. The [shell
+comparisons](javascript-assignments.md) include the corresponding Test262
+scripts.
+
+### What survives deletion?
+
+`delete obj.x` can return `true` even when `"x" in obj` remains true.
+For example, suppose the prototype has a non-configurable getter and
+the child has a configurable data property with the same name. Removing
+the child's property reveals that getter. A second deletion succeeds too.
+Neither deletion calls the getter. A later read invokes it with the child
+as its receiver.
+
+The [ordinary object proofs](../../examples/javascript/ordinary_delete_laws.hthr)
+cover arbitrary finite prototype paths. `delete_own` describes the status
+and the complete resulting heap. `delete_twice` proves idempotence, including
+the refusal case. After success, `delete_reveals` and `has_after_delete`
+reduce lookup to a search of the original ancestors. To see why, each
+parent's own path is strictly shorter than its child's. The deleted cell
+can never appear on the ancestor path. `read_after_delete` tells us which
+receiver and heap the exposed getter sees.
+
+The [operator proofs](../../examples/javascript/delete_laws.hthr) start
+after early errors. `DeleteTarget` has no private names or strict identifier
+targets. Its embeddings for identifiers and computed members preserve
+the result and final state of ordinary target evaluation. A `super` member
+can still reach evaluation. Its deletion throws a ReferenceError before
+ToObject or key conversion. In `delete null[key()]`, the call to `key`
+can throw first. If it succeeds, the null base throws a TypeError before
+any conversion of that result. A refused property deletion returns `false`
+in sloppy code and throws a TypeError in strict code, preserving all prior
+effects. `delete x` on a resolved name delegates directly to the chosen
+environment, without reading `x`.
+
+Run `scripts/ecma-import/translate.py --show delete` to see the steps.
+The input for `[[Delete]]` is a typed action, so an exotic object can
+throw or run user code. `ObjectHeap::delete` instantiates that action with
+the generated `OrdinaryDelete` and a single-cell heap edit.
 
 ## Proving a law once
 
@@ -770,12 +805,12 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Thirty-eight of 51 selected clauses changed. Several variables were renamed,
+Forty of 54 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 57 rules agreed, including the additional
+the accessor fields. All 60 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -807,7 +842,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 31 clauses. Six changes deserve particular care.
+changed 34 clauses. Six changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -840,7 +875,7 @@ changed 31 clauses. Six changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 56 other comparisons have no such restriction.
+  patterns. The 59 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -869,18 +904,19 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-57 blocks and 361 lines. Block, line, production and operation counts
+60 blocks and 386 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 101 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 141 | 2,935 | Generalize the refinements and branch joins |
-| Return | 77 | 2,599 | Completion Records, including empty values |
-| Set | 4 | 947 | Extend local updates and Reference Record edits to heap writes |
+| Let | 107 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 149 | 2,935 | Generalize the refinements and branch joins |
+| Return | 83 | 2,599 | Completion Records, including empty values |
+| Set | 5 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 12 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 15 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 9 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 1 | 390 | Invariants, measures and possible divergence |
 
@@ -893,7 +929,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 57 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 60 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -909,14 +945,16 @@ sentences in their own operations and reports which interpretations it
 used. It still walks the parsed block under the web condition.
 
 The [object reader](../../scripts/ecma-import/object_tree.py) compares
-five more signatures and step trees. ESMeta expands `a property key`
+six more signatures and step trees. ESMeta expands `a property key`
 to `a Symbol or a String`. It leaves the assertion of absence in
-`OrdinarySetWithOwnDescriptor` as prose. We check the exact sentence,
-then use the lookup check above. Dynamic method calls retain the base,
+`OrdinarySetWithOwnDescriptor` and the mutation in `OrdinaryDelete` as
+prose. We require the exact sentences in the correct contexts. The first
+needs evidence from the earlier lookup. The second names the object and
+key for a state update. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of twenty-five more algorithms from structured
+recovers the numbered lines of twenty-six more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -938,7 +976,7 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks fourteen theorems.
+The comparison writes `target/ecma/esmeta.hthr` and checks fifteen theorems.
 Nine say that interpreting the corresponding `ReadRule` yields the same
 action as the direct translation, for arbitrary operands. The [four
 assignment proofs](../../scripts/ecma-import/assignment_tree.py) construct the
@@ -946,7 +984,9 @@ branches of simple and logical assignment directly from the parsed nodes.
 They check the target name, the write, and the result after the branches
 rejoin. The [`typeof` comparison](../../scripts/ecma-import/type_tree.py)
 checks the exceptional reference case, the type table, the host step
-and the callability test.
+and the callability test. The [`delete` reader](../../scripts/ecma-import/delete_tree.py)
+checks the operand, two assertions about early errors, the order of object
+and key conversion, both error classes and both dynamic calls.
 As a deliberate error, swapping just the two `AssignmentExpression`
 ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
 proof fail. The original source text was unchanged.
@@ -966,15 +1006,16 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 174 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 185 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
 logical assignment. Simple assignment adds 12 sites. The object rules
-add 21 sites including twelve dynamic method calls. The reference rules
-add 28, including seven dynamic calls. The binding rules add ten, of
-which the call to `HasBinding` is dynamic. `typeof` adds three, including
-the reference test. `GetV`, `GetMethod` and `Call` add six sites, including
+add 22 sites including thirteen dynamic method calls. The reference rules
+add 28, including seven dynamic calls. The binding rules add eleven,
+including calls to `HasBinding` and `[[Delete]]`. `typeof` adds three,
+including the reference test. `delete` adds nine, including the two
+conversions and the calls to `[[Delete]]` and `DeleteBinding`. `GetV`, `GetMethod` and `Call` add six sites, including
 two dynamic calls. Primitive, string and key conversion account for the
 next twelve, including one `! ToString`. Date adds one more call to
 `OrdinaryToPrimitive`.

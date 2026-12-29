@@ -9,6 +9,8 @@ struct Eval<S, A> {
 namespace Eval {
     fn pure<S, A>(a: A) → Eval<S, A> { Eval::mk(λ s => (Ok(a), s)) }
 
+    fn modify<S>(change: S → S) → Eval<S, Unit> { Eval::mk(λ s => (Ok(()), change(s))) }
+
     fn bind<S, A, B>(e: Eval<S, A>, next: A → Eval<S, B>) → Eval<S, B> {
         apply Eval::mk;
         λ s => {

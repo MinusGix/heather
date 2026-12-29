@@ -38,6 +38,12 @@ namespace ObjectHeap {
             own = λ i k => if i == obj && k == key { Some(d) } else { heap.own(i, k) },
         }
     }
+
+    fn remove<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey) → ObjectHeap<X> {
+        heap with {
+            own = λ i k => if i == obj && k == key { None } else { heap.own(i, k) },
+        }
+    }
 }
 
 // ValidateAndApplyPropertyDescriptor for the two edits issued by the
@@ -101,6 +107,10 @@ namespace ObjectHeap {
 
     fn ordinary<X>(call: Accessor<X>) → Ordinary<ObjectHeap<X>> {
         Ordinary::mk(λ obj key => Eval::mk(λ heap => (Ok(heap.own(obj, key)), heap)), define, call)
+    }
+
+    fn delete<X>(call: Accessor<X>, obj: ℕ, key: PropertyKey) → Eval<ObjectHeap<X>, Bool> {
+        ordinary(call).delete(obj, key, λ i k heap => heap.remove(i, k))
     }
 }
 

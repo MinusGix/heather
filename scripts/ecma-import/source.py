@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "23372f2f009cbdb66acedf0baaa5fb1429972d853833716e9168be34ddf96bbf"
+SNAPSHOT_SHA256 = "a125753d48d0d78f8ab22b66fbd5baad47fd1957a0aebda761bcd87842e4b175"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -39,6 +39,7 @@ OBJECT_HEADERS = {
     "sec-ordinarysetwithowndescriptor": (f"OrdinarySetWithOwnDescriptor ( {PROPERTY}{ASSIGNED}{RECEIVER}"
                                         f"_ownDesc_: a Property Descriptor or *undefined*, {MAY_THROW}"),
     "sec-ordinaryset": f"OrdinarySet ( {PROPERTY}{ASSIGNED}{RECEIVER}{MAY_THROW}",
+    "sec-ordinarydelete": f"OrdinaryDelete ( {PROPERTY}{MAY_THROW}",
 }
 REFERENCE = "( _V_: a Reference Record, ): "
 TARGET_VALUE = "_V_: a Reference Record or an ECMAScript language value, "
@@ -86,6 +87,7 @@ REFERENCE_HEADERS = {
 OBJECT_RECORD = "sec-object-environment-records-"
 METHOD_HEADERS = {
     OBJECT_RECORD + "hasbinding-n": f"HasBinding ( _N_: a String, {MAY_THROW}",
+    OBJECT_RECORD + "deletebinding-n": f"DeleteBinding ( _N_: a String, {MAY_THROW}",
     OBJECT_RECORD + "getbindingvalue-n-s": (f"GetBindingValue ( _N_: a String, _S_: a Boolean, {OP_RESULT}"
                                          "an ECMAScript language value or a throw completion"),
     OBJECT_RECORD + "setmutablebinding-n-v-s": (f"SetMutableBinding ( _N_: a String, {ASSIGNED}_S_: a Boolean, "
@@ -119,7 +121,9 @@ HEADERS = {
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 TYPEOF = "sec-typeof-operator-runtime-semantics-evaluation"
+DELETE = "sec-delete-operator-runtime-semantics-evaluation"
 PRODUCTIONS = {
+    DELETE: {"UnaryExpression : `delete` UnaryExpression": "delete"},
     TYPEOF: {"UnaryExpression : `typeof` UnaryExpression": "type_of"},
     "sec-void-operator-runtime-semantics-evaluation": {
         "UnaryExpression : `void` UnaryExpression": "discard",
@@ -388,7 +392,7 @@ def parse(algorithm):
                             or (i < len(lines) and lines[i].startswith(prefix))):
                         raise ValueError(f"{algorithm.label} step {start}: expected two terminal branches")
                     steps.extend(alternative)
-            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Throw|Set|Assert:|NOTE:) .+)\.", line):
+            elif match := re.fullmatch(r"1\. ((?:Let|Perform|Return|Throw|Set|Remove|Assert:|NOTE:) .+)\.", line):
                 steps.append(Step(i, match[1]))
             else:
                 raise ValueError(f"{algorithm.label} step {i}: unsupported step {line!r}")

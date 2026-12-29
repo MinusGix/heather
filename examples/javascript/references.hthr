@@ -165,6 +165,34 @@ fn RefRecord::named<S>(base: Value, name: JSString, strict: Bool) → RefRecord<
     Public(Property::mk(base, Key(StringKey(name)), strict, None))
 }
 
+// ECMA-262 #sec-delete-operator-runtime-semantics-evaluation
+// UnaryExpression : `delete` UnaryExpression
+fn PropertyOps::delete<S>(
+    ops: PropertyOps<S>,
+    remove: Deletion<S>,
+    operand: Eval<S, DeleteTarget<S>>,
+) → Eval<S, Bool> {
+    let target <- operand;
+    match target {
+        NonReference(_) => Eval::pure(true),
+        MissingName(_) => Eval::pure(true),
+        Member(ref) => {
+            if let Some(_) := ref.this_value {
+                return ops.error(ReferenceError);
+            }
+            let obj <- ops.to_object(ref.base);
+            let key <- match ref.name {
+                Key(k) => Eval::pure(k),
+                Pending(convert) => convert,
+            };
+            let success <- remove(obj, key);
+            let strict := ref.strict;
+            if ! success && strict { ops.error(TypeError) } else { Eval::pure(success) }
+        },
+        ScopedName(env, name) => env.delete_binding(name),
+    }
+}
+
 // ECMA-262 #sec-typeof-operator-runtime-semantics-evaluation
 // UnaryExpression : `typeof` UnaryExpression
 fn PropertyOps::type_of<S>(

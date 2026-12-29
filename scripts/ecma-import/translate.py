@@ -9,10 +9,10 @@ from assignment import RIGHT, assignment
 from bindings import binding
 from conversions import conversion
 from objects import ordinary
-from references import reference
+from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
-                    OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
+                    DELETE, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
                     REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
                     pinned_snapshot, read_algorithms, tally)
 from type_queries import callable_test, type_of
@@ -348,6 +348,8 @@ def emit(algorithm):
     try:
         if algorithm.clause == TYPEOF:
             return type_of(algorithm, TAGS, WEB_HOST), None
+        if algorithm.clause == DELETE:
+            return delete(algorithm), None
         if algorithm.name == "IsCallable":
             return callable_test(algorithm), None
         if algorithm.clause == ASSIGNMENT:
@@ -373,7 +375,7 @@ def destination(algorithm):
         return ORDINARY
     if algorithm.clause in CONVERSION_HEADERS:
         return REFERENCES if algorithm.name in ("ToObject", "GetV") else CONVERSIONS
-    if algorithm.clause in REFERENCE_HEADERS or algorithm.clause == TYPEOF:
+    if algorithm.clause in REFERENCE_HEADERS or algorithm.clause in (TYPEOF, DELETE):
         return REFERENCES
     if algorithm.clause in BINDING_HEADERS:
         return BINDINGS
@@ -486,7 +488,7 @@ def main():
         label = "full source" if args.source else "excerpt"
         print(f"{'source form':<16} {'selected':>8} {label:>12}")
         for tag in ["blocks", "steps", "Let", "If", "Return", "Set", "Perform", "Assert",
-                    "Else", "For", "Repeat", "NOTE", "Append", "Throw", "Suspend"]:
+                    "Else", "For", "Repeat", "NOTE", "Append", "Remove", "Throw", "Suspend"]:
             print(f"{tag:<16} {selected[tag]:>8} {total[tag]:>12}")
 
 

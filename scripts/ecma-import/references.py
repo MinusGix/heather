@@ -88,6 +88,8 @@ class Reader:
     def __init__(self, rule):
         self.names = {formal: actual for actual, formal in rule.parameters}
         self.bound = set(self.names.values())
+        if rule.receiver:
+            self.bound.add(rule.receiver)
         self.lines = rule.steps
         self.index = 0
 
@@ -138,12 +140,30 @@ class Reader:
         if self.index != len(self.lines):
             raise ValueError(f"step {self.index + 1}: unconsumed steps")
 
+    def property_key(self, name):
+        self.expect(f"If {name} is not a property key, then", 1)
+        self.expect(f"Set {name} to ? ToPropertyKey({name}).", 2)
+        return """            let key <- match ref.name {
+                Key(k) => Eval::pure(k),
+                Pending(convert) => convert,
+            };"""
 
-def guard(reader, success, strict, depth):
+    def environment(self, base, method, args, *, link):
+        # After a terminal return, the explicit else in 2025 is redundant.
+        depth = 0
+        if self.lines[self.index:self.index + 1] == ("1. Else,",):
+            self.expect("Else,")
+            depth = 1
+        env = self.bind(base, depth)
+        self.expect(f"Assert: {env} is an Environment Record.", depth)
+        self.method(env, method, args, depth, environment=link)
+
+
+def guard(reader, success, strict, depth, *, return_status=False):
     ok, mode, error = reader.match(
         "If " + re.escape(success) + r" is (\*\w+\*) and " + re.escape(strict)
         + r" is (\*\w+\*), throw a \*(TypeError|ReferenceError)\* exception\.", depth)
-    reader.expect("Return ~unused~.", depth)
+    reader.expect("Return " + (success if return_status else "~unused~") + ".", depth)
     return ("! " if bit(ok) == "false" else "") + "success && " + ("! " if bit(mode) == "false" else "") + "strict", error
 
 
@@ -226,28 +246,16 @@ def put_or_get(reader, write):
     op = "PrivateSet" if write else "PrivateGet"
     reader.expect("Return ? " + op + "(" + ", ".join([obj, name, *w]) + ").", 2)
 
-    reader.expect(f"If {name} is not a property key, then", 1)
-    reader.expect(f"Set {name} to ? ToPropertyKey({name}).", 2)
+    resolve = reader.property_key(name)
     args = [name, *w, f"GetThisValue({v})"]
     status = reader.method(obj, "[[Set]]" if write else "[[Get]]", args, 1, bind=write)
     if write:
         test, error = guard(reader, status, strict, 1)
 
-    # The explicit else in 2025 is redundant after the terminal return.
-    depth = 0
-    if reader.lines[reader.index:reader.index + 1] == ("1. Else,",):
-        reader.expect("Else,")
-        depth = 1
-    env = reader.bind(base, depth)
-    reader.expect(f"Assert: {env} is an Environment Record.", depth)
-    reader.method(env, "SetMutableBinding" if write else "GetBindingValue", [name, *w, strict], depth, environment=True)
+    reader.environment(base, "SetMutableBinding" if write else "GetBindingValue", [name, *w, strict], link=True)
 
     # The same name update occurs in both algorithms. The get path returns
     # that name as part of the result for subsequent use by assignments.
-    resolve = """            let key <- match ref.name {
-                Key(k) => Eval::pure(k),
-                Pending(convert) => convert,
-            };"""
     if write:
         return f"""fn PropertyOps::put_value<S>(ops: PropertyOps<S>, target: Target<S, PropertyName<S>>, v: Value) → Eval<S, Unit> {{
     match target {{
@@ -312,3 +320,46 @@ def reference(rule):
         raise ValueError(f"unsupported reference rule {rule.name}")
     reader.finish()
     return code
+
+
+def delete(rule):
+    """Only references that can survive delete's early errors are inhabitants."""
+    r = Reader(rule)
+    ref = r.bind("? Evaluation of |UnaryExpression|")
+    base, name, strict = (ref + ".[[" + field + "]]" for field in ("Base", "ReferencedName", "Strict"))
+    direct, = r.match(re.escape(f"If {ref} is not a Reference Record, return ") + r"(\*\w+\*)\.")
+    r.expect(f"If IsUnresolvableReference({ref}) is *true*, then")
+    r.expect(f"Assert: {strict} is *false*.", 1)
+    missing, = r.match(r"Return (\*\w+\*)\.", 1)
+    r.expect(f"If IsPropertyReference({ref}) is *true*, then")
+    r.expect(f"Assert: IsPrivateReference({ref}) is *false*.", 1)
+    super_error, = r.match(re.escape(f"If IsSuperReference({ref}) is *true*, throw a ")
+                           + r"\*(TypeError|ReferenceError)\* exception\.", 1)
+    obj = r.bind(f"? ToObject({base})", 1, anchor="step-delete-operator-toobject")
+    resolve = r.property_key(name)
+    status = r.method(obj, "[[Delete]]", [name], 1, bind=True)
+    test, error = guard(r, status, strict, 1, return_status=True)
+    r.environment(base, "DeleteBinding", [name], link=False)
+    r.finish()
+    return f"""fn PropertyOps::delete<S>(
+    ops: PropertyOps<S>,
+    remove: Deletion<S>,
+    operand: Eval<S, DeleteTarget<S>>,
+) → Eval<S, Bool> {{
+    let target <- operand;
+    match target {{
+        NonReference(_) => Eval::pure({bit(direct)}),
+        MissingName(_) => Eval::pure({bit(missing)}),
+        Member(ref) => {{
+            if let Some(_) := ref.this_value {{
+                return ops.error({super_error});
+            }}
+            let obj <- ops.to_object(ref.base);
+{resolve}
+            let success <- remove(obj, key);
+            let strict := ref.strict;
+            if {test} {{ ops.error({error}) }} else {{ Eval::pure(success) }}
+        }},
+        ScopedName(env, name) => env.delete_binding(name),
+    }}
+}}"""

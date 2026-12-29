@@ -23,6 +23,13 @@ inductive OwnProperty {
 
 generate decidable_eq(OwnProperty);
 
+fn OwnProperty::configurable(desc: OwnProperty) → Bool {
+    match desc {
+        DataProperty(_, _, _, c) => c,
+        AccessorProperty(_, _, _, c) => c,
+    }
+}
+
 // The two shapes sent to [[DefineOwnProperty]] by OrdinarySet. A full
 // descriptor and a value-only edit have different attribute semantics.
 inductive DataChange {

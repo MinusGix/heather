@@ -7,6 +7,7 @@ import self::store_laws;
 fn ObjectEnvironment::methods<S>(
     env: ObjectEnvironment,
     ops: PropertyOps<S>,
+    delete: Deletion<S>,
     host: Host,
     unscopables: ℕ,
 ) → EnvironmentMethods<S> {
@@ -14,6 +15,7 @@ fn ObjectEnvironment::methods<S>(
         env.has_binding(ops, host, unscopables),
         env.get_binding_value(ops),
         env.set_mutable_binding(ops),
+        env.delete_binding(delete),
     )
 }
 
@@ -206,7 +208,7 @@ theorem ObjectHeap::deleted_binding<X>(
     chain: List<EnvironmentMethods<ObjectHeap<X>>>, name: JSString, strict: Bool, global: ObjectHeap<X> → ℕ,
     env: ObjectEnvironment, host: Host, symbol: ℕ, right: RightHand<ObjectHeap<X>>, v: Value, s, t, u: ObjectHeap<X>,
     hit: RefRecord::identifier(chain, name, strict, global).run(s) =
-        (Ok(Binding(env.methods(properties(call, allocate), host, symbol), name, strict)), t),
+        (Ok(Binding(env.methods(properties(call, allocate), delete(call), host, symbol), name, strict)), t),
     evaluated: right.for_target(Some(name)).run(t) = (Ok(v), u),
     missing: u.find(env.binding_object, StringKey(name)) = None,
 ):
@@ -222,7 +224,7 @@ theorem ObjectHeap::deleted_binding<X>(
     }
 {
     let ops := properties(call, allocate);
-    let record := env.methods(ops, host, symbol);
+    let record := env.methods(ops, delete(call), host, symbol);
     have check := u.has_find(call, env.binding_object, StringKey(name));
     rw(missing) in check;
     rw(ops.bound(chain, name, strict, global, record, right, s, t, hit), Eval::bind, evaluated, ObjectEnvironment::methods);

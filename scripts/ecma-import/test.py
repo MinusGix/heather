@@ -152,7 +152,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 57)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 60)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -178,6 +178,9 @@ class Import(unittest.TestCase):
                 elif algorithm.name == "typeof":
                     self.assertIn("fn PropertyOps::type_of", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif algorithm.name == "delete":
+                    self.assertIn("fn PropertyOps::delete", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -192,8 +195,27 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (60, 383))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (57, 361, 12))
+        self.assertEqual((full["blocks"], full["steps"]), (63, 408))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (60, 386, 15))
+
+    def test_delete_distinguishes_own_removal_from_reference_and_binding_dispatch(self):
+        names = SNAPSHOT.replace("_ref_", "_place_").replace("_deleteStatus_", "_answer_")
+        self.assertEqual(generate(read_algorithms(names), ())[REFERENCES], REFERENCES.read_text())
+        for before, after in [
+                ("_desc_.[[Configurable]]", "_desc_.[[Writable]]"),
+                ("Remove the own property with name _P_", "Remove the own property with name _O_"),
+                ("_bindingObject_.[[Delete]](_N_)", "_bindingObject_.[[Delete]](_envRec_)"),
+                ("_bindingObject_", "_envRec_"),
+                ("Assert: _ref_.[[Strict]] is *false*", "Assert: _ref_.[[Strict]] is *true*"),
+                ("IsPrivateReference(_ref_) is *false*", "IsPrivateReference(_ref_) is *true*"),
+                ("step-delete-operator-toobject", "step-putvalue-toobject"),
+                ("_baseObj_.[[Delete]]", "_ref_.[[Delete]]"),
+                ("Return _deleteStatus_.", "Return *true*."),
+                ("_base_.DeleteBinding", "_base_.GetBindingValue")]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
 
     def test_date_receiver_hint_and_dispatch(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.clause == DATE)
@@ -680,6 +702,21 @@ class Dependencies(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreviewed"):
             object_steps("OrdinarySetWithOwnDescriptor", step)
 
+    def test_removal_prose_requires_the_exact_key_object_and_context(self):
+        text = "Remove the own property with name _P_ from _O_."
+        prose = {"str": text, "block": None}
+        step = {"YetStep": {"expr": {"YetExpression": prose}}}
+        self.assertEqual(object_steps("OrdinaryDelete", step)[0], (Step(1, text[:-1]),))
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            object_steps("OrdinaryGet", step)
+        for other in ("_P_", "_O_", "own "):
+            prose["str"] = text.replace(other, "")
+            with self.assertRaisesRegex(ValueError, "unreviewed removal"):
+                object_steps("OrdinaryDelete", step)
+        prose.update(str=text, block={})
+        with self.assertRaisesRegex(ValueError, "unreviewed removal"):
+            object_steps("OrdinaryDelete", step)
+
     def test_assignment_calls_and_guard_come_from_the_structured_body(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "||=")
         var = {"ReferenceExpression": {"ref": {"Variable": {"name": "old", "nt": None}}}}
@@ -970,6 +1007,23 @@ class Check(unittest.TestCase):
                 path.write_text(agreement(SNAPSHOT.replace(before, after).encode()), encoding="utf-8")
                 result = self.check(path.name)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(definition, result.stdout)
+                self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_delete_review_rejects_inverted_permission_and_changed_errors(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        path = self.directory / "review.hthr"
+        for before, after, definition in [
+                ("_desc_.[[Configurable]] is *true*", "_desc_.[[Configurable]] is *false*",
+                 "candidate_Ordinary_delete"),
+                ("If _deleteStatus_ is *false*", "If _deleteStatus_ is *true*", "candidate_PropertyOps_delete"),
+                ("IsSuperReference(_ref_) is *true*, throw a *ReferenceError*",
+                 "IsSuperReference(_ref_) is *true*, throw a *TypeError*", "candidate_PropertyOps_delete")]:
+            with self.subTest(before=before):
+                self.assertEqual(SNAPSHOT.count(before), 1)
+                path.write_text(agreement(SNAPSHOT.replace(before, after).encode()), encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0)
                 self.assertIn(definition, result.stdout)
                 self.assertIn("`Refl()` proves an equality only", result.stdout)
 

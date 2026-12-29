@@ -119,3 +119,19 @@ fn Ordinary::set<S>(
     let own <- vm.own(obj, key);
     vm.set_with_own_descriptor(key, value, receiver, own, prototype)
 }
+
+// ECMA-262 #sec-ordinarydelete
+fn Ordinary::delete<S>(vm: Ordinary<S>, obj: ℕ, key: PropertyKey, remove: ℕ → PropertyKey → S → S) → Eval<S, Bool> {
+    let own <- vm.own(obj, key);
+    match own {
+        None => Eval::pure(true),
+        Some(desc) => {
+            if desc.configurable() {
+                <- Eval::modify(remove(obj, key));
+                Eval::pure(true)
+            } else {
+                Eval::pure(false)
+            }
+        },
+    }
+}

@@ -42,6 +42,7 @@ SIGNATURES = {
     "OrdinarySetWithOwnDescriptor": ("set_with_own_descriptor",
                                     ["key: PropertyKey", "value, receiver: Value", "own_desc: Option<OwnProperty>"]),
     "OrdinarySet": ("set", ["obj: ℕ", "key: PropertyKey", "value, receiver: Value"]),
+    "OrdinaryDelete": ("delete", ["obj: ℕ", "key: PropertyKey", "remove: ℕ → PropertyKey → S → S"]),
 }
 
 
@@ -75,6 +76,8 @@ def expr(scope, text):
         return record(scope, m[1], False)
     if m := re.fullmatch(METHOD, text):
         term = resolve(scope, m[1])
+        if term.kind == "descriptor" and m[2] == "Configurable":
+            return Term("bool", term.code + ".configurable()")
         if term.kind == "data" and m[2] in ("Value", "Writable"):
             return Term("value", term.code + "_value") if m[2] == "Value" else Term("bool", term.code + "_writable")
         if term.kind == "accessor" and m[2] in ("Get", "Getter", "Set", "Setter"):
@@ -198,7 +201,7 @@ def decision(step, rest, scope, result, join):
         cond = guard if m[2] == "true" else "! " + guard
         yes, no = (block(path, scope, result, join) for path in (step.branch, rest))
         if "\n" in yes:
-            raise ValueError("expected a guarded return")
+            return f"if {cond} {{\n{indent(yes, '    ')}\n}} else {{\n{indent(no, '    ')}\n}}"
         return f"if {cond} {{\n    return {yes};\n}}\n{no}"
     raise ValueError(f"unsupported condition {text!r}")
 
@@ -245,6 +248,12 @@ def block(steps, scope, result, join=None):
                 op = "<-" if term.effect else ":="
                 body.append(f"let {local} {op} {term.code};")
                 binding[m[1]] = replace(term, effect=False, code=local)
+            elif m := re.fullmatch(r"Remove the own property with name (_\w+_) from (_\w+_)", text):
+                remove = resolve(scope, "remove").as_type("mutation")
+                key = resolve(scope, m[1]).as_type("key")
+                obj = resolve(scope, m[2]).as_type("object")
+                term = Term("unit", f"Eval::modify({remove}({obj}, {key}))", True)
+                body.append("<- " + term.code + ";")
             elif text.startswith("Perform "):
                 term = expr(scope, text.removeprefix("Perform "))
                 if not term.effect:
@@ -265,13 +274,15 @@ def block(steps, scope, result, join=None):
 def ordinary(algorithm):
     scope = ATOMS | {name: ROLES[role] for name, role in algorithm.parameters}
     name, arguments = SIGNATURES[algorithm.name]
+    if name == "delete":
+        scope["remove"] = Term("mutation", "remove")
     result = "value" if name == "get" else "bool"
     if name == "set_with_own_descriptor":
         # Here O is used only to obtain its prototype. Reject any other
         # operation on it until the method receives an object id as well.
         scope[algorithm.parameters[0][0]] = Term("prototype owner", "obj")
     fields = ["vm: Ordinary<S>", *arguments]
-    if name == "create_data_property":
+    if name in ("create_data_property", "delete"):
         args = ", ".join(fields)
     else:
         fields.append("prototype: Eval<S, Option<InternalMethods<S>>>")

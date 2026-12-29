@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import ASSIGNMENT, BINDING_HEADERS, DATE, OBJECT_HEADERS
+from source import ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, OBJECT_HEADERS
 from structured import require, unwrap
 
 
@@ -140,7 +140,8 @@ def audit(algorithm, calls, arities):
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
         if algorithm.name == "=":
             syntax.update({"AssignmentTargetType", "?DestructuringAssignmentEvaluation"})
-    if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference", "GetV", "Call"):
+    if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference",
+                          "DeleteBinding", "GetV", "Call"):
         syntax.add("InvokeMethodExpression")
     if algorithm.name == "GetV":
         extra["ToObject"] = ("?", 1)
@@ -160,6 +161,9 @@ def audit(algorithm, calls, arities):
     if algorithm.clause in BINDING_HEADERS:
         for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
             extra[name] = ("?", arities[name])
+    if algorithm.clause == DELETE:
+        syntax.add("InvokeMethodExpression")
+        extra.update({"ToObject": ("?", 1), "ToPropertyKey": ("?", 1)})
     if algorithm.name in ("GetValue", "PutValue"):
         extra.update({"ToObject": ("?", 1), "ToPropertyKey": ("?", 1)})
         if algorithm.name == "GetValue":

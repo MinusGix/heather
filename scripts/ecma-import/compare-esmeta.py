@@ -11,11 +11,12 @@ from textwrap import dedent
 
 from assignment_tree import assignment_witness
 from dependencies import audit, operation_name, plan, scan, signature
+from delete_tree import delete_witness
 from object_tree import object_steps
 from reference_tree import reference_steps
 from references import ENV_LINK
 from source import (ASSIGNMENT, BINDING_HEADERS, CONVERSION_HEADERS, CORRECTIONS, DIRECTORY,
-                    OBJECT_HEADERS, REFERENCE_HEADERS, REVISION,
+                    DELETE, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION,
                     ROOT, TARGET, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from translate import generate, verify
@@ -66,7 +67,7 @@ def compare(directory, roots):
                     print(f"{name}: reviewed prose for Host::Web")
                     continue
                 require(not calls.prose, "unparsed Evaluation steps")
-                reader = assignment_witness if algorithm.clause == ASSIGNMENT else witness
+                reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness}.get(algorithm.clause, witness)
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
                 require(signature(parsed["head"], algorithm.receiver) == algorithm.header, "signature mismatch")

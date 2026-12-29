@@ -1,0 +1,164 @@
+// Relate the smaller post-syntax domain of delete to the same Reference
+// Records used for reads and writes. Evaluation can still run user code.
+import self::ordinary_delete_laws;
+import self::reference_laws;
+
+namespace DeleteTarget {
+    fn embed<S>(target: DeleteTarget<S>, global: S → ℕ) → Target<S, PropertyName<S>> {
+        match target {
+            NonReference(v) => Immediate(v),
+            MissingName(name) => Located(Unresolvable(global, name, false)),
+            ScopedName(env, name) => Located(Binding(env, name, false)),
+            Member(ref) => Located(Public(ref)),
+        }
+    }
+
+    fn identifier<S>(chain: List<EnvironmentMethods<S>>, name: JSString) → Eval<S, DeleteTarget<S>> {
+        match chain {
+            [] => Eval::pure(MissingName(name)),
+            [env, .._] with (outer) => {
+                let found <- env.has_binding(name);
+                if found { Eval::pure(ScopedName(env, name)) } else { outer }
+            },
+        }
+    }
+
+    theorem identifier_agrees<S>(chain: List<EnvironmentMethods<S>>, name: JSString, global: S → ℕ):
+        ∀ s: S, identifier(chain, name).map(λ x => x.embed(global)).run(s) =
+        Target::identifier(chain, name, false, global).evaluate.run(s)
+    {
+        match chain {
+            [] => λ _ => Refl(),
+            [env, ..outer] with (ih) => λ s => {
+                rw(Target::identifier, identifier, RefRecord::identifier, Eval::map, Eval::bind);
+                match env.has_binding(name).run(s).fst {
+                    Err(_) => Refl(),
+                    Ok(true) => Refl(),
+                    Ok(false) => ih(env.has_binding(name).run(s).snd),
+                }
+            },
+        }
+    }
+
+    fn computed<S>(
+        base, key: Operand<S>,
+        strict: Bool,
+        convert: Value → Eval<S, PropertyKey>,
+    ) → Eval<S, DeleteTarget<S>> {
+        let b <- base.read();
+        let k <- key.read();
+        Eval::pure(Member(Property::mk(b, PropertyName::of_value(k, convert), strict, None)))
+    }
+
+    theorem computed_agrees<S>(
+        base, key: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>, global: S → ℕ, s: S,
+    ):
+        computed(base, key, strict, convert).map(λ x => x.embed(global)).run(s) =
+        Target::computed(base, key, strict, convert).evaluate.run(s)
+    {
+        rw(Target::computed_step, computed, Eval::map);
+        by ground(Eval::bind, Eval::pure, embed)
+    }
+}
+
+namespace PropertyOps {
+    // Neither a non-reference nor an unresolvable identifier needs a
+    // GetValue. An immediate throw during Evaluation still propagates.
+    theorem delete_value<S>(ops: PropertyOps<S>, remove: Deletion<S>, action: Eval<S, Value>, s: S):
+        ops.delete(remove, action.map(NonReference)).run(s) = action.map(λ _ => true).run(s)
+    {
+        by ground(delete, Eval::map, Eval::bind, Eval::pure)
+    }
+
+    theorem delete_missing<S>(ops: PropertyOps<S>, remove: Deletion<S>, name: JSString):
+        ops.delete(remove, DeleteTarget::identifier([], name)) = Eval::pure(true)
+    {
+        Refl()
+    }
+
+    // A super reference is rejected before ToObject and ToPropertyKey.
+    theorem delete_super<S>(
+        ops: PropertyOps<S>, remove: Deletion<S>, base, receiver: Value, key: PropertyName<S>, strict: Bool,
+    ):
+        ops.delete(remove, Eval::pure(Member(Property::mk(base, key, strict, Some(receiver))))) = ops.error(ReferenceError)
+    {
+        Refl()
+    }
+
+    theorem delete_null<S>(ops: PropertyOps<S>, remove: Deletion<S>, key: PropertyName<S>, strict: Bool):
+        ops.delete(remove, Eval::pure(Member(Property::mk(Null, key, strict, None)))) = ops.error(TypeError)
+    {
+        Refl()
+    }
+
+    theorem delete_member<S>(
+        ops: PropertyOps<S>, remove: Deletion<S>, obj: ℕ, name: PropertyName<S>, strict: Bool, s: S,
+    ):
+        ops.delete(remove, Eval::pure(Member(Property::mk(Object(obj), name, strict, None)))).run(s) = {
+            let key <- name.resolve();
+            let ok <- remove(obj, key);
+            if ! ok && strict { ops.error(TypeError) } else { Eval::pure(ok) }
+        }.run(s)
+    {
+        Refl()
+    }
+
+    theorem delete_refused<S>(
+        ops: PropertyOps<S>, remove: Deletion<S>, obj: ℕ, key: PropertyKey, strict: Bool, s, t: S,
+        refused: remove(obj, key).run(s) = (Ok(false), t),
+    ):
+        ops.delete(remove, Eval::pure(Member(Property::mk(Object(obj), Key(key), strict, None)))).run(s) =
+        if strict { ops.error(TypeError).run(t) } else { (Ok(false), t) }
+    {
+        have action := ops.delete_member(remove, obj, Key(key), strict, s);
+        rw(action);
+        by ground(PropertyName::resolve, Eval::bind, Eval::pure)
+    }
+}
+
+// The key expression can throw even when the base is null. Once its
+// value exists the object check wins over any pending key conversion.
+theorem PropertyOps::delete_null_computed<S>(
+    ops: PropertyOps<S>, remove: Deletion<S>, key: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>,
+    s: S,
+):
+    ops.delete(remove, DeleteTarget::computed(Operand::literal(Null), key, strict, convert)).run(s) =
+    key.read().bind(λ _ => ops.error(TypeError)).run(s)
+{
+    by ground(DeleteTarget::computed, delete, Operand::literal, Operand::read,
+        ReferenceOrValue::get_value, to_object, Eval::bind, Eval::pure)
+}
+
+// Unlike assignment to an identifier, delete delegates directly to the
+// selected base. It never calls GetBindingValue or SetMutableBinding.
+theorem ObjectEnvironment::delete_here<S>(
+    env: ObjectEnvironment, ops: PropertyOps<S>, remove: Deletion<S>, host: Host, symbol: ℕ,
+    outer: List<EnvironmentMethods<S>>, name: JSString, s, t: S,
+    found: env.has_binding(ops, host, symbol, name).run(s) = (Ok(true), t),
+):
+    ops.delete(remove, DeleteTarget::identifier([env.methods(ops, remove, host, symbol), ..outer], name)).run(s) =
+    remove(env.binding_object, StringKey(name)).run(t)
+{
+    let record := env.methods(ops, remove, host, symbol);
+    have hit: DeleteTarget::identifier([record, ..outer], name).run(s) = (Ok(ScopedName(record, name)), t) := {
+        have yes: record.has_binding(name).run(s) = (Ok(true), t) := found;
+        rw(DeleteTarget::identifier, Eval::bind, yes);
+        Refl()
+    };
+    rw(PropertyOps::delete, Eval::bind, hit);
+    Refl()
+}
+
+// A successful deletion can leave HasProperty true even if the
+// original inherited descriptor is non-configurable.
+theorem ObjectHeap::delete_inherited<X>(
+    heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, d: OwnProperty,
+    absent: heap.own(obj, key) = None,
+    inherited: heap.first(key, heap.prototypes.parents(obj)) = Some(d),
+): delete(call, obj, key).run(heap) = (Ok(true), heap) ∧ has(call, obj, key).run(heap) = (Ok(true), heap) {
+    have kept := heap.delete_own(call, obj, key);
+    rw(absent) in kept;
+    have found := heap.has_after_delete(heap, call, obj, key, kept);
+    rw(inherited) in found;
+    ⟨kept, found⟩
+}

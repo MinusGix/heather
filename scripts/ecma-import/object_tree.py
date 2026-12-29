@@ -113,6 +113,12 @@ def object_steps(name, body):
             return Step(i, f"Let _{variable(data['variable'])}_ be " + expression(data["expr"]))
         if kind == "SetStep":
             return Step(i, f"Set _{variable(data['ref'])}_ to " + expression(data["expr"]))
+        if kind == "YetStep" and name == "OrdinaryDelete":
+            prose = unwrap(data["expr"], "YetExpression")
+            require(prose == {"str": "Remove the own property with name _P_ from _O_.", "block": None},
+                    "unreviewed removal")
+            reviewed.append("removal of the own property")
+            return Step(i, prose["str"].removesuffix("."))
         if kind in ("ReturnStep", "PerformStep"):
             return Step(i, kind.removesuffix("Step") + " " + expression(data["expr"]))
         raise ValueError(f"step {i}: unsupported {kind}")

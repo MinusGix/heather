@@ -154,6 +154,14 @@ def identifier(rule):
 def binding(rule):
     if rule.name == "GetIdentifierReference":
         return identifier(rule)
+    if rule.name == "DeleteBinding":
+        r = Reader(rule)
+        obj = r.bind(rule.receiver + ".[[BindingObject]]")
+        r.method(obj, "[[Delete]]", [r.names["_N_"]], 0)
+        r.finish()
+        return """fn ObjectEnvironment::delete_binding<S>(env: ObjectEnvironment, delete: Deletion<S>, name: JSString) → Eval<S, Bool> {
+    delete(env.binding_object, StringKey(name))
+}"""
     name, fields, result = HEADS[rule.name]
     scope = ATOMS | {actual: ROLES[role] for actual, role in rule.parameters}
     scope[rule.receiver] = Term("environment", "env")
