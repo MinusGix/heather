@@ -151,7 +151,7 @@ namespace Lanes {
         λ b i j there h less => {
             let now := present(n, b, i, there);
             have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) :=
-                at_of_nth(_, _, _, _, nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
+                at_of_nth(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
             nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(cong_args(λ g x => Some(value(i + j, g, x)), le_unique(_, _, _, h), same))
         }
     }

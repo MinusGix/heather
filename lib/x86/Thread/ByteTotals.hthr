@@ -160,7 +160,7 @@ namespace ByteTotals {
             have inside: (8 * j) + k < bytes.len() := by omega;
             have byte: at(bytes, (8 * j) + k, inside) = x.lane(64, j).lane(8, k) :=
                 Eq::trans(holds(_, inside), Lanes::inner(x, 64, 8, 8, j, k, Refl(), less).symm);
-            nth_map_some(bytes, _, _, _, at_nth(bytes, _, inside)).trans(cong_fn(λ v => Some(v.resize(64)), byte))
+            nth_map_some(_, at_nth(bytes, _, inside)).trans(cong_fn(λ v => Some(v.resize(64)), byte))
         };
         have eight: wide.drop(8 * j).take(8) = from_eight(here) := eight_items(wide, 8 * j, by omega, here, item);
         have total: Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j) = total_eight(here) :=

@@ -28,7 +28,7 @@ struct Open<W> {
 namespace Open {
     // One byte. If that fills the page, the page goes out.
     fn put<W: Write>(self: &mut Open<W>, c: u8) → Result<Unit, Error> {
-        self.page := with_byte(self.page, self.used.to_nat(), c);
+        self.page := NumberIn::with_byte(self.page, self.used.to_nat(), c);
         self.used := self.used + 1;
         if self.used < 4096 {
             return Ok(());
@@ -137,12 +137,12 @@ namespace Open {
         have room: p.used.to_nat() < p.page.len() := by omega;
         let page := p.page.replace(p.used.to_nat(), c);
         let waiting := p.page.take(p.used.to_nat());
-        have same_long: page.len() = p.page.len() := length_replace(p.page, _, c);
+        have same_long: page.len() = p.page.len() := length_replace;
         have still: 4106 <= page.len() := by omega;
         have waits: waiting.len() = p.used.to_nat() := len_take(p.page, _, by omega);
         have grown: page.take(p.used.to_nat() + 1) = waiting ++ [c] := take_put(p.page, p.used.to_nat(), c, room);
         have next: (p.used + 1).to_nat() = p.used.to_nat() + 1 := by omega;
-        rw(put, as_buffer, fine, with_byte_is(p.page, p.used.to_nat(), c, room));
+        rw(put, as_buffer, fine, NumberIn::with_byte_is(p.page, p.used.to_nat(), c, room));
         if more: p.used + 1 < 4096 {
             have is_page: Buffered::page = 4096 := Refl();
             have one: [c].len() = 1 := Refl();
@@ -366,19 +366,19 @@ namespace Paged {
     fn new<W>(inner: W, room: Text) → Paged<W> { Paged { inner: inner, room: room } }
 
     fn open<W>(self: Paged<W>) → Open<W> {
-        let used := number_in(self.room, 4096, 2);
+        let used := NumberIn::read(self.room, 4096, 2);
         if used < 4096 {
             Open { inner: self.inner, page: self.room, used: used, trouble: None }
         } else {
-            Open { inner: self.inner, page: self.room, used: 0, trouble: Some(Error { number: number_in(self.room, 4098, 8) }) }
+            Open { inner: self.inner, page: self.room, used: 0, trouble: Some(Error { number: NumberIn::read(self.room, 4098, 8) }) }
         }
     }
 
     fn shut<W>(open: Open<W>) → Paged<W> {
         match open.trouble {
-            None => Paged { inner: open.inner, room: with_number(open.page, 4096, 2, open.used) },
+            None => Paged { inner: open.inner, room: NumberIn::write(open.page, 4096, 2, open.used) },
             Some(why) =>
-                Paged { inner: open.inner, room: with_number(with_number(open.page, 4096, 2, 4096), 4098, 8, why.number) },
+                Paged { inner: open.inner, room: NumberIn::write(NumberIn::write(open.page, 4096, 2, 4096), 4098, 8, why.number) },
         }
     }
 
@@ -427,10 +427,10 @@ namespace Open {
         have sent := next.take(4096, by omega);
         rw(put, with_page);
         if p.used + 1 < 4096 {
-            ⟨with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
+            ⟨NumberIn::with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
         } else {
             rw(-sent);
-            ⟨with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
+            ⟨NumberIn::with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
         }
     }
 
@@ -478,12 +478,12 @@ namespace Paged {
         p: Open<W>,
         long: 4106 <= p.page.len(), fine: p.trouble = None, free: p.used.to_nat() < 4096,
     ): ∃ page: Text, shut(p).open() = p.with_page(page) ∧ SameBut(4096, 2, p.page, page) {
-        let page := with_number(p.page, 4096, 2, p.used);
+        let page := NumberIn::write(p.page, 4096, 2, p.used);
         have small := small_state(p.used, free);
-        have reads: number_in(page, 4096, 2) = p.used :=
-            number_written(2, p.page, 4096, p.used, by omega).trans(kept_small(p.used, small.left));
+        have reads: NumberIn::read(page, 4096, 2) = p.used :=
+            NumberIn::written(2, p.page, 4096, p.used, by omega).trans(NumberIn::kept_small(p.used, small.left));
         have same: SameBut(4096, 2, p.page, page) :=
-            SameBut::mk(len_with_number(2, p.page, 4096, p.used).symm, λ j low => before_number(2, p.page, 4096, p.used, j, low).symm, λ j high => behind_number(2, p.page, 4096, p.used, j, high).symm);
+            SameBut::mk(NumberIn::len_write(2, p.page, 4096, p.used).symm, λ j low => NumberIn::before_write(2, p.page, 4096, p.used, j, low).symm, λ j high => NumberIn::behind_write(2, p.page, 4096, p.used, j, high).symm);
         have is: Open { inner: p.inner, page: page, used: p.used, trouble: None } = p.with_page(page) :=
             by rw(Open::with_page, fine);
         rw(shut, fine, open, reads);
@@ -498,12 +498,12 @@ namespace Paged {
         broken: p.trouble = Some(why),
         empty: p.used = 0,
     ): shut(p).open() = p.with_page(shut(p).room) {
-        let begun := with_number(p.page, 4096, 2, 4096);
-        have still: begun.len() = p.page.len() := len_with_number(2, p.page, 4096, 4096);
-        have state: number_in(with_number(begun, 4098, 8, why.number), 4096, 2) = 4096 :=
-            number_before(begun, 4096, 2, 4098, 8, why.number, by omega).trans(number_written(2, p.page, 4096, 4096, by omega).trans(kept_small(4096, by omega)));
-        have number: number_in(with_number(begun, 4098, 8, why.number), 4098, 8) = why.number :=
-            number_written(8, begun, 4098, why.number, by omega).trans(kept_word(why.number));
+        let begun := NumberIn::write(p.page, 4096, 2, 4096);
+        have still: begun.len() = p.page.len() := NumberIn::len_write(2, p.page, 4096, 4096);
+        have state: NumberIn::read(NumberIn::write(begun, 4098, 8, why.number), 4096, 2) = 4096 :=
+            NumberIn::read_before(begun, 4096, 2, 4098, 8, why.number, by omega).trans(NumberIn::written(2, p.page, 4096, 4096, by omega).trans(NumberIn::kept_small(4096, by omega)));
+        have number: NumberIn::read(NumberIn::write(begun, 4098, 8, why.number), 4098, 8) = why.number :=
+            NumberIn::written(8, begun, 4098, why.number, by omega).trans(NumberIn::kept_word(why.number));
         rw(shut, broken, open, state, number, Open::with_page, broken, empty);
         Refl()
     }
@@ -514,7 +514,7 @@ namespace Paged {
         long: 4106 <= p.page.len(),
         same: SameBut(4096, 2, p.page, page),
     ): shut(p.with_page(page)) = shut(p) {
-        have number: ∀ v: u64, with_number(p.page, 4096, 2, v) = with_number(page, 4096, 2, v) :=
+        have number: ∀ v: u64, NumberIn::write(p.page, 4096, 2, v) = NumberIn::write(page, 4096, 2, v) :=
             λ v => SameBut::number(2, 0, 4096, p.page, page, v, by omega, same).nowhere;
         rw(shut, Open::with_page);
         match p.trouble {
@@ -529,14 +529,14 @@ namespace Paged {
         why: Error,
         broken: p.trouble = Some(why),
     ): shut(p.with_page(shut(p).room)) = shut(p) {
-        let begun := with_number(p.page, 4096, 2, 4096);
-        let room := with_number(begun, 4098, 8, why.number);
-        have still: begun.len() = p.page.len() := len_with_number(2, p.page, 4096, 4096);
-        have lens: room.len() = p.page.len() := len_with_number(8, begun, 4098, why.number).trans(still);
+        let begun := NumberIn::write(p.page, 4096, 2, 4096);
+        let room := NumberIn::write(begun, 4098, 8, why.number);
+        have still: begun.len() = p.page.len() := NumberIn::len_write(2, p.page, 4096, 4096);
+        have lens: room.len() = p.page.len() := NumberIn::len_write(8, begun, 4098, why.number).trans(still);
         have same: SameBut(4096, 10, room, p.page) :=
-            SameBut::mk(lens, λ j low => before_number(8, begun, 4098, why.number, j, by omega).trans(before_number(2, p.page, 4096, 4096, j, low)), λ j high => behind_number(8, begun, 4098, why.number, j, by omega).trans(behind_number(2, p.page, 4096, 4096, j, by omega)));
+            SameBut::mk(lens, λ j low => NumberIn::before_write(8, begun, 4098, why.number, j, by omega).trans(NumberIn::before_write(2, p.page, 4096, 4096, j, low)), λ j high => NumberIn::behind_write(8, begun, 4098, why.number, j, by omega).trans(NumberIn::behind_write(2, p.page, 4096, 4096, j, by omega)));
         have one := SameBut::number(2, 8, 4096, room, p.page, 4096, by omega, same);
-        have longer: 4098 + 8 <= with_number(room, 4096, 2, 4096).len() := { rw(len_with_number); by omega };
+        have longer: 4098 + 8 <= NumberIn::write(room, 4096, 2, 4096).len() := { rw(NumberIn::len_write); by omega };
         have two := SameBut::number(8, 0, 4098, _, _, why.number, longer, one);
         have is := two.nowhere;
         rw(shut, broken, Open::with_page, broken);
@@ -546,9 +546,9 @@ namespace Paged {
     theorem len_shut<W>(p: Open<W>): shut(p).room.len() = p.page.len() {
         rw(shut);
         match p.trouble {
-            None => len_with_number(2, p.page, 4096, p.used),
+            None => NumberIn::len_write(2, p.page, 4096, p.used),
             Some(why) =>
-                len_with_number(8, with_number(p.page, 4096, 2, 4096), 4098, why.number).trans(len_with_number(2, p.page, 4096, 4096)),
+                NumberIn::len_write(8, NumberIn::write(p.page, 4096, 2, 4096), 4098, why.number).trans(NumberIn::len_write(2, p.page, 4096, 4096)),
         }
     }
 }
@@ -557,7 +557,7 @@ namespace Paged {
     theorem open_fits<W>(p: Paged<W>, long: 4106 <= p.room.len()): Open::Fits(p.open()) {
         have zero: (0: u64).to_nat() < 4096 := by omega;
         rw(open);
-        if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Option::none_ne_some(no)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
+        if fine: NumberIn::read(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Option::none_ne_some(no)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
     }
 
     // Which buffer it is.

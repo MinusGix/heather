@@ -8,7 +8,7 @@ import std::memory;
 
 // How often each word occurs.
 fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, Nat> {
-    let mut m := HashMap::new;
+    let mut m := HashMap::new();
     for word in words {
         m.count_in(word);       // one more than there was
     }

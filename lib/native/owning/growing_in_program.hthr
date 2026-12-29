@@ -154,7 +154,7 @@ namespace Native::Owning::InHeap {
     ): AllIn(parts, growing_item_parts.at(w)) {
         all_in_of_has(parts, growing_item_parts.at(w), λ x k at_k => {
             have in_all: x ∈ growing_items_of(u) :=
-                ByWidth::mem_collect(u.to_width_map(), growing_item_parts, x).mpr(⟨w, used, nth_mem(_, k, x, at_k)⟩);
+                ByWidth::mem_collect(u.to_width_map(), growing_item_parts, x).mpr(⟨w, used, nth_mem(at_k)⟩);
             let ⟨j, _, at_j⟩ := mem_to_nth(growing_items_of(u), x, in_all);
             i(x, j, at_j)
         })

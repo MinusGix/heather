@@ -437,7 +437,7 @@ namespace RingBuffer {
             rw(idx_eq);
             nth_update_here(r.buf, idx, λ _ => v, std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt)), old_get)
         };
-        at_of_nth(buf, Wrap::add(r.head, r.size, buf.len()), _, v, new_get)
+        at_of_nth(new_get)
     }
 
     theorem below_ne(i, n: ℕ, h: i < n, e: i = n): False { by omega }
@@ -509,7 +509,7 @@ namespace RingBuffer {
             rw(idx_eq);
             nth_update_here(r.buf, idx, λ _ => v, std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt)), old_get)
         };
-        at_of_nth(buf, Wrap::add(r.head, i, buf.len()), _, v, new_get)
+        at_of_nth(new_get)
     }
 
     theorem at_put_other<A>(

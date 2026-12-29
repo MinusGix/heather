@@ -87,7 +87,7 @@ namespace Native::Owning::InHeap {
     theorem found_part(parts: List<Part>, x: Part):
         own_names(parts) → (i: ℕ) → parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
     {
-        λ own i at => code_found(parts, x, own, nth_mem(parts, i, x, at))
+        λ own i at => code_found(parts, x, own, nth_mem(at))
     }
 
     // # The step for a list

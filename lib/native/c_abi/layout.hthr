@@ -321,7 +321,7 @@ namespace Native::CAbi {
                         ⟩
                     },
                     [m2, ..rest2] => {
-                        have r_props := ih(λ eq => cons_ne_nil(m2, rest2, eq), both.right);
+                        have r_props := ih(λ eq => cons_ne_nil(eq), both.right);
                         have ma_lo: 1 <= max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
                             le_trans(
                                 1,
@@ -425,14 +425,7 @@ namespace Native::CAbi {
                 let fa := ctype_align(f.ty);
                 let fs := ctype_size(f.ty);
                 let off := align_up(cur, fa);
-                cong_cons(
-                    off,
-                    off,
-                    struct_layout_step(rest, off + fs, max(max_align, fa)).offsets,
-                    struct_field_offsets(rest, off + fs),
-                    Refl(),
-                    ih(off + fs, max(max_align, fa)),
-                )
+                cong_cons(Refl(), ih(off + fs, max(max_align, fa)))
             },
         }
     }

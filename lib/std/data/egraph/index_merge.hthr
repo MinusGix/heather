@@ -35,5 +35,5 @@ theorem EGraph::map_loser(
     cs: List<ℕ>, cu, cv, i: ℕ,
     h: cs.get(i) = Some(cv),
 ): cs.map(EGraph::relabel(cu, cv)).get(i) = Some(cu) {
-    nth_map_some(cs, EGraph::relabel(cu, cv), i, cv, h).trans(cong_fn(λ (n: ℕ) => Some(n), EGraph::relabel_loser(cu, cv)))
+    nth_map_some(EGraph::relabel(cu, cv), h).trans(cong_fn(λ (n: ℕ) => Some(n), EGraph::relabel_loser(cu, cv)))
 }

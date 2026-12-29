@@ -110,7 +110,7 @@ namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
         a, b: Buffer(A, m), k: ℕ, h: k < m,
         e: a.items.get(k) = b.items.get(k),
     ): Buffer::get(m, a, k, h) = Buffer::get(m, b, k, h) {
-        at_of_nth(_, _, _, _, e.trans(read_index(b.items, k, _).found))
+        at_of_nth(e.trans(read_index(b.items, k, _).found))
     }
 
     theorem up_to(

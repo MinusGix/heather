@@ -1,4 +1,23 @@
 # std::crypto: AES and GCM: the examples of the standards, facts about all 256 bytes, words of 128 bits, and what is proved with them
+# std::crypto::sha2_lanes: SHA-2 by four, for the same reason as std::data::lanes
+# std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
+# std::data: trees, tries, heaps, union-find and congruence closure are structures that hold lists and finite maps (issues/small-kernel-opens-structures-first.md)
+# std::data::bitvec: arithmetic on words, which the small kernel does in unary (issues/small-kernel-doubles-its-work-with-each-bit.md)
+# std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
+# std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
+# std::graph: examples that compute, and theorems about pairs, sets and tables (issues/small-kernel-opens-structures-first.md)
+# std::graph::kruskal: examples, and theorems that compare graphs
+# std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
+# std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
+# std::memory::heap: they compute with numbers in words (issues/small-kernel-doubles-its-work-with-each-bit.md), or evaluate two calls that differ in their arguments (issues/small-kernel-evaluates-calls-before-it-compares-them.md)
+# std::memory::store: the hash table on the blocks of the heap, for the same reason as std::memory::heap
+# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
+# std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
+# std::parse: laws of places and failures, which are structures (issues/small-kernel-opens-structures-first.md). Nobody has looked closer
+# std::tactic: nobody has looked why
+# std::tactic::bv: what `bv_decide` finds is evaluated on packed words, and the small kernel has none (issues/bv-decide-small-kernel-replay.md)
+# std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
+# std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::crypto::aes::Aes::after_one_more
 std::crypto::aes::Aes::cipher::loop_eq
 std::crypto::aes::Aes::cipher_by
@@ -76,7 +95,6 @@ std::crypto::ghash::Gcm::ups_add
 std::crypto::ghash::Gcm::ups_times
 std::crypto::ghash::Gcm::ups_up
 std::crypto::ghash::Gcm::ups_when
-# std::crypto::sha2_lanes: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
@@ -84,11 +102,8 @@ std::crypto::sha2_lanes::Sha2::hash_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::run_by_four_is
-# std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
-# std::data: trees, tries, heaps, union-find and congruence closure are structures that hold lists and finite maps (issues/small-kernel-opens-structures-first.md)
-# std::data::bitvec: arithmetic on words, which the small kernel does in unary (issues/small-kernel-doubles-its-work-with-each-bit.md)
 std::data::bitvec::bounds::BitVec::u16_max_value_to_nat
 std::data::bitvec::bounds::BitVec::u32_max_value_to_nat
 std::data::bitvec::bounds::BitVec::u64_max_value_to_nat
@@ -113,7 +128,6 @@ std::data::bitvec::width::WordMode::items_per_word_pos
 std::data::bitvec::width::WordMode::items_per_word_self
 std::data::bitvec::width::WordMode::sample_ops
 std::data::hash::xor_filter::XorFilter::sample_auto_builds
-# std::data::lanes: loops that count with a word, and what is proved of them. That such a loop ends is a fact about words below 2^64, and each loop carries a copy of its proof (issues/proofs-in-definitions-as-theorems.md)
 std::data::lanes::Bytes::add_by_same
 std::data::lanes::Bytes::copy_sum::loop_eq
 std::data::lanes::Bytes::copy_sum_by_same
@@ -141,6 +155,7 @@ std::data::lanes::word::Loop::each_in_groups
 std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
 std::data::lanes::write::Lanes::write::loop_eq
+std::data::list::loop::each_append
 std::data::list::skew::SkewList::tail_eq
 std::data::list::window::window_window
 std::data::map::examples::entries
@@ -181,10 +196,8 @@ std::data::uf::examples::because
 std::data::uf::examples::follows
 std::data::uf::examples::no_reason
 std::data::uf::examples::why
-# std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
 std::finite::product::FinSet::has_lists
 std::finite::product::List::has_row
-# std::graph: examples that compute, and theorems about pairs, sets and tables (issues/small-kernel-opens-structures-first.md)
 std::graph::dominator_tree::ParentTable::first
 std::graph::dominator_tree::ParentTable::lift
 std::graph::dominator_tree::ParentTable::steps
@@ -216,7 +229,6 @@ std::graph::examples::roads_kept
 std::graph::examples::still_a_circle
 std::graph::examples::tasks
 std::graph::examples::way_from_1_to_3
-# std::graph::kruskal: examples, and theorems that compare graphs
 std::graph::kruskal::Link::swap
 std::graph::live::Code::complete
 std::graph::live::Code::sound
@@ -224,7 +236,6 @@ std::graph::shortest::small_apart
 std::graph::shortest::small_distance
 std::graph::shortest::small_distances
 std::graph::ways::Link::ways_right
-# std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
 std::linear::determinant::Alternating::by_first_column
 std::linear::determinant::Alternating::exchange
 std::linear::determinant::Alternating::unit_row
@@ -246,7 +257,6 @@ std::linear::solve::Matrix::hilbert_answer
 std::linear::solve::Matrix::parallel_answer
 std::linear::solve::Matrix::textbook_answer
 std::linear::unknowns::Matrix::more_unknowns
-# std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::backwards::from_linux::backwards_or_out_of_memory
 std::memory::examples::backwards::keep_piece::loop_eq
 std::memory::examples::backwards::right::backwards_right
@@ -298,7 +308,6 @@ std::memory::hash::Nat::hash#agrees
 std::memory::hash::Nat::hash_eq
 std::memory::hash::mix_zero
 std::memory::hash_map::HashMap::inserted
-# std::memory::heap: they compute with numbers in words (issues/small-kernel-doubles-its-work-with-each-bit.md), or evaluate two calls that differ in their arguments (issues/small-kernel-evaluates-calls-before-it-compares-them.md)
 std::memory::heap::alone::$instance
 std::memory::heap::alone::State::alone
 std::memory::heap::away::Pages::away_bit
@@ -310,7 +319,6 @@ std::memory::heap::away::Pages::some_away_is
 std::memory::heap::away::over_page
 std::memory::heap::bits::first_set_right
 std::memory::heap::bits::low_six
-std::memory::heap::bits::one_round
 std::memory::heap::contents::Pages::take_kept
 std::memory::heap::counting::count_set_is
 std::memory::heap::counting::no_words
@@ -594,7 +602,6 @@ std::memory::probing::Marked::shift_in_eq
 std::memory::rounds::Loop::words_rule
 std::memory::rounds::round_first
 std::memory::space::bytes::little_bit
-# std::memory::store: the hash table on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::store::examples::it_grows
 std::memory::store::examples::it_is_busy
 std::memory::store::examples::three_pages
@@ -649,7 +656,6 @@ std::memory::store::store::Store::room_says
 std::memory::store::table::Rows::pour::loop_eq
 std::memory::store::table::Rows::remove_there
 std::memory::store::table::not_home
-# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::among::In::new
 std::memory::vec::among::In::small
 std::memory::vec::among::Now::give_back
@@ -680,7 +686,6 @@ std::memory::vec::room::programs::squares_room
 std::memory::vec::room::programs::squares_same
 std::memory::vec::room::pushed_is
 std::memory::vec::room::room_is_new
-# std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::Barrett::computes
 std::number::certificate::Prime::pocklington
 std::number::certificate::seventeen
@@ -740,13 +745,10 @@ std::number::words::u32_montgomery_words
 std::number::words::u32_product
 std::number::words::u64_div_ten
 std::number::words::u64_montgomery
-# std::parse: laws of places and failures, which are structures (issues/small-kernel-opens-structures-first.md). Nobody has looked closer
 std::parse::combinators::Parser::from_from
 std::parse::diagnostics::Parser::Failure::or_or
 std::parse::primitives::Parser::whole_ok
 std::parse::repetition::Parser::many_one
-# std::tactic: nobody has looked why
-# std::tactic::bv: what `bv_decide` finds is evaluated on packed words, and the small kernel has none (issues/bv-decide-small-kernel-replay.md)
 std::tactic::bv::tests::BvTests::address_in_range
 std::tactic::bv::tests::BvTests::and_over_or
 std::tactic::bv::tests::BvTests::assoc64
@@ -794,7 +796,6 @@ std::tactic::bv::tests::BvTests::wrapped_sum
 std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
-# std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::Literal::escapes
 std::text::Literal::escapes_len
 std::text::decimal::decimal::is_digits
@@ -828,14 +829,14 @@ std::text::letter_test::LetterTest::covers_holds
 std::text::letter_test::any_case
 std::text::letter_test::digits
 std::text::letter_test::everything
+std::text::lines::Line::start_is
 std::text::lines::Text::cut_line
 std::text::lines::Text::cut_none
 std::text::lines::Text::cut_plain
-std::text::lines::line_start_is
-std::text::number_in::kept_small
-std::text::number_in::kept_word
-std::text::number_in::number_written
-std::text::number_in::same_number
+std::text::number_in::NumberIn::kept_small
+std::text::number_in::NumberIn::kept_word
+std::text::number_in::NumberIn::same
+std::text::number_in::NumberIn::written
 std::text::regex::bytes::ByteTable::of_right
 std::text::regex::bytes::ByteTable::step_is
 std::text::regex::bytes::ByteTable::step_loads
@@ -907,7 +908,7 @@ std::text::regex::within::Pattern::at_the_end
 std::text::regex::within::Pattern::at_the_start
 std::text::regex::within::Pattern::looks_alike
 std::text::regex::within::Pattern::same_side_iff
-std::text::search::plain_one
+std::text::search::LineSearch::plain_one
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -954,7 +955,6 @@ std::text::word_lines::has_newline_is
 std::text::word_lines::next_line_with
 std::text::word_lines::no_newline
 std::text::word_lines::word_example
-# std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
 std::world::blocks::Blocks::gather#agrees
 std::world::blocks::Blocks::gather_ends
@@ -1094,7 +1094,6 @@ std::world::text::Text::line_not_empty
 std::world::text::Text::lines_cut
 std::world::text::Text::lines_flatten
 std::world::text::Text::lines_of_a_poem
-std::world::text::each_append
 std::world::write::Buffered::cuts_same
 std::world::write::Buffered::holds_all
 std::world::write::Buffered::write#agrees

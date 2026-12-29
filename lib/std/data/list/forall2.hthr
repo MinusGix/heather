@@ -47,14 +47,14 @@ namespace Forall2 {
     theorem nil_left_iff<A, B>({ R: A → B → Sort }, { ys: List<B> }): Forall2(R, [], ys) ↔ ys = [] {
         match ys {
             [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
         }
     }
 
     theorem nil_right_iff<A, B>({ R: A → B → Sort }, { xs: List<A> }): Forall2(R, xs, []) ↔ xs = [] {
         match xs {
             [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
         }
     }
 
@@ -307,10 +307,10 @@ namespace Forall2 {
         match xs {
             [] => match ys {
                 [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-                [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(nil_ne_cons(_, _, h))⟩,
+                [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(nil_ne_cons(h))⟩,
             },
             [x, ..xs_t] => match ys {
-                [] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+                [] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
                 [y, ..ys_t] => ⟨
                     λ h => {
                         have tail: xs_t = ys_t := eq_iff(xs = xs_t, ys = ys_t).mp(h.right);
@@ -330,7 +330,7 @@ namespace Forall2 {
     ): ∃ y ∈ ys, R(x, y) {
         let ⟨k, _, at_x⟩ := mem_to_nth(xs, x, m);
         let ⟨y, at_y, rel⟩ := get(h, at_x);
-        ⟨y, nth_mem(ys, k, y, at_y), rel⟩
+        ⟨y, nth_mem(at_y), rel⟩
     }
 
     theorem mem_right<A, B>(

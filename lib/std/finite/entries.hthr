@@ -112,7 +112,7 @@ namespace List<K: Compare, V> {
             ([], [_, .._]) => λ keys _ _ => by ground(),
             ([_, .._], []) => λ keys _ _ => by ground(),
             ([(k, v), ..s], [(l, w), ..t]) => λ keys h same => {
-                have ⟨key, rest⟩ := cons_inj(k, l, s.keys(), t.keys(), keys);
+                have ⟨key, rest⟩ := (cons_inj(keys): (k = l) × (s.keys() = t.keys()));
                 have value: v = w := by ground(same(k), K.eq_bit(k, l), K.eq_bit(k, k));
                 have fresh: ¬s.lookup(k).is_some() := { rw(-has_keys(s, k)); Increasing::head_new(h) };
                 have fresh2: ¬t.lookup(k).is_some() := { rw(-has_keys(t, k), -rest, has_keys(s, k)); fresh };

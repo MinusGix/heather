@@ -267,7 +267,7 @@ namespace Native::Owning::InHeap {
             Some(word) => item_in(w, word, BitVec::of_nat(i % per(w))),
         });
         ⟨many, Packed::mk(long.trans(cong_fn(λ (n: ℕ) => words_for(w, n), many.symm)), λ i x is => {
-            have low: i < n := eq_subst_l(λ (n: ℕ) => i < n, many, nth_some_below(_, i, x, is));
+            have low: i < n := eq_subst_l(λ (n: ℕ) => i < n, many, nth_some_below(is));
             have is2 := List::nth_tabulate(
                 n,
                 λ (i: ℕ) => match ws.get(i / per(w)) {
@@ -307,10 +307,10 @@ namespace Native::Owning::InHeap {
     ): Packed(w, ws.replace(i / per(w), with_item(w, word, BitVec::of_nat(i % per(w)), x)), xs.replace(i, x)) {
         let k: u64 := BitVec::of_nat(i % per(w));
         let new := with_item(w, word, k, x);
-        have low_word: i / per(w) < ws.len() := nth_some_below(ws, i / per(w), word, here);
+        have low_word: i / per(w) < ws.len() := nth_some_below(here);
         have there: ws.replace(i / per(w), new).get(i / per(w)) = Some(new) :=
             std::data::list::words::written(ws, i / per(w), new, low_word);
-        Packed::mk(length_replace(ws, _, _).trans(p.long.trans(cong_fn(λ (n: ℕ) => words_for(w, n), length_replace(xs, i, x).symm))), λ j y is => {
+        Packed::mk(length_replace.trans(p.long.trans(cong_fn(λ (n: ℕ) => words_for(w, n), length_replace.symm))), λ j y is => {
             if same_: j = i {
                 have is2: xs.replace(i, x).get(i) = Some(y) :=
                     eq_subst_l(λ (j: ℕ) => xs.replace(i, x).get(j) = Some(y), same_, is);

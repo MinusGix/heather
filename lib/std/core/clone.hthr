@@ -25,13 +25,13 @@ theorem ExactClone::clone_clone<A>(d: ExactClone<A>, x: A): d.clone(d.clone(x)) 
 
 fn ExactClone::of<A>(clone: A → A, exact: (x: A) → clone(x) = x) → ExactClone<A> { ExactClone::mk(clone, exact) }
 
-inst fn ExactClone::bool_clone() → ExactClone<Bool> { ExactClone::mk<Bool>(λ b => b, λ b => Refl()) }
+inst fn ExactClone::bool_clone → ExactClone<Bool> { ExactClone::mk<Bool>(λ b => b, λ b => Refl()) }
 
-inst fn ExactClone::nat_clone() → ExactClone<ℕ> { ExactClone::mk<ℕ>(λ n => n, λ n => Refl()) }
+inst fn ExactClone::nat_clone → ExactClone<ℕ> { ExactClone::mk<ℕ>(λ n => n, λ n => Refl()) }
 
-inst fn ExactClone::unit_clone() → ExactClone<Unit> { ExactClone::mk<Unit>(λ u => u, λ u => Refl()) }
+inst fn ExactClone::unit_clone → ExactClone<Unit> { ExactClone::mk<Unit>(λ u => u, λ u => Refl()) }
 
-inst fn ExactClone::erased_clone<A>() → ExactClone<Erased<A>> { ExactClone::mk<Erased<A>>(λ g => g, λ g => Refl()) }
+inst fn ExactClone::erased_clone<A> → ExactClone<Erased<A>> { ExactClone::mk<Erased<A>>(λ g => g, λ g => Refl()) }
 
 fn Pair::clone_parts<A, B>(a: ExactClone<A>, b: ExactClone<B>, p: A × B) → A × B { (a.clone(p.fst), b.clone(p.snd)) }
 

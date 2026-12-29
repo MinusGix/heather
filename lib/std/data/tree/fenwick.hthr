@@ -158,7 +158,7 @@ struct FenwickTree<A> {
 
 namespace FenwickTree<A: AddCommMonoid> {
     // Zero past the end.
-    fn slot(xs: List<A>, j: ℕ) → A { or_pad(xs.get(j), 0) }
+    fn slot(xs: List<A>, j: ℕ) → A { Option::unwrap_or(xs.get(j), 0) }
 
     fn sum_below(xs: List<A>, n: ℕ) → A decreases n {
         match n {
@@ -217,7 +217,7 @@ namespace FenwickTree<A: AddCommMonoid> {
     theorem slot_update_other(xs: List<A>, i, j: ℕ, d: A, other: ¬(j = i)):
         slot(xs.update(i, λ x => x + d), j) = slot(xs, j)
     {
-        cong_fn(λ o => or_pad(o, 0), nth_update_other(xs, i, λ x => x + d, j, other))
+        cong_fn(λ o => Option::unwrap_or(o, 0), nth_update_other(xs, i, λ x => x + d, j, other))
     }
 
     theorem add_from_inside({ xs: List<A> }, { i: ℕ }, d: A, inside: i < xs.len()):

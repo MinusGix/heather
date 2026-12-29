@@ -299,14 +299,7 @@ namespace Native::CAbi {
         match ps generalizing (idx) {
             [] => Refl(),
             [_, ..rest] with (ih) =>
-                cong_cons(
-                    sysv_int_arg_place(idx),
-                    sysv_int_arg_place(idx),
-                    lower_params_from(rest, idx + 1),
-                    sysv_int_places_from(rest.len(), idx + 1),
-                    Refl(),
-                    ih(idx + 1),
-                ),
+                cong_cons(Refl(), ih(idx + 1)),
         }
     }
 
@@ -355,14 +348,7 @@ namespace Native::CAbi {
                     rw(step_idx, step_slot);
                     ih(k + 1)
                 };
-                cong_cons(
-                    sysv_int_arg_place(k + 6),
-                    FIRST_STACK_SLOT + k,
-                    sysv_int_places_from(j, (k + 6) + 1),
-                    range_from(j, Succ(FIRST_STACK_SLOT + k)),
-                    place_eq,
-                    tail_eq,
-                )
+                cong_cons(place_eq, tail_eq)
             },
         }
     }
@@ -432,7 +418,7 @@ namespace Native::CAbi {
                     [] => { rw(union_members_class, mc); Refl() },
                     [m2, ..rest2] => {
                         have rc: union_members_class([m2, ..rest2]) = SysVClass::integer :=
-                            ih(λ eq => cons_ne_nil(m2, rest2, eq), both.right);
+                            ih(λ eq => cons_ne_nil(eq), both.right);
                         have step: union_members_class([m, m2, ..rest2])
                             = merge_class(union_ty_class(m.ty), union_members_class([m2, ..rest2])) := Refl();
                         rw(step, mc, rc);

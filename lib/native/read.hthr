@@ -7,7 +7,6 @@ import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::skew;
-import std::data::list::facts::{ index_sub_is };
 import std::data::list::words;
 import std::tactic::ground;
 import self::table;
@@ -149,7 +148,7 @@ namespace Native {
         w: Width, v: Vals(Owning::takes(Owning::write_block(w))),
         h: small(Owning::block_ty(w))(v.fst),
     ): small(Owning::block_ty(w))(Owning::compute(Owning::write_block(w))(v)) {
-        carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace(v.fst, _, Some(v.snd.snd.fst)).symm, h)
+        carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h)
     }
 
     theorem small_part(
@@ -190,15 +189,15 @@ namespace Native {
         match o {
             data(_, _) => λ _ h _ => h,
             store(_) =>
-                λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst).symm, h.fst),
-            store_item(_) => λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace(_, _, _).symm, h.fst),
+                λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h.fst),
+            store_item(_) => λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h.fst),
             owning(o) => small_owning(o),
             prefix(_) =>
                 λ v f h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             run_of(_) =>
                 λ v _ _ => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, items_long(_, _, _, _).symm, by omega),
             suffix(_) =>
-                λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
+                λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, len_drop(v.fst, _).symm, less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {
                 store_lanes(_) =>
                     λ v f h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, lanes_stored(v.fst, _, v.snd.snd.fst, f).symm, h.fst),

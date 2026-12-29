@@ -120,7 +120,7 @@ namespace Native {
         let q := word_of_item(w, i);
         let m' := m.write(bytes_of(w), element(w, p, i.to_nat()).start, x);
         let y := Owning::InHeap::with_item(w, word_at(ws, q), in_its_word(w, i), x);
-        have long: ws.replace(q, y).len() = ws.len() := length_replace(ws, q, y);
+        have long: ws.replace(q, y).len() = ws.len() := length_replace;
         Lies::mk(eq_subst_l(λ (n: ℕ) => 8 * n < 2 ^ 64, long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ (n: ℕ) => j < n, long, low)), λ j low => {
             have low: j < ws.len() := eq_subst_l(λ (n: ℕ) => j < n, long, low);
             match eq_dec(j, q) {

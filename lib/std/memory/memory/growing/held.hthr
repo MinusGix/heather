@@ -196,7 +196,7 @@ theorem Held::changed(
     others: ∀ k: ℕ, k < p.start ∨ p.end() <= k → after.get(k) = words.get(k),
 ): Held(after, long, ps.replace(i, q)) {
     have ⟨behind, _⟩ := piece_end(ps, held.order, i, p, at);
-    have same_len: ps.replace(i, q).len() = ps.len() := length_replace(_, _, _);
+    have same_len: ps.replace(i, q).len() = ps.len() := length_replace;
     have size: q.size() = p.size() := cong_fn(λ (c: u64) => 512 * c.to_nat(), count);
     Held {
         order: in_order_changed(ps, held.order, i, p, q, at, start, count),
@@ -206,7 +206,7 @@ theorem Held::changed(
         stored: λ k j r there sum => {
             rw(same_len) in sum;
             have few := held.few;
-            have low: i < ps.len() := nth_some_below(ps, i, p, at);
+            have low: i < ps.len() := nth_some_below(at);
             rw(List::nth_replace(ps, q, i, k, low)) in there;
             match eq_dec(k, i) {
                 Inl(is) => {

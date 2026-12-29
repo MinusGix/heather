@@ -52,7 +52,7 @@ namespace InLoop<V: Compare> {
             let ⟨xs, ys, all, _, rest⟩ := Path::part_at(g, y, b, h, via, p, on);
             rw(all) in out;
             have back: Dominates(g, s, k, h) :=
-                Dominates::before(turn.right, rest, λ m => out(mem_append_r(k, xs, [h, ..ys], Inr(m))));
+                Dominates::before(turn.right, rest, λ m => out(mem_append_r(Inr(m))));
             other(Dominates::antisymm(Reaches::dominator(start, below(n)), above, back))
         };
         have first: Reaches(g.cut(h), y, b) := ⟨via, Path::cut(g, h, y, b, via).mpr(⟨p, no⟩)⟩;

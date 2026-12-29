@@ -136,7 +136,7 @@ namespace Native::Spread {
         e: i = j,
         a: i < n, b: j < n,
     ): x.lane(i, a) = x.lane(j, b) {
-        at_of_nth(x.items, i, _, _, Eq::trans(cong_fn(x.items.get(), e), at_nth(x.items, j, _)))
+        at_of_nth(Eq::trans(cong_fn(x.items.get(), e), at_nth(x.items, j, _)))
     }
 
     // **Two registers become one,** and every lane is still there.

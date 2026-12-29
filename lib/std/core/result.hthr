@@ -70,6 +70,6 @@ theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B):
     Refl()
 }
 
-inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::bind(r, f)) }
+inst fn bind_result<E> → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::bind(r, f)) }
 
-inst fn pointed_result<E>() → Pointed(λ A => Result<A, E>) { Pointed::mk(λ A x => Ok<A, E>(x)) }
+inst fn pointed_result<E> → Pointed(λ A => Result<A, E>) { Pointed::mk(λ A x => Ok<A, E>(x)) }

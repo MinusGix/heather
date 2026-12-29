@@ -181,7 +181,7 @@ namespace Native::Owning::Outline {
                 [p, ..ps] => match qs {
                     [] => λ _ b => false_elim(b),
                     [q, ..qs] =>
-                        λ a b => cong_cons(p, q, ps, qs, same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd)),
+                        λ a b => cong_cons(same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd)),
                 },
             },
         }

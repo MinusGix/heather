@@ -65,7 +65,7 @@ namespace Arena({ all: u64 }) {
     fn set_word(self: &mut Arena(all), b, i, x: u64) {
         if low: b + i < all {
             let there := in_arena(low, self.room);
-            self := Arena::mk(put_at(self.words, (b + i).to_nat(), x, there), self.next, eq_subst_l(λ (n: ℕ) => all.to_nat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
+            self := Arena::mk(put_at(self.words, (b + i).to_nat(), x, there), self.next, eq_subst_l(λ (n: ℕ) => all.to_nat() <= n, length_replace, self.room), self.low, self.small);
         }
     }
 
@@ -216,7 +216,7 @@ theorem Rows::changed(
 ): Rows(put_at(words, k, x, there), next, bs.with (b, Some(put_at(ws, i, x, low)))) {
     have ⟨up, is⟩ := r.held(b, ws, here);
     have ⟨least, _⟩ := one_or_more(ws.len());
-    have same_len: put_at(ws, i, x, low).len() = ws.len() := length_replace(_, _, _);
+    have same_len: put_at(ws, i, x, low).len() = ws.len() := length_replace;
     Rows {
         held: λ c vs had => match Contents::some_with(had) {
             Inl(new) => {

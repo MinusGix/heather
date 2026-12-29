@@ -16,7 +16,6 @@ import self::time;
 import std::algebra;
 import std::core;
 import std::core::loop;
-import std::cost::run;
 import std::num;
 import std::word;
 import native::code;
@@ -71,8 +70,8 @@ namespace Native {
     fn left(n, k: ℕ) → ℕ { if n < 2 { 0 } else { 1 + fibonacci_steps(n - k) } }
 
     theorem left_is(n, k, m: ℕ, large: 2 <= n, h: m = n - k): 1 + fibonacci_steps(m) <= left(n, k) {
-        rw(h);
-        either_case((n < 2), λ x => 1 + fibonacci_steps(n - k) <= x, Refl(), λ few => false_elim(by omega), λ _ => le_refl(_))
+        rw(h, left);
+        if few: n < 2 { false_elim(by omega) } else { le_refl(_) }
     }
 
     theorem two_or_more(n: u64, off: n.unsigned_lt_bit(2) = false): 2 <= n.to_nat() {

@@ -1,5 +1,5 @@
-export import self::machine::vector_path;
 export import self::machine::access_frame;
+export import self::machine::array_path;
 export import self::machine::footprint_frame;
 export import self::machine::laid;
 export import self::machine::layout;

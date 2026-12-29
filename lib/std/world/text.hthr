@@ -4,6 +4,7 @@ export import std::word;
 export import std::data::list::list;
 export import std::data::list::facts;
 export import std::data::list::flatten;
+export import std::data::list::loop;
 import std::data::list::mem;
 import std::tactic::ground;
 
@@ -181,18 +182,6 @@ theorem each_adds<A, S>(
     each_adds_on(body, seen, adds, round, xs, s)
 }
 
-theorem each_append<A, S>(body: A → S → S, xs, ys: List<A>, s: S):
-    Loop::each(body).run((xs ++ ys, s)) = Loop::each(body).run((ys, Loop::each(body).run((xs, s))))
-{
-    match xs {
-        [] => by rw(Loop::each_done(body, s)),
-        [a, ..rest] => {
-            rw(Loop::each_unfold(body, _, Refl(), a, rest ++ ys, s), Loop::each_unfold(body, _, Refl(), a, rest, s));
-            each_append(body, rest, ys, body(a, s))
-        },
-    }
-}
-
 theorem each_byte_on<S>(body: u8 → S → S, pieces: List<Text>, s: S):
     Loop::run(Loop::each(λ piece s => Loop::run(Loop::each(body), (piece, s))), (pieces, s)) = Loop::run(Loop::each(body), (pieces.flatten(), s))
 {
@@ -215,56 +204,4 @@ theorem each_byte<S>(
 ): outer.run((pieces, s)) = inner.run((pieces.flatten(), s)) {
     rw(each, bytes);
     each_byte_on(body, pieces, s)
-}
-
-// # Cutting a text
-
-theorem len_rest(t: Text, n: ℕ): t.drop(n).len() = t.len() - n { len_drop(t, n).trans(index_sub_is(_, _)) }
-
-theorem take_both(a, b: Text, n: ℕ): (a ++ b).take(n) = a.take(n) ++ b.take(n - a.len()) {
-    match a generalizing (n) {
-        [] => by ground(List::len, List::take),
-        [c, ..a] with (later) => match n {
-            0 => by ground(List::take),
-            n + 1 => {
-                have less: Succ(n) - Cons(c, a).len() = n - a.len() := by omega;
-                rw(less);
-                map_eq(λ rest => [c, ..rest], _, _, later(n))
-            },
-        },
-    }
-}
-
-theorem drop_both(a, b: Text, n: ℕ): (a ++ b).drop(n) = a.drop(n) ++ b.drop(n - a.len()) {
-    match a generalizing (n) {
-        [] => by ground(List::len, List::drop),
-        [c, ..a] with (later) => match n {
-            0 => by ground(List::drop),
-            n + 1 => {
-                have less: Succ(n) - Cons(c, a).len() = n - a.len() := by omega;
-                rw(less);
-                later(n)
-            },
-        },
-    }
-}
-
-theorem take_whole(t: Text, n: ℕ, enough: t.len() <= n): t.take(n) = t {
-    match t generalizing (n, enough) {
-        [] => by ground(List::take),
-        [c, ..t] with (later) => match n {
-            0 => false_elim(by omega),
-            n + 1 => map_eq(λ rest => [c, ..rest], _, _, later(n, by omega)),
-        },
-    }
-}
-
-theorem drop_whole(t: Text, n: ℕ, enough: t.len() <= n): t.drop(n) = b"" {
-    match t generalizing (n, enough) {
-        [] => Refl(),
-        [_, ..t] with (later) => match n {
-            0 => false_elim(by omega),
-            n + 1 => later(n, by omega),
-        },
-    }
 }

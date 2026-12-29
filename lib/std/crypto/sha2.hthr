@@ -94,7 +94,7 @@ namespace Sha2 {
 
     fn length_bytes(p: Sha2) → ℕ { (2 * p.bytes_per_word) }
 
-    fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::of_nat(or_pad(values.get(i), 0)) }
+    fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::of_nat(Option::unwrap_or(values.get(i), 0)) }
 
     fn start(p: Sha2) → Sha2State(p.width()) {
         Sha2State::mk(p.word(p.initial, 0), p.word(p.initial, 1), p.word(p.initial, 2), p.word(p.initial, 3), p.word(p.initial, 4), p.word(p.initial, 5), p.word(p.initial, 6), p.word(p.initial, 7))
@@ -114,7 +114,7 @@ namespace Sha2 {
 
     // The window stores schedule words newest first.
     fn window_word(p: Sha2, window: List<BitVec(p.width())>, back: ℕ) → BitVec(p.width()) {
-        or_pad(window.get(back), BitVec::zero(n := p.width()))
+        Option::unwrap_or(window.get(back), BitVec::zero(n := p.width()))
     }
 
     fn next_word(p: Sha2, window: List<BitVec(p.width())>) → BitVec(p.width()) {

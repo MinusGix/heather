@@ -430,7 +430,7 @@ namespace Automaton {
             }
         };
         have stops := Rules::longest_stops([d, ..rest].map(Char::stands_for), can_end, λ e more same => {
-            have ⟨is, _⟩ := cons_inj(_, _, _, _, same);
+            have ⟨is, _⟩ := cons_inj(same);
             rw(-is);
             nowhere
         });
@@ -627,7 +627,7 @@ namespace Automaton {
     theorem first_is_few(byte: u8): first_table[byte] <= 66 {
         have ⟨state, there⟩ := nth_present(first, byte.to_nat(), by omega);
         have few: state.to_nat() <= 66 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(_, _, _, there)));
+            std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(there)));
         rw(table_at(first_table, byte.to_nat(), _, there));
         by omega
     }
@@ -636,13 +636,13 @@ namespace Automaton {
         have ⟨k, k_there⟩ := nth_present(run_column, byte.to_nat(), by omega);
         have ⟨row, row_there⟩ := nth_present(run_rows, 0, by omega);
         have low: k.to_nat() < 64 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(_, _, _, k_there)));
+            std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(k_there)));
         have long: row.len() = 64 :=
-            std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(_, _, _, row_there)));
+            std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(row_there)));
         have ⟨next, next_there⟩ := nth_present(row, k.to_nat(), by omega);
         have first: run_rows.take(1).get(0) = Some(row) := row_there;
         have zero :=
-            List::all_iff.mp(List::all_iff.mp(run_row_0, row, nth_mem(_, _, _, first)), next, nth_mem(_, _, _, next_there));
+            List::all_iff.mp(List::all_iff.mp(run_row_0, row, nth_mem(first)), next, nth_mem(next_there));
         have inside: ((0: u8).resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
         have goes: run_step(0, byte) = next := {
             rw(run_step, table_at(run_column_table, byte.to_nat(), _, k_there));

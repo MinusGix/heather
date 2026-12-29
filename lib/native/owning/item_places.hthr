@@ -204,7 +204,7 @@ fn growing_item(w: Native::Width, h: Growing, b, i: u64) → BitVec(Native::bits
 
 fn growing_put_item(w: Native::Width, h: &mut Growing, b, i: u64, x: BitVec(Native::bits(w))) {
     if low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long {
-        h := h.with_space(space_put_item(w, h.space, from_start(w, b, i), x, growing_has_item(w, h, b, i, low)), length_replace(_, _, _));
+        h := h.with_space(space_put_item(w, h.space, from_start(w, b, i), x, growing_has_item(w, h, b, i, low)), length_replace);
     }
 }
 
@@ -236,7 +236,7 @@ theorem growing_item_is(w: Native::Width, h: Growing, b, i: u64): item_read(w, h
 }
 
 theorem put_in_low(h: Growing, i, x: u64, low: i < h.long, there: i.to_nat() < h.space.words.len()):
-    Growing::put(h, i, x) = h.with_space(Space { words: put_at(h.space.words, i.to_nat(), x, there), linux: h.space.linux }, length_replace(_, _, _))
+    Growing::put(h, i, x) = h.with_space(Space { words: put_at(h.space.words, i.to_nat(), x, there), linux: h.space.linux }, length_replace)
 {
     rw(calls_put(h, i, x), Growing::put_code);
     if on: i < h.long { Refl() } else { false_elim(on(low)) }

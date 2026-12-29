@@ -104,13 +104,13 @@ namespace Index<A>({ xs: List<A> }) {
 
     theorem found(i: Index(xs)): xs.get(i.at) = Some(xs[i]) { at_nth(xs, i.at, by omega) }
 
-    theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(xs, i.at, _, i.found) }
+    theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(i.found) }
 }
 
 // Whatever is in a list has a position in it.
 theorem Index::of_mem<A>({ xs: List<A> }, { a: A }, m: a ∈ xs): ∃ i: Index(xs), xs[i] = a {
     let ⟨n, inside, there⟩ := mem_to_nth(xs, a, m);
-    ⟨Index::of(xs, n, inside), at_of_nth(xs, n, inside, a, there)⟩
+    ⟨Index::of(xs, n, inside), at_of_nth(there)⟩
 }
 
 theorem Index::of_mem_take<A>(
@@ -120,7 +120,7 @@ theorem Index::of_mem_take<A>(
     let ⟨i, inside, there⟩ := mem_to_nth(xs.take(n), a, m);
     have here: xs.get(i) = Some(a) := nth_take(xs, n, i, inside).symm.trans(there);
     have low: i < xs.len() := by omega;
-    ⟨Index::of(xs, i), by omega, at_of_nth(xs, i, low, a, here)⟩
+    ⟨Index::of(xs, i), by omega, at_of_nth(here)⟩
 }
 
 theorem Index::of_mem_drop<A>(
@@ -130,7 +130,7 @@ theorem Index::of_mem_drop<A>(
     let ⟨i, inside, there⟩ := mem_to_nth(xs.drop(n), a, m);
     have here: xs.get(n + i) = Some(a) := nth_from(xs, n, i).symm.trans(there);
     have low: n + i < xs.len() := by omega;
-    ⟨Index::of(xs, n + i), by omega, at_of_nth(xs, n + i, low, a, here)⟩
+    ⟨Index::of(xs, n + i), by omega, at_of_nth(here)⟩
 }
 
 register omega Index::before_at;
@@ -177,7 +177,7 @@ inst fn Index::Follows::then<A>(
 namespace Index<A>({ xs, ys: List<A> }) {
     // The same item in `ys`. If it can be gone, say why it isn't, or test it before.
     fn follow(i: Index(xs), inst f: Index::Follows(xs, ys), kept: ∥f.way.kept(i.at)∥ := by ground) → Index(ys) {
-        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(ys, _, _, f.way.same(i.at, xs[i], k, i.found))) }
+        Index { at: f.way.to(i.at), inside: squash_map(kept, λ k => nth_some_below(f.way.same(i.at, xs[i], k, i.found))) }
     }
 
     // What is there now.
@@ -185,7 +185,7 @@ namespace Index<A>({ xs, ys: List<A> }) {
         i: Index(xs), inst f: Index::Follows(xs, ys),
         kept: f.way.kept(i.at) := by ground,
     ): ys[(i.follow(): Index(ys))] = f.way.item(i.at, xs[i]) {
-        at_of_nth(ys, _, _, _, f.way.same(i.at, xs[i], kept, i.found))
+        at_of_nth(f.way.same(i.at, xs[i], kept, i.found))
     }
 }
 

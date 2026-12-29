@@ -284,14 +284,14 @@ namespace Dijkstra<V: Compare> {
                 },
                 Inr(new) => ⟨new.left, {
                     rw(new.right.right);
-                    Costs::trans(here.left, Costs::edge(g, Graph::has_next(g.graph, v, a).symm.trans(List::has_iff_mem(next, a).mpr(new.right.left))))
+                    Costs::trans(here.left, Costs::edge(g, Graph::has_next(g.graph, v, a).symm.trans(List::has_iff_mem.mpr(new.right.left))))
                 }⟩,
             },
             edges: λ a b c found edge none => if same: a = v {
                 rw(same, SummaryMap::get_insert_here(now.known, v, d)) in found;
                 rw(same, -Option::some_inj(found));
                 rw(same) in edge;
-                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem(next, b).mp(Graph::has_next(g.graph, v, b).trans(edge)))
+                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem.mp(Graph::has_next(g.graph, v, b).trans(edge)))
             } else {
                 stays(b, _, fresh(b, none), h.edges(a, b, c, Eq::trans(before(a, same), found), edge, Eq::trans(before(b, fresh(b, none)), none)))
             },

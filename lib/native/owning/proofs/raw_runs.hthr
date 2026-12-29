@@ -67,7 +67,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ v w _ => Refl(),
             [u, ..us] with (ih) => λ v w is => {
-                let both := cons_inj(_, _, _, _, is);
+                let both := cons_inj(is);
                 both_same(Value::inj(u, v.fst, w.fst, both.fst), ih(v.snd, w.snd, both.snd))
             },
         }

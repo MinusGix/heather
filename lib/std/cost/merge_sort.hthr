@@ -143,7 +143,7 @@ theorem perm_merge<A, K: Compare>(key: A → K, xs, ys: List<A>): Perm(A, xs ++ 
         ([x, ..more], [y, ..rest]) => if first: key(x) <= key(y) {
             perm_cons(x, _, _, perm_merge(key, more, [y, ..rest]))
         } else {
-            perm_trans(_, _, _, perm_sym(_, _, perm_middle(y, [x, ..more], rest)), perm_cons(y, _, _, perm_merge(key, [x, ..more], rest)))
+            perm_trans(_, _, _, perm_sym(perm_middle(y, [x, ..more], rest)), perm_cons(y, _, _, perm_merge(key, [x, ..more], rest)))
         },
     }
 }
@@ -166,7 +166,7 @@ theorem perm_merge_sort<A, K: Compare>(key: A → K, xs: List<A>): Perm(A, xs, m
 fn InOrder<A, K: Compare>(key: A → K, xs: List<A>) → Sort { Pairwise(xs, λ x y => key(x) <= key(y)) }
 
 theorem mem_merge<A, K: Compare>(key: A → K, xs, ys: List<A>, z: A): z ∈ merge(key, xs, ys) → z ∈ xs ∨ z ∈ ys {
-    λ here => mem_append(xs, ys, z)(perm_mem(z, _, _, perm_sym(_, _, perm_merge(key, xs, ys)))(here))
+    λ here => mem_append(xs, ys, z)(perm_mem(perm_sym(perm_merge(key, xs, ys)))(here))
 }
 
 theorem InOrder::first<A, K: Compare>(

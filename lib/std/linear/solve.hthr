@@ -10,7 +10,7 @@ export import self::apply;
 export import self::short;
 import std::algebra::ring;
 export import std::algebra::field;
-import std::number::fractions;
+import std::num::rat;
 import std::core;
 import std::core::relation::props;
 

@@ -628,24 +628,24 @@ namespace Marked {
 // # The automaton
 
 // A place in a line, as far as the pattern has to know it.
-struct Marks {
+struct Marked::State {
     // What stands behind it, if the pattern asks for that.
     behind: Side,
     marks: Marked,
 }
 
-generate decidable_eq(Marks);
+generate decidable_eq(Marked::State);
 
-namespace Marks {
-    fn at(behind: Side, marks: Marked) → Marks {
-        Marks { behind: if marks.looks() { behind } else { Nothing }, marks: marks }
+namespace Marked::State {
+    fn at(behind: Side, marks: Marked) → State {
+        State { behind: if marks.looks() { behind } else { Nothing }, marks: marks }
     }
 
     // A match ends here.
-    fn done(m: Marks, ahead: Option<ℕ>) → Bool { m.marks.ends(m.behind, ahead) || m.marks.stays(m.behind, ahead) }
+    fn done(m: State, ahead: Option<ℕ>) → Bool { m.marks.ends(m.behind, ahead) || m.marks.stays(m.behind, ahead) }
 
     // After the letter `c`. A match can begin at each place.
-    fn read(m: Marks, c: ℕ) → Marks { at(Side::of(c), m.marks.read(m.behind, c)(true)) }
+    fn read(m: State, c: ℕ) → State { at(Side::of(c), m.marks.read(m.behind, c)(true)) }
 
     theorem done_is({ marks: Marked }, { behind: Side }, { ahead: Option<ℕ> }):
         at(behind, marks).done(ahead) = (marks.ends(behind, ahead) || marks.stays(behind, ahead))
@@ -672,9 +672,9 @@ namespace Marks {
 
 namespace Marked {
     // Is the pattern somewhere in the line? `None` says that a match was found.
-    fn in_line(t: Marked) → Dfa<Option<Marks>> {
+    fn in_line(t: Marked) → Dfa<Option<State>> {
         Dfa {
-            start: Some(Marks::at(Nothing, t)),
+            start: Some(State::at(Nothing, t)),
             step: λ s c => match s {
                 None => None,
                 Some(m) => if m.done(Some(c)) { None } else { Some(m.read(c)) },
@@ -695,9 +695,9 @@ namespace Marked {
 
     // A match that is under way ends here, or an empty one does.
     theorem done_iff(t: Marked, a: Place):
-        Marks::at(a.side(), t).done(a.letter()) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a)
+        State::at(a.side(), t).done(a.letter()) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a)
     {
-        rw(Marks::done_is);
+        rw(State::done_is);
         Bool::or_true_iff(a := _, b := _).trans(iff_or_congr(t.ends_iff(a).symm, stays_iff(t.pattern(), a).symm))
     }
 
@@ -708,7 +708,7 @@ namespace Marked {
     }
 
     theorem follow_iff(whole: Marked, ahead: List<ℕ>):
-        ∀ behind: List<ℕ>, ∀ t: Marked, whole.in_line().run_from(Some(Marks::at(Side::seen(first(behind)), t)), ahead) ↔ t.Can(behind, ahead)
+        ∀ behind: List<ℕ>, ∀ t: Marked, whole.in_line().run_from(Some(State::at(Side::seen(first(behind)), t)), ahead) ↔ t.Can(behind, ahead)
     {
         match ahead {
             [] => λ behind t => {
@@ -741,7 +741,7 @@ namespace Marked {
             [c, ..rest] with (ih) => λ behind t => {
                 let a := Place { behind: behind, ahead: [c, ..rest] };
                 let next := Place { behind: [c, ..behind], ahead: rest };
-                let m := Marks::at(Side::seen(first(behind)), t);
+                let m := State::at(Side::seen(first(behind)), t);
                 have here: m.done(Some(c)) ↔ t.From(a, a) ∨ t.pattern().Goes(a, a) := t.done_iff(a);
                 have on: whole.in_line().run_from(Some(m), [c, ..rest]) = whole.in_line().run_from(if m.done(Some(c)) { None } else { Some(m.read(c)) }, rest) :=
                     Refl();
@@ -756,7 +756,7 @@ namespace Marked {
                         λ _ => Refl(),
                     ⟩
                 } else {
-                    have moved := Marks::read_is(marks := t, behind := Side::seen(first(behind)), c := c);
+                    have moved := State::read_is(marks := t, behind := Side::seen(first(behind)), c := c);
                     rw(moved);
                     let u := t.read(Side::seen(first(behind)), c)(true);
                     have same: u.pattern() = t.pattern() := t.read_pattern(true);
@@ -821,7 +821,7 @@ namespace Marked {
     }
 
     // After `xab` only the `b` was just read.
-    theorem example_marks: [120, 97, 98].foldl(example.marked().in_line().step, example.marked().in_line().start) = Some(Marks {
+    theorem example_marks: [120, 97, 98].foldl(example.marked().in_line().step, example.marked().in_line().start) = Some(State {
         behind: Nothing,
         marks: Seq(Letter(97, 97, false), Seq(Star(Alt(Letter(98, 98, true), Letter(99, 99, false))), Letter(100, 100, false))),
     }) { Refl() }

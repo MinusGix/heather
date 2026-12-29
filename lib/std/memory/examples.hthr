@@ -41,7 +41,7 @@ fn HashMap::count_in<K: Hash + Compare>(self: &mut HashMap<K, ℕ>, word: K) {
 
 // How often each word occurs.
 fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, ℕ> {
-    let mut m := HashMap::new;
+    let mut m := HashMap::new();
     for word in words {
         m.count_in(word);
     }
@@ -95,14 +95,14 @@ theorem more_after<K: Hash + Compare>(m: HashMap<K, ℕ>, w: K, rest: List<K>, k
 }
 
 theorem count_words_right<K: Hash + Compare>(words: List<K>, k: K): count_words(words).get(k) = times(words.count(k)) {
-    have start: more((HashMap::new<K, ℕ>).get(k), words.count(k)) = times(words.count(k)) := {
+    have start: more(HashMap::new<K, ℕ>().get(k), words.count(k)) = times(words.count(k)) := {
         rw(HashMap::get_new(k));
         match words.count(k) {
             0 => Refl(),
             _ + 1 => Refl(),
         }
     };
-    Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => more_after(m, w, rest, k).trans(so_far), words, HashMap::new, start)
+    Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => more_after(m, w, rest, k).trans(so_far), words, HashMap::new(), start)
 }
 
 // The order of the words makes no difference, not even to where they are in memory.
@@ -118,7 +118,7 @@ theorem any_order<K: Hash + Compare>(
 
 // The table grows with its entries, and is small again when they are gone.
 fn filled(n: ℕ) → HashMap<ℕ, ℕ> {
-    let mut m := HashMap::new;
+    let mut m := HashMap::new();
     for i in n {
         let _ := m.insert(i, i + 100);
     }

@@ -192,8 +192,8 @@ namespace InLoops {
         }
     }
 
-    theorem first_line_is(fits: Text → Bool, text: Text): std::text::search::first_line(fits, text) = first_line(fits, text) decreases text.len() {
-        rw(std::text::search::first_line, first_line, first_line::loop_eq(fits, text));
+    theorem first_line_is(fits: Text → Bool, text: Text): LineSearch::first_line(fits, text) = first_line(fits, text) decreases text.len() {
+        rw(LineSearch::first_line, first_line, first_line::loop_eq(fits, text));
         match text {
             [] => Refl(),
             [c, ..rest] => match is: Text::cut([c, ..rest]) {
@@ -210,7 +210,7 @@ namespace InLoops {
 
     // A part of a text from one place to another. `window` counts its length down.
     theorem window_is(xs: Text, start, stop: ℕ): xs.window(start, stop) = xs.drop(start).take(stop - start) {
-        by rw(List::window, index_sub_is(stop, start))
+        by rw(List::window)
     }
 
     register native window_is;

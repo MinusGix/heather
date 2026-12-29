@@ -5,71 +5,11 @@
 // change, for every `i`. `xs.slot(i)` does the same for a list of slots.
 import std::core;
 import std::core::condition;
-import std::core::loop;
 export import std::num;
 export import std::data::list::list;
 export import std::data::list::words;
 export import std::data::list::facts;
 export import std::tactic::ground;
-
-// What `if h: b { yes(h) } else { no }` is, whichever way the test goes. For a test
-// that is a proposition, `Condition::if_rule` in `std::core::loop` says it. These
-// rules should be there too: [[rules-for-an-if-that-uses-its-test]].
-theorem Bool::if_rule<A>(b: Bool):
-    ∀ yes: b = true → A, ∀ no: A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (b = false → Q(no)) → Q(if h: b { yes(h) } else { no })
-{
-    match b {
-        false => λ _ _ _ _ skipped => skipped(Refl()),
-        true => λ _ _ _ taken _ => taken(Refl()),
-    }
-}
-
-// The same when both sides use what the test found.
-theorem Bool::if_both<A>(b: Bool):
-    ∀ yes: b = true → A, ∀ no: b = false → A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (∀ h: b = false, Q(no(h))) → Q(if h: b { yes(h) } else { no(h) })
-{
-    match b {
-        false => λ _ _ _ _ skipped => skipped(Refl()),
-        true => λ _ _ _ taken _ => taken(Refl()),
-    }
-}
-
-// When it is known how the test goes, `if h: P { … } else { … }` is one of its sides.
-// Such an `if` looks at the bit of the test, so `yes` gets what that says.
-theorem Bool::if_taken<A>(
-    { b: Bool }, { yes: b = true → A }, { no: A },
-    on: b = true,
-    { side: A },
-    same: ∀ e: b = true, yes(e) = side,
-): (if e: b { yes(e) } else { no }) = side {
-    Bool::if_rule(b, yes, no, λ r => r = side, same, λ off => false_elim(impossible_ft(Eq::trans(off, on))))
-}
-
-theorem Bool::if_skipped<A>(
-    { b: Bool }, { yes: b = true → A }, { no: A },
-    off: b = false,
-): (if e: b { yes(e) } else { no }) = no {
-    Bool::if_rule(b, yes, no, λ r => r = no, λ on => false_elim(impossible_ft(Eq::trans(off, on))), λ _ => Refl())
-}
-
-theorem Bool::on_or_off(b: Bool): b = true ∨ b = false {
-    match b {
-        false => Inr(Refl()),
-        true => Inl(Refl()),
-    }
-}
-
-// What a proof says about the bit of a test.
-theorem Condition::on<P>(inst d: Decide<P>, h: P): d.bit {
-    match Bool::on_or_off(d.bit) {
-        Inl(on) => on,
-        Inr(off) => false_elim(Condition::no(d, off, h)),
-    }
-}
-
-theorem Condition::off<P>(inst d: Decide<P>, not: ¬P): d.bit = false {
-    Condition::is_false(_, λ on => not(Condition::yes(d, on)))
-}
 
 namespace List<A> {
     theorem nth_append_last(xs: List<A>, x: A):
@@ -233,7 +173,7 @@ namespace List<A> {
         xs: List<Option<A>>, i: ℕ, x: Option<A>, { n: ℕ },
         size: xs.len() = n,
     ): xs.replace(i, x).len() = n {
-        length_replace(xs, i, x).trans(size)
+        length_replace.trans(size)
     }
 
     theorem slots_ext(xs: List<Option<A>>):
@@ -246,7 +186,7 @@ namespace List<A> {
             },
             [x, ..s] with (ih) => λ ys => match ys {
                 [] => λ size _ => by ground(),
-                [y, ..t] => λ size same => cong_cons(x, y, s, t, same(0), ih(t, by omega, λ i => same(Succ(i)))),
+                [y, ..t] => λ size same => cong_cons(same(0), ih(t, by omega, λ i => same(Succ(i)))),
             },
         }
     }
@@ -259,9 +199,9 @@ fn List::same_or_not<A>(items: ∀ x, y: A, x = y ∨ ¬(x = y), xs, ys: List<A>
         ([], [_, .._]) => Inr(λ e => by ground()),
         ([_, .._], []) => Inr(λ e => by ground()),
         ([x, ..s], [y, ..t]) => match (items(x, y), same_or_not(items, s, t)) {
-            (Inl(e), Inl(f)) => Inl(cong_cons(x, y, s, t, e, f)),
-            (Inr(no), _) => Inr(λ e => no(cons_inj(x, y, s, t, e).fst)),
-            (_, Inr(no)) => Inr(λ e => no(cons_inj(x, y, s, t, e).snd)),
+            (Inl(e), Inl(f)) => Inl(cong_cons(e, f)),
+            (Inr(no), _) => Inr(λ e => no(cons_inj(e).fst)),
+            (_, Inr(no)) => Inr(λ e => no(cons_inj(e).snd)),
         },
     }
 }

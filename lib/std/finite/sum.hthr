@@ -60,11 +60,11 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     }
 
     theorem sum_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a ∈ s, f(a) ≈ g(a)): s.sum(f) ≈ s.sum(g) {
-        List::sum_congr(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
+        List::sum_congr(s.elems, λ a m => h(a, List::has_iff_mem.mpr(m)))
     }
 
     theorem sum_zero(s: FinSet<A>, { f: A → B }, h: ∀ a ∈ s, f(a) ≈ 0): s.sum(f) ≈ 0 {
-        List::sum_zero(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
+        List::sum_zero(s.elems, λ a m => h(a, List::has_iff_mem.mpr(m)))
     }
 
     theorem sum_add(s: FinSet<A>, f, g: A → B): ∑ a ∈ s, f(a) + g(a) ≈ s.sum(f) + s.sum(g) {

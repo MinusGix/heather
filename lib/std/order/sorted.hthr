@@ -219,7 +219,7 @@ namespace List<A: Compare> {
             rw(count_sort, count_sort);
             same(a)
         });
-        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); perm_sym(ys, ys.sort(), perm_sort(ys)) })
+        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); perm_sym(perm_sort(ys)) })
     }
 
     fn eq_dec(xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {

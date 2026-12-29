@@ -122,7 +122,7 @@ fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multi
 theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B):
     Multiset::of(xs).image(f) = Multiset::of(xs.map(f))
 {
-    Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(xs, xs.sort(), List::perm_sort(xs))))
+    Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(List::perm_sort(xs))))
 }
 
 // The laws.

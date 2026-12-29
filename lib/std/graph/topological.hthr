@@ -46,14 +46,14 @@ theorem Search::topological<V: Compare>(
         Skip(_, _, _, _, _, _) with (ih) => ih,
         Visit(seen, _, inner, later, x, _, inside, after) with (below, rest) => {
             have back: (∀ a, b: V, a ∈ [x, ..inner] → b ∈ later → ¬g.edge(a, b)) := λ a b m n e => by ground(
-                Search::closed_below(inside, List::has_iff_mem([x, ..inner], a).mpr(m), e),
-                Search::once(after).right(b, List::has_iff_mem(later, b).mpr(n)),
+                Search::closed_below(inside, List::has_iff_mem.mpr(m), e),
+                Search::once(after).right(b, List::has_iff_mem.mpr(n)),
                 List::has_append(inner, seen, b),
                 V.eq_bit(b, x),
             );
             have first: (∀ a ∈ [x, ..inner], ¬g.edge(a, x)) := λ a m e => acyclic(a, x, e, match m {
                 Inl(same) => ⟨[], same.symm⟩,
-                Inr(m) => Search::reaches(inside, a, List::has_iff_mem(inner, a).mpr(m)),
+                Inr(m) => Search::reaches(inside, a, List::has_iff_mem.mpr(m)),
             });
             Topological::join(g, later, [x, ..inner], back, rest, ⟨first, below⟩)
         },
@@ -71,8 +71,7 @@ namespace Graph<V: Compare> {
 
     theorem mem_topological_order(g: Graph<V>, a: V): a ∈ g.topological_order() ↔ a ∈ g.nodes {
         let search := g.searched_all;
-        let same := List::has_iff_mem(g.topological_order(), a);
-        ⟨λ m => Search::keeps(λ a => a ∈ g.nodes, λ _ _ _ e => g.ends(e).right, search, λ _ m => m, a, same.mpr(m)), λ m => same.mp(by ground(Search::closed(search).left(a)))⟩
+        ⟨λ m => Search::keeps(λ a => a ∈ g.nodes, λ _ _ _ e => g.ends(e).right, search, λ _ m => m, a, List::has_iff_mem.mpr(m)), λ m => List::has_iff_mem.mp(by ground(Search::closed(search).left(a)))⟩
     }
 
     theorem nodup_topological_order(g: Graph<V>): NoDup(g.topological_order()) { Search::once(g.searched_all).left }

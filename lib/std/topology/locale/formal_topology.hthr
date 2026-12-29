@@ -20,8 +20,8 @@ fn FormalTopology::frame<P>(
     t: FormalTopology(P, le_p, cov),
 ) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(cov, u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) {
     LocaleFrame {
-        le_refl: λ u a h => t.cov_refl(a, u, h),
-        le_trans: λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2),
+        rel_refl: λ u a h => t.cov_refl(a, u, h),
+        rel_trans: λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2),
         meet_le_l: λ u v a h => t.cov_left(a, h.left.witness, u, h.left.proof.right, t.cov_refl(h.left.witness, u, h.left.proof.left)),
         meet_le_r: λ u v a h => t.cov_left(a, h.right.witness, v, h.right.proof.right, t.cov_refl(h.right.witness, v, h.right.proof.left)),
         le_meet: λ u v w hu hv a h => t.cov_meet(a, u, v, hu(a, h), hv(a, h)),

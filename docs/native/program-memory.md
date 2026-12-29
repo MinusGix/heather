@@ -5,7 +5,7 @@ Status, 2026-12-25: everything on this page is there and proved, and the first t
 ```heather
 // Prints each prime below `limit`, found by dividing by those before it.
 fn print_primes(out: &mut Output, limit: u64) {
-    let mut primes: Vec<u64> := Vec::new;
+    let mut primes: Vec<u64> := Vec::new();
     for n in limit {
         if 2 <= n && !divided(primes, n) {
             primes.push(n);

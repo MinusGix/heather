@@ -8,7 +8,6 @@
 //
 // On a machine it is a buffer of marks, filled with `false` at the start, and `Slots`,
 // which nobody has to fill. The proof in it says that they agree.
-import std::core::loop;
 import self::buffer;
 import self::slots;
 
@@ -60,15 +59,16 @@ namespace Marked<A, n: Nat> {
 
     // The marks tell the truth, so this is what is known about the slot.
     theorem get_is_look(s: Marked<A, n>, i: ℕ): s.get(i) = s.slots.look(i) {
-        Condition::if_rule(
-            λ o => o = s.slots.look(i),
-            λ (h: i < n) => Bool::if_rule(
-                s.marks[i], _, _, λ o => o = s.slots.look(i),
-                λ marked => s.slots.look_get(i, s.written(i, h, marked)).symm,
-                λ unmarked => Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked)).symm,
-            ),
-            λ (past: ¬(i < n)) => s.slots.look_past(i, by omega).symm,
-        )
+        rw(Marked::get);
+        if h: _ {
+            if marked: _ {
+                s.slots.look_get(i, _).symm
+            } else {
+                Option::not_some(_, s.mark_is_right(i, h).symm.trans(marked)).symm
+            }
+        } else {
+            s.slots.look_past(i, by omega).symm
+        }
     }
 
     // One slot and its mark change together.
@@ -153,15 +153,19 @@ theorem Marked::get_take<A, n: ℕ>(s: Marked<A, n>, i: ℕ): {
     let x := s.take(i);
     x = was.get(i) ∧ (∀ j: ℕ, s.get(j) = if j = i { None } else { was.get(j) })
 } {
-    Condition::if_rule(
-        s.Took(i),
-        λ (h: i < n) => Bool::if_rule(
-            s.marks[i], _, _, s.Took(i),
-            λ marked => s.took_out(i, s.written(i, h, marked)),
-            λ unmarked => s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked))),
-        ),
-        λ (past: ¬(i < n)) => s.took_nothing(i, s.slots.look_past(i, by omega)),
-    )
+    have r: s.Took(i, Marked::take(s, i)) := {
+        rw(Marked::take);
+        if h: _ {
+            if marked: _ {
+                s.took_out(i, _)
+            } else {
+                s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(marked)))
+            }
+        } else {
+            s.took_nothing(i, s.slots.look_past(i, by omega))
+        }
+    };
+    r
 }
 
 // Two of them are equal if the same is in each slot. The marks follow from that.

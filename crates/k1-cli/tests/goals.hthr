@@ -201,7 +201,7 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 
 // `rw` in a goal and in a hypothesis.
 theorem known_after_set(
-    dist: DataNatMap<Nat>, P: Nat → Nat → Sort,
+    dist: NatTrie<Nat>, P: Nat → Nat → Sort,
     known: ∀ v, d: Nat, dist.get(v) = Some(d) → P(v, d),
     u, d: Nat,
     new: P(u, d),
@@ -1240,4 +1240,4 @@ theorem omega_custom_decide(x, n: ℕ, h: below_bit(x, n) = true): below_bit(x, 
 
 theorem omega_custom_decide_false(x, n: ℕ, h: below_bit(x, n) = false): n <= x { by omega }
 
-theorem omega_deceq_bit(a, b: ℕ, h: Nat::dec_eq().eq_bit(a, b) = true): Nat::dec_eq().eq_bit(b, a) = true { by omega }
+theorem omega_deceq_bit(a, b: ℕ, h: Nat::dec_eq.eq_bit(a, b) = true): Nat::dec_eq.eq_bit(b, a) = true { by omega }

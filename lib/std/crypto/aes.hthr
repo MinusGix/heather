@@ -257,7 +257,7 @@ namespace Aes {
 
     fn block(value: ℕ) → State {
         let bytes := hex(16, value);
-        State::read(λ i => or_pad(bytes.items.get(i), 0))
+        State::read(λ i => Option::unwrap_or(bytes.items.get(i), 0))
     }
 
     // 4.2
@@ -355,7 +355,7 @@ namespace Aes {
         ]
     }
 
-    fn lookup(table: List<u8>, b: u8) → u8 { or_pad(table.get(b.to_nat()), 0) }
+    fn lookup(table: List<u8>, b: u8) → u8 { Option::unwrap_or(table.get(b.to_nat()), 0) }
 
     // What holds for each of the 256 bytes holds for all.
     theorem each_byte(
@@ -632,7 +632,7 @@ namespace Aes {
     ): round_key(eq_schedule(w), k, there) = inv_mix_columns(round_key(w, k, there)) {
         let dw := eq_schedule(w);
         have word: ∀ i: ℕ, ∀ h: i < 4 * (nr + 1), 4 <= i → i < 4 * nr → Buffer::get(_, dw, i, h) = inv_mix_column(Buffer::get(_, w, i, h)) :=
-            λ i h lo hi => at_of_nth(_, _, _, _, eq_schedule_written(w).inside(i, h, lo, by omega));
+            λ i h lo hi => at_of_nth(eq_schedule_written(w).inside(i, h, lo, by omega));
         State::ext(word(_, _, by omega, by omega), word(_, _, by omega, by omega), word(_, _, by omega, by omega), word(_, _, by omega, by omega))
     }
 

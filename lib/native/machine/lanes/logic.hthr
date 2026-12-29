@@ -86,7 +86,7 @@ namespace Native::Spread {
     theorem lane_each({ n: ℕ }, x: Lanes<Bool, n>, j: ℕ, inside: j < n):
         Lanes::each(Bool::not, x).lane(j, inside) = x.lane(j, inside).not()
     {
-        at_of_nth(_, j, _, _, nth_map_some(x.items, Bool::not, j, _, at_nth(x.items, j, _)))
+        at_of_nth(nth_map_some(Bool::not, at_nth(x.items, j, _)))
     }
 
     // `!` is `!= true`.

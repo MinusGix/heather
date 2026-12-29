@@ -162,7 +162,7 @@ namespace RegexTable {
         match there: T.rows.get(s) {
             None => ⟨λ h => impossible_ft(h), λ h => match h {}⟩,
             Some(row) => {
-                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                have right := List::all_iff.mp(right, row, nth_mem(there));
                 have same: row.accept = row.expr.nullable() := by ground(right, row_is_right);
                 rw(same);
                 row.expr.nullable_iff
@@ -178,7 +178,7 @@ namespace RegexTable {
         match there: T.rows.get(s) {
             None => { rw(Accepts, there); Iff::refl },
             Some(row) => {
-                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                have right := List::all_iff.mp(right, row, nth_mem(xs := T.rows, i := s, a := row, there));
                 let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
                 have each: [0, ..T.cuts].all(T.leads_right(row)) := by ground(right, row_is_right);
                 have leads := List::all_iff.mp(each, p, member);

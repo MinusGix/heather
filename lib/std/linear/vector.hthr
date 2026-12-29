@@ -132,6 +132,74 @@ namespace Vector<K: AddCommMonoid>({ n: ℕ }) {
     theorem zero_at({ i: ℕ }, { inside: i < n }): (0: Vector<K, n>)[i] = 0 { Vector::build_at }
 }
 
+namespace Vector<K: Neg>({ n: ℕ }) {
+    fn neg(x: Vector<K, n>) → Vector<K, n> { Vector::build(λ i inside => -x[i]) }
+}
+
+instance<K: Neg, n: ℕ> Neg<Vector<K, n>> {
+    neg := Vector::neg,
+}
+
+namespace Vector<K: Neg>({ n: ℕ }) {
+    theorem neg_at({ x: Vector<K, n> }, { i: ℕ }, { inside: i < n }): (-x)[i] = -x[i] { Vector::build_at }
+}
+
+namespace Vector<K: Ring>({ n: ℕ }) {
+    theorem neg_congr({ x, y: Vector<K, n> }, h: x ≈ y): -x ≈ -y {
+        λ i inside => { rw(Vector::neg_at, Vector::neg_at); K.neg_congr(h(i, inside)) }
+    }
+
+    theorem add_neg(x: Vector<K, n>): x + -x ≈ 0 {
+        λ i inside => { rw(Vector::add_at, Vector::neg_at, Vector::zero_at); K.add_neg(x[i]) }
+    }
+}
+
+register rw Vector::neg_congr;
+
+fn Vector::scale as *<K: Mul>({ n: ℕ }, c: K, x: Vector<K, n>) → Vector<K, n> {
+    Vector::build(λ i inside => c * x[i])
+}
+
+namespace Vector<K: Mul>({ n: ℕ }) {
+    theorem scale_at({ c: K }, { x: Vector<K, n> }, { i: ℕ }, { inside: i < n }): (c * x)[i] = c * x[i] {
+        Vector::build_at
+    }
+}
+
+namespace Vector<K: MulMonoid>({ n: ℕ }) {
+    theorem scale_congr({ c, c': K }, { x, x': Vector<K, n> }, hc: c ≈ c', hx: x ≈ x'): c * x ≈ c' * x' {
+        λ i inside => { rw(Vector::scale_at, Vector::scale_at); K.mul_congr(hc, hx(i, inside)) }
+    }
+
+    theorem scale_scale(c, d: K, x: Vector<K, n>): c * (d * x) ≈ (c * d) * x {
+        λ i inside => { rw(Vector::scale_at, Vector::scale_at, Vector::scale_at); K.symm(K.mul_assoc) }
+    }
+
+    theorem one_scale(x: Vector<K, n>): 1 * x ≈ x {
+        λ i inside => { rw(Vector::scale_at); K.one_mul }
+    }
+}
+
+register rw Vector::scale_congr;
+
+namespace Vector<K: Semiring>({ n: ℕ }) {
+    theorem scale_add(c: K, x, y: Vector<K, n>): c * (x + y) ≈ c * x + c * y {
+        λ i inside => { rw(Vector::scale_at, Vector::add_at, Vector::add_at, Vector::scale_at, Vector::scale_at); K.mul_add }
+    }
+
+    theorem add_scale(c, d: K, x: Vector<K, n>): (c + d) * x ≈ c * x + d * x {
+        λ i inside => { rw(Vector::scale_at, Vector::add_at, Vector::scale_at, Vector::scale_at); K.add_mul }
+    }
+
+    theorem zero_scale(x: Vector<K, n>): 0 * x ≈ 0 {
+        λ i inside => { rw(Vector::scale_at, Vector::zero_at); K.zero_mul }
+    }
+
+    theorem scale_zero(c: K): c * (0: Vector<K, n>) ≈ 0 {
+        λ i inside => { rw(Vector::scale_at, Vector::zero_at); K.mul_zero }
+    }
+}
+
 fn Vector::dot<K: Semiring>({ n: ℕ }, x, y: Vector<K, n>) → K { ∑ i < n, x[i] * y[i] }
 
 theorem Vector::dot_congr<K: Semiring>(

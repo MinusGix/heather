@@ -22,8 +22,8 @@ fn next_near(t: NearTables, text: Text, small: text.len() < 2 ^ 64) → Option<(
     let n: u64 := BitVec::of_nat(text.len());
     let i := find_near(t, text, n, 0, SearchTable::fits(text, small));
     if there: i.to_nat() < n.to_nat() {
-        let start := line_start(text, 0, i + 1, next_fits(SearchTable::fits(text, small), there));
-        let stop := line_stop(text, n, i, SearchTable::fits(text, small));
+        let start := Line::start(text, 0, i + 1, Line::next_fits(SearchTable::fits(text, small), there));
+        let stop := Line::stop(text, n, i, SearchTable::fits(text, small));
         Some((text.window(start.to_nat(), stop.to_nat()), text.window(stop.to_nat(), n.to_nat())))
     } else {
         None
@@ -35,7 +35,7 @@ namespace Pattern {
 
     // The next line with a match in it, and what comes after it. A text that is longer than all memory isn't for the tables.
     fn next_match(p: Pattern, has: p.has_near(), text: Text) → Option<(line: Text, rest: Text)> {
-        if small: text.len() < 2 ^ 64 { next_near(p.near(), text, small) } else { first_line(p.fits, text) }
+        if small: text.len() < 2 ^ 64 { next_near(p.near(), text, small) } else { LineSearch::first_line(p.fits, text) }
     }
 
     theorem next_match_right(
@@ -62,7 +62,7 @@ namespace Pattern {
                 Refl()
             }
         } else {
-            first_line_right(p.fits, text)
+            LineSearch::first_line_right(p.fits, text)
         }
     }
 

@@ -62,17 +62,17 @@ fn Lanes::neighbours<A>(n, g: ℕ, op: A → A → A, unit: A, x: Lanes<A, n * g
 theorem Lanes::lane_both<A, B, C>(
     { n: ℕ }, f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>, j: ℕ, less: j < n,
 ): Lanes::both(f, x, y).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
-    at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
+    at_of_nth(nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
 }
 
 theorem Lanes::lane_each<A, B>(
     { n: ℕ }, f: A → B, x: Lanes<A, n>, j: ℕ, less: j < n,
 ): Lanes::each(f, x).lane(j, less) = f(x.lane(j, less)) {
-    at_of_nth(_, j, _, _, nth_map_some(x.items, f, j, _, at_nth(x.items, j, _)))
+    at_of_nth(nth_map_some(f, at_nth(x.items, j, _)))
 }
 
 theorem Lanes::lane_all<A>(n: ℕ, x: A, j: ℕ, less: j < n): Lanes::all(n, x).lane(j, less) = x {
-    at_of_nth(_, j, _, _, nth_replicate(x, n, j, less))
+    at_of_nth(nth_replicate(x, n, j, less))
 }
 
 theorem Lanes::lane_pick<A>({ n: ℕ }, c: Lanes<Bool, n>, yes, no: Lanes<A, n>, j: ℕ, less: j < n):
@@ -160,7 +160,7 @@ namespace Lanes({ n: Nat }) {
     theorem of_all<A>(x: A): of(n, λ _ _ => x) = all(n, x) { of_is(_, _, λ j h => nth_replicate(x, n, j, h)) }
 
     theorem of_each<A, B>(f: A → B, x: (j: ℕ) → j < n → A): of(n, λ j h => f(x(j, h))) = each(f, of(n, x)) {
-        of_is(_, _, λ j h => nth_map_some(_, f, j, _, nth_list_of(n, x, j, h)))
+        of_is(_, _, λ j h => nth_map_some(f, nth_list_of(n, x, j, h)))
     }
 
     theorem of_both<A, B, C>(f: A → B → C, x: (j: ℕ) → j < n → A, y: (j: ℕ) → j < n → B):
@@ -218,7 +218,7 @@ namespace Gives({ n, m: Nat }) {
         f: A → B, { x: (i: ℕ) → i < m → A }, { xs: (i: ℕ) → i + n <= m → Lanes<A, n> },
         p: Gives(n, m, x, xs),
     ): Gives(n, m, λ i h => f(x(i, h)), λ i there => Lanes::each(f, xs(i, there))) {
-        λ i j there h less => nth_map_some(_, f, j, _, p(i, j, there, h, less))
+        λ i j there h less => nth_map_some(f, p(i, j, there, h, less))
     }
 
     theorem both<A, B, C>(

@@ -331,16 +331,16 @@ namespace Native::Owning::InHeap {
             [] => λ xs => match xs {
                 [] =>
                     λ v is takes _ _ ns ok_ => carry(λ (ns: List<ℕ>) => Args(s.bs, t, s.who, ns, [], [], [], [], takes), _, _, found_ok(_, _, ok_), Args::mk([], [], Refl(), Kept::none, λ c no => impossible_tf(no.symm), λ _ _ no _ => impossible_tf(no.symm), (), λ c no => impossible_tf(no.symm))),
-                [x, ..xs] => λ v is => false_elim(cons_ne_nil(_, _, vals_split(is).is_)),
+                [x, ..xs] => λ v is => false_elim(cons_ne_nil(vals_split(is).is_)),
             },
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is takes distinct ours ns ok_ => {
                     let takes2 := Places::Short::tail(takes);
                     let goes := sent_in(true, us)(takes2, xs);
                     let b := goes_too(true, u, Places::at_or(takes, false)(0));
                     let p := vals_split(is);
-                    let eq := cons_inj(_, _, _, _, p.is_);
+                    let eq := cons_inj(p.is_);
                     let f := both_ok(find_one(now, x), find_all(now, xs), ns, ok_);
                     let more :=
                         ih(xs, v.snd, p.more.trans(cong_fn(λ (vs: List<Value>) => Some(vs), eq.snd)), takes2, distinct_rest(b, x, goes, distinct), λ u in_ => ours(u, in_rest(b, x, goes, u, in_)), f.proof.witness, f.proof.proof.fst.snd);

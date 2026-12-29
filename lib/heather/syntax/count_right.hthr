@@ -229,9 +229,9 @@ namespace Automaton {
         None => 64 < max_depth([], pieces(text.chars, [])),
     } {
         have all: Rest(Utf8::encode(text), n, 0, text.chars) := ⟨by omega, {
-            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(index_sub(n.to_nat(), 0)) :=
+            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(n.to_nat() - 0) :=
                 Refl();
-            rw(start, drop_zero, index_sub_is);
+            rw(start, drop_zero);
             have all := take_append_len(Utf8::encode(text), []);
             have size: n.to_nat() - 0 = Utf8::encode(text).len() := by omega;
             rw(append_nil) in all;

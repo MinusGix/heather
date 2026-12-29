@@ -54,7 +54,7 @@ import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
 import x86::Std::Nat;
-import std::data::list::list::{ map_option, nth_map, nth_map_some };
+import std::data::list::list::{ nth_map, nth_map_some };
 import native::program;
 import native::native;
 import self::target;
@@ -846,7 +846,7 @@ namespace Native {
             λ f c found => {
                 let i := part_number(parts)(f);
                 have nth_: ms.get(i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) :=
-                    nth_map_some(parts, build(conv, sums, all, plans), i, Part::mk(f, c), part_right(parts, f, c, found));
+                    nth_map_some(build(conv, sums, all, plans), part_right(parts, f, c, found));
                 let fine := all_built_right(_, both.fst)(_, _, nth_);
                 RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(map_eq(λ (o: Option<Built>) => if_there(o, not_built).done.slots, _, _, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
             },

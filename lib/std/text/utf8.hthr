@@ -68,7 +68,7 @@ namespace Utf8 {
     theorem read_scalar(b, c, d, e: u8, h: 0 < width(b, c, d, e)): Scalar(read(b, c, d, e)) { by bv_decide }
 
     priv theorem item<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): (x = y) × (xs = ys) {
-        cons_inj(x, y, xs, ys, h)
+        cons_inj(h)
     }
 
     // What the table takes is how its value is written,
@@ -202,7 +202,7 @@ namespace Utf8 {
     fn encode(s: String) → List<u8> { encode_chars(s.chars) }
 
     // Zero past the end, which follows no other byte.
-    fn at(bs: List<u8>, i: ℕ) → u8 { or_pad(bs.get(i), 0) }
+    fn at(bs: List<u8>, i: ℕ) → u8 { Option::unwrap_or(bs.get(i), 0) }
 
     fn width_at(bs: List<u8>) → u64 { width(at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)) }
 
@@ -218,10 +218,10 @@ namespace Utf8 {
     {
         match (n, bs) {
             (0, _) => by rw(take_zero(bs)),
-            (1, [_, ..r]) => by ground(at, List::take, List::get, or_pad, take_zero(r)),
-            (2, [_, _, ..r]) => by ground(at, List::take, List::get, or_pad, take_zero(r)),
-            (3, [_, _, _, ..r]) => by ground(at, List::take, List::get, or_pad, take_zero(r)),
-            (4, [_, _, _, _, ..r]) => by ground(at, List::take, List::get, or_pad, take_zero(r)),
+            (1, [_, ..r]) => by ground(at, List::take, List::get, Option::unwrap_or, take_zero(r)),
+            (2, [_, _, ..r]) => by ground(at, List::take, List::get, Option::unwrap_or, take_zero(r)),
+            (3, [_, _, _, ..r]) => by ground(at, List::take, List::get, Option::unwrap_or, take_zero(r)),
+            (4, [_, _, _, _, ..r]) => by ground(at, List::take, List::get, Option::unwrap_or, take_zero(r)),
             _ => by ground(List::len, there),
         }
     }

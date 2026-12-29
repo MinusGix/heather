@@ -137,14 +137,14 @@ namespace Tree<V: Type> {
                 have is_past: past = max(i.hi + 1, max(l.sum(), r.sum())) := is_past;
                 have early: x < past := early;
                 if here: x <= i.hi {
-                    ⟨(i, v), mem_append_r((i, v), l.entries(), _, Inl(Refl())), here⟩
+                    ⟨(i, v), mem_append_r(Inl(Refl())), here⟩
                 } else {
                     if low: x < l.sum() {
                         let ⟨e, m, late⟩ := left(hl, low);
-                        ⟨e, mem_append_l(e, _, _, m), late⟩
+                        ⟨e, mem_append_l(m), late⟩
                     } else {
                         let ⟨e, m, late⟩ := right(hr, by omega);
-                        ⟨e, mem_append_r(e, l.entries(), _, Inr(m)), late⟩
+                        ⟨e, mem_append_r(Inr(m)), late⟩
                     }
                 }
             },
@@ -226,14 +226,14 @@ namespace Tree<V: Type> {
             node(n, past, l, i, v, r) with (left, right) => λ found => if here: i.overlaps(q) {
                 have same: (i, v) = e := by ground(found, here, any_overlapping);
                 rw(-same);
-                ⟨mem_append_r((i, v), l.entries(), _, Inl(Refl())), here⟩
+                ⟨mem_append_r(Inl(Refl())), here⟩
             } else {
                 if down: q.lo < l.sum() {
                     let ⟨m, yes⟩ := left(by ground(found, here, down, any_overlapping));
-                    ⟨mem_append_l(e, _, _, m), yes⟩
+                    ⟨mem_append_l(m), yes⟩
                 } else {
                     let ⟨m, yes⟩ := right(by ground(found, here, down, any_overlapping));
-                    ⟨mem_append_r(e, l.entries(), _, Inr(m)), yes⟩
+                    ⟨mem_append_r(Inr(m)), yes⟩
                 }
             },
         }

@@ -197,7 +197,7 @@ namespace Marked<A, n: Nat> {
 
     theorem shift_in_stops(s: Marked<A, n>, i: ℕ, x: A, past: ¬(i < n)): Marked::shift_in(s, i, x) = s {
         rw(shift_in_eq(s, i, x));
-        Bool::if_skipped(Condition::off(past))
+        if h: i < n { false_elim(past(h)) } else { Refl() }
     }
 
     theorem shift_in_ends(
@@ -205,14 +205,14 @@ namespace Marked<A, n: Nat> {
         empty: s.list().slot(i) = None,
     ): Marked::shift_in(s, i, x) = Marked::set(s, i, x, h) {
         rw(shift_in_eq(s, i, x), s.list_get(i), empty);
-        Bool::if_taken(Condition::on(h), λ _ => Refl())
+        if p: i < n { Refl() } else { false_elim(p(h)) }
     }
 
     theorem shift_in_goes(s: Marked<A, n>, i: ℕ, x: A, h: i < n, y: A, full: s.list().slot(i) = Some(y)):
         Marked::shift_in(s, i, x) = Marked::shift_in(Marked::set(s, i, x, h), i + 1, y)
     {
         rw(shift_in_eq(s, i, x), s.list_get(i), full);
-        Bool::if_taken(Condition::on(h), λ _ => Refl())
+        if p: i < n { Refl() } else { false_elim(p(h)) }
     }
 
     // From the end on, nothing changes.
@@ -272,20 +272,21 @@ namespace Marked<A, n: Nat> {
     }
 
     theorem list_take(s: Marked<A, n>, i: ℕ): s.Emptied(i, Marked::take(s, i)) {
-        Condition::if_rule(
-            s.Emptied(i),
-            λ (h: i < n) => Bool::if_rule(
-                s.marks[i], _, _, s.Emptied(i),
-                λ marked => s.emptied(i, s.written(i, h, marked)),
-                λ unmarked => s.emptied_already(i, Option::not_some(_, Eq::trans(s.mark_is_right(i, h), unmarked))),
-            ),
-            λ (past: ¬(i < n)) => s.emptied_already(i, s.slots.look_past(i, by omega)),
-        )
+        rw(Marked::take);
+        if h: _ {
+            if marked: _ {
+                s.emptied(i, _)
+            } else {
+                s.emptied_already(i, Option::not_some(_, Eq::trans(s.mark_is_right(i, h), marked)))
+            }
+        } else {
+            s.emptied_already(i, s.slots.look_past(i, by omega))
+        }
     }
 
     theorem close_up_at_end(s: Marked<A, n>, home: A → ℕ, i: ℕ, h: ¬(i + 1 < n)): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i));
-        Bool::if_skipped(Condition::off(h))
+        if p: i + 1 < n { false_elim(h(p)) } else { Refl() }
     }
 
     theorem close_up_at_gap(
@@ -294,7 +295,7 @@ namespace Marked<A, n: Nat> {
         empty: s.list().slot(i + 1) = None,
     ): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), empty);
-        Bool::if_taken(Condition::on(h), λ _ => Refl())
+        if p: i + 1 < n { Refl() } else { false_elim(p(h)) }
     }
 
     theorem close_up_at_home(
@@ -305,7 +306,7 @@ namespace Marked<A, n: Nat> {
         stays: ¬(home(y) <= i),
     ): Marked::close_up(s, home, i) = s {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
-        Bool::if_taken(Condition::on(h), λ _ => Condition::skipped(stays))
+        if p: i + 1 < n { Condition::skipped(stays) } else { false_elim(p(h)) }
     }
 
     // The slots after one round: `y` has moved from `i + 1` to `i`.
@@ -319,7 +320,7 @@ namespace Marked<A, n: Nat> {
         back: home(y) <= i,
     ): Marked::close_up(s, home, i) = Marked::close_up(s.moved_back(i, y, h), home, i + 1) {
         rw(close_up_eq(s, home, i), s.list_get(i + 1), full);
-        Bool::if_taken(Condition::on(h), λ _ => Condition::taken(back))
+        if p: i + 1 < n { Condition::taken(back) } else { false_elim(p(h)) }
     }
 
     theorem list_moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n):
@@ -331,7 +332,7 @@ namespace Marked<A, n: Nat> {
     // The gap is one place further on then.
     theorem gap_after(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n): s.moved_back(i, y, h).list().slot(i + 1) = None {
         have size: s.list().len() = n := s.list_len;
-        have size2: s.list().replace(i + 1, None).len() = n := length_replace(s.list(), i + 1, None).trans(size);
+        have size2: s.list().replace(i + 1, None).len() = n := length_replace.trans(size);
         have other: ¬(i + 1 = i) := by omega;
         have here: i + 1 = i + 1 := Refl();
         rw(s.list_moved_back(i, y, h), List::slot_replace(s.list().replace(i + 1, None), Some(y), i, i + 1, by omega), Condition::skipped(other), List::slot_replace(s.list(), None, i + 1, i + 1, by omega));
@@ -673,20 +674,17 @@ namespace Marked<P: Compare + Home, V, n: Nat> {
     theorem write_shifts(s: Marked<P × V, n>, i: ℕ, p: P, v: V):
         Marked::write(s, i, None, p, v) = Marked::shift_in(s, i, (p, v))
     {
-        match lt_or_ge(i, n) {
-            Inl(h) => Bool::if_taken(Condition::on(h), λ _ => Refl()),
-            Inr(past) => {
-                have past: ¬(i < n) := by omega;
-                rw(shift_in_stops(s, i, (p, v), past));
-                Bool::if_skipped(Condition::off(past))
-            },
+        if h: i < n {
+            Refl()
+        } else {
+            shift_in_stops(s, i, (p, v), h).symm
         }
     }
 
     theorem write_stores(s: Marked<P × V, n>, i: ℕ, p: P, v: V, h: i < n, w: V):
         Marked::write(s, i, Some(w), p, v) = Marked::set(s, i, (p, v), h)
     {
-        Bool::if_taken(Condition::on(h), λ _ => Refl())
+        if p: i < n { Refl() } else { false_elim(p(h)) }
     }
 
     theorem list_write(s: Marked<P × V, n>, i: ℕ, p: P, v: V):
