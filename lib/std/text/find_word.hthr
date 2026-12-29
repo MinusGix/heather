@@ -177,7 +177,7 @@ theorem find_word_finds(
     ?done := λ i stop so_far => {
         have ⟨after, so_far⟩ := so_far;
         if there: i.to_nat() + m.to_nat() <= n.to_nat() {
-            have ⟨_, no⟩ := Condition::also_fails(stop, decide_bit_of(Nat::le_decide, there));
+            have ⟨_, no⟩ := Condition::also_fails(stop, Decide::bit_of(Nat::le_decide, there));
             FirstPlace::mk(λ k begun _ here => so_far(k, begun, here), Inr(⟨after, there, WordPlaces::stands_right(word, xs, m, i, _, _, _).mp(data_flip_no(_, no))⟩))
         } else {
             FirstPlace::mk(

@@ -19,7 +19,7 @@ theorem mem_coprimes(n, k: ℕ): Mem(k, coprimes(n)) ↔ k < n ∧ Coprime(k, n)
         by omega
     };
     ?apart := Condition::yes(Nat::eq_decide, mem_filter_holds(count_from(0, n), k, _, m));
-    ?kept := decide_bit_of(Nat::eq_decide, h.right);
+    ?kept := Decide::bit_of(Nat::eq_decide, h.right);
 }
 
 theorem totient_pos({ n: ℕ }, pos: 0 < n): 0 < totient(n) {
@@ -113,7 +113,7 @@ theorem totient_prime({ p: ℕ }, h: Prime(p)): totient(p) = p - 1 {
             let p := Succ(m);
             have zero: ¬(gcd(0, p) = 1) := λ one => { rw(gcd::comm(0, p), gcd::zero(p)) in one; by omega };
             have others: count_from(1, m).filter(λ k => gcd(k, p) = 1) = count_from(1, m) :=
-                filter_all(_, _, λ k here => decide_bit_of(Nat::eq_decide, ?apart));
+                filter_all(_, _, λ k here => Decide::bit_of(Nat::eq_decide, ?apart));
             have parts: coprimes(p) = count_from(1, m).filter(λ k => gcd(k, p) = 1) := Condition::skipped(zero);
             calc {
                 totient(p) = count_from(1, m).len() := by rw(parts, others),

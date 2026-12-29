@@ -72,9 +72,9 @@ namespace Pair<A: Compare, B: Compare> {
                 },
                 λ no e => {
                     have ef: A.eq_decide(p.fst, q.fst).bit :=
-                        decide_bit_of(A.eq_decide(p.fst, q.fst), cong_fn(λ r => r.fst, e));
+                        Decide::bit_of(A.eq_decide(p.fst, q.fst), cong_fn(λ r => r.fst, e));
                     have es: B.eq_decide(p.snd, q.snd).bit :=
-                        decide_bit_of(B.eq_decide(p.snd, q.snd), cong_fn(λ r => r.snd, e));
+                        Decide::bit_of(B.eq_decide(p.snd, q.snd), cong_fn(λ r => r.snd, e));
                     impossible_tf(Bool::and_true_iff.mpr(⟨ef, es⟩).symm.trans(no))
                 },
             ⟩,

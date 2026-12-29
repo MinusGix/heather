@@ -63,8 +63,8 @@ fn When::and_then<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q 
 
 fn When::of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit = bit → When<T, P> {
     match bit {
-        true => λ e => Present(f(decide_true(d, e)), decide_true(d, e)),
-        false => λ e => Absent(decide_false(d, e)),
+        true => λ e => Present(f(Decide::bit_true(d, e)), Decide::bit_true(d, e)),
+        false => λ e => Absent(Decide::bit_false(d, e)),
     }
 }
 
@@ -79,8 +79,8 @@ theorem When::of_bit_cases.[v]<P, T>(
     bit: Bool,
 ): (e: d.bit = bit) → M(When::of_bit(d, f, bit, e)) {
     match bit {
-        true => λ e => yes(decide_true(d, e)),
-        false => λ e => no(decide_false(d, e)),
+        true => λ e => yes(Decide::bit_true(d, e)),
+        false => λ e => no(Decide::bit_false(d, e)),
     }
 }
 

@@ -154,7 +154,7 @@ theorem Prime::test(n: ℕ): is_prime(n) ↔ Prime(n) {
                 Inr(same) => same,
             };
             have both: 2 <= n ∧ least_factor(n) = n := ⟨h.large, own⟩;
-            decide_bit_of(Condition::and(Nat::le_decide, Nat::eq_decide), both)
+            Decide::bit_of(Condition::and(Nat::le_decide, Nat::eq_decide), both)
         },
     ⟩
 }

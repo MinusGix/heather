@@ -90,7 +90,7 @@ impl Module {
             "Decide", "Decide::bool_dec", "Decide::eq_dec",
             "Bool::IsTrue", "Bool::not", "Bool::and", "Bool::or", "Bool::is_true_of_eq",
             "impossible_ft", "impossible_tf", "eq_true_of_is_true", "eq_false_of_not_is_true",
-            "decide_bit_true", "decide_bit_false", "decide_bit_of", "decide_bit_of_not",
+            "Decide::bit_true", "Decide::bit_false", "Decide::bit_of", "Decide::bit_of_not",
             "Bool::and_true_split", "Bool::and_true_of", "Bool::and_false_split",
             "Bool::or_true_split", "Bool::or_false_split", "Bool::or_false_of",
             "Bool::not_true_split", "Bool::not_false_split", "Bool::eq_false_of_not_true",

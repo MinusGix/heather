@@ -369,7 +369,7 @@ theorem few_walks_find(
             } else {
                 have ⟨q, place⟩ := Line::gap(on);
                 have both :=
-                    Bool::and_true_iff.mpr(⟨decide_bit_of(Nat::le_decide, less), decide_bit_of(Nat::le_decide, (by omega: 0 < s.left.to_nat()))⟩);
+                    Bool::and_true_iff.mpr(⟨Decide::bit_of(Nat::le_decide, less), Decide::bit_of(Nat::le_decide, (by omega: 0 < s.left.to_nat()))⟩);
                 have ⟨_, yes⟩ := Condition::also_fails(stop, both);
                 Inr(Inr(⟨q, place, goes_near_is(t, xs, n, from, s.i, fits, _, q, place).mp(data_flip_no(_, yes))⟩))
             }
@@ -566,7 +566,7 @@ theorem find_near_finds(
             Inl(last) => false_elim(by omega),
             Inr(Inl(none)) => {
                 have ⟨_, yes⟩ :=
-                    Condition::also_fails(stop, Bool::and_true_iff.mpr(⟨decide_bit_of(Nat::le_decide, less), words_equal(none)⟩));
+                    Condition::also_fails(stop, Bool::and_true_iff.mpr(⟨Decide::bit_of(Nat::le_decide, less), words_equal(none)⟩));
                 line_has_is(t, xs, n, from, s.i, fits, on, less).symm.trans(data_flip_no(_, yes))
             },
             Inr(Inr(⟨q, place, around⟩)) => {

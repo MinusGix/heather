@@ -31,11 +31,11 @@ namespace Condition {
 
     // An `if` takes the branch that a proof says.
     theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) = x {
-        J(λ (b: Bool, q: true = b) => b.select(x, y) = x, Refl(), decide_bit_of(d, h).symm)
+        J(λ (b: Bool, q: true = b) => b.select(x, y) = x, Refl(), Decide::bit_of(d, h).symm)
     }
 
     theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) = y {
-        J(λ (b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm)
+        J(λ (b: Bool, q: false = b) => b.select(x, y) = y, Refl(), Decide::bit_of_not(d, n).symm)
     }
 
     // What holds on both sides of an `if` holds for it.

@@ -982,7 +982,7 @@ impl Elab<'_, '_> {
                 && (args.len() == 4 || (args.len() == 5 && matches!(self.a.get(args[4]), S::Refl(..))))
         }).collect();
         if ifs.is_empty() { return Ok(None) }
-        if self.module.library(BOOL, "decide_bit_of").is_none() || self.module.library(BOOL, "decide_bit_of_not").is_none() {
+        if self.module.library(BOOL, "Decide::bit_of").is_none() || self.module.library(BOOL, "Decide::bit_of_not").is_none() {
             return Ok(None)
         }
         let bool_ty = self.global(bool_id, None)?.0;
@@ -1009,7 +1009,7 @@ impl Elab<'_, '_> {
                 };
                 let Some((claim, decision)) = decided else { continue };
                 let decide_ty = self.decided((claim, claim))?.1;
-                for (lemma, lit) in [("decide_bit_of", true), ("decide_bit_of_not", false)] {
+                for (lemma, lit) in [("Decide::bit_of", true), ("Decide::bit_of_not", false)] {
                     let matched = self.tried(|el| {
                         let (e, _) = el.known_call(BOOL, lemma, &[(decision, decide_ty), (proof, written)])?;
                         ensure(el.a.unsolved(proof)? == 0 && el.a.unsolved(e)? == 0, "open condition")?;

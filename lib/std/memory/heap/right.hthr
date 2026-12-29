@@ -480,11 +480,11 @@ namespace Pages({ count: u64 }) {
 theorem not_no_word(x: u64, j: ℕ, on: x.bit_at(j)): ¬(x = 0) { λ zero => no_bit(x, zero, j, on) }
 
 theorem not_zero(x: u64, some: ¬(x = 0)): true = (x != 0) {
-    by rw(decide_bit_of_not(BitVec::eq_decide, some))
+    by rw(Decide::bit_of_not(BitVec::eq_decide, some))
 }
 
 theorem zero_not(x: u64, yes: true = (x != 0)): ¬(x = 0) {
-    λ is => impossible_tf(by rw(yes, decide_bit_of(BitVec::eq_decide, is)))
+    λ is => impossible_tf(by rw(yes, Decide::bit_of(BitVec::eq_decide, is)))
 }
 
 theorem Topped::stays(

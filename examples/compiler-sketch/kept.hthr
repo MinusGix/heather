@@ -134,7 +134,7 @@ theorem loop_fits<A, R, B, T>(
         λ now h' so_far => {
             let ⟨fine, kept, same⟩ := so_far;
             let s := a.means(now);
-            have yes: test(s).bit := decide_bit_of(test(s), on(now, fine, kept, h'));
+            have yes: test(s).bit := Decide::bit_of(test(s), on(now, fine, kept, h'));
             let ⟨kept_next, fine_next, next⟩ := round(now, fine, kept, h', Condition::yes(test(s), yes));
             have step: l.run(a.means(now)) = l.run(after(s, Condition::yes(test(s), yes))) :=
                 chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), chosen(test(s), λ h => l.run(after(s, h)), result(s), yes));

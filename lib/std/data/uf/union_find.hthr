@@ -84,7 +84,7 @@ theorem UnionFind::link_same(s: UnionFind, a: ℕ): s.link(a, a) = s { Condition
 
 theorem UnionFind::connected_refl(s: UnionFind, a: ℕ, h: s.inside(a)): s.connected(a, a) {
     rw(UnionFind::connected, h);
-    decide_bit_of(Nat::eq_decide, Refl())
+    Decide::bit_of(Nat::eq_decide, Refl())
 }
 
 theorem UnionFind::push_components(s: UnionFind): s.push().fst.comps = 1 + s.comps { Refl() }
@@ -343,7 +343,7 @@ theorem UnionFind::walk_fixed(
 theorem UnionFind::walk_next(k: ℕ, ps: List<ℕ>, i: ℕ, h: ((i == UnionFind::read(ps, i)): Bool) = false):
     UnionFind::walk(1 + k, ps, i) = UnionFind::walk(k, ps, UnionFind::read(ps, i))
 {
-    Condition::skipped(decide_bit_false(Nat::eq_decide, h))
+    Condition::skipped(Decide::bit_false(Nat::eq_decide, h))
 }
 
 theorem UnionFind::rank_exhausted(n, x, y: ℕ, h: n <= x + 0, u: x < y, v: y <= n): False { by omega }
@@ -499,7 +499,7 @@ theorem UnionFind::compress_direct_step(
     false => (UnionFind::set(q.fst, i, q.snd), q.snd),
 }) {
     match stop {
-        true => λ t => decide_bit_true(Nat::eq_decide, t).symm,
+        true => λ t => Decide::bit_true(Nat::eq_decide, t).symm,
         false => λ _ => UnionFind::read_set(q.fst, i, q.snd, h),
     }
 }
@@ -653,7 +653,7 @@ theorem UnionFind::shortcut_ne(
     e: a = c,
 ): False {
     match p {
-        Inl(d) => decide_bit_false(Nat::eq_decide, f, d),
+        Inl(d) => Decide::bit_false(Nat::eq_decide, f, d),
         Inr(l) => {
             have le := UnionFind::rise_le(rs, b, c, q);
             rw(e) in l;
@@ -672,7 +672,7 @@ theorem UnionFind::write_roots(
     λ j w => if eq: i = j {
         rw(UFRootBit) in f;
         rw(-eq, UFRootBit, UnionFind::read_set(qs, i, v, u), f);
-        decide_bit_of_not(Nat::eq_decide, ne).symm
+        Decide::bit_of_not(Nat::eq_decide, ne).symm
     } else {
         have step := UnionFind::read_other(qs, i, v, j, λ e => eq(e.symm));
         rw(UFRootBit, step);
@@ -721,7 +721,7 @@ theorem UnionFind::compress_roots(k: ℕ, s: UnionFind, h: UFValid(s), i: ℕ):
                 let path :=
                     UnionFind::compress_edges(m, s.parent, j, UFStep(s.n, s.rank), h.fst.fst, UnionFind::step_refl(s.n, s.rank), UnionFind::step_trans(s.n, s.rank)).snd;
                 have in_q: i < q.fst.len() := { rw(UnionFind::compress_len(m, s.parent, j), h.snd.fst); u };
-                have f: UFRootBit(s.parent, i) = false := decide_bit_of_not(Nat::eq_decide, eq);
+                have f: UFRootBit(s.parent, i) = false := Decide::bit_of_not(Nat::eq_decide, eq);
                 UnionFind::write_roots(s.parent, q.fst, s.n, i, q.snd, ih(j, edge.fst), in_q, f, UnionFind::shortcut_ne(s.rank, i, j, q.snd, edge.snd, path(edge.fst).snd, f))
             }
         },

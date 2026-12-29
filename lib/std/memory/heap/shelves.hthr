@@ -681,7 +681,7 @@ namespace Shelves<L, count: u64, last: u64> {
             },
             λ i stop so_far => {
                 if low: i < size.places {
-                    have ⟨on, off⟩ := Condition::also_fails(stop, decide_bit_of(Nat::le_decide, low));
+                    have ⟨on, off⟩ := Condition::also_fails(stop, Decide::bit_of(Nat::le_decide, low));
                     have none: s.pages_at(size, i, low) = 0 :=
                         s.pages_same(size, i, _, _).trans(Condition::not_not(BitVec::eq_decide, Condition::no(Condition::not(BitVec::eq_decide), off)));
                     have here := s.read_at(size, i, low);

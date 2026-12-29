@@ -112,7 +112,7 @@ priv theorem place_by_holds<A>(xs: List<A>, f: A → Bool):
 priv theorem place_of<S: DecEq>(xs: List<S>, x: S, m: x ∈ xs):
     xs.get(ByteTable::place_by(xs, λ y => y == x)) = Some(x)
 {
-    let ⟨y, there, same⟩ := place_by_holds(xs, λ y => y == x, ⟨x, m, decide_bit_of(DecEq::decides, Refl())⟩);
+    let ⟨y, there, same⟩ := place_by_holds(xs, λ y => y == x, ⟨x, m, Decide::bit_of(DecEq::decides, Refl())⟩);
     have same: y = x := Condition::yes(DecEq::decides, same);
     rw(same) in there;
     there

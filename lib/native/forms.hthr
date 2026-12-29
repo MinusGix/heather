@@ -46,7 +46,7 @@ namespace Native {
 
     // A test that the source proves. It is `true` and costs nothing, but the optimizer hears of
     // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
-    fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, decide_bit_of(d, h)) }
+    fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, Decide::bit_of(d, h)) }
 
     fn unguessable_bit(b: Bool) → Bool { b }
 

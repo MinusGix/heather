@@ -243,36 +243,28 @@ theorem Reflects::select<A, P>(
     }
 }
 
-fn decide<P>(d: Decide<P>) → P ∨ ¬P { d.dec }
-
-fn decide_bit<P>(d: Decide<P>) → Bool { d.bit }
-
-fn decide_true<P>(d: Decide<P>, e: d.bit == true) → P { d.reflects.left(e) }
-
-fn decide_false<P>(d: Decide<P>, e: d.bit == false) → ¬P { d.reflects.right(e) }
-
-fn decide_pick<P, A>(d: Decide<P>, x, y: A) → A { or_pick(d.dec, x, y) }
+fn Decide::pick<P, A>(d: Decide<P>, x, y: A) → A { or_pick(d.dec, x, y) }
 
 fn Squash::recover<P>(d: Decide<P>, q: Squash(P)) → P { Squash::recover_with(q, d.dec) }
 
-theorem decide_pick_yes<P, A>(d: Decide<P>, x, y: A, p: P): decide_pick(d, x, y) == y { or_pick_dec(d.dec, x, y, p) }
+theorem Decide::pick_yes<P, A>(d: Decide<P>, x, y: A, p: P): Decide::pick(d, x, y) == y { or_pick_dec(d.dec, x, y, p) }
 
-theorem decide_bit_true<P>(d: Decide<P>, h: d.bit == true): P { d.reflects.left(h) }
+theorem Decide::bit_true<P>(d: Decide<P>, h: d.bit == true): P { d.reflects.left(h) }
 
-theorem decide_bit_false<P>(d: Decide<P>, h: d.bit == false): ¬P { d.reflects.right(h) }
+theorem Decide::bit_false<P>(d: Decide<P>, h: d.bit == false): ¬P { d.reflects.right(h) }
 
-theorem decide_intro<P>(d: Decide<P>, p: P): Bool::IsTrue(d.bit) { reflects_intro(d.bit, d.reflects, p) }
+theorem Decide::intro<P>(d: Decide<P>, p: P): Bool::IsTrue(d.bit) { reflects_intro(d.bit, d.reflects, p) }
 
-theorem decide_elim<P>(d: Decide<P>, h: Bool::IsTrue(d.bit)): P { reflects_elim(d.bit, d.reflects, h) }
+theorem Decide::elim<P>(d: Decide<P>, h: Bool::IsTrue(d.bit)): P { reflects_elim(d.bit, d.reflects, h) }
 
-theorem decide_bit_of<P>(d: Decide<P>, p: P): d.bit == true { reflects_true_iff(d.bit, d.reflects).mpr(p) }
+theorem Decide::bit_of<P>(d: Decide<P>, p: P): d.bit == true { reflects_true_iff(d.bit, d.reflects).mpr(p) }
 
-theorem decide_bit_of_not<P>(d: Decide<P>, n: ¬P): d.bit == false { reflects_false_iff(d.bit, d.reflects).mpr(n) }
+theorem Decide::bit_of_not<P>(d: Decide<P>, n: ¬P): d.bit == false { reflects_false_iff(d.bit, d.reflects).mpr(n) }
 
-theorem decide_bit_split<P>(d: Decide<P>, M: Bool → Sort, yes: P → M(true), no: ¬P → M(false)): M(d.bit) {
+theorem Decide::bit_split<P>(d: Decide<P>, M: Bool → Sort, yes: P → M(true), no: ¬P → M(false)): M(d.bit) {
     match d.dec {
-        Inl(p) => eq_subst_l(M, decide_bit_of(d, p), yes(p)),
-        Inr(n) => eq_subst_l(M, decide_bit_of_not(d, n), no(n)),
+        Inl(p) => eq_subst_l(M, Decide::bit_of(d, p), yes(p)),
+        Inr(n) => eq_subst_l(M, Decide::bit_of_not(d, n), no(n)),
     }
 }
 
@@ -297,7 +289,7 @@ theorem or_of_index_zero<P, Q>(d: P ∨ Q): or_index(d) == 0 → P {
     }
 }
 
-theorem decide_yes<P>(d: Decide<P>, h: or_index(d.dec) == 0): P { or_of_index_zero(d.dec, h) }
+theorem Decide::yes<P>(d: Decide<P>, h: or_index(d.dec) == 0): P { or_of_index_zero(d.dec, h) }
 
 theorem Bool::is_true_unique(b: Bool): (p, q: Bool::IsTrue(b)) → p == q {
     match b {
