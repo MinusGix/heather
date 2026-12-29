@@ -9,7 +9,7 @@ import re
 
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
+from source import COLLECTION_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -29,7 +29,9 @@ MEMBERS = {
     "List<Value>": {"List<Value>", "List<String>"}, "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
 }
+DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
 SLOTS = {
+    **{k: ("Object", v) for k, v in DATA_SLOTS.items()},
     "Base": ("Reference", "Value|Environment|Unresolvable"),
     "ThisValue": ("Reference", "Value|Empty"),
     "ReferencedName": ("Reference", "Value|PrivateName"),
@@ -37,6 +39,7 @@ SLOTS = {
     "Key": ("PrivateElement", "PrivateName"),
     "Name": ("ClassField", "Key|PrivateName"),
     "Initializer": ("ClassField", "Function|Empty"),
+    "PrivateElements": ("Object", "List<PrivateElement>"),
     "PrivateMethods": ("Function", "List<PrivateElement>"),
     "Fields": ("Function", "List<ClassField>"),
     "ProxyTarget": ("Proxy", "Object|Null"),
@@ -53,6 +56,8 @@ SLOTS = {
     "HomeObject": ("Function", "Object|Undefined"),
 }
 CONSTANTS = {
+    **{"[[" + k + "]]": "SlotName" for k in DATA_SLOTS},
+    "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
@@ -88,6 +93,15 @@ def argument(text, expected, variables, catalog):
     return {"text": text, "inferred": inferred, "expected": expected, "refine": not candidates <= required}
 
 
+def slot_type(owner, field):
+    # Key and Value are also used by other record types.
+    if owner == "MapEntry" and field in ("Key", "Value"):
+        return "MapEntry", "Value|Empty"
+    if field not in SLOTS:
+        raise ValueError(f"unknown slot {field}")
+    return SLOTS[field]
+
+
 def infer(expr, variables, catalog):
     if expr in CONSTANTS:
         return CONSTANTS[expr]
@@ -96,9 +110,7 @@ def infer(expr, variables, catalog):
             raise ValueError(f"unbound name {expr}")
         return variables[expr]
     if m := re.fullmatch(r"(.+)\.\[\[(\w+)\]\]", expr):
-        if m[2] not in SLOTS:
-            raise ValueError(f"unknown slot {m[2]}")
-        receiver, result = SLOTS[m[2]]
+        receiver, result = slot_type(infer(m[1], variables, catalog), m[2])
         argument(m[1], receiver, variables, catalog)
         return result
     if m := re.fullmatch(r"(?:(?:the (?:first|second)|this) )?\|([A-Za-z]+)\|", expr):
@@ -109,6 +121,10 @@ def infer(expr, variables, catalog):
         return "String"
     if expr.isdecimal() and 2 <= int(expr) <= 36:
         return "Radix"
+    if m := re.fullmatch(rf"the Record {{ \[\[Key\]\]: ({VAR}), \[\[Value\]\]: ({VAR}) }}", expr):
+        if any(argument(field, "Value", variables, catalog)["refine"] for field in m.groups()):
+            raise ValueError("Map entry requires two values")
+        return "MapEntry"
     if expr.startswith("the PropertyDescriptor { ") and expr.endswith(" }"):
         return "Descriptor"
     if expr.startswith("« ") and expr.endswith(" »"):
@@ -128,7 +144,8 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.name in ("Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
+    if rule.clause in COLLECTION_BUILTINS or rule.name in (
+            "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
     else:
@@ -174,6 +191,8 @@ def guard(text):
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
+    if text.startswith("Repeat, while "):
+        return "condition", text.removeprefix("Repeat, while ").removesuffix(",")
     if text.startswith("Assert: "):
         return "assertion", text.removeprefix("Assert: ").removesuffix(".")
     return None
@@ -195,6 +214,12 @@ LOCATION = rf"{VAR}(?:\.\[\[[A-Za-z]+\]\])?"
 LENGTH = re.compile(rf"the length of ({VAR})")
 UNIT = re.compile(rf"the numeric value of the code unit at index ({VAR}) within ({VAR})")
 INDICES = re.compile(rf"For each integer ({VAR}) such that 0 ≤ \1 &lt; min\(({VAR}), ({VAR})\), in ascending order, do")
+LIST_LENGTH = re.compile(rf"the number of elements in ({VAR})")
+LIST_INDEX = re.compile(rf"({VAR})\[({VAR})\]")
+WHILE_INDEX = re.compile(rf"Repeat, while ({VAR}) &lt; ({VAR}),")
+REQUIRE_SLOT = re.compile(rf"Perform \? RequireInternalSlot\(({VAR}), \[\[(MapData|SetData)\]\]\)\.")
+EACH = re.compile(rf"For each (element|Private Name|PrivateElement|Record {{ \[\[Key\]\], \[\[Value\]\] }}) ({VAR}) of ({LOCATION}), do")
+LIVE_KEY = re.compile(rf"({LOCATION} is not ~empty~) and SameValue\(")
 NO_USER_CODE = '<emu-meta suppress-effects="user-code">'
 
 
@@ -213,8 +238,8 @@ class Flow:
     # name or field -> (remaining type, source steps contributing to it)
     facts: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
-    # Immutable string lengths and the strings for which a loop index
-    # is in range. A bound on one string does not confer it on another.
+    # Immutable lengths and the strings or lists for which a loop
+    # index is in range. A bound on one does not confer it on another.
     lengths: dict = field(default_factory=dict)
     bounds: dict = field(default_factory=dict)
 
@@ -226,11 +251,12 @@ class Flow:
         # A nonempty intersection with a declared union is insufficient
         # when the receiver can still be absent on the current path.
         if m := re.fullmatch(rf"({VAR})\.\[\[(\w+)\]\]", text):
-            if m[2] in SLOTS:
-                receiver, _ = SLOTS[m[2]]
-                owner, _ = self.fact(m[1], catalog)
-                if not members(owner) <= members(receiver):
-                    raise ValueError(f"cannot read {text} on {owner}, expected {receiver}")
+            owner, _ = self.fact(m[1], catalog)
+            receiver, _ = slot_type(owner, m[2])
+            if m[2] in DATA_SLOTS and text not in self.facts:
+                raise ValueError(f"missing RequireInternalSlot for {text}")
+            if not members(owner) <= members(receiver):
+                raise ValueError(f"cannot read {text} on {owner}, expected {receiver}")
         if text in self.facts:
             return self.facts[text]
         return infer(text, self.declared, catalog), frozenset()
@@ -243,6 +269,23 @@ class Flow:
             arg.update(refined=ty, evidence=sorted(why))
 
     def assign(self, name, expr, catalog, path, *, new):
+        if new and (m := LIST_LENGTH.fullmatch(expr)):
+            if name in self.declared or self.fact(m[1], catalog)[0] != "List<SetCell>":
+                raise ValueError("expected a fresh binding for a Set data length")
+            self.declared[name], self.lengths[name] = "Index", m[1]
+            return
+        if new and (m := LIST_INDEX.fullmatch(expr)):
+            if name in self.declared or m[1] not in self.bounds.get(m[2], ()):
+                raise ValueError(f"missing bound on {m[2]} for {m[1]}")
+            if self.declared[m[1]] != "List<SetCell>":
+                raise ValueError("expected indexed Set data")
+            self.declared[name] = "Value|Empty"
+            return
+        if not new and expr == f"{name} + 1" and self.declared.get(name) == "Index":
+            if name in self.lengths:
+                raise ValueError("cannot update length")
+            self.bounds.pop(name, None)
+            return
         if new and (m := LENGTH.fullmatch(expr)):
             if name in self.declared or self.fact(m[1], catalog)[0] != "String":
                 raise ValueError("expected a fresh binding for a String length")
@@ -400,6 +443,12 @@ def check_rule(rule, catalog):
                 # A call in an inline return sees the true edge. The test
                 # itself cannot rely on what it is about to establish.
                 active = yes if test and site.start >= raw.index(condition) + len(condition) else flow
+                if test and site.name == "SameValue" and (m := LIVE_KEY.match(condition)):
+                    # A call in the second conjunct can rely on the
+                    # first, even though the entire test is still open.
+                    if site.start == raw.index(condition) + m.end() - len("SameValue("):
+                        active = flow.copy()
+                        active.assume(m[1], True, path, catalog)
                 data = check_site(rule, site, active.declared, catalog)
                 for arg in data["arguments"]:
                     active.check(arg, catalog)
@@ -412,14 +461,21 @@ def check_rule(rule, catalog):
                 sites.append((site, data))
             result[path] = test, sites
             if path in blocks:
-                if m := re.fullmatch(rf"For each (element|Private Name|PrivateElement) ({VAR}) of ({VAR}), do", text):
-                    collection = infer(m[3], flow.declared, catalog)
+                if m := EACH.fullmatch(text):
+                    collection, _ = flow.fact(m[3], catalog)
                     item = re.fullmatch(r"List<([A-Za-z]+)>", collection)
-                    if not item or (m[1] != "element" and item[1] != m[1].replace(" ", "")):
+                    kind = "MapEntry" if m[1].startswith("Record ") else m[1].replace(" ", "")
+                    if not item or (kind != "element" and item[1] != kind):
                         raise ValueError(f"expected a list of {m[1]}, found {collection}")
                     if m[2] in yes.declared:
                         raise ValueError(f"duplicate loop variable {m[2]}")
-                    yes.declared[m[2]] = item[1]
+                    yes.declared[m[2]] = "Value|Empty" if item[1] == "SetCell" else item[1]
+                    block(path, yes)
+                elif m := WHILE_INDEX.fullmatch(text):
+                    if (yes.declared.get(m[1]) != "Index" or m[2] not in yes.lengths
+                            or yes.declared[m[2]] != "Index"):
+                        raise ValueError("expected a list index and list length")
+                    yes.bounds[m[1]] = frozenset((yes.lengths[m[2]],))
                     block(path, yes)
                 elif m := INDICES.fullmatch(text):
                     if m[1] in yes.declared or any(n not in yes.lengths for n in m.groups()[1:]):
@@ -441,6 +497,20 @@ def check_rule(rule, catalog):
                         flow.assume(condition, False, path, catalog)
                 else:
                     raise ValueError(f"unsupported block {text!r}")
+            elif m := REQUIRE_SLOT.fullmatch(text):
+                flow.assume(m[1] + " is an Object", True, path, catalog)
+                flow.facts[m[1] + ".[[" + m[2] + "]]"] = DATA_SLOTS[m[2]], frozenset((path,))
+            elif m := re.fullmatch(rf"Append ({VAR}) to ({LOCATION})\.", text):
+                target, _ = flow.fact(m[2], catalog)
+                actual, _ = flow.fact(m[1], catalog)
+                need = {"List<MapEntry>": "MapEntry", "List<SetCell>": "Value",
+                        "List<PrivateElement>": "PrivateElement"}.get(target)
+                if not need or not members(actual) <= members(need):
+                    raise ValueError(f"cannot append {actual} to {target}")
+            elif m := re.fullmatch(rf"Return 𝔽\(({VAR})\)\.", text):
+                if flow.fact(m[1], catalog)[0] != "Index":
+                    raise ValueError("expected a non-negative count")
+                flow = None
             elif m := re.fullmatch(rf"Let ({VAR}) be (.+)\.", text):
                 flow.assign(m[1], m[2], catalog, path, new=True)
                 # ValidateNonRevokedProxy implies a non-null target at

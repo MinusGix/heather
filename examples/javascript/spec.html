@@ -1681,6 +1681,24 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-requireinternalslot" type="abstract operation">
+      <h1>
+        RequireInternalSlot (
+          _O_: an ECMAScript language value,
+          _internalSlot_: an internal slot name,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It throws an exception unless _O_ is an Object and has the given internal slot.</dd>
+      </dl>
+      <emu-alg>
+        1. If _O_ is not an Object, throw a *TypeError* exception.
+        1. If _O_ does not have an _internalSlot_ internal slot, throw a *TypeError* exception.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-proxy-object-internal-methods-and-internal-slots-isextensible" type="internal method">
       <h1>[[IsExtensible]] ( ): either a normal completion containing a Boolean or a throw completion</h1>
       <dl class="header">
@@ -2273,6 +2291,259 @@
         </emu-alg>
         <p>This property has the attributes { [[Writable]]: *false*, [[Enumerable]]: *false*, [[Configurable]]: *true* }.</p>
         <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.clear" type="built-in function">
+        <h1>Map.prototype.clear ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. Set _p_.[[Key]] to ~empty~.
+            1. Set _p_.[[Value]] to ~empty~.
+          1. Return *undefined*.
+        </emu-alg>
+        <emu-note>
+          <p>The existing [[MapData]] List is preserved because there may be existing Map Iterator objects that are suspended midway through iterating over that List.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.delete" type="built-in function">
+        <h1>Map.prototype.delete ( _key_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, then
+              1. Set _p_.[[Key]] to ~empty~.
+              1. Set _p_.[[Value]] to ~empty~.
+              1. Return *true*.
+          1. Return *false*.
+        </emu-alg>
+        <emu-note>
+          <p>The value ~empty~ is used as a specification device to indicate that an entry has been deleted. Actual implementations may take other actions such as physically removing the entry from internal data structures.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.get" type="built-in function">
+        <h1>Map.prototype.get ( _key_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, return _p_.[[Value]].
+          1. Return *undefined*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.getorinsert" type="built-in function">
+        <h1>Map.prototype.getOrInsert ( _key_, _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, return _p_.[[Value]].
+          1. Let _p_ be the Record { [[Key]]: _key_, [[Value]]: _value_ }.
+          1. Append _p_ to _M_.[[MapData]].
+          1. Return _value_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.getorinsertcomputed" type="built-in function">
+        <h1>Map.prototype.getOrInsertComputed ( _key_, _callback_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. If IsCallable(_callback_) is *false*, throw a *TypeError* exception.
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, return _p_.[[Value]].
+          1. Let _value_ be ? Call(_callback_, *undefined*, « _key_ »).
+          1. NOTE: The Map may have been modified during execution of _callback_.
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, then
+              1. Set _p_.[[Value]] to _value_.
+              1. Return _value_.
+          1. Let _p_ be the Record { [[Key]]: _key_, [[Value]]: _value_ }.
+          1. Append _p_ to _M_.[[MapData]].
+          1. Return _value_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.has" type="built-in function">
+        <h1>Map.prototype.has ( _key_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-map.prototype.set" type="built-in function">
+        <h1>Map.prototype.set ( _key_, _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Set _key_ to CanonicalizeKeyedCollectionKey(_key_).
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~ and SameValue(_p_.[[Key]], _key_) is *true*, then
+              1. Set _p_.[[Value]] to _value_.
+              1. Return _M_.
+          1. Let _p_ be the Record { [[Key]]: _key_, [[Value]]: _value_ }.
+          1. Append _p_ to _M_.[[MapData]].
+          1. Return _M_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-map.prototype.size" type="built-in function">
+        <h1>get Map.prototype.size</h1>
+        <p>`Map.prototype.size` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _M_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_M_, [[MapData]]).
+          1. Let _count_ be 0.
+          1. For each Record { [[Key]], [[Value]] } _p_ of _M_.[[MapData]], do
+            1. If _p_.[[Key]] is not ~empty~, set _count_ to _count_ + 1.
+          1. Return 𝔽(_count_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-setdatahas" type="abstract operation">
+        <h1>
+          SetDataHas (
+            _setData_: a List of either ECMAScript language values or ~empty~,
+            _value_: an ECMAScript language value,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If SetDataIndex(_setData_, _value_) is ~not-found~, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-setdataindex" type="abstract operation">
+        <h1>
+          SetDataIndex (
+            _setData_: a List of either ECMAScript language values or ~empty~,
+            _value_: an ECMAScript language value,
+          ): a non-negative integer or ~not-found~
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Set _value_ to CanonicalizeKeyedCollectionKey(_value_).
+          1. Let _size_ be the number of elements in _setData_.
+          1. Let _index_ be 0.
+          1. Repeat, while _index_ &lt; _size_,
+            1. Let _e_ be _setData_[_index_].
+            1. If _e_ is not ~empty~ and _e_ is _value_, then
+              1. Return _index_.
+            1. Set _index_ to _index_ + 1.
+          1. Return ~not-found~.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-setdatasize" type="abstract operation">
+        <h1>
+          SetDataSize (
+            _setData_: a List of either ECMAScript language values or ~empty~,
+          ): a non-negative integer
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _count_ be 0.
+          1. For each element _e_ of _setData_, do
+            1. If _e_ is not ~empty~, set _count_ to _count_ + 1.
+          1. Return _count_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-set.prototype.add" type="built-in function">
+        <h1>Set.prototype.add ( _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _S_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_S_, [[SetData]]).
+          1. Set _value_ to CanonicalizeKeyedCollectionKey(_value_).
+          1. For each element _e_ of _S_.[[SetData]], do
+            1. If _e_ is not ~empty~ and SameValue(_e_, _value_) is *true*, then
+              1. Return _S_.
+          1. Append _value_ to _S_.[[SetData]].
+          1. Return _S_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-set.prototype.clear" type="built-in function">
+        <h1>Set.prototype.clear ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _S_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_S_, [[SetData]]).
+          1. For each element _e_ of _S_.[[SetData]], do
+            1. Replace the element of _S_.[[SetData]] whose value is _e_ with an element whose value is ~empty~.
+          1. Return *undefined*.
+        </emu-alg>
+        <emu-note>
+          <p>The existing [[SetData]] List is preserved because there may be existing Set Iterator objects that are suspended midway through iterating over that List.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-set.prototype.delete" type="built-in function">
+        <h1>Set.prototype.delete ( _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _S_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_S_, [[SetData]]).
+          1. Set _value_ to CanonicalizeKeyedCollectionKey(_value_).
+          1. For each element _e_ of _S_.[[SetData]], do
+            1. If _e_ is not ~empty~ and SameValue(_e_, _value_) is *true*, then
+              1. Replace the element of _S_.[[SetData]] whose value is _e_ with an element whose value is ~empty~.
+              1. Return *true*.
+          1. Return *false*.
+        </emu-alg>
+        <emu-note>
+          <p>The value ~empty~ is used as a specification device to indicate that an entry has been deleted. Actual implementations may take other actions such as physically removing the entry from internal data structures.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-set.prototype.has" type="built-in function">
+        <h1>Set.prototype.has ( _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _S_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_S_, [[SetData]]).
+          1. Set _value_ to CanonicalizeKeyedCollectionKey(_value_).
+          1. For each element _e_ of _S_.[[SetData]], do
+            1. If _e_ is not ~empty~ and SameValue(_e_, _value_) is *true*, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-get-set.prototype.size" type="built-in function">
+        <h1>get Set.prototype.size</h1>
+        <p>`Set.prototype.size` is an accessor property whose set accessor function is *undefined*. Its get accessor function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _S_ be the *this* value.
+          1. Perform ? RequireInternalSlot(_S_, [[SetData]]).
+          1. Let _size_ be SetDataSize(_S_.[[SetData]]).
+          1. Return 𝔽(_size_).
+        </emu-alg>
       </emu-clause>
 
     <emu-clause id="sec-canonicalizekeyedcollectionkey" type="abstract operation">

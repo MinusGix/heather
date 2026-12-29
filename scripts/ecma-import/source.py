@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "00c13d61b16718de6b0078f26a13b8a4a9085a3c57e1de0a21bb36a9327973a5"
+SNAPSHOT_SHA256 = "8246efd044eb4ca00056015a3de8c4ccd754516749e432e1bfb4fc13f3c280ce"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -111,6 +111,30 @@ NUMBER_HEADERS = {
     "sec-stringtobigint": "StringToBigInt ( _str_: a String, ): a BigInt or *undefined*",
     "sec-tonumber": f"ToNumber ( {ARGUMENT}{OP_RESULT}a Number or a throw completion",
 }
+# Getters have no parameter list. The two getOrInsert methods first
+# appear in this release. Keep their absence explicit in edition review.
+COLLECTIONS = DIRECTORY / "keyed.hthr"
+UPSERT = {
+    "sec-map.prototype.getorinsert": "Map.prototype.getOrInsert ( _key_, _value_ )",
+    "sec-map.prototype.getorinsertcomputed": "Map.prototype.getOrInsertComputed ( _key_, _callback_ )",
+}
+COLLECTION_BUILTINS = {
+    **{"sec-map.prototype." + op: f"Map.prototype.{op} ( _key_ )" for op in ("delete", "get", "has")},
+    "sec-map.prototype.set": "Map.prototype.set ( _key_, _value_ )",
+    **{"sec-set.prototype." + op: f"Set.prototype.{op} ( _value_ )" for op in ("add", "delete", "has")},
+    **{f"sec-{owner.lower()}.prototype.clear": f"{owner}.prototype.clear ( )" for owner in ("Map", "Set")},
+    **{f"sec-get-{owner.lower()}.prototype.size": f"get {owner}.prototype.size" for owner in ("Map", "Set")},
+    **UPSERT,
+}
+SET_DATA = "_setData_: a List of either ECMAScript language values or ~empty~, "
+COLLECTION_HEADERS = {
+    "sec-requireinternalslot": "RequireInternalSlot ( _O_: an ECMAScript language value, "
+                               "_internalSlot_: an internal slot name, " + UNUSED,
+    "sec-setdataindex": f"SetDataIndex ( {SET_DATA}_value_: an ECMAScript language value, ): a non-negative integer or ~not-found~",
+    "sec-setdatahas": f"SetDataHas ( {SET_DATA}_value_: an ECMAScript language value, ): a Boolean",
+    "sec-setdatasize": f"SetDataSize ( {SET_DATA}): a non-negative integer",
+    **COLLECTION_BUILTINS,
+}
 ORDER_HEADERS = {
     "sec-numeric-types-number-lessThan": f"Number::lessThan {NUMBER} or *undefined*",
     "sec-numeric-types-bigint-lessThan": "BigInt::lessThan ( _x_: a BigInt, _y_: a BigInt, ): a Boolean",
@@ -206,6 +230,7 @@ HEADERS = {
     **CONVERSION_HEADERS,
     **NUMBER_HEADERS,
     **ORDER_HEADERS,
+    **COLLECTION_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,

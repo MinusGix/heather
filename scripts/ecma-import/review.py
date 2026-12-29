@@ -14,7 +14,7 @@ import loose
 import numeric_grammar
 from assignment import assignment
 from conversions import expand_table
-from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
+from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 from type_queries import TYPE_LABEL
@@ -167,6 +167,7 @@ import super_access;
 import conversions;
 import numbers;
 import order;
+import keyed;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")
@@ -175,7 +176,9 @@ import references;"""]
     if digest == ES2025:
         text = expand_table(text)
         # The projection to the two lists is the same on shared inputs.
-        headers = {**HEADERS, INITIALIZE: HEADERS[INITIALIZE].replace(" or a built-in function object", "")}
+        headers = {k: v for k, v in HEADERS.items() if k not in UPSERT}
+        headers[INITIALIZE] = headers[INITIALIZE].replace(" or a built-in function object", "")
+        parts.extend(f"// No earlier body for {name}." for name in UPSERT.values())
         note = "For InitializeInstanceElements, the earlier constructor must be an ECMAScript function object."
         if restrictions is not None:
             restrictions.append(note)
@@ -229,7 +232,13 @@ def review(candidate, diff):
     rules = read_algorithms(released)
     verify(generate(rules, CORRECTIONS))
     before = clauses(released)
-    after = clauses(candidate.decode("utf-8"))
+    # Only the exact ES2025 pin predates these two additions. A
+    # missing clause in another candidate is still an extraction error.
+    absent = UPSERT if hashlib.sha256(candidate).hexdigest() == ES2025 else {}
+    for clause, name in absent.items():
+        print(f"Added since the candidate edition: {name} (#{clause}).")
+        del before[clause]
+    after = clauses(candidate.decode("utf-8"), before)
     changed = [k for k in before if before[k] != after[k]]
     print(f"{len(changed)} of {len(before)} selected clauses changed, including prose.")
     for clause in changed:
@@ -254,7 +263,7 @@ def review(candidate, diff):
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     for restriction in restrictions:
         print(restriction)
-    count = len(rules) - len(restrictions)
+    count = len(rules) - len(restrictions) - len(absent)
     scope = f" Restricted comparisons passed for {len(restrictions)} more." if restrictions else ""
     print(f"{count} translated bodies agree.{scope} Review the surrounding text separately.")
 

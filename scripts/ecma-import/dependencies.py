@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import (ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
+from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     SUPER, THIS_HEADERS)
 from structured import require, unwrap
 
@@ -110,9 +110,14 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         expected = "Optional" if i == optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
     if kind == "BuiltinHead":
-        name = builtin_path(op["path"])
         require(op["retTy"] == "unknown" and all(p["ty"] == "unknown" for p in params),
                 "unexpected explicit type in built-in")
+        if "Getter" in op["path"]:
+            require(not params, "unexpected getter parameters")
+            return "get " + builtin_path(unwrap(op["path"], "Getter")["base"])
+        name = builtin_path(op["path"])
+        if not params:
+            return name + " ( )"
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object"}
@@ -130,6 +135,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if name == "RequireInternalSlot" and p["name"] == "internalSlot":
+            require(p["ty"] == "a String", "unexpected slot name representation")
+            return "an internal slot name"
         object_rule = ("sec-" + name.lower() in OBJECT_HEADERS
                        or name in ("Get", "Set", "HasProperty", "GetV", "GetMethod", "CreateDataPropertyOrThrow"))
         if object_rule and p["ty"] == "a Symbol or a String":
@@ -154,6 +162,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name in ("SetDataSize", "SetDataIndex"):
+        suffix = " or ~not-found~" if name == "SetDataIndex" else ""
+        require(result == "a math value" + suffix, "unexpected Set data result type")
+        result = "a non-negative integer" + suffix
     if name == "PrivateElementFind" and result == "a Private Element or ~empty~":
         result = "a PrivateElement or ~empty~"
     if name == "ToPropertyKey":
@@ -208,6 +220,10 @@ def audit(algorithm, calls, arities):
         extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
     if algorithm.name in ("PrivateGet", "PrivateSet"):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
+    if algorithm.clause in COLLECTION_BUILTINS:
+        extra["RequireInternalSlot"] = ("?", 2)
+        if algorithm.name == "Map.prototype.getOrInsertComputed":
+            extra["Call"] = ("?", 3)
     if algorithm.name == "CreateDataPropertyOrThrow":
         extra["CreateDataProperty"] = ("?", 3)
     if algorithm.name == "DefineField":

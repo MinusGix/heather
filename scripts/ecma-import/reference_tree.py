@@ -8,7 +8,7 @@ from object_tree import access, condition, expression
 from structured import require, unwrap, variable
 
 
-def reference_steps(body, *, allocation=False, optional=None):
+def reference_steps(body, *, allocation=False, optional=None, replacement=False):
     def descend(node, prefix=""):
         steps = unwrap(unwrap(node, "BlockStep")["block"], "StepBlock")["steps"]
         for item in steps:
@@ -28,8 +28,11 @@ def reference_steps(body, *, allocation=False, optional=None):
                 yield from conditional(step, lead + "If ", prefix)
             elif "RepeatStep" in step:
                 loop = unwrap(step, "RepeatStep")
-                require(loop["cond"] == {"NoCondition": {}}, "expected unconditional repeat")
-                yield lead + "Repeat,"
+                if loop["cond"] == {"NoCondition": {}}:
+                    yield lead + "Repeat,"
+                else:
+                    test = unwrap(loop["cond"], "While")["cond"]
+                    yield lead + "Repeat, while " + condition(test) + ","
                 yield from descend(loop["body"], prefix + "  ")
             elif "ForEachIntegerStep" in step:
                 loop = unwrap(step, "ForEachIntegerStep")
@@ -44,7 +47,8 @@ def reference_steps(body, *, allocation=False, optional=None):
                 yield from descend(loop["body"], prefix + "  ")
             elif "ForEachStep" in step:
                 loop = unwrap(step, "ForEachStep")
-                kinds = {None: "element", "a Private Name": "Private Name", "a Private Element": "PrivateElement"}
+                kinds = {None: "element", "a Private Name": "Private Name", "a Private Element": "PrivateElement",
+                         "a Record { [[Key]], [[Value]] }": "Record { [[Key]], [[Value]] }"}
                 require(loop["ty"] in kinds and loop["forward"] is True, "expected forward iteration")
                 kind = kinds[loop["ty"]]
                 yield lead + f"For each {kind} _{variable(loop['variable'])}_ of {expression(loop['expr'])}, do"
@@ -76,6 +80,13 @@ def reference_steps(body, *, allocation=False, optional=None):
     def statement(node):
         kind, = node
         data = node[kind]
+        if replacement and kind == "YetStep":
+            # Set.prototype.{clear,delete}. The source reader checks
+            # the slot and loop binding before emitting a vacancy.
+            sentence = unwrap(data["expr"], "YetExpression")
+            require(sentence["block"] is None and sentence["str"].startswith("Replace the element of "),
+                    "expected an element replacement without a block")
+            return sentence["str"]
         if allocation and kind == "YetStep":
             # The ToObject reader checks each whole wrapper sentence,
             # including type, internal slot and the value being stored.

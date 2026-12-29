@@ -13,7 +13,7 @@ def expand_table(text):
     actual cells and reduce them to the same disjoint tests. Only the
     reviewed table in the edition comparison uses this normalization.
     """
-    section = clauses(text)["sec-toobject"]
+    section = clauses(text, {"sec-toobject": None})["sec-toobject"]
     link = '<emu-xref href="#table-toobject-conversions"></emu-xref>'
     tables = re.findall(r'<emu-table id="table-toobject-conversions"[^>]*>(.*?)</emu-table>', section, re.S)
     if section.count(link) != 1 or section.count("<emu-table ") != 1 or len(tables) != 1 or "<emu-alg" in section:

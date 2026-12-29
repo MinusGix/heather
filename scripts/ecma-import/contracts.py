@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "06360a7f33fc4816d5a5f987d5bc33e91fa9a24f6ca9b02e71f0ce518b8683dd"
+PIN = "63c840688e6bebc921949bfbaa51d92a5e2a441db7c5fb64ddd03e9408d45ac9"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -87,6 +87,9 @@ def pinned(path=PATH):
 # Keep a disjunction until the algorithm has enough information to
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
+    "an internal slot name": "SlotName",
+    "a List of either ECMAScript language values or ~empty~": "List<SetCell>",
+    "a non-negative integer": "Index", "a non-negative integer or ~not-found~": "Index|NotFound",
     "an ECMAScript language value": "Value",
     "an ECMAScript language value, but not a Number": "NonNumber",
     "a Number": "Number", "a BigInt": "BigInt", "a Boolean": "Boolean",

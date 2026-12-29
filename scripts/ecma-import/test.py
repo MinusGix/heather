@@ -45,7 +45,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -189,13 +189,13 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 107)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 124)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -246,8 +246,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (119, 742))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (107, 686, 35))
+        self.assertEqual((full["blocks"], full["steps"]), (136, 857))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (124, 801, 35))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -856,8 +856,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 107, "steps": 686, "tests": 274, "assertions": 35, "calls": 331,
-            "propagate": 211, "normal": 12, "refinements": 91, "from_assertions": 7, "suppressed": 3,
+            "rules": 124, "steps": 801, "tests": 292, "assertions": 35, "calls": 368,
+            "propagate": 225, "normal": 12, "refinements": 101, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1050,6 +1050,76 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class Collections(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rules = read_algorithms(SNAPSHOT)
+        cls.rules = {r.name: r for r in rules}
+        cls.interfaces = contracts.catalog(contracts.pinned(), rules)
+
+    def changed(self, name, before, after):
+        rule = self.rules[name]
+        self.assertIn(before, "\n".join(rule.steps))
+        return replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+
+    def test_slots_loop_bounds_and_short_circuit_evidence(self):
+        for name, before, after, error in [
+            ("Map.prototype.set", "[[MapData]])", "[[SetData]])", "missing RequireInternalSlot"),
+            ("Map.prototype.get", "_p_.[[Key]] is not ~empty~ and ", "", "cannot refine"),
+            ("Set.prototype.has", "_e_ is not ~empty~ and ", "", "cannot refine"),
+            ("Set.prototype.has", "_e_ is not ~empty~", "_value_ is not ~empty~", "cannot refine"),
+            ("SetDataIndex", "[_index_]", "[_size_]", "missing bound"),
+            ("SetDataIndex", "elements in _setData_", "elements in _value_", "Set data length"),
+            ("SetDataIndex", "&lt; _size_", "&lt; _index_", "index and list length"),
+            ("Set.prototype.add", "[[SetData]])", "*undefined*)", "expected SlotName"),
+        ]:
+            with self.subTest(name=name, change=after), self.assertRaisesRegex(ValueError, error):
+                check_rule(self.changed(name, before, after), self.interfaces)
+        sites = check_rule(self.rules["Map.prototype.getOrInsertComputed"], self.interfaces)
+        for path in ((5, 1), (8, 1)):
+            _, ((_, data),) = sites[path]
+            key = data["arguments"][0]
+            self.assertEqual((key["inferred"], key["refined"], key["evidence"]), ("Value|Empty", "Value", [path]))
+
+    def test_upsert_observes_callback_then_rescans(self):
+        name = "Map.prototype.getOrInsertComputed"
+        rule = self.rules[name]
+        code, _ = emit(rule)
+        self.assertEqual(code.count("rt.vm.call("), 1)
+        self.assertEqual(code.count("Collections::read_map"), 2)
+        before, after = code.split("rt.vm.call(")
+        self.assertIn("Rows::locate(initial,", before)
+        self.assertLess(after.index("Collections::read_map"), after.index("Rows::locate(rows,"))
+        for begin, end in [(2, 3), (4, 6), (5, 6), (6, 7), (7, 11), (9, 10)]:
+            with self.subTest(skip=begin), self.assertRaises(ValueError):
+                emit(replace(rule, steps=rule.steps[:begin] + rule.steps[end:]))
+        for old, new in [("« _key_ »", "« _M_ »"), ("*undefined*, «", "_M_, «"),
+                         ("? Call", "! Call"), ("_callback_) is *false*", "_callback_) is *true*"),
+                         ("SameValue(_p_.[[Key]]", "SameValue(_p_.[[Value]]")]:
+            with self.subTest(edit=new), self.assertRaises(ValueError):
+                emit(self.changed(name, old, new))
+
+    def test_entry_updates_keep_the_right_fields(self):
+        for name, before, after in [
+            ("Map.prototype.set", "[[Key]]: _key_", "[[Key]]: _value_"),
+            ("Map.prototype.set", "Append _p_", "Append _M_"),
+            ("Map.prototype.delete", "Set _p_.[[Value]]", "Set _p_.[[Key]]"),
+            ("Map.prototype.delete", "Return *true*.", "Return _p_.[[Value]]."),
+            ("Map.prototype.clear", "of _M_.[[MapData]]", "of _M_.[[SetData]]"),
+            ("Set.prototype.clear", "whose value is _e_", "whose value is _S_"),
+            ("Set.prototype.delete", "whose value is _e_", "whose value is _value_"),
+            ("SetDataIndex", "_index_ + 1", "_index_ + 2"),
+            ("SetDataHas", "~not-found~", "~empty~"),
+        ]:
+            with self.subTest(name=name, change=after), self.assertRaises(ValueError):
+                emit(self.changed(name, before, after))
+        fresh, _ = emit(self.changed("Map.prototype.set", "    1. Return _M_.", "    1. Return _p_.[[Value]]."))
+        self.assertIn(".map(λ _ => value)", fresh)
+        alternative, _ = emit(self.changed("Map.prototype.has", "return *true*.", "return *false*."))
+        self.assertNotEqual(alternative, emit(self.rules["Map.prototype.has"])[0])
+        self.assertEqual(alternative.count("Eval::pure(Boolean(false))"), 2)
 
 
 class Ordering(unittest.TestCase):

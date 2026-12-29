@@ -89,7 +89,7 @@ def calls(line):
     for match in re.finditer(r"\(|[?!] ", line):
         i = match.start()
         if match[0] == "(":
-            if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith(("ℝ", "ℤ")):
+            if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith(("ℝ", "ℤ", "𝔽")):
                 continue
         elif i in markers:
             continue

@@ -20,9 +20,11 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 107 algorithms from the
+The experiment takes 124 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 It includes [two reviewed edits to loose equality](javascript-loose.md).
+The [Map and Set example](javascript-collections.md) follows a callback
+that can insert a key in the middle of the operation that requested it.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for
@@ -131,9 +133,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 686 numbered steps and indexes 239 conditions and 35 assertions.
+the 801 numbered steps and indexes 257 conditions and 35 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 331 sites. Of these calls 211
+input types and completion markers at 368 sites. Of these calls 225
 propagate an abrupt completion with `?`. The twelve remaining `!` sites each require an
 individual explanation of normal completion.
 
@@ -154,7 +156,7 @@ Three calls in [the ordering rules](javascript-order.md) suppress the
 user-code effect. Each still has a `?`. Tracking the two primitive
 values to these calls justifies the annotation even when conversion throws.
 
-At 91 arguments or receivers, the declared input is too broad. The
+At 101 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
@@ -1023,7 +1025,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-107-rule count covers the released algorithms only.
+124-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1044,7 +1046,7 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 90 selected clauses, 71 changed. Several variables were renamed,
+Of 107 selected clauses, 87 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
@@ -1052,7 +1054,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. All 107 rules agreed, including the additional
+numeric guard. All 124 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1084,7 +1086,9 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 47 clauses. Ten changes deserve particular care.
+changed 58 of the 105 clauses present in both editions. The two Map
+insertion methods have no earlier body. The review tool reports their
+absence only for this exact digest. Ten other changes deserve particular care.
 
 - `ToBoolean`, `typeof` and `IsLooselyEqual` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -1132,7 +1136,7 @@ changed 47 clauses. Ten changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 105 other comparisons have no such restriction.
+  patterns. The 120 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1161,7 +1165,7 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-107 blocks and 686 lines. Block, line, production and operation counts
+124 blocks and 801 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
@@ -1187,7 +1191,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 107 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 124 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1290,7 +1294,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 331 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 368 call
 sites in the selected trees. The earlier selection included 21 calls to
 modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
@@ -1317,7 +1321,9 @@ Loose equality adds 17 calls in the comparison itself and five in each
 of its two Evaluation rules. The structured audit inspects all twelve
 `!` markers in the unedited text before comparing the two corrected sites.
 The ordering rules add 35 sites, including four comparisons after
-the eight pairs of evaluation and read actions.
+the eight pairs of evaluation and read actions. Map and Set add 37
+sites including thirteen checks for internal slots and the callback
+after an unsuccessful lookup.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

@@ -1,0 +1,95 @@
+// Map and Set both retain holes. A Map payload is a Value (which can
+// itself be undefined). A Set stores only its key, with Unit as payload.
+import self::conversions;
+import std::float::round::core;
+
+inductive Row<A> {
+    Vacant,
+    Live(key: Value, item: A),
+}
+
+fn Rows<A> → Sort { List<Row<A>> }
+
+inductive Position<A> {
+    Absent,
+    Found(prefix: Rows<A>, key: Value, item: A, suffix: Rows<A>),
+}
+
+fn Position::before<A>(p: Position<A>, row: Row<A>) → Position<A> {
+    match p {
+        Absent => Absent,
+        Found(xs, k, v, ys) => Found([row, ..xs], k, v, ys),
+    }
+}
+
+namespace Rows {
+    // Scan for the first live entry satisfying the source predicate.
+    // The prefix and suffix let the caller update just that occurrence.
+    fn locate<A>(xs: Rows<A>, test: Value → Bool) → Position<A> {
+        match xs {
+            [] => Absent,
+            [row, ..ys] with (later) => match row {
+                Vacant => later.before(Vacant),
+                Live(k, v) => if test(k) { Found([], k, v, ys) } else { later.before(row) },
+            },
+        }
+    }
+
+    fn clear<A>(xs: Rows<A>) → Rows<A> { xs.map(λ _ => Vacant) }
+
+    fn count<A>(xs: Rows<A>) → ℕ {
+        match xs {
+            [] => 0,
+            [Vacant, .._] with (tail) => tail,
+            [Live(_, _), .._] with (tail) => Succ(tail),
+        }
+    }
+}
+
+inductive CollectionSlot {
+    MapData,
+    SetData,
+}
+
+// Objects are identified by their identity, independent of their public
+// properties. A callback can operate on any collection in the same state.
+struct Collections<S> {
+    maps: ℕ → Rows<Value>,
+    sets: ℕ → Rows<Unit>,
+    extra: S,
+}
+
+struct Keyed<S> {
+    vm: Calls<Collections<S>>,
+    has_slot: ℕ → CollectionSlot → Bool,
+}
+
+namespace Collections {
+    fn empty<S>(s: S) → Collections<S> { Collections::mk(λ _ => [], λ _ => [], s) }
+
+    fn read_map<S>(id: ℕ) → Eval<Collections<S>, Rows<Value>> {
+        Eval::mk(λ h => (Ok(h.maps(id)), h))
+    }
+
+    fn read_set<S>(id: ℕ) → Eval<Collections<S>, Rows<Unit>> {
+        Eval::mk(λ h => (Ok(h.sets(id)), h))
+    }
+
+    fn put_map<S>(s: Collections<S>, id: ℕ, rows: Rows<Value>) → Collections<S> {
+        s with { maps = λ k => if k == id { rows } else { s.maps(k) } }
+    }
+
+    fn put_set<S>(s: Collections<S>, id: ℕ, rows: Rows<Unit>) → Collections<S> {
+        s with { sets = λ k => if k == id { rows } else { s.sets(k) } }
+    }
+
+    fn write_map<S>(id: ℕ, rows: Rows<Value>) → Eval<Collections<S>, Unit> {
+        Eval::modify(λ h => h.put_map(id, rows))
+    }
+
+    fn write_set<S>(id: ℕ, rows: Rows<Unit>) → Eval<Collections<S>, Unit> {
+        Eval::modify(λ h => h.put_set(id, rows))
+    }
+
+    fn size(n: ℕ) → Value { Number(round_dyadic(binary64(), NearestEven, Dyadic::mk(OfNat(n), 0))) }
+}

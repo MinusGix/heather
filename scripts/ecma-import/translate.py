@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 
+import collections_model
 import contracts
 import source_map
 from assignment import RIGHT, assignment
@@ -25,7 +26,7 @@ from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, dir
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
-                    ORDER, ORDER_HEADERS, ORDER_OPERATORS,
+                    COLLECTIONS, COLLECTION_HEADERS, ORDER, ORDER_HEADERS, ORDER_OPERATORS,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
                     RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
                     SUPER, SUPER_ACCESS, THIS_HEADERS, TRAVERSAL, TYPEOF, correct, extract, inventory, locate_edits,
@@ -362,6 +363,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in COLLECTION_HEADERS:
+            return collections_model.operation(algorithm), None
         if algorithm.clause in ORDER_HEADERS or algorithm.name in ORDER_OPERATORS:
             return order.operation(algorithm), None
         if algorithm.clause == LOOSE:
@@ -405,6 +408,8 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in COLLECTION_HEADERS:
+        return COLLECTIONS
     if algorithm.clause in ORDER_HEADERS or algorithm.name in ORDER_OPERATORS:
         return ORDER
     if algorithm.clause == LOOSE or algorithm.name in ("==", "!="):
@@ -444,7 +449,7 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (ORDER, "numbers"), (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
+              (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
     parts = files[OUTPUT]
     dispatch = False

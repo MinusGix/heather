@@ -26,6 +26,21 @@ def expression(node):
     data = node[kind]
     if kind == "ReferenceExpression" and "Access" in data["ref"]:
         return access(data["ref"])
+    if kind == "ReferenceExpression" and "IndexLookup" in data["ref"]:
+        lookup = unwrap(data["ref"], "IndexLookup")
+        return f"_{variable(lookup['base'])}_[{expression(lookup['index'])}]"
+    if kind == "NumberOfExpression":
+        require(data["name"] == "elements" and data["pre"] is None and data["exclude"] is None,
+                "expected the total number of elements")
+        return "the number of elements in " + expression(data["expr"])
+    if kind == "FieldLiteral":
+        return f"[[{data['name']}]]"
+    if kind == "BinaryExpression":
+        require(data["op"] == {"Add": {}}, "expected addition")
+        return f"{expression(data['left'])} + {expression(data['right'])}"
+    if kind == "ConversionExpression" and data["op"] == {"ToNumber": {}}:
+        require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
+        return "𝔽(" + expression(data["expr"]) + ")"
     if kind == "ReturnIfAbruptExpression":
         return "? " + expression(checked(node))
     if kind == "ThisLiteral":
@@ -94,7 +109,7 @@ def expression(node):
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
-        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "PrivateElement"), "unknown record")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "PrivateElement", "Record"), "unknown record")
         prefix = None if data["tname"] == "PrivateElement" else "the"
         require(data["form"] == {"SyntaxLiteral": {"prefix": prefix}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
@@ -115,6 +130,11 @@ def condition(node):
         require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition")),
                 "unexpected disjunction")
         return condition(left) + " or " + condition(right)
+    if kind == "HasFieldCondition":
+        require(data["negation"] is True and data["form"] == {"InternalSlot": {}} and data["tyOpt"] is None,
+                "expected an absent internal slot")
+        field, = data["field"]
+        return f"_{variable(data['ref'])}_ does not have an {expression(field)} internal slot"
     if kind == "BinaryCondition":
         op, = data["op"]
         require(data["op"][op] == {}, "unexpected binary operator")

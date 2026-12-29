@@ -15,7 +15,7 @@ from dependencies import audit, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import ORDER_HEADERS, ORDER_OPERATORS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS
 from object_tree import object_steps
 from property_tree import property_witness
 from reference_tree import reference_steps
@@ -107,13 +107,22 @@ def compare(directory, roots):
                     values += 1
                     continue
                 if (algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS | THIS_HEADERS | CLASS_HEADERS
-                        or algorithm.clause in PRIVATE_HEADERS | EXT_HEADERS | NUMBER_HEADERS or algorithm.clause in (RESOLVE, MAKE_PRIVATE, MAKE_SUPER)):
+                        or algorithm.clause in PRIVATE_HEADERS | EXT_HEADERS | NUMBER_HEADERS | COLLECTION_HEADERS
+                        or algorithm.clause in (RESOLVE, MAKE_PRIVATE, MAKE_SUPER)):
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
                                      for s in algorithm.steps)
                     wrappers = algorithm.name == "ToObject"
-                    actual = reference_steps(parsed["body"], allocation=wrappers)
+                    replace = algorithm.name in ("Set.prototype.delete", "Set.prototype.clear")
+                    if algorithm.name in ("SetDataIndex", "SetDataSize", "RequireInternalSlot"):
+                        print(f"{name}: used the narrower ECMA-262 type for " +
+                              ("slot names" if algorithm.name == "RequireInternalSlot" else "non-negative integers"))
+                    actual = reference_steps(parsed["body"], allocation=wrappers, replacement=replace)
                     require(len(actual) == len(expected), "unexpected number of operation steps")
-                    if wrappers:
+                    if replace:
+                        require(calls.prose == [s.strip()[3:] for s in expected if "Replace the element of " in s],
+                                "unexpected Set replacement prose")
+                        print(f"{name}: checked one unparsed element replacement")
+                    elif wrappers:
                         require(calls.prose == [line[3:] for line in expected[1:-2]], "unexpected wrapper prose")
                         print(f"{name}: checked {len(calls.prose)} unparsed wrapper allocations")
                     elif algorithm.name in ("PrivateFieldAdd", "PrivateMethodOrAccessorAdd"):
@@ -137,7 +146,7 @@ def compare(directory, roots):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    print(f"{len(algorithms)} source bodies matched. {values} identical operation signatures and step trees.")
+    print(f"{len(algorithms)} source bodies matched. {values} operation signatures and step trees matched after normalization.")
     print(f"{len(proofs)} Evaluation targets matched their grammar productions.")
     print(f"{sites.total()} calls audited: " + ", ".join(f"{k} × {n}" for k, n in sorted(sites.items())))
     for name in roots:

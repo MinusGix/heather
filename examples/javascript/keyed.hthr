@@ -1,0 +1,178 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::collection_data;
+
+// ECMA-262 #sec-requireinternalslot
+fn PropertyOps::checked_slot<S, K>(ops: PropertyOps<S>, obj: Value, slot: K, has: ℕ → K → Bool) → Eval<S, ℕ> {
+    match obj {
+        Object(id) => if has(id, slot) { Eval::pure(id) } else { ops.error(TypeError) },
+        _ => ops.error(TypeError),
+    }
+}
+
+fn PropertyOps::require_internal_slot<S, K>(
+    ops: PropertyOps<S>,
+    obj: Value,
+    slot: K,
+    has: ℕ → K → Bool,
+) → Eval<S, Unit> {
+    ops.checked_slot(obj, slot, has).map(λ _ => ())
+}
+
+// ECMA-262 #sec-setdataindex
+fn set_data_index(rows: Rows<Unit>, value: Value) → Option<ℕ> {
+    let key := value.canonicalize_keyed_collection_key();
+    match Rows::locate(rows, λ k => k == key) {
+        Absent => None,
+        Found(prefix, _, _, _) => Some(prefix.len()),
+    }
+}
+
+// ECMA-262 #sec-setdatahas
+fn set_data_has(rows: Rows<Unit>, value: Value) → Bool {
+    set_data_index(rows, value).is_some()
+}
+
+// ECMA-262 #sec-setdatasize
+fn set_data_size(rows: Rows<Unit>) → ℕ { Rows::count(rows) }
+
+// ECMA-262 #sec-map.prototype.delete
+fn Keyed::map_delete<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_map<S>(id);
+    if let Found(prefix, _, _, suffix) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Collections::write_map<S>(id, prefix ++ [Vacant, ..suffix]).map(λ _ => Boolean(true));
+    }
+    Eval::pure(Boolean(false))
+}
+
+// ECMA-262 #sec-map.prototype.get
+fn Keyed::map_get<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_map<S>(id);
+    if let Found(_, _, current, _) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Eval::pure(current);
+    }
+    Eval::pure(Undefined)
+}
+
+// ECMA-262 #sec-map.prototype.has
+fn Keyed::map_has<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_map<S>(id);
+    if let Found(_, _, _, _) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Eval::pure(Boolean(true));
+    }
+    Eval::pure(Boolean(false))
+}
+
+// ECMA-262 #sec-map.prototype.set
+fn Keyed::map_set<S>(rt: Keyed<S>, receiver, input, value: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_map<S>(id);
+    if let Found(prefix, stored, _, suffix) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Collections::write_map<S>(id, prefix ++ [Live(stored, value), ..suffix]).map(λ _ => receiver);
+    }
+    let _ <- Collections::write_map(id, rows ++ [Live(key, value)]);
+    Eval::pure(receiver)
+}
+
+// ECMA-262 #sec-set.prototype.add
+fn Keyed::set_add<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_set<S>(id);
+    if let Found(_, _, _, _) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Eval::pure(receiver);
+    }
+    let _ <- Collections::write_set(id, rows ++ [Live(key, ())]);
+    Eval::pure(receiver)
+}
+
+// ECMA-262 #sec-set.prototype.delete
+fn Keyed::set_delete<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_set<S>(id);
+    if let Found(prefix, _, _, suffix) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Collections::write_set<S>(id, prefix ++ [Vacant, ..suffix]).map(λ _ => Boolean(true));
+    }
+    Eval::pure(Boolean(false))
+}
+
+// ECMA-262 #sec-set.prototype.has
+fn Keyed::set_has<S>(rt: Keyed<S>, receiver, input: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_set<S>(id);
+    if let Found(_, _, _, _) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Eval::pure(Boolean(true));
+    }
+    Eval::pure(Boolean(false))
+}
+
+// ECMA-262 #sec-map.prototype.clear
+fn Keyed::map_clear<S>(rt: Keyed<S>, receiver: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let rows <- Collections::read_map<S>(id);
+    let _ <- Collections::write_map(id, Rows::clear(rows));
+    Eval::pure(Undefined)
+}
+
+// ECMA-262 #sec-set.prototype.clear
+fn Keyed::set_clear<S>(rt: Keyed<S>, receiver: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot);
+    let rows <- Collections::read_set<S>(id);
+    let _ <- Collections::write_set(id, Rows::clear(rows));
+    Eval::pure(Undefined)
+}
+
+// ECMA-262 #sec-get-map.prototype.size
+fn Keyed::map_size<S>(rt: Keyed<S>, receiver: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let rows <- Collections::read_map<S>(id);
+    Eval::pure(Collections::size(Rows::count(rows)))
+}
+
+// ECMA-262 #sec-get-set.prototype.size
+fn Keyed::set_size<S>(rt: Keyed<S>, receiver: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, SetData, rt.has_slot);
+    let rows <- Collections::read_set<S>(id);
+    Eval::pure(Collections::size(set_data_size(rows)))
+}
+
+// ECMA-262 #sec-map.prototype.getorinsert
+fn Keyed::map_get_or_insert<S>(rt: Keyed<S>, receiver, input, value: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    let key := input.canonicalize_keyed_collection_key();
+    let rows <- Collections::read_map<S>(id);
+    if let Found(_, _, current, _) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Eval::pure(current);
+    }
+    let _ <- Collections::write_map(id, rows ++ [Live(key, value)]);
+    Eval::pure(value)
+}
+
+// ECMA-262 #sec-map.prototype.getorinsertcomputed
+fn Keyed::map_get_or_insert_computed<S>(rt: Keyed<S>, receiver, input, callback: Value) → Eval<Collections<S>, Value> {
+    let id <- rt.vm.ops.checked_slot(receiver, MapData, rt.has_slot);
+    if ! callback.is_callable(rt.vm.has_call) {
+        return rt.vm.ops.error(TypeError);
+    }
+    let key := input.canonicalize_keyed_collection_key();
+    let initial <- Collections::read_map<S>(id);
+    if let Found(_, _, current, _) := Rows::locate(initial, λ k => k.same_value(key)) {
+        return Eval::pure(current);
+    }
+    let value <- rt.vm.call(callback, Undefined, Some([key]));
+    let rows <- Collections::read_map<S>(id);
+    if let Found(prefix, stored, _, suffix) := Rows::locate(rows, λ k => k.same_value(key)) {
+        return Collections::write_map<S>(id, prefix ++ [Live(stored, value), ..suffix]).map(λ _ => value);
+    }
+    let _ <- Collections::write_map(id, rows ++ [Live(key, value)]);
+    Eval::pure(value)
+}
