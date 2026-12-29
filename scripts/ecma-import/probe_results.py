@@ -20,6 +20,7 @@ class Probe:
     parameters: str = ""
     certificate: Callable | None = None
     counterproposal: Callable | None = None
+    prelude: Callable | None = None
 
 
 def bit(b):
@@ -30,6 +31,9 @@ def bit(b):
 
 def equations(probe, path, rows, differences=()):
     lines = [f"import {probe.module};", "", f"namespace {probe.namespace} {{"]
+    if probe.prelude:
+        rows = list(rows)
+        lines.extend(probe.prelude([case for case, _ in rows]))
     positions = {}
     agreed = {}
     for number, (case, actual) in enumerate(rows, 1):

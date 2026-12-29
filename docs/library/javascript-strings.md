@@ -153,3 +153,45 @@ The statement includes Symbols and objects whose conversion runs user
 code or throws. Both sides use the same abstract host operations, initial
 state and Number formatter. The theorem does not establish the correctness
 of a host implementation or of decimal printing.
+
+## Compare real strings
+
+```sh
+scripts/ecma-import/compare-strings.py --engine node --sweep --replay
+scripts/ecma-import/compare-strings.py --engine node --web --replay
+scripts/ecma-import/compare-strings.py --engine node --test262 target/ecma/test262
+```
+
+Use repeated `--engine` arguments for other script shells or the
+[browser options](javascript-collections.md#how-to-compare-real-calls).
+The Web mode needs `URLSearchParams`, `TextEncoder` and `TextDecoder`.
+
+The [fixture](../../scripts/ecma-import/unicode-cases.js) takes arrays of
+integers so the test transport never repairs an input. It observes
+`isWellFormed`, the points returned by string iteration and the raw code
+units after `toWellFormed`. In Web mode the last answer comes from the
+name passed to `URLSearchParams.append`. We check the corresponding
+value and an independent UTF-8 round trip with `TextEncoder` and
+`TextDecoder` too. The decoder keeps an initial U+FEFF.
+
+The [driver](../../scripts/ecma-import/unicode_probes.py) proposes answers.
+For each one [the certificate](../../examples/javascript/unicode_observations.hthr)
+must show that the actual scan takes the proposed one- or two-unit steps
+and produces the proposed result. In particular, a lone high surrogate
+needs a proof that no low surrogate follows it. All pairs with a given
+leading unit share a proof of the multiplication. Web mode uses
+`Infra::agrees` to check the returned units. A different engine answer
+requires a proof of inequality.
+
+| Check | Coverage per engine | Results |
+| --- | --- | --- |
+| ECMAScript equations | 114 inputs including all strings through length three over four representative units | All agree on QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox 153 |
+| Web conversion equations | The same 114 inputs | All agree on both Node versions and both browsers |
+| `--sweep` | All 65,536 single code units and all 1,048,576 surrogate pairs, including a read at index one | All six engines passed |
+| [Test262](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/String) | 108 runs in 54 files on well-formedness, repair, code points and iteration | All four shells passed |
+
+Both Rust kernels and Lean checked a combined bundle of 4,758 globals,
+including all 228 equations. The exhaustive sweep and Test262 runs
+are separate engine tests. Their success says nothing about all longer
+inputs. In particular the Web equations check the conversion at an API
+boundary. They do not verify UTF-8 implementations.

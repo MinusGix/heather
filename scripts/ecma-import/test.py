@@ -13,6 +13,7 @@ import collection_probes
 import unicode_model
 import unicode_tree
 import visit_model
+import unicode_probes
 import visit_probes
 import contracts
 import delete_probes
@@ -1655,6 +1656,43 @@ class Dependencies(unittest.TestCase):
         args[1]["Param"]["kind"] = {"Optional": {}}
         with self.assertRaisesRegex(ValueError, "parameter kind"):
             signature(head)
+
+
+class UnicodeTests(unittest.TestCase):
+    def test_arbitrary_units_are_carried_as_numbers(self):
+        u = unicode_probes
+        for web in (False, True):
+            rows = list(u.cases(web))
+            self.assertEqual(len(rows), 114)
+            self.assertEqual(len({row.term() for row in rows}), len(rows))
+            self.assertEqual(len({json.dumps(row.input()) for row in rows}), len(rows))
+            self.assertTrue(all(row.term().startswith("web(" if web else "observe(") for row in rows))
+        row = u.Case((0xdbff, 0xdbff, 0xdfff, 0xdfff))
+        self.assertEqual(u.predict(row), u.observation([False, [0xdbff, 0x10ffff, 0xdfff],
+                                                       [0xfffd, 0xdbff, 0xdfff, 0xfffd]]))
+        for bad in ([], [1, [], []], [True, [True], []], [True, [-1], []], [True, [0x110000], []],
+                    [True, [], [65536]], [False, [], [1.0]], [True, [], ["0"]], [True, 1, []]):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                u.observation(bad)
+
+    def test_lone_high_and_a_surrogate_pair_are_different(self):
+        u = unicode_probes
+        lone = u.Case((0xd800,), True)
+        pair = u.Case((0xd800, 0xdc00), True)
+        rows = [(x, u.predict(x)) for x in (lone, pair)]
+        wrong = u.observation([False, [0xd800, 0xdc00], [0xfffd, 0xfffd]])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "readings.hthr"
+            probe_results.equations(u.WEB, path, rows, [(pair, wrong)])
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            # A real counterexample needs a proof, even when all engines agree.
+            probe_results.equations(u.WEB, path, rows, [rows[0]])
+            reject = probe_results.check(path)
+            self.assertNotEqual(reject.returncode, 0, reject.stdout)
+            probe_results.equations(u.WEB, path, [(pair, wrong)])
+            reject = probe_results.check(path)
+            self.assertNotEqual(reject.returncode, 0, reject.stdout)
 
 
 class CollectionTests(unittest.TestCase):

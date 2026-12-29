@@ -16,6 +16,12 @@ from tempfile import TemporaryDirectory
 from source import TARGET
 
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
+STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
+STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
+STRING_CODE_POINT_AT = "test/built-ins/String/prototype/codePointAt"
+STRING_FROM_CODE_POINT = "test/built-ins/String/fromCodePoint"
+STRING_ITERATOR = "test/built-ins/String/prototype/Symbol.iterator"
+STRING_NEXT = "test/built-ins/StringIteratorPrototype/next"
 MAP_GET_OR_INSERT = "test/built-ins/Map/prototype/getOrInsert"
 MAP_GET_OR_INSERT_COMPUTED = "test/built-ins/Map/prototype/getOrInsertComputed"
 MAP_HAS = "test/built-ins/Map/prototype/has"
@@ -78,6 +84,12 @@ SELECT = {
 }
 DONE = "doneprintHandle.js"
 HELPERS = {
+    STRING_IS_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
+    STRING_TO_WELL_FORMED: ("isConstructor.js", "propertyHelper.js"),
+    STRING_CODE_POINT_AT: ("isConstructor.js", "propertyHelper.js"),
+    STRING_FROM_CODE_POINT: ("isConstructor.js", "propertyHelper.js"),
+    STRING_ITERATOR: ("isConstructor.js", "propertyHelper.js"),
+    STRING_NEXT: ("propertyHelper.js",),
     MAP_GET_OR_INSERT: ("isConstructor.js", "propertyHelper.js"),
     MAP_GET_OR_INSERT_COMPUTED: ("isConstructor.js", "propertyHelper.js"),
     MAP_HAS: ("isConstructor.js", "propertyHelper.js"),
@@ -102,6 +114,12 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    STRING_IS_WELL_FORMED: "da72c9b48d2162a023019b03cb9958560a074d4ded7f4587d1a1ae64c437d784",
+    STRING_TO_WELL_FORMED: "bd0fd44a0de9da340f2d011f174957028163258520063601ba300995d00982ce",
+    STRING_CODE_POINT_AT: "32a84ab8c975a43577b705821640ee963c659f562d0741312441e857433de1d0",
+    STRING_FROM_CODE_POINT: "66d585acbdf12a3731cd2349400fd712f3b7738efba18533766a37b144ab8a3a",
+    STRING_ITERATOR: "2b67bb2e7ba958ed487c71dfda1855a60b2afdeee3a4cb84b140a0be3344d06e",
+    STRING_NEXT: "693e2d1ca39ca0ac299afb1cfee3ee8d85735bf9596d16ce79a84e20e76c317c",
     MAP_GET_OR_INSERT: "b921d615b85de2bf6278a2296ef35b48ea511b01112d157abe09387f9882e900",
     MAP_GET_OR_INSERT_COMPUTED: "a251528dc80b1fd8f454540b294dab264c89a313df0bea03c7d9cb57a9bdf293",
     MAP_HAS: "a6a24556a2b8e9d6cd521c2c035f2dc9151f88edd518f7d1bf632a728e140b59",
@@ -158,10 +176,13 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/"))})
+               if folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/",
+                                     "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/"))})
 GROUPS = {"collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
           "forEach": (MAP_FOREACH, SET_FOREACH),
+          "strings": (STRING_IS_WELL_FORMED, STRING_TO_WELL_FORMED),
+          "codePoints": (STRING_CODE_POINT_AT, STRING_FROM_CODE_POINT, STRING_ITERATOR, STRING_NEXT),
           "upsert": (MAP_GET_OR_INSERT, MAP_GET_OR_INSERT_COMPUTED),
           "order": (LT, GT, LE, GE, REL),
           "equality": (EQ, NE, STRICT_EQ, STRICT_NE),

@@ -1,0 +1,152 @@
+// Short certificates for engine answers. They expose the local decision
+// at each input position, including the lookahead for a lone high surrogate.
+import self::web_string_laws;
+
+namespace UnicodeTrace {
+    struct Reading {
+        well: Bool,
+        points: List<ℕ>,
+        repaired: List<ℕ>,
+    }
+
+    generate decidable_eq(Reading);
+
+    fn units(xs: List<CodeUnit>) → List<ℕ> { xs.map(λ x => x.value) }
+
+    fn observe(xs: List<CodeUnit>) → Reading {
+        Reading::mk(UTF16::well(xs), UTF16::points(xs).map(λ c => c.value), units(UTF16::repair(xs)))
+    }
+
+    fn Checked(xs: List<CodeUnit>, low: Bool, out: Reading) → Sort {
+        UTF16::continues(xs.head()) = low ∧ observe(xs) = out
+    }
+
+    theorem end: Checked([], false, Reading::mk(true, [], [])) { ⟨Refl(), Refl()⟩ }
+
+    fn emit(acc: Reading, ok: Bool, point: ℕ, us: List<ℕ>) → Reading {
+        Reading::mk(ok && acc.well, [point, ..acc.points], us ++ acc.repaired)
+    }
+
+    theorem alone(x: CodeUnit, xs: List<CodeUnit>, no: ¬UTF16::joins(x, xs.head())):
+        observe([x, ..xs]) =
+        emit(observe(xs), ! UTF16::surrogate(x), x.value, [UTF16::scrub(x).value])
+    {
+        rw(observe, UTF16::well_one(x, xs, no), UTF16::repair_one(x, xs, no),
+            UTF16::points, UTF16::single(x, xs, no));
+        Refl()
+    }
+
+    theorem together(x, y: CodeUnit, xs: List<CodeUnit>, a: UTF16::lead(x), b: UTF16::trail(y)):
+        observe([x, y, ..xs]) =
+        emit(observe(xs), true, UTF16::pair(x, y, a, b).value, [x.value, y.value])
+    {
+        rw(observe, UTF16::well_two(x, y, xs, a, b), UTF16::repair_two(x, y, xs, a, b),
+            UTF16::points, UTF16::double(x, y, xs, a, b));
+        Refl()
+    }
+
+    theorem unit(
+        x: CodeUnit, high, low: Bool,
+        a: UTF16::lead(x) = high,
+        b: UTF16::trail(x) = low,
+        { xs: List<CodeUnit> }, { next: Bool }, { out: Reading },
+        tail: Checked(xs, next, out),
+        separate: (high && next) = false,
+    ):
+        Checked([x, ..xs], low,
+            emit(out, ! (high || low), x.value, [if high || low { 0xfffd } else { x.value }]))
+    {
+        have no: ¬UTF16::joins(x, xs.head()) := { rw(UTF16::joins, a, tail.left, separate); by ground };
+        have code: UTF16::scrub(x).value = (if high || low { 0xfffd } else { x.value }) := {
+            rw(UTF16::scrub, UTF16::surrogate, a, b);
+            if bad: high || low { Refl() } else { Refl() }
+        };
+        ⟨b, { by rw(alone(x, xs, no), tail.right, code, UTF16::surrogate, a, b) }⟩
+    }
+
+    fn literal(n: ℕ, fits: ∥n < 65536∥ := by omega) → CodeUnit { CodeUnit::literal(n, fits) }
+
+    theorem before(
+        x: CodeUnit,
+        small: x.value < 0xd800,
+        { xs: List<CodeUnit> }, { next: Bool }, { out: Reading },
+        tail: Checked(xs, next, out),
+    ): Checked([x, ..xs], false, emit(out, true, x.value, [x.value])) {
+        have h: ¬UTF16::lead(x) := λ a => { have bounds := UTF16::lead_iff(x).mp(a); by omega };
+        have t: ¬UTF16::trail(x) := λ a => { have bounds := UTF16::trail_iff(x).mp(a); by omega };
+        unit(x, false, false, Bool::eq_false_of_not_true(h), Bool::eq_false_of_not_true(t), tail, Refl())
+    }
+
+    theorem after(
+        x: CodeUnit,
+        large: 0xe000 <= x.value,
+        { xs: List<CodeUnit> }, { next: Bool }, { out: Reading },
+        tail: Checked(xs, next, out),
+    ): Checked([x, ..xs], false, emit(out, true, x.value, [x.value])) {
+        have h: ¬UTF16::lead(x) := λ a => { have bounds := UTF16::lead_iff(x).mp(a); by omega };
+        have t: ¬UTF16::trail(x) := λ a => { have bounds := UTF16::trail_iff(x).mp(a); by omega };
+        unit(x, false, false, Bool::eq_false_of_not_true(h), Bool::eq_false_of_not_true(t), tail, Refl())
+    }
+
+    theorem high(
+        x: CodeUnit,
+        l: 0xd800 <= x.value, r: x.value < 0xdc00,
+        { xs: List<CodeUnit> }, { out: Reading },
+        tail: Checked(xs, false, out),
+    ): Checked([x, ..xs], false, emit(out, false, x.value, [0xfffd])) {
+        have yes := UTF16::lead_iff(x).mpr(⟨l, r⟩);
+        unit(x, true, false, yes, Bool::eq_false_of_not_true(UTF16::disjoint(x, yes)), tail, Refl())
+    }
+
+    theorem low(
+        x: CodeUnit,
+        l: 0xdc00 <= x.value, r: x.value < 0xe000,
+        { xs: List<CodeUnit> }, { next: Bool }, { out: Reading },
+        tail: Checked(xs, next, out),
+    ): Checked([x, ..xs], true, emit(out, false, x.value, [0xfffd])) {
+        have yes := UTF16::trail_iff(x).mpr(⟨l, r⟩);
+        unit(x, false, true, Bool::eq_false_of_not_true(λ a => UTF16::disjoint(x, a, yes)), yes, tail, Refl())
+    }
+
+    // Share the multiplication among all pairs with the same leading unit.
+    fn Block(x: CodeUnit, base: ℕ) → Sort {
+        UTF16::lead(x) ∧ (x.value - 0xd800) * 0x400 + 0x10000 = base
+    }
+
+    theorem block(
+        x: CodeUnit, d, base: ℕ,
+        small: d < 0x400,
+        digit: x.value = d + 0xd800,
+        shift: d * 0x400 + 0x10000 = base,
+    ): Block(x, base) {
+        have a: UTF16::lead(x) := UTF16::lead_iff(x).mpr(⟨by omega, by omega⟩);
+        ⟨a, { rw(digit, add_sub_cancel); shift }⟩
+    }
+
+    theorem pair(
+        { x: CodeUnit }, { base: ℕ },
+        start: Block(x, base),
+        y: CodeUnit, d, n: ℕ,
+        small: d < 0x400,
+        digit: y.value = d + 0xdc00,
+        sum: base + d = n,
+        { xs: List<CodeUnit> }, { next: Bool }, { out: Reading },
+        tail: Checked(xs, next, out),
+    ): Checked([x, y, ..xs], false, emit(out, true, n, [x.value, y.value])) {
+        have a := start.left;
+        have b: UTF16::trail(y) := UTF16::trail_iff(y).mpr(⟨by omega, by omega⟩);
+        have result: UTF16::pair(x, y, a, b).value = n := {
+            rw(UTF16::pair, add_right_comm, start.right, digit, add_sub_cancel);
+            sum
+        };
+        ⟨Bool::eq_false_of_not_true(UTF16::disjoint(x, a)),
+            { by rw(together(x, y, xs, a, b), tail.right, result) }⟩
+    }
+
+    // Both paths produce UTF-16 for a JavaScript consumer of a USVString.
+    fn web(xs: List<CodeUnit>) → Reading {
+        Reading::mk(UTF16::well(xs), UTF16::points(xs).map(λ c => c.value), units(Infra::units(Infra::convert(xs))))
+    }
+
+    theorem bridge(xs: List<CodeUnit>): web(xs) = observe(xs) { rw(web, Infra::agrees); Refl() }
+}
