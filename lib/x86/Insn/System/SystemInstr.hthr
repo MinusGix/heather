@@ -44,7 +44,7 @@ import x86::Syntax::System;
 namespace CpuModel {
     // Six core counters, four northbridge, six cache, then the other northbridge ones. APM 3 RDPMC.
     fn hasAmdCounter(c: CpuModel, i: ℕ) → Bool {
-        if blt(i, 6) { blt(i, 4) || c.has(Feature::perfctrCore) } else if blt(i, 16) { c.has(if blt(i, 10) { Feature::northbridgeCounters } else { Feature::cacheCounters }) } else { blt(i, 12 + min(16, c.cpuid(0x80000022, 0).ebx.field(10, 6))) }
+        if blt(i, 6) { blt(i, 4) || c.has(Feature::perfctrCore) } else if blt(i, 16) { c.has(if blt(i, 10) { Feature::northbridgeCounters } else { Feature::cacheCounters }) } else { blt(i, 12 + Nat::min(16, c.cpuid(0x80000022, 0).ebx.field(10, 6))) }
     }
 }
 

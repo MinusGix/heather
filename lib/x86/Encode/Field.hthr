@@ -212,9 +212,9 @@ namespace Field {
 
     fn imm8(v: Byte) → Operands { unsigned(v) }
 
-    fn signedFor(sz: Size, v: Bits(64)) → Operands { signed(min(sz.bits(), 32), v) }
+    fn signedFor(sz: Size, v: Bits(64)) → Operands { signed(Nat::min(sz.bits(), 32), v) }
 
-    fn imm(sz: Size, v: Bits(sz.bits())) → Operands { signed(min(sz.bits(), 32), v) }
+    fn imm(sz: Size, v: Bits(sz.bits())) → Operands { signed(Nat::min(sz.bits(), 32), v) }
 
     fn signedImm8(sz: Size, v: Bits(sz.bits())) → Operands { signed(8, v) }
 

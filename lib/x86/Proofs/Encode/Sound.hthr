@@ -428,8 +428,8 @@ namespace Sound {
         by ground(h, Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 
-    theorem tidy_head_top(k, a, b, c: ℕ, h: ble(k, max(a, max(b, c))) = false): (a < k) × (b < k) × (c < k) {
-        by ground(h, max)
+    theorem tidy_head_top(k, a, b, c: ℕ, h: ble(k, Nat::max(a, Nat::max(b, c))) = false): (a < k) × (b < k) × (c < k) {
+        by ground(h, Nat::max)
     }
 
     theorem tidy_head_rex2(a, l, z, y: Bool, h: (l && z) = true): (a || (l && z) || y) = true { by ground(h) }
@@ -449,14 +449,14 @@ namespace Sound {
         k: e = Encoding::legacy,
     ): {
         let l := beq(e, Encoding::legacy);
-        let top := max(R, max(B, I));
+        let top := Nat::max(R, Nat::max(B, I));
         let rex2 := l && (ble(16, top) || c);
         ((if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) = MandatoryPrefix::np) × ((beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) = false → (w = false) × (Form::upper(R) = 0) × ((8 * Prefixes::bit3(I)) = 0) × (Form::upper(B) = 0)) × (rex2 = false → (Form::upper(R) < 16) × (Form::upper(B) < 16) × ((16 * Prefixes::bit4(I)) = 0))
     } {
         rw(k);
         (Refl(), (
             λ h => {
-                let q := tidy_head_plain(_, _, w, ble(8, max(R, max(B, I))), m, n, h);
+                let q := tidy_head_plain(_, _, w, ble(8, Nat::max(R, Nat::max(B, I))), m, n, h);
                 let t := tidy_head_top(8, R, B, I, q.snd);
                 (q.fst, (tidy_head_low(R, t.fst).fst, (tidy_head_low(I, t.snd.snd).snd, tidy_head_low(B, t.snd.fst).fst)))
             },

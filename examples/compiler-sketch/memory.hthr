@@ -1402,7 +1402,7 @@ fn need(log: List<Ask>) → ℕ {
     match log {
         [] => 0,
         [a, ..before] with (ih) => match a {
-            took(n) => std::num::nat::max(ih, (taken(before) + n) - given(before)),
+            took(n) => Nat::max(ih, (taken(before) + n) - given(before)),
             gave(_) => ih,
         },
     }
@@ -1893,7 +1893,7 @@ theorem at_most(
     full: old <= i,
     books: t = g + old,
     before: so_far <= 3 * i + 1,
-): std::num::nat::max(so_far, (t + larger(l)) - g) <= 3 * (1 + i) + 1 {
+): Nat::max(so_far, (t + larger(l)) - g) <= 3 * (1 + i) + 1 {
     have new: larger(l) = l + l + 4 := Refl();
     std::num::nat::max_le(so_far, (t + larger(l)) - g, 3 * (1 + i) + 1, by omega, by omega)
 }
@@ -2092,7 +2092,7 @@ fn set(blocks: ℕ → Option<List<u64>>, b: ℕ, to: Option<List<u64>>) → ℕ
 theorem still_unused(
     blocks: ℕ → Option<List<u64>>, next, b: ℕ, to: Option<List<u64>>,
     unused: (b: ℕ) → next <= b → blocks(b) = None,
-): (c: ℕ) → std::num::nat::max(next, 1 + b) <= c → set(blocks, b, to)(c) = None {
+): (c: ℕ) → Nat::max(next, 1 + b) <= c → set(blocks, b, to)(c) = None {
     λ c far => {
         have after: next <= c := std::num::nat::le_trans(std::num::nat::le_max_l(next, 1 + b), far);
         have past: 1 + b <= c := std::num::nat::le_trans(std::num::nat::le_max_r(next, 1 + b), far);
@@ -2102,7 +2102,7 @@ theorem still_unused(
 }
 
 fn simple_set(s: Simple, b: ℕ, to: Option<List<u64>>, left: ℕ) → Simple {
-    Simple::mk(set(s.blocks, b, to), std::num::nat::max(s.next, 1 + b), left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
+    Simple::mk(set(s.blocks, b, to), Nat::max(s.next, 1 + b), left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
 }
 
 fn SimpleTook(s: Simple, n: ℕ, after: Simple) → Sort { s.left = after.left + n }
@@ -2460,7 +2460,7 @@ struct Pools {
 }
 
 fn pools_set(s: Pools, b: ℕ, to: Option<List<u64>>, free: ℕ → ℕ, left: ℕ) → Pools {
-    Pools::mk(set(s.blocks, b, to), std::num::nat::max(s.next, 1 + b), free, left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
+    Pools::mk(set(s.blocks, b, to), Nat::max(s.next, 1 + b), free, left, s.dirt, still_unused(s.blocks, s.next, b, to, s.unused))
 }
 
 fn PoolsTook(z: Sizes) → Pools → ℕ → Pools → Sort {

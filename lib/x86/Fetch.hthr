@@ -108,7 +108,7 @@ namespace Fetch {
     // The length of invalid bytes is not defined, so fetching may go on and fault first.
     fn rejectAny<α>(seen: List<Byte>) → Sem(α) {
         let longest := longestLength(seen);
-        rejectWithin(blt(Head::maxLength, longest), min(longest, Head::maxLength) - seen.length())
+        rejectWithin(blt(Head::maxLength, longest), Nat::min(longest, Head::maxLength) - seen.length())
     }
 
     // Fetch what the parser wants, where it knows the length.

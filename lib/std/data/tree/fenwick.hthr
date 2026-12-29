@@ -185,7 +185,7 @@ namespace FenwickTree<A: AddCommMonoid> {
     fn size(t: FenwickTree<A>) → ℕ { t.slots.len() }
 
     // The sum of the first `n` numbers, or of all if there are fewer.
-    fn prefix(t: FenwickTree<A>, n: ℕ) → A { sum_below(t.slots, min(n, t.size())) }
+    fn prefix(t: FenwickTree<A>, n: ℕ) → A { sum_below(t.slots, Nat::min(n, t.size())) }
 
     // Adds `d` to number `i`. Nothing happens past the end.
     fn add(t: FenwickTree<A>, i: ℕ, d: A) → FenwickTree<A> { FenwickTree { slots: add_from(t.slots, i, d) } }
@@ -351,12 +351,12 @@ namespace FenwickTree<A: AddCommMonoid> {
         len_add_from(t.size(), t.slots, i, d, by omega)
     }
 
-    theorem lt_min({ i, a, b: ℕ }, in_a: i < a, in_b: i < b): i < min(a, b) { le_min(_, _, _, in_a, in_b) }
+    theorem lt_min({ i, a, b: ℕ }, in_a: i < a, in_b: i < b): i < Nat::min(a, b) { le_min(_, _, _, in_a, in_b) }
 
     theorem prefix_of_add(t: FenwickTree<A>, i, n: ℕ, d: A):
-        t.add(i, d).prefix(n) = sum_below(add_from(t.slots, i, d), min(n, t.size()))
+        t.add(i, d).prefix(n) = sum_below(add_from(t.slots, i, d), Nat::min(n, t.size()))
     {
-        cong_fn(λ size => sum_below(add_from(t.slots, i, d), min(n, size)), size_add(t, i, d))
+        cong_fn(λ size => sum_below(add_from(t.slots, i, d), Nat::min(n, size)), size_add(t, i, d))
     }
 
     // Adding to number `i` adds to each sum that has it,
@@ -366,7 +366,7 @@ namespace FenwickTree<A: AddCommMonoid> {
         has: i < n,
     ): t.add(i, d).prefix(n) ≈ t.prefix(n) + d {
         rw(prefix_of_add(t, i, n, d));
-        sum_before(t.slots, i, d, min(n, t.size()), lt_min(has, inside), min_le_r(n, t.size()))
+        sum_before(t.slots, i, d, Nat::min(n, t.size()), lt_min(has, inside), min_le_r(n, t.size()))
     }
 
     // and changes no other.
@@ -375,7 +375,7 @@ namespace FenwickTree<A: AddCommMonoid> {
         before: n <= i,
     ): t.add(i, d).prefix(n) = t.prefix(n) {
         rw(prefix_of_add(t, i, n, d));
-        sum_after(t.slots, i, d, min(n, t.size()), le_trans(min_le_l(n, t.size()), before))
+        sum_after(t.slots, i, d, Nat::min(n, t.size()), le_trans(min_le_l(n, t.size()), before))
     }
 
     theorem slot_zeros(size, j: ℕ): slot(List::replicate<A>(size, 0), j) = 0 {

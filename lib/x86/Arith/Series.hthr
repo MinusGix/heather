@@ -44,11 +44,11 @@ namespace Series {
 
     // `y * log2 (a / b)`.
     fn timesLog2(y: FloatValue, a, b: ℕ) → ExactResult {
-        let high := max(a, b);
+        let high := Nat::max(a, b);
         {
-            let whole := (high / min(a, b)).log2();
+            let whole := (high / Nat::min(a, b)).log2();
             {
-                let low := min(a, b) * 2 ^ whole;
+                let low := Nat::min(a, b) * 2 ^ whole;
                 {
                     let top := (whole * ln2 * (high + low)) + (2 * (high - low) * artanhOver(high - low, high + low));
                     Ieee::scale(Extended::one, ln2 * (high + low), Ieee::mul(Extended::format, y, FloatValue::finite(blt(a, b), top)))
@@ -84,9 +84,9 @@ namespace Series {
 
     // The angle of the point with coordinates `± x` and `± y`.
     fn angle(left, below: Bool, x, y: ℕ) → ExactResult {
-        let norm := max(1, (x * x) + (y * y));
+        let norm := Nat::max(1, (x * x) + (y * y));
         {
-            let small := x * y * arctanOver(min(x, y), max(x, y));
+            let small := x * y * arctanOver(Nat::min(x, y), Nat::max(x, y));
             {
                 let acute := if ble(y, x) { small } else { ((pi * norm) / 2) - small };
                 ExactResult::ratio(below, (if left { (pi * norm) - acute } else { acute }) * Extended::one, norm * unit)
@@ -114,7 +114,7 @@ namespace Series {
         {
             let r := Extended::distance(x, q * rightAngle);
             {
-                let square := ((r * r * unit) / (Extended::one * Extended::one)) + (24 * min(r, 1));
+                let square := ((r * r * unit) / (Extended::one * Extended::one)) + (24 * Nat::min(r, 1));
                 {
                     let flipped := ble(2, (q + turns) % 4);
                     if beq((q + turns) % 2, 1) { FloatValue::finite(flipped, Extended::one * sum(true, square, λ _ => 1, λ k => ((2 * k) + 1) * ((2 * k) + 2))) } else { FloatValue::finite(bne(flipped, blt(x, q * rightAngle)), r * sum(true, square, λ _ => 1, λ k => ((2 * k) + 2) * ((2 * k) + 3))) }
@@ -152,7 +152,7 @@ namespace Series {
         let grid := 2 ^ Ieee::excess(Extended::format, n, 1);
         {
             let rounded := Extended::distance(Ieee::roundDiv(mode, negative, n, grid) * grid * eighth, x);
-            blt(20 * min(rounded, Extended::distance(n * eighth, x) + (7 * eighth)), bound * 8 * eighth)
+            blt(20 * Nat::min(rounded, Extended::distance(n * eighth, x) + (7 * eighth)), bound * 8 * eighth)
         }
     }
 

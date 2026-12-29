@@ -597,7 +597,7 @@ fn Holds(m: Byte, rb: RmBytes) → Sort {
 namespace Address {
     theorem has_base(
         form, low, k, f: ℕ,
-        n: ¬(max(form, Prefixes::flag(beq(low, k))) = 0) → ¬(f = 0),
+        n: ¬(Nat::max(form, Prefixes::flag(beq(low, k))) = 0) → ¬(f = 0),
     ): (beq(f, 0) && beq(low, k)) = false {
         by ground(Prefixes::flag)
     }
@@ -762,7 +762,7 @@ namespace Address {
             Some(base) => {
                 let low := base.number() % 8;
                 let pair :=
-                    displaced_sound(4, _, max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp, rb, width32, e);
+                    displaced_sound(4, _, Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp, rb, width32, e);
                 let k := fields(d, h, m, how, disp, rb, hm, mod, pair.snd.fst, by ground(), pair.snd.snd.fst);
                 let hb: Gpr::ofNumber(low + h.b) = base :=
                     Path::then(Path::along(λ z => Gpr::ofNumber(low + z), b), ofNumber_low(base));
@@ -808,13 +808,13 @@ namespace Address {
         base: Gpr, low: ℕ,
         l: low = (base.number() % 8),
         n: ¬(low = 4),
-        e: Address::displaced(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) = Some(rb),
+        e: Address::displaced(low, [], Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) = Some(rb),
         b: h.b = Form::upper(base.number()),
     ):
         (rb.rm = low) × (rb.modBits < 3) × Spells(d, h, how.dispUnit, DecodeM::modrmAddress32, rb.rest, parts(false, Some(base), None, DecodeM::byTwoBits(m, 6, Scale::x1, Scale::x2, Scale::x4, Scale::x8), disp))
     {
         let pair :=
-            displaced_sound(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp, rb, width32, e);
+            displaced_sound(low, [], Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp, rb, width32, e);
         let lt: low < 8 := by ground(l);
         let k := fields(d, h, m, how, disp, rb, hm, mod, pair.snd.fst, lt, pair.snd.snd.fst);
         let hb: Gpr::ofNumber(low + h.b) = base :=
@@ -870,7 +870,7 @@ namespace Address {
             },
             regs(Some(base), index) => {
                 let put :=
-                    λ (n: ℕ) => Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp);
+                    λ (n: ℕ) => Address::displaced(n, [], Nat::max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp);
                 let part :=
                     λ (c: Bool) => (if c { None } else { Address::rm16(base, Option::map(index, λ x => x.reg)).bind(put) }) == Some(rb);
                 Basics::by_cases(Option::any(λ i => bne(i.scale.shift(), 0), index), λ c => Feed::none_ne(Path::carry(part, c, e)), λ c => {
@@ -878,7 +878,7 @@ namespace Address {
                         Feed::of_bind(Address::rm16(base, Option::map(index, λ x => x.reg)), put, Path::carry(part, c, e));
                     let n := found.fst;
                     let pair :=
-                        displaced_sound(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp, rb, width16, found.snd.snd);
+                        displaced_sound(n, [], Nat::max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp, rb, width16, found.snd.snd);
                     let r := rm16_sound(disp, base, n, index, λ q => by ground(c, q), found.snd.fst);
                     let k := fields(d, h, m, how, disp, rb, hm, mod, pair.snd.fst, r.fst, pair.snd.snd.fst);
                     let A := parts(false, Some(base), [6, 7, 6, 7].get_opt(n), Scale::x1, disp);
@@ -986,7 +986,7 @@ namespace Address {
             regs(Some(base), None) => {
                 let low := base.number() % 8;
                 let part :=
-                    λ (c: Bool) => (if c { Address::withSib(how, Scale::x1, 4, disp, Some(base)) } else { Address::displaced(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }) == Some(rb);
+                    λ (c: Bool) => (if c { Address::withSib(how, Scale::x1, 4, disp, Some(base)) } else { Address::displaced(low, [], Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }) == Some(rb);
                 Basics::by_cases(beq(low, 4) || how.sib, λ c => noIndex(d, h, m, how, disp, rb, hm, mod, Some(base), Path::carry(part, c, e), b, x), λ c => {
                     let no := neither(beq(low, 4), how.sib, c);
                     let pair :=
@@ -1642,10 +1642,10 @@ namespace Address {
         e: run(DecodeM::displacement(false, bits), s, bs) = Some(((disp, s'), rest)),
         rm: ℕ, sib: List<Byte>,
     ):
-        Written(Address::displaced(rm, sib, max(how.least, Prefixes::flag(beq(low, k))), how.dispUnit, bits, disp), sib ++ bs, rest, how.least = m.field(6, 2), m.field(6, 2), rm)
+        Written(Address::displaced(rm, sib, Nat::max(how.least, Prefixes::flag(beq(low, k))), how.dispUnit, bits, disp), sib ++ bs, rest, how.least = m.field(6, 2), m.field(6, 2), rm)
     {
         let le := flag_le(m.field(6, 2), beq(low, k), nb);
-        by ground(ok.scale, DecodeM::dispScale, List::length, Bits::toNat, then = Written::weaken(sib ++ bs, _, sib ++ bs, rest, _, _, _, displaced_complete(s, bs, m, disp, s', rest, hm, r, sc, bits, max(how.least, Prefixes::flag(beq(low, k))), w, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, ok.form, DecodeM::dispScale, List::length, Bits::toNat), e, rm, sib), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, DecodeM::dispScale, List::length, Bits::toNat), λ q => (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, DecodeM::dispScale, List::length, Bits::toNat), Refl())))
+        by ground(ok.scale, DecodeM::dispScale, List::length, Bits::toNat, then = Written::weaken(sib ++ bs, _, sib ++ bs, rest, _, _, _, displaced_complete(s, bs, m, disp, s', rest, hm, r, sc, bits, Nat::max(how.least, Prefixes::flag(beq(low, k))), w, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, ok.form, DecodeM::dispScale, List::length, Bits::toNat), e, rm, sib), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, DecodeM::dispScale, List::length, Bits::toNat), λ q => (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, DecodeM::dispScale, List::length, Bits::toNat), Refl())))
     }
 
     theorem withSib_complete(
@@ -1684,64 +1684,64 @@ namespace Address {
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64), base: Gpr, index: Option<ℕ>, n: ℕ,
         kb: base.number() < 8,
         ki: Option::map(Address::indexOf(originOf(0, parts(false, Some(base), index, Scale::x1, disp))), Gpr::number).getD(0) < 8,
-        same: (how: Writing) → Address::address16(how, disp, originOf(0, parts(false, Some(base), index, Scale::x1, disp))) = Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n),
+        same: (how: Writing) → Address::address16(how, disp, originOf(0, parts(false, Some(base), index, Scale::x1, disp))) = Address::displaced(n, [], Nat::max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(n, [], Nat::max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n),
     ): Written16(s, bs, rest, m, n, parts(false, Some(base), index, Scale::x1, disp)) {
         (Refl(), (kb, (ki, λ how ok => Path::carry(λ (o: Option<RmBytes>) => Written(o, bs, rest, how.least = m.field(6, 2), m.field(6, 2), n), Path::back(same(how)), k(how, ok)))))
     }
 
     theorem based16_0(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(0, [], max(how.least, Prefixes::flag(beq(0, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 0),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(0, [], Nat::max(how.least, Prefixes::flag(beq(0, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 0),
     ): Written16(s, bs, rest, m, 0, parts(false, Some(Gpr::rbx), Some(6), Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbx, Some(6), 0, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_1(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(1, [], max(how.least, Prefixes::flag(beq(1, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 1),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(1, [], Nat::max(how.least, Prefixes::flag(beq(1, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 1),
     ): Written16(s, bs, rest, m, 1, parts(false, Some(Gpr::rbx), Some(7), Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbx, Some(7), 1, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_2(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(2, [], max(how.least, Prefixes::flag(beq(2, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 2),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(2, [], Nat::max(how.least, Prefixes::flag(beq(2, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 2),
     ): Written16(s, bs, rest, m, 2, parts(false, Some(Gpr::rbp), Some(6), Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbp, Some(6), 2, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_3(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(3, [], max(how.least, Prefixes::flag(beq(3, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 3),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(3, [], Nat::max(how.least, Prefixes::flag(beq(3, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 3),
     ): Written16(s, bs, rest, m, 3, parts(false, Some(Gpr::rbp), Some(7), Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbp, Some(7), 3, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_4(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(4, [], max(how.least, Prefixes::flag(beq(4, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 4),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(4, [], Nat::max(how.least, Prefixes::flag(beq(4, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 4),
     ): Written16(s, bs, rest, m, 4, parts(false, Some(Gpr::rsi), None, Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rsi, None, 4, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_5(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(5, [], max(how.least, Prefixes::flag(beq(5, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 5),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(5, [], Nat::max(how.least, Prefixes::flag(beq(5, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 5),
     ): Written16(s, bs, rest, m, 5, parts(false, Some(Gpr::rdi), None, Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rdi, None, 5, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_6(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(6, [], max(how.least, Prefixes::flag(beq(6, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 6),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(6, [], Nat::max(how.least, Prefixes::flag(beq(6, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 6),
     ): Written16(s, bs, rest, m, 6, parts(false, Some(Gpr::rbp), None, Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbp, None, 6, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
 
     theorem based16_7(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64),
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(7, [], max(how.least, Prefixes::flag(beq(7, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 7),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(7, [], Nat::max(how.least, Prefixes::flag(beq(7, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), 7),
     ): Written16(s, bs, rest, m, 7, parts(false, Some(Gpr::rbx), None, Scale::x1, disp)) {
         based16_case(s, bs, rest, m, disp, Gpr::rbx, None, 7, based16_lt(_, Refl()), based16_lt(_, Refl()), λ how => Refl(), k)
     }
@@ -1749,7 +1749,7 @@ namespace Address {
     theorem based16(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64), n: ℕ,
         h: n < 8,
-        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n),
+        k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(n, [], Nat::max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n),
     ):
         Written16(s, bs, rest, m, n, parts(false, [Gpr::rbx, Gpr::rbx, Gpr::rbp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::rbp, Gpr::rbx].get_opt(n), [6, 7, 6, 7].get_opt(n), Scale::x1, disp))
     {
@@ -1841,10 +1841,10 @@ namespace Address {
         low: (g.number() % 8) = rm,
         four: beq(rm, 4) = false, sib: how.sib = false,
     ):
-        Address::displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 5))), how.dispUnit, 32, disp) = Address::address32(long, how, disp, AddrOrigin::regs(Some(g), None))
+        Address::displaced(rm, [], Nat::max(how.least, Prefixes::flag(beq(rm, 5))), how.dispUnit, 32, disp) = Address::address32(long, how, disp, AddrOrigin::regs(Some(g), None))
     {
         let pick :=
-            λ (c: Bool, z: ℕ) => if c { Address::withSib(how, Scale::x1, 4, disp, Some(g)) } else { Address::displaced(z, [], max(how.least, Prefixes::flag(beq(z, 5))), how.dispUnit, 32, disp) };
+            λ (c: Bool, z: ℕ) => if c { Address::withSib(how, Scale::x1, 4, disp, Some(g)) } else { Address::displaced(z, [], Nat::max(how.least, Prefixes::flag(beq(z, 5))), how.dispUnit, 32, disp) };
         let c: (beq(rm, 4) || how.sib) = false := Path::then(Path::along(λ (a: Bool) => a || how.sib, four), sib);
         Path::then(Path::back(Path::along(λ (c: Bool) => pick(c, rm), c)), Path::back(Path::along(λ (z: ℕ) => pick(beq(z, 4) || how.sib, z), low)))
     }
@@ -1879,7 +1879,7 @@ namespace Address {
             λ nb => {
                 let read: run(DecodeM::displacement(false, 32), s, bs) = Some(((A.disp, s'), rest)) :=
                     Path::carry(λ (c: Bool) => run(DecodeM::displacement(c, 32), s, bs) = Some(((A.disp, s'), rest)), nb, pair.fst);
-                let same: Address::displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 5))), how.dispUnit, 32, A.disp) = bytes(A) :=
+                let same: Address::displaced(rm, [], Nat::max(how.least, Prefixes::flag(beq(rm, 5))), how.dispUnit, 32, A.disp) = bytes(A) :=
                     Path::then(noSib_complete_based(long, how, A.disp, Gpr::ofNumber(rm + s.head.b), rm, gpr_parts(rm, s.head.b, field_lt(m, 0), t.b).fst, Basics::beq_false_of_ne(rm, 4, n), sib), Path::back(Path::along(bytes, Path::then(pair.snd, Path::along(at, nb)))));
                 Path::carry(P, same, based_complete(s, bs, m, A.disp, s', rest, how, hm, r, sc, 32, rm, 5, width32, ok, nb, read, rm, []))
             },

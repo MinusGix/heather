@@ -22,9 +22,9 @@ namespace BitVec {
     fn allOnes(n: ℕ) → BitVec(n) { bv(2 ^ n - 1, n) }
 
     // The count is capped so that a large one costs nothing to evaluate.
-    fn shl({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_left(min(k, n)) }
+    fn shl({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_left(Nat::min(k, n)) }
 
-    fn shr({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_right(min(k, n)) }
+    fn shr({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_right(Nat::min(k, n)) }
 
     fn getLsbD({ n: ℕ }, x: BitVec(n), i: ℕ) → Bool { x.bit_at(i) }
 
@@ -32,7 +32,7 @@ namespace BitVec {
 
     fn signExtend({ n: ℕ }, m: ℕ, x: BitVec(n)) → BitVec(m) { x.sresize(m) }
 
-    fn sshiftRight({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.arithmetic_shift_right(min(k, n)) }
+    fn sshiftRight({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.arithmetic_shift_right(Nat::min(k, n)) }
 
     // `x +++ y` upstream: x above y.
     fn append({ n, m: ℕ }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) {

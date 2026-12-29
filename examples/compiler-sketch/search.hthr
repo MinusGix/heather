@@ -399,7 +399,7 @@ struct Words {
 }
 
 namespace Words {
-    fn shortest(w: Words) → ℕ { w.some.foldl(λ least word => min(least, word.len()), 100) }
+    fn shortest(w: Words) → ℕ { w.some.foldl(λ least word => Nat::min(least, word.len()), 100) }
 
     fn then(a, b: Words) → Words {
         if a.exact && b.exact && a.some.len() * b.some.len() <= 16 {

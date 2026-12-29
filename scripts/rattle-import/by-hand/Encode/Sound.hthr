@@ -41,7 +41,7 @@ theorem tidy_head_low(n: Nat, h: Lt(n, 8)): Pair::<Form::upper(n) == 0, (8 * Pre
 
 theorem tidy_head_mid(n: Nat, h: Lt(n, 16)): Pair::<Lt(Form::upper(n), 16), (16 * Prefixes::bit4(n)) == 0> { by ground(h, Form::upper, Prefixes::bit3, Prefixes::bit4) }
 
-theorem tidy_head_top(k, a, b, c: Nat, h: ble(k, max(a, max(b, c))) == false): Pair::<Lt(a, k), Pair::<Lt(b, k), Lt(c, k)>> { by ground(h, max) }
+theorem tidy_head_top(k, a, b, c: Nat, h: ble(k, Nat::max(a, Nat::max(b, c))) == false): Pair::<Lt(a, k), Pair::<Lt(b, k), Lt(c, k)>> { by ground(h, Nat::max) }
 
 theorem tidy_head_rex2(a, l, z, y: Bool, h: (l && z) == true): (a || (l && z) || y) == true { by ground(h) }
 
@@ -52,16 +52,16 @@ theorem tidy_head_either(t, c: Bool, h: (true && (t || c)) == false): t == false
 // With the encoding fixed, the fields that depend on it.
 theorem tidy_head_legacy(e: Encoding, map: Nat, w, c, m, n, other: Bool, p: MandatoryPrefix, R, B, I: Nat, k: e == Encoding::legacy): {
     let l = beq(e, Encoding::legacy);
-    let top = max(R, max(B, I));
+    let top = Nat::max(R, Nat::max(B, I));
     let rex2 = l && (ble(16, top) || c);
     Pair::<(if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) == MandatoryPrefix::np, Pair::<(beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) == false → Pair::<w == false, Pair::<Form::upper(R) == 0, Pair::<(8 * Prefixes::bit3(I)) == 0, Form::upper(B) == 0>>>, rex2 == false → Pair::<Lt(Form::upper(R), 16), Pair::<Lt(Form::upper(B), 16), (16 * Prefixes::bit4(I)) == 0>>>> } {
     J(|x: Encoding, _: Encoding::legacy == x| {
         let l = beq(x, Encoding::legacy);
-        let top = max(R, max(B, I));
+        let top = Nat::max(R, Nat::max(B, I));
         let rex2 = l && (ble(16, top) || c);
         Pair::<(if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) == MandatoryPrefix::np, Pair::<(beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) == false → Pair::<w == false, Pair::<Form::upper(R) == 0, Pair::<(8 * Prefixes::bit3(I)) == 0, Form::upper(B) == 0>>>, rex2 == false → Pair::<Lt(Form::upper(R), 16), Pair::<Lt(Form::upper(B), 16), (16 * Prefixes::bit4(I)) == 0>>>> },
         (Refl(), (|h| {
-            let q = tidy_head_plain(_, _, w, ble(8, max(R, max(B, I))), m, n, h);
+            let q = tidy_head_plain(_, _, w, ble(8, Nat::max(R, Nat::max(B, I))), m, n, h);
             let t = tidy_head_top(8, R, B, I, q.snd);
             (q.fst, ((tidy_head_low(R, t.fst)).fst, ((tidy_head_low(I, t.snd.snd)).snd, (tidy_head_low(B, t.snd.fst)).fst)))
         }, |h| {

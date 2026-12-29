@@ -48,7 +48,7 @@ namespace ByteTotals {
         List::foldl(List::range(64 / 8), λ (total: Int, i: ℕ) => total + OfNat(f(i)), OfNat(0))
     }
 
-    fn apart(x, y: Bits(64), i: ℕ) → ℕ { max(part(x, i), part(y, i)) - min(part(x, i), part(y, i)) }
+    fn apart(x, y: Bits(64), i: ℕ) → ℕ { Nat::max(part(x, i), part(y, i)) - Nat::min(part(x, i), part(y, i)) }
 
     theorem distance_steps(x, y: Bits(64)):
         Packed::byteDistance(64, x, y) = BitVec::bv_int(64, first_eight(apart(x, y)))
@@ -62,7 +62,7 @@ namespace ByteTotals {
         Eq::trans(cong_fn(λ v => v.to_nat(), lane), by omega)
     }
 
-    theorem away(a, b: ℕ, e: b = 0): max(a, b) - min(a, b) = a {
+    theorem away(a, b: ℕ, e: b = 0): Nat::max(a, b) - Nat::min(a, b) = a {
         rw(e);
         match a {
             0 => Refl(),

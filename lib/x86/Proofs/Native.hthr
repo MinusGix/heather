@@ -54,9 +54,9 @@ namespace Native {
 
     theorem div_le_self(n, k: ℕ): n / k <= n { div_le(n, k) }
 
-    theorem min_eq_left({ a, b: ℕ }, h: a <= b): min(a, b) = a { min_eq_l(a, b, h) }
+    theorem min_eq_left({ a, b: ℕ }, h: a <= b): Nat::min(a, b) = a { min_eq_l(a, b, h) }
 
-    theorem min_eq_right({ a, b: ℕ }, h: b <= a): min(a, b) = b { min_eq_r(a, b, h) }
+    theorem min_eq_right({ a, b: ℕ }, h: b <= a): Nat::min(a, b) = b { min_eq_r(a, b, h) }
 
     theorem mod_eq_of_lt({ a, b: ℕ }, h: a < b): a % b = a { mod_of_lt(a, b, h) }
 
@@ -111,10 +111,10 @@ namespace Native {
     // The shift of `x86::Std::BitVec` stops at the width, where nothing is left.
     theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).to_nat() = x.to_nat() / 2 ^ k {
         match std::num::nat::le_total(k, n) {
-            Inl(h) => by ground(shift_number(x, min(k, n)), min_eq_left(h)),
+            Inl(h) => by ground(shift_number(x, Nat::min(k, n)), min_eq_left(h)),
             Inr(h) => {
                 let small: x.to_nat() < 2 ^ k := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
-                by ground(shift_number(x, min(k, n)), min_eq_right(h), div_eq_of_lt(small), div_eq_of_lt(toNat_lt(x)))
+                by ground(shift_number(x, Nat::min(k, n)), min_eq_right(h), div_eq_of_lt(small), div_eq_of_lt(toNat_lt(x)))
             },
         }
     }

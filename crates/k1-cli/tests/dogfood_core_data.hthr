@@ -64,3 +64,9 @@ test theorem bitset_ops:
 {
     ⟨Refl(), ⟨Refl(), Refl()⟩⟩
 }
+
+theorem nat_max_min_dot_and_class(a, b: ℕ):
+    Nat::max(a, b) = a.max(b) ∧ Max::of(a, b) = a.max(b) ∧ Nat::min(a, b) = a.min(b) ∧ Min::of(a, b) = a.min(b)
+{
+    ⟨Refl(), ⟨Refl(), ⟨Refl(), Refl()⟩⟩⟩
+}

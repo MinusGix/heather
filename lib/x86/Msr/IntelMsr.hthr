@@ -216,7 +216,7 @@ namespace IntelMsr {
     fn counters(c: CpuModel) → MsrTable {
         let fixed := c.counterLeaf().edx.field(0, 5);
         {
-            let fixedFields := List::flatMap(λ i => [4 * i, (4 * i) + 1, (4 * i) + 3], List::range(min(fixed, 4)));
+            let fixedFields := List::flatMap(λ i => [4 * i, (4 * i) + 1, (4 * i) + 3], List::range(Nat::min(fixed, 4)));
             {
                 let freezes := blt(3, c.counterVersion());
                 {

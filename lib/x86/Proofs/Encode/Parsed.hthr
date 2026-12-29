@@ -34,7 +34,7 @@ namespace Parsed {
 
     fn headLength(h: Head) → ℕ {
         match h.encoding {
-            legacy => prefixCount(h) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) }) + 1,
+            legacy => prefixCount(h) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + Nat::min(h.map, 2) }) + 1,
             vex =>
                 Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + (if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { 3 } else { 4 }),
             evex => Prefixes::flag(h.prefix3E || h.seg.isSome()) + Prefixes::flag(h.prefix67) + 5,
@@ -67,7 +67,7 @@ namespace Parsed {
     }
 
     theorem length_map(m: ℕ):
-        [[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(m, [bv(0x0F, 8), bv(0x3A, 8)]).length() = min(m, 2)
+        [[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(m, [bv(0x0F, 8), bv(0x3A, 8)]).length() = Nat::min(m, 2)
     {
         match m {
             m + 3 => by ground(List::length),
@@ -82,7 +82,7 @@ namespace Parsed {
     }
 
     theorem length_legacy(h: Head):
-        (Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h)).length() = (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) }))
+        (Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h)).length() = (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + Nat::min(h.map, 2) }))
     {
         let rep := flag_rep(h.rep);
         Basics::by_cases(h.rex2, λ e => by ground(e, Feed::length_append, length_byteIf, Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length), λ e => by ground(e, Feed::length_append, length_byteIf, length_map(h.map), Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length))
@@ -296,7 +296,7 @@ namespace Prefixed {
         p: Prefixed(d, h),
         k: ℕ, c: Byte, m: Option<Byte>, n: ℕ,
         low: k < 4,
-        len: min(k, 2) + Prefixes::flag(m.isSome()) < n,
+        len: Nat::min(k, 2) + Prefixes::flag(m.isSome()) < n,
         e: (h with { map = k, opcode = c, modrm = m }, bs) = (h', rest),
     ): Ends(d, h, h', n, bs, rest) {
         Parsed::ends(h, _, _, Parsed::shaped(h) with { map = k, opcode = c, modrm = m }, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.shape, e, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length), (Parsed(
@@ -725,7 +725,7 @@ namespace Parsed {
         d: Dialect, h, h': Head, rest: List<Byte>,
         p: Prefixed(d, h),
         k: ℕ, c: Byte, n: ℕ, bs: List<Byte>,
-        lt: (k < 4) × (min(k, 2) < n),
+        lt: (k < 4) × (Nat::min(k, 2) < n),
         e: Parser::pure(h with { map = k, opcode = c }).feed(bs) = Some((h', rest)),
     ): Ends(d, h, h', n, bs, rest) {
         Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Option::some_inj(e))

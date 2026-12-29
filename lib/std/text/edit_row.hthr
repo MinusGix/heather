@@ -68,7 +68,7 @@ namespace EditRow {
         cong_fn(λ o => Option::unwrap_or(o, 0).to_nat(), nth_put_at_other(r.items, j, v, _, k, other))
     }
 
-    theorem smaller_is(a, b: u32): smaller(a, b).to_nat() = min(a.to_nat(), b.to_nat()) {
+    theorem smaller_is(a, b: u32): smaller(a, b).to_nat() = Nat::min(a.to_nat(), b.to_nat()) {
         if h: a < b { by omega } else { by omega }
     }
 
@@ -84,7 +84,7 @@ namespace EditRow {
         u: above.to_nat() < 0xffffffff, l: left.to_nat() < 0xffffffff, c: corner.to_nat() < 0xffffffff,
         one: price.to_nat() <= 1,
     ):
-        smaller(smaller(above, left) + 1, corner + price).to_nat() = min(min(above.to_nat(), left.to_nat()) + 1, corner.to_nat() + price.to_nat())
+        smaller(smaller(above, left) + 1, corner + price).to_nat() = Nat::min(Nat::min(above.to_nat(), left.to_nat()) + 1, corner.to_nat() + price.to_nat())
     {
         let first := smaller_is(above, left);
         let second := smaller_is(smaller(above, left) + 1, corner + price);

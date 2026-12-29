@@ -356,7 +356,7 @@ fn the_orders_change_no_comparison() {
 fn the_orders_change_nothing_on_words() {
     for (ok, text) in check("orders", &["", "import std::finite::orders;\n"].map(|orders| format!("import std::word;\nimport std::num;\nimport std::num::facts;\n{orders}
         fn smaller(a, b: u32) → u32 {{ if a < b {{ a }} else {{ b }} }}
-        theorem smaller_is(a, b: u32): (smaller(a, b)).to_nat() = min(a.to_nat(), b.to_nat()) {{ if h: a < b {{ by omega }} else {{ by omega }} }}
+        theorem smaller_is(a, b: u32): (smaller(a, b)).to_nat() = Nat::min(a.to_nat(), b.to_nat()) {{ if h: a < b {{ by omega }} else {{ by omega }} }}
         fn down(n: u64) → u64 decreases n.to_nat() {{ if n < 2 {{ n }} else {{ down(n - 1) }} }}"))) { assert!(ok, "{text}"); }
 }
 

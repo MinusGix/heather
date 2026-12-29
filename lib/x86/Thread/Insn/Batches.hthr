@@ -206,7 +206,7 @@ namespace Strings {
     theorem abandoned(
         { cx: Running }, { see: Seen }, { r: Regs }, s: StringInstr, plan: StringBatch, found: ℕ,
     ): Sees(cx, see, r, λ k => k <= found - 1, s.abandoned(plan, found)) {
-        have by_test: (b: Bool) → Sees(cx, see, r, λ k => k <= found - 1, if b { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / s.size.bytes())) }) := λ b => match b {
+        have by_test: (b: Bool) → Sees(cx, see, r, λ k => k <= found - 1, if b { Sem::pure(0) } else { Sem::anyUpTo(Nat::min(found - 1, Address::lineBytes / s.size.bytes())) }) := λ b => match b {
             true => (zero_at_most(_), Refl()),
             false =>
                 Sees::lift(_, Prog::looks_anyUpTo(done := λ k => k <= found - 1, _, λ k le => le_trans(le, min_le_l(found - 1, _)))),

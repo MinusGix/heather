@@ -188,8 +188,8 @@ target/release/heather check examples/first-steps/sums.hthr
     has `h: o = None` in the `else`.
   - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
     `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
-    `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
-    `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+    `theorem le_max(a, b: ℕ): a <= Nat::max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
+    `Nat::max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
   - What an arm knows holds for every type in it: if two types don't fit, both take these steps and are
     compared again. So a fact that comes later fits as well. With `fn place(s, b: ℕ) → ℕ { if b = s { 0 } else { b + 1 } }`,
     `h(first): a < place(s, b)` proves the goal `a < b + 1` in the `else` of `if first: b = s { … }`, and the other way round.
@@ -431,7 +431,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
   after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
   What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
-  is found, also `i <= max(from, n)` for a loop that starts at any `from`. For the length of a list that you write to, use `Buffer(A, n)`.
+  is found, also `i <= from.max(n)` for a loop that starts at any `from`. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

@@ -25,7 +25,7 @@ namespace Extent {
     fn skip(n: ℕ) → DecodeM(Unit) { DecodeM::parse(Parser::bytes(n).bind(λ _ => Parser::ret(()))) }
 
     // A constant has at most four bytes.
-    fn skipConstant(size: Size16Up) → DecodeM(Unit) { skip(min(4, size.bits() / 8)) }
+    fn skipConstant(size: Size16Up) → DecodeM(Unit) { skip(Nat::min(4, size.bits() / 8)) }
 
     // F6 and F7 are TEST, B8 to BF load a full-width constant, A0 to A3 take an address, E8 and E9
     // an offset, and 9A and EA a far pointer.

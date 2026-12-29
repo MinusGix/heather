@@ -12,7 +12,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn depth(t: Tree<K, V, M>) → ℕ {
         match t {
             leaf => 0,
-            node(_, _, _, _, _, _) with (left, right) => Succ(max(left, right)),
+            node(_, _, _, _, _, _) with (left, right) => Succ(Nat::max(left, right)),
         }
     }
 
@@ -41,11 +41,11 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
                 let ⟨⟨total, _⟩, near, hl, hr⟩ := h;
                 have whole: node(n, s, l, k, v, r).weight() = l.weight() + r.weight() := by ground(weight, size, total);
                 if deeper: l.depth() <= r.depth() {
-                    have level: node(n, s, l, k, v, r).depth() = Succ(r.depth()) := by ground(depth, max, deeper);
+                    have level: node(n, s, l, k, v, r).depth() = Succ(r.depth()) := by ground(depth, Nat::max, deeper);
                     rw(level, whole, add_comm(l.weight(), r.weight()));
                     one_deeper(right(hr), near.right)
                 } else {
-                    have level: node(n, s, l, k, v, r).depth() = Succ(l.depth()) := by ground(depth, max, deeper);
+                    have level: node(n, s, l, k, v, r).depth() = Succ(l.depth()) := by ground(depth, Nat::max, deeper);
                     rw(level, whole);
                     one_deeper(left(hl), near.left)
                 }

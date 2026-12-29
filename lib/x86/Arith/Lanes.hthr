@@ -37,7 +37,7 @@ namespace Lanes {
     fn reverseLanes({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => x.lane(w, (n / w) - 1 - i)) }
 
     // The width of the blocks that most shuffles stay inside.
-    fn blockBits(n: ℕ) → ℕ { min(n, 128) }
+    fn blockBits(n: ℕ) → ℕ { Nat::min(n, 128) }
 
     fn clamp(low, high, v: Int) → Int { if blt(v, low) { low } else if blt(high, v) { high } else { v } }
 

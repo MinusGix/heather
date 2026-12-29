@@ -248,7 +248,7 @@ namespace Native::Optimize {
     }
 
     fn late_branch(outs: Ways, c: ℕ, yes, no: Late(outs)) → Late(outs) {
-        Late::mk(Wants::merge(Wants::at(0, [c]))(Wants::merge(Wants::all_in(1, yes.wants))(Wants::all_in(2, no.wants))), yes.firm || no.firm, max(yes.far, no.far), yes.moves || no.moves, λ s ts => settle(outs, [c], s, ts, λ s ts => branch_at(outs, ts, number_in(s.to, c), start_arm(outs, yes, s, ts), start_arm(outs, no, s, ts))))
+        Late::mk(Wants::merge(Wants::at(0, [c]))(Wants::merge(Wants::all_in(1, yes.wants))(Wants::all_in(2, no.wants))), yes.firm || no.firm, Nat::max(yes.far, no.far), yes.moves || no.moves, λ s ts => settle(outs, [c], s, ts, λ s ts => branch_at(outs, ts, number_in(s.to, c), start_arm(outs, yes, s, ts), start_arm(outs, no, s, ts))))
     }
 
     theorem start_arm_is(
@@ -372,7 +372,7 @@ namespace Native::Optimize {
             Some(p) =>
                 Late::mk(Wants::merge(Wants::at(p.fst, p.snd.live))(after), b.firm, b.far, true, λ s ts => b.make(s.later(waiting_block(us.size, vs, s.to, p.snd)), ts)),
             None =>
-                Late::mk(Wants::merge(Wants::side(0, a.wants))(one_of(a.firm, Wants::all_in(0, after), Wants::side(1, after))), a.firm || b.firm, max(less_far(a.far), b.far), a.moves || b.moves, λ s ts => Code::block(outs, ts, vs, a.make(s, ts), b.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts)))),
+                Late::mk(Wants::merge(Wants::side(0, a.wants))(one_of(a.firm, Wants::all_in(0, after), Wants::side(1, after))), a.firm || b.firm, Nat::max(less_far(a.far), b.far), a.moves || b.moves, λ s ts => Code::block(outs, ts, vs, a.make(s, ts), b.make(State::come_in(vs)(ts.size, s), Table::push_all(vs)(ts)))),
         }
     }
 

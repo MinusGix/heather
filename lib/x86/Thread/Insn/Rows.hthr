@@ -185,7 +185,7 @@ theorem count_since(d0, g, d, k: ℕ, h: d0 + g = d): g + k <= d + k { by omega 
 
 namespace Strings {
     fn tested(sz: Size, distance: Bits(64), below, rest: ℕ) → Bool {
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * sz.bytes()));
+        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
         (distance + bytes(below)).ult(bytes(below) + bytes(rest))
     }
 
@@ -208,8 +208,8 @@ namespace Strings {
             cong_fn(λ (x: ℕ) => count(start) - x, below).trans(rest_is(g + k, r, count(start), Eq::trans(add_assoc(g, k, r), first)));
         have test: tested(sz, la - dst, g + k, r) :=
             Eq::trans(Eq::trans(cong_fn(λ (x: ℕ) => tested(sz, la - dst, x, r), below), cong_fn(λ (x: ℕ) => tested(sz, la - dst, count(start) - (count(q) - k), x), rest.symm)), h);
-        let x := min(128, (g + k) * b);
-        let y := min(128, r * b);
+        let x := Nat::min(128, (g + k) * b);
+        let y := Nat::min(128, r * b);
         have hx: x <= (d + k) * b :=
             le_trans(min_le_r(128, (g + k) * b), mul_le_mono_r(b, g + k, d + k, count_since(d0, g, d, k, since)));
         window_index(base, la, dst, x, y, (d + k) * b, r * b, c * b, at, hx, min_le_r(128, r * b), Eq::trans(add_mul_distr(d + k, r, b), cong_fn(λ (x: ℕ) => x * b, count_whole(d, k, r, c, whole))), in_window(la, dst, x, y, min_le_l(128, (g + k) * b), min_le_l(128, r * b), test))

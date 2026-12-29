@@ -102,7 +102,7 @@ namespace Extended {
         X87Value::number(FloatValue::finite(x.msb(), List::foldr(digits(x), λ d v => d + (10 * v), 0) * one), false)
     }
 
-    fn distance(a, b: ℕ) → ℕ { max(a, b) - min(a, b) }
+    fn distance(a, b: ℕ) → ℕ { Nat::max(a, b) - Nat::min(a, b) }
 
     fn signals(x: Bits(80)) → List<FloatException> { Ieee::raisedIf(! x.bit(quietBit), FloatException::invalid) }
 
@@ -216,7 +216,7 @@ namespace Extended {
     fn scale(x, y: FloatValue) → ExactResult {
         match y {
             finite(down, k) => {
-                let factor := 2 ^ min(k / one, 2 ^ 17);
+                let factor := 2 ^ Nat::min(k / one, 2 ^ 17);
                 if down { Ieee::scale(1, factor, Ieee::exactly(x)) } else { Ieee::scale(factor, 1, Ieee::exactly(x)) }
             },
             infinity(true) => Ieee::div(format, x, FloatValue::infinity(false)),

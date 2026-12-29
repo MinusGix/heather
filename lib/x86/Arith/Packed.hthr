@@ -111,7 +111,7 @@ namespace Packed {
 
     // The sum of the absolute differences of unsigned bytes.
     fn byteDistance({ n: ℕ }, w: ℕ, a, b: Bits(n)) → Bits(w) {
-        Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(x.to_nat(), y.to_nat()) - min(x.to_nat(), y.to_nat())), a, b))
+        Bits::ofInt(w, sumLanes(8, λ x y => OfNat(Nat::max(x.to_nat(), y.to_nat()) - Nat::min(x.to_nat(), y.to_nat())), a, b))
     }
 }
 

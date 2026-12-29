@@ -298,18 +298,18 @@ namespace Native {
     theorem shift_same({ n: ℕ }, k: Shift, a: Bits(n), c: ℕ, h: c < n):
         ShiftOp::apply(a, c, shift_op(k)) = shifted(k, a, c)
     {
-        have few: min(c, n) = c := min_eq_l(c, n, by omega);
+        have few: Nat::min(c, n) = c := min_eq_l(c, n, by omega);
         match k {
             left => {
-                have eq: a.shift_left(min(c, n)) = a.shift_left(c) := by rw(few);
+                have eq: a.shift_left(Nat::min(c, n)) = a.shift_left(c) := by rw(few);
                 eq
             },
             right => {
-                have eq: a.shift_right(min(c, n)) = a.shift_right(c) := by rw(few);
+                have eq: a.shift_right(Nat::min(c, n)) = a.shift_right(c) := by rw(few);
                 eq
             },
             signed_right => {
-                have eq: a.arithmetic_shift_right(min(c, n)) = a.arithmetic_shift_right(c) := by rw(few);
+                have eq: a.arithmetic_shift_right(Nat::min(c, n)) = a.arithmetic_shift_right(c) := by rw(few);
                 eq
             },
             rotate_right => rotated(a, c, h),

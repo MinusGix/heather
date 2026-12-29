@@ -138,7 +138,7 @@ namespace FloatLane {
         match z {
             finite(s, v) => {
                 let power :=
-                    2 ^ min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), 2 ^ t.exponent + t.fraction);
+                    2 ^ Nat::min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), 2 ^ t.exponent + t.fraction);
                 if s { Ieee::scale(1, power, Ieee::exactly(a)) } else { Ieee::scale(power, 1, Ieee::exactly(a)) }
             },
             infinity(false) => Ieee::mul(t, a, FloatValue::infinity(false)),

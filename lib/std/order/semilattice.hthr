@@ -176,14 +176,14 @@ instance<K: PartialOrder + Min> MeetSemilattice<K> {
 }
 
 instance Max<ℕ> {
-    max := max,
+    max := Nat::max,
     le_max_left := le_max_l,
     le_max_right := le_max_r,
     max_le := λ x y z h g => max_le(x, y, z, h, g),
 }
 
 instance Min<ℕ> {
-    min := min,
+    min := Nat::min,
     min_le_left := min_le_l,
     min_le_right := min_le_r,
     le_min := λ x y z h g => le_min(x, y, z, h, g),
