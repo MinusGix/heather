@@ -948,10 +948,10 @@ impl<'a> Elab<'a, '_> {
             self.now(*old, new);
         }
         let now = Ending { slots, ..end.end.clone() };
-        let x = match &end.rest {
-            Some(rest) => self.value_to(i, rest, goal, &now, d),
-            None => self.ending(i, goal, &now, d),
-        };
+        let x = self.with_arm_goal(goal, |el| match &end.rest {
+            Some(rest) => el.value_to(i, rest, goal, &now, d),
+            None => el.ending(i, goal, &now, d),
+        });
         self.put_back(before);
         self.lets.truncate(lets);
         x

@@ -236,6 +236,18 @@ impl<'a> Elab<'a, '_> {
         for (t, slots) in self.targets.iter_mut().zip(slots) { t.end.slots = slots }
     }
 
+    /// An arm returning directly from the function has the result type
+    /// specialized by the match. Use it for early exits as well as the tail.
+    /// Inside a loop or a join the arm instead produces a wrapper around
+    /// the function result, so it cannot replace the return target.
+    pub(super) fn with_arm_goal<T>(&mut self, goal: E, body: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(t) = self.targets.first_mut().filter(|t| t.result.is_none() && t.around.is_empty()) else { return body(self) };
+        let old = std::mem::replace(&mut t.goal, (goal, self.ctx.len()));
+        let result = body(self);
+        self.targets[0].goal = old;
+        result
+    }
+
     fn at(&mut self, (x, depth): Known) -> Result<E> { self.a.shift(x, (self.ctx.len() - depth) as u32) }
 
     // # Leaving

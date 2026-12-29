@@ -100,6 +100,42 @@ theorem stop_yes(x: Nat): stop(x, true) = x { Refl() }
 
 theorem stop_no(x: Nat): stop(x, false) = x + 1 { Refl() }
 
+// A match refines the result type for both an explicit return and the
+// implicit None of an early exit through ?. Each arm has its own index.
+inductive Phase {
+    Reading(n: Nat),
+    Stopped,
+}
+
+struct Edge(q: Phase) {
+    source: Phase,
+    same: source = q,
+}
+
+fn advance(q: Phase, ready: Option<Bool>) → Option<Edge(q)> {
+    match q {
+        Reading(n) => {
+            if n == 0 {
+                return Some(Edge::mk(Reading(n), Refl()));
+            }
+            None
+        },
+        Stopped => {
+            let yes := ready?;
+            if yes {
+                return Some(Edge::mk(Stopped, Refl()));
+            }
+            None
+        },
+    }
+}
+
+theorem read_first: advance(Reading(0), None) = Some(Edge::mk(Reading(0), Refl())) { Refl() }
+
+theorem stop_ready: advance(Stopped, Some(true)) = Some(Edge::mk(Stopped, Refl())) { Refl() }
+
+theorem stop_none: advance(Stopped, None) = None { Refl() }
+
 // # Loops
 
 fn find(xs: List<u8>, c: u8) → Option<Nat> {
