@@ -18,11 +18,13 @@ Simple assignment uses the opposite order from logical assignment. `PropertyOps:
 
 The importer links GetValue and PutValue to the ordinary store. `PropertyOps::one_key` proves a single conversion per logical assignment for any object base. `computed_key` begins with the operand reads. A test deliberately saves a different key after a correct read and checks that the proof rejects this well-typed mistake.
 
+The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. The two Rust kernels replayed the 220 matching equations. Two checked examples show how the same changing key selects different setters for `=` and `??=`.
+
 ## Remaining
 The caller supplies conversion of non-key values, private methods, environment operations and allocation. There is no JavaScript parser, coercive equality or model of divergence. A source parser still has to account for the prose it leaves unresolved.
 
 ## Resume
-Compare `base()[key()] ??= rhs()` with simple assignment. Try a conversion that would give a different key after the right side runs. Use `--plan ToPropertyKey` to explore concrete conversions. For automatic import, give the tests and calls in `Step` their own types and carry the source span with each one.
+Follow a binding that disappears during the right operand through Object Environment Record methods. See Test262's `assignment-operator-calls-putvalue-lref--rval-.js`. Use `--plan ToPropertyKey` to explore concrete conversions. For automatic import, give the tests and calls in `Step` their own types and carry the source span with each one.
 
 ## Handoff
 [The design and feature list](../docs/library/javascript-design.md) include the pins and checks. Run `scripts/ecma-import/translate.py --show '??'` and check `examples/javascript/observations.hthr`. The optional Node comparison checks 2,432 equations. Test262 adds 172 value-level checks of `Object.is` across both modes. Node runs the harness. Both Rust kernels and the checker in Lean accepted the model and these equations.

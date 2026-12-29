@@ -6,6 +6,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from assignment_probes import Case, cases, classify, observation
+from assignment_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, plan, scan, signature
 from object_tree import object_steps
@@ -511,6 +513,51 @@ class Dependencies(unittest.TestCase):
         args[1]["Param"]["kind"] = {"Optional": {}}
         with self.assertRaisesRegex(ValueError, "parameter kind"):
             signature(head)
+
+
+class AssignmentTests(unittest.TestCase):
+    def test_cases_and_error_observations(self):
+        all_cases = list(cases())
+        self.assertEqual(len(set(all_cases)), 220)
+        self.assertIn(Case("??=", "ChangeKey", None, True), all_cases)
+        self.assertIn(Case("??=", "ChangeKey", False, True), all_cases)
+        failure = [["throw", "error"], ["base", "index"], ["TypeError"], None, None, None]
+        self.assertIn("Err(Object(10)), [Base, Index], [TypeError]", observation(failure))
+        for index, bad in [(0, ["ok", "error"]), (1, ["convert:number"]), (2, ["BadType"]),
+                           (3, ["accessor", True, 3, True, True]), (4, ["data", 0, 1, True, False])]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                observation(failure[:index] + [bad] + failure[index + 1:])
+
+    def test_test262_modes_and_pins(self):
+        self.assertEqual(modes("flags: [onlyStrict]"), [True])
+        self.assertEqual(modes("flags: [noStrict]"), [False])
+        self.assertEqual(modes("flags: [generated]"), [False, True])
+        with self.assertRaisesRegex(ValueError, "flags"):
+            modes("flags: [module]")
+        with self.assertRaisesRegex(ValueError, "negative"):
+            test_source("negative:\n  phase: runtime\n  type: SyntaxError", False)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            root = Path(tmp)
+            (root / "harness").mkdir()
+            for name in ["sta.js", "assert.js"]:
+                (root / "harness" / name).write_text("throw 0;")
+            with self.assertRaisesRegex(ValueError, "unmodified"):
+                inputs(root, LOGICAL)
+
+    def test_replay_the_matching_subset_without_accepting_a_second_conversion(self):
+        case = Case("??=", "ChangeKey", None, False)
+        events = ["base", "index", "convert:string", ["get", "child"], "right"]
+
+        def row(writes):
+            return case, observation([["ok", "replacement"], events + writes, [],
+                                      ["accessor", 2, 3, False, True], None, ["accessor", None, 4, False, True]])
+
+        saved = row([["set", 3, "child", "replacement"]])
+        repeated = row(["convert:string", ["set", 4, "child", "replacement"]])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify([repeated, saved], Path(tmp)), {repeated})
+            with self.assertRaises(ValueError):
+                classify([(case, "unboundName")], Path(tmp))
 
 
 class Check(unittest.TestCase):

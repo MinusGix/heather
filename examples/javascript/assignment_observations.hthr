@@ -1,0 +1,249 @@
+// Executable counterpart of scripts/ecma-import/assignment-cases.js.
+// Ids 0 and 1 are the parent and child. 2, 3 and 4 name the getter,
+// the original setter and the replacement setter. The key object is 5.
+import self::simple_laws;
+
+namespace AssignmentProbe {
+    inductive Operator {
+        Simple,
+        Logical(op: ShortCircuit),
+    }
+
+    inductive Fixture {
+        ChangeKey,
+        ConstantKey,
+        SymbolName,
+        OwnData,
+        Missing,
+        Frozen,
+        Closed,
+        NoSetter,
+        NoGetter,
+        ParentData,
+        ParentAccessor,
+        ReplaceSetter,
+        FreezeDuringRight,
+        ChangeParent,
+        FailBase,
+        FailName,
+        FailConversion,
+        FailGetter,
+        FailRight,
+        FailSetter,
+        NullBase,
+        NullThrowKey,
+        NullThrowRight,
+    }
+
+    inductive Event {
+        Base,
+        Index,
+        Convert,
+        Getter(receiver: Value),
+        Right,
+        Setter(id: ℕ, receiver, argument: Value),
+    }
+
+    struct State {
+        events: List<Event>,
+        changed: Bool,
+        allocations: List<Allocation>,
+    }
+
+    fn Heap → Sort { ObjectHeap<State> }
+
+    fn p → PropertyKey { StringKey(Restricted::mk([], by omega)) }
+
+    fn q → PropertyKey { SymbolKey(2) }
+
+    fn primary(test: Fixture) → PropertyKey {
+        match test {
+            SymbolName => SymbolKey(0),
+            _ => p,
+        }
+    }
+
+    fn initial(test: Fixture, old: Value) → Heap {
+        let heap := ObjectHeap::empty(State::mk([], false, []));
+        let field := AccessorProperty(Some(2), Some(3), false, true);
+        let data := DataProperty(old, true, false, true);
+        let parent := heap with { prototypes = Prototypes::single(1, 0) };
+        match test {
+            ChangeKey => heap.install(1, p, field).install(1, q, AccessorProperty(None, Some(4), false, true)),
+            OwnData => heap.install(1, p, data),
+            Missing => heap,
+            Frozen => heap.install(1, p, DataProperty(old, false, false, false)),
+            Closed => heap with { extensible = λ i => ! (i == 1) },
+            NoSetter => heap.install(1, p, AccessorProperty(Some(2), None, false, true)),
+            NoGetter => heap.install(1, p, AccessorProperty(None, Some(3), false, true)),
+            ParentData => parent.install(0, p, data),
+            ParentAccessor => parent.install(0, p, field),
+            FreezeDuringRight => heap.install(1, p, data),
+            ChangeParent => parent.install(0, p, field),
+            _ => heap.install(1, primary(test), field),
+        }
+    }
+
+    fn mark(heap: Heap, e: Event) → Heap {
+        let extra := heap.extra;
+        heap with { extra = extra with { events = extra.events ++ [e] } }
+    }
+
+    fn allocate(what: Allocation, heap: Heap) → ℕ × Heap {
+        let extra := heap.extra;
+        let id := 10 + extra.allocations.len();
+        (id, heap with { extra = extra with { allocations = [what, ..extra.allocations] } })
+    }
+
+    fn base(test: Fixture) → Operand<Heap> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, Base);
+            match test {
+                FailBase => (Err(Null), t),
+                NullBase => (Ok(Direct(Null)), t),
+                NullThrowKey => (Ok(Direct(Null)), t),
+                NullThrowRight => (Ok(Direct(Null)), t),
+                _ => (Ok(Direct(Object(1))), t),
+            }
+        }
+    }
+
+    fn index(test: Fixture) → Operand<Heap> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, Index);
+            match test {
+                FailName => (Err(Null), t),
+                ChangeKey => (Ok(Direct(Object(5))), t),
+                NullBase => (Ok(Direct(Object(5))), t),
+                NullThrowKey => (Ok(Direct(Object(5))), t),
+                NullThrowRight => (Ok(Direct(Object(5))), t),
+                FailConversion => (Ok(Direct(Object(5))), t),
+                FailRight => (Ok(Direct(Object(5))), t),
+                FailGetter => (Ok(Direct(Object(5))), t),
+                _ => (Ok(Direct(primary(test).value())), t),
+            }
+        }
+    }
+
+    // Only object 5 reaches this callback. Its conversion can change
+    // from the empty string to Symbol 2 when the right side changes the shared state.
+    fn convert(test: Fixture) → Eval<Heap, PropertyKey> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, Convert);
+            match test {
+                FailConversion => (Err(Null), t),
+                NullThrowKey => (Err(Null), t),
+                ChangeKey => (Ok(if heap.extra.changed { q } else { p }), t),
+                _ => (Ok(p), t),
+            }
+        }
+    }
+
+    fn call(test: Fixture, old: Value, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ heap => match id {
+            2 => {
+                let t := mark(heap, Getter(receiver));
+                match test {
+                    FailGetter => (Err(Null), t),
+                    _ => (Ok(old), t),
+                }
+            },
+            _ => {
+                let v := match args {
+                    [] => Undefined,
+                    [first, .._] => first,
+                };
+                let t := mark(heap, Setter(id, receiver, v));
+                match test {
+                    FailSetter => (Err(Null), t),
+                    _ => (Ok(Boolean(false)), t),
+                }
+            },
+        }
+    }
+
+    fn right(test: Fixture, old: Value) → RightHand<Heap> {
+        apply Expression;
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, Right);
+            let after := match test {
+                ChangeKey => t with { extra = t.extra with { changed = true } },
+                ReplaceSetter => t.install(1, p, AccessorProperty(Some(2), Some(4), false, true)),
+                FreezeDuringRight => t.install(1, p, DataProperty(old, false, false, true)),
+                ChangeParent => t with { prototypes = Prototypes::empty },
+                _ => t,
+            };
+            match test {
+                FailRight => (Err(Null), after),
+                NullThrowRight => (Err(Null), after),
+                _ => (Ok(Direct(Symbol(1))), after),
+            }
+        }
+    }
+
+    fn execute(op: Operator, test: Fixture, old: Value, strict: Bool) → Result<Value, Value> × Heap {
+        let ops := ObjectHeap::properties(call(test, old), allocate);
+        let left := Target::computed(base(test), index(test), strict, λ _ => convert(test));
+        let rhs := right(test, old);
+        let action := match op {
+            Simple => ops.simple_assign(Single(left, false), rhs),
+            Logical(logical) => ops.assign(logical, Standard, left, rhs),
+        };
+        action.run(initial(test, old))
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+        child: Option<OwnProperty>,
+        parent: Option<OwnProperty>,
+        other: Option<OwnProperty>,
+    }
+
+    fn observe(op: Operator, test: Fixture, old: Value, strict: Bool) → Observation {
+        let (result, heap) := execute(op, test, old, strict);
+        let key := primary(test);
+        Observation::mk(result, heap.extra.events, heap.extra.allocations, heap.own(1, key), heap.own(0, key), heap.own(1, q))
+    }
+}
+
+namespace AssignmentProbe {
+    // The RHS mutates the object used as a key. Re-evaluating its
+    // conversion could now call a different setter.
+    theorem saved_key:
+        observe(Logical(Coalesce), ChangeKey, Null, false) = Observation::mk(
+            Ok(Symbol(1)), [Base, Index, Convert, Getter(Object(1)), Right, Setter(3, Object(1), Symbol(1))], [],
+            Some(AccessorProperty(Some(2), Some(3), false, true)), None,
+            Some(AccessorProperty(None, Some(4), false, true)),
+        )
+    {
+        Refl()
+    }
+
+    theorem late_key:
+        observe(Simple, ChangeKey, Null, false) = Observation::mk(
+            Ok(Symbol(1)), [Base, Index, Right, Convert, Setter(4, Object(1), Symbol(1))], [],
+            Some(AccessorProperty(Some(2), Some(3), false, true)), None,
+            Some(AccessorProperty(None, Some(4), false, true)),
+        )
+    {
+        Refl()
+    }
+
+    // The RHS succeeds. ToObject(null) then throws before the key's
+    // conversion hook could replace this TypeError with a thrown null.
+    theorem null_before_key:
+        observe(Simple, NullThrowKey, Null, true) = Observation::mk(
+            Err(Object(10)), [Base, Index, Right], [TypeError],
+            Some(AccessorProperty(Some(2), Some(3), false, true)), None, None,
+        )
+    {
+        Refl()
+    }
+}

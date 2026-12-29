@@ -468,6 +468,10 @@ destructuring action. The caller supplies syntax classification and the
 action for the covered assignment pattern. Its internal steps are
 outside the selection.
 
+[Which setter runs?](javascript-assignments.md) follows a key that
+changes during the right operand. It compares the resulting traces,
+exceptions and descriptors against four JavaScript shells.
+
 ## Proving a law once
 
 The [operator proofs](../../examples/javascript/operators.hthr) compare
