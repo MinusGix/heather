@@ -187,7 +187,7 @@ namespace VmxGuest {
 
     // The last bit of the field stands for all higher numbers in EAX.
     fn exitIfListed(g: VmxGuest, field, code: ℕ) → Sem(Unit) {
-        Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).to_nat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing))
+        Sem::when(g.vmcs.get(field).bit(Nat::min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).to_nat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing))
     }
 
     fn privilegedState → Sem(Unit) {

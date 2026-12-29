@@ -4,6 +4,7 @@
 // `mul(low, a, b)` is the product of two words of `w` bits modulo `x ^ w + low`. All laws of a
 // commutative ring hold for it, for every `w` and every `low`. If the modulus has no divisors,
 // as in AES and GCM, it is a field with `2 ^ w` elements.
+import std::algebra::field;
 import std::algebra::ring::classes;
 import std::core::logic;
 import std::core::loop::{ chain, flip };
@@ -473,6 +474,32 @@ namespace Poly2 {
             mul_zero: λ a => mul_comm(low, a, 0).trans(times_zero(low, a)),
             add_neg: λ a => add_self(a),
             mul_comm: λ a b => mul_comm(low, a, b),
+        }
+    }
+
+    theorem one_ne_zero({ w: ℕ }, pos: 0 < w): ¬(BitVec::one(n := w) = 0) {
+        λ same => impossible_tf(bit_of_one(0, pos).symm.trans(cong_fn(λ (x: BitVec(w)) => x.bit_at(0), same).trans(BitVec::bit_at_of_nat_zero(w, 0))))
+    }
+
+    // A polynomial ring whose nonzero elements all have inverses is a field.
+    fn field(
+        { w: ℕ },
+        low: BitVec(w),
+        inverse: BitVec(w) → BitVec(w),
+        inv_law: ∀ x: BitVec(w), ¬(x = 0) → mul(low, x, inverse(x)) = BitVec::one,
+        pos: 0 < w := by omega,
+    ) → @Field(BitVec(w), ring(low)) {
+        Field {
+            apart: λ x y => ¬(x = y),
+            apart_irrefl: λ x bad => bad(Refl()),
+            apart_symm: λ x y bad same => bad(same.symm),
+            apart_cotrans: λ x y bad z => if xz: x = z { Inr(λ zy => bad(xz.trans(zy))) } else { Inl(xz) },
+            apart_congr: λ x x2 y y2 bad hx hy same => bad(hx.trans(same).trans(hy.symm)),
+            tight: λ x y no => if same: x = y { same } else { match no(same) {} },
+            inv: λ x _ => inverse(x),
+            mul_inv: λ x h => inv_law(x, h),
+            one_apart_zero: one_ne_zero(pos),
+            mul_apart_left: λ x y bad zero => bad(cong_fn(λ a => mul(low, a, y), zero).trans(times_zero(low, y))),
         }
     }
 }

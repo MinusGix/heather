@@ -69,7 +69,7 @@ namespace Format8 {
             let code: ℕ := match Ieee::unpack(Ieee::half, Mxcsr::initial, x) {
                 finite(_, u) => {
                     let shift := Ieee::excess(f.fields(), u, unit);
-                    min((shift * Ieee::smallestNormal(f.fields())) + divide(u, unit * 2 ^ shift), TooLarge::code(f, tooLarge))
+                    Nat::min((shift * Ieee::smallestNormal(f.fields())) + divide(u, unit * 2 ^ shift), TooLarge::code(f, tooLarge))
                 },
                 infinity(_) => TooLarge::code(f, tooLarge),
                 nan(_) => nanCode(x, f),

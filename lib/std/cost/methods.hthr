@@ -113,10 +113,10 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>):
             },
             p + 1 => {
                 // The keys that belong at `i` or before it get one answer, and the others the other.
-                have low: min(b, i + 1) <= a + 2 ^ p :=
-                    ih(false)(p, a, min(b, i + 1), λ k le lt => next_question(i, then, k, p, false, goes_after(i, k, by omega), h(k, le, by omega)));
-                have high: b <= max(a, i + 1) + 2 ^ p :=
-                    ih(true)(p, max(a, i + 1), b, λ k le lt => next_question(i, then, k, p, true, goes_before(i, k, by omega), h(k, by omega, lt)));
+                have low: Nat::min(b, i + 1) <= a + 2 ^ p :=
+                    ih(false)(p, a, Nat::min(b, i + 1), λ k le lt => next_question(i, then, k, p, false, goes_after(i, k, by omega), h(k, le, by omega)));
+                have high: b <= Nat::max(a, i + 1) + 2 ^ p :=
+                    ih(true)(p, Nat::max(a, i + 1), b, λ k le lt => next_question(i, then, k, p, true, goes_before(i, k, by omega), h(k, by omega, lt)));
                 have twice: 2 ^ Succ(p) = 2 ^ p + 2 ^ p := by ring;
                 by omega
             },

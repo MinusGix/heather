@@ -39,7 +39,7 @@ namespace CpuModel {
         let user := c.userComponents();
         {
             let every := user | c.supervisorComponents();
-            XsaveComponent::among(every).all(XsaveComponent::fits(c)) && c.savedApart(XsaveFormat::extended(user, 63)) && blt(max(XsaveFormat::standard.extent(c, user), XsaveFormat::compacted(every).extent(c, every)), 2 ^ 16) && List::range'(2, 61).all(λ i => blt(c.componentSize(i), 2 ^ 16))
+            XsaveComponent::among(every).all(XsaveComponent::fits(c)) && c.savedApart(XsaveFormat::extended(user, 63)) && blt(Nat::max(XsaveFormat::standard.extent(c, user), XsaveFormat::compacted(every).extent(c, every)), 2 ^ 16) && List::range'(2, 61).all(λ i => blt(c.componentSize(i), 2 ^ 16))
         }
     }
 }

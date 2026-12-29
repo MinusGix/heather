@@ -187,7 +187,7 @@ namespace Native::Optimize {
             None => b,
             Some(x) => match b {
                 None => a,
-                Some(y) => Some(min(x, y)),
+                Some(y) => Some(Nat::min(x, y)),
             },
         }
     }
@@ -211,7 +211,7 @@ namespace Native::Optimize {
 
         theorem unknown_right(n: ℕ): Holds(unknown, n) { (nonneg(n), ()) }
 
-        fn both(a, b: Length) → Length { Length::mk(max(a.least, b.least), least_some(a.most, b.most)) }
+        fn both(a, b: Length) → Length { Length::mk(Nat::max(a.least, b.least), least_some(a.most, b.most)) }
 
         theorem both_right(a, b: Length, n: ℕ, i: Holds(a, n), j: Holds(b, n)): Holds(both(a, b), n) {
             (max_le(a.least, b.least, n, i.fst, j.fst), least_some_right(a.most, b.most, n)(i.snd, j.snd))

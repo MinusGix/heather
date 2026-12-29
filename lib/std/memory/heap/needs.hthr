@@ -47,7 +47,7 @@ fn most(log: List<Ask>, c: ℕ) → ℕ {
         [] => 0,
         [a, ..before] with (so_far) => match a {
             took(n) =>
-                if c = class_for(n) { max(so_far, took_of(before, c) + 1 - gave_of(before, c)) } else { so_far },
+                if c = class_for(n) { Nat::max(so_far, took_of(before, c) + 1 - gave_of(before, c)) } else { so_far },
             gave(_) => so_far,
         },
     }
@@ -114,7 +114,7 @@ theorem more_pages(c: ℕ, h: c < 17, { n, m: ℕ }, more: n <= m): pages_for(c,
 // # Longer lists need more
 
 theorem most_same({ c, n: ℕ }, log: List<Ask>, is: c = class_for(n)):
-    most([Ask::took(n), ..log], c) = max(most(log, c), took_of(log, c) + 1 - gave_of(log, c))
+    most([Ask::took(n), ..log], c) = Nat::max(most(log, c), took_of(log, c) + 1 - gave_of(log, c))
 {
     by rw(most, -is, same_self(c))
 }

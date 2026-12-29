@@ -172,7 +172,7 @@ namespace TaskSwitch {
 
     // The last byte that the new task must have may be checked for reading.
     fn probeEnd(new: Tss) → Sem(Unit) {
-        let last := min((<- leastLimit(new.size)), new.table.limit.to_nat());
+        let last := Nat::min((<- leastLimit(new.size)), new.table.limit.to_nat());
         new.table.locate(last, 1, AccessKind::read, Tss::invalidTss(new)).void().maybe()
     }
 

@@ -261,7 +261,7 @@ namespace Lanes {
     inst fn count_buffer<A>({ m: ℕ }, inst c: Count<A>) → Count<Buffer(A, m)> { Count::mk(c.count, c.some, c.then) }
 
     inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> {
-        Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some), if c.count = d.count { min(c.then, d.then) } else { 0 })
+        Count::mk(Nat::min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some), if c.count = d.count { Nat::min(c.then, d.then) } else { 0 })
     }
 }
 

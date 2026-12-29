@@ -83,7 +83,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     fn trans(self: BigO(f, g), next: BigO(g, h)) → BigO(f, h) {
         BigO {
             factor: self.factor * next.factor,
-            start: max(self.start, next.start),
+            start: Nat::max(self.start, next.start),
             nonneg: K.mul_nonneg(self.nonneg, next.nonneg),
             bound: λ n le => by linarith(self.bound(n, by omega), K.mul_le(next.bound(n, by omega), self.nonneg)),
         }
@@ -97,7 +97,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     fn add(self: BigO(f, h), other: BigO(g, h)) → BigO(λ n => f(n) + g(n), h) {
         BigO {
             factor: self.factor + other.factor,
-            start: max(self.start, other.start),
+            start: Nat::max(self.start, other.start),
             nonneg: K.add_nonneg(self.nonneg, other.nonneg),
             bound: λ n le => by linarith(self.bound(n, by omega), other.bound(n, by omega)),
         }
@@ -121,7 +121,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     ) → BigO(λ n => f(n) * f2(n), λ n => g(n) * g2(n)) {
         BigO {
             factor: self.factor * other.factor,
-            start: max(self.start, other.start),
+            start: Nat::max(self.start, other.start),
             nonneg: K.mul_nonneg(self.nonneg, other.nonneg),
             bound: λ n le => {
                 let first := self.bound(n, by omega);
@@ -132,7 +132,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     }
 
     fn later(self: BigO(f, g), m: ℕ) → BigO(f, g) {
-        BigO { factor: self.factor, start: max(self.start, m), nonneg: self.nonneg, bound: λ n le => self.bound(n, by omega) }
+        BigO { factor: self.factor, start: Nat::max(self.start, m), nonneg: self.nonneg, bound: λ n le => self.bound(n, by omega) }
     }
 
     // What holds of `f(n)` for large `n` holds of `f(u(n))` once `u(n)` is large.
@@ -168,7 +168,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     ) → BigO(λ n => ∑ i < n, f(i), λ n => K.of_nat(n) * g(n)) {
         BigO {
             factor: (∑ i < self.start, f(i)) + self.factor,
-            start: max(1, self.start),
+            start: Nat::max(1, self.start),
             nonneg: K.add_nonneg(K.sum_nonneg(self.start, λ i _ => hf(i)), self.nonneg),
             bound: λ n le => {
                 let late := n - self.start;
@@ -207,15 +207,15 @@ namespace LittleO<K: OrderedRing>({ f, g, h: ℕ → K }) {
 
     fn trans(self: LittleO(f, g), next: LittleO(g, h)) → LittleO(f, h) {
         LittleO {
-            start: λ c => max(self.start(c), next.start(1)),
-            bound: λ c n (le: max(self.start(c), next.start(1)) <= n) => by linarith(self.bound(c, n, by omega), next.bound(1, n, by omega)),
+            start: λ c => Nat::max(self.start(c), next.start(1)),
+            bound: λ c n (le: Nat::max(self.start(c), next.start(1)) <= n) => by linarith(self.bound(c, n, by omega), next.bound(1, n, by omega)),
         }
     }
 
     fn add(self: LittleO(f, h), other: LittleO(g, h)) → LittleO(λ n => f(n) + g(n), h) {
         LittleO {
-            start: λ c => max(self.start(c + c), other.start(c + c)),
-            bound: λ c n (le: max(self.start(c + c), other.start(c + c)) <= n) => {
+            start: λ c => Nat::max(self.start(c + c), other.start(c + c)),
+            bound: λ c n (le: Nat::max(self.start(c + c), other.start(c + c)) <= n) => {
                 have double: K.of_nat(c + c) ≈ 2 * K.of_nat(c) := by ring(K.of_nat_add(c, c));
                 by linarith(self.bound(c + c, n, by omega), other.bound(c + c, n, by omega), K.mul_congr(double, K.refl(f(n))), K.mul_congr(double, K.refl(g(n))))
             },
@@ -249,7 +249,7 @@ namespace LittleO<K: OrderedRing>({ f, g, h: ℕ → K }) {
         self: LittleO(f, g), back: BigO(g, f), c: ℕ,
         hc: back.factor < K.of_nat(c),
         n: ℕ,
-        late: max(self.start(c), back.start) <= n,
+        late: Nat::max(self.start(c), back.start) <= n,
     ): f(n) <= 0 {
         apply K.le_of_not_lt;
         λ some => {
@@ -267,7 +267,7 @@ namespace LittleO<K: OrderedRing>({ f, g, h: ℕ → K }) {
     ): ¬BigO(g, f) {
         λ back => {
             let ⟨c, hc⟩ := above(back.factor);
-            let ⟨n, late, some⟩ := hf(max(self.start(c), back.start));
+            let ⟨n, late, some⟩ := hf(Nat::max(self.start(c), back.start));
             K.not_lt_of_le(self.not_back(back, c, hc, n, late), some)
         }
     }

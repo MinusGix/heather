@@ -73,7 +73,7 @@ namespace Address {
         match z {
             regs(None, None) => baseless(6, [], 16, disp),
             regs(Some(base), index) =>
-                if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(index, λ x => x.reg)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
+                if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(index, λ x => x.reg)).bind(λ rm => displaced(rm, [], Nat::max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
             _ => None,
         }
     }
@@ -84,7 +84,7 @@ namespace Address {
             None => baseless(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + 5)], 32, disp),
             Some(base) => {
                 let low := base.number() % 8;
-                displaced(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + low)], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp)
+                displaced(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + low)], Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp)
             },
         }
     }
@@ -99,7 +99,7 @@ namespace Address {
                 if long || how.sib { withSib(how, Scale::x1, 4, disp, None) } else { baseless(5, [], 32, disp) },
             regs(Some(base), None) => {
                 let low := base.number() % 8;
-                if beq(low, 4) || how.sib { withSib(how, Scale::x1, 4, disp, Some(base)) } else { displaced(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }
+                if beq(low, 4) || how.sib { withSib(how, Scale::x1, 4, disp, Some(base)) } else { displaced(low, [], Nat::max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }
             },
         }
     }

@@ -8,6 +8,7 @@
 import std::core::loop::{ chain, flip };
 import std::data::bitvec::ring;
 import std::data::lanes::core;
+import std::data::list::window;
 import std::word;
 import self::sha2;
 import self::sha2_schedule;
@@ -276,21 +277,21 @@ namespace Sha2 {
         enough: 16 <= p.rounds(),
         ws: List<BitVec(p.width())>, count: ℕ, there: 16 * count <= ws.len(), start: Sha2Halves(p.width()),
     ):
-        p.hash_by_four(m, split, ws, count, there, start).state() = pieces(16, count, ws).foldl(p.compress(), start.state())
+        p.hash_by_four(m, split, ws, count, there, start).state() = List::pieces(16, count, ws).foldl(p.compress(), start.state())
     {
         let s := start.state();
         Loop::count_rule(
             hash_by_four::loop(p, m, split, ws, count, there),
             Refl(),
-            λ i state => state.state() = pieces(16, i, ws).foldl(p.compress(), s),
+            λ i state => state.state() = List::pieces(16, i, ws).foldl(p.compress(), s),
             λ i state h same => {
                 let next := ws.drop(16 * i).take(16);
-                have one: pieces(16, i + 1, ws) = pieces(16, i, ws) ++ [next] :=
-                    Eq::trans(pieces_add(16, i, 1, ws), cong_fn(λ from => pieces(16, i, ws) ++ [ws.drop(from).take(16)], by omega));
-                have more: pieces(16, Succ(i), ws).foldl(p.compress(), s) = p.compress(pieces(16, i, ws).foldl(p.compress(), s), next) := calc {
-                    pieces(16, Succ(i), ws).foldl(p.compress(), s) = pieces(16, i + 1, ws).foldl(p.compress(), s) := cong_fn(λ k => pieces(16, k, ws).foldl(p.compress(), s), by omega),
-                    _ = (pieces(16, i, ws) ++ [next]).foldl(p.compress(), s) := cong_fn(λ bs => bs.foldl(p.compress(), s), one),
-                    _ = p.compress(pieces(16, i, ws).foldl(p.compress(), s), next) := foldl_append(_, [next], p.compress(), s),
+                have one: List::pieces(16, i + 1, ws) = List::pieces(16, i, ws) ++ [next] :=
+                    Eq::trans(List::pieces_add(16, i, 1, ws), cong_fn(λ from => List::pieces(16, i, ws) ++ [ws.drop(from).take(16)], by omega));
+                have more: List::pieces(16, Succ(i), ws).foldl(p.compress(), s) = p.compress(List::pieces(16, i, ws).foldl(p.compress(), s), next) := calc {
+                    List::pieces(16, Succ(i), ws).foldl(p.compress(), s) = List::pieces(16, i + 1, ws).foldl(p.compress(), s) := cong_fn(λ k => List::pieces(16, k, ws).foldl(p.compress(), s), by omega),
+                    _ = (List::pieces(16, i, ws) ++ [next]).foldl(p.compress(), s) := cong_fn(λ bs => bs.foldl(p.compress(), s), one),
+                    _ = p.compress(List::pieces(16, i, ws).foldl(p.compress(), s), next) := foldl_append(_, [next], p.compress(), s),
                 };
                 compress_by_four_is(p, m, split, enough, state, _).trans(cong_fn(λ t => p.compress(t, next), same).trans(more.symm))
             },
@@ -304,7 +305,7 @@ namespace Sha2 {
     {
         let whole := (bytes.len() / p.bytes_per_word);
         have words: p.words(bytes).len() = whole :=
-            len_map(pieces(p.bytes_per_word, whole, bytes), _).trans(len_pieces(p.bytes_per_word, whole, bytes));
+            len_map(List::pieces(p.bytes_per_word, whole, bytes), _).trans(List::len_pieces(p.bytes_per_word, whole, bytes));
         have parts: (whole / 16) = (bytes.len() / p.block_bytes()) :=
             div_div(bytes.len(), p.bytes_per_word, 16, some, by omega).trans(cong_fn(div(bytes.len()), mul_comm(p.bytes_per_word, 16)));
         rw(words, parts.symm);

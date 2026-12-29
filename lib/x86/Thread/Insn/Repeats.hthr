@@ -481,11 +481,11 @@ namespace Strings {
     ): Sees(cx, see, Regs::asUser(q), λ plan => Succ(plan.ahead) <= count, wide(op, sz).choosePlan(count)) {
         let r := Regs::asUser(q);
         let last := λ (order: MoveOrder, redo: Bool, block: ℕ) => {
-            let most := if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
+            let most := if bne(order, MoveOrder::inOrder) || redo { count } else { Nat::min(count, block) };
             Sem::anyUpTo(most - 1).bind(λ ahead => Sem::pure(StringBatch(ahead = ahead, order = order, redo = redo)))
         };
         chosen_order(cx := cx, see := see, λ order => wide(op, sz).showsIfStoring(Choice::repeatedStores).bind(λ redo => wide(op, sz).blockSize().bind(λ block => last(order, redo, block))), λ order => shows_storing(cx := cx, see := see, op, covered, sz, Choice::repeatedStores, λ redo => wide(op, sz).blockSize().bind(λ block => last(order, redo, block)), λ redo => one_block(cx := cx, see := see, op, covered, sz, λ block => last(order, redo, block), {
-            let size := λ (b: Bool) => if b { count } else { min(count, 1) };
+            let size := λ (b: Bool) => if b { count } else { Nat::min(count, 1) };
             have most: (b: Bool) → (0 < size(b)) × (size(b) <= count) := λ b => match b {
                 true => (some, le_refl(count)),
                 false => ({ rw(min_eq_r(count, 1, some)); le_refl(1) }, min_le_l(count, 1)),

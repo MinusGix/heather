@@ -282,14 +282,14 @@ namespace Prog {
         next: Bits::toNat(la + bv(first, 64)) % 4096 = 0,
         may: Allows(own, kind, la, n),
     ):
-        Locates(own, f, see, la, n, Physical::retried(parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), ..List::map(List::map(List::range(count + 1), λ (x: ℕ) => first + 4096 * x), λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), min(4096, n - k), Access::ofUser(kind)))])).bind(λ ls => pure(ls.flatten())))
+        Locates(own, f, see, la, n, Physical::retried(parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), ..List::map(List::map(List::range(count + 1), λ (x: ℕ) => first + 4096 * x), λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), Nat::min(4096, n - k), Access::ofUser(kind)))])).bind(λ ls => pure(ls.flatten())))
     {
         have at: first + (n - first) = n := split_at(first, n, le_of_lt(less));
         have page': OnePage(la + bv(first, 64), n - first) :=
             eq_subst_r(λ (x: ℕ) => x + (n - first) <= 4096, next.symm, rest_fits(first, _, n, _, at, wide));
         have pages: Looks(own, f.place(), see, PageFault(own), λ ls => ls = [List::map(la.span(first), f.place()), List::map(Linear::span(la + bv(first, 64), n - first), f.place())], parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind))])) :=
             looks_parAll2(own := own, place := f.place(), see := see, d, Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind)), looks_inPage(own := own, f := f, see := see, kind, la, first, pos, page, Allows::first(first, less, may)), looks_inPage(own := own, f := f, see := see, kind, la + bv(first, 64), n - first, room_left(n, first, _, at, less), page', Allows::second(first, less, may)));
-        let rest := λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), min(4096, n - k), Access::ofUser(kind));
+        let rest := λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), Nat::min(4096, n - k), Access::ofUser(kind));
         have one': List::map(List::map(List::range(count + 1), λ (x: ℕ) => first + 4096 * x), rest) = [Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind))] :=
             cong_fn(λ (c: ℕ) => List::map(List::map(List::range(c + 1), λ (x: ℕ) => first + 4096 * x), rest), one).trans(cong_fn(λ (k: ℕ) => [rest(k)], page_zero(first)).trans(cong_fn(λ (k: ℕ) => [Physical::locateInPage(la + bv(first, 64), k, Access::ofUser(kind))], min_eq_r(4096, n - first, at_most_last(first, _, n, _, at, wide)))));
         eq_subst_r(λ (ts: List<Prog<Loc>>) => Locates(own, f, see, la, n, Physical::retried(parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), ..ts])).bind(λ ls => pure(ls.flatten()))), one', finds_pages(own := own, f := f, see := see, la, first, n - first, n, at, parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind))]), pages))
@@ -307,7 +307,7 @@ namespace Prog {
         let acc := Access::ofUser(kind);
         let starts := List::map(List::range(((n - first - 1) / 4096) + 1), λ (x: ℕ) => first + 4096 * x);
         let d := if acc.isShadow() { Choice::accessesReorder } else { Choice::laterFaultFirst };
-        Physical::retried(parAll(d, [Physical::locateInPage(la, first, acc), ..List::map(starts, λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), min(4096, n - k), acc))])).bind(λ ls => pure(ls.flatten()))
+        Physical::retried(parAll(d, [Physical::locateInPage(la, first, acc), ..List::map(starts, λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), Nat::min(4096, n - k), acc))])).bind(λ ls => pure(ls.flatten()))
     }
 
     // `locate`, once the number of bytes in the first page is known.
@@ -316,7 +316,7 @@ namespace Prog {
     }
 
     theorem locate_from(kind: AccessKind, la: Linear, n: ℕ):
-        Physical::locate(la, n, Access::ofUser(kind)) = locateFrom(kind, la, n, min(n, 4096 - (la.to_nat() % 4096)))
+        Physical::locate(la, n, Access::ofUser(kind)) = locateFrom(kind, la, n, Nat::min(n, 4096 - (la.to_nat() % 4096)))
     {
         Refl()
     }
@@ -332,7 +332,7 @@ namespace Prog {
         have at: r + (4096 - r) = 4096 := split_at(r, 4096, le_of_lt(low));
         have room: 0 < 4096 - r := room_at_least(r, 4096, _, low, at);
         let x := 4096 - r;
-        have from: Locates(own, f, see, la, n, locateFrom(kind, la, n, min(n, x))) := match lt_or_ge(x, n) {
+        have from: Locates(own, f, see, la, n, locateFrom(kind, la, n, Nat::min(n, x))) := match lt_or_ge(x, n) {
             Inl(short) => {
                 have inside: la.to_nat() + x < 2 ^ 64 := first_below(_, x, n, _, short, may.fits);
                 have next: Bits::toNat(la + bv(x, 64)) % 4096 = 0 :=

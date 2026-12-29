@@ -327,7 +327,7 @@ namespace Native::Bytes {
     }
 
     // The highest number of a register in the form.
-    fn top_of(f: Form) → ℕ { max(f.reg().number(), max(f.rm().baseNumber(), f.rm().indexNumber())) }
+    fn top_of(f: Form) → ℕ { Nat::max(f.reg().number(), Nat::max(f.rm().baseNumber(), f.rm().indexNumber())) }
 
     // What our forms say. They leave the other fields alone.
     struct PartsOf {
@@ -529,7 +529,7 @@ namespace Native::Bytes {
     theorem larger_small(
         x, y: ℕ,
         f: Nat::le_bool(16, x) = false, g: Nat::le_bool(16, y) = false,
-    ): Nat::le_bool(16, max(x, y)) = false {
+    ): Nat::le_bool(16, Nat::max(x, y)) = false {
         match Nat::le_bool(x, y) {
             true => g,
             false => f,
@@ -539,7 +539,7 @@ namespace Native::Bytes {
     theorem top_small(
         a, b, c: ℕ,
         f: Nat::le_bool(16, a) = false, g: Nat::le_bool(16, b) = false, h: Nat::le_bool(16, c) = false,
-    ): Nat::le_bool(16, max(a, max(b, c))) = false {
+    ): Nat::le_bool(16, Nat::max(a, Nat::max(b, c))) = false {
         larger_small(_, _, f, larger_small(_, _, g, h))
     }
 

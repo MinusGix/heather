@@ -162,7 +162,7 @@ namespace MaskedMove {
     }
 
     fn elementCount(shape: VecShape::Shape, indexSize: Size) → ℕ {
-        Shape::bits(shape) / max(shape.lane.bits(), indexSize.bits())
+        Shape::bits(shape) / Nat::max(shape.lane.bits(), indexSize.bits())
     }
 
     fn elementOffset(indexSize: Size, a: Vsib, i: ℕ) → Sem(Bits(64)) {

@@ -180,7 +180,7 @@ namespace ReadWrite {
     // past the end of the address range starts again at offset zero if it `wraps`. Under `wrapFree` any
     // number of the last bytes past the end may wrap.
     fn locateWrapping(wraps: Bool, a: Address, offset, bytes: ℕ, kind: AccessKind) → Sem(Loc) {
-        let beyond := min(bytes, (<- overhang(a, offset + bytes)));
+        let beyond := Nat::min(bytes, (<- overhang(a, offset + bytes)));
         let wrapped <- if (<- Sem::usuallyIf(Choice::wrapFree, wraps, beq(beyond, bytes))) { Sem::pure(bytes) } else { if (<- Sem::showsIf(Choice::wrapFree, bne(beyond, 0))) { Sem::anyUpTo(beyond) } else { Sem::pure(0) } };
         let head := locateRun(a, offset, bytes - wrapped, kind);
         if beq(wrapped, 0) {

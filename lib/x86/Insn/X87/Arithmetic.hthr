@@ -101,7 +101,7 @@ namespace Arithmetic {
         let extra <- if (<- Sem::quirk(Quirk::fixedPartialRemainder)) { Sem::pure(Bits::ofNat(5, gap)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::remainderStep, 5))([gap])) };
         <- setQuotientBits((<- if (<- Sem::shows(Choice::partialQuotientFree)) { Sem::anyBits(3) } else { Sem::pure(bv(0, 3)) }));
         <- Stack::setC2(true);
-        Sem::pure(u % (v * 2 ^ max(3, gap - 32 - extra.to_nat())))
+        Sem::pure(u % (v * 2 ^ Nat::max(3, gap - 32 - extra.to_nat())))
     }
 }
 

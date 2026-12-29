@@ -10,7 +10,7 @@
 //! are left that a proof used, and what keeps them.
 //!
 //! If that isn't enough, there is a second round with bounds that have the start
-//! in them. `let mut i := from; while i < n { … }` keeps `i <= max(from, n)`,
+//! in them. `let mut i := from; while i < n { … }` keeps `i <= Nat::max(from, n)`,
 //! since `from` can be larger than `n`.
 //!
 //! The state of such a loop is the library's `Loop::KeptState`, the variables with a
@@ -42,7 +42,7 @@ enum Bound {
     Start,
     /// This expression, where the loop begins.
     Side(Index),
-    /// The same, or the start if that is farther: `max(from, n)`, or `min` for a
+    /// The same, or the start if that is farther: `Nat::max(from, n)`, or `Nat::min` for a
     /// bound from below. That is always true at the start.
     Farther(Index),
 }
@@ -348,7 +348,7 @@ impl Elab<'_, '_> {
         if farther {
             ensure(g.below || !self.is_literal_zero(start) && !self.is_literal_zero(b), "this is always true")?;
             for i in 0..input.len() { ensure(!self.a.depends_on(b, i as u32, 0)?, "this bound moves too")?; }
-            let id = self.module.library(NAT, if g.below { "max" } else { "min" }).ok_or("`max` isn't there")?;
+            let id = self.module.library(NAT, if g.below { "Nat::max" } else { "Nat::min" }).ok_or("`Nat::max` isn't there")?;
             let f = self.a.put(Global(id, 0))?;
             sides[1] = (self.a.apply(f, &[sides[2].0, sides[1].0])?, E::NAT);
         }
@@ -422,7 +422,7 @@ impl Elab<'_, '_> {
         let (mut start, mut missed) = (vec![], None);
         self.one_try = true;
         for (g, claim) in claims {
-            // `max(from, n)` is only of use if `i <= n` isn't true.
+            // `Nat::max(from, n)` is only of use if `i <= n` isn't true.
             if let Bound::Farther(i) = g.bound && k.guesses.contains(&Guess { bound: Bound::Side(i), ..g }) { continue }
             // `x < b` isn't true if `x <= b` isn't.
             if g.strict && missed == Some(Guess { strict: false, ..g }) { continue }

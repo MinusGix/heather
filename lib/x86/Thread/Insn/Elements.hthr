@@ -252,7 +252,7 @@ namespace Strings {
     fn reaches(start, q: Regs, sz: Size, k: ℕ, distance: Bits(64)) → Bool {
         let left := count(q) - k;
         let below := count(start) - left;
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * sz.bytes()));
+        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
         (distance + bytes(below)).ult(bytes(below) + bytes(count(start) - below))
     }
 
@@ -260,7 +260,7 @@ namespace Strings {
         wide(op, sz).isTarget(k, distance)(env, Regs::asUser(q)) = Prog::ret((reaches(env.start, q, sz, k, distance), Regs::asUser(q)))
     {
         let left := count(q) - k;
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * sz.bytes()));
+        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
         cong_fn(
             λ (df: Bool) => {
                 let below := if df { left - 1 } else { count(env.start) - left };

@@ -11,7 +11,9 @@
 // `output` is for.
 import std::data::bitvec::core;
 import std::data::bitvec::rotate;
+import std::data::bytes;
 import std::data::list::list;
+import std::data::list::window;
 
 struct Sha2Counts {
     first: ℕ,
@@ -154,36 +156,20 @@ namespace Sha2 {
         h.plus(p.run(p.schedule(block), 0, p.rounds(), h))
     }
 
-    // §5. Big-endian spelling and parsing, padding, and block boundaries.
-    fn be_bytes(value, count: ℕ) → List<BitVec(8)> {
-        match count generalizing (value) {
-            0 => [],
-            k + 1 with (ih) => ih(value / 256) ++ [BitVec::of_nat(value % 256, n := 8)],
-        }
-    }
-
-    fn be_value(bytes: List<BitVec(8)>) → ℕ { bytes.foldl(λ (acc: ℕ, b: BitVec(8)) => acc * 256 + b.to_nat(), 0) }
-
-    fn pieces<A>(size, count: ℕ, xs: List<A>) → List<List<A>> {
-        match count generalizing (xs) {
-            0 => [],
-            k + 1 with (ih) => [xs.take(size), ..ih(xs.drop(size))],
-        }
-    }
-
+    // §5. Padding and block boundaries.
     fn zeros(p: Sha2, length: ℕ) → ℕ { Nat::padding(length + 1 + p.length_bytes(), p.block_bytes()) }
 
     fn pad(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> {
-        message ++ [BitVec::of_nat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ be_bytes(8 * message.len(), p.length_bytes())]
+        message ++ [BitVec::of_nat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ Bytes::write_be(p.length_bytes(), 8 * message.len())]
     }
 
     fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(p.width())> {
-        pieces(p.bytes_per_word, (bytes.len() / p.bytes_per_word), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
+        List::pieces(p.bytes_per_word, (bytes.len() / p.bytes_per_word), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(Bytes::be_value(piece), n := p.width()))
     }
 
     fn blocks(p: Sha2, message: List<BitVec(8)>) → List<List<BitVec(p.width())>> {
         let padded := p.pad(message);
-        pieces(16, padded.len() / p.block_bytes(), p.words(padded))
+        List::pieces(16, padded.len() / p.block_bytes(), p.words(padded))
     }
 
     fn hash(p: Sha2, message: List<BitVec(8)>) → Sha2State(p.width()) {

@@ -3,10 +3,9 @@
 import std::core::loop::{ chain, flip };
 import std::crypto::gcm;
 import std::crypto::ghash;
-import std::crypto::sha2;
-import std::crypto::sha2_stream;
 import std::data::bitvec;
 import std::data::bitvec::polynomial;
+import std::data::list::window;
 import std::num;
 import std::num::nat::{ sub };
 import std::tactic;
@@ -133,7 +132,7 @@ namespace Ghash {
         same: ∀ a: Bits(128), f(a) = Gcm::times(a, h),
         m: Bytewise, la: Linear, n: ℕ, y: Bits(128),
     ):
-        hashed(f, m, la, n, y) = Sha2::pieces(16, n, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
+        hashed(f, m, la, n, y) = List::pieces(16, n, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
     {
         match n generalizing (la, y) {
             0 => Refl(),
@@ -143,11 +142,11 @@ namespace Ghash {
                     λ (ps: List<List<Byte>>) (y: Bits(128)) => ps.foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
                 have parts: BigEndian::bytes(m, la, 16 * Succ(k)) = BigEndian::bytes(m, la, 16) ++ BigEndian::bytes(m, next, 16 * k) :=
                     Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, 16 * k));
-                have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, 16 * Succ(k))) = [BigEndian::bytes(m, la, 16), ..Sha2::pieces(16, k, BigEndian::bytes(m, next, 16 * k))] :=
-                    cong_fn(Sha2::pieces(16, Succ(k)), parts).trans(Sha2::pieces_head(16, k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
+                have cut: List::pieces(16, Succ(k), BigEndian::bytes(m, la, 16 * Succ(k))) = [BigEndian::bytes(m, la, 16), ..List::pieces(16, k, BigEndian::bytes(m, next, 16 * k))] :=
+                    cong_fn(List::pieces(16, Succ(k)), parts).trans(List::pieces_head(k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
                 have one: f(y ⊕ reversed(m.word(128, 16, la))) = Gcm::times(y ⊕ Gcm::block(BigEndian::bytes(m, la, 16)), h) :=
                     same(_).trans(cong_fn(λ b => Gcm::times(y ⊕ b, h), reversed_is(BigEndian::bytes(m, la, 16), BigEndian::len_bytes(m, la, 16))));
-                ih(next, _).trans(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, 16 * k))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
+                ih(next, _).trans(cong_fn(from(List::pieces(16, k, BigEndian::bytes(m, next, 16 * k))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
             },
         }
     }
@@ -163,6 +162,6 @@ namespace Ghash {
                 BigEndian::len_bytes(m, la, 16 * n);
             by omega
         };
-        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => Sha2::pieces(16, k, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
+        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => List::pieces(16, k, BigEndian::bytes(m, la, 16 * n)).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
     }
 }

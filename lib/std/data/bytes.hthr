@@ -1,8 +1,8 @@
-// Reusable little-endian unsigned integer, fixed-width row-table, and NUL-terminated
+// Reusable little- and big-endian unsigned integer, fixed-width row-table, and NUL-terminated
 // byte-string codecs over `List<u8>`, with proved round-trip and length laws.
 //
-// Shared by binary formats (ELF object files and executables, archives, wire records)
-// without tying the binary codec to any particular file format.
+// Shared by binary formats (ELF object files and executables, archives, wire records,
+// and cryptographic specifications) without tying the binary codec to any particular format.
 import std::core;
 import std::num;
 import std::num::nat;
@@ -68,6 +68,57 @@ namespace Bytes {
             _ + 1 with (ih) => λ n rest h =>
                 bind_some(_, _, _, ih(n / 256, rest, h)).trans(cong_fn(λ (k: ℕ) => Some((k, rest)), low_byte(n))),
         }
+    }
+
+    // ## Big-endian unsigned integers
+
+    // Encode `n` in `width` big-endian bytes (truncating to `n % (256 ^ width)`).
+    fn write_be(width, n: ℕ) → List<u8> {
+        match width generalizing (n) {
+            0 => [],
+            _ + 1 with (upper) => upper(n / 256) ++ [BitVec::of_nat(n % 256)],
+        }
+    }
+
+    // Interpret a list of bytes as an unsigned big-endian integer.
+    fn be_value(bs: List<u8>) → ℕ { bs.foldl(λ (acc: ℕ, b: u8) => acc * 256 + b.to_nat(), 0) }
+
+    // Read a `width`-byte big-endian unsigned integer and return it with the remaining bytes.
+    fn read_be(width: ℕ, bs: List<u8>) → Option<ℕ × List<u8>> {
+        let prefix <- bs.slice(0, width);
+        Some((be_value(prefix), bs.drop(width)))
+    }
+
+    theorem write_be_len(width, n: ℕ): write_be(width, n).len() = width {
+        match width generalizing (n) {
+            0 => Refl(),
+            k + 1 with (ih) =>
+                len_append(write_be(k, n / 256), [BitVec::of_nat(n % 256, n := 8)]).trans(cong_fn(λ (m: ℕ) => m + 1, ih(n / 256)).trans(add_comm(k, 1))),
+        }
+    }
+
+    theorem be_value_snoc(bs: List<u8>, b: u8): be_value(bs ++ [b]) = be_value(bs) * 256 + b.to_nat() {
+        foldl_append(bs, [b], λ (acc: ℕ, d: u8) => acc * 256 + d.to_nat(), 0)
+    }
+
+    theorem be_value_write_be(width, n: ℕ, h: fits(width)(n) = true): be_value(write_be(width, n)) = n {
+        match width generalizing (n, h) {
+            0 => same_sound(h).symm,
+            k + 1 with (ih) =>
+                be_value_snoc(write_be(k, n / 256), BitVec::of_nat(n % 256)).trans(cong_fn(λ (q: ℕ) => q * 256 + BitVec::of_nat(n % 256, n := 8).to_nat(), ih(n / 256, h)).trans(low_byte(n))),
+        }
+    }
+
+    theorem read_write_be(width, n: ℕ, rest: List<u8>, h: fits(width)(n) = true):
+        read_be(width, write_be(width, n) ++ rest) = Some((n, rest))
+    {
+        let bs := write_be(width, n);
+        have len: bs.len() = width := write_be_len(width, n);
+        have sliced: (bs ++ rest).slice(0, width) = Some(bs) :=
+            cong_fn(λ (k: ℕ) => (bs ++ rest).slice(0, k), len.symm).trans(List::slice_middle([], bs, rest));
+        have dropped: (bs ++ rest).drop(width) = rest :=
+            cong_fn(λ (k: ℕ) => (bs ++ rest).drop(k), len.symm).trans(window_drop_prefix(bs, rest));
+        bind_some(_, λ prefix => Some((be_value(prefix), (bs ++ rest).drop(width))), bs, sliced).trans(cong_args(λ (k: ℕ, ys: List<u8>) => Some((k, ys)), be_value_write_be(width, n, h), dropped))
     }
 
     // ## Fixed-width rows and tables

@@ -126,7 +126,8 @@ namespace Form {
                             {
                                 let w := o.w || f.variant.conditions.any(setsW);
                                 {
-                                    let top := max(f.reg().number(), max(f.rm().baseNumber(), f.rm().indexNumber()));
+                                    let top :=
+                                        Nat::max(f.reg().number(), Nat::max(f.rm().baseNumber(), f.rm().indexNumber()));
                                     {
                                         let rex2 :=
                                             legacy && (ble(16, top) || f.variant.conditions.contains(When::rex2));

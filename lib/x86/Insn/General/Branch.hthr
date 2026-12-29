@@ -41,7 +41,7 @@ namespace Branch {
     }
 
     // A 16-bit address takes 32 bits of shadow stack.
-    fn shadowBits(size: Size) → ℕ { max(32, size.bits()) }
+    fn shadowBits(size: Size) → ℕ { Nat::max(32, size.bits()) }
 
     // `guard` runs before the ordinary push, perhaps after the push to the shadow stack.
     fn pushReturn(size: Size, shadowed: Bool, guard: Sem(Unit)) → Sem(Unit) {

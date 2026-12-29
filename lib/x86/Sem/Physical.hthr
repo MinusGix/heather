@@ -160,13 +160,13 @@ namespace Physical {
     // Translate each page of an access, lowest first, except under `laterFaultFirst`, or under
     // `accessesReorder` for implicit and shadow-stack accesses.
     fn locate(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> {
-        let first := min(size, Address::pageBytes - (la.to_nat() % Address::pageBytes));
+        let first := Nat::min(size, Address::pageBytes - (la.to_nat() % Address::pageBytes));
         if beq(first, size) {
             locateLines(la, size, acc)
         } else {
             let starts :=
                 List::map(List::range(((size - first - 1) / Address::pageBytes) + 1), λ x => first + (Address::pageBytes * x));
-            let later := λ (k: ℕ) => locateInPage(la + Bits::ofNat(64, k), min(Address::pageBytes, size - k), acc);
+            let later := λ (k: ℕ) => locateInPage(la + Bits::ofNat(64, k), Nat::min(Address::pageBytes, size - k), acc);
             let system := beq(acc.privilege, Privilege::implicit_) || acc.isShadow();
             let d := if system { Choice::accessesReorder } else { Choice::laterFaultFirst };
             Prog::pure((<- retried(Prog::parAll(d, [locateInPage(la, first, acc), ..List::map(starts, later)]))).flatten())

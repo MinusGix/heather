@@ -556,8 +556,10 @@ namespace Below {
         e: a2 = true → b2 = true,
         r: a = true → b = true,
         low: b2 = true → m < 2,
-    ): (if a2 { 2 } else { Prefixes::flag(a) + min(m, 2) }) <= (if b2 { 2 } else { Prefixes::flag(b) + min(m, 2) }) {
-        by ground(e, r, low, Prefixes::flag, min)
+    ):
+        (if a2 { 2 } else { Prefixes::flag(a) + Nat::min(m, 2) }) <= (if b2 { 2 } else { Prefixes::flag(b) + Nat::min(m, 2) })
+    {
+        by ground(e, r, low, Prefixes::flag, Nat::min)
     }
 
     theorem length_vex(m, v, w: Bool, x, y, b, c: ℕ, e: v = true → w = true, r: x <= y, s: b <= c):
@@ -1012,8 +1014,8 @@ namespace Fits {
         by ground(h, z, Prefixes::bit4)
     }
 
-    theorem rex_max(l, a, b, c: ℕ, h: ble(l, max(a, max(b, c)))): Sum::<l <= a, Sum::<l <= b, l <= c>> {
-        by ground(h, max)
+    theorem rex_max(l, a, b, c: ℕ, h: ble(l, Nat::max(a, Nat::max(b, c)))): Sum::<l <= a, Sum::<l <= b, l <= c>> {
+        by ground(h, Nat::max)
     }
 
     theorem rex_two(l, t, c: Bool, h: (l && (t || c)) = true): (l = true) × Sum::<(t = true), (c = true)> {

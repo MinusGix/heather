@@ -106,7 +106,7 @@ namespace X87Functions {
 
     // The angle of the point `(± x, y)`.
     fn angle(m: X87Functions, left: Bool, x, y: ℕ) → Ratio {
-        if blt(x, y) { eighthTurns(2).add(Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { eighthTurns(4).sub(m.roundAngle(m.arctan(y, max(x, 1)))) } else { m.arctan(y, max(x, 1)) }
+        if blt(x, y) { eighthTurns(2).add(Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { eighthTurns(4).sub(m.roundAngle(m.arctan(y, Nat::max(x, 1)))) } else { m.arctan(y, Nat::max(x, 1)) }
     }
 
     fn fpatan(m: X87Functions, x, y: FloatValue) → Ratio {

@@ -92,7 +92,7 @@ namespace CpuModel {
 
     // Zero without AVX10. New instructions start at version 2, which may be hidden. SDM 1 16.2.
     fn avx10Version(c: CpuModel) → ℕ {
-        if c.has(Feature::avx10) { max(c.cpuid(0x24, 0).ebx.field(0, 8), if c.has(Feature::avx10v2) { 2 } else { 0 }) } else { 0 }
+        if c.has(Feature::avx10) { Nat::max(c.cpuid(0x24, 0).ebx.field(0, 8), if c.has(Feature::avx10v2) { 2 } else { 0 }) } else { 0 }
     }
 
     // AVX10 after version 2, whose encodings are not known.
@@ -107,7 +107,7 @@ namespace CpuModel {
     // The width of physical addresses. If none is reported, 36 with PAE or else 32. SDM 3A 5.1.4.
     fn physBits(c: CpuModel) → ℕ {
         let reported := c.addressLeaf().eax.field(0, 8);
-        max(32, if beq(reported, 0) && c.has(Feature::pae) { 36 } else { reported })
+        Nat::max(32, if beq(reported, 0) && c.has(Feature::pae) { 36 } else { reported })
     }
 
     // The address bits that AMD's memory encryption leaves alone. APM 2 7.10.1.

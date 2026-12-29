@@ -34,7 +34,7 @@ namespace Conversion {
     }
 
     // The wider of source and result fills the vector length.
-    fn count(k: Conversion, bits: ℕ) → ℕ { bits / max(k.source().bits(), k.target().bits()) }
+    fn count(k: Conversion, bits: ℕ) → ℕ { bits / Nat::max(k.source().bits(), k.target().bits()) }
 }
 
 namespace Fraction {

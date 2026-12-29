@@ -21,7 +21,9 @@ namespace Layout {
 
     fn offset_of(l, next: Layout) → ℕ { Nat::round_up(l.size, next.align()) }
 
-    fn extend(l, next: Layout) → Layout { Layout::mk(l.offset_of(next) + next.size, max(l.align_log, next.align_log)) }
+    fn extend(l, next: Layout) → Layout {
+        Layout::mk(l.offset_of(next) + next.size, Nat::max(l.align_log, next.align_log))
+    }
 
     fn stride(l: Layout) → ℕ { Nat::round_up(l.size, l.align()) }
 

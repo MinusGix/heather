@@ -373,8 +373,8 @@ impl Module {
             let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
             let modes = m.calling(form, ty);
             if form.instance {
-                let key = m.head_key(ty, modes.len(), false, arity)?;
-                m.instances.insert(key, id, modes.iter().map(|p| p.mode).collect());
+                let (whnf_key, surface_key) = m.head_keys(ty, modes.len(), false, arity)?;
+                m.instances.insert_with_surface(whnf_key, surface_key, id, modes.iter().map(|p| p.mode).collect());
             }
             m.import_defaults(id, modes.iter().map(|p| p.label().unwrap_or("$bound")), learned, global)?;
             m.register(name, id, modes);
@@ -511,7 +511,11 @@ impl Module {
 
     /// The instance key of what comes after `skip` domains of a type, or of the
     /// next domain.
-    fn head_key(&mut self, mut ty: K, skip: usize, domain: bool, arity: u16) -> Result<Vec<instance::Head>> {
+    fn head_key(&mut self, ty: K, skip: usize, domain: bool, arity: u16) -> Result<Vec<instance::Head>> {
+        self.head_keys(ty, skip, domain, arity).map(|(key, _)| key)
+    }
+
+    fn head_keys(&mut self, mut ty: K, skip: usize, domain: bool, arity: u16) -> Result<(Vec<instance::Head>, Option<Vec<instance::Head>>)> {
         for i in 0..skip + usize::from(domain) {
             let node = self.db.get_mut().view(ty).filter(|n| n.tag == Tag::Pi).ok_or("import telescope")?;
             ty = pair(node)[usize::from(i < skip)];
@@ -519,8 +523,8 @@ impl Module {
         let mut scratch = self.scratch.take().unwrap_or_default();
         let a = &mut scratch.arena;
         a.reset();
-        let key = a.levels.fresh_args(arity).and_then(|ls| a.import(self, ty, ls, 0)).and_then(|t| a.key(self, t));
+        let keys = a.levels.fresh_args(arity).and_then(|ls| a.import(self, ty, ls, 0)).and_then(|t| a.registration_keys(self, t));
         self.scratch = Some(scratch);
-        key
+        keys
     }
 }

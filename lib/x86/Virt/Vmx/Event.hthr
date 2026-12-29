@@ -261,7 +261,7 @@ namespace VmxGuest {
 
     fn touchTask(t: SystemTable) → Sem(Unit) {
         Sem::maybe({
-            let la := t.base + Bits::ofNat(64, (<- Sem::anyUpTo(min(t.limit.to_nat(), 0x6B))));
+            let la := t.base + Bits::ofNat(64, (<- Sem::anyUpTo(Nat::min(t.limit.to_nat(), 0x6B))));
             Sem::lift(Physical::translate(la, Access(kind = (<- Sem::anyOf(AccessKind::read, [AccessKind::write])), privilege = Privilege::implicit_, width = Size32Up::b32))).void()
         })
     }

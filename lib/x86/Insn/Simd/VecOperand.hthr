@@ -155,7 +155,7 @@ namespace VecOperand {
         let rest <- inactiveLanes(n, dst, s.masking);
         let lanes <- VecMemory::activeWithin(s, n);
         let merged := Lanes::setLanes(rest, List::map(lanes, λ i => (i, x.lane(s.lane.bits(), i))));
-        writeVec(s.encoding, dst, Bits::zext(max(n, 128), merged))
+        writeVec(s.encoding, dst, Bits::zext(Nat::max(n, 128), merged))
     }
 
     // Only the lowest lane is masked.

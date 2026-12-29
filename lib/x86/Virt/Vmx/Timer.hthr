@@ -103,7 +103,7 @@ namespace VmxGuest {
     fn endDeepWait(w: DeepWait) → Sem(Unit) {
         let period <- timerPeriod;
         let lost := (((<- Sem::askPlatform(PlatformReq::clock)) - w.since) / period) + 1;
-        setTimer(min(w.due + (lost * period)))
+        setTimer(Nat::min(w.due + (lost * period)))
     }
 
     fn awoken(g: VmxGuest) → Sem(VmxGuest) {
@@ -133,11 +133,11 @@ namespace VmxGuest {
         Sem::when(g.vmcs.has(VmxControl::instructionTimeout) && (! (g.timeout.isSome() && g.trapDue((<- Sem::regs)))), {
             let ratio := (<- Sem::cpu).crystalLeaf();
             let allowed :=
-                (g.vmcs.get(Vmcs::timeoutControl).to_nat() * ratio.ebx.to_nat()) / max(1, ratio.eax.to_nat());
+                (g.vmcs.get(Vmcs::timeoutControl).to_nat() * ratio.ebx.to_nat()) / Nat::max(1, ratio.eax.to_nat());
             let now <- Sem::askPlatform(PlatformReq::clock);
             let t :=
                 Option::filter(λ _ => stopped.isNone(), g.timeout).getD(Timeout(earliest = now + allowed, latest = 0, chained = 0, retries = 0));
-            let latest := max(now, t.earliest) + (<- Sem::anyBits(64)).to_nat();
+            let latest := Nat::max(now, t.earliest) + (<- Sem::anyBits(64)).to_nat();
             (g with { timeout = Some(t with { latest = latest, chained = 0 }) }).persistGuest()
         })
     }

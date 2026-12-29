@@ -151,14 +151,14 @@ namespace Native::CAbi {
     fn union_max_align(ms: List<CUnionField>) → ℕ {
         match ms {
             [] => 1,
-            [m, ..rest] => max(union_ty_align(m.ty), union_max_align(rest)),
+            [m, ..rest] => Nat::max(union_ty_align(m.ty), union_max_align(rest)),
         }
     }
 
     fn union_max_size(ms: List<CUnionField>) → ℕ {
         match ms {
             [] => 0,
-            [m, ..rest] => max(union_ty_size(m.ty), union_max_size(rest)),
+            [m, ..rest] => Nat::max(union_ty_size(m.ty), union_max_size(rest)),
         }
     }
 
@@ -265,15 +265,15 @@ namespace Native::CAbi {
         Nat::is_pow2_dvd(a, 16, p, Refl(), by omega)
     }
 
-    theorem max_is_pow2(a, b: ℕ, ha: a.is_pow2() = true, hb: b.is_pow2() = true): max(a, b).is_pow2() = true {
+    theorem max_is_pow2(a, b: ℕ, ha: a.is_pow2() = true, hb: b.is_pow2() = true): Nat::max(a, b).is_pow2() = true {
         match le_decb(a, b) {
             Inl(le) => {
-                have eq: max(a, b) = b := max_eq_r(a, b, le);
+                have eq: Nat::max(a, b) = b := max_eq_r(a, b, le);
                 rw(eq);
                 hb
             },
             Inr(gt) => {
-                have eq: max(a, b) = a := max_eq_l(a, b, by omega);
+                have eq: Nat::max(a, b) = a := max_eq_l(a, b, by omega);
                 rw(eq);
                 ha
             },
@@ -309,9 +309,9 @@ namespace Native::CAbi {
                     };
                 match rest {
                     [] => {
-                        have eq_a: max(union_ty_align(m.ty), 1) = union_ty_align(m.ty) :=
+                        have eq_a: Nat::max(union_ty_align(m.ty), 1) = union_ty_align(m.ty) :=
                             max_eq_l(union_ty_align(m.ty), 1, by omega);
-                        have eq_s: max(union_ty_size(m.ty), 0) = union_ty_size(m.ty) :=
+                        have eq_s: Nat::max(union_ty_size(m.ty), 0) = union_ty_size(m.ty) :=
                             max_eq_l(union_ty_size(m.ty), 0, by omega);
                         ⟨
                             by omega,
@@ -322,12 +322,12 @@ namespace Native::CAbi {
                     },
                     [m2, ..rest2] => {
                         have r_props := ih(λ eq => cons_ne_nil(eq), both.right);
-                        have ma_lo: 1 <= max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
+                        have ma_lo: 1 <= Nat::max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
                             le_trans(
                                 m_props.left,
                                 le_max_l(union_ty_align(m.ty), union_max_align([m2, ..rest2])),
                             );
-                        have ma_hi: max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) <= 8 :=
+                        have ma_hi: Nat::max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) <= 8 :=
                             max_le(
                                 union_ty_align(m.ty),
                                 union_max_align([m2, ..rest2]),
@@ -335,16 +335,16 @@ namespace Native::CAbi {
                                 m_props.right.left,
                                 r_props.right.left,
                             );
-                        have ma_p2: max(union_ty_align(m.ty), union_max_align([m2, ..rest2])).is_pow2() = true :=
+                        have ma_p2: Nat::max(union_ty_align(m.ty), union_max_align([m2, ..rest2])).is_pow2() = true :=
                             max_is_pow2(
                                 union_ty_align(m.ty),
                                 union_max_align([m2, ..rest2]),
                                 m_props.right.right.left,
                                 r_props.right.right.left,
                             );
-                        have eq_ms: max(union_ty_size(m.ty), union_max_size([m2, ..rest2]))
-                            = max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
-                            cong_args(max, m_props.right.right.right, r_props.right.right.right);
+                        have eq_ms: Nat::max(union_ty_size(m.ty), union_max_size([m2, ..rest2]))
+                            = Nat::max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
+                            cong_args(Nat::max, m_props.right.right.right, r_props.right.right.right);
                         ⟨ma_lo, ma_hi, ma_p2, eq_ms⟩
                     },
                 }
@@ -405,7 +405,7 @@ namespace Native::CAbi {
                 let fa := ctype_align(f.ty);
                 let fs := ctype_size(f.ty);
                 let off := align_up(cur, fa);
-                let sub := struct_layout_step(rest, off + fs, max(max_align, fa));
+                let sub := struct_layout_step(rest, off + fs, Nat::max(max_align, fa));
                 StructLayout::mk([off, ..sub.offsets], sub.size, sub.align)
             },
         }
@@ -422,7 +422,7 @@ namespace Native::CAbi {
                 let fa := ctype_align(f.ty);
                 let fs := ctype_size(f.ty);
                 let off := align_up(cur, fa);
-                cong_cons(Refl(), ih(off + fs, max(max_align, fa)))
+                cong_cons(Refl(), ih(off + fs, Nat::max(max_align, fa)))
             },
         }
     }
@@ -452,7 +452,7 @@ namespace Native::CAbi {
                 let off := align_up(cur, fa);
                 le_trans(
                     le_max_l(max_align, fa),
-                    ih(off + ctype_size(f.ty), max(max_align, fa)),
+                    ih(off + ctype_size(f.ty), Nat::max(max_align, fa)),
                 )
             },
         }
@@ -470,9 +470,9 @@ namespace Native::CAbi {
             [f, ..rest] with (ih) => {
                 let fa := ctype_align(f.ty);
                 let off := align_up(cur, fa);
-                have ma_pos: 0 < max(max_align, fa) :=
+                have ma_pos: 0 < Nat::max(max_align, fa) :=
                     lt_of_lt_of_le(pos, le_max_l(max_align, fa));
-                ih(off + ctype_size(f.ty), max(max_align, fa), ma_pos)
+                ih(off + ctype_size(f.ty), Nat::max(max_align, fa), ma_pos)
             },
         }
     }
@@ -519,7 +519,7 @@ namespace Native::CAbi {
         let fs := ctype_size(ty);
         let off := align_up(cur, fa);
         struct_layout_step([CField::mk(name, ty)], cur, max_align)
-        = StructLayout::mk([off], align_up(off + fs, max(max_align, fa)), max(max_align, fa))
+        = StructLayout::mk([off], align_up(off + fs, Nat::max(max_align, fa)), Nat::max(max_align, fa))
     {
         Refl()
     }
@@ -530,7 +530,7 @@ namespace Native::CAbi {
         acc_lo: 1 <= acc_align, acc_hi: acc_align <= 8, acc_p2: acc_align.is_pow2() = true,
     ):
         struct_layout_step([CField::mk(b"second", b.to_ctype())], 8, acc_align)
-        = StructLayout::mk([8], align_up(8 + scalar_size(b), max(acc_align, scalar_align(b))), max(acc_align, scalar_align(b)))
+        = StructLayout::mk([8], align_up(8 + scalar_size(b), Nat::max(acc_align, scalar_align(b))), Nat::max(acc_align, scalar_align(b)))
     {
         have sa := ctype_align_scalar(b);
         have ss := ctype_size_scalar(b);
@@ -538,13 +538,13 @@ namespace Native::CAbi {
         have off8: align_up(8, ctype_align(b.to_ctype())) = 8 :=
             cong_fn(λ (a: ℕ) => align_up(8, a), sa)
             .trans(align_up_exact(8, scalar_align(b), by omega, scalar_align_dvd_8(b)));
-        have max_eq: max(acc_align, ctype_align(b.to_ctype())) = max(acc_align, scalar_align(b)) :=
-            cong_fn(λ (a: ℕ) => max(acc_align, a), sa);
+        have max_eq: Nat::max(acc_align, ctype_align(b.to_ctype())) = Nat::max(acc_align, scalar_align(b)) :=
+            cong_fn(λ (a: ℕ) => Nat::max(acc_align, a), sa);
         have sz_eq:
             align_up(
                 align_up(8, ctype_align(b.to_ctype())) + ctype_size(b.to_ctype()),
-                max(acc_align, ctype_align(b.to_ctype())),
-            ) = align_up(8 + scalar_size(b), max(acc_align, scalar_align(b)))
+                Nat::max(acc_align, ctype_align(b.to_ctype())),
+            ) = align_up(8 + scalar_size(b), Nat::max(acc_align, scalar_align(b)))
             := cong_args(align_up, cong_args(λ (x, y: ℕ) => x + y, off8, ss), max_eq);
         struct_layout_step_singleton(b"second", b.to_ctype(), 8, acc_align).trans(
             cong_args(
@@ -563,10 +563,10 @@ namespace Native::CAbi {
         lay.offsets = (if Nat::le_bool(8, scalar_size(a)) { [0, 8] } else { [0, scalar_size(a), 8] })
             ∧ lay.offsets.get(0) = Some(0)
             ∧ lay.offsets.get(if Nat::le_bool(8, scalar_size(a)) { 1 } else { 2 }) = Some(8)
-            ∧ lay.align = max(scalar_align(a), scalar_align(b))
+            ∧ lay.align = Nat::max(scalar_align(a), scalar_align(b))
             ∧ 1 <= lay.align
             ∧ lay.align <= 8
-            ∧ lay.size = align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b)))
+            ∧ lay.size = align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b)))
             ∧ 8 < lay.size
             ∧ lay.size <= 16
     {
@@ -574,24 +574,24 @@ namespace Native::CAbi {
         have sb := scalar_size_le_8(b);
         have a_al_eq: ctype_align(a.to_ctype()) = scalar_align(a) := ctype_align_scalar(a);
         have a_sz_eq: ctype_size(a.to_ctype()) = scalar_size(a) := ctype_size_scalar(a);
-        have max_1a: max(1, scalar_align(a)) = scalar_align(a) := max_eq_r(1, scalar_align(a), by omega);
-        have max_a1: max(scalar_align(a), 1) = scalar_align(a) := max_eq_l(scalar_align(a), 1, by omega);
-        have ma_lo: 1 <= max(scalar_align(a), scalar_align(b)) :=
+        have max_1a: Nat::max(1, scalar_align(a)) = scalar_align(a) := max_eq_r(1, scalar_align(a), by omega);
+        have max_a1: Nat::max(scalar_align(a), 1) = scalar_align(a) := max_eq_l(scalar_align(a), 1, by omega);
+        have ma_lo: 1 <= Nat::max(scalar_align(a), scalar_align(b)) :=
             le_trans(by omega, le_max_l(scalar_align(a), scalar_align(b)));
-        have ma_hi: max(scalar_align(a), scalar_align(b)) <= 8 :=
+        have ma_hi: Nat::max(scalar_align(a), scalar_align(b)) <= 8 :=
             max_le(scalar_align(a), scalar_align(b), 8, by omega, by omega);
-        have ma_p2: max(scalar_align(a), scalar_align(b)).is_pow2() = true :=
+        have ma_p2: Nat::max(scalar_align(a), scalar_align(b)).is_pow2() = true :=
             max_is_pow2(scalar_align(a), scalar_align(b), sa.right.right.right, sb.right.right.right);
-        have sz_ge: 8 + scalar_size(b) <= align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))) :=
-            align_up_ge(8 + scalar_size(b), max(scalar_align(a), scalar_align(b)));
-        have sz_le16: align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))) <= 16 :=
+        have sz_ge: 8 + scalar_size(b) <= align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b))) :=
+            align_up_ge(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b)));
+        have sz_le16: align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b))) <= 16 :=
             align_up_le_multiple(
                 8 + scalar_size(b),
-                max(scalar_align(a), scalar_align(b)),
+                Nat::max(scalar_align(a), scalar_align(b)),
                 16,
                 by omega,
                 by omega,
-                pow2_le_8_dvd_16(max(scalar_align(a), scalar_align(b)), ma_p2, ma_hi),
+                pow2_le_8_dvd_16(Nat::max(scalar_align(a), scalar_align(b)), ma_p2, ma_hi),
             );
         have tail := pair_second_step(b, scalar_align(a), by omega, by omega, sa.right.right.right);
         have step0: struct_layout(padded_pair_fields(a, b))
@@ -601,18 +601,18 @@ namespace Native::CAbi {
                     ..struct_layout_step(
                         pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
                         align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
-                        max(1, ctype_align(a.to_ctype())),
+                        Nat::max(1, ctype_align(a.to_ctype())),
                     ).offsets
                 ],
                 struct_layout_step(
                     pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
                     align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
-                    max(1, ctype_align(a.to_ctype())),
+                    Nat::max(1, ctype_align(a.to_ctype())),
                 ).size,
                 struct_layout_step(
                     pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
                     align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
-                    max(1, ctype_align(a.to_ctype())),
+                    Nat::max(1, ctype_align(a.to_ctype())),
                 ).align,
             ) := Refl();
         match h8: Nat::le_bool(8, scalar_size(a)) {
@@ -624,8 +624,8 @@ namespace Native::CAbi {
                 have lay_eq: struct_layout(padded_pair_fields(a, b))
                     = StructLayout::mk(
                         [0, 8],
-                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
-                        max(scalar_align(a), scalar_align(b)),
+                        align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b))),
+                        Nat::max(scalar_align(a), scalar_align(b)),
                     ) := {
                         rw(step0, a_al_eq, a_sz_eq, align_up_zero, a_is_8, max_1a, pad_fields, List::append, tail);
                         Refl()
@@ -646,8 +646,8 @@ namespace Native::CAbi {
                 )
                     = StructLayout::mk(
                         [scalar_size(a), 8],
-                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
-                        max(scalar_align(a), scalar_align(b)),
+                        align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b))),
+                        Nat::max(scalar_align(a), scalar_align(b)),
                     ) := {
                         have step1: struct_layout_step(
                             [CField::mk(b"unused", CType::byte_array(8 - scalar_size(a))), CField::mk(b"second", b.to_ctype())],
@@ -655,9 +655,9 @@ namespace Native::CAbi {
                             scalar_align(a),
                         )
                             = StructLayout::mk(
-                                [scalar_size(a), ..struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).offsets],
-                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).size,
-                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).align,
+                                [scalar_size(a), ..struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), Nat::max(scalar_align(a), 1)).offsets],
+                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), Nat::max(scalar_align(a), 1)).size,
+                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), Nat::max(scalar_align(a), 1)).align,
                             ) := Refl();
                         rw(step1, sum8, max_a1, tail);
                         Refl()
@@ -665,8 +665,8 @@ namespace Native::CAbi {
                 have lay_eq: struct_layout(padded_pair_fields(a, b))
                     = StructLayout::mk(
                         [0, scalar_size(a), 8],
-                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
-                        max(scalar_align(a), scalar_align(b)),
+                        align_up(8 + scalar_size(b), Nat::max(scalar_align(a), scalar_align(b))),
+                        Nat::max(scalar_align(a), scalar_align(b)),
                     ) := {
                         rw(step0, a_al_eq, a_sz_eq, align_up_zero, max_1a, pad_fields, h8, List::append, step_pad);
                         Refl()
@@ -707,13 +707,14 @@ namespace Native::CAbi {
         have up := ctype_union_scalar_props(ms, non_empty, all_scalar);
         have off8: align_up(8, ctype_align(CType::union_(ms))) = 8 :=
             align_up_exact(8, ctype_align(CType::union_(ms)), by omega, up.right.right.right.right);
-        have al8: max(8, ctype_align(CType::union_(ms))) = 8 := max_eq_l(8, ctype_align(CType::union_(ms)), by omega);
+        have al8: Nat::max(8, ctype_align(CType::union_(ms))) = 8 :=
+            max_eq_l(8, ctype_align(CType::union_(ms)), by omega);
         have sz16: align_up(8 + ctype_size(CType::union_(ms)), 8) = 16 :=
             align_up_in_second_eightbyte(8 + ctype_size(CType::union_(ms)), by omega, by omega);
         have sz_eq:
             align_up(
                 align_up(8, ctype_align(CType::union_(ms))) + ctype_size(CType::union_(ms)),
-                max(8, ctype_align(CType::union_(ms))),
+                Nat::max(8, ctype_align(CType::union_(ms))),
             ) = 16
             := cong_args(align_up, cong_fn(λ (o: ℕ) => o + ctype_size(CType::union_(ms)), off8), al8).trans(sz16);
         have step_u: struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8) = StructLayout::mk([8], 16, 8) :=

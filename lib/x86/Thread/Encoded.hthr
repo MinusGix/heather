@@ -47,7 +47,7 @@ namespace AsmLine {
         l.someBytes() && Portable::portableEncodings(Portable::baseline(Mode::long64, features), l.instr).any(λ bytes => beq(l.bytes, bytes))
     }
 
-    fn version(x: ℕ, has, second: Bool) → ℕ { if has { max(x, if second { 2 } else { 0 }) } else { 0 } }
+    fn version(x: ℕ, has, second: Bool) → ℕ { if has { Nat::max(x, if second { 2 } else { 0 }) } else { 0 } }
 
     theorem version_grows(
         x: ℕ, a, b, c, d: Bool,

@@ -350,7 +350,7 @@ namespace Native::CAbi {
 
     // ## Theorem 3: Return ABI, struct layout, and enum numbering agreement
 
-    theorem way_max_eq(a, b: ℕ): Native::way(Nat::le_bool(Succ(b), a), a, b) = max(a, b) {
+    theorem way_max_eq(a, b: ℕ): Native::way(Nat::le_bool(Succ(b), a), a, b) = Nat::max(a, b) {
         match le_decb(a, b) {
             Inl(le) => {
                 have h1: Nat::le_bool(a, b) = true := leb_true(le);
@@ -362,7 +362,7 @@ namespace Native::CAbi {
                     },
                     false => Refl(),
                 };
-                rw(max, h1, h2);
+                rw(Nat::max, h1, h2);
                 Refl()
             },
             Inr(gt) => {
@@ -375,7 +375,7 @@ namespace Native::CAbi {
                     },
                     false => Refl(),
                 };
-                rw(max, h1, h2);
+                rw(Nat::max, h1, h2);
                 Refl()
             },
         }
@@ -500,7 +500,7 @@ namespace Native::CAbi {
                             List::all_iff.mp(both.left.left)(t, mem_head(t, tw));
                         have t_pos: 1 <= Native::Header::c_words(t) := c_ty_words_pos(t, t_c);
                         have w_eq1: Native::Header::way_c_words([t, ..tw]) = 1 := by omega;
-                        have m_eq: max(1, Native::Header::most_c_words(rest)) = 1 :=
+                        have m_eq: Nat::max(1, Native::Header::most_c_words(rest)) = 1 :=
                             max_eq_l(1, Native::Header::most_c_words(rest), rest_le1);
                         rw(Native::Header::most_c_words, w_eq1, m_eq);
                         Refl()

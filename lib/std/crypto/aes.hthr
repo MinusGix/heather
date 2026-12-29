@@ -5,6 +5,7 @@
 // choose by bits of their arguments, and code that looks a secret up in `sbox_table` reads a place in
 // memory that depends on it. Both give the key away by the time they take. The processor's own
 // instructions don't. `lib/x86/Thread/AesRounds.hthr` proves that they are the rounds of this file.
+import std::algebra::field;
 import std::algebra::ring::classes;
 import std::core;
 import std::core::logic;
@@ -373,7 +374,7 @@ namespace Aes {
 
     // # Decrypting undoes encrypting
 
-    fn field → CommRing<u8> { Poly2::ring(0x1b) }
+    fn ring → CommRing<u8> { Poly2::ring(0x1b) }
 
     priv theorem turn<K: CommRing>(a, b, c: K): c * (a * b) ≈ (a * c) * b { by ring }
 
@@ -401,8 +402,8 @@ namespace Aes {
     {
         let next := times(square, square);
         have regroup: times(product, next) = times(times(product, b), times(product, b)) :=
-            Eq::trans(cong_fn(times(product), h.right.symm), @two_orders(u8, field, b, product));
-        ⟨regroup.trans(cong_fn(λ r => times(times(r, b), times(r, b)), h.left)), @later_square(u8, field, product, next, times(b, b)).trans(cong_fn(λ c => times(c, next), h.right))⟩
+            Eq::trans(cong_fn(times(product), h.right.symm), @two_orders(u8, ring, b, product));
+        ⟨regroup.trans(cong_fn(λ r => times(times(r, b), times(r, b)), h.left)), @later_square(u8, ring, product, next, times(b, b)).trans(cong_fn(λ c => times(c, next), h.right))⟩
     }
 
     theorem inverse_by_squares(b: u8): inverse(b) = by_squares(b, 7) {
@@ -418,10 +419,17 @@ namespace Aes {
         times_inverse(b).trans(cong_fn(λ (z: Bool) => if z { (0: u8) } else { 1 }, some))
     }
 
+    fn field → @Field(u8, ring) {
+        Poly2::field((0x1b: u8), inverse, λ b nz => match zero: b.eq_bit(0) {
+            true => match nz(BitVec::eq_of_eq_bit(8, b, 0, zero)) {},
+            false => inverse_works(b, zero),
+        })
+    }
+
     // The inverse is the only byte that does this.
     theorem inverse_unique(a, b: u8, one: times(a, b) = 1, some: a.eq_bit(0) = false): inverse(a) = b {
         let c := inverse(a);
-        have regroup: times(c, times(a, b)) = times(times(a, c), b) := @turn(u8, field, a, b, c);
+        have regroup: times(c, times(a, b)) = times(times(a, c), b) := @turn(u8, ring, a, b, c);
         Eq::trans(Poly2::mul_one(0x1b, c), cong_fn(times(c), one.symm).trans(regroup).trans(cong_fn(λ d => times(d, b), inverse_works(a, some)).trans(Poly2::one_mul(0x1b, b))))
     }
 
@@ -488,7 +496,7 @@ namespace Aes {
     theorem matrix_matrix(a, b, c: Word): matrix(a, matrix(b, c)) = matrix(matrix(a, b), c) {
         // Each byte is the first one for an `a` that is turned.
         let row :=
-            λ (x0, x1, x2, x3: u8) => @regroup(u8, field, x0, x1, x2, x3, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
+            λ (x0, x1, x2, x3: u8) => @regroup(u8, ring, x0, x1, x2, x3, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
         Word::ext(row(a.a0, a.a1, a.a2, a.a3), row(a.a1, a.a2, a.a3, a.a0), row(a.a2, a.a3, a.a0, a.a1), row(a.a3, a.a0, a.a1, a.a2))
     }
 
@@ -502,7 +510,7 @@ namespace Aes {
     }
 
     theorem matrix_one(c: Word): matrix(Word::mk(1, 0, 0, 0), c) = c {
-        let rows := @units(u8, field, c.a0, c.a1, c.a2, c.a3);
+        let rows := @units(u8, ring, c.a0, c.a1, c.a2, c.a3);
         Word::ext(rows.left, rows.right.left, rows.right.right.left, rows.right.right.right)
     }
 
@@ -595,7 +603,7 @@ namespace Aes {
 
     theorem matrix_add(a, b, c: Word): matrix(a, b.add(c)) = matrix(a, b).add(matrix(a, c)) {
         let row :=
-            λ (x0, x1, x2, x3: u8) => @distribute(u8, field, x0, x3, x2, x1, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
+            λ (x0, x1, x2, x3: u8) => @distribute(u8, ring, x0, x3, x2, x1, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
         Word::ext(row(a.a0, a.a1, a.a2, a.a3), row(a.a1, a.a2, a.a3, a.a0), row(a.a2, a.a3, a.a0, a.a1), row(a.a3, a.a0, a.a1, a.a2))
     }
 

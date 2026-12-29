@@ -114,7 +114,7 @@ namespace Field {
     }
 
     // At most four bytes, sign-extended.
-    fn signedFor(sz: Size) → DecodeM(Bits(64)) { DecodeM::parse(Parser::signed(min(sz.bits(), 32))) }
+    fn signedFor(sz: Size) → DecodeM(Bits(64)) { DecodeM::parse(Parser::signed(Nat::min(sz.bits(), 32))) }
 
     fn imm(sz: Size) → DecodeM(Bits(sz.bits())) { DecodeM::pure(Bits::zext(sz.bits(), (<- signedFor(sz)))) }
 

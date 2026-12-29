@@ -80,7 +80,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         let mut i := from;
         while i < n && i < 1000 { i := i + 2; }
         if from < i { xs[i - 1] } else { 0 }
-    }", &["counterexample to (i - 1).to_nat() < xs.len() [", "\nIt would follow if each round of the loop kept `i.to_nat() <= max(from.to_nat(), n.to_nat())`, which is true at the start"]),
+    }", &["counterexample to (i - 1).to_nat() < xs.len() [", "\nIt would follow if each round of the loop kept `i.to_nat() <= from.to_nat().max(n.to_nat())`, which is true at the start"]),
     // After a loop, its variables have their names too.
     ("fn past(xs: List<u32>) → u32 {
         let mut i := 0;

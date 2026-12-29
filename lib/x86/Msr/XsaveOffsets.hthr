@@ -108,6 +108,6 @@ namespace XsaveFormat {
     // The length of the area up to the last of `set` that it holds.
     fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → ℕ {
         let held := List::filter(extended(set, 63), λ i => holds(i, l));
-        List::foldl(List::map(held, λ i => l.offset(c, i) + c.componentSize(i)), max, XsaveOffsets::headerEnd)
+        List::foldl(List::map(held, λ i => l.offset(c, i) + c.componentSize(i)), Nat::max, XsaveOffsets::headerEnd)
     }
 }

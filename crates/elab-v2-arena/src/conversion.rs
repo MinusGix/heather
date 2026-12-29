@@ -23,7 +23,7 @@ impl Arena {
             App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => {
                 if let Some(found) = self.head_found(original) { return Ok(found) }
                 let key = match self.head_of(original) {
-                    Global(id, ls) if ls != 0 && matches!(module.definitions.get(id as usize), Some(Some(_))) => {
+                    Global(id, ls) if ls != 0 && (matches!(module.definitions.get(id as usize), Some(Some(_))) || module.observations.contains_key(&id)) => {
                         let cs = self.levels.canonical_args(ls)?;
                         if cs == ls { original } else {
                             let (_, args) = self.head_args(original);
