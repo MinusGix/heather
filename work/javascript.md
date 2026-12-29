@@ -74,11 +74,13 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [The four relational operators](../docs/library/javascript-order.md) project a single order, preserving reads, user calls, thrown values and final states. The numeric and UTF-16 orders are transitive separately. Heather proves a cycle for the mixed comparison. Both Rust kernels and Lean accepted 5,093 entries. The call checker traces three user-code suppressions to primitive inputs.
 
+[BigInt and a converted string](../docs/library/javascript-order.md#does-a-conversion-hook-change-the-grammar) give four false answers exactly when integer parsing fails. Both Rust kernels and Lean accepted the 5,382-entry proof bundle. Both Rust kernels also checked 960 common cases with 34 distinct inequalities and 124 browser cases with four. The differences all have the BigInt first and a string from a right conversion hook. All four script shells passed 366 separate Test262 runs.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Use `--uses ToNumeric` to trace both primitive conversions and check `examples/javascript/order_examples.hthr`.
+Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Use `--uses ToNumeric` to trace both primitive conversions and check `examples/javascript/order_examples.hthr`. Run `compare-order.py --engine node --replay` for the engine differences.
 
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 76 operation signatures and step trees, 31 grammar targets and 331 call sites. The independent JSON translation of all 31 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 107 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.

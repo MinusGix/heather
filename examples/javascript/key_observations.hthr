@@ -16,6 +16,8 @@ namespace KeyProbe {
     }
 
     inductive Event {
+        EvaluateSlot(right: Bool),
+        ReadSlot(right: Bool),
         Get(key: PropertyKey, receiver: Value),
         Invoke(receiver: Value, args: List<Value>),
     }

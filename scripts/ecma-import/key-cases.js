@@ -4,12 +4,15 @@
 
 function keyCase([request, receiver, hint, replies]) {
   const events = [], errors = [];
-  const other = Object.create(null), symbol = Symbol("result"), distinct = Symbol("result");
+  const ordering = ["<", ">", "<=", ">="].includes(request);
+  const symbol = Symbol("result"), distinct = Symbol("result");
   let current = "undefined", index = 0;
   const web = receiver === "all" || hint === "all";
-  const proxy = web ? document.all : new Proxy(Object.create(null), {
+  const trapped = () => new Proxy(Object.create(null), {
     get(target, key, receiver) { return read(key, receiver); }
   });
+  const proxy = web ? document.all : trapped();
+  const other = ordering ? trapped() : Object.create(null);
   // Each browser input runs in its own fresh document. Intercept the
   // lookup on the collection itself so it keeps its special internal slot.
   if (web) Object.defineProperty(proxy, Symbol.toPrimitive, {
@@ -43,6 +46,8 @@ function keyCase([request, receiver, hint, replies]) {
       case "negative-inf": return -Infinity;
       case "0n": return 0n;
       case "1n": return 1n;
+      case "2n": return 2n;
+      case "3n": return 3n;
       case "-1n": return -1n;
       case "16n": return 16n;
       case "undefined": return undefined;
@@ -70,11 +75,28 @@ function keyCase([request, receiver, hint, replies]) {
     return value(current);
   }
 
+  // Evaluating slot(...).current and getting its value are separately
+  // observable. Each can throw before any conversion method runs.
+  function slot(right, input) {
+    events.push(["evaluate", right]);
+    if (input === "fail-evaluation") throw symbol;
+    return {
+      get current() {
+        events.push(["read", right]);
+        if (input === "fail-read") throw null;
+        return value(input);
+      }
+    };
+  }
   function run() {
     switch (request) {
       case "key": return Reflect.ownKeys({ [proxy]: true })[0];
       case "text": return `${proxy}`;
       case "date": return Date.prototype[Symbol.toPrimitive].call(value(receiver), value(hint));
+      case "<": return slot(false, receiver).current < slot(true, hint).current;
+      case ">": return slot(false, receiver).current > slot(true, hint).current;
+      case "<=": return slot(false, receiver).current <= slot(true, hint).current;
+      case ">=": return slot(false, receiver).current >= slot(true, hint).current;
       case "==": return value(receiver) == value(hint);
       case "!=": return value(receiver) != value(hint);
       case "===": return value(receiver) === value(hint);

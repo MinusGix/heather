@@ -1,7 +1,7 @@
 """Conversion inputs and a lossless encoding of their observed completions and effects."""
 from dataclasses import dataclass
 
-from probe_results import Probe
+from probe_results import Probe, bit
 
 KEYS = Probe("keys", "key", "key_observations", "KeyProbe", "(digits: DecimalFormat)")
 TAGS = {"undefined": "Undefined", "null": "Null", "false": "Boolean(false)", "true": "Boolean(true)",
@@ -90,6 +90,9 @@ def cases():
 
 
 def event(e):
+    if isinstance(e, list) and len(e) == 2 and e[0] in ("evaluate", "read"):
+        name = "EvaluateSlot" if e[0] == "evaluate" else "ReadSlot"
+        return f"{name}({bit(e[1])})"
     if not isinstance(e, list) or len(e) != 3:
         raise ValueError(f"unexpected event {e!r}")
     what, a, b = e

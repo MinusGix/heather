@@ -19,6 +19,7 @@ class Probe:
     namespace: str
     parameters: str = ""
     certificate: Callable | None = None
+    counterproposal: Callable | None = None
 
 
 def bit(b):
@@ -107,6 +108,25 @@ def prove(probe, agreed, proofs, replay):
                            cwd=ROOT, check=True, env=env)
 
 
+def complete(probe, results, agreed, rejected, directory=OUT):
+    """Keep a positive and a negative proof even on a single disagreeing shell."""
+    known = dict(agreed)
+    candidates = {}
+    for case, actual in results:
+        if case not in known:
+            other = probe.counterproposal(actual)
+            if other is not None:
+                candidates[case, other] = None
+    # A proposed change to a Boolean is just another untrusted guess. In
+    # particular, it cannot repair a wrong trace or a missing exception.
+    bad = classify(probe, candidates, directory)
+    for case, answer in candidates:
+        if (case, answer) not in bad:
+            known[case] = answer
+    proofs = [row for row in results if row in rejected and row[0] in known]
+    return list(known.items()), proofs
+
+
 def compare(probe, inputs, observations, replay, predict=None):
     """Match the same ordered inputs across engines.
 
@@ -132,9 +152,13 @@ def compare(probe, inputs, observations, replay, predict=None):
         rejected = classify(probe, results)
         agreed = [r for r in results if r not in rejected]
         proofs = []
+        if probe.counterproposal and rejected:
+            agreed, proofs = complete(probe, results, agreed, rejected)
     prove(probe, agreed, proofs, replay)
-    if predict:
-        uncovered = sum(row not in results for row in agreed)
+    if predict or (probe.counterproposal and rejected):
+        uncovered = len(inputs) - sum(row in results for row in agreed)
+        if len(proofs) < len(rejected):
+            print(f"Unproved differences: {len(rejected) - len(proofs)}.", flush=True)
         print(f"Proved {len(proofs)} distinct differences. Inputs with no matching engine: {uncovered}.", flush=True)
     for engine in observations:
         misses = [row for row, group in results.items() if engine in group and row in rejected]

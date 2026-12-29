@@ -123,3 +123,86 @@ For example, the [mutation tests](../../scripts/ecma-import/test.py)
 change the conversion flag in `>` or the result of comparing the two
 zeros. Both variants typecheck. The projection and numeric proofs,
 respectively, fail.
+
+## Does a conversion hook change the grammar?
+
+Try this in a script shell. The method has no side effects.
+
+```js
+const obj = { valueOf() { return "1.0"; } };
+const answers = [1n <= "1.0", 1n <= obj, obj >= 1n];
+(typeof print === "function" ? print : console.log)(JSON.stringify(answers));
+```
+
+QuickJS and SpiderMonkey 128 printed `[false,false,false]`. Node 24 and
+26 printed `[false,true,false]`. Changing the string to `"1.5"` and
+testing `1n < obj` produces a difference on a strict comparison too.
+
+[`IsLessThan` steps 4 and 5](../../examples/javascript/spec.html)
+inspect the two **converted** primitive values. If one is a BigInt
+and the other a string, the algorithm uses `StringToBigInt` regardless
+of how that string was obtained. `"1.0"` and `"1.5"` both fail that
+grammar. [`Calls::converted_integer_iff` and
+`converted_integer_right_iff`](../../examples/javascript/order_examples.hthr)
+prove that, for either placement of the BigInt and any four successful
+read and conversion actions, **all four answers are false exactly when
+the integer parse fails**. Each action starts where the previous one
+finished. The last state is preserved.
+
+[`KeyProbe::hook_returns_text`](../../examples/javascript/order_observations.hthr)
+specializes the proof to a traced hook. `boxed_decimal` packages the
+`"1.0"` example. `delayed_error` shows why the order matters even on
+throws. If the first hook returns a Symbol and the second throws, the
+throw from the second hook wins over numeric conversion of the Symbol.
+
+```sh
+target/release/heather check examples/javascript/order_observations.hthr
+scripts/ecma-import/compare-order.py --engine node --replay
+scripts/ecma-import/compare-order.py --engine node --engine js128 \
+    --test262 target/ecma/test262 --chromium /usr/bin/chromium --firefox /usr/bin/firefox --replay
+```
+
+The [corpus](../../scripts/ecma-import/order_probes.py) runs
+[JavaScript expressions](../../scripts/ecma-import/key-cases.js) in
+each requested shell and the [offline browser runner](javascript-web.md).
+It covers every ordered pair of language types, distinct object
+identities, failures during operand evaluation and retrieval, receivers,
+hints, UTF-16 prefixes and surrogate pairs. For the grammar check it
+varies one feature at a time. Put the string on either side, supply it
+directly, return it through `Symbol.toPrimitive`, or let ordinary
+conversion find `valueOf` or fall back to `toString`. Some inputs also
+get the BigInt through a hook.
+
+The script exits unsuccessfully on engine disagreements, even if it
+proved each difference. It writes checked equations and inequalities
+to `target/ecma/orderings.hthr` and `target/ecma/web_orderings.hthr`.
+If the only proposed result is a wrong Boolean, the
+[checker](../../scripts/ecma-import/probe_results.py) tries the opposite
+Boolean **with the identical trace**. Heather must prove the replacement
+and its inequality to the engine answer. Any remaining differences
+without a proof are reported separately.
+
+| Engine | Common inputs agreeing | Additional `document.all` inputs agreeing |
+|---|---:|---:|
+| QuickJS, SpiderMonkey 128 | 960/960 each | — |
+| Node 24 and Node 26 | 926/960 each | — |
+| Chromium 156.0.8078.79 | 926/960 | 120/124 |
+| Firefox 153.5.1 | 960/960 | 124/124 |
+
+The 34 common differences have a short description. A BigInt on the
+left meets a string **returned by the right object**. Five strings
+(`"1.0"`, `"1.5"`, `"-1.0"`, `"1e0"`, `"Infinity"`) through three
+method paths give two differing answers each. Four more differences
+use two proxy operands with a shared sequence of replies. In the
+browser experiment the right operand can be the collection itself
+with its own conversion hook. Two strings give two differences each.
+The events match in all these cases. The final Boolean differs.
+These results describe the tested releases. No inference about a
+specific implementation mechanism is needed for the proof.
+
+Separately, every script shell passed 366 runs across the 185
+[Test262 files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions)
+in `less-than`, `greater-than`, `less-than-or-equal`,
+`greater-than-or-equal` and `relational`. Run these independently with
+`scripts/ecma-import/shell_tests.py target/ecma/test262 --group order --engine node`.
+Passing these files did not rule out the object conversion difference.

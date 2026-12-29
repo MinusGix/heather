@@ -11,7 +11,8 @@ TYPES = ("undefined", "null", "false", "negzero", "0n", "empty", "symbol", "prox
 EXTRA = {"all": "Object(0)", "distinct": "Symbol(2)", "zero": "Number(JSNumber::zero(false))",
          "negzero": "Number(JSNumber::zero(true))", "one": "Number(JSNumber::one)", "nan": "Number(JSNumber::nan)",
          "inf": "Number(Inf(false, ()))", "negative-inf": "Number(Inf(true, ()))",
-         "0n": "BigInt(0)", "1n": "BigInt(1)", "-1n": "BigInt(-1)", "16n": "BigInt(16)"}
+         "0n": "BigInt(0)", "1n": "BigInt(1)", "2n": "BigInt(2)", "3n": "BigInt(3)",
+         "-1n": "BigInt(-1)", "16n": "BigInt(16)"}
 
 
 def operand(tag):

@@ -22,6 +22,7 @@ import numeric_probes
 import numeric_semantics
 import numeric_tree
 import order_tree
+import order_probes
 import private_probes
 import probe_results
 import round_probes
@@ -1483,6 +1484,58 @@ class EqualityTests(unittest.TestCase):
                  (unit, no), (self_test, yes)]
         with TemporaryDirectory(dir=TARGET) as tmp:
             self.assertEqual(classify(eq.CORE, correct + wrong, Path(tmp)), set(wrong))
+
+
+class OrderTests(unittest.TestCase):
+    def test_every_type_pair_and_reference_trace(self):
+        rel = order_probes
+        rows, web = list(rel.cases()), list(rel.browser_cases())
+        self.assertEqual((len(rows), len(web)), (960, 124))
+        self.assertEqual(len({case.term() for case in rows + web}), len(rows + web))
+        pairs = {(op, x, y) for op in ("<", ">", "<=", ">=") for x in rel.TYPES for y in rel.TYPES}
+        self.assertLessEqual(pairs, {(c.op, c.left, "proxy" if c.right == "object" else c.right) for c in rows})
+        for cases in (rows, web):
+            self.assertEqual(set(cases), {replace(c, left=c.right, right=c.left) for c in cases})
+        for event in (["read", 0], ["evaluate", None], ["get", True]):
+            with self.assertRaises(ValueError):
+                key_probes.event(event)
+        for case in (rel.Case("<", "all", "all", ("call-1n",)), rel.Case(">", "1n", "all", ("null",))):
+            with self.assertRaisesRegex(ValueError, "own hook"):
+                case.term()
+
+    def test_two_reads_two_hooks_and_one_throw(self):
+        rel = order_probes
+        reads = [["evaluate", False], ["read", False], ["evaluate", True], ["read", True]]
+        first = [["get", "toPrimitive", "proxy"], ["call", "proxy", ["s:number"]]]
+        second = [["get", "toPrimitive", "object"], ["call", "object", ["s:number"]]]
+        abrupt = rel.Case(">", "proxy", "object", ("call-symbol", "call-throw"))
+        thrown = ["throw", "null"]
+        right = rel.observation([thrown, reads + first + second, []])
+        wrong = [(abrupt, rel.observation([thrown, log, []])) for log in (
+            reads + second + first, reads[:2] + first + reads[2:] + second, reads + first)]
+        wrong.append((abrupt, rel.observation([["throw", "error"], reads + first, ["TypeError"]])))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(rel.CORE, [(abrupt, right)] + wrong, Path(tmp)), set(wrong))
+
+    def test_unordered_even_with_no_agreeing_engine(self):
+        rel = order_probes
+        case = rel.Case("<=", "1n", "proxy", ("call-s:1.0",))
+        reads = [["evaluate", False], ["read", False], ["evaluate", True], ["read", True]]
+        log = reads + [["get", "toPrimitive", "proxy"], ["call", "proxy", ["s:number"]]]
+        correct = case, rel.observation([["ok", "false"], log, []])
+        proposed = case, rel.observation([["ok", "true"], log, []])
+        partial = replace(case, op=">="), rel.observation([["ok", "true"], reads, []])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            rows = [proposed, partial]
+            failures = classify(rel.CORE, rows, Path(tmp))
+            self.assertEqual(failures, set(rows))
+            good, differences = probe_results.complete(rel.CORE, rows, [], failures, Path(tmp))
+            self.assertEqual(good, [correct])
+            self.assertEqual(differences, [proposed])
+            path = Path(tmp) / "distinguish.hthr"
+            probe_results.equations(rel.CORE, path, good, differences)
+            run = probe_results.check(path)
+            self.assertEqual(run.returncode, 0, run.stdout)
 
 
 class PrivateTests(unittest.TestCase):

@@ -2,6 +2,14 @@
 // comparison. These examples quantify over the host's conversion methods.
 import self::order_operators;
 
+theorem Eval::two_ok<S, A, B, C>(
+    e: Eval<S, A>, f: Eval<S, B>, k: A → B → Eval<S, C>, { s, t, u: S }, { a: A }, { b: B },
+    one: e.run(s) = (Ok(a), t),
+    two: f.run(t) = (Ok(b), u),
+): e.bind(λ x => f.bind(k(x))).run(s) = k(a, b).run(u) {
+    Eval::bind_ok(one, λ x => f.bind(k(x))).trans(Eval::bind_ok(two, k(a)))
+}
+
 namespace Calls {
     theorem primitive_order<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive):
         vm.ordering(symbol, policy, Operand::literal(p.value()), Operand::literal(q.value())) =
@@ -64,5 +72,74 @@ namespace Calls {
         vm.one_order(symbol, policy, op, Operand::literal(Symbol(id)), Operand::literal(q.value()), s).trans(
             cong_fn(λ (e: Eval<S, JSOrder>) => e.map(λ o => Boolean(op.holds(o))).run(s), step)
         )
+    }
+
+    // Each hypothesis ends in the state in which the next action starts.
+    // Either primitive may have come from an object, including both.
+    theorem converted_order<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, { l, r: Operand<S> }, { s, a, b, c, t: S },
+        { x, y: Value }, { p, q: Primitive },
+        left: l.read().run(s) = (Ok(x), a),
+        right: r.read().run(a) = (Ok(y), b),
+        first: vm.to_primitive(symbol, x, Some(NumberHint)).run(b) = (Ok(p), c),
+        second: vm.to_primitive(symbol, y, Some(NumberHint)).run(c) = (Ok(q), t),
+    ): vm.ordering(symbol, policy, l, r).run(s) = vm.finish_order(p.order(q, policy)).run(t) {
+        let prim := λ (v: Value) => vm.to_primitive(symbol, v, Some(NumberHint));
+        let done := λ (u, v: Primitive) => vm.finish_order(u.order(v, policy));
+        let convert := λ (u, v: Value) => vm.order_values(symbol, policy, u, v);
+        l.read().two_ok(r.read(), convert, left, right).trans(prim(x).two_ok(prim(y), done, first, second))
+    }
+
+    priv theorem bad_integer_iff<S>(vm: Calls<S>, k: ℤ, text: JSString, flip: Bool, t: S):
+        vm.finish_order(Some(if flip { Primitive::integer_text(k, text).reverse() } else { Primitive::integer_text(k, text) })).run(t) = (Ok(Unordered), t)
+            ↔ text.to_bigint() = None
+    {
+        let turn := λ (o: JSOrder) => if flip { o.reverse() } else { o };
+        have turn_iff: ∀ o: JSOrder, turn(o) = Unordered → o = Unordered := λ o => match flip {
+            _ => match o {
+                _ => by ground,
+            },
+        };
+        rw(Primitive::integer_text);
+        match text.to_bigint() {
+            None => ⟨λ _ => Refl(), λ _ => match flip {
+                _ => Refl(),
+            }⟩,
+            Some(n) => {
+                have ne: AsBigInt(k).order(AsBigInt(n)) ≠ Unordered :=
+                    JSOrder::tests_ordered(Rat::of_int(k).lt_bool(Rat::of_int(n)), Rat::of_int(n).lt_bool(Rat::of_int(k)));
+                let extract := λ (out: Result<JSOrder, Value> × S) => match out.fst {
+                    Ok(o) => o,
+                    Err(_) => Unordered,
+                };
+                ⟨λ h => false_elim(ne(turn_iff(AsBigInt(k).order(AsBigInt(n)), cong_fn(extract, h)))), λ h => by ground⟩
+            },
+        }
+    }
+
+    theorem converted_integer_iff<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, { s, a, b, c, t: S }, { x, y: Value },
+        { k: ℤ }, { text: JSString },
+        left: l.read().run(s) = (Ok(x), a),
+        right: r.read().run(a) = (Ok(y), b),
+        first: vm.to_primitive(symbol, x, Some(NumberHint)).run(b) = (Ok(Plain(PBigInt(k))), c),
+        second: vm.to_primitive(symbol, y, Some(NumberHint)).run(c) = (Ok(Plain(PString(text))), t),
+    ): (∀ op: Relation, op.run(vm, symbol, policy, l, r).run(s) = (Ok(Boolean(false)), t)) ↔ text.to_bigint() = None {
+        rw(Relation::all_false_iff(vm, symbol, policy, l, r, s, t),
+            vm.converted_order(symbol, policy, left, right, first, second));
+        vm.bad_integer_iff(k, text, false, t)
+    }
+
+    theorem converted_integer_right_iff<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, { s, a, b, c, t: S }, { x, y: Value },
+        { k: ℤ }, { text: JSString },
+        left: l.read().run(s) = (Ok(x), a),
+        right: r.read().run(a) = (Ok(y), b),
+        first: vm.to_primitive(symbol, x, Some(NumberHint)).run(b) = (Ok(Plain(PString(text))), c),
+        second: vm.to_primitive(symbol, y, Some(NumberHint)).run(c) = (Ok(Plain(PBigInt(k))), t),
+    ): (∀ op: Relation, op.run(vm, symbol, policy, l, r).run(s) = (Ok(Boolean(false)), t)) ↔ text.to_bigint() = None {
+        rw(Relation::all_false_iff(vm, symbol, policy, l, r, s, t),
+            vm.converted_order(symbol, policy, left, right, first, second));
+        vm.bad_integer_iff(k, text, true, t)
     }
 }

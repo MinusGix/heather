@@ -1,0 +1,123 @@
+// Two separately logged property references and two receivers with
+// scripted conversion methods. Only the control inputs come from the
+// script. The operator itself determines the trace.
+import self::order_examples;
+import self::loose_observations;
+
+namespace KeyProbe {
+    inductive Input {
+        Given(v: Value),
+        FailEvaluation,
+        FailRead,
+    }
+
+    fn slot(right: Bool, input: Input) → Operand<Heap> {
+        let log := λ (e: Event) => Eval::modify<Heap>(λ h => h with { extra = mark(h.extra, e) });
+        let read := λ (answer: Result<Value, Value>) => Eval::pure<Heap>(Reference(Eval::mk(λ (h: Heap) =>
+            (answer, h with { extra = mark(h.extra, ReadSlot(right)) }))));
+        let _ <- log(EvaluateSlot(right));
+        match input {
+            Given(v) => read(Ok(v)),
+            FailEvaluation => Operand::throwing(Symbol(1)),
+            FailRead => read(Err(Null)),
+        }
+    }
+
+    // 1 is now a second proxy. With the web flag, 0 is the collection
+    // with an installed @@toPrimitive accessor, as in the equality probes.
+    fn two_objects(web: Bool) → Calls<Heap> {
+        let ops := machine.ops;
+        let trap := λ (id: ℕ, key: PropertyKey, receiver: Value) =>
+            if id == 1 { get(key, receiver) } else { ops.get(id, key, receiver) };
+        Calls::mk(ops with { get = trap }, if web { browser.has_call } else { λ i => i == 2 }, λ _ _ => call)
+    }
+
+    fn relation(
+        policy: NumericText::Policy,
+        web: Bool,
+        op: Relation,
+        left, right: Input,
+        replies: List<Reply>,
+    ) → Observation {
+        let initial := ObjectHeap::empty(State::mk(replies, Ok(Undefined), [], []));
+        let action := op.run(two_objects(web), 0, policy, slot(false, left), slot(true, right));
+        summarize(action.run(initial))
+    }
+
+    fn reads → List<Event> {
+        [EvaluateSlot(false), ReadSlot(false), EvaluateSlot(true), ReadSlot(true)]
+    }
+
+    fn hook(id: ℕ) → List<Event> {
+        [Get(SymbolKey(0), Object(id)), Invoke(Object(id), [Str(JSString::ascii("number"))])]
+    }
+
+    // A later read can fail before the earlier object's conversion,
+    // even when that conversion would itself have thrown.
+    theorem read_before_conversion(
+        policy: NumericText::Policy, op: Relation, id: ℕ, replies: List<Reply>,
+    ): relation(policy, false, op, Given(Object(id)), FailRead, replies) =
+        Observation::mk(Err(Null), reads, [])
+    {
+        match op {
+            _ => Refl(),
+        }
+    }
+
+    // A Symbol returned from the first hook cannot preempt an
+    // exception from converting the second primitive.
+    theorem delayed_error(policy: NumericText::Policy, op: Relation, thrown: Value):
+        relation(policy, false, op, Given(Object(0)), Given(Object(1)),
+            [Method(Ok(Symbol(1))), Method(Err(thrown))]) =
+        Observation::mk(Err(thrown), reads ++ hook(0) ++ hook(1), [])
+    {
+        match op {
+            _ => Refl(),
+        }
+    }
+
+    // Both hooks use a shared counter. The first returns 3n, the
+    // second 1n, independently of which object is visited first.
+    fn first_greater → List<Reply> { [Method(Ok(BigInt(3))), Method(Ok(BigInt(1)))] }
+
+    theorem cannot_swap(policy: NumericText::Policy):
+        relation(policy, false, Gt, Given(Object(0)), Given(Object(1)), first_greater) =
+        Observation::mk(Ok(Boolean(true)), reads ++ hook(0) ++ hook(1), [])
+            ∧ relation(policy, false, Lt, Given(Object(1)), Given(Object(0)), first_greater) =
+        Observation::mk(Ok(Boolean(false)), reads ++ hook(1) ++ hook(0), [])
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    generate decidable_eq(Event);
+
+    generate decidable_eq(Observation);
+
+    theorem hook_returns_text(
+        policy: NumericText::Policy, op: Relation, k: ℤ, text: JSString,
+        bad: text.to_bigint() = None,
+    ): relation(policy, false, op, Given(BigInt(k)), Given(Object(0)), [Method(Ok(Str(text)))]) =
+        Observation::mk(Ok(Boolean(false)), reads ++ hook(0), [])
+    {
+        let vm := two_objects(false);
+        let l := slot(false, Given(BigInt(k)));
+        let r := slot(true, Given(Object(0)));
+        let s := ObjectHeap::empty(State::mk([Method(Ok(Str(text)))], Ok(Undefined), [], []));
+        let a := l.read().run(s).snd;
+        let b := r.read().run(a).snd;
+        let t := vm.to_primitive(0, Object(0), Some(NumberHint)).run(b).snd;
+        have left: l.read().run(s) = (Ok(BigInt(k)), a) := Refl();
+        have right: r.read().run(a) = (Ok(Object(0)), b) := Refl();
+        have first: vm.to_primitive(0, BigInt(k), Some(NumberHint)).run(b) = (Ok(Plain(PBigInt(k))), b) := Refl();
+        have second: vm.to_primitive(0, Object(0), Some(NumberHint)).run(b) = (Ok(Plain(PString(text))), t) := Refl();
+        cong_fn(summarize, vm.converted_integer_iff(0, policy, l, r, left, right, first, second).mpr(bad, op))
+    }
+
+    theorem boxed_decimal(policy: NumericText::Policy, op: Relation):
+        relation(policy, false, op, Given(BigInt(1)), Given(Object(0)),
+            [Method(Ok(Str(JSString::ascii("1.0"))))]) =
+        Observation::mk(Ok(Boolean(false)), reads ++ hook(0), [])
+    {
+        hook_returns_text(policy, op, 1, JSString::ascii("1.0"), Refl())
+    }
+}

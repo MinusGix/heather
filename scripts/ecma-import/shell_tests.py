@@ -27,6 +27,11 @@ WEB_EQ = "test/annexB/language/expressions/equals"
 WEB_NE = "test/annexB/language/expressions/does-not-equals"
 WEB_STRICT_EQ = "test/annexB/language/expressions/strict-equals"
 WEB_STRICT_NE = "test/annexB/language/expressions/strict-does-not-equals"
+LT = "test/language/expressions/less-than"
+GT = "test/language/expressions/greater-than"
+LE = "test/language/expressions/less-than-or-equal"
+GE = "test/language/expressions/greater-than-or-equal"
+REL = "test/language/expressions/relational"
 TYPEOF = "test/language/expressions/typeof"
 WEB_TYPEOF = "test/annexB/language/expressions/typeof"
 DATE = "test/built-ins/Date/prototype/Symbol.toPrimitive"
@@ -67,6 +72,11 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    LT: "1d59afdeb79bdd98270010e39f3ea010151ccf13fd84eb7010bce753084ddac8",
+    GT: "2722f4ffbabaafe0ce1893f52e0e002476eecaba1a400cda96d887440b6908bc",
+    LE: "651397e18721e740d6f5537a9525019ffb30901130974d603198b6035f75c84e",
+    GE: "0adc847edd888db3df8a0470a512fb77f8350cac04f02da7db0bc24ad8661acb",
+    REL: "eada2c1389db3e00cd681da6951cb39bbc92c9261626dedc5bebe1f9c5510536",
     EQ: "5f11398ab3fd62d803c4f7f956d6bce0c2e9ddeb8c51f4b675cee14bbc522427",
     NE: "838c88e15d605c7f591d7c2af6a6e1daf62b5d8cbb30f4f60a8da979abbb47bd",
     STRICT_EQ: "57729ea8229581ad90103de4e2f183a066026d9abdecd596173d78169322b4c9",
@@ -92,7 +102,9 @@ PINS = {
     WITH: "df0a1a6788641e4bf979bc60f1a9974a3c4f39fe2f23553f9dcf7b0dd2c300d5",
     SUPER: "dd2ec593d94294681dc7b9190c01655c9e6dbf8edd1239969fc74271f902483d",
 }
-LABELS = {EQ: "==", NE: "!=", STRICT_EQ: "===", STRICT_NE: "!==",
+LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
+          REL: "relational",
+          EQ: "==", NE: "!=", STRICT_EQ: "===", STRICT_NE: "!==",
           WEB_EQ: "Annex B ==", WEB_NE: "Annex B !=", WEB_STRICT_EQ: "Annex B ===", WEB_STRICT_NE: "Annex B !==",
           LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           OBJECT_EXT: "Object.isExtensible", REFLECT_EXT: "Reflect.isExtensible", PROXY_EXT: "Proxy [[IsExtensible]]",
@@ -100,7 +112,8 @@ LABELS = {EQ: "==", NE: "!=", STRICT_EQ: "===", STRICT_NE: "!==",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
-GROUPS = {"equality": (EQ, NE, STRICT_EQ, STRICT_NE),
+GROUPS = {"order": (LT, GT, LE, GE, REL),
+          "equality": (EQ, NE, STRICT_EQ, STRICT_NE),
           "assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
           "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,), "private": (IN, ELEMENTS),
           "nonextensible": (NONEXTENSIBLE,), "extensible": (OBJECT_EXT, REFLECT_EXT, PROXY_EXT)}
