@@ -121,7 +121,7 @@ namespace Places {
 
     theorem in_tail({ n: ℕ }, i, j: ℕ, c: Path, h: In(n, [i, j, ..c])): In(n, [j, ..c]) {
         match under_cases(i, [j, ..c], [h.j], under_in(h)) {
-            Inl(e) => match cons_ne_nil(j, c, same_tail(e)) {},
+            Inl(e) => match cons_ne_nil(same_tail(e)) {},
             Inr(u) => in_under(h.j, h.low, u),
         }
     }
@@ -758,7 +758,7 @@ namespace Places {
         match c {
             [] => λ h => match ours_some(h, Refl()) {},
             [i, ..c] => λ h e => match at_edge(i, c, h) {
-                Inl(up) => cons_ne_nil(i, outer(ps)(c), Eq::trans(outer_step(ps, i, c, ours_some(up)), e)),
+                Inl(up) => cons_ne_nil(Eq::trans(outer_step(ps, i, c, ours_some(up)).symm, e)),
                 Inr(edge) => a.there(i, c, edge, cong_fn(t, e).trans(top)),
             },
         }
@@ -970,7 +970,7 @@ namespace Places {
                     let root := root_of([i, l], l, j, under_child(_, _, i, under_self([l])), u);
                     { rw(-root); cell_of(ps(l), i, or_right(_, _, no, h.in_.lent)) }
                 },
-                [x, ..c] => match cons_ne_nil(x, c, edge_is(i, l, [x, ..c], h)) {},
+                [x, ..c] => match cons_ne_nil(edge_is(i, l, [x, ..c], h)) {},
             },
         }
     }

@@ -5,7 +5,6 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::facts::{ index_sub_is };
 import std::data::bitvec::nat;
 import std::data::bitvec::facts;
 import std::data::bitvec::count;
@@ -257,7 +256,7 @@ namespace Native::Optimize {
     ): (rest_length(l, i).least <= xs.drop(n).len()) × at_most_some(xs.drop(n).len(), rest_length(l, i).most) {
         let lo := h.fst;
         let hi := h.snd;
-        let is_: xs.drop(n).len() = xs.len() - n := len_drop(xs, n).trans(index_sub_is(xs.len(), n));
+        let is_: xs.drop(n).len() = xs.len() - n := len_drop(xs, n);
         let go: (m: Option<ℕ>) → at_most_some(xs.len(), m) → at_most_some(xs.len() - n, match m {
             None => None,
             Some(m) => Some(m - i.lo),
@@ -357,7 +356,7 @@ namespace Native::Optimize {
             bit_of_word(_) => λ _ _ _ _ => (),
             load(w) => λ _ _ _ _ => all_right(bits(w), _),
             store(_) =>
-                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst).symm, i.fst),
+                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace.symm, i.fst),
             size(_) => λ a v i f => sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
             owning(o) => λ _ _ _ _ => no_fact_right(Owning::gives(o))(_),
             prefix(_) => λ a v i f => first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
@@ -367,7 +366,7 @@ namespace Native::Optimize {
                 λ a v i _ => rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
             load_item(w) => λ _ _ _ _ => all_right(bits(w), _),
             store_item(_) =>
-                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(_, _, _).symm, i.fst),
+                λ a v i _ => carry(λ (n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace.symm, i.fst),
             peek(w) => λ _ _ _ _ => all_right(bits(w), _),
             poke(_) => λ _ _ _ _ => no_fact_right(Ty::thing(Lent::memory))(_),
             known => λ _ _ _ _ => Refl(),

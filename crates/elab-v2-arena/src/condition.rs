@@ -664,10 +664,10 @@ impl Elab<'_, '_> {
                 let h = if yes { h } else { self.known_call(HOME, "Condition::is_false", &[(c.bit, c.bool), h])? };
                 let given = [(x.bit, x.bool), self.continued(x, y, yes)?, h];
                 let [left, right] = if yes { ["Condition::also_left", "Condition::also_right"] } else { ["Condition::unless_left", "Condition::unless_right"] };
-                let first = (self.known_call(HOME, left, &given)?.0, self.says(x, yes)?);
+                let first = (self.library_call(HOME, left, &given, true)?.0, self.says(x, yes)?);
                 self.facts_of_bit(x, yes, first, out)?;
                 let y = self.over(y, &mut |el, t| el.a.sub(t, first.0))?;
-                let second = (self.known_call(HOME, right, &given)?.0, self.says(&y, yes)?);
+                let second = (self.library_call(HOME, right, &given, true)?.0, self.says(&y, yes)?);
                 self.facts_of_bit(&y, yes, second, out)?;
             }
             // Which part decided it is not known.

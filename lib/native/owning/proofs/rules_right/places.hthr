@@ -49,7 +49,7 @@ namespace Places {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
                     have two := Bool::and_true_split(h);
-                    cong_cons(x, y, xs, ys, same_sound(x, y, two.left), ih(ys, two.right))
+                    cong_cons(same_sound(x, y, two.left), ih(ys, two.right))
                 },
             },
         }
@@ -103,7 +103,7 @@ namespace Places {
             },
             [x, ..xs] with (ih) => match ys {
                 [] => λ h => match longer(x, xs, p, h) {},
-                [y, ..ys] => λ h => cong_cons(x, y, xs, ys, same_head(h), ih(ys, same_tail(h))),
+                [y, ..ys] => λ h => cong_cons(same_head(h), ih(ys, same_tail(h))),
             },
         }
     }

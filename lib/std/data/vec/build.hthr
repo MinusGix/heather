@@ -36,6 +36,6 @@ namespace Array<A>({ n: ℕ }) {
     fn build(f: (k: ℕ) → k < n → A) → [A; n] { Array::of(List::build(n, f), List::len_build(n, f)) }
 
     theorem build_at({ f: (k: ℕ) → k < n → A }, { i: ℕ }, { low: i < n }): (Array::build(f))[i] = f(i, low) {
-        at_of_nth(_, i, _, _, List::nth_build(n, f, i, low))
+        at_of_nth(List::nth_build(n, f, i, low))
     }
 }

@@ -7,5 +7,4 @@ export import self::cost::sums;
 export import self::cost::growth;
 export import self::cost::recurrence;
 export import self::cost::amortized;
-export import self::cost::run;
 export import self::cost::rounds;

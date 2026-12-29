@@ -62,7 +62,7 @@ namespace Mem {
     // So `if x ∈ xs` works.
     inst fn decide<A: DecEq>({ x: A }, { xs: List<A> }) → Decide<x ∈ xs> {
         match xs {
-            [] => Decide::void_dec(),
+            [] => Decide::void_dec,
             [_, .._] with (ih) => @Decide::or_dec(_, _, DecEq::decides, ih),
         }
     }
@@ -231,14 +231,14 @@ namespace List {
 
     fn member<A>(xs: List<A>, a: A, d: DecEq<A>) → Bool { xs.any(d.eq_bit(a)) }
 
-    theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): DataReflects<Mem(a, xs)>(xs.member(a, d)) {
-        DataReflects::mk(
+    theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): Reflects(Mem(a, xs), xs.member(a, d)) {
+        ⟨
             λ e => {
                 let ⟨x, m, eq⟩ := any_iff.mp(e);
                 mem_move(x, a, xs, d.yes(a, x, eq).symm, m)
             },
             λ e m => d.no(a, a, any_false_iff.mp(e)(a, m), Refl()),
-        )
+        ⟩
     }
 
     // True iff all elements of `xs` are pairwise distinct under `d`.
@@ -249,29 +249,29 @@ namespace List {
         }
     }
 
-    theorem distinct_bit_reflects<A>(xs: List<A>, d: DecEq<A>): DataReflects<List::Distinct(xs)>(xs.distinct_bit(d)) {
+    theorem distinct_bit_reflects<A>(xs: List<A>, d: DecEq<A>): Reflects(List::Distinct(xs), xs.distinct_bit(d)) {
         match xs {
-            [] => DataReflects::mk(λ _ => Triv, λ e _ => impossible_tf(e)),
-            [x, ..rest] with (ih) => DataReflects::mk(
+            [] => ⟨λ _ => Triv, λ e _ => impossible_tf(e)⟩,
+            [x, ..rest] with (ih) => ⟨
                 λ e => {
                     let b := Bool::and_true_split(e);
                     have not_mem: rest.member(x, d) = false := by ground(b.left);
                     (
-                        λ y m eq => member_reflects(rest, x, d).no(not_mem, mem_move(y, x, rest, eq.symm, m)),
-                        ih.yes(b.right),
+                        λ y m eq => member_reflects(rest, x, d).right(not_mem, mem_move(y, x, rest, eq.symm, m)),
+                        ih.left(b.right),
                     )
                 },
                 λ e p => match m: rest.member(x, d) {
                     true => {
-                        let mem := member_reflects(rest, x, d).yes(m);
+                        let mem := member_reflects(rest, x, d).left(m);
                         p.fst(x, mem)(Refl())
                     },
                     false => {
                         have tail_false: rest.distinct_bit(d) = false := by ground(e, m);
-                        ih.no(tail_false, p.snd)
+                        ih.right(tail_false, p.snd)
                     },
                 },
-            ),
+            ⟩,
         }
     }
 }

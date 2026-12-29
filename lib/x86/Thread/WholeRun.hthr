@@ -182,7 +182,7 @@ namespace World {
         match t {
             Thing::mk(answers, asked) => match answers {
                 [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
-                [_, .._] => cons_inj(_, _, _, _, h).snd,
+                [_, .._] => cons_inj(h).snd,
             },
         }
     }
@@ -194,7 +194,7 @@ namespace World {
         match t {
             Thing::mk(answers, asked) => match answers {
                 [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
-                [_, .._] => cons_inj(_, _, _, _, h).fst,
+                [_, .._] => cons_inj(h).fst,
             },
         }
     }

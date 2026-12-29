@@ -30,7 +30,7 @@ class SetFilter<S, A>(has: S → A → Bool, op: S → (A → Bool) → S) {
 }
 
 class SetReflects<S, A>(has: S → A → Bool, P: A → S → Sort) {
-    reflects: (s: S) → (x: A) → DataReflects<P(x, s)>(has(s, x)),
+    reflects: (s: S) → (x: A) → Reflects(P(x, s), has(s, x)),
 }
 
 priv theorem dec_bool_eq(a, b: Bool): (a = true → b = true) → (b = true → a = true) → a = b {
@@ -64,14 +64,14 @@ namespace DecSet {
     }
 }
 
-theorem set_true_of<P>(b: Bool, r: DataReflects<P>(b), p: P): b = true { data_reflected_true(b, r).mpr(p) }
+theorem set_true_of<P>(b: Bool, r: Reflects(P, b), p: P): b = true { reflects_true_iff(b, r).mpr(p) }
 
-theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: ¬P): b = false { data_reflected_false(b, r).mpr(np) }
+theorem set_false_of<P>(b: Bool, r: Reflects(P, b), np: ¬P): b = false { reflects_false_iff(b, r).mpr(np) }
 
-theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P>(a) → a = b {
+theorem set_reflects_same<P>(a, b: Bool, rb: Reflects(P, b)): Reflects(P, a) → a = b {
     match a {
-        true => λ (r: DataReflects<P>(true)) => set_true_of(b, rb, r.yes(Refl())),
-        false => λ (r: DataReflects<P>(false)) => set_false_of(b, rb, r.no(Refl())),
+        true => λ (r: Reflects(P, true)) => set_true_of(b, rb, r.left(Refl())),
+        false => λ (r: Reflects(P, false)) => set_false_of(b, rb, r.right(Refl())),
     }
 }
 
@@ -83,10 +83,6 @@ inst fn list_set_reflects<A>(inst d: DecEq<A>) → SetReflects<List<A>, A>(λ s 
     SetReflects::mk(λ (s: List<A>, x: A) => s.member_reflects(x, d))
 }
 
-theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).any(p) = Bool::or(xs.any(p), ys.any(p)) {
-    List::any_append(xs, ys, p)
-}
-
 inst fn list_set_union<A>(inst d: DecEq<A>) → SetUnion<List<A>, A>(λ s x => s.member(x, d), List::append<A>) {
-    SetUnion::mk(λ (xs: List<A>, ys: List<A>, x: A) => set_any_append(xs, ys, d.eq_bit(x)))
+    SetUnion::mk(λ (xs: List<A>, ys: List<A>, x: A) => List::any_append(xs, ys, d.eq_bit(x)))
 }

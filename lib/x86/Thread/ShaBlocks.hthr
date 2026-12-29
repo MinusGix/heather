@@ -115,7 +115,7 @@ namespace Sha256 {
     theorem block_word(m: Bytewise, la: Linear, i: ℕ, h: i < 16):
         block(m, la).items.get(i) = Some(word_at(m, la + bv(4 * i, 64)))
     {
-        cong_fn(λ ws => ws.get(i), Sha2::words_whole(block_bytes(m, la), 16, BigEndian::len_bytes(m, la, 64))).trans(nth_map_some(_, Sha2::word_of, i, _, piece_there(m, 4, 16, la, i, h)))
+        cong_fn(λ ws => ws.get(i), Sha2::words_whole(block_bytes(m, la), 16, BigEndian::len_bytes(m, la, 64))).trans(nth_map_some(Sha2::word_of, piece_there(m, 4, 16, la, i, h)))
     }
 
     // Vector `q` of the four, once PSHUFB has turned its words around.
@@ -137,7 +137,7 @@ namespace Sha256 {
             };
             have length: ws.items.len() = 16 := ws.full;
             have inside: start + 4 <= ws.items.len() := by omega;
-            loaded.trans(at_of_nth(_, j, _, _, std::data::lanes::core::Lanes::nth_load(ws.items, start, 4, inside, j, less).trans(block_word(m, la, start + j, by omega))).symm)
+            loaded.trans(at_of_nth(std::data::lanes::core::Lanes::nth_load(ws.items, start, 4, inside, j, less).trans(block_word(m, la, start + j, by omega))).symm)
         };
         Quad(first = lane(0, _), second = lane(1, _), third = lane(2, _), fourth = lane(3, _))
     }

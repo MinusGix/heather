@@ -509,8 +509,8 @@ namespace Native {
                 invert => λ xs _ => not_right(_, _, knows_look(h, xs.fst)),
                 resize(_, w) =>
                     λ xs _ => with_sum_right(_, _, _, _, knows_look(h, xs.fst), λ p f => resized_right(facts, all, bits(w), _, p, f)),
-                store(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
-                store_item(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
+                store(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace),
+                store_item(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace),
                 size(_) => λ xs fine => means_same(_, knows_look(h, xs.fst), BitVec::to_nat_of_nat(64, _, fine)),
                 random => λ xs _ => knows_look(h, xs.fst),
                 unary(_, _) => λ _ _ => (),

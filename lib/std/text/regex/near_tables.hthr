@@ -118,7 +118,7 @@ fn lines_near(t: NearTables, xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len())
     let mut count: u64 := 0;
     while from < n {
         let i := find_near(t, xs, n, from, fits);
-        let stop := line_stop(xs, n, i, fits);
+        let stop := Line::stop(xs, n, i, fits);
         if i < n && from < stop {
             from := stop;
             count := count + 1;
@@ -144,10 +144,10 @@ theorem lines_near_is(
         have ⟨inside, few, total⟩ := so_far;
         have first := find_near_finds(t, xs, n, s.from, fits);
         if there: find_near(tables, xs, n, s.from, fits).to_nat() < n.to_nat() {
-            let l := line_around(xs, s.from, n, _, fits, first.on, there);
-            have next: found(xs.window(s.from.to_nat(), n.to_nat())) = found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat())) + 1 := {
+            let l := Line::around(xs, s.from, n, _, fits, first.on, there);
+            have next: found(xs.window(s.from.to_nat(), n.to_nat())) = found(xs.window(Line::stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat())) + 1 := {
                 have one := cong_fn(λ ls => ls.len(), first.next_line(there));
-                have one: found(xs.window(s.from.to_nat(), n.to_nat())) = Succ(found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat()))) :=
+                have one: found(xs.window(s.from.to_nat(), n.to_nat())) = Succ(found(xs.window(Line::stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat()))) :=
                     one;
                 by omega
             };

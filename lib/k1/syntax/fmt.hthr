@@ -257,7 +257,7 @@ theorem fmt_singleton(d: SDecl): fmt_file([d]) = fmt_decl(d) { Refl() }
 
 theorem fmt_decimal(): fmt_expr(SNum(42)) = [52, 50] { Refl() }
 
-fn fmt_source(src: List<ℕ>) → Option<List<ℕ>> { map_option(fmt_decl, parse(src)) }
+fn fmt_source(src: List<ℕ>) → Option<List<ℕ>> { parse(src).map(fmt_decl) }
 
 fn fmt_reparse(src: List<ℕ>) → Option<SDecl> {
     match fmt_source(src) {
@@ -269,10 +269,10 @@ fn fmt_reparse(src: List<ℕ>) → Option<SDecl> {
 // If reparsing preserves the tree, another pass must emit the same text.
 theorem fmt_stable(
     first, second: Option<SDecl>, out: List<ℕ>,
-    h: map_option(fmt_decl, first) = Some(out),
+    h: first.map(fmt_decl) = Some(out),
     k: first = second,
-): map_option(fmt_decl, second) = Some(out) {
-    trans(map_option(fmt_decl, second), map_option(fmt_decl, first), Some(out), cong_fn(map_option(fmt_decl), sym(first, second, k)), h)
+): second.map(fmt_decl) = Some(out) {
+    trans(second.map(fmt_decl), first.map(fmt_decl), Some(out), cong_fn(λ o => o.map(fmt_decl), sym(first, second, k)), h)
 }
 
 // Both parses must succeed and yield the specified tree.

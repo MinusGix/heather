@@ -104,7 +104,7 @@ namespace Array<A, n: ℕ> {
     }
 
     // The item at `i`, or `other` behind the end.
-    fn get_or(v: [A; n], i: ℕ, other: A) → A { or_pad(v.value.get(i), other) }
+    fn get_or(v: [A; n], i: ℕ, other: A) → A { Option::unwrap_or(v.value.get(i), other) }
 
     // `x` in place of the item at `i`. `heather build` makes one store of it, and one load of `at`.
     fn set(v: [A; n], i: ℕ, x: A, h: ∥i < n∥ := by omega) → [A; n] {
@@ -159,7 +159,7 @@ namespace Array<A, n: ℕ> {
     theorem at_push_last(v: [A; n], x: A): v.push(x)[n] = x {
         have size: v.value.len() = n := v.len_value;
         have at: n = v.value.len() + 0 := by omega;
-        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong_fn((v.value ++ [x]).get(), at).trans(nth_append_r(v.value, [x], 0)))
+        at_of_nth(cong_fn((v.value ++ [x]).get(), at).trans(nth_append_r(v.value, [x], 0)))
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] {
@@ -189,11 +189,11 @@ namespace Array<A, n: ℕ> {
 
     // `get_or`
     theorem get_or_at(v: [A; n], i: ℕ, other: A, h: i < n): v.get_or(i, other) = v[i] {
-        cong_fn(λ o => or_pad(o, other), v.nth_value(i, h))
+        cong_fn(λ o => Option::unwrap_or(o, other), v.nth_value(i, h))
     }
 
     theorem get_or_past(v: [A; n], i: ℕ, other: A, h: n <= i): v.get_or(i, other) = other {
-        cong_fn(λ o => or_pad(o, other), nth_past_end(v.value, i, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
+        cong_fn(λ o => Option::unwrap_or(o, other), nth_past_end(v.value, i, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
     }
 
     theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x {
@@ -204,7 +204,7 @@ namespace Array<A, n: ℕ> {
         v: [A; n], i, j: ℕ, x, other: A,
         ne: j = i → Empty,
     ): v.put(i, x).get_or(j, other) = v.get_or(j, other) {
-        cong_fn(λ o => or_pad(o, other), nth_update_other(v.value, i, λ _ => x, j, ne))
+        cong_fn(λ o => Option::unwrap_or(o, other), nth_update_other(v.value, i, λ _ => x, j, ne))
     }
 }
 
@@ -214,13 +214,13 @@ namespace Array<A, n: ℕ> {
 fn Array::padded<A>(xs: List<A>, n: ℕ, pad: A) → [A; n] {
     match n generalizing (xs) {
         0 => Array::empty,
-        j + 1 with (ih) => Array::cons(or_pad(xs.get(0), pad), ih(xs.tail())),
+        j + 1 with (ih) => Array::cons(Option::unwrap_or(xs.get(0), pad), ih(xs.tail())),
     }
 }
 
 namespace Array<A> {
     theorem padded_succ(xs: List<A>, n: ℕ, pad: A):
-        padded(xs, Succ(n), pad) = cons(or_pad(xs.get(0), pad), padded(xs.drop(1), n, pad))
+        padded(xs, Succ(n), pad) = cons(Option::unwrap_or(xs.get(0), pad), padded(xs.drop(1), n, pad))
     {
         match xs {
             [] => Refl(),
@@ -278,14 +278,14 @@ namespace Array<A, n: ℕ> {
 }
 
 theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ):
-    i < n → Array::padded(xs, n, pad).get_or(i, pad) = or_pad(xs.get(i), pad)
+    i < n → Array::padded(xs, n, pad).get_or(i, pad) = Option::unwrap_or(xs.get(i), pad)
 {
     match n generalizing (xs, i) {
         0 => λ h => false_elim(by omega),
         m + 1 with (ih) => match i {
             0 => λ h => Refl(),
             j + 1 =>
-                λ h => ih(xs.tail(), j, by omega).trans(cong_fn(λ o => or_pad(o, pad), List::nth_tail(xs, j))),
+                λ h => ih(xs.tail(), j, by omega).trans(cong_fn(λ o => Option::unwrap_or(o, pad), List::nth_tail(xs, j))),
         },
     }
 }

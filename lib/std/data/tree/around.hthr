@@ -53,9 +53,9 @@ namespace InOrder<K: Compare, V: Type> {
                     h.fst
                 };
                 ⟨
-                    ⟨λ a m => first(a, mem_append_l(a, _, _, m)), left⟩,
+                    ⟨λ a m => first(a, mem_append_l(m)), left⟩,
                     λ a m => match m {
-                        Inl(same) => { rw(same); first(k, mem_append_r(k, _, _, Inl(Refl()))) },
+                        Inl(same) => { rw(same); first(k, mem_append_r(Inl(Refl()))) },
                         Inr(m) => below(a, m),
                     },
                     right,

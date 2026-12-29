@@ -249,6 +249,85 @@ namespace Matrix<K: AddCommMonoid>({ m, n: ℕ }) {
     theorem zero_at({ i, j: ℕ }, { row: i < m }, { column: j < n }): (0: Matrix<K, m, n>)[i, j] = 0 { Matrix::build_at }
 }
 
+namespace Matrix<K: Neg>({ m, n: ℕ }) {
+    fn neg(A: Matrix<K, m, n>) → Matrix<K, m, n> { Matrix::build(λ i j row column => -A[i, j]) }
+}
+
+instance<K: Neg, m: ℕ, n: ℕ> Neg<Matrix<K, m, n>> {
+    neg := Matrix::neg,
+}
+
+namespace Matrix<K: Neg>({ m, n: ℕ }) {
+    theorem neg_at({ A: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < m }, { column: j < n }): (-A)[i, j] = -A[i, j] {
+        Matrix::build_at
+    }
+}
+
+namespace Matrix<K: Ring>({ m, n: ℕ }) {
+    theorem neg_congr({ A, B: Matrix<K, m, n> }, h: A ≈ B): -A ≈ -B {
+        λ i j row column => { rw(Matrix::neg_at, Matrix::neg_at); K.neg_congr(h(i, j, row, column)) }
+    }
+
+    theorem add_neg(A: Matrix<K, m, n>): A + -A ≈ 0 {
+        λ i j row column => { rw(Matrix::add_at, Matrix::neg_at, Matrix::zero_at); K.add_neg(A[i, j]) }
+    }
+}
+
+register rw Matrix::neg_congr;
+
+fn Matrix::scale as *<K: Mul>({ m, n: ℕ }, c: K, A: Matrix<K, m, n>) → Matrix<K, m, n> {
+    Matrix::build(λ i j row column => c * A[i, j])
+}
+
+namespace Matrix<K: Mul>({ m, n: ℕ }) {
+    theorem scale_at(
+        { c: K }, { A: Matrix<K, m, n> }, { i, j: ℕ }, { row: i < m }, { column: j < n },
+    ): (c * A)[i, j] = c * A[i, j] {
+        Matrix::build_at
+    }
+}
+
+namespace Matrix<K: MulMonoid>({ m, n: ℕ }) {
+    theorem scale_congr({ c, c': K }, { A, A': Matrix<K, m, n> }, hc: c ≈ c', hA: A ≈ A'): c * A ≈ c' * A' {
+        λ i j row column => { rw(Matrix::scale_at, Matrix::scale_at); K.mul_congr(hc, hA(i, j, row, column)) }
+    }
+
+    theorem scale_scale(c, d: K, A: Matrix<K, m, n>): c * (d * A) ≈ (c * d) * A {
+        λ i j row column => { rw(Matrix::scale_at, Matrix::scale_at, Matrix::scale_at); K.symm(K.mul_assoc) }
+    }
+
+    theorem one_scale(A: Matrix<K, m, n>): 1 * A ≈ A {
+        λ i j row column => { rw(Matrix::scale_at); K.one_mul }
+    }
+}
+
+register rw Matrix::scale_congr;
+
+theorem Matrix::scale_transpose<K: Setoid + Mul>({ m, n: ℕ }, c: K, A: Matrix<K, m, n>): (c * A)ᵀ ≈ c * Aᵀ {
+    λ i j row column => { rw(Matrix::transpose_at, Matrix::scale_at, Matrix::scale_at, Matrix::transpose_at); K.refl }
+}
+
+namespace Matrix<K: Semiring>({ m, n: ℕ }) {
+    theorem scale_add(c: K, A, B: Matrix<K, m, n>): c * (A + B) ≈ c * A + c * B {
+        λ i j row column => {
+            rw(Matrix::scale_at, Matrix::add_at, Matrix::add_at, Matrix::scale_at, Matrix::scale_at);
+            K.mul_add
+        }
+    }
+
+    theorem add_scale(c, d: K, A: Matrix<K, m, n>): (c + d) * A ≈ c * A + d * A {
+        λ i j row column => { rw(Matrix::scale_at, Matrix::add_at, Matrix::scale_at, Matrix::scale_at); K.add_mul }
+    }
+
+    theorem zero_scale(A: Matrix<K, m, n>): 0 * A ≈ 0 {
+        λ i j row column => { rw(Matrix::scale_at, Matrix::zero_at); K.zero_mul }
+    }
+
+    theorem scale_zero(c: K): c * (0: Matrix<K, m, n>) ≈ 0 {
+        λ i j row column => { rw(Matrix::scale_at, Matrix::zero_at); K.mul_zero }
+    }
+}
+
 // Row times column. The number of columns of `A` is the number of rows of `B`, and the types say so.
 fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
     Matrix::build(λ i j row column => ∑ k < n, A[i, k] * B[k, j])
@@ -297,6 +376,13 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
         }
     }
 
+    theorem scale_mul(c: K, A: Matrix<K, m, n>, B: Matrix<K, n, p>): c * A * B ≈ c * (A * B) {
+        λ i j row column => {
+            rw(Matrix::mul_at, Matrix::scale_at, Matrix::mul_at, K.mul_sum);
+            K.sum_congr(n, λ k low => by rw(Matrix::scale_at, K.mul_assoc))
+        }
+    }
+
     // Both sides add `A[i, k] * B[k, l] * C[l, j]` for all `k` and `l`. The left side takes `l` first, and the right side `k`.
     theorem mul_assoc({ q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>): A * B * C ≈ A * (B * C) {
         λ i j row column => calc {
@@ -321,6 +407,22 @@ theorem Matrix::transpose_mul<K: CommSemiring>(
     λ i j row column => {
         rw(Matrix::transpose_at, Matrix::mul_at, Matrix::mul_at);
         K.sum_congr(n, λ k low => by rw(Matrix::transpose_at, Matrix::transpose_at, K.mul_comm))
+    }
+}
+
+theorem Matrix::mul_scale<K: CommSemiring>(
+    { m, n, p: ℕ }, A: Matrix<K, m, n>, c: K, B: Matrix<K, n, p>,
+): A * (c * B) ≈ c * (A * B) {
+    λ i j row column => {
+        rw(Matrix::mul_at, Matrix::scale_at, Matrix::mul_at, K.mul_sum);
+        K.sum_congr(n, λ k low => {
+            rw(Matrix::scale_at);
+            calc {
+                A[i, k] * (c * B[k, j]) ≈ (A[i, k] * c) * B[k, j] := K.symm(K.mul_assoc),
+                _ ≈ (c * A[i, k]) * B[k, j] := K.mul_congr(K.mul_comm, K.refl),
+                _ ≈ c * (A[i, k] * B[k, j]) := K.mul_assoc,
+            }
+        })
     }
 }
 
@@ -397,6 +499,10 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     theorem mul_identity(A: Matrix<K, m, n>): A * Matrix::identity<K, n> ≈ A {
         λ i j row column => K.trans(Matrix::mul_scalar(1, A, i, j, row, column), K.mul_one)
     }
+
+    theorem scale_eq_scalar_mul(c: K, A: Matrix<K, m, n>): c * A ≈ Matrix::scalar(c) * A {
+        λ i j row column => { rw(Matrix::scale_at); K.symm(Matrix::scalar_mul(c, A, i, j, row, column)) }
+    }
 }
 
 // `2` is the matrix with 2 on the diagonal. What `Semiring` needs of `+` and `≈` is found above.
@@ -420,6 +526,10 @@ instance<K: Semiring, n: ℕ> Semiring<Matrix<K, n, n>> {
         rw(Matrix::add_at, Matrix::identity, Matrix::scalar_at, Matrix::scalar_at, Matrix::scalar_at);
         if same: i = j { K.of_nat_succ(c) } else { K.symm(K.zero_add(0)) }
     },
+}
+
+instance<K: Ring, n: ℕ> Ring<Matrix<K, n, n>> {
+    add_neg := Matrix::add_neg,
 }
 
 // # Examples

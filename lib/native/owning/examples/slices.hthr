@@ -34,7 +34,7 @@ namespace Places {
         let go: (i, j: ℕ) → (i = j → Empty) → Under([i, ..q], [j, ..q]) → Empty := λ i j no h => match under_cases(i, q, [j, ..q], h) {
             Inl(e) => no(same_head(e)),
             Inr(u) =>
-                append_some(u.witness, [j], λ e => cons_ne_nil(j, [], e), append_same(u.witness ++ [j], [], q, append_assoc(u.witness, [j], q).trans(u.proof))),
+                append_some(u.witness, [j], λ e => cons_ne_nil(e), append_same(u.witness ++ [j], [], q, append_assoc(u.witness, [j], q).trans(u.proof))),
         };
         Apart::mk(go(i, j, no), go(j, i, λ e => no(e)))
     }

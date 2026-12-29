@@ -289,7 +289,7 @@ namespace World {
         match t {
             Thing::mk(answers, _) => match answers {
                 [] => false_elim(nil_cons(is)),
-                [_, .._] => cons_inj(_, _, _, _, is).fst,
+                [_, .._] => cons_inj(is).fst,
             },
         }
     }

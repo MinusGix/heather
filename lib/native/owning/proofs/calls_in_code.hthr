@@ -90,7 +90,7 @@ namespace Native::Owning::InHeap {
                 let there2 :=
                     carry(λ (xs: List<Value>) => vals_at(u, Outline::from_on(n, xs.len())) = Some(xs), _, _, b.proof.right.symm, there);
                 let v := vals_split(there2);
-                let eq := cons_inj(_, _, _, _, v.is_);
+                let eq := cons_inj(v.is_);
                 have by_side: (b2: Bool) → l.same_(k).is_some() = b2 → Bool::select(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) = Some(m) → ThingBack(u, [l, ..ks], w, k, m) := λ b2 => match b2 {
                     true => λ yes is => {
                         let same_ := same_kind(l, k, yes);

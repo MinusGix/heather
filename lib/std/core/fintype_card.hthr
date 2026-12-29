@@ -82,7 +82,7 @@ theorem remove_member<A>(x: A, ys: List<A>): Mem(x, ys) → Removal<A>(x, ys) {
     match ys {
         [] => λ (m: Empty) => false_elim(m),
         [y, ..t] with (ih) => λ (m: Mem(x, [y, ..t])) => match m {
-            Inl(e) => Removal::mk(t, [], t, cong_cons(y, x, t, t, e, Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
+            Inl(e) => Removal::mk(t, [], t, cong_cons(e, Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
             Inr(k) => skip_removal(x, y, t, ih(k)),
         },
     }

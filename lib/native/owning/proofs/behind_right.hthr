@@ -56,7 +56,7 @@ namespace Places::Short {
                     Inl(p) => along(Listed(js), p, has_listed(_, _)(yes)),
                     Inr(h) => ih(e, h),
                 },
-                λ _ e _ => false_elim(cons_ne_nil(x, _, e)),
+                λ _ e _ => false_elim(cons_ne_nil(e)),
             ),
         }
     }

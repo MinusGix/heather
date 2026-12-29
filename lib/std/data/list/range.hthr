@@ -16,7 +16,7 @@ namespace List {
                     Inr(Inl(last)) => by omega,
                     Inr(Inr(nowhere)) => match nowhere {},
                 },
-                λ small => if last: p = k { mem_append_r(p, k.range(), _, Inl(by omega)) } else { mem_append_l(p, k.range(), _, ih.mpr(by omega)) },
+                λ small => if last: p = k { mem_append_r(Inl(by omega)) } else { mem_append_l(ih.mpr(by omega)) },
             ⟩,
         }
     }

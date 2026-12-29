@@ -541,7 +541,7 @@ priv theorem place(
     let c := b - p.start;
     let l := State::lying(p.heap, c, ws, Eq::trans(f.is, had));
     let mine := held.stored(f.i, ps.len() - (f.i + 1), p, f.at, {
-        have low := nth_some_below(ps, f.i, p, f.at);
+        have low := nth_some_below(f.at);
         by omega
     });
     have ⟨low, high⟩ := piece_end(ps, held.order, f.i, p, f.at);
@@ -602,7 +602,7 @@ priv theorem store_word(
     there: k < s.room.pages.words.len(),
 ): s.store(c.to_nat(), put_at(ws, i, x, low)).room.pages.words = put_at(s.room.pages.words, k, x, there) {
     let l := State::lying(s, c.to_nat(), ws, had);
-    have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace(_, _, _));
+    have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace);
     have room := le_trans(_, _, _, l.inside, s.room.pages.room);
     words.trans(List::put_there(s.room.pages.words, ws, c.to_nat(), l.m.to_nat(), i, k, x, l.is, room, low, at, there))
 }
@@ -623,7 +623,7 @@ priv theorem piece_wrote(
 ): WroteWord(h, ps, b, put_at(ws, i, x, low), after) {
     let l := State::lying(p.heap, c.to_nat(), ws, had);
     let mine := held.stored(j, ps.len() - (j + 1), p, at, {
-        have low := nth_some_below(ps, j, p, at);
+        have low := nth_some_below(at);
         by omega
     });
     have ⟨_, high⟩ := piece_end(ps, held.order, j, p, at);
@@ -637,7 +637,7 @@ priv theorem piece_wrote(
     have in_heap: c.to_nat() + i < p.words().len() :=
         eq_subst_r(λ (xs: List<u64>) => c.to_nat() + i < xs.len(), mine.here, in_part);
     let ys := put_at(ws, i, x, low);
-    have same_long: ys.len() = ws.len() := length_replace(_, _, _);
+    have same_long: ys.len() = ws.len() := length_replace;
     let q := Piece::mk(p.start, p.count, p.heap.store(c.to_nat(), ys));
     have q_words: q.words() = put_at(p.words(), c.to_nat() + i, x, in_heap) :=
         store_word(p.heap, c, i, c.to_nat() + i, x, ws, had, low, Refl(), in_heap);
@@ -654,7 +654,7 @@ priv theorem piece_wrote(
             }))
         },
         blocks: λ d => eq_subst_l(λ (b: ℕ) => look(ps.replace(j, q))(d) = (look(ps).with (b, Some(ys)))(d), b_is, look_changed(ps, held.order, j, p, q, at, Refl(), Refl(), c.to_nat(), State::block_low(p.heap, _, ws, had), Some(ys), State::store_right(p.heap, c.to_nat(), ws, ys, had, same_long), d)),
-        same_len: length_replace(_, _, _),
+        same_len: length_replace,
         long: long,
         linux: linux
     }
@@ -920,7 +920,7 @@ theorem short_is_out_of_room(
     short: Growing::new(linux).Short(after, all),
 ): ∃ n: u64, n.to_nat() = m ∧ OutOfRoom(linux, after.space.linux, n) {
     have ⟨log, n, eq_, out⟩ := short;
-    have head_eq := cons_inj(Ask::took(n.to_nat()), Ask::took(m), log, rest, eq_.symm.trans(is)).fst;
+    have head_eq := cons_inj(eq_.symm.trans(is)).fst;
     have n_is: n.to_nat() = m :=
         cong_fn(
             λ (a: Ask) => match a {
@@ -1078,7 +1078,7 @@ theorem out_of_room_repeat_zero(
                 append_cancel_left(before.asked, [r0, r0], (prefix ++ [req]) ++ ys, asked.symm.trans(asked2)).trans(append_assoc(prefix, [req], ys));
             match prefix generalizing (frontier, rejected, reqs_is) {
                 [] => {
-                    have eq_req: r0 = req := cons_inj(r0, req, [r0], ys, reqs_is).fst;
+                    have eq_req: r0 = req := cons_inj(reqs_is).fst;
                     have eq_addr: Space::address(0) = Space::address(at) := cong_fn(request_start, eq_req);
                     have got: Thing::ask(before, req).fst.word = Space::address(at) :=
                         cong_fn(λ (rep: Linux::Reply) => rep.word, Thing::ask_fst(before, req)).trans(first_ok.trans(eq_addr));
@@ -1086,8 +1086,8 @@ theorem out_of_room_repeat_zero(
                 },
                 [a0, ..rest] => match rest generalizing (frontier, reqs_is) {
                     [] => {
-                        have p0 := cons_inj(r0, a0, [r0], [req, ..ys], reqs_is);
-                        have eq_req: r0 = req := cons_inj(r0, req, [], ys, p0.snd).fst;
+                        have p0 := cons_inj(reqs_is);
+                        have eq_req: r0 = req := cons_inj(p0.snd).fst;
                         have eq_addr: Space::address(0) = Space::address(at) := cong_fn(request_start, eq_req);
                         have first_val: Space::first.to_nat() = 0x10_0000_0000 := Refl();
                         have addr_nat: Space::address(0).to_nat() = Space::address(at).to_nat() :=
@@ -1160,7 +1160,7 @@ theorem out_of_room_skip_zero(
                 append_cancel_left(before.asked, [r1, ..rest], (prefix ++ [req]) ++ ys, asked.symm.trans(asked2)).trans(append_assoc(prefix, [req], ys));
             match prefix generalizing (pref_front, frontier, reqs_is) {
                 [] => {
-                    have eq_req: r1 = req := cons_inj(r1, req, rest, ys, reqs_is).fst;
+                    have eq_req: r1 = req := cons_inj(reqs_is).fst;
                     have eq_addr: Space::address(512) = Space::address(at) := cong_fn(request_start, eq_req);
                     have first_val: Space::first.to_nat() = 0x10_0000_0000 := Refl();
                     have addr_nat: Space::address(512).to_nat() = Space::address(at).to_nat() :=
@@ -1175,7 +1175,7 @@ theorem out_of_room_skip_zero(
                     by omega
                 },
                 [a0, ..tail] => {
-                    have a0_is: a0 = r1 := cons_inj(r1, a0, rest, tail ++ [req, ..ys], reqs_is).fst.symm;
+                    have a0_is: a0 = r1 := cons_inj(reqs_is).fst.symm;
                     have h0 := pref_front.left;
                     rw(a0_is) in h0;
                     not_at_frontier_skip_zero(h0)

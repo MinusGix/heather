@@ -8,7 +8,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::list::{ map_option, nth_map };
+import std::data::list::list::{ nth_map };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;
@@ -582,7 +582,7 @@ namespace Native {
         all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
         found: program_of(routines(all))(f) = Some(c),
     ): Found(all, f, c) {
-        have by_place: ((x: Option<Placed>) → find(all, f) = x → map_option(λ (x: Placed) => x.part)(x) = Some(Part::mk(f, c)) → Found(all, f, c)) := λ x => match x {
+        have by_place: ((x: Option<Placed>) → find(all, f) = x → x.map(λ (x: Placed) => x.part) = Some(Part::mk(f, c)) → Found(all, f, c)) := λ x => match x {
             None => λ _ no => false_elim(none_is_some(_, no)),
             Some(x) => λ is_ h => Found::mk(x, is_, some_same(_, _, h)),
         };
@@ -621,7 +621,7 @@ namespace Native {
     }
 
     theorem not_found(all: Contents, f: Routine, none: program_of(routines(all))(f) = None): find(all, f) = None {
-        have by_place: ((x: Option<Placed>) → map_option(λ (x: Placed) => x.part)(x) = None → x = None) := λ x => match x {
+        have by_place: ((x: Option<Placed>) → x.map(λ (x: Placed) => x.part) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
             Some(_) => λ no => false_elim(none_is_some(_, no.symm)),
         };

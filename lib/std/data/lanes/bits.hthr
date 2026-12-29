@@ -47,7 +47,7 @@ namespace Lanes {
                     o,
                 ),
                 Some(b) => {
-                    have inside: j < x.items.len() := nth_some_below(x.items, j, b, o);
+                    have inside: j < x.items.len() := nth_some_below(o);
                     have full: x.items.len() = n := x.full;
                     false_elim(by omega)
                 },
@@ -63,7 +63,7 @@ namespace Lanes {
 
         theorem none(j: ℕ, no: x.any() = false): x.passes(j) = false {
             match lt_or_ge(j, n) {
-                Inl(less) => List::any_false_iff.mp(no)(_, nth_mem(x.items, j, _)(nth_is(x, j, less))),
+                Inl(less) => List::any_false_iff.mp(no)(_, nth_mem(nth_is(x, j, less))),
                 Inr(over) => past(x, j, over),
             }
         }

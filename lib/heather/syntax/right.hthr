@@ -73,7 +73,7 @@ theorem Values::longest_is(
     match other {
         [] => by omega,
         [d, ..other] => {
-            have ⟨same, joined⟩ := cons_inj(_, _, _, _, is);
+            have ⟨same, joined⟩ := cons_inj(is);
             have split: rest.map(Char::stands_for) = other.map(Char::stands_for) ++ more.map(Char::stands_for) := {
                 rw(joined, map_append);
                 Refl()
@@ -127,7 +127,7 @@ theorem first_piece::is_first(values: Values(), c: Char, rest: List<Char>): {
 theorem append_cancel<A>(xs: List<A>, { ys, zs: List<A> }): xs ++ ys = xs ++ zs → ys = zs {
     match xs {
         [] => λ same => same,
-        [_, ..rest] => λ same => append_cancel(rest, cons_inj(_, _, _, _, same).snd),
+        [_, ..rest] => λ same => append_cancel(rest, cons_inj(same).snd),
     }
 }
 

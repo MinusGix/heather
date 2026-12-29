@@ -277,7 +277,7 @@ namespace Gcm {
 
     fn aes_block(cipher: Aes::State → Aes::State, x: BitVec(128)) → BitVec(128) {
         let input := bytes(x);
-        block(cipher(Aes::State::read(λ i => or_pad(input.get(i), 0))).bytes())
+        block(cipher(Aes::State::read(λ i => Option::unwrap_or(input.get(i), 0))).bytes())
     }
 
     fn aes_encrypt(nk: ℕ, key: Buffer(u8, 4 * nk), t: ℕ, iv, p, a: List<u8>) → List<u8> × List<u8> {

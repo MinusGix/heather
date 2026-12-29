@@ -48,7 +48,6 @@ import self::shows;
 import self::names;
 import self::renamed;
 import std::data::list::list;
-import std::data::list::facts::{ index_sub_is };
 import std::data::list::written::{ nth_from, nth_take };
 import self::chosen;
 
@@ -75,7 +74,7 @@ namespace Native {
     }
 
     theorem rest_len<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
-        len_drop(xs, n).trans(index_sub_is(_, _))
+        len_drop(xs, n)
     }
 
     theorem after_first(i, n, k: ℕ, h: i < k - n): n + i < k { by omega }

@@ -2,24 +2,24 @@ import self::key;
 import std::core::condition;
 import std::data::vec::array_dense;
 
-namespace DataNatMap {
-    fn empty<A> → DataNatMap<A> { MEmpty }
+namespace NatTrie {
+    fn empty<A> → NatTrie<A> { MEmpty }
 
-    fn here<A>(m: DataNatMap<A>) → Option<A> {
+    fn here<A>(m: NatTrie<A>) → Option<A> {
         match m {
             MEmpty => None,
             MNode(o, l, r) => o,
         }
     }
 
-    fn left<A>(m: DataNatMap<A>) → DataNatMap<A> {
+    fn left<A>(m: NatTrie<A>) → NatTrie<A> {
         match m {
             MEmpty => MEmpty,
             MNode(o, l, r) => l,
         }
     }
 
-    fn right<A>(m: DataNatMap<A>) → DataNatMap<A> {
+    fn right<A>(m: NatTrie<A>) → NatTrie<A> {
         match m {
             MEmpty => MEmpty,
             MNode(o, l, r) => r,
@@ -27,7 +27,7 @@ namespace DataNatMap {
     }
 }
 
-namespace DataNatMap::Route {
+namespace NatTrie::Route {
     fn next(p: List<Bool>) → List<Bool> {
         match p {
             [] => [false],
@@ -70,14 +70,14 @@ namespace DataNatMap::Route {
         }
     }
 
-    fn get<A>(m: DataNatMap<A>, p: List<Bool>) → Option<A> {
+    fn get<A>(m: NatTrie<A>, p: List<Bool>) → Option<A> {
         match p generalizing (m) {
             [] => m.here(),
             [b, ..t] with (ih) => ih(Bool::select(b, m.right(), m.left())),
         }
     }
 
-    fn set<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>) → DataNatMap<A> {
+    fn set<A>(m: NatTrie<A>, p: List<Bool>, v: Option<A>) → NatTrie<A> {
         match p generalizing (m) {
             [] => MNode(v, m.left(), m.right()),
             [b, ..t] with (ih) =>
@@ -86,8 +86,8 @@ namespace DataNatMap::Route {
     }
 
     theorem same_step<A>(
-        m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>,
-        ih: ∀ n: DataNatMap<A>, get(set(n, t, v), t) = v,
+        m: NatTrie<A>, b: Bool, t: List<Bool>, v: Option<A>,
+        ih: ∀ n: NatTrie<A>, get(set(n, t, v), t) = v,
     ): get(set(m, [b, ..t], v), [b, ..t]) = v {
         match b {
             true => ih(m.right()),
@@ -95,20 +95,20 @@ namespace DataNatMap::Route {
         }
     }
 
-    theorem same<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>): get(set(m, p, v), p) = v {
+    theorem same<A>(m: NatTrie<A>, p: List<Bool>, v: Option<A>): get(set(m, p, v), p) = v {
         match p generalizing (m) {
             [] => Refl(),
             [b, ..t] with (ih) => same_step(m, b, t, v, ih),
         }
     }
 
-    fn Other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>) → Sort {
+    fn Other<A>(m: NatTrie<A>, p, q: List<Bool>, v: Option<A>) → Sort {
         ¬(p = q) → get(set(m, p, v), q) = get(m, q)
     }
 
     theorem other_step<A>(
-        m: DataNatMap<A>, b, c: Bool, t, u: List<Bool>, v: Option<A>,
-        ih: ∀ n: DataNatMap<A>, ∀ r: List<Bool>, Other(n, t, r, v),
+        m: NatTrie<A>, b, c: Bool, t, u: List<Bool>, v: Option<A>,
+        ih: ∀ n: NatTrie<A>, ∀ r: List<Bool>, Other(n, t, r, v),
     ): Other(m, [b, ..t], [c, ..u], v) {
         match b {
             true => match c {
@@ -124,14 +124,14 @@ namespace DataNatMap::Route {
         }
     }
 
-    theorem root<A>(m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>): Other(m, [b, ..t], [], v) {
+    theorem root<A>(m: NatTrie<A>, b: Bool, t: List<Bool>, v: Option<A>): Other(m, [b, ..t], [], v) {
         match b {
             true => λ _ => Refl(),
             false => λ _ => Refl(),
         }
     }
 
-    theorem other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>): Other(m, p, q, v) {
+    theorem other<A>(m: NatTrie<A>, p, q: List<Bool>, v: Option<A>): Other(m, p, q, v) {
         match p generalizing (m, q) {
             [] => match q {
                 [] => λ h => false_elim(h(Refl())),
@@ -149,8 +149,8 @@ namespace DataNatMap::Route {
     }
 
     theorem read_step<A>(
-        m: DataNatMap<A>, b: Bool, t: List<Bool>,
-        ih: ∀ n: DataNatMap<A>, get(n, t) = at_key(n, key(t)),
+        m: NatTrie<A>, b: Bool, t: List<Bool>,
+        ih: ∀ n: NatTrie<A>, get(n, t) = at_key(n, key(t)),
     ): get(m, [b, ..t]) = at_key(m, key([b, ..t])) {
         match m {
             MEmpty => match b {
@@ -166,7 +166,7 @@ namespace DataNatMap::Route {
         }
     }
 
-    theorem read<A>(m: DataNatMap<A>, p: List<Bool>): get(m, p) = at_key(m, key(p)) {
+    theorem read<A>(m: NatTrie<A>, p: List<Bool>): get(m, p) = at_key(m, key(p)) {
         match p generalizing (m) {
             [] => match m {
                 MEmpty => Refl(),
@@ -177,34 +177,34 @@ namespace DataNatMap::Route {
     }
 }
 
-namespace DataNatMap {
-    fn get<A>(m: DataNatMap<A>, k: ℕ) → Option<A> { Route::get(m, Route::of_nat(k)) }
+namespace NatTrie {
+    fn get<A>(m: NatTrie<A>, k: ℕ) → Option<A> { Route::get(m, Route::of_nat(k)) }
 
-    fn has as ∈<A>(m: DataNatMap<A>, k: ℕ) → Bool { m.get(k).is_some() }
+    fn has as ∈<A>(m: NatTrie<A>, k: ℕ) → Bool { m.get(k).is_some() }
 
-    fn set<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { Route::set(m, Route::of_nat(k), Some(x)) }
+    fn set<A>(m: NatTrie<A>, k: ℕ, x: A) → NatTrie<A> { Route::set(m, Route::of_nat(k), Some(x)) }
 
-    fn insert<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { m.set(k, x) }
+    fn insert<A>(m: NatTrie<A>, k: ℕ, x: A) → NatTrie<A> { m.set(k, x) }
 
-    fn remove<A>(m: DataNatMap<A>, k: ℕ) → DataNatMap<A> { Route::set(m, Route::of_nat(k), None) }
+    fn remove<A>(m: NatTrie<A>, k: ℕ) → NatTrie<A> { Route::set(m, Route::of_nat(k), None) }
 
-    theorem get_set_same<A>(m: DataNatMap<A>, k: ℕ, x: A): m.set(k, x).get(k) = Some(x) {
+    theorem get_set_same<A>(m: NatTrie<A>, k: ℕ, x: A): m.set(k, x).get(k) = Some(x) {
         Route::same(m, Route::of_nat(k), Some(x))
     }
 
-    theorem get_remove_same<A>(m: DataNatMap<A>, k: ℕ): m.remove(k).get(k) = None<A> {
+    theorem get_remove_same<A>(m: NatTrie<A>, k: ℕ): m.remove(k).get(k) = None<A> {
         Route::same(m, Route::of_nat(k), None)
     }
 
-    theorem get_set_other<A>(m: DataNatMap<A>, k: ℕ, x: A, i: ℕ, ne: ¬(k = i)): m.set(k, x).get(i) = m.get(i) {
+    theorem get_set_other<A>(m: NatTrie<A>, k: ℕ, x: A, i: ℕ, ne: ¬(k = i)): m.set(k, x).get(i) = m.get(i) {
         Route::other(m, Route::of_nat(k), Route::of_nat(i), Some(x), λ (e: Route::of_nat(k) = Route::of_nat(i)) => ne(Route::inj(k, i, e)))
     }
 
-    theorem get_remove_other<A>(m: DataNatMap<A>, k, i: ℕ, ne: ¬(k = i)): m.remove(k).get(i) = m.get(i) {
+    theorem get_remove_other<A>(m: NatTrie<A>, k, i: ℕ, ne: ¬(k = i)): m.remove(k).get(i) = m.get(i) {
         Route::other(m, Route::of_nat(k), Route::of_nat(i), None, λ (e: Route::of_nat(k) = Route::of_nat(i)) => ne(Route::inj(k, i, e)))
     }
 
-    theorem get_at_key<A>(m: DataNatMap<A>, k: ℕ): m.get(k) = at_key(m, k) {
+    theorem get_at_key<A>(m: NatTrie<A>, k: ℕ): m.get(k) = at_key(m, k) {
         Route::read(m, Route::of_nat(k)).trans(cong_fn(at_key(m), Route::key_of_nat(k)))
     }
 
@@ -213,28 +213,28 @@ namespace DataNatMap {
 
 // # Indexing and `Key(m)`
 
-instance<A> Keyed<DataNatMap<A>> {
+instance<A> Keyed<NatTrie<A>> {
     K := ℕ,
     V := A,
-    lookup := DataNatMap::get,
+    lookup := NatTrie::get,
 }
 
-instance<A> Operator::Index<DataNatMap<A>, ℕ, A> {
+instance<A> Operator::Index<NatTrie<A>, ℕ, A> {
     within := λ m k => m.has(k),
     get := λ m k h => m.get(k).here(Squash::mk(h)),
 }
 
-instance<A> Operator::Store<DataNatMap<A>, ℕ, A> {
+instance<A> Operator::Store<NatTrie<A>, ℕ, A> {
     room := λ _ _ => Unit,
     put := λ m k v _ => m.insert(k, v),
 }
 
-inst fn DataNatMap::store_key<A>({ m: DataNatMap<A> }) → Operator::Store<DataNatMap<A>, Key(m), A> {
+inst fn NatTrie::store_key<A>({ m: NatTrie<A> }) → Operator::Store<NatTrie<A>, Key(m), A> {
     Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
 }
 
-namespace DataNatMap<A> {
-    inst fn set_step({ m: DataNatMap<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.set(k, v)) {
+namespace NatTrie<A> {
+    inst fn set_step({ m: NatTrie<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.set(k, v)) {
         Key::Step {
             kept: λ _ => Unit,
             value: λ a w => if a = k { v } else { w },
@@ -247,9 +247,9 @@ namespace DataNatMap<A> {
         }
     }
 
-    inst fn insert_step({ m: DataNatMap<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.insert(k, v)) { set_step }
+    inst fn insert_step({ m: NatTrie<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.insert(k, v)) { set_step }
 
-    inst fn remove_step({ m: DataNatMap<A> }, { k: ℕ }) → Key::Step(m, m.remove(k)) {
+    inst fn remove_step({ m: NatTrie<A> }, { k: ℕ }) → Key::Step(m, m.remove(k)) {
         Key::Step {
             kept: λ a => ¬(a = k),
             value: λ _ w => w,

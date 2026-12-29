@@ -9,20 +9,19 @@ theorem CCTables::register_app(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ):
 theorem CCTables::index_hit(t: CCTables, l, r, id: ℕ): t.index(l, r, id).sig_row(l).get(r) = Some(id) {
     let row := t.sig_row(l).set(r, id);
     let sigs := t.signatures.set(l, row);
-    cong_fn(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_same(r, id))
+    cong_fn(λ (o: Option<NatTrie<ℕ>>) => o.unwrap_or(MEmpty).get(r), t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_same(r, id))
 }
 
-theorem CCTables::moved_winner(m: DataNatMap<List<ℕ>>, loser, winner: ℕ):
+theorem CCTables::moved_winner(m: NatTrie<List<ℕ>>, loser, winner: ℕ):
     CCTables::row(CCTables::move_rows(m, loser, winner), winner) = CCTables::row(m, loser) ++ CCTables::row(m, winner)
 {
     let xs := CCTables::row(m, loser) ++ CCTables::row(m, winner);
     cong_fn(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), m.set(loser, []).get_set_same(winner, xs))
 }
 
-theorem CCTables::moved_loser(
-    m: DataNatMap<List<ℕ>>, loser, winner: ℕ,
-    ne: winner = loser → Empty,
-): CCTables::row(CCTables::move_rows(m, loser, winner), loser) = Nil<ℕ> {
+theorem CCTables::moved_loser(m: NatTrie<List<ℕ>>, loser, winner: ℕ, ne: winner = loser → Empty):
+    CCTables::row(CCTables::move_rows(m, loser, winner), loser) = Nil<ℕ>
+{
     let xs := CCTables::row(m, loser) ++ CCTables::row(m, winner);
     let h := m.set(loser, []).get_set_other(winner, xs, loser, ne);
     cong_fn(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), h.trans(m.get_set_same(loser, [])))

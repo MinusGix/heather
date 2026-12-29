@@ -50,7 +50,7 @@ theorem Links::set<A>(
     new: ∀ k ∈ node.next, k < nodes.len(),
 ): Links(nodes.replace(i.at, node)) {
     λ x there k edge => {
-        have long := length_replace(nodes, i.at, node);
+        have long: nodes.replace(i.at, node).len() = nodes.len() := length_replace;
         let ⟨at, _, found⟩ := mem_to_nth(_, _, there);
         have inside: k < nodes.len() := if here: at = i.at {
             rw(here) in found;
@@ -58,7 +58,7 @@ theorem Links::set<A>(
             rw(same) in edge;
             new(k, edge)
         } else {
-            links(x, nth_mem(_, at, _, nth_update_other(nodes, i.at, λ _ => node, at, here).symm.trans(found)), k, edge)
+            links(x, nth_mem(nth_update_other(nodes, i.at, λ _ => node, at, here).symm.trans(found)), k, edge)
         };
         by omega
     }

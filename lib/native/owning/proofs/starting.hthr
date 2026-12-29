@@ -140,11 +140,11 @@ namespace Native::Owning::InHeap {
             Refl()
         };
         let first := vals_split(s.there);
-        let eq := cons_inj(_, _, _, _, first.is_);
+        let eq := cons_inj(first.is_);
         have sm := first.more;
         rw(eq.snd) in sm;
         let second := vals_split(sm);
-        let eq2 := cons_inj(_, _, _, _, second.is_);
+        let eq2 := cons_inj(second.is_);
         have begins: t.get(now.size) = Some(word_value(at_)) := { rw(first.one, eq.fst); Refl() };
         have places: t.get(now.size + 1) = Some(word_value(k)) := {
             rw(next_is(now.size), second.one, eq2.fst);

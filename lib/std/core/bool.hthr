@@ -936,9 +936,9 @@ theorem Bool::convoy_false<A>(
 
 theorem Bool::picked_false<A>(b: Bool, yes, no: A, e: b == false): Bool::select(b, yes, no) == no { by rw(e) }
 
-inst fn Decide::unit_dec() → Decide<Unit> { Decide::mk(Inl(Triv), true, Bool::is_true_reflects(true)) }
+inst fn Decide::unit_dec → Decide<Unit> { Decide::mk(Inl(Triv), true, Bool::is_true_reflects(true)) }
 
-inst fn Decide::void_dec() → Decide<False> { Decide::mk(Inr(λ (h: False) => h), false, Bool::is_true_reflects(false)) }
+inst fn Decide::void_dec → Decide<False> { Decide::mk(Inr(λ (h: False) => h), false, Bool::is_true_reflects(false)) }
 
 inst fn Decide::bool_dec(implicit b: Bool) → Decide<Bool::IsTrue(b)> {
     Decide::mk(Bool::is_true_dec(b), b, Bool::is_true_reflects(b))
@@ -952,7 +952,7 @@ inst fn Decide::le_dec(implicit a: Bool, implicit b: Bool) → Decide<Bool::Le(a
     Decide::mk(Bool::le_dec(a, b), Bool::leb(a, b), Bool::leb_reflects(a, b))
 }
 
-inst fn Decide::dec_eq_bool() → DecEq<Bool> { DecEq::mk<Bool>(Bool::eq_dec, Bool::same, Bool::same_reflects) }
+inst fn Decide::dec_eq_bool → DecEq<Bool> { DecEq::mk<Bool>(Bool::eq_dec, Bool::same, Bool::same_reflects) }
 
 // Preserve the proof supplied by the disjunction as well as the fast bit.
 // The reflected positive witness need not be the one stored in dec.

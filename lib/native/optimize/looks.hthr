@@ -371,7 +371,7 @@ namespace Native::Optimize {
         f: (m: ℕ) → (m = i → Empty) → T(m) → S(m),
         a: Near(Ty::buffer(w), S)(xs, ys),
     ): Near(Ty::buffer(w), T)(xs.replace(i, x), ys.replace(i, x)) {
-        (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), λ m t => match eq_dec(m, i) {
+        (Eq::trans(length_replace, Eq::trans(a.fst, length_replace)), λ m t => match eq_dec(m, i) {
             Inl(e) =>
                 carry(λ (m: ℕ) => xs.replace(i, x).get(m) = ys.replace(i, x).get(m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(λ (n: ℕ) => i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
             Inr(no) =>
@@ -385,7 +385,7 @@ namespace Native::Optimize {
         f: (m: ℕ) → S(m) → m = i → Empty,
         a: Near(Ty::buffer(w), S)(xs, ys),
     ): Near(Ty::buffer(w), S)(xs, ys.replace(i, x)) {
-        (a.fst.trans(length_replace(ys, i, x).symm), λ m t => a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm))
+        (a.fst.trans(length_replace.symm), λ m t => a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm))
     }
 
     theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) = Some(Value::mk(t, v))): u = v {

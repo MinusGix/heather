@@ -42,7 +42,7 @@ fn EGraph::search<Op, R, D>(
 }
 
 fn ESearch::trial<Op, R, D>(s: ESearch<Op, R, D>, i: ℕ) → Option<ETrial<Op, R, D>> {
-    map_option(λ (e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision), s.entries.get(i))
+    s.entries.get(i).map(λ (e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision))
 }
 
 fn ESearch::offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) → List<EWinner<Op, R>> {

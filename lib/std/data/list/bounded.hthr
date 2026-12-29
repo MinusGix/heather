@@ -52,7 +52,7 @@ theorem BoundedList::len_push<A>(s: BoundedList<A>, x: A, h: s.len() < s.capacit
 }
 
 theorem BoundedList::pop_push<A>(s: BoundedList<A>, x: A, h: s.len() < s.capacity):
-    map_option(λ (p: A × BoundedList<A>) => p.snd.contents, s.push(x, h).pop()) = Some(s.contents)
+    s.push(x, h).pop().map(λ (p: A × BoundedList<A>) => p.snd.contents) = Some(s.contents)
 {
     Refl()
 }

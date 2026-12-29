@@ -77,13 +77,13 @@ theorem skips(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
 {
     apply Loop::repeat_rule(skip::loop(xs, n, c, fits), Refl(), NotYet(xs, n, c, fits), λ i => NotYet(xs, n, c, fits, i) ∧ (∀ there: i.to_nat() + 64 <= xs.len(), i.to_nat() + 64 <= n.to_nat() → matches(xs, c, i.to_nat(), there).any()), start = NoneBefore::start);
     ?keeps := λ i more so_far => {
-        have there: i.to_nat() + 64 <= n.to_nat() := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+        have there: i.to_nat() + 64 <= n.to_nat() := Condition::yes(Nat::le_decide, Condition::also_left(more));
         have next: (i + 64).to_nat() = i.to_nat() + 64 := by omega;
         rw(next);
-        NoneBefore::lanes(gives(xs, n, c, fits), so_far, there, data_flip_yes(_, Condition::also_right(_, _, more)))
+        NoneBefore::lanes(gives(xs, n, c, fits), so_far, there, data_flip_yes(_, Condition::also_right(more)))
     };
     ?done := λ i stop so_far => ⟨so_far, λ there inside => {
-        have ⟨_, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, inside));
+        have ⟨_, no⟩ := Condition::also_fails(stop, decide_bit_of(Nat::le_decide, inside));
         data_flip_no(_, no)
     }⟩;
 }

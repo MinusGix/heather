@@ -361,7 +361,7 @@ namespace Elf::Raw {
         match xs generalizing (i, h) {
             [] => match (by omega: Empty) {},
             [x, ..t] with (ih) => match i {
-                0 => cong_args(Cons<A>, at_of_nth([x, ..t], 0, h, x, Refl()).symm, drop_zero(t).symm),
+                0 => cong_args(Cons<A>, (at_of_nth(Refl()): at([x, ..t], 0, h) = x).symm, drop_zero(t).symm),
                 j + 1 => ih(j, by omega),
             },
         }

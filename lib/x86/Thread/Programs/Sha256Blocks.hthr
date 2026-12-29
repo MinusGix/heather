@@ -326,7 +326,7 @@ namespace Sha256Blocks {
                 _ = Quad::word(v.mem, constants(v), 4 * n + j) := cong_fn(v.mem.word(32, 4), Eq::trans(cong_fn(λ a => a + bv(4 * j, 64), at), Eq::trans(Linear::plus_plus(constants(v), 16 * n, 4 * j), cong_fn(λ d => constants(v) + bv(d, 64), by omega)))),
                 _ = Sha256::spec.word((Sha256::spec).k, 4 * n + j) := g.constants(4 * n + j, by omega),
             };
-            loaded.trans(at_of_nth(_, j, _, _, Lanes::nth_load(Sha256::spec.constants(), 4 * n, 4, inside, j, less).trans(Sha2::constant_at(Sha256::spec, 4 * n + j, (by omega: 4 * n + j < 64)))).symm)
+            loaded.trans(at_of_nth(Lanes::nth_load(Sha256::spec.constants(), 4 * n, 4, inside, j, less).trans(Sha2::constant_at(Sha256::spec, 4 * n + j, (by omega: 4 * n + j < 64)))).symm)
         };
         Quad(first = lane(0, _), second = lane(1, _), third = lane(2, _), fourth = lane(3, _))
     }

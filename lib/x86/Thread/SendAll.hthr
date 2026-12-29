@@ -11,7 +11,6 @@ import std::tactic::ground;
 import std::world::answer::{ Answer };
 import std::world::error::{ Error };
 import std::world::linux::{ File, insist_is, Send, settled };
-import std::world::text::{ index_sub_is };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -137,7 +136,7 @@ namespace SendAll {
     }
 
     theorem len_left(t: List<Byte>, n: Nat, h: n <= t.len()): t.drop(n).len() + n = t.len() {
-        by ground(len_drop(t, n), index_sub_is(t.len(), n), h)
+        by ground(len_drop(t, n), h)
     }
 
     // The rest of a text that is in memory is there too.

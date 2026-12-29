@@ -362,7 +362,7 @@ namespace Places {
     theorem single(i, j: ℕ, h: Under([j], [i])): j = i {
         match under_cases(j, [], [i], h) {
             Inl(e) => same_head(e),
-            Inr(u) => match cons_ne_nil(i, [], under_nil([i], u)) {},
+            Inr(u) => match cons_ne_nil(under_nil([i], u)) {},
         }
     }
 

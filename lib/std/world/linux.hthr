@@ -149,7 +149,7 @@ theorem insist_rule<F, A>(
 }
 
 theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.to_nat() <= t.len()): t.drop(n.to_nat()).len() < t.len() {
-    by ground(len_drop(t, n.to_nat()), index_sub_is(t.len(), n.to_nat()), some)
+    by ground(len_drop(t, n.to_nat()), some)
 }
 
 // An open file. `F` is what stands for it in the calls: a descriptor.

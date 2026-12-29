@@ -57,7 +57,7 @@ namespace LetterPairs {
                 have start := Lanes::nth_load(xs, i.to_nat(), 64, p, j, less).trans(one);
                 have stop := Lanes::nth_load(xs, (i + gap).to_nat(), 64, q, j, less).trans(two);
                 have both :=
-                    nth_pairwise(λ (a, b: Bool) => a && b, _, _, j, nth_map_some(_, f, j, _, start), nth_map_some(_, g, j, _, stop));
+                    nth_pairwise(λ (a, b: Bool) => a && b, _, _, j, nth_map_some(f, start), nth_map_some(g, stop));
                 rw(fx, gy) in both;
                 both
             };
@@ -81,7 +81,7 @@ namespace LetterPairs {
                 have lowest := Lanes::first_lane(block, le_refl(64), some, m := 64);
                 if over: i.to_nat() + BitVec::trailing_zeros((Lanes::bits(block): u64)) <= k { over } else { impossible_ft(Option::some_inj(lowest.before(k - i.to_nat(), by omega).symm.trans(yes))) }
             } else {
-                impossible_tf(List::any_false_iff.mp(Bool::eq_false_of_not_true(_, some))(true, nth_mem(_, _, true, yes)))
+                impossible_tf(List::any_false_iff.mp(Bool::eq_false_of_not_true(_, some))(true, nth_mem(yes)))
             }
         } else {
             by omega
@@ -95,7 +95,7 @@ namespace LetterPairs {
         apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => from.to_nat() <= i.to_nat(), λ (i: u64) => from.to_nat() <= i.to_nat(), start = le_refl(_), done = λ i _ h => h);
         ?keeps := λ i more h => {
             have there: i.to_nat() + gap.to_nat() + 64 <= n.to_nat() :=
-                Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+                Condition::yes(Nat::le_decide, Condition::also_left(more));
             have on: (i + 64).to_nat() = i.to_nat() + 64 := by omega;
             rw(on);
             by omega
@@ -111,7 +111,7 @@ namespace LetterPairs {
         apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => i.to_nat() <= k, λ (i: u64) => i.to_nat() <= k, start = on, done = λ i _ h => h);
         ?keeps := λ i more so_far => {
             have there: i.to_nat() + gap.to_nat() + 64 <= n.to_nat() :=
-                Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+                Condition::yes(Nat::le_decide, Condition::also_left(more));
             have next: (i + 64).to_nat() = i.to_nat() + 64 := by omega;
             rw(next);
             if on: i.to_nat() + 64 <= k {
@@ -120,7 +120,7 @@ namespace LetterPairs {
                 have place: k = i.to_nat() + (k - i.to_nat()) := by omega;
                 rw(place) in shows;
                 have yes := yes_there(by omega, by omega, k - i.to_nat(), by omega, shows);
-                impossible_tf(List::any_false_iff.mp(data_flip_yes(_, Condition::also_right(_, _, more)))(true, nth_mem(_, _, true, yes)))
+                impossible_tf(List::any_false_iff.mp(data_flip_yes(_, Condition::also_right(more)))(true, nth_mem(yes)))
             }
         };
     }

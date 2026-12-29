@@ -1,0 +1,9 @@
+// Repeating a function `n` times: `n.iterate(f, x)`.
+import self::nat;
+
+fn Nat::iterate<A>(n: ℕ, f: A → A, x: A) → A {
+    match n {
+        0 => x,
+        _ + 1 with (before) => f(before),
+    }
+}

@@ -288,14 +288,14 @@ namespace ListMonad {
     theorem map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), xs: List<A>): xs.map(f) = xs.map(g) {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => cong_cons(f(x), g(x), t.map(f), t.map(g), p(x), ih),
+            [x, ..t] with (ih) => cong_cons(p(x), ih),
         }
     }
 
     theorem join_map_single<A>(xs: List<A>): xs.map(λ (x: A) => [x]).flatten() = xs {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => cong_cons(x, x, t.map(λ (a: A) => [a]).flatten(), t, Refl(), ih),
+            [x, ..t] with (ih) => cong_cons(Refl(), ih),
         }
     }
 

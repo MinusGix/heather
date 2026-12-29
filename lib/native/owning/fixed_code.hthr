@@ -190,7 +190,7 @@ namespace Native::Owning::InHeap::FixedHeap {
         Pages::set_word(h.room.pages, b, i, x).words.len() = h.room.pages.words.len()
     {
         rw(Pages::set_word);
-        if b + i < 512 * count { length_replace(_, _, _) } else { Refl() }
+        if b + i < 512 * count { length_replace } else { Refl() }
     }
 
     // **They do in the code what the functions say.**

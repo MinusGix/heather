@@ -21,7 +21,7 @@ inductive BitLevels {
 }
 
 namespace BitLevels {
-    fn word(ws: List<u64>, i: ℕ) → u64 { or_pad(ws.get(i), 0) }
+    fn word(ws: List<u64>, i: ℕ) → u64 { Option::unwrap_or(ws.get(i), 0) }
 
     fn occupied(w: u64) → Bool { present(w.first_from(0)) }
 }
@@ -159,10 +159,7 @@ namespace BitLevels {
             } else {
                 match h {
                     Inl(yes) => match (by omega: Empty) {},
-                    Inr(empty) => word_past(ws.replace(i, v), i, {
-                        rw(length_replace(ws, i, v));
-                        by omega
-                    }).trans(empty.symm),
+                    Inr(empty) => word_past(ws.replace(i, v), i, { rw(length_replace); by omega }).trans(empty.symm),
                 }
             }
         } else {
@@ -239,14 +236,14 @@ namespace BitLevels {
     theorem room_insert(l: BitLevels, x: ℕ): l.insert(x).room() = l.room() {
         match l {
             top(_) => Refl(),
-            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
+            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace),
         }
     }
 
     theorem room_remove(l: BitLevels, x: ℕ): l.remove(x).room() = l.room() {
         match l {
             top(_) => Refl(),
-            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace(ws, x / 64, _)),
+            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace),
         }
     }
 
@@ -265,7 +262,7 @@ namespace BitLevels {
                 });
                 ⟨
                     ih(x / 64, rest, up),
-                    { rw(length_replace(ws, x / 64, new), room_insert(above, x / 64)); covers },
+                    { rw(length_replace, room_insert(above, x / 64)); covers },
                     λ i => {
                         rw(has_insert(above, x / 64, i, up), word_replace(ws, x / 64, new, i, Inl(inside)));
                         if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) }
@@ -283,7 +280,7 @@ namespace BitLevels {
                 let left := word(ws, x / 64).without_bit(x % 64);
                 have words: (∀ i: ℕ, word(ws.replace(x / 64, left), i) = if i = x / 64 { left } else { word(ws, i) }) :=
                     λ i => word_replace(ws, x / 64, left, i, inside_or_empty(ws, x / 64, x % 64));
-                have long: ws.replace(x / 64, left).len() = ws.len() := length_replace(ws, x / 64, left);
+                have long: ws.replace(x / 64, left).len() = ws.len() := length_replace;
                 if some: occupied(left) {
                     ⟨
                         rest,

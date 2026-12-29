@@ -9,7 +9,7 @@ struct RobinHoodMap<V> {
 
 fn RobinHoodMap::cap<V>(m: RobinHoodMap<V>) → ℕ { m.slots.len() }
 
-fn RobinHoodMap::slot_at<V>(m: RobinHoodMap<V>, i: ℕ) → Option<ℕ × V> { or_pad(m.slots.get(i), None<ℕ × V>) }
+fn RobinHoodMap::slot_at<V>(m: RobinHoodMap<V>, i: ℕ) → Option<ℕ × V> { Option::unwrap_or(m.slots.get(i), None<ℕ × V>) }
 
 fn RobinHoodMap::empty<V>(cap: ℕ) → RobinHoodMap<V> { RobinHoodMap::mk(List::replicate(cap, None<ℕ × V>)) }
 
@@ -94,10 +94,10 @@ theorem RobinHoodMap::cap_write<V>(m: RobinHoodMap<V>, i: ℕ, o: Option<ℕ × 
 
 theorem RobinHoodMap::slot_at_empty<V>(cap, i: ℕ): RobinHoodMap::empty<V>(cap).slot_at(i) = None<ℕ × V> {
     if h: i < cap {
-        cong_fn(λ (o: Option<Option<ℕ × V>>) => or_pad(o, None<ℕ × V>), nth_replicate(None<ℕ × V>, cap, i, h))
+        cong_fn(λ (o: Option<Option<ℕ × V>>) => Option::unwrap_or(o, None<ℕ × V>), nth_replicate(None<ℕ × V>, cap, i, h))
     } else {
         have out: List::replicate(cap, None<ℕ × V>).len() <= i := { rw(len_replicate(cap, None<ℕ × V>)); by omega };
-        cong_fn(λ (o: Option<Option<ℕ × V>>) => or_pad(o, None<ℕ × V>), nth_past_end(List::replicate(cap, None<ℕ × V>), i, out))
+        cong_fn(λ (o: Option<Option<ℕ × V>>) => Option::unwrap_or(o, None<ℕ × V>), nth_past_end(List::replicate(cap, None<ℕ × V>), i, out))
     }
 }
 
@@ -130,14 +130,14 @@ theorem RobinHoodMap::write_same<V>(
     h: i < m.cap(),
 ): m.write(i, o).slot_at(i) = o {
     have cur := at_nth(m.slots, i, Squash::mk(h));
-    cong_fn(λ (s: Option<Option<ℕ × V>>) => or_pad(s, None<ℕ × V>), nth_update_here(m.slots, i, λ _ => o, std::data::list::words::at(m.slots, i, Squash::mk(h)), cur))
+    cong_fn(λ (s: Option<Option<ℕ × V>>) => Option::unwrap_or(s, None<ℕ × V>), nth_update_here(m.slots, i, λ _ => o, std::data::list::words::at(m.slots, i, Squash::mk(h)), cur))
 }
 
 theorem RobinHoodMap::write_other<V>(
     m: RobinHoodMap<V>, i, j: ℕ, o: Option<ℕ × V>,
     ne: j = i → Empty,
 ): m.write(i, o).slot_at(j) = m.slot_at(j) {
-    cong_fn(λ (s: Option<Option<ℕ × V>>) => or_pad(s, None<ℕ × V>), nth_update_other(m.slots, i, λ _ => o, j, ne))
+    cong_fn(λ (s: Option<Option<ℕ × V>>) => Option::unwrap_or(s, None<ℕ × V>), nth_update_other(m.slots, i, λ _ => o, j, ne))
 }
 
 theorem RobinHoodMap::insert_empty<V>(n, k: ℕ, v: V):

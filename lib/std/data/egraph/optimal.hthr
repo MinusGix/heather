@@ -17,20 +17,20 @@ fn EgTreeAt<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, x: EChoice<Op>, c: ℕ) → 
     (x.cost = w(x.op) + x.kids.weight(w)) × ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, g.node_ids()) × (g.node(i) = Some(ENode::mk(x.op, ks))) × (g.find(i) = c) × EgFits(x.kids, g, ks)
 }
 
-fn EgAffordable<Op>(t: DataNatMap<EChoice<Op>>, c, cost: ℕ) → Sort {
+fn EgAffordable<Op>(t: NatTrie<EChoice<Op>>, c, cost: ℕ) → Sort {
     ∃ x: EChoice<Op>, (t.get(c) = Some(x)) × (x.cost <= cost)
 }
 
-fn EgImproves<Op>(b, a: DataNatMap<EChoice<Op>>) → Sort {
+fn EgImproves<Op>(b, a: NatTrie<EChoice<Op>>) → Sort {
     (c: ℕ) → (cost: ℕ) → EgAffordable(a, c, cost) → EgAffordable(b, c, cost)
 }
 
-fn EgOptimal<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) → Sort {
+fn EgOptimal<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: NatTrie<EChoice<Op>>) → Sort {
     (r: ℕ) → (x: EChoice<Op>) → EgTreeAt(g, w, x, g.find(r)) → EgAffordable(t, g.find(r), x.cost)
 }
 
 theorem EGraph::cost_weaken<Op>(
-    t: DataNatMap<EChoice<Op>>, c, a, b: ℕ,
+    t: NatTrie<EChoice<Op>>, c, a, b: ℕ,
     h: a <= b,
     p: EgAffordable(t, c, a),
 ): EgAffordable(t, c, b) {
@@ -38,7 +38,7 @@ theorem EGraph::cost_weaken<Op>(
 }
 
 theorem EGraph::optimal_improved<Op, R>(
-    g: EGraph<Op, R>, w: Op → ℕ, a, b: DataNatMap<EChoice<Op>>,
+    g: EGraph<Op, R>, w: Op → ℕ, a, b: NatTrie<EChoice<Op>>,
     h: EgOptimal(g, w, a),
     p: EgImproves(b, a),
 ): EgOptimal(g, w, b) {
@@ -46,7 +46,7 @@ theorem EGraph::optimal_improved<Op, R>(
 }
 
 theorem EGraph::offer_bound_if<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x, old: EChoice<Op>,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x, old: EChoice<Op>,
     hit: t.get(i) = Some(old),
     b: Bool,
 ): Nat::le_bool(old.cost, x.cost) = b → EgAffordable(Bool::select(b, t, t.set(i, x)), i, x.cost) {
@@ -57,7 +57,7 @@ theorem EGraph::offer_bound_if<Op>(
 }
 
 theorem EGraph::offer_bound_at<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option<EChoice<Op>>,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option<EChoice<Op>>,
 ): t.get(i) = o → EgAffordable(EGraph::offer_at(t, i, x, o), i, x.cost) {
     match o {
         None => λ (h: t.get(i) = None<EChoice<Op>>) => ⟨x, (t.get_set_same(i, x), le_refl(x.cost))⟩,
@@ -66,8 +66,8 @@ theorem EGraph::offer_bound_at<Op>(
     }
 }
 
-theorem EGraph::offer_bound<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>,
-): EgAffordable(EGraph::offer(t, i, x), i, x.cost) {
+theorem EGraph::offer_bound<Op>(t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>):
+    EgAffordable(EGraph::offer(t, i, x), i, x.cost)
+{
     EGraph::offer_bound_at(t, i, x, t.get(i), Refl())
 }

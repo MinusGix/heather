@@ -251,7 +251,7 @@ namespace Native::CAbi {
         { P: A → Sort }, { xs, ys: List<A> },
         h: ∀ x ∈ xs ++ ys, P(x),
     ): (∀ x ∈ xs, P(x)) ∧ (∀ x ∈ ys, P(x)) {
-        ⟨λ x m => h(x, mem_append_l(x, xs, ys, m)), λ x m => h(x, mem_append_r(x, xs, ys, m))⟩
+        ⟨λ x m => h(x, mem_append_l(m)), λ x m => h(x, mem_append_r(m))⟩
     }
 
     theorem process_params_spec(
@@ -301,7 +301,7 @@ namespace Native::CAbi {
         match n generalizing (start) {
             0 => Refl(),
             k + 1 with (ih) =>
-                cong_cons(start, start, range_from(k, Succ(start)), Native::places_from(k)(Succ(start)), Refl(), ih(Succ(start))),
+                cong_cons(Refl(), ih(Succ(start))),
         }
     }
 
@@ -403,7 +403,7 @@ namespace Native::CAbi {
             [] => λ _ => ne(Refl()),
             [x, ..rest] => λ h => {
                 have parts := append_nil_parts(rest.rev(), [x], h);
-                cons_ne_nil(x, [], parts.snd)
+                cons_ne_nil(parts.snd)
             },
         }
     }
@@ -415,7 +415,7 @@ namespace Native::CAbi {
             [] => rev_ne_nil(seen, ne),
             [t, ..rest] with (ih) => match h: Native::Header::has_ty(seen, t) {
                 true => ih(seen, ne),
-                false => ih([t, ..seen], λ eq => cons_ne_nil(t, seen, eq)),
+                false => ih([t, ..seen], λ eq => cons_ne_nil(eq)),
             },
         }
     }
@@ -428,7 +428,7 @@ namespace Native::CAbi {
             [] => Refl(),
             [t, ..rest] => {
                 rw(Native::Header::distinct_way_tys, hf) in h;
-                false_elim(distinct_tys_acc_nonempty(rest, [t], λ eq => cons_ne_nil(t, [], eq), h))
+                false_elim(distinct_tys_acc_nonempty(rest, [t], λ eq => cons_ne_nil(eq), h))
             },
         }
     }
@@ -542,7 +542,7 @@ namespace Native::CAbi {
                 },
                 [cname, ..c_rest] => match w {
                     [] => ih(c_rest, i + 1, taken, by omega, ne),
-                    [t, .._] => λ eq => cons_ne_nil(_, _, eq),
+                    [t, .._] => λ eq => cons_ne_nil(eq),
                 },
             },
         }
@@ -794,7 +794,7 @@ namespace Native::CAbi {
                     [t] => {
                         have flat_ne: ¬(many.flatten() = []) := λ f0 => {
                             rw(Native::Header::distinct_way_tys, f0) in hd;
-                            nil_ne_cons(t, [], hd)
+                            nil_ne_cons(hd)
                         };
                         have mw1: Native::most_words(many) = 1 :=
                             most_words_eq_most_c_words(many).trans(flatten_nonempty_has_word(many, flat_ne, all_arms));
@@ -815,7 +815,7 @@ namespace Native::CAbi {
                     [t0, t1, ..ts] => {
                         have flat_ne: ¬(many.flatten() = []) := λ f0 => {
                             rw(Native::Header::distinct_way_tys, f0) in hd;
-                            nil_ne_cons(t0, [t1, ..ts], hd)
+                            nil_ne_cons(hd)
                         };
                         have mw1: Native::most_words(many) = 1 :=
                             most_words_eq_most_c_words(many).trans(flatten_nonempty_has_word(many, flat_ne, all_arms));

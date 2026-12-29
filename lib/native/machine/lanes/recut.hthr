@@ -389,7 +389,7 @@ namespace Native::Spread {
                 mul_le_mono_r(lanes_in(w), Succ(q), registers_for(m, w), less);
             have next_: Succ(q) * lanes_in(w) = lanes_in(w) + q * lanes_in(w) := Refl();
             have inside: q * lanes_in(w) + j < m := by omega;
-            nth_map_some(x.items, mask_of(bits(w)), q * lanes_in(w) + j, _, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), mask_filled(w, _).trans(h(q, less)(j, small, inside).symm)))
+            nth_map_some(mask_of(bits(w)), at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), mask_filled(w, _).trans(h(q, less)(j, small, inside).symm)))
         }
     }
 }

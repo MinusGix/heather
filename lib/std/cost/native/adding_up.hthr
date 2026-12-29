@@ -28,7 +28,6 @@ import self::time;
 import std::algebra;
 import std::core;
 import std::core::loop;
-import std::cost::run;
 import std::num;
 import std::memory::space::{ Space::first };
 import std::num::facts;
@@ -200,7 +199,7 @@ namespace Native {
     theorem far_one(last: Option<ℕ>, line: ℕ): far(last, line) <= 1 {
         match last {
             None => le_refl(1),
-            Some(n) => either_case((n = line), λ f => f <= 1, Refl(), λ _ => (by omega: 0 <= 1), λ _ => le_refl(1)),
+            Some(n) => if n = line { by omega } else { le_refl(1) },
         }
     }
 
@@ -246,7 +245,8 @@ namespace Native {
 
     // After a word of line `a`, only the next line is far away.
     theorem far_once(a, b: ℕ, h: a <= b): a + far(Some(a), b) <= b {
-        either_case((a = b), λ f => a + f <= b, Refl(), λ is => (by omega: a + 0 <= b), λ no => (by omega: a + 1 <= b))
+        rw(far);
+        if is: a = b { by omega } else { by omega }
     }
 
     // `f` is 1 if word `i` is far away, and `g` if the one after it is.

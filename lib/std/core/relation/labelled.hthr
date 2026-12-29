@@ -282,7 +282,7 @@ theorem StarT::determined<A, E>(
                                     Determinate::meet<A, E>(R, Same, Agree, det, left_run.left.witness, right_run.left.witness, a, a2, at, at2, same, left_run.left.proof, right_run.left.proof, e, f, x, y, first.left, second.left);
                                 match det.event(at, at2, x, y, e, f, met, first.left, second.left, agree.left) {
                                     ⟨eq, related⟩ =>
-                                        cong_cons(e, f, rest, more, eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
+                                        cong_cons(eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
                                 }
                             },
                         },

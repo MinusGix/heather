@@ -490,7 +490,7 @@ namespace LastText {
         there: texts.get(i) = Some(t),
         past: texts.length() <= i,
     ): Empty {
-        have low: i < texts.length() := nth_some_below(texts, i, t)(there);
+        have low: i < texts.length() := nth_some_below(there);
         by omega
     }
 

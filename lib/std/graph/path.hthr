@@ -99,14 +99,14 @@ namespace Path<V: Compare> {
                     Inr(m) => Inr(from(y, m)),
                 };
                 if back: [x, ..ws].has(a) {
-                    let ⟨xs, ys, all, _, short⟩ := part_at(g, a, b, a, [x, ..ws], ⟨p.left, rest⟩, List::has_iff_mem(_, a).mp(back));
+                    let ⟨xs, ys, all, _, short⟩ := part_at(g, a, b, a, [x, ..ws], ⟨p.left, rest⟩, List::has_iff_mem.mp(back));
                     rw(all) in once;
                     ⟨ys, short, List::nodup_later(xs, [a, ..ys], once), λ y m => within(y, {
                         rw(all);
-                        mem_append_r(y, xs, [a, ..ys], Inr(m))
+                        mem_append_r(Inr(m))
                     })⟩
                 } else {
-                    ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => by ground(back, List::has_iff_mem([x, ..ws], a).mpr(again)), once⟩, within⟩
+                    ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => by ground(back, List::has_iff_mem.mpr(again)), once⟩, within⟩
                 }
             },
         }

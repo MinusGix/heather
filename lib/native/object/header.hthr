@@ -982,7 +982,7 @@ namespace Native::Header {
         names: List<List<u8>>,
         h: check_distinct_names(names) = Ok(Triv),
     ): List::Distinct(names) {
-        List::distinct_bit_reflects(names, bytes_dec_eq).yes(require_ok_true(h))
+        List::distinct_bit_reflects(names, bytes_dec_eq).left(require_ok_true(h))
     }
 
     // Structural soundness invariants guaranteed for each exported function in an emitted header.

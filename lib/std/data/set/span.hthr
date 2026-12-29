@@ -104,7 +104,7 @@ fn SpanSet::disjoint(a, b: SpanSet) → Bool { a.inter(b).is_empty() }
 inst fn Span::dec_set → DecSet<SpanSet, ℕ> { DecSet::mk(SpanSet::has, SpanSet::empty, λ (x: ℕ) => Refl()) }
 
 theorem Span::union_has(a, b: SpanSet, x: ℕ): a.union(b).has(x) = Bool::or(a.has(x), b.has(x)) {
-    set_any_append(a.spans, b.spans, λ (s: Span) => s.has(x))
+    List::any_append(a.spans, b.spans, λ (s: Span) => s.has(x))
 }
 
 inst fn Span::union_law → SetUnion<SpanSet, ℕ>(SpanSet::has, SpanSet::union) { SetUnion::mk(Span::union_has) }
@@ -422,7 +422,7 @@ theorem Span::any_inter(ss, ts: List<Span>, x: ℕ):
         [s, ..r] with (ih) => {
             let u := ts.map(s.meet());
             let v := Span::inter_spans(r, ts);
-            set_any_append(u, v, λ (t: Span) => t.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Span::any(ts, x), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.any_meets(ts, x), ih, s.any_cons(r, x)))
+            List::any_append(u, v, λ (t: Span) => t.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Span::any(ts, x), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.any_meets(ts, x), ih, s.any_cons(r, x)))
         },
     }
 }
@@ -491,7 +491,7 @@ theorem Span::any_cut_all(ss: List<Span>, t: Span, x: ℕ):
         [s, ..r] with (ih) => {
             let u := s.cut(t);
             let v := Span::cut_all(r, t);
-            set_any_append(u, v, λ (a: Span) => a.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Bool::not(t.has(x)), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.cut_has(t, x), ih, s.any_cons(r, x)))
+            List::any_append(u, v, λ (a: Span) => a.has(x)).trans(Span::fold_step(s.has(x), Span::any(r, x), Bool::not(t.has(x)), Span::any(u, x), Span::any(v, x), Span::any([s, ..r], x), s.cut_has(t, x), ih, s.any_cons(r, x)))
         },
     }
 }

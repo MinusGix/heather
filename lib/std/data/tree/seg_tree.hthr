@@ -151,15 +151,6 @@ theorem SegTree::build_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ): S
 }
 
 // The midpoint split strictly reduces both children once there are two leaves.
-theorem SegTree::index_sub_eq(n, k: ℕ): index_sub(n, k) = n - k {
-    match n generalizing (k) {
-        0 => sub_zero_of_le(0, k, le_base(k)),
-        i + 1 with (ih) => match k {
-            0 => Refl(),
-            j + 1 => ih(j),
-        },
-    }
-}
 
 theorem SegTree::left_fuel(n, k, h: ℕ, p: n <= Succ(k), q: h + h <= n): h <= k { by omega }
 
@@ -168,7 +159,7 @@ theorem SegTree::right_fuel(n, k, h: ℕ, p: n <= Succ(k), q: n <= h + h + 1, g:
 theorem SegTree::halves<A>(xs: List<A>, k: ℕ, g: 2 <= xs.len(), p: xs.len() <= Succ(k)):
     (xs.take(xs.len().half()).len() <= k) × (xs.drop(xs.len().half()).len() <= k)
 {
-    (le_cast(xs.len().half(), xs.take(xs.len().half()).len(), k, k, len_take(xs, xs.len().half(), half_le(xs.len())), Refl(), SegTree::left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(xs.len() - xs.len().half(), xs.drop(xs.len().half()).len(), k, k, len_drop(xs, xs.len().half()).trans(SegTree::index_sub_eq(xs.len(), xs.len().half())), Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, SegTree::right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g))))
+    (le_cast(xs.len().half(), xs.take(xs.len().half()).len(), k, k, len_take(xs, xs.len().half(), half_le(xs.len())), Refl(), SegTree::left_fuel(xs.len(), k, xs.len().half(), p, half_add_le(xs.len()))), le_cast(xs.len() - xs.len().half(), xs.drop(xs.len().half()).len(), k, k, len_drop(xs, xs.len().half()), Refl(), sub_le_of_le_add(xs.len(), xs.len().half(), k, SegTree::right_fuel(xs.len(), k, xs.len().half(), p, le_succ_half_add(xs.len()), g))))
 }
 
 theorem SegTree::build_split<A>(

@@ -112,7 +112,7 @@ namespace Native::Spread {
             have up: Succ(q) * p <= count * p := mul_le_mono_r(p, Succ(q), count, less);
             have next_: Succ(q) * p = p + q * p := Refl();
             have inside: q * p + j < m := by omega;
-            nth_map_some(x.items, g, q * p + j, _, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), h(q, less)(j, small, inside).symm))
+            nth_map_some(g, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), h(q, less)(j, small, inside).symm))
         }
     }
 
@@ -222,7 +222,7 @@ namespace Native::Spread {
             have place: q * 4 + j = (2 * q + i) * 2 + l := by omega;
             let c := 2 * q + i;
             have there: c < 2 * count := by omega;
-            nth_map_some(x.items, λ a => a.resize(32), q * 4 + j, _, cong_fn(x.items.get(), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(32, j), r.gives(q, less)), Eq::trans(cong_fn(recipe_gives(lower_halves, λ i => both_at(s.at, register(every_other(a, i), q))).lane(32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ (k: ℕ) => both_at(s.at, k).lane(64, l).resize(32), other_register(a, i, q))))).symm))
+            nth_map_some(λ a => a.resize(32), cong_fn(x.items.get(), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(32, j), r.gives(q, less)), Eq::trans(cong_fn(recipe_gives(lower_halves, λ i => both_at(s.at, register(every_other(a, i), q))).lane(32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ (k: ℕ) => both_at(s.at, k).lane(64, l).resize(32), other_register(a, i, q))))).symm))
         })
     }
 

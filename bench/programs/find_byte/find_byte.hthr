@@ -16,10 +16,10 @@ theorem find_byte_first(
 ): find_byte(xs, n, c, fits).to_nat() <= k {
     apply Loop::repeat_rule(find_byte::loop(xs, n, c, fits), Refl(), λ i => i.to_nat() <= k, λ i => i.to_nat() <= k, done = λ i stop before => before, start = by omega);
     ?keeps := λ i test before => {
-        have less: i < n := Condition::yes(Nat::le_decide, Condition::also_left(_, _, test));
+        have less: i < n := Condition::yes(Nat::le_decide, Condition::also_left(test));
         have other: ¬(xs[i] = c) :=
-            Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(_, _, test));
-        have differs: ¬(i.to_nat() = k) := λ same => other(at_of_nth(xs, i.to_nat(), _, c, by rw(same, holds)));
+            Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(test));
+        have differs: ¬(i.to_nat() = k) := λ same => other(at_of_nth(by rw(same, holds)));
         have next: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
         by omega
     };

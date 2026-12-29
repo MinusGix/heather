@@ -22,7 +22,7 @@ namespace CCTables {
         other: ¬(k = l ∧ q = r),
     ): t.index(l, r, id).lookup(k, q) = t.lookup(k, q) {
         let row := t.sig_row(l).set(r, id);
-        let read := λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(q);
+        let read := λ (o: Option<NatTrie<ℕ>>) => o.unwrap_or(MEmpty).get(q);
         if one: k = l {
             rw(one);
             cong_fn(read, t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_other(r, id, q, λ e => other(⟨one, e⟩)))
@@ -32,7 +32,7 @@ namespace CCTables {
     }
 
     theorem row_moved_other(
-        m: DataNatMap<List<ℕ>>, { loser, winner, i: ℕ },
+        m: NatTrie<List<ℕ>>, { loser, winner, i: ℕ },
         not_l: ¬(i = loser),
         not_w: ¬(i = winner),
     ): CCTables::row(CCTables::move_rows(m, loser, winner), i) = CCTables::row(m, i) {
@@ -148,10 +148,10 @@ namespace Tabled {
         let ⟨at_l, at_r⟩ := h.used(i, x, is_x);
         if lost_l: old(x.fn_id) = loser {
             rw(lost_l) in at_l;
-            Inl(mem_append_l(_, _, _, at_l))
+            Inl(mem_append_l(at_l))
         } else if lost_r: old(x.arg) = loser {
             rw(lost_r) in at_r;
-            Inl(mem_append_l(_, _, _, at_r))
+            Inl(mem_append_l(at_r))
         } else {
             Inr(⟨
                 j,
@@ -173,13 +173,13 @@ namespace Tabled {
             if lost: old(k) = loser {
                 rw(lost) in here;
                 rw(m.gone(in_k, lost), CCTables::moved_winner(t.uses, loser, winner));
-                mem_append_l(_, _, _, here)
+                mem_append_l(here)
             } else {
                 rw(m.other(in_k, lost));
                 if won: old(k) = winner {
                     rw(won) in here;
                     rw(won, CCTables::moved_winner(t.uses, loser, winner));
-                    mem_append_r(_, _, _, here)
+                    mem_append_r(here)
                 } else {
                     rw(CCTables::row_moved_other(t.uses, lost, won));
                     here
@@ -210,7 +210,7 @@ namespace Tabled {
             },
             λ i x is_x => {
                 match h.settled(i, x, is_x) {
-                    Inl(waits) => Inl(mem_append_r(_, _, _, waits)),
+                    Inl(waits) => Inl(mem_append_r(waits)),
                     Inr(Inl(waits)) => Inr(Inl(waits)),
                     Inr(Inr(⟨j, hit, one⟩)) => {
                         let ⟨y, is_y, _, _⟩ := h.known_inside(roots, is_x, hit);
@@ -431,7 +431,7 @@ namespace Moved {
 }
 
 namespace CCTables {
-    theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, CCTables::row(CCTables::add(m, i, id), i)) {
+    theorem row_added(m: NatTrie<List<ℕ>>, i, id: ℕ): Mem(id, CCTables::row(CCTables::add(m, i, id), i)) {
         have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
             cong_fn(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), m.get_set_same(i, [id, ..CCTables::row(m, i)]));
         rw(here);
@@ -439,7 +439,7 @@ namespace CCTables {
     }
 
     theorem row_grows(
-        m: DataNatMap<List<ℕ>>, i, id, k: ℕ, { x: ℕ },
+        m: NatTrie<List<ℕ>>, i, id, k: ℕ, { x: ℕ },
         h: Mem(x, CCTables::row(m, k)),
     ): Mem(x, CCTables::row(CCTables::add(m, i, id), k)) {
         let read := λ (o: Option<List<ℕ>>) => o.unwrap_or([]);
@@ -457,7 +457,7 @@ namespace CCTables {
         }
     }
 
-    theorem watched(m: DataNatMap<List<ℕ>>, l, r, id: ℕ):
+    theorem watched(m: NatTrie<List<ℕ>>, l, r, id: ℕ):
         Mem(id, CCTables::row(CCTables::watch(m, l, r, id), l))
             ∧ Mem(id, CCTables::row(CCTables::watch(m, l, r, id), r))
     {
@@ -470,7 +470,7 @@ namespace CCTables {
     }
 
     theorem watch_grows(
-        m: DataNatMap<List<ℕ>>, l, r, id, k: ℕ, { x: ℕ },
+        m: NatTrie<List<ℕ>>, l, r, id, k: ℕ, { x: ℕ },
         h: Mem(x, CCTables::row(m, k)),
     ): Mem(x, CCTables::row(CCTables::watch(m, l, r, id), k)) {
         if one: l = r { row_grows(m, l, id, k, h) } else { row_grows(CCTables::add(m, l, id), r, id, k, row_grows(m, l, id, k, h)) }
