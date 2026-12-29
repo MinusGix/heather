@@ -1,6 +1,6 @@
 ---
 title: The small kernel does not finish Error::says_broken_pipe in the library test
-status: open
+status: closed
 labels: [kernel,tests,performance]
 area: kernel
 created: 2026-12-29
@@ -24,3 +24,4 @@ The test passes at the same limit. Prefer making the proof finish. If it has to 
 ## Log
 
 - 2026-12-29: On clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222` the same isolated test found `Error::says_broken_pipe` as the only new name among 1,048 unfinished declarations out of 16,467.
+- 2026-12-29: Closed after merging master `4fba1abcadc1e057b18f0a6b6f69c85965563b97`. The library tests passed at the original limit. The proof is now among those listed in `crates/k1-cli/tests/unfinished/std.txt`, so it still relies on the fast kernel in this test.

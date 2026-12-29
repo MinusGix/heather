@@ -28,5 +28,11 @@
     "date": "2026-12-29T09:13:26Z",
     "failed": 2,
     "summary": "Rechecked five tests with scripts/test --isolate on a clean checkout. The products, symbols and sets tests passed. The same failures remain in library the_rest_of_std_in_the_small_kernel (says_broken_pipe) and read_back native_reads_back (err8_ne_ok and err10_ne_ok)."
+  },
+  {
+    "commit": "4fba1abcadc1e057b18f0a6b6f69c85965563b97",
+    "date": "2026-12-29T13:50:52Z",
+    "failed": 3,
+    "summary": "Three failures reproduced with scripts/test --isolate in a clean checkout. In heather-k1-cli native_read, a_block_is_used_up_by_a_change gets a K1 rejection and long_functions_are_read names f::native#proof/right. In heather-k1-modules read_back native_reads_back, err8_ne_ok and err10_ne_ok still read back as u64 (8,741 of 8,743 passed)."
   }
 ]

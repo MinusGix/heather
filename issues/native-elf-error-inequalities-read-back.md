@@ -24,3 +24,4 @@ Both statements round-trip and the test accepts the native library without expan
 ## Log
 
 - 2026-12-29: The same two statements failed on clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222` after the changes to bit vectors. The first isolated run stopped with SIGKILL before reporting a result. Repeating the command with the populated cache and the same limits gave 8,743 of 8,745.
+- 2026-12-29: On clean master `4fba1abcadc1e057b18f0a6b6f69c85965563b97` the same two statements failed out of 8,743. After the cold run was killed, repeating the isolated test with the same limits and a populated cache reproduced the suite result.
