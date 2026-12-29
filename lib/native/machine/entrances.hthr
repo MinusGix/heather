@@ -237,7 +237,7 @@ namespace Native {
             λ i on => match bool_dec(e.changes()) {
                 Inl(yes) => yes,
                 Inr(no) =>
-                    false_elim(some_there(told.wrote, i, on, map_eq(λ (b: Bool) => b || nothing_in(told.wrote), _, _, no).symm.trans(b.fst))),
+                    false_elim(some_there(told.wrote, i, on, cong_fn(λ (b: Bool) => b || nothing_in(told.wrote), no).symm.trans(b.fst))),
             },
             λ l homes on is_ a' in_ => first_only(nth_maybe(homes)(0).near, ways_right(e.ways)(told.back, b.snd, l, homes, on, is_))(a', in_),
         )
@@ -325,14 +325,14 @@ namespace Native {
     theorem entrance_parts(item: Width, la: Linear, by_: Bits(64)):
         past_lines(la, entrance_lines(item, by_)) = after_bytes(after_bytes(la, 14), 5)
     {
-        past_size(la, entrance_lines(item, by_)).trans(map_eq(after_bytes(la), _, _, entrance_sized(item, by_)).trans(after_two(la, 14, 5).symm))
+        past_size(la, entrance_lines(item, by_)).trans(cong_fn(after_bytes(la), entrance_sized(item, by_)).trans(after_two(la, 14, 5).symm))
     }
 
     // Where it is, it jumps to the routine.
     theorem entrance_goes(item: Width, base: Linear, at_, to: ℕ):
         past_lines(after_bytes(base, at_), entrance_lines(item, jump_from(at_, to))) + jump_from(at_, to) = after_bytes(base, to)
     {
-        map_eq(λ (a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(item, _, _).trans(map_eq(λ (a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
+        cong_fn(λ (a: Linear) => a.add(jump_from(at_, to)), entrance_parts(item, _, _).trans(cong_fn(λ (a: Linear) => after_bytes(a, 5), after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
     }
 
     // The code of one of them is where the layout says.
@@ -353,14 +353,14 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), yes, eq_subst_r(λ (e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(e.item, jump_from(at_, to(e.inside())))), same_entrance_is(x, e, yes), two.fst)),
                     Inr(no) =>
-                        eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ (a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
+                        eq_subst_l(λ (b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(cong_fn(λ (b: Bool) => b || has_entrance(e, es), no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ (a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
                 }
             },
         }
     }
 
     theorem some_same_<A>({ a: A }, { o: Option<a = a> }, h: o = Some(Refl())): both_same(o) {
-        map_eq(λ (o: Option<a = a>) => both_same(o), _, _, h)
+        cong_fn(λ (o: Option<a = a>) => both_same(o), h)
     }
 
     theorem same_entrance_self(e: Entrance): same_entrance(e, e) {

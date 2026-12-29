@@ -75,9 +75,9 @@ namespace Native {
 
     theorem clear_loaded(size: Size, y: Bits(size.bits())): ClearFrom(high_loaded(size), Bits::zext(64, y)) {
         match size {
-            b8 => map_eq(λ (x: Bits(8)) => x.resize(64), _, _, word_low8(y)),
-            b16 => map_eq(λ (x: Bits(16)) => x.resize(64), _, _, word_low16(y)),
-            b32 => map_eq(λ (x: Bits(32)) => x.resize(64), _, _, word_low32(y)),
+            b8 => cong_fn(λ (x: Bits(8)) => x.resize(64), word_low8(y)),
+            b16 => cong_fn(λ (x: Bits(16)) => x.resize(64), word_low16(y)),
+            b32 => cong_fn(λ (x: Bits(32)) => x.resize(64), word_low32(y)),
             b64 => word_low64(_),
         }
     }
@@ -187,6 +187,6 @@ namespace Native {
         longer_: narrower(a, w),
         small: narrower(a, h) = false,
     ): low_part(w, x) = low_part(a, x).resize(bits(w)) {
-        Eq::trans(map_eq(low_part(w), _, _, still_clear(a, w, h, x, c, longer_, small)), wider_right(a, w, x, longer_))
+        Eq::trans(cong_fn(low_part(w), still_clear(a, w, h, x, c, longer_, small)), wider_right(a, w, x, longer_))
     }
 }

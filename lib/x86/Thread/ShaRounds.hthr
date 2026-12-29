@@ -161,9 +161,9 @@ namespace Sha256 {
         have made: twice(cdgh, abef, words) = two.abef() :=
             twice_is(cdgh, abef, words).trans(two_parts(32, Sha::sha256, cdgh, abef, words));
         have first: plain(one) = round(s, k0, w0) :=
-            round_is(start, _, k0, w0, q.first).trans(map_eq(λ (s: State) => round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
+            round_is(start, _, k0, w0, q.first).trans(cong_fn(λ (s: State) => round(s, k0, w0), held_is(s, abef, cdgh, h)));
         have second: plain(two) = round(round(s, k0, w0), k1, w1) :=
-            round_is(one, _, k1, w1, q.second).trans(map_eq(λ (s: State) => round(s, k1, w1), _, _, first));
+            round_is(one, _, k1, w1, q.second).trans(cong_fn(λ (s: State) => round(s, k1, w1), first));
         Held(first = eq_subst_r(λ (t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
     }
 

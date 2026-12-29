@@ -91,7 +91,7 @@ namespace Code {
         match lines {
             [] => (),
             [l, ..rest] =>
-                (AsmLine::encoded_right(features, l, map_eq(headOr(false), _, _, h)), encoded(features, rest, map_eq(others, _, _, h))),
+                (AsmLine::encoded_right(features, l, cong_fn(headOr(false), h)), encoded(features, rest, cong_fn(others, h))),
         }
     }
 }

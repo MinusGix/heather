@@ -1,7 +1,6 @@
 // What `heather build` asks the kernel to work out before it writes a file and its proof.
 // Nothing rests on those answers: they are only what the proof is then tried with.
 import std::core;
-import std::core::loop::{ map_eq };
 import std::core::logic;
 import std::core::result::{ Ok, Err };
 import std::num::nat;

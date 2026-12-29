@@ -65,7 +65,7 @@ namespace Native {
         }
     }
 
-    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { map_eq(λ (o: Option<A>) => if_there(o, x), _, _, h) }
+    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { cong_fn(λ (o: Option<A>) => if_there(o, x), h) }
 
     theorem moved_part(
         name: ℕ, a, b: List<Ty>, u, w: Ways, p: Option<a = b>, q: Option<u = w>, c: Native::Code(u, Table::of_list(a)),
@@ -77,7 +77,7 @@ namespace Native {
             Some(p) => match q {
                 None => false_elim(none_is_some(_, h)),
                 Some(q) =>
-                    J(λ (b: List<Ty>) (p: a = b) => (d: Native::Code(w, Table::of_list(b))) → moved(a, b, u, w, Some(p), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d), J(λ (w: Ways) (q: u = w) => (d: Native::Code(w, Table::of_list(a))) → moved(a, a, u, w, Some(Refl()), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, a, w), d), λ d h => map_eq(λ (o: Option<Native::Code(u, Table::of_list(a))>) => Part::mk(Routine::mk(name, a, u), if_there(o, c)), _, _, h), q), p)(d, h),
+                    J(λ (b: List<Ty>) (p: a = b) => (d: Native::Code(w, Table::of_list(b))) → moved(a, b, u, w, Some(p), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d), J(λ (w: Ways) (q: u = w) => (d: Native::Code(w, Table::of_list(a))) → moved(a, a, u, w, Some(Refl()), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, a, w), d), λ d h => cong_fn(λ (o: Option<Native::Code(u, Table::of_list(a))>) => Part::mk(Routine::mk(name, a, u), if_there(o, c)), h), q), p)(d, h),
             },
         }
     }
@@ -118,7 +118,7 @@ namespace Native {
                     Some(_) => 0,
                 }) = Some(Part::mk(f, c))) := λ o => match o {
                     None => λ _ h => ih(h),
-                    Some(d) => λ p h => map_eq(λ (x: Part) => Some(x), _, _, the_code_is(x, f, c, p.trans(h))),
+                    Some(d) => λ p h => cong_fn(λ (x: Part) => Some(x), the_code_is(x, f, c, p.trans(h))),
                 };
                 by_code(_, Refl(), h)
             },
@@ -165,34 +165,28 @@ namespace Native {
         c: Native::Code(e.inside().ways, Table::of_list(e.inside().params)),
         found: program_of(parts)(e.inside()) = Some(c),
     ): callees(parts)(f) = callees(parts)(e.inside()) {
-        have mine: callees(parts)(f) = calls_behind(parts, entrance_of(f)) := map_eq(
+        have mine: callees(parts)(f) = calls_behind(parts, entrance_of(f)) := cong_fn(
             λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => calls_behind(parts, entrance_of(f)),
                 Some(c) => calls_in(c),
             },
-            _,
-            _,
             none,
         );
-        have here: calls_behind(parts, Some(e)) = calls_in(c) := map_eq(
+        have here: calls_behind(parts, Some(e)) = calls_in(c) := cong_fn(
             λ (o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
                 None => [],
                 Some(c) => calls_in(c),
             },
-            _,
-            _,
             found,
         );
-        have there: callees(parts)(e.inside()) = calls_in(c) := map_eq(
+        have there: callees(parts)(e.inside()) = calls_in(c) := cong_fn(
             λ (o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
                 None => calls_behind(parts, entrance_of(e.inside())),
                 Some(c) => calls_in(c),
             },
-            _,
-            _,
             found,
         );
-        chain(mine, chain(map_eq(calls_behind(parts), _, _, is_), chain(here, flip(there))))
+        chain(mine, chain(cong_fn(calls_behind(parts), is_), chain(here, flip(there))))
     }
 
     // The same outcomes, but only of these routines.

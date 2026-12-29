@@ -129,7 +129,7 @@ namespace Follows {
                         code,
                         λ _ => once,
                         λ _ => long,
-                        λ _ => covers(once(v), long(v), map_eq(λ (w: View) => write(w).value, _, _, same), map_eq(λ (w: View) => write(w).view, _, _, same), λ met => {
+                        λ _ => covers(once(v), long(v), cong_fn(λ (w: View) => write(w).value, same), cong_fn(λ (w: View) => write(w).view, same), λ met => {
                             let s := each_append(Act::readGpr(sz, dst)(v).needs, _, met);
                             let t := each_append(Act::readRegMem(src)(v').needs, _, s.snd);
                             each_join(Act::readGpr(sz, dst)(v).needs, write(v').needs, s.fst, eq_subst_r(λ (w: View) => Meets(cx.own, write(w).needs), same, t.snd))

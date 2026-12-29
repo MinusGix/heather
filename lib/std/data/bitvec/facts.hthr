@@ -166,7 +166,7 @@ namespace BitVec {
     }
 
     theorem equal_known(n: ℕ, x, y: BitVec(n), h: x = y): x.to_nat() = y.to_nat() {
-        map_eq(λ (v: BitVec(n)) => v.to_nat(), x, y, h)
+        cong_fn(λ (v: BitVec(n)) => v.to_nat(), h)
     }
 
     theorem differ_known(n: ℕ, x, y: BitVec(n), h: x = y → Empty): x.to_nat() = y.to_nat() → Empty {

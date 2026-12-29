@@ -43,7 +43,7 @@ namespace BvDecide {
     }
 
     theorem no_bits_of_zero(m: ℕ, w: BitVec(m), h: w.to_nat() = 0, i: ℕ): w.bit_at(i) = false {
-        map_eq(λ (v: BitVec(m)) => v.bit_at(i), w, BitVec::zero(n := m), BitVec::to_nat_inj(h.trans(BitVec::to_nat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i))
+        cong_fn(λ (v: BitVec(m)) => v.bit_at(i), BitVec::to_nat_inj(h.trans(BitVec::to_nat_zero(m).symm))).trans(BitVec::bit_at_zero(m, i))
     }
 
     theorem covered_bit(m: ℕ, a, b: BitVec(m), h: covered(a, b), i: ℕ, t: a.bit_at(i)): b.bit_at(i) {
@@ -73,7 +73,7 @@ namespace BvDecide {
     // Doubling a number shifts its digits up by one.
     theorem doubled_digits(p: ℕ): BitVec::odd_bit(p + p) = false ∧ BitVec::high_bits(p + p) = p {
         let e := plus_zero_right(p + p);
-        ⟨map_eq(BitVec::odd_bit, p + p, p + p + 0, (e).symm).trans(BitVec::odd_bit_cons(p, false)), cong_fn(BitVec::high_bits, (e).symm).trans(BitVec::high_bits_cons(p, false))⟩
+        ⟨cong_fn(BitVec::odd_bit, (e).symm).trans(BitVec::odd_bit_cons(p, false)), cong_fn(BitVec::high_bits, (e).symm).trans(BitVec::high_bits_cons(p, false))⟩
     }
 
     fn PowerWord(m, v: ℕ) → BitVec(m) { BitVec::of_nat(2 ^ v) }
@@ -81,7 +81,7 @@ namespace BvDecide {
     theorem power_word_next(m, v: ℕ): PowerWord(Succ(m), Succ(v)) = BCons(m, false, PowerWord(m, v)) {
         let d := doubled_digits(2 ^ v);
         let e := pow_two_succ_add(v);
-        map_eq(λ (x: ℕ) => BitVec::of_nat(x, n := Succ(m)), 2 ^ Succ(v), 2 ^ v + 2 ^ v, e).trans(cong_args(BCons(m), d.left, map_eq(λ (x: ℕ) => BitVec::of_nat(x, n := m), BitVec::high_bits(2 ^ v + 2 ^ v), 2 ^ v, d.right)))
+        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := Succ(m)), e).trans(cong_args(BCons(m), d.left, cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := m), d.right)))
     }
 
     theorem power_word_has(v: ℕ): (m: ℕ) → v < m → PowerWord(m, v).bit_at(v) {
@@ -93,7 +93,7 @@ namespace BvDecide {
             u + 1 with (ih) => λ m => match m {
                 0 => λ h => false_elim(nat_succ_not_le_zero(Succ(u), h)),
                 k + 1 =>
-                    λ h => map_eq(λ (w: BitVec(Succ(k))) => w.bit_at(Succ(u)), PowerWord(Succ(k), Succ(u)), BCons(k, false, PowerWord(k, u)), power_word_next(k, u)).trans(ih(k, nat_lower_le(Succ(u), k, h))),
+                    λ h => cong_fn(λ (w: BitVec(Succ(k))) => w.bit_at(Succ(u)), power_word_next(k, u)).trans(ih(k, nat_lower_le(Succ(u), k, h))),
             },
         }
     }
@@ -118,7 +118,7 @@ namespace BvDecide {
                 },
                 u + 1 => λ i h => {
                     let g :=
-                        map_eq(λ (w: BitVec(Succ(k))) => w.bit_at(i), BCons(k, false, PowerWord(k, u)), PowerWord(Succ(k), Succ(u)), power_word_next(k, u)).trans(h);
+                        cong_fn(λ (w: BitVec(Succ(k))) => w.bit_at(i), power_word_next(k, u).symm).trans(h);
                     power_word_only_step(k, u, i, ih(u), g)
                 },
             },
@@ -160,7 +160,7 @@ namespace BvDecide {
     }
 
     theorem literal_yes(n: ℕ, value: ℕ → Bool, v: ℕ, h: v < n): literal_value(n, value, v) = value(v) {
-        map_eq(λ (b: Bool) => Bool::select(b, value(v), ! value(v - n)), Nat::le_bool(Succ(v), n), true, leb_true(h))
+        cong_fn(λ (b: Bool) => Bool::select(b, value(v), ! value(v - n)), leb_true(h))
     }
 
     theorem not_below_sum(n, v: ℕ): n <= n + v { by omega }
@@ -170,7 +170,7 @@ namespace BvDecide {
     }
 
     theorem literal_no(n: ℕ, value: ℕ → Bool, v: ℕ): literal_value(n, value, n + v) = ! value(v) {
-        map_eq(λ (b: Bool) => Bool::select(b, value(n + v), ! value((n + v) - n)), Nat::le_bool(Succ(n + v), n), false, leb_false(nat_lift_le(n, n + v, not_below_sum(n, v)))).trans(map_eq(λ (x: ℕ) => ! value(x), (n + v) - n, v, sum_minus(n, v)))
+        cong_fn(λ (b: Bool) => Bool::select(b, value(n + v), ! value((n + v) - n)), leb_false(nat_lift_le(n, n + v, not_below_sum(n, v)))).trans(cong_fn(λ (x: ℕ) => ! value(x), sum_minus(n, v)))
     }
 
     theorem not_true(b: Bool): ! b = false → b = true {
@@ -188,26 +188,26 @@ namespace BvDecide {
     fn single(m, v: ℕ) → BitVec(m) { BitVec::of_nat(Nat::pow_sq(2, v)) }
 
     theorem single_power(m, v: ℕ): single(m, v) = PowerWord(m, v) {
-        map_eq(λ (x: ℕ) => BitVec::of_nat(x, n := m), Nat::pow_sq(2, v), 2 ^ v, pow_sq_eq(2, v))
+        cong_fn(λ (x: ℕ) => BitVec::of_nat(x, n := m), pow_sq_eq(2, v))
     }
 
     theorem single_has(m, v: ℕ, h: v < m): single(m, v).bit_at(v) {
-        map_eq(λ (w: BitVec(m)) => w.bit_at(v), single(m, v), PowerWord(m, v), single_power(m, v)).trans(power_word_has(v, m, h))
+        cong_fn(λ (w: BitVec(m)) => w.bit_at(v), single_power(m, v)).trans(power_word_has(v, m, h))
     }
 
     theorem single_only(m, v, i: ℕ, h: single(m, v).bit_at(i)): i = v {
-        power_word_only(m, v, i, map_eq(λ (w: BitVec(m)) => w.bit_at(i), single(m, v), PowerWord(m, v), single_power(m, v)).symm.trans(h))
+        power_word_only(m, v, i, cong_fn(λ (w: BitVec(m)) => w.bit_at(i), single_power(m, v)).symm.trans(h))
     }
 
     theorem single_false(m, v: ℕ, f: ℕ → Bool, h: f(v) = false): Refuted(f, single(m, v)) {
-        λ i t => map_eq(f, i, v, single_only(m, v, i, t)).trans(h)
+        λ i t => cong_fn(f, single_only(m, v, i, t)).trans(h)
     }
 
     // `inside` is the closed check that the variable is one of the problem's.
     fn variable(P: Problem, v: ℕ, inside: Nat::le_bool(Succ(v), P.vars)) → Variable(P) {
         let n := P.vars;
         let h := le_of_leb(inside);
-        Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), literal_yes(n, flat(P, value), v, h).trans(e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), literal_no(n, flat(P, value), v).trans(map_eq(Bool::not, flat(P, value, v), true, e))), yes_false = λ value r => Eq::trans(literal_yes(n, flat(P, value), v, h), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), Eq::trans(literal_no(n, flat(P, value), v), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
+        Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), literal_yes(n, flat(P, value), v, h).trans(e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), literal_no(n, flat(P, value), v).trans(cong_fn(Bool::not, e))), yes_false = λ value r => Eq::trans(literal_yes(n, flat(P, value), v, h), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), Eq::trans(literal_no(n, flat(P, value), v), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
     }
 
     // Suppose every literal of `goal` is false. Then so is every one in `refuted`.

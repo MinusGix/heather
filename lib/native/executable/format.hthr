@@ -9,7 +9,7 @@
 // and from what Linux adds for the stack.
 // docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain the design.
 import std::core;
-import std::core::loop::{ chain, flip, map_eq };
+import std::core::loop::{ chain, flip };
 import std::core::option;
 import std::num;
 import std::num::nat;
@@ -64,7 +64,7 @@ namespace Elf {
         match zeros {
             0 => by omega,
             zeros + 1 =>
-                len_append(bytes, _).trans(map_eq(λ (n: ℕ) => bytes.len() + n, _, _, len_replicate(Succ(zeros), (0: u8)))),
+                len_append(bytes, _).trans(cong_fn(λ (n: ℕ) => bytes.len() + n, len_replicate(Succ(zeros), (0: u8)))),
         }
     }
 
@@ -177,7 +177,7 @@ namespace Elf {
         match ss {
             [] => Refl(),
             [s, .._] with (ih) =>
-                cong_args(λ (a, b: Bool) => a || b, map_eq(λ (n: ℕ) => s.may.is_run() && Nat::le_bool(s.address, entry) && Nat::le_bool(Succ(entry), s.address + n), _, _, with_zeros_length(s.bytes, s.zeros)), ih),
+                cong_args(λ (a, b: Bool) => a || b, cong_fn(λ (n: ℕ) => s.may.is_run() && Nat::le_bool(s.address, entry) && Nat::le_bool(Succ(entry), s.address + n), with_zeros_length(s.bytes, s.zeros)), ih),
         }
     }
 
@@ -303,7 +303,7 @@ namespace Elf {
     {
         have row_eq: program_header_row(entry, Succ(n)) = (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (ELFOSABI_NONE, (ET_EXEC, (EM_X86_64, (EV_CURRENT, (entry, (EHDR_SIZE, (0, (0, (EHDR_SIZE, (PHDR_SIZE, (Succ(n), (0, (0, (0, ()))))))))))))))))))))) :=
             Refl();
-        map_eq(program_header, _, _, row_eq).trans(program_header_ok(entry, n, few))
+        cong_fn(program_header, row_eq).trans(program_header_ok(entry, n, few))
     }
 
     theorem zeros_left(n, m: ℕ): (n + m) - n = m { by omega }
@@ -311,7 +311,7 @@ namespace Elf {
     theorem enough_room(n, m: ℕ): n <= n + m { by omega }
 
     theorem nothing_there(file: List<u8>): List::slice(file, 0, 0) = Some([]) {
-        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
+        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(enough_room(0, file.len()))).trans(cong_fn(λ (xs: List<u8>) => Some(xs), take_zero(file.drop(0))))
     }
 
     // Its bytes are in the file where its row says.
@@ -334,7 +334,7 @@ namespace Elf {
         have fits := leb_true(enough_room(s.bytes.len(), s.zeros));
         have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(s.bytes.len(), s.size()) && Nat::eq_bool(align, page)) = true :=
             by rw(fits, align_ok);
-        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(s.bytes.len(), s.zeros))))))
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), zeros_left(s.bytes.len(), s.zeros))))))
     }
 
     theorem segment_read(
@@ -343,7 +343,7 @@ namespace Elf {
     ): read_segment(front ++ s.bytes ++ rest, end, segment_row(s, s.place_of(front.len()))) = Some(s.segment()) {
         have row_eq: segment_row(s, s.place_of(front.len())) = (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (page, ())))))))) :=
             Refl();
-        map_eq(read_segment(front ++ s.bytes ++ rest, end), _, _, row_eq).trans(segment_read_at(s, end, front, rest, page, same_self(page), placed))
+        cong_fn(read_segment(front ++ s.bytes ++ rest, end), row_eq).trans(segment_read_at(s, end, front, rest, page, same_self(page), placed))
     }
 
     theorem segments_read(ss: List<Stored>):
@@ -373,7 +373,7 @@ namespace Elf {
     theorem segment_rows_count(ss: List<Stored>): (at_: ℕ) → segment_rows(ss)(at_).len() = ss.len() {
         match ss {
             [] => λ _ => Refl(),
-            [s, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(at_ + s.bytes.len())),
+            [s, .._] with (ih) => λ at_ => cong_fn(λ (k: ℕ) => Succ(k), ih(at_ + s.bytes.len())),
         }
     }
 
@@ -392,13 +392,13 @@ namespace Elf {
     }
 
     theorem table_count(ss: List<Stored>): table_of(ss).len() = Succ(ss.len()) {
-        map_eq(λ (k: ℕ) => Succ(k), _, _, segment_rows_count(ss)(_))
+        cong_fn(λ (k: ℕ) => Succ(k), segment_rows_count(ss)(_))
     }
 
     theorem table_size(ss: List<Stored>):
         Bytes::write_rows(segment_widths, table_of(ss)).len() = Succ(ss.len()) * PHDR_SIZE
     {
-        Bytes::rows_len(segment_widths, table_of(ss)).trans(map_eq(λ (k: ℕ) => k * PHDR_SIZE, _, _, table_count(ss)))
+        Bytes::rows_len(segment_widths, table_of(ss)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, table_count(ss)))
     }
 
     theorem table_there(ss: List<Stored>, fits: Bytes::rows_fit(segment_widths, table_of(ss))):
@@ -429,7 +429,7 @@ namespace Elf {
     {
         have def_eq: table_of(ss) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), ..segment_rows(ss)(before_segments(ss.len()))] :=
             Refl();
-        map_eq(after_stack, _, _, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
     }
 
     // What `can_store` tests, one by one.
@@ -457,7 +457,7 @@ namespace Elf {
     {
         have def_eq: written_bytes(w) = Bytes::write_row(header_widths)(program_header_row(w.entry, Succ(w.parts.len()))) ++ (Bytes::write_rows(segment_widths, table_of(w.parts)) ++ segment_bytes(w.parts)) :=
             Refl();
-        map_eq(Bytes::read_row(header_widths), _, _, def_eq).trans(Bytes::row_read(header_widths)(program_header_row(w.entry, Succ(w.parts.len())), _, fits))
+        cong_fn(Bytes::read_row(header_widths), def_eq).trans(Bytes::row_read(header_widths)(program_header_row(w.entry, Succ(w.parts.len())), _, fits))
     }
 
     theorem written_segments(w: Written, placed: all_placed(w.parts)(before_segments(w.parts.len()), 0) = true):
@@ -482,13 +482,13 @@ namespace Elf {
         written: written_file(w) = Some(file),
     ): read_program(file) = Some(w.program()) {
         let made := when_written(_, _, _, written);
-        Eq::trans(map_eq(read_program, _, _, made.snd), written_there(w, can_store_parts(w, made.fst)))
+        Eq::trans(cong_fn(read_program, made.snd), written_there(w, can_store_parts(w, made.fst)))
     }
 
     theorem same_segments(ss: List<Segment>): ss.map(Segment::stored).map(Stored::segment) = ss {
         match ss {
             [] => Refl(),
-            [s, .._] with (ih) => map_eq(λ (ss: List<Segment>) => [s, ..ss], _, _, ih),
+            [s, .._] with (ih) => cong_fn(λ (ss: List<Segment>) => [s, ..ss], ih),
         }
     }
 
@@ -496,7 +496,7 @@ namespace Elf {
         p: Program, file: List<u8>,
         written: program_file(p) = Some(file),
     ): read_program(file) = Some(p) {
-        written_reads(p.written(), file, written).trans(map_eq(λ (ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments)))
+        written_reads(p.written(), file, written).trans(cong_fn(λ (ss: List<Segment>) => Some(Program::mk(p.entry, ss)), same_segments(p.segments)))
     }
 
     // ## Page-separated writing
@@ -606,18 +606,18 @@ namespace Elf {
     {
         match ss {
             [] => λ _ => Refl(),
-            [s, .._] with (ih) => λ at_ => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(s.separated_next(at_))),
+            [s, .._] with (ih) => λ at_ => cong_fn(λ (k: ℕ) => Succ(k), ih(s.separated_next(at_))),
         }
     }
 
     theorem separated_table_count(ss: List<Stored>): separated_table_of(ss).len() = Succ(Succ(ss.len())) {
-        map_eq(λ (k: ℕ) => Succ(Succ(k)), _, _, separated_segment_rows_count(ss)(_))
+        cong_fn(λ (k: ℕ) => Succ(Succ(k)), separated_segment_rows_count(ss)(_))
     }
 
     theorem separated_table_size(ss: List<Stored>):
         Bytes::write_rows(segment_widths, separated_table_of(ss)).len() = Succ(Succ(ss.len())) * PHDR_SIZE
     {
-        Bytes::rows_len(segment_widths, separated_table_of(ss)).trans(map_eq(λ (k: ℕ) => k * PHDR_SIZE, _, _, separated_table_count(ss)))
+        Bytes::rows_len(segment_widths, separated_table_of(ss)).trans(cong_fn(λ (k: ℕ) => k * PHDR_SIZE, separated_table_count(ss)))
     }
 
     theorem separated_header_len(w: Written): separated_header(w).len() = EHDR_SIZE + (2 + w.parts.len()) * PHDR_SIZE {
@@ -654,7 +654,7 @@ namespace Elf {
             eq_subst_r(λ (k: ℕ) => List::slice(header ++ rest, 0, k) = Some(header), hlen, List::slice_middle([], header, rest));
         have sliced: List::slice(header ++ rest, at_, size) = Some(header) :=
             eq_subst_l(λ (k: ℕ) => List::slice(header ++ rest, k, size) = Some(header), at_z, sliced0);
-        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), _, _, sub_self(size))))))
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(May::read)).trans(found(_, _, _, sliced).trans(cong_fn(λ (z: ℕ) => Some(Segment::mk(addr, May::read, with_zeros(header, z))), sub_self(size))))))
     }
 
     theorem header_segment_read(
@@ -664,7 +664,7 @@ namespace Elf {
     ): read_segment(header ++ rest, 0, header_segment_row(count)) = Some(Segment::mk(header_at, May::read, header)) {
         have row_eq: header_segment_row(count) = (PT_LOAD, (may_number(May::read), (0, (header_at, (header_at, (separated_header_size(count), (separated_header_size(count), (page, ())))))))) :=
             Refl();
-        map_eq(read_segment(header ++ rest, 0), _, _, row_eq).trans(header_segment_read_at(header, rest, 0, 0, header_at, separated_header_size(count), page, Refl(), hlen, same_self(page), placed))
+        cong_fn(read_segment(header ++ rest, 0), row_eq).trans(header_segment_read_at(header, rest, 0, 0, header_at, separated_header_size(count), page, Refl(), hlen, same_self(page), placed))
     }
 
     theorem separated_segments_read(ss: List<Stored>):
@@ -734,7 +734,7 @@ namespace Elf {
     {
         have def_eq: separated_table_of(ss) = [(PT_GNU_STACK, (PF_R + PF_W, (0, (0, (0, (0, (0, (0, ())))))))), header_segment_row(ss.len()), ..separated_segment_rows(ss)(separated_header_size(ss.len()))] :=
             Refl();
-        map_eq(after_stack, _, _, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
+        cong_fn(after_stack, def_eq).trans(after_stack_ok(PT_GNU_STACK, _, same_self(PT_GNU_STACK)))
     }
 
     struct CanStoreSeparated(w: Written) {
@@ -766,7 +766,7 @@ namespace Elf {
         let table := Bytes::write_rows(segment_widths, separated_table_of(w.parts));
         let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
         have split: separated_bytes(w) = ehdr ++ (table ++ rest) := append_assoc(ehdr, table, rest);
-        map_eq(Bytes::read_row(header_widths), _, _, split).trans(Bytes::row_read(header_widths)(row, table ++ rest, fits))
+        cong_fn(Bytes::read_row(header_widths), split).trans(Bytes::row_read(header_widths)(row, table ++ rest, fits))
     }
 
     theorem read_segments_cons(
@@ -803,7 +803,7 @@ namespace Elf {
     {
         let rest := separated_segment_bytes(w.parts)(separated_header_size(w.parts.len()));
         have def_eq: separated_bytes(w) = separated_header(w) ++ rest := Refl();
-        map_eq(λ (f: List<u8>) => read_segments(f, [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0), _, _, def_eq).trans(separated_all_segments_at(w, header_at, header_segment_read(separated_header(w), rest, w.parts.len(), separated_header_len(w), header_placed), placed))
+        cong_fn(λ (f: List<u8>) => read_segments(f, [header_segment_row(w.parts.len()), ..separated_segment_rows(w.parts)(separated_header_size(w.parts.len()))])(0), def_eq).trans(separated_all_segments_at(w, header_at, header_segment_read(separated_header(w), rest, w.parts.len(), separated_header_len(w), header_placed), placed))
     }
 
     theorem separated_there(w: Written, ok: CanStoreSeparated(w)):
@@ -823,7 +823,7 @@ namespace Elf {
         written: separated_file(w) = Some(file),
     ): read_program(file) = Some(w.separated_program()) {
         let made := when_written(_, _, _, written);
-        Eq::trans(map_eq(read_program, _, _, made.snd), separated_there(w, can_store_separated_parts(w, made.fst)))
+        Eq::trans(cong_fn(read_program, made.snd), separated_there(w, can_store_separated_parts(w, made.fst)))
     }
 
     theorem separated_program_reads(
@@ -835,6 +835,6 @@ namespace Elf {
     theorem separated_program_segments(p: Program):
         p.written().separated_program() = Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..p.segments])
     {
-        map_eq(λ (ss: List<Segment>) => Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..ss]), _, _, same_segments(p.segments))
+        cong_fn(λ (ss: List<Segment>) => Program::mk(p.entry, [Segment::mk(header_at, May::read, separated_header(p.written())), ..ss]), same_segments(p.segments))
     }
 }

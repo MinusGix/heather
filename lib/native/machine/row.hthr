@@ -140,7 +140,7 @@ namespace Native {
     }
 
     theorem row_shows(at_: ℕ → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) {
-        λ x => map_eq(Ymm::low, _, _, cong_fn(λ vec => vec.get(x), h).trans(get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::of_nat(0)), x)))
+        λ x => cong_fn(Ymm::low, cong_fn(λ vec => vec.get(x), h).trans(get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::of_nat(0)), x)))
     }
 
     theorem next_wide(a, b: ℕ): a <= Succ(a + b) { by omega }

@@ -299,7 +299,7 @@ namespace Linux {
             [b, ..t] with (rest) => {
                 have first: seen(start) = b := same(start, h.fst.fst).trans(h.fst.snd);
                 have more: bytes(seen, start + bv(1, 64), t.length()) = t := rest(start + bv(1, 64), h.snd);
-                map_eq(λ (x: Byte) => [x, ..bytes(seen, start + bv(1, 64), t.length())], _, _, first).trans(map_eq(Cons(b), _, _, more))
+                cong_fn(λ (x: Byte) => [x, ..bytes(seen, start + bv(1, 64), t.length())], first).trans(cong_fn(Cons(b), more))
             },
         }
     }

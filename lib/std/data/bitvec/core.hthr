@@ -311,7 +311,7 @@ namespace BitVec {
     theorem take_low_concat({ n, m: ℕ }, lo: BitVec(n), hi: BitVec(m)): take_low(n, m, lo.concat(hi)) = lo {
         match lo {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => map_eq(BCons(k, b), take_low(k, m, t.concat(hi)), t, ih),
+            BCons(k, b, t) with (ih) => cong_fn(BCons(k, b), ih),
         }
     }
 
@@ -326,7 +326,7 @@ namespace BitVec {
         match n {
             0 => Refl(),
             k + 1 with (ih) =>
-                map_eq(BCons(k + m, x.head_bit()), take_low(k, m, x.tail_bits()).concat(drop_low(k, m, x.tail_bits())), x.tail_bits(), ih(x.tail_bits())).trans(cons_head_tail(x)),
+                cong_fn(BCons(k + m, x.head_bit()), ih(x.tail_bits())).trans(cons_head_tail(x)),
         }
     }
 
@@ -334,12 +334,12 @@ namespace BitVec {
         match x generalizing (y) {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                cong_args(BCons(k), Bool::or_comm(b, y.head_bit()), ih(y.tail_bits()).trans(map_eq(λ (z: BitVec(k)) => z.bor(t), y.tail_bits().rebuild(), y.tail_bits(), rebuild_eq(y.tail_bits())))),
+                cong_args(BCons(k), Bool::or_comm(b, y.head_bit()), ih(y.tail_bits()).trans(cong_fn(λ (z: BitVec(k)) => z.bor(t), rebuild_eq(y.tail_bits())))),
         }
     }
 
     theorem bor_comm({ n: ℕ }, x, y: BitVec(n)): x.bor(y) = y.bor(x) {
-        bor_comm_rebuild(x, y).trans(map_eq(λ (z: BitVec(n)) => z.bor(x), y.rebuild(), y, rebuild_eq(y)))
+        bor_comm_rebuild(x, y).trans(cong_fn(λ (z: BitVec(n)) => z.bor(x), rebuild_eq(y)))
     }
 }
 
@@ -439,7 +439,7 @@ namespace BitVec {
     theorem init_snoc({ n: ℕ }, x: BitVec(n), b: Bool): x.snoc(b).init() = x {
         match x {
             BNil => Refl(),
-            BCons(j, d, t) with (ih) => map_eq(BCons(j, d), t.snoc(b).init(), t, ih),
+            BCons(j, d, t) with (ih) => cong_fn(BCons(j, d), ih),
         }
     }
 }

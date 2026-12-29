@@ -198,7 +198,7 @@ namespace World {
         takes: Takes(left, j, r, left'),
         i: About,
     ): plan.asks(answers, i) = o.ask(j, r).thing(i).asked ++ left'(i) {
-        Eq::trans(owes.so(i), Eq::trans(map_eq(λ (l: List<Linux::Request>) => o.thing(i).asked ++ l, _, _, takes(i)), Eq::trans(append_assoc(o.thing(i).asked, mine(j, i, r), left'(i)).symm, map_eq(λ (l: List<Linux::Request>) => l ++ left'(i), _, _, one_more(o, j, r, i)))))
+        Eq::trans(owes.so(i), Eq::trans(cong_fn(λ (l: List<Linux::Request>) => o.thing(i).asked ++ l, takes(i)), Eq::trans(append_assoc(o.thing(i).asked, mine(j, i, r), left'(i)).symm, cong_fn(λ (l: List<Linux::Request>) => l ++ left'(i), one_more(o, j, r, i)))))
     }
 
     theorem still_early(
@@ -207,7 +207,7 @@ namespace World {
         j: About, r: Linux::Request,
         other: plan.last.same(j) = false,
     ): o.ask(j, r).thing(plan.last).asked = [] {
-        one_more(o, j, r, plan.last).trans(map_eq(λ (l: List<Linux::Request>) => l ++ mine(j, plan.last, r), _, _, owes.early).trans(map_eq(λ (b: Bool) => if b { [r] } else { [] }, _, _, other)))
+        one_more(o, j, r, plan.last).trans(cong_fn(λ (l: List<Linux::Request>) => l ++ mine(j, plan.last, r), owes.early).trans(cong_fn(λ (b: Bool) => if b { [r] } else { [] }, other)))
     }
 
     // It asks for that, and goes on with what is left then.
@@ -279,7 +279,7 @@ namespace World {
         h: Only(j, left, numbers, o.ask(j, r), o'),
     ): Only(j, left, numbers, o, o') {
         let asked := Thing::ask(o.thing(j), r).snd;
-        Only(numbers = h.numbers, mine = h.mine, others = λ i other => h.others(i, other).trans(map_eq(λ (b: Bool) => (if b { asked } else { o.thing(i) }).answers, _, _, other)))
+        Only(numbers = h.numbers, mine = h.mine, others = λ i other => h.others(i, other).trans(cong_fn(λ (b: Bool) => (if b { asked } else { o.thing(i) }).answers, other)))
     }
 
     theorem answers_first(
@@ -299,7 +299,7 @@ namespace World {
         o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>,
         is: o.thing(j).answers = [a, ..left],
     ): o.ask(j, r).numbers = o.numbers.after(r, a) {
-        map_eq(λ (a: Linux::Reply) => o.numbers.after(r, a), _, _, answers_first(o.thing(j), r, a, left, is))
+        cong_fn(λ (a: Linux::Reply) => o.numbers.after(r, a), answers_first(o.thing(j), r, a, left, is))
     }
 
     // The other things have as many answers as before.
@@ -307,7 +307,7 @@ namespace World {
         o: World, j: About, r: Linux::Request, i: About,
         other: i.same(j) = false,
     ): o.ask(j, r).thing(i).answers = o.thing(i).answers {
-        map_eq(λ (b: Bool) => (if b { Thing::ask(o.thing(j), r).snd } else { o.thing(i) }).answers, _, _, other)
+        cong_fn(λ (b: Bool) => (if b { Thing::ask(o.thing(j), r).snd } else { o.thing(i) }).answers, other)
     }
 
     // One answer less is left then.
@@ -315,7 +315,7 @@ namespace World {
         o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>,
         is: o.thing(j).answers = [a, ..left],
     ): o.ask(j, r).thing(j).answers = left {
-        map_eq(λ (b: Bool) => (if b { Thing::ask(o.thing(j), r).snd } else { o.thing(j) }).answers, _, _, About::same_self(j)).trans(takes_one(o.thing(j), r, a, left, is))
+        cong_fn(λ (b: Bool) => (if b { Thing::ask(o.thing(j), r).snd } else { o.thing(j) }).answers, About::same_self(j)).trans(takes_one(o.thing(j), r, a, left, is))
     }
 
     // One call, with the answer `a`.

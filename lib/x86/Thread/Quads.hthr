@@ -59,7 +59,7 @@ namespace Bytewise {
     ): m.word(n, t, la).lane(8 * k, j) = m.word(8 * k, k, la + bv(k * j, 64)) {
         Lanes::same_bytes(k, _, _, λ q h => {
             have within: k * j + q < t := Lanes::in_lane(k, k * j, k * Succ(j), q, t, mul_succ(k, j), h, inside);
-            Lanes::inner(m.word(n, t, la), 8 * k, 8, k, j, q, Refl(), h).trans(word_lane(m, n, t, la, whole, k * j + q, within).trans(Eq::trans(map_eq(m, _, _, Linear::plus_plus(la, k * j, q)), word_lane(m, 8 * k, k, la + bv(k * j, 64), Refl(), q, h).symm)))
+            Lanes::inner(m.word(n, t, la), 8 * k, 8, k, j, q, Refl(), h).trans(word_lane(m, n, t, la, whole, k * j + q, within).trans(Eq::trans(cong_fn(m, Linear::plus_plus(la, k * j, q)), word_lane(m, 8 * k, k, la + bv(k * j, 64), Refl(), q, h).symm)))
         })
     }
 }
@@ -131,7 +131,7 @@ namespace Quad {
     theorem swizzle({ old, left, x: Bits(128) }, control: ℕ, i: ℕ, h: i < 4):
         Made::by (Operands::applied(swizzled(control), 128, 128), (old, (left, (x, ())))).lane(32, i) = Bits::lane(if blt(i % 4, 2) { x } else { x }, 32, ((i / 4) * 4) + Bits::field(bv(control, 8), (2 * i) % 8, 2))
     {
-        map_eq(λ (y: Bits(128)) => y.lane(32, i), _, _, Operands::applied_is(swizzled(control), old, left, x)).trans(Shuffle::groups(32, 4, bv(control, 8), x, x, i, h))
+        cong_fn(λ (y: Bits(128)) => y.lane(32, i), Operands::applied_is(swizzled(control), old, left, x)).trans(Shuffle::groups(32, 4, bv(control, 8), x, x, i, h))
     }
 
     // 0x1B turns the words around.
@@ -159,7 +159,7 @@ namespace Quad {
         have at: (w: Bits(128)) → (i, k: ℕ) → (k < 2) → w.lane(64, i).lane(32, k) = w.lane(32, 2 * i + k) :=
             λ w i k h => Lanes::inner(w, 64, 32, 2, i, k, Refl(), h);
         have move: (u, w: Bits(128)) → (i, j, k: ℕ) → (k < 2) → u.lane(64, i) = w.lane(64, j) → u.lane(32, 2 * i + k) = w.lane(32, 2 * j + k) :=
-            λ u w i j k h e => Eq::trans(at(u, i, k, h), map_eq(λ (v: Bits(64)) => v.lane(32, k), _, _, e).trans(at(w, j, k, h)));
+            λ u w i j k h e => Eq::trans(at(u, i, k, h), cong_fn(λ (v: Bits(64)) => v.lane(32, k), e).trans(at(w, j, k, h)));
         Quad(first = move(x, y, 0, i, 0, le_of_leb(Refl()), low), second = move(x, y, 0, i, 1, le_of_leb(Refl()), low), third = move(x, z, 1, j, 0, le_of_leb(Refl()), high), fourth = move(x, z, 1, j, 1, le_of_leb(Refl()), high))
     }
 
@@ -167,7 +167,7 @@ namespace Quad {
     theorem unpack({ old, x, y: Bits(128) }, half: Half, i: ℕ, h: i < 2):
         Made::by (Operands::applied(unpacked(half), 128, 128), (old, (x, (y, ())))).lane(64, i) = Bits::lane(if beq(i % 2, 0) { x } else { y }, 64, ((half.index() * 2) + i) / 2)
     {
-        map_eq(λ (z: Bits(128)) => z.lane(64, i), _, _, Operands::applied_is(unpacked(half), old, x, y).trans(Lanes::one_block(Shuffle::unpackBlock(half, 64), x, y))).trans(Shuffle::unpacked(half, 64, x, y, i, h))
+        cong_fn(λ (z: Bits(128)) => z.lane(64, i), Operands::applied_is(unpacked(half), old, x, y).trans(Lanes::one_block(Shuffle::unpackBlock(half, 64), x, y))).trans(Shuffle::unpacked(half, 64, x, y, i, h))
     }
 
     theorem lows(

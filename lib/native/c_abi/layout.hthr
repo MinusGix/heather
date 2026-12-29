@@ -536,10 +536,10 @@ namespace Native::CAbi {
         have ss := ctype_size_scalar(b);
         have sp := scalar_size_le_8(b);
         have off8: align_up(8, ctype_align(b.to_ctype())) = 8 :=
-            map_eq(λ (a: ℕ) => align_up(8, a), _, _, sa)
+            cong_fn(λ (a: ℕ) => align_up(8, a), sa)
             .trans(align_up_exact(8, scalar_align(b), by omega, scalar_align_dvd_8(b)));
         have max_eq: max(acc_align, ctype_align(b.to_ctype())) = max(acc_align, scalar_align(b)) :=
-            map_eq(λ (a: ℕ) => max(acc_align, a), _, _, sa);
+            cong_fn(λ (a: ℕ) => max(acc_align, a), sa);
         have sz_eq:
             align_up(
                 align_up(8, ctype_align(b.to_ctype())) + ctype_size(b.to_ctype()),
@@ -715,7 +715,7 @@ namespace Native::CAbi {
                 align_up(8, ctype_align(CType::union_(ms))) + ctype_size(CType::union_(ms)),
                 max(8, ctype_align(CType::union_(ms))),
             ) = 16
-            := cong_args(align_up, map_eq(λ (o: ℕ) => o + ctype_size(CType::union_(ms)), _, _, off8), al8).trans(sz16);
+            := cong_args(align_up, cong_fn(λ (o: ℕ) => o + ctype_size(CType::union_(ms)), off8), al8).trans(sz16);
         have step_u: struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8) = StructLayout::mk([8], 16, 8) :=
             struct_layout_step_singleton(b"value", CType::union_(ms), 8, 8).trans(
                 cong_args(
@@ -727,7 +727,7 @@ namespace Native::CAbi {
         have step_way: struct_layout(tagged_union_fields(ms))
             = StructLayout::mk([0, ..struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).offsets], struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).size, struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).align) := Refl();
         step_way.trans(
-            map_eq(λ (sub: StructLayout) => StructLayout::mk([0, ..sub.offsets], sub.size, sub.align), _, _, step_u),
+            cong_fn(λ (sub: StructLayout) => StructLayout::mk([0, ..sub.offsets], sub.size, sub.align), step_u),
         )
     }
 }

@@ -205,11 +205,11 @@ namespace Native {
     }
 
     theorem put_other(f: ℕ → Bits(64), l, k: ℕ, x: Bits(64), h: l = k → Empty): put(f, l, x)(k) = f(k) {
-        map_eq(λ (b: Bool) => way(b, x, f(k)), _, false, chosen_not(l, k, h))
+        cong_fn(λ (b: Bool) => way(b, x, f(k)), chosen_not(l, k, h))
     }
 
     theorem put_same(f: ℕ → Bits(64), l: ℕ, x: Bits(64)): put(f, l, x)(l) = x {
-        map_eq(λ (b: Bool) => way(b, x, f(l)), _, true, same_self(l))
+        cong_fn(λ (b: Bool) => way(b, x, f(l)), same_self(l))
     }
 
     theorem reg_not_slot(l, j: ℕ, h: l < 15): l = 15 + j → Empty { by omega }
@@ -251,7 +251,7 @@ namespace Native {
         below: l < 15,
         x: Bits(64),
     ): Holds(own, f, s.set(l, x), v with { gpr = v.gpr.set(reg(l), x) }) {
-        Holds::mk(λ k g => map_eq(λ (xs: List<Bits(64)>) => xs.get(k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(Nat::eq_bool(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(Nat::eq_bool(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up)
+        Holds::mk(λ k g => cong_fn(λ (xs: List<Bits(64)>) => xs.get(k), reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(cong_fn(way(Nat::eq_bool(l, k), Some(x)), h.regs(k, g)).trans(way_some(Nat::eq_bool(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up)
     }
 }
 
@@ -267,7 +267,7 @@ namespace Native {
     theorem from_low({ own: Rights }, f: Frame(own), j, i: ℕ):
         slot_at(f, j) + BitVec::of_nat(i) = f.low + BitVec::of_nat(8 * (f.under + j) + i)
     {
-        Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ (n: ℕ) => f.low.add(BitVec::of_nat(n)), _, _, same_far(f.under, j, i)))))
+        Linear::plus_plus(f.sp, 8 * j, i).trans(cong_fn(λ (a: Linear) => a.add(BitVec::of_nat(8 * j + i)), f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(cong_fn(λ (n: ℕ) => f.low.add(BitVec::of_nat(n)), same_far(f.under, j, i)))))
     }
 
     theorem slot_below(
@@ -293,7 +293,7 @@ namespace Native {
         let i := Bits::toNat(a.sub(slot_at(f, j)));
         have a_is: f.low.add(BitVec::of_nat(8 * (f.under + j) + i)) = a :=
             from_low(f, j, i).symm.trans(Linear::reach(slot_at(f, j), a));
-        Eq::trans(map_eq(λ (x: Linear) => Bits::toNat(x.sub(f.low)), _, _, a_is), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
+        Eq::trans(cong_fn(λ (x: Linear) => Bits::toNat(x.sub(f.low)), a_is), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
     }
 
     theorem slot_in_frame(i, j, n, u, o: ℕ, p: o = 8 * (u + j) + i, i8: i < 8, h: j < n): o < 8 * (u + n) { by omega }
@@ -407,7 +407,7 @@ namespace Native {
         };
         have byte: ((a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem.write(8, slot_at(f, j), x)(a) = s.mem.bytes(a)) :=
             λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
-        Holds::mk(λ l g => Eq::trans(h.regs(l, g), map_eq(λ (x: Bits(64)) => Some(x), _, _, put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, p)))), h.sp, λ k g => slot(k, g, Nat::eq_bool(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
+        Holds::mk(λ l g => Eq::trans(h.regs(l, g), cong_fn(λ (x: Bits(64)) => Some(x), put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, p)))), h.sp, λ k g => slot(k, g, Nat::eq_bool(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
     }
 
     // ## The program's memory

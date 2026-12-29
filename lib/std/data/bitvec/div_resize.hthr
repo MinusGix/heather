@@ -5,7 +5,7 @@ namespace BitVec {
     theorem low_bits_repeat_bit(n: ℕ, b: Bool, m: ℕ): truncate(n, m, repeat_bit(b)) = repeat_bit(b, n := n) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(BCons(k, b), truncate(k, m, repeat_bit(b)), repeat_bit(b, n := k), ih),
+            k + 1 with (ih) => cong_fn(BCons(k, b), ih),
         }
     }
 
@@ -19,11 +19,11 @@ namespace BitVec {
     }
 
     theorem resize_zero_of_to_nat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.to_nat() = 0): x.resize(m) = zero {
-        map_eq(λ (v: ℕ) => of_nat(v, n := m), x.to_nat(), 0, h).trans(of_nat_zero(m))
+        cong_fn(λ (v: ℕ) => of_nat(v, n := m), h).trans(of_nat_zero(m))
     }
 
     theorem resize_value(n, m: ℕ, x: BitVec(m), y: BitVec(n), e: x.to_nat() = y.to_nat()): x.resize(n) = y {
-        map_eq(λ (v: ℕ) => of_nat(v, n := n), x.to_nat(), y.to_nat(), e).trans(of_nat_to_nat(y))
+        cong_fn(λ (v: ℕ) => of_nat(v, n := n), e).trans(of_nat_to_nat(y))
     }
 
     theorem resize_urem(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).urem(y.resize(m)).resize(n) = x.urem(y) {
@@ -41,7 +41,7 @@ namespace BitVec {
     }
 
     theorem quotient_zero({ n: ℕ }, x, y: BitVec(n), h: y.to_nat() = 0): x.udiv(y) = all_ones {
-        map_eq(λ (d: BitVec(n)) => x.udiv(d), y, zero, zero_of_to_nat(y, h)).trans(udiv_zero(x))
+        cong_fn(λ (d: BitVec(n)) => x.udiv(d), zero_of_to_nat(y, h)).trans(udiv_zero(x))
     }
 
     theorem resize_udiv(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
@@ -50,7 +50,7 @@ namespace BitVec {
             Inr(h) => {
                 let e := le_antisym(h, nonneg(y.to_nat()));
                 let z := quotient_zero(x.resize(m), y.resize(m), resize_to_nat(n, m, fits, y).trans(e));
-                map_eq(λ (v: BitVec(m)) => v.resize(n), x.resize(m).udiv(y.resize(m)), all_ones, z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
+                cong_fn(λ (v: BitVec(m)) => v.resize(n), z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
             },
         }
     }
@@ -64,7 +64,7 @@ namespace BitVec {
     theorem init_repeat_bit(n: ℕ, b: Bool): repeat_bit(b, n := Succ(n)).init() = repeat_bit(b) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(BCons(k, b), repeat_bit(b, n := Succ(k)).init(), repeat_bit(b), ih),
+            k + 1 with (ih) => cong_fn(BCons(k, b), ih),
         }
     }
 

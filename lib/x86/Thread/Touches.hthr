@@ -171,7 +171,7 @@ namespace Gprs {
         k: among(regs, other.position()) = false,
     ): beq(r.position(), other.position()) = false {
         have either: (b: Bool) → beq(r.position(), other.position()) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(regs), _, _, same_sound(e)).trans(k))),
+            true => λ e => impossible_tf(Eq::trans(h, cong_fn(among(regs), same_sound(e)).trans(k))),
             false => λ _ => Refl(),
         };
         either(beq(r.position(), other.position()), Refl())
@@ -189,7 +189,7 @@ namespace Vecs {
 
     theorem apart(vecs: List<ℕ>, n, k: ℕ, h: among(vecs, n), g: among(vecs, k) = false): beq(n, k) = false {
         have either: (b: Bool) → beq(n, k) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(vecs), _, _, same_sound(e)).trans(g))),
+            true => λ e => impossible_tf(Eq::trans(h, cong_fn(among(vecs), same_sound(e)).trans(g))),
             false => λ _ => Refl(),
         };
         either(beq(n, k), Refl())
@@ -197,14 +197,14 @@ namespace Vecs {
 
     theorem apart_from(vecs: List<ℕ>, n, k: ℕ, h: among(vecs, n), g: among(vecs, k) = false): beq(k, n) = false {
         have either: (b: Bool) → beq(k, n) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(e)), g))),
+            true => λ e => impossible_tf(h.symm.trans(Eq::trans(cong_fn(among(vecs), same_sound(e)), g))),
             false => λ _ => Refl(),
         };
         either(beq(k, n), Refl())
     }
 
     theorem first(n: ℕ, rest: List<ℕ>): among([n, ..rest], n) {
-        map_eq(λ (b: Bool) => if b { true } else { among(rest, n) }, _, _, self_nat(n))
+        cong_fn(λ (b: Bool) => if b { true } else { among(rest, n) }, self_nat(n))
     }
 
     theorem among_left(xs, ys: List<ℕ>, k: ℕ, h: among(xs ++ ys, k) = false): among(xs, k) = false {
@@ -783,8 +783,8 @@ namespace Keeps {
                 Some(x) => λ at => {
                     let new := Ymm::written(e, l, v.vec.get(x), y);
                     have there: Vecs::among(t.vecs, x.number()) :=
-                        map_eq(Vecs::among(t.vecs), _, _, Xmm::number_of(r, x, at)).trans(h);
-                    Held(gpr = λ _ _ => Refl(), flags = λ _ => Refl(), rip = Refl(), mem = λ _ => Refl(), vec = λ k other => Vecs::get_set(v.vec, x, new, k).trans(map_eq(λ (b: Bool) => if b { new } else { v.vec.get(k) }, _, _, Vecs::apart_from(t.vecs, x.number(), k.number(), there, other))), kept = Refl())
+                        cong_fn(Vecs::among(t.vecs), Xmm::number_of(r, x, at)).trans(h);
+                    Held(gpr = λ _ _ => Refl(), flags = λ _ => Refl(), rip = Refl(), mem = λ _ => Refl(), vec = λ k other => Vecs::get_set(v.vec, x, new, k).trans(cong_fn(λ (b: Bool) => if b { new } else { v.vec.get(k) }, Vecs::apart_from(t.vecs, x.number(), k.number(), there, other))), kept = Refl())
                 },
                 None => λ _ => Held::same(t, v),
             };

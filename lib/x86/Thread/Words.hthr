@@ -21,7 +21,7 @@ namespace Bytewise {
     ): m.word(w, n, la).lane(8, j) = m(la + bv(j, 64)) {
         BitVec::ext_bit_at(λ b g => {
             have fits: 8 * j + b < w := eq_subst_r(λ (x: ℕ) => 8 * j + b < x, wide, byte_before(j, n, b, h, g));
-            Bits::lane_bit(m.word(w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(la.span(n), m), j, b, g, fits).trans(map_eq(λ (x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, h))))
+            Bits::lane_bit(m.word(w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(la.span(n), m), j, b, g, fits).trans(cong_fn(λ (x: Byte) => x.bit(b), Linear::span_get(m, bv(0, 8), la, n, j, h))))
         })
     }
 
@@ -34,7 +34,7 @@ namespace Bytewise {
         let d := Bits::toNat(a - la);
         have by_place: (b: Bool) → blt(d, n) = b → (if b { m.word(w, n, la).lane(8, d) } else { m(a) }) = m(a) := λ b => match b {
             true =>
-                λ e => word_lane(m, w, n, la, wide, d, le_of_leb(e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
+                λ e => word_lane(m, w, n, la, wide, d, le_of_leb(e)).trans(cong_fn(m, Linear::reach(la, a))),
             false => λ _ => Refl(),
         };
         by_place(blt(d, n), Refl())

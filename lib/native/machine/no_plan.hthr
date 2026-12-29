@@ -117,7 +117,7 @@ namespace Native {
     theorem places_count(n: ℕ): (p: ℕ) → places_from(n)(p).len() = n {
         match n {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ p => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(Succ(p))),
+            _ + 1 with (ih) => λ p => cong_fn(λ (k: ℕ) => Succ(k), ih(Succ(p))),
         }
     }
 
@@ -137,7 +137,7 @@ namespace Native {
     theorem before(p, q: ℕ, h: p < q): p = q → Empty { λ e => no_less(q, eq_subst_r(λ (k: ℕ) => k < q, e, h)) }
 
     theorem untouched_by(p, q: ℕ, no: p = q → Empty, pos: p = 0 → Empty): untouched(p, q) {
-        both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), Bool::or_true_iff.mpr(Inr(map_eq(Bool::not, _, _, chosen_not(p, 0, pos)))))
+        both_hold(_, _, cong_fn(Bool::not, chosen_not(p, q, no)), Bool::or_true_iff.mpr(Inr(cong_fn(Bool::not, chosen_not(p, 0, pos)))))
     }
 
     theorem untouched_later(p: ℕ, pos: p = 0 → Empty, k: ℕ): (q: ℕ) → p < q → all_untouched(p, places_from(k)(q)) {
@@ -190,7 +190,7 @@ namespace Native {
         match k {
             0 => λ _ => Refl(),
             k + 1 with (ih) =>
-                λ i => both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(0, 15 + i, not_zero(i))), eq_subst_l(λ (p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), ih(Succ(i)))),
+                λ i => both_hold(_, _, cong_fn(Bool::not, chosen_not(0, 15 + i, not_zero(i))), eq_subst_l(λ (p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), ih(Succ(i)))),
         }
     }
 
@@ -210,7 +210,7 @@ namespace Native {
     }
 
     theorem apart_from_zero(p: ℕ, h: Nat::eq_bool(p, 0) = false): p = 0 → Empty {
-        λ e => impossible_tf(map_eq(λ (p: ℕ) => Nat::eq_bool(p, 0), _, _, e).symm.trans(h))
+        λ e => impossible_tf(cong_fn(λ (p: ℕ) => Nat::eq_bool(p, 0), e).symm.trans(h))
     }
 
     theorem args_apart(
@@ -272,7 +272,7 @@ namespace Native {
 
     // There is a place for each result.
     theorem enough_results(words: ℕ, ways: Ways): most_words(ways) <= system_v(words, ways).results.len() {
-        eq_subst_l(λ (l: ℕ) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(map_eq(λ (l: ℕ) => result_regs(ways).len() + l, _, _, places_count(results_over(ways))(15))), six_less(_, _))
+        eq_subst_l(λ (l: ℕ) => most_words(ways) <= l, all_places(result_regs(ways), places_from(results_over(ways))(15)).trans(cong_fn(λ (l: ℕ) => result_regs(ways).len() + l, places_count(results_over(ways))(15))), six_less(_, _))
     }
 
     theorem enough_with_way(b: Bool, m: ℕ, ps: List<ℕ>, h: m <= ps.len()):
@@ -588,7 +588,7 @@ namespace Native {
             λ (v: Convention) => picked(v).ok → Nat::le_bool(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31) → and_then(done(v).ok, and_then(of_regs(v), Nat::le_bool(Succ(8 * all_slots(done(v).slots, v)), 2 ^ 31)));
         have plain: Right(plain_convention(f)) :=
             λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
-        have is_: usual_convention(f) = plain_convention(f) := map_eq(
+        have is_: usual_convention(f) = plain_convention(f) := cong_fn(
             λ (o: Option<Given>) => match o {
                 Some(c) => c.convention(),
                 None => match entrance_of(f) {
@@ -596,16 +596,12 @@ namespace Native {
                     None => plain_convention(f),
                 },
             },
-            _,
-            _,
             ours,
-        ).trans(map_eq(
+        ).trans(cong_fn(
             λ (o: Option<Entrance>) => match o {
                 Some(e) => plain_convention(e.inside()),
                 None => plain_convention(f),
             },
-            _,
-            _,
             no_entrance,
         ));
         eq_subst_l(Right, is_, plain)(chosen, small)

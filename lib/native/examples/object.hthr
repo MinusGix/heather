@@ -187,13 +187,11 @@ namespace Elf {
         λ claim => {
             have first: crossed_rights.code(page) = Some(BitVec::of_nat(0x31)) :=
                 claim(crossed_rights, λ _ => page, crossed_linked).there.fst;
-            have number: 0x48 = 0x31 := map_eq(
+            have number: 0x48 = 0x31 := cong_fn(
                 λ (b: Option<u8>) => match b {
                     None => 0,
                     Some(b) => b.to_nat(),
                 },
-                _,
-                _,
                 first,
             );
             by omega

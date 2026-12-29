@@ -65,14 +65,14 @@ namespace Code {
             [] => (),
             [l, ..rest] => {
                 have here: (v: Vendor, cpu: CpuModel, apx: Bool) → AsmLine::read(v, cpu, apx, l) = Some(l.instr) := λ v cpu apx => match v {
-                    intel => map_eq(headOr(None), _, _, intel(cpu, apx)),
-                    amd => map_eq(headOr(None), _, _, amd(cpu, apx)),
+                    intel => cong_fn(headOr(None), intel(cpu, apx)),
+                    amd => cong_fn(headOr(None), amd(cpu, apx)),
                 };
                 have decodes: Decodes(l.bytes, l.instr) := λ cpu apx => match cpu {
                     CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx) =>
                         here(v, CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx), apx),
                 };
-                (AsmLine::Right::mk(le_of_leb(map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), λ cpu apx => map_eq(others, _, _, intel(cpu, apx)), λ cpu apx => map_eq(others, _, _, amd(cpu, apx))))
+                (AsmLine::Right::mk(le_of_leb(cong_fn(headOr(false), some)), decodes), decoded(rest, cong_fn(others, some), λ cpu apx => cong_fn(others, intel(cpu, apx)), λ cpu apx => cong_fn(others, amd(cpu, apx))))
             },
         }
     }

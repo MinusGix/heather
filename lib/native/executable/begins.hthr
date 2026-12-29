@@ -94,7 +94,7 @@ namespace Elf {
     // ## Parts of a segment
 
     theorem part_self(xs: List<u8>): Native::PartOf(xs, xs, 0) {
-        Native::PartOf::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
+        Native::PartOf::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => cong_fn(Native::word_at(xs), Native::zero_first(i)))
     }
 
     theorem fits_after(a, n, m, t: ℕ, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
@@ -104,7 +104,7 @@ namespace Elf {
         front, all, xs: List<u8>,
         h: Native::PartOf(xs, all, 0),
     ): Native::PartOf(xs, front ++ all, front.len()) {
-        Native::PartOf::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small))))
+        Native::PartOf::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(cong_fn(Native::word_at(all), Native::zero_first(i)).trans(h.same_(i, small))))
     }
 
     theorem place_below(k, n, m, i: ℕ, h: k + n <= m, small: i < n): k + i < m { by omega }
@@ -120,7 +120,7 @@ namespace Elf {
     ): m(Native::constant_at(Native::after_bytes(s.start(), k), i)) = Native::word_at(xs, i) {
         have at_: Native::constant_at(Native::after_bytes(s.start(), k), i) = s.start().add(BitVec::of_nat(k + i)) :=
             Linear::plus_plus(s.start(), k, i);
-        map_eq(m, _, _, at_).trans(map_eq(λ (o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
+        cong_fn(m, at_).trans(cong_fn(λ (o: Option<u8>) => native::op::Native::or_zero(o), h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
     theorem part_range(s: Segment, xs: List<u8>, k: ℕ, part: Native::PartOf(xs, s.content, k)):
@@ -161,7 +161,7 @@ namespace Elf {
             eq_subst_l(λ (p: Program) => Mem(t, p.segments), is_, Inr(Inr(Inl(Refl()))));
         have in_data: Mem(d, s.program.segments) :=
             eq_subst_l(λ (p: Program) => Mem(d, p.segments), is_, Inr(Inl(Refl())));
-        (s.at_.trans(map_eq(λ (p: Program) => BitVec::of_nat(p.entry), _, _, is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
+        (s.at_.trans(cong_fn(λ (p: Program) => BitVec::of_nat(p.entry), is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
     }
 
     theorem word_room(a, n: ℕ, h: a + n < 2 ^ 47): n < 2 ^ 64 {
@@ -194,7 +194,7 @@ namespace Elf {
         have tables_in: Range::mk(Native::after_bytes(t.start(), first.len()), tables.len()).Inside(t.range()) :=
             part_range(t, tables, first.len(), tables_part);
         have range: d.range() = Range::mk(home, kept_size + buffers.len()) :=
-            map_eq(Range::mk(home), _, _, Native::len_append(List::replicate(kept_size, 0), buffers));
+            cong_fn(Range::mk(home), Native::len_append(List::replicate(kept_size, 0), buffers));
         Ready::mk(
             StackSpec::mk(sound, offers, low, top, stack, small),
             ConstTables::mk(few_tables, λ i small => part_there(own, x.mem, t, b.text, tables, first.len(), tables_part, i, small), λ a in_ => b.text.reads(a, tables_in(a, in_)), λ a in_ can => b.text.fixed(not_writable, a, tables_in(a, in_), can), λ a here there => b.text_out(a, here, tables_in(a, there))),
@@ -255,7 +255,7 @@ namespace Elf {
         let p := call_of(code, start, g, vs);
         let w := file_parts(can_call(start, o, g, vs), separated_program_file(p), file, written);
         let can := when_written(can_start_separated(p), separated_program_bytes(p), file, w.snd);
-        Written::mk(can_be_called(start, o, g, vs, w.fst), eq_subst_l(λ (k: ℕ) => k < 2 ^ 64, data_size(g, vs), first_low(p.entry, _, _, can.fst)), first_before_second(p.entry, _, _, can.fst), second_address_low(p.entry, _, _, can.fst), separated_program_reads(p, file, w.snd).trans(map_eq(Some, _, _, separated_program_segments(p))))
+        Written::mk(can_be_called(start, o, g, vs, w.fst), eq_subst_l(λ (k: ℕ) => k < 2 ^ 64, data_size(g, vs), first_low(p.entry, _, _, can.fst)), first_before_second(p.entry, _, _, can.fst), second_address_low(p.entry, _, _, can.fst), separated_program_reads(p, file, w.snd).trans(cong_fn(Some, separated_program_segments(p))))
     }
 
     // Where the code of the file is, and the start code + alignment pad before it.

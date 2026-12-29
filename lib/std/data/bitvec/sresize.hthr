@@ -37,8 +37,8 @@ namespace BitVec {
                 let x := BCons(k, b, t);
                 have half: 2 ^ Succ(k) = 2 ^ k + 2 ^ k := pow_two_succ_add(k);
                 match lt_or_ge(x.to_nat(), 2 ^ k) {
-                    Inl(h) => Inl(⟨map_eq(Nat::of_bit, _, _, sign_bit_small(k, x, h)), by omega⟩),
-                    Inr(h) => Inr(⟨map_eq(Nat::of_bit, _, _, sign_bit_large(k, x, h)), by omega⟩),
+                    Inl(h) => Inl(⟨cong_fn(Nat::of_bit, sign_bit_small(k, x, h)), by omega⟩),
+                    Inr(h) => Inr(⟨cong_fn(Nat::of_bit, sign_bit_large(k, x, h)), by omega⟩),
                 }
             },
         }
@@ -183,13 +183,13 @@ namespace BitVec {
     theorem magnitude_before_sresize({ n: ℕ }, x: BitVec(n), m: ℕ, le: n <= m):
         x.sign_bit().select(x.sresize(m).neg(), x.sresize(m)) = x.magnitude().resize(m)
     {
-        map_eq(λ (s: Bool) => s.select(x.sresize(m).neg(), x.sresize(m)), _, _, sign_bit_sresize(x, m, le).symm).trans(magnitude_sresize(x, m, le))
+        cong_fn(λ (s: Bool) => s.select(x.sresize(m).neg(), x.sresize(m)), sign_bit_sresize(x, m, le).symm).trans(magnitude_sresize(x, m, le))
     }
 
     theorem repeat_bit_tabulate(w: ℕ, s: Bool): repeat_bit(s, n := w) = tabulate(w, λ i => s) {
         match w {
             0 => Refl(),
-            w + 1 with (ih) => map_eq(BCons(w, s), _, _, ih),
+            w + 1 with (ih) => cong_fn(BCons(w, s), ih),
         }
     }
 

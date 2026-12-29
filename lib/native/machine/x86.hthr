@@ -137,7 +137,7 @@ namespace Native {
         let two := first_line(own, la, _, _, there);
         let b := both_true(_, _, ok);
         let up := raised(sign, wide, s);
-        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(e))), can)))
+        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), cong_fn(Act::low(long(wide)), put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), cong_fn(Act::low(long(wide)), put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(e))), can)))
     }
 
     theorem pair_runs(
@@ -396,9 +396,9 @@ namespace Native {
     ): GoesPast(f, Stopped, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
         let by_ := from_to(at_.here + k, 7, i);
         have begins: v.rip = after_bytes(K.home, at_.here + k) :=
-            here.trans(map_eq(λ (a: Linear) => after_bytes(a, k), _, _, program.here).trans(after_two(K.home, at_.here, k)));
+            here.trans(cong_fn(λ (a: Linear) => after_bytes(a, k), program.here).trans(after_two(K.home, at_.here, k)));
         have goes: after_bytes(v.rip, 7).add(by_) = constant_at(K.home, i) :=
-            map_eq(λ (a: Linear) => after_bytes(a, 7).add(by_), _, _, begins).trans(jump_there(K.home, at_.here + k, 7, i));
+            cong_fn(λ (a: Linear) => after_bytes(a, 7).add(by_), begins).trans(jump_there(K.home, at_.here + k, 7, i));
         Arrives::runs(s, v, gets_some(frame_shown(f), s.set(d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, s.set(d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does(frame_shown(f).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(s.set(d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 

@@ -403,7 +403,7 @@ namespace Buffered {
                     rw(-cut) in flushed;
                     rw(write);
                     if waiting.len() + s.len() <= page {
-                        ⟨⟨sent, chain(map_eq(λ t => t ++ s, _, _, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
+                        ⟨⟨sent, chain(cong_fn(λ t => t ++ s, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
                     } else {
                         rw(flush, send);
                         match W.write(inner, waiting) {
@@ -877,7 +877,7 @@ theorem all_whole(files: List<Reading>, texts: List<Text>, readable: texts_of(fi
                     have same: texts = [file.text, ..others] := by ground(texts_of, readable, one, more);
                     let ⟨whole, shown, said⟩ := all_whole(rest, others, more);
                     rw(same);
-                    ⟨by ground(one, whole, List::all, Reading::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, List::map)⟩
+                    ⟨by ground(one, whole, List::all, Reading::is_whole, Option::is_none), cong_fn(λ t => file.text ++ t, shown), by ground(one, said, complaint, List::flat_map, List::flatten, List::map)⟩
                 },
             },
         },

@@ -33,7 +33,7 @@ namespace Linux {
                     eq_subst_r(λ (a: Linear) => m(a) = m'(a), Linear::plus_zero(start), same(0, by omega));
                 have more: bytes(m, start + bv(1, 64), size) = bytes(m', start + bv(1, 64), size) :=
                     rest(start + bv(1, 64), λ k small => eq_subst_l(λ (a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), by omega)));
-                map_eq(λ (b: Byte) => [b, ..bytes(m, start + bv(1, 64), size)], _, _, first).trans(map_eq(Cons(m'(start)), _, _, more))
+                cong_fn(λ (b: Byte) => [b, ..bytes(m, start + bv(1, 64), size)], first).trans(cong_fn(Cons(m'(start)), more))
             },
         }
     }
@@ -74,7 +74,7 @@ namespace Linux {
                 } else {
                     have more: name(m, start + bv(1, 64), most) = name(m', start + bv(1, 64), most) :=
                         rest(start + bv(1, 64), λ k small => eq_subst_l(λ (a: Linear) => m(a) = m'(a), Linear::plus_plus(start, 1, k), same(Succ(k), few_has(Succ(most), _, _, up_below(_, _, few_within(most, _, k, small).left), up_below(_, _, few_within(most, _, k, small).right)))));
-                    map_eq(Cons(m'(start)), _, _, more)
+                    cong_fn(Cons(m'(start)), more)
                 }
             },
         }
@@ -158,8 +158,8 @@ namespace Linux {
         match size generalizing (start, k, small) {
             0 => false_elim(by omega),
             size + 1 with (rest) => match k {
-                0 => map_eq(mem, _, _, Linear::plus_zero(start)),
-                k + 1 => rest(start + bv(1, 64), k, by omega).trans(map_eq(mem, _, _, Linear::plus_plus(start, 1, k))),
+                0 => cong_fn(mem, Linear::plus_zero(start)),
+                k + 1 => rest(start + bv(1, 64), k, by omega).trans(cong_fn(mem, Linear::plus_plus(start, 1, k))),
             },
         }
     }
@@ -174,7 +174,7 @@ namespace Linux {
             true => {
                 have here: bytes(seen, start, size).getD(Bits::toNat(la - start), bv(0, 8)) = seen(start + bv(Bits::toNat(la - start), 64)) :=
                     bytes_at(seen, start, size, _, le_of_leb(at), _);
-                here.trans(map_eq(seen, _, _, Linear::reach(start, la)).trans(inside(la, at)))
+                here.trans(cong_fn(seen, Linear::reach(start, la)).trans(inside(la, at)))
             },
             false => outside(la, at),
         };
@@ -199,7 +199,7 @@ namespace Linux {
         h: find(number, services) = Some(call),
     ): P(call) {
         match services {
-            [] => impossible_ft(map_eq(λ (o: Option<Service>) => o.isSome(), _, _, h)),
+            [] => impossible_ft(cong_fn(λ (o: Option<Service>) => o.isSome(), h)),
             [s, ..rest] with (later) => {
                 let ⟨first, more⟩ := Bool::and_true_split(all);
                 have h: (if beq(number, bv(s.number, 64)) { Some(s) } else { find(number, rest) }) = Some(call) := h;
@@ -273,7 +273,7 @@ namespace Linux {
         same: (r: Gpr) → SysCall::spoils(r) = false → beq(r, Gpr::rax) = false → h.get(r) = g.get(r),
     ): h = g with { rax = h.rax, rcx = h.rcx, r11 = h.r11 } {
         have one: (r: Gpr) → (SysCall::spoils(r) = false) → (beq(r, Gpr::rax) = false) → (Fills::word(h, r) = Fills::word(g, r)) :=
-            λ r kept other => map_eq(λ (x: Option<Bits(64)>) => x.getD(bv(0, 64)), _, _, same(r, kept, other));
+            λ r kept other => cong_fn(λ (x: Option<Bits(64)>) => x.getD(bv(0, 64)), same(r, kept, other));
         have rdx: h.rdx = g.rdx := one(Gpr::rdx, Refl(), Refl());
         have rbx: h.rbx = g.rbx := one(Gpr::rbx, Refl(), Refl());
         have rsp: h.rsp = g.rsp := one(Gpr::rsp, Refl(), Refl());
@@ -350,7 +350,7 @@ namespace Linux {
         have number: asked.gpr.get(Gpr::rax) = v.gpr.rax := sees.gpr(Gpr::rax, _, Refl(), Refl());
         have word: answer.gpr.get(Gpr::rax) = w.gpr.rax := shows.gpr(Gpr::rax, _, Refl(), Refl());
         have found: service(asked.gpr.get(Gpr::rax)) = Some(known.call) :=
-            map_eq(service, _, _, number).trans(known.listed);
+            cong_fn(service, number).trans(known.listed);
         have bytes: known.call.fills.given(asked.gpr.get(), w.gpr.rax, answer.mem) = known.call.fills.given(Fills::word(v.gpr), w.gpr.rax, w.mem) :=
             same_given(known.call.fills, named(_, _, known.listed), sees, _, answer.mem, w.mem, λ la at => shows.mem(la, has(la, at)));
         have filled: Linux::filled(service(asked.gpr.get(Gpr::rax)), asked.gpr.get(), answer.gpr.get(Gpr::rax), answer.mem) = known.call.fills.given(Fills::word(v.gpr), w.gpr.rax, w.mem) := {

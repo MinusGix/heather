@@ -436,7 +436,7 @@ namespace Sha2 {
         n: ℕ, lo: BitVec(8), hi: BitVec(n), w: BitVec(8 + n),
         h: lo.concat(hi) = w,
     ): lo.to_nat() + doubled(hi.to_nat(), 8) = w.to_nat() {
-        BitVec::to_nat_concat_byte(n, lo, hi).symm.trans(map_eq(λ (x: BitVec(8 + n)) => x.to_nat(), lo.concat(hi), w, h))
+        BitVec::to_nat_concat_byte(n, lo, hi).symm.trans(cong_fn(λ (x: BitVec(8 + n)) => x.to_nat(), h))
     }
 
     theorem join_value(
@@ -449,7 +449,7 @@ namespace Sha2 {
 
     theorem be_value_spelling(k: ℕ, w: BitVec(BitVec::byte_width(k))): be_value(spelling(k, w)) = w.to_nat() {
         match k {
-            0 => map_eq(λ (x: BitVec(0)) => x.to_nat(), BNil, w, BitVec::rebuild_eq(w)),
+            0 => cong_fn(λ (x: BitVec(0)) => x.to_nat(), BitVec::rebuild_eq(w)),
             j + 1 with (ih) => {
                 let n := BitVec::byte_width(j);
                 let lo := BitVec::take_low(8, n, w);
@@ -510,14 +510,14 @@ namespace Sha2 {
     theorem word_of_bytes(k: ℕ, v: [BitVec(8); k]): parse_piece(k, v.value) = BitVec::of_bytes_be(v) {
         let w := BitVec::of_bytes_be(v);
         let h := BitVec::bytes_be_of_bytes_be(k, v);
-        map_eq(λ (xs: [BitVec(8); k]) => parse_piece(k, xs.value), v, BitVec::bytes_be(k, w), h).trans(word_of_spelled(k, w))
+        cong_fn(λ (xs: [BitVec(8); k]) => parse_piece(k, xs.value), h.symm).trans(word_of_spelled(k, w))
     }
 
     theorem spelling_update(k: ℕ, w: BitVec(BitVec::byte_width(k)), r: ℕ, b: BitVec(8)):
         spelling(k, BitVec::with_byte_be(k, w, r, b)) = BitVec::bytes_be(k, w).put(r, b).value
     {
         let v := BitVec::bytes_be(k, w).put(r, b);
-        map_eq(λ (x: [BitVec(8); k]) => x.value, BitVec::bytes_be(k, BitVec::of_bytes_be(v)), v, BitVec::bytes_be_of_bytes_be(k, v))
+        cong_fn(λ (x: [BitVec(8); k]) => x.value, BitVec::bytes_be_of_bytes_be(k, v))
     }
 }
 
@@ -748,13 +748,13 @@ namespace Sha2Feed {
     theorem finish_append(
         digest: List<BitVec(8)> → List<BitVec(8)>, f: Sha2Feed, xs, ys: List<BitVec(8)>,
     ): finish(digest, f.bytes(xs).bytes(ys)) = digest(f.message() ++ xs ++ ys) {
-        map_eq(digest, f.bytes(xs).bytes(ys).message(), f.message() ++ xs ++ ys, message_append(f, xs, ys))
+        cong_fn(digest, message_append(f, xs, ys))
     }
 
     theorem digest_bytes(
         digest: List<BitVec(8)> → List<BitVec(8)>, xs: List<BitVec(8)>,
     ): finish(digest, empty().bytes(xs)) = digest(xs) {
-        map_eq(digest, empty().bytes(xs).message(), xs, message_empty(xs))
+        cong_fn(digest, message_empty(xs))
     }
 
     theorem bytes_flatten(chunks: List<List<BitVec(8)>>, f: Sha2Feed):
@@ -773,6 +773,6 @@ namespace Sha2Feed {
     theorem digest_chunks(
         digest: List<BitVec(8)> → List<BitVec(8)>, chunks: List<List<BitVec(8)>>,
     ): finish(digest, chunks.foldl(bytes, empty())) = digest(chunks.flatten()) {
-        map_eq(digest, chunks.foldl(bytes, empty()).message(), chunks.flatten(), message_chunks(chunks))
+        cong_fn(digest, message_chunks(chunks))
     }
 }

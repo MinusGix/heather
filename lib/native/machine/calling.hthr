@@ -79,7 +79,7 @@ namespace Native {
             [p, ..rest] with (ih) => λ n k h => match n {
                 0 => (),
                 n + 1 =>
-                    (h(0, first_below(n)).trans(map_eq(w.at, _, _, no_step(k))), ih(n, Succ(k), λ i small => h(Succ(i), next_below(i, n, small)).trans(map_eq(w.at, _, _, step_over(k, i))))),
+                    (h(0, first_below(n)).trans(cong_fn(w.at, no_step(k))), ih(n, Succ(k), λ i small => h(Succ(i), next_below(i, n, small)).trans(cong_fn(w.at, step_over(k, i))))),
             },
         }
     }
@@ -97,9 +97,9 @@ namespace Native {
             [p, ..ps] with (ih) => λ n k le h i small => match n {
                 0 => false_elim(below_zero(i, small)),
                 n + 1 => match i {
-                    0 => Eq::trans(h.fst, map_eq(w.at, _, _, no_step(k))),
+                    0 => Eq::trans(h.fst, cong_fn(w.at, no_step(k))),
                     i + 1 =>
-                        Eq::trans(ih(n, Succ(k), less_both(n, ps.len(), le), h.snd, i, below_pred(i, n, small)), map_eq(w.at, _, _, step_over(k, i))),
+                        Eq::trans(ih(n, Succ(k), less_both(n, ps.len(), le), h.snd, i, below_pred(i, n, small)), cong_fn(w.at, step_over(k, i))),
                 },
             },
         }
@@ -136,7 +136,7 @@ namespace Native {
     theorem words_are_back(
         c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory,
     ): WordsBack(c, s, ys, m, words_back(c, s, ys, m)) {
-        WordsBack::mk(λ k small => map_eq(λ (b: Bool) => way(b, s.at(k), ys(k - c.d)), _, _, leb_true(small)), λ i _ => map_eq(λ (b: Bool) => way(b, s.at(c.d + i), ys((c.d + i) - c.d)), _, _, leb_false(past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
+        WordsBack::mk(λ k small => cong_fn(λ (b: Bool) => way(b, s.at(k), ys(k - c.d)), leb_true(small)), λ i _ => cong_fn(λ (b: Bool) => way(b, s.at(c.d + i), ys((c.d + i) - c.d)), leb_false(past_all(c.d, i))).trans(cong_fn(ys, back_from(c.d, i))), Refl())
     }
 
     theorem arg_stays(

@@ -1608,9 +1608,9 @@ theorem low_one(n, h, b: ℕ, e: h + h + b = n, z: b = 1): Succ(h + h) <= n { by
 theorem low_bit_eq(n: ℕ): Nat::low_bit(n) = Nat::ldiv_bit(n, n.half()) {
     match even_or_odd(n) {
         Inl(z) =>
-            Eq::trans(z, map_eq(Nat::of_bit, Nat::le_bool(Succ(n.half() + n.half()), n), false, leb_false(low_zero(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
+            Eq::trans(z, cong_fn(Nat::of_bit, leb_false(low_zero(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
         Inr(z) =>
-            Eq::trans(z, map_eq(Nat::of_bit, Nat::le_bool(Succ(n.half() + n.half()), n), true, leb_true(low_one(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
+            Eq::trans(z, cong_fn(Nat::of_bit, leb_true(low_one(n, n.half(), Nat::low_bit(n), half_parts(n), z))).symm),
     }
 }
 

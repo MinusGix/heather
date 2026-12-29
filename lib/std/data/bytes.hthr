@@ -4,7 +4,6 @@
 // Shared by binary formats (ELF object files and executables, archives, wire records)
 // without tying the binary codec to any particular file format.
 import std::core;
-import std::core::loop::{ map_eq };
 import std::num;
 import std::num::nat;
 import std::data::bitvec::core;
@@ -49,7 +48,7 @@ namespace Bytes {
     theorem write_le_len(width: ℕ): (n: ℕ) → write_le(width)(n).len() = width {
         match width {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ n => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(n / 256)),
+            _ + 1 with (ih) => λ n => cong_fn(λ (k: ℕ) => Succ(k), ih(n / 256)),
         }
     }
 
@@ -65,9 +64,9 @@ namespace Bytes {
         (n: ℕ) → (rest: List<u8>) → fits(width)(n) = true → read_le(width)(write_le(width)(n) ++ rest) = Some((n, rest))
     {
         match width {
-            0 => λ n rest h => map_eq(λ (k: ℕ) => Some((k, rest)), _, _, same_sound(h)),
+            0 => λ n rest h => cong_fn(λ (k: ℕ) => Some((k, rest)), same_sound(h)),
             _ + 1 with (ih) => λ n rest h =>
-                bind_some(_, _, _, ih(n / 256, rest, h)).trans(map_eq(λ (k: ℕ) => Some((k, rest)), _, _, low_byte(n))),
+                bind_some(_, _, _, ih(n / 256, rest, h)).trans(cong_fn(λ (k: ℕ) => Some((k, rest)), low_byte(n))),
         }
     }
 
@@ -200,7 +199,7 @@ namespace Bytes {
             [] => λ _ _ _ => Refl(),
             [w, ..ws] with (ih) => λ row rest h => {
                 let b := Bool::and_true_split(h);
-                map_eq(λ (bs: List<u8>) => read_row([w, ..ws])(bs), _, _, append_assoc(write_le(w)(row.fst), _, rest)).trans(bind_some(_, _, _, read_write_le(w)(row.fst, _, b.left)).trans(bind_some(_, _, _, ih(row.snd, rest, b.right))))
+                cong_fn(λ (bs: List<u8>) => read_row([w, ..ws])(bs), append_assoc(write_le(w)(row.fst), _, rest)).trans(bind_some(_, _, _, read_write_le(w)(row.fst, _, b.left)).trans(bind_some(_, _, _, ih(row.snd, rest, b.right))))
             },
         }
     }
@@ -212,7 +211,7 @@ namespace Bytes {
             [] => λ _ => Refl(),
             [row, ..rows] with (ih) => λ h => {
                 let b := Bool::and_true_split(h);
-                map_eq(λ (bs: List<u8>) => read_rows(widths, Succ(rows.len()))(bs), _, _, append_assoc(write_row(widths)(row), _, rest)).trans(bind_some(_, _, _, row_read(widths)(row, _, b.left)).trans(bind_some(_, _, _, ih(b.right))))
+                cong_fn(λ (bs: List<u8>) => read_rows(widths, Succ(rows.len()))(bs), append_assoc(write_row(widths)(row), _, rest)).trans(bind_some(_, _, _, row_read(widths)(row, _, b.left)).trans(bind_some(_, _, _, ih(b.right))))
             },
         }
     }

@@ -37,7 +37,7 @@ theorem then_fits<A, R, B, T, C, U>(
     λ r good when => {
         let ⟨good1, same1⟩ := first(r, good, when.left);
         let ⟨good2, same2⟩ := second(raw(r), good1, eq_subst_r(q, flip(same1), when.right));
-        ⟨good2, chain(same2, map_eq(g, _, _, same1))⟩
+        ⟨good2, chain(same2, cong_fn(g, same1))⟩
     }
 }
 
@@ -138,7 +138,7 @@ theorem loop_fits<A, R, B, T>(
             let ⟨kept_next, fine_next, next⟩ := round(now, fine, kept, h', Condition::yes(test(s), yes));
             have step: l.run(a.means(now)) = l.run(after(s, Condition::yes(test(s), yes))) :=
                 chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), chosen(test(s), λ h => l.run(after(s, h)), result(s), yes));
-            ⟨fine_next, eq_subst_r(Keeps, flip(next), kept_next), chain(map_eq(l.run(), _, _, next), chain(flip(step), same))⟩
+            ⟨fine_next, eq_subst_r(Keeps, flip(next), kept_next), chain(cong_fn(l.run(), next), chain(flip(step), same))⟩
         },
         λ now stop so_far => {
             let ⟨fine, kept, same⟩ := so_far;
@@ -217,7 +217,7 @@ theorem search_round(
 }
 
 theorem same_item<A>(xs: List<A>, i, k: ℕ, h: i < xs.len(), g: k < xs.len(), e: i = k): xs[i] = xs[k] {
-    at_of_nth(chain(map_eq(xs.get(), _, _, e), read_index(xs, k, g).found))
+    at_of_nth(chain(cong_fn(xs.get(), e), read_index(xs, k, g).found))
 }
 
 // **Both find the same place,** for every list in memory.
@@ -258,7 +258,7 @@ theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.to_nat() = xs.len()):
         (by omega: n.to_nat() <= xs.len()),
     );
     have begins: lo_and_hi.means((0, n)) = (0, xs.len()) := cong_fn(λ k => (0, k), long);
-    cong_fn(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))
+    cong_fn(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, chain(same, cong_fn(lower_bound::loop(xs, c).run(), begins)))
 }
 
 // # A table in columns

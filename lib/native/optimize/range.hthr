@@ -281,9 +281,9 @@ namespace Native::Optimize {
         let a: ones.to_nat() + 1 = 2 ^ n := BitVec::to_nat_all_ones(n);
         let b := BitVec::to_nat_band_add_complement(n, ones, x);
         let c: (ones & x).to_nat() = x.to_nat() :=
-            map_eq(λ (z: BitVec(n)) => z.to_nat(), _, _, BitVec::band_all_ones_l(n, x));
+            cong_fn(λ (z: BitVec(n)) => z.to_nat(), BitVec::band_all_ones_l(n, x));
         let d: (ones & x.complement()).to_nat() = x.complement().to_nat() :=
-            map_eq(λ (z: BitVec(n)) => z.to_nat(), _, _, BitVec::band_all_ones_l(n, x.complement()));
+            cong_fn(λ (z: BitVec(n)) => z.to_nat(), BitVec::band_all_ones_l(n, x.complement()));
         by omega
     }
 

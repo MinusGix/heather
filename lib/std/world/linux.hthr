@@ -496,7 +496,7 @@ namespace File {
             },
             file,
         );
-        map_eq(F.sent, _, _, got_after(_)).trans(all)
+        cong_fn(F.sent, got_after(_)).trans(all)
     }
 
     theorem reads_smaller<F: Talk>(file: F): TwoWay::Smaller(F.size, file, receive_some(file)) {

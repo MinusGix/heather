@@ -67,17 +67,17 @@ namespace Bits {
     }
 
     theorem counted(i: ℕ, x: Bits(64), h: i <= x.to_nat(), e: bv(i, 64) = x): i = x.to_nat() {
-        Eq::trans(small(i, x, h), map_eq(λ (y: Bits(64)) => y.to_nat(), _, _, e))
+        Eq::trans(small(i, x, h), cong_fn(λ (y: Bits(64)) => y.to_nat(), e))
     }
 
     theorem count_up(i: ℕ): bv(i, 64) + bv(1, 64) = bv(Succ(i), 64) {
-        Eq::trans(BitVec::of_nat_add(64, i, 1), map_eq(λ (k: ℕ) => bv(k, 64), _, _, plus_one(i)))
+        Eq::trans(BitVec::of_nat_add(64, i, 1), cong_fn(λ (k: ℕ) => bv(k, 64), plus_one(i)))
     }
 }
 
 namespace Bytewise {
     theorem one_byte(m: Bytewise, la: Linear): m.word(8, 1, la) = m(la) {
-        Eq::trans(Bits::only_lane(m.word(8, 1, la)), word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)).trans(map_eq(m, _, _, Linear::plus_zero(la))))
+        Eq::trans(Bits::only_lane(m.word(8, 1, la)), word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)).trans(cong_fn(m, Linear::plus_zero(la))))
     }
 }
 

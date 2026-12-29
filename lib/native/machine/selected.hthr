@@ -90,8 +90,8 @@ namespace Native {
                 let same_c := Option::some_inj(is_);
                 let p := constant_at(home_of(A), k);
                 have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) :=
-                    eq_subst_l(λ (i: ℕ) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, map_eq(λ (c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c).trans(at_))));
-                λ at' below => BufShows::mk(map_eq(λ (c: Constant) => BitVec::of_nat(c.size), _, _, same_c), eq_subst_l(λ (p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), below(n, by omega).trans(put_same(s.at, n, p)), lies))
+                    eq_subst_l(λ (i: ℕ) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, cong_fn(λ (c: Constant) => find_bytes(c.bytes, A.constants), same_c).trans(at_))));
+                λ at' below => BufShows::mk(cong_fn(λ (c: Constant) => BitVec::of_nat(c.size), same_c), eq_subst_l(λ (p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), below(n, by omega).trans(put_same(s.at, n, p)), lies))
             },
             _ => Option::none_ne_some(is_),
         }
@@ -239,23 +239,21 @@ namespace Native {
                 let b := buf_of(at_(0));
                 let d := Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, touch(b.area)), b.area)));
                 let r := place_in(w, b.ptr, word_arg(at_(1)));
-                map_eq(
+                cong_fn(
                     λ (c: Bool) => {
                         let ok :=
                             and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2))));
                         way(ahead, there_first(r, n, store_to(ok, w, at_word(n), word_arg(at_(2)), d, n + 1, touch(b.area))), store_to(ok, w, r, word_arg(at_(2)), d, n, touch(b.area)))
                     },
-                    _,
-                    _,
                     h,
                 )
             },
             store_item(w) => {
                 let b := buf_of(at_(0));
-                map_eq(λ (c: Bool) => store_to(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, word_arg(at_(1))), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area)), _, _, h)
+                cong_fn(λ (c: Bool) => store_to(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, word_arg(at_(1))), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area)), h)
             },
             poke(w) =>
-                map_eq(λ (c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), and_then(is_word(at_(2)), is_word(at_(3))))), w, place_in(w, word_arg(at_(1)), word_arg(at_(2))), word_arg(at_(3)), memory_after(now, touch), n, touch(six)), _, _, h),
+                cong_fn(λ (c: Bool) => store_to(and_then(and_then(is_thing(at_(0)), c), and_then(is_word(at_(1)), and_then(is_word(at_(2)), is_word(at_(3))))), w, place_in(w, word_arg(at_(1)), word_arg(at_(2))), word_arg(at_(3)), memory_after(now, touch), n, touch(six)), h),
             lanes(m, o) => match o {
                 store_lanes(w) => {
                     let count := registers_for(m, w);
@@ -264,7 +262,7 @@ namespace Native {
                     let r := lanes_place(w, b.ptr, word_arg(at_(1)), count);
                     let rest :=
                         and_then(and_then(Spread::whole(m, w), Spread::reaches(r, count)), and_then(is_word(at_(1)), and_then(is_lanes(at_(2)), Spread::low_registers(x, count, n))));
-                    map_eq(λ (c: Bool) => Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), rest), Spread::store_code(r, x, count), buffer_after(b, now, touch), n, touch(b.area)), _, _, h)
+                    cong_fn(λ (c: Bool) => Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), rest), Spread::store_code(r, x, count), buffer_after(b, now, touch), n, touch(b.area)), h)
                 },
                 _ => Refl(),
             },
@@ -282,7 +280,7 @@ namespace Native {
             None =>
                 store_can(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n, both_true(_, _, ok).fst),
             Some(c) =>
-                map_eq(λ (b: Bool) => way(b, may_through(few, not_table, names, store_area(o, at_(0))), true), _, _, no_store(o, c, is_)),
+                cong_fn(λ (b: Bool) => way(b, may_through(few, not_table, names, store_area(o, at_(0))), true), no_store(o, c, is_)),
         }
     }
 
@@ -527,7 +525,7 @@ namespace Native {
                 let t := run_all(is_)(s);
                 let args := λ (i: ℕ) => t.at(n + i);
                 have given: ParamsAt(under(A, who), us)(vs)(0)(areas)(Mach::mk(args, t.mem)) :=
-                    params_moved(under(A, who), t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => map_eq(λ (j: ℕ) => t.at(n + j), _, _, zero_first(j)), j.params);
+                    params_moved(under(A, who), t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => cong_fn(λ (j: ℕ) => t.at(n + j), zero_first(j)), j.params);
                 let vw := params_at_world(under(A, who), us)(vs, 0, areas, Mach::mk(args, t.mem), given);
                 let called := WD(callee, vs, g.witness, g.proof.fst, t.mem.world, vw);
                 have on_way: ((o': World) → WorldOnTheWay(changing(sums(callee).wrote), callee.ways, g.witness, t.mem.world)(o') → Stopped(o')) := λ o' way_ => match way_ {

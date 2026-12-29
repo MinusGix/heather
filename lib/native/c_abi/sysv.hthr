@@ -656,10 +656,8 @@ namespace Native::CAbi {
         have cr: classify_return(CType::struct_ref(name), Some(CStructDecl::mk(name, tagged_union_fields(ms))))
             = (if bytes_eq(name, name) { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret }) := Refl();
         cr.trans(
-            map_eq(
+            cong_fn(
                 λ (b: Bool) => if b { classify_struct_return(tagged_union_fields(ms)) } else { ReturnLowering::hidden_sret },
-                _,
-                _,
                 bytes_eq_refl(name),
             ).trans(sr),
         )

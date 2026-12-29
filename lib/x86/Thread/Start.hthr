@@ -306,7 +306,7 @@ theorem bytes_found(
         n + 1 with (ih) => {
             let ⟨_, first⟩ := finds(start, may(start, Range::begins(start, Succ(n), zero_below(n))));
             have later := ih(start + bv(1, 64), λ a at => may(a, Range::part(start, Succ(n), 1, n, le_refl(_), a, at)));
-            map_eq(λ (b: Byte) => [b, ..List::map(Linear::span(start + bv(1, 64), n), mem')], _, _, first).trans(map_eq(λ (rest: List<Byte>) => [mem(start), ..rest], _, _, later))
+            cong_fn(λ (b: Byte) => [b, ..List::map(Linear::span(start + bv(1, 64), n), mem')], first).trans(cong_fn(λ (rest: List<Byte>) => [mem(start), ..rest], later))
         },
     }
 }
@@ -318,7 +318,7 @@ theorem Linux::Word::found(
     h: Linux::Word(few, mem, start, x),
 ): Linux::Word(own, mem', start, x) {
     have same: mem'.word(64, 8, start) = mem.word(64, 8, start) :=
-        map_eq(λ (bytes: List<Byte>) => Bits::ofBytes(64, bytes), _, _, bytes_found(finds, start, 8, h.may));
+        cong_fn(λ (bytes: List<Byte>) => Bits::ofBytes(64, bytes), bytes_found(finds, start, 8, h.may));
     Linux::Word(may = λ a at => finds(a, h.may(a, at)).left, is = same.trans(h.is))
 }
 
@@ -407,7 +407,7 @@ theorem Linux::Begins::below(
     let first := stack.low + (stack.below - n);
     have top: first + n = stack.top() := below_top(stack.low, stack.below, n, le_trans(few, begins.enough));
     have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) :=
-        map_eq(λ (a: Linear) => a + Asm::back(n), _, _, begins.top.trans(Eq::trans(map_eq(λ (a: ℕ) => bv(a, 64), _, _, top), BitVec::of_nat_add(64, first, n)))).trans(BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
+        cong_fn(λ (a: Linear) => a + Asm::back(n), begins.top.trans(Eq::trans(cong_fn(λ (a: ℕ) => bv(a, 64), top), BitVec::of_nat_add(64, first, n)))).trans(BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
     have ends: stack.top() <= 2 ^ 47 := le_trans(from_start(stack.top(), stack.above), begins.ends);
     let ⟨after, before⟩ := Range::place(ends, first, n, up_to(top, le_refl(_)), la, eq_subst_r(λ (start: Linear) => Range(start = start, size = n).Has(la), start, inside));
     ⟨le_trans(from_start(stack.low, _), after), before⟩
@@ -447,10 +447,10 @@ theorem Rights::without_reads(
     may: own.Readable(la),
     far: Linux::Fills::within(r.start, r.size, la) = false,
 ): own.without(r).Readable(la) {
-    have far: (! Linux::Fills::within(r.start, r.size, la)) = true := map_eq(λ (b: Bool) => ! b, _, _, far);
+    have far: (! Linux::Fills::within(r.start, r.size, la)) = true := cong_fn(λ (b: Bool) => ! b, far);
     match may {
         Inl(reads) => Inl(both_true(by rw(reads), far)),
-        Inr(writes) => Inl(both_true(map_eq(λ (b: Bool) => own.reads(la) || b, _, _, writes).trans(or_true(_)), far)),
+        Inr(writes) => Inl(both_true(cong_fn(λ (b: Bool) => own.reads(la) || b, writes).trans(or_true(_)), far)),
     }
 }
 

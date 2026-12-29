@@ -104,7 +104,7 @@ namespace Elf {
     }
 
     theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room {
-        map_eq(λ (n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits))
+        cong_fn(λ (n: ℕ) => n + (room - size), is).trans(le_add(size, room, fits))
     }
 
     theorem segment_behind(
@@ -269,12 +269,12 @@ namespace Elf {
             λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
             λ i before => {
                 let (b, is) := has_nth(s.content, i, before);
-                Eq::trans(is, map_eq(λ (b: Byte) => Some(b), _, _, there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
+                Eq::trans(is, cong_fn(λ (b: Byte) => Some(b), there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
             },
-            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < 2 ^ 47, number, page_below(_, _, _, low))),
+            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', cong_fn(Use::of, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < 2 ^ 47, number, page_below(_, _, _, low))),
             λ write => λ a inside => {
                 let h := here(program, ordered, s, one, a, inside);
-                image.writes(stack, features, a, h.byte, h.there.trans(map_eq(λ (m: May) => Some((Use::of(m), h.byte)), _, _, write)))
+                image.writes(stack, features, a, h.byte, h.there.trans(cong_fn(λ (m: May) => Some((Use::of(m), h.byte)), write)))
             },
             λ no a inside writes => {
                 let h := here(program, ordered, s, one, a, inside);
@@ -315,7 +315,7 @@ namespace Elf {
             begins.entry,
             λ s one => mapped(program, ordered, features, offers, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
             low,
-            map_eq(λ (a: Linear) => a.add(bv(8 * room, 64)), _, _, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
+            cong_fn(λ (a: Linear) => a.add(bv(8 * room, 64)), BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
             begins.room(8 * room, le_refl(_)),
             λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), here(program, ordered, s, one, a, inside).there)),
         )

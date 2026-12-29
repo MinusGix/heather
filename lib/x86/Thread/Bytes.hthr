@@ -42,7 +42,7 @@ namespace Nat {
     theorem below_cons({ k: ℕ }, b: Bool, t: BitVec(k), v: ℕ):
         BCons(k, b, t).to_nat() + 2 ^ Succ(k) * v = (t.to_nat() + 2 ^ k * v) + (t.to_nat() + 2 ^ k * v) + Nat::of_bit(b)
     {
-        map_eq(λ p => BCons(k, b, t).to_nat() + p * v, 2 ^ Succ(k), 2 ^ k + 2 ^ k, pow_two_succ_add(k)).trans(halves(t.to_nat(), 2 ^ k, v, Nat::of_bit(b)))
+        cong_fn(λ p => BCons(k, b, t).to_nat() + p * v, pow_two_succ_add(k)).trans(halves(t.to_nat(), 2 ^ k, v, Nat::of_bit(b)))
     }
 
     // The digits of a word that lies below a number.
@@ -52,20 +52,20 @@ namespace Nat {
         match x generalizing (i, h) {
             BNil => false_elim(no_index(i, h)),
             BCons(k, b, t) with (ih) => match i {
-                0 => map_eq(BitVec::odd_bit, _, _, below_cons(b, t, v)).trans(BitVec::odd_bit_cons(_, b)),
+                0 => cong_fn(BitVec::odd_bit, below_cons(b, t, v)).trans(BitVec::odd_bit_cons(_, b)),
                 j + 1 =>
-                    map_eq(λ x => BitVec::high_bits(x).digitAt(j), _, _, below_cons(b, t, v)).trans(map_eq(λ x => x.digitAt(j), _, _, BitVec::high_bits_cons(_, b)).trans(ih(j, below_pred(j, k, h)))),
+                    cong_fn(λ x => BitVec::high_bits(x).digitAt(j), below_cons(b, t, v)).trans(cong_fn(λ x => x.digitAt(j), BitVec::high_bits_cons(_, b)).trans(ih(j, below_pred(j, k, h)))),
             },
         }
     }
 
     theorem digit_high({ w: ℕ }, x: BitVec(w), v, i: ℕ): (x.to_nat() + 2 ^ w * v).digitAt(w + i) = v.digitAt(i) {
         match x {
-            BNil => map_eq(λ x => x.digitAt(i), 0 + 1 * v, v, one_times(v)),
+            BNil => cong_fn(λ x => x.digitAt(i), one_times(v)),
             BCons(k, b, t) with (ih) => {
                 have half: BitVec::high_bits(BCons(k, b, t).to_nat() + 2 ^ Succ(k) * v) = t.to_nat() + 2 ^ k * v :=
-                    map_eq(BitVec::high_bits, _, _, below_cons(b, t, v)).trans(BitVec::high_bits_cons(_, b));
-                map_eq(λ x => x.digitAt(k + i), _, _, half).trans(ih)
+                    cong_fn(BitVec::high_bits, below_cons(b, t, v)).trans(BitVec::high_bits_cons(_, b));
+                cong_fn(λ x => x.digitAt(k + i), half).trans(ih)
             },
         }
     }
@@ -109,7 +109,7 @@ namespace Bits {
                 0 => Nat::digit_low(x, number(rest), b, h),
                 k + 1 => {
                     have index: 8 * Succ(k) + b = 8 + (8 * k + b) := next_byte(k, b);
-                    map_eq(λ i => number([x, ..rest]).digitAt(i), _, _, index).trans(Nat::digit_high(x, number(rest), 8 * k + b).trans(number_digit(rest, k, b, h)))
+                    cong_fn(λ i => number([x, ..rest]).digitAt(i), index).trans(Nat::digit_high(x, number(rest), 8 * k + b).trans(number_digit(rest, k, b, h)))
                 },
             },
         }
@@ -160,7 +160,7 @@ namespace Bits {
     {
         have index: 8 * (k + d) + b = 8 * k + (8 * d + b) := byte_shift(k, d, b);
         have fits': 8 * k + (8 * d + b) < n := eq_subst_r(λ i => i < n, index, fits);
-        map_eq(placed(n, bs, k, len).bit(), _, _, index).trans(shl_high(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * d + b, fits').trans(zext_bit(n, ofBytes(8 * len, bs), 8 * d + b, right_below(8 * k, 8 * d + b, n, fits'))))
+        cong_fn(placed(n, bs, k, len).bit(), index).trans(shl_high(zext(n, ofBytes(8 * len, bs)), 8 * k, 8 * d + b, fits').trans(zext_bit(n, ofBytes(8 * len, bs), 8 * d + b, right_below(8 * k, 8 * d + b, n, fits'))))
     }
 
     theorem placed_in(

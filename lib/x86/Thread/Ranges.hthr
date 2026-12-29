@@ -74,7 +74,7 @@ namespace Range {
 
     theorem at(la: Linear, n, j: ℕ, h: j < n): Range::mk(la, n).Has(la + bv(j, 64)) {
         have is: (la + bv(j, 64)) - la = bv(j, 64) :=
-            map_eq(λ (x: Linear) => x - la, _, _, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la));
+            cong_fn(λ (x: Linear) => x - la, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la));
         eq_subst_r(λ (x: Linear) => x.to_nat() < n, is, at_most_below(_, j, n, Bits::at_most(j), h))
     }
 
@@ -140,7 +140,7 @@ namespace Bytewise {
                     eq_subst_r(λ (a: Linear) => m(a) = m'(a), Linear::plus_zero(la), h(0, zero_below(k)));
                 let rest :=
                     same_bytes(m, m', la + bv(1, 64), k, λ j below => eq_subst_r(λ (a: Linear) => m(a) = m'(a), Linear::step(la, j), h(Succ(j), up_below(j, k, below))));
-                map_eq(λ (b: Byte) => [b, ..List::map(Linear::span(la + bv(1, 64), k), m)], _, _, first).trans(map_eq(λ (bs: List<Byte>) => [m'(la), ..bs], _, _, rest))
+                cong_fn(λ (b: Byte) => [b, ..List::map(Linear::span(la + bv(1, 64), k), m)], first).trans(cong_fn(λ (bs: List<Byte>) => [m'(la), ..bs], rest))
             },
         }
     }
@@ -149,7 +149,7 @@ namespace Bytewise {
         m, m': Bytewise, w, n: ℕ, la: Linear,
         h: m.Agree(m', Range::mk(la, n)),
     ): m.word(w, n, la) = m'.word(w, n, la) {
-        map_eq(λ (bs: List<Byte>) => Bits::ofBytes(w, bs), _, _, same_bytes(m, m', la, n, λ j below => h(la + bv(j, 64), Range::at(la, n, j, below))))
+        cong_fn(λ (bs: List<Byte>) => Bits::ofBytes(w, bs), same_bytes(m, m', la, n, λ j below => h(la + bv(j, 64), Range::at(la, n, j, below))))
     }
 
     // A load gives what the last store there put.
@@ -165,9 +165,9 @@ namespace Bytewise {
             have inside: c.byte < n :=
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (k: ℕ) => 8 * c.byte + c.bit < k, wide, fits));
             have read: m'.word(w, n, la).bit(8 * c.byte + c.bit) = m'(la + bv(c.byte, 64)).bit(c.bit) :=
-                Bits::ofBytes_bit(w, List::map(la.span(n), m'), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
+                Bits::ofBytes_bit(w, List::map(la.span(n), m'), c.byte, c.bit, c.small, fits).trans(cong_fn(λ (b: Byte) => b.bit(c.bit), Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
             have put: m'(la + bv(c.byte, 64)).bit(c.bit) = x.bit(8 * c.byte + c.bit) :=
-                map_eq(λ (b: Byte) => b.bit(c.bit), _, _, write_in(m, n, la, x, c.byte, inside, small)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
+                cong_fn(λ (b: Byte) => b.bit(c.bit), write_in(m, n, la, x, c.byte, inside, small)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
             eq_subst_r(λ (k: ℕ) => m'.word(w, n, la).bit(k) = x.bit(k), c.is, read.trans(put))
         })
     }

@@ -236,14 +236,14 @@ namespace BitLevels {
     theorem room_insert(l: BitLevels, x: ℕ): l.insert(x).room() = l.room() {
         match l {
             top(_) => Refl(),
-            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace),
+            level(ws, _) => cong_fn(λ n => 64 * n, length_replace),
         }
     }
 
     theorem room_remove(l: BitLevels, x: ℕ): l.remove(x).room() = l.room() {
         match l {
             top(_) => Refl(),
-            level(ws, _) => map_eq(λ n => 64 * n, _, _, length_replace),
+            level(ws, _) => cong_fn(λ n => 64 * n, length_replace),
         }
     }
 

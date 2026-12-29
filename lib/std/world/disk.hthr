@@ -295,7 +295,7 @@ theorem replicate_add<A>(m, n: ℕ, x: A): List::replicate(m + n, x) = List::rep
         m + 1 with (later) => {
             have next: Succ(m) + n = Succ(m + n) := by omega;
             rw(next);
-            map_eq(λ rest => [x, ..rest], _, _, later)
+            cong_fn(λ rest => [x, ..rest], later)
         },
     }
 }
@@ -334,7 +334,7 @@ theorem StandardDisk::opened_by(
             let ⟨n, first⟩ := only;
             let ⟨page', k, more⟩ := later;
             have same: after.opens() = before.opens() :=
-                map_eq(λ (page: Text) => Linux::Request::open(Linux::name_in(page)), _, _, page);
+                cong_fn(λ (page: Text) => Linux::Request::open(Linux::name_in(page)), page);
             ⟨page'.trans(page), n + k, { rw(more, first, same, replicate_add); append_assoc(_, _, _) }⟩
         },
     }
@@ -369,7 +369,7 @@ theorem StandardDisk::numbers_name(disk: StandardDisk, name: Text):
                 let asked := disk with { page = with_name(disk.page, name, fits.left) };
                 have ⟨_, only⟩ := StandardDisk::opened(asked);
                 have same: asked.opens() = Linux::Request::open(name) :=
-                    map_eq(Linux::Request::open, _, _, named(disk.page, name, fits.left, fits.right, clean));
+                    cong_fn(Linux::Request::open, named(disk.page, name, fits.left, fits.right, clean));
                 rw(same) in only;
                 only
             } else {

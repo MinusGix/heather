@@ -165,7 +165,7 @@ namespace BvDecide {
 
     // Words made from numbers.
     theorem word_of_number(m, n, e: ℕ, x: BitVec(m), h: e = x.to_nat()): BitVec::of_nat(e, n := n) = wide(m, n, x) {
-        map_eq(λ (v: ℕ) => BitVec::of_nat(v, n := n), e, x.to_nat(), h)
+        cong_fn(λ (v: ℕ) => BitVec::of_nat(v, n := n), h)
     }
 
     theorem word_of_sum(n, a, b: ℕ): BitVec::of_nat(a + b, n := n) = BitVec::add(BitVec::of_nat(a), BitVec::of_nat(b)) {
@@ -173,7 +173,7 @@ namespace BvDecide {
     }
 
     theorem word_of_product(n, k, e: ℕ): BitVec::of_nat(2 ^ k * e, n := n) = BitVec::shift_left(BitVec::of_nat(e), k) {
-        BitVec::of_nat_mul(n, 2 ^ k, e).trans(BitVec::shift_left_eq_of_nat(n, BitVec::of_nat(e), k).trans(BitVec::of_nat_mul(n, 2 ^ k, BitVec::of_nat(e, n := n).to_nat()).trans(map_eq(λ (v: BitVec(n)) => BitVec::mul(BitVec::of_nat(2 ^ k), v), BitVec::of_nat(BitVec::of_nat(e, n := n).to_nat()), BitVec::of_nat(e), BitVec::of_nat_to_nat(BitVec::of_nat(e, n := n))))).symm)
+        BitVec::of_nat_mul(n, 2 ^ k, e).trans(BitVec::shift_left_eq_of_nat(n, BitVec::of_nat(e), k).trans(BitVec::of_nat_mul(n, 2 ^ k, BitVec::of_nat(e, n := n).to_nat()).trans(cong_fn(λ (v: BitVec(n)) => BitVec::mul(BitVec::of_nat(2 ^ k), v), BitVec::of_nat_to_nat(BitVec::of_nat(e, n := n))))).symm)
     }
 
     // Any other factor is taken apart into sums and powers of two.
@@ -196,7 +196,7 @@ namespace BvDecide {
     theorem times_flipped(e, c: ℕ): e * c = c * e { mul_comm(e, c) }
 
     theorem word_of_same(n, a, b: ℕ, h: a = b): BitVec::of_nat(a, n := n) = BitVec::of_nat(b) {
-        map_eq(λ (v: ℕ) => BitVec::of_nat(v, n := n), a, b, h)
+        cong_fn(λ (v: ℕ) => BitVec::of_nat(v, n := n), h)
     }
 
     // The library's operations, for the tactic to recognize.

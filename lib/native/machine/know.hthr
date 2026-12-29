@@ -58,7 +58,7 @@ namespace Native {
             [e, ..hs] => match Bool::or_true_split(h) {
                 Inl(g) => {
                     let b := both_true(_, _, g);
-                    map_eq(s.at, p, e.fst, same_sound(b.fst)).trans(k.fst.trans(map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
+                    cong_fn(s.at, same_sound(b.fst).symm).trans(k.fst.trans(cong_fn(λ (a: Arg) => arg_value(w, a), same_arg_right(e.snd, a, b.snd))))
                 },
                 Inr(g) => has_right(hs, p, a, w, s, k.snd, g),
             },
@@ -105,7 +105,7 @@ namespace Native {
     ): arg_value(s, y) = arg_value(w, x) {
         match y {
             at_(p) => has_right(hs, p, x, w, s, k, h),
-            imm(c) => map_eq(λ (a: Arg) => arg_value(w, a), Arg::imm(c), x, same_arg_right(x, Arg::imm(c), h)),
+            imm(c) => cong_fn(λ (a: Arg) => arg_value(w, a), same_arg_right(x, Arg::imm(c), h)),
         }
     }
 
@@ -256,7 +256,7 @@ namespace Native {
                 have rest: Known(copied(hs, p, a), w, t) := copied_known(hs, p, a, w, s, k.snd);
                 have more: ((b: Bool) → owns(a, h.fst) = b → Known(way(b, [(p, h.snd), ..copied(hs, p, a)], copied(hs, p, a)), w, t)) := λ b => match b {
                     true =>
-                        λ q => (put_same(s.at, p, arg_value(s, a)).trans(map_eq(λ (a: Arg) => arg_value(s, a), _, _, owns_right(a, h.fst, q)).trans(k.fst)), rest),
+                        λ q => (put_same(s.at, p, arg_value(s, a)).trans(cong_fn(λ (a: Arg) => arg_value(s, a), owns_right(a, h.fst, q)).trans(k.fst)), rest),
                     false => λ _ => rest,
                 };
                 way_known(Nat::eq_bool(p, h.fst), h, _, w, t, more(_, Refl()), λ no => put_other(s.at, p, h.fst, _, ne_of_same(p, h.fst, no)).trans(k.fst))
@@ -274,7 +274,7 @@ namespace Native {
     {
         have on: ((b: Bool) → (b || is_at(a)) = true → ins_after(way(b, Ins::copy(p, a), Ins::save(p, place_of(a))), s) = s.set(p, arg_value(s, a))) := λ b => match b {
             true => λ _ => Refl(),
-            false => λ h => map_eq(s.set(p), _, _, at_value(a, s, h)),
+            false => λ h => cong_fn(s.set(p), at_value(a, s, h)),
         };
         on(is_reg(p), h)
     }
@@ -501,7 +501,7 @@ namespace Native {
     theorem gets_right(o: Option<Arg>, x: Arg, w: Mach, d: ℕ, h: gets_arg(o, x)): arg_or(o, w, d) = arg_value(w, x) {
         match o {
             None => impossible_ft(h),
-            Some(a) => map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(a, x, h)),
+            Some(a) => cong_fn(λ (a: Arg) => arg_value(w, a), same_arg_right(a, x, h)),
         }
     }
 
@@ -711,7 +711,7 @@ namespace Native {
                 have a: Agree(at_args(r), more, w, s) := agree_right(hs, _, more, w, s, k, c.fst);
                 have to: ref_address(s, ref_for(at_with(r, at_(1), at_(2)))) = at_address(w, r) :=
                     ref_same(at_with(r, at_(1), at_(2)), s, c.snd).trans(same_at_address(r, at_(1), λ j => at_(Succ(Succ(j))), w, s, a.fst, a.snd));
-                ((eq_subst_l(λ (a: Linear) => CanWrite(f, Range::mk(a, 16)), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ (a: Linear) (v: Bits(128)) => s.mem.write(16, a, v), to, xmm_with_right(hs, x, at_(0), w, s, k, b.fst)).trans(map_eq(λ (m: Memory) => m.write(16, at_address(w, r), both_at(w.at, x)), _, _, mem))))
+                ((eq_subst_l(λ (a: Linear) => CanWrite(f, Range::mk(a, 16)), to, fine), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ (a: Linear) (v: Bits(128)) => s.mem.write(16, a, v), to, xmm_with_right(hs, x, at_(0), w, s, k, b.fst)).trans(cong_fn(λ (m: Memory) => m.write(16, at_address(w, r), both_at(w.at, x)), mem))))
             },
         }
     }
@@ -838,7 +838,7 @@ namespace Native {
                 have to: ref_address(s, ref_for(at_with(r, at_(1), at_(2)))) = at_address(w, r) :=
                     ref_same(at_with(r, at_(1), at_(2)), s, b.snd).trans(same_at_address(r, at_(1), λ j => at_(Succ(Succ(j))), w, s, a.snd.fst, a.snd.snd));
                 have val: arg_value(s, at_(0)) = arg_value(w, x) := a.fst;
-                ((eq_subst_l(λ (a: Linear) => MayWrite(f, s.mem.world, Range::mk(a, size.bytes())), to, eq_subst_l(λ (m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, r), size.bytes())), mem, fine)), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ (a: Linear) (v: Bits(64)) => s.mem.write(size.bytes(), a, Act::low(size, v)), to, val).trans(map_eq(λ (m: Memory) => m.write(size.bytes(), at_address(w, r), Act::low(size, arg_value(w, x))), _, _, mem))))
+                ((eq_subst_l(λ (a: Linear) => MayWrite(f, s.mem.world, Range::mk(a, size.bytes())), to, eq_subst_l(λ (m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, r), size.bytes())), mem, fine)), ()), (known_mem(hs, w, _, _, known_here(hs, w, s, _, k)), cong_args(λ (a: Linear) (v: Bits(64)) => s.mem.write(size.bytes(), a, Act::low(size, v)), to, val).trans(cong_fn(λ (m: Memory) => m.write(size.bytes(), at_address(w, r), Act::low(size, arg_value(w, x))), mem))))
             },
             pair(p, rest, j, x, y) => {
                 let b := both_true(_, _, ok);
@@ -847,9 +847,9 @@ namespace Native {
                 let low := λ (a: Bits(64)) => Act::low(long(is_wide(p)), a);
                 have a: Agree([x, y], at_, w, s) := agree_right(hs, _, at_, w, s, k, b.fst);
                 have left_: low(s.at(0)) = low(arg_value(w, x)) :=
-                    map_eq(low, _, _, map_eq(λ (a: Arg) => arg_value(s, a), _, _, same_arg_right(at_(0), Arg::at_(0), c.fst).symm).trans(a.fst));
+                    cong_fn(low, cong_fn(λ (a: Arg) => arg_value(s, a), same_arg_right(at_(0), Arg::at_(0), c.fst).symm).trans(a.fst));
                 have right_: low(s.at(place_of(at_(1)))) = low(arg_value(w, y)) :=
-                    map_eq(low, _, _, at_value(at_(1), s, c.snd).trans(a.snd.fst));
+                    cong_fn(low, at_value(at_(1), s, c.snd).trans(a.snd.fst));
                 let x' := low(s.at(0));
                 let y' := low(s.at(place_of(at_(1))));
                 let got := paired_got(p, rest, x', y', s);

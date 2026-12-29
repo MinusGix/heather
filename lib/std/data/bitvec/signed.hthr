@@ -91,15 +91,15 @@ namespace BitVec {
     }
 
     theorem sign_cons(k: ℕ, x: BitVec(Succ(Succ(k)))): x.sign_bit() = x.tail_bits().sign_bit() {
-        map_eq(λ (v: BitVec(Succ(Succ(k)))) => v.sign_bit(), x, BCons(Succ(k), x.head_bit(), x.tail_bits()), cons_head_tail(x))
+        cong_fn(λ (v: BitVec(Succ(Succ(k)))) => v.sign_bit(), cons_head_tail(x))
     }
 
     theorem sign_single(x: BitVec(1)): x.sign_bit() = Nat::le_bool(1, x.to_nat()) {
         let b := x.head_bit();
         let t := x.tail_bits();
         let e := read_cons(0, x).trans(cong_fn(λ (z: ℕ) => z + z + Nat::of_bit(b), read_nil(t)));
-        let r := map_eq(λ (v: BitVec(1)) => v.sign_bit(), BCons(0, b, t), x, cons_head_tail(x));
-        Eq::trans(r, single_sign(b).trans(map_eq(Nat::le_bool(1), Nat::of_bit(b), x.to_nat(), (e).symm)))
+        let r := cong_fn(λ (v: BitVec(1)) => v.sign_bit(), cons_head_tail(x));
+        Eq::trans(r, single_sign(b).trans(cong_fn(Nat::le_bool(1), (e).symm)))
     }
 
     theorem sign_bit_eq(k: ℕ, x: BitVec(Succ(k))): x.sign_bit() = Nat::le_bool(2 ^ k, x.to_nat()) {
@@ -130,13 +130,13 @@ namespace BitVec {
     }
 
     theorem to_int_eq_of_sign_false(n: ℕ, x: BitVec(n), h: x.sign_bit() = false): x.to_int() = OfNat(x.to_nat()) {
-        map_eq(λ (b: Bool) => Bool::select(b, Int::sub_nat_nat(x.to_nat(), 2 ^ n), OfNat(x.to_nat())), x.sign_bit(), false, h)
+        cong_fn(λ (b: Bool) => Bool::select(b, Int::sub_nat_nat(x.to_nat(), 2 ^ n), OfNat(x.to_nat())), h)
     }
 
     theorem to_int_eq_of_sign_true(n: ℕ, x: BitVec(n), h: x.sign_bit()):
         x.to_int() = Int::sub_nat_nat(x.to_nat(), 2 ^ n)
     {
-        map_eq(λ (b: Bool) => Bool::select(b, Int::sub_nat_nat(x.to_nat(), 2 ^ n), OfNat(x.to_nat())), x.sign_bit(), true, h)
+        cong_fn(λ (b: Bool) => Bool::select(b, Int::sub_nat_nat(x.to_nat(), 2 ^ n), OfNat(x.to_nat())), h)
     }
 
     theorem reflects_signed_lt({ n: ℕ }, x, y: BitVec(n)): Reflects(x.signed_lt(y), x.signed_lt_bit(y)) {
@@ -187,14 +187,14 @@ namespace BitVec {
         let v := of_int(Int::neg_of_nat(d), n := n);
         let e := to_nat_of_nat(n, d, difference_limit(a, p, lo, hi));
         let r := to_nat_sub_mod(z, b).trans(negate_formula(z.to_nat(), a, b.to_nat(), p, to_nat_zero(n), e, hi));
-        map_eq(λ (i: Int) => of_int(i, n := n), Int::sub_nat_nat(a, p), Int::neg_of_nat(d), sub_negative(a, p, hi)).trans(of_int_negative(n, d, difference_pos(a, p, hi)).trans(to_nat_inj(r)))
+        cong_fn(λ (i: Int) => of_int(i, n := n), sub_negative(a, p, hi)).trans(of_int_negative(n, d, difference_pos(a, p, hi)).trans(to_nat_inj(r)))
     }
 
     theorem of_int_to_int(k: ℕ, x: BitVec(Succ(k))): of_int(x.to_int(), n := Succ(k)) = x {
         let p := 2 ^ Succ(k);
         let u := of_int(x.to_int(), n := Succ(k));
         let f := λ (i: Int) => of_int(i, n := Succ(k));
-        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.to_int(), Int::sub_nat_nat(x.to_nat(), p), to_int_eq_of_sign_true(Succ(k), x, h)).trans(of_int_negative_word(Succ(k), x, le_trans(pow_two_pos(k), half_le_to_nat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.to_int(), OfNat(x.to_nat()), to_int_eq_of_sign_false(Succ(k), x, h)).trans(of_nat_to_nat(x)), x.sign_bit(), Refl())
+        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => cong_fn(f, to_int_eq_of_sign_true(Succ(k), x, h)).trans(of_int_negative_word(Succ(k), x, le_trans(pow_two_pos(k), half_le_to_nat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => cong_fn(f, to_int_eq_of_sign_false(Succ(k), x, h)).trans(of_nat_to_nat(x)), x.sign_bit(), Refl())
     }
 
     theorem to_int_inj(n: ℕ, { a, b: BitVec(n) }): a.to_int() = b.to_int() → a = b {
@@ -202,7 +202,7 @@ namespace BitVec {
             0 => λ (h: a.to_int() = b.to_int()) => zero_width(a).trans(rebuild_eq(b)),
             k + 1 => λ (h: a.to_int() = b.to_int()) => {
                 let f := λ (i: Int) => of_int(i, n := Succ(k));
-                Eq::trans(of_int_to_int(k, a), map_eq(f, a.to_int(), b.to_int(), h).trans(of_int_to_int(k, b)))
+                Eq::trans(of_int_to_int(k, a), cong_fn(f, h).trans(of_int_to_int(k, b)))
             },
         }
     }

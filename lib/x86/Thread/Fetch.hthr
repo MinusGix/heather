@@ -85,18 +85,18 @@ theorem self_bytes(xs: List<Byte>): beq(xs, xs) {
     match xs {
         [] => Refl(),
         [x, ..rest] =>
-            map_eq(λ (b: Bool) => b && beq(rest, rest), _, _, self_nat(BitVec::to_nat(x))).trans(self_bytes(rest)),
+            cong_fn(λ (b: Bool) => b && beq(rest, rest), self_nat(BitVec::to_nat(x))).trans(self_bytes(rest)),
     }
 }
 
 theorem none_not_some<A>({ P: Sort }, { x: A }, h: None<A> = Some(x)): P {
-    impossible_ft(map_eq(λ (o: Option<A>) => o.isSome(), None, Some(x), h))
+    impossible_ft(cong_fn(λ (o: Option<A>) => o.isSome(), h))
 }
 
 theorem at_rip(v: View, la: Linear, e: v.rip = la): v = v with { rip = la } {
     match v {
         View::mk(gpr, flags, rip, mem, vec, kept) =>
-            map_eq(λ (la: Linear) => View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), rip, la, e),
+            cong_fn(λ (la: Linear) => View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), e),
     }
 }
 
@@ -112,7 +112,7 @@ namespace Follows {
         have half: InHalf(la, 1) :=
             InHalf(first = low, last = eq_subst_r(λ (a: Linear) => Low(a), Linear::plus_zero(la), low));
         let r := Regs::asUser(q);
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::checkLass(Seg::cs, x.fst, 1, AccessKind::execute).bind(λ _ => Access::translateLinear(x.fst, AccessKind::execute))(env, x.snd)), _, Prog::ret((la, r)), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half)).trans(map_eq(λ (b: Bool) => Sem::raiseIf(b, Segmentation::fault(Seg::cs)).bind(λ _ => Access::translateLinear(la, AccessKind::execute))(env, r), _, false, InHalf::no_lass(q, la, 1, AccessKind::execute, half)))
+        cong_fn(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Access::checkLass(Seg::cs, x.fst, 1, AccessKind::execute).bind(λ _ => Access::translateLinear(x.fst, AccessKind::execute))(env, x.snd)), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half)).trans(cong_fn(λ (b: Bool) => Sem::raiseIf(b, Segmentation::fault(Seg::cs)).bind(λ _ => Access::translateLinear(la, AccessKind::execute))(env, r), InHalf::no_lass(q, la, 1, AccessKind::execute, half)))
     }
 
     theorem locate_code(cx: Running, la: Linear, may: cx.own.Permits(AccessKind::execute, la)):
@@ -191,7 +191,7 @@ namespace Follows {
         let y :=
             λ (bs: List<Byte>, u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, la, b, hs)));
         have same: beq(List::drop([b, ..values], 1), List::map(block, λ (x: PAddr × Byte) => x.snd)) :=
-            map_eq(λ (xs: List<Byte>) => beq(xs, List::map(block, λ (x: PAddr × Byte) => x.snd)), _, _, drop_zero(values)).trans(map_eq(λ (xs: List<Byte>) => beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values)));
+            cong_fn(λ (xs: List<Byte>) => beq(xs, List::map(block, λ (x: PAddr × Byte) => x.snd)), drop_zero(values)).trans(cong_fn(λ (xs: List<Byte>) => beq(values, xs), values_at(place, hs)).trans(self_bytes(values)));
         have ends: Follows(cx, false, false, last([b, ..values]), λ _ => Act::pure(answer(place, la, b, hs))) :=
             eq_subst_r(λ (c: Bool) => Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), λ _ => Act::pure(answer(place, la, b, hs))), same.symm, pure(cx := cx, b := false, answer(place, la, b, hs)));
         step(cx := cx, a := false, b := false, c := false, Access::fetchCode([place(la), ..block.loc()]), rest, Act::pure([b, ..values]), y, v, fetch_code(cx, onward(la, b, hs), (code, coded))(v), step(cx := cx, a := false, b := false, c := false, Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }), λ _ => last([b, ..values]), setRip(v.rip + bv(1, 64)), λ _ _ => Act::pure(answer(place, la, b, hs)), v, set_rip_from(cx, la, v), ends(v with { rip = v.rip + bv(1, 64) })))
@@ -270,7 +270,7 @@ namespace Follows {
                     have more: From(cx, false, false, w, Fetch::fetch(λ _ _ => true, seen ++ [b], Stored::at(place, hs'), k(b)), λ _ => fetched(i, rest.length())) :=
                         fetch_all(cx, i, rest, k(b), parse, w, code.snd, seen ++ [b], hs', (code.fst, held_coded(cx.own, place, v.rip, hs, coded)));
                     have there: long(v).view = fetched(i, Succ(rest.length()))(v).view :=
-                        map_eq(λ (la: Linear) => v with { rip = la }, _, _, Linear::plus_plus(v.rip, 1, rest.length()));
+                        cong_fn(λ (la: Linear) => v with { rip = la }, Linear::plus_plus(v.rip, 1, rest.length()));
                     covered_from(cx := cx, a := false, b := false, v, Fetch::fetch(λ _ _ => true, seen, Stored::at(place, hs), Parser::next(k)), λ _ => long, λ _ => fetched(i, Succ(rest.length())), λ _ => covers(long(v), fetched(i, Succ(rest.length()))(v), Refl(), there, λ met => met), step(cx := cx, a := false, b := false, c := false, Fetch::nextByte(Stored::at(place, hs)), f, one, λ _ _ => fetched(i, rest.length()), v, next_byte(cx, v, b, code.fst, hs, coded), more))
                 },
                 _ => none_not_some(parse),

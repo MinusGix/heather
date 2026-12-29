@@ -722,7 +722,7 @@ namespace Native {
             at_label_world(under(A, now.who), c.ways())(c.answered()(vs), _, 0, first_words(all_inside(0, c.convention().results), t0), now.results(
                 t0,
                 Refl(),
-                λ l u_ => map_eq(λ (b: Bool) => way(b, a.word, reg_words(x.gpr)(l)), _, _, chosen_not(0, l, λ eq_ => {
+                λ l u_ => cong_fn(λ (b: Bool) => way(b, a.word, reg_words(x.gpr)(l)), chosen_not(0, l, λ eq_ => {
                     have pos := not_first(c, l, u_);
                     rw(-eq_) in pos;
                     by omega

@@ -126,7 +126,7 @@ namespace Strings {
     }
 
     theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.to_nat() - x.to_nat(), 64) {
-        map_eq(λ (n: ℕ) => bv(n, 64), _, _, sub_self(x.to_nat()))
+        cong_fn(λ (n: ℕ) => bv(n, 64), sub_self(x.to_nat()))
     }
 
     theorem left_is(t: Times, x: Bits(64)): Act::timesLeft(t, x) = left(t, x, Act::times(t, x)) {
@@ -139,7 +139,7 @@ namespace Strings {
     theorem finish_is(op: StringOp, sz: Size, v: View):
         finish_at(op, sz, v, Act::span(sz, total(op, v)), Act::timesLeft(times(op), v.gpr.rcx)) = finish(op, sz, v)
     {
-        map_eq(λ (n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), _, _, span_is(sz, total(op, v))).trans(map_eq(λ (x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), _, _, left_is(times(op), v.gpr.rcx)))
+        cong_fn(λ (n: ℕ) => finish_at(op, sz, v, n, Act::timesLeft(times(op), v.gpr.rcx)), span_is(sz, total(op, v))).trans(cong_fn(λ (x: Bits(64)) => finish_at(op, sz, v, total(op, v) * sz.bytes(), x), left_is(times(op), v.gpr.rcx)))
     }
 
     // An operand that the thread may write is in the lower half.
@@ -220,7 +220,7 @@ namespace Strings {
                 have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true :=
                     eq_subst_r(λ (n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
                 have small: n <= 2 ^ 64 := small_operand(own, sound, v.gpr.rdi, n, to);
-                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ (b: Bool) => outcome(b).view, _, _, flat).trans(finish_is(op, sz, v)))
+                Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = cong_fn(λ (b: Bool) => outcome(b).view, flat).trans(finish_is(op, sz, v)))
             },
             Inr(other) => {
                 have met: Meets(own, outcome(false).needs) :=
@@ -387,7 +387,7 @@ namespace Strings {
         };
         let at := λ (c, si, di: Bits(64)) => v with { gpr = v.gpr with { rcx = c, rsi = si, rdi = di } };
         have is: v = partway(op, sz, v, 0, v.mem) :=
-            map_eq(λ (x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), _, _, none_done(times(op), v.gpr.rcx)).trans(map_eq(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), _, _, pointer(loads(op), v.gpr.rsi)).trans(map_eq(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), _, _, pointer(true, v.gpr.rdi))));
+            cong_fn(λ (x: Bits(64)) => at(x, v.gpr.rsi, v.gpr.rdi), none_done(times(op), v.gpr.rcx)).trans(cong_fn(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), x, v.gpr.rdi), pointer(loads(op), v.gpr.rsi)).trans(cong_fn(λ (x: Bits(64)) => at(left(times(op), v.gpr.rcx, 0), if loads(op) { v.gpr.rsi + bv(0 * sz.bytes(), 64) } else { v.gpr.rsi }, x), pointer(true, v.gpr.rdi))));
         Stage(d = 0, m = v.mem, low = le_refl(0), high = zero_at_most(total(op, v)), stops = Inr(Refl()), half = halfway_start(op, sz, v), is = is)
     }
 

@@ -92,11 +92,11 @@ namespace BitVec {
     theorem add_neg({ n: ℕ }, a: BitVec(n)): a.add(a.neg()) = of_nat(0) { add_comm(a, a.neg()).trans(neg_add(a)) }
 
     theorem add_add_neg({ n: ℕ }, a, b: BitVec(n)): a.add(b).add(b.neg()) = a {
-        add_assoc(a, b, b.neg()).trans(map_eq(λ (x: BitVec(n)) => a.add(x), b.add(b.neg()), of_nat(0), add_neg(b)).trans(add_zero(a)))
+        add_assoc(a, b, b.neg()).trans(cong_fn(λ (x: BitVec(n)) => a.add(x), add_neg(b)).trans(add_zero(a)))
     }
 
     theorem sub_eq_add_neg({ n: ℕ }, a, b: BitVec(n)): a.sub(b) = a.add(b.neg()) {
-        add_add_neg(a.sub(b), b).symm.trans(map_eq(λ (x: BitVec(n)) => x.add(b.neg()), a.sub(b).add(b), a, sub_add_cancel(a, b)))
+        add_add_neg(a.sub(b), b).symm.trans(cong_fn(λ (x: BitVec(n)) => x.add(b.neg()), sub_add_cancel(a, b)))
     }
 
     theorem add_sub_cancel({ n: ℕ }, a, b: BitVec(n)): a.add(b).sub(b) = a {
@@ -118,7 +118,7 @@ namespace BitVec {
     }
 
     theorem of_nat_succ(n, k: ℕ): of_nat(Succ(k), n := n) = add(of_nat(k), of_nat(1)) {
-        map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, by omega).trans(of_nat_add(n, k, 1))
+        cong_fn(λ (j: ℕ) => of_nat(j, n := n), (by omega: Succ(k) = k + 1)).trans(of_nat_add(n, k, 1))
     }
 
     inst fn comm_ring(implicit n: ℕ) → CommRing<BitVec(n)> {
@@ -171,7 +171,7 @@ namespace BitVec {
             unit_l: λ a => zero_add(a),
             unit_r: λ a => add_zero(a),
             inv: λ a => a.neg(),
-            inv_congr: λ a b h => map_eq(λ (x: BitVec(n)) => x.neg(), a, b, h),
+            inv_congr: λ a b h => cong_fn(λ (x: BitVec(n)) => x.neg(), h),
             inv_l: λ a => neg_add(a),
             inv_r: λ a => add_neg(a),
         }
@@ -185,7 +185,7 @@ namespace BitVec {
 
     theorem sub_zero({ n: ℕ }, x: BitVec(n)): x.sub(zero) = x {
         let y := x.sub(zero);
-        Eq::trans(add_zero(y), map_eq(word_add(n, y), of_nat(0), zero, of_nat_zero(n)).trans(sub_add_cancel(x, zero)))
+        Eq::trans(add_zero(y), cong_fn(word_add(n, y), of_nat_zero(n)).trans(sub_add_cancel(x, zero)))
     }
 
     theorem of_nat_mul(n, a, b: ℕ): of_nat(a * b, n := n) = (of_nat(a) * of_nat(b)) {
@@ -206,8 +206,8 @@ namespace BitVec {
     theorem of_int_neg_succ(n, k: ℕ): of_int(NegSucc(k), n := n) = complement(of_nat(k)) {
         let x := of_nat(k, n := n);
         let y := x.add(of_nat(1));
-        let h := map_eq(λ (j: ℕ) => of_nat(j, n := n), Succ(k), k + 1, by omega).trans(of_nat_add(n, k, 1));
-        map_eq(λ (w: BitVec(n)) => w.neg(), of_nat(Succ(k)), y, h).trans(complement_eq_neg(x).symm)
+        let h := cong_fn(λ (j: ℕ) => of_nat(j, n := n), (by omega: Succ(k) = k + 1)).trans(of_nat_add(n, k, 1));
+        cong_fn(λ (w: BitVec(n)) => w.neg(), h).trans(complement_eq_neg(x).symm)
     }
 }
 
@@ -242,13 +242,13 @@ namespace BitVec {
         let x := of_int(-a, n := n);
         let y := of_int(a, n := n);
         let z := -a + a;
-        eq_neg_of_add(x, y, Eq::trans(of_int_add(n, -a, a), map_eq(λ (v: Int) => of_int(v, n := n), z, 0, by ring)))
+        eq_neg_of_add(x, y, Eq::trans(of_int_add(n, -a, a), cong_fn(λ (v: Int) => of_int(v, n := n), (by ring: z = 0))))
     }
 
     theorem of_int_sub(n: ℕ, a, b: Int): of_int(a - b, n := n) = (of_int(a) - of_int(b)) {
         let x := of_int(a, n := n);
         let y := of_int(b, n := n);
-        of_int_add(n, a, -b).trans(map_eq(word_add(n, x), of_int(-b), y.neg(), of_int_neg(n, b)).trans(sub_eq_add_neg(x, y).symm))
+        of_int_add(n, a, -b).trans(cong_fn(word_add(n, x), of_int_neg(n, b)).trans(sub_eq_add_neg(x, y).symm))
     }
 }
 
@@ -256,13 +256,13 @@ namespace BitVec {
     theorem truncate_zero(n, extra: ℕ): truncate(n, extra, zero) = zero {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(λ (v: BitVec(k)) => BCons(k, false, v), truncate(k, extra, zero), zero, ih),
+            k + 1 with (ih) => cong_fn(λ (v: BitVec(k)) => BCons(k, false, v), ih),
         }
     }
 
     theorem truncate_neg(n, extra: ℕ, x: BitVec(n + extra)): truncate(n, extra, x.neg()) = truncate(n, extra, x).neg() {
         let y := truncate(n, extra, x);
         let z := truncate(n, extra, zero);
-        truncate_sub(n, extra, zero, x).trans(map_eq(λ (w: BitVec(n)) => w.sub(y), z, zero, truncate_zero(n, extra)))
+        truncate_sub(n, extra, zero, x).trans(cong_fn(λ (w: BitVec(n)) => w.sub(y), truncate_zero(n, extra)))
     }
 }

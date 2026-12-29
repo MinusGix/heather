@@ -133,7 +133,7 @@ theorem wc_counts<R: Read>(input: R): {
     rw(wc, seen);
     match Read::all(input).fst.trouble {
         Some(_) => Refl(),
-        None => map_eq(λ counts => Ok<Counts, Error>(counts), _, _, see_counts(Read::all(input).fst.text)),
+        None => cong_fn(λ counts => Ok<Counts, Error>(counts), see_counts(Read::all(input).fst.text)),
     }
 }
 

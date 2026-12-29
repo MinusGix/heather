@@ -183,7 +183,7 @@ theorem sign_fit_diff(x, p, z: ℕ, e: z = 0, l: 0 < x, h: x < p): BitVec::diff(
 }
 
 theorem sign_abs_cast(a: Int, s: Bool, x: ℕ, e: a = Int::of_sign(s, x)): a.nat_abs() = x {
-    map_eq(Int::nat_abs, a, Int::of_sign(s, x), e).trans(nat_abs_of_sign(s, x))
+    cong_fn(Int::nat_abs, e).trans(nat_abs_of_sign(s, x))
 }
 
 namespace BitVec {
@@ -202,23 +202,23 @@ namespace BitVec {
     }
 
     theorem magnitude_small(k: ℕ, x: BitVec(Succ(k)), p: x.to_nat() < 2 ^ k): x.magnitude() = x {
-        map_eq(λ (b: Bool) => Bool::select(b, x.neg(), x), x.sign_bit(), false, sign_bit_small(k, x, p))
+        cong_fn(λ (b: Bool) => Bool::select(b, x.neg(), x), sign_bit_small(k, x, p))
     }
 
     theorem magnitude_large(k: ℕ, x: BitVec(Succ(k)), p: 2 ^ k <= x.to_nat()): x.magnitude() = x.neg() {
-        map_eq(λ (b: Bool) => Bool::select(b, x.neg(), x), x.sign_bit(), true, sign_bit_large(k, x, p))
+        cong_fn(λ (b: Bool) => Bool::select(b, x.neg(), x), sign_bit_large(k, x, p))
     }
 
     theorem magnitude_high(k: ℕ, x: BitVec(Succ(k)), p: 2 ^ k <= x.to_nat()):
         x.magnitude().to_nat() = neg_magnitude(x.to_nat(), 2 ^ Succ(k))
     {
-        map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x.neg(), magnitude_large(k, x, p)).trans(neg_to_nat(x, le_trans(pow_two_pos(k), p)))
+        cong_fn(λ (v: BitVec(Succ(k))) => v.to_nat(), magnitude_large(k, x, p)).trans(neg_to_nat(x, le_trans(pow_two_pos(k), p)))
     }
 
     theorem to_int_of_sign(k: ℕ, x: BitVec(Succ(k))): x.to_int() = Int::of_sign(x.sign_bit(), x.magnitude().to_nat()) {
         match lt_or_ge(x.to_nat(), 2 ^ k) {
             Inl(p) =>
-                Eq::trans(to_int_small(k, x, p), cong_args(Int::of_sign, sign_bit_small(k, x, p), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x.magnitude(), x, magnitude_small(k, x, p)))),
+                Eq::trans(to_int_small(k, x, p), cong_args(Int::of_sign, sign_bit_small(k, x, p), cong_fn(λ (v: BitVec(Succ(k))) => v.to_nat(), magnitude_small(k, x, p)))),
             Inr(p) =>
                 Eq::trans(to_int_large(k, x, p), cong_args(Int::of_sign, sign_bit_large(k, x, p), magnitude_high(k, x, p))),
         }
@@ -232,7 +232,7 @@ namespace BitVec {
         match lt_or_ge(x.to_nat(), 2 ^ k) {
             Inl(p) => {
                 let q :=
-                    lt_cast(x.to_nat(), x.magnitude().to_nat(), 2 ^ k, 2 ^ k, map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), Refl(), p);
+                    lt_cast(x.to_nat(), x.magnitude().to_nat(), 2 ^ k, 2 ^ k, cong_fn(λ (v: BitVec(Succ(k))) => v.to_nat(), magnitude_small(k, x, p)), Refl(), p);
                 ⟨le_of_lt(q), λ (f: x.sign_bit() = false) => q⟩
             },
             Inr(p) => {
@@ -301,7 +301,7 @@ namespace BitVec {
     theorem magnitude_pos(k: ℕ, x: BitVec(Succ(k)), nz: x = zero → Empty): 0 < x.magnitude().to_nat() {
         match lt_or_ge(x.to_nat(), 2 ^ k) {
             Inl(p) =>
-                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), map_eq(λ (v: BitVec(Succ(k))) => v.to_nat(), x, x.magnitude(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj((e).trans(to_nat_zero(Succ(k)).symm))))),
+                lt_cast(0, 0, x.to_nat(), x.magnitude().to_nat(), Refl(), cong_fn(λ (v: BitVec(Succ(k))) => v.to_nat(), magnitude_small(k, x, p)), pos_of_ne_zero(x.to_nat(), λ (e: x.to_nat() = 0) => nz(to_nat_inj((e).trans(to_nat_zero(Succ(k)).symm))))),
             Inr(p) =>
                 lt_cast(0, 0, neg_magnitude(x.to_nat(), 2 ^ Succ(k)), x.magnitude().to_nat(), Refl(), magnitude_high(k, x, p).symm, difference_pos(x.to_nat(), 2 ^ Succ(k), to_nat_lt_pow(x))),
         }
@@ -398,7 +398,7 @@ namespace BitVec {
         match lt_or_ge(a.to_nat(), 2 ^ k) {
             Inl(p) => {
                 let e :=
-                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => Int::of_sign(b, r), a.sign_bit(), false, sign_bit_small(k, a, p)));
+                    srem_to_int(k, a, d).trans(cong_fn(λ (b: Bool) => Int::of_sign(b, r), sign_bit_small(k, a, p)));
                 rw(e);
                 zero_le_of_nat(r)
             },
@@ -422,7 +422,7 @@ namespace BitVec {
             },
             Inr(p) => {
                 let e :=
-                    srem_to_int(k, a, d).trans(map_eq(λ (b: Bool) => Int::of_sign(b, r), a.sign_bit(), true, sign_bit_large(k, a, p)));
+                    srem_to_int(k, a, d).trans(cong_fn(λ (b: Bool) => Int::of_sign(b, r), sign_bit_large(k, a, p)));
                 rw(e);
                 neg_of_nat_le_zero(r)
             },
@@ -449,7 +449,7 @@ namespace BitVec {
     theorem long_division_by_zero({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 0):
         a.long_division(d) = Nat::DivMod::mk(Nat::ones(n), a.to_nat())
     {
-        map_eq(word_division(n, a.to_nat()), d.to_nat(), 0, h)
+        cong_fn(word_division(n, a.to_nat()), h)
     }
 
     theorem udiv_urem_value({ n: ℕ }, a, d: BitVec(n), c: ℕ, value: d.to_nat() = c):
@@ -494,6 +494,6 @@ namespace BitVec {
         let y := of_nat(x.to_nat(), n := n);
         let e := to_nat_of_nat(n, x.to_nat(), h);
         let p := to_nat_inj(snoc_false_to_nat(y).trans(e).symm);
-        map_eq(λ (v: BitVec(Succ(n))) => v.init().to_nat(), x, y.snoc(false), p).trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), y.snoc(false).init(), y, init_snoc(y, false)).trans(e))
+        cong_fn(λ (v: BitVec(Succ(n))) => v.init().to_nat(), p).trans(cong_fn(λ (v: BitVec(n)) => v.to_nat(), init_snoc(y, false)).trans(e))
     }
 }

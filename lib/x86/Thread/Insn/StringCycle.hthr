@@ -140,7 +140,7 @@ namespace Strings {
     }
 
     theorem not_both(t: Times, h: t = Times::once, g: t = Times::counted): Empty {
-        impossible_tf(map_eq(isOnce, _, _, h).symm.trans(map_eq(isOnce, _, _, g)))
+        impossible_tf(cong_fn(isOnce, h).symm.trans(cong_fn(isOnce, g)))
     }
 
     theorem once_halts(
@@ -208,7 +208,7 @@ namespace Strings {
     ): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).run(), r, s, m) {
         let w0 := partway(op, sz, v, first, m0);
         have saves: View::Registers(w0, s) := eq_subst_r(λ (w: View) => View::Registers(w, s), clean.post, clean.regs);
-        have mem: SameBytes(m, m0) := λ a => clean.mem(a).trans(map_eq(λ (w: View) => w.mem(a), _, _, clean.post));
+        have mem: SameBytes(m, m0) := λ a => clean.mem(a).trans(cong_fn(λ (w: View) => w.mem(a), clean.post));
         have kept: Working(cx, partway(op, sz, v, first, m), s) :=
             Follows::working_mem(cx, w0, s, Follows::working_at(cx := cx, w0, s, clean.switches, saves), m);
         have user: r = Regs::asUser(r) := w.regs.user.switches;

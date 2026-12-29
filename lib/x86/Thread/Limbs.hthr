@@ -64,11 +64,11 @@ theorem nothing_more(y, x: ℕ, h: y + 0 = x): y = x { by omega }
 
 namespace Limbs {
     theorem spread(a, b, c, W: ℕ): (a + b + c) * W = a * W + b * W + c * W {
-        add_mul_distr(a + b, c, W).trans(map_eq(λ (x: ℕ) => x + c * W, _, _, add_mul_distr(a, b, W)))
+        add_mul_distr(a + b, c, W).trans(cong_fn(λ (x: ℕ) => x + c * W, add_mul_distr(a, b, W)))
     }
 
     theorem turn(S, b, W: ℕ): (S * b) * W = (S * W) * b {
-        mul_assoc(S, b, W).trans(map_eq(λ (x: ℕ) => S * x, _, _, mul_comm(b, W)).trans(mul_assoc(S, W, b).symm))
+        mul_assoc(S, b, W).trans(cong_fn(λ (x: ℕ) => S * x, mul_comm(b, W)).trans(mul_assoc(S, W, b).symm))
     }
 
     theorem two_chains(
@@ -77,7 +77,7 @@ namespace Limbs {
         first: y + o' * W = r + h + o,
         second: x + c' * W = y + lo + c,
     ): x + (hi + c' + o') * W = r + A + (h + c + o) {
-        map_eq(λ (z: ℕ) => x + z, _, _, spread(hi, c', o', W)).trans(chains_add(x, lo, hi * W, A, y, r, o, o' * W, c, c' * W, h, m, first, second))
+        cong_fn(λ (z: ℕ) => x + z, spread(hi, c', o', W)).trans(chains_add(x, lo, hi * W, A, y, r, o, o' * W, c, c' * W, h, m, first, second))
     }
 
     // A word on top of the others.
@@ -87,12 +87,12 @@ namespace Limbs {
         rest: X = R + S * b + K,
     ): x + X * W = (r + R * W) + (a + S * W) * b + k {
         have high: X * W = R * W + (S * W) * b + K * W :=
-            map_eq(λ (z: ℕ) => z * W, _, _, rest).trans(spread(R, S * b, K, W).trans(map_eq(λ (z: ℕ) => R * W + z + K * W, _, _, turn(S, b, W))));
-        Eq::trans(rests_add(x, k, K * W, r, R * W, a * b, (S * W) * b, X * W, first, high), map_eq(λ (z: ℕ) => (r + R * W) + z + k, _, _, add_mul_distr(a, S * W, b)))
+            cong_fn(λ (z: ℕ) => z * W, rest).trans(spread(R, S * b, K, W).trans(cong_fn(λ (z: ℕ) => R * W + z + K * W, turn(S, b, W))));
+        Eq::trans(rests_add(x, k, K * W, r, R * W, a * b, (S * W) * b, X * W, first, high), cong_fn(λ (z: ℕ) => (r + R * W) + z + k, add_mul_distr(a, S * W, b)))
     }
 
     theorem square(w: ℕ): Succ(w) * Succ(w) = Succ(w + w * w + w) {
-        map_eq(λ (z: ℕ) => Succ(w) + z, _, _, mul_comm(w, Succ(w))).trans(plus_more(w, w * w))
+        cong_fn(λ (z: ℕ) => Succ(w) + z, mul_comm(w, Succ(w))).trans(plus_more(w, w * w))
     }
 
     // What a word hands up fits into a word.
@@ -123,7 +123,7 @@ namespace Limbs {
         first: y + p * W = h + 0 + c,
         second: z + q * W = y + 0 + o,
     ): z + (q + p) * W = h + c + o {
-        map_eq(λ (t: ℕ) => z + t, _, _, add_mul_distr(q, p, W)).trans(wraps_add(z, q * W, y, p * W, h, c, o, first, second))
+        cong_fn(λ (t: ℕ) => z + t, add_mul_distr(q, p, W)).trans(wraps_add(z, q * W, y, p * W, h, c, o, first, second))
     }
 
     // The number that these words write, from the lowest on.
@@ -251,7 +251,7 @@ namespace Bytewise {
     }
 
     theorem eight_on(la: Linear, k: ℕ): (la + bv(k, 64)) + bv(8, 64) = la + bv(8 + k, 64) {
-        Linear::plus_plus(la, k, 8).trans(map_eq(λ (j: ℕ) => la + bv(j, 64), _, _, add_comm(k, 8)))
+        Linear::plus_plus(la, k, 8).trans(cong_fn(λ (j: ℕ) => la + bv(j, 64), add_comm(k, 8)))
     }
 
     // `n` words of memory from `k` bytes after `la` on.

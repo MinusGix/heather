@@ -112,7 +112,7 @@ theorem crossed({ a, b: ℕ }, h: a <= b, g: b < a): Empty { by omega }
 
 theorem from_start(a, i: ℕ): a <= a + i { by omega }
 
-theorem back(a, i: ℕ): (a + i) - a = i { map_eq(λ (n: ℕ) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
+theorem back(a, i: ℕ): (a + i) - a = i { cong_fn(λ (n: ℕ) => n - a, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
 
 theorem before_end({ a, start, n: ℕ }, h: start <= a, g: a - start < n): a < start + n {
     have whole: start + (a - start) = a := le_add(start, a, h);
@@ -157,7 +157,7 @@ theorem Part::inside(p: Part, a: ℕ, b: Byte, h: p.at(a) = Some(b)): p.start <=
 theorem Part::byte_at(p: Part, i: ℕ): p.at(p.start + i) = p.bytes.get_opt(i) {
     rw(Part::at);
     if from: ble(p.start, p.start + i) {
-        map_eq(λ (i: ℕ) => p.bytes.get_opt(i), _, _, back(p.start, i))
+        cong_fn(λ (i: ℕ) => p.bytes.get_opt(i), back(p.start, i))
     } else {
         impossible_tf(Eq::trans(leb_true(from_start(p.start, i)), from))
     }
@@ -247,7 +247,7 @@ theorem Range::place(
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
     have here: la.to_nat() = first + i :=
-        Eq::trans(map_eq(λ (a: Linear) => a.to_nat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::of_nat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(before, ends)));
+        Eq::trans(cong_fn(λ (a: Linear) => a.to_nat(), Eq::trans(Linear::reach(bv(first, 64), la), BitVec::of_nat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(before, ends)));
     ⟨eq_subst_l(λ (a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ (a: ℕ) => a < end, here, before)⟩
 }
 
@@ -262,8 +262,8 @@ theorem Image::byte_at(
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
     have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i :=
-        Eq::trans(map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, BitVec::of_nat_add(64, p.start, i)), small_address(before));
-    map_eq(Parts::at(image.parts), _, _, sum).trans(here)
+        Eq::trans(cong_fn(λ (x: Bits(64)) => x.to_nat(), BitVec::of_nat_add(64, p.start, i)), small_address(before));
+    cong_fn(Parts::at(image.parts), sum).trans(here)
 }
 
 // The stack isn't where a part of the file is.
@@ -389,8 +389,8 @@ theorem Rights::holds(
         [] => (),
         [b, ..bytes] with (ih) => {
             have first: own.code(la) = Some(b) :=
-                Eq::trans(map_eq(own.code, _, _, Linear::plus_zero(la)), h(0, b, Refl()));
-            (first, ih(la + bv(1, 64), λ i c is => map_eq(own.code, _, _, Linear::step(la, i)).trans(h(Succ(i), c, is))))
+                Eq::trans(cong_fn(own.code, Linear::plus_zero(la)), h(0, b, Refl()));
+            (first, ih(la + bv(1, 64), λ i c is => cong_fn(own.code, Linear::step(la, i)).trans(h(Succ(i), c, is))))
         },
     }
 }

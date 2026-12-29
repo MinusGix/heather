@@ -126,7 +126,7 @@ namespace Native {
         Eventually(own, λ x => (x.rip = base + bv(Code::bytes(hands_over(Room::mk(width, count, true, behind))).length(), 64)) × (x.gpr.rsp = v.gpr.rsp) × (x.mem = with_address(Room::mk(width, count, true, behind), v)) × ArgsPassed(Room::mk(width, count, true, behind), x, n), w)
     {
         have size: w.gpr.r8 - w.gpr.rsp = bv(n, 64) :=
-            map_eq(λ (x: Bits(64)) => x - w.gpr.rsp, _, _, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
+            cong_fn(λ (x: Bits(64)) => x - w.gpr.rsp, end_).trans(taken_back(w.gpr.rsp, bv(n, 64)));
         match count {
             0 =>
                 x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, 0, true, behind)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), size)))))),
@@ -134,7 +134,7 @@ namespace Native {
                 0 =>
                     x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, 0)), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (Refl(), (sp, (mem, (Refl(), (Refl(), size)))))),
                 j + 1 =>
-                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (λ i small => can(Refl())(second_start + bv(i, 64), Range::at(second_start, 8, i, small)), (Refl(), (sp, (map_eq(λ (m: Bytewise) => m.write(8, second_start, w.gpr.rsp), _, _, mem).trans(map_eq(λ (sp: Bits(64)) => v.mem.write(8, second_start, sp), _, _, sp)), (Refl(), size)))))),
+                    x86::Thread::Program::Program::run(own := own, base := base, lines := hands_over(Room::mk(width, Succ(k), true, Succ(j))), pr, [], _, 0, w, Eq::trans(start, Linear::plus_zero(base)), λ us => (λ i small => can(Refl())(second_start + bv(i, 64), Range::at(second_start, 8, i, small)), (Refl(), (sp, (cong_fn(λ (m: Bytewise) => m.write(8, second_start, w.gpr.rsp), mem).trans(cong_fn(λ (sp: Bits(64)) => v.mem.write(8, second_start, sp), sp)), (Refl(), size)))))),
             },
         }
     }
@@ -193,11 +193,11 @@ namespace Native {
                     have next: x86::Thread::Program::Program(own, base + bv(41, 64), hands_over(r)) :=
                         x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(41, 64), hands_over(r), [], eq_subst_r(λ (bytes: List<Byte>) => own.Holds(base + bv(41, 64), bytes), append_nil(Code::bytes(hands_over(r))), two.snd)));
                     Eventually::then(LastText::finds(one, v, start, hands_lands(r, next), most, texts, g), λ w f => {
-                        have rip: w.rip = base + bv(41, 64) := map_eq(λ (w: View) => w.rip, _, _, f.at_);
-                        have sp: w.gpr.rsp = v.gpr.rsp := map_eq(λ (w: View) => w.gpr.rsp, _, _, f.at_);
-                        have mem: w.mem = v.mem := map_eq(λ (w: View) => w.mem, _, _, f.at_);
+                        have rip: w.rip = base + bv(41, 64) := cong_fn(λ (w: View) => w.rip, f.at_);
+                        have sp: w.gpr.rsp = v.gpr.rsp := cong_fn(λ (w: View) => w.gpr.rsp, f.at_);
+                        have mem: w.mem = v.mem := cong_fn(λ (w: View) => w.mem, f.at_);
                         have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) :=
-                            map_eq(λ (w: View) => w.gpr.r8, _, _, f.at_).trans(map_eq(λ (sp: Linear) => sp + bv(f.size, 64), _, _, sp.symm));
+                            cong_fn(λ (w: View) => w.gpr.r8, f.at_).trans(cong_fn(λ (sp: Linear) => sp + bv(f.size, 64), sp.symm));
                         Eventually::weaken(hands_run(width, count, behind, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(r)).length())), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
                     })
                 },

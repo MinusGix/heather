@@ -73,7 +73,7 @@ namespace Blind {
             let b := y(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        λ v f => map_eq(after, _, _, h(v, f)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, x(v).view, f)))
+        λ v f => cong_fn(after, h(v, f)).trans(cong_fn(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), g(x(v).value, x(v).view, f)))
     }
 
     theorem gpr(g: Gpr): Blind<_>(Act::gpr(g)) {
@@ -412,7 +412,7 @@ namespace Again {
     fn Overrides(g: Undefined → Flags → Flags) → Sort { (u, u': Undefined, f: Flags) → g(u', g(u, f)) = g(u', f) }
 
     theorem setFlags(g: Undefined → Flags → Flags, h: Overrides(g)): Again(λ u => Act::setFlags(g(u))) {
-        λ u u' v => map_eq(λ (f: Flags) => Outcome(value = (), view = v with { flags = f }, needs = []), _, _, h(u, u', v.flags))
+        λ u u' v => cong_fn(λ (f: Flags) => Outcome(value = (), view = v with { flags = f }, needs = []), h(u, u', v.flags))
     }
 
     theorem pure: Again(λ _ => Act::pure(())) {
@@ -432,7 +432,7 @@ namespace Again {
                 let b := y(o.value, u', o.view);
                 Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
-            map_eq(after, _, _, h(v, f)).trans(map_eq(λ (b: Outcome<Unit>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, u, u', x(v).view)))
+            cong_fn(after, h(v, f)).trans(cong_fn(λ (b: Outcome<Unit>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), g(x(v).value, u, u', x(v).view)))
         }
     }
 

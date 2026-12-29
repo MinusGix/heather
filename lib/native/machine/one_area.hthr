@@ -40,6 +40,6 @@ namespace Native {
         is_i: Nat::eq_bool(i, first_own), is_j: Nat::eq_bool(j, first_own),
     ): Empty {
         have e: i = j := Eq::trans(same_sound(is_i), same_sound(is_j));
-        impossible_tf(Eq::trans(map_eq(λ (i: ℕ) => Nat::eq_bool(i, j), _, _, e).trans(same_self(j)), other))
+        impossible_tf(Eq::trans(cong_fn(λ (i: ℕ) => Nat::eq_bool(i, j), e).trans(same_self(j)), other))
     }
 }

@@ -207,7 +207,7 @@ namespace Native {
         is_: entrance_of(f) = Some(e),
     ): doors_there(es, fs) → has_entrance(e, es) {
         match in_ {
-            Member::head(_) => λ h => map_eq(door_there(es), _, _, is_).symm.trans(both_true(_, _, h).fst),
+            Member::head(_) => λ h => cong_fn(door_there(es), is_).symm.trans(both_true(_, _, h).fst),
             Member::tail(_, _, _) with (ih) => λ h => ih(both_true(_, _, h).snd),
         }
     }
@@ -235,7 +235,7 @@ namespace Native {
     theorem may_ask(asks, asking: Bool, h: (asks || ! asking) = true, it: asking = true): asks = true {
         match asks {
             true => Refl(),
-            false => impossible_ft(map_eq(Bool::not, _, _, it).symm.trans(h)),
+            false => impossible_ft(cong_fn(Bool::not, it).symm.trans(h)),
         }
     }
 
@@ -403,7 +403,7 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_r(λ (e: Entrance) => is_guard(find(all, e.inside())) = false, same_entrance_is(x, e, yes), not_so(_, two.fst)),
                     Inr(no) =>
-                        ih(two.snd, map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_)),
+                        ih(two.snd, cong_fn(λ (b: Bool) => b || has_entrance(e, es), no).symm.trans(in_)),
                 }
             },
         }
@@ -478,7 +478,7 @@ namespace Native {
     ): conv_of(x, e.inside()) = plain_convention(e.inside()) {
         match x {
             None => usual_inside(e, fine),
-            Some(x) => map_eq(λ (b: Bool) => convention_of(b, e.inside()), _, _, h),
+            Some(x) => cong_fn(λ (b: Bool) => convention_of(b, e.inside()), h),
         }
     }
 
@@ -488,7 +488,7 @@ namespace Native {
         fine: e.fine(),
     ): stranger(e.inside(), call, entrance, other) = other {
         let f := e.inside();
-        map_eq(
+        cong_fn(
             λ (o: Option<Given>) => match o {
                 Some(c) => call(c),
                 None => match entrance_of(f) {
@@ -496,16 +496,12 @@ namespace Native {
                     None => other,
                 },
             },
-            _,
-            _,
             not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(fine).left, _)),
-        ).trans(map_eq(
+        ).trans(cong_fn(
             λ (o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
                 None => other,
             },
-            _,
-            _,
             inside_no_entrance(e.item, e.name, e.rest, e.ways),
         ))
     }
@@ -526,7 +522,7 @@ namespace Native {
         h: is_part(parts, f),
     ): IsPart(parts.map(Optimize::improved_part(t)), f) {
         let there := has_part(parts, f, h);
-        ⟨_, Optimize::program_improved(t, f, parts).trans(map_eq(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => x.map(Optimize::improved_code(t, f)), _, _, there.proof))⟩
+        ⟨_, Optimize::program_improved(t, f, parts).trans(cong_fn(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => x.map(Optimize::improved_code(t, f)), there.proof))⟩
     }
 
     struct FileFits(asks: Bool, all: Contents) {
@@ -562,9 +558,9 @@ namespace Native {
         let c := both_true(_, _, both_true(_, _, b.snd).fst);
         have bytes: bytes_of_lines(lines) = x.code := lines_give_right(lines)(x.code, c.snd);
         have size: x.code.len() = built_size(m) :=
-            Eq::trans(map_eq(λ (xs: List<u8>) => xs.len(), _, _, bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
+            Eq::trans(cong_fn(λ (xs: List<u8>) => xs.len(), bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
         have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), x.code.len()) :=
-            Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
+            Eq::trans(after_two(base, _, _), cong_fn(after_bytes(after_bytes(base, o.start(f))), size.symm));
         have here: o.start(f) + built_size(m) < 2147483648 :=
             eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size, le_of_leb(c.fst));
         have good: well_encoded(Target::usual, lines) :=
@@ -663,7 +659,7 @@ namespace Native {
                 let right := calls_right(asks, cs, all.entrances, _, fine_calls, g, in_);
                 let front := front_there(own, base, all, there);
                 have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
-                GivenThere::mk(front.fst.offers, map_eq(λ (x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ (x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ (x: Option<Placed>) => slots_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), right.may, eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), map_eq(λ (x: Option<Placed>) => start_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
+                GivenThere::mk(front.fst.offers, cong_fn(λ (x: Option<Placed>) => conv_of(x, q), not_ours).trans(usual_given(g)), cong_fn(λ (x: Option<Placed>) => sum_of(x, q), not_ours).trans(stranger_given(g)), cong_fn(λ (x: Option<Placed>) => slots_of(all, x, q), not_ours).trans(stranger_call(g, _, _, _)), right.may, eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), g.bytes()), cong_fn(λ (x: Option<Placed>) => start_of(all, x, q), not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
             },
             λ f c found g in_ none not_call e is_ => {
                 let i := e.inside();
@@ -678,13 +674,13 @@ namespace Native {
                 let t3 := both_true(_, _, t2.snd);
                 have not_ours: find(all, g) = None := not_found(all, g, before_none(t, routines(all), g, none));
                 have conv: o.conv(g) = o.conv(i) :=
-                    Eq::trans(map_eq(λ (x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, fine, no_guard(all, _, rest.fst, e, among))));
+                    Eq::trans(cong_fn(λ (x: Option<Placed>) => conv_of(x, g), not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, fine, no_guard(all, _, rest.fst, e, among))));
                 have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) :=
-                    map_eq(λ (x: Option<Placed>) => start_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
+                    cong_fn(λ (x: Option<Placed>) => start_of(all, x, g), not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
                 let there_ := front_there(own, base, all, there).snd;
                 have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) :=
                     code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
-                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ (x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ (x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e, fine))), eq_subst_l(λ (n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
+                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, cong_fn(λ (x: Option<Placed>) => sum_of(x, g), not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), cong_fn(λ (x: Option<Placed>) => slots_of(all, x, g), not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e, fine))), eq_subst_l(λ (n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
             },
         )
     }

@@ -181,18 +181,18 @@ namespace Native {
         match k generalizing (vs, vw) {
             write(to) => match to generalizing (vs, vw) {
                 output =>
-                    ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::output).request()(vs)).snd, _, _, vw.fst), ())),
+                    ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::output).request()(vs)).snd, vw.fst), ())),
                 errors =>
-                    ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::errors).request()(vs)).snd, _, _, vw.fst), ())),
+                    ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::write(Sink::errors).request()(vs)).snd, vw.fst), ())),
             },
             receive =>
-                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::receive.request()(vs)).snd, _, _, vw.fst), ((), ()))),
-            open => ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::open.request()(vs)).snd, _, _, vw.fst), ())),
+                ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::receive.request()(vs)).snd, vw.fst), ((), ()))),
+            open => ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::open.request()(vs)).snd, vw.fst), ())),
             fetch =>
-                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::fetch.request()(vs)).snd, _, _, vw.fst), ((), ()))),
+                ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::fetch.request()(vs)).snd, vw.fst), ((), ()))),
             close =>
-                ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::close.request()(vs)).snd, _, _, vw.fst), ())),
-            more => ((), (map_eq(λ (t: Thing) => Thing::ask(t, LinuxCall::more.request()(vs)).snd, _, _, vw.fst), ())),
+                ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::close.request()(vs)).snd, vw.fst), ())),
+            more => ((), (cong_fn(λ (t: Thing) => Thing::ask(t, LinuxCall::more.request()(vs)).snd, vw.fst), ())),
         }
     }
 

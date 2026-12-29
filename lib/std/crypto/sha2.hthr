@@ -330,7 +330,7 @@ namespace Sha2 {
         p: Sha2, message: List<BitVec(8)>, h: Sha2State(p.width()),
         hashed: p.hash(message) = h,
     ): p.digest(message) = p.spell(h) {
-        map_eq(p.spell(), p.hash(message), h, hashed)
+        cong_fn(p.spell(), hashed)
     }
 }
 

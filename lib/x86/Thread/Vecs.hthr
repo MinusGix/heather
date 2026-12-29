@@ -114,7 +114,7 @@ namespace Xmm {
     }
 
     theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r {
-        map_eq(λ (n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::of_nat_to_nat(r))
+        cong_fn(λ (n: ℕ) => bv(n, 5), number_of(r, x, h)).trans(BitVec::of_nat_to_nat(r))
     }
 
     theorem reg_eq(k, x: Xmm): beq(k.reg(), x.reg()) = beq(k.number(), x.number()) {

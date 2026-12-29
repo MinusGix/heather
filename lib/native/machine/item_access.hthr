@@ -72,7 +72,7 @@ namespace Native {
     }
 
     theorem split_up(b, n, q, k: ℕ): b * (q * n + k) = (b * n) * q + b * k {
-        mul_add_distr(b, q * n, k).trans(map_eq(λ (x: ℕ) => x + b * k, _, _, map_eq(λ (x: ℕ) => b * x, _, _, mul_comm(q, n)).trans(mul_assoc(b, n, q).symm)))
+        mul_add_distr(b, q * n, k).trans(cong_fn(λ (x: ℕ) => x + b * k, cong_fn(λ (x: ℕ) => b * x, mul_comm(q, n)).trans(mul_assoc(b, n, q).symm)))
     }
 
     theorem item_offset(w: Width, i: Bits(64)):
@@ -81,16 +81,16 @@ namespace Native {
         let n := Owning::InHeap::per(w);
         have ⟨word_, rest_⟩ := Owning::InHeap::where_item(w, i);
         have number: number_in_word(w, i) = i.to_nat() % n :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rest_).trans(BitVec::to_nat_of_nat(64, _, few_per(w, _, mod_lt(i.to_nat(), n, some_per(w)))));
+            cong_fn(λ (x: Bits(64)) => x.to_nat(), rest_).trans(BitVec::to_nat_of_nat(64, _, few_per(w, _, mod_lt(i.to_nat(), n, some_per(w)))));
         have whole: i.to_nat() = word_of_item(w, i) * n + number_in_word(w, i) :=
             div_mul_add_mod(i.to_nat(), n).symm.trans(cong_args(λ (q: ℕ) (k: ℕ) => q * n + k, word_.symm, number.symm));
-        map_eq(λ (x: ℕ) => bytes_of(w) * x, _, _, whole).trans(split_up(bytes_of(w), n, word_of_item(w, i), number_in_word(w, i)).trans(map_eq(λ (e: ℕ) => e * word_of_item(w, i) + bytes_of(w) * number_in_word(w, i), _, _, per_word(w))))
+        cong_fn(λ (x: ℕ) => bytes_of(w) * x, whole).trans(split_up(bytes_of(w), n, word_of_item(w, i), number_in_word(w, i)).trans(cong_fn(λ (e: ℕ) => e * word_of_item(w, i) + bytes_of(w) * number_in_word(w, i), per_word(w))))
     }
 
     theorem item_is_at(w: Width, p: Bits(64), i: Bits(64)):
         element(w, p, i.to_nat()).start = item_place(w, element(Width::w64, p, word_of_item(w, i)).start, number_in_word(w, i))
     {
-        map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, item_offset(w, i)).trans(Linear::plus_plus(p, 8 * word_of_item(w, i), bytes_of(w) * number_in_word(w, i)).symm)
+        cong_fn(λ (k: ℕ) => p.add(BitVec::of_nat(k)), item_offset(w, i)).trans(Linear::plus_plus(p, 8 * word_of_item(w, i), bytes_of(w) * number_in_word(w, i)).symm)
     }
 
     theorem item_inside(w: Width, p: Bits(64), i: Bits(64)):
@@ -107,7 +107,7 @@ namespace Native {
         i: Bits(64),
         below: has_item(w, ws, i),
     ): m.word(bits(w), bytes_of(w), element(w, p, i.to_nat()).start) = item_at(w, ws, i) {
-        map_eq(m.word(bits(w), bytes_of(w)), _, _, item_is_at(w, p, i)).trans(item_loaded(w, m, _, in_its_word(w, i), in_word_low(w, i)).trans(map_eq(λ (x: Bits(64)) => Owning::InHeap::item_in(w, x, in_its_word(w, i)), _, _, h.words(word_of_item(w, i), below))))
+        cong_fn(m.word(bits(w), bytes_of(w)), item_is_at(w, p, i)).trans(item_loaded(w, m, _, in_its_word(w, i), in_word_low(w, i)).trans(cong_fn(λ (x: Bits(64)) => Owning::InHeap::item_in(w, x, in_its_word(w, i)), h.words(word_of_item(w, i), below))))
     }
 
     // With another item there, the words are `put_item`, and they lie where they did.
@@ -126,7 +126,7 @@ namespace Native {
             match eq_dec(j, q) {
                 Inl(e) => {
                     have here: m'.word(64, 8, element(Width::w64, p, q).start) = y :=
-                        map_eq(λ (a: Linear) => m.write(bytes_of(w), a, x).word(64, 8, element(Width::w64, p, q).start), _, _, item_is_at(w, p, i)).trans(item_stored(w, m, _, in_its_word(w, i), x, in_word_low(w, i)).trans(map_eq(λ (z: Bits(64)) => Owning::InHeap::with_item(w, z, in_its_word(w, i), x), _, _, h.words(q, below))));
+                        cong_fn(λ (a: Linear) => m.write(bytes_of(w), a, x).word(64, 8, element(Width::w64, p, q).start), item_is_at(w, p, i)).trans(item_stored(w, m, _, in_its_word(w, i), x, in_word_low(w, i)).trans(cong_fn(λ (z: Bits(64)) => Owning::InHeap::with_item(w, z, in_its_word(w, i), x), h.words(q, below))));
                     eq_subst_l(λ (j: ℕ) => m'.word(64, 8, element(Width::w64, p, j).start) = word_at(ws.replace(q, y), j), e.symm, here.trans(word_at_here(ws, q, y, below).symm))
                 },
                 Inr(no) =>

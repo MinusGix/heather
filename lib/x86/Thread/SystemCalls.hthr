@@ -72,7 +72,7 @@ namespace Linux {
         w: Writing(own, v, file, t),
     ): request(v) = Request::write(file, t) {
         have bytes: bytes(v.mem, v.gpr.rsi, t.length()) = t := text_bytes(λ _ _ => Refl(), v.gpr.rsi, t, w.text);
-        map_eq(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, w.number).trans(map_eq(λ (x: Bits(64)) => Request::write(x, Linux::bytes(v.mem, v.gpr.rsi, v.gpr.rdx.to_nat())), _, _, w.file).trans(map_eq(λ (n: ℕ) => Request::write(file, Linux::bytes(v.mem, v.gpr.rsi, n)), _, _, w.size).trans(map_eq(Request::write(file), _, _, bytes))))
+        cong_fn(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), w.number).trans(cong_fn(λ (x: Bits(64)) => Request::write(x, Linux::bytes(v.mem, v.gpr.rsi, v.gpr.rdx.to_nat())), w.file).trans(cong_fn(λ (n: ℕ) => Request::write(file, Linux::bytes(v.mem, v.gpr.rsi, n)), w.size).trans(cong_fn(Request::write(file), bytes))))
     }
 
     // A thread at a SYSCALL that reads from a file, up to `room` bytes, into bytes that it may write.
@@ -106,7 +106,7 @@ namespace Linux {
         { own: Rights }, { v: View }, { file: Bits(64) }, { room: ℕ },
         r: Reading(own, v, file, room),
     ): request(v) = Request::read(file, room) {
-        map_eq(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number).trans(map_eq(λ (x: Bits(64)) => Request::read(x, v.gpr.rdx.to_nat()), _, _, r.file).trans(map_eq(Request::read(file), _, _, r.size)))
+        cong_fn(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), r.number).trans(cong_fn(λ (x: Bits(64)) => Request::read(x, v.gpr.rdx.to_nat()), r.file).trans(cong_fn(Request::read(file), r.size)))
     }
 
     fn firsts(bytes: List<Byte>, n: ℕ) → List<Byte> {
@@ -126,8 +126,8 @@ namespace Linux {
         match n generalizing (bytes) {
             0 => Refl(),
             _ + 1 with (same) => match bytes {
-                [] => map_eq(λ (n: ℕ) => Succ(n), _, _, same([])),
-                [_, ..bytes] => map_eq(λ (n: ℕ) => Succ(n), _, _, same(bytes)),
+                [] => cong_fn(λ (n: ℕ) => Succ(n), same([])),
+                [_, ..bytes] => cong_fn(λ (n: ℕ) => Succ(n), same(bytes)),
             },
         }
     }
@@ -164,7 +164,7 @@ namespace Linux {
     }
 
     theorem offset(a, x: Bits(64)): (a + x) - a = x {
-        map_eq(λ (y: Bits(64)) => y - a, _, _, BitVec::add_comm(a, x)).trans(BitVec::add_sub_cancel(x, a))
+        cong_fn(λ (y: Bits(64)) => y - a, BitVec::add_comm(a, x)).trans(BitVec::add_sub_cancel(x, a))
     }
 
     // They are in memory then, for the thread to read.
@@ -180,10 +180,10 @@ namespace Linux {
                 Range::at(start, room, k, by omega);
             have within: Fills::within(start, room, start + bv(k, 64)) := leb_true(inside);
             have place: Bits::toNat((start + bv(k, 64)) - start) = k :=
-                map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, offset(start, bv(k, 64))).trans(BitVec::to_nat_of_nat(64, k, by omega));
+                cong_fn(λ (x: Bits(64)) => x.to_nat(), offset(start, bv(k, 64))).trans(BitVec::to_nat_of_nat(64, k, by omega));
             have here: overlay(mem, start, room, a.bytes)(start + bv(k, 64)) = a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) :=
-                map_eq(λ (b: Bool) => if b { a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) } else { mem(start + bv(k, 64)) }, _, _, within);
-            (Inr(mine(_, inside)), here.trans(map_eq(λ (k: ℕ) => a.bytes.getD(k, bv(0, 8)), _, _, place).trans(firsts_at(a.bytes, n, k, small).symm)))
+                cong_fn(λ (b: Bool) => if b { a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) } else { mem(start + bv(k, 64)) }, within);
+            (Inr(mine(_, inside)), here.trans(cong_fn(λ (k: ℕ) => a.bytes.getD(k, bv(0, 8)), place).trans(firsts_at(a.bytes, n, k, small).symm)))
         })
     }
 
@@ -204,7 +204,7 @@ namespace Linux {
         { own: Rights }, { v: View }, { status: Bits(64) },
         e: Exiting(own, v, status),
     ): request(v) = Request::exit(status) {
-        map_eq(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, e.number).trans(map_eq(Request::exit, _, _, e.status))
+        cong_fn(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), e.number).trans(cong_fn(Request::exit, e.status))
     }
 
     // # Files by name
@@ -270,7 +270,7 @@ namespace Linux {
                     have more: name(mem, start + bv(1, 64), most) = firsts_of(t, most) :=
                         later(t, start + bv(1, 64), there.snd, more);
                     rw(name, there.fst.snd);
-                    Eq::trans(map_eq(λ (ends: Bool) => if ends { [] } else { [b, ..name(mem, start + bv(1, 64), most)] }, _, _, first), map_eq(Cons(b), _, _, more))
+                    Eq::trans(cong_fn(λ (ends: Bool) => if ends { [] } else { [b, ..name(mem, start + bv(1, 64), most)] }, first), cong_fn(Cons(b), more))
                 },
             },
         }
@@ -279,7 +279,7 @@ namespace Linux {
     theorem one_longer(t: List<Byte>, b: Byte): (t ++ [b]).length() = t.length() + 1 {
         match t {
             [] => Refl(),
-            [_, .._] with (same) => map_eq(λ (n: ℕ) => Succ(n), _, _, same),
+            [_, .._] with (same) => cong_fn(λ (n: ℕ) => Succ(n), same),
         }
     }
 
@@ -322,7 +322,7 @@ namespace Linux {
         have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) := λ a at => {
             have few := firsts_few(name, longest);
             have size: Linux::name(v.mem, v.gpr.rsi, longest).length() = seen(name).length() :=
-                map_eq(λ (t: List<Byte>) => t.length(), _, _, Opening::shows(h));
+                cong_fn(λ (t: List<Byte>) => t.length(), Opening::shows(h));
             have all: (name ++ [bv(0, 8)]).length() = name.length() + 1 := one_longer(name, _);
             have at: (a - v.gpr.rsi).to_nat() < 1 + Linux::name(v.mem, v.gpr.rsi, longest).length() :=
                 few_within(longest, _, _, at).left;
@@ -376,7 +376,7 @@ namespace Linux {
         have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) := λ a at => {
             have few := firsts_few(name, longest);
             have size: Linux::name(v.mem, v.gpr.rsi, longest).length() = seen(name).length() :=
-                map_eq(λ (t: List<Byte>) => t.length(), _, _, Reserving::shows(h));
+                cong_fn(λ (t: List<Byte>) => t.length(), Reserving::shows(h));
             have all: (name ++ [bv(0, 8)]).length() = name.length() + 1 := one_longer(name, _);
             have at: (a - v.gpr.rsi).to_nat() < 1 + Linux::name(v.mem, v.gpr.rsi, longest).length() :=
                 few_within(longest, _, _, at).left;
@@ -495,7 +495,7 @@ namespace Linux {
         { own: Rights }, { v: View }, { file: Bits(64) },
         h: Closing(own, v, file),
     ): request(v) = Request::close(file) {
-        map_eq(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number).trans(map_eq(Request::close, _, _, h.file))
+        cong_fn(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), h.number).trans(cong_fn(Request::close, h.file))
     }
 
     // # The time
@@ -520,7 +520,7 @@ namespace Linux {
         { own: Rights }, { v: View }, { clock: Bits(64) },
         h: Timing(own, v, clock),
     ): request(v) = Request::time(clock) {
-        map_eq(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number).trans(map_eq(Request::time, _, _, h.clock))
+        cong_fn(λ (x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), h.number).trans(cong_fn(Request::time, h.clock))
     }
 
     // The time is in the buffer then.

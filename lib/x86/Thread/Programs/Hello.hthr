@@ -105,7 +105,7 @@ namespace Hello {
         v: View,
         start: v.rip = base,
     ): Eventually(own.using(features), Writes(v, base), v) {
-        Program::run(own := own.using(features), base := base, lines := code, p, [22], Writes(v, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Writes(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = map_eq(λ (a: Linear) => a + bv(16, 64), _, _, Linear::plus_plus(base, 10, 7)).trans(Linear::plus_plus(base, 17, 16)), rdx = Refl(), mem = Refl()))
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Writes(v, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Writes(rip = Refl(), rax = Refl(), rdi = Refl(), rsi = cong_fn(λ (a: Linear) => a + bv(16, 64), Linear::plus_plus(base, 10, 7)).trans(Linear::plus_plus(base, 17, 16)), rdx = Refl(), mem = Refl()))
     }
 
     theorem to_exit(
@@ -167,11 +167,11 @@ namespace Hello {
             Numbers::Same_slot::from_start(init, About::apart).about(write);
         Proceeds::runs(before, v, Writes(v, base), to_write(p, v, start), λ w h => {
             let writing: Linux::Writing(own.using(features), w, bv(1, 64), text) :=
-                Linux::Writing(here = calls_at(p, w, Inl(h.rip)), number = h.rax, file = h.rdi, size = map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, h.rdx), text = there(given, w, h));
+                Linux::Writing(here = calls_at(p, w, Inl(h.rip)), number = h.rax, file = h.rdi, size = cong_fn(λ (x: Bits(64)) => x.to_nat(), h.rdx), text = there(given, w, h));
             Proceeds::writes(writing, about_write, λ _ => then.waits, λ a _ _ u => {
                 let w' := Linux::behind(w, Linux::Service::write, a, u);
                 have back: w'.rip = base + bv(24, 64) :=
-                    map_eq(λ (a: Linear) => a + bv(2, 64), _, _, h.rip).trans(Linear::plus_plus(base, 22, 2));
+                    cong_fn(λ (a: Linear) => a + bv(2, 64), h.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Exits(base), to_exit(p, w', back), λ w e => Proceeds::exits(Linux::Exiting(here = calls_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => then.ends(_, World::last_to_output)))
             })
         })

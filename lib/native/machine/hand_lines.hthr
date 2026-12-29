@@ -174,7 +174,7 @@ namespace Native::Bytes {
 
     theorem distance_is(by_: Bits(64)): far_imm(by_) = distance(by_) {
         have it: four(Bits::zext(32, by_)) = distance(by_) :=
-            map_eq(λ (a: Byte) => [a, Bits::zext(32, by_).slice(8, 8), Bits::zext(32, by_).slice(16, 8), Bits::zext(32, by_).slice(24, 8)], _, _, slice_0(by_)).trans(cong_args(λ (b, c: Byte) => [by_.slice(0, 8), b, c, Bits::zext(32, by_).slice(24, 8)], slice_8(by_), slice_16(by_)).trans(map_eq(λ (d: Byte) => [by_.slice(0, 8), by_.slice(8, 8), by_.slice(16, 8), d], _, _, slice_24(by_))));
+            cong_fn(λ (a: Byte) => [a, Bits::zext(32, by_).slice(8, 8), Bits::zext(32, by_).slice(16, 8), Bits::zext(32, by_).slice(24, 8)], slice_0(by_)).trans(cong_args(λ (b, c: Byte) => [by_.slice(0, 8), b, c, Bits::zext(32, by_).slice(24, 8)], slice_8(by_), slice_16(by_)).trans(cong_fn(λ (d: Byte) => [by_.slice(0, 8), by_.slice(8, 8), by_.slice(16, 8), d], slice_24(by_))));
         it
     }
 
@@ -189,7 +189,7 @@ namespace Native::Bytes {
     }
 
     theorem near_bytes(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(distance(by_)) {
-        near_imm(by_, h).trans(map_eq(λ (xs: List<Byte>) => Some(xs), _, _, distance_is(by_)))
+        near_imm(by_, h).trans(cong_fn(λ (xs: List<Byte>) => Some(xs), distance_is(by_)))
     }
 
     // The operands of a jump that goes this far.
@@ -239,15 +239,15 @@ namespace Native::Bytes {
     fn LineIs(l: AsmLine) → Sort { one_of(l.bytes, Portable::portableEncodings(Target::usual.least(), l.instr)) }
 
     theorem jmp_there(by_: Bits(64), h: Near(by_)): LineIs(jmp_line(by_)) {
-        writes_one(_, _, _, jmp_writes(_, _, _, _), Or::Inr(Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0xE9, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), _, _, near_bytes(by_, h)))))
+        writes_one(_, _, _, jmp_writes(_, _, _, _), Or::Inr(Or::Inl(cong_fn(λ (o: Option<List<Byte>>) => jump_form(0xE9, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), near_bytes(by_, h)))))
     }
 
     theorem call_there(by_: Bits(64), h: Near(by_)): LineIs(call_line(by_)) {
-        writes_one(_, _, _, call_writes(_, _, _, _), Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0xE8, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), _, _, near_bytes(by_, h))))
+        writes_one(_, _, _, call_writes(_, _, _, _), Or::Inl(cong_fn(λ (o: Option<List<Byte>>) => jump_form(0xE8, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), near_bytes(by_, h))))
     }
 
     theorem jcc_there(c: Cond, by_: Bits(64), h: Near(by_)): LineIs(jcc_line(c, by_)) {
-        writes_one(_, _, _, jcc_writes(c, _, _, _, _), Or::Inr(Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0x0F80, [Field::branchOpSize(Size16Up::b64), x86::Encode::Field::Field::cond(c), far_operands(o)]), _, _, near_bytes(by_, h)))))
+        writes_one(_, _, _, jcc_writes(c, _, _, _, _), Or::Inr(Or::Inl(cong_fn(λ (o: Option<List<Byte>>) => jump_form(0x0F80, [Field::branchOpSize(Size16Up::b64), x86::Encode::Field::Field::cond(c), far_operands(o)]), near_bytes(by_, h)))))
     }
 
     // ## The address of a constant
@@ -417,7 +417,7 @@ namespace Native::Bytes {
     theorem address_line_there(d: ℕ, by_: Bits(64), known: is_reg(d), h: Near(by_)): LineIs(address_line(d, by_)) {
         let a := address_there_(d, by_, known);
         have is_: Form::bytes(0, Target::usual.least(), address_form(d, by_)) = Some(address_start(d, distance(by_))) :=
-            map_eq(address_bytes(d, by_, Target::usual.least()), _, _, near_bytes(by_, h)).trans(a.bytes(_, _, _, _));
+            cong_fn(address_bytes(d, by_, Target::usual.least()), near_bytes(by_, h)).trans(a.bytes(_, _, _, _));
         writes_one(_, address_form(d, by_), _, Writes::mk(Refl(), is_, a.valid), Or::Inl(Refl()))
     }
 }

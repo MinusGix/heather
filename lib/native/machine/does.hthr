@@ -198,7 +198,7 @@ namespace Native {
         there: Lines(own, la, [AsmLine::mk(bytes, i)]),
         h: (u: Undefined) → Does(own, Act::run(u, i), v.at(past_line(v.rip, bytes)), λ _ w => P(w)),
     ): Eventually(own, λ w => P(w) × (w.rip = past_line(la, bytes)), v) {
-        step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => (h(u).fst, Eventually::now(_, (h(u).snd, Steady::instr(u, i, plain)(v.at(past_line(v.rip, bytes))).trans(map_eq(λ (a: Linear) => past_line(a, bytes), _, _, at_))))))
+        step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => (h(u).fst, Eventually::now(_, (h(u).snd, Steady::instr(u, i, plain)(v.at(past_line(v.rip, bytes))).trans(cong_fn(λ (a: Linear) => past_line(a, bytes), at_))))))
     }
 }
 
@@ -211,7 +211,7 @@ namespace Native {
         inside: b < n,
         fits: 8 * b + c < w,
     ): m.word(w, n, la).bit(8 * b + c) = m(la.add(BitVec::of_nat(b))).bit(c) {
-        Bits::ofBytes_bit(w, List::map(la.span(n), m), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::of_nat(0), la, n, b, inside)))
+        Bits::ofBytes_bit(w, List::map(la.span(n), m), b, c, small, fits).trans(cong_fn(λ (x: Byte) => x.bit(c), Linear::span_get(m, BitVec::of_nat(0), la, n, b, inside)))
     }
 
     theorem byte_inside(i, b, c, w, n: ℕ, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }
@@ -305,8 +305,8 @@ namespace Native {
         then: Q(Act::low(sz, s.at(l)), v),
     ): Does(own, Act::readMem(sz, slot_address(l)), v, Q) {
         have word: Act::low(sz, s.at(l)) = v.mem.word(sz.bits(), sz.bytes(), slot_at(f, l - 15)) :=
-            word_low(v.mem, sz, _).trans(map_eq(Act::low(sz), _, _, h.slots(l - 15, below).trans(map_eq(s.at, _, _, p))));
-        Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ (x: Bits(64)) => Some(x), _, _, h.sp), Does::load(sz, slot_at(f, l - 15), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ (x: Bits(sz.bits())) => Q(x, v), word, then))))
+            word_low(v.mem, sz, _).trans(cong_fn(Act::low(sz), h.slots(l - 15, below).trans(cong_fn(s.at, p))));
+        Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, cong_fn(λ (x: Bits(64)) => Some(x), h.sp), Does::load(sz, slot_at(f, l - 15), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ (x: Bits(sz.bits())) => Q(x, v), word, then))))
     }
 
     // A place as an operand, and a place or a constant.

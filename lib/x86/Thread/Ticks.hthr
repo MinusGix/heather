@@ -72,7 +72,7 @@ theorem Linux::Text::spans(
             [b, ..t] => {
                 have later: List::map(Linear::span(start + bv(1, 64), n), mem) = t.take(n) :=
                     rest(start + bv(1, 64), t, h.snd, by omega);
-                map_eq(λ (x: Byte) => [x, ..List::map(Linear::span(start + bv(1, 64), n), mem)], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
+                cong_fn(λ (x: Byte) => [x, ..List::map(Linear::span(start + bv(1, 64), n), mem)], h.fst.snd).trans(cong_fn(Cons(b), later))
             },
         },
     }
@@ -116,7 +116,7 @@ namespace Linux {
         h: Text(own, mem, start, t),
         fits: k + 8 <= t.length(),
     ): mem.word(64, 8, start + bv(k, 64)) = Bits::ofBytes(64, t.drop(k).take(8)) {
-        map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), t.drop(k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits)))
+        cong_fn(Bits::ofBytes(64), Text::spans(start + bv(k, 64), t.drop(k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits)))
     }
 
     // After the call the two words in the buffer are the time that `Ticks::tell` gives.
@@ -135,7 +135,7 @@ namespace Linux {
         have first := Text::word(v.gpr.rsi, t, 0, there, by omega);
         have second := Text::word(v.gpr.rsi, t, 8, there, by omega);
         rw(Linear::plus_zero(v.gpr.rsi)) in first;
-        ⟨map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, first), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, second)⟩
+        ⟨cong_fn(λ (x: Bits(64)) => x.to_nat(), first), cong_fn(λ (x: Bits(64)) => x.to_nat(), second)⟩
     }
 }
 

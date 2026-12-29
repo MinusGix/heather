@@ -62,13 +62,13 @@ namespace Native {
     theorem larger_right(a, b, n: ℕ, h: larger_of(a, b) <= n): (a <= n) × (b <= n) {
         match below_or_ge(b, a) {
             Inl(g) => {
-                have e: larger_of(a, b) = a := map_eq(λ (c: Bool) => way(c, a, b), _, _, leb_true(g));
+                have e: larger_of(a, b) = a := cong_fn(λ (c: Bool) => way(c, a, b), leb_true(g));
                 have le: a <= n := eq_subst_r(λ (k: ℕ) => k <= n, e, h);
                 (le, by omega)
             },
             Inr(g) => {
                 have e: larger_of(a, b) = b :=
-                    map_eq(λ (c: Bool) => way(c, a, b), _, _, leb_false(by omega));
+                    cong_fn(λ (c: Bool) => way(c, a, b), leb_false(by omega));
                 have le: b <= n := eq_subst_r(λ (k: ℕ) => k <= n, e, h);
                 (by omega, le)
             },
@@ -213,12 +213,12 @@ namespace Native {
     theorem operands_top(xs: List<Arg>): (p: ℕ) → know_top(operands(xs)(p)) = args_top(xs) {
         match xs {
             [] => λ _ => Refl(),
-            [x, .._] with (ih) => λ p => map_eq(larger_of(arg_top(x)), _, _, ih(Succ(p))),
+            [x, .._] with (ih) => λ p => cong_fn(larger_of(arg_top(x)), ih(Succ(p))),
         }
     }
 
     theorem differs(a, b: ℕ, h: a = b → Empty): Nat::eq_bool(a, b).not() = true {
-        map_eq(Bool::not, _, _, chosen_not(a, b, h))
+        cong_fn(Bool::not, chosen_not(a, b, h))
     }
 
     theorem operands_free(xs: List<Arg>): (p, q: ℕ) → q < p → free_of(q, operands(xs)(p)) = true {
@@ -249,7 +249,7 @@ namespace Native {
         match xs {
             [] => λ _ _ _ _ => (),
             [x, ..xs] with (ih) =>
-                λ p at_ is_ k => (map_eq(λ (a: Arg) => arg_value(s, a), _, _, is_(0).trans(map_eq(λ (j: ℕ) => Arg::at_(j), _, _, no_step(p)))).trans(k.fst), ih(Succ(p), λ j => at_(Succ(j)), λ j => is_(Succ(j)).trans(map_eq(λ (j: ℕ) => Arg::at_(j), _, _, step_over(p, j))), k.snd)),
+                λ p at_ is_ k => (cong_fn(λ (a: Arg) => arg_value(s, a), is_(0).trans(cong_fn(λ (j: ℕ) => Arg::at_(j), no_step(p)))).trans(k.fst), ih(Succ(p), λ j => at_(Succ(j)), λ j => is_(Succ(j)).trans(cong_fn(λ (j: ℕ) => Arg::at_(j), step_over(p, j))), k.snd)),
         }
     }
 
@@ -272,7 +272,7 @@ namespace Native {
     ): Ready_(own, f, up, n, xs, w, s) {
         let r :=
             fetch_right(up, f, n, le, w, operands(xs)(0))(s, operands_regs(xs)(0, by omega), eq_subst_l(λ (k: ℕ) => k <= n, operands_top(xs)(0), top), g);
-        Ready_::mk(r.runs, operands_agree(xs, w, _)(0, λ j => Arg::at_(j), λ j => map_eq(λ (j: ℕ) => Arg::at_(j), _, _, from_none(j)), r.there), r.slots, r.same_mem)
+        Ready_::mk(r.runs, operands_agree(xs, w, _)(0, λ j => Arg::at_(j), λ j => cong_fn(λ (j: ℕ) => Arg::at_(j), from_none(j)), r.there), r.slots, r.same_mem)
     }
 
     theorem run_first(
@@ -474,9 +474,9 @@ namespace Native {
                         t2,
                         λ j small => match eq_dec(m.fst, j) {
                             Inl(e) =>
-                                eq_subst_r(λ (j: ℕ) => t2.at(15 + (up + j)) = arg_or(move_for([m, ..ms], j), w, j), e, Eq::trans(put_same(t1.at, 15 + (up + m.fst), _), Eq::trans(put_same(t.at, 0, x), Eq::trans(value, map_eq(λ (b: Bool) => arg_or(way(b, Some(m.snd), move_for(ms, m.fst)), w, m.fst), _, _, same_self(m.fst)))))),
+                                eq_subst_r(λ (j: ℕ) => t2.at(15 + (up + j)) = arg_or(move_for([m, ..ms], j), w, j), e, Eq::trans(put_same(t1.at, 15 + (up + m.fst), _), Eq::trans(put_same(t.at, 0, x), Eq::trans(value, cong_fn(λ (b: Bool) => arg_or(way(b, Some(m.snd), move_for(ms, m.fst)), w, m.fst), same_self(m.fst)))))),
                             Inr(e) =>
-                                Eq::trans(put_other(t1.at, 15 + (up + m.fst), 15 + (up + j), _, λ p => e(slots_differ(up, m.fst, j, p))), Eq::trans(put_other(t.at, 0, 15 + (up + j), x, λ p => by omega), Eq::trans(g(j, small), map_eq(λ (b: Bool) => arg_or(way(b, Some(m.snd), move_for(ms, j)), w, j), _, _, chosen_not(m.fst, j, e))))),
+                                Eq::trans(put_other(t1.at, 15 + (up + m.fst), 15 + (up + j), _, λ p => e(slots_differ(up, m.fst, j, p))), Eq::trans(put_other(t.at, 0, 15 + (up + j), x, λ p => by omega), Eq::trans(g(j, small), cong_fn(λ (b: Bool) => arg_or(way(b, Some(m.snd), move_for(ms, j)), w, j), chosen_not(m.fst, j, e))))),
                         },
                         λ j le' => put_other(t1.at, 15 + (up + m.fst), 15 + (up + j), _, λ p => by omega).trans(put_other(t.at, 0, 15 + (up + j), x, λ p => by omega).trans(same_(j, le'))),
                         mem,
@@ -748,7 +748,7 @@ namespace Native {
                     λ l small => Wide::below_both(t, wide_place(Xmm::x0), first_wide, l, _, Wide::place_up(Xmm::x0), reg_not_wide(l, small));
                 have there: ref_address(u, ref_for(to)) = at_address(w, a) :=
                     ref_same(to, u, index_reg(a.index, 1)).trans(same_at_address(a, Arg::at_(0), λ j => Arg::at_(Succ(j)), w, u, apart(0, le_of_leb(Refl())).trans(ag.fst), index_agrees(a.index, w, t, u, apart(1, le_of_leb(Refl())), ag.snd)));
-                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Ins::wide(Wide::wide_store(ref_for(to), Xmm::x0))], rest, Q, t, Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, index_reg_ok(a.index, 1, Refl()), Refl())), ((), (eq_subst_l(λ (a: Linear) => CanWrite(f, Range::mk(a, 16)), there, fine), ()))), then(_, wide_apart(f, up, n, le, Xmm::x0, _, w, t, r.slots), cong_args(λ (a: Linear) (v: Bits(128)) => t.mem.write(16, a, v), there, brought(f, up, n, le, Xmm::x0, x, w, t, r.slots, b.fst)).trans(map_eq(λ (m: Memory) => m.write(16, at_address(w, a), both_at(w.at, x)), _, _, same_)))))
+                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Ins::wide(Wide::wide_store(ref_for(to), Xmm::x0))], rest, Q, t, Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, index_reg_ok(a.index, 1, Refl()), Refl())), ((), (eq_subst_l(λ (a: Linear) => CanWrite(f, Range::mk(a, 16)), there, fine), ()))), then(_, wide_apart(f, up, n, le, Xmm::x0, _, w, t, r.slots), cong_args(λ (a: Linear) (v: Bits(128)) => t.mem.write(16, a, v), there, brought(f, up, n, le, Xmm::x0, x, w, t, r.slots, b.fst)).trans(cong_fn(λ (m: Memory) => m.write(16, at_address(w, a), both_at(w.at, x)), same_)))))
             },
         }
     }
@@ -847,7 +847,7 @@ namespace Native {
                 let to := at_with(a, Arg::at_(1), Arg::at_(2));
                 have there: ref_address(t, ref_for(to)) = at_address(w, a) :=
                     ref_same(to, t, index_reg(a.index, 2)).trans(same_at_address(a, Arg::at_(1), λ j => Arg::at_(Succ(Succ(j))), w, t, r.agree.snd.fst, r.agree.snd.snd));
-                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), Arg::at_(0))], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ (a: Linear) => MayWrite(f, t.mem.world, Range::mk(a, size.bytes())), there, eq_subst_l(λ (m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, a), size.bytes())), same_, fine)), ())), then(ins_after(Ins::store(size, ref_for(to), Arg::at_(0)), t), r.slots, cong_args(λ (a: Linear) (v: Bits(64)) => t.mem.write(size.bytes(), a, Act::low(size, v)), there, r.agree.fst).trans(map_eq(λ (m: Memory) => m.write(size.bytes(), at_address(w, a), Act::low(size, arg_value(w, x))), _, _, same_)))))
+                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), Arg::at_(0))], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ (a: Linear) => MayWrite(f, t.mem.world, Range::mk(a, size.bytes())), there, eq_subst_l(λ (m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, a), size.bytes())), same_, fine)), ())), then(ins_after(Ins::store(size, ref_for(to), Arg::at_(0)), t), r.slots, cong_args(λ (a: Linear) (v: Bits(64)) => t.mem.write(size.bytes(), a, Act::low(size, v)), there, r.agree.fst).trans(cong_fn(λ (m: Memory) => m.write(size.bytes(), at_address(w, a), Act::low(size, arg_value(w, x))), same_)))))
             },
             pair(p, rest_, d, x, y) => {
                 have le: up + n <= f.slots := by omega;
@@ -856,8 +856,8 @@ namespace Native {
                 let t := after_all(fetch(up, operands([x, y])(0)))(s);
                 have same_: t.mem = w.mem := r.same_mem.trans(mem);
                 let low := λ (a: Bits(64)) => Act::low(long(is_wide(p)), a);
-                have left_: low(t.at(0)) = low(arg_value(w, x)) := map_eq(low, _, _, r.agree.fst);
-                have right_: low(t.at(1)) = low(arg_value(w, y)) := map_eq(low, _, _, r.agree.snd.fst);
+                have left_: low(t.at(0)) = low(arg_value(w, x)) := cong_fn(low, r.agree.fst);
+                have right_: low(t.at(1)) = low(arg_value(w, y)) := cong_fn(low, r.agree.snd.fst);
                 let x' := low(t.at(0));
                 let y' := low(t.at(1));
                 let got := paired_got(p, rest_, x', y', t);
@@ -878,8 +878,8 @@ namespace Native {
 
     theorem larger_least(a, b, n: ℕ, h: a <= n, g: b <= n): larger_of(a, b) <= n {
         match bool_dec(Nat::le_bool(Succ(b), a)) {
-            Inl(e) => eq_subst_l(λ (k: ℕ) => k <= n, map_eq(λ (c: Bool) => way(c, a, b), _, _, e), h),
-            Inr(e) => eq_subst_l(λ (k: ℕ) => k <= n, map_eq(λ (c: Bool) => way(c, a, b), _, _, e), g),
+            Inl(e) => eq_subst_l(λ (k: ℕ) => k <= n, cong_fn(λ (c: Bool) => way(c, a, b), e), h),
+            Inr(e) => eq_subst_l(λ (k: ℕ) => k <= n, cong_fn(λ (c: Bool) => way(c, a, b), e), g),
         }
     }
 
@@ -895,7 +895,7 @@ namespace Native {
     fn usable(up, n, m, p: ℕ) → Bool { is_reg(p) || no_word(up, n, m, p) }
 
     theorem not_first(a, b: Bool, h: (a || b) = true, no: a = false): b = true {
-        map_eq(λ (a: Bool) => a || b, _, _, no).symm.trans(h)
+        cong_fn(λ (a: Bool) => a || b, no).symm.trans(h)
     }
 
     theorem not_reg(p: ℕ, h: is_reg(p) = false): 15 <= p {
@@ -1107,9 +1107,9 @@ namespace Native {
                         eq_subst_r(λ (t: Mach) => (∀ i < Succ(n), t.at(15 + (up + (k + i))) = s.at(nth_place([p, ..ps])(i))) → (∀ j < k, t.at(15 + (up + j)) = s.at(15 + (up + j))) → t.mem = s.mem → Taken(own, f, up, first ++ take(up, ps)(n, Succ(k)), [p, ..ps], Succ(n), k, s), same_, λ x y z => Taken::mk(runs(r.runs), x, y, z))(
                             λ i small => match i {
                                 0 =>
-                                    map_eq(λ (j: ℕ) => after_all(take(up, ps)(n, Succ(k)))(s1).at(15 + (up + j)), _, _, no_step(k)).trans(r.before(k, le_refl(_)).trans(put_)),
+                                    cong_fn(λ (j: ℕ) => after_all(take(up, ps)(n, Succ(k)))(s1).at(15 + (up + j)), no_step(k)).trans(r.before(k, le_refl(_)).trans(put_)),
                                 i + 1 =>
-                                    map_eq(λ (j: ℕ) => after_all(take(up, ps)(n, Succ(k)))(s1).at(15 + (up + j)), _, _, step_over(k, i)).trans(r.there(i, below_pred(i, n, small)).trans(rest_(i, below_pred(i, n, small)))),
+                                    cong_fn(λ (j: ℕ) => after_all(take(up, ps)(n, Succ(k)))(s1).at(15 + (up + j)), step_over(k, i)).trans(r.there(i, below_pred(i, n, small)).trans(rest_(i, below_pred(i, n, small)))),
                             },
                             λ j small => r.before(j, by omega).trans(old(j, small)),
                             r.same_mem.trans(mem),

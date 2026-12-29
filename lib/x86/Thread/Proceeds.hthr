@@ -107,7 +107,7 @@ namespace About {
                 _ => impossible_ft(h),
             },
             file(m) => match b {
-                file(n) => map_eq(About::file, _, _, same_nat(m, n, h)),
+                file(n) => cong_fn(About::file, same_nat(m, n, h)),
                 _ => impossible_ft(h),
             },
         }
@@ -434,11 +434,11 @@ namespace Numbers {
                 match Answer::of(a.word) {
                     did(_) => Same_slot(
                         sorts = s.sorts,
-                        count = map_eq(λ (k: ℕ) => Succ(k), _, _, s.count),
+                        count = cong_fn(λ (k: ℕ) => Succ(k), s.count),
                         slots = λ x => {
                             rw(slot_of);
                             match beq(x, a.word) {
-                                true => map_eq(λ (k: ℕ) => Some(k), _, _, s.count),
+                                true => cong_fn(λ (k: ℕ) => Some(k), s.count),
                                 false => s.slots(x),
                             }
                         },
@@ -479,11 +479,11 @@ namespace Numbers {
                         } else {
                             Same_slot(
                                 sorts = s.sorts,
-                                count = map_eq(λ (k: ℕ) => Succ(k), _, _, s.count),
+                                count = cong_fn(λ (k: ℕ) => Succ(k), s.count),
                                 slots = λ x => {
                                     rw(slot_of);
                                     match beq(x, a.word) {
-                                        true => map_eq(λ (k: ℕ) => Some(k), _, _, s.count),
+                                        true => cong_fn(λ (k: ℕ) => Some(k), s.count),
                                         false => s.slots(x),
                                     }
                                 },

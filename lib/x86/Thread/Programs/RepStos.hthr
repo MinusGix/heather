@@ -92,7 +92,7 @@ namespace RepStos {
         let m := v.mem.filled(v.gpr.rdi, n, x);
         have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() :=
             Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => Bytewise::filled_outside(v.mem, v.gpr.rdi, n, x, a, g.below(a, at)));
-        have up: (! v.flags.df) = true := map_eq(λ (b: Bool) => ! b, _, _, g.call.up);
-        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => x.to_nat() < 2 ^ 47, back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = λ a => map_eq(λ (x: Byte) => (v.mem.filled(v.gpr.rdi, n, x))(a), _, _, same_byte(v.gpr.rsi))))))))
+        have up: (! v.flags.df) = true := cong_fn(λ (b: Bool) => ! b, g.call.up);
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => x.to_nat() < 2 ^ 47, back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = λ a => cong_fn(λ (x: Byte) => (v.mem.filled(v.gpr.rdi, n, x))(a), same_byte(v.gpr.rsi))))))))
     }
 }

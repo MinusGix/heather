@@ -130,7 +130,7 @@ namespace Native {
                 },
                 l + 1 => match r generalizing (h) {
                     Inl(_) => match h {},
-                    Inr(r') => map_eq(λ (j: ℕ) => Succ(j), _, _, ih(r', l, o, h)),
+                    Inr(r') => cong_fn(λ (j: ℕ) => Succ(j), ih(r', l, o, h)),
                 },
             },
         }
@@ -676,7 +676,7 @@ namespace Native {
                 before(under) =>
                     eq_subst_r(λ (o: Option<Desc>) => ThingOld(now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
                 last(at_end) =>
-                    eq_subst_r(λ (d: Desc) => ThingOld(now, d), Option::some_inj(Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+                    eq_subst_r(λ (d: Desc) => ThingOld(now, d), Option::some_inj(Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), at_end).trans(Table::get_newest(ds, d)), p)), old),
             },
         };
         by_(_, Refl())
@@ -691,14 +691,14 @@ namespace Native {
     ): WorldRel(ts.push(t), ds.push(d), now, push(e, v), o) {
         let sizes: ds.size = e.vals.size := Eq::trans(h.size, env_size(e));
         WorldRel::mk(
-            map_eq(λ (n: ℕ) => n + 1, _, _, h.size),
+            cong_fn(λ (n: ℕ) => n + 1, h.size),
             λ k w p => match split(k, e.vals.size, Table::get_below(e.vals.push(Value::mk(t, v)), k, w, p)) {
                 before(lt) =>
                     eq_subst_l(λ (q: Option<Desc>) => WorldShows(w.ty)(w.val)(fresh_desc(now, or_gone(q)))(o), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
                 last(at_end) => {
                     let is_ :=
                         Option::some_inj(Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
-                    eq_subst_r(λ (w: Value) => WorldShows(w.ty)(w.val)(desc_at(ds.push(d), now, k))(o), is_, eq_subst_l(λ (q: Option<Desc>) => WorldShows(t)(v)(fresh_desc(now, or_gone(q)))(o), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), world_shown_fresh(t, v, d, now, o, new)))
+                    eq_subst_r(λ (w: Value) => WorldShows(w.ty)(w.val)(desc_at(ds.push(d), now, k))(o), is_, eq_subst_l(λ (q: Option<Desc>) => WorldShows(t)(v)(fresh_desc(now, or_gone(q)))(o), Eq::trans(cong_fn(λ (k: ℕ) => ds.push(d).get(k), Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), world_shown_fresh(t, v, d, now, o, new)))
                 },
             },
             λ k => thing_old_pushed(now, ds, d, old, h.older, k),
@@ -933,7 +933,7 @@ namespace Native {
             logic(_) => ((), ()),
             invert => {
                 have inv: ((d: Desc) → WorldShows(Ty::bit)(v.fst)(d)(e_o) → WorldShows(Ty::bit)(v.fst.not())(invert_desc(d))(e_o) × ThingOld(now, invert_desc(d))) := λ d h0 => match d generalizing (h0) {
-                    known(_) => (map_eq(Bool::not, _, _, h0), ()),
+                    known(_) => (cong_fn(Bool::not, h0), ()),
                     _ => ((), ()),
                 };
                 inv(at_(0), h.fst)
@@ -1010,7 +1010,7 @@ namespace Native {
                     true => {
                         have eq_i: i = k.area() := same_sound(eq_);
                         have at_i: nth_place(numbered(areas))(i) = k.area() :=
-                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                            cong_fn(nth_place(numbered(areas)), eq_i).trans(lent_numbered(k, areas));
                         have low_k: Nat::le_bool(few, k.area()) = false :=
                             leb_false(lt_of_lt_of_le(lent_area(k), all));
                         have ok_k: may_through(few, may, names, k.area()) :=
@@ -1040,7 +1040,7 @@ namespace Native {
                     true => {
                         have eq_i: i = k.area() := same_sound(eq_);
                         have at_i: nth_place(numbered(areas))(i) = k.area() :=
-                            map_eq(nth_place(numbered(areas)), _, _, eq_i).trans(lent_numbered(k, areas));
+                            cong_fn(nth_place(numbered(areas)), eq_i).trans(lent_numbered(k, areas));
                         have head: within(k.area(), contacts(names, k.area())) = false :=
                             eq_subst_r(λ (j: ℕ) => within(k.area(), contacts(names, j)) = false, at_i, two.fst);
                         rw(contacts, within, same_self(k.area())) in head;

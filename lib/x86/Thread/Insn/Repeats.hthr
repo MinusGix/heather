@@ -79,7 +79,7 @@ namespace Strings {
     theorem write_is(env: Env, q: Regs, g: Gpr, x: Bits(64)):
         ReadWrite::writeGpr(Size::b64, g, x)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(set(q, g, x))))
     {
-        map_eq(λ (x: Bits(64)) => Prog::ret(((), Regs::asUser(set(q, g, x)))), _, _, same_width(x))
+        cong_fn(λ (x: Bits(64)) => Prog::ret(((), Regs::asUser(set(q, g, x)))), same_width(x))
     }
 
     theorem step_is(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, g: Gpr, k: ℕ):

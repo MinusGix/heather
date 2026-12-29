@@ -79,7 +79,7 @@ namespace Follows {
                 λ x s' m' k => {
                     let g := k.snd;
                     have mem: SameBytes(m', v'.mem.write(sz.bytes(), at, f(old))) :=
-                        λ la => g.mem(la).trans(Eq::trans(Bytewise::write_back(v'.mem, sz.bits(), sz.bytes(), at, eight_bytes(sz), la), map_eq(λ (x: Bits(sz.bits())) => v'.mem.write(sz.bytes(), at, x, la), _, _, h(old).symm)));
+                        λ la => g.mem(la).trans(Eq::trans(Bytewise::write_back(v'.mem, sz.bits(), sz.bytes(), at, eight_bytes(sz), la), cong_fn(λ (x: Bits(sz.bits())) => v'.mem.write(sz.bytes(), at, x, la), h(old).symm)));
                     (k.fst, Good(value = g.value, regs = working_mem(cx, v', x.snd, g.regs, v'.mem.write(sz.bytes(), at, f(old))), mem = mem, clean = λ e => impossible_tf(e)))
                 },
                 λ e s' m' k => k,

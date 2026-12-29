@@ -112,7 +112,7 @@ namespace Gprs {
     }
 }
 
-theorem some_same<A>({ x, y: A }, h: Some(x) = Some(y)): x = y { map_eq(λ (o: Option<A>) => o.getD(x), _, _, h) }
+theorem some_same<A>({ x, y: A }, h: Some(x) = Some(y)): x = y { cong_fn(λ (o: Option<A>) => o.getD(x), h) }
 
 namespace Follows {
     // Code that only computes ends at once in state `p'`.
@@ -164,7 +164,7 @@ namespace Follows {
             };
             by_same(beq(k, g), Eq::trans(Gprs::get_set(v.gpr, g, x, k, there), e))
         };
-        working_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, w.switches, registers_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, user_at(p with { gpr = p.gpr.set(g, x) }, map_eq(λ (q: Regs) => q with { gpr = p.gpr.set(g, x) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept))
+        working_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, w.switches, registers_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, user_at(p with { gpr = p.gpr.set(g, x) }, cong_fn(λ (q: Regs) => q with { gpr = p.gpr.set(g, x) }, w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept))
     }
 
     theorem set_gpr({ cx: Running }, { b: Bool }, g: Gpr, x: Bits(64)):
@@ -185,7 +185,7 @@ namespace Follows {
         w: Working(cx, v, p),
         f: Flags → Flags,
     ): Working(cx, v with { flags = f(v.flags) }, p with { flags = f(p.flags) }) {
-        working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.switches, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, map_eq(λ (q: Regs) => q with { flags = f(p.flags) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, map_eq(f, _, _, w.regs.flags), w.regs.rip, w.regs.vec, w.regs.kept))
+        working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.switches, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, cong_fn(λ (q: Regs) => q with { flags = f(p.flags) }, w.regs.user.switches), w.regs.user.host), w.regs.gpr, cong_fn(f, w.regs.flags), w.regs.rip, w.regs.vec, w.regs.kept))
     }
 
     theorem set_flags({ cx: Running }, { b: Bool }, f: Flags → Flags):
@@ -299,7 +299,7 @@ namespace Follows {
     theorem moved_sum(x, disp: Bits(64)): x + disp = Act::moved(x, disp) {
         have either: (c: Bool) → beq(disp, bv(0, 64)) = c → x + disp = (if c { x } else { x + disp }) := λ c => match c {
             true =>
-                λ e => map_eq(λ (d: Bits(64)) => x + d, _, _, BitVec::to_nat_inj(same_sound(e))).trans(BitVec::add_zero(x)),
+                λ e => cong_fn(λ (d: Bits(64)) => x + d, BitVec::to_nat_inj(same_sound(e))).trans(BitVec::add_zero(x)),
             false => λ _ => Refl(),
         };
         either(beq(disp, bv(0, 64)), Refl())
@@ -320,7 +320,7 @@ namespace Follows {
             regs(None, Some(i)) =>
                 from_gpr_as(cx := cx, b := b, i.reg, λ x => bv(0, 64) + (x << i.scale.shift()), λ x => Act::scaled(x, i.scale), λ x => BitVec::zero_add(_).trans(scaled_shift(x, i.scale))),
             regs(Some(r), Some(i)) =>
-                then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), λ x => Registers::gpr(i.reg).bind(λ y => Sem::pure(x + (y << i.scale.shift()))), Act::gpr(r), λ x _ => Act::gpr(i.reg).bind(λ y => Act::pure(x + Act::scaled(y, i.scale))), gpr(r), λ x => from_gpr_as(cx := cx, b := b, i.reg, λ y => x + (y << i.scale.shift()), λ y => x + Act::scaled(y, i.scale), λ y => map_eq(λ (z: Bits(64)) => x + z, _, _, scaled_shift(y, i.scale)))),
+                then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), λ x => Registers::gpr(i.reg).bind(λ y => Sem::pure(x + (y << i.scale.shift()))), Act::gpr(r), λ x _ => Act::gpr(i.reg).bind(λ y => Act::pure(x + Act::scaled(y, i.scale))), gpr(r), λ x => from_gpr_as(cx := cx, b := b, i.reg, λ y => x + (y << i.scale.shift()), λ y => x + Act::scaled(y, i.scale), λ y => cong_fn(λ (z: Bits(64)) => x + z, scaled_shift(y, i.scale)))),
         }
     }
 

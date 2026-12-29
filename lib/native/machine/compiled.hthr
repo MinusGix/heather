@@ -106,7 +106,7 @@ namespace Native {
     theorem size_bytes(ls: List<AsmLine>): bytes_of_lines(ls).length() = code_size(ls) {
         match ls {
             [] => Refl(),
-            [l, .._] with (ih) => length_append(l.bytes, _).trans(map_eq(λ (n: ℕ) => l.size() + n, _, _, ih)),
+            [l, .._] with (ih) => length_append(l.bytes, _).trans(cong_fn(λ (n: ℕ) => l.size() + n, ih)),
         }
     }
 
@@ -143,7 +143,7 @@ namespace Native {
                 have there: Lines(own, after_bytes(base, at_ + built_size(m0)), later) :=
                     lines_after(own, base, at_, built_size(m0), first, later, size, two.snd);
                 have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) :=
-                    low_at(_, _, map_eq(after_bytes(base), _, _, map_eq(λ (n: ℕ) => at_ + n, _, _, both_sums(first, later, _, _, size, Refl())).trans(add_assoc_r(at_, _, _)).symm), low);
+                    low_at(_, _, cong_fn(after_bytes(base), cong_fn(λ (n: ℕ) => at_ + n, both_sums(first, later, _, _, size, Refl())).trans(add_assoc_r(at_, _, _)).symm), low);
                 match i {
                     0 =>
                         eq_subst_r(λ (m: Built) => RoutineAt(own, base, to, at_, m), some_same(_, _, is_), RoutineAt::mk(two.fst, low_start(own, sound, _, later, there, low_at(_, _, after_two(base, _, _), end)))),
@@ -159,7 +159,7 @@ namespace Native {
         base: Linear, to: Routine → ℕ, at_: ℕ, m: Built,
         h: RoutineAt(own, base, to, at_, m),
     ): Low(after_bytes(base, at_)) {
-        low_start(own, sound, _, _, h.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end))
+        low_start(own, sound, _, _, h.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, at_)), routine_sized(Site::mk(at_, to), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end))
     }
 
     // ## One routine
@@ -269,13 +269,13 @@ namespace Native {
                 Callable::mk(there.serves, le_trans(fits(g, d.snd, vs, r, d.fst), enough), there.low(fr.sound), there.regs)
             };
             have slots': fr.slots = all_slots(m.done.slots, conv(f)) :=
-                slots.trans(map_eq(λ (n: ℕ) => all_slots(n, conv(f)), _, _, it.slots));
+                slots.trans(cong_fn(λ (n: ℕ) => all_slots(n, conv(f)), it.slots));
             have arr': Arrived(own, fr, m.done.slots, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, regs, x) :=
                 eq_subst_r(λ (n: ℕ) => Arrived(own, fr, n, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
             have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))) :=
                 eq_subst_r(λ (n: ℕ) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
             have entry: Entry(own, fr, m.done.slots, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) :=
-                Entry::mk(arr'.at_, mine.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
+                Entry::mk(arr'.at_, mine.there, low_at(_, _, cong_fn(after_bytes(after_bytes(base, o.start(f))), routine_sized(_, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
             Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, WD, sums(f).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, regs, x, o_, calls_run(fr, A, few_of(f.params), D', o, below, base, home, o.start(f), ready, may_), slots', ok.fst, it.fits, entry, given', clear, goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
                 ⟨l, came⟩ =>
                     ⟨l, eq_subst_l(λ (n: ℕ) => Came(own, fr, n, changing(sums(f).wrote), A, few_of(f.params), conv(f), f.ways, sums(f).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩,
@@ -322,13 +322,11 @@ namespace Native {
         parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)),
         found: program_of(parts)(f) = Some(c),
     ): callees(parts)(f) = calls_in(c) {
-        map_eq(
+        cong_fn(
             λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => calls_behind(parts, entrance_of(f)),
                 Some(c) => calls_in(c),
             },
-            _,
-            _,
             found,
         )
     }
@@ -412,7 +410,7 @@ namespace Native {
         match depth {
             0 => Refl(),
             depth + 1 =>
-                map_eq(λ (gs: List<Routine>) => most(gs, λ g => Succ(o.slots(g)) + room_below(callees(parts), o.slots, depth)(g)), _, _, calls),
+                cong_fn(λ (gs: List<Routine>) => most(gs, λ g => Succ(o.slots(g)) + room_below(callees(parts), o.slots, depth)(g)), calls),
         }
     }
 
@@ -757,7 +755,7 @@ namespace Native {
         let f := e.inside();
         have none: given_of(f) = None :=
             not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(fine).left, _));
-        map_eq(
+        cong_fn(
             λ (o: Option<Given>) => match o {
                 Some(c) => c.convention(),
                 None => match entrance_of(f) {
@@ -765,16 +763,12 @@ namespace Native {
                     None => plain_convention(f),
                 },
             },
-            _,
-            _,
             none,
-        ).trans(map_eq(
+        ).trans(cong_fn(
             λ (o: Option<Entrance>) => match o {
                 Some(e) => plain_convention(e.inside()),
                 None => plain_convention(f),
             },
-            _,
-            _,
             inside_no_entrance(e.item, e.name, e.rest, e.ways),
         ))
     }
@@ -832,11 +826,11 @@ namespace Native {
         have there: Lines(own, after_bytes(base, at_), lines) :=
             code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), Bytes::program_good(target, conv, plans, parts, sums, all, both.fst, small.fst), more.fst);
         have size: at_ + sizes_of(ms) = at_ + code_size(lines) :=
-            map_eq(λ (n: ℕ) => at_ + n, _, _, sizes_right(o.start, ms)(at_));
+            cong_fn(λ (n: ℕ) => at_ + n, sizes_right(o.start, ms)(at_));
         have behind: own.Holds(after_bytes(base, at_ + code_size(lines)), tail) :=
-            eq_subst_l(λ (a: Linear) => own.Holds(a, tail), Eq::trans(map_eq(λ (n: ℕ) => after_bytes(base, at_ + n), _, _, size_bytes(lines)), after_two(base, at_, _).symm), more.snd);
+            eq_subst_l(λ (a: Linear) => own.Holds(a, tail), Eq::trans(cong_fn(λ (n: ℕ) => after_bytes(base, at_ + n), size_bytes(lines)), after_two(base, at_, _).symm), more.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) :=
-            low_before(own, sound, _, tail, behind, low_at(_, _, Eq::trans(map_eq(λ (n: ℕ) => after_bytes(after_bytes(base, at_ + n), tail.length()), _, _, size_bytes(lines).symm), Eq::trans(after_two(base, _, _), map_eq(after_bytes(base), _, _, length_append(first, _).trans(map_eq(λ (n: ℕ) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)).trans(add_assoc_r(at_, _, _)))))), h.low));
+            low_before(own, sound, _, tail, behind, low_at(_, _, Eq::trans(cong_fn(λ (n: ℕ) => after_bytes(after_bytes(base, at_ + n), tail.length()), size_bytes(lines).symm), Eq::trans(after_two(base, _, _), cong_fn(after_bytes(base), length_append(first, _).trans(cong_fn(λ (n: ℕ) => at_ + n, length_append(bytes_of_lines(lines), _)).trans(add_assoc_r(at_, _, _)))))), h.low));
         have there_: own.Holds(after_bytes(base, end), tail) :=
             eq_subst_l(λ (n: ℕ) => own.Holds(after_bytes(base, n), tail), size, behind);
         let last := held_parts(own, given_bytes(cs), bytes_of_lines(jumps))(_, there_);
@@ -848,7 +842,7 @@ namespace Native {
                 have nth_: ms.get(i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) :=
                     nth_map_some(build(conv, sums, all, plans), part_right(parts, f, c, found));
                 let fine := all_built_right(_, both.fst)(_, _, nth_);
-                RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(map_eq(λ (o: Option<Built>) => if_there(o, not_built).done.slots, _, _, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
+                RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(cong_fn(λ (o: Option<Built>) => if_there(o, not_built).done.slots, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
             },
             λ f c found g in_ none => {
                 let q := g.routine();

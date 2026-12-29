@@ -28,7 +28,7 @@ namespace BitLevels {
 
     theorem word_empty(n, i: ℕ): word(List::replicate(n, 0), i) = 0 {
         if inside: i < n {
-            map_eq(λ found => Option::unwrap_or(found, 0), _, _, nth_replicate((0: u64), n, i, inside))
+            cong_fn(λ found => Option::unwrap_or(found, 0), nth_replicate((0: u64), n, i, inside))
         } else {
             word_past(_, i, { rw(len_replicate(n, (0: u64))); by omega })
         }
@@ -42,7 +42,7 @@ namespace BitLevels {
             let words := (n + 63) / 64;
             have long: List::replicate(words, (0: u64)).len() = words := len_replicate(_, _);
             have room: level(List::replicate(words, 0), empty(words)).room() = 64 * words :=
-                map_eq(λ k => 64 * k, _, _, long);
+                cong_fn(λ k => 64 * k, long);
             rw(room);
             by omega
         }
@@ -53,7 +53,7 @@ namespace BitLevels {
         if small: n <= 64 {
             BitVec::bit_at_zero(64, x)
         } else {
-            map_eq(λ w => w.bit_at(x % 64), _, _, word_empty((n + 63) / 64, x / 64)).trans(BitVec::bit_at_zero(64, _))
+            cong_fn(λ w => w.bit_at(x % 64), word_empty((n + 63) / 64, x / 64)).trans(BitVec::bit_at_zero(64, _))
         }
     }
 
@@ -86,7 +86,7 @@ namespace BitLevels {
                 } else {
                     have none: level(ws, above).has(x) = false := {
                         have gone: word(ws, x / 64) = 0 := word_past(ws, x / 64, by omega);
-                        map_eq(λ w => w.bit_at(x % 64), _, _, gone).trans(BitVec::bit_at_zero(64, _))
+                        cong_fn(λ w => w.bit_at(x % 64), gone).trans(BitVec::bit_at_zero(64, _))
                     };
                     impossible_ft(Eq::trans(none, there))
                 }

@@ -335,7 +335,7 @@ namespace List<A: Type> {
             [] => Refl(),
             [p, .._] with (ih) => match xs.get(p) {
                 None => ih,
-                Some(x) => map_eq(λ rest => [x, ..rest], _, _, ih),
+                Some(x) => cong_fn(λ rest => [x, ..rest], ih),
             },
         }
     }
@@ -486,7 +486,7 @@ namespace Eytzinger<A: Compare> {
                             step.trans(Condition::skipped(le).trans(right(best, above)));
                         have all: (low ++ [item, ..high]).first_at_least(x) = high.first_at_least(x) :=
                             split.trans(Condition::skipped(le));
-                        goes.trans(map_eq(λ found => found.or(best), _, _, all).symm)
+                        goes.trans(cong_fn(λ found => found.or(best), all).symm)
                     }
                 }
             },

@@ -130,8 +130,8 @@ namespace WriteAll {
         there: Linux::Text(own, v.mem, base + bv(57, 64), text),
     ): Eventually(own.using(features), Asking(own, base, text), v) {
         have starts: ((base + bv(5, 64)) + bv(7, 64)) + bv(45, 64) = base + bv(57, 64) :=
-            map_eq(λ (a: Linear) => a + bv(45, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 45));
-        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base, text), 0, v, at.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ (a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(map_eq(λ (t: List<Byte>) => t.isEmpty(), _, _, none)), small = by ground)))
+            cong_fn(λ (a: Linear) => a + bv(45, 64), Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 45));
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base, text), 0, v, at.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ (a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(cong_fn(λ (t: List<Byte>) => t.isEmpty(), none)), small = by ground)))
     }
 
     record Ending(base: Linear, w: View) {
@@ -151,7 +151,7 @@ namespace WriteAll {
     theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.to_nat() {
         have real: ¬(x.to_nat() = 0) := λ zero => {
             have zero: x = bv(0, 64) := BitVec::to_nat_inj(zero);
-            impossible_tf(map_eq(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
+            impossible_tf(cong_fn(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), zero).symm.trans(h))
         };
         by omega
     }
@@ -175,33 +175,33 @@ namespace WriteAll {
         Program::run(own := own.using(features), base := base, lines := code, p, [17, 55], After, 24, v, rip, λ us => (
             λ signal => {
                 have same: SendAll::left(x, r) = r :=
-                    map_eq(λ (x: Bits(64)) => SendAll::left(x, r), _, _, Compare::equal(x, Asm::back(4), signal));
+                    cong_fn(λ (x: Bits(64)) => SendAll::left(x, r), Compare::equal(x, Asm::back(4), signal));
                 Next::again(Refl(), eq_subst_l(λ (r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi, size, v.mem), same, b))
             },
             λ real => {
                 have real: ¬(x = bv(4, 64).neg()) := Compare::unequal(x, Asm::back(4), real);
                 (
                     λ zero => {
-                        have zero: n = 0 := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, is_zero(x, zero));
+                        have zero: n = 0 := cong_fn(λ (x: Bits(64)) => x.to_nat(), is_zero(x, zero));
                         Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inl(zero)))
                     },
                     λ some => (
                         λ all => {
                             have all: (! blt(n, size.to_nat())) = true :=
-                                map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(all);
+                                cong_fn(λ (b: Bool) => ! b, Compare::below64(x, size).symm).trans(all);
                             have all: r.len() <= n := all_of_it(n, size.to_nat(), r.len(), all, b.sized);
                             Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inr(all)))
                         },
                         λ part => {
                             have some: 0 < n := not_zero(x, some);
                             have part: (! blt(n, size.to_nat())) = false :=
-                                map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(part);
+                                cong_fn(λ (b: Bool) => ! b, Compare::below64(x, size).symm).trans(part);
                             have part: n < r.len() := only_a_part(n, size.to_nat(), r.len(), part, b.sized);
                             have small: r.len() < 140737488355329 := b.small;
                             have less := SendAll::len_left(r, n, by omega);
                             have word: bv(n, 64) = x := BitVec::of_nat_to_nat(x);
                             have some': ¬(r.drop(n) = []) := λ none => {
-                                have none: r.drop(n).len() = 0 := map_eq(λ (t: List<Byte>) => t.len(), _, _, none);
+                                have none: r.drop(n).len() = 0 := cong_fn(λ (t: List<Byte>) => t.len(), none);
                                 by omega
                             };
                             have rest: Left(own, r.drop(n), v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem) :=
@@ -279,7 +279,7 @@ namespace WriteAll {
         have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(own.using(features), w, bv(1, 64), r) :=
             λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = a.left.sized.trans(SendAll::len_is(r)), text = a.left.there);
         have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) :=
-            λ o same r => map_eq(λ (n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(Linux::Request::write(bv(1, 64), r)));
+            λ o same r => cong_fn(λ (n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), same).trans(Numbers::Same_slot::from_start(init, About::apart).about(Linux::Request::write(bv(1, 64), r)));
         match left generalizing (o, numbers, is, r, owes, w, a) {
             [] =>
                 Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ _ => writes_next(answers, o, r, owes, a.left.some), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
@@ -292,7 +292,7 @@ namespace WriteAll {
                 have owes: Owes(answers, after, left, r') :=
                     goes_on(answers, o, x, left, r, eq_subst_r(λ (x: Linux::Reply) => Owes(answers, o, [x, ..left], r), same, owes), a.left.some);
                 have rip: w'.rip = base + bv(24, 64) :=
-                    map_eq(λ (a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
+                    cong_fn(λ (a: Linear) => a + bv(2, 64), a.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Next(own, base, r'), on(p, r, w', rip, a.left), λ w next => match next {
                     again(at, l) =>
                         Proceeds::runs(after, w, Asking(own, base, r'), to_ask(p, r', w, at, l), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), r', owes)),

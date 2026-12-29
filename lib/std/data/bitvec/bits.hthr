@@ -164,10 +164,10 @@ namespace BitVec {
     theorem read_cons(k: ℕ, v: BitVec(Succ(k))):
         v.to_nat() = v.tail_bits().to_nat() + v.tail_bits().to_nat() + Nat::of_bit(v.head_bit())
     {
-        map_eq(λ (t: BitVec(Succ(k))) => t.to_nat(), BCons(k, v.head_bit(), v.tail_bits()), v, cons_head_tail(v)).symm
+        cong_fn(λ (t: BitVec(Succ(k))) => t.to_nat(), cons_head_tail(v)).symm
     }
 
-    theorem read_nil(v: BitVec(0)): v.to_nat() = 0 { map_eq(λ (t: BitVec(0)) => t.to_nat(), v, BNil, zero_width(v)) }
+    theorem read_nil(v: BitVec(0)): v.to_nat() = 0 { cong_fn(λ (t: BitVec(0)) => t.to_nat(), zero_width(v)) }
 
     theorem to_nat_add_bits({ n: ℕ }, x, y: BitVec(n), c: Bool):
         x.add_bits(y, c).to_nat() + overflow_weight(n, x.carry_out(y, c)) = x.to_nat() + y.to_nat() + Nat::of_bit(c)
@@ -243,9 +243,9 @@ namespace BitVec {
         match x generalizing (y, i) {
             BNil => λ h => false_elim(nat_succ_not_le_zero(i, h)),
             BCons(k, b, t) with (ih) => match i {
-                0 => λ h => map_eq(λ (v: BitVec(Succ(k))) => f(b, v.bit_at(0)), y.rebuild(), y, rebuild_eq(y)),
+                0 => λ h => cong_fn(λ (v: BitVec(Succ(k))) => f(b, v.bit_at(0)), rebuild_eq(y)),
                 j + 1 =>
-                    λ h => ih(y.tail_bits(), j, nat_lower_le(Succ(j), k, h)).trans(map_eq(λ (v: BitVec(Succ(k))) => f(t.bit_at(j), v.bit_at(Succ(j))), y.rebuild(), y, rebuild_eq(y))),
+                    λ h => ih(y.tail_bits(), j, nat_lower_le(Succ(j), k, h)).trans(cong_fn(λ (v: BitVec(Succ(k))) => f(t.bit_at(j), v.bit_at(Succ(j))), rebuild_eq(y))),
             },
         }
     }
@@ -750,7 +750,7 @@ namespace BitVec {
                 let a := y.head_bit();
                 let v := BCons(k, b, t);
                 let f := λ (z: BitVec(Succ(k))) => v.band(z).to_nat() + v.band(z.complement()).to_nat();
-                map_eq(f, y, y.rebuild(), rebuild_eq(y)).trans(mask_partition_step(t.band(u).to_nat(), t.band(u.complement()).to_nat(), t.to_nat(), Nat::of_bit(b && a), Nat::of_bit(b && ! a), Nat::of_bit(b), ih(u), of_bit_and_split(b, a)))
+                cong_fn(f, rebuild_eq(y).symm).trans(mask_partition_step(t.band(u).to_nat(), t.band(u.complement()).to_nat(), t.to_nat(), Nat::of_bit(b && a), Nat::of_bit(b && ! a), Nat::of_bit(b), ih(u), of_bit_and_split(b, a)))
             },
         }
     }
@@ -763,7 +763,7 @@ namespace BitVec {
         let d := doubled(y.to_nat(), k);
         let h :=
             le_trans(nat_lift_le(d, x.to_nat(), to_nat_shift_right_le(n, x, k)), to_nat_lt_pow(x));
-        map_eq(λ (w: BitVec(n)) => w.to_nat(), y.shift_left(k), z, shift_right_shift_left(n, k, x)).symm.trans(to_nat_shift_left(n, y, k, h))
+        cong_fn(λ (w: BitVec(n)) => w.to_nat(), shift_right_shift_left(n, k, x)).symm.trans(to_nat_shift_left(n, y, k, h))
     }
 
     theorem to_nat_band_low_mask(n, k: ℕ, x: BitVec(n)): x.band(low_mask(k, n := n)).to_nat() = x.to_nat() % 2 ^ k {

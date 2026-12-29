@@ -220,7 +220,7 @@ namespace Native {
             Some(made) => same_line(made)(file),
         }) = true → made = Some(file)) := λ made => match made {
             None => λ no => impossible_ft(no),
-            Some(made) => λ h => map_eq(λ (xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h)),
+            Some(made) => λ h => cong_fn(λ (xs: List<u8>) => Some(xs), same_line_right(made)(file, h)),
         };
         FileMade::mk(FileFits::mk(rules, all_made, a.fst, doors.fst), b.fst, written(_, b.snd))
     }
@@ -235,7 +235,7 @@ namespace Native {
         FileThere::mk(file_answers(own, base, all, ok, there), λ f c found => {
             let x := found_is(all, f, c, found);
             let at_ := placed_at(own, base, all, ok, there, _, x.x, x.is_);
-            low_at(_, _, map_eq(λ (p: Part) => after_bytes(base, file_layout(all).start(p.f)), _, _, x.part.symm), low_first(own, _, _, at_.there))
+            low_at(_, _, cong_fn(λ (p: Part) => after_bytes(base, file_layout(all).start(p.f)), x.part.symm), low_first(own, _, _, at_.there))
         })
     }
 
@@ -267,7 +267,7 @@ namespace Native {
     theorem bytes_append(xs, ys: List<AsmLine>): bytes_of_lines(xs ++ ys) = bytes_of_lines(xs) ++ bytes_of_lines(ys) {
         match xs {
             [] => Refl(),
-            [x, ..xs] with (ih) => map_eq(x.bytes.append(), _, _, ih).trans(append_assoc(x.bytes, _, _).symm),
+            [x, ..xs] with (ih) => cong_fn(x.bytes.append(), ih).trans(append_assoc(x.bytes, _, _).symm),
         }
     }
 
@@ -283,7 +283,7 @@ namespace Native {
     theorem both_sums_same(a, b, c, d: ℕ, h: a = c, g: b = d): a + b = c + d { by omega }
 
     theorem export_size(o: Layout, e: Export, at_: ℕ): bytes_of_lines(e.lines(o, at_)).len() = e.size() {
-        map_eq(λ (xs: List<u8>) => xs.len(), _, _, bytes_append(_, _)).trans(len_append(_, _).trans(both_sums_same(_, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))))
+        cong_fn(λ (xs: List<u8>) => xs.len(), bytes_append(_, _)).trans(len_append(_, _).trans(both_sums_same(_, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))))
     }
 
     // The code after `n` bytes, when those are `xs`.
@@ -292,7 +292,7 @@ namespace Native {
         size: xs.len() = n,
         h: Elf::Loaded(own, after_bytes(base, at_).add(BitVec::of_nat(xs.len())), ys),
     ): Elf::Loaded(own, after_bytes(base, at_ + n), ys) {
-        eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, ys), after_two(base, at_, xs.len()).trans(map_eq(λ (n: ℕ) => after_bytes(base, at_ + n), _, _, size)), h)
+        eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, ys), after_two(base, at_, xs.len()).trans(cong_fn(λ (n: ℕ) => after_bytes(base, at_ + n), size)), h)
     }
 
     theorem export_there(own: Rights, base: Linear, all: Contents, es: List<Export>):
@@ -456,8 +456,8 @@ namespace Native {
         let v := system_v(words, ways);
         let k := words - 6;
         have all: all_inside(0, v.args) = looking(words, [[Ty::bit]]).args :=
-            map_eq(λ (ps: List<ℕ>) => [4, 3, 2, 1, 5, 6].append(ps), _, _, places_before(k)(0));
-        λ i _ => (Eq::trans(map_eq(λ (ps: List<ℕ>) => nth_place(ps)(i), _, _, all), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, both_true(_, _, usual_regs(words, ways)).fst)(i))
+            cong_fn(λ (ps: List<ℕ>) => [4, 3, 2, 1, 5, 6].append(ps), places_before(k)(0));
+        λ i _ => (Eq::trans(cong_fn(λ (ps: List<ℕ>) => nth_place(ps)(i), all), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, both_true(_, _, usual_regs(words, ways)).fst)(i))
     }
 
     theorem back_from(v: Convention, k: ℕ): (i: ℕ) → each_is(gives_back(v), places_from(k)(15 + i)) {
@@ -484,7 +484,7 @@ namespace Native {
     }
 
     theorem usual_words(m, n: ℕ, ways: Ways, h: m - 6 = n - 6): system_v(m, ways) = system_v(n, ways) {
-        map_eq(λ (k: ℕ) => Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(k)(15)), system_v(0, ways).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
+        cong_fn(λ (k: ℕ) => Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(k)(15)), system_v(0, ways).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), h)
     }
 
     theorem and_one(k, a, b: ℕ, h: k <= Succ(a), g: a <= b): k <= Succ(b) { by omega }
@@ -509,7 +509,7 @@ namespace Native {
     {
         have by_place: ((x: Option<Placed>) → is_guard(x) → conv_of(x, g) = looking(args_count(g), g.ways)) := λ x => match x {
             None => λ no => impossible_ft(no),
-            Some(x) => λ h => map_eq(λ (b: Bool) => convention_of(b, g), _, _, h),
+            Some(x) => λ h => cong_fn(λ (b: Bool) => convention_of(b, g), h),
         };
         by_place(_, h)
     }
@@ -528,7 +528,7 @@ namespace Native {
         low: Low(after_bytes(base, o.start(g))),
         low_next: Low(after_bytes(base, next)),
     ): StubAt(own, after_bytes(base, at_), stub(o, base, g, at_, next)) {
-        StubAt::mk(code_there(own, Target::usual, h.there.offers, _, _, encoded_stub(_, _), h.encoded, h.there.there), low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, lines_size(o, Some(g), at_, next)), low_end(_, _, h.there.low)), jump_there(base, at_, 5, o.start(g)), jump_there(base, at_, stop_at, next), low, low_next)
+        StubAt::mk(code_there(own, Target::usual, h.there.offers, _, _, encoded_stub(_, _), h.encoded, h.there.there), low_at(_, _, cong_fn(after_bytes(after_bytes(base, at_)), lines_size(o, Some(g), at_, next)), low_end(_, _, h.there.low)), jump_there(base, at_, 5, o.start(g)), jump_there(base, at_, stop_at, next), low, low_next)
     }
 
     // The guard `guard_of(name, q)` stands before the code of `f`.
@@ -601,7 +601,7 @@ namespace Native {
     theorem same_beyond(n: ℕ): (6 + (n - 6)) - 6 = n - 6 { by omega }
 
     theorem separate_fits(f: Routine): args_count(raw(guard_words(f))) - 6 = args_count(f) - 6 {
-        map_eq(λ (n: ℕ) => n - 6, _, _, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
+        cong_fn(λ (n: ℕ) => n - 6, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
     }
 
     // The tests of a function's guards.

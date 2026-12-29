@@ -83,7 +83,7 @@ namespace Follows {
         let code := Registers::gpr(Gpr::rsp).bind(λ old => Registers::setGpr(Gpr::rsp, value(old)));
         let long := Act::gpr(Gpr::rsp).bind(λ old => Act::setGpr(Gpr::rsp, value(old)));
         have h: Follows(cx, b, b, code, λ _ => Act::setGpr(Gpr::rsp, sp)) :=
-            covered(cx := cx, a := b, b := b, code, λ _ => long, λ _ => Act::setGpr(Gpr::rsp, sp), λ _ v => covers(long(v), Act::setGpr(Gpr::rsp, sp)(v), Refl(), map_eq(λ (x: Bits(64)) => Act::setGpr(Gpr::rsp, x)(v).view, _, _, whole_splice(v.gpr.rsp, sp)), λ _ => ()), then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), λ old => Registers::setGpr(Gpr::rsp, value(old)), Act::gpr(Gpr::rsp), λ old _ => Act::setGpr(Gpr::rsp, value(old)), gpr(cx := cx, b := b, Gpr::rsp), λ old => set_gpr(cx := cx, b := b, Gpr::rsp, value(old))));
+            covered(cx := cx, a := b, b := b, code, λ _ => long, λ _ => Act::setGpr(Gpr::rsp, sp), λ _ v => covers(long(v), Act::setGpr(Gpr::rsp, sp)(v), Refl(), cong_fn(λ (x: Bits(64)) => Act::setGpr(Gpr::rsp, x)(v).view, whole_splice(v.gpr.rsp, sp)), λ _ => ()), then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), λ old => Registers::setGpr(Gpr::rsp, value(old)), Act::gpr(Gpr::rsp), λ old _ => Act::setGpr(Gpr::rsp, value(old)), gpr(cx := cx, b := b, Gpr::rsp), λ old => set_gpr(cx := cx, b := b, Gpr::rsp, value(old))));
         at_user(cx := cx, a := b, b := b, Stack::setStack(sp), λ _ => Act::setGpr(Gpr::rsp, sp), λ v q s m w same clean => h(v, Regs::asUser(q), s, m, w, same, clean))
     }
 
@@ -166,7 +166,7 @@ namespace Follows {
             have h: From(cx, false, false, v, popAt(n, sz.bits()), λ _ => long) :=
                 step(cx := cx, a := false, b := false, c := false, Stack::stackOffset(bv(0, 64)).bind(λ la => Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, λ _ _ => does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
             have there: v.gpr.rsp + bv(0, 64) = v.gpr.rsp := Linear::plus_zero(v.gpr.rsp);
-            covered_from(cx := cx, a := false, b := false, v, popAt(n, sz.bits()), λ _ => long, λ _ => Act::pop(sz), λ _ => covers(long(v), Act::pop(sz)(v), map_eq(λ (la: Linear) => v.mem.word(sz.bits(), n, la), _, _, there), Refl(), λ met => eq_subst_r(λ (la: Linear) => Meets(cx.own, [Need::reads(la, n)] ++ does(la)(v).needs), there, (met.fst, met))), h)
+            covered_from(cx := cx, a := false, b := false, v, popAt(n, sz.bits()), λ _ => long, λ _ => Act::pop(sz), λ _ => covers(long(v), Act::pop(sz)(v), cong_fn(λ (la: Linear) => v.mem.word(sz.bits(), n, la), there), Refl(), λ met => eq_subst_r(λ (la: Linear) => Meets(cx.own, [Need::reads(la, n)] ++ does(la)(v).needs), there, (met.fst, met))), h)
         }
     }
 

@@ -73,7 +73,7 @@ namespace List {
             [] => Refl(),
             [x, ..rest] => match i {
                 0 => Refl(),
-                i + 1 => map_eq(λ (n: ℕ) => Succ(n), _, _, length_set(rest, i, a)),
+                i + 1 => cong_fn(λ (n: ℕ) => Succ(n), length_set(rest, i, a)),
             },
         }
     }

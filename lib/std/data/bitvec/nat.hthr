@@ -93,12 +93,12 @@ namespace BitVec {
         match x {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                cong_args(BCons(k), odd_bit_cons(t.to_nat(), b), map_eq(λ (v: ℕ) => of_nat(v, n := k), high_bits(BCons(k, b, t).to_nat()), t.to_nat(), high_bits_cons(t.to_nat(), b)).trans(ih)),
+                cong_args(BCons(k), odd_bit_cons(t.to_nat(), b), cong_fn(λ (v: ℕ) => of_nat(v, n := k), high_bits_cons(t.to_nat(), b)).trans(ih)),
         }
     }
 
     theorem to_nat_inj({ n: ℕ }, { x, y: BitVec(n) }, h: x.to_nat() = y.to_nat()): x = y {
-        Eq::trans(of_nat_to_nat(x), map_eq(λ (v: ℕ) => of_nat(v, n := n), x.to_nat(), y.to_nat(), h).trans(of_nat_to_nat(y)))
+        Eq::trans(of_nat_to_nat(x), cong_fn(λ (v: ℕ) => of_nat(v, n := n), h).trans(of_nat_to_nat(y)))
     }
 }
 
@@ -134,7 +134,7 @@ namespace BitVec {
         match bv_nat_dec(x.to_nat(), y.to_nat()) {
             Inl(h) => Inl(to_nat_inj(h)),
             Inr(h) =>
-                Inr::<(x = y), (x = y → Empty)>(λ (e: x = y) => h(map_eq(λ (v: BitVec(n)) => v.to_nat(), x, y, e))),
+                Inr::<(x = y), (x = y → Empty)>(λ (e: x = y) => h(cong_fn(λ (v: BitVec(n)) => v.to_nat(), e))),
         }
     }
 
@@ -183,7 +183,7 @@ namespace BitVec {
     }
 
     theorem ne_of_eq_bit(n: ℕ, a, b: BitVec(n), h: a.eq_bit(b) = false): ¬(a = b) {
-        λ (e: a = b) => ne_of_same(a.to_nat(), b.to_nat(), h, map_eq(λ (x: BitVec(n)) => x.to_nat(), a, b, e))
+        λ (e: a = b) => ne_of_same(a.to_nat(), b.to_nat(), h, cong_fn(λ (x: BitVec(n)) => x.to_nat(), e))
     }
 
     inst fn eq_decide(implicit n: ℕ, implicit x: BitVec(n), implicit y: BitVec(n)) → Decide::<(x = y)> {
@@ -204,7 +204,7 @@ namespace BitVec {
     }
 
     theorem modeq_of_of_nat(n, x, y: ℕ, h: of_nat(x, n := n) = of_nat(y, n := n)): x % 2 ^ n = y % 2 ^ n {
-        to_nat_of_nat_mod(n, x).symm.trans(map_eq(λ (v: BitVec(n)) => v.to_nat(), of_nat(x, n := n), of_nat(y, n := n), h).trans(to_nat_of_nat_mod(n, y)))
+        to_nat_of_nat_mod(n, x).symm.trans(cong_fn(λ (v: BitVec(n)) => v.to_nat(), h).trans(to_nat_of_nat_mod(n, y)))
     }
 
     theorem of_nat_mod(n, x: ℕ): of_nat(x % 2 ^ n, n := n) = of_nat(x, n := n) {

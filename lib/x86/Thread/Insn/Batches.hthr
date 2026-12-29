@@ -158,7 +158,7 @@ namespace List {
             },
             [x, ..rest] with (ih) => match n generalizing (h) {
                 0 => Refl(),
-                n + 1 => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(n, nat_lower_le(n, _, h))),
+                n + 1 => cong_fn(λ (n: ℕ) => Succ(n), ih(n, nat_lower_le(n, _, h))),
             },
         }
     }

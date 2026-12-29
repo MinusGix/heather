@@ -27,7 +27,7 @@ namespace BvDecide {
     {
         match q {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(f, again(n, f, again(n, f, x, p), k), again(n, f, x, k + p), ih),
+            k + 1 with (ih) => cong_fn(f, ih),
         }
     }
 
@@ -43,7 +43,7 @@ namespace BvDecide {
         match k {
             0 => λ h => Refl(),
             j + 1 with (ih) =>
-                λ h => map_eq(λ (b: Bool) => Bool::select(b, 2 ^ j + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), 2 ^ j + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(p, le_of_lt(le_refl(Succ(j)))))))),
+                λ h => cong_fn(λ (b: Bool) => Bool::select(b, 2 ^ j + low(f, j), low(f, j)), h(j, le_refl(Succ(j)))).trans(cong_fn(λ (v: ℕ) => Bool::select(g(j), 2 ^ j + v, v), ih(λ i p => h(i, le_trans(p, le_of_lt(le_refl(Succ(j)))))))),
         }
     }
 
@@ -91,7 +91,7 @@ namespace BvDecide {
     ): Bool::select(b, again(n, f, y, p), y) = again(n, f, x, Bool::select(b, p + q, q)) {
         match b {
             true =>
-                map_eq(λ (z: BitVec(n)) => again(n, f, z, p), y, again(n, f, x, q), h).trans(again_add(n, f, x, q, p)),
+                cong_fn(λ (z: BitVec(n)) => again(n, f, z, p), h).trans(again_add(n, f, x, q, p)),
             false => h,
         }
     }
@@ -109,7 +109,7 @@ namespace BvDecide {
         he: e = a.to_nat(),
         h: y = again(n, f, x, low(bit(m, a), m)),
     ): again(n, f, x, e) = y {
-        map_eq(λ (v: ℕ) => again(n, f, x, v), e, low(bit(m, a), m), (he).trans(low_all(m, a).symm)).trans(h.symm)
+        cong_fn(λ (v: ℕ) => again(n, f, x, v), (he).trans(low_all(m, a).symm)).trans(h.symm)
     }
 
     // An amount may be written with more bits than any useful one needs. Then

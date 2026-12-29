@@ -207,15 +207,15 @@ namespace BitVec {
     }
 
     theorem trailing_zeros_to_nat(n: ℕ, x: BitVec(n)): x.trailing_zeros() = trailing_zeros_in(n, x.to_nat()) {
-        map_eq(λ (v: BitVec(n)) => v.trailing_zeros(), of_nat(x.to_nat(), n := n), x, of_nat_to_nat(x)).symm.trans(trailing_zeros_of_nat(n, x.to_nat()))
+        cong_fn(λ (v: BitVec(n)) => v.trailing_zeros(), of_nat_to_nat(x)).symm.trans(trailing_zeros_of_nat(n, x.to_nat()))
     }
 
     theorem bit_length_to_nat(n: ℕ, x: BitVec(n)): x.bit_length() = bit_length_in(n, x.to_nat()) {
-        map_eq(λ (v: BitVec(n)) => v.bit_length(), of_nat(x.to_nat(), n := n), x, of_nat_to_nat(x)).symm.trans(bit_length_of_nat(n, x.to_nat()))
+        cong_fn(λ (v: BitVec(n)) => v.bit_length(), of_nat_to_nat(x)).symm.trans(bit_length_of_nat(n, x.to_nat()))
     }
 
     theorem count_ones_to_nat(n: ℕ, x: BitVec(n)): x.count_ones() = count_ones_in(n, x.to_nat()) {
-        map_eq(λ (v: BitVec(n)) => v.count_ones(), of_nat(x.to_nat(), n := n), x, of_nat_to_nat(x)).symm.trans(count_ones_of_nat(n, x.to_nat()))
+        cong_fn(λ (v: BitVec(n)) => v.count_ones(), of_nat_to_nat(x)).symm.trans(count_ones_of_nat(n, x.to_nat()))
     }
 
     theorem count_ones_zero_extend(n, extra: ℕ, x: BitVec(n)): zero_extend(extra, x).count_ones() = x.count_ones() {
@@ -285,7 +285,7 @@ namespace BitVec {
             BNil => λ h => Refl(),
             BCons(k, b, t) with (ih) => λ h => {
                 let p := trailing_full(b, t.trailing_zeros(), k, h);
-                let q := map_eq(λ (v: Bool) => trailing_step(v, t.trailing_zeros()), b, false, p).symm.trans(h);
+                let q := cong_fn(λ (v: Bool) => trailing_step(v, t.trailing_zeros()), p).symm.trans(h);
                 cong_args(BCons(k), p, ih(succ_inj(t.trailing_zeros(), k, q)))
             },
         }
