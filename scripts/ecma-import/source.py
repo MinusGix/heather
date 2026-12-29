@@ -102,7 +102,7 @@ PRODUCTIONS = {
         "Expression : Expression `,` AssignmentExpression": "comma",
     },
     ASSIGNMENT: {
-        "AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression": None,
+        "AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression": "simple_assign",
         "AssignmentExpression : LeftHandSideExpression AssignmentOperator AssignmentExpression": None,
         "AssignmentExpression : LeftHandSideExpression `&&=` AssignmentExpression": "and_assign",
         "AssignmentExpression : LeftHandSideExpression `||=` AssignmentExpression": "or_assign",

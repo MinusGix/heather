@@ -1,6 +1,6 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::places;
+import self::references;
 
 // ECMA-262 #sec-numeric-types-number-equal
 fn JSNumber::equal(x, y: JSNumber) → Bool {
@@ -268,11 +268,37 @@ fn Operand::comma<S>(left, right: Operand<S>) → Eval<S, Value> {
     r_ref.get_value()
 }
 
-// Shared by the three logical assignments.
+// Shared by the simple and logical assignments.
 fn RightHand::for_target<S>(right: RightHand<S>, identifier: Option<JSString>) → Eval<S, Value> {
     match (right, identifier) {
         (Anonymous(make), Some(name)) => make(Some(name)).map(Object),
         _ => right.operand().read(),
+    }
+}
+
+// ECMA-262 #sec-assignment-operators-runtime-semantics-evaluation
+// AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression
+fn PropertyOps::simple_assign<S>(
+    ops: PropertyOps<S>,
+    target: AssignmentTarget<S>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    match target {
+        Single(left, web_compat) => {
+            let l_ref <- left.evaluate;
+            if web_compat {
+                ops.error(ReferenceError)
+            } else {
+                let r_val <- right.for_target(left.identifier);
+                <- ops.put_value(l_ref, r_val);
+                Eval::pure(r_val)
+            }
+        },
+        Pattern(destructure) => {
+            let r_val <- right.operand().read();
+            <- destructure(r_val);
+            Eval::pure(r_val)
+        },
     }
 }
 

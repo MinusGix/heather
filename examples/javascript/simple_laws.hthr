@@ -1,0 +1,71 @@
+// In a simple assignment the key conversion is in PutValue. It comes
+// *after* the RHS. There is no intervening read of the property.
+import self::reference_laws;
+
+namespace PropertyOps {
+    theorem simple_key<S>(
+        ops: PropertyOps<S>, obj: ℕ, name: PropertyName<S>, strict: Bool, this_value: Option<Value>,
+        right: RightHand<S>, s: S,
+    ):
+        ops.simple_assign(Single(Property::mk(Object(obj), name, strict, this_value).left(), false), right).run(s) = {
+            let v <- right.for_target(None);
+            let key <- name.resolve();
+            ops.save(obj, key, Property::mk(Object(obj), key, strict, this_value).get_this_value(), strict, v)
+        }.run(s)
+    {
+        let field := Property::mk(Object(obj), name, strict, this_value);
+        let write := λ (v: Value) => ops.put_value(Located(Public(field)), v).bind(λ _ => Eval::pure(v));
+        let save_key := λ (v: Value) (k: PropertyKey) => ops.save(obj, k, field.get_this_value(), strict, v);
+        apply Eval::then_eq(right.for_target(None), write, λ v => name.resolve().bind(save_key(v)), s);
+        λ v t => {
+            let put := λ (k: PropertyKey) => ops.assignments().put_value(Located(Public(field.rename(k))), v);
+            let keep := λ (_: Unit) => Eval::pure<S>(v);
+            have converted: write(v).run(t) = name.resolve().bind(put).bind(keep).run(t) := Refl();
+            rw(converted, Eval::sequence(name.resolve(), put, keep, t).symm);
+            apply Eval::then_eq(name.resolve(), λ k => put(k).bind(keep), save_key(v), t);
+            λ k u => ops.save_step(obj, k, strict, this_value, v, u)
+        }
+    }
+
+    theorem web_compat<S>(
+        ops: PropertyOps<S>, left: LeftHand<S, Target<S, PropertyName<S>>>, right: RightHand<S>, s: S,
+    ):
+        ops.simple_assign(Single(left, true), right).run(s) =
+        left.evaluate.bind(λ _ => ops.error(ReferenceError)).run(s)
+    {
+        Refl()
+    }
+
+    theorem destructuring<S>(ops: PropertyOps<S>, perform: Value → Eval<S, Unit>, right: RightHand<S>, s: S):
+        ops.simple_assign(Pattern(perform), right).run(s) = {
+            let v <- right.operand().read();
+            perform(v).map(λ _ => v)
+        }.run(s)
+    {
+        Refl()
+    }
+
+    // A simple assignment delays even the TypeError for a null base.
+    theorem null_assignment<S>(ops: PropertyOps<S>, name: PropertyName<S>, strict: Bool, right: RightHand<S>, s: S):
+        ops.simple_assign(Single(Property::mk(Null, name, strict, None).left(), false), right).run(s) =
+        right.for_target(None).bind(λ _ => ops.error(TypeError)).run(s)
+    {
+        Refl()
+    }
+
+    // On a null base, a RHS that throws null distinguishes the two
+    // schedules. Logical assignment throws a TypeError object first.
+    theorem null_order<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, name: PropertyName<S>, strict: Bool, s: S,
+    ):
+        {
+            let left := Property::mk(Null, name, strict, None).left();
+            let right := Expression(Operand::throwing(Null));
+            ops.assign(op, host, left, right).run(s) = ops.error(TypeError).run(s)
+                ∧ ops.simple_assign(Single(left, false), right).run(s) = (Err(Null), s)
+        }
+    {
+        let right := Expression(Operand::throwing<S>(Null));
+        ⟨ops.null_base(op, host, name, strict, right, s), ops.null_assignment(name, strict, right, s)⟩
+    }
+}

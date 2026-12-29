@@ -9,9 +9,10 @@ import re
 import subprocess
 import sys
 
+from assignment import assignment
 from source import (CORRECTIONS, DIRECTORY, REVISION, ROOT, TARGET, clauses, correct,
                     pinned_snapshot, read_algorithms)
-from translate import WEB_HOST, WEB_LABEL, emit, generate, verify
+from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
 
 
 INSERTION = "step-to-boolean-web-compat-insertion-point"
@@ -21,6 +22,29 @@ NOTE = (f'1. [id="{INSERTION}"] NOTE: This step is replaced in section '
 WEB_SCOPE = ("The ECMAScript language syntax and semantics defined in this annex are required when the "
              "ECMAScript host is a web browser. The content of this annex is normative but optional if "
              "the ECMAScript host is not a web browser.")
+EARLY_ERRORS = "sec-assignment-operators-static-semantics-early-errors"
+OLD_TARGETS = "<h1>Static Semantics: AssignmentTargetType ( ): ~simple~ or ~invalid~</h1>"
+OLD_SIMPLE = ("If |LeftHandSideExpression| is neither an |ObjectLiteral| nor an |ArrayLiteral|, it is a Syntax "
+              "Error if the AssignmentTargetType of |LeftHandSideExpression| is not ~simple~.")
+
+
+def simple_only(rule, text):
+    """2025 has no web-compat target. Check the early error for this
+    exact production before comparing only the common execution paths."""
+    if rule.name != "=" or any("~web-compat~" in step for step in rule.steps):
+        return False
+    clauses = re.findall(rf'<emu-clause id="{EARLY_ERRORS}">(.*?)</emu-clause>', text, re.S)
+    if len(clauses) != 1 or text.count(OLD_TARGETS) != 1 or "~web-compat~" in text:
+        raise ValueError("missing evidence for the earlier simple assignment domain")
+    grammar = f"<emu-grammar>{rule.production}</emu-grammar>"
+    section = clauses[0]
+    head, sep, following = section.partition(grammar)
+    if not sep or "<emu-grammar" in head or section.count(grammar) != 1:
+        raise ValueError("expected the early errors for simple assignment")
+    first = " ".join(following.split("<emu-grammar", 1)[0].split())
+    if len(re.findall(r"<li>\s*" + re.escape(OLD_SIMPLE) + r"\s*</li>", first)) != 1:
+        raise ValueError("expected a Syntax Error for a non-simple target")
+    return True
 
 
 def web_replacement(rule, text):
@@ -46,7 +70,7 @@ def web_replacement(rule, text):
     return replace(rule, steps=rule.steps[:i] + expanded + rule.steps[i + 1:])
 
 
-def agreement(candidate, corrections=CORRECTIONS, *, show_links=False):
+def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restrictions=None):
     """One obligation per rule. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
@@ -62,7 +86,13 @@ import references;"""]
                 print(f"#{ANNEX} replaces #{INSERTION} under the optional web rule")
                 print(resolved.steps[rule.steps.index(NOTE) + 1])
             rule = resolved
-        definition, form = emit(rule)
+        earlier = simple_only(rule, text)
+        if earlier:
+            if restrictions is not None:
+                restrictions.append("For =, only simple targets and patterns pass the earlier syntax check.")
+            definition = assignment(rule, VALUES, simple_only=True).emit()
+        else:
+            definition, _ = emit(rule)
         # The emitter chooses the name from our table. Rename only the
         # definition, keeping the dependencies fixed for this comparison.
         head = re.match(r"fn ([\w:]+)(<[\w, ]+>)?\(", definition)
@@ -72,7 +102,24 @@ import references;"""]
         # The older ?? tests the opposite condition and swaps the branches.
         # Split on the actual read, then on nullishness. This still has to
         # prove every result and final state equal for arbitrary operands.
-        if rule.name == "??" and any(" is either " in line for line in rule.steps):
+        if earlier:
+            parts.append(f"""// Only these two shapes pass the earlier target check.
+theorem {alias}_simple_agrees<S>(
+    ops: PropertyOps<S>, left: LeftHand<S, Target<S, PropertyName<S>>>, right: RightHand<S>,
+):
+    {alias}(ops, Single(left, false), right) = {name}(ops, Single(left, false), right)
+{{
+    Refl()
+}}
+
+theorem {alias}_pattern_agrees<S>(
+    ops: PropertyOps<S>, assign: Value → Eval<S, Unit>, right: RightHand<S>,
+):
+    {alias}(ops, Pattern(assign), right) = {name}(ops, Pattern(assign), right)
+{{
+    Refl()
+}}""")
+        elif rule.name == "??" and any(" is either " in line for line in rule.steps):
             parts.append(f"""theorem {alias}_agrees<S>(left, right: Operand<S>, s: S):
     {alias}(left, right).run(s) = {name}(left, right).run(s)
 {{
@@ -105,14 +152,19 @@ def review(candidate, diff):
         else:
             print(f"  {clause}")
 
-    text = agreement(candidate, show_links=diff)
+    restrictions = []
+    text = agreement(candidate, show_links=diff, restrictions=restrictions)
     path = TARGET / "ecma/review.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(f"Checking {path} against the pinned model.", flush=True)
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
-    print(f"All {len(rules)} translated bodies agree. Review the surrounding text separately.")
+    for restriction in restrictions:
+        print(restriction)
+    count = len(rules) - len(restrictions)
+    scope = f" Restricted comparisons passed for {len(restrictions)} more." if restrictions else ""
+    print(f"{count} translated bodies agree.{scope} Review the surrounding text separately.")
 
 
 if __name__ == "__main__":

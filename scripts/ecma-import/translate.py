@@ -369,7 +369,7 @@ def generate(algorithms, corrections):
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
-             ((OUTPUT, "places"), (ORDINARY, "descriptors"), (REFERENCES, "records"))}
+             ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False
@@ -382,7 +382,7 @@ def generate(algorithms, corrections):
             parts.append("// Shared by SameValue, SameValueZero and IsStrictlyEqual.\n" + DISPATCH)
             dispatch = True
         if algorithm.clause == ASSIGNMENT and not assignment_rhs:
-            parts.append("// Shared by the three logical assignments.\n" + RIGHT)
+            parts.append("// Shared by the simple and logical assignments.\n" + RIGHT)
             assignment_rhs = True
         notes = [f"// ECMA-262 #{algorithm.clause}"]
         if algorithm.production:

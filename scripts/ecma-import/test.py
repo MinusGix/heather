@@ -10,7 +10,7 @@ from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
-from review import ANNEX, INSERTION, NOTE, WEB_SCOPE, agreement, web_replacement
+from review import ANNEX, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, WEB_SCOPE, agreement, web_replacement
 from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
                     TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
@@ -57,7 +57,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 39)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 40)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -95,7 +95,7 @@ class Import(unittest.TestCase):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
         self.assertEqual((full["blocks"], full["steps"]), (43, 262))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (39, 224, 7))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (40, 240, 7))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -154,6 +154,24 @@ class Import(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "extra step"):
             emit(replace(rule, steps=rule.steps + rule.steps[-1:]))
 
+    def test_simple_assignment_keeps_the_pattern_and_reference_paths_separate(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "=")
+        for i, before, after in [
+                (0, "ObjectLiteral", "Identifier"),
+                (2, "web-compat", "simple"),
+                (8, "_rRef_", "_lRef_"),
+                (9, "PutValue(_lRef_, _rVal_)", "PutValue(_rVal_, _lRef_)"),
+                (11, "AssignmentPattern", "AssignmentTarget"),
+                (14, "of _assignmentPattern_", "of _lRef_"),
+                (14, "? Destructuring", "! Destructuring"),
+                (15, "_rVal_", "_lRef_")]:
+            with self.subTest(step=i + 1, change=after):
+                steps = list(rule.steps)
+                self.assertIn(before, steps[i])
+                steps[i] = steps[i].replace(before, after)
+                with self.assertRaisesRegex(ValueError, "step"):
+                    emit(replace(rule, steps=tuple(steps)))
+
     def test_reference_steps_require_conversion_on_the_correct_record(self):
         for before, after in [
                 ("_V_.[[ReferencedName]] is not a property key", "_V_.[[ReferencedName]] is a property key"),
@@ -171,6 +189,22 @@ class Import(unittest.TestCase):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaisesRegex(ValueError, "step"):
                     generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_earlier_assignment_domain_needs_a_corresponding_early_error(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "=")
+        earlier = SNAPSHOT.replace("        " + rule.steps[2] + "\n", "").replace("~web-compat~", "~invalid~")
+        subset = (OLD_TARGETS + f'\n<emu-clause id="{EARLY_ERRORS}"><emu-grammar>{rule.production}</emu-grammar>'
+                  + f"<ul><li>{OLD_SIMPLE}</li></ul></emu-clause>\n")
+        with self.assertRaisesRegex(ValueError, "missing evidence"):
+            agreement(earlier.encode())
+        with self.assertRaisesRegex(ValueError, "Syntax Error"):
+            agreement((earlier + subset.replace("is not ~simple~", "is ~invalid~")).encode())
+        restrictions = []
+        text = agreement((earlier + subset).encode(), restrictions=restrictions)
+        self.assertEqual(len(restrictions), 1)
+        self.assertIn("candidate_PropertyOps_simple_assign_simple_agrees", text)
+        self.assertIn("candidate_PropertyOps_simple_assign_pattern_agrees", text)
+        self.assertNotIn("candidate_PropertyOps_simple_assign_agrees", text)
 
     def test_reference_names_and_strictness(self):
         renamed = SNAPSHOT.replace("_V_", "_subject_").replace("_baseObj_", "_wrapper_")

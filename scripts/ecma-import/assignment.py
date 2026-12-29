@@ -1,11 +1,12 @@
-"""Read the branch join and the Reference Record update in logical assignment."""
+"""Read the branch join and the Reference Record update in assignment."""
 from dataclasses import dataclass
 import re
+from textwrap import indent
 
 from source import PARAMETER, PRODUCTIONS
 
 
-# This branch is common to all three rules. Anonymous definitions have
+# This branch is common to all four rules. Anonymous definitions have
 # distinct ordinary and named evaluation. All other expressions are read.
 RIGHT = """fn RightHand::for_target<S>(right: RightHand<S>, identifier: Option<JSString>) → Eval<S, Value> {
     match (right, identifier) {
@@ -56,10 +57,47 @@ class Assignment:
 }}"""
 
 
-def assignment(algorithm, values):
+@dataclass(frozen=True)
+class Simple:
+    name: str
+    error: str | None
+
+    def emit(self):
+        write = """let r_val <- right.for_target(left.identifier);
+<- ops.put_value(l_ref, r_val);
+Eval::pure(r_val)"""
+        web = "_"
+        if self.error:
+            web = "web_compat"
+            write = f"""if web_compat {{
+    ops.error({self.error})
+}} else {{
+{indent(write, '    ')}
+}}"""
+        return f"""fn PropertyOps::{self.name}<S>(
+    ops: PropertyOps<S>,
+    target: AssignmentTarget<S>,
+    right: RightHand<S>,
+) → Eval<S, Value> {{
+    match target {{
+        Single(left, {web}) => {{
+            let l_ref <- left.evaluate;
+{indent(write, '            ')}
+        }},
+        Pattern(destructure) => {{
+            let r_val <- right.operand().read();
+            <- destructure(r_val);
+            Eval::pure(r_val)
+        }},
+    }}
+}}"""
+
+
+def assignment(algorithm, values, *, simple_only=False):
     """Check a shared control-flow pattern, binding locals by role. The
     operator name comes from the grammar and the guard from the steps."""
     steps = iter(enumerate(algorithm.steps, 1))
+    method = PRODUCTIONS[algorithm.clause][algorithm.production]
 
     def accept(pattern):
         number, line = next(steps, (len(algorithm.steps) + 1, "<end>"))
@@ -67,7 +105,7 @@ def assignment(algorithm, values):
         text = re.sub(r'^(\s*1\. )\[id="[a-z0-9-]+"\] ', r'\1', line)
         match = re.fullmatch(pattern, text)
         if not match:
-            raise ValueError(f"step {number}: unexpected logical assignment step {line!r}")
+            raise ValueError(f"step {number}: unexpected assignment step {line!r}")
         return match.groups()
 
     def bind(depth, expression, names):
@@ -76,6 +114,40 @@ def assignment(algorithm, values):
         if name in names:
             raise ValueError(f"shadowed binding {name}")
         return name
+
+    def write(depth, ref, *bound):
+        prefix = "  " * depth + "1. "
+        accept(re.escape(prefix + "If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and "
+                         "IsIdentifierRef of |LeftHandSideExpression| is *true*, then"))
+        name = bind(depth + 1, "the StringValue of |LeftHandSideExpression|", (ref, *bound))
+        named = bind(depth + 1, f"? NamedEvaluation of |AssignmentExpression| with argument {name}", (ref, *bound, name))
+        accept(re.escape(prefix + "Else,"))
+        other = bind(depth + 1, "? Evaluation of |AssignmentExpression|", (ref, *bound))
+        result = bind(depth + 1, f"? GetValue({other})", (ref, *bound, other))
+        if named != result:
+            raise ValueError("both branches must bind the same right value")
+        accept(re.escape(prefix + f"Perform ? PutValue({ref}, {result})."))
+        accept(re.escape(prefix + f"Return {result}."))
+
+    def finish():
+        if next(steps, None) is not None:
+            raise ValueError("extra step after assignment return")
+
+    if algorithm.name == "=":
+        accept(re.escape("1. If |LeftHandSideExpression| is neither an |ObjectLiteral| nor an |ArrayLiteral|, then"))
+        ref = bind(1, "? Evaluation of |LeftHandSideExpression|", ())
+        error = None
+        if not simple_only:
+            error, = accept(re.escape("  1. If the AssignmentTargetType of |LeftHandSideExpression| is ~web-compat~, ")
+                            + r"throw a \*(ReferenceError|TypeError)\* exception\.")
+        write(1, ref)
+        pattern = bind(0, "the |AssignmentPattern| that is covered by |LeftHandSideExpression|", ())
+        other = bind(0, "? Evaluation of |AssignmentExpression|", (pattern,))
+        result = bind(0, f"? GetValue({other})", (pattern, other))
+        accept(re.escape(f"1. Perform ? DestructuringAssignmentEvaluation of {pattern} with argument {result}."))
+        accept(re.escape(f"1. Return {result}."))
+        finish()
+        return Simple(method, error)
 
     ref = bind(0, "? Evaluation of |LeftHandSideExpression|", ())
     val = bind(0, f"? GetValue({ref})", (ref,))
@@ -89,17 +161,6 @@ def assignment(algorithm, values):
     else:
         raise ValueError(f"step 3: unsupported condition {condition}")
 
-    accept(re.escape("1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true* and "
-                     "IsIdentifierRef of |LeftHandSideExpression| is *true*, then"))
-    name = bind(1, "the StringValue of |LeftHandSideExpression|", (ref, val))
-    named = bind(1, f"? NamedEvaluation of |AssignmentExpression| with argument {name}", (ref, val, name))
-    accept(r"1\. Else,")
-    other = bind(1, "? Evaluation of |AssignmentExpression|", (ref, val))
-    result = bind(1, f"? GetValue({other})", (ref, val, other))
-    if named != result:
-        raise ValueError("both branches must bind the same right value")
-    accept(re.escape(f"1. Perform ? PutValue({ref}, {result})."))
-    accept(re.escape(f"1. Return {result}."))
-    if next(steps, None) is not None:
-        raise ValueError("extra step after assignment return")
-    return Assignment(PRODUCTIONS[algorithm.clause][algorithm.production], guard)
+    write(0, ref, val)
+    finish()
+    return Assignment(method, guard)

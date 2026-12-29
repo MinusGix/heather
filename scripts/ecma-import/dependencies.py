@@ -106,6 +106,8 @@ def audit(algorithm, calls, arities):
     if algorithm.clause == ASSIGNMENT:
         extra.update({"PutValue": ("?", 2), "IsAnonymousFunctionDefinition": ("", 1)})
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
+        if algorithm.name == "=":
+            syntax.update({"AssignmentTargetType", "?DestructuringAssignmentEvaluation"})
     if algorithm.name in ("Get", "Set", "GetValue", "PutValue"):
         syntax.add("InvokeMethodExpression")
     if algorithm.name in ("GetValue", "PutValue"):

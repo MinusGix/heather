@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 39 algorithms from the
+The experiment takes 40 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -106,6 +106,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
+| Evaluation of `=` | A single target or assignment pattern, including the optional web case |
 | `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Read and write complete data or accessor properties, including inherited ones |
 | `IsPropertyReference`, `IsUnresolvableReference`, `IsPrivateReference`, `IsSuperReference`, `GetThisValue` | Classify a Reference Record and select the receiver |
 | `GetValue`, `PutValue`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
@@ -377,8 +378,9 @@ that both arms of the specification's `If` bind the same local. For
 during creation. For `obj.f ??= function() {}` this rule supplies no
 name. The caller supplies the syntax classification and the action of
 creating the function. `RightHand::identifier` and `RightHand::property`
-check how that action is used. Ordinary `=` and arithmetic assignments
-remain outside the selection.
+check how that action is used. Simple assignment uses the same name
+rule for single targets. Arithmetic assignments remain outside the
+selection.
 
 The [assignment laws](../../examples/javascript/assignment_laws.hthr)
 give two tests for an optimization.
@@ -443,6 +445,28 @@ by the rules. No theorem here claims to implement the entire lexical
 environment, boxing or object-to-primitive conversion machinery.
 `ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
 `[[Set]]`. A fresh error identity is the allocator's responsibility.
+
+### Why does `=` convert later?
+
+Simple assignment never calls `GetValue` on its left reference. Its
+first chance to convert the name is `PutValue`, after evaluating the
+right operand. Compare the two statements of
+[`simple_key`](../../examples/javascript/simple_laws.hthr) and
+[`one_key`](../../examples/javascript/reference_laws.hthr). The order
+of two actions is reversed. This matters even on a null base.
+
+```js
+function fail() { throw null }
+null[key()] = fail()    // throws null, assuming key() returns normally
+null[key()] ??= fail()  // throws a TypeError before fail() can run
+```
+
+`null_order` proves both results. `web_compat` shows that a
+web-compatibility target is evaluated before the ReferenceError.
+`destructuring` shows that the right operand is read before the
+destructuring action. The caller supplies syntax classification and the
+action for the covered assignment pattern. Its internal steps are
+outside the selection.
 
 ## Proving a law once
 
@@ -546,11 +570,11 @@ including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 39 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 40 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-also changed 21 clauses. Three changes deserve particular care.
+also changed 21 clauses. Four changes deserve particular care.
 
 - `ToBoolean` refers to a replacement in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -567,6 +591,12 @@ also changed 21 clauses. Three changes deserve particular care.
   uses an explicit `Else`. Both spellings produce the same match on an
   optional descriptor. The importer tests also change a setter argument
   to `undefined` and check that Heather rejects the agreement proof.
+- `=` has a different domain. The 2025 early error rejects non-simple
+  targets other than patterns. In 2026 a non-strict call expression can
+  have target type `~web-compat~` and fail at runtime. The review tool
+  checks the older classification and early-error rule before accepting
+  the older body. It generates separate proofs for simple targets and
+  patterns. The 39 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -595,19 +625,19 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-39 blocks and 224 lines. Block, line, production and operation counts
+40 blocks and 240 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 64 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 84 | 2,935 | Generalize the refinements and branch joins |
-| Return | 54 | 2,599 | Completion Records, including empty values |
+| Let | 72 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 87 | 2,935 | Generalize the refinements and branch joins |
+| Return | 56 | 2,599 | Completion Records, including empty values |
 | Set | 3 | 947 | Extend local updates and Reference Record edits to heap writes |
-| Perform | 7 | 822 | Operations that can call back into user code |
+| Perform | 9 | 822 | Operations that can call back into user code |
 | Assert | 7 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 3 | 533 | Generalize the branch join from named evaluation. |
+| Else | 4 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
@@ -619,7 +649,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 39 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 40 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All twelve signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -661,11 +691,11 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks twelve theorems.
+The comparison writes `target/ecma/esmeta.hthr` and checks thirteen theorems.
 Nine say that interpreting the corresponding `ReadRule` yields the same
-action as the direct translation, for arbitrary operands. The [three
-others](../../scripts/ecma-import/assignment_tree.py) construct the two
-arms of logical assignment directly from the parsed nodes. They check
+action as the direct translation, for arbitrary operands. The [four
+others](../../scripts/ecma-import/assignment_tree.py) construct the
+branches of simple and logical assignment directly from the parsed nodes. They check
 the target name, the write, and the result after the branches rejoin.
 As a deliberate error, swapping just the two `AssignmentExpression`
 ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
@@ -686,10 +716,11 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 126 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 138 call
 sites in the selected trees. Of those, 20 call modeled value algorithms.
-The expression rules contain 23 pairs of `? Evaluation` and `? GetValue`, three writes and
-four syntax and name operations for each assignment. The object rules
+The read-only and logical rules contain 23 pairs of `? Evaluation` and
+`? GetValue`, three writes and four syntax and name operations per
+logical assignment. Simple assignment adds 12 sites. The object rules
 add 18 sites including nine dynamic method calls. The reference rules
 add 27, including six dynamic calls.
 The readers check argument counts and completion markers.

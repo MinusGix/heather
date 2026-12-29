@@ -53,6 +53,13 @@ inductive Target<S, N> {
     Located(ref: RefRecord<S, N>),
 }
 
+// The syntax selects the branch of simple assignment. In a pattern the
+// action is DestructuringAssignmentEvaluation, run after the RHS read.
+inductive AssignmentTarget<S> {
+    Single(left: LeftHand<S, Target<S, PropertyName<S>>>, web_compat: Bool),
+    Pattern(destructure: Value → Eval<S, Unit>),
+}
+
 // Allocating a primitive wrapper or throwing a new error needs a fresh
 // object from the runtime. No allocation occurs on an object base.
 inductive Allocation {
