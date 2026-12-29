@@ -1,0 +1,104 @@
+// The base and name of a property are distinct from its receiver.
+// A computed name carries a suspended ToPropertyKey. Reading a public
+// property will replace it by a concrete PropertyKey.
+import self::places;
+import self::descriptors;
+
+inductive PropertyName<S> {
+    Key(key: PropertyKey),
+    Pending(convert: Eval<S, PropertyKey>),
+}
+
+fn PropertyName::of_value<S>(value: Value, convert: Value → Eval<S, PropertyKey>) → PropertyName<S> {
+    match value {
+        Str(name) => Key(StringKey(name)),
+        Symbol(id) => Key(SymbolKey(id)),
+        _ => Pending(convert(value)),
+    }
+}
+
+struct Property<N> {
+    base: Value,
+    name: N,
+    strict: Bool,
+    this_value: Option<Value>,
+}
+
+fn Property::rename<N, M>(ref: Property<N>, name: M) → Property<M> {
+    Property::mk(ref.base, name, ref.strict, ref.this_value)
+}
+
+// An environment and a private name are interpreted by the operations
+// available on that particular environment or name. The global object
+// is retrieved from the state only on a sloppy, unresolvable write.
+struct EnvironmentMethods<S> {
+    get_binding_value: JSString → Bool → Eval<S, Value>,
+    set_mutable_binding: JSString → Value → Bool → Eval<S, Unit>,
+}
+
+struct PrivateMethods<S> {
+    get: ℕ → Eval<S, Value>,
+    set: ℕ → Value → Eval<S, Unit>,
+}
+
+inductive RefRecord<S, N> {
+    Unresolvable(global: S → ℕ, name: JSString, strict: Bool),
+    Binding(env: EnvironmentMethods<S>, name: JSString, strict: Bool),
+    Public(ref: Property<N>),
+    Private(ref: Property<PrivateMethods<S>>),
+}
+
+inductive Target<S, N> {
+    Immediate(value: Value),
+    Located(ref: RefRecord<S, N>),
+}
+
+// Allocating a primitive wrapper or throwing a new error needs a fresh
+// object from the runtime. No allocation occurs on an object base.
+inductive Allocation {
+    TypeError,
+    ReferenceError,
+    WrapBoolean(value: Bool),
+    WrapNumber(value: JSNumber),
+    WrapString(value: JSString),
+    WrapSymbol(id: ℕ),
+    WrapBigInt(value: ℤ),
+}
+
+struct PropertyOps<S> {
+    get: ℕ → PropertyKey → Value → Eval<S, Value>,
+    set: ℕ → PropertyKey → Value → Value → Eval<S, Bool>,
+    allocate: Allocation → S → (ℕ × S),
+}
+
+namespace PropertyOps {
+    fn error<S, A>(ops: PropertyOps<S>, kind: Allocation) → Eval<S, A> {
+        apply Eval::mk;
+        λ s => {
+            let (id, t) := ops.allocate(kind, s);
+            (Err(Object(id)), t)
+        }
+    }
+
+    fn wrapper<S>(ops: PropertyOps<S>, kind: Allocation) → Eval<S, ℕ> {
+        apply Eval::mk;
+        λ s => {
+            let (id, t) := ops.allocate(kind, s);
+            (Ok(id), t)
+        }
+    }
+
+    // ECMA-262 ToObject. A primitive wrapper can differ across accesses.
+    fn to_object<S>(ops: PropertyOps<S>, base: Value) → Eval<S, ℕ> {
+        match base {
+            Object(id) => Eval::pure(id),
+            Undefined => ops.error(TypeError),
+            Null => ops.error(TypeError),
+            Boolean(b) => ops.wrapper(WrapBoolean(b)),
+            Number(n) => ops.wrapper(WrapNumber(n)),
+            Str(s) => ops.wrapper(WrapString(s)),
+            Symbol(id) => ops.wrapper(WrapSymbol(id)),
+            BigInt(n) => ops.wrapper(WrapBigInt(n)),
+        }
+    }
+}

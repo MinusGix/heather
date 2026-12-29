@@ -8,8 +8,12 @@ from value_steps import term
 
 def access(node):
     field = unwrap(node, "Access")
-    require(field["kind"] == {"Field": {}} and field["form"] == {"Dot": {}}, "expected a field")
-    return f"_{variable(field['base'])}_.[[{field['name']}]]"
+    require(field["form"] == {"Dot": {}}, "expected dot access")
+    base = f"_{variable(field['base'])}_."
+    if field["kind"] == {"Component": {"hasPostfix": False}}:
+        return base + field["name"]
+    require(field["kind"] == {"Field": {}}, "expected a field")
+    return base + f"[[{field['name']}]]"
 
 
 def expression(node):
@@ -19,6 +23,12 @@ def expression(node):
         return access(data["ref"])
     if kind == "ReturnIfAbruptExpression":
         return "? " + expression(checked(node))
+    if kind == "EnumLiteral":
+        return "~" + data["name"] + "~"
+    if kind == "InvokeSyntaxDirectedOperationExpression":
+        require(not data["args"] and data["tag"] == {"None": {}}, "unexpected syntax-directed arguments or tag")
+        prefix = data["prefix"] + " " if data["prefix"] else ""
+        return prefix + data["name"] + " of " + expression(data["base"])
     if kind == "InvokeMethodExpression":
         require(data["tag"] == {"AfterCall": {"c": "effects"}}, "missing effect tag")
         args = ", ".join(map(expression, data["args"]))
@@ -30,16 +40,18 @@ def expression(node):
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
-        require(data["tname"] == "PropertyDescriptor" and data["form"] == {"SyntaxLiteral": {"prefix": "the"}},
-                "expected a descriptor literal")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record")
+                and data["form"] == {"SyntaxLiteral": {"prefix": "the"}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
-        return "the PropertyDescriptor { " + ", ".join(fields) + " }"
+        return "the " + data["tname"] + " { " + ", ".join(fields) + " }"
     return term(node)
 
 
 def condition(node):
     kind, = node
     data = node[kind]
+    if kind == "CompoundCondition" and data["op"] == {"And": {}}:
+        return condition(data["left"]) + " and " + condition(data["right"])
     require(type(data["negation"]) is bool, "expected a polarity")
     verb = " is not " if data["negation"] else " is "
     if kind == "IsAreCondition":
@@ -48,6 +60,8 @@ def condition(node):
         return expression(left) + verb + expression(right)
     if kind == "TypeCheckCondition":
         ty, = data["ty"]
+        if ty == "a Symbol or a String":
+            ty = "a property key"
         return expression(data["expr"]) + verb + ty
     raise ValueError(f"unsupported condition {kind}")
 

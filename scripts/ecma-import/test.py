@@ -9,11 +9,12 @@ import unittest
 from assignment_tree import guard as assignment_guard
 from dependencies import Call, audit, plan, scan, signature
 from object_tree import object_steps
+from reference_tree import reference_steps
 from review import ANNEX, INSERTION, NOTE, WEB_SCOPE, agreement, web_replacement
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, ORDINARY, OUTPUT, ROOT, TARGET,
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT, TARGET,
                     TRAVERSAL, Correction, Step, correct, extract, inventory, pinned_snapshot, read_algorithms, tally)
 from structured import witness
-from translate import emit, explain, generate, translate, verify
+from translate import destination, emit, explain, generate, translate, verify
 from value_steps import term, value_steps
 
 SNAPSHOT = pinned_snapshot()
@@ -52,11 +53,11 @@ EARLIER_BRANCH = SNAPSHOT.replace(
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 28)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 39)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -73,7 +74,7 @@ class Import(unittest.TestCase):
                 for number, step in enumerate(algorithm.steps, algorithm.first_line):
                     self.assertTrue(SNAPSHOT.splitlines()[number - 1].endswith(step))
                     self.assertIn(f"{number:3} | {step}", view)
-                output = ORDINARY if algorithm.clause in OBJECT_HEADERS else OUTPUT
+                output = destination(algorithm)
                 number, body = view.rsplit(output.name + ":", 1)[1].split("\n", 1)
                 self.assertEqual(code[output].splitlines()[int(number) - 1], body.splitlines()[0])
                 if algorithm.clause == ASSIGNMENT:
@@ -93,8 +94,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (32, 210))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (28, 172, 4))
+        self.assertEqual((full["blocks"], full["steps"]), (43, 262))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (39, 224, 7))
 
     def test_reordering_productions_preserves_names_and_corrections(self):
         left = BROKEN.index("\n      <emu-grammar>LogicalANDExpression")
@@ -152,6 +153,36 @@ class Import(unittest.TestCase):
                     emit(replace(rule, steps=tuple(steps)))
         with self.assertRaisesRegex(ValueError, "extra step"):
             emit(replace(rule, steps=rule.steps + rule.steps[-1:]))
+
+    def test_reference_steps_require_conversion_on_the_correct_record(self):
+        for before, after in [
+                ("_V_.[[ReferencedName]] is not a property key", "_V_.[[ReferencedName]] is a property key"),
+                ("Set _V_.[[ReferencedName]] to", "Set _V_.[[Base]] to"),
+                ("? ToPropertyKey(_V_.[[ReferencedName]])", "? ToPropertyKey(_V_.[[Base]])"),
+                ("GetThisValue(_V_)", "_V_.[[Base]]"),
+                ("? ToObject(_V_.[[Base]])", "! ToObject(_V_.[[Base]])"),
+                ("_V_.[[ReferencedName]], _W_, *false*", "_V_.[[Base]], _W_, *false*"),
+                ("_base_.SetMutableBinding", "_globalObj_.SetMutableBinding"),
+                ("_baseObj_ be", "_V_ be"),
+                ("If IsPrivateReference(_V_)", "If IsSuperReference(_V_)"),
+                ("? GetValue(_propertyNameReference_)", "? GetValue(_baseValue_)"),
+                ("[[ThisValue]]: ~empty~", "[[ThisValue]]: _baseValue_")]:
+            with self.subTest(change=after):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaisesRegex(ValueError, "step"):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_reference_names_and_strictness(self):
+        renamed = SNAPSHOT.replace("_V_", "_subject_").replace("_baseObj_", "_wrapper_")
+        self.assertEqual(generate(read_algorithms(renamed), ())[REFERENCES], REFERENCES.read_text())
+        changed = renamed.replace("and _subject_.[[Strict]] is *true*", "and _subject_.[[Strict]] is *false*")
+        body = generate(read_algorithms(changed), ())[REFERENCES]
+        self.assertIn("! success && ! strict", body)
+        before = "1. If _V_.[[ThisValue]] is ~empty~, return *false*.\n          1. Return *true*."
+        earlier = "1. If _V_.[[ThisValue]] is not ~empty~, return *true*; otherwise return *false*."
+        self.assertIn(before, SNAPSHOT)
+        old = read_algorithms(SNAPSHOT.replace(before, earlier))
+        self.assertEqual(generate(old, ())[REFERENCES], REFERENCES.read_text())
 
     def test_descriptor_refinement_requires_the_right_evidence_and_effects(self):
         for before, after in [
@@ -297,6 +328,19 @@ def marked(check, expr):
 
 
 class Dependencies(unittest.TestCase):
+    def test_reference_nodes_preserve_the_target_name_and_marker(self):
+        field = {"Access": {"base": {"Variable": {"name": "V", "nt": None}}, "name": "ReferencedName",
+                            "kind": {"Field": {}}, "form": {"Dot": {}}}}
+        call = invoke("ToPropertyKey", {"ReferenceExpression": {"ref": field}})
+        assignment = {"SetStep": {"ref": field, "expr": marked(True, call)}}
+        sub = {"SubStep": {"step": assignment, "directive": None}}
+        body = {"BlockStep": {"block": {"StepBlock": {"steps": [sub]}}}}
+        self.assertEqual(reference_steps(body),
+                         ("1. Set _V_.[[ReferencedName]] to ? ToPropertyKey(_V_.[[ReferencedName]]).",))
+        assignment["SetStep"]["expr"] = marked(False, call)
+        with self.assertRaisesRegex(ValueError, "expected"):
+            reference_steps(body)
+
     def test_structured_receiver_lookup_and_assertion(self):
         obj = {"Variable": {"name": "O", "nt": None}}
         key = {"Variable": {"name": "P", "nt": None}}
@@ -441,7 +485,8 @@ class Check(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
-        for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", ORDINARY.name]:
+        for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
+                     ORDINARY.name, REFERENCES.name]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -464,6 +509,21 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Operand_coalesce", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_read_cannot_save_a_different_key_for_the_write(self):
+        for file in DIRECTORY.glob("*.hthr"):
+            shutil.copy(file, self.directory)
+        path = self.directory / REFERENCES.name
+        good = path.read_text()
+        self.assertEqual(good.count("ref.rename(key)"), 1)
+        path.write_text(good.replace("ref.rename(key)", "ref.rename(SymbolKey(0))"))
+        # The interface permits the substitution. The one-key proof must
+        # relate the saved key to this particular Get, even across effects.
+        check = self.check("locations.hthr")
+        self.assertEqual(check.returncode, 0, check.stdout)
+        check = self.check("reference_laws.hthr")
+        self.assertNotEqual(check.returncode, 0)
+        self.assertIn("fetch", check.stdout)
 
     def test_candidate_cannot_change_a_setter_argument(self):
         self.file.write_bytes(OUTPUT.read_bytes())

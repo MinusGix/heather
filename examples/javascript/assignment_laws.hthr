@@ -2,12 +2,6 @@
 import self::operators;
 import self::contexts;
 
-theorem Eval::sequence<S, A, B, C>(x: Eval<S, A>, f: A → Eval<S, B>, g: B → Eval<S, C>, s: S):
-    x.bind(λ a => f(a).bind(g)).run(s) = x.bind(f).bind(g).run(s)
-{
-    by ground(Eval::bind)
-}
-
 namespace AssignmentOps {
     fn fetch<S, R, K>(ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>) → Eval<S, ReadBack<K>> {
         left.evaluate.bind(ops.get_value)

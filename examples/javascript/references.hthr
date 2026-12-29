@@ -1,0 +1,141 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::records;
+
+// ECMA-262 #sec-ispropertyreference
+fn RefRecord::is_property<S, N>(ref: RefRecord<S, N>) → Bool {
+    match ref {
+        Unresolvable(_, _, _) => false,
+        Binding(_, _, _) => false,
+        Public(_) => true,
+        Private(_) => true,
+    }
+}
+
+// ECMA-262 #sec-isunresolvablereference
+fn RefRecord::is_unresolvable<S, N>(ref: RefRecord<S, N>) → Bool {
+    match ref {
+        Unresolvable(_, _, _) => true,
+        Binding(_, _, _) => false,
+        Public(_) => false,
+        Private(_) => false,
+    }
+}
+
+// ECMA-262 #sec-issuperreference
+fn RefRecord::is_super<S, N>(ref: RefRecord<S, N>) → Bool {
+    match ref {
+        Unresolvable(_, _, _) => false,
+        Binding(_, _, _) => false,
+        Public(field) => match field.this_value {
+            None => false,
+            Some(_) => true,
+        },
+        Private(field) => match field.this_value {
+            None => false,
+            Some(_) => true,
+        },
+    }
+}
+
+// ECMA-262 #sec-isprivatereference
+fn RefRecord::is_private<S, N>(ref: RefRecord<S, N>) → Bool {
+    match ref {
+        Unresolvable(_, _, _) => false,
+        Binding(_, _, _) => false,
+        Public(_) => false,
+        Private(_) => true,
+    }
+}
+
+// ECMA-262 #sec-getthisvalue
+fn Property::get_this_value<N>(ref: Property<N>) → Value {
+    match ref.this_value {
+        Some(receiver) => receiver,
+        None => ref.base,
+    }
+}
+
+// ECMA-262 #sec-get-o-p
+fn PropertyOps::get_object<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey) → Eval<S, Value> {
+    ops.get(obj, key, Object(obj))
+}
+
+// ECMA-262 #sec-set-o-p-v-throw
+fn PropertyOps::set_object<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey, v: Value, strict: Bool) → Eval<S, Unit> {
+    let success <- ops.set(obj, key, v, Object(obj));
+    if ! success && strict { ops.error(TypeError) } else { Eval::pure(()) }
+}
+
+// ECMA-262 #sec-getvalue
+fn PropertyOps::get_value<S>(
+    ops: PropertyOps<S>,
+    target: Target<S, PropertyName<S>>,
+) → Eval<S, ReadBack<Target<S, PropertyKey>>> {
+    match target {
+        Immediate(v) => Eval::pure(ReadBack::mk(v, Immediate(v))),
+        Located(Unresolvable(_, _, _)) => ops.error(ReferenceError),
+        Located(Private(ref)) => {
+            let obj <- ops.to_object(ref.base);
+            let v <- ref.name.get(obj);
+            Eval::pure(ReadBack::mk(v, Located(Private(ref))))
+        },
+        Located(Public(ref)) => {
+            let obj <- ops.to_object(ref.base);
+            let key <- match ref.name {
+                Key(k) => Eval::pure(k),
+                Pending(convert) => convert,
+            };
+            let v <- ops.get(obj, key, ref.get_this_value());
+            Eval::pure(ReadBack::mk(v, Located(Public(ref.rename(key)))))
+        },
+        Located(Binding(env, name, strict)) => {
+            let v <- env.get_binding_value(name, strict);
+            Eval::pure(ReadBack::mk(v, Located(Binding(env, name, strict))))
+        },
+    }
+}
+
+// ECMA-262 #sec-putvalue
+fn PropertyOps::put_value<S>(ops: PropertyOps<S>, target: Target<S, PropertyName<S>>, v: Value) → Eval<S, Unit> {
+    match target {
+        Immediate(_) => ops.error(ReferenceError),
+        Located(Unresolvable(global, name, strict)) => if strict {
+            ops.error(ReferenceError)
+        } else {
+            Eval::mk(λ s => ops.set_object(global(s), StringKey(name), v, false).run(s))
+        },
+        Located(Private(ref)) => {
+            let obj <- ops.to_object(ref.base);
+            ref.name.set(obj, v)
+        },
+        Located(Public(ref)) => {
+            let obj <- ops.to_object(ref.base);
+            let key <- match ref.name {
+                Key(k) => Eval::pure(k),
+                Pending(convert) => convert,
+            };
+            let success <- ops.set(obj, key, v, ref.get_this_value());
+            let strict := ref.strict;
+            if ! success && strict { ops.error(TypeError) } else { Eval::pure(()) }
+        },
+        Located(Binding(env, name, strict)) => env.set_mutable_binding(name, v, strict),
+    }
+}
+
+// ECMA-262 #sec-evaluate-property-access-with-expression-key
+fn RefRecord::computed<S>(
+    base: Value,
+    expression: Operand<S>,
+    strict: Bool,
+    convert: Value → Eval<S, PropertyKey>,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let reference <- expression;
+    let value <- reference.get_value();
+    Eval::pure(Public(Property::mk(base, PropertyName::of_value(value, convert), strict, None)))
+}
+
+// ECMA-262 #sec-evaluate-property-access-with-identifier-key
+fn RefRecord::named<S>(base: Value, name: JSString, strict: Bool) → RefRecord<S, PropertyName<S>> {
+    Public(Property::mk(base, Key(StringKey(name)), strict, None))
+}

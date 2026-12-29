@@ -1,0 +1,63 @@
+// Link the two generated layers. A saved target can be used with
+// PutValue, but no suspended conversion can be put back into the key.
+import self::references;
+import self::assignment_laws;
+import self::store;
+
+fn Target::resolved<S>(target: Target<S, PropertyKey>) → Target<S, PropertyName<S>> {
+    match target {
+        Immediate(v) => Immediate(v),
+        Located(Unresolvable(global, name, strict)) => Located(Unresolvable(global, name, strict)),
+        Located(Binding(env, name, strict)) => Located(Binding(env, name, strict)),
+        Located(Private(ref)) => Located(Private(ref)),
+        Located(Public(ref)) => Located(Public(ref.rename(Key(ref.name)))),
+    }
+}
+
+fn PropertyOps::assignments<S>(
+    ops: PropertyOps<S>,
+) → AssignmentOps<S, Target<S, PropertyName<S>>, Target<S, PropertyKey>> {
+    AssignmentOps::mk(ops.get_value, λ target v => ops.put_value(target.resolved(), v))
+}
+
+fn ObjectHeap::properties<X>(
+    call: Accessor<X>,
+    allocate: Allocation → ObjectHeap<X> → (ℕ × ObjectHeap<X>),
+) → PropertyOps<ObjectHeap<X>> {
+    PropertyOps::mk(ObjectHeap::get(call), ObjectHeap::set(call), allocate)
+}
+
+fn Target::left<S>(record: Eval<S, RefRecord<S, PropertyName<S>>>) → LeftHand<S, Target<S, PropertyName<S>>> {
+    LeftHand::mk(record.map(Located), None)
+}
+
+fn Property::left<S>(ref: Property<PropertyName<S>>) → LeftHand<S, Target<S, PropertyName<S>>> {
+    LeftHand::mk(Eval::pure(Located(Public(ref))), None)
+}
+
+// Both operands of base[key] are read before any conversion. Computed
+// access itself can return a Reference Record even for a null base.
+fn Target::computed<S>(
+    base, key: Operand<S>,
+    strict: Bool,
+    convert: Value → Eval<S, PropertyKey>,
+) → LeftHand<S, Target<S, PropertyName<S>>> {
+    Target::left(base.read().bind(λ v => RefRecord::computed(v, key, strict, convert)))
+}
+
+fn PropertyName::resolve<S>(name: PropertyName<S>) → Eval<S, PropertyKey> {
+    match name {
+        Key(k) => Eval::pure(k),
+        Pending(convert) => convert,
+    }
+}
+
+fn PropertyOps::assign<S>(
+    ops: PropertyOps<S>,
+    op: ShortCircuit,
+    host: Host,
+    left: LeftHand<S, Target<S, PropertyName<S>>>,
+    right: RightHand<S>,
+) → Eval<S, Value> {
+    op.assign(host, ops.assignments(), left, right)
+}

@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 28 algorithms from the
+The experiment takes 39 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -35,7 +35,7 @@ see [how to correct a rule](#correcting-a-rule-without-forking-the-model)
 and [how to review another edition](#reviewing-another-edition).
 The [feature list](#features-to-build-in-dependency-order) starts with
 the two main gaps in this experiment, understanding more specification
-steps and connecting the concrete store to Reference Records.
+steps and giving property-key conversion an implementation.
 
 ## Try it
 
@@ -107,6 +107,9 @@ and produce a perfectly well-typed definition.
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
 | `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Read and write complete data or accessor properties, including inherited ones |
+| `IsPropertyReference`, `IsUnresolvableReference`, `IsPrivateReference`, `IsSuperReference`, `GetThisValue` | Classify a Reference Record and select the receiver |
+| `GetValue`, `PutValue`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
+| `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
 
 The importer selects a leaf clause by its ID and checks the heading.
 Value parameters are bound by position. A change to a type or the
@@ -260,8 +263,8 @@ A direct read is pure. A reference carries the action of reading it. Either
 phase can throw. Runs are deterministic for a fixed input and initial
 state. A state can include a supply of inputs as well as an event log.
 This models what these nine operators can observe through
-`GetValue`. It leaves the concrete Reference Record, environment lookup
-and private fields to a future refinement. `Object.is` here
+`GetValue`. The [concrete Reference Record](#following-a-computed-key)
+projects to that simpler interface. `Object.is` here
 is the result of the specified built-in, independent of any lookup or
 replacement of the global property.
 
@@ -396,6 +399,51 @@ an ordinary right operand, including one that changes the state or
 throws. `Probe::nested_assignment` uses it. The theorem leaves the target
 and the syntax-dependent named evaluation intact.
 
+### Following a computed key
+
+Try `--show GetValue` followed by `--show PutValue`. Both have a step
+that assigns to `[[ReferencedName]]`. The
+[reader](../../scripts/ecma-import/references.py) recognizes these
+control flows, checks the local bindings, the target of the assignment
+and the completion markers. It turns the tests on reference kinds into
+matches on [four cases](../../examples/javascript/records.hthr). The
+[generated code](../../examples/javascript/references.hthr) dispatches
+directly on those tags. `RefRecord::classify` checks this partition
+against the four separately translated predicates.
+
+In `base()[key()] ??= rhs()` the following steps matter.
+
+1. Read the base and the key expression, in order. A String or Symbol
+   gives a property key immediately. For any other value, store the
+   action of converting it. Constructing the reference runs no conversion.
+2. `GetValue` performs `ToObject` on the base. A nullish base throws
+   before the conversion. For a public property, resolve the key,
+   call `[[Get]]` and return the value together with the updated target.
+3. Keep a non-nullish result. Otherwise evaluate the right side. On
+   success, use the saved location with `PutValue`. `[[Set]]` sees the
+   same key and the current heap, including changes made by `rhs()`.
+   A false result throws a TypeError only in strict mode. A throw
+   from the setter propagates in either mode.
+
+In the [link between the layers](../../examples/javascript/locations.hthr)
+`R` is `Target<S, PropertyName<S>>` and `K` is `Target<S, PropertyKey>`.
+The latter has no pending conversion. `PropertyOps::one_key` in
+[reference_laws.hthr](../../examples/javascript/reference_laws.hthr)
+proves the sequence for all three logical assignments on an object,
+including an explicit receiver. `computed_key` starts with the two
+operand reads. `read_object` and `put_object` relate the result on
+ordinary object references to the independent algorithms `Get` and `Set`.
+One mutation test saves Symbol 0 instead of the key used for the read.
+The library still type-checks up to the proof of `one_key`, which fails.
+
+The application supplies the effects of `ToPropertyKey` on a non-key,
+allocation of a wrapper or error, environment methods, private access
+and the current global object. These are the meanings of calls used
+by the rules. No theorem here claims to implement the entire lexical
+environment, boxing or object-to-primitive conversion machinery.
+`ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
+`[[Set]]`. A fresh error identity is the allocator's responsibility.
+
 ## Proving a law once
 
 The [operator proofs](../../examples/javascript/operators.hthr) compare
@@ -493,16 +541,16 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Eleven of 23 selected clauses changed. Several variables were renamed,
+Twenty-one of 34 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 28 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 39 candidate functions agreed. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed twelve clauses. Three changes deserve particular care.
+also changed 21 clauses. Three changes deserve particular care.
 
 - `ToBoolean` refers to a replacement in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -547,18 +595,18 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-28 blocks and 172 lines. Block, line, production and operation counts
+39 blocks and 224 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 54 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 65 | 2,935 | Generalize the refinements and branch joins |
-| Return | 38 | 2,599 | Completion Records, including empty values |
-| Set | 1 | 947 | Distinguish local updates, Reference Record edits and heap writes |
-| Perform | 6 | 822 | Operations that can call back into user code |
-| Assert | 4 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Let | 64 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 84 | 2,935 | Generalize the refinements and branch joins |
+| Return | 54 | 2,599 | Completion Records, including empty values |
+| Set | 3 | 947 | Extend local updates and Reference Record edits to heap writes |
+| Perform | 7 | 822 | Operations that can call back into user code |
+| Assert | 7 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 3 | 533 | Generalize the branch join from named evaluation. |
 | For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
 
@@ -571,7 +619,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 28 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 39 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All twelve signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -592,6 +640,14 @@ to `a Symbol or a String`. It leaves the assertion of absence in
 `OrdinarySetWithOwnDescriptor` as prose. We check the exact sentence,
 then use the lookup check above. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
+
+The [reference reader](../../scripts/ecma-import/reference_tree.py)
+recovers the numbered lines of eleven more algorithms from structured
+nodes. It compares the field being updated, error kinds, inline
+conditions and the record literal including `[[ThisValue]]`. ESMeta
+orders the union of Reference Record and language value differently
+and drops the trailing cross reference to Environment Records. These
+two presentation details are normalized in the comparison.
 
 For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
@@ -630,11 +686,12 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 99 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 126 call
 sites in the selected trees. Of those, 20 call modeled value algorithms.
-There are 23 pairs of `? Evaluation` and `? GetValue`, three writes and
+The expression rules contain 23 pairs of `? Evaluation` and `? GetValue`, three writes and
 four syntax and name operations for each assignment. The object rules
-add 18 sites including nine dynamic method calls.
+add 18 sites including nine dynamic method calls. The reference rules
+add 27, including six dynamic calls.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -645,11 +702,12 @@ method calls and `!` assertions at the operation that uses them.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
-| `IsLooselyEqual` | 16 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
-| `GetValue` | 20 | Resolve the two method calls in this body. Handle references to private fields and the conversion to a property key. |
+| `IsLooselyEqual` | 15 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `GetValue` | 14 | Provide a particular environment or private name. Implement the conversion to a property key. |
+| `PutValue` | 15 | Check a concrete global object and implement private writes. |
 
-For example, `IsLooselyEqual` reuses `SameType` and `IsStrictlyEqual`, so
-they do not contribute to the 16. It calls itself with converted arguments.
+For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual` and `Get`, so
+they do not contribute to the 15. It calls itself with converted arguments.
 One path reaches `ToPrimitive`, then `GetMethod`, then `GetV` and finally
 an internal method on an object. The plan stops at that dynamic call.
 An operation can also use an implicit construct or contain opaque prose.
@@ -723,16 +781,13 @@ That narrows the translation question to the mapping from prose to steps.
 [JSCert and JSRef](https://github.com/jscert/jscert/blob/891828c11308350836cdb8e832e4d00ed3019d9c/coq/JsCorrectness.v)
 are a useful precedent for relating an interpreter to rules.
 
-**2. Concrete instances of logical assignment.** Start with the ordinary
-store and its read and write laws. Give a
-Reference Record a base, name, receiver and strictness. Prove the
-read-only projection agrees with `Operand::read`. Expand to environment
-bindings, private fields, exotic objects and exceptional reads and
-writes. Keep the reference when evaluating `base().p ??= rhs()`. Prove
-one evaluation of `base`, one getter, and a setter only when the read
-succeeds with a nullish value and the right side succeeds. A throwing
-setter must preserve earlier effects. Test that the property-key
-conversion runs once, even if the right side changes its result.
+**2. Concrete instances of logical assignment.** The ordinary store,
+reference operations and one-key theorem give a starting point. Model
+`ToPrimitive` with a String hint, then `ToPropertyKey`. Check the early
+throw for a nullish base. Test a conversion whose answer changes during
+the right operand and compare the events with a JavaScript engine.
+Expand the methods supplied by callers to environments, private fields
+and exotic objects. Prove that allocation preserves existing identities.
 
 **3. Calls, iteration and control flow.** Add execution contexts, lexical
 environments and fresh identities. Model normal, throw, return, break and

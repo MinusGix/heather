@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "d66e9910009c7f9d27007e2d130b829ef2566bda276a024c6d27e655ee34d7de"
+SNAPSHOT_SHA256 = "63c8146427578900f9bd9d84209455a3e87825f87fc223d63f73146b73a60b47"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -18,6 +18,7 @@ SNAPSHOT = DIRECTORY / "spec.html"
 OUTPUT = DIRECTORY / "algorithms.hthr"
 TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
+REFERENCES = DIRECTORY / "references.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -36,6 +37,27 @@ OBJECT_HEADERS = {
                                         f"_ownDesc_: a Property Descriptor or *undefined*, {MAY_THROW}"),
     "sec-ordinaryset": f"OrdinarySet ( {PROPERTY}{ASSIGNED}{RECEIVER}{MAY_THROW}",
 }
+REFERENCE = "( _V_: a Reference Record, ): "
+TARGET_VALUE = "_V_: a Reference Record or an ECMAScript language value, "
+BASE = "_baseValue_: an ECMAScript language value, "
+OP_RESULT = "): either a normal completion containing "
+REFERENCE_HEADERS = {
+    **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
+       ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
+    "sec-getthisvalue": "GetThisValue " + REFERENCE + "an ECMAScript language value",
+    "sec-get-o-p": f"Get ( {PROPERTY}{OP_RESULT}an ECMAScript language value or a throw completion",
+    "sec-set-o-p-v-throw": (f"Set ( {PROPERTY}{ASSIGNED}_Throw_: a Boolean, {OP_RESULT}"
+                            "~unused~ or a throw completion"),
+    "sec-getvalue": f"GetValue ( {TARGET_VALUE}{OP_RESULT}an ECMAScript language value or an abrupt completion",
+    "sec-putvalue": (f"PutValue ( {TARGET_VALUE}_W_: an ECMAScript language value, {OP_RESULT}"
+                     "~unused~ or an abrupt completion"),
+    "sec-evaluate-property-access-with-expression-key": (
+        f"EvaluatePropertyAccessWithExpressionKey ( {BASE}_expression_: an |Expression| Parse Node, "
+        f"_strict_: a Boolean, {OP_RESULT}a Reference Record or an abrupt completion"),
+    "sec-evaluate-property-access-with-identifier-key": (
+        f"EvaluatePropertyAccessWithIdentifierKey ( {BASE}_identifierName_: an |IdentifierName| Parse Node, "
+        "_strict_: a Boolean, ): a Reference Record"),
+}
 HEADERS = {
     "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
     "sec-numeric-types-number-sameValue": f"Number::sameValue {NUMBER}",
@@ -51,6 +73,7 @@ HEADERS = {
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
+    **REFERENCE_HEADERS,
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 PRODUCTIONS = {

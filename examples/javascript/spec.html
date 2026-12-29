@@ -69,6 +69,139 @@
           </emu-alg>
         </emu-clause>
 
+      <emu-clause id="sec-ispropertyreference" type="abstract operation" oldids="ao-ispropertyreference">
+        <h1>
+          IsPropertyReference (
+            _V_: a Reference Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_.[[Base]] is ~unresolvable~, return *false*.
+          1. If _V_.[[Base]] is an Environment Record, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isunresolvablereference" type="abstract operation" oldids="ao-isunresolvablereference">
+        <h1>
+          IsUnresolvableReference (
+            _V_: a Reference Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_.[[Base]] is ~unresolvable~, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-issuperreference" type="abstract operation" oldids="ao-issuperreference">
+        <h1>
+          IsSuperReference (
+            _V_: a Reference Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_.[[ThisValue]] is ~empty~, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-isprivatereference" type="abstract operation">
+        <h1>
+          IsPrivateReference (
+            _V_: a Reference Record,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_.[[ReferencedName]] is a Private Name, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-getvalue" type="abstract operation">
+        <h1>
+          GetValue (
+            _V_: a Reference Record or an ECMAScript language value,
+          ): either a normal completion containing an ECMAScript language value or an abrupt completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_ is not a Reference Record, return _V_.
+          1. If IsUnresolvableReference(_V_) is *true*, throw a *ReferenceError* exception.
+          1. If IsPropertyReference(_V_) is *true*, then
+            1. [id="step-getvalue-toobject"] Let _baseObj_ be ? ToObject(_V_.[[Base]]).
+            1. If IsPrivateReference(_V_) is *true*, then
+              1. Return ? PrivateGet(_baseObj_, _V_.[[ReferencedName]]).
+            1. If _V_.[[ReferencedName]] is not a property key, then
+              1. Set _V_.[[ReferencedName]] to ? ToPropertyKey(_V_.[[ReferencedName]]).
+            1. Return ? <emu-meta effects="user-code">_baseObj_.[[Get]](_V_.[[ReferencedName]], GetThisValue(_V_))</emu-meta>.
+          1. Let _base_ be _V_.[[Base]].
+          1. Assert: _base_ is an Environment Record.
+          1. Return ? <emu-meta effects="user-code">_base_.GetBindingValue(_V_.[[ReferencedName]], _V_.[[Strict]])</emu-meta> (see <emu-xref href="#sec-environment-records"></emu-xref>).
+        </emu-alg>
+        <emu-note>
+          <p>The object that may be created in step <emu-xref href="#step-getvalue-toobject"></emu-xref> is not accessible outside of the above abstract operation and the ordinary object [[Get]] internal method. An implementation might choose to avoid the actual creation of the object.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-putvalue" type="abstract operation">
+        <h1>
+          PutValue (
+            _V_: a Reference Record or an ECMAScript language value,
+            _W_: an ECMAScript language value,
+          ): either a normal completion containing ~unused~ or an abrupt completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _V_ is not a Reference Record, throw a *ReferenceError* exception.
+          1. If IsUnresolvableReference(_V_) is *true*, then
+            1. If _V_.[[Strict]] is *true*, throw a *ReferenceError* exception.
+            1. Let _globalObj_ be GetGlobalObject().
+            1. Perform ? Set(_globalObj_, _V_.[[ReferencedName]], _W_, *false*).
+            1. Return ~unused~.
+          1. If IsPropertyReference(_V_) is *true*, then
+            1. [id="step-putvalue-toobject"] Let _baseObj_ be ? ToObject(_V_.[[Base]]).
+            1. If IsPrivateReference(_V_) is *true*, then
+              1. Return ? PrivateSet(_baseObj_, _V_.[[ReferencedName]], _W_).
+            1. If _V_.[[ReferencedName]] is not a property key, then
+              1. Set _V_.[[ReferencedName]] to ? ToPropertyKey(_V_.[[ReferencedName]]).
+            1. Let _succeeded_ be ? <emu-meta effects="user-code">_baseObj_.[[Set]](_V_.[[ReferencedName]], _W_, GetThisValue(_V_))</emu-meta>.
+            1. If _succeeded_ is *false* and _V_.[[Strict]] is *true*, throw a *TypeError* exception.
+            1. Return ~unused~.
+          1. Let _base_ be _V_.[[Base]].
+          1. Assert: _base_ is an Environment Record.
+          1. Return ? <emu-meta effects="user-code">_base_.SetMutableBinding(_V_.[[ReferencedName]], _W_, _V_.[[Strict]])</emu-meta> (see <emu-xref href="#sec-environment-records"></emu-xref>).
+        </emu-alg>
+        <emu-note>
+          <p>The object that may be created in step <emu-xref href="#step-putvalue-toobject"></emu-xref> is not accessible outside of the above abstract operation and the ordinary object [[Set]] internal method. An implementation might choose to avoid the actual creation of that object.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-getthisvalue" type="abstract operation">
+        <h1>
+          GetThisValue (
+            _V_: a Reference Record,
+          ): an ECMAScript language value
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: IsPropertyReference(_V_) is *true*.
+          1. If IsSuperReference(_V_) is *true*, return _V_.[[ThisValue]].
+          1. Return _V_.[[Base]].
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-toboolean" oldids="table-toboolean-conversions,sec-IsHTMLDDA-internal-slot-to-boolean" type="abstract operation">
       <h1>
         ToBoolean (
@@ -210,6 +343,42 @@
       </emu-note>
     </emu-clause>
 
+    <emu-clause id="sec-get-o-p" type="abstract operation">
+      <h1>
+        Get (
+          _O_: an Object,
+          _P_: a property key,
+        ): either a normal completion containing an ECMAScript language value or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to retrieve the value of a specific property of an object.</dd>
+      </dl>
+      <emu-alg>
+        1. Return ? <emu-meta effects="user-code">_O_.[[Get]](_P_, _O_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-set-o-p-v-throw" type="abstract operation">
+      <h1>
+        Set (
+          _O_: an Object,
+          _P_: a property key,
+          _V_: an ECMAScript language value,
+          _Throw_: a Boolean,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to set the value of a specific property of an object. _V_ is the new value for the property.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _success_ be ? <emu-meta effects="user-code">_O_.[[Set]](_P_, _V_, _O_)</emu-meta>.
+        1. If _success_ is *false* and _Throw_ is *true*, throw a *TypeError* exception.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-createdataproperty" type="abstract operation">
       <h1>
         CreateDataProperty (
@@ -310,6 +479,40 @@
           1. Return *true*.
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-evaluate-property-access-with-expression-key" type="abstract operation" oldids="sec-evaluate-expression-key-property-access">
+      <h1>
+        EvaluatePropertyAccessWithExpressionKey (
+          _baseValue_: an ECMAScript language value,
+          _expression_: an |Expression| Parse Node,
+          _strict_: a Boolean,
+        ): either a normal completion containing a Reference Record or an abrupt completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _propertyNameReference_ be ? Evaluation of _expression_.
+        1. Let _propertyNameValue_ be ? GetValue(_propertyNameReference_).
+        1. NOTE: In most cases, ToPropertyKey will be performed on _propertyNameValue_ immediately after this step. However, in the case of `a[b] = c`, it will not be performed until after evaluation of `c`.
+        1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _propertyNameValue_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-evaluate-property-access-with-identifier-key" type="abstract operation" oldids="sec-evaluate-identifier-key-property-access">
+      <h1>
+        EvaluatePropertyAccessWithIdentifierKey (
+          _baseValue_: an ECMAScript language value,
+          _identifierName_: an |IdentifierName| Parse Node,
+          _strict_: a Boolean,
+        ): a Reference Record
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _propertyNameString_ be the StringValue of _identifierName_.
+        1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _propertyNameString_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
+      </emu-alg>
+    </emu-clause>
 
       <emu-clause id="sec-void-operator-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>

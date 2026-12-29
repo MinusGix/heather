@@ -6,6 +6,7 @@ unparsed prose and assertions of normal completion visible at their callers.
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
+from references import COMPUTED, NAMED
 from source import ASSIGNMENT, OBJECT_HEADERS
 from structured import require, unwrap
 
@@ -85,8 +86,10 @@ def signature(head):
     name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
-        if "sec-" + name.lower() in OBJECT_HEADERS and p["ty"] == "a Symbol or a String":
+        if ("sec-" + name.lower() in OBJECT_HEADERS or name in ("Get", "Set")) and p["ty"] == "a Symbol or a String":
             return "a property key"
+        if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
+            return "a Reference Record or an ECMAScript language value"
         return p["ty"]
 
     args = "".join(f"_{p['name']}_: {parameter_type(p)}, " for p in params)
@@ -103,6 +106,19 @@ def audit(algorithm, calls, arities):
     if algorithm.clause == ASSIGNMENT:
         extra.update({"PutValue": ("?", 2), "IsAnonymousFunctionDefinition": ("", 1)})
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
+    if algorithm.name in ("Get", "Set", "GetValue", "PutValue"):
+        syntax.add("InvokeMethodExpression")
+    if algorithm.name in ("GetValue", "PutValue"):
+        extra.update({"ToObject": ("?", 1), "ToPropertyKey": ("?", 1)})
+        if algorithm.name == "GetValue":
+            extra["PrivateGet"] = ("?", 2)
+        else:
+            extra.update({"PrivateSet": ("?", 3), "Set": ("?", 4), "GetGlobalObject": ("", 0)})
+    if algorithm.name == COMPUTED:
+        syntax.add("?Evaluation")
+        extra["GetValue"] = ("?", 1)
+    if algorithm.name == NAMED:
+        syntax.add("StringValue")
     if algorithm.clause in OBJECT_HEADERS:
         # The structured reader separately requires the effect tag and
         # checks each dynamic method's receiver, marker and arguments.

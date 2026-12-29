@@ -12,8 +12,10 @@ from textwrap import dedent
 from assignment_tree import assignment_witness
 from dependencies import audit, operation_name, plan, scan, signature
 from object_tree import object_steps
-from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REVISION, ROOT, TARGET, parse, pinned_snapshot,
-                    read_algorithms)
+from reference_tree import reference_steps
+from references import ENV_LINK
+from source import (ASSIGNMENT, CORRECTIONS, DIRECTORY, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION, ROOT, TARGET,
+                    parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from translate import generate, verify
 from value_steps import value_steps
@@ -61,6 +63,15 @@ def compare(directory, roots):
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
                 require(signature(parsed["head"]) == algorithm.header, "signature mismatch")
+                if algorithm.clause in REFERENCE_HEADERS:
+                    expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
+                                     for s in algorithm.steps)
+                    actual = reference_steps(parsed["body"])
+                    require(len(actual) == len(expected) and not calls.prose, "unexpected number of reference steps")
+                    for i, (a, b) in enumerate(zip(actual, expected), 1):
+                        require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
+                    values += 1
+                    continue
                 reader = object_steps if algorithm.clause in OBJECT_HEADERS else value_steps
                 steps, reviewed = reader(algorithm.name, parsed["body"])
                 # Both readers now feed the very same Heather generator. Require

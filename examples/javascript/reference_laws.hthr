@@ -1,0 +1,230 @@
+// The control flow on tags and the handling of the saved location can
+// be tested independently of the steps that generated the algorithms.
+import self::locations;
+
+// Match compilation of the guards in GetValue, PutValue and GetThisValue
+// uses exactly this partition of Reference Records.
+theorem RefRecord::classify<S, N>(ref: RefRecord<S, N>):
+    (ref.is_unresolvable(), ref.is_property(), ref.is_private(), ref.is_super()) =
+    match ref {
+        Unresolvable(_, _, _) => (true, false, false, false),
+        Binding(_, _, _) => (false, false, false, false),
+        Public(field) => (false, true, false, match field.this_value {
+            None => false,
+            Some(_) => true,
+        }),
+        Private(field) => (false, true, true, match field.this_value {
+            None => false,
+            Some(_) => true,
+        }),
+    }
+{
+    match ref {
+        _ => Refl(),
+    }
+}
+
+namespace PropertyOps {
+    // An already-resolved ordinary property (without super) has exactly
+    // the same write behaviour as the abstract operation Set.
+    theorem put_object<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey, strict: Bool, v: Value, s: S):
+        ops.put_value(Located(Public(Property::mk(Object(obj), Key(key), strict, None))), v).run(s) =
+        ops.set_object(obj, key, v, strict).run(s)
+    {
+        Refl()
+    }
+
+    theorem read_object<S>(ops: PropertyOps<S>, obj: ℕ, key: PropertyKey, strict: Bool, s: S):
+        ops.assignments().operand(Property::mk(Object(obj), Key(key), strict, None).left()).read().run(s) =
+        ops.get_object(obj, key).run(s)
+    {
+        let left := Property::mk(Object(obj), Key<S>(key), strict, None).left();
+        rw(ops.assignments().read(left, s));
+        by ground(AssignmentOps::fetch, Property::left, assignments, get_value, to_object, Eval::map, Eval::pure,
+            Eval::bind, get_object, Property::get_this_value)
+    }
+
+    // A direct description of the write in the successful RHS branch.
+    fn save<S>(
+        ops: PropertyOps<S>,
+        obj: ℕ,
+        key: PropertyKey,
+        receiver: Value,
+        strict: Bool,
+        v: Value,
+    ) → Eval<S, Value> {
+        let success <- ops.set(obj, key, v, receiver);
+        if success || ! strict { Eval::pure(v) } else { ops.error(TypeError) }
+    }
+
+    theorem save_step<S>(
+        ops: PropertyOps<S>, obj: ℕ, key: PropertyKey, strict: Bool, this_value: Option<Value>, v: Value, s: S,
+    ):
+        ops.assignments().store(Located(Public(Property::mk(Object(obj), key, strict, this_value))), v).run(s) =
+        ops.save(obj, key, Property::mk(Object(obj), key, strict, this_value).get_this_value(), strict, v).run(s)
+    {
+        by ground(assignments, AssignmentOps::store, Target::resolved, Property::rename, put_value, to_object, Eval::bind,
+            Eval::pure, save, error)
+    }
+
+    fn at_key<S>(
+        ops: PropertyOps<S>,
+        op: ShortCircuit,
+        host: Host,
+        obj: ℕ,
+        key: PropertyKey,
+        strict: Bool,
+        this_value: Option<Value>,
+        right: RightHand<S>,
+    ) → Eval<S, Value> {
+        let receiver := Property::mk(Object(obj), key, strict, this_value).get_this_value();
+        let old <- ops.get(obj, key, receiver);
+        if op.keeps(host, old) {
+            Eval::pure(old)
+        } else {
+            let v <- right.for_target(None);
+            ops.save(obj, key, receiver, strict, v)
+        }
+    }
+}
+
+namespace PropertyOps {
+    theorem right_step<S>(
+        ops: PropertyOps<S>, obj: ℕ, key: PropertyKey, strict: Bool, this_value: Option<Value>, right: RightHand<S>,
+        s: S,
+    ):
+        ops.assignments().write_right(Located(Public(Property::mk(Object(obj), key, strict, this_value))), None, right).run(s) =
+        right.for_target(None).bind(
+            ops.save(obj, key, Property::mk(Object(obj), key, strict, this_value).get_this_value(), strict)
+        ).run(s)
+    {
+        rw(AssignmentOps::write_right, Eval::bind);
+        match right.for_target(None).run(s).fst {
+            Err(_) => Refl(),
+            Ok(v) => ops.save_step(obj, key, strict, this_value, v, right.for_target(None).run(s).snd),
+        }
+    }
+
+    // One conversion, then one get and at most one set, both at that
+    // same key. The RHS, accessor calls and conversion can all mutate
+    // state and throw. The proof does not assume that repeating any of
+    // them would yield the same answer.
+    theorem one_key<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, obj: ℕ, name: PropertyName<S>, strict: Bool,
+        this_value: Option<Value>, right: RightHand<S>, s: S,
+    ):
+        ops.assign(op, host, Property::mk(Object(obj), name, strict, this_value).left(), right).run(s) =
+        name.resolve().bind(λ key => ops.at_key(op, host, obj, key, strict, this_value, right)).run(s)
+    {
+        let field := Property::mk(Object(obj), name, strict, this_value);
+        let left := field.left();
+        let next := λ (read: ReadBack<Target<S, PropertyKey>>) => if op.keeps(host, read.value) {
+            Eval::pure(read.value)
+        } else {
+            ops.assignments().write_right(read.reference, None, right)
+        };
+        let read := λ (key: PropertyKey) => ops.get(obj, key, field.get_this_value()).map(
+            λ v => ReadBack::mk(v, Located<S, PropertyKey>(Public(field.rename(key))))
+        );
+        have step: ops.assign(op, host, left, right).run(s) =
+            ops.assignments().fetch(left).bind(next).run(s) := match op {
+                _ => by Eval::sequence(left.evaluate, ops.get_value, _, s),
+            };
+        have fetch: ops.assignments().fetch(left).run(s) = name.resolve().bind(read).run(s) := Refl();
+        have move: ops.assignments().fetch(left).bind(next).run(s) =
+            name.resolve().bind(read).bind(next).run(s) := by rw(Eval::bind, fetch);
+        rw(step, move, Eval::sequence(name.resolve(), read, next, s).symm);
+        apply Eval::then_eq(name.resolve(), λ key => read(key).bind(next),
+            λ key => ops.at_key(op, host, obj, key, strict, this_value, right), s);
+        λ key t => {
+            let get := ops.get(obj, key, field.get_this_value());
+            let pair := λ (v: Value) => ReadBack::mk(v, Located<S, PropertyKey>(Public(field.rename(key))));
+            have project: read(key).bind(next).run(t) =
+                get.bind(λ v => next(pair(v))).run(t) := Eval::sequence(get, λ v => Eval::pure(pair(v)), next, t).symm;
+            let finish := λ (v: Value) => if op.keeps(host, v) {
+                Eval::pure(v)
+            } else {
+                right.for_target(None).bind(ops.save(obj, key, field.get_this_value(), strict))
+            };
+            rw(project);
+            apply Eval::then_eq(get, λ v => next(pair(v)), finish, t);
+            λ v u => if h: op.keeps(host, v) {
+                Refl()
+            } else {
+                ops.right_step(obj, key, strict, this_value, right, u)
+            }
+        }
+    }
+}
+
+theorem Target::computed_step<S>(base, key: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>, s: S):
+    Target::computed(base, key, strict, convert).evaluate.run(s) =
+    {
+        let b <- base.read();
+        let k <- key.read();
+        Eval::pure(Located(Public(Property::mk(b, PropertyName::of_value(k, convert), strict, None))))
+    }.run(s)
+{
+    let form :=
+        λ (b, k: Value) => Public<S, PropertyName<S>>(Property::mk(b, PropertyName::of_value(k, convert), strict, None));
+    let make := λ (b: Value) => RefRecord::computed(b, key, strict, convert);
+    let locate := λ (record: RefRecord<S, PropertyName<S>>) => Eval::pure(Located(record));
+    rw(Target::computed, Target::left, Eval::map, Eval::sequence(base.read(), make, locate, s).symm);
+    apply Eval::then_eq(base.read(), λ b => make(b).bind(locate), λ b => key.read().map(λ k => Located(form(b, k))), s);
+    λ b t => {
+        have read: make(b).run(t) = key.read().map(form(b)).run(t) := key.bind_read(λ k => Eval::pure(form(b, k)), t);
+        have update := Eval::map_eq(make(b), key.read().map(form(b)), Located, t, read);
+        update.trans(key.read().map_map(form(b), Located, t))
+    }
+}
+
+// Evaluating the left operand once also fixes the base. Loading through
+// that reference and writing through it are two separate operations.
+theorem ShortCircuit::left_step<S, R, K>(
+    op: ShortCircuit, host: Host, ops: AssignmentOps<S, R, K>, left: LeftHand<S, R>, right: RightHand<S>, s: S,
+):
+    op.assign(host, ops, left, right).run(s) = {
+        let (answer, t) := left.evaluate.run(s);
+        match answer {
+            Err(e) => (Err(e), t),
+            Ok(ref) => op.assign(host, ops, LeftHand::mk(Eval::pure(ref), left.identifier), right).run(t),
+        }
+    }
+{
+    match op {
+        _ => Refl(),
+    }
+}
+
+namespace PropertyOps {
+    theorem computed_key<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, base, key: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, s: S, { obj: ℕ }, { input: Value }, { t, u: S },
+        base_read: base.read().run(s) = (Ok(Object(obj)), t),
+        key_read: key.read().run(t) = (Ok(input), u),
+    ):
+        ops.assign(op, host, Target::computed(base, key, strict, convert), right).run(s) =
+        PropertyName::of_value(input, convert).resolve().bind(
+            λ k => ops.at_key(op, host, obj, k, strict, None, right)
+        ).run(u)
+    {
+        let left := Target::computed(base, key, strict, convert);
+        let name := PropertyName::of_value(input, convert);
+        have evaluated: left.evaluate.run(s) = (Ok(Located(Public(Property::mk(Object(obj), name, strict, None)))), u) := {
+            rw(Target::computed_step(base, key, strict, convert, s));
+            by ground(Eval::bind, Eval::pure, base_read, key_read)
+        };
+        have step := op.left_step(host, ops.assignments(), left, right, s);
+        rw(evaluated) in step;
+        step.trans(ops.one_key(op, host, obj, name, strict, None, right, u))
+    }
+
+    theorem null_base<S>(
+        ops: PropertyOps<S>, op: ShortCircuit, host: Host, name: PropertyName<S>, strict: Bool, right: RightHand<S>,
+        s: S,
+    ): ops.assign(op, host, Property::mk(Null, name, strict, None).left(), right).run(s) = ops.error(TypeError).run(s) {
+        match op {
+            _ => Refl(),
+        }
+    }
+}

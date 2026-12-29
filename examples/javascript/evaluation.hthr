@@ -93,3 +93,34 @@ theorem Operand::both_step<S, A>(left, right: Operand<S>, k: Value → Value →
         Ok(v) => Operand::bind_read(right, k(v), left.read().run(s).snd),
     }
 }
+
+theorem Eval::sequence<S, A, B, C>(x: Eval<S, A>, f: A → Eval<S, B>, g: B → Eval<S, C>, s: S):
+    x.bind(λ a => f(a).bind(g)).run(s) = x.bind(f).bind(g).run(s)
+{
+    by ground(Eval::bind)
+}
+
+// Reason under a possibly throwing action without expanding that action.
+theorem Eval::then_eq<S, A, B>(
+    e: Eval<S, A>, f, g: A → Eval<S, B>, s: S,
+    same: ∀ a: A, ∀ t: S, f(a).run(t) = g(a).run(t),
+): e.bind(f).run(s) = e.bind(g).run(s) {
+    rw(Eval::bind);
+    match e.run(s).fst {
+        Err(_) => Refl(),
+        Ok(a) => same(a, e.run(s).snd),
+    }
+}
+
+theorem Eval::map_eq<S, A, B>(
+    a, b: Eval<S, A>, f: A → B, s: S,
+    same: a.run(s) = b.run(s),
+): a.map(f).run(s) = b.map(f).run(s) {
+    by rw(Eval::map, Eval::bind, same)
+}
+
+theorem Eval::map_map<S, A, B, C>(e: Eval<S, A>, f: A → B, g: B → C, s: S):
+    e.map(f).map(g).run(s) = e.map(λ a => g(f(a))).run(s)
+{
+    Eval::sequence(e, λ a => Eval::pure(f(a)), λ b => Eval::pure(g(b)), s).symm
+}
