@@ -7,7 +7,7 @@
 //
 // Three laws make a join what it is. That it doesn't depend on the order of its arguments,
 // and the rest that one expects of it, follows from them.
-export import std::algebra::order;
+export import self::core;
 import self::compare;
 import std::num::int;
 

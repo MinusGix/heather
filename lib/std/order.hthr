@@ -1,9 +1,10 @@
 // Orders, decidable comparisons, sorted lists, joins and meets, Galois connections,
 // and equations solved by repeated steps.
 //
-// `Preorder`, `PartialOrder`, `Order`, `Max` and `Min` are in `std::algebra::order`.
+// `core` defines `Preorder`, `PartialOrder`, `Order`, `Max` and `Min`.
 // `compare`, `orders` and `sorted` provide `Compare`, standard order instances and
 // list sorting. `order` has order classes for relations that aren't the `<=` of a type.
+export import self::order::core;
 export import self::order::compare;
 export import self::order::orders;
 export import self::order::sorted;
