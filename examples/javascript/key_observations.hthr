@@ -1,0 +1,162 @@
+// Executable counterpart of scripts/ecma-import/key-cases.js.
+// The get trap of an empty null-prototype target consumes one reply at
+// a time. Its one callable reads the completion the trap just installed.
+import self::date_laws;
+
+namespace KeyProbe {
+    inductive Request {
+        KeyOf,
+        TextOf,
+        Date(receiver, hint: Value),
+    }
+
+    inductive Reply {
+        Read(result: Result<Value, Value>),
+        Method(result: Result<Value, Value>),
+    }
+
+    inductive Event {
+        Get(key: PropertyKey, receiver: Value),
+        Invoke(receiver: Value, args: List<Value>),
+    }
+
+    struct State {
+        pending: List<Reply>,
+        answer: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn Heap → Sort { ObjectHeap<State> }
+
+    fn mark(t: State, e: Event) → State { t with { events = t.events ++ [e] } }
+
+    fn get(key: PropertyKey, receiver: Value) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap.extra, Get(key, receiver));
+            match t.pending {
+                [] => (Ok(Undefined), heap with { extra = t }),
+                [Read(result), ..tail] => (result, heap with { extra = t with { pending = tail } }),
+                [Method(result), ..tail] => {
+                    let after := t with { pending = tail, answer = result };
+                    (Ok(Object(2)), heap with { extra = after })
+                },
+            }
+        }
+    }
+
+    fn call(receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap.extra, Invoke(receiver, args));
+            (t.answer, heap with { extra = t })
+        }
+    }
+
+    fn allocate(what: Allocation, heap: Heap) → ℕ × Heap {
+        let t := heap.extra;
+        let after := t with { errors = [what, ..t.errors] };
+        (3 + t.errors.len(), heap with { extra = after })
+    }
+
+    // Identity 0 is the proxy, 1 a non-callable object and 2 the function.
+    // The only intercepted operation is a read of the proxy.
+    fn machine → Calls<Heap> {
+        let ops := ObjectHeap::properties(λ _ => call, allocate);
+        let trap := λ (id: ℕ, key: PropertyKey, receiver: Value) =>
+            if id == 0 { get(key, receiver) } else { ops.get(id, key, receiver) };
+        Calls::mk(ops with { get = trap }, λ i => i == 2, λ _ _ => call)
+    }
+
+    fn action(digits: DecimalFormat, req: Request) → Eval<Heap, Value> {
+        match req {
+            KeyOf => machine.to_property_key(0, digits, Object(0)).map(PropertyKey::value),
+            TextOf => machine.to_string(0, digits, Object(0)).map(Str),
+            Date(receiver, hint) => machine.date_to_primitive(receiver, hint).map(Primitive::value),
+        }
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn summarize(output: Result<Value, Value> × Heap) → Observation {
+        let (result, heap) := output;
+        Observation::mk(result, heap.extra.events, heap.extra.errors)
+    }
+
+    fn observe(digits: DecimalFormat, req: Request, replies: List<Reply>) → Observation {
+        let initial := ObjectHeap::empty(State::mk(replies, Ok(Undefined), [], []));
+        summarize(action(digits, req).run(initial))
+    }
+
+    // Template interpolation rejects a normally returned symbol. A
+    // thrown symbol, like any other exception, must propagate unchanged.
+    fn as_text(obs: Observation) → Observation {
+        match obs.result {
+            Ok(Symbol(_)) => Observation::mk(
+                Err(Object(3 + obs.errors.len())), obs.events, [TypeError, ..obs.errors],
+            ),
+            _ => obs,
+        }
+    }
+
+    theorem summarize_key(key: Eval<Heap, PropertyKey>, s: Heap):
+        summarize(key.bind(λ k => k.as_string(machine.ops)).map(Str).run(s)) =
+        as_text(summarize(key.map(PropertyKey::value).run(s)))
+    {
+        rw(Eval::map, Eval::bind);
+        match key.run(s).fst {
+            Err(_) => Refl(),
+            Ok(k) => match k {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem text_as_key(digits: DecimalFormat, replies: List<Reply>):
+        observe(digits, TextOf, replies) = as_text(observe(digits, KeyOf, replies))
+    {
+        let s := ObjectHeap::empty(State::mk(replies, Ok(Undefined), [], []));
+        let key := machine.to_property_key(0, digits, Object(0));
+        have run := machine.string_via_key(0, digits, Object(0), s);
+        have mapped := Eval::map_eq(machine.to_string(0, digits, Object(0)),
+            key.bind(λ k => k.as_string(machine.ops)), Str, s, run);
+        cong_fn(summarize, mapped).trans(summarize_key(key, s))
+    }
+}
+
+namespace KeyProbe {
+    theorem ordinary_retry(digits: DecimalFormat):
+        observe(digits, KeyOf, [Read(Ok(Undefined)), Method(Ok(Object(1))), Method(Ok(Symbol(1)))]) =
+        Observation::mk(Ok(Symbol(1)), [
+            Get(SymbolKey(0), Object(0)),
+            Get(StringKey(JSString::ascii("toString")), Object(0)), Invoke(Object(0), []),
+            Get(StringKey(JSString::ascii("valueOf")), Object(0)), Invoke(Object(0), []),
+        ], [])
+    {
+        Refl()
+    }
+
+    theorem no_retry(digits: DecimalFormat):
+        observe(digits, KeyOf, [Method(Ok(Object(1))), Method(Ok(Symbol(1)))]) =
+        Observation::mk(Err(Object(3)), [
+            Get(SymbolKey(0), Object(0)), Invoke(Object(0), [Str(JSString::ascii("string"))]),
+        ], [TypeError])
+    {
+        Refl()
+    }
+
+    theorem borrowed_default(digits: DecimalFormat):
+        observe(digits, Date(Object(0), Str(JSString::ascii("default"))), [Method(Ok(Object(1))), Method(Ok(Null))]) =
+        Observation::mk(Ok(Null), [
+            Get(StringKey(JSString::ascii("toString")), Object(0)), Invoke(Object(0), []),
+            Get(StringKey(JSString::ascii("valueOf")), Object(0)), Invoke(Object(0), []),
+        ], [])
+    {
+        Refl()
+    }
+}

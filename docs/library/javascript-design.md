@@ -562,6 +562,49 @@ every preferred type, `date_hint` gives the corresponding
 `date_invalid` and `date_receiver` give the error action directly.
 In the last example even a throwing `toString` on the hint cannot run.
 
+### Watch each conversion step
+
+The [JavaScript fixture](../../scripts/ecma-import/key-cases.js) uses a
+proxy over an empty object with no prototype. Its get trap consumes one
+reply per property read and logs the *actual* key and receiver. A reply
+can return a value, throw, or install the next completion for a callable
+that logs its receiver and arguments. The order of the replies does not
+choose the names of the properties. The engine has to do that.
+
+For 83 reply lists the driver compares a computed property name and
+template interpolation. For example, let the first lookup return
+`undefined`, the next method return an object, and the last one return
+a symbol. Both operations read `Symbol.toPrimitive`, `"toString"` and
+`"valueOf"` in order, calling the latter two methods without arguments.
+The computed name is the symbol. Interpolation throws a TypeError.
+
+[`KeyProbe::text_as_key`](../../examples/javascript/key_observations.hthr)
+proves the general relationship for **any** list of replies. Keep the
+trace unchanged. Only a normally returned symbol becomes a TypeError.
+In particular, a symbol thrown by a method remains the thrown value.
+The proof reuses `string_via_key`. It covers the two conversions, leaving
+the outer syntax of object literals and templates to the engine.
+
+A further 121 inputs exercise the Date method directly, including a
+proxy as an invalid hint. All four [shells](javascript-assignments.md)
+agreed on all 287 inputs. Both Rust kernels replayed all 287 equations.
+Each shell also passed 36 Test262 runs for the Date method and 42 for
+property accessors at the [same Test262 pin](javascript-assignments.md#observations-on-four-shells).
+That suite also checks things outside this model, such as the built-in's
+name and length.
+
+```sh
+scripts/ecma-import/compare-keys.py --engine node --replay
+scripts/ecma-import/compare-keys.py --engine qjs --engine js128 --engine node --test262 /path/to/test262
+```
+
+Inspect `target/ecma/keys.hthr` for accepted equations and
+`target/ecma/key-disagreements.hthr` for any rejected traces. The inputs
+are [generated separately](../../scripts/ecma-import/key_probes.py)
+from the answers. These are tests of method lookup and invocation with
+an explicit host trap. Implementing the proxy internal methods and proving
+their invariants is further work.
+
 ### Why does `=` convert later?
 
 Simple assignment never calls `GetValue` on its left reference. Its

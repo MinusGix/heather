@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import draft
+import key_probes
 import web
 import web_probes
 import web_source
@@ -795,6 +796,40 @@ class Dependencies(unittest.TestCase):
         args[1]["Param"]["kind"] = {"Optional": {}}
         with self.assertRaisesRegex(ValueError, "parameter kind"):
             signature(head)
+
+
+class KeyTests(unittest.TestCase):
+    def test_conversion_inputs_and_events(self):
+        rows = list(key_probes.cases())
+        self.assertEqual(len(rows), 287)
+        self.assertEqual(len({case.term() for case in rows}), len(rows))
+        self.assertEqual({c.replies for c in rows if c.op == "key"}, {c.replies for c in rows if c.op == "text"})
+        for event in (["get", "toString", "proxy"], ["get", "s:then", "proxy"],
+                      ["call", "proxy", "s:string"], ["call", "receiver", []]):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                key_probes.event(event)
+        with self.assertRaises(ValueError):
+            key_probes.observation([["ok", "error"], [], ["TypeError"]])
+
+    def test_order_and_abrupt_symbols(self):
+        def get(name):
+            return ["get", name, "proxy"]
+
+        call = ["call", "proxy", []]
+        method = ["call", "proxy", ["s:string"]]
+        date = key_probes.Case("date", ("call-object", "call-symbol"), "default")
+        ordinary = [get("s:toString"), call, get("s:valueOf"), call]
+        exotic = [get("toPrimitive"), method]
+        returned = key_probes.Case("text", ("call-symbol",))
+        thrown = key_probes.Case("text", ("call-throw-symbol",))
+        symbol = key_probes.observation([["throw", "symbol"], exotic, []])
+        error = key_probes.observation([["throw", "error"], exotic, ["TypeError"]])
+        match = date, key_probes.observation([["ok", "symbol"], ordinary, []])
+        swapped = date, key_probes.observation([["ok", "symbol"], ordinary[2:] + ordinary[:2], []])
+        wrong = [swapped, (returned, symbol), (thrown, error)]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            rows = [match, (returned, error), (thrown, symbol), *wrong]
+            self.assertEqual(classify(key_probes.KEYS, rows, Path(tmp)), set(wrong))
 
 
 class AssignmentTests(unittest.TestCase):

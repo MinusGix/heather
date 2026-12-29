@@ -24,6 +24,8 @@ Both conversions between a string's bounded code units and UTF-16 bit vectors ro
 
 `Calls::date_hint` shows how an arbitrary object can borrow the Date conversion method. `Draft::date_agrees` proves the refactor through `ValidateStringOption` preserves the value or exception and all final state. The separate draft pin keeps the helper out of the 2026 operation count.
 
+The four shells agreed on all 287 proxy and Date traces. Both Rust kernels accepted every equation. `KeyProbe::text_as_key` relates interpolation to computed keys for arbitrary scripts of replies. It distinguishes a normally returned symbol from a thrown one.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
@@ -33,4 +35,4 @@ Use `--plan ToString` to follow the numeric formatting dependencies. Exercise th
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 43 operation signatures and step trees, 14 grammar targets and 174 call sites. The independent JSON translation of all 14 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 57 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
-Both Rust kernels and the checker in Lean accepted the 56-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.
+Both Rust kernels and the checker in Lean accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

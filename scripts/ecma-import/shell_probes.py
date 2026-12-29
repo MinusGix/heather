@@ -1,0 +1,55 @@
+"""Run the same cases on each script shell, then compare all proposals in Heather."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from probe_results import compare
+from shell_tests import ANNEX_GROUPS, GROUPS, run_tests, shell
+from source import TARGET
+
+
+def observe(engine, prefix, inputs, decode):
+    script = Path(__file__).with_name(f"{prefix}-cases.js")
+    batch = json.dumps([case.input() for case in inputs])
+    source = script.read_text(encoding="utf-8") + f"""
+const output = typeof print === "function" ? print : console.log;
+output(JSON.stringify({batch}.map({prefix}Case)));
+"""
+    with TemporaryDirectory(dir=TARGET) as tmp:
+        file = Path(tmp) / script.name
+        file.write_text(source, encoding="utf-8")
+        results = json.loads(shell(engine, file))
+    if not isinstance(results, list) or len(results) != len(inputs):
+        raise ValueError(f"{engine}: expected one result per input")
+    return list(map(decode, results))
+
+
+def run(description, probe, inputs, decode, group):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--engine", action="append", help="script shell (default node), may be repeated")
+    parser.add_argument("--test262", type=Path, help="also run the pinned Test262 scripts for this group")
+    if group in ANNEX_GROUPS:
+        parser.add_argument("--annex-b", action="store_true", help="include Annex B scripts (requires createIsHTMLDDA)")
+    parser.add_argument("--replay", action="store_true", help="also replay the accepted equations in both Rust kernels")
+    args = parser.parse_args()
+    folders = GROUPS[group]
+    if getattr(args, "annex_b", False):
+        if not args.test262:
+            parser.error("--annex-b requires --test262")
+        folders = (*folders, ANNEX_GROUPS[group])
+    try:
+        TARGET.mkdir(parents=True, exist_ok=True)
+        engines = list(dict.fromkeys(args.engine or ["node"]))
+        cases = list(inputs)
+        answers = {engine: observe(engine, probe.prefix, cases, decode) for engine in engines}
+        failures = compare(probe, cases, answers, args.replay)
+        if args.test262:
+            for engine in engines:
+                failures += run_tests(engine, args.test262, folders)
+        if failures:
+            sys.exit("Engine disagreements or Test262 failures above.")
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

@@ -1,4 +1,4 @@
-"""Run pinned Test262 assignment and typeof scripts on a script shell.
+"""Run pinned Test262 scripts on a script shell.
 
 A fresh process per file and mode isolates globals. The hash covers the
 ordered file names, harness and test bodies before any file is executed.
@@ -21,15 +21,22 @@ SIMPLE = "test/language/expressions/assignment"
 ANNEX = "test/annexB/language/expressions/logical-assignment"
 TYPEOF = "test/language/expressions/typeof"
 WEB_TYPEOF = "test/annexB/language/expressions/typeof"
+DATE = "test/built-ins/Date/prototype/Symbol.toPrimitive"
+ACCESS = "test/language/expressions/property-accessors"
 PINS = {
     LOGICAL: "7d2e875def8df27d91577923d3187042e8cac9a7fca27a1e4bd56104b7e70a66",
     SIMPLE: "ee634783f211641faa1e87d85561f7c7d666b58c30973ac0181ae9ee652a392b",
     ANNEX: "84d0a37cf6bd000093444c959d85679a8121ccfb07d7a6968f0c45d9855f3aa9",
     TYPEOF: "5d95d5e840542e3c793ef1f7018131acdedcc909ecaf0ddd53b17dbcdc025300",
     WEB_TYPEOF: "83c17e3448ab9e489417efb3953a66da32a13605687c059fc76526d37e6c54f6",
+    DATE: "af2beaaef0d975d00ba652ef226b6a2c8062efc3781d2288a108568f2e8a5631",
+    ACCESS: "673f12f5ab0d2069eb84b78936df4331a8569da7a5cdf1c053acb731666edb50",
 }
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
-          TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof"}
+          TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
+          DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors"}
+GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS)}
+ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
 WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
@@ -38,7 +45,7 @@ WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 def inputs(root, folder):
     tests = sorted((root / folder).glob("*.js"))
     helpers = ["sta.js", "assert.js"]
-    if folder == SIMPLE:
+    if folder in (SIMPLE, DATE):
         helpers.append("propertyHelper.js")
     paths = [root / "harness" / name for name in helpers] + tests
     digest = hashlib.sha256()
@@ -131,10 +138,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help=f"Test262 checkout at {REVISION}")
     parser.add_argument("--engine", default="node", help="script shell (default node)")
-    parser.add_argument("--group", required=True, choices=["assignment", "typeof"])
+    parser.add_argument("--group", required=True, choices=GROUPS)
     parser.add_argument("--annex-b", action="store_true", help="include tests requiring createIsHTMLDDA")
     args = parser.parse_args()
-    core, web = ((LOGICAL, SIMPLE), ANNEX) if args.group == "assignment" else ((TYPEOF,), WEB_TYPEOF)
+    core, web = GROUPS[args.group], ANNEX_GROUPS.get(args.group)
+    if args.annex_b and not web:
+        parser.error("no Annex B tests for this group")
     try:
         TARGET.mkdir(parents=True, exist_ok=True)
         if run_tests(args.engine, args.root, (*core, web) if args.annex_b else core):

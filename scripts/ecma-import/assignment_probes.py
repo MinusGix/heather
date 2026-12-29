@@ -1,15 +1,10 @@
 """Translate script-shell observations into assignment equations."""
 from dataclasses import dataclass
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from shell_tests import shell
 from probe_results import Probe, bit
-from source import TARGET
 
 
-SCRIPT = Path(__file__).with_name("assignment-cases.js")
 ASSIGNMENTS = Probe("assignments", "assignment", "assignment_observations", "AssignmentProbe", "(digits: DecimalFormat)")
 OPS = {"=": "Simple", "&&=": "Logical(AndAlso)", "||=": "Logical(OrElse)", "??=": "Logical(Coalesce)"}
 TESTS = ("ChangeKey", "ConstantKey", "SymbolName", "OwnData", "Missing", "Frozen", "Closed", "NoSetter", "NoGetter",
@@ -103,18 +98,3 @@ def observation(raw):
     log = ", ".join(map(event, events))
     cells = ", ".join(map(descriptor, (child, parent, other)))
     return f"Observation::mk({tag}({value(result)}), [{log}], [{', '.join(errors)}], {cells})"
-
-
-def observe(engine, inputs):
-    batch = json.dumps([case.input() for case in inputs])
-    source = SCRIPT.read_text(encoding="utf-8") + f"""
-const output = typeof print === "function" ? print : console.log;
-output(JSON.stringify({batch}.map(assignmentCase)));
-"""
-    with TemporaryDirectory(dir=TARGET) as tmp:
-        file = Path(tmp) / SCRIPT.name
-        file.write_text(source, encoding="utf-8")
-        results = json.loads(shell(engine, file))
-    if not isinstance(results, list) or len(results) != len(inputs):
-        raise ValueError(f"{engine}: expected one result per input")
-    return list(map(observation, results))
