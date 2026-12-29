@@ -125,6 +125,25 @@ theorem Value::ordinary_apart(
 // An unequal projection witnesses unequal values. The total projections
 // below are used only in that direction.
 namespace Sample {
+    fn first_unit(x: Value) → ℕ {
+        match x {
+            Str(s) => match s.value {
+                [] => 0,
+                [c, .._] => c.value,
+            },
+            _ => 0,
+        }
+    }
+
+    // A positive gap proves inequality without comparing the unary
+    // representations of two large UTF-16 code units in lockstep.
+    theorem diff_unit(x, y: Value, gap: ℕ, h: first_unit(x) + Succ(gap) = first_unit(y)): ¬(x = y) {
+        λ same => {
+            have eq := cong_fn(first_unit, same);
+            by omega
+        }
+    }
+
     fn negative(x: Value) → Bool {
         match x {
             Number(FFin(f)) => f.sign,

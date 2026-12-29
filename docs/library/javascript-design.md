@@ -925,7 +925,9 @@ The [observation proofs](../../examples/javascript/observations.hthr)
 avoid expanding a large number one successor at a time. They establish
 the bounds for a power of two and its next representable neighbour
 symbolically. The driver emits strings as lists of bounded code units
-using `charCodeAt`. For a successful `===` or `!==` the driver reuses the
+using `charCodeAt`. A positive difference between two first code units
+proves the strings unequal. Checking that difference avoids comparing
+surrogates one successor at a time in Lean. For a successful `===` or `!==` the driver reuses the
 proof of the comparison on the corresponding values. An incorrect
 witness still has to prove the equation with the engine's result.
 

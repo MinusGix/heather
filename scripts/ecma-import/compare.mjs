@@ -68,6 +68,11 @@ function pairProof(i, j) {
     const argument = swap ? `λ h => (${reason})(h.symm)` : reason;
     return `v${i}.ordinary_apart(v${j}, ${argument}, Refl(), Refl(), Refl())`;
   }
+  if (typeof x === "string" && typeof y === "string" && x && y) {
+    const l = x.charCodeAt(0), r = y.charCodeAt(0);
+    // Supply a positive difference. The checker verifies both ends.
+    if (l !== r) return apart((a, b) => `Sample::diff_unit(${a}, ${b}, ${Math.abs(l - r) - 1}, Refl())`, l > r);
+  }
   if (Number.isFinite(x) && Number.isFinite(y) && x && y) {
     const l = parts(x), r = parts(y);
     if (l.negative !== r.negative) {
