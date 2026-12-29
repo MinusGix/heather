@@ -1,0 +1,101 @@
+"""Locate the calls made by the selected ecmarkup algorithms.
+
+Read the spelling, arguments and completion policy at each call. Cross-check
+the inventory with the independent structured reader in compare-esmeta.py.
+Indices into a line are zero-based Unicode offsets, end excluded.
+"""
+from dataclasses import dataclass
+import re
+
+from source import PARAMETER
+
+# A marker applies to the immediate call only. Preserve the original
+# columns, including any effects annotations, until reporting.
+PREFIX = r'(?P<marker>[?!] )?(?:<emu-meta effects="user-code">)?'
+VAR = PARAMETER.pattern
+DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
+                    r'(?P<name>[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
+SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
+                    rf"(?P<base>(?:the (?:first|second) )?\|[A-Za-z]+\||{VAR})(?: with argument (?P<arg>{VAR}))?")
+
+
+@dataclass(frozen=True)
+class Site:
+    name: str
+    kind: str
+    base: str
+    args: tuple[str, ...]
+    marker: str
+    start: int
+    end: int
+
+    @property
+    def identity(self):
+        return self.kind, self.name, self.marker, len(self.args)
+
+
+def arguments(line, start):
+    """Split a call at top-level commas, including nested calls and Lists."""
+    pending = [")"]
+    result = []
+    for i in range(start, len(line)):
+        ch = line[i]
+        if ch == "," and len(pending) == 1:
+            result.append(line[start:i].strip())
+            start = i + 1
+        elif ch in "(«":
+            pending.append(")" if ch == "(" else "»")
+        elif ch in ")»":
+            if ch != pending.pop():
+                break
+            if not pending:
+                if result or start < i:
+                    result.append(line[start:i].strip())
+                if not all(result):
+                    raise ValueError(f"empty argument at column {start + 1}")
+                return tuple(result), i + 1
+    raise ValueError(f"unbalanced call at column {start}")
+
+
+def calls(line):
+    found = []
+    openings = set()
+    markers = set()
+    for pattern in (DIRECT, SYNTAX):
+        for match in pattern.finditer(line):
+            name = match["name"]
+            base = match["base"] or ""
+            marker = (match["marker"] or "").strip()
+            if marker:
+                markers.add(match.start("marker"))
+            start = match.start("base" if base and pattern == DIRECT else "name")
+            if pattern == SYNTAX:
+                args = (match["arg"],) if match["arg"] else ()
+                end = match.end()
+                kind = "syntax"
+            else:
+                openings.add(match.end() - 1)
+                args, end = arguments(line, match.end())
+                if name.startswith("[[") and not base:
+                    raise ValueError(f"no receiver for {name}")
+                kind = "method" if base else "numeric" if "::" in name else "operation"
+            found.append(Site(name, kind, base, args, marker, start, end))
+    for match in re.finditer(r"\(|[?!] ", line):
+        i = match.start()
+        if match[0] == "(":
+            if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith("ℝ"):
+                continue
+        elif i in markers:
+            continue
+        raise ValueError(f"unrecognized call or marker at column {i + 1} in {line!r}")
+    return sorted(found, key=lambda call: call.start)
+
+
+def compare_calls(rule, structured):
+    # Compare in source order, including each nested call after its parent.
+    expected = [site.identity for line in rule.steps for site in calls(line)]
+    for i, (left, right) in enumerate(zip(expected, structured), 1):
+        if left != right:
+            raise ValueError(f"{rule.label}: call {i}: ecmarkup {left}, ESMeta {right}")
+    if len(expected) != len(structured):
+        raise ValueError(f"{rule.label}: {len(expected)} ecmarkup calls but {len(structured)} in ESMeta")

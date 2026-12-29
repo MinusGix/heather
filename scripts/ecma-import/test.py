@@ -7,11 +7,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import contracts
 import delete_probes
 import draft
 import key_probes
 import probe_results
 import scope_probes
+import source_map
 import super_probes
 import web
 import web_probes
@@ -20,6 +22,8 @@ from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
 from shell_tests import LOGICAL, WITH, includes, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
+from call_sites import calls, compare_calls
+from check_calls import check_rule
 from conversions import WRAPPERS, expand_table
 from dependencies import Call, Calls, audit, operation_name, plan, scan, signature
 from object_tree import object_steps
@@ -28,10 +32,10 @@ from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPL
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT,
                     SUPER, SUPER_ACCESS,
-                    TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, pinned_snapshot,
+                    TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
-from translate import destination, emit, explain, generate, translate, verify
+from translate import destination, emit, explain, generate, snippets, translate, verify
 from value_steps import term, value_steps
 
 SNAPSHOT = pinned_snapshot()
@@ -45,9 +49,9 @@ FIX = Correction(
 )
 
 
-def change_step(rule, number, text):
+def change_step(rule, number, text, snapshot=SNAPSHOT):
     """Mutate the intended production, even in the presence of identical siblings."""
-    lines = SNAPSHOT.splitlines(keepends=True)
+    lines = snapshot.splitlines(keepends=True)
     line = rule.first_line + number - 2
     original = rule.steps[number - 1]
     assert lines[line].endswith(original + "\n")
@@ -696,6 +700,147 @@ class Import(unittest.TestCase):
         rule = next(a for a in algorithms if a.production == FIX.production)
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             correct([replace(rule, steps=rule.steps * 2)], [FIX])
+
+
+class SourceMap(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = read_algorithms(SNAPSHOT)
+        cls.named = {rule.name: rule for rule in cls.rules}
+        cls.declarations = contracts.pinned()
+        cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
+        cls.generated = generate(cls.rules, ())
+        cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, (), cls.generated, snippets)
+
+    def test_every_location_points_at_its_text(self):
+        self.assertEqual(self.index["stats"], {
+            "rules": 68, "steps": 422, "tests": 177, "assertions": 20, "calls": 201,
+            "propagate": 127, "normal": 2, "refinements": 65, "from_assertions": 4,
+        })
+        lines = SNAPSHOT.splitlines()
+        generated = {p.name: text.splitlines() for p, text in self.generated.items()}
+        for rule in self.index["rules"]:
+            original = self.named[rule["name"]]
+            self.assertEqual(len(rule["steps"]), len(original.steps))
+            for step in rule["steps"]:
+                line = lines[step["line"] - 1]
+                parts = [step, *step["calls"]]
+                if "test" in step:
+                    parts.append(step["test"])
+                for part in parts:
+                    first, end = part["columns"]
+                    self.assertEqual(line[first - 1:end - 1], part["text"])
+                self.assertGreater(step["upstream"], step["line"])
+            for block, (file, code) in zip(rule["generated"], snippets(original), strict=True):
+                self.assertEqual(block["file"], file.name)
+                self.assertEqual(generated[block["file"]][block["start"] - 1:block["end"] - 1], code.splitlines())
+        self.assertIn("GetValue step 3.4", source_map.uses(self.index, "[[Get]]"))
+        self.assertIn("assertions 4.1", source_map.uses(self.index, "[[Delete]]"))
+        self.assertIn("normal_string", source_map.uses(self.index, "ToString"))
+        with self.assertRaisesRegex(ValueError, "unknown interface"):
+            source_map.uses(self.index, "Unreviewed")
+
+    def test_interfaces_and_pins(self):
+        data = json.loads(self.declarations)
+        self.assertEqual(len(data["interfaces"]), 30)
+        method = self.interfaces["[[Set]]"]
+        self.assertEqual((method.receiver, method.inputs, method.result),
+                         ("Object", ("Key", "Value", "Value"), "Boolean"))
+        self.assertEqual(self.interfaces["Call"].required, 2)
+        self.assertEqual(self.interfaces["Call"].inputs, ("Value", "Value", "List<Value>"))
+        with self.assertRaisesRegex(ValueError, "unmodified"):
+            contracts.capture(b"tampered", self.rules)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            changed = Path(tmp) / "contracts.json"
+            changed.write_text(self.declarations + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "changed contracts"):
+                contracts.pinned(changed)
+        data["interfaces"]["HasBinding"]["header"] = "HasBinding ( _N_: a Boolean, ): a Boolean"
+        with self.assertRaisesRegex(ValueError, "incompatible environment"):
+            contracts.catalog(json.dumps(data), self.rules)
+        del data["interfaces"]["HasBinding"]
+        with self.assertRaisesRegex(ValueError, "interface selection"):
+            contracts.catalog(json.dumps(data), self.rules)
+
+    def test_correct_only_one_repeated_step(self):
+        r = self.named["SameValueNonNumber"]
+        before = "  1. Return *false*."
+        after = "  1. Return *true*."
+        fix = Correction(*r.key, before, after, "Boolean case.", (5, 2))
+        steps = dict(numbered(correct([r], [fix])[0]))
+        self.assertEqual((steps[4, 2], steps[5, 2]), (before, after))
+        for path in (None, (4, 1), (9,), (), (0,), (-1,), (True,), (5, "2"), [5, 2]):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                correct([r], [replace(fix, path=path)])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            correct([r], [fix, replace(fix, reason="Other reason.")])
+        # Both branches are broken in this artificial input. Keeping the
+        # addresses separate must preserve both explanations.
+        source = SNAPSHOT
+        for i, (path, line) in enumerate(numbered(r), 1):
+            if path in ((4, 2), (5, 2)):
+                source = change_step(r, i, after, source)
+        rules = read_algorithms(source)
+        boolean = replace(fix, before=after, after=before)
+        string = replace(boolean, path=(4, 2), reason="String case.")
+        edits = [boolean, string]
+        generated = generate(rules, edits)
+        report = explain(r.name, rules, edits, generated)
+        self.assertLess(report.index("String case."), report.index("Boolean case."))
+        index = source_map.build(source, self.declarations, rules, edits, generated, snippets)
+        rule = next(a for a in index["rules"] if a["name"] == r.name)
+        repaired = {s["path"]: (s["text"], s["corrected"], s["reason"]) for s in rule["steps"] if "reason" in s}
+        self.assertEqual(repaired, {(4, 2): (after, before, string.reason), (5, 2): (after, before, boolean.reason)})
+
+    def test_nested_calls_lists_and_markers(self):
+        step = dict(numbered(self.named["HasBinding"]))[6, 1]
+        outer, inner = calls(step)
+        self.assertEqual((outer.name, outer.marker, inner.name, inner.marker), ("ToBoolean", "", "Get", "?"))
+        self.assertEqual(outer.args, ("? Get(_unscopables_, _N_)",))
+        self.assertEqual(step[inner.start:inner.end], "Get(_unscopables_, _N_)")
+        method, nested = calls(dict(numbered(self.named["PutValue"]))[3, 4])
+        self.assertEqual(method.identity, ("method", "[[Set]]", "?", 3))
+        self.assertEqual(method.args[-1], "GetThisValue(_V_)")
+        self.assertEqual(nested.identity, ("operation", "GetThisValue", "", 1))
+        self.assertEqual(calls("? Call(_F_, _V_, « _a_, _b_ »)")[0].args, ("_F_", "_V_", "« _a_, _b_ »"))
+        for text in ("? <unknown>Get(_O_, _P_)", "! ? Get()", "Foo(,)", "Foo(Call(_x_)", "[[Get]](_P_)",
+                     "Foo(« _x_ )", "Foo(_x_,)"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                calls(text)
+        rule = self.named["HasBinding"]
+        actual = [c.identity for line in rule.steps for c in calls(line)]
+        compare_calls(rule, actual)
+        for wrong in (list(reversed(actual)), actual[:-1], [*actual, actual[0]]):
+            with self.assertRaisesRegex(ValueError, "call"):
+                compare_calls(rule, wrong)
+
+    def test_reject_bad_interfaces_and_missing_refinements_before_emission(self):
+        def check(name, before, after, error):
+            rule = self.named[name]
+            changed = tuple(s.replace(before, after) for s in rule.steps)
+            self.assertNotEqual(changed, rule.steps)
+            with self.subTest(name=name, before=before, after=after), self.assertRaisesRegex(ValueError, error):
+                check_rule(replace(rule, steps=changed), self.interfaces)
+
+        check("HasBinding", "ToBoolean(? Get", "? ToBoolean(? Get", "marker")
+        check("HasBinding", "ToBoolean(? Get", "ToBoolean(Get", "marker")
+        check("HasBinding", "? HasProperty", "! HasProperty", "normal completion")
+        check("HasBinding", "_bindingObject_, _N_", "_N_, _bindingObject_", "expected Object")
+        check("HasBinding", "_bindingObject_, _N_", "_bindingObject_", "expects")
+        check("HasBinding", "Get(_bindingObject_", "Get(_notBound_", "unbound")
+        check("HasBinding", "_unscopables_ is an Object", "_unscopables_ is a Number", "cannot refine")
+        check("HasBinding", "Get(_bindingObject_", "GetX(_bindingObject_", "unknown")
+        check("SameValue", "If _x_ is a Number", "If _x_ is a Boolean", "cannot refine")
+        check("SameValue", "SameType(_x_, _y_) is *false*", "SameType(_x_, _y_) is *true*", "cannot refine")
+        check("ToString", "(_argument_, 10)", "(_argument_, 37)", "no interface type")
+        check("GetValue", "IsPrivateReference(_V_)", "IsSuperReference(_V_)", "cannot refine")
+        check("MakeSuperPropertyReference", "is a Function Environment Record", "is an Environment Record", "cannot refine")
+        check("Call", "IsCallable(_F_) is *false*", "IsCallable(_F_) is *true*", "cannot refine")
+        check("ToPropertyKey", "a Symbol", "a Number", "non-Symbol primitive")
+        check("ToPropertyKey", "! ToString", "? ToString", "normal completion")
+        check("ToPropertyKey", "ToString(_key_)", "ToString(_argument_)", "normal completion")
+        check("GetSuperBase", "is an ordinary object", "is an Object", "requires an ordinary object")
+        check("ToPrimitive", "_hint_ be *\"number\"*", "_lost_ be *\"number\"*", "unbound")
 
 
 def invoke(name, *args):

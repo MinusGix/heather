@@ -26,7 +26,7 @@ class Calls:
     assertions: int = 0
 
 
-def scan(body):
+def scan(body, *, sites=None):
     calls = Calls()
 
     def visit(node, marker=""):
@@ -44,10 +44,23 @@ def scan(body):
                 if key in ("InvokeAbstractOperationExpression", "InvokeNumericMethodExpression"):
                     base = data["base"] + "::" if key == "InvokeNumericMethodExpression" else ""
                     calls.named.append(Call(base + data["name"], len(data["args"]), marker))
+                    if sites is not None:
+                        sites.append(("numeric" if base else "operation", base + data["name"], marker, len(data["args"])))
                 elif key == "InvokeSyntaxDirectedOperationExpression":
                     calls.other[marker + data["name"]] += 1
+                    if sites is not None:
+                        sites.append(("syntax", data["name"], marker, len(data["args"])))
                 elif key.startswith("Invoke"):
                     calls.other[key] += 1
+                    if sites is not None:
+                        require(key == "InvokeMethodExpression", f"unexpected invocation {key}")
+                        access = unwrap(data["access"], "Access")
+                        name = access["name"]
+                        if access["kind"] == {"Field": {}}:
+                            name = f"[[{name}]]"
+                        else:
+                            require(access["kind"] == {"Component": {"hasPostfix": False}}, "unknown method kind")
+                        sites.append(("method", name, marker, len(data["args"])))
                 elif key == "YetExpression":
                     calls.prose.append(data["str"])
                 elif key == "YetStep":

@@ -1,0 +1,249 @@
+{
+  "revision": "0248456c758431e4bb8e5d26333ff1865123c9cd",
+  "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
+  "origins": {
+    "sec-numeric-types-number-equal": 2278,
+    "sec-numeric-types-number-sameValue": 2297,
+    "sec-numeric-types-number-sameValueZero": 2315,
+    "sec-numeric-types-bigint-equal": 2670,
+    "sec-ispropertyreference": 4391,
+    "sec-isunresolvablereference": 4406,
+    "sec-issuperreference": 4420,
+    "sec-isprivatereference": 4434,
+    "sec-getvalue": 4448,
+    "sec-putvalue": 4475,
+    "sec-getthisvalue": 4509,
+    "sec-toprimitive": 5003,
+    "sec-ordinarytoprimitive": 5036,
+    "sec-toboolean": 5060,
+    "sec-tostring": 5646,
+    "sec-toobject": 5672,
+    "sec-topropertykey": 5694,
+    "sec-iscallable": 5804,
+    "sec-sametype": 5891,
+    "sec-samevalue": 5915,
+    "sec-samevaluezero": 5937,
+    "sec-samevaluenonnumber": 5959,
+    "sec-isstrictlyequal": 6089,
+    "sec-get-o-p": 6143,
+    "sec-getv": 6159,
+    "sec-set-o-p-v-throw": 6176,
+    "sec-createdataproperty": 6196,
+    "sec-getmethod": 6299,
+    "sec-hasproperty": 6318,
+    "sec-call": 6352,
+    "sec-object-environment-records-hasbinding-n": 10576,
+    "sec-object-environment-records-setmutablebinding-n-v-s": 10654,
+    "sec-object-environment-records-getbindingvalue-n-s": 10678,
+    "sec-object-environment-records-deletebinding-n": 10702,
+    "sec-function-environment-records-hasthisbinding": 10854,
+    "sec-function-environment-records-getthisbinding": 10866,
+    "sec-function-environment-records-hassuperbinding": 10879,
+    "sec-getsuperbase": 10892,
+    "sec-getidentifierreference": 11411,
+    "sec-getthisenvironment": 11933,
+    "sec-ordinaryhasproperty": 12856,
+    "sec-ordinaryget": 12892,
+    "sec-ordinaryset": 12934,
+    "sec-ordinarysetwithowndescriptor": 12952,
+    "sec-ordinarydelete": 13004,
+    "sec-evaluate-property-access-with-expression-key": 19334,
+    "sec-evaluate-property-access-with-identifier-key": 19352,
+    "sec-super-keyword-runtime-semantics-evaluation": 19472,
+    "sec-makesuperpropertyreference": 19524,
+    "sec-delete-operator-runtime-semantics-evaluation": 20083,
+    "sec-void-operator-runtime-semantics-evaluation": 20117,
+    "sec-typeof-operator-runtime-semantics-evaluation": 20134,
+    "sec-logical-not-operator-runtime-semantics-evaluation": 20212,
+    "sec-equality-operators-runtime-semantics-evaluation": 20507,
+    "sec-binary-logical-operators-runtime-semantics-evaluation": 20634,
+    "sec-conditional-operator-runtime-semantics-evaluation": 20675,
+    "sec-assignment-operators-runtime-semantics-evaluation": 20743,
+    "sec-comma-operator-runtime-semantics-evaluation": 21290,
+    "sec-object.is": 30785,
+    "sec-date.prototype-%symbol.toprimitive%": 35346,
+    "sec-canonicalizekeyedcollectionkey": 44841
+  },
+  "interfaces": {
+    "Number::toString": {
+      "clause": "sec-numeric-types-number-tostring",
+      "kind": "numeric",
+      "line": 2402,
+      "header": "Number::toString ( _x_: a Number, _radix_: an integer in the inclusive interval from 2 to 36, ): a String"
+    },
+    "BigInt::toString": {
+      "clause": "sec-numeric-types-bigint-tostring",
+      "kind": "numeric",
+      "line": 2816,
+      "header": "BigInt::toString ( _x_: a BigInt, _radix_: an integer in the inclusive interval from 2 to 36, ): a String"
+    },
+    "IsAccessorDescriptor": {
+      "clause": "sec-isaccessordescriptor",
+      "kind": "operation",
+      "line": 4566,
+      "header": "IsAccessorDescriptor ( _Desc_: a Property Descriptor, ): a Boolean"
+    },
+    "IsDataDescriptor": {
+      "clause": "sec-isdatadescriptor",
+      "kind": "operation",
+      "line": 4581,
+      "header": "IsDataDescriptor ( _Desc_: a Property Descriptor, ): a Boolean"
+    },
+    "PrivateGet": {
+      "clause": "sec-privateget",
+      "kind": "operation",
+      "line": 6754,
+      "header": "PrivateGet ( _O_: an Object, _P_: a Private Name, ): either a normal completion containing an ECMAScript language value or a throw completion"
+    },
+    "PrivateSet": {
+      "clause": "sec-privateset",
+      "kind": "operation",
+      "line": 6775,
+      "header": "PrivateSet ( _O_: an Object, _P_: a Private Name, _value_: an ECMAScript language value, ): either a normal completion containing ~unused~ or a throw completion"
+    },
+    "Evaluation": {
+      "clause": "sec-evaluation",
+      "kind": "syntax",
+      "line": 7348,
+      "header": "Evaluation ( ): a Completion Record"
+    },
+    "IsAnonymousFunctionDefinition": {
+      "clause": "sec-isanonymousfunctiondefinition",
+      "kind": "operation",
+      "line": 9266,
+      "header": "IsAnonymousFunctionDefinition ( _expr_: an |AssignmentExpression| Parse Node, an |Initializer| Parse Node, or an |Expression| Parse Node, ): a Boolean"
+    },
+    "IsIdentifierRef": {
+      "clause": "sec-static-semantics-isidentifierref",
+      "kind": "syntax",
+      "line": 9284,
+      "header": "IsIdentifierRef ( ): a Boolean"
+    },
+    "NamedEvaluation": {
+      "clause": "sec-runtime-semantics-namedevaluation",
+      "kind": "syntax",
+      "line": 9328,
+      "header": "NamedEvaluation ( _name_: a property key or a Private Name, ): either a normal completion containing a function object or an abrupt completion"
+    },
+    "AssignmentTargetType": {
+      "clause": "sec-static-semantics-assignmenttargettype",
+      "kind": "syntax",
+      "line": 9867,
+      "header": "AssignmentTargetType ( ): ~simple~, ~web-compat~, or ~invalid~"
+    },
+    "GetGlobalObject": {
+      "clause": "sec-getglobalobject",
+      "kind": "operation",
+      "line": 11979,
+      "header": "GetGlobalObject ( ): an Object"
+    },
+    "IsStrict": {
+      "clause": "sec-isstrict",
+      "kind": "operation",
+      "line": 16364,
+      "header": "IsStrict ( _node_: a Parse Node, ): a Boolean"
+    },
+    "StringValue": {
+      "clause": "sec-static-semantics-stringvalue",
+      "kind": "syntax",
+      "line": 18251,
+      "header": "StringValue ( ): a String"
+    },
+    "DestructuringAssignmentEvaluation": {
+      "clause": "sec-runtime-semantics-destructuringassignmentevaluation",
+      "kind": "syntax",
+      "line": 21024,
+      "header": "DestructuringAssignmentEvaluation ( _value_: an ECMAScript language value, ): either a normal completion containing ~unused~ or an abrupt completion"
+    },
+    "[[GetPrototypeOf]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3014,
+      "header": "( ) → Object | Null"
+    },
+    "[[GetOwnProperty]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3058,
+      "header": "(_propertyKey_) → Undefined | Property Descriptor"
+    },
+    "[[DefineOwnProperty]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3069,
+      "header": "(_propertyKey_, _PropertyDescriptor_) → Boolean"
+    },
+    "[[HasProperty]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3080,
+      "header": "(_propertyKey_) → Boolean"
+    },
+    "[[Get]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3091,
+      "header": "(_propertyKey_, _Receiver_) → any"
+    },
+    "[[Set]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3102,
+      "header": "(_propertyKey_, _value_, _Receiver_) → Boolean"
+    },
+    "[[Delete]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3113,
+      "header": "(_propertyKey_) → Boolean"
+    },
+    "[[Call]]": {
+      "clause": "table-additional-essential-internal-methods-of-function-objects",
+      "kind": "method",
+      "line": 3153,
+      "header": "(any, a List of any) → any"
+    },
+    "HasBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10173,
+      "header": "HasBinding ( _N_: a String, ): either a normal completion containing a Boolean or a throw completion"
+    },
+    "SetMutableBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10232,
+      "header": "SetMutableBinding ( _N_: a String, _V_: an ECMAScript language value, _S_: a Boolean, ): either a normal completion containing ~unused~ or a throw completion"
+    },
+    "GetBindingValue": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10248,
+      "header": "GetBindingValue ( _N_: a String, _S_: a Boolean, ): either a normal completion containing an ECMAScript language value or a throw completion"
+    },
+    "DeleteBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10263,
+      "header": "DeleteBinding ( _N_: a String, ): either a normal completion containing a Boolean or a throw completion"
+    },
+    "HasThisBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10277,
+      "header": "HasThisBinding ( ): a Boolean"
+    },
+    "GetThisBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10287,
+      "header": "GetThisBinding ( ): either a normal completion containing an ECMAScript language value or a throw completion"
+    },
+    "HasSuperBinding": {
+      "clause": "table-abstract-methods-of-environment-records",
+      "kind": "method",
+      "line": 10297,
+      "header": "HasSuperBinding ( ): a Boolean"
+    }
+  }
+}

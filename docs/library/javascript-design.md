@@ -89,6 +89,81 @@ name can differ. [`source.py`](../../scripts/ecma-import/source.py) pins
 the release commit, the SHA-256 of the whole file and that of the excerpt.
 The ordinary checks need no download of the specification.
 
+### Which rule made this call?
+
+Use the checked-in [interface excerpt](../../examples/javascript/contracts.json)
+and [step indexer](../../scripts/ecma-import/source_map.py) to trace a
+dependency in either direction. These commands work offline.
+
+```sh
+scripts/ecma-import/translate.py --uses '[[Get]]'
+scripts/ecma-import/translate.py --uses ToString
+scripts/ecma-import/translate.py --source-map > target/ecma-source.json
+```
+
+For example, in `GetValue` step 3.4 the first argument of `[[Get]]` is
+`_V_.[[ReferencedName]]`. Its field type permits both a language value
+and a Private Name, but `[[Get]]` requires a property key.
+
+| Step | What we learn on the path to the call |
+|---|---|
+| 3.2 | A private reference already returned, so the name is a language value. |
+| 3.3 | The path that skips conversion already has a String or Symbol. |
+| 3.3.1 | On the other path `? ToPropertyKey` either exits abruptly or sets the name to a key. |
+| 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
+
+The [interface reader](../../scripts/ecma-import/contracts.py) uses the
+selected headers and 30 additional declarations extracted from the same
+revision. These include the tables of internal methods and abstract
+Environment Record methods. An interface says what callers can rely on.
+It does **not** count as a translated body. Use `--source` with the
+full pinned input to check the excerpt, its upstream line numbers and
+the declarations together.
+
+The [call checker](../../scripts/ecma-import/check_calls.py) visits
+the 422 numbered steps and indexes 157 conditions and 20 assertions.
+It checks the kind of call, receiver, arity including optional arguments,
+input types and completion markers at 201 sites. Of these calls 127
+propagate an abrupt completion with `?`. The two `!` sites require an
+individual explanation of normal completion.
+
+- `ToPropertyKey` has a primitive by the result type of the translated
+  `ToPrimitive`. It returns Symbols directly. The remaining case is
+  [`Calls::normal_string`](../../examples/javascript/key_laws.hthr).
+- `GetSuperBase` assumes an ordinary home object. The
+  [method context](../../examples/javascript/super_scope.hthr) models
+  its prototype query as a pure function. `MethodScope::base_cases`
+  covers the possible results when a method binds `super`.
+
+At 65 arguments or receivers, the declared input is too broad. The
+checker follows the true and false edges of type tests, discards paths
+that returned or threw, and keeps names bound on every path that reaches
+a join. For every narrowing, the index gives the required type and the
+steps it used. Four use an explicit assertion. Those rely on
+`SameType` in `SameValueNonNumber`, a Function Environment Record for
+`MakeSuperPropertyReference` or exclusion of a private reference in
+`delete`. The Heather model expresses these as a proof argument, the
+type of the method scope and a smaller domain for deletion, respectively.
+
+The index is a review aid. It records the expected Boolean type of each
+condition or assertion. The individual readers still recognize the
+meaning of the prose and lower it to Heather. The flow analysis relies
+on the interpretation of fields and abstract predicates, for example
+that an unresolvable reference has a String name. It neither proves the
+English specification correct nor resolves a dynamic call to one concrete
+implementation.
+
+In the JSON, `rules[].steps[]` gives the original step path, excerpt
+line, upstream line and source text. Lines and columns start at one.
+Columns count Unicode code points and all end positions are exclusive.
+A call span covers the call itself. Its marker is a separate field.
+For a corrected step, `columns` on the step spans the original text
+and its test and call columns use the replacement with the same base
+indentation. `rules[].generated` gives whole definition and shared
+helper ranges. Folding several branches into a single pattern match
+does not give a one-to-one correspondence between source and output
+lines.
+
 ## What becomes a definition
 
 Keep the specification reader outside Heather and give proof authors
@@ -877,6 +952,14 @@ with the reason. For a real change, cite the erratum or upstream issue
 in the reason. Drop the edit when upgrading to a fixed revision and keep
 the theorem.
 
+When identical lines repeat, add `path=(5, 2)` to the correction. This
+selects the second child of the fifth source step, before splitting
+inline conditionals. For instance, `SameValueNonNumber` has identical
+`Return *false*.` steps at 4.2 and 5.2. The importer requires the exact
+text **and** the address, rejects two edits of the same occurrence and
+reports each reason beside the corresponding original step. The address
+alone can never authorize an edit.
+
 ### Reviewing another edition
 
 To test a candidate before changing the pin, run
@@ -1034,6 +1117,11 @@ and `typeof` and the String and Boolean predicates in
 didn't understand. The structured reader accepts only the exact reviewed
 sentences in their own operations and reports which interpretations it
 used. It still walks the parsed block under the web condition.
+
+The independent call audit compares each [source call](../../scripts/ecma-import/call_sites.py)
+to ESMeta in order, visiting a call before its arguments. Reordering two
+different calls now fails even when their totals agree. The structured
+readers compare the actual arguments and surrounding control flow.
 
 The [object reader](../../scripts/ecma-import/object_tree.py) compares
 six more signatures and step trees. ESMeta expands `a property key`
@@ -1206,13 +1294,14 @@ records the hash of its input. Each run replaces the output of that tool.
 **1. A checked path from step to definition.** Use ESMeta's structured
 [algorithm output](https://github.com/es-meta/esmeta/blob/9066adf1edefd5d7e8dbc6eaa878242bb591cc2b/src/main/scala/esmeta/phase/Extract.scala)
 to replace the remaining recognition of text inside tests and calls.
-Keep the clause, production, step path and source span on every node.
-Extend the name and arity checks to argument types and dynamic dispatch.
-Distinguish pure results from completions and attach a proof obligation
-to every `!` assertion of normal completion. Require an interpretation
-for each unknown node. Accept the new path when it reproduces the
-existing proofs and still rejects the mutations. Keep this intermediate
-language separate from JavaScript syntax.
+Start with the [typed call index](#which-rule-made-this-call) and extend
+its source locations to subexpressions inside tests and assignments.
+Turn the flow checker's evidence into proofs against the Heather types.
+For example, require an explicit witness that a successful call returning
+a key supplies a String or Symbol, then carry it through an update to a
+Reference Record. Check that each concrete implementation of an internal
+method meets its interface. Require an interpretation for every unknown
+node. Keep the existing proofs and mutation tests as acceptance tests.
 
 Extend the generated one-step lemmas beyond expression evaluation.
 Generalize the `ReadRule` experiment to give each new kind of step an

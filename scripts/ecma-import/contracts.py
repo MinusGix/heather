@@ -1,0 +1,186 @@
+"""Extract interfaces referenced by the selected algorithms.
+
+Declarations tell us what a call requires, including for operations whose
+bodies are outside this model. They do not count as translated algorithms.
+"""
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+
+from call_sites import calls
+from source import DIRECTORY, PARAMETER, REVISION, SPEC_SHA256, clauses
+
+PATH = DIRECTORY / "contracts.json"
+PIN = "e8e1b2f8158379e21399c74904f7cb65698e8b301e0331e48b5d1f6f72eb8208"
+ORDINARY = "table-essential-internal-methods"
+CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
+ENVIRONMENTS = "table-abstract-methods-of-environment-records"
+
+
+def needed(algorithms):
+    local = {rule.name for rule in algorithms if not rule.receiver and not rule.production}
+    return {site.name for rule in algorithms for line in rule.steps for site in calls(line)} - local
+
+
+def capture(raw, algorithms):
+    if hashlib.sha256(raw).hexdigest() != SPEC_SHA256:
+        raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
+    text = raw.decode("utf-8")
+    selected = needed(algorithms)
+    result = {}
+
+    def register(name, kind, clause, offset, header):
+        if name in selected:
+            if name in result:
+                raise ValueError(f"duplicate interface {name}")
+            result[name] = {"clause": clause, "kind": kind, "line": 1 + text.count("\n", 0, offset), "header": header}
+
+    # Read just the headers. Parsing the body of, say, Number::toString
+    # is independent work and is not required to check its callers.
+    for match in re.finditer(r'<emu-clause ([^>]+)>\s*<h1>(.*?)</h1>', text, re.S):
+        attrs = dict(re.findall(r'([a-z]+)="([^"]+)"', match[1]))
+        kind = {"sdo": "syntax", "numeric method": "numeric", "abstract operation": "operation"}.get(attrs.get("type"))
+        if kind:
+            header = re.sub(r"^(Static|Runtime) Semantics: ", "", " ".join(match[2].split()))
+            name, sep, _ = header.partition(" (")
+            if sep and name in selected:
+                register(name, kind, attrs["id"], match.start(2), header)
+    for table in (ORDINARY, CALLABLE, ENVIRONMENTS):
+        matches = list(re.finditer(rf'<emu-table id="{table}"[^>]*>(.*?)</emu-table>', text, re.S))
+        if len(matches) != 1:
+            raise ValueError(f"expected one #{table}")
+        section, = matches
+        for row in re.finditer(r"<tr\b[^>]*>(.*?)</tr>", section[1], re.S):
+            cells = [" ".join(s.split()) for s in re.findall(r"<td>(.*?)</td>", row[1], re.S)]
+            if not cells:
+                continue
+            if len(cells) != 3:
+                raise ValueError(f"{table}: unexpected method table")
+            if table == ENVIRONMENTS:
+                header = cells[0]
+                name = header.partition(" (")[0]
+            else:
+                name, header = cells[:2]
+                header = header.replace("<b>→</b>", "→").replace("<em>any</em>", "any")
+            register(name, "method", table, section.start(1) + row.start(), header)
+    if missing := selected - result.keys():
+        raise ValueError(f"missing call contracts: {sorted(missing)}")
+    origins = {key: 1 + text.count("\n", 0, text.index(body)) for key, body in clauses(text).items()}
+    output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
+              "origins": origins, "interfaces": result}
+    return json.dumps(output, ensure_ascii=False, indent=2) + "\n"
+
+
+def pinned(path=PATH):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PIN:
+        raise ValueError(f"changed {PATH.name}, check against the full source with --source")
+    return data.decode("utf-8")
+
+
+# These are interface types, not encodings of JavaScript expressions.
+# Keep a disjunction until the algorithm has enough information to
+# discharge a refinement (e.g. a Value passed to Number::equal).
+TYPES = {
+    "an ECMAScript language value": "Value",
+    "an ECMAScript language value, but not a Number": "NonNumber",
+    "a Number": "Number", "a BigInt": "BigInt", "a Boolean": "Boolean",
+    "a String": "String", "an Object": "Object", "a function object": "Function",
+    "an Object, *null*, or *undefined*": "Object|Null|Undefined",
+    "either a function object or *undefined*": "Function|Undefined",
+    "a Reference Record": "Reference", "a Super Reference Record": "SuperReference",
+    "a Reference Record or an ECMAScript language value": "Reference|Value",
+    "a property key": "Key", "a Private Name": "PrivateName",
+    "a property key or a Private Name": "Key|PrivateName",
+    "a Property Descriptor or *undefined*": "Descriptor|Undefined",
+    "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
+    "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
+    "a Function Environment Record": "FunctionEnvironment",
+    "an integer in the inclusive interval from 2 to 36": "Radix",
+    "a Parse Node": "Node", "an |Expression| Parse Node": "Expression",
+    "an |IdentifierName| Parse Node": "IdentifierName",
+    "an |AssignmentExpression| Parse Node, an |Initializer| Parse Node, or an |Expression| Parse Node":
+        "AssignmentExpression|Initializer|Expression",
+    "~string~ or ~number~": "Hint", "~unused~": "Unused",
+    "~simple~, ~web-compat~, or ~invalid~": "TargetType",
+}
+SLOTS = {
+    "_propertyKey_": "Key", "_PropertyDescriptor_": "Descriptor", "_value_": "Value", "_Receiver_": "Value",
+    "any": "Value", "a List of any": "List<Value>", "Object | Null": "Object|Null",
+    "Boolean": "Boolean", "Undefined | Property Descriptor": "Descriptor|Undefined",
+}
+
+
+@dataclass(frozen=True)
+class Contract:
+    kind: str
+    receiver: str
+    inputs: tuple[str, ...]
+    required: int
+    result: str
+    completion: bool
+    clause: str
+
+
+def contract(name, kind, clause, header):
+    """Read the checked header or the signature column of an internal method."""
+    if name.startswith("[["):
+        args, arrow, out = header.partition(") → ")
+        if not arrow or not args.startswith("(") or kind != "method":
+            raise ValueError(f"{name}: expected internal method signature")
+        inputs = tuple(SLOTS[s] for s in args[1:].strip().split(", ") if s)
+        return Contract(kind, "Function" if name == "[[Call]]" else "Object", inputs, len(inputs),
+                        SLOTS[out], True, clause)
+
+    prefix, sep, rest = header.partition(" ( ")
+    args, colon, out = rest.partition("): ")
+    if not sep or not colon or name != prefix:
+        raise ValueError(f"{name}: invalid signature {header}")
+    inputs = []
+    optional = 0
+    for arg in re.split(r", (?=(?:optional )?_\w+_: |$)", args):
+        if arg:
+            param, sep, ty = arg.partition(": ")
+            if param.startswith("optional "):
+                optional += 1
+                param = param.removeprefix("optional ")
+            elif optional:
+                raise ValueError(f"{name}: required parameter after an optional one")
+            if not sep or not PARAMETER.fullmatch(param):
+                raise ValueError(f"{name}: invalid parameter {arg}")
+            inputs.append(TYPES[ty])
+    receiver = {"method": "Environment", "syntax": "Node"}.get(kind, "")
+    checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
+    if name == "Evaluation" and out == "a Completion Record":
+        # The selected operands are expressions. A successful evaluation
+        # supplies a value or a reference. This excludes statement bodies.
+        result, completion = "Reference|Value", True
+    else:
+        result, completion = TYPES[checked[1] if checked else out], bool(checked)
+    return Contract(kind, receiver, tuple(inputs), len(inputs) - optional, result, completion, clause)
+
+
+def catalog(data, algorithms):
+    external = json.loads(data)
+    interfaces = external["interfaces"]
+    if external["revision"] != REVISION or interfaces.keys() != needed(algorithms):
+        raise ValueError("the interface selection does not match this edition")
+    result = {}
+    try:
+        for name, item in interfaces.items():
+            result[name] = contract(name, item["kind"], item["clause"], item["header"])
+        for rule in algorithms:
+            if rule.production or "): " not in rule.header:  # An untyped built-in function
+                continue
+            if rule.receiver:
+                # The current concrete method declarations even retain the
+                # parameter names in the abstract method table.
+                if interfaces[rule.name]["header"] != rule.header:
+                    raise ValueError(f"{rule.name}: incompatible environment method declaration")
+            else:
+                kind = "numeric" if "::" in rule.name else "operation"
+                result[rule.name] = contract(rule.name, kind, rule.clause, rule.header)
+    except KeyError as e:
+        raise ValueError(f"unsupported interface type or missing field {e}") from e
+    return result

@@ -10,6 +10,7 @@ import sys
 from textwrap import dedent
 
 from assignment_tree import assignment_witness
+from call_sites import compare_calls
 from dependencies import audit, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from object_tree import object_steps
@@ -57,7 +58,9 @@ def compare(directory, roots):
             raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
         name, parsed = matches[0]
         try:
-            calls = scan(parsed["body"])
+            structured = []
+            calls = scan(parsed["body"], sites=structured)
+            compare_calls(algorithm, structured)
             audit(algorithm, calls, arities)
             sites.update(site.marker + site.name for site in calls.named)
             sites.update(calls.other)

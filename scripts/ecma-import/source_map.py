@@ -1,0 +1,122 @@
+"""A reviewable index of the ecmarkup that produced each Heather definition."""
+from dataclasses import asdict
+import json
+
+from check_calls import check_rule
+from contracts import catalog
+from source import REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
+
+
+def coordinates(file, code, generated):
+    text = generated[file]
+    if not code or text.count(code) != 1:
+        raise ValueError(f"{file.name}: no unique generated block")
+    i = text.index(code)
+    first = text.count("\n", 0, i) + 1
+    if (i and text[i - 1] != "\n") or not text.startswith("\n", i + len(code)):
+        raise ValueError(f"{file.name}: block must occupy whole lines")
+    return {"file": file.name, "start": first, "end": first + len(code.splitlines())}
+
+
+def arguments(site):
+    return ([site["receiver"]] if "receiver" in site else []) + site["arguments"]
+
+
+def stats(rules):
+    steps = [s for rule in rules for s in rule["steps"]]
+    tests = [s["test"] for s in steps if "test" in s]
+    calls = [site for s in steps for site in s["calls"]]
+    narrowed = [a for site in calls for a in arguments(site) if a["refine"]]
+    return {
+        "rules": len(rules), "steps": len(steps), "tests": len(tests),
+        "assertions": sum(t["kind"] == "assertion" for t in tests),
+        "calls": len(calls), "propagate": sum(s["marker"] == "?" for s in calls),
+        "normal": sum(s["marker"] == "!" for s in calls), "refinements": len(narrowed),
+        "from_assertions": sum("assertions" in a for a in narrowed),
+    }
+
+
+def build(snapshot, declarations, algorithms, corrections, generated, snippets):
+    """Keep the step path and line of the original even when a fix changes a column."""
+    lines = snapshot.splitlines()
+    origins = json.loads(declarations)["origins"]
+    sections = clauses(snapshot)
+    if origins.keys() != sections.keys():
+        raise ValueError("missing or extra clause origins")
+    offsets = {key: origins[key] - (1 + snapshot.count("\n", 0, snapshot.index(body)))
+               for key, body in sections.items()}
+    edits = locate_edits(algorithms, corrections)
+    updated = correct(algorithms, corrections)
+    interfaces = catalog(declarations, algorithms)
+    rules = []
+    for original, rule in zip(algorithms, updated, strict=True):
+        locations = [coordinates(file, code, generated) for file, code in snippets(rule)]
+        checked = check_rule(rule, interfaces)
+        asserts = {p for p, (test, _) in checked.items() if test and test[0] == "assertion"}
+        steps = []
+        for i, (path, effective) in enumerate(numbered(rule)):
+            n = original.first_line + i
+            raw = original.steps[i]
+            line = lines[n - 1]
+            if not line.endswith(raw):
+                raise ValueError(f"{rule.label} step {path}: wrong source location")
+            # Columns are one-based Unicode code points. The column at
+            # the end of a span is the first one outside it.
+            start = 1 + len(line) - len(raw)
+            step = {"path": path, "line": n, "upstream": n + offsets[rule.clause],
+                    "columns": (start, start + len(raw)), "text": raw, "calls": []}
+            if fix := edits.get((rule.key, i)):
+                step.update(corrected=effective, reason=fix.reason)
+            test, sites = checked[path]
+            if test:
+                kind, text = test
+                column = start + effective.index(text)
+                step["test"] = {"kind": kind, "expected": "Boolean", "text": text,
+                                "columns": (column, column + len(text))}
+            for site, data in sites:
+                for arg in arguments(data):
+                    if used := asserts.intersection(arg.get("evidence", ())):
+                        arg["assertions"] = sorted(used)
+                step["calls"].append(dict(data, text=effective[site.start:site.end],
+                                          columns=(start + site.start, start + site.end)))
+            steps.append(step)
+        rules.append({"name": rule.name, "clause": rule.clause, "production": rule.production,
+                      "header": rule.header, "generated": locations, "steps": steps})
+    return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules),
+            "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
+
+
+def address(path):
+    return ".".join(map(str, path))
+
+
+def uses(index, name):
+    decl = index["interfaces"].get(name)
+    if not decl:
+        raise ValueError(f"unknown interface {name}")
+    args = [arg if i < decl["required"] else f"[{arg}]" for i, arg in enumerate(decl["inputs"])]
+    prefix = decl["receiver"] + "." if decl["receiver"] else ""
+    kind = "completion of " if decl["completion"] else ""
+    result = [f"{prefix}{name}({', '.join(args)}) → {kind}{decl['result']}  #{decl['clause']}"]
+    for rule in index["rules"]:
+        for step in rule["steps"]:
+            for call in step["calls"]:
+                if call["name"] != name:
+                    continue
+                where = f"{index['source']}:{step['line']}:{call['columns'][0]}"
+                marker = call["marker"] + " " if call["marker"] else ""
+                result.append(f"  {rule['name']} step {address(step['path'])}  {where}  {marker}{call['text']}")
+                if "reason" in step:
+                    result.append(f"    correction: {step['reason']}")
+                for arg in arguments(call):
+                    if arg["refine"]:
+                        evidence = ", ".join(map(address, arg["evidence"]))
+                        if "assertions" in arg:
+                            evidence += " (assertions " + ", ".join(map(address, arg["assertions"])) + ")"
+                        result.append(f"    {arg['text']}  {arg['inferred']} → {arg['refined']} by {evidence}")
+                if "normal" in call:
+                    evidence = ", ".join(map(address, call["normal_from"]))
+                    result.append(f"    !  {call['normal']} by {evidence}")
+    if len(result) == 1:
+        result.append("  No calls in the selected rules.")
+    return "\n".join(result)

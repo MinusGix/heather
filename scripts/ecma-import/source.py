@@ -230,6 +230,23 @@ class Correction:
     before: str
     after: str
     reason: str
+    path: tuple[int, ...] | None = None
+
+
+def numbered(rule):
+    """Step addresses in the ecmarkup list, before parsing inline branches.
+
+    The numbers are one-based sibling ordinals at each indentation level.
+    They belong to the input and therefore survive normalization by a reader.
+    """
+    path = []
+    for i, line in enumerate(rule.steps):
+        match = re.fullmatch(r"((?:  )*)1\. (.+)", line)
+        if not match or len(match[1]) // 2 > len(path):
+            raise ValueError(f"{rule.label} step {i + 1}: expected a numbered source step")
+        depth = len(match[1]) // 2
+        path[depth:] = [1 if depth == len(path) else path[depth] + 1]
+        yield tuple(path), line
 
 
 # Reviewed differences from this edition. A correction edits exactly one
@@ -237,7 +254,7 @@ class Correction:
 CORRECTIONS: tuple[Correction, ...] = ()
 
 
-def correct(algorithms, corrections):
+def locate_edits(algorithms, corrections):
     # Match every correction against the untouched source. Changing the order
     # of the corrections must not change what any of them matches.
     original = {a.key: a for a in algorithms}
@@ -245,17 +262,31 @@ def correct(algorithms, corrections):
     for fix in corrections:
         key = fix.clause, fix.production
         rule = original.get(key)
-        if rule is None or rule.steps.count(fix.before) != 1:
-            raise ValueError(f"{key}: stale or ambiguous correction: {fix.before}")
+        if fix.path is not None and (not isinstance(fix.path, tuple) or not fix.path
+                                     or any(type(i) is not int or i <= 0 for i in fix.path)):
+            raise ValueError(f"{key}: expected a nonempty path of positive step numbers")
+        candidates = [] if not rule else [
+            i for i, (path, line) in enumerate(numbered(rule))
+            if line == fix.before and (fix.path is None or fix.path == path)
+        ]
+        if len(candidates) != 1:
+            raise ValueError(f"{key}: stale or ambiguous correction at {fix.path}: {fix.before}")
         indent = fix.before[:len(fix.before) - len(fix.before.lstrip(" "))]
         if (not fix.reason.strip() or fix.reason.splitlines() != [fix.reason]
                 or fix.after.splitlines() != [fix.after] or fix.before == fix.after
                 or not fix.after.startswith(indent + "1. ")):
             raise ValueError(f"{rule.label}: need a reason and a single changed step")
-        if (key, fix.before) in edits:
+        site = key, candidates[0]
+        if site in edits:
             raise ValueError(f"{rule.label}: conflicting corrections for {fix.before}")
-        edits[key, fix.before] = fix.after
-    return [replace(a, steps=tuple(edits.get((a.key, s), s) for s in a.steps)) for a in algorithms]
+        edits[site] = fix
+    return edits
+
+
+def correct(algorithms, corrections):
+    edits = locate_edits(algorithms, corrections)
+    return [replace(a, steps=tuple(edits[a.key, i].after if (a.key, i) in edits else line
+                                   for i, line in enumerate(a.steps))) for a in algorithms]
 
 
 def clauses(text, wanted=HEADERS | PRODUCTIONS):

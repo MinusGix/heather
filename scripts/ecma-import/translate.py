@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Translate an explicitly selected fragment of ECMA-262 to ordinary Heather."""
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
 
+import contracts
+import source_map
 from assignment import RIGHT, assignment
 from bindings import binding
 from conversions import conversion
@@ -14,7 +17,7 @@ from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, dir
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, MAKE_SUPER, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS, RECEIVERS,
                     REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
-                    SUPER, SUPER_ACCESS, THIS_HEADERS, pinned_snapshot, read_algorithms, tally)
+                    SUPER, SUPER_ACCESS, THIS_HEADERS, locate_edits, pinned_snapshot, read_algorithms, tally)
 from super_access import super_access
 from type_queries import callable_test, type_of
 
@@ -430,6 +433,17 @@ def verify(files):
             raise ValueError(f"{path.name} is stale, review the source and regenerate with --write")
 
 
+def snippets(algorithm):
+    body, form = emit(algorithm)
+    if algorithm.name in COMPARISONS:
+        yield OUTPUT, DISPATCH
+    if algorithm.clause == ASSIGNMENT:
+        yield OUTPUT, RIGHT
+    yield destination(algorithm), body
+    if form:
+        yield TRAVERSAL, form.congruence()
+
+
 def explain(name, algorithms, corrections, generated):
     matches = [a for a in algorithms if a.name == name]
     if len(matches) != 1:
@@ -437,8 +451,8 @@ def explain(name, algorithms, corrections, generated):
         raise ValueError(f"expected a unique selected operation or operator, choose from {names}")
     original, = matches
     edits = [fix for fix in corrections if (fix.clause, fix.production) == original.key]
+    sites = locate_edits([original], edits)
     updated, = correct([original], edits)
-    body, form = emit(updated)
     contract = [original.header]
     if original.receiver:
         contract.append(f"for {RECEIVERS[original.clause]} {original.receiver}")
@@ -446,16 +460,9 @@ def explain(name, algorithms, corrections, generated):
     for i, (before, after) in enumerate(zip(original.steps, updated.steps), original.first_line):
         lines.append(f"{i:3} | {before}")
         if before != after:
-            reason = next(fix.reason for fix in edits if fix.before == before)
+            reason = sites[original.key, i - original.first_line].reason
             lines.extend([f"    + {after}", f"      {reason}"])
-    snippets = [(destination(original), body)]
-    if name in COMPARISONS:
-        snippets.insert(0, (OUTPUT, DISPATCH))
-    if original.clause == ASSIGNMENT:
-        snippets.insert(0, (OUTPUT, RIGHT))
-    if form:
-        snippets.append((TRAVERSAL, form.congruence()))
-    for path, code in snippets:
+    for path, code in snippets(updated):
         number = generated[path].count("\n", 0, generated[path].index(code)) + 1
         lines.extend(["", f"{path.name}:{number}", code])
     return "\n".join(lines)
@@ -467,10 +474,14 @@ def main():
     parser.add_argument("--inventory", action="store_true",
                         help="count algorithm blocks and numbered lines by first word, excluding examples")
     parser.add_argument("--show", metavar="RULE", help="show source steps and generated code for e.g. '??' or Object.is")
+    parser.add_argument("--source-map", action="store_true", help="print the JSON index of steps, calls and definitions")
+    parser.add_argument("--uses", metavar="NAME", help="show every call to an operation and its input refinements")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="verify the checked-in files (default)")
     mode.add_argument("--write", action="store_true", help="regenerate files instead of checking them")
     args = parser.parse_args()
+    if args.source_map and (args.show is not None or args.uses is not None or args.inventory):
+        parser.error("--source-map writes JSON and cannot be combined with other reports")
     if args.source:
         raw = args.source.read_bytes()
         snapshot = extract(raw)
@@ -478,7 +489,11 @@ def main():
         snapshot = pinned_snapshot()
     algorithms = read_algorithms(snapshot)
     generated = generate(algorithms, CORRECTIONS)
+    declarations = contracts.capture(raw, algorithms) if args.source else contracts.pinned()
+    generated[contracts.PATH] = declarations
+    index = source_map.build(snapshot, declarations, algorithms, CORRECTIONS, generated, snippets)
     report = explain(args.show, algorithms, CORRECTIONS, generated) if args.show is not None else None
+    uses = source_map.uses(index, args.uses) if args.uses is not None else None
     if args.source:
         generated[SNAPSHOT] = snapshot
     if args.write:
@@ -486,7 +501,15 @@ def main():
             path.write_text(text, encoding="utf-8")
     else:
         verify(generated)
+    if args.source_map:
+        print(json.dumps(index, indent=2, ensure_ascii=False))
+        return
     print(f"ECMA-262 {REVISION[:12]}: {len(algorithms)} algorithms, {len(CORRECTIONS)} corrections")
+    counts = index["stats"]
+    print(f"{counts['steps']} steps, {counts['tests']} tests, {counts['calls']} calls, "
+          f"{counts['refinements']} input refinements ({counts['from_assertions']} using assertions)")
+    if uses:
+        print(uses)
     if report:
         print(report)
     if args.inventory:

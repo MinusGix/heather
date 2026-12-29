@@ -1,0 +1,354 @@
+"""A conservative interface check for the selected ecmarkup.
+
+Read the declarations before translating any bodies. Keep refinements a
+branch must establish visible even when a lowering knows how to prove them.
+This is not a soundness argument for a lowering or a JavaScript type system.
+"""
+from dataclasses import dataclass, field
+import re
+
+from call_sites import VAR, calls
+from source import FUNCTION_METHODS, numbered
+
+LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt", "Object", "Function"}
+NODES = {
+    "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
+    "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
+    "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
+    "SuperProperty", "AssignmentPattern",
+}
+MEMBERS = {
+    "Object": {"Object", "Function"}, "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
+    "Primitive": LANGUAGE - {"Object", "Function"}, "Stringable": LANGUAGE - {"Object", "Function", "Symbol"},
+    "List<Value>": {"List<Value>", "List<String>"}, "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
+    "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment"},
+}
+SLOTS = {
+    "Base": ("Reference", "Value|Environment|Unresolvable"),
+    "ReferencedName": ("Reference", "Value|PrivateName"),
+    "Strict": ("Reference", "Boolean"),
+    "Get": ("Descriptor", "Function|Undefined"),
+    "Set": ("Descriptor", "Function|Undefined"),
+    "BindingObject": ("ObjectEnvironment", "Object"),
+    "OuterEnv": ("Environment", "Environment|Null"),
+    "FunctionObject": ("FunctionEnvironment", "Function"),
+    "HomeObject": ("Function", "Object|Undefined"),
+}
+CONSTANTS = {
+    "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
+    "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
+    "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
+    "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
+}
+# Each ! needs an individual review even when the called operation can
+# normally throw. Never treat it like ? or infer it from the result type.
+NORMAL = {
+    ("ToPropertyKey", "ToString"): ("", ("_key_",), "key_laws.hthr / Calls::normal_string on non-Symbol primitives"),
+    ("GetSuperBase", "[[GetPrototypeOf]]"): (
+        "_home_", (), "ordinary home object with pure parent, super_laws.hthr / MethodScope::base_cases",
+    ),
+}
+
+
+def members(ty):
+    return set().union(*(MEMBERS.get(t, {t}) for t in ty.split("|")))
+
+
+def union(types):
+    """Compact a union of declarations, e.g. Function and Value give Value."""
+    parts = dict.fromkeys(part for ty in types for part in ty.split("|"))
+    return "|".join(t for t in parts if not any(members(t) < members(u) for u in parts))
+
+
+def argument(text, expected, variables, catalog):
+    inferred = infer(text, variables, catalog)
+    candidates, required = members(inferred), members(expected)
+    if not candidates & required:
+        raise ValueError(f"{text} has type {inferred}, expected {expected}")
+    return {"text": text, "inferred": inferred, "expected": expected, "refine": not candidates <= required}
+
+
+def infer(expr, variables, catalog):
+    if expr in CONSTANTS:
+        return CONSTANTS[expr]
+    if re.fullmatch(VAR, expr):
+        if expr not in variables:
+            raise ValueError(f"unbound name {expr}")
+        return variables[expr]
+    if m := re.fullmatch(r"(.+)\.\[\[(\w+)\]\]", expr):
+        if m[2] not in SLOTS:
+            raise ValueError(f"unknown slot {m[2]}")
+        receiver, result = SLOTS[m[2]]
+        argument(m[1], receiver, variables, catalog)
+        return result
+    if m := re.fullmatch(r"(?:(?:the (?:first|second)|this) )?\|([A-Za-z]+)\|", expr):
+        if m[1] not in NODES:
+            raise ValueError(f"unknown parse node {m[1]}")
+        return m[1]
+    if re.fullmatch(r'\*"[^"]*"\*', expr):
+        return "String"
+    if expr.isdecimal() and 2 <= int(expr) <= 36:
+        return "Radix"
+    if expr.startswith("the PropertyDescriptor { ") and expr.endswith(" }"):
+        return "Descriptor"
+    if expr.startswith("« ") and expr.endswith(" »"):
+        items = [argument(item, "Value", variables, catalog) for item in expr[2:-2].split(", ")]
+        return "List<String>" if all(a["inferred"] == "String" for a in items) else "List<Value>"
+    if sites := calls(expr):
+        site = sites[0]
+        if (expr[:site.start] in ("", "? ", "! ", "the ", '? <emu-meta effects="user-code">')
+                and expr[site.end:] in ("", "</emu-meta>") and site.name in catalog):
+            return catalog[site.name].result
+    raise ValueError(f"no interface type for {expr!r}")
+
+
+def initial(rule, catalog):
+    if rule.production:
+        return {}
+    if rule.name in ("Object.is", "Date.prototype[Symbol.toPrimitive]"):
+        # The headings for these builtins give names but no parameter types.
+        types = ["Value"] * len(rule.parameters)
+    else:
+        types = catalog[rule.name].inputs
+    bindings = {name: ty for (name, _), ty in zip(rule.parameters, types, strict=True)}
+    if rule.receiver:
+        bindings[rule.receiver] = "FunctionEnvironment" if rule.clause in FUNCTION_METHODS else "ObjectEnvironment"
+    return bindings
+
+
+def check_site(rule, site, variables, catalog):
+    decl = catalog.get(site.name)
+    if not decl or site.kind != decl.kind or bool(site.base) != bool(decl.receiver):
+        raise ValueError(f"unknown {site.kind} {site.name}")
+    if not decl.required <= len(site.args) <= len(decl.inputs):
+        raise ValueError(f"{site.name} expects {decl.required}..{len(decl.inputs)} arguments, got {len(site.args)}")
+    if decl.completion != bool(site.marker):
+        raise ValueError(f"wrong completion marker for {site.name}")
+    data = {"name": site.name, "kind": site.kind, "marker": site.marker, "result": decl.result}
+    normal = NORMAL.get((rule.name, site.name))
+    if site.marker == "!" or normal:
+        if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
+            raise ValueError(f"unreviewed normal completion assertion for {site.name}")
+        data["normal"] = normal[2]
+    if site.base:
+        data["receiver"] = argument(site.base, decl.receiver, variables, catalog)
+    data["arguments"] = [argument(text, ty, variables, catalog) for text, ty in zip(site.args, decl.inputs)]
+    return data
+
+
+def guard(text):
+    if text.startswith(("If ", "Else if ")):
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set) )", text)
+        if not match:
+            raise ValueError(f"unsupported test {text!r}")
+        return "condition", match[1]
+    if text.startswith("Assert: "):
+        return "assertion", text.removeprefix("Assert: ").removesuffix(".")
+    return None
+
+
+
+# Narrow only conditions in this fragment with a known interpretation.
+# The statement readers still check the complete spelling of every test.
+TYPE_TESTS = {
+    "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
+    "a String": "String", "a Symbol": "Symbol", "a property key": "Key", "a Reference Record": "Reference",
+    "an Environment Record": "Environment", "a Function Environment Record": "FunctionEnvironment",
+    "*undefined*": "Undefined", "*null*": "Null", "either *undefined* or *null*": "Undefined|Null",
+}
+LOCATION = rf"{VAR}(?:\.\[\[[A-Za-z]+\]\])?"
+
+
+def describe(domain):
+    if not domain:
+        raise ValueError("inconsistent type constraints")
+    for ty, group in MEMBERS.items():
+        if domain == group:
+            return ty
+    return union(sorted(domain))
+
+
+@dataclass
+class Flow:
+    declared: dict
+    # name or field -> (remaining type, source steps contributing to it)
+    facts: dict = field(default_factory=dict)
+    same: dict = field(default_factory=dict)
+
+    def copy(self):
+        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy())
+
+    def fact(self, text, catalog):
+        if text in self.facts:
+            return self.facts[text]
+        return infer(text, self.declared, catalog), frozenset()
+
+    def check(self, arg, catalog):
+        if arg["refine"]:
+            ty, why = self.fact(arg["text"], catalog)
+            if not members(ty) <= members(arg["expected"]):
+                raise ValueError(f"cannot refine {arg['text']} from {ty} to {arg['expected']}")
+            arg.update(refined=ty, evidence=sorted(why))
+
+    def assign(self, name, expr, catalog, path, *, new):
+        ty, why = self.fact(expr, catalog)
+        if new:
+            if name in self.declared:
+                raise ValueError(f"duplicate binding {name}")
+            self.declared[name] = infer(expr, self.declared, catalog)
+        else:
+            expected = infer(name, self.declared, catalog)
+            if not members(ty) <= members(expected):
+                raise ValueError(f"assignment of {ty} to {name}: expected {expected}")
+            if name in self.same or any(k.startswith(name + ".") for k in self.facts):
+                raise ValueError(f"unhandled update of related bindings for {name}")
+        if expr.startswith("? ToPrimitive("):
+            # The translated operation has a stronger codomain than its
+            # ecmarkup header. No successful path returns an object.
+            ty = "Primitive"
+        self.facts[name] = ty, why | {path}
+
+    def check_normal(self, site, data, catalog):
+        if site.name == "ToString":
+            key, why = self.fact(site.args[0], catalog)
+            if not members(key) <= members("Stringable"):
+                raise ValueError("! ToString requires a non-Symbol primitive")
+        else:
+            # The assumption is recorded explicitly as a dependency.
+            ordinary = site.base + " is an ordinary object"
+            if ordinary not in self.facts:
+                raise ValueError("! [[GetPrototypeOf]] requires an ordinary object")
+            _, why = self.facts[ordinary]
+        data["normal_from"] = sorted(why)
+
+    def assume(self, condition, truth, path, catalog):
+        if condition.endswith(" is an ordinary object") and truth:
+            self.facts[condition] = "Object", frozenset((path,))
+        def narrow(name, target, positive):
+            ty, reason = self.fact(name, catalog)
+            group = members(target)
+            current = members(ty)
+            after = current & group if positive else current - group
+            if after == current:
+                return
+            self.facts[name] = describe(after), reason | {path}
+            if name in self.same:
+                other, linked = self.same[name]
+                ty, why = self.fact(other, catalog)
+                # SameType cannot distinguish callable from other objects.
+                if after & members("Object"):
+                    after |= members("Object")
+                self.facts[other] = describe(members(ty) & after), why | reason | {linked, path}
+
+        if match := re.fullmatch(rf"({LOCATION}) is (not )?(.+)", condition):
+            if target := TYPE_TESTS.get(match[3]):
+                narrow(match[1], target, truth != bool(match[2]))
+        elif m := re.fullmatch(rf"SameType\(({VAR}), ({VAR})\) is \*(true|false)\*", condition):
+            if truth == (m[3] == "true"):
+                self.same[m[1]] = m[2], path
+                self.same[m[2]] = m[1], path
+        elif m := re.fullmatch(rf"Is(\w+)\(({VAR})\) is \*(true|false)\*", condition):
+            test, name, value = m[1], m[2], truth == (m[3] == "true")
+            base, key = name + ".[[Base]]", name + ".[[ReferencedName]]"
+            if test == "Callable":
+                narrow(name, "Function", value)
+            elif test == "UnresolvableReference":
+                narrow(base, "Unresolvable", value)
+                if value:
+                    narrow(key, "String", True)
+            elif test == "PropertyReference":
+                narrow(base, "Value", value)
+                if not value:
+                    narrow(key, "String", True)
+            elif test == "PrivateReference":
+                narrow(key, "PrivateName", value)
+
+
+def join(paths):
+    """Only bind names supplied on every path that can still reach the join."""
+    if not paths:
+        return None
+    result = paths[0].copy()
+    for p in paths[1:]:
+        result.declared = {k: union((ty, p.declared[k])) for k, ty in result.declared.items() if k in p.declared}
+        result.facts = {k: (union((ty, p.facts[k][0])), why | p.facts[k][1])
+                        for k, (ty, why) in result.facts.items() if k in p.facts}
+        result.same = {k: v for k, v in result.same.items() if p.same.get(k) == v}
+    return result
+
+
+def check_rule(rule, catalog):
+    """Visit both branches, including the effects of early return and throw."""
+    blocks = {}
+    result = {}
+    for path, raw in numbered(rule):
+        text = re.sub(r"^ *1\. (?:\[[^]]+\] )?", "", raw)
+        blocks.setdefault(path[:-1], []).append((path, text, raw))
+
+    def block(parent, flow):
+        nonlocal current
+        alternatives = []
+        for path, text, raw in blocks[parent]:
+            current = path
+            if not text.startswith("Else") and alternatives:
+                flow = join([*alternatives, flow])
+                alternatives = []
+            if flow is None:
+                raise ValueError(f"unreachable step {text!r}")
+            test = guard(text)
+            yes = flow.copy()
+            if test:
+                role, condition = test
+                yes.assume(condition, True, path, catalog)
+            sites = []
+            for site in calls(raw):
+                # A call in an inline return sees the true edge. The test
+                # itself cannot rely on what it is about to establish.
+                active = yes if test and site.start >= raw.index(condition) + len(condition) else flow
+                data = check_site(rule, site, active.declared, catalog)
+                for arg in data["arguments"]:
+                    active.check(arg, catalog)
+                if site.base:
+                    active.check(data["receiver"], catalog)
+                if "normal" in data:
+                    active.check_normal(site, data, catalog)
+                sites.append((site, data))
+            result[path] = test, sites
+            if path in blocks:
+                if m := re.fullmatch(rf"For each element ({VAR}) of ({VAR}), do", text):
+                    argument(m[2], "List<String>", flow.declared, catalog)
+                    yes.declared[m[1]] = "String"
+                    block(path, yes)
+                elif text == "Repeat,":
+                    block(path, yes)
+                    flow = None
+                elif text.endswith(", then") or text == "Else,":
+                    branch = block(path, yes)
+                    if branch is not None:
+                        alternatives.append(branch)
+                    if text == "Else,":
+                        flow = join(alternatives)
+                        alternatives = []
+                    else:
+                        flow.assume(condition, False, path, catalog)
+                else:
+                    raise ValueError(f"unsupported block {text!r}")
+            elif m := re.fullmatch(rf"Let ({VAR}) be (.+)\.", text):
+                flow.assign(m[1], m[2], catalog, path, new=True)
+            elif m := re.fullmatch(rf"Set ({LOCATION}) to (.+)\.", text):
+                flow.assign(m[1], m[2], catalog, path, new=False)
+            elif text.startswith(("Return ", "Throw ")):
+                flow = None
+            elif test and role == "assertion":
+                flow = yes
+            elif test and ", set " not in text:
+                flow.assume(condition, False, path, catalog)
+        return join([*alternatives, flow]) if alternatives else flow
+
+    current = ()
+    try:
+        block((), Flow(initial(rule, catalog)))
+    except ValueError as e:
+        location = ".".join(map(str, current))
+        raise ValueError(f"{rule.label} step {location}: {e}") from e
+    return result
