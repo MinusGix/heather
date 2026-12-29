@@ -4,27 +4,47 @@
 
 function keyCase([request, receiver, hint, replies]) {
   const events = [], errors = [];
-  const other = Object.create(null), symbol = Symbol("result");
+  const other = Object.create(null), symbol = Symbol("result"), distinct = Symbol("result");
   let current = "undefined", index = 0;
-  const proxy = new Proxy(Object.create(null), {
-    get(target, key, receiver) {
-      events.push(["get", tag(key), tag(receiver)]);
-      const next = replies[index++];
-      if (next === undefined) return undefined;
-      if (next === "read-throw") throw null;
-      if (next.startsWith("call-")) {
-        current = next.slice(5);
-        return method;
-      }
-      return value(next);
-    }
+  const web = receiver === "all" || hint === "all";
+  const proxy = web ? document.all : new Proxy(Object.create(null), {
+    get(target, key, receiver) { return read(key, receiver); }
   });
+  // Each browser input runs in its own fresh document. Intercept the
+  // lookup on the collection itself so it keeps its special internal slot.
+  if (web) Object.defineProperty(proxy, Symbol.toPrimitive, {
+    configurable: true,
+    get() { return read(Symbol.toPrimitive, this); }
+  });
+  function read(key, receiver) {
+    events.push(["get", tag(key), tag(receiver)]);
+    const next = replies[index++];
+    if (next === undefined) return undefined;
+    if (next === "read-throw") throw null;
+    if (next.startsWith("call-")) {
+      current = next.slice(5);
+      return method;
+    }
+    return value(next);
+  }
 
   function value(input) {
+    if (input.startsWith("s:")) return input.slice(2);
     switch (input) {
-      case "proxy": return proxy;
+      case "proxy": case "all": return proxy;
       case "object": return other;
       case "symbol": return symbol;
+      case "distinct": return distinct;
+      case "zero": return 0;
+      case "negzero": return -0;
+      case "one": return 1;
+      case "nan": return NaN;
+      case "inf": return Infinity;
+      case "negative-inf": return -Infinity;
+      case "0n": return 0n;
+      case "1n": return 1n;
+      case "-1n": return -1n;
+      case "16n": return 16n;
       case "undefined": return undefined;
       case "null": return null;
       case "false": return false;
@@ -55,6 +75,10 @@ function keyCase([request, receiver, hint, replies]) {
       case "key": return Reflect.ownKeys({ [proxy]: true })[0];
       case "text": return `${proxy}`;
       case "date": return Date.prototype[Symbol.toPrimitive].call(value(receiver), value(hint));
+      case "==": return value(receiver) == value(hint);
+      case "!=": return value(receiver) != value(hint);
+      case "===": return value(receiver) === value(hint);
+      case "!==": return value(receiver) !== value(hint);
       default: throw new Error("unexpected request");
     }
   }

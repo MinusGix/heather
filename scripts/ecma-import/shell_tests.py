@@ -19,6 +19,14 @@ REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 LOGICAL = "test/language/expressions/logical-assignment"
 SIMPLE = "test/language/expressions/assignment"
 ANNEX = "test/annexB/language/expressions/logical-assignment"
+EQ = "test/language/expressions/equals"
+NE = "test/language/expressions/does-not-equals"
+STRICT_EQ = "test/language/expressions/strict-equals"
+STRICT_NE = "test/language/expressions/strict-does-not-equals"
+WEB_EQ = "test/annexB/language/expressions/equals"
+WEB_NE = "test/annexB/language/expressions/does-not-equals"
+WEB_STRICT_EQ = "test/annexB/language/expressions/strict-equals"
+WEB_STRICT_NE = "test/annexB/language/expressions/strict-does-not-equals"
 TYPEOF = "test/language/expressions/typeof"
 WEB_TYPEOF = "test/annexB/language/expressions/typeof"
 DATE = "test/built-ins/Date/prototype/Symbol.toPrimitive"
@@ -59,6 +67,14 @@ HELPERS = {
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    EQ: "5f11398ab3fd62d803c4f7f956d6bce0c2e9ddeb8c51f4b675cee14bbc522427",
+    NE: "838c88e15d605c7f591d7c2af6a6e1daf62b5d8cbb30f4f60a8da979abbb47bd",
+    STRICT_EQ: "57729ea8229581ad90103de4e2f183a066026d9abdecd596173d78169322b4c9",
+    STRICT_NE: "f5533eaed1cc13519665211521899488f2ebf17a2b8266089f43b08f5a476c04",
+    WEB_EQ: "da30cb9d8937e993cb352553b27e7a48a92d26a5be183112dade77cfe8f1696b",
+    WEB_NE: "1350f5859ed1f41be345f3e0660d6eb9c35a612f8a585418b7b2c6e5f201d952",
+    WEB_STRICT_EQ: "2ce26282f57a01f2f3e0525f0e621e456a86d6b80fe30c1783257c5e5f8707f1",
+    WEB_STRICT_NE: "7d82bafef346b4e0e44fad19d8d0aa3f0c99fb3496b2c25b71d670b89c021be5",
     OBJECT_EXT: "c2eacc3fbb1aebc143b1de99e475729016e8adaf156a08880002b98f0d66acf2",
     REFLECT_EXT: "f1aa71d3211d93efd2524a1e05a0c373ab7d34f136b4f410bfaa7f7d6889433d",
     PROXY_EXT: "e3e03837fab379e5868a70fd45b703dfac4fef8990aa17502efd75fb9c28e9aa",
@@ -76,16 +92,21 @@ PINS = {
     WITH: "df0a1a6788641e4bf979bc60f1a9974a3c4f39fe2f23553f9dcf7b0dd2c300d5",
     SUPER: "dd2ec593d94294681dc7b9190c01655c9e6dbf8edd1239969fc74271f902483d",
 }
-LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
+LABELS = {EQ: "==", NE: "!=", STRICT_EQ: "===", STRICT_NE: "!==",
+          WEB_EQ: "Annex B ==", WEB_NE: "Annex B !=", WEB_STRICT_EQ: "Annex B ===", WEB_STRICT_NE: "Annex B !==",
+          LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           OBJECT_EXT: "Object.isExtensible", REFLECT_EXT: "Reflect.isExtensible", PROXY_EXT: "Proxy [[IsExtensible]]",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
-GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
+GROUPS = {"equality": (EQ, NE, STRICT_EQ, STRICT_NE),
+          "assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
           "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,), "private": (IN, ELEMENTS),
           "nonextensible": (NONEXTENSIBLE,), "extensible": (OBJECT_EXT, REFLECT_EXT, PROXY_EXT)}
-ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
+ANNEX_GROUPS = {"assignment": (ANNEX,), "typeof": (WEB_TYPEOF,),
+                "equality": (WEB_EQ, WEB_NE, WEB_STRICT_EQ, WEB_STRICT_NE)}
+WEB_FOLDERS = tuple(folder for group in ANNEX_GROUPS.values() for folder in group)
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
 WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
@@ -108,7 +129,7 @@ def inputs(root, folder):
             raise ValueError("keep the proposal tests separate from released language features")
     # Keep the harness in global scope and outside a strict test body.
     scripts = {name: "(0, eval)(" + json.dumps(code) + ");\n" for name, code in zip(helpers, data)}
-    if folder in (ANNEX, WEB_TYPEOF):
+    if folder in WEB_FOLDERS:
         scripts["web"] = "(0, eval)(" + json.dumps(WEB) + ");\n"
     return scripts, dict(zip((p.name for p in tests), data[len(helpers):], strict=True))
 
@@ -283,7 +304,7 @@ if __name__ == "__main__":
         parser.error("no Annex B tests for this group")
     try:
         TARGET.mkdir(parents=True, exist_ok=True)
-        if run_tests(args.engine, args.root, (*core, web) if args.annex_b else core):
+        if run_tests(args.engine, args.root, (*core, *web) if args.annex_b else core):
             sys.exit("Test262 failures or unsupported runs above.")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

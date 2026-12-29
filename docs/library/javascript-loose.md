@@ -198,6 +198,80 @@ of the two conversions. `Calls::non_transitive` instantiates this with
 the string at the top of the page. The proof scans its code units and
 uses a recurrence on hexadecimal digits to avoid expanding 2⁵³ successors.
 
+## What comparisons can distinguish
+
+Take any two **values** `x` and `y` after evaluating both expressions.
+[`Calls::same_key_iff`](../../examples/javascript/comparison_context.hthr)
+characterizes the key equality used by Map and Set (`SameValueZero`).
+These conditions are equivalent.
+
+* The two values have the same collection key.
+* For every third value `z`, `x === z` and `y === z` agree, and
+  `x == z` and `y == z` give the same completion and final state
+  from every common starting state.
+
+The third value can have a throwing or state-changing conversion.
+The result holds for every host and every rounding policy. Negating
+either comparison preserves the agreement. Symmetry puts the value
+on the other side once the operands have been read.
+
+Here is why the converse has such a short proof. If `x` is not NaN,
+use `z = x`. Then `x === x` is true, so `y` has to share the key.
+If `x` is NaN, try `z = y`. Since `x === y` is false, `y === y`
+must be false too. This forces `y` to be NaN. The two strict probes
+alone distinguish any unequal keys.
+
+For the forward direction the only distinct values with one key are
+`-0` and `+0`. The proof follows what happens to the sign through
+integer comparison, numeric conversion of strings and the continuation
+after an object returns a primitive. The object can also throw.
+`Object.is` and division can still distinguish the signs. Replacing a
+value in a comparison says nothing about dropping a getter that
+produced it.
+
+## Checking real comparison traces
+
+```sh
+scripts/ecma-import/compare-equality.py --engine node --replay
+scripts/ecma-import/compare-equality.py --engine node --engine js128 \
+    --test262 target/ecma/test262 --chromium /usr/bin/chromium --firefox /usr/bin/firefox --replay
+```
+
+The browser flags use the [offline runner](javascript-web.md).
+Every input in [the comparison corpus](../../scripts/ecma-import/equality_probes.py)
+runs a real JavaScript operator in [the shared conversion fixture](../../scripts/ecma-import/key-cases.js).
+A script of replies says what the next lookup or call should **return**.
+It supplies neither the names the engine reads nor the answer to the
+comparison. [Heather](../../examples/javascript/loose_observations.hthr)
+checks the receiver, key, argument list, order, returned Boolean or
+thrown value, and any TypeError allocation. All 688 equations quantify
+over the rounding policy. The proofs for `1` reuse symbolic equality
+lemmas to avoid expanding its binary64 significand.
+
+| Inputs per engine | Coverage | Observed agreement |
+| ---: | --- | --- |
+| 256 | All 64 ordered type pairs, once for each of `==`, `!=`, `===`, `!==` | Six engines |
+| 192 | Signed zero, NaN, infinities, BigInt parses, symbol and object identities | Six engines |
+| 144 | Scripted exotic and ordinary conversion, including both Boolean throws | Six engines |
+| 96 | `document.all` with an own conversion hook in fresh documents | Both browsers |
+
+QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156 and Firefox
+153 agreed on all common inputs. For `document.all` we install the
+getter on the collection itself. Wrapping it in a proxy would lose
+the special slot. `Calls::web_difference_iff` proves the web rule
+changes the result exactly for a marked object paired with `null`
+or `undefined`, in either order. `web_delta` pins that change to
+`false` becoming `true`, with the state untouched. The other cases
+include throwing lookups and calls to show when the getter matters.
+
+Independently, each shell passed 286 strict and sloppy runs of the
+145 [Test262 equality files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions).
+`shell_tests.py target/ecma/test262 --engine js128 --group equality --annex-b`
+adds eight runs with SpiderMonkey's own `createIsHTMLDDA`. The
+[web runner](javascript-web.md) runs them with the actual collection.
+These are checks of the engines. The Heather equations cover the
+separate comparison corpus above.
+
 The [main design](javascript-design.md) describes the trust boundary.
 These are theorems of the emitted model. Checking the tag table and
 cross-checking the two parsers do not prove that the Python specializer

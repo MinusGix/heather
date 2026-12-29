@@ -1,20 +1,47 @@
 // A traced Symbol.toPrimitive. The same machine and replies are used
 // for property key conversion and for loose equality.
-import self::loose_operators;
+import self::comparison_context;
 import self::loose_equations;
 import self::key_observations;
 
 namespace KeyProbe {
-    fn compare(policy: NumericText::Policy, left, right: Value, negate: Bool, replies: List<Reply>) → Observation {
+    inductive Equality {
+        Loose,
+        Negated,
+        Strict,
+        StrictNegated,
+    }
+
+    // The web cases give the collection an own Symbol.toPrimitive
+    // accessor, traced exactly like the proxy's read. 0 is now the
+    // callable collection. The installed method still has identity 2.
+    fn browser → Browser<Unit> {
+        Browser::mk(λ _ => 0, λ i => i == 0, λ i => i == 0 || i == 2, λ _ => Refl(), λ _ => Refl())
+    }
+
+    fn equality(
+        policy: NumericText::Policy,
+        web: Bool,
+        op: Equality,
+        left, right: Value,
+        replies: List<Reply>,
+    ) → Observation {
         let a := Operand::literal<Heap>(left);
         let b := Operand::literal<Heap>(right);
+        let host := if web { browser.host() } else { Standard };
+        let vm := if web { Calls::mk(machine.ops, browser.has_call, λ _ _ => call) } else { machine };
         let initial := ObjectHeap::empty(State::mk(replies, Ok(Undefined), [], []));
-        let action := if negate {
-            machine.loose_ne(Standard, 0, policy, a, b)
-        } else {
-            machine.loose_eq(Standard, 0, policy, a, b)
+        let action := match op {
+            Loose => vm.loose_eq(host, 0, policy, a, b),
+            Negated => vm.loose_ne(host, 0, policy, a, b),
+            Strict => a.strict_eq(b),
+            StrictNegated => a.strict_ne(b),
         };
         summarize(action.run(initial))
+    }
+
+    fn compare(policy: NumericText::Policy, left, right: Value, negate: Bool, replies: List<Reply>) → Observation {
+        equality(policy, false, if negate { Negated } else { Loose }, left, right, replies)
     }
 
     fn thrown(error: Value) → Observation {
@@ -38,5 +65,23 @@ namespace KeyProbe {
         let e := machine.to_primitive(0, Object(0), None);
         have throws: e.run(s) = (Err(error), e.run(s).snd) := Refl();
         LooseSpec::no_source_solution(machine, Standard, 0, policy, 0, s, e.run(s).snd, error, throws)
+    }
+
+    theorem one_as_integer: JSNumber::equals_integer(JSNumber::one, 1) = true {
+        JSNumber::one_integer
+    }
+
+    theorem one_as_number: Number(JSNumber::one).is_strictly_equal(Number(JSNumber::one)) = true {
+        Number(JSNumber::one).strict_self
+    }
+
+    theorem self_inequality(policy: NumericText::Policy, v: Value):
+        equality(policy, false, StrictNegated, v, v, []) =
+        Observation::mk(Ok(Boolean(v == Number(JSNumber::nan))), [], [])
+    {
+        let x := Operand::literal<Heap>(v);
+        let s := ObjectHeap::empty(State::mk([], Ok(Undefined), [], []));
+        have read: x.read().run(s) = (Ok(v), s) := Refl();
+        cong_fn(summarize, x.nan_test(s, read, read))
     }
 }

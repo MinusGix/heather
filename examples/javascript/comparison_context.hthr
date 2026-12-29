@@ -1,0 +1,172 @@
+// Which values can replace one another in all equality comparisons?
+import self::loose_operators;
+
+namespace Value {
+    theorem strict_substitute(x, y, z: Value, same: x.same_value_zero(y)):
+        x.is_strictly_equal(z) = y.is_strictly_equal(z)
+    {
+        have key := x.keys_iff(y).mp(same);
+        rw(x.strict_comm(z), y.strict_comm(z), z.strict_keys(x), z.strict_keys(y), z.keys(x), z.keys(y));
+        by rw(key)
+    }
+
+    // If the keys differ, either x or y is already a distinguishing probe.
+    theorem distinguish(
+        x, y: Value,
+        at_x: x.is_strictly_equal(x) = y.is_strictly_equal(x),
+        at_y: x.is_strictly_equal(y) = y.is_strictly_equal(y),
+    ): x.same_value_zero(y) {
+        rw(x.strict_self, y.strict_comm(x)) in at_x;
+        rw(y.strict_self) in at_y;
+        if h: x == Number(JSNumber::nan) {
+            have yn: y = Number(JSNumber::nan) := {
+                have equal := at_x.trans(at_y);
+                apply Value.eq_reflects(y, Number(JSNumber::nan)).left;
+                by ground(equal, h)
+            };
+            rw(h, yn);
+            Refl()
+        } else {
+            have strict: x.is_strictly_equal(y) := by ground(at_x, h);
+            x.keys_iff(y).mpr(x.strict_iff(y).mp(strict).left)
+        }
+    }
+}
+
+namespace Primitive {
+    theorem zero_sign(policy: NumericText::Policy, z: Primitive):
+        Plain(PNumber(JSNumber::zero(true))).loose(z, policy) =
+        Plain(PNumber(JSNumber::zero(false))).loose(z, policy)
+    {
+        let neg := Number(JSNumber::zero(true));
+        let pos := Number(JSNumber::zero(false));
+        have same: neg.same_value_zero(pos) := Refl();
+        match z {
+            Plain(p) => match p {
+                PBool(b) => neg.strict_substitute(pos, Number(JSNumber::of_boolean(b)), same),
+                PNumber(n) => neg.strict_substitute(pos, Number(n), same),
+                PString(s) => neg.strict_substitute(pos, Number(s.to_number(policy)), same),
+                PBigInt(k) => Refl(),
+                _ => Refl(),
+            },
+            SymbolId(_) => Refl(),
+        }
+    }
+}
+
+namespace Calls {
+    theorem loose_zero_sign<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, z: Value, s: S):
+        vm.loosely_equal(host, symbol, policy, Number(JSNumber::zero(true)), z).run(s) =
+        vm.loosely_equal(host, symbol, policy, Number(JSNumber::zero(false)), z).run(s)
+    {
+        rw(loosely_equal);
+        match z.split() {
+            Inl(p) => cong_fn(λ (b: Bool) => Eval::pure(b).run(s), Primitive::zero_sign(policy, p)),
+            Inr(id) => {
+                let e := vm.to_primitive(symbol, Object(id), None);
+                let f := λ (sign: Bool, p: Primitive) => Plain(PNumber(JSNumber::zero(sign))).loose(p, policy);
+                have same: e.map(f(true)).run(s) = e.map(f(false)).run(s) := {
+                    rw(Eval::map, Eval::bind);
+                    match e.run(s).fst {
+                        Err(_) => Refl(),
+                        Ok(p) =>
+                            cong_fn(λ (b: Bool) => Eval::pure(b).run(e.run(s).snd), Primitive::zero_sign(policy, p)),
+                    }
+                };
+                same
+            },
+        }
+    }
+
+    theorem loose_key<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, z: Value, s: S):
+        vm.loosely_equal(host, symbol, policy, x, z).run(s) =
+        vm.loosely_equal(host, symbol, policy, x.canonicalize_keyed_collection_key(), z).run(s)
+    {
+        rw(Value::canonicalize_keyed_collection_key);
+        if h: x == Number(JSNumber::zero(true)) {
+            rw(h);
+            vm.loose_zero_sign(host, symbol, policy, z, s)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem loose_substitute<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y, z: Value, s: S,
+        same: x.same_value_zero(y),
+    ):
+        vm.loosely_equal(host, symbol, policy, x, z).run(s) =
+        vm.loosely_equal(host, symbol, policy, y, z).run(s)
+    {
+        by rw(vm.loose_key(host, symbol, policy, x, z, s), vm.loose_key(host, symbol, policy, y, z, s),
+            x.keys_iff(y).mp(same))
+    }
+
+    // Strict equality alone can distinguish unequal keys. Adding loose
+    // comparisons, including throws and their state, distinguishes no more.
+    theorem same_key_iff<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value):
+        x.same_value_zero(y) ↔ ∀ z: Value, x.is_strictly_equal(z) = y.is_strictly_equal(z)
+            ∧ ∀ s: S, vm.loosely_equal(host, symbol, policy, x, z).run(s) =
+        vm.loosely_equal(host, symbol, policy, y, z).run(s)
+    {
+        ⟨λ same z => ⟨x.strict_substitute(y, z, same), λ s => vm.loose_substitute(host, symbol, policy, x, y, z, s, same)⟩,
+            λ agree => x.distinguish(y, agree(x).left, agree(y).left)⟩
+    }
+}
+
+// The only change induced by the optional web rule is false to true.
+// Testing the slot cannot introduce a conversion, a throw or an effect.
+fn Host::null_pair(host: Host, x, y: Value) → Bool {
+    if x.nullish() { host.marked(y) } else if y.nullish() { host.marked(x) } else { false }
+}
+
+namespace Calls {
+    theorem web_delta<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value):
+        if host.null_pair(x, y) {
+            vm.loosely_equal(host, symbol, policy, x, y) = Eval::pure(true)
+                ∧ vm.loosely_equal(Standard, symbol, policy, x, y) = Eval::pure(false)
+        } else {
+            vm.loosely_equal(host, symbol, policy, x, y) = vm.loosely_equal(Standard, symbol, policy, x, y)
+        }
+    {
+        have step: ∀ b: Bool, if b {
+            Eval::pure<S>(b) = Eval::pure(true) ∧ Eval::pure<S>(false) = Eval::pure(false)
+        } else {
+            Eval::pure<S>(b) = Eval::pure(false)
+        } := λ b => match b {
+            true => ⟨Refl(), Refl()⟩,
+            false => Refl(),
+        };
+        match (x, y) {
+            (Null, Object(id)) => step(host.marked(Object(id))),
+            (Undefined, Object(id)) => step(host.marked(Object(id))),
+            (Object(id), Null) => step(host.marked(Object(id))),
+            (Object(id), Undefined) => step(host.marked(Object(id))),
+            (_, Null) => Refl(),
+            (_, Undefined) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem web_difference_iff<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, x, y: Value, s: S):
+        (vm.loosely_equal(host, symbol, policy, x, y).run(s) ≠ vm.loosely_equal(Standard, symbol, policy, x, y).run(s))
+            ↔ host.null_pair(x, y)
+    {
+        have result := vm.web_delta(host, symbol, policy, x, y);
+        if h: host.null_pair(x, y) {
+            rw(h) in result;
+            rw(result.left, result.right);
+            ⟨λ _ => h, λ _ e => impossible_ft(cong_fn(
+                λ (r: Result<Bool, Value> × S) => match r.fst {
+                    Ok(b) => ! b,
+                    Err(_) => false,
+                },
+                e,
+            ))⟩
+        } else {
+            rw(h) in result;
+            rw(result);
+            ⟨λ ne => false_elim(ne(Refl())), λ marked => false_elim(impossible_ft(h.symm.trans(marked)))⟩
+        }
+    }
+}

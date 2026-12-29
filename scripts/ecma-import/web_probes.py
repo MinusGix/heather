@@ -7,7 +7,7 @@ import subprocess
 
 from assignment_probes import OPS
 from probe_results import Probe, bit
-from shell_tests import ANNEX, WEB_TYPEOF, inputs, modes, test_source
+from shell_tests import WEB_FOLDERS, inputs, modes, test_source
 from source import ROOT
 
 WEB = Probe("web", "web", "web_observations", "WebProbe")
@@ -123,7 +123,7 @@ def observation(raw):
 
 def annex_b(root):
     scripts = {}
-    for folder in (ANNEX, WEB_TYPEOF):
+    for folder in WEB_FOLDERS:
         helpers, tests = inputs(root, folder)
         harness = helpers["sta.js"] + helpers["assert.js"] + "var $262 = {IsHTMLDDA: document.all};\n"
         for name, source in tests.items():

@@ -11,6 +11,7 @@ import contracts
 import delete_probes
 import draft
 import key_probes
+import equality_probes
 import loose
 import loose_tree
 import loose_unfold
@@ -1351,6 +1352,44 @@ class KeyTests(unittest.TestCase):
         with TemporaryDirectory(dir=TARGET) as tmp:
             rows = [match, (returned, error), (thrown, symbol), *wrong]
             self.assertEqual(classify(key_probes.KEYS, rows, Path(tmp)), set(wrong))
+
+
+class EqualityTests(unittest.TestCase):
+    def test_every_type_pair_and_both_directions(self):
+        eq = equality_probes
+        rows, web = list(eq.cases()), list(eq.browser_cases())
+        self.assertEqual(len(eq.TYPES), 8)
+        self.assertEqual((len(rows), len(web)), (592, 96))
+        self.assertEqual(len({case.term() for case in rows + web}), len(rows + web))
+        all_pairs = {(op, x, y) for op in ("==", "!=", "===", "!==") for x in eq.TYPES for y in eq.TYPES}
+        self.assertLessEqual(all_pairs, {(c.op, c.left, c.right) for c in rows})
+        for cases in (rows, web):
+            self.assertEqual(set(cases), {replace(c, left=c.right, right=c.left) for c in cases})
+        with self.assertRaisesRegex(ValueError, "non-Boolean"):
+            eq.observation([["ok", "null"], [], []])
+        for case in [eq.Case("==", "all", "proxy", ("call-true",)),
+                     eq.Case("==", "all", "false", ("null",))]:
+            with self.assertRaisesRegex(ValueError, "own conversion"):
+                case.term()
+
+    def test_wrong_default_hint_swallowed_throw_and_spurious_coercion(self):
+        eq = equality_probes
+        get = ["get", "toPrimitive", "proxy"]
+        call = ["call", "proxy", ["s:default"]]
+        throws = eq.observation([["throw", "symbol"], [get, call], []])
+        other = eq.observation([["throw", "symbol"], [get, ["call", "proxy", ["s:number"]]], []])
+        yes = eq.observation([["ok", "true"], [], []])
+        no = eq.observation([["ok", "false"], [], []])
+        thrown = eq.Case("!=", "true", "proxy", ("call-throw-symbol",))
+        skipped = eq.Case("==", "all", "null", thrown.replies)
+        strict = eq.Case("===", "all", "null", thrown.replies)
+        unit = eq.Case("==", "1n", "true")
+        self_test = eq.Case("!==", "one", "one")
+        correct = [(thrown, throws), (skipped, yes), (strict, no), (unit, yes), (self_test, no)]
+        wrong = [(thrown, other), (thrown, yes), (skipped, throws), (skipped, no), (strict, yes),
+                 (unit, no), (self_test, yes)]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(eq.CORE, correct + wrong, Path(tmp)), set(wrong))
 
 
 class PrivateTests(unittest.TestCase):

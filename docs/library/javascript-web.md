@@ -135,7 +135,9 @@ scripts/ecma-import/compare-web.py --chromium /path/to/chromium \
   --firefox /path/to/firefox --test262 target/ecma/test262 --replay
 ```
 
-Omit `--test262` to skip the extra eight [pinned Annex B runs](javascript-assignments.md).
+Omit `--test262` to skip the 16 pinned Annex B runs. Eight cover
+[assignments and typeof](javascript-assignments.md). Eight exercise the
+[four equality operators](javascript-loose.md#checking-real-comparison-traces).
 Those execute with `$262.IsHTMLDDA` supplied by the frame's own document.
 The callability probe makes `Reflect.apply` read a throwing `length` getter
 on the argument list. The target passes the callability check before that
@@ -161,8 +163,8 @@ image. The right side returns `true` or throws `null` **after** its effects.
 
 | Tested version | Matches the model | Test262 Annex B |
 | --- | ---: | ---: |
-| Firefox 153.5.1 ESR | 99/99 | 8/8 |
-| Chromium 156.0.8078.79 | 93/99 | 8/8 |
+| Firefox 153.5.1 ESR | 99/99 | 16/16 |
+| Chromium 156.0.8078.79 | 93/99 | 16/16 |
 
 All six differences had an image present at write time or descriptor
 inspection. Chromium reported `writable: true` on the named property

@@ -72,7 +72,7 @@ def run(description, probe, inputs, decode, group, *, predict=None, fixture=None
     if getattr(args, "annex_b", False):
         if not args.test262:
             parser.error("--annex-b requires --test262")
-        folders = (*folders, ANNEX_GROUPS[group])
+        folders = (*folders, *ANNEX_GROUPS[group])
     try:
         TARGET.mkdir(parents=True, exist_ok=True)
         engines = list(dict.fromkeys(args.engine or ["node"]))
@@ -86,3 +86,34 @@ def run(description, probe, inputs, decode, group, *, predict=None, fixture=None
             sys.exit("Engine disagreements or Test262 failures above.")
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
+
+
+def run_platform(description, probe, web, cases, browser_cases, observation, group, prediction=None, fixture=None):
+    """Compare common inputs together, then check the extra browser cases separately."""
+    parser = platform_parser(description)
+    parser.add_argument("--test262", type=Path, help="also run the pinned tests on each script shell")
+    parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
+    args = parser.parse_args()
+    engines = list(dict.fromkeys(args.engine or ([] if args.chromium or args.firefox else ["node"])))
+    if args.test262 and not engines:
+        parser.error("the Test262 scripts require a script shell, supply --engine")
+    TARGET.mkdir(parents=True, exist_ok=True)
+    samples = list(cases)
+    extra = list(browser_cases)
+    observations = {engine: observe(engine, fixture or probe.prefix, samples, observation) for engine in engines}
+    platform = {}
+    for engine, path in [("chrome", args.chromium), ("firefox", args.firefox)]:
+        if path:
+            version, answers = browser(engine, path, fixture or probe.prefix, samples + extra, observation)
+            if version in observations:
+                raise ValueError(f"duplicate engine label {version}")
+            observations[version] = answers[:len(samples)]
+            platform[version] = answers[len(samples):]
+    failures = compare(probe, samples, observations, args.replay, prediction)
+    if platform:
+        failures += compare(web, extra, platform, args.replay, prediction)
+    if args.test262:
+        for engine in engines:
+            failures += run_tests(engine, args.test262, GROUPS[group])
+    if failures:
+        sys.exit("Engine disagreements or Test262 failures above.")

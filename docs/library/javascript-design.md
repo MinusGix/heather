@@ -934,6 +934,10 @@ observable reads can invalidate a law.
   normalization. `strict_iff` gives the same criterion for `===` with one
   more premise, that the left value is not NaN. `canonical_idempotent`
   shows a second pass has no effect.
+- [`Calls::same_key_iff`](javascript-loose.md#what-comparisons-can-distinguish)
+  characterizes key equality by agreement in every strict and loose
+  comparison, including the state after a throwing conversion. Two
+  strict probes suffice to distinguish any pair of different keys.
 
 ### When does `x !== x` detect NaN?
 

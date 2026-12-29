@@ -70,11 +70,13 @@ Each generated digit now has a proof of its radix bound. `correct_digits` exclud
 
 A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equations) emits the unspecialized clause as a single unfolding. The table is the unique solution after both edits. If any default conversion can throw, both edits are necessary. This includes an actual proxy which throws any chosen value. Both Rust kernels and Lean accepted 5,212 entries.
 
+[Comparison contexts](../docs/library/javascript-loose.md#what-comparisons-can-distinguish) distinguish exactly the Map and Set keys. Both Rust kernels and Lean accepted 5,125 entries, including the precise effect of enabling the web exception. All six engines matched 592 traced equality inputs each. Both browsers matched another 96 with the collection itself, including a throwing getter on the collection. The four shells passed 286 pinned Test262 equality runs each.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Compare the traced equalities and inequalities with proxy and browser observations.
+Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Trace the conversion order for the four relational operators and the unordered cases of IsLessThan.
 
 ## Handoff
 Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 72 operation signatures and step trees, 27 grammar targets and 296 call sites. The independent JSON translation of all 27 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 99 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
