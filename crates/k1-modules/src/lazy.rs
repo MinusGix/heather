@@ -140,32 +140,35 @@ pub(super) struct Needs {
 }
 
 impl Needs {
-    pub(super) fn of<'a>(source: &'a str, ast: &s::Ast<'a>, implied: &HashSet<&str>, view: &RegistryView) -> Self {
+    pub(super) fn of<'a>(source: &'a str, ast: &s::Ast<'a>, implied: &HashSet<&str>, view: &RegistryView, skip_spans: &[s::Span]) -> Self {
         let mut names = BTreeSet::new();
         let mut tables = BTreeSet::new();
         let mut add = |name: &str| { names.insert(name.to_owned()); };
-        let mentioned = mentioned(source, ast);
+        let mentioned = mentioned(source, ast, skip_spans);
         let uses = |name| mentioned.contains(name) || implied.contains(name);
         let (rules, reads) = (uses("rule") || uses("rules"), uses("read") || uses("rule") || uses("rules"));
         if reads { Module::read_names().for_each(|name| add(&name)); }
         if rules { Module::rule_names().for_each(|name| add(&name)); }
         if uses("ground") { Module::ground_names().for_each(&mut add); }
-        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
-        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
-        if !ast.labels.is_empty() { ["Pair", "Pair::mk", "Pair::Named"].into_iter().for_each(&mut add); }
-        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Format(..)))
-            || ast.syntax.iter().any(|s| matches!(s, s::Surface::Generate(_) | s::Surface::GeneratorCall(_))) && mentioned.contains("show") { Module::format_names().for_each(&mut add); }
+        if ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
+        if ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
+        if ast.labels.iter().any(|(e, _)| !in_spans(ast[*e].span, skip_spans)) { ["Pair", "Pair::mk", "Pair::Named"].into_iter().for_each(&mut add); }
+        if ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(&e.kind, s::Expr::Format(..)))
+            || ast.syntax.iter().any(|s| match *s {
+                s::Surface::Generate(id) | s::Surface::GeneratorCall(id) => !in_spans(ast[id].span, skip_spans),
+                _ => false,
+            }) && mentioned.contains("show") { Module::format_names().for_each(&mut add); }
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
-        let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
+        let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX }, skip_spans);
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff"), ("×", "Pair")] {
             if tokens.contains(op) { add(class); }
         }
         // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
-        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Within(_))) { add("And"); }
+        if ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind, s::Expr::Within(_))) { add("And"); }
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
@@ -177,7 +180,7 @@ impl Needs {
             for name in ["Setoid::same_of_eq", "decide_bit_of", "decide_bit_of_not", "Bool::not"] { add(name); }
         }
         if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
-        let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
+        let arithmetic = ast.exprs.iter().any(|e| !in_spans(e.span, skip_spans) && matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
         // A measured function or loop finds proofs about what its conditions say.
@@ -187,7 +190,12 @@ impl Needs {
         if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
         // `if x = y` on `Nat` uses `Nat::eq_decide`, which pulls in `#nat/0`.
         let if_eq = tokens.contains("if") && ["=", "==", "!="].iter().any(|t| tokens.contains(t));
-        let helpers = arithmetic || measured || if_eq || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+        let uses_tactics = if skip_spans.is_empty() {
+            Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX })
+        } else {
+            ast.roots.iter().any(|&r| !in_spans(ast[leaf(ast, r).1].span, skip_spans) && Module::uses_tactics(ast, ast[r].span))
+        };
+        let helpers = arithmetic || measured || if_eq || !implied.is_empty() || uses_tactics;
         let registered: HashSet<_> = view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).collect();
         let tactics = mentioned.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
         Self { names, operators, declared, tactics, tables, grind: uses("grind"), helpers }
@@ -211,18 +219,15 @@ impl Needs {
 
 /// The names that a text mentions. The words of an import don't count: `import native::object::tables;`
 /// names a module, and no declaration called `tables`.
-fn mentioned<'a>(source: &'a str, ast: &s::Ast<'a>) -> HashSet<&'a str> {
-    // They come first.
-    let end = ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Import(_))).map(|d| d.span.end).max().unwrap_or(0);
-    let (imports, rest) = ast.tokens.split_at(ast.tokens.partition_point(|t| t.span.start < end));
-    let mut skip: HashSet<_> = imports.iter().map(|t| &source[t.span]).collect();
-    for t in rest { skip.remove(&source[t.span]); }
-    ast.symbols.iter().copied().filter(|name| !skip.contains(name)).collect()
+fn mentioned<'a>(source: &'a str, ast: &s::Ast<'a>, skip_spans: &[s::Span]) -> HashSet<&'a str> {
+    symbols_outside(source, ast, skip_spans, true)
 }
 
 /// The tokens of a part of a source.
-fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a str> {
-    let mut tokens: BTreeSet<_> = ast.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end).map(|t| &source[t.span]).collect();
+fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span, skip_spans: &[s::Span]) -> BTreeSet<&'a str> {
+    let mut tokens: BTreeSet<_> = ast.tokens.iter()
+        .filter(|t| span.start <= t.span.start && t.span.end <= span.end && !in_spans(t.span, skip_spans))
+        .map(|t| &source[t.span]).collect();
     // The lexer leaves the two halves of a shift apart.
     for (half, shift) in [("<", "<<"), (">", ">>")] { if tokens.contains(half) { tokens.insert(shift); } }
     tokens
@@ -338,32 +343,45 @@ impl<'a> Index<'a> {
 
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
-    pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
-        let found = self.on_all(crew, name, unit, 0, &|fork, run| self.within(name, unit, fork, run))?;
+    pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>, check_tests: bool) -> Result<(Compiled, Module)> {
+        let found = self.on_all(crew, name, unit, 0, check_tests, &|fork, run| self.within(name, unit, check_tests, fork, run))?;
         Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
     }
 
     /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
     /// fork or from declaration `start`.
-    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, begin: &Begin<'_>) -> Result<Found<Pass>> {
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, check_tests: bool, begin: &Begin<'_>) -> Result<Found<Pass>> {
         let ast = unit.ast();
+        let skip_spans = if check_tests { &[][..] } else { &unit.test_spans[..] };
         // A tactic written in Heather looks at the proofs of what it uses, and
         // `grind` uses all theorems of its module, but no axioms. The first
         // use of `omega` in a project adds declarations.
-        let implied = implied(&ast, self.deps);
-        let together = !mentioned(unit.source, &ast).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
+        let implied = implied(unit.source, &ast, self.deps, skip_spans);
+        let uses_tactics = if skip_spans.is_empty() {
+            Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX })
+        } else {
+            ast.roots.iter().any(|&r| {
+                let id = leaf(&ast, r).1;
+                !ast.is_test(id) && Module::uses_tactics(&ast, ast[r].span)
+            })
+        };
+        let together = !mentioned(unit.source, &ast, skip_spans).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
-            && (self.slots.iter().any(|s| phase_of(&s.name) == 1) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
+            && (self.slots.iter().any(|s| phase_of(&s.name) == 1) || !uses_tactics);
         let theorems: Vec<_> = ast.roots.iter().enumerate()
-            .map(|(i, &root)| together && i >= start && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
+            .map(|(i, &root)| {
+                let id = leaf(&ast, root).1;
+                together && i >= start && matches!(ast[id].kind.item, Item::Theorem(..))
+                    && (check_tests || !ast.is_test(id))
+            }).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker))))?;
+            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker), check_tests)))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first - first.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None))?;
+            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None, check_tests))?;
             first.restarts += 1;
         }
         let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
@@ -376,6 +394,8 @@ impl<'a> Index<'a> {
             }
             first.value.reads.classes.extend(other.value.reads.classes);
             first.value.reads.tables.extend(other.value.reads.tables);
+            first.value.test_reads.classes.extend(other.value.test_reads.classes);
+            first.value.test_reads.tables.extend(other.value.test_reads.tables);
             first.value.asked.extend(other.value.asked);
             touched.extend(other.touched);
             first.restarts = first.restarts.max(other.restarts);
@@ -386,9 +406,10 @@ impl<'a> Index<'a> {
 
     /// Run something in a module that has just the imports it asks for. It
     /// begins at the fork, or at the first declaration.
-    fn within<T>(&self, name: &str, unit: &Unit<'_>, fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
+    fn within<T>(&self, name: &str, unit: &Unit<'_>, check_tests: bool, fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
         let rows = unit.rows.iter().map(|(name, ..)| name.as_str());
-        self.within_text(name, unit.source, &unit.ast(), rows, fork, run)
+        let skip_spans = if check_tests { &[][..] } else { &unit.test_spans[..] };
+        self.within_text(name, unit.source, &unit.ast(), rows, skip_spans, fork, run)
     }
 
     /// What a text probably needs besides the names that it has in full. In
@@ -403,15 +424,16 @@ impl<'a> Index<'a> {
     }
 
     /// The same for a text that an editor has, which may have errors.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn within_text<'n, 's, T>(&self, name: &str, source: &'s str, ast: &s::Ast<'s>, rows: impl Iterator<Item = &'n str>,
-        fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
+        skip_spans: &[s::Span], fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
-        self.within_start(name, self.start(source, ast, rows)?, fork, run)
+        self.within_start(name, self.start(source, ast, rows, skip_spans)?, fork, run)
     }
 
-    fn start<'n, 's>(&self, source: &'s str, ast: &s::Ast<'s>, rows: impl Iterator<Item = &'n str>) -> Result<Start> {
-        let needs = Needs::of(source, ast, &implied(ast, self.deps), self.view);
-        let mentioned = mentioned(source, ast);
+    fn start<'n, 's>(&self, source: &'s str, ast: &s::Ast<'s>, rows: impl Iterator<Item = &'n str>, skip_spans: &[s::Span]) -> Result<Start> {
+        let needs = Needs::of(source, ast, &implied(source, ast, self.deps, skip_spans), self.view, skip_spans);
+        let mentioned = mentioned(source, ast, skip_spans);
         let mut wanted: BTreeSet<_> = self.likely(&mentioned).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
         let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| mentioned.contains(name));
@@ -421,6 +443,7 @@ impl<'a> Index<'a> {
         for name in &mentioned { seed(name); }
         for name in rows { seed(name); }
         for expr in &ast.exprs {
+            if in_spans(expr.span, skip_spans) { continue }
             if let s::Expr::Path(path) = &expr.kind && path.len() > 1 {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
@@ -733,7 +756,10 @@ impl Statements<'_> {
             resolved = Unit::parse_in(&seg.source, &slots)?;
             &resolved
         };
-        let states = |ast: &s::Ast<'_>, root| matches!(ast[leaf(ast, root).1].kind.item, Item::Theorem(..) | Item::Axiom(..));
+        let states = |ast: &s::Ast<'_>, root| {
+            let id = leaf(ast, root).1;
+            matches!(ast[id].kind.item, Item::Theorem(..) | Item::Axiom(..)) && !ast.is_test(id)
+        };
         let ast = unit.ast();
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
@@ -745,6 +771,7 @@ impl Statements<'_> {
             let mut found = vec![];
             for part in &parts {
                 for i in part.roots.clone() {
+                    if ast.is_test(leaf(&ast, roots[i]).1) { continue }
                     ast.roots.push(roots[i]);
                     let width = unit.widths[i];
                     let mut installs = false;
@@ -764,7 +791,7 @@ impl Statements<'_> {
             }
             Ok(found)
         };
-        Ok(Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, None, run)?.value)
+        Ok(Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?.within(name, unit, false, None, run)?.value)
     }
 }
 
@@ -834,7 +861,7 @@ impl Client<'_> {
     }
 
     fn go_with(&self, unit: &Unit<'_>, kept: &mut Option<Kept>, extra_tables: &[&'static str]) -> Result<Found<Pass>> {
-        let mut start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        let mut start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()), &[])?;
         if !extra_tables.is_empty() {
             start.needs.tables.extend(extra_tables.iter().copied());
             start.wanted.extend(self.index.registered(&start.needs).entries.iter().map(|r| r.decl_id as usize));
@@ -845,7 +872,7 @@ impl Client<'_> {
         let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), compared: all.compared.clone(), next: first }));
         let all = kept.insert(all);
         let (index, name, start) = (&self.index, &*self.name, &all.start);
-        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, &|fork, run| {
+        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, true, &|fork, run| {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
@@ -1085,7 +1112,7 @@ mod tests {
         build.with_client("client", |client| {
             let find = |crew: &Crew, source| {
                 let _busy = crew.at_work();
-                client.index.compile(crew, "client", &Unit::parse_in(source, client.index.slots)?)
+                client.index.compile(crew, "client", &Unit::parse_in(source, client.index.slots)?, true)
             };
             let (one, mut many) = (Crew::new(1), Crew::new(8));
             many.eager = true;
@@ -1191,7 +1218,7 @@ mod tests {
             let find = |index: &Index<'_>, source| {
                 let crew = Crew::new(1);
                 let _busy = crew.at_work();
-                index.compile(&crew, "client", &Unit::parse_in(source, index.slots).unwrap()).err().map(|e| e.to_string())
+                index.compile(&crew, "client", &Unit::parse_in(source, index.slots).unwrap(), true).err().map(|e| e.to_string())
             };
             assert_eq!(find(index, same), None);
 
@@ -1241,7 +1268,7 @@ mod tests {
             ids.insert(three, b);
             ids.insert(four, a);
             let seed = client.unit("import base; theorem ok: three = 3 { small }")?;
-            let start = mixed.start(seed.source, &seed.ast(), seed.rows.iter().map(|(n, ..)| n.as_str()))?;
+            let start = mixed.start(seed.source, &seed.ast(), seed.rows.iter().map(|(n, ..)| n.as_str()), &[])?;
             let mut loaded = Loaded::new(&mixed, &start);
             let bad_module = loaded.begin("client", &start)?;
             let compared = vec![false; loaded.slots.len()];

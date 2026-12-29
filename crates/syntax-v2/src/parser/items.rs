@@ -46,9 +46,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let id = DeclId(self.ast.decls.len() as u32);
         if let Some(m) = modifier {
             let valid = match self.ast[m.kind] {
-                "spec" => self.kind() == Fn || self.word() == "def",
-                "interface" => self.kind() == Fn,
-                "rule" => self.kind() == Theorem,
+                "spec" => !instance && (self.kind() == Fn || self.word() == "def"),
+                "interface" => !instance && self.kind() == Fn,
+                "rule" => !instance && self.kind() == Theorem,
+                "test" => !instance && self.kind() == Theorem,
                 "priv" => register || matches!(self.kind(), Fn | Struct | Inductive | Coinductive | Theorem | Axiom)
                     || matches!(self.word(), "record" | "class" | "def" | "instance" | "designation"),
                 _ => false,

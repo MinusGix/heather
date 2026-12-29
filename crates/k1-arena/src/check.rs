@@ -87,6 +87,25 @@ impl Arena {
         self.recognize(id);
         Ok(id)
     }
+
+    /// Check type and body in a scratch transaction without publishing to `prefix`.
+    pub(super) fn check_without_publishing(&mut self, params: u16, decl: Decl, fuel: &mut Fuel) -> Result<()> {
+        let ty = match decl {
+            Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
+        };
+        self.validate_ids(&[ty])?;
+        if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
+            self.validate_ids(&[b])?;
+        }
+        self.transaction_metered(params, fuel, |c| {
+            assert!(c.open.is_none());
+            c.sort_id(ty)?;
+            if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
+                c.check(b, ty)?;
+            }
+            Ok(())
+        })
+    }
     /// Checked weak-head reduction. Export before releasing scratch nodes.
     pub fn whnf(&mut self, params: u16, e: E, fuel: u64) -> Result<k1::Expr> {
         self.whnf_in(params, &[], e, fuel)

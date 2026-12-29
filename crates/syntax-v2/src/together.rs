@@ -75,6 +75,7 @@ impl<'s> Ast<'s> {
             Item::Theorem(h, _, body) => (h, *body, true),
             _ => return None,
         };
+        if self.is_test(id) { return None }
         (!decl.instance && h.universes.is_empty()).then_some((h, body, theorem))
     }
 

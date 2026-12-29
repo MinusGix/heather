@@ -82,7 +82,7 @@ impl Questions {
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
+        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
         Ok(Self { files, modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }

@@ -326,13 +326,27 @@ impl Module {
         };
         let state = self.tactics.as_mut().unwrap();
         state.dispatching = false;
-        if !matches!(result, Ok(true)) && new_omega {
+        if (!matches!(result, Ok(true)) || Self::is_test(ast, root)) && new_omega {
             state.env.truncate(self.count);
             state.pending.clear();
             state.omega = None;
             state.ring = Default::default();
         }
         result
+    }
+
+    #[cold]
+    /// Check an ephemeral `test theorem` that relies on pending tactic helpers
+    /// in a disposable replica without publishing either helpers or theorem.
+    pub(super) fn check_with_pending(&mut self, params: u16, decl: &Checked, fuel: u64) -> k::Result<()> {
+        let part = GAS.max(fuel);
+        let mut db = self.replica()?;
+        for d in self.tactics.iter().flat_map(|s| &s.pending) {
+            replay(&mut db, d, part)?;
+        }
+        replay(&mut db, &self.reference_input(decl, params)?, fuel)?;
+        self.db.get_mut().steps += db.steps;
+        Ok(())
     }
 
     #[cold]

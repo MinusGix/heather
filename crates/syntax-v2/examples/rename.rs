@@ -121,7 +121,7 @@ impl Source {
 
     fn declare(&mut self, ast: &Ast<'_>, id: DeclId, scope: &[String]) {
         let decl = &ast[id];
-        let private = ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(d, n) if *d == id && ast[n.kind] == "priv"));
+        let private = matches!(ast.modifier(id), Some("priv" | "test"));
         let mut inner = scope.to_vec();
         let mut add = |name: String, header, owner: Option<&String>|
             self.declared.push(Declared { name, header, owner: owner.cloned(), private });

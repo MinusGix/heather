@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 
 /// Declarations, and the files they are in.
 #[derive(Default)]
-struct Count { declarations: usize, files: usize }
+struct Count { declarations: usize, tests: usize, files: usize }
 
 fn number(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
 
@@ -43,6 +43,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let workspace = Workspace::new(cache, None)?;
     let cached = cache.is_some() || work.iter().any(|work| work.project.is_some());
     let mut seen = HashSet::default();
+    let mut seen_tests = HashSet::default();
     let mut axioms = Vec::new();
     let mut kernel_axioms = 0usize;
     let (mut own, mut library) = (Count::default(), Count::default());
@@ -85,6 +86,8 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             timings(&build)
         }
         for file in &files {
+            let declared = &build.declared[&file.name];
+            let count = if work.roots.in_library(&file.path) { &mut library } else { &mut own };
             if seen.insert(file.path.clone()) {
                 if cached {
                     if build.checked.contains(&file.name) {
@@ -93,13 +96,14 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
                         hits += 1
                     }
                 }
-                let declared = &build.declared[&file.name];
-                let count = if work.roots.in_library(&file.path) { &mut library } else { &mut own };
                 count.declarations += declared.count;
                 count.files += 1;
                 axioms.extend(declared.axioms.iter().cloned());
                 kernel_axioms += build.modules.get(&file.name)
                     .map_or(declared.kernel_axioms, |seg| seg.kernel_axioms().max(declared.kernel_axioms));
+            }
+            if file.entry && seen_tests.insert(file.path.clone()) {
+                count.tests += declared.tests;
             }
         }
         if let Some(out) = out
@@ -128,10 +132,11 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     if !failed.is_empty() { return Err(failed.report()) }
     let files = seen.len();
     let count = own.declarations + library.declarations;
+    let tests = own.tests + library.tests;
     let axiom_count = kernel_axioms.max(axioms.len());
     if json {
         println!(
-            r#"{{"checked_decls":{count},"files":{files},"cache_hits":{hits},"cache_misses":{misses},"axioms":{axiom_count},"elapsed_ms":{:.3}}}"#,
+            r#"{{"checked_decls":{count},"files":{files},"cache_hits":{hits},"cache_misses":{misses},"axioms":{axiom_count},"elapsed_ms":{:.3},"checked_tests":{tests}}}"#,
             ms(start)
         );
     } else {
@@ -140,11 +145,17 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             (_, [path]) => path.clone(),
             _ => format!("{} inputs", paths.len()),
         };
+        let lib_tests = if library.tests == 0 { String::new() } else {
+            format!(" and {}", number(library.tests, "test"))
+        };
         let of_library = if library.files == 0 { String::new() } else {
-            format!(", and {} in {} of the library", library.declarations, number(library.files, "file"))
+            format!(", and {}{lib_tests} in {} of the library", library.declarations, number(library.files, "file"))
+        };
+        let own_tests = if own.tests == 0 { String::new() } else {
+            format!(" and {}", number(own.tests, "test"))
         };
         println!(
-            "{label}: checked {} in {}{of_library} ({:.2} ms)",
+            "{label}: checked {}{own_tests} in {}{of_library} ({:.2} ms)",
             number(own.declarations, "declaration"), number(own.files, "file"),
             ms(start)
         );

@@ -139,6 +139,48 @@ fn repeated_failures_keep_ids_and_storage_tight() {
 }
 
 #[test]
+fn check_only_leaves_no_trace_on_pass_and_fail() {
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let mut clean = Arena::new(intern);
+        let ty = commit(&mut db, 0);
+        assert_eq!(ty, commit(&mut clean, 0));
+
+        // Passing theorem: type and body are checked, then everything is rewound.
+        let cp = db.checkpoint();
+        let l = db.intern_level(&L::param(0)).unwrap();
+        let nat = db.make(Nat, &[]).unwrap();
+        let val = db.literal(42).unwrap();
+        let refl = db.make(Refl, &[nat, val]).unwrap();
+        let eq_ty = db.make(Id, &[nat, val, val]).unwrap();
+        let _extra_sort = db.at_level(Sort, l).unwrap();
+        assert_eq!(db.check_only(cp, 1, Decl::Theorem(eq_ty, refl), GAS), Ok(()));
+        assert!(db.view(refl).is_none());
+        assert_eq!(db.at_level(Sort, l), Err(Error::Level));
+        same(&db, &clean, ty);
+
+        // Failing theorem: mismatch reported, everything is rewound.
+        let cp = db.checkpoint();
+        let bad = invalid(&mut db, 9);
+        assert_eq!(db.check_only(cp, 1, bad, GAS), Err(Error::Mismatch));
+        same(&db, &clean, ty);
+
+        // Invalid checkpoint returns InvalidBlock without modifying arena or active mark.
+        let active = db.checkpoint();
+        let x = db.literal(7).unwrap();
+        let foreign = Arena::new(intern).checkpoint();
+        assert_eq!(db.check_only(foreign, 0, Decl::Theorem(ty, x), GAS), Err(Error::InvalidBlock));
+        assert_eq!(db.view(x).unwrap().tag, NatLit);
+        db.rewind(active).unwrap();
+        same(&db, &clean, ty);
+
+        // Subsequent publication gets the exact next slot ID.
+        assert_eq!(commit(&mut db, 1), commit(&mut clean, 1));
+        same(&db, &clean, ty);
+    }
+}
+
+#[test]
 #[ignore = "release microbenchmark, run with --nocapture --test-threads=1"]
 fn rewind_bench() {
     use std::time::{Duration, Instant};

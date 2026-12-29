@@ -30,6 +30,8 @@ pub struct Receipt {
     pub offer: Offer,
     pub declared: Declared,
     pub warnings: Vec<Warning>,
+    /// Whether `test theorem`s in this module were checked (always true when `declared.tests == 0`).
+    pub tests_checked: bool,
 }
 
 /// Compare this with the one in the receipt.
@@ -70,9 +72,10 @@ fn path(dir: &Path, name: &str) -> PathBuf {
 }
 
 impl Receipt {
-    pub fn new(text: Hash, stamp: Hash, offer: Offer, mut declared: Declared, warnings: Vec<Warning>) -> Self {
+    pub fn new(text: Hash, stamp: Hash, offer: Offer, mut declared: Declared, warnings: Vec<Warning>, tests_checked: bool) -> Self {
         declared.kernel_axioms = offer.axioms;
-        Self { text, stamp, offer, declared, warnings }
+        let tests_checked = tests_checked || declared.tests == 0;
+        Self { text, stamp, offer, declared, warnings, tests_checked }
     }
 
     pub fn matches(&self, stamp: Hash) -> bool { self.stamp == stamp }
@@ -85,9 +88,11 @@ impl Receipt {
         let data = &mut data;
         let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
         let assumes = *data.split_off_first()? != 0;
+        let tests_checked = *data.split_off_first()? != 0;
         let warnings = read_warnings(data).ok()?;
         if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
         let count = number(data)?;
+        let tests = number(data)?;
         let kernel_axioms = number(data)?;
         let mut axioms = Vec::new();
         while !data.is_empty() {
@@ -97,16 +102,19 @@ impl Receipt {
         Some(Self {
             text, stamp,
             offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
-            declared: Declared { count, axioms, kernel_axioms },
+            declared: Declared { count, tests, axioms, kernel_axioms },
             warnings,
+            tests_checked,
         })
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> Result<()> {
         let mut bytes = [self.text, self.stamp, self.offer.names, self.offer.proofs].concat();
         bytes.push(self.offer.assumes.into());
+        bytes.push(self.tests_checked.into());
         write_warnings(&mut bytes, &self.warnings);
         bytes.extend((self.declared.count as u64).to_le_bytes());
+        bytes.extend((self.declared.tests as u64).to_le_bytes());
         bytes.extend((self.declared.kernel_axioms as u64).to_le_bytes());
         for axiom in &self.declared.axioms { field(&mut bytes, axiom.as_bytes()) }
         bytes.extend(digest(&bytes));

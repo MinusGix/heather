@@ -228,7 +228,7 @@ pub(super) fn units(files: &[files::Source], chosen: &[Chosen]) -> Vec<files::So
         text += "\n";
         text += &declaration(c);
 
-        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, refused: vec![] });
+        out.push(files::Source { path: name.clone().into(), text, name, imports: imps, library: is_library, entry: false, refused: vec![] });
     }
     out
 }

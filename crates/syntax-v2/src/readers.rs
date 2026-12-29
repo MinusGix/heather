@@ -75,7 +75,7 @@ impl Ast<'_> {
             | BracedPattern(_) | ListPattern(..) | NamedTuple(..) | Opaque(..) => return None,
 
             Modifier(_, word) => match self[word.kind] {
-                "priv" | "interface" | "spec" => return None,
+                "priv" | "interface" | "spec" | "test" => return None,
                 _ => (word.span, format!("`{}` is not supported before a declaration. Leave it out", self[word.kind])),
             },
             Qualifier(name, ref path) if places.mutual.contains(&name.span.start) => {

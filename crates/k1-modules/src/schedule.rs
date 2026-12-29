@@ -199,11 +199,11 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
                         let folder = folders.of(&project.0[name]);
-                        let (segment, checked) = build_one(crew, name, project, done, &folder.segments)?;
+                        let (segment, checked, tests_checked) = build_one(crew, name, project, done, &folder.segments)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
-                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone(), segment.warnings.clone());
+                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone(), segment.warnings.clone(), tests_checked);
                             receipt.write(&folder.receipts, name).map(|()| receipt)
                         }).transpose()?;
                         Ok((segment, checked, receipt))
@@ -212,7 +212,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Fol
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
                     let outcome = outcome.map_err(|e| {
                         let _phase = trace::phase("find every error");
-                        let found = || editor::every_error(name, project, done).ok();
+                        let found = || editor::every_error(name, project, done, project.0[name].entry).ok();
                         let found = if every { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
                         (e, found)
                     });

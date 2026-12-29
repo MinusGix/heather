@@ -16,6 +16,8 @@ pub struct Source {
     pub imports: Vec<String>,
     /// Whether it is part of the library, and not of what is checked.
     pub library: bool,
+    /// Whether this file was requested directly, so its `test theorem`s are checked.
+    pub entry: bool,
     /// Imports that lead nowhere, and lines among them that can't be read. Only
     /// [discover_every] returns a file that has any.
     pub refused: Vec<(Span, String)>,
@@ -247,6 +249,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
     Ok(Frame {
         file: Source {
             library: roots.in_library(&path),
+            entry: false,
             path,
             text,
             name,
@@ -387,7 +390,8 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
         None => entry.parent().ok_or("expected entry file")?.to_owned(),
     };
     let mut found = Search::new(root.as_path().into())?;
-    let first = frame(&found.roots, entry, text)?;
+    let mut first = frame(&found.roots, entry, text)?;
+    first.file.entry = true;
     found.visit(first)?;
     Ok(found.order)
 }
@@ -404,7 +408,9 @@ fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>,
     let roots = &found.roots;
     let frames = super::schedule::map(entries, |entry| {
         let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        frame(roots, canonical(entry)?, text)
+        let mut f = frame(roots, canonical(entry)?, text)?;
+        f.file.entry = true;
+        Ok(f)
     });
     // The first error is the one that reading them in turn would find.
     let mut first = None;
