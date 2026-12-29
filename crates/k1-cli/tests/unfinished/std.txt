@@ -983,6 +983,7 @@ std::world::each_file::EachFile::gives_from
 std::world::each_file::EachFile::round
 std::world::error::Error::known
 std::world::error::Error::says_another
+std::world::error::Error::says_broken_pipe
 std::world::error::Error::says_missing
 std::world::error::Error::says_number
 std::world::files::Files::finds
