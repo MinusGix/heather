@@ -121,6 +121,15 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
                 ));
             }
             kernel_axioms = kernel_axioms.max(linked_axioms);
+            // Check the full graph for axioms before narrowing the output.
+            let linked = if let Some(name) = args.get("--only") {
+                let entry = files.iter().find(|f| f.entry).ok_or("no entry module")?;
+                let id = linked.symbols.iter().position(|s| s.module == entry.name && s.name == name)
+                    .ok_or_else(|| format!("{path}: no declaration named `{name}` in this file"))?;
+                linked.select(id as u32).map_err(|e| format!("{path}: selecting `{name}`: {e}"))?
+            } else {
+                linked
+            };
             let bytes = wire::encode(&linked.decls)
                 .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
             publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;

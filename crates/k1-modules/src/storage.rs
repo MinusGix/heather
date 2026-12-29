@@ -874,21 +874,21 @@ pub struct Linked {
 }
 
 impl Linked {
-    /// Put a placeholder where these constants need nothing, in types, bodies
-    /// or proofs. The numbering stays. A kernel then goes over a fraction of
-    /// a library, and still over every proof that the constants rest on.
-    pub fn keep(&mut self, roots: impl IntoIterator<Item = u32>) -> Result<()> {
+    fn reachable(&self, roots: impl IntoIterator<Item = u32>, equations: bool) -> Result<Vec<bool>> {
         let mut starts = Vec::with_capacity(self.decls.len());
         let mut next = 0;
         for decl in &self.decls {
             starts.push(next);
-            next += nominal::layout(decl).map_or(1, |(_, width)| width as u32);
+            let width = nominal::layout(decl).map_or(1, |(_, width)| width);
+            next = u32::try_from(width).ok().and_then(|w| w.checked_add(next)).ok_or_else(|| invalid("too many slots"))?;
         }
+        if next as usize != self.symbols.len() { return Err(invalid("wrong symbol count")) }
         let mut pending: Vec<_> = roots.into_iter().collect();
         let mut kept = vec![false; self.decls.len()];
         let mut terms: Vec<Expr> = Vec::new();
         let mut seen = HashSet::default();
         while let Some(id) = pending.pop() {
+            if id >= next { return Err(invalid(id)) }
             let i = starts.partition_point(|&start| start <= id).checked_sub(1).ok_or_else(|| invalid(id))?;
             if std::mem::replace(&mut kept[i], true) { continue }
             let decl = &self.decls[i];
@@ -900,7 +900,7 @@ impl Linked {
             // A measured function is followed by two theorems that say what it
             // computes. Code generation looks for them there. In a group the
             // name of its equation finds it.
-            if matches!(decl, Decl::Def { reducible: true, .. }) {
+            if equations && matches!(decl, Decl::Def { reducible: true, .. }) {
                 pending.extend((starts[i] + 1..=starts[i] + 2).filter(|&id| id < next
                     && self.symbols[id as usize].name.starts_with(&self.symbols[starts[i] as usize].name)))
             }
@@ -911,6 +911,45 @@ impl Linked {
                     |_, level| Ok(level.clone())).map_err(invalid)?;
             }
         }
+        Ok(kept)
+    }
+
+    /// Take one declaration and every declaration used in its type and
+    /// proof or body. Keep whole nominal blocks and the original order.
+    /// Unlike `keep` this renumbers slots, so it needs no filler axioms.
+    pub fn select(&self, root: u32) -> Result<Self> {
+        let kept = self.reachable([root], false)?;
+        let mut out = Self::default();
+        let mut slots = Vec::with_capacity(self.symbols.len());
+        for (decl, keep) in self.decls.iter().zip(kept) {
+            let width = nominal::layout(decl).map_or(1, |(_, width)| width);
+            if !keep {
+                slots.resize(slots.len() + width, None);
+                continue
+            }
+            let start = slots.len();
+            for sym in &self.symbols[start..start + width] {
+                slots.push(Some(out.symbols.len() as u32));
+                out.symbols.push(*sym);
+            }
+            let place = |id: u32| slots.get(id as usize).copied().flatten().ok_or(k::Error::Unknown(id));
+            let term = |e: &Expr| remap(e, place);
+            out.decls.push(match decl {
+                Decl::Axiom { univ_params, ty } => Decl::Axiom { univ_params: *univ_params, ty: term(ty)? },
+                Decl::Def { univ_params, ty, body, reducible } => Decl::Def {
+                    univ_params: *univ_params, ty: term(ty)?, body: term(body)?, reducible: *reducible,
+                },
+                block => nominal::map(block, term)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Put a placeholder where these constants need nothing, in types, bodies
+    /// or proofs. The numbering stays. A kernel then goes over a fraction of
+    /// a library, and still over every proof that the constants rest on.
+    pub fn keep(&mut self, roots: impl IntoIterator<Item = u32>) -> Result<()> {
+        let kept = self.reachable(roots, true)?;
         let decls = std::mem::take(&mut self.decls);
         for (decl, kept) in decls.into_iter().zip(kept) {
             if kept { self.decls.push(decl); continue }

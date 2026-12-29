@@ -77,6 +77,19 @@ Replay checks the proof terms with the small reference kernel.
 Neither Python nor the generated text adds a rule to the kernel.
 The connection between the English and the definitions still needs review.
 
+To check just the proof of the query result, including all its dependencies,
+ask for the theorem by its name in the input file.
+
+```sh
+target/release/heather wire examples/javascript/url_context.hthr --only SearchParams::all_tests -o target/query.k1
+target/release/heather replay target/query.k1
+```
+
+The source checker still checks the full import graph and rejects axioms.
+The [selected export](../../crates/k1-cli/README.md#without-a-project)
+includes every type, definition and proof used by this theorem. Replay
+of this file makes no claim about other results in the same modules.
+
 For another check, use [the checker proved in Lean](../../lean/k1/README.md#a-checker-that-runs)
 on the same file. From the repository root with Lean 4.19.0, run
 

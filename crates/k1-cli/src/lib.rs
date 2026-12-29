@@ -149,7 +149,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             watch::run(rest, args.get("--root"))
         }
         "wire" => {
-            let args = Args::parse(rest, &["--allow-axioms"], &["-o", "--root"]).map_err(usage)?;
+            let args = Args::parse(rest, &["--allow-axioms"], &["-o", "--root", "--only", "--cache"]).map_err(usage)?;
             args.one()?;
             check::run(&args, Some(args.get("-o").ok_or("missing -o")?))
         }

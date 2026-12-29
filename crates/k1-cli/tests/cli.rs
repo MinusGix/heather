@@ -97,6 +97,58 @@ fn wire_round_trip_and_fuel() {
 }
 
 #[test]
+fn wire_only_keeps_the_body_of_a_proof_dependency() {
+    let out = Temp::new("add-zero.k1");
+    run(&["wire", DATA, "--only", "addZero", "-o", &out.0], true);
+    let bytes = fs::read(&out.0).unwrap();
+    let mut decls = wire::decode(&bytes).unwrap();
+    // add, cong (used only in addZero's proof), addZero. The earlier
+    // theorem sum also uses add but is not needed to prove addZero.
+    assert_eq!(decls.len(), 3);
+    assert!(decls.iter().all(|d| matches!(d, Decl::Def { .. })));
+    for args in [vec!["replay", &out.0], vec!["replay", "--arena", &out.0]] {
+        assert!(run(&args, true).contains("3 entries"));
+    }
+    assert!(run(&["wire", DATA, "--only", "unknown", "-o", &out.0], false).contains("no declaration"));
+    assert_eq!(fs::read(&out.0).unwrap(), bytes);
+    let Decl::Def { body, .. } = &mut decls[1] else { unreachable!() };
+    *body = Node::NatLit(0).expr();
+    fs::write(&out.0, wire::encode(&decls).unwrap()).unwrap();
+    assert!(run(&["replay", &out.0], false).contains("Mismatch"));
+    assert!(run(&["replay", "--arena", &out.0], false).contains("Mismatch"));
+}
+
+#[test]
+fn wire_only_keeps_a_whole_block_and_renumbers_its_users() {
+    let out = Temp::new("flip.k1");
+    run(&["wire", DATA, "-o", &out.0, "--only", "involution"], true);
+    let decls = wire::decode(&fs::read(&out.0).unwrap()).unwrap();
+    assert!(matches!(&decls[..], [Decl::IndBlock(_), Decl::Def { .. }, Decl::Def { .. }]));
+    for args in [vec!["replay", &out.0], vec!["replay", "--arena", &out.0]] {
+        assert!(run(&args, true).contains("6 entries"));
+    }
+}
+
+#[test]
+fn wire_only_checks_the_whole_input_for_axioms() {
+    let src = Temp::new("stream.hthr");
+    let out = Temp::new("stream.k1");
+    fs::write(&src.0, "axiom unrelated(): Nat;
+        inductive Bit { Off, On }
+        coinductive Bits { head: Bit, tail: Bits }
+        axiom input(): Bits;").unwrap();
+    assert!(run(&["wire", &src.0, "--only", "Bits", "-o", &out.0], false).contains("forbidden axioms"));
+    assert!(!std::path::Path::new(&out.0).exists());
+    run(&["wire", &src.0, "--only", "Bits", "-o", &out.0, "--allow-axioms"], true);
+    let decls = wire::decode(&fs::read(&out.0).unwrap()).unwrap();
+    assert!(matches!(&decls[..], [Decl::IndBlock(_), Decl::CoInd(_)]));
+    run(&["replay", &out.0], true);
+    run(&["replay", "--arena", &out.0], true);
+    run(&["wire", &src.0, "--only", "input", "-o", &out.0, "--allow-axioms"], true);
+    assert!(run(&["replay", &out.0], false).contains("replay found 1 axiom"));
+}
+
+#[test]
 fn replay_rechecks_tampered_proof() {
     let out = Temp::new("proof.k1");
     run(&["check", DATA, "--wire-out", &out.0], true);
@@ -212,6 +264,30 @@ impl Drop for Project {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn wire_only_is_the_same_as_checking_just_the_required_declarations() {
+    let p = Project::new("wire-only");
+    let root = p.0.to_str().unwrap();
+    let cache = p.0.join("cache");
+    let cache = cache.to_str().unwrap();
+    let base = "fn answer -> Nat { 42 }
+        theorem correct: answer == 42 { Refl() }";
+    let claim = "namespace Client { theorem result: answer == 42 { correct } }";
+    p.put("base.hthr", &format!("fn unrelated -> Nat {{ 9 }} {base}"));
+    let file = p.put("entry.hthr", &format!("import self::base; fn unused -> Nat {{ answer }} {claim}"));
+    let minimal = p.put("minimal.hthr", &format!("{base} {claim}"));
+    let out = Temp::new("closure.k1");
+    run(&["wire", &minimal, "-o", &out.0], true);
+    let want = fs::read(&out.0).unwrap();
+    for _ in 0..2 {
+        fs::remove_file(&out.0).unwrap();
+        run(&["wire", "--root", root, "--cache", cache, &file, "--only", "Client::result", "-o", &out.0], true);
+        assert_eq!(fs::read(&out.0).unwrap(), want);
+    }
+    assert!(run(&["wire", "--root", root, &file, "--only", "correct", "-o", &out.0], false)
+        .contains("no declaration"));
 }
 
 #[test]

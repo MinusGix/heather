@@ -240,9 +240,13 @@ cascades, and optional dot-call rewrites (`--to-method`). Defaults to safe
     Page {
         name: "wire",
         summary: "Write a file and its imports as kernel declarations",
-        text: "heather wire <file.hthr> -o <out.k1> [--root <dir>] [--allow-axioms]
+        text: "heather wire <file.hthr> -o <out.k1> [--root <dir>] [--cache <dir>] [--only <name>] [--allow-axioms]
 
-Refuses files that declare or emit axioms unless --allow-axioms is passed.",
+  --only <name>   Write just this declaration of the file and all the types,
+                  definitions and proofs it depends on. Include its namespace.
+
+The entire file and its imports are checked. Axioms anywhere in them are
+refused unless --allow-axioms is passed.",
     },
     Page {
         name: "replay",

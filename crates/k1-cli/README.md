@@ -78,9 +78,21 @@ longest chain of imports, which no number of cores can shorten.
 and `--watch NAME` adds what was done for one declaration of the input
 (see [perf/README.md](../../perf/README.md)). `heather run` takes the first two
 as well, before the name of the function.
-A wire output requires one entry and includes its imports. Axioms anywhere in
-the import graph are refused by default (preventing publication); pass
-`--allow-axioms` to allow them while still listing them. Without `--cache`,
+A wire output requires one entry file. By default it includes all imports.
+To replay a single result, give its name in that file, including any namespace.
+
+```sh
+heather wire crates/k1-cli/tests/data.hthr --only addZero -o add-zero.k1
+heather replay add-zero.k1
+```
+
+The source check still covers the file and all its imports. The wire file
+contains `addZero`, the definition of `add` and the proof of `cong` used in
+the proof body. Selection follows every reference in types and bodies,
+preserves whole inductive and coinductive blocks, and renumbers the remaining
+declarations in their original order. Replay covers that selection. The default
+axiom check still refuses publication for axioms anywhere in the input graph.
+Pass `--allow-axioms` to allow them while still listing them. Without `--cache`,
 the modules of a file in no project are kept in a temporary directory.
 
 Errors print as `path:line:column: error: message` with the source line. `heather
