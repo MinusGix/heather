@@ -50,6 +50,8 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 [The extensibility invariant](../docs/library/javascript-private.md#when-does-a-proxy-have-to-tell-the-truth) compares the trap with the saved target queried after the call, including the entire final state. The source map lists the ordinary and proxy implementations independently. Both Rust kernels and Lean accepted all 5,638 entries in the combined review. The engines passed 462 available runs. Two QuickJS runs required a separate realm unavailable in its shell.
 
+[The proposed instance checks](../docs/library/javascript-private.md#what-would-change-under-the-stage-3-proposal) are a separate translation of three edited algorithms and their unchanged caller. A successful proposed run on an ordinary object preserves the entire result of the released initialization. The post-initializer agreement law gives an exact test for a private field.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
@@ -57,6 +59,6 @@ The caller supplies decimal formatting for numeric keys, function bodies, the pr
 Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Generate Heather witnesses for branch refinements and compare class field initialization and private assignment with engines.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 58 operation signatures and step trees, 25 grammar targets and 246 call sites. The independent JSON translation of all 25 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 83 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 68 operation signatures and step trees, 25 grammar targets and 262 call sites. The independent JSON translation of all 25 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 93 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
 Both Rust kernels and the checker in Lean accepted all 4,503 globals in the super and deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

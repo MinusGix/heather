@@ -12,8 +12,8 @@ from source import PARAMETER
 ERROR = r"a \*(TypeError|ReferenceError|RangeError)\* exception\."
 
 
-def refusal(reader, condition):
-    error, = reader.match(re.escape(f"If {condition}, throw ") + ERROR)
+def refusal(reader, condition, depth=0):
+    error, = reader.match(re.escape(f"If {condition}, throw ") + ERROR, depth)
     return error
 
 
@@ -34,7 +34,18 @@ def find(reader, obj):
 }"""
 
 
-def add(reader, obj, field):
+def browser_gate(reader, obj, depth=0):
+    reader.expect("If the host is a web browser, then", depth)
+    reader.expect(f"Perform ? HostEnsureCanAddPrivateElement({obj}).", depth + 1)
+
+
+def released_gate(reader, obj, field):
+    browser_gate(reader, obj)
+    return ("PrivateHost", "host: PrivateHost,\n    ops: PropertyOps<PrivateHeap<X>>",
+            "<- host.ensure(ops, obj);")
+
+
+def add(reader, obj, field, *, gate=released_gate):
     if field:
         op, key, params = "field_add", reader.names["_P_"], "value: Value"
         append = ("PrivateElement { [[Key]]: " + key + ", [[Kind]]: ~field~, [[Value]]: "
@@ -45,20 +56,19 @@ def add(reader, obj, field):
         reader.expect(f"Assert: {method}.[[Kind]] is either ~method~ or ~accessor~.")
         op, key, params = "member_add", method + ".[[Key]]", "member: PrivateMember"
         append, item = method, "Behavior(member)"
-    reader.expect("If the host is a web browser, then")
-    reader.expect(f"Perform ? HostEnsureCanAddPrivateElement({obj}).", 1)
+    owner, context, checks = gate(reader, obj, field)
     entry = reader.bind(f"PrivateElementFind({obj}, {key})")
     error = refusal(reader, f"{entry} is not ~empty~")
     reader.expect(f"Append {append} to {obj}.[[PrivateElements]].")
     reader.expect("Return ~unused~.")
-    return f"""fn PrivateHost::{op}<X>(
-    host: PrivateHost,
-    ops: PropertyOps<PrivateHeap<X>>,
-    obj: ℕ,
-    key: PrivateName,
-    {params},
-) → Eval<PrivateHeap<X>, Unit> {{
-    <- host.ensure(ops, obj);
+    args = (context, "obj: ℕ", "key: PrivateName", params)
+    header = f"fn {owner}::{op}<X>("
+    suffix = ") → Eval<PrivateHeap<X>, Unit> {"
+    compact = ", ".join(args)
+    if "\n" in compact or len(header + compact + suffix) > 120:
+        compact = "\n    " + ",\n    ".join(args) + ",\n"
+    return f"""{header}{compact}{suffix}
+    {checks}
     let entries <- PrivateHeap::read(obj);
     match PrivateElement::find(entries, key) {{
         Some(_) => ops.error({error}),

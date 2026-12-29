@@ -1,0 +1,351 @@
+// Compare the Stage 3 instance rules with the released algorithms at
+// identical inputs. Field initializers can change the object before
+// admission. A proxy's extensibility query can run more user code.
+import self::nonextensible;
+import self::instance_laws;
+import self::proxy_laws;
+
+// A successful computation has made every step of the original
+// computation, including its effects. No assumption on throws.
+theorem Eval::bind_success<S, A, B>(
+    f, g: Eval<S, A>, next, old: A → Eval<S, B>,
+    first: ∀ s: S, ∀ t: S, ∀ x: A, f.run(s) = (Ok(x), t) → g.run(s) = (Ok(x), t),
+    second: ∀ x: A, ∀ s: S, ∀ t: S, ∀ y: B, next(x).run(s) = (Ok(y), t) → old(x).run(s) = (Ok(y), t),
+    s, t: S, y: B,
+    ok: f.bind(next).run(s) = (Ok(y), t),
+): g.bind(old).run(s) = (Ok(y), t) {
+    rw(Eval::bind) in ok;
+    match h: f.run(s) {
+        (Ok(x), mid) => { rw(Eval::bind, first(s, mid, x, h)); second(x, mid, t, y, ok) },
+        (Err(_), _) => by ground,
+    }
+}
+
+theorem Eval::for_each_success<S, A>(
+    xs: List<A>, f, g: A → Eval<S, Unit>,
+    step: ∀ a: A, ∀ s: S, ∀ t: S, ∀ x: Unit, f(a).run(s) = (Ok(x), t) → g(a).run(s) = (Ok(x), t),
+): ∀ s: S, ∀ t: S, ∀ x: Unit,
+    Eval::for_each(xs, f).run(s) = (Ok(x), t) → Eval::for_each(xs, g).run(s) = (Ok(x), t)
+{
+    match xs {
+        [] => λ _ _ _ ok => ok,
+        [a, ..rest] with (ih) => λ s t x ok =>
+            Eval::bind_success(f(a), g(a), λ _ => Eval::for_each(rest, f), λ _ => Eval::for_each(rest, g),
+                step(a), λ _ => ih, s, t, x, ok),
+    }
+}
+
+theorem Eval::for_each_congr<S, A>(xs: List<A>, f, g: A → Eval<S, Unit>, eq: ∀ a: A, f(a) = g(a)):
+    ∀ s: S, Eval::for_each(xs, f).run(s) = Eval::for_each(xs, g).run(s)
+{
+    match xs {
+        [] => λ _ => Refl(),
+        [a, ..rest] with (ih) => λ s => {
+            rw(Eval::for_each, eq(a));
+            Eval::then_eq(g(a), λ _ => Eval::for_each(rest, f), λ _ => Eval::for_each(rest, g),
+                s, λ _ t => ih(t))
+        },
+    }
+}
+
+namespace Proposed {
+    fn ordinary<X>(base: ClassRuntime<X>) → Proposed<X> { Proposed::mk(base, Extensibility::ordinary) }
+
+    theorem veto<X>(
+        rt: Proposed<X>, obj: ℕ, s: PrivateHeap<X>,
+        denied: rt.base.host.denies(obj) = true,
+    ): rt.admit(obj, TypeError).run(s) = rt.base.vm.ops.error(TypeError).run(s) {
+        rw(admit, PrivateHost::decision, denied);
+        Refl()
+    }
+
+    theorem query<X>(
+        rt: Proposed<X>, obj: ℕ, s: PrivateHeap<X>,
+        allowed: rt.base.host.denies(obj) = false,
+    ): rt.admit(obj, TypeError).run(s) =
+        rt.methods.is_extensible(obj).bind(λ open =>
+            if open { Eval::pure(()) } else { rt.base.vm.ops.error(TypeError) }).run(s)
+    {
+        rw(admit, PrivateHost::decision, allowed);
+        Refl()
+    }
+
+    theorem field_denied<X>(
+        rt: Proposed<X>, obj: ℕ, key: PrivateName, v, ex: Value, s, t: PrivateHeap<X>,
+        rejected: rt.admit(obj, TypeError).run(s) = (Err(ex), t),
+    ): rt.field_add(obj, key, v).run(s) = (Err(ex), t) {
+        rw(field_add, Eval::bind, rejected);
+        Refl()
+    }
+
+    theorem field_allowed<X>(
+        rt: Proposed<X>, obj: ℕ, key: PrivateName, v: Value, s, t: PrivateHeap<X>,
+        allowed: rt.base.host.denies(obj) = false,
+        admitted: rt.admit(obj, TypeError).run(s) = (Ok(()), t),
+    ): rt.field_add(obj, key, v).run(s) = rt.base.host.field_add(rt.base.vm.ops, obj, key, v).run(t) {
+        rw(field_add, Eval::bind, admitted, PrivateHost::field_add, PrivateHost::decision, allowed);
+        Refl()
+    }
+
+    theorem ordinary_gate<X>(
+        base: ClassRuntime<X>, obj: ℕ, s: PrivateHeap<X>,
+    ): ordinary(base).admit(obj, TypeError).run(s) =
+        if ! base.host.denies(obj) && s.extensible(obj) { (Ok(()), s) } else { base.vm.ops.error(TypeError).run(s) }
+    {
+        match h: base.host.denies(obj) {
+            true => ordinary(base).veto(obj, s, h),
+            false => {
+                have eq: ordinary(base).admit(obj, TypeError).run(s) =
+                    (if s.extensible(obj) { Eval::pure(()) } else { base.vm.ops.error(TypeError) }).run(s) :=
+                    ordinary(base).query(obj, s, h);
+                rw(eq);
+                match s.extensible(obj) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem field_at<X>(
+        base: ClassRuntime<X>, obj: ℕ, key: PrivateName, v: Value, s: PrivateHeap<X>,
+    ): ordinary(base).field_add(obj, key, v).run(s) = if s.extensible(obj) {
+        base.host.field_add(base.vm.ops, obj, key, v).run(s)
+    } else {
+        base.vm.ops.error(TypeError).run(s)
+    } {
+        let rt := ordinary(base);
+        match denied: base.host.denies(obj) {
+            true => {
+                have stop: rt.field_add(obj, key, v).run(s) = base.vm.ops.error(TypeError).run(s) :=
+                    rt.field_denied(obj, key, v, _, s, _, rt.veto(obj, s, denied));
+                have old: base.host.field_add(base.vm.ops, obj, key, v).run(s) = base.vm.ops.error(TypeError).run(s) :=
+                    base.host.blocked(base.vm.ops, obj, PrivateElement::mk(key, PrivateField(v)), s, denied);
+                rw(stop, old);
+                match s.extensible(obj) {
+                    _ => Refl(),
+                }
+            },
+            false => {
+                have open := ordinary_gate(base, obj, s);
+                rw(denied) in open;
+                match h: s.extensible(obj) {
+                    true => {
+                        rt.field_allowed(obj, key, v, s, s, denied, open)
+                    },
+                    false => {
+                        rt.field_denied(obj, key, v, _, s, _, open)
+                    },
+                }
+            },
+        }
+    }
+
+    // Extensibility alone is not the criterion. A host veto or an
+    // existing entry gives the very same TypeError and allocator input.
+    theorem field_agrees_iff<X>(
+        base: ClassRuntime<X>, obj: ℕ, key: PrivateName, v: Value, s: PrivateHeap<X>,
+    ): (ordinary(base).field_add(obj, key, v).run(s) =
+        base.host.field_add(base.vm.ops, obj, key, v).run(s))
+        ↔ (s.extensible(obj) || base.host.denies(obj) || PrivateHeap::lookup(s, obj, key).is_some()) = true
+    {
+        let e := PrivateElement::mk(key, PrivateField(v));
+        rw(field_at);
+        match s.extensible(obj) {
+            true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            false => match denied: base.host.denies(obj) {
+                true => ⟨λ _ => Refl(), λ _ => base.host.blocked(base.vm.ops, obj, e, s, denied).symm⟩,
+                false => match entry: PrivateHeap::lookup(s, obj, key) {
+                    Some(old) => ⟨λ _ => Refl(), λ _ => base.host.duplicate(base.vm.ops, obj, e, old, s, entry).symm⟩,
+                    None => {
+                        have added: base.host.field_add(base.vm.ops, obj, key, v).run(s) = (Ok(()), PrivateHeap::add(s, obj, e)) :=
+                            base.host.fresh(base.vm.ops, obj, e, s, denied, entry);
+                        rw(added);
+                        by ground(PropertyOps::error)
+                    },
+                },
+            },
+        }
+    }
+
+    fn init<X>(base: ClassRuntime<X>, obj: ℕ, initializer: Option<ℕ>) → Eval<PrivateHeap<X>, Value> {
+        match initializer {
+            Some(id) => base.vm.call(Object(id), Object(obj), None),
+            None => Eval::pure(Undefined),
+        }
+    }
+
+    theorem public_unchanged<X>(rt: Proposed<X>, obj: ℕ, key: PropertyKey, initializer: Option<ℕ>):
+        rt.define_field(obj, ClassField::mk(PublicKey(key), initializer)) =
+        rt.base.define_field(obj, ClassField::mk(PublicKey(key), initializer))
+    {
+        Refl()
+    }
+
+    theorem private_action<X>(rt: Proposed<X>, obj: ℕ, key: PrivateName, initializer: Option<ℕ>):
+        rt.define_field(obj, ClassField::mk(PrivateKey(key), initializer)) =
+        init(rt.base, obj, initializer).bind(rt.field_add(obj, key))
+    {
+        Refl()
+    }
+
+    theorem original_action<X>(base: ClassRuntime<X>, obj: ℕ, key: PrivateName, initializer: Option<ℕ>):
+        base.define_field(obj, ClassField::mk(PrivateKey(key), initializer)) =
+        init(base, obj, initializer).bind(base.host.field_add(base.vm.ops, obj, key))
+    {
+        Refl()
+    }
+
+    theorem throwing_unchanged<X>(
+        rt: Proposed<X>, obj: ℕ, key: PrivateName, initializer: Option<ℕ>, s, t: PrivateHeap<X>, ex: Value,
+        failed: init(rt.base, obj, initializer).run(s) = (Err(ex), t),
+    ): rt.define_field(obj, ClassField::mk(PrivateKey(key), initializer)).run(s) =
+        rt.base.define_field(obj, ClassField::mk(PrivateKey(key), initializer)).run(s)
+    {
+        rw(private_action, original_action);
+        Eval::bind_err(failed, rt.field_add(obj, key)).trans(
+            Eval::bind_err(failed, rt.base.host.field_add(rt.base.vm.ops, obj, key)).symm,
+        )
+    }
+
+    // The check is in the post-initializer heap, including any freeze
+    // or reentrant stamp. An absent initializer yields undefined.
+    theorem after_initializer_iff<X>(
+        base: ClassRuntime<X>, obj: ℕ, key: PrivateName, initializer: Option<ℕ>, s, t: PrivateHeap<X>, v: Value,
+        done: init(base, obj, initializer).run(s) = (Ok(v), t),
+    ): (ordinary(base).define_field(obj, ClassField::mk(PrivateKey(key), initializer)).run(s) =
+        base.define_field(obj, ClassField::mk(PrivateKey(key), initializer)).run(s))
+        ↔ (t.extensible(obj) || base.host.denies(obj) || PrivateHeap::lookup(t, obj, key).is_some()) = true
+    {
+        have left := Eval::bind_ok(done, ordinary(base).field_add(obj, key));
+        have right := Eval::bind_ok(done, base.host.field_add(base.vm.ops, obj, key));
+        rw(private_action, original_action, ordinary, left, right);
+        field_agrees_iff(base, obj, key, v, t)
+    }
+
+    theorem no_methods<X>(rt: Proposed<X>, obj: ℕ, fields: List<ClassField>, s: PrivateHeap<X>):
+        rt.initialize(obj, ClassElements::mk([], fields)).run(s) =
+        Eval::for_each(fields, rt.define_field(obj)).run(s)
+    {
+        Refl()
+    }
+
+    theorem methods_denied<X>(
+        rt: Proposed<X>, obj: ℕ, m: PrivateDeclaration, ms: List<PrivateDeclaration>, fields: List<ClassField>,
+        s, t: PrivateHeap<X>, ex: Value,
+        rejected: rt.admit(obj, TypeError).run(s) = (Err(ex), t),
+    ): rt.initialize(obj, ClassElements::mk([m, ..ms], fields)).run(s) = (Err(ex), t) {
+        rw(initialize, Eval::bind, rejected);
+        Refl()
+    }
+
+    theorem method_unchanged<X>(
+        rt: Proposed<X>, obj: ℕ, m: PrivateDeclaration,
+        allowed: rt.base.host.denies(obj) = false,
+    ): rt.member_add(obj, m.key, m.member) = rt.base.declare(obj, m) {
+        rw(ClassRuntime::declare, PrivateHost::member_add, PrivateHost::decision, allowed);
+        Refl()
+    }
+
+    theorem batch<X>(
+        rt: Proposed<X>, obj: ℕ, ms: List<PrivateDeclaration>,
+        allowed: rt.base.host.denies(obj) = false,
+    ): ∀ s: PrivateHeap<X>,
+        Eval::for_each(ms, λ m => rt.member_add(obj, m.key, m.member)).run(s) =
+        Eval::for_each(ms, rt.base.declare(obj)).run(s)
+    {
+        Eval::for_each_congr(ms, λ m => rt.member_add(obj, m.key, m.member),
+            rt.base.declare(obj), λ m => rt.method_unchanged(obj, m, allowed))
+    }
+
+    fn members<X>(rt: Proposed<X>, obj: ℕ, ms: List<PrivateDeclaration>) → Eval<PrivateHeap<X>, Unit> {
+        Eval::for_each(ms, λ m => rt.member_add(obj, m.key, m.member))
+    }
+
+    theorem begin_batch<X>(
+        rt: Proposed<X>, obj: ℕ, m: PrivateDeclaration, ms: List<PrivateDeclaration>, fields: List<ClassField>,
+        s, t: PrivateHeap<X>,
+        admitted: rt.admit(obj, TypeError).run(s) = (Ok(()), t),
+    ): rt.initialize(obj, ClassElements::mk([m, ..ms], fields)).run(s) =
+        rt.members(obj, [m, ..ms]).bind(λ _ => Eval::for_each(fields, rt.define_field(obj))).run(t)
+    {
+        rw(initialize, Eval::bind, admitted);
+        Refl()
+    }
+
+    theorem field_success<X>(
+        base: ClassRuntime<X>, obj: ℕ, key: PrivateName, v: Value, s, t: PrivateHeap<X>, x: Unit,
+        ok: ordinary(base).field_add(obj, key, v).run(s) = (Ok(x), t),
+    ): base.host.field_add(base.vm.ops, obj, key, v).run(s) = (Ok(x), t) {
+        rw(field_at) in ok;
+        match s.extensible(obj) {
+            true => ok,
+            false => by ground(PropertyOps::error),
+        }
+    }
+
+    theorem define_success<X>(
+        base: ClassRuntime<X>, obj: ℕ, field: ClassField, s, t: PrivateHeap<X>, x: Unit,
+        ok: ordinary(base).define_field(obj, field).run(s) = (Ok(x), t),
+    ): base.define_field(obj, field).run(s) = (Ok(x), t) {
+        match field {
+            ClassField::mk(name, initializer) => match name {
+                PublicKey(key) => { rw(public_unchanged) in ok; ok },
+                PrivateKey(key) => {
+                    rw(private_action, ordinary) in ok;
+                    rw(original_action);
+                    let start := init(base, obj, initializer);
+                    Eval::bind_success(start, start, ordinary(base).field_add(obj, key),
+                        base.host.field_add(base.vm.ops, obj, key),
+                        λ _ _ _ h => h, field_success(base, obj, key), s, t, x, ok)
+                },
+            },
+        }
+    }
+
+    theorem after_batch<X>(
+        base: ClassRuntime<X>, obj: ℕ, ms: List<PrivateDeclaration>, fields: List<ClassField>, s, t: PrivateHeap<X>,
+        x: Unit,
+        allowed: base.host.denies(obj) = false,
+        ok: ordinary(base).members(obj, ms).bind(λ _ => Eval::for_each(fields,
+            ordinary(base).define_field(obj))).run(s) = (Ok(x), t),
+    ): base.initialize(obj, ClassElements::mk(ms, fields)).run(s) = (Ok(x), t) {
+        Eval::bind_success(ordinary(base).members(obj, ms), Eval::for_each(ms, base.declare(obj)),
+            λ _ => Eval::for_each(fields, ordinary(base).define_field(obj)),
+            λ _ => Eval::for_each(fields, base.define_field(obj)),
+            λ u _ _ h => ordinary(base).batch(obj, ms, allowed, u).symm.trans(h),
+            λ _ => Eval::for_each_success(fields, ordinary(base).define_field(obj),
+                base.define_field(obj), define_success(base, obj)),
+            s, t, x, ok)
+    }
+
+    // The stronger check can cut initialization short. Whenever the
+    // proposed algorithm finishes on an ordinary object, the released
+    // algorithm reaches precisely the same heap, including user effects.
+    theorem initialize_success<X>(
+        base: ClassRuntime<X>, obj: ℕ, ms: List<PrivateDeclaration>, fields: List<ClassField>, s, t: PrivateHeap<X>,
+        x: Unit,
+        ok: ordinary(base).initialize(obj, ClassElements::mk(ms, fields)).run(s) = (Ok(x), t),
+    ): base.initialize(obj, ClassElements::mk(ms, fields)).run(s) = (Ok(x), t) {
+        let rt := ordinary(base);
+        match ms {
+            [] => {
+                rw(no_methods) in ok;
+                Eval::for_each_success(fields, rt.define_field(obj), base.define_field(obj),
+                    define_success(base, obj), s, t, x, ok)
+            },
+            [m, ..rest] => {
+                have gate := ordinary_gate(base, obj, s);
+                match h: base.host.denies(obj) {
+                    true => { rw(methods_denied(rt, obj, m, rest, fields, s, _, _, gate)) in ok; by ground },
+                    false => match s.extensible(obj) {
+                        false => { rw(methods_denied(rt, obj, m, rest, fields, s, _, _, gate)) in ok; by ground },
+                        true => {
+                            rw(begin_batch(rt, obj, m, rest, fields, s, s, gate)) in ok;
+                            after_batch(base, obj, [m, ..rest], fields, s, t, x, h, ok)
+                        },
+                    },
+                }
+            },
+        }
+    }
+}

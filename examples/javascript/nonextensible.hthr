@@ -1,0 +1,66 @@
+// Instance changes from tc39/proposal-nonextensible-applies-to-private@a10e22e8b80dd3d3fe9e78ef228a44dd51400444.
+// Applied to tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd. See LICENSE-PRIVATE-PROPOSAL and LICENSE-ECMA.
+// Regenerate with scripts/ecma-import/nonextensible.py --write.
+import self::instances;
+import self::extensibility;
+
+struct Proposed<X> {
+    base: ClassRuntime<X>,
+    methods: Extensibility<PrivateHeap<X>>,
+}
+
+// The same sequence is inserted before each field addition and once
+// before each nonempty list of private methods and accessors.
+fn Proposed::admit<X>(rt: Proposed<X>, obj: ℕ, error: Allocation) → Eval<PrivateHeap<X>, Unit> {
+    <- rt.base.host.ensure(rt.base.vm.ops, obj);
+    let open <- rt.methods.is_extensible(obj);
+    if open { Eval::pure(()) } else { rt.base.vm.ops.error(error) }
+}
+
+// Stage 3 #sec-privatefieldadd
+fn Proposed::field_add<X>(rt: Proposed<X>, obj: ℕ, key: PrivateName, value: Value) → Eval<PrivateHeap<X>, Unit> {
+    let ops := rt.base.vm.ops;
+    <- rt.admit(obj, TypeError);
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        Some(_) => ops.error(TypeError),
+        None => PrivateHeap::write(obj, entries ++ [PrivateElement::mk(key, PrivateField(value))]),
+    }
+}
+
+// Stage 3 #sec-privatemethodoraccessoradd
+fn Proposed::member_add<X>(
+    rt: Proposed<X>,
+    obj: ℕ,
+    key: PrivateName,
+    member: PrivateMember,
+) → Eval<PrivateHeap<X>, Unit> {
+    let ops := rt.base.vm.ops;
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        Some(_) => ops.error(TypeError),
+        None => PrivateHeap::write(obj, entries ++ [PrivateElement::mk(key, Behavior(member))]),
+    }
+}
+
+// ECMA-262, with the proposed dependency #sec-definefield
+fn Proposed::define_field<X>(rt: Proposed<X>, obj: ℕ, field: ClassField) → Eval<PrivateHeap<X>, Unit> {
+    let value <- match field.initializer {
+        Some(id) => rt.base.vm.call(Object(id), Object(obj), None),
+        None => Eval::pure(Undefined),
+    };
+    match field.name {
+        PrivateKey(key) => rt.field_add(obj, key, value),
+        PublicKey(key) => rt.base.objects.create_or_throw(rt.base.vm.ops, obj, key, value),
+    }
+}
+
+// Stage 3 #sec-initializeinstanceelements
+fn Proposed::initialize<X>(rt: Proposed<X>, obj: ℕ, ctor: ClassElements) → Eval<PrivateHeap<X>, Unit> {
+    <- match ctor.methods {
+        [] => Eval::pure(()),
+        [_, .._] => rt.admit(obj, TypeError),
+    };
+    <- Eval::for_each(ctor.methods, λ m => rt.member_add(obj, m.key, m.member));
+    Eval::for_each(ctor.fields, rt.define_field(obj))
+}

@@ -381,3 +381,64 @@ exception. The runner verifies that the other realm has distinct
 intrinsics. QuickJS passed 114 runs. Its shell had no realm factory,
 so the runner lists the other two runs as unsupported and exits nonzero.
 The Heather model leaves realm-specific allocation to the caller.
+
+## What would change under the Stage 3 proposal?
+
+A field can close its own receiver before the engine installs the field.
+Run this as a script or in a fresh console.
+
+```js
+class Close {
+  #x = Object.preventExtensions(this)
+  static has(o) { return #x in o }
+}
+Close.has(new Close())
+```
+
+The 2026 algorithm returns `true`. The [proposed instance
+rules](../../examples/javascript/nonextensible.hthr) throw a `TypeError`
+in `new Close()`. Both perform the initializer. Only the proposed rule
+queries extensibility between that call and the lookup of the name.
+
+The [importer](../../scripts/ecma-import/nonextensible.py) reads the
+[original ecmarkup edits](../../examples/javascript/nonextensible.emu).
+It projects each edited algorithm twice. Keeping the deletions must
+recover the pinned ECMA-262 body, allowing the formal parameters to be
+renamed by position. Keeping the insertions supplies the new body. The
+same readers check the calls, propagation markers and step order in both
+versions. We translate the unchanged `DefineField` again to bind its
+call to the new `PrivateFieldAdd`. Two additional edits assert and explain
+freshness during static initialization. The importer checks their text
+and reports that `ClassDefinitionEvaluation` is outside the model.
+
+```sh
+scripts/ecma-import/nonextensible.py --edits
+target/release/heather check examples/javascript/proposal_laws.hthr
+```
+
+The report pairs each generated definition with the lines changed in
+`nonextensible.emu`. A minus sign uses the old step path, a plus sign
+the proposed one. [Corrections](javascript-design.md#correcting-a-rule-without-forking-the-model)
+in `PROPOSAL_CORRECTIONS` match **after** projection. For instance, the
+field check is step `(2,)` and the method check is `(2, 2)`. The checked-in
+list is empty. Regenerate with `--write`.
+
+[Three results](../../examples/javascript/proposal_laws.hthr) help
+separate the impact of the proposal from existing errors.
+
+* `after_initializer_iff` gives the exact condition for disagreement on
+  a private field after a successful initializer on an ordinary object.
+  The receiver must be non-extensible, the host must permit the addition
+  and the name must still be absent. Otherwise the outcomes agree down
+  to the heap and exception allocation. A throwing initializer agrees
+  unconditionally.
+* `begin_batch` and `batch` let one successful host and extensibility
+  check cover a nonempty list of private methods and accessors. The list
+  starts in the state left by the query. An empty list skips that check.
+  Public fields use the same `CreateDataPropertyOrThrow` as before.
+* `initialize_success` proves that every successful proposed
+  initialization on an **ordinary** receiver succeeds under the
+  released rules with exactly the same final heap. It covers arbitrary
+  method and field lists and effectful initializers. The two runs use
+  the same supplied callbacks. A proxy can run user code during an extra
+  check, so this last claim needs the ordinary receiver restriction.

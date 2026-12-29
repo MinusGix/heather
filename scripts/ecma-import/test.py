@@ -11,6 +11,7 @@ import contracts
 import delete_probes
 import draft
 import key_probes
+import nonextensible
 import private_probes
 import probe_results
 import scope_probes
@@ -1235,6 +1236,53 @@ class PrivateTests(unittest.TestCase):
             self.assertEqual(classify(private_probes.PRIVATE, right + wrong, Path(tmp)), set(wrong))
 
 
+class ProposalTests(unittest.TestCase):
+    def test_instance_projection_and_edits(self):
+        edits = []
+        text = nonextensible.pinned()
+        output = nonextensible.generate(text, edits=edits)
+        verify({nonextensible.OUTPUT: output})
+        self.assertEqual(len([line for line in edits if line.startswith("+ ")]), 5)
+        self.assertEqual(len([line for line in edits if line.startswith("- ")]), 2)
+        self.assertTrue(any(line.startswith("+ 77  step 2.2  ") for line in edits))
+        self.assertTrue(any(line.startswith("- 48  step 2.1  ") for line in edits))
+        self.assertIn("PrivateFieldAdd → nonextensible.hthr:", "\n".join(edits))
+        self.assertIn("rt.field_add(obj, key, value)", output)
+        self.assertEqual(nonextensible.generate(text.replace("_obj_", "_receiver_")), output)
+
+    def test_unchanged_and_deleted_steps_must_have_the_same_meaning(self):
+        text = nonextensible.pinned()
+        # Changing even a deleted line changes the algorithm the edit targets.
+        for before, after in [
+            ("<del>Perform ?", "<del>Perform !"),
+            ("PrivateElementFind(_O_, _P_)", "PrivateElementFind(_P_, _O_)"),
+            ("_ctor_.[[Fields]]", "_constructor_.[[Fields]]"),
+        ]:
+            with self.subTest(before=before), self.assertRaisesRegex(ValueError, "match the base edition"):
+                nonextensible.generate(text.replace(before, after, 1))
+
+    def test_proposal_rejects_untranslated_or_reordered_checks(self):
+        text = nonextensible.pinned()
+        for before, after in [
+            ("If ? IsExtensible(", "If ! IsExtensible("),
+            ("If ? IsExtensible(", "If IsExtensible("),
+            ("is *false*, throw", "is *true*, throw"),
+            ("If _methods_ is not empty", "If _methods_ is empty"),
+            ("<ins>If _methods_ is not empty, then</ins>", "<ins>If _methods_ is not empty,</ins> then"),
+            ("_ctorFunc_.[[Extensible]] is *true*", "_ctorFunc_.[[Extensible]] is *false*"),
+            ("<ins>Perform ? HostEnsureCanAddPrivateElement(_obj_).</ins>",
+             "<ins>Perform ? HostEnsureCanAddPrivateElement(_ctor_).</ins>"),
+        ]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                nonextensible.generate(text.replace(before, after, 1))
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            nonextensible.generate(text + "<ins>one more change</ins>")
+        query = "      1. <ins>If ? IsExtensible(_O_) is *false*, throw a *TypeError* exception.</ins>"
+        lookup = "      1. Let _entry_ be PrivateElementFind(_O_, _P_)."
+        with self.assertRaises(ValueError):
+            nonextensible.generate(text.replace(query + "\n" + lookup, lookup + "\n" + query))
+
+
 class ScopeTests(unittest.TestCase):
     def test_modes_and_events(self):
         rows = list(scope_probes.cases())
@@ -1451,6 +1499,26 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_proposal_correction_only_matches_the_intended_projected_step(self):
+        path = self.directory / nonextensible.OUTPUT.name
+        original = "If ? IsExtensible(_O_) is *false*, throw a *TypeError* exception."
+        wrong = original.replace("TypeError", "RangeError")
+        text = nonextensible.pinned().replace(original, wrong)
+        path.write_text(nonextensible.generate(text), encoding="utf-8")
+        result = self.check("proposal_laws.hthr")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("proposal_laws.hthr:", result.stdout)
+        fix = Correction(nonextensible.FIELD, "", "1. " + wrong, "1. " + original,
+                         "Restore the error for a non-extensible receiver.", path=(2,))
+        for stale in (replace(fix, path=(3,)), replace(fix, clause=nonextensible.MEMBER)):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                nonextensible.generate(text, (stale,))
+        repaired = nonextensible.generate(text, (fix,))
+        self.assertIn(f"// Correction: {fix.reason}", repaired)
+        path.write_text(repaired, encoding="utf-8")
+        result = self.check("proposal_laws.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_extensibility_drift_reaches_the_agreement_proof(self):
         rules = {r.name: r for r in read_algorithms(SNAPSHOT)}

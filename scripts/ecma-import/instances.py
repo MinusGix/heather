@@ -22,7 +22,7 @@ def create(r):
 }}"""
 
 
-def define(r):
+def define(r, *, owner="ClassRuntime", runtime="rt", install="rt.host.field_add(rt.vm.ops, obj, key, value)"):
     obj, record = r.names["_receiver_"], r.names["_fieldRecord_"]
     name = r.bind(f"{record}.[[Name]]")
     init = r.bind(f"{record}.[[Initializer]]")
@@ -35,39 +35,42 @@ def define(r):
     r.expect("Else,")
     r.expect(f"Assert: {name} is a property key.", 1)
     r.expect(f"Perform ? CreateDataPropertyOrThrow({obj}, {name}, {value}).", 1)
-    return """fn ClassRuntime::define_field<X>(rt: ClassRuntime<X>, obj: ℕ, field: ClassField) → Eval<PrivateHeap<X>, Unit> {
-    let value <- match field.initializer {
-        Some(id) => rt.vm.call(Object(id), Object(obj), None),
+    return f"""fn {owner}::define_field<X>(rt: {owner}<X>, obj: ℕ, field: ClassField) → Eval<PrivateHeap<X>, Unit> {{
+    let value <- match field.initializer {{
+        Some(id) => {runtime}.vm.call(Object(id), Object(obj), None),
         None => Eval::pure(Undefined),
-    };
-    match field.name {
-        PrivateKey(key) => rt.host.field_add(rt.vm.ops, obj, key, value),
-        PublicKey(key) => rt.objects.create_or_throw(rt.vm.ops, obj, key, value),
-    }
-}"""
+    }};
+    match field.name {{
+        PrivateKey(key) => {install},
+        PublicKey(key) => {runtime}.objects.create_or_throw({runtime}.vm.ops, obj, key, value),
+    }}
+}}"""
 
 
-def initialize(r):
+def initialize(r, *, owner="ClassRuntime", member="rt.host.member_add(rt.vm.ops, obj, m.key, m.member)", gate=None):
     obj, ctor = r.names["_O_"], r.names["_constructor_"]
     # The slots are immutable during initialization. Refuse changed
     # element kinds, a swapped argument, a reverse loop or a missing ?.
     loops = []
+    checks = ""
     for slot, kind, op, field, step in (
         ("PrivateMethods", "PrivateElement", "PrivateMethodOrAccessorAdd", "methods",
-         "λ m => rt.host.member_add(rt.vm.ops, obj, m.key, m.member)"),
+         "λ m => " + member),
         ("Fields", "element", "DefineField", "fields", "rt.define_field(obj)"),
     ):
         projection = f"{ctor}.[[{slot}]]"
         if r.index < len(r.lines) and r.lines[r.index].endswith(f" be the value of {projection}."):
             projection = "the value of " + projection
         items = r.bind(projection)
+        if field == "methods" and gate:
+            checks = gate(r, obj, items) + "\n    "
         item, = r.match(rf"For each {kind} ({PARAMETER.pattern}) of {re.escape(items)}, do")
         if item in r.bound:
             raise ValueError(f"step {r.index}: duplicate loop binding {item}")
         r.expect(f"Perform ? {op}({obj}, {item}).", 1)
         loops.append(f"Eval::for_each(ctor.{field}, {step})")
-    return f"""fn ClassRuntime::initialize<X>(rt: ClassRuntime<X>, obj: ℕ, ctor: ClassElements) → Eval<PrivateHeap<X>, Unit> {{
-    <- {loops[0]};
+    return f"""fn {owner}::initialize<X>(rt: {owner}<X>, obj: ℕ, ctor: ClassElements) → Eval<PrivateHeap<X>, Unit> {{
+    {checks}<- {loops[0]};
     {loops[1]}
 }}"""
 

@@ -982,6 +982,15 @@ text **and** the address, rejects two edits of the same occurrence and
 reports each reason beside the corresponding original step. The address
 alone can never authorize an edit.
 
+### Reviewing proposed edits
+
+The [private element experiment](javascript-private.md#what-would-change-under-the-stage-3-proposal)
+adds an alternative set of rules from a Stage 3 proposal. Run
+`scripts/ecma-import/nonextensible.py --edits` to see the deletions
+and insertions next to their generated definitions. Its separate
+namespace lets a theorem quantify over both versions at once. The
+93-rule count covers the released algorithms only.
+
 ### Reviewing another edition
 
 To test a candidate before changing the pin, run
