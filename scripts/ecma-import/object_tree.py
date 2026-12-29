@@ -8,8 +8,13 @@ from value_steps import term
 
 def access(node):
     field = unwrap(node, "Access")
+    if field.get("base") == {"RunningExecutionContext": {}}:
+        require(field["form"] == {"Apo": {"desc": None}} and field["kind"] == {"Component": {"hasPostfix": False}}
+                and field["name"] == "LexicalEnvironment", "expected a lexical environment")
+        return "the running execution context's LexicalEnvironment"
     require(field["form"] == {"Dot": {}}, "expected dot access")
-    base = f"_{variable(field['base'])}_."
+    owner = field["base"]
+    base = (access(owner) if "Access" in owner else f"_{variable(owner)}_") + "."
     if field["kind"] == {"Component": {"hasPostfix": False}}:
         return base + field["name"]
     require(field["kind"] == {"Field": {}}, "expected a field")
@@ -41,6 +46,10 @@ def expression(node):
         prefix = data["prefix"] + " " if data["prefix"] else ""
         return prefix + data["name"] + " of " + expression(data["base"])
     if kind == "InvokeMethodExpression":
+        if data["tag"] == {"None": {}} and not data["args"]:
+            name = access(data["access"])
+            if name.endswith((".HasThisBinding", ".HasSuperBinding", ".[[GetPrototypeOf]]")):
+                return name + "()"
         require(data["tag"] == {"AfterCall": {"c": "effects"}}, "missing effect tag")
         args = ", ".join(map(expression, data["args"]))
         return f'<emu-meta effects="user-code">{access(data["access"])}({args})</emu-meta>'
@@ -81,6 +90,8 @@ def condition(node):
         ty, = data["ty"]
         if ty == "a Symbol or a String":
             ty = "a property key"
+        if ty == "an Ordinary Object":
+            ty = "an ordinary object"
         return expression(data["expr"]) + verb + ty
     raise ValueError(f"unsupported condition {kind}")
 

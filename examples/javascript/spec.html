@@ -704,6 +704,62 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-function-environment-records-hasthisbinding" type="concrete method">
+          <h1>HasThisBinding ( ): a Boolean</h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Function Environment Record _envRec_</dd>
+          </dl>
+          <emu-alg>
+            1. If _envRec_.[[ThisBindingStatus]] is ~lexical~, return *false*.
+            1. Return *true*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-function-environment-records-getthisbinding" type="concrete method">
+          <h1>GetThisBinding ( ): either a normal completion containing an ECMAScript language value or a throw completion</h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Function Environment Record _envRec_</dd>
+          </dl>
+          <emu-alg>
+            1. Assert: _envRec_.[[ThisBindingStatus]] is not ~lexical~.
+            1. If _envRec_.[[ThisBindingStatus]] is ~uninitialized~, throw a *ReferenceError* exception.
+            1. Return _envRec_.[[ThisValue]].
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-function-environment-records-hassuperbinding" type="concrete method">
+          <h1>HasSuperBinding ( ): a Boolean</h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Function Environment Record _envRec_</dd>
+          </dl>
+          <emu-alg>
+            1. If _envRec_.[[ThisBindingStatus]] is ~lexical~, return *false*.
+            1. If _envRec_.[[FunctionObject]].[[HomeObject]] is *undefined*, return *false*.
+            1. Return *true*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-getsuperbase" type="abstract operation">
+          <h1>
+            GetSuperBase (
+              _envRec_: a Function Environment Record,
+            ): an Object, *null*, or *undefined*
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It returns the object that is the base for `super` property accesses bound in _envRec_. The value *undefined* indicates that such accesses will produce runtime errors.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _home_ be _envRec_.[[FunctionObject]].[[HomeObject]].
+            1. If _home_ is *undefined*, return *undefined*.
+            1. Assert: _home_ is an ordinary object.
+            1. Return ! _home_.[[GetPrototypeOf]]().
+          </emu-alg>
+        </emu-clause>
+
       <emu-clause id="sec-getidentifierreference" type="abstract operation">
         <h1>
           GetIdentifierReference (
@@ -724,6 +780,26 @@
           1. Return ? GetIdentifierReference(_outer_, _name_, _strict_).
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-getthisenvironment" type="abstract operation">
+      <h1>GetThisEnvironment ( ): an Environment Record</h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It finds the Environment Record that currently supplies the binding of the keyword `this`.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _env_ be the running execution context's LexicalEnvironment.
+        1. [id="step-getthisenvironment-loop"] Repeat,
+          1. Let _exists_ be _env_.HasThisBinding().
+          1. If _exists_ is *true*, return _env_.
+          1. Let _outer_ be _env_.[[OuterEnv]].
+          1. Assert: _outer_ is not *null*.
+          1. Set _env_ to _outer_.
+      </emu-alg>
+      <emu-note>
+        <p>The loop in step <emu-xref href="#step-getthisenvironment-loop"></emu-xref> will always terminate because the list of environments always ends with the global environment which has a `this` binding.</p>
+      </emu-note>
+    </emu-clause>
 
       <emu-clause id="sec-ordinaryhasproperty" type="abstract operation">
         <h1>
@@ -876,6 +952,63 @@
         1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _propertyNameString_, [[Strict]]: _strict_, [[ThisValue]]: ~empty~ }.
       </emu-alg>
     </emu-clause>
+
+      <emu-clause id="sec-super-keyword-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>SuperProperty : `super` `[` Expression `]`</emu-grammar>
+        <emu-alg>
+          1. Let _env_ be GetThisEnvironment().
+          1. Let _actualThis_ be ? _env_.GetThisBinding().
+          1. Let _propertyNameReference_ be ? Evaluation of |Expression|.
+          1. Let _propertyNameValue_ be ? GetValue(_propertyNameReference_).
+          1. Let _strict_ be IsStrict(this |SuperProperty|).
+          1. NOTE: In most cases, ToPropertyKey will be performed on _propertyNameValue_ immediately after this step. However, in the case of `super[b] = c`, it will not be performed until after evaluation of `c`.
+          1. Return MakeSuperPropertyReference(_actualThis_, _propertyNameValue_, _strict_).
+        </emu-alg>
+        <emu-grammar>SuperProperty : `super` `.` IdentifierName</emu-grammar>
+        <emu-alg>
+          1. Let _env_ be GetThisEnvironment().
+          1. Let _actualThis_ be ? _env_.GetThisBinding().
+          1. Let _propertyKey_ be the StringValue of |IdentifierName|.
+          1. Let _strict_ be IsStrict(this |SuperProperty|).
+          1. Return MakeSuperPropertyReference(_actualThis_, _propertyKey_, _strict_).
+        </emu-alg>
+        <emu-grammar>SuperCall : `super` Arguments</emu-grammar>
+        <emu-alg>
+          1. Let _newTarget_ be GetNewTarget().
+          1. Assert: _newTarget_ is a constructor.
+          1. Let _func_ be GetSuperConstructor().
+          1. Let _argList_ be ? ArgumentListEvaluation of |Arguments|.
+          1. If IsConstructor(_func_) is *false*, throw a *TypeError* exception.
+          1. Let _result_ be ? Construct(_func_, _argList_, _newTarget_).
+          1. Let _thisER_ be GetThisEnvironment().
+          1. Assert: _thisER_ is a Function Environment Record.
+          1. Perform ? BindThisValue(_thisER_, _result_).
+          1. Let _F_ be _thisER_.[[FunctionObject]].
+          1. Assert: _F_ is an ECMAScript function object.
+          1. Perform ? InitializeInstanceElements(_result_, _F_).
+          1. Return _result_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-makesuperpropertyreference" type="abstract operation">
+        <h1>
+          MakeSuperPropertyReference (
+            _actualThis_: an ECMAScript language value,
+            _propertyKey_: an ECMAScript language value,
+            _strict_: a Boolean,
+          ): a Super Reference Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _env_ be GetThisEnvironment().
+          1. Assert: _env_.HasSuperBinding() is *true*.
+          1. Assert: _env_ is a Function Environment Record.
+          1. Let _baseValue_ be GetSuperBase(_env_).
+          1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _propertyKey_, [[Strict]]: _strict_, [[ThisValue]]: _actualThis_ }.
+        </emu-alg>
+      </emu-clause>
 
       <emu-clause id="sec-delete-operator-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>

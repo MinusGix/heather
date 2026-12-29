@@ -171,3 +171,21 @@ Only a subset of that behavior is covered by the
 [binding proofs](javascript-design.md#what-survives-deletion). The
 runner reports each failed file and mode and exits nonzero when there
 are discrepancies.
+
+## Computed super properties
+
+The [`super` rules](javascript-design.md#when-does-super-choose-its-prototype)
+also have a dedicated Test262 group. It pins the 43 `prop-*.js` files under
+`test/language/expressions/super`. Constructor calls are a separate production.
+
+```sh
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --group super --engine node
+```
+
+QuickJS and Node 26 passed all 82 runs. SpiderMonkey passed 78 and
+Node 24 passed 74. The differences were in the
+[GetSuperBase before ToPropertyKey cases](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions/super).
+SpiderMonkey failed the compound assignment and increment files in
+both modes. Node 24 also failed the read and simple assignment files.
+The latter two operators have direct proofs here. The other two files
+are additional engine checks.

@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a125753d48d0d78f8ab22b66fbd5baad47fd1957a0aebda761bcd87842e4b175"
+SNAPSHOT_SHA256 = "f06b65663435013ff0b100852cb3dfab12eba51e1379413df112dbe91ca4f14e"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -20,6 +20,7 @@ TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
+SUPER_ACCESS = DIRECTORY / "super_access.hthr"
 CONVERSIONS = DIRECTORY / "conversions.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
@@ -99,6 +100,21 @@ BINDING_HEADERS = {
         "GetIdentifierReference ( _env_: an Environment Record or *null*, _name_: a String, "
         f"_strict_: a Boolean, {OP_RESULT}a Reference Record or a throw completion"),
 }
+FUNCTION_RECORD = "sec-function-environment-records-"
+FUNCTION_METHODS = {
+    FUNCTION_RECORD + "hasthisbinding": "HasThisBinding ( ): a Boolean",
+    FUNCTION_RECORD + "getthisbinding": f"GetThisBinding ( {VALUE_RESULT}",
+    FUNCTION_RECORD + "hassuperbinding": "HasSuperBinding ( ): a Boolean",
+}
+RECEIVERS = {**dict.fromkeys(METHOD_HEADERS, "an Object Environment Record"),
+             **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record")}
+THIS_HEADERS = {
+    **FUNCTION_METHODS,
+    "sec-getthisenvironment": "GetThisEnvironment ( ): an Environment Record",
+    "sec-getsuperbase": "GetSuperBase ( _envRec_: a Function Environment Record, ): an Object, *null*, or *undefined*",
+}
+MAKE_SUPER = "sec-makesuperpropertyreference"
+SUPER = "sec-super-keyword-runtime-semantics-evaluation"
 HEADERS = {
     "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
     "sec-numeric-types-number-sameValue": f"Number::sameValue {NUMBER}",
@@ -118,11 +134,19 @@ HEADERS = {
     **CONVERSION_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
+    **THIS_HEADERS,
+    MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
+                 "_propertyKey_: an ECMAScript language value, _strict_: a Boolean, ): a Super Reference Record"),
 }
 ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 TYPEOF = "sec-typeof-operator-runtime-semantics-evaluation"
 DELETE = "sec-delete-operator-runtime-semantics-evaluation"
 PRODUCTIONS = {
+    SUPER: {
+        "SuperProperty : `super` `[` Expression `]`": "computed",
+        "SuperProperty : `super` `.` IdentifierName": "named",
+        "SuperCall : `super` Arguments": None,
+    },
     DELETE: {"UnaryExpression : `delete` UnaryExpression": "delete"},
     TYPEOF: {"UnaryExpression : `typeof` UnaryExpression": "type_of"},
     "sec-void-operator-runtime-semantics-evaluation": {
@@ -306,14 +330,14 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
         receiver = ""
-        if clause in METHOD_HEADERS:
+        if clause in RECEIVERS:
             # The receiver is bound by a separate "for" entry in the
             # concrete method header, never by an argument of the call.
             bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
             if (not text.lstrip().startswith(f'<emu-clause id="{clause}" type="concrete method">')
                     or text.count("<dt>for</dt>") != 1 or len(bound) != 1
-                    or not re.fullmatch("an Object Environment Record " + PARAMETER.pattern, bound[0])):
-                raise ValueError(f"{clause}: expected an Object Environment Record receiver")
+                    or not re.fullmatch(RECEIVERS[clause] + " " + PARAMETER.pattern, bound[0])):
+                raise ValueError(f"{clause}: expected {RECEIVERS[clause]} receiver")
             receiver = bound[0].split()[-1]
             if receiver in names:
                 raise ValueError(f"{clause}: duplicate binding {receiver}")

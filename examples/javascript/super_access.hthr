@@ -1,0 +1,43 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::super_scope;
+
+// ECMA-262 #sec-makesuperpropertyreference
+fn SuperContext::make<S>(
+    ctx: SuperContext<S>,
+    receiver: Value,
+    key: PropertyName<S>,
+    strict: Bool,
+    state: S,
+) → Property<PropertyName<S>> {
+    let env := ctx.scope(state).current();
+    let base := env.get_super_base(ctx.parent(state));
+    Property::mk(base, key, strict, Some(receiver))
+}
+
+// ECMA-262 #sec-super-keyword-runtime-semantics-evaluation
+// SuperProperty : `super` `[` Expression `]`
+fn SuperContext::computed<S>(
+    ctx: SuperContext<S>,
+    ops: PropertyOps<S>,
+    index: Operand<S>,
+    strict: Bool,
+    convert: Value → Eval<S, PropertyKey>,
+) → Eval<S, Property<PropertyName<S>>> {
+    let receiver <- ctx.this_value(ops);
+    let ref <- index;
+    let v <- ref.get_value();
+    Eval::mk(λ s => (Ok(ctx.make(receiver, PropertyName::of_value(v, convert), strict, s)), s))
+}
+
+// ECMA-262 #sec-super-keyword-runtime-semantics-evaluation
+// SuperProperty : `super` `.` IdentifierName
+fn SuperContext::named<S>(
+    ctx: SuperContext<S>,
+    ops: PropertyOps<S>,
+    name: JSString,
+    strict: Bool,
+) → Eval<S, Property<PropertyName<S>>> {
+    let receiver <- ctx.this_value(ops);
+    Eval::mk(λ s => (Ok(ctx.make(receiver, Key(StringKey(name)), strict, s)), s))
+}

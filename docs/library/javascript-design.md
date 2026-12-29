@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 60 algorithms from the
+The experiment takes 68 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -116,6 +116,8 @@ and produce a perfectly well-typed definition.
 | `IsPropertyReference`, `IsUnresolvableReference`, `IsPrivateReference`, `IsSuperReference`, `GetThisValue` | Classify a Reference Record and select the receiver |
 | `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
+| `GetThisEnvironment`, `HasThisBinding`, `GetThisBinding`, `HasSuperBinding` | Search for the active `this` binding and read it in a Function Environment Record |
+| `GetSuperBase`, `MakeSuperPropertyReference`, Evaluation of `super.x` and `super[i]` | Capture the original receiver and look up the home object's current prototype |
 | `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
 | `HasBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
 
@@ -708,6 +710,48 @@ The input for `[[Delete]]` is a typed action, so an exotic object can
 throw or run user code. `ObjectHeap::delete` instantiates that action with
 the generated `OrdinaryDelete` and a single-cell heap edit.
 
+### When does super choose its prototype?
+
+Consider `super[index()] ??= rhs()`. A method can be invoked with a
+receiver different from the object where it was defined. The latter
+is the *home object*. The [generated super operations](../../examples/javascript/super_access.hthr)
+keep the two distinct.
+
+| Stage | Choice made here | What can still change |
+|---|---|---|
+| Read `this` | Receiver | An uninitialized binding throws before the index runs |
+| Evaluate and read `index()` | Raw property name | This code may change the home object's prototype |
+| Make the reference | Lookup base, which is the prototype at this moment | Converting the key may change that prototype again |
+| GetValue | String or Symbol key | The getter and `rhs()` can change the heap |
+| PutValue, if reached | Reuse base, key and receiver | The current property on the saved base can be different |
+
+[`SuperContext::logical_at`](../../examples/javascript/super_laws.hthr)
+proves precisely that schedule for all three logical assignments under
+arbitrary effects, given a successful index read and an object base.
+`read_at` and `assign_at` cover a read and simple assignment. The latter
+resolves the key **after** the RHS but still saves the base **before** it.
+`delete_computed` proves a different schedule for `delete super[index()]`.
+It propagates an abrupt `this` or index read and otherwise throws a
+ReferenceError before conversion. The two failing Test262 deletion cases
+[exercise different steps](javascript-assignments.md#deleting-a-property-or-a-binding).
+
+The [environment loop](../../examples/javascript/bindings.hthr) is the
+first translation of `Repeat` in this selection. We give `GetThisEnvironment`
+a finite path and evidence that its last record has a `this` binding.
+Traversing the list makes the non-null outer environment assertion
+explicit. `ThisPath::binds` proves the selected record passes the test
+and `skip` permits any prefix that lacks such bindings. A
+[method scope](../../examples/javascript/super_scope.hthr) retains the
+function records on this path and requires the selected one to bind
+`super`. A lexical arrow function cannot supply it. An ordinary home
+object has a total prototype read, so `! GetPrototypeOf` needs no
+exception handler. The caller supplies the surrounding execution context
+and strictness. The separate construct call `super()` is outside this
+translation.
+
+Trace a rule with `scripts/ecma-import/translate.py --show 'super[]'`
+or `--show GetThisEnvironment`.
+
 ## Proving a law once
 
 The [operator proofs](../../examples/javascript/operators.hthr) compare
@@ -805,12 +849,12 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Forty of 54 selected clauses changed. Several variables were renamed,
+Forty-seven of 61 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 60 rules agreed, including the additional
+the accessor fields. All 68 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -842,7 +886,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 34 clauses. Six changes deserve particular care.
+changed 36 clauses. Six changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -875,7 +919,7 @@ changed 34 clauses. Six changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 59 other comparisons have no such restriction.
+  patterns. The 67 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -904,21 +948,21 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-60 blocks and 386 lines. Block, line, production and operation counts
+68 blocks and 422 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 107 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 149 | 2,935 | Generalize the refinements and branch joins |
-| Return | 83 | 2,599 | Completion Records, including empty values |
-| Set | 5 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Let | 122 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 155 | 2,935 | Generalize the refinements and branch joins |
+| Return | 90 | 2,599 | Completion Records, including empty values |
+| Set | 6 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 15 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 20 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 9 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 1 | 390 | Invariants, measures and possible divergence |
+| For and Repeat | 2 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -929,7 +973,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 60 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 68 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -954,7 +998,7 @@ key for a state update. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of twenty-six more algorithms from structured
+recovers the numbered lines of thirty-two more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -976,7 +1020,7 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks fifteen theorems.
+The comparison writes `target/ecma/esmeta.hthr` and checks seventeen theorems.
 Nine say that interpreting the corresponding `ReadRule` yields the same
 action as the direct translation, for arbitrary operands. The [four
 assignment proofs](../../scripts/ecma-import/assignment_tree.py) construct the
@@ -987,6 +1031,9 @@ checks the exceptional reference case, the type table, the host step
 and the callability test. The [`delete` reader](../../scripts/ecma-import/delete_tree.py)
 checks the operand, two assertions about early errors, the order of object
 and key conversion, both error classes and both dynamic calls.
+The [two `super` proofs](../../scripts/ecma-import/super_tree.py) also
+check when the receiver is obtained and which value becomes the raw
+name. They read `IsStrict` from the current SuperProperty node.
 As a deliberate error, swapping just the two `AssignmentExpression`
 ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
 proof fail. The original source text was unchanged.
@@ -1006,7 +1053,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 185 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 201 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1018,7 +1065,8 @@ including the reference test. `delete` adds nine, including the two
 conversions and the calls to `[[Delete]]` and `DeleteBinding`. `GetV`, `GetMethod` and `Call` add six sites, including
 two dynamic calls. Primitive, string and key conversion account for the
 next twelve, including one `! ToString`. Date adds one more call to
-`OrdinaryToPrimitive`.
+`OrdinaryToPrimitive`. The `super` and `this` rules add 16 sites,
+including `! GetPrototypeOf` and two `IsStrict` calls.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 

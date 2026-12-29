@@ -23,6 +23,7 @@ from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT,
+                    SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
@@ -148,11 +149,11 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 60)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 68)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -181,6 +182,9 @@ class Import(unittest.TestCase):
                 elif algorithm.name == "delete":
                     self.assertIn("fn PropertyOps::delete", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif algorithm.clause == SUPER:
+                    self.assertIn("fn SuperContext::", view)
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -195,8 +199,38 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (63, 408))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (60, 386, 15))
+        self.assertEqual((full["blocks"], full["steps"]), (72, 457))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (68, 422, 20))
+
+    def test_this_lookup_requires_a_real_outer_step_and_super_preserves_the_receiver(self):
+        for before, after in [
+                ("a Function Environment Record _envRec_</dd>", "an Object Environment Record _envRec_</dd>"),
+                ("_env_.HasThisBinding()", "_env_.HasSuperBinding()"),
+                ("Assert: _outer_ is not *null*.", "Assert: _outer_ is *null*."),
+                ("Set _env_ to _outer_.", "Set _env_ to _env_."),
+                ("Assert: _envRec_.[[ThisBindingStatus]] is not ~lexical~.", "Assert: _envRec_ is an Object."),
+                ("_env_.HasSuperBinding() is *true*", "_env_.HasSuperBinding() is *false*"),
+                ("_home_ is an ordinary object", "_home_ is an Object"),
+                ("! _home_.[[GetPrototypeOf]]()", "? _home_.[[GetPrototypeOf]]()"),
+                ("[[ThisValue]]: _actualThis_", "[[ThisValue]]: _baseValue_"),
+                ("_env_.GetThisBinding()", "_env_.HasThisBinding()"),
+                ("? GetValue(_propertyNameReference_)", "? GetValue(_actualThis_)"),
+                ("MakeSuperPropertyReference(_actualThis_, _propertyKey_", "MakeSuperPropertyReference(_propertyKey_, _actualThis_")]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+        rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
+        rule = rules["super[]"]
+        reordered = (rule.steps[0], *rule.steps[2:4], rule.steps[1], *rule.steps[4:])
+        with self.assertRaises(ValueError):
+            emit(replace(rule, steps=reordered))
+        self.assertIn("for a Function Environment Record _envRec_", explain(
+            "HasThisBinding", list(rules.values()), (), generate(list(rules.values()), ())))
+        earlier = SNAPSHOT.replace("~lexical~, return *false*.\n            1. Return *true*.",
+                                   "~lexical~, return *false*; otherwise, return *true*.")
+        self.assertNotEqual(earlier, SNAPSHOT)
+        self.assertEqual(generate(read_algorithms(earlier), ())[BINDINGS], BINDINGS.read_text())
 
     def test_delete_distinguishes_own_removal_from_reference_and_binding_dispatch(self):
         names = SNAPSHOT.replace("_ref_", "_place_").replace("_deleteStatus_", "_answer_")
@@ -944,7 +978,8 @@ class Check(unittest.TestCase):
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
         for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
-                     ORDINARY.name, REFERENCES.name, BINDINGS.name, CONVERSIONS.name, "coercion.hthr"]:
+                     ORDINARY.name, REFERENCES.name, BINDINGS.name, CONVERSIONS.name, "coercion.hthr",
+                     SUPER_ACCESS.name, "super_scope.hthr"]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -1045,6 +1080,17 @@ class Check(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(definition, result.stdout)
                 self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_super_review_catches_wrong_error_even_when_the_key_would_throw(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        path = self.directory / "review.hthr"
+        before = "is ~uninitialized~, throw a *ReferenceError*"
+        self.assertEqual(SNAPSHOT.count(before), 1)
+        path.write_text(agreement(SNAPSHOT.replace(before, before.replace("Reference", "Type")).encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate_FunctionEnvironment_get_this_binding", result.stdout)
+        self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_callable_host_objects_do_not_bypass_the_web_rule(self):
         self.file.write_bytes(OUTPUT.read_bytes())

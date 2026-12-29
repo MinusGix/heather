@@ -12,9 +12,10 @@ from objects import ordinary
 from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
-                    DELETE, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS,
+                    DELETE, MAKE_SUPER, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS, RECEIVERS,
                     REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
-                    pinned_snapshot, read_algorithms, tally)
+                    SUPER, SUPER_ACCESS, THIS_HEADERS, pinned_snapshot, read_algorithms, tally)
+from super_access import super_access
 from type_queries import callable_test, type_of
 
 BOOL = {"*true*": "true", "*false*": "false"}
@@ -346,6 +347,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in THIS_HEADERS or algorithm.clause in (MAKE_SUPER, SUPER):
+            return super_access(algorithm), None
         if algorithm.clause == TYPEOF:
             return type_of(algorithm, TAGS, WEB_HOST), None
         if algorithm.clause == DELETE:
@@ -371,6 +374,10 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in (MAKE_SUPER, SUPER):
+        return SUPER_ACCESS
+    if algorithm.clause in THIS_HEADERS:
+        return BINDINGS
     if algorithm.clause in OBJECT_HEADERS:
         return ORDINARY
     if algorithm.clause in CONVERSION_HEADERS:
@@ -388,7 +395,7 @@ def generate(algorithms, corrections):
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
-              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"))}
+              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (SUPER_ACCESS, "super_scope"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False
@@ -434,7 +441,7 @@ def explain(name, algorithms, corrections, generated):
     body, form = emit(updated)
     contract = [original.header]
     if original.receiver:
-        contract.append("for an Object Environment Record " + original.receiver)
+        contract.append(f"for {RECEIVERS[original.clause]} {original.receiver}")
     lines = [f"#{original.clause}", *contract, "", SNAPSHOT.name]
     for i, (before, after) in enumerate(zip(original.steps, updated.steps), original.first_line):
         lines.append(f"{i:3} | {before}")

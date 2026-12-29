@@ -1,0 +1,40 @@
+// A method can have intervening lexical functions. Its first enclosing
+// this binding must also bind super, whether initialized yet or not.
+import self::bindings;
+
+struct MethodScope {
+    path: ThisPath<FunctionEnvironment>,
+    end: ∥path.outermost.has_this_binding()∥,
+    valid: ∥path.get_this_environment(FunctionEnvironment::has_this_binding, end).has_super_binding()∥,
+}
+
+namespace MethodScope {
+    fn current(scope: MethodScope) → FunctionEnvironment {
+        scope.path.get_this_environment(FunctionEnvironment::has_this_binding, scope.end)
+    }
+
+    theorem present(scope: MethodScope): scope.current().binding.is_some() {
+        have selected: ∥scope.current().has_super_binding()∥ := scope.valid;
+        by ground(FunctionEnvironment::has_super_binding, Option::is_some)
+    }
+
+    fn direct(binding: ThisBinding, home: ℕ) → MethodScope {
+        let frame := FunctionEnvironment::mk(Some(binding), Some(home));
+        MethodScope::mk(ThisPath::mk([], frame), by decide, by decide)
+    }
+}
+
+// GetThisEnvironment is a pure search in the current state. The
+// prototype of an ordinary home object may change between two calls.
+struct SuperContext<S> {
+    scope: S → MethodScope,
+    parent: S → ℕ → Option<ℕ>,
+}
+
+fn SuperContext::this_value<S>(ctx: SuperContext<S>, ops: PropertyOps<S>) → Eval<S, Value> {
+    apply Eval::mk;
+    λ s => {
+        let scope := ctx.scope(s);
+        scope.current().get_this_binding(ops, scope.present).run(s)
+    }
+}

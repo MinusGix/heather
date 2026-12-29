@@ -1,0 +1,219 @@
+// A super reference reads this before the index, looks up the home
+// object's prototype afterward, and still has a suspended property name.
+import self::super_access;
+import self::delete_laws;
+import self::simple_laws;
+
+namespace ThisPath {
+    theorem binds<E>(inner: List<E>, last: E, has: E → Bool, end: ∥has(last)∥):
+        ∥has(ThisPath::mk(inner, last).get_this_environment(has, end))∥
+    {
+        match inner {
+            [] => end,
+            [env, .._] with (ih) => {
+                rw(get_this_environment);
+                if h: has(env) {
+                    rw(h);
+                    by ground
+                } else {
+                    ih
+                }
+            },
+        }
+    }
+
+    // Unrelated environments and arrow functions can be inserted
+    // without changing the record to which this resolves.
+    theorem skip<E>(prefix, rest: List<E>, last: E, has: E → Bool, end: ∥has(last)∥):
+        prefix.all(λ x => ! has(x))
+            → ThisPath::mk(prefix ++ rest, last).get_this_environment(has, end) =
+        ThisPath::mk(rest, last).get_this_environment(has, end)
+    {
+        match prefix {
+            [] => λ _ => Refl(),
+            [env, ..tail] with (ih) => λ absent => {
+                have both := Bool::and_true_iff.mp(absent);
+                have no: has(env) = false := by ground;
+                rw(List::append, get_this_environment, no);
+                ih(both.right)
+            },
+        }
+    }
+}
+
+theorem ThisBinding::extract(o: Option<ThisBinding>, state: ThisBinding):
+    ∀ present: o.is_some(), o = Some(state) → o.get(Bool::is_true_of_eq(o.is_some(), present)) = state
+{
+    match o {
+        None => λ _ eq => Option::none_ne_some(eq),
+        Some(actual) => λ _ eq => { rw(Option::some_inj(eq)); Refl() },
+    }
+}
+
+theorem FunctionEnvironment::read_state<S>(
+    env: FunctionEnvironment, ops: PropertyOps<S>, state: ThisBinding, present: env.binding.is_some(),
+    got: env.binding = Some(state),
+):
+    env.get_this_binding(ops, present) = match state {
+        Uninitialized => ops.error(ReferenceError),
+        Initialized(v) => Eval::pure(v),
+    }
+{
+    rw(get_this_binding, ThisBinding::extract(env.binding, state, present, got));
+    Refl()
+}
+
+namespace SuperContext {
+    fn method<X>(binding: ThisBinding, home: ℕ) → SuperContext<ObjectHeap<X>> {
+        SuperContext::mk(λ _ => MethodScope::direct(binding, home), λ heap obj => heap.prototypes.parents(obj).head())
+    }
+
+    theorem uninitialized<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, s: S,
+        waiting: ctx.scope(s).current().binding = Some(Uninitialized),
+    ): ctx.this_value(ops).run(s) = ops.error(ReferenceError).run(s) {
+        have read := ctx.scope(s).current().read_state(ops, Uninitialized, ctx.scope(s).present, waiting);
+        cong_fn(λ (e: Eval<S, Value>) => e.run(s), read)
+    }
+
+    theorem initialized<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, receiver: Value, s: S,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+    ): ctx.this_value(ops).run(s) = (Ok(receiver), s) {
+        have read := ctx.scope(s).current().read_state(ops, Initialized(receiver), ctx.scope(s).present, ready);
+        cong_fn(λ (e: Eval<S, Value>) => e.run(s), read)
+    }
+
+    // The receiver is fixed at s. The home object and its prototype are
+    // queried at t, after GetValue on the index has had its effects.
+    theorem computed_at<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, receiver, value: Value, s, t: S,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        read: index.read().run(s) = (Ok(value), t),
+    ):
+        ctx.computed(ops, index, strict, convert).run(s) =
+        (Ok(ctx.make(receiver, PropertyName::of_value(value, convert), strict, t)), t)
+    {
+        have recv := ctx.initialized(ops, receiver, s, ready);
+        let make_ref := λ (v: Value) => Eval::mk<S, Property<PropertyName<S>>>(
+            λ u => (Ok(ctx.make(receiver, PropertyName::of_value(v, convert), strict, u)), u)
+        );
+        have access := index.bind_read(make_ref, s);
+        rw(Eval::bind, read) in access;
+        rw(computed, Eval::bind, recv);
+        access
+    }
+
+    // Deleting a super reference can run the index and its getter.
+    // It cannot run ToPropertyKey or [[Delete]], even on a null base.
+    theorem delete_computed<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, s: S,
+    ):
+        ops.delete(remove, ctx.computed(ops, index, strict, convert).map(Member)).run(s) = {
+            <- ctx.this_value(ops);
+            <- index.read();
+            ops.error(ReferenceError)
+        }.run(s)
+    {
+        by ground(PropertyOps::delete, computed, make, Operand::read, Eval::map, Eval::bind, Eval::pure)
+    }
+
+    theorem delete_uninitialized<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, remove: Deletion<S>, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, s: S,
+        waiting: ctx.scope(s).current().binding = Some(Uninitialized),
+    ):
+        ops.delete(remove, ctx.computed(ops, index, strict, convert).map(Member)).run(s) =
+        ops.error(ReferenceError).run(s)
+    {
+        have no := ctx.uninitialized(ops, s, waiting);
+        rw(ctx.delete_computed(ops, remove, index, strict, convert, s), Eval::bind, no);
+        Refl()
+    }
+}
+
+// A super reference can be used by the same read and assignment
+// operators as an ordinary public member.
+fn SuperContext::left<S>(evaluation: Eval<S, Property<PropertyName<S>>>) → LeftHand<S, Target<S, PropertyName<S>>> {
+    LeftHand::mk(evaluation.map(λ ref => Located(Public(ref))), None)
+}
+
+theorem Eval::forget_saved<S, K, R>(resolve: Eval<S, K>, get: K → Eval<S, Value>, save: K → R, s: S):
+    resolve.bind(λ k => get(k).map(λ value => ReadBack::mk(value, save(k)))).map(λ result => result.value).run(s) =
+    resolve.bind(get).run(s)
+{
+    by ground(Eval::map, Eval::bind, Eval::pure)
+}
+
+theorem SuperContext::read_at<S>(
+    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>,
+    receiver, value: Value, obj: ℕ, s, t: S,
+    ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+    read: index.read().run(s) = (Ok(value), t),
+    base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
+):
+    ops.assignments().operand(left(ctx.computed(ops, index, strict, convert))).read().run(s) = {
+        let key <- PropertyName::of_value(value, convert).resolve();
+        ops.get(obj, key, receiver)
+    }.run(t)
+{
+    have evaluated := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    rw(make, base) in evaluated;
+    rw(ops.assignments().read(left(ctx.computed(ops, index, strict, convert)), s));
+    rw(AssignmentOps::fetch, left, Eval::map, Eval::bind, evaluated);
+    let saved :=
+        λ (k: PropertyKey) => Located<S, PropertyKey>(Public(Property::mk(Object(obj), k, strict, Some(receiver))));
+    Eval::forget_saved(PropertyName::of_value(value, convert).resolve(), λ k => ops.get(obj, k, receiver), saved, t)
+}
+
+// The index can choose a different prototype by changing the home
+// object. Neither the right operand nor key conversion gets a second
+// chance to choose it, even if they mutate the chain again.
+theorem SuperContext::assign_at<S>(
+    ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>,
+    right: RightHand<S>, receiver, value: Value, obj: ℕ, s, t: S,
+    ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+    read: index.read().run(s) = (Ok(value), t),
+    base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
+):
+    ops.simple_assign(Single(left(ctx.computed(ops, index, strict, convert)), false), right).run(s) = {
+        let v <- right.for_target(None);
+        let key <- PropertyName::of_value(value, convert).resolve();
+        ops.save(obj, key, receiver, strict, v)
+    }.run(t)
+{
+    have evaluated := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    rw(make, base) in evaluated;
+    rw(PropertyOps::simple_assign, left, Eval::map, Eval::bind, evaluated);
+    ops.simple_key(obj, PropertyName::of_value(value, convert), strict, Some(receiver), right, t)
+}
+
+// Even a key conversion, getter or RHS that changes the home object's
+// prototype cannot redirect a logical write to a new base or receiver.
+theorem SuperContext::logical_at<S>(
+    ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, strict: Bool,
+    convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, obj: ℕ, s, t: S,
+    ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+    read: index.read().run(s) = (Ok(value), t),
+    base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Object(obj),
+):
+    ops.assign(op, host, left(ctx.computed(ops, index, strict, convert)), right).run(s) =
+    PropertyName::of_value(value, convert).resolve().bind(
+        λ k => ops.at_key(op, host, obj, k, strict, Some(receiver), right)
+    ).run(t)
+{
+    let target := left(ctx.computed(ops, index, strict, convert));
+    let name := PropertyName::of_value(value, convert);
+    have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+    rw(make, base) in formed;
+    have evaluated: target.evaluate.run(s) =
+        (Ok(Located(Public(Property::mk(Object(obj), name, strict, Some(receiver))))), t) := {
+            rw(left, Eval::map, Eval::bind, formed);
+            Refl()
+        };
+    have step := op.left_step(host, ops.assignments(), target, right, s);
+    rw(evaluated) in step;
+    step.trans(ops.one_key(op, host, obj, name, strict, Some(receiver), right, t))
+}

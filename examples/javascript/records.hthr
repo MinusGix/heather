@@ -47,6 +47,25 @@ struct ObjectEnvironment {
     is_with: Bool,
 }
 
+// Only a non-lexical binding has a state to read. A derived constructor
+// before its super() call has such a binding but no value yet.
+inductive ThisBinding {
+    Uninitialized,
+    Initialized(value: Value),
+}
+
+struct FunctionEnvironment {
+    binding: Option<ThisBinding>,
+    home: Option<ℕ>,
+}
+
+// An explicit outermost record discharges the loop's non-null assertion
+// when its HasThisBinding result is true.
+struct ThisPath<E> {
+    inner: List<E>,
+    outermost: E,
+}
+
 struct PrivateMethods<S> {
     get: ℕ → Eval<S, Value>,
     set: ℕ → Value → Eval<S, Unit>,

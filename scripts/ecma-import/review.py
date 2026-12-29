@@ -142,6 +142,7 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restricti
 import algorithms;
 import ordinary;
 import bindings;
+import super_access;
 import conversions;
 import references;"""]
     text = candidate.decode("utf-8")

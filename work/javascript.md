@@ -6,7 +6,7 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 60 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
+The [design and feature list](../docs/library/javascript-design.md) follow 68 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -30,6 +30,8 @@ The four shells agreed on all 287 proxy and Date traces. Both Rust kernels accep
 
 The pinned Test262 runner now checks global script semantics before scoring a shell. The [delete and with groups](../docs/library/javascript-assignments.md#deleting-a-property-or-a-binding) distinguish early access to the key from early conversion of its value and exercise name resolution through proxies.
 
+`ThisPath::binds` and `skip` characterize the first imported Repeat loop. `SuperContext::logical_at` fixes the receiver before the index, the base after it, and the converted key at GetValue. `delete_computed` explains why delete may evaluate the index but cannot convert its result. The pinned super property group runs 43 Test262 files in 82 modes.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
@@ -37,6 +39,6 @@ The caller supplies decimal formatting for numeric keys, function bodies, privat
 Use `--plan ToString` to follow the numeric formatting dependencies. Exercise the binding laws on changes to `Symbol.unscopables` and compare the runs with Test262. For automatic import, carry a source span and an explicit type for each test and call.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 45 operation signatures and step trees, 15 grammar targets and 185 call sites. The independent JSON translation of all 15 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 60 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 51 operation signatures and step trees, 17 grammar targets and 201 call sites. The independent JSON translation of all 17 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 68 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
-Both Rust kernels and the checker in Lean accepted the 60-rule deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.
+Both Rust kernels and the checker in Lean accepted all 4,503 globals in the super and deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

@@ -25,6 +25,7 @@ DATE = "test/built-ins/Date/prototype/Symbol.toPrimitive"
 ACCESS = "test/language/expressions/property-accessors"
 DELETE = "test/language/expressions/delete"
 WITH = "test/language/statements/with"
+SUPER = "test/language/expressions/super"
 HELPERS = {
     SIMPLE: ("propertyHelper.js",),
     DATE: ("propertyHelper.js",),
@@ -40,13 +41,14 @@ PINS = {
     ACCESS: "673f12f5ab0d2069eb84b78936df4331a8569da7a5cdf1c053acb731666edb50",
     DELETE: "c0616133ba0ea94d65a0bd432605fe89483277ef9355e6891143ccd203ff2927",
     WITH: "df0a1a6788641e4bf979bc60f1a9974a3c4f39fe2f23553f9dcf7b0dd2c300d5",
+    SUPER: "dd2ec593d94294681dc7b9190c01655c9e6dbf8edd1239969fc74271f902483d",
 }
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
-          DELETE: "delete", WITH: "with"}
+          DELETE: "delete", WITH: "with", SUPER: "super property"}
 GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
-          "delete": (DELETE,), "with": (WITH,)}
+          "delete": (DELETE,), "with": (WITH,), "super": (SUPER,)}
 ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
@@ -54,7 +56,8 @@ WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 
 
 def inputs(root, folder):
-    tests = sorted((root / folder).glob("*.js"))
+    # Select the SuperProperty cases. SuperCall has its own constructor semantics.
+    tests = sorted((root / folder).glob("prop-*.js" if folder == SUPER else "*.js"))
     helpers = ["sta.js", "assert.js", *HELPERS.get(folder, ())]
     paths = [root / "harness" / name for name in helpers] + tests
     digest = hashlib.sha256()

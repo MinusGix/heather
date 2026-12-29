@@ -16,9 +16,10 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from references import ENV_LINK
 from source import (ASSIGNMENT, BINDING_HEADERS, CONVERSION_HEADERS, CORRECTIONS, DIRECTORY,
-                    DELETE, OBJECT_HEADERS, REFERENCE_HEADERS, REVISION,
-                    ROOT, TARGET, TYPEOF, parse, pinned_snapshot, read_algorithms)
+                    DELETE, MAKE_SUPER, OBJECT_HEADERS, RECEIVERS, REFERENCE_HEADERS, REVISION,
+                    ROOT, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
+from super_tree import super_witness
 from translate import generate, verify
 from type_tree import TYPEOF_WEB, typeof_witness
 from value_steps import value_steps
@@ -67,11 +68,14 @@ def compare(directory, roots):
                     print(f"{name}: reviewed prose for Host::Web")
                     continue
                 require(not calls.prose, "unparsed Evaluation steps")
-                reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness}.get(algorithm.clause, witness)
+                reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness,
+                          SUPER: super_witness}.get(algorithm.clause, witness)
                 proofs.append(reader(algorithm, parsed, grammar))
             else:
-                require(signature(parsed["head"], algorithm.receiver) == algorithm.header, "signature mismatch")
-                if algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS:
+                header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
+                require(header == algorithm.header, f"signature mismatch in {header}")
+                if (algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS | THIS_HEADERS
+                        or algorithm.clause == MAKE_SUPER):
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
                                      for s in algorithm.steps)
                     wrappers = algorithm.name == "ToObject"
@@ -107,7 +111,7 @@ def compare(directory, roots):
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("import contexts;\n\n" + "\n\n".join(proofs) + "\n", encoding="utf-8")
+    path.write_text("import contexts;\nimport super_access;\n\n" + "\n\n".join(proofs) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)
     print(f"{len(proofs)} structured Evaluation bodies provably agree with the generated operators.")

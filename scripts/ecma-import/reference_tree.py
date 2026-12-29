@@ -23,6 +23,11 @@ def reference_steps(body, *, allocation=False):
             lead = prefix + "1. " + anchor
             if "IfStep" in step:
                 yield from conditional(step, lead + "If ", prefix)
+            elif "RepeatStep" in step:
+                loop = unwrap(step, "RepeatStep")
+                require(loop["cond"] == {"NoCondition": {}}, "expected unconditional repeat")
+                yield lead + "Repeat,"
+                yield from descend(loop["body"], prefix + "  ")
             elif "ForEachStep" in step:
                 loop = unwrap(step, "ForEachStep")
                 require(loop["ty"] is None and loop["forward"] is True, "expected forward iteration")

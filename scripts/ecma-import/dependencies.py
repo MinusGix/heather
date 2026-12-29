@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, OBJECT_HEADERS
+from source import ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, OBJECT_HEADERS, SUPER, THIS_HEADERS
 from structured import require, unwrap
 
 
@@ -86,7 +86,7 @@ def builtin_path(path):
     return builtin_path(access["base"]) + "." + access["name"]
 
 
-def signature(head, receiver=""):
+def signature(head, receiver="", receiver_type="an Object Environment Record"):
     """Rebuild a selected algorithm's header from its formal parameters."""
     kind, = head
     op = head[kind]
@@ -104,7 +104,7 @@ def signature(head, receiver=""):
         require(kind == "ConcreteMethodHead", "expected a concrete method")
         require(bool(receiver), "missing receiver")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
-                                                    "ty": "an Object Environment Record"}, "unexpected receiver")
+                                                    "ty": receiver_type}, "unexpected receiver")
         name = op["concMethodName"]
     else:
         name = operation_name(head)
@@ -125,6 +125,8 @@ def signature(head, receiver=""):
     result = op["retTy"]
     if name == "ToPropertyKey":
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
+    if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
+        result = "an Object, *null*, or *undefined*"
     return f"{name} ( {args}): {result}"
 
 
@@ -140,6 +142,12 @@ def audit(algorithm, calls, arities):
         syntax.update({"?NamedEvaluation", "IsIdentifierRef", "StringValue"})
         if algorithm.name == "=":
             syntax.update({"AssignmentTargetType", "?DestructuringAssignmentEvaluation"})
+    if algorithm.clause == SUPER:
+        extra["IsStrict"] = ("", 1)
+        if algorithm.name == "super.":
+            syntax.add("StringValue")
+    if algorithm.clause in THIS_HEADERS or algorithm.clause in (SUPER, MAKE_SUPER):
+        syntax.add("InvokeMethodExpression")
     if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference",
                           "DeleteBinding", "GetV", "Call"):
         syntax.add("InvokeMethodExpression")
@@ -195,7 +203,7 @@ def audit(algorithm, calls, arities):
                     f"unexpected arity or completion marker on {site.name}")
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
-    require(calls.assertions == (1 if algorithm.name == "ToPropertyKey" else 0),
+    require(calls.assertions == (1 if algorithm.name in ("ToPropertyKey", "GetSuperBase") else 0),
             "unexpected ! assertion of normal completion")
 
 
