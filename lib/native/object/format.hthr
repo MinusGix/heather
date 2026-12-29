@@ -1,13 +1,14 @@
 // The object file format: ELF64 for x86-64, as a linker reads it.
 //
-// `Elf::read` is a specification. It takes a file apart into sections and symbols, or
-// refuses it, and knows nothing of the program that wrote the file. It accepts what it can
-// explain and no more: relocations and other kinds of sections are refused until someone
-// describes what they mean.
+// `Elf::read` is a specification. It takes a file apart into sections, symbols, and
+// relocations, or refuses it, and knows nothing of the program that wrote the file. It accepts
+// what it can explain and no more: W^X sections, unknown relocation kinds, and other section
+// kinds are refused until someone describes what they mean.
 //
 // The numbers and the order of the fields are from the ELF gABI, chapters "Object Files",
-// "Sections" and "Symbol Table", and from the x86-64 psABI for the machine's number.
-// docs/native/elf-design.md and docs/native/compiler-design.md, section 12, explain the design.
+// "Sections", "Symbol Table", and "Relocation", and from the x86-64 psABI for the machine and
+// relocation numbers. docs/native/elf-design.md and docs/native/compiler-design.md, section 12,
+// explain the design.
 import std::core;
 import std::num;
 import std::num::nat;
@@ -51,14 +52,32 @@ namespace Elf {
         bytes,
         symbols,
         names,
+        // Relocation entries with explicit addends (`SHT_RELA`).
+        rela,
+        // Zero-initialized memory occupying no bytes in the file (`SHT_NOBITS`, e.g. `.bss`).
+        nobits,
     }
 
     fn kind_of(n: ℕ) → Option<Kind> {
-        match n {
-            1 => Some(Kind::bytes),
-            2 => Some(Kind::symbols),
-            3 => Some(Kind::names),
-            _ => None,
+        if Nat::eq_bool(n, SHT_PROGBITS) {
+            Some(Kind::bytes)
+        } else if Nat::eq_bool(n, SHT_SYMTAB) {
+            Some(Kind::symbols)
+        } else if Nat::eq_bool(n, SHT_STRTAB) {
+            Some(Kind::names)
+        } else if Nat::eq_bool(n, SHT_RELA) {
+            Some(Kind::rela)
+        } else if Nat::eq_bool(n, SHT_NOBITS) {
+            Some(Kind::nobits)
+        } else {
+            None
+        }
+    }
+
+    fn kind_is_nobits(k: Kind) → Bool {
+        match k {
+            nobits => true,
+            _ => false,
         }
     }
 
@@ -66,23 +85,51 @@ namespace Elf {
     inductive Use {
         // Nothing. It is for the linker.
         none,
-        // The section is in memory, and the program may run it.
+        // The section is in memory, read-only (`.rodata`).
+        rodata,
+        // The section is in memory, readable and writable (`.data`, `.bss`).
+        data,
+        // The section is in memory, and the program may run it (`.text`).
         code,
     }
 
     fn Use::is_loaded(u: Use) → Bool {
         match u {
             none => false,
+            rodata => true,
+            data => true,
             code => true,
         }
     }
 
-    // `SHF_ALLOC | SHF_EXECINSTR` is 6.
+    fn use_is_none(u: Use) → Bool {
+        match u {
+            none => true,
+            _ => false,
+        }
+    }
+
+    fn use_is_data(u: Use) → Bool {
+        match u {
+            data => true,
+            _ => false,
+        }
+    }
+
+    // `SHF_ALLOC` (2) is read-only data, `SHF_ALLOC | SHF_WRITE` (3) is writable data, and
+    // `SHF_ALLOC | SHF_EXECINSTR` (6) is executable code. W^X (`SHF_WRITE | SHF_EXECINSTR`,
+    // flags 5 or 7) is refused.
     fn use_of(flags: ℕ) → Option<Use> {
-        match flags {
-            0 => Some(Use::none),
-            6 => Some(Use::code),
-            _ => None,
+        if Nat::eq_bool(flags, 0) {
+            Some(Use::none)
+        } else if Nat::eq_bool(flags, SHF_ALLOC) {
+            Some(Use::rodata)
+        } else if Nat::eq_bool(flags, SHF_ALLOC + SHF_WRITE) {
+            Some(Use::data)
+        } else if Nat::eq_bool(flags, SHF_ALLOC + SHF_EXECINSTR) {
+            Some(Use::code)
+        } else {
+            None
         }
     }
 
@@ -91,11 +138,19 @@ namespace Elf {
     fn valid_meta(kind: Kind, link, info, row: ℕ) → Bool {
         match kind {
             symbols => true,
+            rela => true,
             _ => Nat::eq_bool(link, 0) && Nat::eq_bool(info, 0) && Nat::eq_bool(row, 0),
         }
     }
 
-    // One row of the table, with the bytes that it speaks of.
+    fn valid_payload(kind: Kind, use_: Use, content: List<u8>, zeros: ℕ) → Bool {
+        match kind {
+            nobits => use_is_data(use_) && Nat::eq_bool(content.len(), 0),
+            _ => Nat::eq_bool(zeros, 0),
+        }
+    }
+
+    // One row of the table, with the bytes that it speaks of (and zero-filled length for `nobits`).
     struct Part {
         name: ℕ,
         kind: Kind,
@@ -105,9 +160,33 @@ namespace Elf {
         align: ℕ,
         row: ℕ,
         content: List<u8>,
+        zeros: ℕ,
     }
 
-    fn Part::valid(p: Part) → Bool { valid_align(p.align) && valid_meta(p.kind, p.link, p.info, p.row) }
+    fn Part::size(p: Part) → ℕ { p.content.len() + p.zeros }
+
+    fn Part::valid(p: Part) → Bool {
+        valid_align(p.align) && valid_meta(p.kind, p.link, p.info, p.row) && valid_payload(p.kind, p.use_, p.content, p.zeros)
+    }
+
+    fn read_part_payload(
+        file: List<u8>,
+        name: ℕ,
+        kind: Kind,
+        use_: Use,
+        at_, size, link, info, align, row: ℕ,
+    ) → Option<Part> {
+        match kind {
+            nobits => {
+                <- Option::guard(use_is_data(use_));
+                Some(Part::mk(name, Kind::nobits, use_, link, info, align, row, [], size))
+            },
+            _ => {
+                let content <- file.slice(at_, size);
+                Some(Part::mk(name, kind, use_, link, info, align, row, content, 0))
+            },
+        }
+    }
 
     // An object file gives no addresses. That is the linker's work.
     fn read_part(file: List<u8>, row: Bytes::Row(section_widths)) → Option<Part> {
@@ -115,12 +194,12 @@ namespace Elf {
         let kind <- kind_of(kind);
         let use_ <- use_of(flags);
         <- Option::guard(Nat::eq_bool(address, 0) && valid_align(align) && valid_meta(kind, link, info, row));
-        let content <- file.slice(at_, size);
-        Some(Part::mk(name, kind, use_, link, info, align, row, content))
+        read_part_payload(file, name, kind, use_, at_, size, link, info, align, row)
     }
 
-    // No byte of the file belongs to two sections or overlaps the section header table
-    // `[sh_start, sh_start + sh_size)`. Sections are ordered in ascending file offset.
+    // No byte of the file belongs to two file-backed sections or overlaps the section header table
+    // `[sh_start, sh_start + sh_size)`. File-backed sections are ordered in ascending file offset;
+    // `SHT_NOBITS` sections occupy zero bytes in the file.
     fn read_parts(
         file: List<u8>,
         sh_start, sh_size: ℕ,
@@ -129,12 +208,19 @@ namespace Elf {
         match rows {
             [] => λ _ => Some([]),
             [row, .._] with (more) => λ end => {
+                let kind_num := row.snd.fst;
                 let at_ := row.snd.snd.snd.snd.fst;
                 let size := row.snd.snd.snd.snd.snd.fst;
-                <- Option::guard(Nat::le_bool(end, at_) && Nat::apart(at_, size, sh_start, sh_size));
-                let part <- read_part(file, row);
-                let parts <- more(at_ + size);
-                Some([part, ..parts])
+                if Nat::eq_bool(kind_num, SHT_NOBITS) {
+                    let part <- read_part(file, row);
+                    let parts <- more(end);
+                    Some([part, ..parts])
+                } else {
+                    <- Option::guard(Nat::le_bool(end, at_) && Nat::apart(at_, size, sh_start, sh_size));
+                    let part <- read_part(file, row);
+                    let parts <- more(at_ + size);
+                    Some([part, ..parts])
+                }
             },
         }
     }
@@ -175,14 +261,28 @@ namespace Elf {
         use_: Use,
         align: ℕ,
         content: List<u8>,
+        zeros: ℕ,
     }
+
+    fn Section::size(s: Section) → ℕ { s.content.len() + s.zeros }
 
     inductive What {
+        notype,
         data,
         function,
+        section,
     }
 
-    // A name for some bytes. They start `value` bytes after the start of the section.
+    fn What::is_plain(w: What) → Bool {
+        match w {
+            data => true,
+            function => true,
+            _ => false,
+        }
+    }
+
+    // A name for some bytes. They start `value` bytes after the start of the section, or
+    // `section = 0` (`SHN_UNDEF`) for an external undefined symbol.
     struct Symbol {
         name: List<u8>,
         what: What,
@@ -191,13 +291,59 @@ namespace Elf {
         size: ℕ,
     }
 
+    // x86-64 relocation kinds (`Elf64_Rela.r_info` low 32 bits).
+    inductive RelaKind {
+        // `R_X86_64_64` (1): 64-bit direct `S + A`.
+        abs64,
+        // `R_X86_64_PC32` (2): 32-bit signed PC-relative `S + A - P`.
+        pc32,
+        // `R_X86_64_PLT32` (4): 32-bit signed PC-relative call/branch `L + A - P`.
+        plt32,
+    }
+
+    fn RelaKind::width(k: RelaKind) → ℕ {
+        match k {
+            abs64 => 8,
+            pc32 => 4,
+            plt32 => 4,
+        }
+    }
+
+    fn rela_kind_of(n: ℕ) → Option<RelaKind> {
+        if Nat::eq_bool(n, R_X86_64_64) {
+            Some(RelaKind::abs64)
+        } else if Nat::eq_bool(n, R_X86_64_PC32) {
+            Some(RelaKind::pc32)
+        } else if Nat::eq_bool(n, R_X86_64_PLT32) {
+            Some(RelaKind::plt32)
+        } else {
+            None
+        }
+    }
+
+    // One `Elf64_Rela` entry. `addend` is the raw 64-bit two's-complement bit pattern (`< 2^64`).
+    struct Rela {
+        offset: ℕ,
+        symbol: ℕ,
+        kind: RelaKind,
+        addend: ℕ,
+    }
+
+    // All relocations targeting section `target` (1-based section index).
+    struct RelaSection {
+        target: ℕ,
+        entries: List<Rela>,
+    }
+
     struct Object {
         sections: List<Section>,
-        // For people who look into the program, such as with a debugger. Other files can't
-        // use them, and two may have the same name.
+        // For people who look into the program, such as with a debugger, and local section
+        // symbols for relocations. Other files can't use them, and two may have the same name.
         inside: List<Symbol>,
-        // For other files.
+        // For other files (both defined exports and `SHN_UNDEF` external references).
         symbols: List<Symbol>,
+        // Relocation tables (`SHT_RELA`).
+        relas: List<RelaSection>,
     }
 
     fn read_sections(names: List<u8>, parts: List<Part>) → Option<List<Section>> {
@@ -206,23 +352,31 @@ namespace Elf {
             [part, .._] with (more) => {
                 let name <- Bytes::read_cstr(names.drop(part.name));
                 let sections <- more;
-                Some([Section::mk(name, part.use_, part.align, part.content), ..sections])
+                Some([Section::mk(name, part.use_, part.align, part.content, part.zeros), ..sections])
             },
         }
     }
 
-    // `STT_OBJECT` (1) is data and `STT_FUNC` (2) a function; `STB_GLOBAL` adds 16.
+    // `STT_NOTYPE` (0), `STT_OBJECT` (1), `STT_FUNC` (2), `STT_SECTION` (3); `STB_GLOBAL` adds 16.
     fn what_of(shared: Bool, n: ℕ) → Option<What> {
         match shared {
-            false => match n {
-                1 => Some(What::data),
-                2 => Some(What::function),
-                _ => None,
+            false => if Nat::eq_bool(n, st_info(STB_LOCAL, STT_OBJECT)) {
+                Some(What::data)
+            } else if Nat::eq_bool(n, st_info(STB_LOCAL, STT_FUNC)) {
+                Some(What::function)
+            } else if Nat::eq_bool(n, st_info(STB_LOCAL, STT_SECTION)) {
+                Some(What::section)
+            } else {
+                None
             },
-            true => match n {
-                17 => Some(What::data),
-                18 => Some(What::function),
-                _ => None,
+            true => if Nat::eq_bool(n, st_info(STB_GLOBAL, STT_NOTYPE)) {
+                Some(What::notype)
+            } else if Nat::eq_bool(n, st_info(STB_GLOBAL, STT_OBJECT)) {
+                Some(What::data)
+            } else if Nat::eq_bool(n, st_info(STB_GLOBAL, STT_FUNC)) {
+                Some(What::function)
+            } else {
+                None
             },
         }
     }
@@ -234,16 +388,54 @@ namespace Elf {
         }
     }
 
-    // Visibility `STV_DEFAULT` (0) is the usual one. The bytes lie inside a section, and
-    // exported (global) symbols have non-empty names in a loaded section.
+    fn read_symbol_body(
+        shared: Bool,
+        name: List<u8>,
+        what: What,
+        section, value, size: ℕ,
+        parts: List<Part>,
+    ) → Option<Symbol> {
+        match shared {
+            false => {
+                let part <- numbered(parts, section);
+                match what {
+                    section => {
+                        <- Option::guard(! non_empty(name) && Nat::eq_bool(value, 0) && Nat::eq_bool(size, 0) && part.use_.is_loaded());
+                        Some(Symbol::mk(name, What::section, section, value, size))
+                    },
+                    _ => {
+                        <- Option::guard(Nat::le_bool(value + size, part.size()));
+                        Some(Symbol::mk(name, what, section, value, size))
+                    },
+                }
+            },
+            true => {
+                <- Option::guard(non_empty(name));
+                match section {
+                    0 => {
+                        <- Option::guard(Nat::eq_bool(value, 0) && Nat::eq_bool(size, 0));
+                        Some(Symbol::mk(name, what, SHN_UNDEF, value, size))
+                    },
+                    k + 1 => {
+                        let part <- numbered(parts, Succ(k));
+                        <- Option::guard(Nat::le_bool(value + size, part.size()) && part.use_.is_loaded());
+                        Some(Symbol::mk(name, what, Succ(k), value, size))
+                    },
+                }
+            },
+        }
+    }
+
+    // Visibility `STV_DEFAULT` (0) is the usual one. Defined symbols lie inside their section;
+    // local `STT_SECTION` symbols have empty name, zero value/size, and point to a loaded section;
+    // global symbols have non-empty names and are either `SHN_UNDEF` (value/size 0) or in a loaded
+    // section.
     fn read_symbol(shared: Bool, names: List<u8>, parts: List<Part>, row: Bytes::Row(symbol_widths)) → Option<Symbol> {
         let (name, binding, visibility, section, value, size, _) := row;
         let name <- Bytes::read_cstr(names.drop(name));
         let what <- what_of(shared, binding);
-        let part <- numbered(parts, section);
-        <- Option::guard(Nat::eq_bool(visibility, STV_DEFAULT) && Nat::le_bool(value + size, part.content.len()));
-        <- Option::guard(! shared || (non_empty(name) && part.use_.is_loaded()));
-        Some(Symbol::mk(name, what, section, value, size))
+        <- Option::guard(Nat::eq_bool(visibility, STV_DEFAULT));
+        read_symbol_body(shared, name, what, section, value, size, parts)
     }
 
     fn read_symbols(
@@ -272,6 +464,16 @@ namespace Elf {
             [part, .._] with (rest) => match part.kind {
                 symbols => [part, ..rest],
                 _ => rest,
+            },
+        }
+    }
+
+    fn indexed_symbol_tables(parts: List<Part>) → ℕ → List<ℕ × Part> {
+        match parts {
+            [] => λ _ => [],
+            [part, .._] with (rest) => λ idx => match part.kind {
+                symbols => [(idx, part), ..rest(Succ(idx))],
+                _ => rest(Succ(idx)),
             },
         }
     }
@@ -306,12 +508,88 @@ namespace Elf {
         Some((inside, symbols))
     }
 
+    // ## Relocations (`SHT_RELA`)
+
+    fn rela_apart(a, b: Rela) → Bool { Nat::apart(a.offset, a.kind.width(), b.offset, b.kind.width()) }
+
+    fn rela_apart_from(r: Rela, rs: List<Rela>) → Bool {
+        match rs {
+            [] => true,
+            [s, .._] with (more) => rela_apart(r, s) && more,
+        }
+    }
+
+    fn relas_disjoint(rs: List<Rela>) → Bool {
+        match rs {
+            [] => true,
+            [r, ..rs] with (more) => rela_apart_from(r, rs) && more,
+        }
+    }
+
+    fn has_target(k: ℕ, rs: List<RelaSection>) → Bool {
+        match rs {
+            [] => false,
+            [r, .._] with (more) => Nat::eq_bool(r.target, k) || more,
+        }
+    }
+
+    fn targets_differ(rs: List<RelaSection>) → Bool {
+        match rs {
+            [] => true,
+            [r, ..rs] with (more) => ! has_target(r.target, rs) && more,
+        }
+    }
+
+    fn read_rela_entry(total_syms, target_len: ℕ, row: Bytes::Row(rela_widths)) → Option<Rela> {
+        let (offset, typ, sym, addend, _) := row;
+        let kind <- rela_kind_of(typ);
+        <- Option::guard(Nat::le_bool(1, sym) && Nat::le_bool(sym, total_syms) && Nat::le_bool(offset + kind.width(), target_len));
+        Some(Rela::mk(offset, sym, kind, addend))
+    }
+
+    fn read_rela_entries(total_syms, target_len: ℕ, rows: List<Bytes::Row(rela_widths)>) → Option<List<Rela>> {
+        match rows {
+            [] => Some([]),
+            [row, .._] with (more) => {
+                let entry <- read_rela_entry(total_syms, target_len, row);
+                let entries <- more;
+                Some([entry, ..entries])
+            },
+        }
+    }
+
+    fn read_rela_section(parts: List<Part>, symtab_idx, total_syms: ℕ, part: Part) → Option<RelaSection> {
+        <- Option::guard(use_is_none(part.use_) && Nat::eq_bool(part.row, RELA_SIZE) && Nat::eq_bool(part.content.len() % RELA_SIZE, 0) && Nat::eq_bool(part.link, symtab_idx));
+        let target <- numbered(parts, part.info);
+        <- Option::guard(target.use_.is_loaded() && ! kind_is_nobits(target.kind));
+        let rows <- Bytes::read_rows(rela_widths, part.content.len() / RELA_SIZE)(part.content);
+        let entries <- read_rela_entries(total_syms, target.content.len(), rows);
+        <- Option::guard(relas_disjoint(entries));
+        Some(RelaSection::mk(part.info, entries))
+    }
+
+    fn read_relas(all_parts: List<Part>, symtab_idx, total_syms: ℕ, parts: List<Part>) → Option<List<RelaSection>> {
+        match parts {
+            [] => Some([]),
+            [part, .._] with (more) => match part.kind {
+                rela => {
+                    let sec <- read_rela_section(all_parts, symtab_idx, total_syms, part);
+                    let rest <- more;
+                    Some([sec, ..rest])
+                },
+                _ => more,
+            },
+        }
+    }
+
     fn read_object(names: ℕ, parts: List<Part>) → Option<Object> {
         let names <- names_in(parts, names);
         let sections <- read_sections(names, parts);
-        let table <- only(symbol_tables(parts));
-        let symbols <- read_table(parts, table);
-        Some(Object::mk(sections, symbols.fst, symbols.snd))
+        let found_table <- only(indexed_symbol_tables(parts)(1));
+        let symbols <- read_table(parts, found_table.snd);
+        let relas <- read_relas(parts, found_table.fst, symbols.fst.len() + symbols.snd.len(), parts);
+        <- Option::guard(targets_differ(relas));
+        Some(Object::mk(sections, symbols.fst, symbols.snd, relas))
     }
 
     // What a file says, if it follows the format.

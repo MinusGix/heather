@@ -44,6 +44,8 @@ namespace Elf {
 
     fn SYM_SIZE → ℕ { 24 }
 
+    fn RELA_SIZE → ℕ { 24 }
+
     // ## Section types (`sh_type`) and flags (`sh_flags`)
 
     fn SHT_PROGBITS → ℕ { 1 }
@@ -52,25 +54,43 @@ namespace Elf {
 
     fn SHT_STRTAB → ℕ { 3 }
 
+    fn SHT_RELA → ℕ { 4 }
+
+    fn SHT_NOBITS → ℕ { 8 }
+
     fn SHF_WRITE → ℕ { 1 }
 
     fn SHF_ALLOC → ℕ { 2 }
 
     fn SHF_EXECINSTR → ℕ { 4 }
 
-    // ## Symbol binding, type, and visibility (`st_info`, `st_other`)
+    // ## Symbol binding, type, visibility, and special indices (`st_info`, `st_other`, `st_shndx`)
 
     fn STB_LOCAL → ℕ { 0 }
 
     fn STB_GLOBAL → ℕ { 1 }
 
+    fn STT_NOTYPE → ℕ { 0 }
+
     fn STT_OBJECT → ℕ { 1 }
 
     fn STT_FUNC → ℕ { 2 }
 
+    fn STT_SECTION → ℕ { 3 }
+
     fn STV_DEFAULT → ℕ { 0 }
 
+    fn SHN_UNDEF → ℕ { 0 }
+
     fn st_info(bind, typ: ℕ) → ℕ { bind * 16 + typ }
+
+    // ## x86-64 relocation types (`Elf64_Rela.r_info` low 32 bits)
+
+    fn R_X86_64_64 → ℕ { 1 }
+
+    fn R_X86_64_PC32 → ℕ { 2 }
+
+    fn R_X86_64_PLT32 → ℕ { 4 }
 
     // ## Program header types (`p_type`), flags (`p_flags`), and loader bounds
 
@@ -102,6 +122,10 @@ namespace Elf {
 
     // name, info, other, shndx, value, size. Total = 24 bytes.
     fn symbol_widths → List<ℕ> { [4, 1, 1, 2, 8, 8] }
+
+    // offset, type, sym, addend. On ELFDATA2LSB, `r_info = (r_sym << 32) | r_type` is literally
+    // two adjacent 4-byte little-endian fields `[r_type, r_sym]`. Total = 24 bytes.
+    fn rela_widths → List<ℕ> { [8, 4, 4, 8] }
 
     // type, flags, offset, vaddr, paddr, filesz, memsz, align. Total = 56 bytes.
     fn segment_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 8, 8] }

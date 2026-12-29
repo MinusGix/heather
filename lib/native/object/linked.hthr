@@ -9,8 +9,11 @@ import std::num::facts;
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::signed;
+import std::data::bytes;
 import std::data::list::list;
 import std::data::list::mem;
+import std::data::list::window;
+import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;
@@ -28,6 +31,8 @@ import self::format;
 import self::write;
 
 namespace Elf {
+    // ## Per-section loaded memory rights
+
     // The bytes are in memory from `la` on, the thread may run them, and they are in the lower
     // half of the addresses, where Linux puts programs. The processor has what the compiler
     // writes code for, and the thread may use it.
@@ -37,21 +42,174 @@ namespace Elf {
         low: BitVec::to_nat(la) + code.len() < 2 ^ 47,
     }
 
+    // Read-only loaded section (`.rodata`): readable, non-writable, non-executable, canonical low.
+    struct ReadOnlySection(own: Rights, la: Linear, size: ℕ) {
+        reads: own.Reads(Range::mk(la, size)),
+        no_write: (a: Linear) → Range::mk(la, size).Has(a) → own.writes(a) = false,
+        no_exec: (a: Linear) → Range::mk(la, size).Has(a) → own.code(a) = None,
+        low: BitVec::to_nat(la) + size < 2 ^ 47,
+    }
+
+    // Read-write loaded section (`.data`, `.bss`): readable, writable, non-executable, canonical low.
+    struct WritableSection(own: Rights, la: Linear, size: ℕ) {
+        reads: own.Reads(Range::mk(la, size)),
+        writes: own.Writes(Range::mk(la, size)),
+        no_exec: (a: Linear) → Range::mk(la, size).Has(a) → own.code(a) = None,
+        low: BitVec::to_nat(la) + size < 2 ^ 47,
+    }
+
+    // ## Relocation semantics (`SHT_RELA`)
+
+    fn relas_for_in(rs: List<RelaSection>, k: ℕ) → List<Rela> {
+        match rs {
+            [] => [],
+            [r, .._] with (more) => if Nat::eq_bool(r.target, k) { r.entries } else { more },
+        }
+    }
+
+    fn relas_for(object: Object, k: ℕ) → List<Rela> { relas_for_in(object.relas, k) }
+
+    // Resolve a 1-based symbol table index in `inside ++ symbols`:
+    // `SHN_UNDEF` (0) resolves through the linker's `address` map; defined symbols resolve to
+    // `place(sym.section) + sym.value`.
+    fn sym_addr(object: Object, place: ℕ → Linear, address: List<u8> → Linear, sym_idx: ℕ) → Option<Linear> {
+        let sym <- numbered(object.inside ++ object.symbols, sym_idx);
+        match sym.section {
+            0 => Some(address(sym.name)),
+            k + 1 => Some(place(Succ(k)).add(BitVec::of_nat(sym.value))),
+        }
+    }
+
+    // Exact 64-bit two's-complement relocation value: `S + A` for `abs64`, `S + A - P` for
+    // `pc32` / `plt32`.
+    fn reloc_value(kind: RelaKind, p, s: Linear, addend: ℕ) → Linear {
+        let sa := s.add(BitVec::of_nat(addend));
+        match kind {
+            abs64 => sa,
+            pc32 => sa.sub(p),
+            plt32 => sa.sub(p),
+        }
+    }
+
+    // Signed 32-bit range check `[-2^31, 2^31 - 1]` on a 64-bit two's-complement displacement.
+    fn FitsSigned32(d: Linear) → Sort { d.to_nat() < 0x8000_0000 ∨ 0xffff_ffff_8000_0000 <= d.to_nat() }
+
+    fn RelocFits(kind: RelaKind, p, s: Linear, addend: ℕ) → Sort {
+        match kind {
+            abs64 => Unit,
+            pc32 => FitsSigned32(reloc_value(RelaKind::pc32, p, s, addend)),
+            plt32 => FitsSigned32(reloc_value(RelaKind::plt32, p, s, addend)),
+        }
+    }
+
+    // The exact little-endian bytes written into the relocation slot (`8` for `abs64`, `4` for
+    // `pc32` / `plt32`).
+    fn reloc_bytes(kind: RelaKind, p, s: Linear, addend: ℕ) → List<u8> {
+        Bytes::write_le(kind.width())(reloc_value(kind, p, s, addend).to_nat())
+    }
+
+    fn in_rela(i: ℕ, r: Rela) → Bool {
+        Nat::le_bool(r.offset, i) && Nat::le_bool(Succ(i), r.offset + r.kind.width())
+    }
+
+    fn in_any_rela(i: ℕ, rs: List<Rela>) → Bool {
+        match rs {
+            [] => false,
+            [r, .._] with (more) => in_rela(i, r) || more,
+        }
+    }
+
+    // The loaded bytes `live` match `raw` at every byte outside `relas`, and contain each
+    // relocation's resolved, range-checked little-endian value inside its slot.
+    struct Patched(raw, live: List<u8>, base: Linear, relas: List<Rela>, resolve: ℕ → Option<Linear>) {
+        same_len: live.len() = raw.len(),
+        untouched: (i: ℕ) → i < raw.len() → in_any_rela(i, relas) = false → live.get(i) = raw.get(i),
+        applied: (r: Rela) → Mem(r, relas) → ∃ s: Linear, (resolve(r.symbol) = Some(s)) × RelocFits(r.kind, base.add(BitVec::of_nat(r.offset)), s, r.addend) × (live.slice(r.offset, r.kind.width()) = Some(reloc_bytes(r.kind, base.add(BitVec::of_nat(r.offset)), s, r.addend))),
+    }
+
+    theorem list_eq_of_get<A>(xs, ys: List<A>):
+        xs.len() = ys.len() → ((i: ℕ) → i < ys.len() → xs.get(i) = ys.get(i)) → xs = ys
+    {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => λ _ _ => Refl(),
+                [_, .._] => λ len _ => false_elim(by omega),
+            },
+            [x, ..xs] with (ih) => match ys {
+                [] => λ len _ => false_elim(by omega),
+                [y, ..ys] => λ len gets => {
+                    have hd: x = y := Option::some_inj(gets(0, by omega));
+                    have tl: xs = ys := ih(ys, by omega, λ i lt => gets(Succ(i), by omega));
+                    cong_args(λ (a: A) (as: List<A>) => [a, ..as], hd, tl)
+                },
+            },
+        }
+    }
+
+    theorem patched_nil_eq(
+        raw, live: List<u8>, base: Linear, resolve: ℕ → Option<Linear>,
+        p: Patched(raw, live, base, [], resolve),
+    ): live = raw {
+        list_eq_of_get(live, raw, p.same_len, λ i lt => p.untouched(i, lt, Refl()))
+    }
+
+    theorem patched_nil_refl(
+        raw: List<u8>, base: Linear, resolve: ℕ → Option<Linear>,
+    ): Patched(raw, raw, base, [], resolve) {
+        Patched::mk(Refl(), λ _ _ _ => Refl(), λ _ no => false_elim(no))
+    }
+
+    // ## The linker and loader assumption
+
     // This is an assumption about the linker and the loader: they follow the format. Each
-    // section that the program runs gets a canonical, W^X-sound, aligned place disjoint from
-    // every other loaded section, and a function's address is the place of its section plus
-    // its value. `Elf::read` says which sections and symbols a file has, and nothing is assumed
-    // about a file that it refuses, or about the names that are only for people (`Object::inside`).
+    // loaded section gets a canonical, W^X-sound, aligned place disjoint from every other loaded
+    // section with per-section rights (`RX` for code, `R` for `.rodata`, `RW` for `.data`/`.bss`),
+    // code sections have their `SHT_RELA` relocations patched in place, and every defined global
+    // symbol's address is the place of its section plus its value. `Elf::read` says which sections,
+    // symbols, and relocations a file has, and nothing is assumed about a file that it refuses, or
+    // about the names that are only for people (`Object::inside`).
     struct Linked(file: List<u8>, own: Rights, address: List<u8> → Linear) {
         object: Object,
         says: read(file) = Some(object),
         sound: Rights::Sound(own),
         // Where section number `k` is.
         place: ℕ → Linear,
-        loaded: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → Loaded(own, place(k), s.content),
-        aligned: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → (s.align <= 1 ∨ BitVec::to_nat(place(k)) % s.align = 0),
-        apart: (j, k: ℕ) → (s, t: Section) → (j = k → Empty) → numbered(object.sections, j) = Some(s) → numbered(object.sections, k) = Some(t) → s.use_ = Use::code → t.use_ = Use::code → Range::mk(place(j), s.content.len()).Apart(Range::mk(place(k), t.content.len())),
-        symbols: (y: Symbol) → Mem(y, object.symbols) → address(y.name) = place(y.section).add(BitVec::of_nat(y.value)),
+        loaded_code: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → ∃ live: List<u8>, Patched(s.content, live, place(k), relas_for(object, k), sym_addr(object, place, address)) × Loaded(own, place(k), live),
+        loaded_rodata: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::rodata → ReadOnlySection(own, place(k), s.size()),
+        loaded_data: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::data → WritableSection(own, place(k), s.size()),
+        aligned: (k: ℕ) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_.is_loaded() = true → (s.align <= 1 ∨ BitVec::to_nat(place(k)) % s.align = 0),
+        apart: (j, k: ℕ) → (s, t: Section) → (j = k → Empty) → numbered(object.sections, j) = Some(s) → numbered(object.sections, k) = Some(t) → s.use_.is_loaded() = true → t.use_.is_loaded() = true → Range::mk(place(j), s.size()).Apart(Range::mk(place(k), t.size())),
+        symbols: (y: Symbol) → Mem(y, object.symbols) → match y.section {
+            0 => Unit,
+            k + 1 => address(y.name) = place(Succ(k)).add(BitVec::of_nat(y.value)),
+        },
+    }
+
+    theorem code_loaded_plain(
+        { file: List<u8> }, { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address), k: ℕ,
+        s: Section,
+        is_: numbered(l.object.sections, k) = Some(s),
+        use_: s.use_ = Use::code,
+        no_relas: relas_for(l.object, k) = [],
+    ): Loaded(own, l.place(k), s.content) {
+        let ⟨live, patched, loaded⟩ := l.loaded_code(k, s, is_, use_);
+        have p0: Patched(s.content, live, l.place(k), [], sym_addr(l.object, l.place, address)) :=
+            eq_subst_r(λ (rs: List<Rela>) => Patched(s.content, live, l.place(k), rs, sym_addr(l.object, l.place, address)), no_relas, patched);
+        eq_subst_r(λ (bs: List<u8>) => Loaded(own, l.place(k), bs), patched_nil_eq(s.content, live, l.place(k), _, p0), loaded)
+    }
+
+    theorem Linked::defined_symbol_addr(
+        { file: List<u8> }, { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address), y: Symbol,
+        in_: Mem(y, l.object.symbols),
+        defined: 0 < y.section,
+    ): address(y.name) = l.place(y.section).add(BitVec::of_nat(y.value)) {
+        have h := l.symbols(y, in_);
+        match y generalizing (h, defined) {
+            Symbol::mk(name, what, sec, value, size) => match sec generalizing (h, defined) {
+                0 => false_elim(by omega),
+                k + 1 => h,
+            },
+        }
     }
 
     theorem length_same(xs: List<u8>): xs.length() = xs.len() {
@@ -109,11 +267,11 @@ namespace Elf {
         have is_: l.object = object_of(code, inside, fs) :=
             Option::some_inj(Eq::trans(l.says, object_reads(code, inside, fs, file, written)));
         have there: Loaded(own, l.place(2), code) :=
-            l.loaded(2, Section::mk(text_name, Use::code, 64, code), map_eq(λ (o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
+            code_loaded_plain(l, 2, Section::mk(text_name, Use::code, 64, code, 0), map_eq(λ (o: Object) => numbered(o.sections, 2), _, _, is_), Refl(), map_eq(λ (o: Object) => relas_for(o, 2), _, _, is_));
         CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ (o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
     }
 
-    // ## The assumption can hold
+    // ## The assumption can hold (single-section object)
 
     // Every file that we write can be linked and loaded at any 64-byte-aligned place in the lower
     // half with enough room after it. So `Linked` contradicts nothing.
@@ -220,31 +378,50 @@ namespace Elf {
         }
     }
 
-    // If the section `o` at index `k` is there and runs, it is section 2 with these bytes and alignment 64.
-    fn RunsOnly(k: ℕ, o: Option<Section>, code: List<u8>) → Sort {
-        (s: Section) → o = Some(s) → s.use_ = Use::code → (k = 2) × (s.content = code) × (s.align = 64)
+    // If the section `o` at index `k` is there and loaded, it is section 2 (`Use::code`) with
+    // these bytes and alignment 64.
+    fn LoadedOnly(k: ℕ, o: Option<Section>, code: List<u8>) → Sort {
+        (s: Section) → o = Some(s) → s.use_.is_loaded() = true → (k = 2) × (s.use_ = Use::code) × (s.content = code) × (s.align = 64)
     }
 
-    theorem not_code(u: Use, no: u = Use::none, yes: u = Use::code): (T: Sort) → T { by ground(no, yes) }
+    theorem not_loaded(u: Use, no: u = Use::none, yes: u.is_loaded() = true): (T: Sort) → T {
+        by ground(no, yes, Use::is_loaded)
+    }
 
-    theorem runs_not(k: ℕ, t: Section, code: List<u8>, no: t.use_ = Use::none): RunsOnly(k, Some(t), code) {
-        λ s is_ use_ => not_code(s.use_, map_eq(λ (s: Section) => s.use_, _, _, Option::some_inj(is_).symm).trans(no), use_)(_)
+    theorem loaded_not(k: ℕ, t: Section, code: List<u8>, no: t.use_ = Use::none): LoadedOnly(k, Some(t), code) {
+        λ s is_ ld => not_loaded(s.use_, map_eq(λ (s: Section) => s.use_, _, _, Option::some_inj(is_).symm).trans(no), ld)(_)
     }
 
     theorem code_section(code, table, names: List<u8>, k: ℕ):
-        RunsOnly(k, numbered([Section::mk(symtab_name, Use::none, 8, table), Section::mk(text_name, Use::code, 64, code), Section::mk(strtab_name, Use::none, 1, names), Section::mk(stack_name, Use::none, 1, [])], k), code)
+        LoadedOnly(k, numbered([Section::mk(symtab_name, Use::none, 8, table, 0), Section::mk(text_name, Use::code, 64, code, 0), Section::mk(strtab_name, Use::none, 1, names, 0), Section::mk(stack_name, Use::none, 1, [], 0)], k), code)
     {
         match k {
             0 => λ s is_ _ => Option::none_ne_some(is_),
-            1 => runs_not(1, _, _, Refl()),
+            1 => loaded_not(1, _, _, Refl()),
             2 => λ s is_ _ => {
                 have eq := Option::some_inj(is_);
-                (Refl(), map_eq(λ (s: Section) => s.content, _, _, eq), map_eq(λ (s: Section) => s.align, _, _, eq))
+                (Refl(), map_eq(λ (s: Section) => s.use_, _, _, eq), map_eq(λ (s: Section) => s.content, _, _, eq), map_eq(λ (s: Section) => s.align, _, _, eq))
             },
-            3 => runs_not(3, _, _, Refl()),
-            4 => runs_not(4, _, _, Refl()),
+            3 => loaded_not(3, _, _, Refl()),
+            4 => loaded_not(4, _, _, Refl()),
             _ => λ s is_ _ => Option::none_ne_some(is_),
         }
+    }
+
+    theorem code_ne_rodata(u: Use, h1: u = Use::code, h2: u = Use::rodata): (T: Sort) → T { by ground(h1, h2) }
+
+    theorem code_ne_data(u: Use, h1: u = Use::code, h2: u = Use::data): (T: Sort) → T { by ground(h1, h2) }
+
+    theorem use_loaded_of_code(u: Use, h: u = Use::code): u.is_loaded() = true {
+        eq_subst_r(λ (x: Use) => x.is_loaded() = true, h.symm, Refl())
+    }
+
+    theorem use_loaded_of_rodata(u: Use, h: u = Use::rodata): u.is_loaded() = true {
+        eq_subst_r(λ (x: Use) => x.is_loaded() = true, h.symm, Refl())
+    }
+
+    theorem use_loaded_of_data(u: Use, h: u = Use::data): u.is_loaded() = true {
+        eq_subst_r(λ (x: Use) => x.is_loaded() = true, h.symm, Refl())
     }
 
     // Wherever the code is in memory with 64-byte alignment and sound rights, that is what a
@@ -267,10 +444,31 @@ namespace Elf {
             object_reads(code, inside, fs, file, written),
             sound,
             λ _ => la,
-            λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(own, la, b), code_section(code, _, _, k)(s, is_, use_).snd.fst, loaded),
-            λ k s is_ use_ => Inr(eq_subst_l(λ (a: ℕ) => BitVec::to_nat(la) % a = 0, code_section(code, _, _, k)(s, is_, use_).snd.snd, aligned)),
-            λ j k s t ne is_j is_k u_j u_k => false_elim(ne(code_section(code, _, _, j)(s, is_j, u_j).fst.trans(code_section(code, _, _, k)(t, is_k, u_k).fst.symm))),
-            λ y in_ => address_of(la, symbols_of(fs))(differ, y, in_),
+            λ k s is_ use_ => {
+                have cs := code_section(code, _, _, k)(s, is_, use_loaded_of_code(s.use_, use_));
+                have ld: Loaded(own, la, s.content) :=
+                    eq_subst_l(λ (b: List<u8>) => Loaded(own, la, b), cs.snd.snd.fst, loaded);
+                ⟨s.content, patched_nil_refl(s.content, la, _), ld⟩
+            },
+            λ k s is_ use_ => {
+                have cs := code_section(code, _, _, k)(s, is_, use_loaded_of_rodata(s.use_, use_));
+                code_ne_rodata(s.use_, cs.snd.fst.symm, use_)(_)
+            },
+            λ k s is_ use_ => {
+                have cs := code_section(code, _, _, k)(s, is_, use_loaded_of_data(s.use_, use_));
+                code_ne_data(s.use_, cs.snd.fst.symm, use_)(_)
+            },
+            λ k s is_ ld => Inr(eq_subst_l(λ (a: ℕ) => BitVec::to_nat(la) % a = 0, code_section(code, _, _, k)(s, is_, ld).snd.snd.snd, aligned)),
+            λ j k s t ne is_j is_k ld_j ld_k => false_elim(ne(code_section(code, _, _, j)(s, is_j, ld_j).fst.trans(code_section(code, _, _, k)(t, is_k, ld_k).fst.symm))),
+            λ y in_ => {
+                have addr := address_of(la, symbols_of(fs))(differ, y, in_);
+                match y generalizing (addr) {
+                    Symbol::mk(name, what, sec, value, size) => match sec {
+                        0 => (),
+                        k + 1 => addr,
+                    },
+                }
+            },
         )
     }
 
@@ -282,5 +480,612 @@ namespace Elf {
         aligned: BitVec::to_nat(la) % 64 = 0,
     ): Linked(file, rights_at(la, code), address_in(la, symbols_of(fs))) {
         linked_there(written, rights_at_sound(la, code, room), la, loaded_at(la, code, room), aligned)
+    }
+
+    // ## The assumption can hold for multi-section relocated objects
+
+    fn in_range_bit(la: Linear, size: ℕ, a: Linear) → Bool { blt(BitVec::to_nat(a - la), size) }
+
+    theorem in_range_true(la: Linear, n: ℕ, a: Linear, h: Range::mk(la, n).Has(a)): in_range_bit(la, n, a) = true {
+        leb_true(_, _, h)
+    }
+
+    theorem in_range_has(la: Linear, n: ℕ, a: Linear, h: in_range_bit(la, n, a) = true): Range::mk(la, n).Has(a) {
+        le_of_leb(_, _, h)
+    }
+
+    theorem in_range_false_of_apart(
+        la, lb: Linear, n, m: ℕ, a: Linear,
+        ap: Range::mk(la, n).Apart(Range::mk(lb, m)),
+        in_a: Range::mk(la, n).Has(a),
+    ): in_range_bit(lb, m, a) = false {
+        match h: in_range_bit(lb, m, a) {
+            false => Refl(),
+            true => false_elim(ap(a, in_a, in_range_has(lb, m, a, h))),
+        }
+    }
+
+    theorem range_addr_nat(
+        la: Linear, n: ℕ, a: Linear,
+        room: BitVec::to_nat(la) + n < 2 ^ 47,
+        h: Range::mk(la, n).Has(a),
+    ): BitVec::to_nat(a) = BitVec::to_nat(la) + BitVec::to_nat(a - la) {
+        let k := BitVec::to_nat(a - la);
+        have small: BitVec::to_nat(la) + k < 2 ^ 47 := by omega;
+        map_eq(BitVec::to_nat, _, _, Linear::reach(la, a).symm).trans(place_number(la, k, small))
+    }
+
+    theorem range_has_low(
+        la: Linear, n: ℕ, a: Linear,
+        room: BitVec::to_nat(la) + n < 2 ^ 47,
+        h: Range::mk(la, n).Has(a),
+    ): BitVec::to_nat(a) < 2 ^ 47 {
+        have eq := range_addr_nat(la, n, a, room, h);
+        by omega
+    }
+
+    theorem low_ranges_apart(
+        la1: Linear, n1: ℕ, la2: Linear, n2: ℕ,
+        order: BitVec::to_nat(la1) + n1 <= BitVec::to_nat(la2),
+        room1: BitVec::to_nat(la1) + n1 < 2 ^ 47,
+        room2: BitVec::to_nat(la2) + n2 < 2 ^ 47,
+    ): Range::mk(la1, n1).Apart(Range::mk(la2, n2)) {
+        λ a h1 h2 => {
+            have e1 := range_addr_nat(la1, n1, a, room1, h1);
+            have e2 := range_addr_nat(la2, n2, a, room2, h2);
+            by omega
+        }
+    }
+
+    // Per-section W^X-sound rights for `.text` (RX), `.rodata` (R), `.data` (RW), and `.bss` (RW).
+    fn multi_rights(
+        text_la: Linear,
+        live: List<u8>,
+        rodata_la: Linear,
+        rodata_size: ℕ,
+        data_la: Linear,
+        data_size: ℕ,
+        bss_la: Linear,
+        bss_size: ℕ,
+    ) → Rights {
+        Rights::mk(
+            λ a => in_range_bit(rodata_la, rodata_size, a),
+            λ a => in_range_bit(data_la, data_size, a) || in_range_bit(bss_la, bss_size, a),
+            λ a => if in_range_bit(text_la, live.len(), a) { live.get(BitVec::to_nat(a - text_la)) } else { None },
+            Native::Target::usual.features(),
+        )
+    }
+
+    theorem multi_rights_sound(
+        text_la: Linear, live: List<u8>, rodata_la: Linear, rodata_size: ℕ, data_la: Linear, data_size: ℕ,
+        bss_la: Linear, bss_size: ℕ,
+        r_text: BitVec::to_nat(text_la) + live.len() < 2 ^ 47,
+        r_ro: BitVec::to_nat(rodata_la) + rodata_size < 2 ^ 47,
+        r_data: BitVec::to_nat(data_la) + data_size < 2 ^ 47,
+        r_bss: BitVec::to_nat(bss_la) + bss_size < 2 ^ 47,
+        ap_td: Range::mk(text_la, live.len()).Apart(Range::mk(data_la, data_size)),
+        ap_tb: Range::mk(text_la, live.len()).Apart(Range::mk(bss_la, bss_size)),
+    ): Rights::Sound(multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size)) {
+        Rights::Sound::mk(
+            λ a own_ => match own_ {
+                Inl(Inl(r)) =>
+                    range_has_low(rodata_la, rodata_size, a, r_ro, in_range_has(rodata_la, rodata_size, a, r)),
+                Inl(Inr(w)) => match Bool::or_true_iff.mp(w) {
+                    Inl(wd) => range_has_low(data_la, data_size, a, r_data, in_range_has(data_la, data_size, a, wd)),
+                    Inr(wb) => range_has_low(bss_la, bss_size, a, r_bss, in_range_has(bss_la, bss_size, a, wb)),
+                },
+                Inr((b, h)) => match t: in_range_bit(text_la, live.len(), a) {
+                    true => range_has_low(text_la, live.len(), a, r_text, in_range_has(text_la, live.len(), a, t)),
+                    false => {
+                        have none_eq: (if in_range_bit(text_la, live.len(), a) { live.get(BitVec::to_nat(a - text_la)) } else { None }) = None :=
+                            map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, t);
+                        false_elim(Option::none_ne_some(none_eq.symm.trans(h)))
+                    },
+                },
+            },
+            λ a w => {
+                have not_t: in_range_bit(text_la, live.len(), a) = false := match Bool::or_true_iff.mp(w) {
+                    Inl(wd) =>
+                        in_range_false_of_apart(data_la, text_la, data_size, live.len(), a, Range::swap(_, _, ap_td), in_range_has(data_la, data_size, a, wd)),
+                    Inr(wb) =>
+                        in_range_false_of_apart(bss_la, text_la, bss_size, live.len(), a, Range::swap(_, _, ap_tb), in_range_has(bss_la, bss_size, a, wb)),
+                };
+                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, not_t)
+            },
+        )
+    }
+
+    theorem multi_rights_loaded(
+        text_la: Linear, live: List<u8>, rodata_la: Linear, rodata_size: ℕ, data_la: Linear, data_size: ℕ,
+        bss_la: Linear, bss_size: ℕ,
+        r_text: BitVec::to_nat(text_la) + live.len() < 2 ^ 47,
+    ):
+        Loaded(multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size), text_la, live)
+    {
+        let own := multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size);
+        have each: ∀ i < live.len(), own.code(text_la.add(BitVec::of_nat(0 + i))) = live.get(i) := λ i below => {
+            have step0: text_la.add(BitVec::of_nat(0 + i)) = text_la.add(BitVec::of_nat(i)) :=
+                map_eq(λ (k: ℕ) => text_la.add(BitVec::of_nat(k)), _, _, by omega);
+            have diff: BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la) = i := {
+                have sub_eq: text_la.add(BitVec::of_nat(i)) - text_la = BitVec::of_nat(i) :=
+                    map_eq(λ (x: Linear) => x - text_la, _, _, BitVec::add_comm(text_la, BitVec::of_nat(i))).trans(BitVec::add_sub_cancel(BitVec::of_nat(i), text_la));
+                have gap: 2 ^ 47 <= 2 ^ 64 := Nat::large_power(47, 64, Refl());
+                map_eq(BitVec::to_nat, _, _, sub_eq).trans(BitVec::to_nat_of_nat(64, i, second_small(_, _, _, _, below_top(_, _, _, _, below, r_text), gap)))
+            };
+            have in_t: in_range_bit(text_la, live.len(), text_la.add(BitVec::of_nat(i))) = true :=
+                map_eq(λ (k: ℕ) => blt(k, live.len()), _, _, diff).trans(leb_true(_, _, below));
+            have at_i: own.code(text_la.add(BitVec::of_nat(i))) = live.get(i) :=
+                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la)) } else { None }, _, _, in_t).trans(map_eq(λ (k: ℕ) => live.get(k), _, _, diff));
+            map_eq(own.code, _, _, step0).trans(at_i)
+        };
+        Loaded::mk(λ _ is_ => is_, eq_subst_r(λ (a: Linear) => own.Holds(a, live), Linear::plus_zero(text_la), holds_from(own, text_la, live)(0, each)), r_text)
+    }
+
+    theorem multi_rights_rodata(
+        text_la: Linear, live: List<u8>, rodata_la: Linear, rodata_size: ℕ, data_la: Linear, data_size: ℕ,
+        bss_la: Linear, bss_size: ℕ,
+        r_ro: BitVec::to_nat(rodata_la) + rodata_size < 2 ^ 47,
+        ap_rt: Range::mk(rodata_la, rodata_size).Apart(Range::mk(text_la, live.len())),
+        ap_rd: Range::mk(rodata_la, rodata_size).Apart(Range::mk(data_la, data_size)),
+        ap_rb: Range::mk(rodata_la, rodata_size).Apart(Range::mk(bss_la, bss_size)),
+    ):
+        ReadOnlySection(multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size), rodata_la, rodata_size)
+    {
+        ReadOnlySection::mk(
+            λ a h => Inl(in_range_true(rodata_la, rodata_size, a, h)),
+            λ a h => {
+                have nd := in_range_false_of_apart(rodata_la, data_la, rodata_size, data_size, a, ap_rd, h);
+                have nb := in_range_false_of_apart(rodata_la, bss_la, rodata_size, bss_size, a, ap_rb, h);
+                by ground(nd, nb)
+            },
+            λ a h => {
+                have nt := in_range_false_of_apart(rodata_la, text_la, rodata_size, live.len(), a, ap_rt, h);
+                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+            },
+            r_ro,
+        )
+    }
+
+    theorem multi_rights_data(
+        text_la: Linear, live: List<u8>, rodata_la: Linear, rodata_size: ℕ, data_la: Linear, data_size: ℕ,
+        bss_la: Linear, bss_size: ℕ,
+        r_data: BitVec::to_nat(data_la) + data_size < 2 ^ 47,
+        ap_dt: Range::mk(data_la, data_size).Apart(Range::mk(text_la, live.len())),
+    ):
+        WritableSection(multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size), data_la, data_size)
+    {
+        WritableSection::mk(
+            λ a h => Inr(Bool::or_true_iff.mpr(Inl(in_range_true(data_la, data_size, a, h)))),
+            λ a h => Bool::or_true_iff.mpr(Inl(in_range_true(data_la, data_size, a, h))),
+            λ a h => {
+                have nt := in_range_false_of_apart(data_la, text_la, data_size, live.len(), a, ap_dt, h);
+                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+            },
+            r_data,
+        )
+    }
+
+    theorem multi_rights_bss(
+        text_la: Linear, live: List<u8>, rodata_la: Linear, rodata_size: ℕ, data_la: Linear, data_size: ℕ,
+        bss_la: Linear, bss_size: ℕ,
+        r_bss: BitVec::to_nat(bss_la) + bss_size < 2 ^ 47,
+        ap_bt: Range::mk(bss_la, bss_size).Apart(Range::mk(text_la, live.len())),
+    ):
+        WritableSection(multi_rights(text_la, live, rodata_la, rodata_size, data_la, data_size, bss_la, bss_size), bss_la, bss_size)
+    {
+        WritableSection::mk(
+            λ a h => Inr(Bool::or_true_iff.mpr(Inr(in_range_true(bss_la, bss_size, a, h)))),
+            λ a h => Bool::or_true_iff.mpr(Inr(in_range_true(bss_la, bss_size, a, h))),
+            λ a h => {
+                have nt := in_range_false_of_apart(bss_la, text_la, bss_size, live.len(), a, ap_bt, h);
+                map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(a - text_la)) } else { None }, _, _, nt)
+            },
+            r_bss,
+        )
+    }
+
+    fn extended_place(text_la, rodata_la, data_la, bss_la: Linear, k: ℕ) → Linear {
+        match k {
+            2 => text_la,
+            3 => rodata_la,
+            4 => data_la,
+            5 => bss_la,
+            _ => text_la,
+        }
+    }
+
+    fn extended_address(text_la: Linear, ext_addr: List<u8> → Linear, symbols: List<Symbol>) → List<u8> → Linear {
+        match symbols {
+            [] => ext_addr,
+            [y, .._] with (rest) => λ name => if name_dec_eq.eq_bit(y.name, name) {
+                match y.section {
+                    0 => ext_addr(name),
+                    _ + 1 => text_la.add(BitVec::of_nat(y.value)),
+                }
+            } else {
+                rest(name)
+            },
+        }
+    }
+
+    theorem extended_address_of(text_la: Linear, ext_addr: List<u8> → Linear, ys: List<Symbol>):
+        all_differ(ys.map(λ y => y.name))
+            → (y: Symbol)
+        → Mem(y, ys)
+            → match y.section {
+                0 => Unit,
+                k + 1 => extended_address(text_la, ext_addr, ys)(y.name) = text_la.add(BitVec::of_nat(y.value)),
+            }
+    {
+        match ys {
+            [] => λ _ _ no => false_elim(no),
+            [z, ..ys] with (ih) => λ h y in_ => {
+                let t := both(_, _, h);
+                match in_ {
+                    Inl(same_) => eq_subst_l(
+                        λ (y: Symbol) => match y.section {
+                            0 => Unit,
+                            k + 1 =>
+                                extended_address(text_la, ext_addr, [z, ..ys])(y.name) = text_la.add(BitVec::of_nat(y.value)),
+                        },
+                        same_,
+                        match z {
+                            Symbol::mk(zn, zw, zsec, zval, zsz) => match zsec {
+                                0 => (),
+                                k + 1 =>
+                                    map_eq(λ (b: Bool) => if b { text_la.add(BitVec::of_nat(zval)) } else { extended_address(text_la, ext_addr, ys)(zn) }, _, _, name_eq_self(zn)),
+                            },
+                        },
+                    ),
+                    Inr(later) => {
+                        have diff: name_dec_eq.eq_bit(z.name, y.name) = false :=
+                            List::any_false_iff.mp(not_true(_, t.fst))(y.name, mem_map(y, ys, λ s => s.name, later));
+                        have sub := ih(t.snd, y, later);
+                        match y generalizing (diff, sub) {
+                            Symbol::mk(yn, yw, ysec, yval, ysz) => match ysec generalizing (sub) {
+                                0 => (),
+                                k + 1 => map_eq(
+                                    λ (b: Bool) => if b {
+                                        match z.section {
+                                            0 => ext_addr(yn),
+                                            _ + 1 => text_la.add(BitVec::of_nat(z.value)),
+                                        }
+                                    } else {
+                                        extended_address(text_la, ext_addr, ys)(yn)
+                                    },
+                                    _,
+                                    _,
+                                    diff,
+                                ).trans(sub),
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem extended_symbol_section(
+        fs: List<Named>, exts: List<List<u8>>, y: Symbol,
+        in_: Mem(y, symbols_of(fs) ++ extern_symbols(exts)),
+    ): y.section = 0 ∨ y.section = 2 {
+        match Mem::append.mp(in_) {
+            Inl(in_fs) => {
+                let ⟨f, _, eq⟩ := Mem::map.mp(in_fs);
+                Inr(map_eq(λ (s: Symbol) => s.section, _, _, eq.symm))
+            },
+            Inr(in_ex) => {
+                let ⟨x, _, eq⟩ := Mem::map.mp(in_ex);
+                Inl(map_eq(λ (s: Symbol) => s.section, _, _, eq.symm))
+            },
+        }
+    }
+
+    theorem use_distinct(u, v: Use, ne: u = v → Empty): (u = v → (T: Sort) → T) {
+        λ eq _ => false_elim(ne(eq))
+    }
+
+    // **Consistency (non-vacuity) of generalized `Elf::Linked`:** any multi-section relocatable
+    // object emitted by `Elf::object_extended` (with `.text`, `.rodata`, `.data`, `.bss`,
+    // `.rela.text`, and external `SHN_UNDEF` symbols) satisfies `Elf::Linked` at any aligned,
+    // non-overlapping canonical low placement whose live code bytes satisfy `Patched`.
+    theorem can_be_linked_extended(
+        { spec: ExtendedSpec }, { file: List<u8> },
+        written: object_extended(spec) = Some(file),
+        text_la, rodata_la, data_la, bss_la: Linear, live: List<u8>, ext_addr: List<u8> → Linear,
+        patched: Patched(spec.code, live, text_la, spec.relas, sym_addr(extended_object_of(spec), extended_place(text_la, rodata_la, data_la, bss_la), extended_address(text_la, ext_addr, extended_global_symbols(spec)))),
+        al_text: BitVec::to_nat(text_la) % 64 = 0, al_ro: BitVec::to_nat(rodata_la) % 16 = 0,
+        al_data: BitVec::to_nat(data_la) % 8 = 0, al_bss: BitVec::to_nat(bss_la) % 8 = 0,
+        o_tr: BitVec::to_nat(text_la) + spec.code.len() <= BitVec::to_nat(rodata_la),
+        o_rd: BitVec::to_nat(rodata_la) + spec.rodata.len() <= BitVec::to_nat(data_la),
+        o_db: BitVec::to_nat(data_la) + spec.data.len() <= BitVec::to_nat(bss_la),
+        r_bss: BitVec::to_nat(bss_la) + spec.bss_size < 2 ^ 47,
+    ):
+        Linked(file, multi_rights(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size), extended_address(text_la, ext_addr, extended_global_symbols(spec)))
+    {
+        let obj := extended_object_of(spec);
+        let pl := extended_place(text_la, rodata_la, data_la, bss_la);
+        let addr := extended_address(text_la, ext_addr, extended_global_symbols(spec));
+        let own :=
+            multi_rights(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size);
+        let w := when_written(_, _, _, written);
+        let differ := can_write_extended_parts(spec, w.fst).differ;
+        have live_len: live.len() = spec.code.len() := patched.same_len;
+        have r_data: BitVec::to_nat(data_la) + spec.data.len() < 2 ^ 47 := by omega;
+        have r_ro: BitVec::to_nat(rodata_la) + spec.rodata.len() < 2 ^ 47 := by omega;
+        have r_text0: BitVec::to_nat(text_la) + spec.code.len() < 2 ^ 47 := by omega;
+        have r_text: BitVec::to_nat(text_la) + live.len() < 2 ^ 47 := by omega;
+        have o_tr': BitVec::to_nat(text_la) + live.len() <= BitVec::to_nat(rodata_la) := by omega;
+        have o_td': BitVec::to_nat(text_la) + live.len() <= BitVec::to_nat(data_la) := by omega;
+        have o_tb': BitVec::to_nat(text_la) + live.len() <= BitVec::to_nat(bss_la) := by omega;
+        have o_rb: BitVec::to_nat(rodata_la) + spec.rodata.len() <= BitVec::to_nat(bss_la) := by omega;
+        have ap_tr := low_ranges_apart(text_la, live.len(), rodata_la, spec.rodata.len(), o_tr', r_text, r_ro);
+        have ap_td := low_ranges_apart(text_la, live.len(), data_la, spec.data.len(), o_td', r_text, r_data);
+        have ap_tb := low_ranges_apart(text_la, live.len(), bss_la, spec.bss_size, o_tb', r_text, r_bss);
+        have ap_rd := low_ranges_apart(rodata_la, spec.rodata.len(), data_la, spec.data.len(), o_rd, r_ro, r_data);
+        have ap_rb := low_ranges_apart(rodata_la, spec.rodata.len(), bss_la, spec.bss_size, o_rb, r_ro, r_bss);
+        have ap_db := low_ranges_apart(data_la, spec.data.len(), bss_la, spec.bss_size, o_db, r_data, r_bss);
+        have ap_tr0 :=
+            low_ranges_apart(text_la, spec.code.len() + 0, rodata_la, spec.rodata.len() + 0, by omega, by omega, by omega);
+        have ap_td0 :=
+            low_ranges_apart(text_la, spec.code.len() + 0, data_la, spec.data.len() + 0, by omega, by omega, by omega);
+        have ap_tb0 :=
+            low_ranges_apart(text_la, spec.code.len() + 0, bss_la, spec.bss_size, by omega, by omega, by omega);
+        have ap_rd0 :=
+            low_ranges_apart(rodata_la, spec.rodata.len() + 0, data_la, spec.data.len() + 0, by omega, by omega, by omega);
+        have ap_rb0 :=
+            low_ranges_apart(rodata_la, spec.rodata.len() + 0, bss_la, spec.bss_size, by omega, by omega, by omega);
+        have ap_db0 :=
+            low_ranges_apart(data_la, spec.data.len() + 0, bss_la, spec.bss_size, by omega, by omega, by omega);
+        have sound :=
+            multi_rights_sound(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size, r_text, r_ro, r_data, r_bss, ap_td, ap_tb);
+        have ld_text :=
+            multi_rights_loaded(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size, r_text);
+        have ld_ro0 :=
+            multi_rights_rodata(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size, r_ro, Range::swap(_, _, ap_tr), ap_rd, ap_rb);
+        have ld_ro: ReadOnlySection(own, rodata_la, spec.rodata.len() + 0) :=
+            eq_subst_r(λ (n: ℕ) => ReadOnlySection(own, rodata_la, n), add_zero_nat(spec.rodata.len()).symm, ld_ro0);
+        have ld_data0 :=
+            multi_rights_data(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size, r_data, Range::swap(_, _, ap_td));
+        have ld_data: WritableSection(own, data_la, spec.data.len() + 0) :=
+            eq_subst_r(λ (n: ℕ) => WritableSection(own, data_la, n), add_zero_nat(spec.data.len()).symm, ld_data0);
+        have ld_bss :=
+            multi_rights_bss(text_la, live, rodata_la, spec.rodata.len(), data_la, spec.data.len(), bss_la, spec.bss_size, r_bss, Range::swap(_, _, ap_tb));
+        Linked::mk(
+            obj,
+            object_extended_reads(spec, file, written),
+            sound,
+            pl,
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have eq := Option::some_inj(is_);
+                    have c_eq: spec.code = s.content := map_eq(λ (x: Section) => x.content, _, _, eq);
+                    ⟨live, eq_subst_r(λ (raw: List<u8>) => Patched(raw, live, text_la, spec.relas, sym_addr(obj, pl, addr)), c_eq, patched), ld_text⟩
+                },
+                3 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::rodata = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                4 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::data = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                5 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::data = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                6 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::code := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::code = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                3 => {
+                    have eq := Option::some_inj(is_);
+                    eq_subst_r(λ (x: Section) => ReadOnlySection(own, rodata_la, x.size()), eq, ld_ro)
+                },
+                4 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::data = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                5 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::data = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                6 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::rodata := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ use_ => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                2 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::code = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                3 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::rodata = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                4 => {
+                    have eq := Option::some_inj(is_);
+                    eq_subst_r(λ (x: Section) => WritableSection(own, data_la, x.size()), eq, ld_data)
+                },
+                5 => {
+                    have eq := Option::some_inj(is_);
+                    eq_subst_r(λ (x: Section) => WritableSection(own, bss_la, x.size()), eq, ld_bss)
+                },
+                6 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                7 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                8 => {
+                    have eq := Option::some_inj(is_);
+                    have u: Use::none = Use::data := map_eq(λ (x: Section) => x.use_, _, _, eq).trans(use_);
+                    by ground(u)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ k s is_ ld => match k generalizing (is_) {
+                0 => false_elim(Option::none_ne_some(is_)),
+                1 => {
+                    have eq := Option::some_inj(is_);
+                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                },
+                2 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(text_la) % x.align = 0, Option::some_inj(is_), al_text)),
+                3 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(rodata_la) % x.align = 0, Option::some_inj(is_), al_ro)),
+                4 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(data_la) % x.align = 0, Option::some_inj(is_), al_data)),
+                5 =>
+                    Inr(eq_subst_r(λ (x: Section) => BitVec::to_nat(bss_la) % x.align = 0, Option::some_inj(is_), al_bss)),
+                6 => {
+                    have eq := Option::some_inj(is_);
+                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                },
+                7 => {
+                    have eq := Option::some_inj(is_);
+                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                },
+                8 => {
+                    have eq := Option::some_inj(is_);
+                    not_loaded(s.use_, map_eq(λ (x: Section) => x.use_, _, _, eq.symm), ld)(_)
+                },
+                _ => false_elim(Option::none_ne_some(is_)),
+            },
+            λ j k s t ne is_j is_k ld_j ld_k => {
+                have loaded_range: (m: ℕ) → (u: Section) → numbered(obj.sections, m) = Some(u) → u.use_.is_loaded() = true → (m = 2) × (Range::mk(pl(m), u.size()) = Range::mk(text_la, spec.code.len() + 0)) ∨ (m = 3) × (Range::mk(pl(m), u.size()) = Range::mk(rodata_la, spec.rodata.len() + 0)) ∨ (m = 4) × (Range::mk(pl(m), u.size()) = Range::mk(data_la, spec.data.len() + 0)) ∨ (m = 5) × (Range::mk(pl(m), u.size()) = Range::mk(bss_la, spec.bss_size)) := λ m u is_m ld_m => match m generalizing (is_m) {
+                    0 => false_elim(Option::none_ne_some(is_m)),
+                    1 =>
+                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                    2 =>
+                        Inl((Refl(), map_eq(λ (x: Section) => Range::mk(text_la, x.size()), _, _, Option::some_inj(is_m).symm))),
+                    3 =>
+                        Inr(Inl((Refl(), map_eq(λ (x: Section) => Range::mk(rodata_la, x.size()), _, _, Option::some_inj(is_m).symm)))),
+                    4 =>
+                        Inr(Inr(Inl((Refl(), map_eq(λ (x: Section) => Range::mk(data_la, x.size()), _, _, Option::some_inj(is_m).symm))))),
+                    5 =>
+                        Inr(Inr(Inr((Refl(), map_eq(λ (x: Section) => Range::mk(bss_la, x.size()), _, _, Option::some_inj(is_m).symm))))),
+                    6 =>
+                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                    7 =>
+                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                    8 =>
+                        not_loaded(u.use_, map_eq(λ (x: Section) => x.use_, _, _, Option::some_inj(is_m).symm), ld_m)(_),
+                    _ => false_elim(Option::none_ne_some(is_m)),
+                };
+                match loaded_range(j, s, is_j, ld_j) {
+                    Inl((j2, rj)) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((k2, _)) => false_elim(ne(j2.trans(k2.symm))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_tr0)),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_td0)),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(text_la, spec.code.len() + 0).Apart(b), rk.symm, ap_tb0)),
+                    },
+                    Inr(Inl((j3, rj))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_tr0))),
+                        Inr(Inl((k3, _))) => false_elim(ne(j3.trans(k3.symm))),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, ap_rd0)),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(rodata_la, spec.rodata.len() + 0).Apart(b), rk.symm, ap_rb0)),
+                    },
+                    Inr(Inr(Inl((j4, rj)))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(data_la, spec.data.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_td0))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(data_la, spec.data.len() + 0).Apart(b), rk.symm, Range::swap(_, _, ap_rd0))),
+                        Inr(Inr(Inl((k4, _)))) => false_elim(ne(j4.trans(k4.symm))),
+                        Inr(Inr(Inr((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(data_la, spec.data.len() + 0).Apart(b), rk.symm, ap_db0)),
+                    },
+                    Inr(Inr(Inr((j5, rj)))) => match loaded_range(k, t, is_k, ld_k) {
+                        Inl((_, rk)) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(bss_la, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_tb0))),
+                        Inr(Inl((_, rk))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(bss_la, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_rb0))),
+                        Inr(Inr(Inl((_, rk)))) =>
+                            eq_subst_r(λ (a: Range) => a.Apart(Range::mk(pl(k), t.size())), rj.symm, eq_subst_r(λ (b: Range) => Range::mk(bss_la, spec.bss_size).Apart(b), rk.symm, Range::swap(_, _, ap_db0))),
+                        Inr(Inr(Inr((k5, _)))) => false_elim(ne(j5.trans(k5.symm))),
+                    },
+                }
+            },
+            λ y in_ => {
+                have h := extended_address_of(text_la, ext_addr, extended_global_symbols(spec))(differ, y, in_);
+                have sec_is := extended_symbol_section(spec.fs, spec.externs, y, in_);
+                match y generalizing (h, sec_is) {
+                    Symbol::mk(yn, yw, ysec, yval, ysz) => match ysec generalizing (h, sec_is) {
+                        0 => (),
+                        k + 1 => match sec_is {
+                            Inl(z) => false_elim(by omega),
+                            Inr(two) => eq_subst_r(λ (m: ℕ) => addr(yn) = pl(m).add(BitVec::of_nat(yval)), two.symm, h),
+                        },
+                    },
+                }
+            },
+        )
     }
 }
