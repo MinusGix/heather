@@ -83,7 +83,7 @@ theorem skips(xs: List<u8>, n: u64, c: u8, fits: n.to_nat() <= xs.len()):
         NoneBefore::lanes(gives(xs, n, c, fits), so_far, there, data_flip_yes(_, Condition::also_right(more)))
     };
     ?done := λ i stop so_far => ⟨so_far, λ there inside => {
-        have ⟨_, no⟩ := Condition::also_fails(stop, decide_bit_of(Nat::le_decide, inside));
+        have ⟨_, no⟩ := Condition::also_fails(stop, Decide::bit_of(Nat::le_decide, inside));
         data_flip_no(_, no)
     }⟩;
 }
