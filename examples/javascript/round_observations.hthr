@@ -1,0 +1,137 @@
+// Two constant policies suffice to test the result for one string.
+// This does not require an implementation to use either one globally.
+import self::numeric_observations;
+
+namespace NumericText {
+    fn lower(_: Coefficient) → Direction { Truncate }
+
+    fn upper(_: Coefficient) → Direction { Increment }
+
+    theorem either_candidate(text: JSString, policy: Policy):
+        text.to_number(policy) = text.to_number(lower) ∨ text.to_number(policy) = text.to_number(upper)
+    {
+        rw(JSString::to_number);
+        match pick(text, for_number) {
+            None => Inl(Refl()),
+            Some(p) => {
+                have candidates: string_numeric_value(policy, p) = string_numeric_value(lower, p)
+                    ∨ string_numeric_value(policy, p) = string_numeric_value(upper, p) := {
+                        rw(string_numeric_value, unsigned_value, round_mv_result);
+                        match policy(normalize(p.digits, scale(p))) {
+                            Truncate => Inl(Refl()),
+                            Increment => Inr(Refl()),
+                        }
+                    };
+                candidates
+            },
+        }
+    }
+}
+
+namespace NumericProbe {
+    fn alternatives(text: JSString) → JSNumber::Fields × JSNumber::Fields {
+        (JSNumber::fields(text.to_number(NumericText::lower)), JSNumber::fields(text.to_number(NumericText::upper)))
+    }
+
+    fn possible(text: JSString, observed: JSNumber::Fields) → Sort {
+        ∃ policy: NumericText::Policy, JSNumber::fields(text.to_number(policy)) = observed
+    }
+
+    theorem possible_iff(text: JSString, observed: JSNumber::Fields):
+        possible(text, observed) ↔ alternatives(text).fst = observed ∨ alternatives(text).snd = observed
+    {
+        ⟨
+            λ h => match h {
+                ⟨policy, eq⟩ => match NumericText::either_candidate(text, policy) {
+                    Inl(low) => Inl(cong_fn(JSNumber::fields, low.symm).trans(eq)),
+                    Inr(high) => Inr(cong_fn(JSNumber::fields, high.symm).trans(eq)),
+                },
+            },
+            λ h => match h {
+                Inl(low) => ⟨NumericText::lower, low⟩,
+                Inr(high) => ⟨NumericText::upper, high⟩,
+            },
+        ⟩
+    }
+
+    theorem single_answer(
+        text: JSString, observed: JSNumber::Fields,
+        pair: alternatives(text) = (observed, observed),
+        policy: NumericText::Policy,
+    ): JSNumber::fields(text.to_number(policy)) = observed {
+        have either := possible_iff(text, JSNumber::fields(text.to_number(policy))).mp(⟨policy, Refl()⟩);
+        rw(pair) in either;
+        match either {
+            Inl(a) => a.symm,
+            Inr(b) => b.symm,
+        }
+    }
+
+    // Construct a single policy for all rows of a table. Only normalized
+    // coefficients can distinguish rows, even when spellings differ.
+    fn listed(c: NumericText::Coefficient, samples: List<JSString>) → NumericText::Direction {
+        match samples {
+            [] => Truncate,
+            [text, .._] with (rest) => match NumericText::pick(text, NumericText::for_number) {
+                None => rest,
+                Some(p) => {
+                    let item := NumericText::normalize(p.digits, NumericText::scale(p));
+                    if item.digits == c.digits && item.exponent == c.exponent { Increment } else { rest }
+                },
+            },
+        }
+    }
+
+    fn flip(value: JSNumber::Fields) → JSNumber::Fields {
+        match value {
+            Digits(s, m, e) => Digits(! s, m, e),
+            Infinity(s) => Infinity(! s),
+            NotANumber => NotANumber,
+        }
+    }
+
+    theorem negate(n: JSNumber): JSNumber::fields(Float::neg(binary64(), n)) = flip(JSNumber::fields(n)) {
+        match n {
+            FFin(_) => Refl(),
+            Inf(_, _) => Refl(),
+            NaN(_) => Refl(),
+        }
+    }
+
+    theorem opposite(
+        pos, neg: JSString, p: NumericText::Prefix,
+        first: NumericText::pick(pos, NumericText::for_number) = Some(p with { negative = false }),
+        second: NumericText::pick(neg, NumericText::for_number) = Some(p with { negative = true }),
+        policy: NumericText::Policy,
+    ): JSNumber::fields(neg.to_number(policy)) = flip(JSNumber::fields(pos.to_number(policy))) {
+        rw(JSString::to_number, first, second);
+        negate(NumericText::unsigned_value(policy, p))
+    }
+
+    theorem jointly_iff(
+        pos, neg: JSString, p: NumericText::Prefix,
+        first: NumericText::pick(pos, NumericText::for_number) = Some(p with { negative = false }),
+        second: NumericText::pick(neg, NumericText::for_number) = Some(p with { negative = true }),
+        a, b: JSNumber::Fields,
+    ):
+        (∃ policy: NumericText::Policy, JSNumber::fields(pos.to_number(policy)) = a
+            ∧ JSNumber::fields(neg.to_number(policy)) = b) ↔ possible(pos, a) ∧ flip(a) = b
+    {
+        ⟨
+            λ both => match both {
+                ⟨policy, And::mk(x, y)⟩ => {
+                    have eq := opposite(pos, neg, p, first, second, policy);
+                    rw(x, y) in eq;
+                    And::mk(⟨policy, x⟩, eq.symm)
+                },
+            },
+            λ ok => match ok {
+                And::mk(⟨policy, x⟩, eq) => {
+                    have y := opposite(pos, neg, p, first, second, policy);
+                    rw(x, eq) in y;
+                    ⟨policy, And::mk(x, y)⟩
+                },
+            },
+        ⟩
+    }
+}

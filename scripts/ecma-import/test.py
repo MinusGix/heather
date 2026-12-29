@@ -19,6 +19,7 @@ import numeric_semantics
 import numeric_tree
 import private_probes
 import probe_results
+import round_probes
 import scope_probes
 import source_map
 import stage_probes
@@ -1281,6 +1282,32 @@ class NumericGrammarTests(unittest.TestCase):
         self.raw = numeric_grammar.pinned()
         self.data = json.loads(self.raw)
 
+    def test_binary_midpoints_and_carries(self):
+        nearest = round_probes.nearest
+        self.assertEqual(nearest(1, 1 << 1075), 0)
+        self.assertEqual(nearest(3, 1 << 1075), 2)
+        self.assertEqual(nearest((1 << 53) - 1, 1 << 1075), 1 << 52)
+        self.assertEqual(nearest((1 << 53) + 1, 1), 0x4340000000000000)
+        self.assertEqual(nearest((1 << 53) + 3, 1), 0x4340000000000002)
+        last = (1 << 1024) - (1 << 970)
+        self.assertEqual(nearest(last - 1, 1), round_probes.INF - 1)
+        self.assertEqual(nearest(last, 1), round_probes.INF)
+
+    def test_both_decimal_candidates_and_binary64_encoding(self):
+        spaces, cases = round_probes.suite()
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertEqual(len(cases), 592)
+        one = 0x3ff0000000000000
+        self.assertEqual(round_probes.endpoints("1.00000000000000011102", spaces), (one, one + 1))
+        self.assertEqual(round_probes.endpoints("1.00000000000000011100", spaces), (one, one))
+        self.assertEqual(round_probes.endpoints("-0e+99999999", spaces), (1 << 63,) * 2)
+        self.assertEqual(round_probes.decode([0x80000000, 0]), 1 << 63)
+        self.assertEqual(round_probes.decode([0xffff0000, 2]), round_probes.NAN)
+        self.assertEqual(round_probes.decode([0x7ff00000, 0]), round_probes.INF)
+        for bad in (None, [1], [False, 0], [0, 2**32], [-1, 0], [1.0, 0]):
+            with self.assertRaisesRegex(ValueError, "unsigned binary64"):
+                round_probes.decode(bad)
+
     def test_both_goals_and_their_lexical_dependencies(self):
         verify({numeric_grammar.OUTPUT: numeric_grammar.generate(self.raw)})
         states, white = numeric_grammar.compile_grammar(self.data)
@@ -1712,6 +1739,32 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_both_sides_of_the_rounding_comparison_require_proofs(self):
+        path = self.directory / "bits.hthr"
+        one = 0x3ff0000000000000
+        rows = [numeric_probes.Case("-0"), numeric_probes.Case("1.00000000000000011102")]
+        raw = round_probes.proof_file(rows, [32], [[0, 1 << 63], [one, one + 1, one + 2]])
+        self.assertIn("theorem mismatch_2_3", raw)
+        path.write_text(raw)
+        result = self.check(path.name)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        path.write_text(raw.replace("Digits(true, 0, 0)", "Digits(false, 0, 0)", 1))
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pair_1", result.stdout)
+
+    def test_pointwise_legal_can_still_violate_the_shared_rounding_policy(self):
+        path = self.directory / "joint.hthr"
+        text = "1.00000000000000011102"
+        rows = [numeric_probes.Case(text), numeric_probes.Case("-" + text)]
+        a, b = round_probes.endpoints(text, [32])
+        answers = (a, b | round_probes.SIGN)
+        path.write_text(round_probes.proof_file(rows, [32], [[v] for v in answers], [answers]))
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("text_1.to_number(NumericProbe::policy_1)", result.stdout)
+        self.assertNotIn("match_", result.stdout)
 
     def test_carry_digit_and_radix_evidence_in_the_generated_table(self):
         path = self.directory / numeric_grammar.OUTPUT.name

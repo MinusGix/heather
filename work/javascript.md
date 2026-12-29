@@ -64,6 +64,8 @@ Each generated digit now has a proof of its radix bound. `correct_digits` exclud
 
 [Three numeric conversions](../docs/library/javascript-numbers.md#converting-a-javascript-value) make the two ParseText goals visible to the type checker. `integer_precludes_nan` holds for every rounding policy. `object_number` and `already_number` establish exactly where ToPrimitive can have effects.
 
+[Bit comparisons](../docs/library/javascript-numbers.md#comparing-the-bits) cover 592 strings per engine. Six engines admitted two distinct shared policies. `jointly_iff` shows why a sign change can expose an inconsistent choice even when both answers pass alone. Both Rust kernels and Lean checked the symbolic laws for this comparison. Closed rounding equations replay in the arena kernel.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

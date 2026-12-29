@@ -39,6 +39,27 @@ def browser(engine, path, prefix, inputs, decode):
     return data["version"], list(map(decode, rows))
 
 
+def platform_parser(description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--engine", action="append", help="script shell, may be repeated (default node if no browsers)")
+    parser.add_argument("--chromium", type=Path, help="Chromium executable")
+    parser.add_argument("--firefox", type=Path, help="Firefox executable")
+    return parser
+
+
+def collect(args, prefix, inputs, decode):
+    TARGET.mkdir(parents=True, exist_ok=True)
+    engines = args.engine or ([] if args.chromium or args.firefox else ["node"])
+    results = {engine: observe(engine, prefix, inputs, decode) for engine in dict.fromkeys(engines)}
+    for engine, path in [("chrome", args.chromium), ("firefox", args.firefox)]:
+        if path:
+            version, answers = browser(engine, path, prefix, inputs, decode)
+            if version in results:
+                raise ValueError(f"duplicate engine label {version}")
+            results[version] = answers
+    return results
+
+
 def run(description, probe, inputs, decode, group, *, predict=None, fixture=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--engine", action="append", help="script shell (default node), may be repeated")

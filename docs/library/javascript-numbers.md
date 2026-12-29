@@ -266,3 +266,50 @@ the cutoff for rounding. This comparison fixes Unicode data to the same
 pin. It recognizes the older spelling of an inline else, typographic
 quotes in the definition of significance, and `+` in place of
 `plus` in the draft's digit recurrence.
+
+## Comparing the bits
+
+```sh
+scripts/ecma-import/compare-round.py --engine node
+```
+
+This checks 592 strings, including the scanner cases, powers at either
+end of binary64, alternate radices, ties near 2⁵³ and both sides of
+the exact midpoints 1 + 2⁻⁵³ and 1 + 3 × 2⁻⁵³. Repeat `--engine` or add
+`--chromium /path/to/chromium` and `--firefox /path/to/firefox`.
+[The probe](../../scripts/ecma-import/round-cases.js) returns two
+unsigned words. It preserves negative zero, and the reader maps all NaN
+encodings to JavaScript's one NaN.
+
+[The Python program](../../scripts/ecma-import/round_probes.py) proposes
+two results using integer division with ties to even. For every input,
+Heather must reduce **both** conversions to the proposed fields. A
+match needs a policy witness. A disagreement must exclude every policy.
+The command writes `target/ecma/round.hthr` and always replays this
+table in the arena kernel. It uses the separate replay path for closed
+binary64 computations described above.
+
+[The general proofs](../../examples/javascript/round_observations.hthr)
+make two different checks possible.
+
+* `possible_iff` reduces the question for a single string to two constant
+  policies, even if an engine chooses differently on different inputs.
+  When they agree, `single_answer` proves that result for every policy.
+* A whole run must also admit one policy shared by all inputs.
+  `jointly_iff` illustrates the distinction. If two parses differ only
+  in sign, a pair of answers is possible exactly when the positive
+  answer is possible and the other answer flips its sign. A test feeds
+  individually permitted but inconsistent answers to the checker.
+  For each distinct successful result table, the program constructs a
+  policy that selects increment for a list of normalized coefficients
+  and truncates elsewhere. Every ambiguous row is then proved again
+  with that same policy.
+
+In a run with QuickJS, SpiderMonkey 128, Node 24 and 26, Chromium 156
+and Firefox 153, all six matched on 592 of 592 inputs. The two candidates
+gave different results on 16 inputs. QuickJS picked 14 truncations and
+two increments. Each other engine picked eight of each. In particular,
+on the exact halfway case 1 + 3 × 2⁻⁵³, QuickJS chose the lower float
+while the others chose the upper one. Both are allowed for conversion
+of the long decimal string. These witnesses explain the finite tables.
+They do not identify an engine's algorithm on untested strings.

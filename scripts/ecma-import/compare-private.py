@@ -1,22 +1,18 @@
 #!/usr/bin/env python3
 """Check private names and class initialization on script shells and optional offline browsers."""
-import argparse
 from pathlib import Path
 import subprocess
 import sys
 
 from private_probes import PLATFORM, PRIVATE, browser_cases, cases, observation, prediction
 from probe_results import compare
-from shell_probes import browser, observe
+from shell_probes import browser, observe, platform_parser
 from shell_tests import GROUPS, run_tests
 from source import TARGET
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", action="append", help="script shell, may be repeated (default node if no browsers)")
-    parser.add_argument("--chromium", type=Path, help="Chromium executable")
-    parser.add_argument("--firefox", type=Path, help="Firefox executable")
+    parser = platform_parser(__doc__)
     parser.add_argument("--test262", type=Path, help="also run the pinned membership and class element tests on each script shell")
     parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
     args = parser.parse_args()
