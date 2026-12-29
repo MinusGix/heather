@@ -1,0 +1,131 @@
+// A store for ordinary objects. Prototype paths are finite by construction.
+// Each path starts at the parent. Reaching it through another object gives
+// exactly the same suffix as starting there directly.
+import self::ordinary;
+import self::algorithms;
+
+struct Prototypes {
+    parents: ℕ → List<ℕ>,
+    consistent: ∀ obj, parent: ℕ, ∀ tail: List<ℕ>, parents(obj) = [parent, ..tail] → parents(parent) = tail,
+}
+
+fn Prototypes::empty → Prototypes {
+    Prototypes::mk(λ _ => [], λ _ _ _ none => by ground)
+}
+
+fn Prototypes::single(child, parent: ℕ, different: parent ≠ child := by decide) → Prototypes {
+    let path := λ (obj: ℕ) => if obj == child { [parent] } else { [] };
+    apply Prototypes::mk(path);
+    λ obj p tail next => by ground(path)
+}
+
+struct ObjectHeap<X> {
+    own: ℕ → PropertyKey → Option<OwnProperty>,
+    extensible: ℕ → Bool,
+    prototypes: Prototypes,
+    extra: X,
+}
+
+namespace ObjectHeap {
+    fn empty<X>(extra: X) → ObjectHeap<X> {
+        ObjectHeap::mk(λ _ _ => None, λ _ => true, Prototypes::empty, extra)
+    }
+
+    // Raw initialization or replacement of one cell. Language operations
+    // must first check the descriptor and extensibility restrictions.
+    fn install<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, d: OwnProperty) → ObjectHeap<X> {
+        heap with {
+            own = λ i k => if i == obj && k == key { Some(d) } else { heap.own(i, k) },
+        }
+    }
+}
+
+// ValidateAndApplyPropertyDescriptor for the two edits issued by the
+// generated rules, with a present target. A non-writable non-configurable
+// SameValue definition succeeds without changing the stored representation.
+inductive Definition {
+    Refuse,
+    Unchanged,
+    Install(property: OwnProperty),
+}
+
+namespace DataChange {
+    fn apply_to(change: DataChange, extensible: Bool, current: Option<OwnProperty>) → Definition {
+        match current {
+            None => if extensible {
+                match change {
+                    NewData(v, w, e, c) => Install(DataProperty(v, w, e, c)),
+                    ValueOnly(v) => Install(DataProperty(v, false, false, false)),
+                }
+            } else {
+                Refuse
+            },
+            Some(AccessorProperty(_, _, e, c)) => if c {
+                match change {
+                    NewData(v, w, en, conf) => Install(DataProperty(v, w, en, conf)),
+                    ValueOnly(v) => Install(DataProperty(v, false, e, c)),
+                }
+            } else {
+                Refuse
+            },
+            Some(DataProperty(old, writable, e, c)) => {
+                let update := λ (v: Value) (w, en, conf: Bool) => {
+                    if ! c && (conf || ! (en == e)) {
+                        Refuse
+                    } else if ! c && ! writable {
+                        if w || ! v.same_value(old) { Refuse } else { Unchanged }
+                    } else {
+                        Install(DataProperty(v, w, en, conf))
+                    }
+                };
+                match change {
+                    NewData(v, w, en, conf) => update(v, w, en, conf),
+                    ValueOnly(v) => update(v, writable, e, c),
+                }
+            },
+        }
+    }
+}
+
+fn Accessor<X> → Sort { ℕ → Value → List<Value> → Eval<ObjectHeap<X>, Value> }
+
+namespace ObjectHeap {
+    fn define<X>(obj: ℕ, key: PropertyKey, change: DataChange) → Eval<ObjectHeap<X>, Bool> {
+        apply Eval::mk;
+        λ heap => match change.apply_to(heap.extensible(obj), heap.own(obj, key)) {
+            Refuse => (Ok(false), heap),
+            Unchanged => (Ok(true), heap),
+            Install(d) => (Ok(true), heap.install(obj, key, d)),
+        }
+    }
+
+    fn ordinary<X>(call: Accessor<X>) → Ordinary<ObjectHeap<X>> {
+        Ordinary::mk(λ obj key => Eval::mk(λ heap => (Ok(heap.own(obj, key)), heap)), define, call)
+    }
+}
+
+// Specialize the parent's two internal methods at each node. Neither
+// traversing the chain nor building a method runs an accessor.
+fn Ordinary::chain<S>(vm: Ordinary<S>, path: List<ℕ>) → Option<InternalMethods<S>> {
+    match path {
+        [] => None,
+        [id, .._] with (parent) => Some(InternalMethods::mk(
+            λ key receiver => vm.get(id, key, receiver, Eval::pure(parent)),
+            λ key v receiver => vm.set(id, key, v, receiver, Eval::pure(parent)),
+        )),
+    }
+}
+
+namespace ObjectHeap {
+    // Re-read the current chain for each operation. A getter or the right
+    // operand of an assignment may have changed it before the write.
+    fn get<X>(call: Accessor<X>, obj: ℕ, key: PropertyKey, receiver: Value) → Eval<ObjectHeap<X>, Value> {
+        let vm := ordinary(call);
+        Eval::mk(λ heap => vm.get(obj, key, receiver, Eval::pure(vm.chain(heap.prototypes.parents(obj)))).run(heap))
+    }
+
+    fn set<X>(call: Accessor<X>, obj: ℕ, key: PropertyKey, v, receiver: Value) → Eval<ObjectHeap<X>, Bool> {
+        let vm := ordinary(call);
+        Eval::mk(λ heap => vm.set(obj, key, v, receiver, Eval::pure(vm.chain(heap.prototypes.parents(obj)))).run(heap))
+    }
+}

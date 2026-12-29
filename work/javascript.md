@@ -12,8 +12,10 @@ The importer translates `&&=`, `||=` and `??=` with the branch for named evaluat
 
 The four generated object rules handle own properties, delegation to a prototype and accessor calls. `scripts/ecma-import/review.py` compared the release with draft `db75a09a` and the 2025 edition at `84b38ad8`. Eleven and twelve selected clauses changed respectively. Heather proved agreement of all 28 translated functions in each comparison. The 2025 `??` proof compares runs because the branches changed order. Changing the argument to a setter failed the comparison.
 
+`ObjectHeap::get_find` and `set_find` relate the generated rules to first-descriptor search on arbitrary finite ordinary prototype chains. A successful data write is readable on the receiver. All other property cells are unchanged. `DataChange::frozen` explains the different outcomes of redefining and assigning a frozen NaN.
+
 ## Remaining
-The reader covers selected forms. The caller supplies the read and write operations. There is no JavaScript parser, concrete heap, coercive equality or model of divergence. A source parser still has to account for the prose it leaves unresolved.
+The reader covers selected forms. A concrete store for ordinary objects now exists. Connecting it to logical assignment still needs the Reference Record. There is no JavaScript parser, coercive equality or model of divergence. A source parser still has to account for the prose it leaves unresolved.
 
 ## Resume
 Use `--plan GetValue` to explore concrete reference reads. Start with ordinary properties, prove the projection to the current read action, then make `base().p ??= rhs()` keep the original reference, including when the getter or setter throws. For automatic import, give the tests and calls in `Step` their own types and carry the source span with each one.

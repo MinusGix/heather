@@ -1,0 +1,335 @@
+// Compare the generated delegation protocol with a direct search.
+// Search is pure. At most the first matching descriptor can invoke code.
+import self::store;
+import self::equality;
+
+namespace ObjectHeap {
+    theorem installed<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, d: OwnProperty,
+    ): heap.install(obj, key, d).own(obj, key) = Some(d) {
+        have reflexive := Reflects::eq_true(_, PropertyKey.eq_reflects(key, key), Refl());
+        rw(install, reflexive);
+        by ground
+    }
+
+    theorem frame<X>(
+        heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey, d: OwnProperty, i: ℕ, k: PropertyKey,
+        other: (i == obj && k == key) = false,
+    ): heap.install(obj, key, d).own(i, k) = heap.own(i, k) {
+        rw(install, other);
+        Refl()
+    }
+
+    fn first<X>(heap: ObjectHeap<X>, key: PropertyKey, path: List<ℕ>) → Option<OwnProperty> {
+        match path {
+            [] => None,
+            [obj, .._] with (deeper) => match heap.own(obj, key) {
+                None => deeper,
+                Some(d) => Some(d),
+            },
+        }
+    }
+
+    fn find<X>(heap: ObjectHeap<X>, obj: ℕ, key: PropertyKey) → Option<OwnProperty> {
+        heap.first(key, [obj, ..heap.prototypes.parents(obj)])
+    }
+
+    fn read_first<X>(call: Accessor<X>, receiver: Value, d: Option<OwnProperty>) → Eval<ObjectHeap<X>, Value> {
+        match d {
+            Some(DataProperty(v, _, _, _)) => Eval::pure(v),
+            Some(AccessorProperty(Some(f), _, _, _)) => call(f, receiver, []),
+            _ => Eval::pure(Undefined),
+        }
+    }
+
+    // Writing a writable data property (or an absent property) acts
+    // exclusively on the receiver. The value may be a primitive.
+    fn receive<X>(
+        heap: ObjectHeap<X>,
+        receiver: Value,
+        key: PropertyKey,
+        v: Value,
+    ) → Result<Bool, Value> × ObjectHeap<X> {
+        match receiver {
+            Object(id) => match heap.own(id, key) {
+                None => if heap.extensible(id) {
+                    (Ok(true), heap.install(id, key, DataProperty(v, true, true, true)))
+                } else {
+                    (Ok(false), heap)
+                },
+                Some(DataProperty(_, true, e, c)) => (Ok(true), heap.install(id, key, DataProperty(v, true, e, c))),
+                _ => (Ok(false), heap),
+            },
+            _ => (Ok(false), heap),
+        }
+    }
+
+    fn write_first<X>(
+        call: Accessor<X>,
+        receiver: Value,
+        key: PropertyKey,
+        v: Value,
+        d: Option<OwnProperty>,
+    ) → Eval<ObjectHeap<X>, Bool> {
+        match d {
+            Some(AccessorProperty(_, Some(f), _, _)) => call(f, receiver, [v]).map(λ _ => true),
+            Some(AccessorProperty(_, None, _, _)) => Eval::pure(false),
+            Some(DataProperty(_, false, _, _)) => Eval::pure(false),
+            _ => Eval::mk(λ heap => heap.receive(receiver, key, v)),
+        }
+    }
+}
+
+theorem DataChange::frozen(old, v: Value, e, extensible: Bool):
+    ValueOnly(v).apply_to(extensible, Some(DataProperty(old, false, e, false))) =
+    if v == old { Unchanged } else { Refuse }
+{
+    have eq: v.same_value(old) = (v == old) := v.object_is_eq(old);
+    rw(DataChange::apply_to, eq);
+    if h: v == old { by ground } else { by ground }
+}
+
+namespace ObjectHeap {
+    fn from_parent<S>(parent: Option<InternalMethods<S>>, key: PropertyKey, receiver: Value) → Eval<S, Value> {
+        match parent {
+            None => Eval::pure(Undefined),
+            Some(p) => p.get(key, receiver),
+        }
+    }
+
+    theorem get_step<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, receiver: Value, obj: ℕ,
+        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    ):
+        ordinary(call).get(obj, key, receiver, Eval::pure(parent)).run(heap) =
+        match heap.own(obj, key) {
+            None => from_parent(parent, key, receiver).run(heap),
+            Some(d) => read_first(call, receiver, Some(d)).run(heap),
+        }
+    {
+        by ground(Ordinary::get, ordinary, Eval::bind, Eval::pure, from_parent, read_first)
+    }
+
+    theorem get_path<X>(heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, receiver: Value, path: List<ℕ>):
+        from_parent(ordinary(call).chain(path), key, receiver).run(heap) =
+        read_first(call, receiver, heap.first(key, path)).run(heap)
+    {
+        match path {
+            [] => Refl(),
+            [obj, ..rest] with (ih) => {
+                have step := heap.get_step(call, key, receiver, obj, ordinary(call).chain(rest));
+                rw(step, first);
+                match heap.own(obj, key) {
+                    None => ih,
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem get_find<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, receiver: Value):
+        get(call, obj, key, receiver).run(heap) =
+        read_first(call, receiver, heap.find(obj, key)).run(heap)
+    {
+        heap.get_path(call, key, receiver, [obj, ..heap.prototypes.parents(obj)])
+    }
+
+    fn set_parent<X>(
+        parent: Option<InternalMethods<ObjectHeap<X>>>,
+        key: PropertyKey,
+        v, receiver: Value,
+    ) → Eval<ObjectHeap<X>, Bool> {
+        match parent {
+            None => Eval::mk(λ heap => heap.receive(receiver, key, v)),
+            Some(p) => p.set(key, v, receiver),
+        }
+    }
+
+    theorem set_data<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, v, receiver, old: Value, e, c: Bool,
+        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    ):
+        ordinary(call).set_with_own_descriptor(key, v, receiver, Some(DataProperty(old, true, e, c)), Eval::pure(parent)).run(heap) =
+        heap.receive(receiver, key, v)
+    {
+        match receiver {
+            Object(_) => by ground(Ordinary::set_with_own_descriptor, ordinary, Eval::bind, Eval::pure, receive,
+                Ordinary::create_data_property, define, DataChange::apply_to),
+            _ => Refl(),
+        }
+    }
+
+    theorem set_decision<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, v, receiver: Value,
+        parent: Option<InternalMethods<ObjectHeap<X>>>, own: Option<OwnProperty>,
+    ):
+        ordinary(call).set_with_own_descriptor(key, v, receiver, own, Eval::pure(parent)).run(heap) =
+        match own {
+            None => set_parent(parent, key, v, receiver).run(heap),
+            Some(d) => write_first(call, receiver, key, v, Some(d)).run(heap),
+        }
+    {
+        match own {
+            None => match parent {
+                None => heap.set_data(call, key, v, receiver, Undefined, true, true, None),
+                Some(_) => Refl(),
+            },
+            Some(DataProperty(old, true, e, c)) => heap.set_data(call, key, v, receiver, old, e, c, parent),
+            Some(DataProperty(_, false, _, _)) => Refl(),
+            Some(AccessorProperty(_, setter, _, _)) => match setter {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem set_step<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, v, receiver: Value, obj: ℕ,
+        parent: Option<InternalMethods<ObjectHeap<X>>>,
+    ):
+        ordinary(call).set(obj, key, v, receiver, Eval::pure(parent)).run(heap) =
+        match heap.own(obj, key) {
+            None => set_parent(parent, key, v, receiver).run(heap),
+            Some(d) => write_first(call, receiver, key, v, Some(d)).run(heap),
+        }
+    {
+        heap.set_decision(call, key, v, receiver, parent, heap.own(obj, key))
+    }
+
+    theorem set_path<X>(heap: ObjectHeap<X>, call: Accessor<X>, key: PropertyKey, v, receiver: Value, path: List<ℕ>):
+        set_parent(ordinary(call).chain(path), key, v, receiver).run(heap) =
+        write_first(call, receiver, key, v, heap.first(key, path)).run(heap)
+    {
+        match path {
+            [] => Refl(),
+            [obj, ..rest] with (ih) => {
+                have step := heap.set_step(call, key, v, receiver, obj, ordinary(call).chain(rest));
+                rw(step, first);
+                match heap.own(obj, key) {
+                    None => ih,
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem set_find<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, v, receiver: Value):
+        set(call, obj, key, v, receiver).run(heap) =
+        write_first(call, receiver, key, v, heap.find(obj, key)).run(heap)
+    {
+        heap.set_path(call, key, v, receiver, [obj, ..heap.prototypes.parents(obj)])
+    }
+
+    // Finite paths also describe the same lookup when we start at a
+    // parent directly.
+    theorem inherited<X>(
+        heap: ObjectHeap<X>, obj, parent: ℕ, rest: List<ℕ>, key: PropertyKey,
+        next: heap.prototypes.parents(obj) = [parent, ..rest],
+        missing: heap.own(obj, key) = None,
+    ): heap.find(obj, key) = heap.find(parent, key) {
+        have tail := heap.prototypes.consistent(obj, parent, rest, next);
+        by rw(find, next, tail, first, missing)
+    }
+
+    theorem get_installed<X>(heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, v: Value, w, e, c: Bool):
+        get(call, obj, key, Object(obj)).run(heap.install(obj, key, DataProperty(v, w, e, c))) =
+        (Ok(v), heap.install(obj, key, DataProperty(v, w, e, c)))
+    {
+        let d := DataProperty(v, w, e, c);
+        have read := heap.install(obj, key, d).get_find(call, obj, key, Object(obj));
+        rw(read, find, first, heap.installed(obj, key, d));
+        Refl()
+    }
+
+    theorem receive_refused<X>(
+        heap: ObjectHeap<X>, key: PropertyKey, v, receiver: Value, after: ObjectHeap<X>,
+    ): heap.receive(receiver, key, v) = (Ok(false), after) → after = heap {
+        match receiver {
+            Object(_) => by ground(receive),
+            _ => λ same => cong_fn(λ (x: Result<Bool, Value> × ObjectHeap<X>) => x.snd, same.symm),
+        }
+    }
+
+    theorem refused<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, v, receiver: Value, after: ObjectHeap<X>,
+        failed: set(call, obj, key, v, receiver).run(heap) = (Ok(false), after),
+    ): after = heap {
+        have condition := heap.receive_refused(key, v, receiver, after);
+        rw(set_find) in failed;
+        by ground(write_first, Eval::map, Eval::bind, Eval::pure)
+    }
+
+    fn data_path(d: Option<OwnProperty>) → Bool {
+        match d {
+            None => true,
+            Some(DataProperty(_, w, _, _)) => w,
+            Some(AccessorProperty(_, _, _, _)) => false,
+        }
+    }
+
+    theorem set_receive<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj: ℕ, key: PropertyKey, v, receiver: Value,
+        data: data_path(heap.find(obj, key)),
+    ): set(call, obj, key, v, receiver).run(heap) = heap.receive(receiver, key, v) {
+        rw(set_find);
+        by ground(data_path, write_first)
+    }
+
+    theorem receive_read<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, id: ℕ, key: PropertyKey, v: Value, after: ObjectHeap<X>,
+    ):
+        heap.receive(Object(id), key, v) = (Ok(true), after)
+            → get(call, id, key, Object(id)).run(after) = (Ok(v), after)
+    {
+        rw(receive);
+        match heap.own(id, key) {
+            None => match heap.extensible(id) {
+                false => by ground,
+                true => λ done => {
+                    have changed: after = heap.install(id, key, DataProperty(v, true, true, true)) := by ground;
+                    by rw(changed, get_installed)
+                },
+            },
+            Some(DataProperty(_, true, e, c)) => λ done => {
+                have changed: after = heap.install(id, key, DataProperty(v, true, e, c)) := by ground;
+                by rw(changed, get_installed)
+            },
+            _ => by ground,
+        }
+    }
+
+    // Includes the inherited writable case. The object to read back
+    // from is the receiver, even if the search started elsewhere.
+    theorem read_after_write<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj, id: ℕ, key: PropertyKey, v: Value, after: ObjectHeap<X>,
+        data: data_path(heap.find(obj, key)),
+        wrote: set(call, obj, key, v, Object(id)).run(heap) = (Ok(true), after),
+    ): get(call, id, key, Object(id)).run(after) = (Ok(v), after) {
+        rw(heap.set_receive(call, obj, key, v, Object(id), data)) in wrote;
+        heap.receive_read(call, id, key, v, after, wrote)
+    }
+
+    theorem receive_frame<X>(
+        heap: ObjectHeap<X>, id: ℕ, key: PropertyKey, v: Value, i: ℕ, k: PropertyKey,
+        other: (i == id && k == key) = false,
+    ): heap.receive(Object(id), key, v).snd.own(i, k) = heap.own(i, k) {
+        rw(receive);
+        match heap.own(id, key) {
+            None => match heap.extensible(id) {
+                true => heap.frame(id, key, DataProperty(v, true, true, true), i, k, other),
+                false => Refl(),
+            },
+            Some(DataProperty(_, true, e, c)) => heap.frame(id, key, DataProperty(v, true, e, c), i, k, other),
+            _ => Refl(),
+        }
+    }
+
+    theorem data_frame<X>(
+        heap: ObjectHeap<X>, call: Accessor<X>, obj, id: ℕ, key: PropertyKey, v: Value,
+        data: data_path(heap.find(obj, key)),
+        i: ℕ, k: PropertyKey,
+        other: (i == id && k == key) = false,
+    ): set(call, obj, key, v, Object(id)).run(heap).snd.own(i, k) = heap.own(i, k) {
+        rw(heap.set_receive(call, obj, key, v, Object(id), data));
+        heap.receive_frame(id, key, v, i, k, other)
+    }
+}

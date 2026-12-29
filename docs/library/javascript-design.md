@@ -35,7 +35,7 @@ see [how to correct a rule](#correcting-a-rule-without-forking-the-model)
 and [how to review another edition](#reviewing-another-edition).
 The [feature list](#features-to-build-in-dependency-order) starts with
 the two main gaps in this experiment, understanding more specification
-steps and giving the writable references a concrete store.
+steps and connecting the concrete store to Reference Records.
 
 ## Try it
 
@@ -196,6 +196,46 @@ shapes of update used here. The caller supplies own lookup, definition,
 the prototype computation and invocation of user code. It can run the
 generated rules against different implementations of those operations.
 
+### What changes in the store?
+
+The [ordinary store](../../examples/javascript/store.hthr) indexes
+descriptors by object identity and property key. An object has an
+extensibility flag and a finite path through its prototypes. The path
+must be consistent. If the path for `a` is `[b, c]`, then the path for
+`b` must be `[c]`, and the path for `c` must be empty. This rules out
+cycles without an arbitrary cutoff. Each new operation takes its path
+from the current heap. A getter can change the path before the next
+operation.
+
+`ObjectHeap::define` implements [ValidateAndApplyPropertyDescriptor](https://tc39.es/ecma262/2026/#sec-validateandapplypropertydescriptor)
+by hand for a present target and the two data edits. It respects
+non-configurable attributes. The optional `extra` state belongs to
+the caller. An accessor can update both the store and that state, and
+it can throw. This instance assumes ordinary objects throughout the
+path. It does not implement proxies or exotic array definitions.
+
+The [store proofs](../../examples/javascript/store_laws.hthr) compare two
+algorithms on arbitrary finite paths. `get_find` and `set_find` relate
+delegation through internal methods to searching for the first matching
+descriptor and interpreting it once. They preserve the answer, including
+a throw, and the entire resulting heap. Three consequences are useful.
+
+* `read_after_write` covers a missing or writable data property. A
+  successful write with an object receiver makes the value readable
+  on that receiver. A setter can ignore its argument, so the hypothesis
+  matters.
+* `data_frame` shows every other own property cell is unchanged, including
+  the inherited one when the receiver differs from the parent.
+* `refused` says `[[Set]]` returning false leaves the heap unchanged.
+  A setter that throws can leave arbitrary effects. A setter that
+  returns false normally still counts as a successful write.
+
+The [examples](../../examples/javascript/store_examples.hthr) distinguish
+redefining from assigning a frozen property. Defining the same `NaN`
+again succeeds. Assignment fails. Changing frozen `+0` to `-0` by
+definition fails as well. `DataChange::frozen` proves the general law
+for a value-only descriptor using the imported `SameValue`.
+
 ## What we write by hand
 
 [Values](../../examples/javascript/values.hthr) provide the meaning of
@@ -220,8 +260,8 @@ A direct read is pure. A reference carries the action of reading it. Either
 phase can throw. Runs are deterministic for a fixed input and initial
 state. A state can include a supply of inputs as well as an event log.
 This models what these nine operators can observe through
-`GetValue`. It leaves the concrete Reference Record, environment lookup,
-private fields and property access to a future refinement. `Object.is` here
+`GetValue`. It leaves the concrete Reference Record, environment lookup
+and private fields to a future refinement. `Object.is` here
 is the result of the specified built-in, independent of any lookup or
 replacement of the global property.
 
@@ -683,11 +723,11 @@ That narrows the translation question to the mapping from prose to steps.
 [JSCert and JSRef](https://github.com/jscert/jscert/blob/891828c11308350836cdb8e832e4d00ed3019d9c/coq/JsCorrectness.v)
 are a useful precedent for relating an interpreter to rules.
 
-**2. Concrete instances of logical assignment.** Start with a store of
-ordinary data properties keyed by identity and property key. Give a
+**2. Concrete instances of logical assignment.** Start with the ordinary
+store and its read and write laws. Give a
 Reference Record a base, name, receiver and strictness. Prove the
 read-only projection agrees with `Operand::read`. Expand to environment
-bindings, descriptors, accessors, prototypes and exceptional reads and
+bindings, private fields, exotic objects and exceptional reads and
 writes. Keep the reference when evaluating `base().p ??= rhs()`. Prove
 one evaluation of `base`, one getter, and a setter only when the read
 succeeds with a nullish value and the right side succeeds. A throwing

@@ -1,0 +1,51 @@
+// The parent has id 0 and the child id 1. The callbacks and stored
+// values remain arbitrary. No getter or setter is evaluated in advance.
+import self::store_laws;
+
+namespace PrototypeExample {
+    fn key → PropertyKey { SymbolKey(0) }
+
+    fn inherit<X>(extra: X, d: OwnProperty) → ObjectHeap<X> {
+        let heap := ObjectHeap::empty(extra) with { prototypes = Prototypes::single(1, 0) };
+        heap.install(0, key, d)
+    }
+
+    // Reflect.set(parent, key, v, child) creates a fresh data property
+    // on the child. Even a non-enumerable parent property gives all three
+    // attributes on the child.
+    theorem shadow<X>(call: Accessor<X>, extra: X, old, v: Value):
+        ObjectHeap::set(call, 0, key, v, Object(1)).run(inherit(extra, DataProperty(old, true, false, false))) =
+        (Ok(true), inherit(extra, DataProperty(old, true, false, false)).install(1, key, DataProperty(v, true, true, true)))
+    {
+        Refl()
+    }
+
+    // An inherited setter receives the child and one argument. If it
+    // throws, the resulting state is the setter's state.
+    theorem setter<X>(call: Accessor<X>, extra: X, id: ℕ, v: Value):
+        ObjectHeap::set(call, 1, key, v, Object(1)).run(inherit(extra, AccessorProperty(None, Some(id), false, true))) =
+        call(id, Object(1), [v]).map(λ _ => true).run(inherit(extra, AccessorProperty(None, Some(id), false, true)))
+    {
+        Refl()
+    }
+
+    // DefineProperty of the same frozen value and assignment to it have
+    // different results. NaN is SameValue to itself. Signed zeros differ.
+    theorem frozen_nan<X>(call: Accessor<X>, extra: X):
+        {
+            let v := Number(JSNumber::nan);
+            let heap := inherit(extra, DataProperty(v, false, false, false));
+            (ObjectHeap::define(0, key, ValueOnly(v)).run(heap).fst, ObjectHeap::set(call, 0, key, v, Object(0)).run(heap).fst)
+        } = (Ok(true), Ok(false))
+    {
+        Refl()
+    }
+
+    theorem frozen_zeros<X>(extra: X):
+        ObjectHeap::define(0, key, ValueOnly(Number(JSNumber::zero(true)))).run(
+            inherit(extra, DataProperty(Number(JSNumber::zero(false)), false, false, false))
+        ).fst = Ok(false)
+    {
+        Refl()
+    }
+}
