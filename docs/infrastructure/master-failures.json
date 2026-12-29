@@ -16,5 +16,11 @@
     "date": "2026-12-29T07:05:00Z",
     "failed": 1,
     "summary": "Toolchain only. On a clean checkout, scripts/test --isolate heather-k1-cli elf_corpus proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains failed to link sample.c with -static using the clang bundled with Lean 4.19.0. Passed with Debian clang 19.1.7 first on PATH."
+  },
+  {
+    "commit": "318cda327d7ef09b6e28eb423b968cdfd4d9985e",
+    "date": "2026-12-29T08:16:14Z",
+    "failed": 2,
+    "summary": "Two more tests failed on a clean checkout with scripts/test --isolate. In heather-k1-cli library the_rest_of_std_in_the_small_kernel, Error::says_broken_pipe exceeds 5 million steps. In heather-k1-modules read_back native_reads_back, err8_ne_ok and err10_ne_ok read back as u64."
   }
 ]
