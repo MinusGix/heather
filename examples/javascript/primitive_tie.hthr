@@ -1,0 +1,176 @@
+// Every normal relational tie between non-nullish primitive values
+// agrees with loose equality. Relational comparison of Symbols throws.
+import self::number_identity;
+import self::primitive_order;
+import self::loose_laws;
+
+namespace JSOrder {
+    fn tied(answer: JSOrder) → Bool {
+        match answer {
+            Equal => true,
+            _ => false,
+        }
+    }
+
+    theorem tied_iff(o: JSOrder): o.tied() ↔ o = Equal { by ground(tied) }
+
+    theorem tied_by(o: JSOrder, b: Bool, eq: o = Equal ↔ b): b = o.tied() {
+        have left := o.tied_iff;
+        match (b, o.tied()) {
+            (false, true) => false_elim(impossible_ft(eq.mp(left.mp(Refl())))),
+            (true, false) => false_elim(impossible_ft(left.mpr(eq.mpr(Refl())))),
+            _ => Refl(),
+        }
+    }
+
+    theorem tied_reverse(o: JSOrder): o.reverse().tied() = o.tied() {
+        match o {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace Numeric {
+    theorem numbers(a, b: JSNumber): JSNumber::equal(a, b) = AsNumber(a).order(AsNumber(b)).tied() {
+        AsNumber(a).order(AsNumber(b)).tied_by(JSNumber::equal(a, b), JSNumber::tie_iff(a, b))
+    }
+
+    theorem integers(a, b: ℤ): bigint_equal(a, b) = AsBigInt(a).order(AsBigInt(b)).tied() {
+        apply JSOrder::tied_by;
+        let t := tie_iff(Rat::of_int(a), Rat::of_int(b));
+        ⟨λ h => Reflects::eq_true(_, Int.eq_reflects(a, b), Rat::of_int_inj(a, b, t.mp(h))),
+            λ h => {
+                have eq: a = b := Int.eq_reflects(a, b).left(h);
+                apply t.mpr;
+                rw(eq);
+                Rat::field.refl(Rat::of_int(b))
+            }⟩
+    }
+
+    theorem mixed(x: JSNumber, k: ℤ): JSNumber::equals_integer(x, k) = AsNumber(x).order(AsBigInt(k)).tied() {
+        match x {
+            NaN(_) => Refl(),
+            Inf(s, _) => match s {
+                _ => Refl(),
+            },
+            FFin(a) => {
+                apply JSOrder::tied_by;
+                let t := tie_iff(fval(binary64(), a), Rat::of_int(k));
+                let e := JSNumber::integer_iff(a, k);
+                ⟨λ h => e.mpr(t.mp(h)), λ h => t.mpr(e.mp(h))⟩
+            },
+        }
+    }
+
+    theorem mixed_back(x: JSNumber, k: ℤ): JSNumber::equals_integer(x, k) = AsBigInt(k).order(AsNumber(x)).tied() {
+        rw(-AsNumber(x).swap(AsBigInt(k)), JSOrder::tied_reverse);
+        mixed(x, k)
+    }
+
+    priv fn boolean_finite(b: Bool) → Finite(binary64()) {
+        if b { JSNumber::unit } else { Finite::zero(binary64(), false) }
+    }
+
+    priv fn bit(b: Bool) → ℤ { if b { 1 } else { 0 } }
+
+    priv theorem boolean_value(b: Bool): fval(binary64(), boolean_finite(b)) ≈ Rat::of_int(bit(b)) {
+        match b {
+            false => fzero_dyadic(binary64(), false),
+            true => JSNumber::unit_value,
+        }
+    }
+
+    theorem booleans(a, b: Bool):
+        Boolean(a).is_strictly_equal(Boolean(b)) = AsNumber(JSNumber::of_boolean(a)).order(AsNumber(JSNumber::of_boolean(b))).tied()
+    {
+        have rep: ∀ t: Bool, JSNumber::of_boolean(t) = FFin(boolean_finite(t)) := λ t => match t {
+            _ => Refl(),
+        };
+        rw(rep(a), rep(b));
+        apply JSOrder::tied_by;
+        let t := tie_iff(fval(binary64(), boolean_finite(a)), fval(binary64(), boolean_finite(b)));
+        ⟨
+            λ h => {
+                have same: bit(a) = bit(b) :=
+                    Rat::of_int_inj(bit(a), bit(b), Rat::field.trans(Rat::field.symm(boolean_value(a)),
+                        Rat::field.trans(t.mp(h), boolean_value(b))));
+                by ground(bit, same)
+            },
+            λ h => {
+                have eq: a = b := Bool.eq_reflects(a, b).left(h);
+                apply t.mpr;
+                rw(eq);
+                Rat::field.refl(_)
+            },
+        ⟩
+    }
+}
+
+theorem JSString::same_tie(a, b: JSString): Str(a).is_strictly_equal(Str(b)) = a.order(b).tied() {
+    apply JSOrder::tied_by;
+    let e := a.tie_iff(b);
+    ⟨λ h => Reflects::eq_true(_, JSString.eq_reflects(a, b), e.mp(h)),
+        λ h => e.mpr(JSString.eq_reflects(a, b).left(h))⟩
+}
+
+namespace Primitive {
+    fn equality_answer(p, q: Primitive, o: Option<JSOrder>) → Bool {
+        if p.value().nullish() || q.value().nullish() {
+            return p.value().nullish() && q.value().nullish();
+        }
+        match o {
+            None => p.value().is_strictly_equal(q.value()),
+            Some(answer) => answer.tied(),
+        }
+    }
+
+    theorem integer_left(k: ℤ, s: JSString, policy: NumericText::Policy):
+        Plain(PBigInt(k)).loose(Plain(PString(s)), policy) = integer_text(k, s).tied()
+    {
+        rw(integer_text, loose);
+        match s.to_bigint() {
+            None => Refl(),
+            Some(n) => Numeric::integers(k, n),
+        }
+    }
+
+    theorem integer_right(k: ℤ, s: JSString, policy: NumericText::Policy):
+        Plain(PString(s)).loose(Plain(PBigInt(k)), policy) = integer_text(k, s).reverse().tied()
+    {
+        rw(loose_comm, JSOrder::tied_reverse);
+        integer_left(k, s, policy)
+    }
+
+    theorem loose_from_order(p, q: Primitive, policy: NumericText::Policy):
+        p.loose(q, policy) = p.equality_answer(q, p.order(q, policy))
+    {
+        match (p, q) {
+            (Plain(PBool(a)), Plain(PBool(b))) => Numeric::booleans(a, b),
+            (Plain(PBool(a)), Plain(PNumber(b))) => Numeric::numbers(JSNumber::of_boolean(a), b),
+            (Plain(PBool(a)), Plain(PBigInt(b))) => Numeric::mixed(JSNumber::of_boolean(a), b),
+            (Plain(PBool(a)), Plain(PString(b))) => Numeric::numbers(JSNumber::of_boolean(a), b.to_number(policy)),
+            (Plain(PNumber(a)), Plain(PBool(b))) => Numeric::numbers(a, JSNumber::of_boolean(b)),
+            (Plain(PNumber(a)), Plain(PNumber(b))) => Numeric::numbers(a, b),
+            (Plain(PNumber(a)), Plain(PBigInt(b))) => Numeric::mixed(a, b),
+            (Plain(PNumber(a)), Plain(PString(b))) => Numeric::numbers(a, b.to_number(policy)),
+            (Plain(PBigInt(a)), Plain(PBool(b))) => Numeric::mixed_back(JSNumber::of_boolean(b), a),
+            (Plain(PBigInt(a)), Plain(PNumber(b))) => Numeric::mixed_back(b, a),
+            (Plain(PBigInt(a)), Plain(PBigInt(b))) => Numeric::integers(a, b),
+            (Plain(PBigInt(a)), Plain(PString(b))) => integer_left(a, b, policy),
+            (Plain(PString(a)), Plain(PBool(b))) => Numeric::numbers(a.to_number(policy), JSNumber::of_boolean(b)),
+            (Plain(PString(a)), Plain(PNumber(b))) => Numeric::numbers(a.to_number(policy), b),
+            (Plain(PString(a)), Plain(PBigInt(b))) => integer_right(b, a, policy),
+            (Plain(PString(a)), Plain(PString(b))) => a.same_tie(b),
+            (Plain(PUndef), Plain(x)) => match x {
+                _ => Refl(),
+            },
+            (Plain(PNull), Plain(x)) => match x {
+                _ => Refl(),
+            },
+            (SymbolId(_), Plain(x)) => match x {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+}

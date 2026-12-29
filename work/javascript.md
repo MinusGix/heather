@@ -76,6 +76,8 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [BigInt and a converted string](../docs/library/javascript-order.md#does-a-conversion-hook-change-the-grammar) give four false answers exactly when integer parsing fails. Both Rust kernels and Lean accepted the 5,382-entry proof bundle. Both Rust kernels also checked 960 common cases with 34 distinct inequalities and 124 browser cases with four. The differences all have the BigInt first and a string from a right conversion hook. All four script shells passed 366 separate Test262 runs.
 
+[The tie theorem](../docs/library/javascript-order.md#when-does-a-tie-mean-equality) characterizes exactly when `x <= y && x >= y` has the same result and state as `x == y` for repeatable primitive reads. The proof includes every binary64 value and unbounded BigInts. Both Rust kernels and Lean accepted 5,491 entries.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 

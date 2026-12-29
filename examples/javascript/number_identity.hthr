@@ -1,0 +1,160 @@
+// Relate the structural equality used by ECMAScript's identity tests
+// to the exact rational comparison used by Number::lessThan.
+import self::numeric_order;
+import std::float::eft;
+
+namespace Finite {
+    theorem grid_same(F: Format, x, y: Finite(F), h: Same(F, x, y)): half_grid(F, x) = half_grid(F, y) {
+        Int::le_antisym_raw(half_grid(F, x), half_grid(F, y),
+            half_grid_le_of_le(F, x, y, fle_of_same(F, x, y, h)),
+            half_grid_le_of_le(F, y, x, fle_of_same(F, y, x, fsame_sym(F, x, y, h))))
+    }
+
+    theorem size_same(F: Format, x, y: Finite(F), h: Same(F, x, y)): finite_units(F, x) * 2 = finite_units(F, y) * 2 {
+        nat_abs_of_sign(x.sign, finite_units(F, x) * 2).symm
+            .trans(cong_fn(Int::nat_abs, grid_same(F, x, y, h)))
+            .trans(nat_abs_of_sign(y.sign, finite_units(F, y) * 2))
+    }
+
+    priv theorem magnitude_lt_ne(x, y: ℤ, lt: x < y, eq: x = y): Empty { rw(eq) in lt; Int::lt_irrefl_raw(y, lt) }
+
+    theorem exponent_same(F: Format, x, y: Finite(F), h: Same(F, x, y)): x.bexp = y.bexp {
+        have eq: Eft::mag(F, x) = Eft::mag(F, y) := cong_fn(OfNat, size_same(F, x, y, h));
+        match lt_trichotomy(x.bexp, y.bexp) {
+            Inl(less) => false_elim(magnitude_lt_ne(Eft::mag(F, x), Eft::mag(F, y), Eft::mag_lt(F, x, y, less), eq)),
+            Inr(Inl(e)) => e,
+            Inr(Inr(more)) =>
+                false_elim(magnitude_lt_ne(Eft::mag(F, y), Eft::mag(F, x), Eft::mag_lt(F, y, x, more), eq.symm)),
+        }
+    }
+
+    theorem significand_same(F: Format, x, y: Finite(F), h: Same(F, x, y)): x.mag = y.mag {
+        have units: x.mag * pow(2, x.bexp) = y.mag * pow(2, y.bexp) :=
+            mul_cancel_r(finite_units(F, x), finite_units(F, y), 2, λ h => by omega, size_same(F, x, y, h));
+        rw(exponent_same(F, x, y, h)) in units;
+        have pos := pow_two_pos(y.bexp);
+        mul_cancel_r(x.mag, y.mag, pow(2, y.bexp), λ e => by omega, units)
+    }
+
+    priv theorem sign_or_zero(a, b: Bool, m: ℕ, h: Int::of_sign(a, m) = Int::of_sign(b, m)): a = b ∨ m = 0 {
+        match m {
+            0 => Inr(Refl()),
+            k + 1 => match (a, b) {
+                (false, true) => {
+                    have impossible: OfNat(Succ(k)) = NegSucc(k) := h;
+                    by ground
+                },
+                (true, false) => {
+                    have impossible: NegSucc(k) = OfNat(Succ(k)) := h;
+                    by ground
+                },
+                _ => Inl(Refl()),
+            },
+        }
+    }
+
+    theorem sign_same(F: Format, x, y: Finite(F), h: Same(F, x, y)): x.sign = y.sign ∨ x.mag = 0 {
+        have grid: Int::of_sign(x.sign, finite_units(F, x) * 2) = Int::of_sign(y.sign, finite_units(F, y) * 2) :=
+            grid_same(F, x, y, h);
+        rw(-size_same(F, x, y, h)) in grid;
+        match sign_or_zero(x.sign, y.sign, finite_units(F, x) * 2, grid) {
+            Inl(e) => Inl(e),
+            Inr(z) => {
+                have u: x.mag * pow(2, x.bexp) = 0 := by omega;
+                have pos := pow_two_pos(x.bexp);
+                Inr(mul_cancel_r(x.mag, 0, pow(2, x.bexp), λ e => by omega, u))
+            },
+        }
+    }
+
+    theorem zero_of_mag(F: Format, x: Finite(F), h: x.mag = 0): x = zero(F, x.sign) {
+        let low := canonical_elim(F, x.mag, x.bexp, x.ok).right.right.left;
+        have pos := fhalf_pos(F);
+        have e: x.bexp = 0 := match low {
+            Inl(z) => z,
+            Inr(n) => by omega,
+        };
+        finite_ext(F, x, zero(F, x.sign), Refl(), h, e)
+    }
+
+    theorem identity(F: Format, x, y: Finite(F), h: Same(F, x, y)):
+        x = y ∨ (x = zero(F, x.sign) ∧ y = zero(F, y.sign))
+    {
+        have m := significand_same(F, x, y, h);
+        match sign_same(F, x, y, h) {
+            Inl(s) => Inl(finite_ext(F, x, y, s, m, exponent_same(F, x, y, h))),
+            Inr(z) => Inr(⟨zero_of_mag(F, x, z), zero_of_mag(F, y, m.symm.trans(z))⟩),
+        }
+    }
+}
+
+namespace JSNumber {
+    theorem equal_cases(x, y: JSNumber, same: equal(x, y)):
+        x = y ∨ (x = zero(false) ∧ y = zero(true)) ∨ (x = zero(true) ∧ y = zero(false))
+    {
+        if h: x == y {
+            Inl(h)
+        } else if a: x == zero(false) && y == zero(true) {
+            Inr(Inl(⟨by ground(a), by ground(a)⟩))
+        } else if b: x == zero(true) && y == zero(false) {
+            Inr(Inr(⟨by ground(b), by ground(b)⟩))
+        } else {
+            by ground(equal, same)
+        }
+    }
+
+    theorem finite_equal(a, b: Finite(binary64())): equal(FFin(a), FFin(b)) ↔ Finite::Same(binary64(), a, b) {
+        let f := binary64();
+        have zero_case: ∀ p, q: Bool,
+            equal(zero(p), zero(q)) := λ p q => match p {
+                _ => match q {
+                    _ => Refl(),
+                },
+            };
+        have same_zero: ∀ p, q: Bool, (FFin(a): JSNumber) = zero(p)
+            → (FFin(b): JSNumber) = zero(q)
+            → Finite::Same(f, a, b) := λ p q hx hy => {
+                have x: a = Finite::zero(f, p) := by ground(hx, zero);
+                have y: b = Finite::zero(f, q) := by ground(hy, zero);
+                rw(x, y);
+                Rat::field.trans(fzero_dyadic(f, p), Rat::field.symm(fzero_dyadic(f, q)))
+            };
+        ⟨
+            λ h => match equal_cases(FFin(a), FFin(b), h) {
+                Inl(e) => {
+                    have eq: a = b := by ground(e);
+                    rw(eq);
+                    fsame_refl(f, b)
+                },
+                Inr(Inl(pair)) => same_zero(false, true, pair.left, pair.right),
+                Inr(Inr(pair)) => same_zero(true, false, pair.left, pair.right),
+            },
+            λ h => match Finite::identity(f, a, b, h) {
+                Inl(eq) => { rw(eq, strict_self); Refl() },
+                Inr(pair) => { rw(pair.left, pair.right); zero_case(a.sign, b.sign) },
+            },
+        ⟩
+    }
+
+    theorem tie_iff(x, y: JSNumber): AsNumber(x).order(AsNumber(y)) = Equal ↔ equal(x, y) {
+        match (x, y) {
+            (FFin(a), FFin(b)) => {
+                let t := Numeric::tie_iff(fval(binary64(), a), fval(binary64(), b));
+                let e := finite_equal(a, b);
+                ⟨λ h => e.mpr(t.mp(h)), λ h => t.mpr(e.mp(h))⟩
+            },
+            (Inf(s, _), Inf(t, _)) => match (s, t) {
+                (true, true) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                (false, false) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+                _ => ⟨λ h => by ground, λ h => by ground⟩,
+            },
+            (Inf(s, _), FFin(_)) => match s {
+                _ => ⟨λ h => by ground, λ h => by ground⟩,
+            },
+            (FFin(_), Inf(t, _)) => match t {
+                _ => ⟨λ h => by ground, λ h => by ground⟩,
+            },
+            _ => ⟨λ h => by ground, λ h => by ground⟩,
+        }
+    }
+}

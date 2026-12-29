@@ -206,3 +206,66 @@ in `less-than`, `greater-than`, `less-than-or-equal`,
 `greater-than-or-equal` and `relational`. Run these independently with
 `scripts/ecma-import/shell_tests.py target/ecma/test262 --group order --engine node`.
 Passing these files did not rule out the object conversion difference.
+
+## When does a tie mean equality?
+
+For stable primitive values, compare the following two expressions.
+
+```js
+x <= y && x >= y
+x == y
+```
+
+[`Calls::literal_iff`](../../examples/javascript/tie_laws.hthr)
+proves that they have the same completion and final state exactly
+when **none** of the following cases applies. Either operand can
+play the role in the first column.
+
+| One operand | Other operand | Conjunction | Loose equality |
+|---|---|---|---|
+| A Symbol | Anything primitive | Throws | A Boolean |
+| `undefined` | `undefined` or `null` | false | true |
+| `null` | A primitive loosely equal to `0` | true | false |
+
+The first row takes priority. The last row includes `false`, `0n`,
+`-0` and the empty string. Two `null` values agree. `NaN` compared
+with itself gives false on both sides. These statements quantify over
+the same [rounding policy](javascript-numbers.md) throughout a run.
+
+The proof has three layers.
+
+1. [`Finite::identity`](../../examples/javascript/number_identity.hthr)
+   works for every floating-point format in the library. Equal rational
+   values give the same signed integer on a common grid. Changing the
+   exponent of a canonical nonzero significand would strictly change
+   the magnitude. Cancel the common scale to recover the significand.
+   Only zero admits both signs. This connects the generated
+   `Number::equal` to the exact comparison, without rounding a BigInt.
+2. [`Primitive::loose_from_order`](../../examples/javascript/primitive_tie.hthr)
+   computes loose equality from a comparison. For a nullish input
+   check whether both are nullish. If a Symbol precludes ordering,
+   compare identities. Otherwise check for a tie. The proof also uses
+   the exact integer comparison and UTF-16 sequence equality.
+3. [`Calls::rewrite_iff`](../../examples/javascript/tie_laws.hthr)
+   follows the generated `<=`, `>=`, `&&` and `==`. The first two reads
+   can change state. Only when `<=` succeeds with true do we require
+   the second pair of reads to return the same values and restore
+   the state after the first pair. Without that hypothesis,
+   `bounds_of_reads` keeps the second comparison in the conclusion.
+
+Here is the getter in `Tie::reread`. Run each expression with a fresh
+`box`. Both executions set `again` to true. They return different Booleans.
+
+```js
+function box() {
+  let again = false;
+  return { get key() {
+    if (again) return 2n;
+    again = true;
+    return 1n;
+  }};
+}
+const a = box(), b = box();
+a.key <= 2n && a.key >= 2n; // true
+b.key == 2n;                // false
+```

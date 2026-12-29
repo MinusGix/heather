@@ -1440,9 +1440,10 @@ through user code, compare a small-step relation with Heather's
 must leave the outcome undecided. Prove that a completed run persists at
 larger bounds.
 
-**4. Coercion, numerics and text.** Connect [loose equality](javascript-loose.md)
-to [relational comparison](javascript-order.md). Characterize when
-`x <= y && y <= x` agrees with `x == y` on primitives. Relate rounded arithmetic and decimal
+**4. Coercion, numerics and text.** The [comparison proof](javascript-order.md#when-does-a-tie-mean-equality)
+classifies when `x <= y && x >= y` agrees with `x == y` on primitives.
+Extend the result to useful classes of objects with explicit contracts
+on their conversion hooks. Relate rounded arithmetic and decimal
 conversion to the library's binary64 semantics. Prove code-unit and
 code-point operations separately, including unpaired surrogates.
 

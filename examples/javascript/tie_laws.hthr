@@ -1,0 +1,287 @@
+// When can x <= y && x >= y replace x == y?
+// Compare stable primitives. Reading an expression twice is a separate obligation.
+import self::primitive_tie;
+import self::order_examples;
+import self::loose_operators;
+
+namespace Primitive {
+    fn agrees(o: Option<JSOrder>, b: Bool) → Bool {
+        match o {
+            None => false,
+            Some(result) => result.tied() == b,
+        }
+    }
+
+    fn exception(p, q: Primitive, policy: NumericText::Policy) → Bool {
+        let zero := Plain(PNumber(JSNumber::zero(false)));
+        match (p, q) {
+            (SymbolId(_), _) => true,
+            (_, SymbolId(_)) => true,
+            (Plain(PUndef), _) => q.value().nullish(),
+            (_, Plain(PUndef)) => p.value().nullish(),
+            (Plain(PNull), _) => zero.loose(q, policy),
+            (_, Plain(PNull)) => p.loose(zero, policy),
+            _ => false,
+        }
+    }
+
+    theorem plain_result(a, b: Stringable, policy: NumericText::Policy):
+        ∃ o: JSOrder, Plain(a).order(Plain(b), policy) = Some(o)
+    {
+        match (a, b) {
+            _ => ⟨_, Refl()⟩,
+        }
+    }
+
+    priv theorem regular(
+        a, b: Stringable, policy: NumericText::Policy,
+        x: Plain(a).value().nullish() = false, y: Plain(b).value().nullish() = false,
+    ): agrees(Plain(a).order(Plain(b), policy), Plain(a).loose(Plain(b), policy)) = true {
+        match plain_result(a, b, policy) {
+            ⟨o, step⟩ => {
+                rw(loose_from_order, step, equality_answer, x, y);
+                match o {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem agrees_comm(p, q: Primitive, policy: NumericText::Policy):
+        agrees(p.order(q, policy), p.loose(q, policy)) = agrees(q.order(p, policy), q.loose(p, policy))
+    {
+        rw(-p.swap(q, policy), -p.loose_comm(q, policy));
+        match p.order(q, policy) {
+            None => Refl(),
+            Some(o) => match o {
+                _ => Refl(),
+            },
+        }
+    }
+
+    priv theorem null_from_zero(o: Option<JSOrder>, b: Bool, h: agrees(o, b) = true): agrees(o, false) = ! b {
+        match o {
+            None => false_elim(impossible_ft(h)),
+            Some(r) => match r {
+                _ => match b {
+                    _ => by ground(agrees, JSOrder::tied),
+                },
+            },
+        }
+    }
+
+    priv theorem null_case(b: Stringable, policy: NumericText::Policy, y: Plain(b).value().nullish() = false):
+        agrees(Plain(PNull).order(Plain(b), policy), Plain(PNull).loose(Plain(b), policy)) =
+        ! Plain(PNumber(JSNumber::zero(false))).loose(Plain(b), policy)
+    {
+        let z := PNumber(JSNumber::zero(false));
+        have step: Plain(PNull).order(Plain(b), policy) = Plain(z).order(Plain(b), policy) :=
+            match b {
+                _ => Refl(),
+            };
+        have cmp: Plain(PNull).loose(Plain(b), policy) = Plain(b).value().nullish() := match b {
+            _ => Refl(),
+        };
+        rw(step, cmp, y);
+        null_from_zero(_, _, regular(z, b, policy, Refl(), y))
+    }
+
+    theorem exception_iff(p, q: Primitive, policy: NumericText::Policy):
+        agrees(p.order(q, policy), p.loose(q, policy)) = ! p.exception(q, policy)
+    {
+        match (p, q) {
+            (SymbolId(_), _) => Refl(),
+            (Plain(a), SymbolId(_)) => match a {
+                _ => Refl(),
+            },
+            (Plain(a), Plain(b)) => match (a, b) {
+                (PUndef, _) => match b {
+                    _ => Refl(),
+                },
+                (_, PUndef) => {
+                    rw(agrees_comm);
+                    match a {
+                        _ => Refl(),
+                    }
+                },
+                (PNull, PNull) => Refl(),
+                (PNull, _) => null_case(b, policy, Refl()),
+                (_, PNull) => {
+                    rw(agrees_comm, exception);
+                    rw(Plain(a).loose_comm(Plain(PNumber(JSNumber::zero(false))), policy));
+                    null_case(a, policy, Refl())
+                },
+                _ => regular(a, b, policy, Refl(), Refl()),
+            },
+        }
+    }
+}
+
+namespace Calls {
+    theorem order_of_reads<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, p, q: Primitive, s, t, u: S,
+        left: l.read().run(s) = (Ok(p.value()), t),
+        right: r.read().run(t) = (Ok(q.value()), u),
+    ): vm.ordering(symbol, policy, l, r).run(s) = vm.finish_order(p.order(q, policy)).run(u) {
+        have first: vm.to_primitive(symbol, p.value(), Some(NumberHint)).run(u) = (Ok(p), u) := {
+            rw(vm.already_primitive(symbol, p, Some(NumberHint)));
+            Refl()
+        };
+        have second: vm.to_primitive(symbol, q.value(), Some(NumberHint)).run(u) = (Ok(q), u) := {
+            rw(vm.already_primitive(symbol, q, Some(NumberHint)));
+            Refl()
+        };
+        vm.converted_order(symbol, policy, left, right, first, second)
+    }
+
+    theorem compare_after_reads<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, op: Relation, l, r: Operand<S>, p, q: Primitive,
+        s, t, u: S,
+        left: l.read().run(s) = (Ok(p.value()), t),
+        right: r.read().run(t) = (Ok(q.value()), u),
+    ): op.run(vm, symbol, policy, l, r).run(s) =
+        vm.finish_order(p.order(q, policy)).map(λ o => Boolean(op.holds(o))).run(u)
+    {
+        rw(vm.one_order(symbol, policy, op, l, r, s), Eval::map, Eval::bind,
+            vm.order_of_reads(symbol, policy, l, r, p, q, s, t, u, left, right));
+        Refl()
+    }
+
+    fn bounds<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>) → Eval<S, Value> {
+        host.logical_and(vm.le(symbol, policy, l, r).as_operand(), vm.ge(symbol, policy, l, r).as_operand())
+    }
+
+    fn finish_bounds<S>(vm: Calls<S>, result: Option<JSOrder>, again: Eval<S, Value>) → Eval<S, Value> {
+        match result {
+            None => vm.ops.error(TypeError),
+            Some(o) => if Le.holds(o) { again } else { Eval::pure(Boolean(false)) },
+        }
+    }
+
+    theorem bounds_of_reads<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, p, q: Primitive, s, t, u: S,
+        left: l.read().run(s) = (Ok(p.value()), t),
+        right: r.read().run(t) = (Ok(q.value()), u),
+    ): vm.bounds(host, symbol, policy, l, r).run(s) =
+        vm.finish_bounds(p.order(q, policy), vm.ge(symbol, policy, l, r)).run(u)
+    {
+        let a := vm.le(symbol, policy, l, r);
+        let b := vm.ge(symbol, policy, l, r);
+        have first := a.read_as_operand(s).trans(
+            vm.compare_after_reads(symbol, policy, Le, l, r, p, q, s, t, u, left, right)
+        );
+        have step := AndAlso.step(host, a.as_operand(), b.as_operand(), s);
+        rw(first) in step;
+        match p.order(q, policy) {
+            None => step,
+            Some(o) => match o {
+                Less => step.trans(b.read_as_operand(u)),
+                Equal => step.trans(b.read_as_operand(u)),
+                _ => step,
+            },
+        }
+    }
+
+    // Only the second comparison can repeat the reads. Its intermediate
+    // state may differ from the first, but the pair must leave u unchanged.
+    fn Repeatable<S>(l, r: Operand<S>, p, q: Primitive, policy: NumericText::Policy, u: S) → Sort {
+        ∀ o: JSOrder, p.order(q, policy) = Some(o)
+            → Le.holds(o)
+            → ∃ v: S, l.read().run(u) = (Ok(p.value()), v) ∧ r.read().run(v) = (Ok(q.value()), u)
+    }
+
+    theorem bounds_stable<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, p, q: Primitive, s, t, u: S,
+        left: l.read().run(s) = (Ok(p.value()), t),
+        right: r.read().run(t) = (Ok(q.value()), u),
+        again: Repeatable(l, r, p, q, policy, u),
+    ): vm.bounds(host, symbol, policy, l, r).run(s) =
+        vm.finish_order(p.order(q, policy)).map(λ o => Boolean(o.tied())).run(u)
+    {
+        have second: ∀ o: JSOrder, p.order(q, policy) = Some(o)
+            → Le.holds(o)
+            → vm.ge(symbol, policy, l, r).run(u) = (Ok(Boolean(Ge.holds(o))), u) := λ o step reads =>
+            match again(o, step, reads) {
+                ⟨v, pair⟩ => {
+                    have done := vm.compare_after_reads(symbol, policy, Ge, l, r, p, q, u, v, u, pair.left, pair.right);
+                    rw(step) in done;
+                    done
+                },
+            };
+        rw(vm.bounds_of_reads(host, symbol, policy, l, r, p, q, s, t, u, left, right));
+        match p.order(q, policy) {
+            None => Refl(),
+            Some(o) => match o {
+                Less => second(Less, Refl(), Refl()),
+                Equal => second(Equal, Refl(), Refl()),
+                _ => Refl(),
+            },
+        }
+    }
+
+    priv theorem same_answer<S>(vm: Calls<S>, order: Option<JSOrder>, b: Bool, s: S):
+        vm.finish_order(order).map(λ o => Boolean(o.tied())).run(s) = (Ok(Boolean(b)), s) ↔ Primitive::agrees(order, b)
+    {
+        match order {
+            None => {
+                let ok := λ (out: Result<Value, Value> × S) => match out.fst {
+                    Ok(_) => true,
+                    Err(_) => false,
+                };
+                ⟨λ h => false_elim(impossible_ft(cong_fn(ok, h))), λ h => false_elim(impossible_ft(h))⟩
+            },
+            Some(o) => {
+                let bit := λ (out: Result<Value, Value> × S) => match out.fst {
+                    Ok(Boolean(v)) => v,
+                    _ => false,
+                };
+                ⟨λ h => Reflects::eq_true(_, Bool.eq_reflects(o.tied(), b), cong_fn(bit, h)),
+                    λ h => cong_fn(λ (v: Bool) => (Ok(Boolean(v)), s), Bool.eq_reflects(o.tied(), b).left(h))⟩
+            },
+        }
+    }
+
+    theorem rewrite_iff<S>(
+        vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, p, q: Primitive, s, t, u: S,
+        left: l.read().run(s) = (Ok(p.value()), t),
+        right: r.read().run(t) = (Ok(q.value()), u),
+        again: Repeatable(l, r, p, q, policy, u),
+    ):
+        vm.bounds(host, symbol, policy, l, r).run(s) = vm.loose_eq(host, symbol, policy, l, r).run(s)
+            ↔ p.exception(q, policy) = false
+    {
+        rw(vm.bounds_stable(host, symbol, policy, l, r, p, q, s, t, u, left, right, again),
+            vm.loose_eq_of_reads(host, symbol, policy, l, r, s, left, right),
+            vm.normal_pair(host, symbol, policy, p, q));
+        have iff := vm.same_answer(p.order(q, policy), p.loose(q, policy), u);
+        rw(Primitive::exception_iff) in iff;
+        iff.trans(Bool::not_true_iff(p.exception(q, policy)))
+    }
+
+    theorem literal_iff<S>(vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, s: S):
+        vm.bounds(host, symbol, policy, Operand::literal(p.value()), Operand::literal(q.value())).run(s) =
+        vm.loose_eq(host, symbol, policy, Operand::literal(p.value()), Operand::literal(q.value())).run(s)
+            ↔ p.exception(q, policy) = false
+    {
+        vm.rewrite_iff(host, symbol, policy, Operand::literal(p.value()), Operand::literal(q.value()), p, q, s, s, s,
+            Refl(), Refl(), λ _ _ _ => ⟨s, Refl(), Refl()⟩)
+    }
+}
+
+namespace Tie {
+    // A getter which returns 1n, then 2n. Neither value belongs to
+    // the exception list. The second read changes the result.
+    fn counter → Operand<Bool> {
+        let get := Eval::mk(λ (again: Bool) => (Ok(if again { BigInt(2) } else { BigInt(1) }), true));
+        Eval::pure(Reference(get))
+    }
+
+    theorem reread(vm: Calls<Bool>, host: Host, symbol: ℕ, policy: NumericText::Policy):
+        vm.bounds(host, symbol, policy, counter, Operand::literal(BigInt(2))).run(false) =
+        (Ok(Boolean(true)), true)
+            ∧ vm.loose_eq(host, symbol, policy, counter, Operand::literal(BigInt(2))).run(false) =
+        (Ok(Boolean(false)), true)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}
