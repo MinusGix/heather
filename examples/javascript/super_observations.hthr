@@ -1,0 +1,239 @@
+// Counterpart of scripts/ecma-import/super-cases.js. Objects 0–4 are
+// alternative prototypes. 5 is the home object, 6 the receiver and
+// 7 the name object, whose Symbol.toPrimitive method has id 8.
+import self::super_laws;
+import self::key_laws;
+
+namespace SuperProbe {
+    inductive Operation {
+        Load,
+        Write,
+        Logical(op: ShortCircuit),
+        Erase,
+    }
+
+    inductive Form {
+        Named,
+        TextKey,
+        Token,
+        ViaText,
+        ViaToken,
+    }
+
+    inductive Scene {
+        Stable,
+        AtIndex,
+        AtConversion,
+        AtGetter,
+        AtRight,
+        EveryStep,
+        FromNull,
+        ToNull,
+        NullBase,
+        NoSetter,
+        FailIndex,
+        FailConversion,
+        FailGetter,
+        FailRight,
+        FailSetter,
+        BeforeSuper,
+        BeforeSuperFail,
+    }
+
+    inductive Event {
+        Index,
+        Convert(receiver: Value, arguments: List<Value>),
+        Getter(id: ℕ, receiver: Value),
+        Right,
+        Setter(id: ℕ, receiver, argument: Value),
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn Heap → Sort { ObjectHeap<State> }
+
+    fn label → JSString { JSString::ascii("x") }
+
+    fn name(form: Form) → PropertyKey {
+        match form {
+            Token => SymbolKey(1),
+            ViaToken => SymbolKey(1),
+            _ => StringKey(label),
+        }
+    }
+
+    fn initial(scene: Scene, form: Form) → Heap {
+        let own := λ (obj: ℕ, key: PropertyKey) => if obj == 7 && key == SymbolKey(0) {
+            Some(DataProperty(Object(8), true, true, true))
+        } else if obj < 5 && key == name(form) {
+            let setter := match scene {
+                NoSetter => None,
+                _ => Some(15 + obj),
+            };
+            Some(AccessorProperty(Some(10 + obj), setter, false, true))
+        } else {
+            None
+        };
+        let chain := match scene {
+            FromNull => Prototypes::empty,
+            NullBase => Prototypes::empty,
+            _ => Prototypes::single(5, 0),
+        };
+        ObjectHeap::mk(own, λ _ => true, chain, State::mk([], []))
+    }
+
+    fn allocate(kind: Allocation, heap: Heap) → ℕ × Heap {
+        let st := heap.extra;
+        (20 + st.errors.len(), heap with { extra = st with { errors = [kind, ..st.errors] } })
+    }
+
+    fn changed(scene: Scene, event: Event, chain: Prototypes) → Prototypes {
+        match event {
+            Index => match scene {
+                AtIndex => Prototypes::single(5, 1),
+                EveryStep => Prototypes::single(5, 1),
+                FromNull => Prototypes::single(5, 1),
+                ToNull => Prototypes::empty,
+                _ => chain,
+            },
+            Convert(_, _) => match scene {
+                AtConversion => Prototypes::single(5, 2),
+                EveryStep => Prototypes::single(5, 2),
+                _ => chain,
+            },
+            Getter(_, _) => match scene {
+                AtGetter => Prototypes::single(5, 3),
+                EveryStep => Prototypes::single(5, 3),
+                _ => chain,
+            },
+            Right => match scene {
+                AtRight => Prototypes::single(5, 4),
+                EveryStep => Prototypes::single(5, 4),
+                _ => chain,
+            },
+            Setter(_, _, _) => chain,
+        }
+    }
+
+    fn mark(heap: Heap, scene: Scene, event: Event) → Heap {
+        let st := heap.extra;
+        heap with {
+            prototypes = changed(scene, event, heap.prototypes),
+            extra = st with { events = st.events ++ [event] },
+        }
+    }
+
+    fn index(scene: Scene, form: Form) → Operand<Heap> {
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, scene, Index);
+            match scene {
+                FailIndex => (Err(Null), t),
+                BeforeSuperFail => (Err(Null), t),
+                _ => match form {
+                    ViaText => (Ok(Direct(Object(7))), t),
+                    ViaToken => (Ok(Direct(Object(7))), t),
+                    _ => (Ok(Direct(name(form).value())), t),
+                },
+            }
+        }
+    }
+
+    fn right(scene: Scene) → RightHand<Heap> {
+        apply Expression;
+        apply Eval::mk;
+        λ heap => {
+            let t := mark(heap, scene, Right);
+            match scene {
+                FailRight => (Err(Null), t),
+                _ => (Ok(Direct(Symbol(2))), t),
+            }
+        }
+    }
+
+    fn call(scene: Scene, form: Form, old: Value, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ heap => if id == 8 {
+            let t := mark(heap, scene, Convert(receiver, args));
+            match scene {
+                FailConversion => (Err(Null), t),
+                _ => (Ok(name(form).value()), t),
+            }
+        } else {
+            match args {
+                [] => {
+                    let t := mark(heap, scene, Getter(id, receiver));
+                    match scene {
+                        FailGetter => (Err(Null), t),
+                        _ => (Ok(old), t),
+                    }
+                },
+                [v, .._] => {
+                    let t := mark(heap, scene, Setter(id, receiver, v));
+                    match scene {
+                        FailSetter => (Err(Null), t),
+                        _ => (Ok(Undefined), t),
+                    }
+                },
+            }
+        }
+    }
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+        parent: Option<ℕ>,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn observe(digits: DecimalFormat, op: Operation, form: Form, scene: Scene, old: Value, strict: Bool) → Observation {
+        let invoke := call(scene, form, old);
+        let ops := ObjectHeap::properties(invoke, allocate);
+        let vm := Calls::mk(ops, λ i => i == 8 || (10 <= i && i < 20), λ i _ => invoke(i));
+        let binding := match scene {
+            BeforeSuper => Uninitialized,
+            BeforeSuperFail => Uninitialized,
+            _ => Initialized(Object(6)),
+        };
+        let ctx := SuperContext::method<State>(binding, 5);
+        let field := match form {
+            Named => ctx.named(ops, label, strict),
+            _ => ctx.computed(ops, index(scene, form), strict, vm.to_property_key(0, digits)),
+        };
+        let target := SuperContext::left(field);
+        let action := match op {
+            Load => ops.assignments().operand(target).read(),
+            Write => ops.simple_assign(Single(target, false), right(scene)),
+            Logical(logical) => ops.assign(logical, Standard, target, right(scene)),
+            Erase => ops.delete(ObjectHeap::delete(invoke), field.map(Member)).map(Boolean),
+        };
+        let (result, t) := action.run(initial(scene, form));
+        Observation::mk(result, t.extra.events, t.extra.errors, t.prototypes.parents(5).head())
+    }
+
+    theorem saved_base(digits: DecimalFormat, strict: Bool):
+        observe(digits, Logical(Coalesce), ViaText, EveryStep, Null, strict) =
+        Observation::mk(Ok(Symbol(2)), [
+            Index, Convert(Object(7), [Str(JSString::ascii("string"))]),
+            Getter(11, Object(6)), Right, Setter(16, Object(6), Symbol(2)),
+        ], [], Some(4))
+    {
+        match strict {
+            _ => Refl(),
+        }
+    }
+
+    theorem before_this(digits: DecimalFormat):
+        observe(digits, Erase, ViaText, BeforeSuperFail, Null, true) =
+        Observation::mk(Err(Object(20)), [], [ReferenceError], Some(0))
+    {
+        Refl()
+    }
+}

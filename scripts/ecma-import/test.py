@@ -9,6 +9,8 @@ import unittest
 
 import draft
 import key_probes
+import probe_results
+import super_probes
 import web
 import web_probes
 import web_source
@@ -901,6 +903,49 @@ class KeyTests(unittest.TestCase):
         with TemporaryDirectory(dir=TARGET) as tmp:
             rows = [match, (returned, error), (thrown, symbol), *wrong]
             self.assertEqual(classify(key_probes.KEYS, rows, Path(tmp)), set(wrong))
+
+
+class SuperTests(unittest.TestCase):
+    def test_super_inputs_and_events(self):
+        rows = list(super_probes.cases())
+        self.assertEqual(len(rows), 246)
+        self.assertEqual(len({case.term() for case in rows}), len(rows))
+        for case in rows:
+            self.assertTrue(super_probes.prediction(case).startswith("Observation::mk("))
+        thrown = [["throw", "error"], ["index"], ["ReferenceError"], 0]
+        for index, bad in [(0, ["ok", "error"]), (0, ["throw", None]), (1, [["get", True, "receiver"]]),
+                           (1, [["set", 14, "receiver", None]]), (1, [["convert", "key", "string"]]),
+                           (2, ["RangeError"]), (3, True), (3, 5)]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                super_probes.observation(thrown[:index] + [bad] + thrown[index + 1:])
+
+    def test_saved_prototype_and_wrong_predictions(self):
+        case = super_probes.Case("??=", "ViaText", "EveryStep", None, True)
+        rows = [case, super_probes.Case("delete", "ViaText", "BeforeSuperFail", None, True),
+                super_probes.Case("=", "Named", "NoSetter", None, True),
+                super_probes.Case("read", "ViaToken", "NullBase", None, True)]
+        expected = [(c, super_probes.prediction(c)) for c in rows]
+        convert = ["convert", "key", ["string"]]
+
+        def trace(read, write, extra, final):
+            events = ["index", convert, ["get", 10 + read, "receiver"], "right", *extra,
+                      ["set", 15 + write, "receiver", "replacement"]]
+            return case, super_probes.observation([["ok", "replacement"], events, [], final])
+
+        saved = trace(1, 1, [], 4)
+        self.assertEqual(saved, expected[0])
+        alternatives = [trace(0, 0, [], 4), trace(2, 2, [], 4), trace(2, 2, [convert], 2), trace(1, 4, [convert], 2)]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            file = Path(tmp) / "super_members.hthr"
+            probe_results.equations(super_probes.SUPER, file, expected, alternatives)
+            result = probe_results.check(file)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            # A bad prediction cannot certify itself, nor can we count a
+            # duplicate of the correct observation as a difference.
+            probe_results.equations(super_probes.SUPER, file, alternatives[:1])
+            self.assertIn("`Refl()` proves an equality only", probe_results.check(file).stdout)
+            probe_results.equations(super_probes.SUPER, file, [saved], [saved])
+            self.assertIn(": error:", probe_results.check(file).stdout)
 
 
 class AssignmentTests(unittest.TestCase):

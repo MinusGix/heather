@@ -113,6 +113,8 @@ inductive Allocation {
     WrapBigInt(value: ℤ),
 }
 
+generate decidable_eq(Allocation);
+
 struct PropertyOps<S> {
     has: ℕ → PropertyKey → Eval<S, Bool>,
     get: ℕ → PropertyKey → Value → Eval<S, Value>,

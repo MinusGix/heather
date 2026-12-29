@@ -750,7 +750,9 @@ and strictness. The separate construct call `super()` is outside this
 translation.
 
 Trace a rule with `scripts/ecma-import/translate.py --show 'super[]'`
-or `--show GetThisEnvironment`.
+or `--show GetThisEnvironment`. The [moving prototype experiment](javascript-assignments.md#which-prototype-receives-the-write)
+checks that schedule against four shells. Even the inputs for which
+none of them agree have a checked model trace.
 
 ## Proving a law once
 

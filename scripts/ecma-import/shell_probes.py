@@ -27,13 +27,13 @@ output(JSON.stringify({batch}.map({prefix}Case)));
     return list(map(decode, results))
 
 
-def run(description, probe, inputs, decode, group):
+def run(description, probe, inputs, decode, group, *, predict=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--engine", action="append", help="script shell (default node), may be repeated")
     parser.add_argument("--test262", type=Path, help="also run the pinned Test262 scripts for this group")
     if group in ANNEX_GROUPS:
         parser.add_argument("--annex-b", action="store_true", help="include Annex B scripts (requires createIsHTMLDDA)")
-    parser.add_argument("--replay", action="store_true", help="also replay the accepted equations in both Rust kernels")
+    parser.add_argument("--replay", action="store_true", help="also replay the proofs in both Rust kernels")
     args = parser.parse_args()
     folders = GROUPS[group]
     if getattr(args, "annex_b", False):
@@ -45,7 +45,7 @@ def run(description, probe, inputs, decode, group):
         engines = list(dict.fromkeys(args.engine or ["node"]))
         cases = list(inputs)
         answers = {engine: observe(engine, probe.prefix, cases, decode) for engine in engines}
-        failures = compare(probe, cases, answers, args.replay)
+        failures = compare(probe, cases, answers, args.replay, predict)
         if args.test262:
             for engine in engines:
                 failures += run_tests(engine, args.test262, folders)

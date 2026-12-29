@@ -1,4 +1,4 @@
-"""Propose one theorem per distinct observation. Retain the failed proposals."""
+"""Check observations against the model. Keep disagreeing proposals for inspection."""
 from collections import defaultdict
 from dataclasses import dataclass
 import os
@@ -25,15 +25,23 @@ def bit(b):
     return "true" if b else "false"
 
 
-def equations(probe, path, rows):
+def equations(probe, path, rows, differences=()):
     lines = [f"import {probe.module};", "", f"namespace {probe.namespace} {{"]
     positions = {}
+    agreed = {}
     for number, (case, actual) in enumerate(rows, 1):
+        agreed[case] = number
         lines.append(f"    // {case}")
         lines.append(f"    theorem observation_{number}{probe.parameters}: {case.term()} =")
         lines.append(f"        {actual}")
         lines.append("    { Refl() }")
         positions[len(lines)] = (case, actual)
+    for number, (case, actual) in enumerate(differences, 1):
+        # The model value already has a proof. Comparing two closed
+        # observations avoids evaluating the program once per engine.
+        lines.extend([f"    // {case}", f"    theorem difference_{number}{probe.parameters}: {case.term()} ≠",
+                      f"        {actual}", "    {", f"        rw(observation_{agreed[case]});",
+                      "        by decide", "    }"])
     path.write_text("\n".join(lines + ["}", ""]), encoding="utf-8")
     return positions
 
@@ -75,36 +83,53 @@ def classify(probe, rows, directory=OUT):
     return rejected
 
 
-def compare(probe, inputs, observations, replay):
-    """Match an independently collected sequence to the same ordered inputs in each engine."""
+def compare(probe, inputs, observations, replay, predict=None):
+    """Match the same ordered inputs across engines.
+
+    With a prediction for each input we can prove disagreements too,
+    including cases where no engine supplied a correct observation.
+    """
     OUT.mkdir(parents=True, exist_ok=True)
     results = defaultdict(list)
     for engine, answers in observations.items():
         for row in zip(inputs, answers, strict=True):
             results[row].append(engine)
     print(f"Checking {len(results)} distinct observations for {len(inputs)} inputs per engine.", flush=True)
-    rejected = classify(probe, results)
-    for engine in observations:
-        misses = [row for row, group in results.items() if engine in group and row in rejected]
-        print(f"{engine}: {len(inputs) - len(misses)}/{len(inputs)} observations agree", flush=True)
-        for case, actual in misses:
-            print(f"  FAIL {case}: {actual}")
-    equations(probe, OUT / f"{probe.prefix}-disagreements.hthr", [r for r in results if r in rejected])
-    agreed = [r for r in results if r not in rejected]
+    if predict:
+        # The predictor is untrusted. Check an equality on every input
+        # and an inequality for every distinct alternative before scoring.
+        if len(set(inputs)) != len(inputs):
+            raise ValueError("duplicate prediction input")
+        predicted = {case: predict(case) for case in inputs}
+        agreed = list(predicted.items())
+        rejected = {row for row in results if row[1] != predicted[row[0]]}
+        proofs = [row for row in results if row in rejected]
+    else:
+        rejected = classify(probe, results)
+        agreed = [r for r in results if r not in rejected]
+        proofs = []
     path = OUT / f"{probe.name}.hthr"
-    equations(probe, path, agreed)
+    equations(probe, path, agreed, proofs)
     if agreed:
         wire = OUT / f"{probe.name}.k1"
         run = check(path, wire if replay else None)
         if run.returncode:
             raise ValueError(run.stdout[:1600])
         print(f"Heather accepted {len(agreed)} equations in {path}.", flush=True)
-        if replay:
-            # The reference replay checks hundreds of independent proofs in parallel.
-            # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
-            env = os.environ.copy()
-            env.setdefault("CPU_SECONDS", "600")
-            for options in (["--arena"], []):
-                subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
-                               cwd=ROOT, check=True, env=env)
+        if predict:
+            uncovered = sum(row not in results for row in agreed)
+            print(f"Proved {len(proofs)} distinct differences. Inputs with no matching engine: {uncovered}.", flush=True)
+    for engine in observations:
+        misses = [row for row, group in results.items() if engine in group and row in rejected]
+        print(f"{engine}: {len(inputs) - len(misses)}/{len(inputs)} observations agree", flush=True)
+        for case, actual in misses:
+            print(f"  FAIL {case}: {actual}")
+    equations(probe, OUT / f"{probe.prefix}-disagreements.hthr", [r for r in results if r in rejected])
+    if agreed and replay:
+        # Budget the whole process, leaving the kernel's per-proof fuel unchanged.
+        env = os.environ.copy()
+        env.setdefault("CPU_SECONDS", "600")
+        for options in (["--arena"], []):
+            subprocess.run(["scripts/capped", TARGET / "release/heather", "replay", "--json", *options, wire],
+                           cwd=ROOT, check=True, env=env)
     return len(rejected)

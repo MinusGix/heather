@@ -32,6 +32,8 @@ The pinned Test262 runner now checks global script semantics before scoring a sh
 
 `ThisPath::binds` and `skip` characterize the first imported Repeat loop. `SuperContext::logical_at` fixes the receiver before the index, the base after it, and the converted key at GetValue. `delete_computed` explains why delete may evaluate the index but cannot convert its result. The pinned super property group runs 43 Test262 files in 82 modes.
 
+The [moving super comparison](../docs/library/javascript-assignments.md#which-prototype-receives-the-write) proves all 246 predicted traces and 217 inequalities against the four shells. On 21 inputs no engine matched the model. `SuperProbe::saved_base` checks a case where all four produced different traces.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

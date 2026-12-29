@@ -189,3 +189,60 @@ SpiderMonkey failed the compound assignment and increment files in
 both modes. Node 24 also failed the read and simple assignment files.
 The latter two operators have direct proofs here. The other two files
 are additional engine checks.
+
+### Which prototype receives the write?
+
+A simple test checks for the right value. Here all four shells returned
+the same value and **none** gave the event sequence of the pinned rule.
+Try a method that moves its home object's prototype at each step.
+
+```js
+function movingSuper() {
+  const log = [], receiver = {}, replacement = Symbol();
+  const parents = Array.from({length: 5}, (_, i) => ({
+    get x() { log.push("get " + i); move(3); return null },
+    set x(v) { log.push("set " + i) }
+  }));
+  const home = { m() { "use strict"; return super[index()] ??= rhs() } };
+  function move(i) { Object.setPrototypeOf(home, parents[i]) }
+  function index() {
+    log.push("index"); move(1);
+    return { [Symbol.toPrimitive](hint) { log.push(hint); move(2); return "x" } };
+  }
+  function rhs() { log.push("rhs"); move(4); return replacement }
+  move(0);
+  home.m.call(receiver);
+  return [log, parents.indexOf(Object.getPrototypeOf(home))];
+}
+```
+
+| Source | Events | Final parent | Agreement across 246 inputs |
+|---|---|---:|---:|
+| [Heather](../../examples/javascript/super_observations.hthr), `saved_base` | index, string, get 1, rhs, set 1 | 4 | |
+| QuickJS 2025-04-26 | index, string, get 0, rhs, set 0 | 4 | 171/246 |
+| SpiderMonkey 128.14 | index, string, get 2, rhs, set 2 | 4 | 203/246 |
+| Node 24.22.3 | index, string, get 2, rhs, string, set 2 | 2 | 143/246 |
+| Node 26.15.1 | index, string, get 1, rhs, string, set 4 | 2 | 155/246 |
+
+The [full fixture](../../scripts/ecma-import/super-cases.js) also checks
+the receiver, method arguments, completion and error class. It varies the
+five forms of the key, strictness, short circuits, null prototypes, early
+access to `this`, errors and missing setters. Run it on one or more shells.
+
+```sh
+scripts/ecma-import/compare-super.py --engine qjs --engine js128 --engine node --replay --test262 /path/to/test262
+```
+
+The [predictor](../../scripts/ecma-import/super_probes.py) proposes an
+outcome using the order of operations in the general proofs. Heather
+must prove every prediction by reduction. For each distinct alternative
+it first rewrites with that proof, then proves an **inequality** with the
+engine observation. A bad prediction or a false inequality stops the
+run. Inspect `target/ecma/super_members.hthr` for both kinds of proof
+and `super-disagreements.hthr` for the engine proposals that differ.
+
+Across the four versions above, 442 distinct input and observation
+pairs yielded 246 proved model outcomes and 217 proved differences.
+On 21 inputs no shell matched the model. These proofs compare concrete
+data. Whether a trace accurately represents an engine or the fixture
+accurately models its JavaScript remains a separate question.

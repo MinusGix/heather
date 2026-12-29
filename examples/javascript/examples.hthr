@@ -3,7 +3,7 @@ import self::simplify;
 import self::web_observations;
 import self::store_examples;
 import self::key_observations;
-import self::super_laws;
+import self::super_observations;
 
 inductive Event {
     Evaluate(id: ℕ),
