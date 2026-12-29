@@ -77,6 +77,19 @@ theorem some_recognize_whole:
 {
     Refl()
 }
+
+// 6. Transparent Sort marker wrappers (like `Native::unguessable`) beat `Head::Fst(pkg)`
+//    instances (like `Nat::le_decide`) when the marker appears in the goal, while plain
+//    `x < y` still selects the `Head::Fst(pkg)` instance.
+fn marked(P: Sort) → Sort { P }
+class Pick(P: Sort) {
+    via_marker: Bool,
+}
+inst fn pick_lt({ x, y: u64 }) → Pick(x < y) { Pick { via_marker: false } }
+inst fn pick_marked<P>(inst p: Pick(P)) → Pick(marked(P)) { Pick { via_marker: true } }
+fn picked_flag(P: Sort, inst p: Pick(P)) → Bool { p.via_marker }
+theorem marked_beats_fst(x, y: u64): picked_flag(marked(x < y)) = true { Refl() }
+theorem plain_uses_fst(x, y: u64): picked_flag(x < y) = false { Refl() }
 "#,
     )
     .unwrap();

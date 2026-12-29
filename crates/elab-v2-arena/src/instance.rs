@@ -284,13 +284,14 @@ impl Arena {
             let arg = self.zonk(arg)?;
             let beta_arg = self.beta(arg)?;
             let surface_id = match self.head_of(beta_arg) {
-                Global(i, _) if !module.is_part(i) && !module.observations.contains_key(&i) && !module.is_type_head(i) => Some(i),
+                Global(i, _) if !module.is_part(i) && !module.observations.contains_key(&i) => Some(i),
                 _ => None,
             };
             let reduced = self.whnf(module, beta_arg, 0)?;
             let whead = self.head_of_reduced(module, reduced)?;
             let shead = match surface_id {
-                Some(i) if whead != Head::Any && whead != Head::Global(i) => Head::Global(i),
+                Some(i) if !module.is_type_head(i) && whead != Head::Any && whead != Head::Global(i) => Head::Global(i),
+                Some(i) if module.is_type_head(i) && matches!(self.get(reduced), Var(_)) => Head::Global(i),
                 _ => whead,
             };
             if shead != whead && surface_key.is_none() {
