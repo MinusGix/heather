@@ -145,6 +145,9 @@ namespace BinTree {
     }
 
     theorem rebuild_id<A>(tree: BinTree<A>): fold(rebuild_alg<A>(), tree) = tree {
-        elim(Rebuilt<A>, rebuild_elim<A>(), tree)
+        match tree {
+            Leaf(_) => Refl(),
+            Node(l, r) with (hl, hr) => cong_args(Node, hl, hr),
+        }
     }
 }

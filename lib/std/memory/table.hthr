@@ -160,7 +160,21 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         es: List<(ℕ × K) × V>,
         placed: Placed(homes, es.keys()), fits: es.len() <= room,
     ): es.lay(Entry::home, 0, homes + room).contents() = es {
-        List::contents_lay(Entry::home, homes, homes + room, 0, es, λ e m => home_below(some_home, placed(e.fst, mem_map(e, es, λ e => e.fst, m))), by omega, by omega)
+        List::contents_lay(
+            Entry::home,
+            homes,
+            homes + room,
+            0,
+            es,
+            λ k m => {
+                rw(-map_map(es, λ (e: (ℕ × K) × V) => e.fst, λ (p: ℕ × K) => p.fst)) in m;
+                let ⟨p, mp, eq⟩ := mem_map_inv(es.keys(), λ p => p.fst, k, m);
+                rw(-eq);
+                home_below(some_home, placed(p, mp))
+            },
+            by omega,
+            by omega,
+        )
     }
 
     theorem len_entries(t: Table<K, V, homes, room>): t.entries().len() = t.count {

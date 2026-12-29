@@ -519,7 +519,8 @@ impl Elab<'_, '_> {
     fn access(&mut self, class: &str, names: [&str; 2], xs: (E, E), at: Index, i: Index, d: usize) -> Result<(Access, E)> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         let (i, index) = if self.only_numbers(i) { (self.check(i, E::NAT, d)?, E::NAT) } else { self.infer(i, d)? };
-        let sort = self.a.put(Sort(0))?;
+        let level = self.a.levels.fresh(None)?;
+        let sort = self.a.put(Sort(level))?;
         let item = self.implicit(sort)?;
         let (carrier, index) = (self.a.zonk(xs.1)?, self.a.zonk(index)?);
         let Some(found) = self.operator_instance(class, &[carrier, index, item])? else {
@@ -529,13 +530,17 @@ impl Elab<'_, '_> {
             let [xs, i] = [carrier, index].map(|t| self.format_local(t, self.ctx.len()));
             return Err(tactics::err(format!("`{xs}` has no elements by a `{i}`. Give it some with an instance of `Operator::{class}`")).at(self.ast[at].span))
         };
+        let item = self.a.zonk(item)?;
+        if !self.a.levels.is_closed(level)? && let Ok(actual) = self.carrier_level(item, d) {
+            self.a.levels.unify(level, actual)?;
+        }
         let mut parts = [E::NAT; 2];
         for (part, name) in parts.iter_mut().zip(names) {
             let f = self.revealed(found, name, d)?;
             let x = self.a.apply(f, &[xs.0, i])?;
             *part = self.a.beta(x)?;
         }
-        Ok((Access { item: self.a.zonk(item)?, bound: parts[0], run: parts[1] }, i))
+        Ok((Access { item, bound: parts[0], run: parts[1] }, i))
     }
 
     /// `xs[i]`.

@@ -409,13 +409,21 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem not_there(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): s.map().get(k) = None {
         Eq::trans(s.get_right(k), none_of(_, no_room(Bool::eq_false_of_not_true(no)).right))
     }
+}
 
-    // `set` does what a finite map does, or the table is stuck and as it was.
-    // A key that is there already needs no room.
-    fn SetRight(s: Store(H, s0), k, v: u64, after: Reply × Store(H, s0)) → Sort {
-        (after.fst = Reply::done(s.map().get(k)) ∧ after.snd.map() = s.map().insert(k, v)) ∨ (after.fst = Reply::busy ∧ (after.snd = s) ∧ s.map().get(k) = None ∧ s.Stuck())
-    }
+// `set` does what a finite map does, or the table is stuck and as it was.
+// A key that is there already needs no room.
+fn Store::SetRight.[u]<S: Sort(u)>(
+    { H: Heap<S> },
+    { s0: S },
+    s: Store(H, s0),
+    k, v: u64,
+    after: Reply × Store(H, s0),
+) → Sort(u) {
+    (after.fst = Reply::done(s.map().get(k)) ∧ after.snd.map() = s.map().insert(k, v)) ∨ (after.fst = Reply::busy ∧ (after.snd = s) ∧ s.map().get(k) = None ∧ s.Stuck())
+}
 
+namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem did(
         s: Store(H, s0), k, v: u64, p: Option<u64> × Store(H, s0),
         right: p.fst = s.map().get(k) ∧ p.snd.map() = s.map().insert(k, v),

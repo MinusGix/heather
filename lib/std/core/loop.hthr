@@ -43,7 +43,7 @@ struct Loop<S, R> {
 
 fn recover_less(i, j: ℕ, q: Squash(i < j)) → i < j { Squash::recover_with(q, le_dec(Succ(i), j)) }
 
-fn Pass::Keeps<S, R>(m: S → ℕ, s: S, p: Pass<S, R>(m, s), I: S → Sort, Q: R → Sort) → Sort {
+fn Pass::Keeps.[u]<S, R>(m: S → ℕ, s: S, p: Pass<S, R>(m, s), I: S → Sort(u), Q: R → Sort(u)) → Sort(u) {
     match p {
         Again(b) => I(b.next),
         Done(r) => Q(r),
@@ -179,8 +179,8 @@ theorem Loop::run_unfold<S, R>(l: Loop<S, R>): (s: S) → l.run(s) = l.fix(s, λ
     fuel_unfold(l, l.within(), within_succ(l))
 }
 
-theorem Pass::rule<S, R>(
-    m: S → ℕ, s: S, p: Pass<S, R>(m, s), I: S → Sort, Q: R → Sort, f: (t: S) → m(t) < m(s) → R,
+theorem Pass::rule.[u]<S, R>(
+    m: S → ℕ, s: S, p: Pass<S, R>(m, s), I: S → Sort(u), Q: R → Sort(u), f: (t: S) → m(t) < m(s) → R,
     ok: (t: S) → (h: m(t) < m(s)) → I(t) → Q(f(t, h)),
 ): Pass::Keeps(m, s, p, I, Q) → Q(Pass::fold(m, s, p, f)) {
     match p {
@@ -189,10 +189,10 @@ theorem Pass::rule<S, R>(
     }
 }
 
-theorem fuel_rule<S, R>(
+theorem fuel_rule.[u]<S, R>(
     l: Loop<S, R>, W: (k: ℕ) → (s: S) → l.measure(s) < k → R,
     unfold: (k: ℕ) → (s: S) → (h: l.measure(s) < Succ(k)) → W(Succ(k), s, h) = l.advance(k, W(k), s, h),
-    I: S → Sort, Q: R → Sort,
+    I: S → Sort(u), Q: R → Sort(u),
     keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q),
     k: ℕ,
 ): (s: S) → (h: l.measure(s) < k) → I(s) → Q(W(k, s, h)) {
@@ -203,16 +203,16 @@ theorem fuel_rule<S, R>(
     }
 }
 
-theorem Loop::rule_within<S, R>(
-    l: Loop<S, R>, I: S → Sort, Q: R → Sort,
+theorem Loop::rule_within.[u]<S, R>(
+    l: Loop<S, R>, I: S → Sort(u), Q: R → Sort(u),
     keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q),
     k: ℕ,
 ): (s: S) → (h: l.measure(s) < k) → I(s) → Q(l.within(k, s, h)) {
     fuel_rule(l, l.within(), within_succ(l), I, Q, keeps, k)
 }
 
-theorem Loop::rule<S, R>(
-    l: Loop<S, R>, I: S → Sort, Q: R → Sort,
+theorem Loop::rule.[u]<S, R>(
+    l: Loop<S, R>, I: S → Sort(u), Q: R → Sort(u),
     keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q),
     s: S,
     start: I(s),
@@ -270,8 +270,8 @@ theorem Condition::choose_is<P, A>(
 }
 
 // What holds for each branch, where it is taken, holds for the `if`.
-theorem Condition::if_rule<P, A>(
-    { d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort,
+theorem Condition::if_rule.[v]<P, A>(
+    { d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort(v),
     taken: ∀ h: P, Q(yes(h)),
     skipped: ¬P → Q(no),
 ): Q(Condition::choose(d, yes, no)) {
@@ -335,8 +335,9 @@ theorem Pass::when_bit_fold<S, R, P>(
     }
 }
 
-theorem Pass::when_bit_keeps<S, R, P>(
-    m: S → ℕ, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, I: S → Sort, Q: R → Sort,
+theorem Pass::when_bit_keeps.[u]<S, R, P>(
+    m: S → ℕ, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, I: S → Sort(u),
+    Q: R → Sort(u),
     yes: (h: P) → I(after(h)),
     no: ¬P → Q(result),
     bit: Bool,
@@ -383,11 +384,11 @@ theorem Loop::repeat_next<S, R>(
 
 // An invariant that each round keeps gives what `done` says of the result.
 // `same` finds the parts of the loop: give `f::loop` and `Refl()`.
-theorem Loop::repeat_rule<S, R>(
+theorem Loop::repeat_rule.[u]<S, R>(
     { m: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S },
     { less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s) }, { result: S → R }, l: Loop<S, R>,
     same: l = Loop::repeat(m, P, test, after, less, result),
-    I: S → Sort, Q: R → Sort,
+    I: S → Sort(u), Q: R → Sort(u),
     keeps: (s: S) → (h: P(s)) → I(s) → I(after(s, h)),
     done: (s: S) → ¬P(s) → I(s) → Q(result(s)),
     s: S,
@@ -427,10 +428,10 @@ theorem next_at_most(i, n: ℕ, h: i < n): i + 1 <= n { by omega }
 theorem count_end(i, n: ℕ, le: i <= n, stop: ¬(i < n)): i = n { by omega }
 
 // What holds before round `i`, for each `i`, holds at the end for `n`.
-theorem Loop::count_rule<S>(
+theorem Loop::count_rule.[u]<S>(
     { n: ℕ }, { body: (i: ℕ) → S → i < n → S }, l: Loop<ℕ × S, S>,
     same: l = Loop::count(n, body),
-    I: ℕ → S → Sort,
+    I: ℕ → S → Sort(u),
     keeps: (i: ℕ) → (s: S) → (h: i < n) → I(i, s) → I(Succ(i), body(i, s, h)),
     s: S,
     start: I(0, s),
@@ -475,8 +476,8 @@ theorem Loop::each_done<A, S>(body: A → S → S, s: S): Loop::each(body).run((
     Loop::run_unfold(Loop::each(body), ([], s))
 }
 
-theorem each_keeps<A, S>(
-    body: A → S → S, I: List<A> → S → Sort,
+theorem each_keeps.[v]<A, S>(
+    body: A → S → S, I: List<A> → S → Sort(v),
     keeps: (a: A) → (rest: List<A>) → (s: S) → I([a, ..rest], s) → I(rest, body(a, s)),
     list: List<A>,
 ): (s: S) → I(list, s) → I([], Loop::each(body).run((list, s))) {
@@ -488,10 +489,10 @@ theorem each_keeps<A, S>(
 }
 
 // What holds with `rest` to go, for each `rest`, holds at the end for `Nil`.
-theorem Loop::each_rule<A, S>(
+theorem Loop::each_rule.[v]<A, S>(
     { body: A → S → S }, l: Loop<List<A> × S, S>,
     same: l = Loop::each(body),
-    I: List<A> → S → Sort,
+    I: List<A> → S → Sort(v),
     keeps: (a: A) → (rest: List<A>) → (s: S) → I([a, ..rest], s) → I(rest, body(a, s)),
     list: List<A>, s: S,
     start: I(list, s),
@@ -831,7 +832,7 @@ theorem Loop::each_until_rule<A, S, R>(
     }
 }
 
-fn FixpointExt<A, B>(m: A → ℕ, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort {
+fn FixpointExt.[u, v]<A: Sort(u), B: Sort(v)>(m: A → ℕ, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort(max(u, v)) {
     (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) = h2(b, p)) → F(a, h1) = F(a, h2)
 }
 
@@ -850,7 +851,7 @@ theorem measure_induction.[u]<A>(
     }
 }
 
-theorem fixpoint_unique_within<A: Sort, B: Sort>(
+theorem fixpoint_unique_within<A, B>(
     m: A → ℕ, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B,
     ext: FixpointExt(m, F),
     f, g: A → B,
@@ -861,7 +862,7 @@ theorem fixpoint_unique_within<A: Sort, B: Sort>(
     measure_induction<A>(m, λ a => f(a) = g(a), λ a ih => join_eq(f(a), F(a, λ b _ => f(b)), g(a), fe(a), join_eq(F(a, λ b _ => f(b)), F(a, λ b _ => g(b)), g(a), ext(a, λ b _ => f(b), λ b _ => g(b), ih), reverse(g(a), F(a, λ b _ => g(b)), ge(a)))), k)
 }
 
-theorem fixpoint_unique<A: Sort, B: Sort>(
+theorem fixpoint_unique<A, B>(
     m: A → ℕ, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B,
     ext: FixpointExt(m, F),
     f, g: A → B,
@@ -872,11 +873,11 @@ theorem fixpoint_unique<A: Sort, B: Sort>(
     fixpoint_unique_within(m, F, ext, f, g, fe, ge, Succ(m(a)), a, below_next(m(a)))
 }
 
-theorem Loop::fix_ext<S: Sort, R: Sort>(l: Loop<S, R>): FixpointExt(l.measure, l.fix()) {
+theorem Loop::fix_ext<S, R>(l: Loop<S, R>): FixpointExt(l.measure, l.fix()) {
     λ s f g same => Pass::congr(l.measure, s, l.step(s), f, g, same)
 }
 
-theorem Loop::unique<S: Sort, R: Sort>(
+theorem Loop::unique<S, R>(
     l: Loop<S, R>, g: S → R,
     same: (s: S) → g(s) = l.fix(s, λ t p => g(t)),
     s: S,
@@ -886,7 +887,7 @@ theorem Loop::unique<S: Sort, R: Sort>(
 
 // A recursive function that takes these rounds is that loop. `same` is usually
 // its equation: `λ s => g_eq(s.fst, s.snd)` for a function of two numbers.
-theorem Loop::repeat_unique<S: Sort, R: Sort>(
+theorem Loop::repeat_unique<S, R>(
     { m: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { next: S → S },
     { less: (s: S) → (h: P(s)) → m(next(s)) < m(s) }, { result: S → R }, l: Loop<S, R>,
     known: l = Loop::repeat(m, P, test, λ s h => next(s), less, result),
@@ -898,7 +899,7 @@ theorem Loop::repeat_unique<S: Sort, R: Sort>(
 }
 
 // The same for rounds that use the proof of the test.
-theorem Loop::repeat_is<S: Sort, R: Sort>(
+theorem Loop::repeat_is<S, R>(
     m: S → ℕ, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S,
     less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, g: S → R,
     same: (s: S) → g(s) = Condition::choose(test(s), λ h => g(after(s, h)), result(s)),

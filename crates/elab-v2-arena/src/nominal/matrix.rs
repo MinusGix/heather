@@ -599,6 +599,8 @@ impl Elab<'_, '_> {
     // `x` with what is known about its holes.
     pub(crate) fn settled(&mut self, x: E) -> Result<E> {
         if !self.pending.is_empty() { self.resolve_known()?; }
+        self.settle_inferred()?;
+        self.link_universes()?;
         self.a.zonk(x)
     }
 

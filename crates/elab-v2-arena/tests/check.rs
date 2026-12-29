@@ -195,7 +195,7 @@ fn negative_surface() {
         "struct P { x: Nat, x: Nat }",
         "struct P { x: Nat } fn bad(p: P) -> Nat { p.y }",
         "inductive Bad { Mk(f: Bad -> Nat) }",
-        "inductive Bad { Mk(x: Sort) }",
+        "inductive Bad: Sort { Mk(x: Sort) }",
         "inductive B { T, F } fn bad(b: B) -> Nat { match b { T => 0 } }",
         "inductive B { T, F } fn bad(b: B) -> Nat { match b { T => 0, T => 1 } }",
         "inductive B { T, F } fn bad(b: B) -> Nat { match b { T(x) => x, F => 0 } }",
@@ -211,7 +211,7 @@ fn block_failure_preserves_checked_prefix() {
     let mut m = Module::default();
     let mut seen = 0;
     let result = m.extend_with(
-        &parse_file("struct P { x: Nat } inductive Bad { Mk(A: Sort) }"),
+        &parse_file("struct P { x: Nat } inductive Bad: Sort { Mk(A: Sort) }"),
         |d| {
             assert!(matches!(d, heather_elab_v2_arena::Checked::Block(_)));
             seen += 1;
@@ -316,8 +316,8 @@ fn kernel_input_rollback_keeps_ids() {
     let before = m.arena().nodes().to_vec();
     for bad in [
         "theorem bad: 123 == 456 { Refl() }",
-        "inductive Bad { Mk(x: Sort(5)) }",
-        "coinductive Bad { x: Sort(4) }",
+        "inductive Bad: Sort { Mk(x: Sort(5)) }",
+        "coinductive Bad: Sort { x: Sort(4) }",
     ] {
         assert!(m.extend_with(&parse_file(bad), |_| panic!()).is_err());
         assert_eq!(before, m.arena().nodes());
@@ -451,7 +451,7 @@ fn mutual_failure_is_atomic() {
     let mut m = Module::default();
     for src in [
         "mutual { inductive T { C(f: F) } inductive F { D, D } }",
-        "mutual { inductive T { C(f: F) } inductive F { D(x: Sort) } }",
+        "mutual { inductive T: Sort { C(f: F) } inductive F: Sort { D(x: Sort) } }",
         "mutual { inductive T(A: Sort) { C } inductive F { D } }",
     ] {
         let ast = parse_file(src);

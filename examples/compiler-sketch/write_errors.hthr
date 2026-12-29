@@ -68,7 +68,7 @@ fn Takes<W: Write>(out: W, t: Text) → Sort {
 
 // **What programs are put together from.** `was` was given `t` in some pieces, and was left alone after
 // the first trouble. `answer` says how that went.
-fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort {
+fn Given.[u]<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort(u) {
     ∃ pieces: List<Text>, pieces.flatten() = t ∧ write_all(was, pieces) = (answer, out)
 }
 
@@ -248,7 +248,7 @@ namespace Given {
 }
 
 // What an output was given is a beginning of `t`. Somebody else's trouble ended it.
-fn Began<W: Write>(was: W, t: Text, out: W) → Sort {
+fn Began.[u]<W: Write>(was: W, t: Text, out: W) → Sort(u) {
     ∃ s: Text, ∃ rest: Text, t = s ++ rest ∧ ∃ answer: Result<Unit, Error>, Given(was, s, out, answer)
 }
 
@@ -363,7 +363,7 @@ instance<W: Write> Write<Buffered<W>> { write := Buffered::write }
 
 namespace Buffered {
     // `b` was made for `was`, and `t` has been written to it.
-    fn Holds<W: Write>(was: W, t: Text, b: Buffered<W>) → Sort {
+    fn Holds.[u]<W: Write>(was: W, t: Text, b: Buffered<W>) → Sort(u) {
         match b.trouble {
             None => ∃ s: Text, t = s ++ b.waiting ∧ Given(was, s, b.inner, Ok(())),
             Some(why) => b.waiting = b"" ∧ Given(was, t, b.inner, Err(why)),
@@ -566,7 +566,7 @@ fn copy<W: Write>(from: Pieces, to: &mut W) → Result<Unit, CopyError> {
 
 // **What each answer means**, for a program that reads one thing and writes `shown` for it. `trouble`
 // is what the reading ended with. Only an output that refuses something ends it earlier.
-fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort {
+fn Copied.[u]<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort(u) {
     match answer {
         Ok(_) => trouble = None ∧ Given(was, shown, out, Ok(())),
         Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, shown, out, Ok(())),
@@ -725,7 +725,13 @@ theorem print_file_tells<D: Files, O: Write>(disk: D, name: Text, out: O): {
 
 // This is the theorem to prove, since it is about any `Write`, also a buffer, and since the parts of
 // a program put together give the whole. What people ask about follows from it.
-fn Cat::Gives<O: Write, E: Write>(files: List<Reading>, was, now: O × E, answer: Result<Bool, Error>) → Sort {
+fn Cat::Gives.[u, v]<O: Sort(u), E: Sort(v)>(
+    inst wo: Write<O>,
+    inst we: Write<E>,
+    files: List<Reading>,
+    was, now: O × E,
+    answer: Result<Bool, Error>,
+) → Sort(max(u, v)) {
     let shown := files.flat_map(λ file => file.text);
     let said := files.flat_map(complaint);
     match answer {

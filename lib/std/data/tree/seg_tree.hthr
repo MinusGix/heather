@@ -347,10 +347,10 @@ theorem SegTree::lookup_modify_other<A>(
 }
 
 // Aggregates obey the monoid fold in leaf order. No commutativity is needed.
-fn SegAggOk<A>(op as ⋄: A → A → A, z: A, t: SegTree<A>) → Sort {
+fn SegAggOk.[u]<A: Sort(u)>(op as ⋄: A → A → A, z: A, t: SegTree<A>) → Sort(u) {
     match t {
-        SEmpty => Unit,
-        SLeaf(x) => Unit,
+        SEmpty => Unit.[u],
+        SLeaf(x) => Unit.[u],
         SBranch(n, v, l, r) with (il, ir) => (v = l.query_all(z) ⋄ r.query_all(z)) × il × ir,
     }
 }
@@ -367,11 +367,11 @@ theorem SegTree::build_agg_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: ℕ
     SegAggOk(op, z, SegTree::build(op, z, xs, fuel))
 {
     match fuel generalizing (xs) {
-        0 => Triv,
+        0 => Triv.[_],
         k + 1 with (ih) => match xs {
-            [] => Triv,
+            [] => Triv.[_],
             [x, ..t] => match t {
-                [] => Triv,
+                [] => Triv.[_],
                 [y, ..u] =>
                     SegTree::join_agg_ok(op, z, SegTree::build(op, z, Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half()), k), SegTree::build(op, z, Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()), k), ih(Cons(x, [y, ..u]).take(Cons(x, [y, ..u]).len().half())), ih(Cons(x, [y, ..u]).drop(Cons(x, [y, ..u]).len().half()))),
             },
@@ -393,8 +393,8 @@ theorem SegTree::query_all_eq_fold<A: Setoid>(op as ⋄: A → A → A, inst m: 
     SegAggOk(op, m.unit, t) → t.query_all(m.unit) ≈ t.to_list().foldr(op, m.unit)
 {
     match t {
-        SEmpty => λ (h: Unit) => A.refl(m.unit),
-        SLeaf(x) => λ (h: Unit) => A.symm(m.unit_r(x)),
+        SEmpty => λ h => A.refl(m.unit),
+        SLeaf(x) => λ h => A.symm(m.unit_r(x)),
         SBranch(n, v, l, r) with (il, ir) =>
             λ (h: SegAggOk(op, m.unit, SBranch(n, v, l, r))) => A.trans(A.same_of_eq(h.fst), A.trans(m.op_congr(il(h.snd.fst), ir(h.snd.snd)), SegTree::fold_append(op, l.to_list(), r.to_list()))),
     }
@@ -421,8 +421,8 @@ theorem SegTree::modify_agg_ok<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ
     SegAggOk(op, z, t) → SegAggOk(op, z, SegTree::modify(op, z, t, i, f))
 {
     match t generalizing (i) {
-        SEmpty => λ (h: Unit) => Triv,
-        SLeaf(x) => λ (h: Unit) => Triv,
+        SEmpty => λ h => Triv.[_],
+        SLeaf(x) => λ h => Triv.[_],
         SBranch(n, v, l, r) with (il, ir) =>
             λ (h: SegAggOk(op, z, SBranch(n, v, l, r))) => SegTree::choose_agg_ok(op, z, Nat::le_bool(l.len(), i), SegTree::join(op, z, l, SegTree::modify(op, z, r, i - l.len(), f)), SegTree::join(op, z, SegTree::modify(op, z, l, i, f), r), SegTree::join_agg_ok(op, z, l, SegTree::modify(op, z, r, i - l.len(), f), h.snd.fst, ir(i - l.len(), h.snd.snd)), SegTree::join_agg_ok(op, z, SegTree::modify(op, z, l, i, f), r, il(i, h.snd.fst), h.snd.snd)),
     }
@@ -567,15 +567,15 @@ theorem SegTree::query_eq_fold_slice<A: Setoid>(op as ⋄: A → A → A, inst m
         → SegTree::query(op, m.unit, t, lo, hi) ≈ SegTree::slice(t.to_list(), lo, hi).foldr(op, m.unit)
 {
     match t generalizing (lo, hi) {
-        SEmpty => λ (p: Unit, q: Unit) => A.refl(m.unit),
+        SEmpty => λ p q => A.refl(m.unit),
         SLeaf(x) => match lo {
             0 => match hi {
-                0 => λ (p: Unit, q: Unit) => A.refl(m.unit),
-                j + 1 => λ (p: Unit, q: Unit) => A.symm(m.unit_r(x)),
+                0 => λ p q => A.refl(m.unit),
+                j + 1 => λ p q => A.symm(m.unit_r(x)),
             },
             i + 1 => match hi {
-                0 => λ (p: Unit, q: Unit) => A.refl(m.unit),
-                j + 1 => λ (p: Unit, q: Unit) => A.refl(m.unit),
+                0 => λ p q => A.refl(m.unit),
+                j + 1 => λ p q => A.refl(m.unit),
             },
         },
         SBranch(n, v, l, r) with (il, ir) =>

@@ -14,8 +14,7 @@
 //! written to the cache, never depends on timing.
 use super::{Result, invalid, io::Error, trace};
 use heather_k1::nesting;
-use heather_k1::Expr;
-use std::{cell::Cell, collections::BTreeMap, panic, sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, atomic::{AtomicUsize, Ordering::Relaxed}}, thread, time::{Duration, Instant}};
+use std::{cell::Cell, collections::BTreeMap, panic, sync::{Mutex, MutexGuard, OnceLock, PoisonError, atomic::{AtomicUsize, Ordering::Relaxed}}, thread, time::{Duration, Instant}};
 
 /// The threads of one build.
 pub(super) struct Crew {
@@ -60,19 +59,13 @@ struct Share<'c> {
     walkers: AtomicUsize,
     /// The first declaration with an error so far.
     failed: AtomicUsize,
-    /// The universes and the type of theorems whose proof decides on them.
-    statements: Mutex<BTreeMap<usize, (u16, Expr)>>,
-    news: Condvar,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(PoisonError::into_inner) }
 
 impl Share<'_> {
     fn fail(&self, at: usize) {
-        // With the lock, so that nobody begins to wait just now.
-        let _known = lock(&self.statements);
         self.failed.fetch_min(at, Relaxed);
-        self.news.notify_all();
     }
 }
 
@@ -119,28 +112,6 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
         })
     }
 
-    /// Tell the others what a theorem states. Whoever claims one whose proof
-    /// decides on its universes has to.
-    pub fn publish(&self, i: usize, statement: (u16, Expr)) {
-        lock(&self.share.statements).insert(i, statement);
-        self.share.news.notify_all();
-    }
-
-    /// Wait for that. The one waited for is not further along than here, so two
-    /// never wait for each other.
-    pub fn statement(&self, i: usize) -> Result<(u16, Expr)> {
-        let share = self.share;
-        let mut known = lock(&share.statements);
-        if let Some(found) = known.get(&i) { return Ok(found.clone()) }
-        let _phase = trace::phase("wait for a statement");
-        let _idle = share.crew.idle();
-        loop {
-            if share.failed.load(Relaxed) <= i { return Err(invalid("another walker failed")) }
-            if let Some(found) = known.get(&i) { return Ok(found.clone()) }
-            known = share.news.wait(known).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
     /// Whether anyone else walks here. It is settled once all is claimed.
     pub fn alone(&self) -> bool { self.share.walkers.load(Relaxed) == 1 }
 
@@ -177,7 +148,6 @@ impl<'scope, 'env, F: Send + 'scope, T: Send> Walker<'scope, 'env, F, T> {
             Ok(Err(e)) => { lock(self.errors).entry(at).or_insert(e); None }
             Err(panic) => Some(panic),
         };
-        // Someone could be waiting for a statement from here.
         self.share.fail(at);
         if let Some(panic) = failed { panic::resume_unwind(panic) }
     }
@@ -189,8 +159,7 @@ pub(super) fn run<F: Send, T: Send>(crew: &Crew, name: &str, theorems: &[bool],
     walk: impl for<'w, 'scope, 'env> Fn(&'w Walker<'scope, 'env, F, T>, Option<F>) -> Result<T> + Sync) -> Result<(Vec<T>, Vec<usize>)>
 {
     let share = Share { crew, name, start: Instant::now(), loading: OnceLock::new(), theorems, owners: theorems.iter().map(|_| AtomicUsize::new(0)).collect(),
-        left: AtomicUsize::new(theorems.iter().filter(|t| **t).count()), walkers: AtomicUsize::new(1), failed: AtomicUsize::new(usize::MAX),
-        statements: Mutex::default(), news: Condvar::new() };
+        left: AtomicUsize::new(theorems.iter().filter(|t| **t).count()), walkers: AtomicUsize::new(1), failed: AtomicUsize::new(usize::MAX) };
     let (found, errors) = (Mutex::new(Vec::new()), Mutex::new(BTreeMap::new()));
     let mut idle = None;
     thread::scope(|scope| {

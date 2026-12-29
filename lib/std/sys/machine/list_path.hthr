@@ -170,7 +170,7 @@ theorem List::put_window_out<A>(
 }
 
 // A footprint controls reads, writes and preservation outside the span.
-fn List::Agree<A>(xs, ys: List<A>, s: Span) → Sort { (k: ℕ) → s.has(k) → xs.get(k) = ys.get(k) }
+fn List::Agree.[u]<A: Sort(u)>(xs, ys: List<A>, s: Span) → Sort(u) { (k: ℕ) → s.has(k) → xs.get(k) = ys.get(k) }
 
 struct PathIn<A, V>(p: Path<List<A>, V>, span: Span) {
     shape: (xs: List<A>) → (v: V) → p.set(xs, v).len() = xs.len(),

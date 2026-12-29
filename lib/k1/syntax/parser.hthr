@@ -756,12 +756,33 @@ fn read_import(depth: ℕ, path: List<List<ℕ>>, ts: List<Token>) → DeclRead 
     }
 }
 
-// Type parameters default to Sort. An explicit : Sort has the same tree.
+// Skip an optional `(u)` or `(0)` argument after `Sort` in a generic bound.
+fn sort_arg_end(ts: List<Token>) → List<Token> {
+    match peek_token(ts) {
+        LParen => {
+            let after := bump_token(ts);
+            match peek_token(after) {
+                Word(_) => match peek_token(bump_token(after)) {
+                    RParen => bump_token(bump_token(after)),
+                    _ => ts,
+                },
+                NumberToken(_) => match peek_token(bump_token(after)) {
+                    RParen => bump_token(bump_token(after)),
+                    _ => ts,
+                },
+                _ => ts,
+            }
+        },
+        _ => ts,
+    }
+}
+
+// Type parameters default to Sort. An explicit : Sort or : Sort(u) has the same tree.
 fn generic_end(ts: List<Token>) → List<Token> {
     match peek_token(ts) {
         Colon => match peek_token(bump_token(ts)) {
             Word(n) => match text_eq(n, [83, 111, 114, 116]) {
-                true => bump_token(bump_token(ts)),
+                true => sort_arg_end(bump_token(bump_token(ts))),
                 false => ts,
             },
             _ => ts,
@@ -793,12 +814,45 @@ fn read_generics(
     }
 }
 
-fn read_header(ts: List<Token>, finish: (STerm → STerm) → List<Token> → DeclRead) → DeclRead {
+fn skip_universe_names(depth: ℕ, ts: List<Token>) → Option<List<Token>> {
+    match depth generalizing (ts) {
+        0 => None,
+        _ + 1 with (next) => match peek_token(ts) {
+            Word(_) => {
+                let rest := bump_token(ts);
+                match peek_token(rest) {
+                    RBracket => Some(bump_token(rest)),
+                    Comma => next(bump_token(rest)),
+                    _ => None,
+                }
+            },
+            _ => None,
+        },
+    }
+}
+
+fn read_after_universes(ts: List<Token>, finish: (STerm → STerm) → List<Token> → DeclRead) → DeclRead {
     let start := λ (fields: STerm) => fields;
     match peek_token(ts) {
         AdjacentLt => read_generics(ts.len(), bump_token(ts), start, finish),
         LtToken => read_generics(ts.len(), bump_token(ts), start, finish),
         _ => finish(start, ts),
+    }
+}
+
+fn read_header(ts: List<Token>, finish: (STerm → STerm) → List<Token> → DeclRead) → DeclRead {
+    match peek_token(ts) {
+        Dot => match peek_token(bump_token(ts)) {
+            LBracket => {
+                let inner := bump_token(bump_token(ts));
+                match skip_universe_names(inner.len(), inner) {
+                    None => DeclError,
+                    Some(rest) => read_after_universes(rest, finish),
+                }
+            },
+            _ => read_after_universes(ts, finish),
+        },
+        _ => read_after_universes(ts, finish),
     }
 }
 

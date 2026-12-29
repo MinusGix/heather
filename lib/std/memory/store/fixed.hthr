@@ -134,7 +134,7 @@ fn new_heap<M: Moves>(
 }
 
 // The first block is never refused.
-theorem never_refused<M: Moves>(
+theorem never_refused<M: Type + Moves>(
     s0: State<M, 256>,
     new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)),
     enough: 256 <= M.most,

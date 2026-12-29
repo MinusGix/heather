@@ -22,7 +22,7 @@ impl<'a> Elab<'a, '_> {
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
         if body && !self.module.explaining && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
-            && self.arms.is_empty() && self.a.finish().is_ok()
+            && self.arms.is_empty() && self.a.finish().is_ok() && self.a.levels.finish().is_ok()
         {
             return Ok(x);
         }
@@ -154,18 +154,19 @@ impl<'a> Elab<'a, '_> {
     pub(crate) fn link_universes(&mut self) -> Result<()> {
         if self.a.levels.finish().is_ok() { return Ok(()) }
         let depth = self.ctx.len();
-        for m in 0..self.a.hole_count() {
-            let Some((mut ty, mut value)) = self.a.hole(m)? else { continue };
+        for m in (0..self.a.hole_count()).rev() {
+            let Some((mut ty, mut value)) = self.a.open_sort_hole(m)? else { continue };
             while let (Pi(a, b), Lam(_, body)) = (self.a.get(ty), self.a.get(value)) {
                 self.ctx.push((None, a));
                 (ty, value) = (b, body);
             }
-            if let Sort(level) = self.a.get(ty) && !self.a.levels.is_closed(level)?
+            let unified = if let Sort(level) = self.a.get(ty) && !self.a.levels.is_closed(level)?
                 && let Ok(actual) = self.carrier_level(value, 0)
             {
-                self.a.levels.unify(actual, level)?;
-            }
+                self.a.levels.unify(actual, level)
+            } else { Ok(()) };
             self.ctx.truncate(depth);
+            unified?;
         }
         Ok(())
     }

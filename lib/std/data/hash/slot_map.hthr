@@ -132,9 +132,11 @@ namespace SlotMap {
 
     fn len<A>(s: SlotMap<A>) → ℕ { count_occ(s.entries) }
 
-    fn Has<A>(s: SlotMap<A>, k: SlotKey) → Sort { ∃ x: A, s.entries.get(k.idx) = Some(Occupied(k.generation, x)) }
+    fn Has.[u]<A: Sort(u)>(s: SlotMap<A>, k: SlotKey) → Sort(u) {
+        ∃ x: A, s.entries.get(k.idx) = Some(Occupied(k.generation, x))
+    }
 
-    fn Stale<A>(s: SlotMap<A>, k: SlotKey) → Sort {
+    fn Stale.[u]<A: Sort(u)>(s: SlotMap<A>, k: SlotKey) → Sort(u) {
         ∃ x: SlotEntry<A>, (s.entries.get(k.idx) = Some(x)) × (k.generation < x.gen())
     }
 
@@ -246,7 +248,7 @@ namespace SlotMap {
         count_add_one(count_occ(xs.update(i, λ (e: SlotEntry<A>) => Occupied(j, v))), count_occ(xs), List::sum_update(xs, SlotEntry::occupancy<A>, i, λ _ => Occupied(j, v), h))
     }
 
-    fn Valid<A>(xs: List<SlotEntry<A>>, free: List<ℕ>, count: ℕ) → Sort {
+    fn Valid.[u]<A: Sort(u)>(xs: List<SlotEntry<A>>, free: List<ℕ>, count: ℕ) → Sort(u) {
         NoDup(free) × (∀ i: ℕ, Mem(i, free) → ∃ g: ℕ, xs.get(i) = Some(Vacant<A>(g))) × (count = count_occ(xs))
     }
 
@@ -280,11 +282,18 @@ namespace SlotMap {
     }
 
     theorem not_has_clear<A>(s: SlotMap<A>, k: SlotKey, h: s.clear().Has(k)): Empty {
-        let e := Occupied(k.generation, h.witness);
-        let w := mem_map_inv(s.entries, SlotEntry::clear<A>, e, nth_mem(h.proof));
-        let z :=
-            cong_fn(λ (a: SlotEntry<A>) => a.occupancy() + 0, w.proof.snd).symm.trans(clear_zero(w.witness, 0));
-        generation_clash(0, 1, le_refl(1), z.symm)
+        have at: s.entries.get(k.idx).map(SlotEntry::clear<A>) = Some(Occupied(k.generation, h.witness)) :=
+            nth_map(s.entries, SlotEntry::clear<A>, k.idx).symm.trans(h.proof);
+        match e: s.entries.get(k.idx) {
+            None => Option::none_ne_some(cong_fn(λ o => Option::map(o, SlotEntry::clear<A>), e).symm.trans(at)),
+            Some(w) => {
+                have cleared: w.clear() = Occupied(k.generation, h.witness) :=
+                    Option::some_inj(cong_fn(λ o => Option::map(o, SlotEntry::clear<A>), e).symm.trans(at));
+                let z :=
+                    cong_fn(λ (a: SlotEntry<A>) => a.occupancy() + 0, cleared).symm.trans(clear_zero(w, 0));
+                generation_clash(0, 1, le_refl(1), z.symm)
+            },
+        }
     }
 
     theorem stale_preserved_clear<A>(s: SlotMap<A>, k: SlotKey, st: s.Stale(k)): s.clear().Stale(k) {
@@ -338,7 +347,7 @@ namespace SlotMap {
         }
     }
 
-    fn SameRead<A>(s, t: SlotMap<A>, k: SlotKey) → Sort { t.entries.get(k.idx) = s.entries.get(k.idx) }
+    fn SameRead.[u]<A: Sort(u)>(s, t: SlotMap<A>, k: SlotKey) → Sort(u) { t.entries.get(k.idx) = s.entries.get(k.idx) }
 
     priv theorem has_move<A>(s, t: SlotMap<A>, k: SlotKey, e: SameRead(s, t, k), h: s.Has(k)): t.Has(k) {
         ⟨h.witness, Eq::trans(e, h.proof)⟩
@@ -361,7 +370,7 @@ namespace SlotMap {
         ne(j.ext(k, eq, cong_fn(SlotEntry::gen<A>, entry_unique(s, k, Occupied(j.generation, h.witness), read_move(s.entries, k.idx, j.idx, eq.symm).trans(h.proof), yes))))
     }
 
-    fn RemoveFrame<A>(s: SlotMap<A>, k, j: SlotKey) → Sort {
+    fn RemoveFrame.[u]<A: Sort(u)>(s: SlotMap<A>, k, j: SlotKey) → Sort(u) {
         SameRead(s, s.remove(k), j) ∨ (j.idx = k.idx) × (s.Has(j) → Empty) × (s.remove(k).Has(j) → Empty)
     }
 
@@ -478,7 +487,7 @@ namespace SlotMap {
 
     // The two allocators share the same local contract. At the chosen index the old
     // lookup is absent or vacant at exactly the generation returned to the caller.
-    fn FreeAt<A>(xs: List<SlotEntry<A>>, k: SlotKey) → Sort {
+    fn FreeAt.[u]<A: Sort(u)>(xs: List<SlotEntry<A>>, k: SlotKey) → Sort(u) {
         xs.get(k.idx) = None<SlotEntry<A>> ∨ xs.get(k.idx) = Some(Vacant<A>(k.generation))
     }
 
@@ -539,7 +548,7 @@ namespace SlotMap {
         }
     }
 
-    fn AllocFrame<A>(s, t: SlotMap<A>, k, j: SlotKey) → Sort {
+    fn AllocFrame.[u]<A: Sort(u)>(s, t: SlotMap<A>, k, j: SlotKey) → Sort(u) {
         SameRead(s, t, j) ∨ (j.idx = k.idx) × ((j.generation = k.generation) → Empty) × (s.Has(j) → Empty) × (t.Has(j) → Empty)
     }
 

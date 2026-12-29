@@ -157,11 +157,11 @@ fn read_index<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → Element<A>(xs, 
 fn at<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥) → A { read_index(xs, i, h).val }
 
 // `xs[i]` and `xs[i] := v`, for a number or a word `i`.
-inst fn List::index<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> {
+inst fn List::index<A, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> {
     Operator::Index::mk(λ xs i => p.position(i) < xs.len(), λ xs i h => at(xs, p.position(i), h))
 }
 
-inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> {
+inst fn List::store<A, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> {
     Operator::Store::mk(λ xs i => p.position(i) < xs.len(), λ xs i v h => put_at(xs, p.position(i), v, h))
 }
 

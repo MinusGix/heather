@@ -20,7 +20,7 @@ struct Has<S>(h: Heap<S>, s: S, b: ℕ, slots: List<Option<u64>>) {
 }
 
 // Whatever was in the block `c` still is.
-fn Stays<S>(h: Heap<S>, s, after: S, c: ℕ) → Sort {
+fn Stays.[u]<S: Sort(u)>(h: Heap<S>, s, after: S, c: ℕ) → Sort(u) {
     ∀ slots: List<Option<u64>>, Has(h, s, c, slots) → Has(h, after, c, slots)
 }
 

@@ -26,7 +26,9 @@ import self::list_path;
 // ---------------------------------------------------------------------------
 // A list path read in an array
 // The path keeps the length of the list it writes.
-fn Path::Shapely<A, V>(q: Path<List<A>, V>) → Sort { (xs: List<A>) → (x: V) → q.set(xs, x).len() = xs.len() }
+fn Path::Shapely.[u, v]<A: Sort(u), V: Sort(v)>(q: Path<List<A>, V>) → Sort(max(u, v)) {
+    (xs: List<A>) → (x: V) → q.set(xs, x).len() = xs.len()
+}
 
 fn Path::in_array<A, V>(n: ℕ, pad: A, q: Path<List<A>, V>) → Path<[A; n], V> {
     Path::mk<[A; n], V>(get = λ (v: [A; n]) => q.get(v.value), set = λ (v: [A; n]) => λ (x: V) => Array::padded(q.set(v.value, x), n, pad))

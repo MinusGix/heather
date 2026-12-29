@@ -539,6 +539,28 @@ impl Elab<'_, '_> {
         }
     }
 
+    /// Unify the universes of inferred type arguments that are already known.
+    pub(super) fn settle_inferred(&mut self) -> Result<()> {
+        let mut later = vec![];
+        for goal in std::mem::take(&mut self.inferred) {
+            let term = self.a.zonk(goal.term)?;
+            if self.a.open_head(term) { later.push(goal); continue }
+            let mut ctx = std::rc::Rc::unwrap_or_clone(goal.ctx);
+            std::mem::swap(self.ctx, &mut ctx);
+            let level = self.carrier_level(term, 0);
+            std::mem::swap(self.ctx, &mut ctx);
+            match level {
+                Ok(level) => self.a.levels.unify(goal.level, level)?,
+                Err(e) if !e.is_resource_error() && self.a.unsolved(term)? != 0 => {
+                    later.push(InferredType { term: goal.term, level: goal.level, ctx: std::rc::Rc::new(ctx) });
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.inferred = later;
+        Ok(())
+    }
+
     /// The instances that aren't found yet.
     pub(super) fn waiting_instances(&self) -> HashSet<E> { self.pending.iter().map(|goal| goal.hole).collect() }
 

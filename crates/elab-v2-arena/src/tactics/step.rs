@@ -308,6 +308,8 @@ impl Elab<'_, '_> {
 
     fn restated_now(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
         self.resolve_known()?;
+        self.settle_inferred()?;
+        self.link_universes()?;
         let start = self.a.zonk(start)?;
         let mut start = self.a.beta(start)?;
         let mut goal = start;

@@ -164,9 +164,9 @@ theorem or_cases({ a, b: Bool }, h: (a || b) = true): a = true ∨ b = true {
 
 namespace Member {
     // Membership by cases on the list.
-    fn Cases<A>(x: A, xs: List<A>) → Sort {
+    fn Cases.[u]<A: Sort(u)>(x: A, xs: List<A>) → Sort(u) {
         match xs {
-            [] => Empty,
+            [] => Empty.[u],
             [y, ..rest] => x = y ∨ Member<_>(x, rest),
         }
     }
@@ -178,7 +178,7 @@ namespace Member {
         }
     }
 
-    theorem none<A, B>({ x: A }, h: Member<_>(x, [])): B { false_elim(cases(h)) }
+    theorem none<A, B>({ x: A }, h: Member<_>(x, [])): B { match cases(h) {} }
 
     theorem here<A>({ x, y: A }, rest: List<A>, h: x = y): Member<_>(x, [y, ..rest]) {
         eq_subst_r(λ y => Member<_>(x, [y, ..rest]), h, Member::head(rest))

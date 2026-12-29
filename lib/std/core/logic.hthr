@@ -17,20 +17,20 @@ theorem Eq::trans<A>({ a, b, c: A }, h: a = b, g: b = c): a = c { J(λ x e => a 
 // Negation. A `fn` into `Type`, not a declaration: `¬P` is `P → Void` and
 // wants to stay definitionally so, so that a proof of `¬P` is *applied* like
 // the function it is rather than unwrapped first.
-fn Not(P: Sort) → Sort { P → Void }
+fn Not.[u](P: Sort(u)) → Sort(u) { P → Void }
 
-theorem not_intro(P: Sort, k: P → Void): ¬P { k }
+theorem not_intro.[u](P: Sort(u), k: P → Void): ¬P { k }
 
 // From `P` and `¬P`, anything. The workhorse: this is what a refuted branch
 // calls, and it is why the absurd cases of a recursive predicate need no
 // special form.
 theorem absurd_of<P, Q>(p: P, np: ¬P): Q { false_elim(np(p)) }
 
-theorem not_not_intro(P: Sort, p: P): ¬¬P { λ (k: ¬P) => k(p) }
+theorem not_not_intro.[u](P: Sort(u), p: P): ¬¬P { λ (k: ¬P) => k(p) }
 
 // Modus tollens. Stated with the implication first, matching the order it is
 // usually applied in.
-theorem mt(P: Sort, Q: Sort, f: P → Q, nq: ¬Q): ¬P { λ (p: P) => nq(f(p)) }
+theorem mt.[u, v](P: Sort(u), Q: Sort(v), f: P → Q, nq: ¬Q): ¬P { λ (p: P) => nq(f(p)) }
 
 // ---------------------------------------------------------------------------
 // Conjunction, as the record it is: a non-dependent Σ. `And(p, q)` builds one
@@ -251,7 +251,7 @@ theorem iff_forall_congr<A>(
 // The type argument infers from the predicate's binder, so
 // `Exists(λ (k: Nat) => …)` writes; `Exists<Nat>(…)` remains available when
 // explicitness helps. Introduction takes the argument from its expected type.
-struct Exists<A>(P: A → Sort) {
+struct Exists.[u, v]<A: Sort(u)>(P: A → Sort(v)) {
     witness: A,
     proof: P(witness),
 }
@@ -261,16 +261,25 @@ struct Exists<A>(P: A → Sort) {
 // whether the hypothesis is one.
 theorem and_parts<P, Q>(h: P ∧ Q): P ∧ Q { h }
 
-theorem exists_parts<A>({ P: A → Sort }, h: Exists<A>(P)): Exists<A>(P) { h }
+theorem exists_parts.[u, v]<A: Sort(u)>({ P: A → Sort(v) }, h: Exists<A>(P)): Exists<A>(P) { h }
 
 // An existential used by a continuation that binds its witness: what
 // `invert` takes one apart with, since a `match` on the record binds the
 // witness as its projection, which `subst` cannot replace.
-theorem exists_elim<A, G>({ P: A → Sort }, e: Exists<A>(P), k: Pi(λ (x: A) => P(x) → G)): G { k(e.witness, e.proof) }
+theorem exists_elim.[u, v, w]<A: Sort(u), G: Sort(w)>(
+    { P: A → Sort(v) },
+    e: Exists<A>(P),
+    k: Pi(λ (x: A) => P(x) → G),
+): G {
+    k(e.witness, e.proof)
+}
 
 // Below an `∃` a step of `↔` is pointwise, as below a `∀`
 // (`iff_forall_congr`).
-theorem iff_exists_congr<A>(P, Q: A → Sort, h: Pi(λ (x: A) => P(x) ↔ Q(x))): Exists<A>(P) ↔ Exists<A>(Q) {
+theorem iff_exists_congr.[u, v, w]<A: Sort(u)>(
+    P: A → Sort(v), Q: A → Sort(w),
+    h: Pi(λ (x: A) => P(x) ↔ Q(x)),
+): Exists<A>(P) ↔ Exists<A>(Q) {
     Iff::mk<Exists<A>(P), Exists<A>(Q)>(mp = λ (e: Exists<A>(P)) => Exists::mk(witness = e.witness, proof = h(e.witness).mp(e.proof)), mpr = λ (e: Exists<A>(Q)) => Exists::mk(witness = e.witness, proof = h(e.witness).mpr(e.proof)))
 }
 
@@ -405,11 +414,13 @@ theorem eq_defn<A>(x: A, y: A, h: x = y): x = y { h }
 theorem eq_rfl<A>({ x: A }): x = x { Refl() }
 
 // Transport along an equation, either way round.
-theorem eq_subst_l<A>({ a, b: A }, P: A → Sort, eq: a = b, pb: P(b)): P(a) {
+theorem eq_subst_l.[v]<A>({ a, b: A }, P: A → Sort(v), eq: a = b, pb: P(b)): P(a) {
     J(λ (x: A, q: a == x) => P(x) → P(a), λ (p: P(a)) => p, eq)(pb)
 }
 
-theorem eq_subst_r<A>({ a, b: A }, P: A → Sort, eq: a = b, pa: P(a)): P(b) { J(λ (x: A, q: a == x) => P(x), pa, eq) }
+theorem eq_subst_r.[v]<A>({ a, b: A }, P: A → Sort(v), eq: a = b, pa: P(a)): P(b) {
+    J(λ (x: A, q: a == x) => P(x), pa, eq)
+}
 
 class Bind(M: Sort → Sort): Sort(1) {
     bind: (A, B: Sort) → M(A) → (A → M(B)) → M(B),

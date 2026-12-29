@@ -212,7 +212,7 @@ fn turn<S, R, T, Q>(m: S → ℕ, s: S, put: S → T, out: R → Q, p: Pass<S, R
     }
 }
 
-theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
+theorem along.[v]<A>(P: A → Sort(v), { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
 
 theorem loop_rounds<S, R, T, Q>(
     l: Loop<S, R>, put: S → T, out: R → Q, round: T → T ∨ Q → Sort,

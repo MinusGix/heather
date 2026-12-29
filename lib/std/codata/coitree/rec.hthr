@@ -123,7 +123,7 @@ theorem Obs::describe<S, R>(
     }
 }
 
-theorem Obs::compare<S, T, R>(
+theorem Obs::compare<S: Type, T: Type, R>(
     E: Events, f: S → ITree<R>(E), g: T → ITree<R>(E), P: Obs<S, R>(E) → Obs<T, R>(E) → Sort,
     ret: (r: R) → P(ORet(r), ORet(r)),
     tau: (s: S) → (t: T) → ITree::Same(E, f(s), g(t)) → P(OTau(s), OTau(t)),
@@ -676,19 +676,19 @@ theorem CoReturns::ret<R>(E: Events, v, x: R, h: CoReturns<R>(E, CRet(E, v), x),
     tree_subst(RetTrace::returns(E, v, x, h.at), λ y _ => P(y), p)
 }
 
-fn Obs::RetIs<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort) → Sort {
+fn Obs::RetIs.[v]<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort(v)) → Sort(v) {
     match o {
         ORet(r) => Q(r),
-        OTau(_) => Unit,
-        OVis(_, _) => Unit,
+        OTau(_) => Unit.[v],
+        OVis(_, _) => Unit.[v],
     }
 }
 
-theorem Obs::ret_same<S, R>(
+theorem Obs::ret_same.[v]<S, R>(
     E: Events, o: Obs<S, R>(E), r, r2: R,
     h: o = ORet(r),
     h2: o = ORet(r2),
-    Q: R → Sort,
+    Q: R → Sort(v),
     q: Q(r),
 ): Q(r2) {
     tree_subst(tree_trans(tree_flip(h), h2), λ y _ => Obs::RetIs(E, y, Q), q)

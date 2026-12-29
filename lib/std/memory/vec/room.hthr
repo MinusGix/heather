@@ -330,10 +330,10 @@ theorem items_grow<A>(v: RoomVec<A>, more: u64, fits: v.len <= more): v.grow(mor
 }
 
 // What a `push` comes to: there was room, or it grew first.
-theorem pushed_is<A>(
+theorem pushed_is.[v]<A>(
     v: RoomVec<A>, x: A,
     more: Countable(v),
-    P: RoomVec<A> → Sort, room: ∀ free: v.len < v.room, P(v.put(x, free)),
+    P: RoomVec<A> → Sort(v), room: ∀ free: v.len < v.room, P(v.put(x, free)),
     full: ¬(v.len < v.room) → ∀ low: v.len < more_room(v.room), P(v.grow(more_room(v.room), at_most(low)).put(x, low)),
 ): P(v.pushed(x)) {
     have some: v.len < 18446744073709551615 := by omega;

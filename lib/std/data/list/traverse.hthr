@@ -59,8 +59,8 @@ namespace List {
     {
         match xs generalizing (ys) {
             [] => match ys {
-                [] => ⟨λ _ => Triv, λ _ => Refl()⟩,
-                [_, .._] => ⟨λ h => false_elim(nil_ne_cons(Option::some_inj(h))), λ h => false_elim(h)⟩,
+                [] => ⟨λ _ => Triv.[_], λ _ => Refl()⟩,
+                [_, .._] => ⟨λ h => false_elim(nil_ne_cons(Option::some_inj(h))), λ h => match h {}⟩,
             },
             [x, ..rest] with (ih) => match ys {
                 [] => ⟨
@@ -68,7 +68,7 @@ namespace List {
                         let ⟨_, _, _, _, eq⟩ := Option::cons_onto_some_iff.mp(h);
                         false_elim(nil_ne_cons(eq))
                     },
-                    λ h => false_elim(h),
+                    λ h => match h {},
                 ⟩,
                 [y, ..ys] => ⟨
                     λ h => {

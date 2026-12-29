@@ -72,8 +72,8 @@ fn When::of<P, T>(d: Decide<P>, f: P → T) → When<T, P> { When::of_bit(d, f, 
 
 theorem When::of_unfold<P, T>(d: Decide<P>, f: P → T): When::of(d, f) = When::of_bit(d, f, d.bit, Refl()) { Refl() }
 
-theorem When::of_bit_cases<P, T>(
-    d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+theorem When::of_bit_cases.[v]<P, T>(
+    d: Decide<P>, f: P → T, M: When<T, P> → Sort(v),
     yes: (h: P) → M(Present(f(h), h)),
     no: (n: ¬P) → M(Absent<T, P>(n)),
     bit: Bool,
@@ -84,8 +84,8 @@ theorem When::of_bit_cases<P, T>(
     }
 }
 
-theorem When::of_cases<P, T>(
-    d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+theorem When::of_cases.[v]<P, T>(
+    d: Decide<P>, f: P → T, M: When<T, P> → Sort(v),
     yes: (h: P) → M(Present(f(h), h)),
     no: (n: ¬P) → M(Absent<T, P>(n)),
 ): M(When::of(d, f)) {

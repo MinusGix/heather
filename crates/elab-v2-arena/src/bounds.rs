@@ -47,15 +47,19 @@ fn params_mut<'a>(ast: &'a mut s::Ast<'_>, id: s::DeclId) -> &'a mut Vec<s::Node
     }
 }
 
+fn is_small_sort(ast: &s::Ast<'_>, i: Index) -> bool {
+    matches!(&ast[i].kind, X::Sort(None))
+        || matches!(&ast[i].kind, X::Path(path) if path.len() == 1 && ast[path[0].kind] == "Type")
+}
+
 impl Module {
-    /// The classes, and whether it says `Type` before them, as an import does if
-    /// the proof of a theorem needs that.
+    /// The classes, and whether it says `Type` (or `Sort`) alongside them.
     fn bounds(&self, ast: &s::Ast<'_>, ty: Index) -> Option<(Vec<(u32, Index)>, bool)> {
         let (mut todo, mut small) = (vec![ty], false);
         let mut bounds = Vec::new();
         while let Some(i) = todo.pop() {
             let head = match &ast[i].kind {
-                X::Sort(None) if i != ty => { small = true; continue }
+                _ if is_small_sort(ast, i) && i != ty => { small = true; continue }
                 X::Binary(Binary::Add, a, b) => { todo.extend([*b, *a]); continue }
                 X::Group(a) => { todo.push(*a); continue }
                 X::Generic(f, ..) | X::Call(f, _) => *f,
@@ -69,6 +73,7 @@ impl Module {
             if !self.families.get(&id).is_some_and(|f| f.class) && !self.is_for_all(id, count + 1) { return None }
             bounds.push((id, i));
         }
+        if bounds.is_empty() { return None }
         Some((bounds, small))
     }
 
@@ -79,7 +84,9 @@ impl Module {
         if !matches!(ast[ty].kind, X::Binary(Binary::Add, ..)) { return None }
         while let Some(i) = todo.pop() {
             let head = match &ast[i].kind {
+                _ if is_small_sort(ast, i) => { known = true; continue }
                 X::Binary(Binary::Add, a, b) => { todo.extend([*b, *a]); continue }
+                X::Group(a) => { todo.push(*a); continue }
                 X::Generic(f, ..) | X::Call(f, _) => *f,
                 _ => i,
             };

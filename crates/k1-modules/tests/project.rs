@@ -1081,15 +1081,17 @@ fn bounds_before_hidden_parameters_reach_importers() {
     assert_eq!(built.modules["app"].restarts, 0);
 }
 
-/// `narrow` is only for a small `α`, and says nothing about the `α` of `put`,
-/// which has the same place in the text. The real error comes through.
+/// `narrow` is only for a small `α` (constrained by its statement), and says
+/// nothing about the `α` of `put`, which has the same place in the text. The
+/// real error comes through.
 #[test]
 fn a_narrow_theorem_leaves_its_namespace_alone() {
     let c = Cache::new();
-    let base = "theorem kept({ α: Type }, x: α): x == x { Refl() }
+    let base = "fn small_id({ α: Type }, x: α) -> α { x }
+        theorem kept({ α: Type }, x: α): x == x { Refl() }
         struct Box<α> { value: α }
         namespace Box<α> {
-            theorem narrow(b: Box<α>): b == b { kept(b) }
+            theorem narrow(b: Box<α>): small_id(b) == b { kept(b) }
             fn put(x: α) -> Box<α> { Box { value: x } }
         }";
     build(&c.0, &[("base", base)]).unwrap();
@@ -1110,21 +1112,32 @@ fn needs_of_a_class_reach_importers() {
     checked(&build(&c.0, &[("app", &app), ("eqv", eqv), ("order", order)]).unwrap(), &["app"]);
 }
 
-/// A proof can say that a type is small, also of one with a bound. After a
-/// mistake all imports are stated again, and it is the mistake that is reported.
+/// A statement can say that a type is small, also of one with a bound (`Type + Eqv`).
+/// After a mistake all imports are stated again, and it is the mistake that is reported.
 #[test]
 fn small_types_with_bounds_are_stated_again() {
     let c = Cache::new();
     let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x }
+        fn small_id({ α: Type }, x: α) -> α { x }
         theorem kept({ α: Type }, x: α): x == x { Refl() }
-        theorem narrow<K: Eqv>(x: K): x == x { kept(x) }
+        theorem narrow<K: Type + Eqv>(x: K): x == x { kept(x) }
         namespace Both<K: Eqv, I> {
             theorem any(x: K, i: I): i == i { Refl() }
-            theorem second(x: K, i: I): i == i { kept(i) }
+            theorem second(x: K, i: I): small_id(i) == i { kept(i) }
         }";
-    let app = "import eqv; import base; theorem wrong<K: Eqv>(x: K): x ≈ x { narrow(x) }";
+    let app = "import eqv; import base; theorem wrong<K: Type + Eqv>(x: K): x ≈ x { narrow(x) }";
     let err = build(&c.0, &[("app", app), ("base", "theorem other: 1 == 1 { Refl() }"), ("eqv", eqv)]).unwrap_err();
     assert!(err.to_string().contains("type mismatch"), "{err}");
+}
+
+#[test]
+fn type_plus_withheld_class_reports_the_class() {
+    let c = Cache::new();
+    let hidden = "priv class Secret<A> { val: A }";
+    let app = "import hidden; theorem bad<A: Type + Secret>(x: A): x == x { Refl() }";
+    let err = build(&c.0, &[("app", app), ("hidden", hidden)]).unwrap_err().to_string();
+    assert!(err.contains("name `Secret` is private or not exported"), "{err}");
+    assert!(!err.contains("name `Type`"), "{err}");
 }
 
 #[test]
@@ -1147,24 +1160,33 @@ fn namespace_cutoff() {
 #[test]
 fn proof_constrains_inferred_universe() {
     let c = Cache::new();
-    let b = build(&c.0, &[
+    // A theorem proof cannot silently narrow an inferred statement universe.
+    let err = build(&c.0, &[
         ("a", "axiom small(T: Sort, x: T): x == x;
                theorem specialized<T>(x: T): x == x { small(T, x) }"),
+    ]).unwrap_err().to_string();
+    assert!(err.contains("universe mismatch"), "{err}");
+
+    // Constraining `T` in the statement (or via `<T: Type>`) specializes cleanly.
+    let b = build(&c.0, &[
+        ("a", "axiom small(T: Sort, x: T): x == x;
+               theorem specialized<T: Type>(x: T): x == x { small(T, x) }"),
         ("b", "import a; theorem useIt: 1 == 1 { specialized(1) }"),
     ]).unwrap();
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
 }
 
-/// The theorems of a namespace share the syntax of `A`, and the proof of one of
-/// them can make its own `A` small. The others keep theirs when a module starts over
-/// with all imports, as it does to report an error.
+/// The theorems of a namespace share the syntax of `A`, and the statement of one
+/// of them can make its own `A` small. The others keep theirs when a module starts
+/// over with all imports, as it does to report an error.
 #[test]
 fn theorems_of_a_namespace_have_universes_of_their_own() {
     let cache = Cache::new();
     let part = "axiom small(T: Sort, x: T): x == x;
+        fn small_id({ T: Type }, x: T) -> T { x }
         namespace N<A> {
             theorem open(x: A): x == x { Refl(x) }
-            theorem narrowed(x: A): x == x { small(A, x) }
+            theorem narrowed(x: A): small_id(x) == x { small(A, x) }
             theorem last(x: A): x == x { Refl(x) }
         }";
     let project = build(&cache.0, &[("a", part), ("b", "import a; theorem used: 1 == 1 { N::open(1) }")]).unwrap();
@@ -1181,9 +1203,9 @@ fn a_proof_that_narrows_a_bound_hides_no_error() {
     let c = Cache::new();
     let base = "class One<A> { one: A }
         axiom small(T: Sort, x: T): x == x;
-        theorem narrow<M: One>(x: M): x == x { small(M, x) }
+        theorem narrow<M: Type + One>(x: M): x == x { small(M, x) }
         theorem wide<M: One>(x: M): x == x { Refl() }
-        theorem mixed<A, M: One, n: Nat>(a: A, x: M): x == x { small(M, x) }";
+        theorem mixed<A, M: Type + One, n: Nat>(a: A, x: M): x == x { small(M, x) }";
     let run = |app: &str| build(&c.0, &[("base", base), ("app", app)]);
     let b = run("import base; theorem use(x: Nat): x == x { small(Nat, x) }").unwrap();
     let universes = |name: &str| b.modules["base"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
@@ -1224,7 +1246,7 @@ fn inline_arithmetic_and_specialized_universes_replay() {
     let sources = [
         ("a", "theorem commute(x,y: Nat): x * y == y * x { ring() }
                axiom small(T: Sort, x: T): x == x;
-               theorem mixed<A,B>(x: A,y: B): x == x { small(A,x) }
+               theorem mixed<A: Type, B>(x: A,y: B): x == x { small(A,x) }
                theorem weak(x,y: Nat,h: x <= y): x <= y { linarith() }"),
         ("b", "import a; theorem ok: 1 == 1 { mixed(1,2) }"),
     ];
@@ -1242,7 +1264,7 @@ fn an_import_from_disk_gives_the_same_bytes() {
     let cache = Cache::new();
     let sources = [
         ("a", "axiom small(T: Sort, x: T): x == x;
-               theorem specialized<T>(x: T): x == x { small(T, x) }
+               theorem specialized<T: Type>(x: T): x == x { small(T, x) }
                theorem start(x: Nat): x == x { omega() }
                theorem bound(x: Nat): x <= x { omega() }
                theorem product(x,y: Nat): x * y == y * x { ring() }"),

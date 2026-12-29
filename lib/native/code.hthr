@@ -131,7 +131,7 @@ namespace Native {
 
     // ## Code leaves in one way only
 
-    theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, p, h) }
+    theorem along.[v]<A>(P: A → Sort(v), { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, p, h) }
 
     // The first round, and what follows it.
     theorem first_round<S, R>(round: S → S ∨ R → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)):

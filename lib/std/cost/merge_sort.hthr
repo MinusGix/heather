@@ -253,7 +253,7 @@ theorem stable_merge<A, K: Compare>(key: A → K, k: K, xs, ys: List<A>, hx: InO
     }
 }
 
-theorem stable_merge_sort<A, K: Compare>(key: A → K, k: K, xs: List<A>): with_key(key, k, merge_sort(key, xs)) = with_key(key, k, xs) decreases xs.len() {
+theorem stable_merge_sort<A: Type, K: Compare>(key: A → K, k: K, xs: List<A>): with_key(key, k, merge_sort(key, xs)) = with_key(key, k, xs) decreases xs.len() {
     rw(merge_sort);
     if few: xs.len() < 2 {
         Refl()

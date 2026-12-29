@@ -235,7 +235,7 @@ namespace Native::Owning::InHeap {
     }
 
     // What comes after some blocks went back.
-    fn AfterThese<X>(
+    fn AfterThese.[u]<X: Sort(u)>(
         C: HeapCode,
         D: Does,
         H: HeapIs::<X>(C),
@@ -249,7 +249,7 @@ namespace Native::Owning::InHeap {
         t: Table<Value>,
         who: Names,
         bs: Contents,
-    ) → Sort {
+    ) → Sort(u) {
         (after, all2: Now) → Gave(now, after, vs) → Gave(all, all2, vs) → Like(after, all2, []) → (c: Raw) → more(after) = Out::ok(c) → (u: Table<Value>) → (m: X) → Grows(t, u) → (s: InStep(C, H, was, given, all2, vals, u, m)) → Stayed(all, all2, who, s.who, bs, s.bs, vals.size) → (now = all → after = all2) → Ends(D, c, u, Q)
     }
 

@@ -350,11 +350,18 @@ namespace HashMap<K: Hash + Compare, V> {
     } {
         ⟨m.get_map(k), map_settle(m.level, Table::remove(m.table, k).snd, m.near(k)).trans(m.table.map_remove(k).right)⟩
     }
+}
 
-    fn Inserted(m: HashMap<K, V>, k: K, v: V, r: Option<V> × HashMap<K, V>) → Sort {
-        r.fst = m.to_map().get(k) ∧ r.snd.to_map() = m.to_map().insert(k, v)
-    }
+fn HashMap::Inserted.[u]<K: Hash + Compare, V: Sort(u)>(
+    m: HashMap<K, V>,
+    k: K,
+    v: V,
+    r: Option<V> × HashMap<K, V>,
+) → Sort(u) {
+    r.fst = m.to_map().get(k) ∧ r.snd.to_map() = m.to_map().insert(k, v)
+}
 
+namespace HashMap<K: Hash + Compare, V> {
     // The same after a move to the next larger table.
     theorem inserted_grown(m: HashMap<K, V>, k: K, v: V):
         Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).fst = m.to_map().get(k)

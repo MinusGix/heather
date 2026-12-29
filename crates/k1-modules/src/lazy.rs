@@ -1070,25 +1070,26 @@ mod tests {
     fn compare_walkers() {
         let dir = std::env::temp_dir().join(format!("k1-walkers-{}", std::process::id()));
         let base = "inductive Color { Red, Blue }
+            fn small_id({ α: Type }, x: α) -> α { x }
             theorem kept({ α: Type }, x: α): x == x { Refl() }
             class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }
             struct Near(a, b: Color) { same: swap(a) == swap(b) }
             theorem near({ a, b: Color }, h: a == b): Near(a, b) { J(λ (z: Color, q: a == z) => Near(a, z), Near::mk(Refl()), h) }";
-        // The proof of `narrow` says that `α` is small. In `Shared`, both
+        // The statement of `narrow` says that `α` is small. In `Shared`, both
         // theorems have the same `α` in the syntax, and only one is narrow.
         // `named` and `turned` need the parameters of `leads`, whoever proves it.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
-            theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
+            theorem narrow{i}<α: Type>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
             theorem leads{i}(a, b: Color, h: a == b): (b == Red) → (a == Red) {{ λ r => h.trans(r) }}
             theorem named{i}(x, y: Color, h: x == y): (y == Red) → (x == Red) {{ leads{i}(a = x, b = y, h = h) }}
             theorem turned{i}(x, y: Color, h: y == x): (y == Red) → (x == Red) {{ leads{i}(_, _, h) }}
             namespace Shared{i}<α> {{
-                theorem narrow(x: α): x == x {{ kept(x) }}
+                theorem narrow(x: α): small_id(x) == x {{ kept(x) }}
                 theorem any(x: α): x == x {{ Refl() }}
             }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
@@ -1096,9 +1097,9 @@ mod tests {
         let wrong = |i: usize| format!("{} theorem wrong{i}: swap(color{i}) == color{i} {{ Refl() }} {}", some(i),
             if i > 20 { format!("fn wrong_too{i} -> Color {{ 1 }}") } else { String::new() });
         let bad = format!("import base;{}", (0..40).map(|i| if i % 9 == 5 { wrong(i) } else { some(i) }).collect::<String>());
-        // Here nobody waits for the proof, which says the same about `α`. So
-        // the walkers can disagree, and then one checks everything again.
-        let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
+        // Bounded type parameters (both polymorphic and `Type + Plain`) settle before proofs,
+        // so walkers agree without waiting or restarting.
+        let bounded = |i: usize| format!("{} theorem bounded{i}<α: Type + Plain>(x: α): x == x {{ kept(x) }} theorem poly_bounded{i}<α: Plain>(x: α): x == x {{ Refl() }}", some(i));
         let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
         // A theorem is used in the same way whether this walker proved it or not.
         // In `nearer`, the parameters of `close` get their values from the goal, and
@@ -1125,7 +1126,7 @@ mod tests {
                     let found = find(&many, source)?.0;
                     assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
                     assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
-                    assert!(source == &again || found.restarts == 0, "the walkers found different statements");
+                    assert_eq!(found.restarts, 0, "the walkers found different statements");
                     let found = refused(&many);
                     assert_eq!(found, first);
                 }

@@ -183,7 +183,7 @@ namespace Lanes({ n: Nat }) {
 theorem Lanes::in_block({ i, j, n, m: ℕ }, there: i + n <= m, less: j < n): i + j < m { by omega }
 
 // `block(i)` holds the values for the places from `i` on.
-fn Gives<A>(n, m: ℕ, value: (i: ℕ) → i < m → A, block: (i: ℕ) → i + n <= m → Lanes<A, n>) → Sort {
+fn Gives.[u]<A: Sort(u)>(n, m: ℕ, value: (i: ℕ) → i < m → A, block: (i: ℕ) → i + n <= m → Lanes<A, n>) → Sort(u) {
     ∀ i, j: ℕ, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → block(i, there).items.get(j) = Some(value(i + j, h))
 }
 

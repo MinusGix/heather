@@ -34,7 +34,7 @@ theorem some_of_none<A>(n: ℕ, f: ℕ → Option<A>): (∀ i < n, f(i) = None) 
     }
 }
 
-fn NoneOf<A>(n: ℕ, f: ℕ → Option<A>) → Type { ∀ i < n, f(i) = None }
+fn NoneOf.[u]<A: Sort(u)>(n: ℕ, f: ℕ → Option<A>) → Sort(u) { ∀ i < n, f(i) = None }
 
 struct OneOf<A>(n: ℕ, f: ℕ → Option<A>) {
     at: ℕ,

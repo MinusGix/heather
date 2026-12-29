@@ -29,7 +29,7 @@ theorem List::lookup_without<K: Compare, V>(xs: List<K × V>, k, a: K):
 theorem List::keys_without<K: Compare, V>(xs: List<K × V>, k: K):
     xs.without(k).keys() = xs.keys().filter(λ a => if a = k { false } else { true })
 {
-    filter_map(xs, _, _)
+    filter_map(xs, λ (e: K × V) => e.fst, _).symm
 }
 
 // The keys from left to right, each one larger than the ones before.

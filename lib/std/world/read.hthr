@@ -70,7 +70,7 @@ theorem Read::all_next<R: Read>(from: R): Read::all(from) = match R.next(from) {
 }
 
 // To prove something about every input, one may use it for what `next` leaves.
-theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) {
+theorem Read::induct.[v]<R: Read>(P: R → Sort(v), step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) {
     Source::induct(P, step, from)
 }
 

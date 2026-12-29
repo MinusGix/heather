@@ -334,8 +334,8 @@ namespace Open {
         ⟨Refl(), cong_fn(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: trouble }, broken).trans(cong_fn(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, none)), fits⟩
     }
 
-    theorem either(
-        { P: Sort }, trouble: Option<Error>,
+    theorem either<P>(
+        trouble: Option<Error>,
         fine: trouble = None → P,
         broken: ∀ why: Error, trouble = Some(why) → P,
     ): P {

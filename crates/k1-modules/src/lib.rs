@@ -652,13 +652,8 @@ fn state_checked(ast: &mut s::Ast<'_>, index: usize, sig: &Signature) {
     state(ast, id, Some((sig.univ_params, &sig.ty)));
 }
 
-/// Whether the proof of a theorem can narrow its universes.
-fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
-    matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
-}
-
 /// Leave the body out of a declaration. The type that it was found to have is
-/// needed if the body can narrow its universes.
+/// needed if the body can narrow its universes (for functions).
 fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // Restore proof-specialized small universes from the checked Pi
     // telescope. Each remaining inferred sort can generalize at most one
@@ -898,17 +893,14 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
             warnings.push(vec![]);
             continue
         }
-        let open = walker.filter(|_| !is_test && infers_universe(&ast, id));
-        // Another one would have to wait for what an open theorem states.
-        if turn == Turn::Check && open.is_none() && let Some(w) = walker {
+        if turn == Turn::Check && let Some(w) = walker {
             w.hire(|| {
                 if tactics { m.prepare_tactics(); }
                 Fork { module: m.copy(), slots: load.slots().to_vec(), compared: load.compared().to_vec(), next: i }
             })
         }
         if turn == Turn::State {
-            let known = open.map(|w| w.statement(i)).transpose()?;
-            state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
+            state(&mut ast, id, None);
         }
         let reads_before = is_test.then(|| m.registry_reads());
         let rows = attempt(m, load, |m| elaborate(m, &mut ast))?;
@@ -919,9 +911,6 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
             m.restore_reads(reads_before);
         }
         ast.roots.clear();
-        if turn == Turn::Check && let Some(w) = open && let Some((Decl::Def { univ_params, ty, .. }, _)) = rows.last() {
-            w.publish(i, (*univ_params, ty.clone()));
-        }
         roots.push(rows);
         warnings.push(m.take_warnings());
     }

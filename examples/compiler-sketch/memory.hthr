@@ -692,7 +692,15 @@ struct Stuck<S>(h: Heap<S>, s: S, p: Option<Place>, n: ℕ, asked: List<Ask>, r:
     last: ∃ more: List<Ask>, asked = more ++ [Ask::took(n)],
 }
 
-fn One<S>(h: Heap<S>, s: S, p: Option<Place>, xs: List<u64>, size: Option<ℕ>, asked: List<Ask>, r: Pushed<S>) → Sort {
+fn One.[u]<S: Sort(u)>(
+    h: Heap<S>,
+    s: S,
+    p: Option<Place>,
+    xs: List<u64>,
+    size: Option<ℕ>,
+    asked: List<Ask>,
+    r: Pushed<S>,
+) → Sort(u) {
     match r.short {
         None => Went(h, s, p, xs, size, asked, r),
         Some(n) => Stuck(h, s, p, n, asked, r),
@@ -768,7 +776,7 @@ struct StuckAll<S>(h: Heap<S>, s: S, regs: List<Option<Place>>, n: ℕ, asked: L
     last: ∃ more: List<Ask>, asked = more ++ [Ask::took(n)],
 }
 
-fn Each<S>(
+fn Each.[u]<S: Sort(u)>(
     h: Heap<S>,
     s: S,
     regs: List<Option<Place>>,
@@ -776,7 +784,7 @@ fn Each<S>(
     rooms: List<Option<ℕ>>,
     asked: List<Ask>,
     r: Ran<S>,
-) → Sort {
+) → Sort(u) {
     match r.short {
         None => WentAll(h, s, regs, mine, rooms, asked, r),
         Some(n) => StuckAll(h, s, regs, n, asked, r),
@@ -993,7 +1001,7 @@ struct Short<S>(h: Heap<S>, start: Begin<S>, n: ℕ, log: List<Ask>, m: Machine<
     last: ∃ more: List<Ask>, log = more ++ [Ask::took(n), ..sofar],
 }
 
-fn Follows<S>(h: Heap<S>, start: Begin<S>, now: Now, r: Ran<S>) → Sort {
+fn Follows.[u]<S: Sort(u)>(h: Heap<S>, start: Begin<S>, now: Now, r: Ran<S>) → Sort(u) {
     match r.short {
         None => Good(h, start, now, r.m),
         Some(n) => Short(h, start, n, now.log, r.m),
@@ -1303,8 +1311,8 @@ theorem push_follows<S>(
         eq_subst_l(λ (rs: List<Option<ℕ>>) => Each(h, m.heap, m.regs, push_at(now.mine, x)(v), sizes_at(now.mine)(rs, v).fst, sizes_at(now.mine)(rs, v).snd, push_regs(h, x, m.regs)(v, m.heap)), flip(good.rooms), push_right(h, x, m.regs)(now.mine, v, m.heap, good.all)))
 }
 
-theorem both_ways<A, B>(
-    P: A → B → Sort, b: Bool, { x, y: A }, { z, w: B },
+theorem both_ways.[v]<A, B>(
+    P: A → B → Sort(v), b: Bool, { x, y: A }, { z, w: B },
     p: P(x)(z),
     q: P(y)(w),
 ): P(if b { x } else { y })(if b { z } else { w }) {

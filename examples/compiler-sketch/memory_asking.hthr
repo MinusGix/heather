@@ -42,8 +42,8 @@ fn attempt<A, H: Memory>(h: &mut H, f: Unit → A) → Option<A> {
     got
 }
 
-theorem yes_or_no<A>(
-    P: Option<A> → Sort, b: Bool, a: A,
+theorem yes_or_no.[v]<A>(
+    P: Option<A> → Sort(v), b: Bool, a: A,
     yes: P(Some(a)),
     no: P(None),
 ): P(if b { Some(a) } else { None }) {

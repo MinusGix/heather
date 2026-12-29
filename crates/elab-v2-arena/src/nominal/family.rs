@@ -523,8 +523,10 @@ impl Module {
         let mut signs = vec![];
         let mut all_rec_refs = vec![];
         let co = matches!(item, Item::Coinductive(..));
+        let mut unannotated = vec![];
         for header in headers {
             let h = header.h;
+            let unannotated_member = matches!(header.item, Item::Inductive(_, None, _));
             ensure(h.universes.iter().map(|n| n.kind).eq(first.universes.iter().map(|n| n.kind)),
                    "different mutual universes")?;
             ctx.clear();
@@ -574,11 +576,33 @@ impl Module {
             }
             let operators = self.written_operators(ast, item, class, &projections, &decl)?;
             block.members.push(decl);
+            unannotated.push(unannotated_member);
             field_lends.extend(lends);
             let ctors = shapes.into_iter().map(|shape| (self.published(&name, &shape), shape)).collect();
             let hidden = if let Item::Struct(_, _, fs) = item { hidden_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
             let called = if let Item::Struct(_, _, fs) = item { called_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
             metadata.push(Member { name, class, prop, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called });
+        }
+        if block.members.len() > 1 {
+            loop {
+                let mut changed = false;
+                for i in 0..block.members.len() {
+                    if !unannotated[i] { continue }
+                    let mut sort = block.members[i].sort.clone();
+                    for ctor in &block.members[i].ctors {
+                        for field in &ctor.fields {
+                            if let FieldDecl::Rec { member, .. } = field {
+                                sort = sort.max(&block.members[*member as usize].sort);
+                            }
+                        }
+                    }
+                    if sort != block.members[i].sort {
+                        block.members[i].sort = sort;
+                        changed = true;
+                    }
+                }
+                if !changed { break }
+            }
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -742,6 +766,7 @@ impl Module {
             let mut lends = vec![];
             // A family without a level of its own is as large as its generic parameters.
             let own = sort.is_none();
+            let unannotated = matches!(item, Item::Struct(_, None, _) | Item::Inductive(_, None, _) | Item::Coinductive(_, None, _));
             let mut sort = sort.map(|i| el.level(i, 0)).transpose()?.unwrap_or(0);
             if own {
                 for (p, &(_, t)) in h.params.iter().zip(el.ctx.iter()) {
@@ -826,10 +851,12 @@ impl Module {
                         let start = el.ctx.len();
                         for (dom, ps) in binders {
                             if let Some(dom) = dom {
-                                let t = el.ty(dom, 0)?.0;
+                                let (t, level) = el.ty(dom, 0)?;
+                                if unannotated { sort = el.a.levels.max(sort, level)?; }
                                 el.ctx.push((None, t));
                             } else {
-                                el.params(ps, 0)?;
+                                let level = el.params(ps, 0)?;
+                                if unannotated { sort = el.a.levels.max(sort, level)?; }
                             }
                         }
                         // Another member of the block has indices of its own.
@@ -859,7 +886,7 @@ impl Module {
                             (t, level)
                         } else { el.ty(i, 0)? };
                         // A family-valued field can live above every parameter.
-                        if matches!(item, Item::Struct(_, None, _)) {
+                        if unannotated {
                             sort = el.a.levels.max(sort, level)?;
                         }
                         if matches!(item, Item::Struct(..))

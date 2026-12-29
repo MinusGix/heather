@@ -222,16 +222,16 @@ fn Part::transport<A, B>(base: Stored<A>, p: Part<A, B>(base), c: Stored<A>, sam
     J(λ (t: Stored<A>, e: base = t) => Part<A, B>(t), p, same)
 }
 
-theorem Part::transport_law<A, B>(
-    base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort,
+theorem Part::transport_law.[v]<A, B>(
+    base: Stored<A>, p: Part<A, B>(base), P: (c: Stored<A>) → Part<A, B>(c) → Sort(v),
     h: P(base, p),
     c: Stored<A>, same: base = c,
 ): P(c, Part::transport(base, p, c, same)) {
     J(λ (t: Stored<A>, e: base = t) => P(t, Part::transport(base, p, t, e)), h, same)
 }
 
-theorem Part::element_moved<B>(
-    s: Stored<B>, n, i: ℕ, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort,
+theorem Part::element_moved.[v]<B>(
+    s: Stored<B>, n, i: ℕ, inside: i < n, P: (c: Stored<[B; n]>) → Part<[B; n], B>(c) → Sort(v),
     at: P(s.array(n), Part::element(s, n, i, inside)),
     c: Stored<[B; n]>, same: s.array(n) = c,
 ): P(c, Part::transport(s.array(n), Part::element(s, n, i, inside), c, same)) {

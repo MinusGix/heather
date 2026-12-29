@@ -102,7 +102,7 @@ namespace Path {
         J(λ (z: A, q: x = z) => f(x) = f(z), Refl(), p)
     }
 
-    theorem carry<A>(P: A → Sort, { x, y: A }, p: x = y, a: P(x)): P(y) { J(λ (z: A, q: x = z) => P(z), a, p) }
+    theorem carry.[v]<A>(P: A → Sort(v), { x, y: A }, p: x = y, a: P(x)): P(y) { J(λ (z: A, q: x = z) => P(z), a, p) }
 }
 
 // Two proofs that one number is below another are the same.

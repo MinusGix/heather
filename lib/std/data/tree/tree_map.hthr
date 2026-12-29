@@ -208,7 +208,7 @@ theorem List::first_none<A>({ xs: List<A> }, none: xs.head() = None): xs = [] {
     }
 }
 
-theorem List::first_entry<K: Compare, V>(
+theorem List::first_entry<K: Compare, V: Type>(
     xs: List<K × V>, { k: K }, { v: V },
     h: InOrder(xs),
     first: xs.head() = Some((k, v)),

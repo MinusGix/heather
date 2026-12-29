@@ -62,7 +62,7 @@ fn twice(i: ℕ) → ℕ {
     }
 }
 
-fn Alternating<A>(xs: List<A>) → Sort {
+fn Alternating.[u]<A: Sort(u)>(xs: List<A>) → Sort(u) {
     ((i: ℕ) → halves(xs).fst.get(i) = xs.get(twice(i))) × (i: ℕ) → halves(xs).snd.get(i) = xs.get(Succ(twice(i)))
 }
 

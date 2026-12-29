@@ -18,12 +18,12 @@ import self::write;
 
 namespace Lanes {
     // A plain body, and how it is done `n` places at a time, wherever that starts.
-    class Round<S>(n, m: ℕ, one: (i: ℕ) → S → i < m → S) {
+    class Round<S: Type>(n, m: ℕ, one: (i: ℕ) → S → i < m → S) {
         body: ∀ s: S, Widened(n, m, one, s),
     }
 
     // A value at each place, and how `n` of them are made at once.
-    class Block<A>(n, m: ℕ, value: (i: ℕ) → i < m → A) {
+    class Block<A: Type>(n, m: ℕ, value: (i: ℕ) → i < m → A) {
         block: (i: ℕ) → i + n <= m → Lanes<A, n>,
         gives: Gives(n, m, value, block),
     }
@@ -136,7 +136,7 @@ namespace Lanes {
     }
 
     // A value for place `i` that may look at what `out` has there, and at no other place of `out`.
-    class There<A, B>(n, m: ℕ, value: (i: ℕ) → Buffer(A, m) → i < m → B) {
+    class There<A: Type, B: Type>(n, m: ℕ, value: (i: ℕ) → Buffer(A, m) → i < m → B) {
         now: (i: ℕ) → i < m → A → B,
         same: ∀ i: ℕ, ∀ out: Buffer(A, m), ∀ h: i < m, now(i, h, Buffer::get(m, out, i, h)) = value(i, out, h),
         block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<B, n>,
@@ -196,7 +196,7 @@ namespace Lanes {
     // # Totals
 
     // One round adds something to a total, in whatever order that is written: `t + x + y` adds `x + y`.
-    class Adds<A>(n, m: ℕ, op: A → A → A, one: (i: ℕ) → A → i < m → A) {
+    class Adds<A: Type>(n, m: ℕ, op: A → A → A, one: (i: ℕ) → A → i < m → A) {
         value: (i: ℕ) → i < m → A,
         block: (i: ℕ) → i + n <= m → Lanes<A, n>,
         gives: Gives(n, m, value, block),

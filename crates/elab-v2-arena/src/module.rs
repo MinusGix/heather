@@ -721,6 +721,11 @@ impl Module {
                 if !function { el.settle_statement()?; }
                 if !el.unfilled.is_empty() { el.fill_statement()?; }
                 el.a.finish_statement(module)?;
+                if matches!(item, Item::Theorem(..)) {
+                    el.settle_inferred()?;
+                    el.link_universes()?;
+                    el.a.levels.generalize()?;
+                }
                 Ok(ty)
             })?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
