@@ -17,7 +17,7 @@
 // order has `fuel_monotone`, and `Converges` is a trace reached at some
 // fuel, the shape `simulate`'s interface has (docs/archive/ir-simulate-design.md §6).
 import std::core::logic;
-import std::algebra::order;
+import std::order::core;
 import std::num::nat;
 import self::core;
 

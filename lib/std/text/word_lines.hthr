@@ -24,7 +24,7 @@ namespace Text {
         stands: WordPlaces::Stands(word, xs, word.len(), k),
     ): Has(xs.window(start, stop), word) {
         let t := xs.window(start, stop);
-        have ⟨p, place⟩ := Nat::apart(after);
+        have ⟨p, place⟩ := Line::gap(after);
         have size: start + t.len() = stop := {
             have width := len_window(xs, start, stop, fits);
             by omega
@@ -149,7 +149,7 @@ theorem next_line_with(
             match ends {
                 Inl(last) => false_elim(by omega),
                 Inr(newline) => {
-                    have ⟨j, place⟩ := Nat::apart((by omega: i.to_nat() <= stop - 1));
+                    have ⟨j, place⟩ := Line::gap((by omega: i.to_nat() <= stop - 1));
                     have letter := stands(j, by omega);
                     rw(place, newline) in letter;
                     false_elim(plain(nth_mem(letter.symm)))

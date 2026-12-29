@@ -94,7 +94,7 @@ namespace Native::Spread {
     theorem low_product(n, m: ℕ, fits: n <= m, x, y: BitVec(m)): x.mul(y).resize(n) = x.resize(n).mul(y.resize(n)) {
         let a := x.to_nat();
         let b := y.to_nat();
-        let all := bv_limit(n);
+        let all := 2 ^ n;
         have smaller: x.resize(n).mul(y.resize(n)).to_nat() = (a * b) % all :=
             BitVec::to_nat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ (i, j: ℕ) => (i * j) % all, BitVec::to_nat_of_nat_mod(n, a), BitVec::to_nat_of_nat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
         BitVec::resize_residue(n, m, fits, _, _, a * b, a * b, BitVec::to_nat_mul_mod(x, y), Refl(), smaller)

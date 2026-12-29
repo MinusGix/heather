@@ -18,7 +18,7 @@ use heather_k1::hash::HashMap;
 use heather_k1_tactics::{Poly, contradiction};
 
 const RING: &str = "std::algebra::ordered_ring";
-const ORDER: &str = "std::algebra::order";
+const ORDER: &str = "std::order::core";
 const FIELD: &str = "std::algebra::field";
 const LAWS: &[(&str, &str)] = &[
     (ORDER, "Order::le_of_lt"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),

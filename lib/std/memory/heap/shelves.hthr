@@ -546,7 +546,7 @@ theorem small_product(
     x, y: u64,
     small: x.to_nat() * y.to_nat() <= 2097152,
 ): (x * y).to_nat() = x.to_nat() * y.to_nat() {
-    match Word::mul_known(64, x, y) {
+    match BitVec::mul_known(64, x, y) {
         Inl(is) => is.right,
         Inr(large) => {
             have limit: (2097153: u64).to_nat() < 2 ^ 64 := BitVec::to_nat_lt_pow(_);

@@ -2,11 +2,11 @@ import self::sint;
 
 // Keep the large bounds symbolic. Explicit expansion of 2^64 into unary
 // successors would make otherwise generic proofs prohibitively expensive.
-fn fits(x, w: ℕ) → Sort { x < bv_limit(w) }
+fn fits(x, w: ℕ) → Sort { x < 2 ^ w }
 
-fn fits_signed(x: Int, k: ℕ) → Sort { -OfNat(bv_limit(k)) <= x ∧ x < OfNat(bv_limit(k)) }
+fn fits_signed(x: Int, k: ℕ) → Sort { -OfNat(2 ^ k) <= x ∧ x < OfNat(2 ^ k) }
 
-theorem fits_signed_zero(k: ℕ): fits_signed(0, k) { ⟨neg_of_nat_le_zero(bv_limit(k)), pow_two_pos(k)⟩ }
+theorem fits_signed_zero(k: ℕ): fits_signed(0, k) { ⟨neg_of_nat_le_zero(2 ^ k), pow_two_pos(k)⟩ }
 
 theorem fits_signed_between(
     k: ℕ, a, x, b: Int,
@@ -23,7 +23,7 @@ theorem word_max_le(a, b, m: ℕ, h: a < m, e: b + 1 = m): a <= b { by omega }
 theorem word_max_step(x, y: ℕ, h: Succ(x) = y): x + 1 = y { by omega }
 
 namespace BitVec {
-    fn modulus(n: ℕ) → ℕ { bv_limit(n) }
+    fn modulus(n: ℕ) → ℕ { 2 ^ n }
 
     fn fits({ n: ℕ }, x: BitVec(n), w: ℕ) → Sort { x.to_nat() < modulus(w) }
 
@@ -60,17 +60,17 @@ namespace BitVec {
 }
 
 namespace SInt {
-    fn min_value({ n: ℕ }) → SInt(n) { of_nat(bv_limit(n.pred())) }
+    fn min_value({ n: ℕ }) → SInt(n) { of_nat(2 ^ n.pred()) }
 
     fn max_value({ n: ℕ }) → SInt(n) { of_nat(Nat::ones(n.pred())) }
 }
 
-theorem word_max_power(n: ℕ): Nat::ones(n) + 1 = bv_limit(n) {
-    word_max_step(Nat::ones(n), bv_limit(n), ones_succ_pow(n))
+theorem word_max_power(n: ℕ): Nat::ones(n) + 1 = 2 ^ n {
+    word_max_step(Nat::ones(n), 2 ^ n, ones_succ_pow(n))
 }
 
-theorem word_half_pred(k: ℕ): OfNat(Nat::ones(k)) = OfNat(bv_limit(k).pred()) {
-    cong_ofnat(Nat::ones(k), bv_limit(k).pred(), cong_fn(Nat::pred, ones_succ_pow(k)))
+theorem word_half_pred(k: ℕ): OfNat(Nat::ones(k)) = OfNat((2 ^ k).pred()) {
+    cong_ofnat(Nat::ones(k), (2 ^ k).pred(), cong_fn(Nat::pred, ones_succ_pow(k)))
 }
 
 theorem word_max_nat(n: ℕ): BitVec::max_value(n := n).to_nat() = Nat::ones(n) {
@@ -78,14 +78,14 @@ theorem word_max_nat(n: ℕ): BitVec::max_value(n := n).to_nat() = Nat::ones(n) 
 }
 
 theorem word_to_max({ n: ℕ }, x: BitVec(n)): x.to_nat() <= Nat::ones(n) {
-    word_max_le(x.to_nat(), Nat::ones(n), bv_limit(n), BitVec::to_nat_lt_pow(x), word_max_power(n))
+    word_max_le(x.to_nat(), Nat::ones(n), 2 ^ n, BitVec::to_nat_lt_pow(x), word_max_power(n))
 }
 
-theorem word_limit_twice(n: ℕ): bv_limit(n) + bv_limit(n) = bv_limit(Succ(n)) { bv_limit_step(n).symm }
+theorem word_limit_twice(n: ℕ): 2 ^ n + 2 ^ n = 2 ^ Succ(n) { pow_two_succ_add(n).symm }
 
-theorem word_limit_square(n: ℕ): bv_limit(n) * bv_limit(n) = bv_limit(n + n) { pow_add(2, n, n).symm }
+theorem word_limit_square(n: ℕ): 2 ^ n * 2 ^ n = 2 ^ (n + n) { pow_add(2, n, n).symm }
 
-fn WordBelowLimit(n: ℕ, x: BitVec(n)) → Sort { x.to_nat() < bv_limit(n) }
+fn WordBelowLimit(n: ℕ, x: BitVec(n)) → Sort { x.to_nat() < 2 ^ n }
 
 fn WordBelowMax(n: ℕ, x: BitVec(n)) → Sort { x.to_nat() <= Nat::ones(n) }
 
@@ -93,11 +93,11 @@ theorem word_below_limit(n: ℕ, x: BitVec(n)): WordBelowLimit(n, x) { BitVec::t
 
 theorem word_below_max(n: ℕ, x: BitVec(n)): WordBelowMax(n, x) { word_to_max(x) }
 
-fn U8::MOD → ℕ { bv_limit(8) }
+fn U8::MOD → ℕ { 2 ^ 8 }
 
 fn U8::MAX → ℕ { Nat::ones(8) }
 
-fn I8::HALF → ℕ { bv_limit(7) }
+fn I8::HALF → ℕ { 2 ^ 7 }
 
 fn I8::MIN → Int { -OfNat(I8::HALF) }
 
@@ -111,7 +111,7 @@ theorem U8::MAX_succ(): U8::MAX + 1 = U8::MOD { word_max_power(8) }
 
 theorem I8::HALF_pow(): I8::HALF = 2 ^ 7 { Refl() }
 
-theorem I8::HALF_twice(): bv_limit(7) + bv_limit(7) = bv_limit(Succ(7)) { word_limit_twice(7) }
+theorem I8::HALF_twice(): 2 ^ 7 + 2 ^ 7 = 2 ^ Succ(7) { word_limit_twice(7) }
 
 theorem I8::MIN_half(): I8::MIN = -OfNat(I8::HALF) { Refl() }
 
@@ -125,11 +125,11 @@ namespace BitVec {
     theorem u8_to_nat_le(): (x: BitVec(8)) → WordBelowMax(8, x) { word_below_max(8) }
 }
 
-fn U16::MOD → ℕ { bv_limit(16) }
+fn U16::MOD → ℕ { 2 ^ 16 }
 
 fn U16::MAX → ℕ { Nat::ones(16) }
 
-fn I16::HALF → ℕ { bv_limit(15) }
+fn I16::HALF → ℕ { 2 ^ 15 }
 
 fn I16::MIN → Int { -OfNat(I16::HALF) }
 
@@ -143,13 +143,13 @@ theorem U16::MAX_succ(): U16::MAX + 1 = U16::MOD { word_max_power(16) }
 
 theorem I16::HALF_pow(): I16::HALF = 2 ^ 15 { Refl() }
 
-theorem I16::HALF_twice(): bv_limit(15) + bv_limit(15) = bv_limit(Succ(15)) { word_limit_twice(15) }
+theorem I16::HALF_twice(): 2 ^ 15 + 2 ^ 15 = 2 ^ Succ(15) { word_limit_twice(15) }
 
 theorem I16::MIN_half(): I16::MIN = -OfNat(I16::HALF) { Refl() }
 
 theorem I16::MAX_half(): I16::MAX = OfNat(I16::HALF.pred()) { word_half_pred(15) }
 
-theorem U16::MOD_square(): bv_limit(8) * bv_limit(8) = bv_limit(8 + 8) { word_limit_square(8) }
+theorem U16::MOD_square(): 2 ^ 8 * 2 ^ 8 = 2 ^ (8 + 8) { word_limit_square(8) }
 
 namespace BitVec {
     theorem u16_max_value_to_nat(): max_value(n := 16).to_nat() = U16::MAX { word_max_nat(16) }
@@ -159,11 +159,11 @@ namespace BitVec {
     theorem u16_to_nat_le(): (x: BitVec(16)) → WordBelowMax(16, x) { word_below_max(16) }
 }
 
-fn U32::MOD → ℕ { bv_limit(32) }
+fn U32::MOD → ℕ { 2 ^ 32 }
 
 fn U32::MAX → ℕ { Nat::ones(32) }
 
-fn I32::HALF → ℕ { bv_limit(31) }
+fn I32::HALF → ℕ { 2 ^ 31 }
 
 fn I32::MIN → Int { -OfNat(I32::HALF) }
 
@@ -177,23 +177,23 @@ theorem U32::MAX_succ(): U32::MAX + 1 = U32::MOD { word_max_power(32) }
 
 theorem I32::HALF_pow(): I32::HALF = 2 ^ 31 { Refl() }
 
-theorem I32::HALF_twice(): bv_limit(31) + bv_limit(31) = bv_limit(Succ(31)) { word_limit_twice(31) }
+theorem I32::HALF_twice(): 2 ^ 31 + 2 ^ 31 = 2 ^ Succ(31) { word_limit_twice(31) }
 
 theorem I32::MIN_half(): I32::MIN = -OfNat(I32::HALF) { Refl() }
 
 theorem I32::MAX_half(): I32::MAX = OfNat(I32::HALF.pred()) { word_half_pred(31) }
 
-theorem U32::MOD_square(): bv_limit(16) * bv_limit(16) = bv_limit(16 + 16) { word_limit_square(16) }
+theorem U32::MOD_square(): 2 ^ 16 * 2 ^ 16 = 2 ^ (16 + 16) { word_limit_square(16) }
 
 namespace BitVec {
     theorem u32_max_value_to_nat(): max_value(n := 32).to_nat() = U32::MAX { word_max_nat(32) }
 }
 
-fn U64::MOD → ℕ { bv_limit(64) }
+fn U64::MOD → ℕ { 2 ^ 64 }
 
 fn U64::MAX → ℕ { Nat::ones(64) }
 
-fn I64::HALF → ℕ { bv_limit(63) }
+fn I64::HALF → ℕ { 2 ^ 63 }
 
 fn I64::MIN → Int { -OfNat(I64::HALF) }
 
@@ -207,13 +207,13 @@ theorem U64::MAX_succ(): U64::MAX + 1 = U64::MOD { word_max_power(64) }
 
 theorem I64::HALF_pow(): I64::HALF = 2 ^ 63 { Refl() }
 
-theorem I64::HALF_twice(): bv_limit(63) + bv_limit(63) = bv_limit(Succ(63)) { word_limit_twice(63) }
+theorem I64::HALF_twice(): 2 ^ 63 + 2 ^ 63 = 2 ^ Succ(63) { word_limit_twice(63) }
 
 theorem I64::MIN_half(): I64::MIN = -OfNat(I64::HALF) { Refl() }
 
 theorem I64::MAX_half(): I64::MAX = OfNat(I64::HALF.pred()) { word_half_pred(63) }
 
-theorem U64::MOD_square(): bv_limit(32) * bv_limit(32) = bv_limit(32 + 32) { word_limit_square(32) }
+theorem U64::MOD_square(): 2 ^ 32 * 2 ^ 32 = 2 ^ (32 + 32) { word_limit_square(32) }
 
 namespace BitVec {
     theorem u64_max_value_to_nat(): max_value(n := 64).to_nat() = U64::MAX { word_max_nat(64) }
@@ -229,9 +229,9 @@ theorem word_half_fits(p, m: ℕ, h: 0 < p, t: m = p + p): p < m { by omega }
 
 theorem word_half_diff(d, p, m: ℕ, e: d + p = m, t: m = p + p): d = p { by omega }
 
-theorem word_upper(z: Int, k: ℕ, h: z < OfNat(bv_limit(k))): z <= OfNat(Nat::ones(k)) {
+theorem word_upper(z: Int, k: ℕ, h: z < OfNat(2 ^ k)): z <= OfNat(Nat::ones(k)) {
     match z {
-        OfNat(x) => word_max_le(x, Nat::ones(k), bv_limit(k), h, word_max_power(k)),
+        OfNat(x) => word_max_le(x, Nat::ones(k), 2 ^ k, h, word_max_power(k)),
         NegSucc(_) => Triv,
     }
 }
@@ -239,13 +239,13 @@ theorem word_upper(z: Int, k: ℕ, h: z < OfNat(bv_limit(k))): z <= OfNat(Nat::o
 namespace BitVec {
     theorem to_int_fits(k: ℕ, x: BitVec(Succ(k))): fits_signed(x.to_int(), k) {
         let a := x.to_nat();
-        let p := bv_limit(k);
-        let m := bv_limit(Succ(k));
+        let p := 2 ^ k;
+        let m := 2 ^ Succ(k);
         match nat_le_dec(p, a) {
             Inl(h) => {
                 let d := bv_magnitude(a, m);
                 have e: OfNat(d) <= OfNat(p) :=
-                    word_negative_size(d, a, p, m, h, word_diff_eq(a, m, to_nat_lt_pow(x)), bv_limit_step(k));
+                    word_negative_size(d, a, p, m, h, word_diff_eq(a, m, to_nat_lt_pow(x)), pow_two_succ_add(k));
                 let q :=
                     to_int_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)).trans(bv_sub_negative(a, m, to_nat_lt_pow(x)));
                 have low: -OfNat(p) <= -OfNat(d) := by linarith;
@@ -263,73 +263,73 @@ namespace BitVec {
         }
     }
 
-    theorem to_int_ge(k: ℕ, x: BitVec(Succ(k))): -OfNat(bv_limit(k)) <= x.to_int() {
+    theorem to_int_ge(k: ℕ, x: BitVec(Succ(k))): -OfNat(2 ^ k) <= x.to_int() {
         to_int_fits(k, x).left
     }
 
-    theorem to_int_lt(k: ℕ, x: BitVec(Succ(k))): x.to_int() < OfNat(bv_limit(k)) { to_int_fits(k, x).right }
+    theorem to_int_lt(k: ℕ, x: BitVec(Succ(k))): x.to_int() < OfNat(2 ^ k) { to_int_fits(k, x).right }
 }
 
 namespace SInt {
-    theorem to_int_ge(k: ℕ, x: SInt(Succ(k))): -OfNat(bv_limit(k)) <= x.to_int() {
+    theorem to_int_ge(k: ℕ, x: SInt(Succ(k))): -OfNat(2 ^ k) <= x.to_int() {
         BitVec::to_int_ge(k, x.bits)
     }
 
-    theorem to_int_lt(k: ℕ, x: SInt(Succ(k))): x.to_int() < OfNat(bv_limit(k)) { BitVec::to_int_lt(k, x.bits) }
+    theorem to_int_lt(k: ℕ, x: SInt(Succ(k))): x.to_int() < OfNat(2 ^ k) { BitVec::to_int_lt(k, x.bits) }
 
     fn WithinBounds(k: ℕ, x: SInt(Succ(k))) → Sort {
-        -OfNat(bv_limit(k)) <= x.to_int() ∧ x.to_int() <= OfNat(Nat::ones(k))
+        -OfNat(2 ^ k) <= x.to_int() ∧ x.to_int() <= OfNat(Nat::ones(k))
     }
 
     theorem to_int_bounds(k: ℕ, x: SInt(Succ(k))): WithinBounds(k, x) {
         ⟨to_int_ge(k, x), word_upper(x.to_int(), k, to_int_lt(k, x))⟩
     }
 
-    theorem min_value_to_int(k: ℕ): min_value(n := Succ(k)).to_int() = -OfNat(bv_limit(k)) {
-        let p := bv_limit(k);
-        let m := bv_limit(Succ(k));
+    theorem min_value_to_int(k: ℕ): min_value(n := Succ(k)).to_int() = -OfNat(2 ^ k) {
+        let p := 2 ^ k;
+        let m := 2 ^ Succ(k);
         let x := BitVec::of_nat(p, n := Succ(k));
-        let h := word_half_fits(p, m, pow_two_pos(k), bv_limit_step(k));
+        let h := word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k));
         let e := BitVec::to_nat_of_nat(Succ(k), p, h);
         let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.to_nat(), Refl(), (e).symm, le_refl(p)));
         let d := bv_magnitude(p, m);
-        let r := word_half_diff(d, p, m, word_diff_eq(p, m, h), bv_limit_step(k));
+        let r := word_half_diff(d, p, m, word_diff_eq(p, m, h), pow_two_succ_add(k));
         BitVec::to_int_eq_of_sign_true(Succ(k), x, s).trans(map_eq(λ (v: ℕ) => Int::sub_nat_nat(v, m), x.to_nat(), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(Int::neg_of_nat, d, p, r))))
     }
 
     theorem max_value_to_int(k: ℕ): max_value(n := Succ(k)).to_int() = OfNat(Nat::ones(k)) {
         let a := Nat::ones(k);
-        let p := bv_limit(k);
-        let m := bv_limit(Succ(k));
+        let p := 2 ^ k;
+        let m := 2 ^ Succ(k);
         let x := BitVec::of_nat(a, n := Succ(k));
         let h := le_cast(Succ(a), Succ(a), Succ(a), p, Refl(), ones_succ_pow(k), le_refl(Succ(a)));
         let e :=
-            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(a, p, m, h, word_half_fits(p, m, pow_two_pos(k), bv_limit_step(k))));
+            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(a, p, m, h, word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k))));
         let s := BitVec::sign_bit_small(k, x, eq_subst_l(λ (v: ℕ) => v < p, e, h));
         BitVec::to_int_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(x.to_nat(), a, e))
     }
 }
 
 namespace SInt {
-    theorem i8_min_value_to_int(): min_value(n := Succ(7)).to_int() = -OfNat(bv_limit(7)) {
+    theorem i8_min_value_to_int(): min_value(n := Succ(7)).to_int() = -OfNat(2 ^ 7) {
         min_value_to_int(7)
     }
 
     theorem i8_max_value_to_int(): max_value(n := Succ(7)).to_int() = OfNat(Nat::ones(7)) { max_value_to_int(7) }
 
-    theorem i16_min_value_to_int(): min_value(n := Succ(15)).to_int() = -OfNat(bv_limit(15)) {
+    theorem i16_min_value_to_int(): min_value(n := Succ(15)).to_int() = -OfNat(2 ^ 15) {
         min_value_to_int(15)
     }
 
     theorem i16_max_value_to_int(): max_value(n := Succ(15)).to_int() = OfNat(Nat::ones(15)) { max_value_to_int(15) }
 
-    theorem i32_min_value_to_int(): min_value(n := Succ(31)).to_int() = -OfNat(bv_limit(31)) {
+    theorem i32_min_value_to_int(): min_value(n := Succ(31)).to_int() = -OfNat(2 ^ 31) {
         min_value_to_int(31)
     }
 
     theorem i32_max_value_to_int(): max_value(n := Succ(31)).to_int() = OfNat(Nat::ones(31)) { max_value_to_int(31) }
 
-    theorem i64_min_value_to_int(): min_value(n := Succ(63)).to_int() = -OfNat(bv_limit(63)) {
+    theorem i64_min_value_to_int(): min_value(n := Succ(63)).to_int() = -OfNat(2 ^ 63) {
         min_value_to_int(63)
     }
 

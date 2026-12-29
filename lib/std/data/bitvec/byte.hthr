@@ -31,7 +31,7 @@ namespace BitVec {
 
     fn is_ascii(b: BitVec(8)) → Bool { b.unsigned_lt_bit(of_nat(128)) }
 
-    theorem byte_value(x: ℕ, h: x < bv_limit(8)): of_nat(x, n := 8).to_nat() = x { to_nat_of_nat(8, x, h) }
+    theorem byte_value(x: ℕ, h: x < 2 ^ 8): of_nat(x, n := 8).to_nat() = x { to_nat_of_nat(8, x, h) }
 
     theorem byte_range_value(
         b, lo, hi: BitVec(8), x, l, u: ℕ,
@@ -42,7 +42,7 @@ namespace BitVec {
         Bool::and_cong(map_eq(Bool::not, b.unsigned_lt_bit(lo), Nat::le_bool(Succ(x), l), cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), p), q)), map_eq(Bool::not, hi.unsigned_lt_bit(b), Nat::le_bool(Succ(u), x), cong_args(Nat::le_bool, cong_fn(λ (v: ℕ) => Succ(v), r), p)))
     }
 
-    theorem byte_range_of_nat(x, l, u: ℕ, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)):
+    theorem byte_range_of_nat(x, l, u: ℕ, p: x < 2 ^ 8, q: l < 2 ^ 8, r: u < 2 ^ 8):
         in_range(of_nat(x), of_nat(l), of_nat(u)) = (! Nat::le_bool(Succ(x), l) && ! Nat::le_bool(Succ(u), x))
     {
         byte_range_value(of_nat(x), of_nat(l), of_nat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r))

@@ -178,7 +178,7 @@ fn clamp<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), x, lo, hi: C) �
     clamp_cases(f, x, lo, hi, Int::le_dec(f(x), f(lo)), Int::le_dec(f(hi), f(x)))
 }
 
-fn Between<C>(f: C → Int, lo, x, hi: C) → Sort { NumAnd::<f(lo) <= f(x), f(x) <= f(hi)>() }
+fn Between<C>(f: C → Int, lo, x, hi: C) → Sort { f(lo) <= f(x) ∧ f(x) <= f(hi) }
 
 theorem clamp_cases_bound<C>(
     f: C → Int, x, lo, hi: C,

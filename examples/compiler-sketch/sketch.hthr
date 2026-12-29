@@ -340,7 +340,7 @@ theorem room(i, n, m: ℕ, h: i < n, g: n < m): i + 1 < m { by omega }
 theorem one_more(i, n: Word, h: below_bit(64, i, n)): i.add(BitVec::one).to_nat() = i.to_nat() + 1 {
     let lt := below_means(i, n, h);
     let top := BitVec::to_nat_lt_pow(n);
-    chain(BitVec::to_nat_add_mod(i, BitVec::one), mod_of_lt(i.to_nat() + 1, bv_limit(64), room(i.to_nat(), n.to_nat(), bv_limit(64), lt, top)))
+    chain(BitVec::to_nat_add_mod(i, BitVec::one), mod_of_lt(i.to_nat() + 1, 2 ^ 64, room(i.to_nat(), n.to_nat(), 2 ^ 64, lt, top)))
 }
 
 theorem gap(i, j, n, a, b: ℕ, next: j = i + 1, h: i < n, p: j + a = n, q: i + b = n): a < b { by omega }

@@ -7,12 +7,12 @@ namespace Native::Owning {
 
     // Division takes the first digit off again.
     theorem one_digit(n, k: ℕ, x: BitVec(n)):
-        (x.to_nat() + k * bv_limit(n)) / bv_limit(n) = k ∧ (x.to_nat() + k * bv_limit(n)) % bv_limit(n) = x.to_nat()
+        (x.to_nat() + k * 2 ^ n) / 2 ^ n = k ∧ (x.to_nat() + k * 2 ^ n) % 2 ^ n = x.to_nat()
     {
-        div_mod_unique(_, bv_limit(n), k, x.to_nat(), add_comm(_, _), BitVec::to_nat_lt_pow(x))
+        div_mod_unique(_, 2 ^ n, k, x.to_nat(), add_comm(_, _), BitVec::to_nat_lt_pow(x))
     }
 
-    theorem low_digit(n, k: ℕ, x: BitVec(n)): BitVec::of_nat(x.to_nat() + k * bv_limit(n), n := n) = x {
+    theorem low_digit(n, k: ℕ, x: BitVec(n)): BitVec::of_nat(x.to_nat() + k * 2 ^ n, n := n) = x {
         BitVec::to_nat_inj(BitVec::to_nat_of_nat_mod(n, _).trans(one_digit(n, k, x).right))
     }
 

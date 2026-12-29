@@ -85,7 +85,7 @@ theorem joined_known(o, a, x, y: ℕ, e: o + a = x + y, l: a <= x, r: a <= y): x
 theorem part_le(a, b, x: ℕ, e: a + b = x): a <= x { by omega }
 
 // Not in `BitVec`, where `pow` and `mul` are the ones on words.
-namespace Word {
+namespace BitVec {
     theorem below(n: ℕ, x: BitVec(n)): x.to_nat() < 2 ^ n { BitVec::to_nat_lt_pow(x) }
 
     // What a literal holds, without computing with powers of two: the value
@@ -176,32 +176,32 @@ namespace Word {
     theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(h) }
 }
 
-register omega Word::below;
+register omega BitVec::below;
 
-register omega Word::literal_known;
+register omega BitVec::literal_known;
 
-register omega Word::add_known;
+register omega BitVec::add_known;
 
-register omega Word::sub_known;
+register omega BitVec::sub_known;
 
-register omega Word::mul_known;
+register omega BitVec::mul_known;
 
-register omega Word::udiv_known;
+register omega BitVec::udiv_known;
 
-register omega Word::urem_known;
+register omega BitVec::urem_known;
 
-register omega Word::shift_left_known;
+register omega BitVec::shift_left_known;
 
-register omega Word::shift_right_known;
+register omega BitVec::shift_right_known;
 
-register omega Word::band_known;
+register omega BitVec::band_known;
 
-register omega Word::bor_known;
+register omega BitVec::bor_known;
 
-register omega Word::resize_known;
+register omega BitVec::resize_known;
 
-register omega Word::equal_known;
+register omega BitVec::equal_known;
 
-register omega Word::differ_known;
+register omega BitVec::differ_known;
 
-register omega Word::equal_if;
+register omega BitVec::equal_if;

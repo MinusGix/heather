@@ -20,7 +20,7 @@ fn find(k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.to_nat() +
 theorem find_is_there(
     k: ℕ, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.to_nat() + 1 < k,
 ): find(k, table, mask, key, fits) <= mask {
-    Word::band_known(64, _, mask).right
+    BitVec::band_known(64, _, mask).right
 }
 
 fn count_words(

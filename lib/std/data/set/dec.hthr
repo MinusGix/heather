@@ -1,4 +1,4 @@
-import std::algebra::order;
+import std::order::core;
 import std::data::list::list;
 import std::data::list::mem;
 

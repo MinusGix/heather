@@ -170,7 +170,7 @@ namespace Native::Optimize {
     fn resized(m: ℕ, a: Range) → Range { one_of(Nat::le_bool(a.hi, (2 ^ m) - 1), a, Range::all(m)) }
 
     theorem same_number(n, m: ℕ, x: BitVec(n), h: x.to_nat() <= (2 ^ m) - 1): x.resize(m).to_nat() = x.to_nat() {
-        let known := Word::resize_known(n, x, m);
+        let known := BitVec::resize_known(n, x, m);
         by omega
     }
 
@@ -182,7 +182,7 @@ namespace Native::Optimize {
     }
 
     theorem bit_word(n: ℕ, b: Bool): word_of(b, n := n).to_nat() <= 1 {
-        let known := Word::literal_known(n, Nat::of_bit(b));
+        let known := BitVec::literal_known(n, Nat::of_bit(b));
         let small: Nat::of_bit(b) <= 1 := match b {
             true => le_refl(1),
             false => nonneg(1),
