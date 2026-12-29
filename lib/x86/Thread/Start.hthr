@@ -43,6 +43,18 @@ struct Executable {
 
 fn Executable::rights(program: Executable, stack: Stack) → Rights { program.image.rights(stack, program.features) }
 
+// The same executable loaded at ASLR load bias `bias` (static PIE).
+fn Executable::at(self: Executable, bias: ℕ) → Executable {
+    Executable::mk(self.image.shifted(bias), self.features, self.room)
+}
+
+theorem Executable::at_zero(self: Executable): self.at(0) = self {
+    match self {
+        Executable::mk(image, features, room) =>
+            map_eq(λ (img: Image) => Executable::mk(img, features, room), _, _, image.shifted_zero),
+    }
+}
+
 // How it is started: its argument vector (`argv`, possibly empty) and its environment.
 struct Command {
     argv: List<List<Byte>>,

@@ -27,8 +27,8 @@ import std::data::list::words;
 import std::word;
 import native::elf::parse;
 import native::object::format::{ Elf::Object, Elf::read };
-import native::executable::format::{ Elf::Program, Elf::read_program };
-import native::elf::bridge::{ Elf::read_implies_raw, Elf::read_program_implies_raw };
+import native::executable::format::{ Elf::PieProgram, Elf::Program, Elf::read_pie_program, Elf::read_program };
+import native::elf::bridge::{ Elf::read_implies_raw, Elf::read_pie_program_implies_raw, Elf::read_program_implies_raw };
 
 namespace Elf::Raw {
     // ## Section 1: Generic BitVec arithmetic and bitmask lemmas
@@ -3021,6 +3021,16 @@ namespace Elf::Raw {
         small: file.len() < 2 ^ 64,
     ): validate_elf64_u64(file) = ERR_OK {
         let ⟨raw, h_raw, _, _, _, _⟩ := Elf::read_program_implies_raw(file, prog, h);
+        validate_elf64_u64_complete(file, small, { rw(h_raw); Triv })
+    }
+
+    // Every static PIE ELF64 executable accepted by `Elf::read_pie_program` passes the native `u64` validator.
+    theorem read_pie_program_validates_u64(
+        file: List<u8>, prog: Elf::PieProgram,
+        h: Elf::read_pie_program(file) = Some(prog),
+        small: file.len() < 2 ^ 64,
+    ): validate_elf64_u64(file) = ERR_OK {
+        let ⟨raw, h_raw, _, _, _, _⟩ := Elf::read_pie_program_implies_raw(file, prog, h);
         validate_elf64_u64_complete(file, small, { rw(h_raw); Triv })
     }
 }

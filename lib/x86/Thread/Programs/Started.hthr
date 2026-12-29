@@ -132,4 +132,61 @@ namespace Started {
             settings = ((bv(top + 32, 64), (word_at_empty(16, top + 32, Refl(), Refl()), text_at_empty(32, _, Refl(), Refl(), Refl()))), word_at_empty(24, 0, Refl(), Refl())),
         )
     }
+
+    // Static PIE loaded at a realistic >46-bit Linux x86-64 ASLR bias (`0x5555_5555_4000`).
+    fn pie_bias → ℕ { 0x5555_5555_4000 }
+
+    fn pie_program → Executable {
+        Executable::mk(Image::mk(0x1000, [Part::mk(0x1000, Use::run, Hello::code.bytes() ++ Hello::text)]), Hello::program.features, Hello::program.room)
+    }
+
+    fn mem_pie(la: Linear) → Byte {
+        match pie_program.at(pie_bias).image.at(la) {
+            Some((_, b)) => b,
+            None => above.getD(la.to_nat() - stack.top(), bv(0, 8)),
+        }
+    }
+
+    fn view_pie(v: View) → View {
+        v with { rip = bv(0x1000 + pie_bias, 64), gpr = v.gpr with { rsp = bv(stack.top(), 64) }, mem = mem_pie }
+    }
+
+    theorem from_file_pie(
+        la: Linear, use: Use, b: Byte,
+        here: pie_program.at(pie_bias).image.at(la) = Some((use, b)),
+    ): mem_pie(la) = b {
+        rw(mem_pie, here);
+        Refl()
+    }
+
+    theorem word_at_pie(
+        i, x: ℕ,
+        fits: ble(i + 8, 96),
+        is: Bytewise::word(mem_pie, 64, 8, bv(stack.top() + i, 64)) = bv(x, 64),
+    ): Linux::Word(own, mem_pie, bv(stack.top() + i, 64), bv(x, 64)) {
+        Linux::Word(may = reads(i, 8, fits), is = is)
+    }
+
+    theorem text_at_pie(
+        i: ℕ, t: List<Byte>,
+        fits: ble(i + (t ++ [bv(0, 8)]).length(), 96),
+        is: Linux::bytes(mem_pie, bv(stack.top() + i, 64), (t ++ [bv(0, 8)]).length()) = t ++ [bv(0, 8)],
+        whole: t.any(λ b => beq(b, bv(0, 8))) = false,
+    ): Linux::Marked(own, mem_pie, bv(stack.top() + i, 64), t) {
+        Linux::Marked(there = Linux::Text::read(own, mem_pie, _, _, _, reads(i, _, fits), is), whole = whole)
+    }
+
+    theorem pie_loaded_ordered: pie_program.at(pie_bias).image.ordered() = true {
+        pie_program.image.shifted_ordered_of(0x2000, pie_bias, Refl(), Refl(), le_of_leb(_, _, Refl()))
+    }
+
+    theorem begins_pie(v: View): Linux::Begins(pie_program.at(pie_bias), command, stack, view_pie(v)) {
+        let top := stack.top();
+        Linux::Begins(
+            entry = Refl(), parts = from_file_pie, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
+            count = word_at_pie(0, 3, Refl(), Refl()),
+            words = ((bv(top + 64, 64), (word_at_pie(8, top + 64, Refl(), Refl()), text_at_pie(64, _, Refl(), Refl(), Refl()))), ((bv(top + 72, 64), (word_at_pie(16, top + 72, Refl(), Refl()), text_at_pie(72, _, Refl(), Refl(), Refl()))), ((bv(top + 74, 64), (word_at_pie(24, top + 74, Refl(), Refl()), text_at_pie(74, _, Refl(), Refl(), Refl()))), word_at_pie(32, 0, Refl(), Refl())))),
+            settings = ((bv(top + 77, 64), (word_at_pie(40, top + 77, Refl(), Refl()), text_at_pie(77, _, Refl(), Refl(), Refl()))), word_at_pie(48, 0, Refl(), Refl())),
+        )
+    }
 }

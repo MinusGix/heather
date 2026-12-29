@@ -46,6 +46,8 @@ namespace Elf {
 
     fn RELA_SIZE → ℕ { 24 }
 
+    fn DYN_SIZE → ℕ { 16 }
+
     // ## Section types (`sh_type`) and flags (`sh_flags`)
 
     fn SHT_PROGBITS → ℕ { 1 }
@@ -92,9 +94,15 @@ namespace Elf {
 
     fn R_X86_64_PLT32 → ℕ { 4 }
 
+    fn R_X86_64_RELATIVE → ℕ { 8 }
+
     // ## Program header types (`p_type`), flags (`p_flags`), and loader bounds
 
     fn PT_LOAD → ℕ { 1 }
+
+    fn PT_DYNAMIC → ℕ { 2 }
+
+    fn PT_PHDR → ℕ { 6 }
 
     fn PT_GNU_STACK → ℕ { 0x6474e551 }
 
@@ -109,6 +117,22 @@ namespace Elf {
     fn MIN_VADDR → ℕ { 65536 }
 
     fn MAX_PHDRS → ℕ { 1000 }
+
+    // ## Dynamic table tags (`d_tag`) and `DT_FLAGS_1` bits
+
+    fn DT_NULL → ℕ { 0 }
+
+    fn DT_RELA → ℕ { 7 }
+
+    fn DT_RELASZ → ℕ { 8 }
+
+    fn DT_RELAENT → ℕ { 9 }
+
+    fn DT_FLAGS_1 → ℕ { 0x6ffffffb }
+
+    fn DT_RELACOUNT → ℕ { 0x6ffffff9 }
+
+    fn DF_1_PIE → ℕ { 0x08000000 }
 
     // ## Row schemas (widths in bytes, little-endian)
 
@@ -129,4 +153,7 @@ namespace Elf {
 
     // type, flags, offset, vaddr, paddr, filesz, memsz, align. Total = 56 bytes.
     fn segment_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 8, 8] }
+
+    // tag, val. Total = 16 bytes.
+    fn dyn_widths → List<ℕ> { [8, 8] }
 }

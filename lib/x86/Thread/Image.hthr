@@ -43,6 +43,12 @@ struct Image {
     parts: List<Part>,
 }
 
+// A part relocated uniformly by an ASLR load bias.
+fn Part::shifted(self: Part, bias: ℕ) → Part { Part::mk(self.start + bias, self.use, self.bytes) }
+
+// An image relocated uniformly by an ASLR load bias (static PIE).
+fn Image::shifted(self: Image, bias: ℕ) → Image { Image::mk(self.entry + bias, self.parts.map(λ p => p.shifted(bias))) }
+
 // The stack that Linux gives it. It starts at `low`, and RSP points `below` bytes further at first. What is above
 // that comes from Linux: the arguments and the environment.
 struct Stack {
@@ -488,4 +494,126 @@ theorem Code::placed_in(
             (both.fst, ih(la + bv(l.size(), 64), both.snd))
         },
     }
+}
+
+// # Shifted images (static PIE relocation bias)
+
+theorem Part::shifted_zero(p: Part): p.shifted(0) = p {
+    match p {
+        Part::mk(start, use, bytes) => map_eq(λ (n: ℕ) => Part::mk(n, use, bytes), _, _, by omega),
+    }
+}
+
+theorem Parts::shifted_zero(parts: List<Part>): parts.map(λ p => p.shifted(0)) = parts {
+    match parts {
+        [] => Refl(),
+        [p, .._] with (ih) => cong_args(Cons<Part>, Part::shifted_zero(p), ih),
+    }
+}
+
+theorem Image::shifted_zero(image: Image): image.shifted(0) = image {
+    match image {
+        Image::mk(entry, parts) => cong_args(Image::mk, by omega, Parts::shifted_zero(parts)),
+    }
+}
+
+theorem Part::shifted_at(p: Part, bias, a: ℕ): p.shifted(bias).at(a + bias) = p.at(a) {
+    rw(Part::shifted, Part::at);
+    if h: ble(p.start, a) {
+        have le_orig: p.start <= a := le_of_leb(_, _, h);
+        have h_sh: ble(p.start + bias, a + bias) = true := leb_true(_, _, by omega);
+        have sub_eq: (a + bias) - (p.start + bias) = a - p.start := by omega;
+        rw(h_sh, sub_eq);
+        Refl()
+    } else {
+        have gt_orig: a < p.start := match lt_or_ge(a, p.start) {
+            Inl(lt) => lt,
+            Inr(ge) => false_elim(impossible_tf(Eq::trans(leb_true(_, _, ge), h))),
+        };
+        have h_sh: ble(p.start + bias, a + bias) = false := leb_false(_, _, by omega);
+        rw(h_sh);
+        Refl()
+    }
+}
+
+theorem Parts::shifted_at(parts: List<Part>, bias, a: ℕ):
+    Parts::at(parts.map(λ p => p.shifted(bias)), a + bias) = Parts::at(parts, a)
+{
+    match parts {
+        [] => Refl(),
+        [p, .._] with (ih) => {
+            rw(List::map, Parts::at, Part::shifted_at(p, bias, a));
+            match p.at(a) {
+                Some(_) => Refl(),
+                None => ih,
+            }
+        },
+    }
+}
+
+theorem Parts::ordered_mono(
+    parts: List<Part>, a, b: ℕ,
+    le: a <= b,
+    h: Parts::ordered(parts, b),
+): Parts::ordered(parts, a) {
+    match parts generalizing (a, b, le, h) {
+        [] => {
+            have hb: b <= 0x8000_0000_0000 := le_of_leb(_, _, h);
+            leb_true(_, _, by omega)
+        },
+        [p, .._] => {
+            let ⟨starts, more⟩ := Bool::and_true_split(h);
+            have hb: b <= p.start := le_of_leb(_, _, starts);
+            both_true(leb_true(_, _, by omega), more)
+        },
+    }
+}
+
+theorem Parts::shifted_ordered_of(
+    parts: List<Part>, from, limit, bias: ℕ, ordered: Parts::ordered(parts, from),
+    low: from <= limit,
+    ends: parts.all(λ p => ble(p.start + p.bytes.length(), limit)),
+    fits: limit + bias <= 0x8000_0000_0000,
+): Parts::ordered(parts.map(λ p => p.shifted(bias)), from + bias) {
+    match parts generalizing (from, ordered, low, ends) {
+        [] => leb_true(_, _, by omega),
+        [p, ..rest] with (ih) => {
+            let ⟨starts, more_ord⟩ := Bool::and_true_split(ordered);
+            let ⟨p_end, more_ends⟩ := Bool::and_true_split(ends);
+            have h_starts: from <= p.start := le_of_leb(_, _, starts);
+            have h_end: p.start + p.bytes.length() <= limit := le_of_leb(_, _, p_end);
+            have next_ord := ih(p.start + p.bytes.length(), more_ord, h_end, more_ends);
+            have sum_eq: (p.start + p.bytes.length()) + bias = (p.start + bias) + p.bytes.length() := by omega;
+            both_true(leb_true(_, _, by omega), eq_subst_l(λ (k: ℕ) => Parts::ordered(rest.map(λ q => q.shifted(bias)), k), sum_eq, next_ord))
+        },
+    }
+}
+
+theorem Image::shifted_ordered_of(
+    image: Image, limit, bias: ℕ, ordered: image.ordered(),
+    ends: image.ends_by(limit),
+    fits: limit + bias <= 0x8000_0000_0000,
+): image.shifted(bias).ordered() {
+    Parts::ordered_mono(image.parts.map(λ p => p.shifted(bias)), 0, 0 + bias, by omega, Parts::shifted_ordered_of(image.parts, 0, limit, bias, ordered, by omega, ends, fits))
+}
+
+theorem Parts::shifted_ends_by(
+    parts: List<Part>, limit, bias: ℕ,
+    ends: parts.all(λ p => ble(p.start + p.bytes.length(), limit)),
+): parts.map(λ p => p.shifted(bias)).all(λ p => ble(p.start + p.bytes.length(), limit + bias)) {
+    match parts generalizing (ends) {
+        [] => Refl(),
+        [p, .._] with (ih) => {
+            let ⟨p_end, more⟩ := Bool::and_true_split(ends);
+            have h_end: p.start + p.bytes.length() <= limit := le_of_leb(_, _, p_end);
+            both_true(leb_true(_, _, by omega), ih(more))
+        },
+    }
+}
+
+theorem Image::shifted_ends_by(
+    image: Image, limit, bias: ℕ,
+    ends: image.ends_by(limit),
+): image.shifted(bias).ends_by(limit + bias) {
+    Parts::shifted_ends_by(image.parts, limit, bias, ends)
 }
