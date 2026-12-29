@@ -20,3 +20,7 @@ Commit `e57bca79d` added the case for error number 32 and its `Refl()` proof in 
 ## Done when
 
 The test passes at the same limit. Prefer making the proof finish. If it has to rely on the fast kernel, explain the cost when updating the list as described in [the replay guide](../crates/k1-cli/tests/unfinished/README.md).
+
+## Log
+
+- 2026-12-29: On clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222` the same isolated test found `Error::says_broken_pipe` as the only new name among 1,048 unfinished declarations out of 16,467.

@@ -20,3 +20,7 @@ See also [[three-native-statements-read-back-as-bits]]. This test concerns how t
 ## Done when
 
 Both statements round-trip and the test accepts the native library without expanding its exception list.
+
+## Log
+
+- 2026-12-29: The same two statements failed on clean master `48f9dc492bef7ac1e45c6b8c46fb15901ebe7222` after the changes to bit vectors. The first isolated run stopped with SIGKILL before reporting a result. Repeating the command with the populated cache and the same limits gave 8,743 of 8,745.

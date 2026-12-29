@@ -22,5 +22,11 @@
     "date": "2026-12-29T08:16:14Z",
     "failed": 2,
     "summary": "Two more tests failed on a clean checkout with scripts/test --isolate. In heather-k1-cli library the_rest_of_std_in_the_small_kernel, Error::says_broken_pipe exceeds 5 million steps. In heather-k1-modules read_back native_reads_back, err8_ne_ok and err10_ne_ok read back as u64."
+  },
+  {
+    "commit": "48f9dc492bef7ac1e45c6b8c46fb15901ebe7222",
+    "date": "2026-12-29T09:13:26Z",
+    "failed": 2,
+    "summary": "Rechecked five tests with scripts/test --isolate on a clean checkout. The products, symbols and sets tests passed. The same failures remain in library the_rest_of_std_in_the_small_kernel (says_broken_pipe) and read_back native_reads_back (err8_ne_ok and err10_ne_ok)."
   }
 ]
