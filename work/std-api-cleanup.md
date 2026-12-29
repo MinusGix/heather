@@ -1,6 +1,6 @@
 ---
 title: Clean up std public APIs outside the numeric tower
-reviewed: 2026-12-28
+reviewed: 2026-12-29
 ---
 ## Done when
 A user importing any of the 17 `lib/std` areas outside the numeric tower gets namespaced `Type::*` operations, standard `Setoid`/`Order`/`Compare`/`CommRing`/`DecSet` instances, implicit proof parameters without `_` spam, and no detached instance modules or umbrella collisions.
@@ -25,28 +25,35 @@ A user importing any of the 17 `lib/std` areas outside the numeric tower gets na
   - **#5d `std/text`** (`52ac17c`): namespaced `Line::*`, `NumberIn::*`, `LineSearch::*`, `ByteTable::*`, `Marked::State`, and `Pattern::Open` (`scripts/prefixes --least 3 lib/std/text`: 0 hits).
   - **#10c `std/memory`** (`140c8bf`): aligned `HashMap::new()` with `Vec::new()` and retired pre-`if x: _` shims (`Bool::if_*`, `Condition::{on,off}`) in `memory/lists.hthr` (retiring `std::memory::heap::bits::one_round` from `unfinished/std.txt`).
   - **#7e `Short<Rat>` & #1d `Nat::iterate`** (`f13963f`, `4bf12fe`): moved `Short<Rat>` (+ minimal `std/num/gcd.hthr`) into `lib/std/num/rat/short.hthr` (0 unfinished in `mathematics_in_the_small_kernel`) and `Nat::iterate` into `lib/std/num/iterate.hthr`.
-- Wave 4 on `std-api-wave4`:
+- Wave 4 landed on `master` at `48f9dc4`:
   - **Pre-existing `16c4f2d` CI fixes** (`1504e3c`): cleared `lazy.rs:1316` clippy warning, fixed `Arena::binder` labeling for shared unlabeled nodes (`sets::what_the_signs_refuse`), curried `h` in `Option::bind_guard_some` (`k1_in_k1::core_in_order`), and updated `symbols.hthr`/`products.hthr` after `nat-modernize`.
   - **#4c `bv_limit` & `Word` → `BitVec`** (`a4bb3eb`): retired `bv_limit`/`bv_limit_step` → `2 ^ n`/`pow_two_succ_add` (417 calls) and folded `namespace Word` (`bitvec/facts.hthr` & `number/words.hthr`) into `namespace BitVec` (+ 2 Rust lookups in `condition.rs` & `tactics/facts.rs`).
   - **#1e `std::order::core`** (`bee07f6`): moved `Preorder`, `PartialOrder`, `Monotone`, `Order`, `Max`, and `Min` from `std::algebra::order` into `lib/std/order/core.hthr` (severing `order → ring`, adding explicit `import std::algebra::ring;` in `finite/multiset.hthr`), kept `std/algebra/order.hthr` as a compatibility re-export, and pointed `tactics/{ordered,calc}.rs` at `std::order::core`.
   - **Wave 4 `nat`/`text` polish** (`57ec5db`): renamed `std/text/lines.hthr::Nat::apart` → `Line::gap` (avoiding collision with `std::num::span::Nat::apart`), retired `Num{Iff,And,Or}`, dropped `()` on `nat.hthr`'s last 4 `calc` instances, and narrowed `front_door::no_unit_arg_types_or_instances` to `lib/std/num/creal.hthr` only.
+- Wave 5 on `std-api-wave5` (18 commits above `48f9dc4`):
+  - **#1 Implicits, `map_eq` retirement & Rule U lint** (`02dd332`, `0f7e7ad`, `7d871b0`, `8a8fb01`, `fbc6512`): retired `map_eq` → `cong_fn`, made top 12 `std/num/nat.hthr` lemmas and `Bool::{not_true_split,not_false_split,eq_false_of_not_true,eq_true_of_not_false}` implicit (retiring 4 std duplicates), dropped stale `creal` allowlists in [front_door.rs](../crates/k1-cli/tests/front_door.rs), and added tuned Rule U (`no_new_inferable_explicit_params` ratchet).
+  - **#2 Remaining C-prefix islands** (`89d85d6`, `4fa9da2`, `b72d642`, `62ce7a0`): namespaced `DataFin::*`, `Perm::*/Picks::*`, `Squash::*`, `Decide::*` (retiring `decide`/`decide_bit` shims across 32 files), and `bitvec/*` signed ops under `BitVec::*` (privatizing internal helpers).
+  - **#3 Universe-polymorphism ergonomics** (`55165d5`): settled theorem statement universes before checking proofs, added `<A: Type + Class>` syntax, inferred inductive/coinductive sorts, added `.[u]`/`Sort(u)` support in `lib/k1`, and added 7 regression tests in `crates/elab-v2-arena/tests/universe_poly.rs`.
+  - **#4 Ephemeral `test theorem` & pilot** (`2c57c9d`, `2f0b92d`, `352590c`): added check-only `test theorem` declaration modifier across parser/elaborator/modules/cache/CLI/LSP/refactor and piloted on 72 inline examples across 23 modules (privatizing 29 example helper `fn`s + 1 `struct` and trimming 51 `unfinished/{std,cost}.txt` entries).
+  - **#5 `creal*`, `float/*`, facades, `Show`, & v0.1 dogfooding** (`b0a59b7`, `bef84dc`, `3a72951`, `2f0b92d`, `7355ca4`, `802cc11`): modernized `creal*` and `float/*` (`OrderedRing`/`Max`/`Min`/`Decide`/`Order`/`DecEq`/`Neg`, `Float::*`, zero `()` defs/instances), fixed `native/elf/sound` `u64` read-back parity, added `Show<Int/SInt/Rat>`, cleaned `std/num` and `std/tactic/{base,engines}` facades to pure `export import`s (with separate `*_smoke.hthr` files), exported `std::order::orders` in `std::std`, `std::core::relation::setoid` in `std::core`, and `std::data::bitvec::sint` in `std::word`, resolved all 6 silent glob-drop collisions (0 drops at `std::std`/`std::core`/`std::num`/`std::data`/`std::tactic`/`std::linear`/`std::graph`), added `Max::{of,le_left,le_right,le}` / `Min::{of,le_left,le_right,le}`, and added the v0.1 dogfooding suite (`crates/k1-cli/tests/dogfood.rs`, `examples/first-steps/records_and_sets.hthr`).
 - Detailed elaborator universe-polymorphism analysis (#2) and full per-item checklist live in [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md).
 
 ## Remaining
-- Remaining work waits on parallel `float`/`creal`/kernel-perf sessions or future design:
-  - **`float` / `creal` coordinated**: `Bool::not_{true,false}_split` & `not_true` dedup (`lib/std/float/round/at.hthr:152`), retiring `map_eq` (`num/sub_repr.hthr`), dropping `()` on `creal.hthr`'s 10 `inst fn`s (removing `front_door`'s final allowlist entry), and adding implicits on `num/nat.hthr`.
-  - **Parked (#9)**: perf/opacity workarounds (`parse/reader`, `swiss/ctrl`, `crypto/sha2_stream`) wait until the parallel kernel-perf session lands.
-  - **Undecided**: inline example theorems (kept untouched; no `test`/`example` declaration modifier exists in `syntax-v2` yet).
+- **Parked (#9)**: perf/opacity workarounds (`parse/reader`, `swiss/ctrl`, `crypto/sha2_stream`) wait until the parallel kernel-perf session lands.
+- **Incremental follow-ups**:
+  - Burn down legacy Rule U ratchet entries (`no_new_inferable_explicit_params` in [front_door.rs](../crates/k1-cli/tests/front_door.rs)) as modules are touched.
+  - Decide whether `std::num` should re-export `std::num::creal::approx` (currently `CReal`'s `OrderedField`/`Max`/`Min` come via `std::analysis` rather than `std::num`) and whether bare `nat::max`/`nat::min` should move under `Nat::` so `max`/`min` don't shadow `Max`/`Min`.
 
 ## Migration
 - [x] Wave 1 low-conflict audit wins and `front_door` mechanical lints (`ff14622`)
 - [x] Wave 2 core/order/set/SInt/namespacing/dedup/analysis-topology/implicits (`72f579e`)
 - [x] Wave 3 non-blocked cleanup items (`2962f38`)
-- [x] Wave 4 approved design calls (#4c `bv_limit`/`Word`→`BitVec`, #1e `std::order::core`), `16c4f2d` CI fixes, `Line::gap`, `Num{Iff,And,Or}`, `nat.hthr` `()`
-- [ ] Wave 5 (after `float` / `creal` / kernel-perf sessions land): `Bool::not_*_split`, `map_eq` + `num/nat.hthr` implicits, `creal.hthr` `()` cleanup, and parked #9 perf workarounds
+- [x] Wave 4 approved design calls (#4c `bv_limit`/`Word`→`BitVec`, #1e `std::order::core`), `16c4f2d` CI fixes, `Line::gap`, `Num{Iff,And,Or}`, `nat.hthr` `()` (`48f9dc4`)
+- [x] Wave 5 implicits + Rule U lint, core/bitvec C-prefix cleanup, universe-poly ergonomics, `test theorem` + 72-example pilot, `creal`/`float` cleanup, facades + 6 glob-drops, and v0.1 dogfooding (`std-api-wave5`)
+- [ ] Parked #9 perf/opacity workarounds (after parallel kernel-perf session lands)
 
 ## Resume
-Once the parallel `creal*`, `float/*`, and kernel-perf sessions land on `master`, execute Wave 5 from [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md).
+Once the parallel kernel-perf session lands on `master`, revisit #9 in [std-api-cleanup-plan.md](../docs/library/std-api-cleanup-plan.md) and burn down remaining Rule U legacy entries as modules are touched.
 
 ## Handoff
-Branch `std-api-wave4` lands the 5 `16c4f2d` CI fixes, #4c (`bv_limit` → `2 ^ n` + `Word` → `BitVec`), #1e (`std::order::core`), and Wave 4 `num`/`text` cleanups (`Line::gap`, `Num{Iff,And,Or}`, `nat.hthr` `()`, tightened `front_door` allowlist) with zero edits to `lib/std/num/creal*` or `lib/std/float/*`.
+Branch `std-api-wave5` completes all 5 Wave 5 items on top of `48f9dc4` with full CI verification. Only parked #9 perf/opacity items and incremental Rule U burn-down remain.
