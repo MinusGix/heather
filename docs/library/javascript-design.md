@@ -766,6 +766,15 @@ proves precisely that schedule for all three logical assignments under
 arbitrary effects, given a successful index read and an object base.
 `read_at` and `assign_at` cover a read and simple assignment. The latter
 resolves the key **after** the RHS but still saves the base **before** it.
+
+`MethodScope::base_cases` proves that any property of `null` and of all
+objects holds of the chosen base. The selected method has a home even
+when `this` is still uninitialized. If the index read succeeds and the
+prototype is now `null`, `read_null` and `logical_null` prove that a
+TypeError occurs without converting the key or evaluating a right
+operand. By `assign_null`, simple assignment still evaluates its right
+operand. A throw there takes precedence over the TypeError.
+
 `delete_computed` proves a different schedule for `delete super[index()]`.
 It propagates an abrupt `this` or index read and otherwise throws a
 ReferenceError before conversion. The two failing Test262 deletion cases

@@ -217,3 +217,78 @@ theorem SuperContext::logical_at<S>(
     rw(evaluated) in step;
     step.trans(ops.one_key(op, host, obj, name, strict, Some(receiver), right, t))
 }
+
+// The ! GetPrototypeOf in GetSuperBase is interpreted by a pure
+// parent query on an ordinary home object. Even a derived constructor
+// that has not initialized this yet must have such a home.
+theorem MethodScope::base_cases(
+    scope: MethodScope, parent: ℕ → Option<ℕ>, p: Value → Sort,
+    empty: p(Null),
+    present: ∀ obj: ℕ, p(Object(obj)),
+): p(scope.current().get_super_base(parent)) {
+    have selected: ∥scope.current().has_super_binding()∥ := scope.valid;
+    have exists: scope.current().home.is_some() := by ground(FunctionEnvironment::has_super_binding, Option::is_some);
+    rw(FunctionEnvironment::get_super_base);
+    match scope.current().home {
+        None => by ground(Option::is_some),
+        Some(home) => match parent(home) {
+            None => empty,
+            Some(obj) => present(obj),
+        },
+    }
+}
+
+// The only other case besides an object base. A successful index read
+// can set the home object's prototype to null. GetValue fails without
+// attempting any key conversion. Simple assignment runs its RHS first.
+namespace SuperContext {
+    theorem read_null<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, receiver, value: Value, s, t: S,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        read: index.read().run(s) = (Ok(value), t),
+        base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
+    ):
+        ops.assignments().operand(left(ctx.computed(ops, index, strict, convert))).read().run(s) =
+        ops.error(TypeError).run(t)
+    {
+        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+        rw(make, base) in formed;
+        rw(ops.assignments().read(left(ctx.computed(ops, index, strict, convert)), s));
+        rw(AssignmentOps::fetch, left, Eval::map, Eval::bind, formed);
+        Refl()
+    }
+
+    theorem assign_null<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, s, t: S,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        read: index.read().run(s) = (Ok(value), t),
+        base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
+    ):
+        ops.simple_assign(Single(left(ctx.computed(ops, index, strict, convert)), false), right).run(s) =
+        right.for_target(None).bind(λ _ => ops.error(TypeError)).run(t)
+    {
+        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+        rw(make, base) in formed;
+        rw(PropertyOps::simple_assign, left, Eval::map, Eval::bind, formed);
+        Refl()
+    }
+
+    theorem logical_null<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, index: Operand<S>, strict: Bool,
+        convert: Value → Eval<S, PropertyKey>, right: RightHand<S>, receiver, value: Value, s, t: S,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        read: index.read().run(s) = (Ok(value), t),
+        base: ctx.scope(t).current().get_super_base(ctx.parent(t)) = Null,
+    ):
+        ops.assign(op, host, left(ctx.computed(ops, index, strict, convert)), right).run(s) = ops.error(TypeError).run(t)
+    {
+        have formed := ctx.computed_at(ops, index, strict, convert, receiver, value, s, t, ready, read);
+        rw(make, base) in formed;
+        rw(PropertyOps::assign, ShortCircuit::left_step, left, Eval::map, Eval::bind, formed);
+        match op {
+            _ => Refl(),
+        }
+    }
+}
