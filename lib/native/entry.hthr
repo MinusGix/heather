@@ -4,6 +4,7 @@
 import self::native;
 import self::forms;
 import self::compile;
+import self::elf::parse;
 import self::object::exported;
 import self::object::header;
 import self::c_abi::sound;
@@ -14,6 +15,7 @@ import self::examples::calls;
 import self::examples::crc32;
 import self::examples::decided;
 import self::examples::division;
+import self::examples::elf_parse;
 import self::examples::executable;
 import self::examples::lending;
 import self::examples::loops;

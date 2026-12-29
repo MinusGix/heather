@@ -259,6 +259,7 @@ fn shifts_in_the_small_kernel() {
 fn elf_format_in_the_small_kernel() {
     heather_k1::nesting::deep(|| {
         let modules = [
+            "native/elf/parse",
             "native/object/constants",
             "native/object/format",
             "native/object/write",
@@ -269,8 +270,9 @@ fn elf_format_in_the_small_kernel() {
         ];
         let build = build(&modules, &[]);
         for (area, names) in [
+            ("native::elf::parse", "Elf::Raw::parse_elf_phdr_count Elf::Raw::parse_elf_shdr_count Elf::Raw::parse_elf_phdrs_valid Elf::Raw::parse_elf_shdrs_valid Elf::Raw::parse_write_header"),
             ("native::object::write", "Elf::object_reads"),
-            ("native::executable::format", "Elf::written_reads Elf::program_reads"),
+            ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads"),
             ("native::c_abi::layout", "Native::CAbi::padded_pair_layout Native::CAbi::buffer_result_layout Native::CAbi::tagged_union_layout"),
             ("native::c_abi::sysv", "Native::CAbi::padded_pair_sysv_return Native::CAbi::lower_params_eq_system_v_prefix"),
         ] {
