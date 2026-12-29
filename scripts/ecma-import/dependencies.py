@@ -107,11 +107,16 @@ def signature(head, receiver=""):
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
+        if name in ("ToPrimitive", "OrdinaryToPrimitive") and p["ty"] == "~number~ or ~string~":
+            return "~string~ or ~number~"
         return p["ty"]
 
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
-    return f"{name} ( {args}): {op['retTy']}"
+    result = op["retTy"]
+    if name == "ToPropertyKey":
+        result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
+    return f"{name} ( {args}): {result}"
 
 
 def audit(algorithm, calls, arities):
@@ -132,6 +137,15 @@ def audit(algorithm, calls, arities):
         extra["ToObject"] = ("?", 1)
     if algorithm.name == "GetMethod":
         extra["GetV"] = ("?", 2)
+    if algorithm.name == "OrdinaryToPrimitive":
+        extra.update({"Get": ("?", 2), "Call": ("?", 2)})
+    if algorithm.name == "ToPrimitive":
+        extra.update({"GetMethod": ("?", 2), "Call": ("?", 3), "OrdinaryToPrimitive": ("?", 2)})
+    if algorithm.name == "ToString":
+        extra.update({"ToPrimitive": ("?", 2), "ToString": ("?", 1),
+                      "Number::toString": ("", 2), "BigInt::toString": ("", 2)})
+    if algorithm.name == "ToPropertyKey":
+        extra.update({"ToPrimitive": ("?", 2), "ToString": ("!", 1)})
     if algorithm.clause in BINDING_HEADERS:
         for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
             extra[name] = ("?", arities[name])
@@ -166,7 +180,8 @@ def audit(algorithm, calls, arities):
                     f"unexpected arity or completion marker on {site.name}")
     for name in calls.other:
         require(name in syntax, f"unexpected call or node {name}")
-    require(not calls.assertions, "unexpected ! assertion of normal completion")
+    require(calls.assertions == (1 if algorithm.name == "ToPropertyKey" else 0),
+            "unexpected ! assertion of normal completion")
 
 
 def plan(root, operations, modeled):

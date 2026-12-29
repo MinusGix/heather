@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 52 algorithms from the
+The experiment takes 56 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -34,8 +34,8 @@ To follow one rule, [try the importer](#try-it) and
 see [how to correct a rule](#correcting-a-rule-without-forking-the-model)
 and [how to review another edition](#reviewing-another-edition).
 The [feature list](#features-to-build-in-dependency-order) starts with
-the two main gaps in this experiment, understanding more specification
-steps and giving property-key conversion an implementation.
+two main gaps in this experiment, understanding more specification
+steps and connecting the remaining calls to concrete models.
 
 ## Try it
 
@@ -105,6 +105,7 @@ and produce a perfectly well-typed definition.
 | `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
+| `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
 | Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
 | Evaluation of `&&=`, `\|\|=` and `??=` | A read that returns the reference to use on a possible write, and a branch for named evaluation |
@@ -116,7 +117,10 @@ and produce a perfectly well-typed definition.
 | `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
 | `HasBinding`, `GetBindingValue`, `SetMutableBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
 
-The importer selects a leaf clause by its ID and checks the heading.
+The importer selects a clause by its ID and checks the heading.
+`OrdinaryToPrimitive` is nested inside `ToPrimitive`. The reader keeps
+one copy of the source, masks the child while reading the parent, and
+checks both bodies separately. An unexpected child stops the import.
 Value parameters are bound by position. A change to a type or the
 number of arguments stops the import. Several rules are called
 *Evaluation*. Within such a clause the
@@ -466,11 +470,11 @@ ordinary object references to the independent algorithms `Get` and `Set`.
 One mutation test saves Symbol 0 instead of the key used for the read.
 The library still type-checks up to the proof of `one_key`, which fails.
 
-The application supplies the effects of `ToPropertyKey` on a non-key,
-allocation of a wrapper or error, any other environment methods, private
-access and the current global object. These are the meanings of calls used
-by the rules. No theorem here claims to implement the entire lexical
-environment, boxing or object-to-primitive conversion machinery.
+The general theorem quantifies over the conversion action. The
+[concrete key theorem](#what-can-go-wrong-during-key-conversion)
+instantiates it with the generated `ToPropertyKey`. The application
+supplies allocation of a wrapper or error, any other environment
+methods, private access and the current global object.
 `ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
 `[[Set]]`. A fresh error identity is the allocator's responsibility.
 
@@ -492,6 +496,43 @@ requires evidence that this object has a call method. The generated
 `Call` gets that proof from `IsCallable`. The caller supplies the
 behaviour of function bodies. An absent argument list has the same
 effect as an explicit empty list.
+
+### What can go wrong during key conversion?
+
+Run `scripts/ecma-import/translate.py --show ToPropertyKey`. The algorithm
+calls `ToPrimitive` with a String hint. The caller supplies the identity
+of the well-known symbol `Symbol.toPrimitive`. Three cases matter.
+
+- A primitive already has the right type. A String or Symbol skips
+  conversion in the reference model. `Calls::shortcut` proves this agrees
+  with running the whole algorithm.
+- A present exotic method receives the object and the hint `"string"`.
+  If it returns an object, conversion throws a TypeError immediately.
+  A throwing getter or method preserves the state reached before the throw.
+- A missing method leads to `OrdinaryToPrimitive`. The generated loop
+  traverses the literal list of names in the source. For the String hint
+  it reads `toString` before `valueOf`. A non-callable value is skipped.
+  An object result continues the search in the state **after** that call.
+  A primitive result stops the search. Exhausting the list throws.
+
+[The proofs](../../examples/javascript/key_laws.hthr) treat the two
+object-result cases separately. `Calls::computed` connects these steps to
+all three logical assignments, including effects in the base and index.
+
+`Primitive` excludes objects. When `ToPropertyKey` returns a Symbol early,
+the remaining values have type `Stringable`. `normal_string` proves that
+the spec's `! ToString` applies to exactly such a value and returns
+normally with no effects. `string_via_key` gives another way to compute
+the abstract operation `ToString`. Run `ToPropertyKey` once and reject a
+Symbol key with a TypeError. The equality covers failures and
+state changes as well as strings from successful conversions. The `String` constructor has its
+own special handling of Symbols.
+
+`DecimalFormat` is an explicit parameter for the two remaining base-ten
+numeric operations. No default conversion is assumed. Theorems over it
+are unconditional in the choice of the two pure functions. Executing
+conversion on a numeric key still requires an implementation of
+`Number::toString` or `BigInt::toString` at radix 10.
 
 ### Why does `=` convert later?
 
@@ -658,16 +699,17 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Thirty-three of 46 selected clauses changed. Several variables were renamed,
+Thirty-seven of 50 selected clauses changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 52 candidate functions agreed. Changing `null` to `+0` in the test
+the accessor fields. All 56 rules agreed, including the additional definitions for loop
+iteration, hint strings and the pure part of `ToString`. Changing `null` to `+0` in the test
 above instead breaks the agreement proof for `??`.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 29 clauses. Six changes deserve particular care.
+changed 30 clauses. Six changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -700,7 +742,7 @@ changed 29 clauses. Six changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 51 other comparisons have no such restriction.
+  patterns. The 55 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -729,20 +771,20 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-52 blocks and 310 lines. Block, line, production and operation counts
+56 blocks and 352 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 87 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 122 | 2,935 | Generalize the refinements and branch joins |
-| Return | 71 | 2,599 | Completion Records, including empty values |
+| Let | 98 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 139 | 2,935 | Generalize the refinements and branch joins |
+| Return | 76 | 2,599 | Completion Records, including empty values |
 | Set | 4 | 947 | Extend local updates and Reference Record edits to heap writes |
 | Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 9 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 4 | 533 | Generalize the branch join from named evaluation |
-| For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
+| Assert | 12 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Else | 7 | 533 | Generalize the branch join from named evaluation |
+| For and Repeat | 1 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
 [TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
@@ -753,7 +795,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 52 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 56 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -776,7 +818,7 @@ then use the lookup check above. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of twenty more algorithms from structured
+recovers the numbered lines of twenty-four more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -826,7 +868,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 161 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 173 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -835,7 +877,8 @@ add 21 sites including twelve dynamic method calls. The reference rules
 add 28, including seven dynamic calls. The binding rules add ten, of
 which the call to `HasBinding` is dynamic. `typeof` adds three, including
 the reference test. `GetV`, `GetMethod` and `Call` add six sites, including
-two dynamic calls.
+two dynamic calls. Primitive, string and key conversion account for the
+remaining twelve, including one `! ToString`.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -848,15 +891,15 @@ method calls and `!` assertions at the operation that uses them.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
-| `IsLooselyEqual` | 10 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
-| `GetValue` | 9 | Provide a particular environment or private name. Implement the conversion to a property key. |
-| `PutValue` | 10 | Check a concrete global object and implement private writes. |
+| `IsLooselyEqual` | 8 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `GetValue` | 3 | Provide a particular environment or private name. Instantiate numeric formatting. |
+| `PutValue` | 4 | Check a concrete global object and implement private writes. |
 
-For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual`,
-`IsCallable`, `Get`, `GetMethod` and `Call`, so they do not contribute to the 10. It calls itself with converted arguments.
-One path reaches `ToPrimitive`, then stops at the already translated
-`GetMethod`. The latter calls `GetV` and finally an internal method on
-an object.
+For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual` and
+`ToPrimitive`, so they do not contribute to the eight. It calls itself
+with converted arguments. Following `ToString` as the root exposes
+the two numeric formatting operations. A plan starting at `GetValue`
+stops at `ToPropertyKey` before reaching them.
 An operation can also use an implicit construct or contain opaque prose.
 Treat these counts as a way to explore the work, never a claim of closure.
 
@@ -942,10 +985,9 @@ That narrows the translation question to the mapping from prose to steps.
 are a useful precedent for relating an interpreter to rules.
 
 **2. Concrete instances of logical assignment.** The ordinary store,
-reference operations and one-key theorem give a starting point. Model
-`ToPrimitive` with a String hint, then `ToPropertyKey`. Check the early
-throw for a nullish base. Test a conversion whose answer changes during
-the right operand and compare the events with a JavaScript engine.
+reference operations and conversion proofs cover the order of effects.
+Develop numeric formatting, including signed zeros and the shortest
+round-trip decimal. Check the spellings that affect array index selection.
 Expand the methods supplied by callers to environments, private fields
 and exotic objects. Prove that allocation preserves existing identities.
 

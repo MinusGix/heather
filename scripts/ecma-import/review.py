@@ -90,8 +90,51 @@ def web_replacement(rule, text):
     return replace(rule, steps=rule.steps[:i] + expanded + rule.steps[i + 1:])
 
 
+def compare_definition(parts, rule, definition, earlier):
+    # The emitter chooses the name from our table. Rename only the
+    # definition, keeping the dependencies fixed for this comparison.
+    head = re.match(r"fn ([\w:]+)(<[\w, ]+>)?\(", definition)
+    name, params = head[1], head[2] or ""
+    alias = "candidate_" + name.replace("::", "_")
+    parts.append(f"// {rule.label}\n" + definition.replace("fn " + name, "fn " + alias, 1))
+    # The older ?? tests the opposite condition and swaps the branches.
+    # Split on the actual read, then on nullishness. This still has to
+    # prove every result and final state equal for arbitrary operands.
+    if earlier:
+        parts.append(f"""// Only these two shapes pass the earlier target check.
+theorem {alias}_simple_agrees<S>(
+    ops: PropertyOps<S>, left: LeftHand<S, Target<S, PropertyName<S>>>, right: RightHand<S>,
+):
+    {alias}(ops, Single(left, false), right) = {name}(ops, Single(left, false), right)
+{{
+    Refl()
+}}
+
+theorem {alias}_pattern_agrees<S>(
+    ops: PropertyOps<S>, assign: Value → Eval<S, Unit>, right: RightHand<S>,
+):
+    {alias}(ops, Pattern(assign), right) = {name}(ops, Pattern(assign), right)
+{{
+    Refl()
+}}""")
+    elif rule.name == "??" and any(" is either " in line for line in rule.steps):
+        parts.append(f"""theorem {alias}_agrees<S>(left, right: Operand<S>, s: S):
+    {alias}(left, right).run(s) = {name}(left, right).run(s)
+{{
+    rw({alias}, {name}, Operand::bind_read, Operand::bind_read, Eval::bind, Eval::bind);
+    match left.read().run(s).fst {{
+        Err(_) => Refl(),
+        Ok(v) => match Value.eq_bit(v, Undefined) || Value.eq_bit(v, Null) {{
+            _ => Refl(),
+        }},
+    }}
+}}""")
+    else:
+        parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
+
+
 def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restrictions=None):
-    """One obligation per rule. Calls in both bodies refer to the released operations."""
+    """One obligation per definition, restricted to common inputs. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
 // Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
@@ -122,46 +165,10 @@ import references;"""]
             definition = assignment(rule, VALUES, simple_only=True).emit()
         else:
             definition, _ = emit(rule)
-        # The emitter chooses the name from our table. Rename only the
-        # definition, keeping the dependencies fixed for this comparison.
-        head = re.match(r"fn ([\w:]+)(<[\w, ]+>)?\(", definition)
-        name, params = head[1], head[2] or ""
-        alias = "candidate_" + name.replace("::", "_")
-        parts.append(f"// {rule.label}\n" + definition.replace("fn " + name, "fn " + alias, 1))
-        # The older ?? tests the opposite condition and swaps the branches.
-        # Split on the actual read, then on nullishness. This still has to
-        # prove every result and final state equal for arbitrary operands.
-        if earlier:
-            parts.append(f"""// Only these two shapes pass the earlier target check.
-theorem {alias}_simple_agrees<S>(
-    ops: PropertyOps<S>, left: LeftHand<S, Target<S, PropertyName<S>>>, right: RightHand<S>,
-):
-    {alias}(ops, Single(left, false), right) = {name}(ops, Single(left, false), right)
-{{
-    Refl()
-}}
-
-theorem {alias}_pattern_agrees<S>(
-    ops: PropertyOps<S>, assign: Value → Eval<S, Unit>, right: RightHand<S>,
-):
-    {alias}(ops, Pattern(assign), right) = {name}(ops, Pattern(assign), right)
-{{
-    Refl()
-}}""")
-        elif rule.name == "??" and any(" is either " in line for line in rule.steps):
-            parts.append(f"""theorem {alias}_agrees<S>(left, right: Operand<S>, s: S):
-    {alias}(left, right).run(s) = {name}(left, right).run(s)
-{{
-    rw({alias}, {name}, Operand::bind_read, Operand::bind_read, Eval::bind, Eval::bind);
-    match left.read().run(s).fst {{
-        Err(_) => Refl(),
-        Ok(v) => match Value.eq_bit(v, Undefined) || Value.eq_bit(v, Null) {{
-            _ => Refl(),
-        }},
-    }}
-}}""")
-        else:
-            parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
+        # A loop or a total subdomain can have a separately generated
+        # helper. Check its agreement even if the outer call is unchanged.
+        for piece in re.split(r"\n\n(?=fn )", definition):
+            compare_definition(parts, rule, piece, earlier)
     return "\n\n".join(parts) + "\n"
 
 

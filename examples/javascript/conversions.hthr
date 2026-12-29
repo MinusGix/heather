@@ -33,3 +33,97 @@ fn Calls::call<S>(vm: Calls<S>, f, receiver: Value, arguments: Option<List<Value
         vm.ops.error(TypeError)
     }
 }
+
+// ECMA-262 #sec-ordinarytoprimitive
+fn Calls::try_methods<S>(vm: Calls<S>, obj: ℕ, names: List<JSString>) → Eval<S, Primitive> {
+    match names {
+        [] => vm.ops.error(TypeError),
+        [name, .._] with (next) => {
+            let f <- vm.ops.get_object(obj, StringKey(name));
+            if ! f.is_callable(vm.has_call) {
+                return next;
+            }
+            let result <- vm.call(f, Object(obj), None);
+            match result.split() {
+                Inl(p) => Eval::pure(p),
+                Inr(_) => next,
+            }
+        },
+    }
+}
+
+fn Calls::ordinary_to_primitive<S>(vm: Calls<S>, obj: ℕ, hint: Hint) → Eval<S, Primitive> {
+    let names := match hint {
+        StringHint => [JSString::ascii("toString"), JSString::ascii("valueOf")],
+        NumberHint => [JSString::ascii("valueOf"), JSString::ascii("toString")],
+    };
+    vm.try_methods(obj, names)
+}
+
+// ECMA-262 #sec-toprimitive
+fn Hint::argument(preferred: Option<Hint>) → Value {
+    match preferred {
+        None => Str(JSString::ascii("default")),
+        Some(StringHint) => Str(JSString::ascii("string")),
+        Some(NumberHint) => Str(JSString::ascii("number")),
+    }
+}
+
+fn Calls::to_primitive<S>(vm: Calls<S>, symbol: ℕ, input: Value, preferred: Option<Hint>) → Eval<S, Primitive> {
+    match input.split() {
+        Inl(p) => Eval::pure(p),
+        Inr(obj) => {
+            let method <- vm.get_method(input, SymbolKey(symbol));
+            match method {
+                Some(id) => {
+                    let hint := Hint::argument(preferred);
+                    let result <- vm.call(Object(id), input, Some([hint]));
+                    match result.split() {
+                        Inl(p) => Eval::pure(p),
+                        Inr(_) => vm.ops.error(TypeError),
+                    }
+                },
+                None => {
+                    let hint := match preferred {
+                        None => NumberHint,
+                        Some(h) => h,
+                    };
+                    vm.ordinary_to_primitive(obj, hint)
+                },
+            }
+        },
+    }
+}
+
+// ECMA-262 #sec-tostring
+fn Stringable::to_string(input: Stringable, digits: DecimalFormat) → JSString {
+    match input {
+        PString(s) => s,
+        PUndef => JSString::ascii("undefined"),
+        PNull => JSString::ascii("null"),
+        PBool(true) => JSString::ascii("true"),
+        PBool(false) => JSString::ascii("false"),
+        PNumber(n) => digits.number(n),
+        PBigInt(n) => digits.bigint(n),
+    }
+}
+
+fn Calls::to_string<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, input: Value) → Eval<S, JSString> {
+    let convert := λ (p: Primitive) => match p {
+        SymbolId(_) => vm.ops.error(TypeError),
+        Plain(x) => Eval::pure(x.to_string(digits)),
+    };
+    match input.split() {
+        Inl(p) => convert(p),
+        Inr(_) => vm.to_primitive(symbol, input, Some(StringHint)).bind(convert),
+    }
+}
+
+// ECMA-262 #sec-topropertykey
+fn Calls::to_property_key<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, input: Value) → Eval<S, PropertyKey> {
+    let key <- vm.to_primitive(symbol, input, Some(StringHint));
+    match key {
+        SymbolId(id) => Eval::pure(SymbolKey(id)),
+        Plain(x) => Eval::pure(StringKey(x.to_string(digits))),
+    }
+}

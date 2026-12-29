@@ -15,7 +15,7 @@ from probe_results import classify
 from shell_tests import LOGICAL, inputs, modes, test_source
 from assignment_tree import guard as assignment_guard
 from conversions import WRAPPERS, expand_table
-from dependencies import Call, audit, operation_name, plan, scan, signature
+from dependencies import Call, Calls, audit, operation_name, plan, scan, signature
 from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
@@ -149,7 +149,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 52)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 56)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -189,8 +189,49 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (55, 332))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (52, 310, 9))
+        self.assertEqual((full["blocks"], full["steps"]), (59, 374))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (56, 352, 12))
+
+    def test_nested_conversions(self):
+        rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
+        self.assertEqual(SNAPSHOT.count('<emu-clause id="sec-ordinarytoprimitive"'), 1)
+        self.assertNotIn("For each", "\n".join(rules["ToPrimitive"].steps))
+        self.assertIn("For each", "\n".join(rules["OrdinaryToPrimitive"].steps))
+        with self.assertRaisesRegex(ValueError, "unexpected nested"):
+            read_algorithms(SNAPSHOT.replace('id="sec-ordinarytoprimitive"', 'id="sec-another"'))
+        first = '« *"toString"*, *"valueOf"* »'
+        revision = SNAPSHOT.replace(first, '« *"valueOf"* »')
+        code = generate(read_algorithms(revision), ())[CONVERSIONS]
+        self.assertIn('StringHint => [JSString::ascii("valueOf")]', code)
+        hint = SNAPSHOT.replace('be *"default"*', 'be *"different"*')
+        code = generate(read_algorithms(hint), ())[CONVERSIONS]
+        self.assertIn('None => Str(JSString::ascii("different"))', code)
+        for before, after in [
+            ("! ToString(_key_)", "? ToString(_key_)"),
+            ("_key_ is a Symbol", "_key_ is a String"),
+            ("If _result_ is not an Object", "If _method_ is not an Object"),
+            ("Get(_O_, _name_)", "Get(_O_, _methodNames_)"),
+            ("For each element _name_", "For each element _O_"),
+            ("? Call(_method_, _O_)", "? Call(_method_, _name_)"),
+            ("? Call(_exoticToPrim_, _input_", "? Call(_exoticToPrim_, _hint_"),
+            ("Assert: _preferredType_ is ~number~.", "Assert: _preferredType_ is ~string~."),
+            ("? ToString(_primValue_)", "? ToString(_argument_)"),
+            ("Number::toString(_argument_, 10)", "Number::toString(_argument_, 16)"),
+        ]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_bang_is_local_to_the_proved_call(self):
+        rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "ToPropertyKey")
+        primitive = Call("ToPrimitive", 2, "?")
+        string = Call("ToString", 1, "!")
+        audit(rule, Calls([primitive, string], assertions=1), {})
+        for bad in (Calls([primitive, string]), Calls([primitive, replace(string, marker="?")]),
+                    Calls([primitive, string, string], assertions=2)):
+            with self.assertRaises(ValueError):
+                audit(rule, bad, {})
 
     def test_to_object_table(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "ToObject")
@@ -819,6 +860,22 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Ordinary_set_with_own_descriptor", result.stdout)
         self.assertIn("`Refl()` proves an equality only", result.stdout)
+
+    def test_review_checks_helpers_as_well_as_callers(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        path = self.directory / "review.hthr"
+        for before, after, definition in [
+                ('be *"default"*', 'be *"number"*', 'candidate_Hint_argument'),
+                ('« *"toString"*, *"valueOf"* »', '« *"valueOf"*, *"toString"* »',
+                 'candidate_Calls_ordinary_to_primitive'),
+                ('*null*, return *"null"*', '*null*, return *"nil"*', 'candidate_Stringable_to_string')]:
+            with self.subTest(definition=definition):
+                self.assertIn(before, SNAPSHOT)
+                path.write_text(agreement(SNAPSHOT.replace(before, after).encode()), encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(definition, result.stdout)
+                self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_callable_host_objects_do_not_bypass_the_web_rule(self):
         self.file.write_bytes(OUTPUT.read_bytes())

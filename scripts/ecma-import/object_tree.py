@@ -25,6 +25,12 @@ def expression(node):
         return "? " + expression(checked(node))
     if kind == "EnumLiteral":
         return "~" + data["name"] + "~"
+    if kind == "StringLiteral":
+        require(data["form"] == {"SyntaxLiteral": {}} and data["s"].isascii(), "unexpected string literal")
+        return '*"' + data["s"] + '"*'
+    if kind == "DecimalMathValueLiteral":
+        require(type(data["n"]) is int, "expected an integer literal")
+        return str(data["n"])
     if kind == "SymbolLiteral":
         return "%Symbol." + data["sym"] + "%"
     if kind == "InvokeSyntaxDirectedOperationExpression":
@@ -38,6 +44,8 @@ def expression(node):
     if kind == "InvokeAbstractOperationExpression":
         name, args = operation(node)
         return name + "(" + ", ".join(map(expression, args)) + ")"
+    if kind == "InvokeNumericMethodExpression":
+        return f"{data['base']}::{data['name']}(" + ", ".join(map(expression, data["args"])) + ")"
     if kind == "ListExpression":
         if data["form"] == {"EmptyList": {"isNewUsed": True, "typeDesc": None}}:
             return "a new empty List"

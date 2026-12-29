@@ -7,3 +7,54 @@ struct Calls<S> {
     has_call: ℕ → Bool,
     invoke: ∀ id: ℕ, ∥has_call(id)∥ → Value → List<Value> → Eval<S, Value>,
 }
+
+// The inputs on which ToString is pure and total by type alone are
+// non-Symbol primitives. The two numeric operations take radix 10.
+struct DecimalFormat {
+    number: JSNumber → JSString,
+    bigint: ℤ → JSString,
+}
+
+inductive Stringable {
+    PUndef,
+    PNull,
+    PBool(b: Bool),
+    PNumber(n: JSNumber),
+    PString(s: JSString),
+    PBigInt(n: ℤ),
+}
+
+inductive Primitive {
+    Plain(value: Stringable),
+    SymbolId(id: ℕ),
+}
+
+inductive Hint {
+    StringHint,
+    NumberHint,
+}
+
+fn Value::split(v: Value) → Primitive ∨ ℕ {
+    match v {
+        Undefined => Inl(Plain(PUndef)),
+        Null => Inl(Plain(PNull)),
+        Boolean(b) => Inl(Plain(PBool(b))),
+        Number(n) => Inl(Plain(PNumber(n))),
+        Str(s) => Inl(Plain(PString(s))),
+        BigInt(n) => Inl(Plain(PBigInt(n))),
+        Symbol(id) => Inl(SymbolId(id)),
+        Object(id) => Inr(id),
+    }
+}
+
+fn Primitive::value(v: Primitive) → Value {
+    match v {
+        Plain(PUndef) => Undefined,
+        Plain(PNull) => Null,
+        Plain(PBool(b)) => Boolean(b),
+        Plain(PNumber(n)) => Number(n),
+        Plain(PString(s)) => Str(s),
+        Plain(PBigInt(n)) => BigInt(n),
+        SymbolId(id) => Symbol(id),
+    }
+}

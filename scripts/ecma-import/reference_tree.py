@@ -22,19 +22,35 @@ def reference_steps(body, *, allocation=False):
             step = sub["step"]
             lead = prefix + "1. " + anchor
             if "IfStep" in step:
-                guard = unwrap(step, "IfStep")
-                require(guard["elseStep"] is None, "unexpected else")
-                test = condition(guard["cond"])
-                then = guard["thenStep"]
-                if "BlockStep" in then:
-                    yield lead + f"If {test}, then"
-                    yield from descend(then, prefix + "  ")
-                else:
-                    require(set(then) <= {"ThrowStep", "ReturnStep", "SetStep"}, "unexpected inline step")
-                    action = statement(then)
-                    yield lead + f"If {test}, " + action[0].lower() + action[1:]
+                yield from conditional(step, lead + "If ", prefix)
+            elif "ForEachStep" in step:
+                loop = unwrap(step, "ForEachStep")
+                require(loop["ty"] is None and loop["forward"] is True, "expected forward iteration")
+                yield lead + f"For each element _{variable(loop['variable'])}_ of {expression(loop['expr'])}, do"
+                yield from descend(loop["body"], prefix + "  ")
             else:
                 yield lead + statement(step)
+
+    def conditional(step, lead, prefix):
+        guard = unwrap(step, "IfStep")
+        test, then = condition(guard["cond"]), guard["thenStep"]
+        if "BlockStep" in then:
+            yield lead + f"{test}, then"
+            yield from descend(then, prefix + "  ")
+        else:
+            require(set(then) <= {"ThrowStep", "ReturnStep", "SetStep"}, "unexpected inline step")
+            action = statement(then)
+            yield lead + f"{test}, " + action[0].lower() + action[1:]
+        other = guard["elseStep"]
+        if other is not None:
+            nested = "IfStep" in other
+            require(unwrap(guard["elseConfig"], "ElseConfig") ==
+                    {"newLine": True, "keyword": "else", "comma": not nested}, "unexpected else markup")
+            if nested:
+                yield from conditional(other, prefix + "1. Else if ", prefix)
+            else:
+                yield prefix + "1. Else,"
+                yield from descend(other, prefix + "  ")
 
     def statement(node):
         kind, = node
@@ -57,6 +73,10 @@ def reference_steps(body, *, allocation=False):
             return "Assert: " + condition(data["cond"]) + "."
         if kind == "NoteStep":
             return "NOTE: " + data["note"]
+        if kind == "ReturnStep" and "ReturnIfAbruptExpression" in data["expr"]:
+            wrapped = unwrap(data["expr"], "ReturnIfAbruptExpression")
+            if wrapped["check"] is False:
+                return "Return ! " + expression(wrapped["expr"]) + "."
         if kind in ("ReturnStep", "PerformStep"):
             return kind.removesuffix("Step") + " " + expression(data["expr"]) + "."
         raise ValueError(f"unsupported reference node {kind}")

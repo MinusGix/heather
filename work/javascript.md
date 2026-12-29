@@ -6,7 +6,7 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 52 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
+The [design and feature list](../docs/library/javascript-design.md) follow 56 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations.
 
@@ -18,13 +18,15 @@ The [design and feature list](../docs/library/javascript-design.md) follow 52 al
 
 `GetV` passes the original receiver to a getter even after boxing. `Calls::method_found` recovers the callable object and post-read state. The 2025 review now translates the eight rows of the `ToObject` table.
 
+`Calls::computed` uses the generated `ToPropertyKey`. `normal_string` discharges its normal-return assertion and `string_via_key` factors `ToString` through key conversion, preserving effects and failures.
+
 ## Remaining
-The caller supplies conversion of non-key values, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
+The caller supplies decimal formatting for numeric keys, function bodies, private methods, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Try concrete key conversion with `--plan ToPropertyKey`. Exercise the binding laws on changes to `Symbol.unscopables` and compare the runs with Test262. For automatic import, carry a source span and an explicit type for each test and call.
+Use `--plan ToString` to follow the numeric formatting dependencies. Exercise the binding laws on changes to `Symbol.unscopables` and compare the runs with Test262. For automatic import, carry a source span and an explicit type for each test and call.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 38 operation signatures and step trees, 14 grammar targets and 161 call sites. The independent JSON translation of all 14 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 52 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 42 operation signatures and step trees, 14 grammar targets and 173 call sites. The independent JSON translation of all 14 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 56 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
 Both Rust kernels and the checker in Lean accepted the 48-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

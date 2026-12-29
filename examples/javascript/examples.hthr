@@ -2,7 +2,7 @@
 import self::simplify;
 import self::web_observations;
 import self::store_examples;
-import self::call_laws;
+import self::key_laws;
 
 inductive Event {
     Evaluate(id: ℕ),

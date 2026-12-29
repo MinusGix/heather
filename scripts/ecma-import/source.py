@@ -1,4 +1,4 @@
-"""Read the selected flat clauses of the ECMA-262 source, before ecmarkup renders it."""
+"""Read selected clauses of the ECMA-262 source before ecmarkup renders it."""
 from collections import Counter
 from dataclasses import dataclass, replace
 import hashlib
@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "bf2176f152f126e3104db1aaf2ed71f149b83d9655466cc537754f0ced54c6c2"
+SNAPSHOT_SHA256 = "52774c7c03244b737c45139fb9f5c686370057ab419203ac383e942cc644fa9c"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -54,7 +54,15 @@ CONVERSION_HEADERS = {
                       "or a throw completion"),
     "sec-call": (f"Call ( _F_: an ECMAScript language value, {ASSIGNED}"
                  f"optional _argumentsList_: a List of ECMAScript language values, {VALUE_RESULT}"),
+    "sec-ordinarytoprimitive": f"OrdinaryToPrimitive ( _O_: an Object, _hint_: ~string~ or ~number~, {VALUE_RESULT}",
+    "sec-toprimitive": ("ToPrimitive ( _input_: an ECMAScript language value, "
+                        f"optional _preferredType_: ~string~ or ~number~, {VALUE_RESULT}"),
+    "sec-tostring": f"ToString ( {ARGUMENT}{OP_RESULT}a String or a throw completion",
+    "sec-topropertykey": f"ToPropertyKey ( {ARGUMENT}{OP_RESULT}a property key or a throw completion",
 }
+# Keep nested selections in the source excerpt exactly once. A parent
+# owns its own algorithms, never those belonging to a subclause.
+CHILDREN = {"sec-toprimitive": ("sec-ordinarytoprimitive",)}
 REFERENCE_HEADERS = {
     **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
        ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
@@ -226,16 +234,18 @@ def correct(algorithms, corrections):
 
 
 def clauses(text):
-    # Only leaf clauses with one-line tags are accepted. Match the closing
-    # tag at the opening indentation so nested notes cannot end a clause.
+    # A lookahead finds both parent and child without consuming the
+    # child. Require the closing tag at the opening indentation.
     ids = "|".join(map(re.escape, HEADERS | PRODUCTIONS))
-    pattern = rf'^( *)<emu-clause id="({ids})"[^>\n]*>.*?^\1</emu-clause>$'
+    pattern = rf'^(?=(?P<section>(?P<indent> *)<emu-clause id="(?P<id>{ids})"[^>\n]*>.*?^(?P=indent)</emu-clause>$))'
     found = {}
     for match in re.finditer(pattern, text, re.MULTILINE | re.DOTALL):
-        clause = match[2]
-        if clause in found or match[0].count("<emu-clause ") != 1:
-            raise ValueError(f"{clause}: duplicate or nested clause")
-        found[clause] = match[0]
+        clause, section = match["id"], match["section"]
+        nested = tuple(re.findall(r'<emu-clause id="([^"]+)"', section))
+        if (clause in found or nested != (clause, *CHILDREN.get(clause, ()))
+                or section.count("<emu-clause ") != len(nested)):
+            raise ValueError(f"{clause}: duplicate or unexpected nested clause")
+        found[clause] = section
     missing = (HEADERS.keys() | PRODUCTIONS.keys()) - found.keys()
     if missing:
         raise ValueError(f"missing clauses: {', '.join(sorted(missing))}")
@@ -247,7 +257,8 @@ def extract(full_source: bytes):
         raise ValueError(f"expected unmodified spec.html at tc39/ecma262@{REVISION}")
     parts = clauses(full_source.decode("utf-8"))
     notice = f"<!-- Excerpts from tc39/ecma262@{REVISION}, spec.html. © 2026 Ecma International. See LICENSE-ECMA. -->"
-    return notice + "\n" + "\n\n".join(parts.values()) + "\n"
+    nested = {child for children in CHILDREN.values() for child in children}
+    return notice + "\n" + "\n\n".join(v for k, v in parts.items() if k not in nested) + "\n"
 
 
 def pinned_snapshot(path=SNAPSHOT):
@@ -278,6 +289,12 @@ def read_algorithms(snapshot):
     algorithms = []
     for clause in HEADERS | PRODUCTIONS:
         text = parts[clause]
+        start = snapshot.index(text)
+        for child in CHILDREN.get(clause, ()):
+            # Preserve offsets into the unmodified source.
+            if parts[child] not in text:
+                raise ValueError(f"{clause}: misplaced child {child}")
+            text = text.replace(parts[child], re.sub(r"[^\n]", " ", parts[child]))
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
         contract = HEADERS.get(clause, "Runtime Semantics: Evaluation")
@@ -305,7 +322,6 @@ def read_algorithms(snapshot):
         if len(blocks) != len(re.findall(r"<emu-(?:grammar|alg)\b", text)):
             raise ValueError(f"{clause}: unsupported grammar or algorithm markup")
         production = ""
-        start = snapshot.index(text)
         for block in blocks:
             kind, body = block.groups()
             if kind == "grammar":

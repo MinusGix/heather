@@ -202,6 +202,63 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-toprimitive" type="abstract operation" oldids="table-9">
+      <h1>
+        ToPrimitive (
+          _input_: an ECMAScript language value,
+          optional _preferredType_: ~string~ or ~number~,
+        ): either a normal completion containing an ECMAScript language value or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts its _input_ argument to a non-Object type. If an object is capable of converting to more than one primitive type, it may use the optional hint _preferredType_ to favour that type.</dd>
+      </dl>
+      <emu-alg>
+        1. If _input_ is an Object, then
+          1. Let _exoticToPrim_ be ? GetMethod(_input_, %Symbol.toPrimitive%).
+          1. If _exoticToPrim_ is not *undefined*, then
+            1. If _preferredType_ is not present, then
+              1. Let _hint_ be *"default"*.
+            1. Else if _preferredType_ is ~string~, then
+              1. Let _hint_ be *"string"*.
+            1. Else,
+              1. Assert: _preferredType_ is ~number~.
+              1. Let _hint_ be *"number"*.
+            1. Let _result_ be ? Call(_exoticToPrim_, _input_, « _hint_ »).
+            1. If _result_ is not an Object, return _result_.
+            1. Throw a *TypeError* exception.
+          1. If _preferredType_ is not present, set _preferredType_ to ~number~.
+          1. Return ? OrdinaryToPrimitive(_input_, _preferredType_).
+        1. Return _input_.
+      </emu-alg>
+      <emu-note>
+        <p>When ToPrimitive is called without a hint, then it generally behaves as if the hint were ~number~. However, objects may over-ride this behaviour by defining a %Symbol.toPrimitive% method. Of the objects defined in this specification only Dates (see <emu-xref href="#sec-date.prototype-%symbol.toprimitive%"></emu-xref>) and Symbol objects (see <emu-xref href="#sec-symbol.prototype-%symbol.toprimitive%"></emu-xref>) over-ride the default ToPrimitive behaviour. Dates treat the absence of a hint as if the hint were ~string~.</p>
+      </emu-note>
+
+      <emu-clause id="sec-ordinarytoprimitive" type="abstract operation">
+        <h1>
+          OrdinaryToPrimitive (
+            _O_: an Object,
+            _hint_: ~string~ or ~number~,
+          ): either a normal completion containing an ECMAScript language value or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _hint_ is ~string~, then
+            1. Let _methodNames_ be « *"toString"*, *"valueOf"* ».
+          1. Else,
+            1. Let _methodNames_ be « *"valueOf"*, *"toString"* ».
+          1. For each element _name_ of _methodNames_, do
+            1. Let _method_ be ? Get(_O_, _name_).
+            1. If IsCallable(_method_) is *true*, then
+              1. Let _result_ be ? Call(_method_, _O_).
+              1. If _result_ is not an Object, return _result_.
+          1. Throw a *TypeError* exception.
+        </emu-alg>
+      </emu-clause>
+    </emu-clause>
+
     <emu-clause id="sec-toboolean" oldids="table-toboolean-conversions,sec-IsHTMLDDA-internal-slot-to-boolean" type="abstract operation">
       <h1>
         ToBoolean (
@@ -218,6 +275,32 @@
         1. [id="step-to-boolean-web-compat-insertion-point", normative-optional] If the host is a web browser or otherwise supports <emu-xref href="#sec-IsHTMLDDA-internal-slot" title></emu-xref>, then
           1. If _argument_ is an Object and _argument_ has an [[IsHTMLDDA]] internal slot, return *false*.
         1. Return *true*.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-tostring" oldids="table-tostring-conversions" type="abstract operation">
+      <h1>
+        ToString (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a String or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to a value of type String.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is a String, return _argument_.
+        1. If _argument_ is a Symbol, throw a *TypeError* exception.
+        1. If _argument_ is *undefined*, return *"undefined"*.
+        1. If _argument_ is *null*, return *"null"*.
+        1. If _argument_ is *true*, return *"true"*.
+        1. If _argument_ is *false*, return *"false"*.
+        1. If _argument_ is a Number, return Number::toString(_argument_, 10).
+        1. If _argument_ is a BigInt, return BigInt::toString(_argument_, 10).
+        1. Assert: _argument_ is an Object.
+        1. Let _primValue_ be ? ToPrimitive(_argument_, ~string~).
+        1. Assert: _primValue_ is not an Object.
+        1. Return ? ToString(_primValue_).
       </emu-alg>
     </emu-clause>
 
@@ -240,6 +323,24 @@
         1. If _argument_ is a BigInt, return a new BigInt object whose [[BigIntData]] internal slot is set to _argument_. See <emu-xref href="#sec-bigint-objects"></emu-xref> for a description of BigInt objects.
         1. Assert: _argument_ is an Object.
         1. Return _argument_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-topropertykey" type="abstract operation">
+      <h1>
+        ToPropertyKey (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a property key or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to a value that can be used as a property key.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _key_ be ? ToPrimitive(_argument_, ~string~).
+        1. If _key_ is a Symbol, then
+          1. Return _key_.
+        1. Return ! ToString(_key_).
       </emu-alg>
     </emu-clause>
 

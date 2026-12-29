@@ -1,0 +1,179 @@
+// Type refinements used by the generated algorithms, and their
+// consequences for translating a computed property access.
+import self::call_laws;
+import self::simple_laws;
+
+theorem Value::split_value(v: Value):
+    match v.split() {
+        Inl(p) => p.value(),
+        Inr(id) => Object(id),
+    } = v
+{
+    match v {
+        _ => Refl(),
+    }
+}
+
+theorem Primitive::value_split(p: Primitive): p.value().split() = Inl(p) {
+    match p {
+        Plain(x) => match x {
+            _ => Refl(),
+        },
+        SymbolId(_) => Refl(),
+    }
+}
+
+namespace Calls {
+    // A primitive is returned without any method lookup, even with
+    // an exotic method on its wrapper's prototype.
+    theorem already_primitive<S>(
+        vm: Calls<S>, symbol: ℕ, p: Primitive, preferred: Option<Hint>,
+    ): vm.to_primitive(symbol, p.value(), preferred) = Eval::pure(p) {
+        by rw(to_primitive, p.value_split)
+    }
+
+    // The ! ToString call site in ToPropertyKey. ToPrimitive's result
+    // type has excluded Object. Returning a Symbol first excludes the
+    // last case that could throw.
+    theorem normal_string<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, x: Stringable):
+        vm.to_string(symbol, digits, Plain(x).value()) = Eval::pure(x.to_string(digits))
+    {
+        by rw(to_string, Primitive::value_split)
+    }
+
+    theorem symbol_key<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, s: S):
+        vm.to_property_key(symbol, digits, Symbol(id)).run(s) = (Ok(SymbolKey(id)), s)
+            ∧ vm.to_string(symbol, digits, Symbol(id)).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem key_identity<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, key: PropertyKey):
+        vm.to_property_key(symbol, digits, key.value()) = Eval::pure(key)
+    {
+        match key {
+            _ => Refl(),
+        }
+    }
+
+    theorem shortcut<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, input: Value):
+        PropertyName::of_value(input, vm.to_property_key(symbol, digits)).resolve() =
+        vm.to_property_key(symbol, digits, input)
+    {
+        match input {
+            _ => Refl(),
+        }
+    }
+
+    theorem computed<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, op: ShortCircuit, host: Host, base, key: Operand<S>,
+        strict: Bool, right: RightHand<S>, s: S, { obj: ℕ }, { input: Value }, { t, u: S },
+        base_read: base.read().run(s) = (Ok(Object(obj)), t),
+        key_read: key.read().run(t) = (Ok(input), u),
+    ):
+        vm.ops.assign(
+            op, host, Target::computed(base, key, strict, vm.to_property_key(symbol, digits)), right,
+        ).run(s) =
+        vm.to_property_key(symbol, digits, input).bind(
+            λ k => vm.ops.at_key(op, host, obj, k, strict, None, right)
+        ).run(u)
+    {
+        have step := vm.ops.computed_key(
+            op, host, base, key, strict, vm.to_property_key(symbol, digits), right, s, base_read, key_read,
+        );
+        by rw(step, vm.shortcut(symbol, digits, input))
+    }
+}
+
+fn PropertyKey::as_string<S>(key: PropertyKey, ops: PropertyOps<S>) → Eval<S, JSString> {
+    match key {
+        StringKey(x) => Eval::pure(x),
+        SymbolKey(_) => ops.error(TypeError),
+    }
+}
+
+// ToString factors through ToPropertyKey. This equality includes
+// exceptions, the exact order of method calls, and the final state.
+theorem Calls::string_via_key<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, input: Value, s: S):
+    vm.to_string(symbol, digits, input).run(s) =
+    vm.to_property_key(symbol, digits, input).bind(λ key => key.as_string(vm.ops)).run(s)
+{
+    match input {
+        Object(id) => {
+            let first := vm.to_primitive(symbol, Object(id), Some(StringHint));
+            let key := λ (p: Primitive) => match p {
+                SymbolId(i) => Eval::pure<S>(SymbolKey(i)),
+                Plain(x) => Eval::pure(StringKey(x.to_string(digits))),
+            };
+            let convert := λ (p: Primitive) => match p {
+                SymbolId(_) => vm.ops.error(TypeError),
+                Plain(x) => Eval::pure(x.to_string(digits)),
+            };
+            let finish := λ (k: PropertyKey) => k.as_string(vm.ops);
+            have path := Eval::sequence(first, key, finish, s);
+            have agree: first.bind(convert).run(s) = first.bind(λ p => key(p).bind(finish)).run(s) := {
+                apply Eval::then_eq(first, convert, λ p => key(p).bind(finish), s);
+                λ p t => match p {
+                    _ => Refl(),
+                }
+            };
+            agree.trans(path)
+        },
+        _ => Refl(),
+    }
+}
+
+namespace Calls {
+    // An exotic method returning an object causes a TypeError even if
+    // an ordinary method would have produced a primitive.
+    theorem exotic_object<S>(
+        vm: Calls<S>, symbol, obj, method, other: ℕ, preferred: Option<Hint>, s, t, u: S,
+        found: vm.get_method(Object(obj), SymbolKey(symbol)).run(s) = (Ok(Some(method)), t),
+        result: vm.call(Object(method), Object(obj), Some([Hint::argument(preferred)])).run(t) = (Ok(Object(other)), u),
+    ): vm.to_primitive(symbol, Object(obj), preferred).run(s) = vm.ops.error(TypeError).run(u) {
+        by ground(to_primitive, Value::split, Eval::bind)
+    }
+
+    theorem fallback<S>(
+        vm: Calls<S>, symbol, obj: ℕ, preferred: Option<Hint>, s, t: S,
+        absent: vm.get_method(Object(obj), SymbolKey(symbol)).run(s) = (Ok(None), t),
+    ): vm.to_primitive(symbol, Object(obj), preferred).run(s) =
+        vm.ordinary_to_primitive(obj, match preferred {
+            None => NumberHint,
+            Some(h) => h,
+        }).run(t)
+    {
+        by ground(to_primitive, Value::split, Eval::bind)
+    }
+
+    theorem skip<S>(
+        vm: Calls<S>, obj: ℕ, name: JSString, rest: List<JSString>, f: Value, s, t: S,
+        read: vm.ops.get_object(obj, StringKey(name)).run(s) = (Ok(f), t),
+        absent: f.is_callable(vm.has_call) = false,
+    ): vm.try_methods(obj, [name, ..rest]).run(s) = vm.try_methods(obj, rest).run(t) {
+        rw(try_methods, Eval::bind_ok(read), absent);
+        Refl()
+    }
+
+    // In contrast, an ordinary method returning an object continues
+    // the search, starting in the state *after* the call.
+    theorem try_next<S>(
+        vm: Calls<S>, obj: ℕ, name: JSString, rest: List<JSString>, f: Value, other: ℕ, s, t, u: S,
+        read: vm.ops.get_object(obj, StringKey(name)).run(s) = (Ok(f), t),
+        valid: f.is_callable(vm.has_call) = true,
+        result: vm.call(f, Object(obj), None).run(t) = (Ok(Object(other)), u),
+    ): vm.try_methods(obj, [name, ..rest]).run(s) = vm.try_methods(obj, rest).run(u) {
+        rw(try_methods, Eval::bind_ok(read), valid);
+        by ground(Eval::bind, Value::split)
+    }
+
+    theorem found<S>(
+        vm: Calls<S>, obj: ℕ, name: JSString, rest: List<JSString>, f: Value, p: Primitive, s, t, u: S,
+        read: vm.ops.get_object(obj, StringKey(name)).run(s) = (Ok(f), t),
+        valid: f.is_callable(vm.has_call) = true,
+        result: vm.call(f, Object(obj), None).run(t) = (Ok(p.value()), u),
+    ): vm.try_methods(obj, [name, ..rest]).run(s) = (Ok(p), u) {
+        rw(try_methods, Eval::bind_ok(read), valid);
+        by ground(Eval::bind, p.value_split, Eval::pure)
+    }
+}
