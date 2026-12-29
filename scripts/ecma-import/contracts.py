@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "e4001e6395e45e330449f8de0418559c05030b79337e17db4eecac0b190c7555"
+PIN = "06360a7f33fc4816d5a5f987d5bc33e91fa9a24f6ca9b02e71f0ce518b8683dd"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -110,6 +110,9 @@ TYPES = {
     "a nonterminal in one of the ECMAScript grammars": "GrammarGoal",
     "a Parse Node or a non-empty List of *SyntaxError* objects": "Node|SyntaxErrors",
     "a BigInt or *undefined*": "BigInt|Undefined",
+    "a Boolean or *undefined*": "Boolean|Undefined",
+    "either a Boolean or *undefined*": "Boolean|Undefined",
+    "either a Number or a BigInt": "Number|BigInt",
     "a Parse Node": "Node", "an |Expression| Parse Node": "Expression",
     "an |IdentifierName| Parse Node": "IdentifierName",
     "an |AssignmentExpression| Parse Node, an |Initializer| Parse Node, or an |Expression| Parse Node":

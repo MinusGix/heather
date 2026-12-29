@@ -1,0 +1,172 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::numbers;
+
+// ECMA-262 #sec-numeric-types-number-lessThan
+fn JSNumber::less_than(x, y: JSNumber) → Option<Bool> {
+    match (x, y) {
+        (NaN(_), _) => None,
+        (_, NaN(_)) => None,
+        (Inf(false, _), _) => Some(false),
+        (_, Inf(false, _)) => Some(true),
+        (_, Inf(true, _)) => Some(false),
+        (Inf(true, _), FFin(b)) => Some(true),
+        (FFin(a), FFin(b)) => {
+            if x == y {
+                return Some(false);
+            }
+            if x == JSNumber::zero(false) && y == JSNumber::zero(true) {
+                return Some(false);
+            }
+            if x == JSNumber::zero(true) && y == JSNumber::zero(false) {
+                return Some(false);
+            }
+            Some(Rat::lt_bool(fval(binary64(), a), fval(binary64(), b)))
+        },
+    }
+}
+
+// ECMA-262 #sec-numeric-types-bigint-lessThan
+fn JSBigInt::less_than(x, y: ℤ) → Bool { Int::le_bool(x.succ(), y) }
+
+// ECMA-262 #sec-tonumeric
+fn Calls::to_numeric<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, input: Value) → Eval<S, Numeric> {
+    let p <- vm.to_primitive(symbol, input, Some(NumberHint));
+    match p {
+        Plain(PBigInt(z)) => Eval::pure(AsBigInt(z)),
+        _ => vm.to_number(symbol, policy, p.value()).map(AsNumber),
+    }
+}
+
+// ECMA-262 #sec-islessthan
+fn JSString::units_less(xs: List<CodeUnit>) → List<CodeUnit> → Bool {
+    match xs {
+        [] => λ ys => match ys {
+            [] => false,
+            [_, .._] => true,
+        },
+        [a, .._] with (rest) => λ ys => match ys {
+            [] => false,
+            [b, ..bs] => {
+                if Nat::le_bool(Succ(a.value), b.value) {
+                    return true;
+                }
+                if Nat::le_bool(Succ(b.value), a.value) {
+                    return false;
+                }
+                rest(bs)
+            },
+        },
+    }
+}
+
+fn JSString::less_than(x, y: JSString) → Bool { JSString::units_less(x.value, y.value) }
+
+fn Numeric::less_than(x, y: Numeric) → Option<Bool> {
+    match (x, y) {
+        (AsNumber(a), AsNumber(b)) => JSNumber::less_than(a, b),
+        (AsBigInt(a), AsBigInt(b)) => Some(JSBigInt::less_than(a, b)),
+        (AsNumber(NaN(_)), AsBigInt(b)) => None,
+        (AsBigInt(a), AsNumber(NaN(_))) => None,
+        (AsNumber(Inf(false, _)), AsBigInt(b)) => Some(false),
+        (AsBigInt(a), AsNumber(Inf(false, _))) => Some(true),
+        (AsNumber(Inf(true, _)), AsBigInt(b)) => Some(true),
+        (AsBigInt(a), AsNumber(Inf(true, _))) => Some(false),
+        (AsNumber(FFin(a)), AsBigInt(b)) => Some(Rat::lt_bool(fval(binary64(), a), Rat::of_int(b))),
+        (AsBigInt(a), AsNumber(FFin(b))) => Some(Rat::lt_bool(Rat::of_int(a), fval(binary64(), b))),
+    }
+}
+
+fn Calls::primitive_less<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    x, y: Primitive,
+) → Eval<S, Option<Bool>> {
+    match (x, y) {
+        (Plain(PString(a)), Plain(PString(b))) => Eval::pure(Some(a.less_than(b))),
+        (Plain(PBigInt(k)), Plain(PString(s))) =>
+            Eval::pure(s.to_bigint().map(λ n => JSBigInt::less_than(k, n))),
+        (Plain(PString(s)), Plain(PBigInt(k))) =>
+            Eval::pure(s.to_bigint().map(λ n => JSBigInt::less_than(n, k))),
+        _ => {
+            let a <- vm.to_numeric(symbol, policy, x.value());
+            let b <- vm.to_numeric(symbol, policy, y.value());
+            Eval::pure(a.less_than(b))
+        },
+    }
+}
+
+fn Calls::is_less_than<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    x, y: Value,
+    left_first: Bool,
+) → Eval<S, Option<Bool>> {
+    if left_first {
+        let a <- vm.to_primitive(symbol, x, Some(NumberHint));
+        let b <- vm.to_primitive(symbol, y, Some(NumberHint));
+        vm.primitive_less(symbol, policy, a, b)
+    } else {
+        let b <- vm.to_primitive(symbol, y, Some(NumberHint));
+        let a <- vm.to_primitive(symbol, x, Some(NumberHint));
+        vm.primitive_less(symbol, policy, a, b)
+    }
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : RelationalExpression `<` ShiftExpression
+fn Calls::lt<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let x <- l_ref.get_value();
+    let r_ref <- right;
+    let y <- r_ref.get_value();
+    let result <- vm.is_less_than(symbol, policy, x, y, true);
+    Eval::pure(Boolean(match result {
+        None => false,
+        Some(b) => b,
+    }))
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : RelationalExpression `>` ShiftExpression
+fn Calls::gt<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let x <- l_ref.get_value();
+    let r_ref <- right;
+    let y <- r_ref.get_value();
+    let result <- vm.is_less_than(symbol, policy, y, x, false);
+    Eval::pure(Boolean(match result {
+        None => false,
+        Some(b) => b,
+    }))
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : RelationalExpression `<=` ShiftExpression
+fn Calls::le<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let x <- l_ref.get_value();
+    let r_ref <- right;
+    let y <- r_ref.get_value();
+    let result <- vm.is_less_than(symbol, policy, y, x, false);
+    Eval::pure(Boolean(match result {
+        None => false,
+        Some(b) => ! b,
+    }))
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : RelationalExpression `>=` ShiftExpression
+fn Calls::ge<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let x <- l_ref.get_value();
+    let r_ref <- right;
+    let y <- r_ref.get_value();
+    let result <- vm.is_less_than(symbol, policy, x, y, true);
+    Eval::pure(Boolean(match result {
+        None => false,
+        Some(b) => ! b,
+    }))
+}

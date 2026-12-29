@@ -1,0 +1,68 @@
+// Consequences for actual expressions, rather than just the intermediate
+// comparison. These examples quantify over the host's conversion methods.
+import self::order_operators;
+
+namespace Calls {
+    theorem primitive_order<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive):
+        vm.ordering(symbol, policy, Operand::literal(p.value()), Operand::literal(q.value())) =
+        vm.finish_order(p.order(q, policy))
+    {
+        have literals:
+            vm.ordering(symbol, policy, Operand::literal(p.value()), Operand::literal(q.value())) =
+            vm.order_values(symbol, policy, p.value(), q.value()) := Refl();
+        rw(literals, order_values, vm.already_primitive(symbol, p, Some(NumberHint)),
+            vm.already_primitive(symbol, q, Some(NumberHint)));
+        Refl()
+    }
+
+    theorem cycle<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy):
+        ∃ x, y, z: Operand<S>, vm.lt(symbol, policy, x, y) = Eval::pure(Boolean(true))
+            ∧ vm.lt(symbol, policy, y, z) = Eval::pure(Boolean(true))
+            ∧ vm.lt(symbol, policy, z, x) = Eval::pure(Boolean(true))
+    {
+        let a := Operand::literal<S>(BigInt(3));
+        let b := Operand::literal<S>(Str(JSString::ascii("10")));
+        let c := Operand::literal<S>(Str(JSString::ascii("2")));
+        ⟨a, b, c, Refl(), Refl(), Refl()⟩
+    }
+
+    theorem unordered_integer<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, k: ℤ, text: JSString, s: S,
+        bad: text.to_bigint() = None,
+    ): ∀ op: Relation,
+        op.run(vm, symbol, policy, Operand::literal(BigInt(k)), Operand::literal(Str(text))).run(s) =
+        (Ok(Boolean(false)), s)
+    {
+        apply Relation::all_false_iff(vm, symbol, policy, Operand::literal(BigInt(k)), Operand::literal(Str(text)), s, s).mpr;
+        have step := vm.primitive_order(symbol, policy, Plain(PBigInt(k)), Plain(PString(text)));
+        have order: Plain(PBigInt(k)).order(Plain(PString(text)), policy) = Some(Unordered) := {
+            have fails: Primitive::integer_text(k, text) = Unordered := {
+                rw(Primitive::integer_text, bad);
+                Refl()
+            };
+            cong_fn(λ (o: JSOrder) => Some(o), fails)
+        };
+        rw(order) in step;
+        cong_fn(λ (e: Eval<S, JSOrder>) => e.run(s), step)
+    }
+
+    theorem decimal_fraction<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, s: S):
+        ∀ op: Relation, op.run(vm, symbol, policy,
+            Operand::literal(BigInt(1)), Operand::literal(Str(JSString::ascii("1.0")))).run(s) = (Ok(Boolean(false)), s)
+    {
+        vm.unordered_integer(symbol, policy, 1, JSString::ascii("1.0"), s, Refl())
+    }
+
+    theorem symbol_left<S>(
+        vm: Calls<S>, symbol, id: ℕ, policy: NumericText::Policy, op: Relation, q: Primitive, s: S,
+    ): op.run(vm, symbol, policy, Operand::literal(Symbol(id)), Operand::literal(q.value())).run(s)
+        = vm.ops.error(TypeError).run(s)
+    {
+        have step := vm.primitive_order(symbol, policy, SymbolId(id), q);
+        have bad: SymbolId(id).order(q, policy) = None := Refl();
+        rw(bad) in step;
+        vm.one_order(symbol, policy, op, Operand::literal(Symbol(id)), Operand::literal(q.value()), s).trans(
+            cong_fn(λ (e: Eval<S, JSOrder>) => e.map(λ o => Boolean(op.holds(o))).run(s), step)
+        )
+    }
+}

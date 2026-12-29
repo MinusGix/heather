@@ -1,0 +1,215 @@
+// Characterize the code-unit loop by the common prefix and its
+// first distinguishing position, even on ill-formed UTF-16.
+import self::order_laws;
+
+namespace JSString {
+    fn Decisive(xs, ys: List<CodeUnit>) → Sort {
+        match (xs, ys) {
+            ([], [_, .._]) => Unit,
+            ([a, .._], [b, .._]) => a.value < b.value,
+            _ => Empty,
+        }
+    }
+
+    fn Earlier(xs, ys: List<CodeUnit>) → Sort {
+        ∃ prefix, left, right: List<CodeUnit>,
+            xs = prefix ++ left ∧ ys = prefix ++ right ∧ Decisive(left, right)
+    }
+
+    theorem before(
+        a, b: CodeUnit, xs, ys: List<CodeUnit>,
+        h: a.value < b.value,
+    ): units_less([a, ..xs], [b, ..ys]) = true {
+        rw(units_less, leb_true(Succ(a.value), b.value, h));
+        Refl()
+    }
+
+    theorem after(
+        a, b: CodeUnit, xs, ys: List<CodeUnit>,
+        h: b.value < a.value,
+    ): units_less([a, ..xs], [b, ..ys]) = false {
+        have down := leb_false(Succ(a.value), b.value, by omega);
+        rw(units_less, down, leb_true(Succ(b.value), a.value, h));
+        Refl()
+    }
+
+    theorem skip(a: CodeUnit, xs, ys: List<CodeUnit>): units_less([a, ..xs], [a, ..ys]) = units_less(xs, ys) {
+        have same := leb_false(Succ(a.value), a.value, by omega);
+        rw(units_less, same);
+        Refl()
+    }
+
+    theorem skip_prefix(pref, xs, ys: List<CodeUnit>): units_less(pref ++ xs, pref ++ ys) = units_less(xs, ys) {
+        match pref {
+            [] => Refl(),
+            [c, ..tail] with (ih) => skip(c, tail ++ xs, tail ++ ys).trans(ih),
+        }
+    }
+
+    theorem decisive(xs, ys: List<CodeUnit>, d: Decisive(xs, ys)): units_less(xs, ys) = true {
+        match (xs, ys) {
+            ([], [_, .._]) => Refl(),
+            ([a, ..l], [b, ..r]) => before(a, b, l, r, d),
+            _ => false_elim(d),
+        }
+    }
+
+    theorem unprefix(xs, ys: List<CodeUnit>, d: Earlier(xs, ys)): units_less(xs, ys) = true {
+        match d {
+            ⟨pref, l, r, hx, hy, first⟩ => { rw(hx, hy); skip_prefix(pref, l, r).trans(decisive(l, r, first)) },
+        }
+    }
+
+    theorem extend_prefix(c: CodeUnit, xs, ys: List<CodeUnit>, d: Earlier(xs, ys)): Earlier([c, ..xs], [c, ..ys]) {
+        match d {
+            ⟨pref, l, r, hx, hy, first⟩ => ⟨[c, ..pref], l, r, by rw(hx), by rw(hy), first⟩,
+        }
+    }
+
+    theorem prefix(xs: List<CodeUnit>): ∀ ys: List<CodeUnit>, units_less(xs, ys) → Earlier(xs, ys) {
+        match xs {
+            [] => λ ys h => match ys {
+                [] => false_elim(impossible_ft(h)),
+                [_, .._] => ⟨[], [], ys, Refl(), Refl(), ()⟩,
+            },
+            [a, ..l] with (ih) => λ ys h => match ys {
+                [] => false_elim(impossible_ft(h)),
+                [b, ..r] => match lt_trichotomy(a.value, b.value) {
+                    Inl(lt) => ⟨[], [a, ..l], [b, ..r], Refl(), Refl(), lt⟩,
+                    Inr(Inl(same)) => {
+                        have e := finite_repr(2 ^ 16).inj(a, b, same);
+                        rw(e, skip) in h;
+                        rw(e);
+                        extend_prefix(b, l, r, ih(r, h))
+                    },
+                    Inr(Inr(gt)) => false_elim(impossible_ft(after(a, b, l, r, gt).symm.trans(h))),
+                },
+            },
+        }
+    }
+
+    theorem less_iff(x, y: JSString): x.less_than(y) ↔ Earlier(x.value, y.value) {
+        ⟨prefix(x.value, y.value), unprefix(x.value, y.value)⟩
+    }
+
+    theorem exclusive(xs, ys: List<CodeUnit>, h: units_less(xs, ys)): units_less(ys, xs) = false {
+        match prefix(xs, ys, h) {
+            ⟨pref, l, r, left, right, first⟩ => {
+                rw(left, right, skip_prefix);
+                match (l, r) {
+                    ([], [_, .._]) => Refl(),
+                    ([a, ..as_], [b, ..bs]) => after(b, a, bs, as_, first),
+                    _ => false_elim(first),
+                }
+            },
+        }
+    }
+
+    theorem empty_right(xs: List<CodeUnit>): units_less(xs, []) = false {
+        match xs {
+            _ => Refl(),
+        }
+    }
+
+    theorem head_le(a, b: CodeUnit, xs, ys: List<CodeUnit>, h: units_less([a, ..xs], [b, ..ys])): a.value <= b.value {
+        le_of_not_lt(b.value, a.value, λ gt => impossible_ft(after(a, b, xs, ys, gt).symm.trans(h)))
+    }
+
+    theorem units_trans(xs: List<CodeUnit>): ∀ ys, zs: List<CodeUnit>,
+        units_less(xs, ys) → units_less(ys, zs) → units_less(xs, zs)
+    {
+        match xs {
+            [] => λ ys zs _ g => match zs {
+                [] => false_elim(impossible_ft(empty_right(ys).symm.trans(g))),
+                [_, .._] => Refl(),
+            },
+            [a, ..l] with (ih) => λ ys zs h g => match ys {
+                [] => false_elim(impossible_ft(h)),
+                [b, ..m] => match zs {
+                    [] => false_elim(impossible_ft(g)),
+                    [c, ..r] => {
+                        have ab := head_le(a, b, l, m, h);
+                        have bc := head_le(b, c, m, r, g);
+                        if e: a.value == c.value {
+                            have x := finite_repr(2 ^ 16).inj(a, b, by omega);
+                            have y := finite_repr(2 ^ 16).inj(c, b, by omega);
+                            rw(x, skip) in h;
+                            rw(y, skip) in g;
+                            rw(x, y, skip);
+                            ih(m, r, h, g)
+                        } else {
+                            before(a, c, l, r, by omega)
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    theorem trans(x, y, z: JSString, h: x.less_than(y), g: y.less_than(z)): x.less_than(z) {
+        units_trans(x.value, y.value, z.value, h, g)
+    }
+
+    theorem same_units(xs: List<CodeUnit>): ∀ ys: List<CodeUnit>,
+        units_less(xs, ys) = false → units_less(ys, xs) = false → xs = ys
+    {
+        match xs {
+            [] => λ ys h _ => match ys {
+                [] => Refl(),
+                [_, .._] => false_elim(impossible_ft(h.symm)),
+            },
+            [a, ..l] with (ih) => λ ys h g => match ys {
+                [] => false_elim(impossible_ft(g.symm)),
+                [b, ..r] => match lt_trichotomy(a.value, b.value) {
+                    Inl(lt) => false_elim(impossible_ft(h.symm.trans(before(a, b, l, r, lt)))),
+                    Inr(Inr(gt)) => false_elim(impossible_ft(g.symm.trans(before(b, a, r, l, gt)))),
+                    Inr(Inl(eq)) => {
+                        have e := finite_repr(2 ^ 16).inj(a, b, eq);
+                        rw(e, skip) in h;
+                        rw(e, skip) in g;
+                        by rw(e, ih(r, h, g))
+                    },
+                },
+            },
+        }
+    }
+
+    fn order(x, y: JSString) → JSOrder { JSOrder::from_tests(x.less_than(y), y.less_than(x)) }
+
+    theorem swap(x, y: JSString): x.order(y).reverse() = y.order(x) {
+        apply JSOrder::tests_reverse;
+        λ h g => impossible_ft(exclusive(x.value, y.value, h).symm.trans(g))
+    }
+
+    theorem as_result(x, y: JSString): Some(x.less_than(y)) = x.order(y).result() {
+        JSOrder::tests_result(x.less_than(y), y.less_than(x)).symm
+    }
+
+    theorem tie_iff(x, y: JSString): x.order(y) = Equal ↔ x = y {
+        have both: x.order(y) = Equal ↔ x.less_than(y) = false ∧ y.less_than(x) = false :=
+            by ground(order, JSOrder::from_tests);
+        ⟨
+            λ h => {
+                let t := both.mp(h);
+                apply project_inj;
+                same_units(x.value, y.value, t.left, t.right)
+            },
+            λ h => {
+                rw(h);
+                have self := exclusive(y.value, y.value);
+                have no: y.less_than(y) = false := {
+                    if p: y.less_than(y) { self(p) } else { p }
+                };
+                by rw(order, no)
+            },
+        ⟩
+    }
+
+    // U+10000 comes before U+E000 in UTF-16 code unit order.
+    theorem supplementary_first: units([CodeUnit::literal(55296), CodeUnit::literal(56320)]).less_than(
+        units([CodeUnit::literal(57344)])
+    )
+    {
+        Refl()
+    }
+}

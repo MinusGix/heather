@@ -11,7 +11,7 @@ from source import PARAMETER
 
 # A marker applies to the immediate call only. Preserve the original
 # columns, including any effects annotations, until reporting.
-PREFIX = r'(?P<marker>[?!] )?(?:<emu-meta effects="user-code">)?'
+PREFIX = r'(?P<marker>[?!] )?(?:<emu-meta (?:suppress-)?effects="user-code">)?'
 VAR = PARAMETER.pattern
 DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
                     r'(?P<name>[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
@@ -76,6 +76,12 @@ def calls(line):
             else:
                 openings.add(match.end() - 1)
                 args, end = arguments(line, match.end())
+                # The upper bound on the string loop is a mathematical
+                # minimum. Its arguments are checked by the loop reader.
+                if name == "min" and not base and not marker and re.fullmatch(
+                        rf"For each integer {VAR} such that 0 ≤ {VAR} &lt; min\({VAR}, {VAR}\), in ascending order, do",
+                        line.lstrip().removeprefix("1. ")):
+                    continue
                 if name.startswith("[[") and not base:
                     raise ValueError(f"no receiver for {name}")
                 kind = "method" if base else "numeric" if "::" in name else "operation"

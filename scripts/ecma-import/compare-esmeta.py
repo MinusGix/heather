@@ -14,6 +14,8 @@ from call_sites import compare_calls
 from dependencies import audit, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
+from order_tree import order_steps, order_witness
+from source import ORDER_HEADERS, ORDER_OPERATORS
 from object_tree import object_steps
 from property_tree import property_witness
 from reference_tree import reference_steps
@@ -38,7 +40,12 @@ def compare(directory, roots):
     # step sequence instead, requiring a unique match in this edition.
     by_steps = defaultdict(list)
     operations = {}
-    selected = {a.steps for a in algorithms}
+    # The extraction decodes the mathematical less-than sign in code.
+    # Keep the escaped text for source offsets and tree reconstruction.
+    def raw(a):
+        return tuple(s.replace(" &lt; ", " < ") for s in a.steps)
+
+    selected = {raw(a) for a in algorithms}
     for file in sorted((directory / "algos-json").glob("*.json")):
         obj = json.loads(file.read_text(encoding="utf-8"))["Algorithm"]
         name = operation_name(obj["head"])
@@ -55,7 +62,7 @@ def compare(directory, roots):
     sites = Counter()
     proofs = []
     for algorithm in algorithms:
-        matches = by_steps[algorithm.steps]
+        matches = by_steps[raw(algorithm)]
         if len(matches) != 1:
             raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
         name, parsed = matches[0]
@@ -76,6 +83,9 @@ def compare(directory, roots):
                 if algorithm.name in ("==", "!="):
                     proofs.append(loose_witness(algorithm, parsed, grammar))
                     continue
+                if algorithm.name in ORDER_OPERATORS:
+                    proofs.append(order_witness(algorithm, parsed, grammar))
+                    continue
                 reader = {ASSIGNMENT: assignment_witness, DELETE: delete_witness,
                           MEMBER: property_witness, RELATIONAL: property_witness,
                           SUPER: super_witness}.get(algorithm.clause, witness)
@@ -83,6 +93,13 @@ def compare(directory, roots):
             else:
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 require(header == algorithm.header, f"signature mismatch in {header}")
+                if algorithm.clause in ORDER_HEADERS:
+                    actual = order_steps(algorithm.name, parsed["body"], calls.prose)
+                    require(actual == algorithm.steps, "different ordering steps")
+                    if calls.prose:
+                        print(f"{name}: checked the unparsed assertion of finiteness")
+                    values += 1
+                    continue
                 if algorithm.name == "IsLooselyEqual":
                     require(loose_steps(parsed["body"], calls.prose, WEB_HOST) == algorithm.steps,
                             "different comparison rules before corrections")
@@ -129,7 +146,7 @@ def compare(directory, roots):
     # Independently check the trees translated from JSON, on arbitrary operands.
     path = TARGET / "ecma/esmeta.hthr"
     path.parent.mkdir(parents=True, exist_ok=True)
-    imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\n\n"
+    imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     path.write_text(imports + "\n\n".join(proofs) + "\n", encoding="utf-8")
     subprocess.run(["scripts/capped", TARGET / "release/heather", "check", "--root", DIRECTORY,
                     "--cache", TARGET / "k1-cache", path], cwd=ROOT, check=True)

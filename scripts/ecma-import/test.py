@@ -21,6 +21,7 @@ import numeric_grammar
 import numeric_probes
 import numeric_semantics
 import numeric_tree
+import order_tree
 import private_probes
 import probe_results
 import round_probes
@@ -43,7 +44,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -188,12 +189,12 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS,
+                                        EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 99)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 107)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -225,7 +226,7 @@ class Import(unittest.TestCase):
                 elif algorithm.clause == SUPER:
                     self.assertIn("fn SuperContext::", view)
                     self.assertNotIn("traversal.hthr:", view)
-                elif output == PROPERTY_ACCESS:
+                elif output in (PROPERTY_ACCESS, ORDER):
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == LOOSE_OPERATIONS:
                     self.assertIn("fn Calls::loose", view)
@@ -235,7 +236,7 @@ class Import(unittest.TestCase):
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
         self.assertIn("fn Value::compare(", explain("SameValue", algorithms, (), code))
         with self.assertRaisesRegex(ValueError, "selected operation"):
-            explain("<", algorithms, (), code)
+            explain("instanceof", algorithms, (), code)
         repaired = explain("??", read_algorithms(BROKEN), (*CORRECTIONS, FIX), generate(read_algorithms(BROKEN), (*CORRECTIONS, FIX)))
         self.assertIn(" | " + FIX.before, repaired)
         self.assertIn("    + " + FIX.after, repaired)
@@ -244,8 +245,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (115, 687))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (99, 603, 32))
+        self.assertEqual((full["blocks"], full["steps"]), (119, 742))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (107, 686, 35))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -854,8 +855,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 99, "steps": 603, "tests": 240, "assertions": 32, "calls": 296,
-            "propagate": 183, "normal": 12, "refinements": 81, "from_assertions": 7,
+            "rules": 107, "steps": 686, "tests": 274, "assertions": 35, "calls": 331,
+            "propagate": 211, "normal": 12, "refinements": 91, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1048,6 +1049,98 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class Ordering(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rules = read_algorithms(SNAPSHOT)
+        cls.interfaces = contracts.catalog(contracts.pinned(), rules)
+        cls.rules = {r.name: r for r in rules}
+
+    def changed(self, name, before, after):
+        rule = self.rules[name]
+        self.assertIn(before, "\n".join(rule.steps))
+        return replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+
+    def test_both_bounds_and_suppression_need_the_right_evidence(self):
+        for before, after, message in [
+            ("min(_lx_, _ly_)", "min(_lx_, _lx_)", "missing bound.*_py_"),
+            ("min(_lx_, _ly_)", "min(_ly_, _ly_)", "missing bound.*_px_"),
+            ("length of _px_", "length of _x_", "String length"),
+            ("ToNumeric(_px_)", "ToNumeric(_x_)", "can run user code"),
+            ("ToNumeric(_py_)", "ToNumeric(_y_)", "can run user code"),
+            ("_nx_ is *undefined*", "_nx_ is *null*", "inconsistent type"),
+            ("_nx_ is *undefined*", "_nx_ is a BigInt", "cannot refine"),
+        ]:
+            rule = self.changed("IsLessThan", before, after)
+            with self.subTest(change=after), self.assertRaisesRegex(ValueError, message):
+                check_rule(rule, self.interfaces)
+        rule = self.changed("ToNumeric", "ToNumber(_primValue_)", "ToNumber(_value_)")
+        with self.assertRaisesRegex(ValueError, "can run user code"):
+            check_rule(rule, self.interfaces)
+        for name, paths in [("IsLessThan", [[(1, 1), (2, 3)], [(1, 2), (2, 2)]]),
+                            ("ToNumeric", [[(1,), (2,)]])]:
+            sites = check_rule(self.rules[name], self.interfaces)
+            evidence = [data["primitive_from"] for _, cs in sites.values()
+                        for _, data in cs if "no_user_code" in data]
+            self.assertEqual(evidence, paths)
+
+    def test_nonfinite_values_cannot_reach_the_mathematical_comparison(self):
+        for name, before, after in [
+            ("Number::lessThan", "_x_ is *+∞*", "_x_ is *-∞*"),
+            ("IsLessThan", "_nx_ or _ny_ is *NaN*", "_nx_ is *NaN*"),
+            ("IsLessThan", "_ny_ is *+∞*", "_ny_ is *-∞*"),
+        ]:
+            with self.subTest(name=name, change=after), self.assertRaisesRegex(ValueError, "non-finite"):
+                emit(self.changed(name, before, after))
+
+    def test_exact_control_flow_and_earlier_syntax(self):
+        for name, before, after in [
+            ("IsLessThan", "ascending order", "descending order"),
+            ("IsLessThan", "0 ≤ _i_ &lt;", "0 ≤ _i_ ≤"),
+            ("IsLessThan", "ToPrimitive(_y_", "ToPrimitive(_x_"),
+            ("IsLessThan", "BigInt::lessThan(_nx_, _py_)", "BigInt::lessThan(_py_, _nx_)"),
+            ("IsLessThan", "suppress-effects", "effects"),
+            ("BigInt::lessThan", "ℝ(_y_)", "ℝ(_x_)"),
+            ("ToNumeric", "is a BigInt", "is a Number"),
+            ("<=", "either *true* or *undefined*", "either *false* or *undefined*"),
+            (">", "IsLessThan(_rVal_, _lVal_", "IsLessThan(_lVal_, _lVal_"),
+        ]:
+            with self.subTest(name=name, change=after), self.assertRaises(ValueError):
+                emit(self.changed(name, before, after))
+        for name in ("Number::lessThan", "BigInt::lessThan", "<", ">="):
+            rule = self.rules[name]
+            last = rule.steps[-1].removeprefix("1. Return ")
+            earlier = (*rule.steps[:-2], rule.steps[-2] + " Otherwise, return " + last)
+            self.assertEqual(emit(replace(rule, steps=earlier)), emit(rule))
+
+    def test_structured_integer_loop_and_effect_annotation(self):
+        def ref(name):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+
+        def block(*items):
+            return {"BlockStep": {"block": {"StepBlock": {
+                "steps": [{"SubStep": {"step": s, "directive": None}} for s in items]}}}}
+
+        high = {"MathFuncExpression": {"op": {"Min": {}}, "args": [ref("lx"), ref("ly")]}}
+        loop = {"variable": ref("i")["ReferenceExpression"]["ref"], "ascending": True, "lowInclusive": True,
+                "highInclusive": False, "low": {"DecimalMathValueLiteral": {"n": 0}}, "high": high, "body": block()}
+        call = invoke("ToNumeric", ref("p"))
+        call["InvokeAbstractOperationExpression"]["tag"] = {"AfterCall": {"c": "suppress-effects"}}
+        steps = block({"ForEachIntegerStep": loop}, {"ReturnStep": {"expr": marked(True, call)}})
+        self.assertEqual(order_tree.order_steps("IsLessThan", steps, []), (
+            "1. For each integer _i_ such that 0 ≤ _i_ &lt; min(_lx_, _ly_), in ascending order, do",
+            '1. Return ? <emu-meta suppress-effects="user-code">ToNumeric(_p_)</emu-meta>.',
+        ))
+        for key in ("ascending", "lowInclusive", "highInclusive"):
+            loop[key] = not loop[key]
+            with self.subTest(flag=key), self.assertRaisesRegex(ValueError, "half-open"):
+                order_tree.order_steps("IsLessThan", steps, [])
+            loop[key] = not loop[key]
+        high["MathFuncExpression"]["op"] = {"Max": {}}
+        with self.assertRaisesRegex(ValueError, "minimum"):
+            order_tree.order_steps("IsLessThan", steps, [])
 
 
 class LooseComparison(unittest.TestCase):
@@ -1887,6 +1980,26 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_wrong_conversion_order_or_zero_rule_breaks_comparison_laws(self):
+        rules = {r.name: r for r in read_algorithms(SNAPSHOT)}
+        path = self.directory / ORDER.name
+        for name, number, before, after, law in (
+                (">", 5, "*false*", "*true*", "order_operators.hthr"),
+                ("Number::lessThan", 4, "*false*", "*true*", "numeric_order.hthr")):
+            rule = rules[name]
+            step = rule.steps[number - 1]
+            self.assertIn(before, step)
+            broken = change_step(rule, number, step.replace(before, after))
+            path.write_text(generate(read_algorithms(broken))[ORDER])
+            checked = self.check(path.name)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+            failed = self.check(law)
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertIn(law, failed.stdout)
+        path.write_text(ORDER.read_text())
+        restored = self.check("order_operators.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_wrong_result_in_the_primitive_table_breaks_a_client_proof(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "IsLooselyEqual")

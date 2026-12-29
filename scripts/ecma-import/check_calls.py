@@ -116,7 +116,7 @@ def infer(expr, variables, catalog):
         return "List<String>" if all(a["inferred"] == "String" for a in items) else "List<Value>"
     if sites := calls(expr):
         site = sites[0]
-        if (expr[:site.start] in ("", "? ", "! ", "the ", '? <emu-meta effects="user-code">')
+        if (expr[:site.start] in ("", "? ", "! ", "the ", '? <emu-meta effects="user-code">', "? " + NO_USER_CODE)
                 and expr[site.end:] in ("", "</emu-meta>") and site.name in catalog):
             if site.name == "ParseText" and len(site.args) == 2 and site.args[1] in (
                     "|StringIntegerLiteral|", "|StringNumericLiteral|"):
@@ -192,6 +192,10 @@ TYPE_TESTS = {
     "*undefined*": "Undefined", "*null*": "Null", "~empty~": "Empty", "either *undefined* or *null*": "Undefined|Null",
 }
 LOCATION = rf"{VAR}(?:\.\[\[[A-Za-z]+\]\])?"
+LENGTH = re.compile(rf"the length of ({VAR})")
+UNIT = re.compile(rf"the numeric value of the code unit at index ({VAR}) within ({VAR})")
+INDICES = re.compile(rf"For each integer ({VAR}) such that 0 ≤ \1 &lt; min\(({VAR}), ({VAR})\), in ascending order, do")
+NO_USER_CODE = '<emu-meta suppress-effects="user-code">'
 
 
 def describe(domain):
@@ -209,9 +213,13 @@ class Flow:
     # name or field -> (remaining type, source steps contributing to it)
     facts: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
+    # Immutable string lengths and the strings for which a loop index
+    # is in range. A bound on one string does not confer it on another.
+    lengths: dict = field(default_factory=dict)
+    bounds: dict = field(default_factory=dict)
 
     def copy(self):
-        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy())
+        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy(), self.lengths.copy(), self.bounds.copy())
 
     def fact(self, text, catalog):
         # A slot's type is available only on the right kind of record.
@@ -235,6 +243,16 @@ class Flow:
             arg.update(refined=ty, evidence=sorted(why))
 
     def assign(self, name, expr, catalog, path, *, new):
+        if new and (m := LENGTH.fullmatch(expr)):
+            if name in self.declared or self.fact(m[1], catalog)[0] != "String":
+                raise ValueError("expected a fresh binding for a String length")
+            self.declared[name], self.lengths[name] = "Length", m[1]
+            return
+        if new and (m := UNIT.fullmatch(expr)):
+            if name in self.declared or m[2] not in self.bounds.get(m[1], ()):
+                raise ValueError(f"missing bound on {m[1]} for {m[2]}")
+            self.declared[name] = "UnitValue"
+            return
         ty, why = self.fact(expr, catalog)
         if new:
             if name in self.declared:
@@ -244,13 +262,24 @@ class Flow:
             expected = infer(name, self.declared, catalog)
             if not members(ty) <= members(expected):
                 raise ValueError(f"assignment of {ty} to {name}: expected {expected}")
-            if name in self.same or any(k.startswith(name + ".") for k in self.facts):
+            if (name in self.same or any(k.startswith(name + ".") for k in self.facts)
+                    or name in self.lengths or name in self.lengths.values() or name in self.bounds):
                 raise ValueError(f"unhandled update of related bindings for {name}")
         if expr.startswith("? ToPrimitive("):
             # The translated operation has a stronger codomain than its
             # ecmarkup header. No successful path returns an object.
             ty = "Primitive"
         self.facts[name] = ty, why | {path}
+
+    def check_suppressed(self, site, data, catalog):
+        if site.name not in ("ToNumeric", "ToNumber") or site.marker != "?":
+            raise ValueError("unsupported suppression of user-code effects")
+        ty, why = self.fact(site.args[0], catalog)
+        if not members(ty) <= members("Primitive"):
+            raise ValueError(f"{site.name} can run user code on {site.args[0]} of type {ty}")
+        data["no_user_code"] = {"ToNumber": "number_laws.hthr / Calls::primitive_number",
+                                "ToNumeric": "order_laws.hthr / Calls::primitive_numeric"}[site.name]
+        data["primitive_from"] = sorted(why)
 
     def check_normal(self, site, data, catalog):
         if site.name == "IsLooselyEqual":
@@ -338,6 +367,8 @@ def join(paths):
         result.facts = {k: (union((ty, p.facts[k][0])), why | p.facts[k][1])
                         for k, (ty, why) in result.facts.items() if k in p.facts}
         result.same = {k: v for k, v in result.same.items() if p.same.get(k) == v}
+        result.lengths = {k: v for k, v in result.lengths.items() if p.lengths.get(k) == v}
+        result.bounds = {k: v for k, v in result.bounds.items() if p.bounds.get(k) == v}
     return result
 
 
@@ -376,6 +407,8 @@ def check_rule(rule, catalog):
                     active.check(data["receiver"], catalog)
                 if "normal" in data:
                     active.check_normal(site, data, catalog)
+                if raw[:site.start].endswith(NO_USER_CODE):
+                    active.check_suppressed(site, data, catalog)
                 sites.append((site, data))
             result[path] = test, sites
             if path in blocks:
@@ -387,6 +420,12 @@ def check_rule(rule, catalog):
                     if m[2] in yes.declared:
                         raise ValueError(f"duplicate loop variable {m[2]}")
                     yes.declared[m[2]] = item[1]
+                    block(path, yes)
+                elif m := INDICES.fullmatch(text):
+                    if m[1] in yes.declared or any(n not in yes.lengths for n in m.groups()[1:]):
+                        raise ValueError("expected a fresh index bounded by two String lengths")
+                    yes.declared[m[1]] = "Index"
+                    yes.bounds[m[1]] = frozenset(yes.lengths[n] for n in m.groups()[1:])
                     block(path, yes)
                 elif text == "Repeat,":
                     block(path, yes)

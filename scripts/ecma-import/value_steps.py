@@ -28,6 +28,8 @@ def term(node):
         x = data["double"]
         if x == "NaN":
             return "*NaN*"
+        if x in ("Infinity", "-Infinity"):
+            return ("*+∞*" if x == "Infinity" else "*-∞*") + "<sub>𝔽</sub>"
         # JSON's -0.0 and 0.0 compare equal in Python.
         require(type(x) is float and x == 0, f"unexpected Number literal {x}")
         return ("*-0*" if copysign(1, x) < 0 else "*+0*") + "<sub>𝔽</sub>"

@@ -6,7 +6,7 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 99 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 107 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -14,7 +14,7 @@ The [design and feature list](../docs/library/javascript-design.md) follow 99 al
 
 `PropertyOps::comma_unbound` shows why removing `null,` from `typeof (null, x)` can change a throw into a string. `Value::type_undefined` characterizes that string for an already obtained value. The review of the pinned 2025 edition applies TC39's real editorial correction of the test for the internal call method. The 2026 pin remains untouched.
 
-[The web importer](../docs/library/javascript-web.md) checks the HTML and Web IDL contracts. `Browser::logical` accounts for the callable, falsy collection. `DocumentAll::stable` covers two calls to the getter and `shadow` explains how the property can return an image. Web IDL writes use an explicit local hypothesis about a missing return. Firefox matched all 99 observations. Chromium differed on six involving an image named `all`. Both passed the eight pinned Annex B runs.
+[The web importer](../docs/library/javascript-web.md) checks the HTML and Web IDL contracts. `Browser::logical` accounts for the callable, falsy collection. `DocumentAll::stable` covers two calls to the getter and `shadow` explains how the property can return an image. Web IDL writes use an explicit local hypothesis about a missing return. Firefox matched all 99 observations. Chromium differed on six involving an image named `all`. Both passed the sixteen pinned Annex B runs.
 
 `GetV` passes the original receiver to a getter even after boxing. `Calls::method_found` recovers the callable object and post-read state. The 2025 review now translates the eight rows of the `ToObject` table.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 603 steps to 240 tests, 296 calls and their generated definitions. It follows 81 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 686 steps to 274 tests, 331 calls and their generated definitions. It follows 91 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -72,13 +72,15 @@ A [second reader](../docs/library/javascript-loose.md#checking-the-recursive-equ
 
 [Comparison contexts](../docs/library/javascript-loose.md#what-comparisons-can-distinguish) distinguish exactly the Map and Set keys. Both Rust kernels and Lean accepted 5,125 entries, including the precise effect of enabling the web exception. All six engines matched 592 traced equality inputs each. Both browsers matched another 96 with the collection itself, including a throwing getter on the collection. The four shells passed 286 pinned Test262 equality runs each.
 
+[The four relational operators](../docs/library/javascript-order.md) project a single order, preserving reads, user calls, thrown values and final states. The numeric and UTF-16 orders are transitive separately. Heather proves a cycle for the mixed comparison. Both Rust kernels and Lean accepted 5,093 entries. The call checker traces three user-code suppressions to primitive inputs.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript source parser or model of divergence. Account for any prose left unresolved by a source parser.
 
 ## Resume
-Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Trace the conversion order for the four relational operators and the unordered cases of IsLessThan.
+Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Use `--uses IsLooselyEqual` to see the repaired assertions. Run `compare-equality.py --engine node --replay`. Use `--uses ToNumeric` to trace both primitive conversions and check `examples/javascript/order_examples.hthr`.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 72 operation signatures and step trees, 27 grammar targets and 296 call sites. The independent JSON translation of all 27 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 99 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 76 operation signatures and step trees, 31 grammar targets and 331 call sites. The independent JSON translation of all 31 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 107 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
 Both Rust kernels and the checker in Lean accepted all 4,503 globals in the super and deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

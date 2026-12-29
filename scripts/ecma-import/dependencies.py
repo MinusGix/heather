@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import (ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, RELATIONAL,
+from source import (ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     SUPER, THIS_HEADERS)
 from structured import require, unwrap
 
@@ -193,7 +193,9 @@ def audit(algorithm, calls, arities):
             if algorithm.name.endswith("[]"):
                 extra[COMPUTED] = ("?", 3)
     if algorithm.clause == RELATIONAL:
-        if algorithm.name == "#in":
+        if algorithm.name in ORDER_OPERATORS:
+            extra["IsLessThan"] = ("?", 3)
+        elif algorithm.name == "#in":
             syntax.add("StringValue")
         else:
             extra.update({"HasProperty": ("?", 2), "ToPropertyKey": ("?", 1)})
@@ -231,7 +233,9 @@ def audit(algorithm, calls, arities):
     if algorithm.name in ("StringToNumber", "StringToBigInt"):
         extra["ParseText"] = ("", 2)
         syntax.add("StringNumericValue" if algorithm.name == "StringToNumber" else "MV")
-    if algorithm.name == "ToNumber":
+    if algorithm.name == "IsLessThan":
+        extra.update({"ToPrimitive": ("?", 2), "ToNumeric": ("?", 1)})
+    if algorithm.name in ("ToNumber", "ToNumeric"):
         extra.update({"ToPrimitive": ("?", 2), "ToNumber": ("?", 1)})
     if algorithm.name == "ToString":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("?", 1),

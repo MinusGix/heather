@@ -1,0 +1,232 @@
+// Give Number and BigInt a common mathematical order without rounding
+// an integer, including signed zeros, infinities and the unordered case.
+import self::order_laws;
+
+namespace Numeric {
+    inductive Extended {
+        Missing,
+        MinusInfinity,
+        FiniteValue(q: Rat),
+        PlusInfinity,
+    }
+
+    fn extend(x: Numeric) → Extended {
+        match x {
+            AsNumber(NaN(_)) => Missing,
+            AsNumber(Inf(true, _)) => MinusInfinity,
+            AsNumber(Inf(false, _)) => PlusInfinity,
+            AsNumber(FFin(f)) => FiniteValue(fval(binary64(), f)),
+            AsBigInt(z) => FiniteValue(Rat::of_int(z)),
+        }
+    }
+
+    fn classify(x, y: Extended) → JSOrder {
+        match (x, y) {
+            (Missing, _) => Unordered,
+            (_, Missing) => Unordered,
+            (MinusInfinity, MinusInfinity) => Equal,
+            (PlusInfinity, PlusInfinity) => Equal,
+            (MinusInfinity, _) => Less,
+            (_, MinusInfinity) => Greater,
+            (PlusInfinity, _) => Greater,
+            (_, PlusInfinity) => Less,
+            (FiniteValue(a), FiniteValue(b)) => JSOrder::from_tests(a.lt_bool(b), b.lt_bool(a)),
+        }
+    }
+
+    fn order(x, y: Numeric) → JSOrder { classify(x.extend(), y.extend()) }
+
+    theorem exact_swap(a, b: Rat): JSOrder::from_tests(a.lt_bool(b), b.lt_bool(a)).reverse() =
+        JSOrder::from_tests(b.lt_bool(a), a.lt_bool(b))
+    {
+        JSOrder::tests_reverse(a.lt_bool(b), b.lt_bool(a), λ lt gt =>
+            Rat::field.lt_irrefl(a)(Rat::field.lt_trans(a.lt_of_bool(b, lt), b.lt_of_bool(a, gt))))
+    }
+
+    theorem swap(x, y: Numeric): x.order(y).reverse() = y.order(x) {
+        rw(order);
+        match (x.extend(), y.extend()) {
+            (FiniteValue(a), FiniteValue(b)) => exact_swap(a, b),
+            (MinusInfinity, MinusInfinity) => Refl(),
+            (PlusInfinity, PlusInfinity) => Refl(),
+            (Missing, Missing) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem integer_order(x, y: ℤ): JSBigInt::less_than(x, y) = Rat::lt_bool(Rat::of_int(x), Rat::of_int(y)) {
+        have left: Rat::of_int(x).cross(Rat::of_int(y)) = x := Int::mul_one(x);
+        have right: Rat::of_int(y).cross(Rat::of_int(x)) = y := Int::mul_one(y);
+        by rw(Rat::lt_bool, left, right)
+    }
+
+    theorem same_not_less(a: Rat): a.lt_bool(a) = false {
+        if h: a.lt_bool(a) {
+            false_elim(Rat::field.lt_irrefl(a)(a.lt_of_bool(a, h)))
+        } else {
+            h
+        }
+    }
+
+    theorem finite_order(a, b: Finite(binary64())):
+        JSNumber::less_than(FFin(a), FFin(b)) = Some(Rat::lt_bool(fval(binary64(), a), fval(binary64(), b)))
+    {
+        rw(JSNumber::less_than);
+        if h: (FFin(a): JSNumber) == FFin(b) {
+            have eq: a = b := by ground(h);
+            by rw(eq, same_not_less)
+        } else if z: (FFin(a): JSNumber) == JSNumber::zero(false) && FFin(b) == JSNumber::zero(true) {
+            have x: a = Finite::zero(binary64(), false) := by ground(z, JSNumber::zero);
+            have y: b = Finite::zero(binary64(), true) := by ground(z, JSNumber::zero);
+            rw(x, y);
+            Refl()
+        } else if z: (FFin(a): JSNumber) == JSNumber::zero(true) && FFin(b) == JSNumber::zero(false) {
+            have x: a = Finite::zero(binary64(), true) := by ground(z, JSNumber::zero);
+            have y: b = Finite::zero(binary64(), false) := by ground(z, JSNumber::zero);
+            rw(x, y);
+            Refl()
+        } else {
+            Refl()
+        }
+    }
+
+    theorem as_result(x, y: Numeric): x.less_than(y) = x.order(y).result() {
+        match (x, y) {
+            (AsBigInt(z), AsBigInt(w)) => {
+                let a := Rat::of_int(z);
+                let b := Rat::of_int(w);
+                have same := JSOrder::tests_result(a.lt_bool(b), b.lt_bool(a));
+                cong_fn(λ (bit: Bool) => Some(bit), integer_order(z, w)).trans(same.symm)
+            },
+            (AsNumber(a), AsNumber(b)) => match (a, b) {
+                (FFin(f), FFin(g)) => {
+                    let x := fval(binary64(), f);
+                    let y := fval(binary64(), g);
+                    finite_order(f, g).trans(JSOrder::tests_result(x.lt_bool(y), y.lt_bool(x)).symm)
+                },
+                (Inf(s, _), Inf(t, _)) => match (s, t) {
+                    _ => Refl(),
+                },
+                (Inf(s, _), _) => match s {
+                    _ => Refl(),
+                },
+                (_, Inf(t, _)) => match t {
+                    _ => Refl(),
+                },
+                _ => Refl(),
+            },
+            (AsNumber(n), AsBigInt(k)) => match n {
+                FFin(f) => {
+                    let a := fval(binary64(), f);
+                    let b := Rat::of_int(k);
+                    JSOrder::tests_result(a.lt_bool(b), b.lt_bool(a)).symm
+                },
+                Inf(s, _) => match s {
+                    _ => Refl(),
+                },
+                NaN(_) => Refl(),
+            },
+            (AsBigInt(k), AsNumber(n)) => match n {
+                FFin(f) => {
+                    let a := Rat::of_int(k);
+                    let b := fval(binary64(), f);
+                    JSOrder::tests_result(a.lt_bool(b), b.lt_bool(a)).symm
+                },
+                Inf(s, _) => match s {
+                    _ => Refl(),
+                },
+                NaN(_) => Refl(),
+            },
+        }
+    }
+
+    theorem exact_iff(a, b: Rat): classify(FiniteValue(a), FiniteValue(b)) = Less ↔ a < b {
+        have bit := JSOrder::tests_less(a.lt_bool(b), b.lt_bool(a));
+        ⟨λ h => a.lt_of_bool(b, bit.mp(h)), λ h => {
+            apply bit.mpr;
+            if ok: a.lt_bool(b) { ok } else { false_elim(a.not_lt_of_bool(b, ok)(h)) }
+        }⟩
+    }
+
+    theorem classify_trans(
+        x, y, z: Extended,
+        left: classify(x, y) = Less,
+        right: classify(y, z) = Less,
+    ): classify(x, z) = Less {
+        match (x, y, z) {
+            (FiniteValue(a), FiniteValue(b), FiniteValue(c)) => exact_iff(a, c).mpr(
+                Rat::field.lt_trans(exact_iff(a, b).mp(left), exact_iff(b, c).mp(right))
+            ),
+            _ => by ground(left, right, classify),
+        }
+    }
+
+    theorem trans(
+        x, y, z: Numeric,
+        first: x.less_than(y) = Some(true),
+        second: y.less_than(z) = Some(true),
+    ): x.less_than(z) = Some(true) {
+        rw(x.as_result(y), JSOrder::less_iff) in first;
+        rw(y.as_result(z), JSOrder::less_iff) in second;
+        rw(x.as_result(z), JSOrder::less_iff);
+        classify_trans(x.extend(), y.extend(), z.extend(), first, second)
+    }
+
+    fn is_nan(x: Numeric) → Bool {
+        match x {
+            AsNumber(NaN(_)) => true,
+            _ => false,
+        }
+    }
+
+    theorem missing_iff(x: Numeric): x.extend() = Missing ↔ x.is_nan() {
+        by ground(extend, is_nan)
+    }
+
+    theorem unordered_iff(x, y: Numeric): x.order(y) = Unordered ↔ x.is_nan() ∨ y.is_nan() {
+        rw(order, -x.missing_iff, -y.missing_iff);
+        match (x.extend(), y.extend()) {
+            (FiniteValue(a), FiniteValue(b)) => {
+                have ne := JSOrder::tests_ordered(a.lt_bool(b), b.lt_bool(a));
+                ⟨λ h => false_elim(ne(h)), λ h => by ground(h)⟩
+            },
+            _ => by ground(classify),
+        }
+    }
+
+    theorem undefined_iff(x, y: Numeric): x.less_than(y) = None ↔ x.is_nan() ∨ y.is_nan() {
+        rw(x.as_result(y), -x.unordered_iff(y));
+        by ground(JSOrder::result)
+    }
+
+    theorem tie_iff(a, b: Rat): classify(FiniteValue(a), FiniteValue(b)) = Equal ↔ a ≈ b {
+        have both: JSOrder::from_tests(a.lt_bool(b), b.lt_bool(a)) = Equal
+            ↔ a.lt_bool(b) = false ∧ b.lt_bool(a) = false := by ground(JSOrder::from_tests);
+        ⟨
+            λ tie => {
+                let tests := both.mp(tie);
+                have same := a.not_apart_of_bool(b, tests.left, tests.right);
+                match a.lt_trichotomy(b) {
+                    Inl(lt) => false_elim(same(Inl(lt))),
+                    Inr(Inl(eq)) => eq,
+                    Inr(Inr(gt)) => false_elim(same(Inr(gt))),
+                }
+            },
+            λ eq => {
+                apply both.mpr;
+                ⟨
+                    if lt: a.lt_bool(b) {
+                        false_elim(Apartness::not_same(a.apart_of_lt_bool(b, lt), eq))
+                    } else {
+                        lt
+                    },
+                    if gt: b.lt_bool(a) {
+                        false_elim(Apartness::not_same(a.apart_of_gt_bool(b, gt), eq))
+                    } else {
+                        gt
+                    },
+                ⟩
+            },
+        ⟩
+    }
+}

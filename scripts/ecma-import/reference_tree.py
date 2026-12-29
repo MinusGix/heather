@@ -31,6 +31,17 @@ def reference_steps(body, *, allocation=False, optional=None):
                 require(loop["cond"] == {"NoCondition": {}}, "expected unconditional repeat")
                 yield lead + "Repeat,"
                 yield from descend(loop["body"], prefix + "  ")
+            elif "ForEachIntegerStep" in step:
+                loop = unwrap(step, "ForEachIntegerStep")
+                require(loop["lowInclusive"] is True and loop["highInclusive"] is False
+                        and loop["ascending"] is True, "expected an ascending half-open interval")
+                high = unwrap(loop["high"], "MathFuncExpression")
+                require(high["op"] == {"Min": {}}, "expected minimum string length")
+                x, y = map(expression, high["args"])
+                var = f"_{variable(loop['variable'])}_"
+                yield (lead + f"For each integer {var} such that {expression(loop['low'])} ≤ {var} &lt; "
+                       f"min({x}, {y}), in ascending order, do")
+                yield from descend(loop["body"], prefix + "  ")
             elif "ForEachStep" in step:
                 loop = unwrap(step, "ForEachStep")
                 kinds = {None: "element", "a Private Name": "Private Name", "a Private Element": "PrivateElement"}

@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "29f52fd0c2f2dbf0c343793275836271fe7a0ef845552b8d2fbc6c9fd99182d3"
+SNAPSHOT_SHA256 = "00c13d61b16718de6b0078f26a13b8a4a9085a3c57e1de0a21bb36a9327973a5"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -31,6 +31,8 @@ NUMBER_OPERATIONS = DIRECTORY / "numbers.hthr"
 LOOSE_OPERATIONS = DIRECTORY / "loose.hthr"
 LOOSE_UNFOLD = DIRECTORY / "loose_unfold.hthr"
 LOOSE = "sec-islooselyequal"
+ORDER = DIRECTORY / "order.hthr"
+ORDER_OPERATORS = ("<", ">", "<=", ">=")
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -108,6 +110,14 @@ NUMBER_HEADERS = {
     "sec-stringtonumber": "StringToNumber ( _str_: a String, ): a Number",
     "sec-stringtobigint": "StringToBigInt ( _str_: a String, ): a BigInt or *undefined*",
     "sec-tonumber": f"ToNumber ( {ARGUMENT}{OP_RESULT}a Number or a throw completion",
+}
+ORDER_HEADERS = {
+    "sec-numeric-types-number-lessThan": f"Number::lessThan {NUMBER} or *undefined*",
+    "sec-numeric-types-bigint-lessThan": "BigInt::lessThan ( _x_: a BigInt, _y_: a BigInt, ): a Boolean",
+    "sec-tonumeric": ("ToNumeric ( _value_: an ECMAScript language value, " + OP_RESULT +
+                      "either a Number or a BigInt, or a throw completion"),
+    "sec-islessthan": ("IsLessThan ( _x_: an ECMAScript language value, _y_: an ECMAScript language value, "
+                       "_LeftFirst_: a Boolean, " + OP_RESULT + "either a Boolean or *undefined*, or a throw completion"),
 }
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
@@ -195,6 +205,7 @@ HEADERS = {
     MAKE_PRIVATE: f"MakePrivateReference ( {BASE}_privateIdentifier_: a String, ): a Reference Record",
     **CONVERSION_HEADERS,
     **NUMBER_HEADERS,
+    **ORDER_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -212,8 +223,8 @@ PRODUCTIONS = {
                                  ("`.` PrivateIdentifier", ".#")]
     },
     RELATIONAL: {
-        **{f"RelationalExpression : RelationalExpression `{op}` ShiftExpression": None
-           for op in ("<", ">", "<=", ">=", "instanceof")},
+        **{f"RelationalExpression : RelationalExpression `{op}` ShiftExpression": op for op in ORDER_OPERATORS},
+        "RelationalExpression : RelationalExpression `instanceof` ShiftExpression": None,
         "RelationalExpression : RelationalExpression `in` ShiftExpression": "in",
         "RelationalExpression : PrivateIdentifier `in` ShiftExpression": "#in",
     },

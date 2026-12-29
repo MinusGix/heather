@@ -166,6 +166,7 @@ import bindings;
 import super_access;
 import conversions;
 import numbers;
+import order;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")

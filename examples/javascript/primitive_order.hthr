@@ -1,0 +1,127 @@
+// A single comparison for both argument orders. None means a
+// TypeError here. Unordered is a successful comparison.
+import self::numeric_order;
+import self::string_order;
+
+namespace Primitive {
+    fn integer_text(k: ℤ, s: JSString) → JSOrder {
+        match s.to_bigint() {
+            None => Unordered,
+            Some(z) => AsBigInt(k).order(AsBigInt(z)),
+        }
+    }
+
+    fn from_numeric(p, q: Primitive, policy: NumericText::Policy) → Option<JSOrder> {
+        match (p.numeric(policy), q.numeric(policy)) {
+            (Some(x), Some(y)) => Some(x.order(y)),
+            _ => None,
+        }
+    }
+
+    fn order(p, q: Primitive, policy: NumericText::Policy) → Option<JSOrder> {
+        match (p, q) {
+            (Plain(PString(a)), Plain(PString(b))) => Some(a.order(b)),
+            (Plain(PBigInt(k)), Plain(PString(s))) => Some(integer_text(k, s)),
+            (Plain(PString(s)), Plain(PBigInt(k))) => Some(integer_text(k, s).reverse()),
+            _ => from_numeric(p, q, policy),
+        }
+    }
+
+    theorem cycle(policy: NumericText::Policy):
+        Plain(PBigInt(3)).order(Plain(PString(JSString::ascii("10"))), policy) = Some(Less)
+            ∧ Plain(PString(JSString::ascii("10"))).order(Plain(PString(JSString::ascii("2"))), policy) = Some(Less)
+            ∧ Plain(PString(JSString::ascii("2"))).order(Plain(PBigInt(3)), policy) = Some(Less)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem numeric_swap(p, q: Primitive, policy: NumericText::Policy):
+        from_numeric(p, q, policy).map(JSOrder::reverse) = from_numeric(q, p, policy)
+    {
+        rw(from_numeric);
+        match (p.numeric(policy), q.numeric(policy)) {
+            (Some(a), Some(b)) => cong_fn(λ (v: JSOrder) => Some(v), a.swap(b)),
+            (None, Some(_)) => Refl(),
+            (None, None) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem swap(p, q: Primitive, policy: NumericText::Policy):
+        p.order(q, policy).map(JSOrder::reverse) = q.order(p, policy)
+    {
+        match (p, q) {
+            (Plain(PString(a)), Plain(PString(b))) => cong_fn(λ (v: JSOrder) => Some(v), a.swap(b)),
+            (Plain(PBigInt(_)), Plain(PString(_))) => Refl(),
+            (Plain(PString(s)), Plain(PBigInt(k))) =>
+                cong_fn(λ (v: JSOrder) => Some(v), integer_text(k, s).double_reverse),
+            (_, Plain(PString(_))) => p.numeric_swap(q, policy),
+            (_, Plain(PBigInt(_))) => p.numeric_swap(q, policy),
+            _ => p.numeric_swap(q, policy),
+        }
+    }
+
+    theorem exact_left(k: ℤ, s: JSString):
+        s.to_bigint().map(λ n => JSBigInt::less_than(k, n)) = integer_text(k, s).result()
+    {
+        rw(integer_text);
+        match s.to_bigint() {
+            None => Refl(),
+            Some(n) => AsBigInt(k).as_result(AsBigInt(n)),
+        }
+    }
+
+    theorem exact_right(k: ℤ, s: JSString):
+        s.to_bigint().map(λ n => JSBigInt::less_than(n, k)) = integer_text(k, s).reverse().result()
+    {
+        rw(integer_text);
+        match s.to_bigint() {
+            None => Refl(),
+            Some(n) => { rw(AsBigInt(k).swap(AsBigInt(n))); AsBigInt(n).as_result(AsBigInt(k)) },
+        }
+    }
+}
+
+namespace Calls {
+    fn finish_order<S>(vm: Calls<S>, result: Option<JSOrder>) → Eval<S, JSOrder> {
+        match result {
+            None => vm.ops.error(TypeError),
+            Some(o) => Eval::pure(o),
+        }
+    }
+
+    theorem numeric_result<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive):
+        vm.to_numeric(symbol, policy, p.value()).bind(λ a =>
+            vm.to_numeric(symbol, policy, q.value()).bind(λ b => Eval::pure(a.less_than(b)))) =
+        vm.finish_order(p.from_numeric(q, policy)).map(JSOrder::result)
+    {
+        rw(vm.primitive_numeric(symbol, policy, p), vm.primitive_numeric(symbol, policy, q), Primitive::from_numeric);
+        match (p.numeric(policy), q.numeric(policy)) {
+            (Some(a), Some(b)) => cong_fn(λ (v: Option<Bool>) => Eval::pure<S>(v), a.as_result(b)),
+            _ => Refl(),
+        }
+    }
+
+    theorem forward<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive):
+        vm.primitive_less(symbol, policy, p, q) = vm.finish_order(p.order(q, policy)).map(JSOrder::result)
+    {
+        match (p, q) {
+            (Plain(PString(a)), Plain(PString(b))) => cong_fn(λ (v: Option<Bool>) => Eval::pure<S>(v), a.as_result(b)),
+            (Plain(PBigInt(k)), Plain(PString(s))) =>
+                cong_fn(λ (v: Option<Bool>) => Eval::pure<S>(v), Primitive::exact_left(k, s)),
+            (Plain(PString(s)), Plain(PBigInt(k))) =>
+                cong_fn(λ (v: Option<Bool>) => Eval::pure<S>(v), Primitive::exact_right(k, s)),
+            _ => vm.numeric_result(symbol, policy, p, q),
+        }
+    }
+
+    theorem backward<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive):
+        vm.primitive_less(symbol, policy, q, p) =
+        vm.finish_order(p.order(q, policy)).map(λ v => v.reverse().result())
+    {
+        rw(vm.forward(symbol, policy, q, p), -p.swap(q, policy));
+        match p.order(q, policy) {
+            _ => Refl(),
+        }
+    }
+}

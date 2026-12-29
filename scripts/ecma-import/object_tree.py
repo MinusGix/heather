@@ -45,7 +45,13 @@ def expression(node):
     if kind == "ConversionExpression" and data["op"] == {"ToBigInt": {}}:
         require(data["form"] == {"SyntaxLiteral": {}}, "expected an integer conversion")
         return "ℤ(" + expression(data["expr"]) + ")"
+    if kind == "LengthExpression":
+        return "the length of " + expression(data["expr"])
     if kind == "ConversionExpression" and data["op"] == {"ToMath": {}}:
+        if data["form"] == {"Text": {"article": "the", "pre": "of"}}:
+            unit = unwrap(data["expr"], "CodeUnitAtExpression")
+            return (f"the numeric value of the code unit at index {expression(unit['index'])} "
+                    f"within {expression(unit['base'])}")
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a mathematical conversion")
         return "ℝ(" + expression(data["expr"]) + ")"
     if kind == "DecimalMathValueLiteral":
@@ -66,6 +72,10 @@ def expression(node):
         args = ", ".join(map(expression, data["args"]))
         return f'<emu-meta effects="user-code">{access(data["access"])}({args})</emu-meta>'
     if kind == "InvokeAbstractOperationExpression":
+        if data["tag"] == {"AfterCall": {"c": "suppress-effects"}}:
+            require(data["name"] in ("ToNumber", "ToNumeric"), "unexpected suppressed effect")
+            arg, = data["args"]
+            return f'<emu-meta suppress-effects="user-code">{data["name"]}({expression(arg)})</emu-meta>'
         name, args = operation(node)
         def argument(arg):
             if name == "IsLooselyEqual" and "ReturnIfAbruptExpression" in arg:
@@ -102,10 +112,14 @@ def condition(node):
         if "CompoundCondition" in left and "CompoundCondition" in right:
             require(all(c["CompoundCondition"]["op"] == {"And": {}} for c in (left, right)), "expected two pairs")
             return condition(left) + ", or if " + condition(right)
-        require(all("PredicateCondition" in c for c in (left, right)), "unexpected disjunction")
+        require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition")),
+                "unexpected disjunction")
         return condition(left) + " or " + condition(right)
-    if kind == "BinaryCondition" and data["op"] == {"Eq": {}}:
-        return expression(data["left"]) + " = " + expression(data["right"])
+    if kind == "BinaryCondition":
+        op, = data["op"]
+        require(data["op"][op] == {}, "unexpected binary operator")
+        token = {"Eq": "=", "LessThan": "&lt;", "GreaterThan": ">"}[op]
+        return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ContainsCondition":
         target = unwrap(data["target"], "SuchThat")
         require(data["negation"] is False and target["tyOpt"] == "a Private Element", "expected private entry search")
@@ -113,7 +127,8 @@ def condition(node):
         return f"{expression(data['list'])} contains a PrivateElement _{name}_ such that {condition(target['cond'])}"
     if kind == "ExpressionCondition":
         expr = unwrap(data["expr"], "YetExpression")
-        require(expr == {"str": "the host is a web browser", "block": None}, "unexpected host condition")
+        require(expr["str"] in ("the host is a web browser", "_x_ and _y_ are finite") and expr["block"] is None,
+                "unexpected unparsed condition")
         return expr["str"]
     require(type(data["negation"]) is bool, "expected a polarity")
     verb = " is not " if data["negation"] else " is "

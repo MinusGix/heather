@@ -1,0 +1,272 @@
+// Evaluate both expressions, read both values, then convert in the
+// original left-to-right order. Project a successful order to a Boolean.
+import self::primitive_order;
+import self::operators;
+
+theorem Eval::after_map<S, A, B, C>(
+    e: Eval<S, A>, f: A → Eval<S, C>, g: A → Eval<S, B>, h: B → C, s: S,
+    same: ∀ a: A, ∀ t: S, f(a).run(t) = g(a).map(h).run(t),
+): e.bind(f).run(s) = e.bind(g).map(h).run(s) {
+    e.then_eq(f, λ a => g(a).map(h), s, same).trans(e.sequence(g, λ b => Eval::pure(h(b)), s))
+}
+
+namespace Calls {
+    fn order_values<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x, y: Value) → Eval<S, JSOrder> {
+        let p <- vm.to_primitive(symbol, x, Some(NumberHint));
+        let q <- vm.to_primitive(symbol, y, Some(NumberHint));
+        vm.finish_order(p.order(q, policy))
+    }
+
+    theorem ascending<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x, y: Value, s: S):
+        vm.is_less_than(symbol, policy, x, y, true).run(s) =
+        vm.order_values(symbol, policy, x, y).map(JSOrder::result).run(s)
+    {
+        let a := vm.to_primitive(symbol, x, Some(NumberHint));
+        let b := vm.to_primitive(symbol, y, Some(NumberHint));
+        let f := λ (p, q: Primitive) => vm.primitive_less(symbol, policy, p, q);
+        let g := λ (p, q: Primitive) => vm.finish_order(p.order(q, policy));
+        a.after_map(λ p => b.bind(f(p)), λ p => b.bind(g(p)), JSOrder::result, s, λ p t =>
+            b.after_map(f(p), g(p), JSOrder::result, t, λ q u => cong_fn(
+                λ (e: Eval<S, Option<Bool>>) => e.run(u), vm.forward(symbol, policy, p, q),
+            )))
+    }
+
+    theorem descending<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, x, y: Value, s: S):
+        vm.is_less_than(symbol, policy, y, x, false).run(s) =
+        vm.order_values(symbol, policy, x, y).map(λ o => o.reverse().result()).run(s)
+    {
+        let a := vm.to_primitive(symbol, x, Some(NumberHint));
+        let b := vm.to_primitive(symbol, y, Some(NumberHint));
+        let f := λ (p, q: Primitive) => vm.primitive_less(symbol, policy, q, p);
+        let g := λ (p, q: Primitive) => vm.finish_order(p.order(q, policy));
+        let h := λ (o: JSOrder) => o.reverse().result();
+        a.after_map(λ p => b.bind(f(p)), λ p => b.bind(g(p)), h, s, λ p t =>
+            b.after_map(f(p), g(p), h, t, λ q u => cong_fn(
+                λ (e: Eval<S, Option<Bool>>) => e.run(u), vm.backward(symbol, policy, p, q),
+            )))
+    }
+}
+
+inductive Relation {
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+
+namespace Relation {
+    fn holds(op: Relation, o: JSOrder) → Bool {
+        match (op, o) {
+            (Lt, Less) => true,
+            (Gt, Greater) => true,
+            (Le, Less) => true,
+            (Le, Equal) => true,
+            (Ge, Greater) => true,
+            (Ge, Equal) => true,
+            _ => false,
+        }
+    }
+
+    fn reversed(op: Relation) → Bool {
+        match op {
+            Gt => true,
+            Le => true,
+            _ => false,
+        }
+    }
+
+    fn project(op: Relation, o: JSOrder) → Option<Bool> {
+        if op.reversed() { o.reverse().result() } else { o.result() }
+    }
+
+    fn answer(op: Relation, result: Option<Bool>) → Value {
+        Boolean(match result {
+            None => false,
+            Some(b) => match op {
+                Lt => b,
+                Gt => b,
+                Le => ! b,
+                Ge => ! b,
+            },
+        })
+    }
+
+    theorem table(op: Relation, o: JSOrder): op.answer(op.project(o)) = Boolean(op.holds(o)) {
+        match op {
+            _ => match o {
+                _ => Refl(),
+            },
+        }
+    }
+
+    fn run<S>(op: Relation, vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>) → Eval<S, Value> {
+        match op {
+            Lt => vm.lt(symbol, policy, l, r),
+            Gt => vm.gt(symbol, policy, l, r),
+            Le => vm.le(symbol, policy, l, r),
+            Ge => vm.ge(symbol, policy, l, r),
+        }
+    }
+}
+
+namespace Calls {
+    fn directed<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        policy: NumericText::Policy,
+        op: Relation,
+        x, y: Value,
+    ) → Eval<S, Option<Bool>> {
+        if op.reversed() {
+            vm.is_less_than(symbol, policy, y, x, false)
+        } else {
+            vm.is_less_than(symbol, policy, x, y, true)
+        }
+    }
+
+    theorem projection<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, op: Relation, x, y: Value, s: S):
+        vm.directed(symbol, policy, op, x, y).map(op.answer).run(s) =
+        vm.order_values(symbol, policy, x, y).map(λ o => Boolean(op.holds(o))).run(s)
+    {
+        let e := vm.order_values(symbol, policy, x, y);
+        let q := vm.directed(symbol, policy, op, x, y);
+        have same: q.run(s) = e.map(op.project).run(s) := match op {
+            Lt => vm.ascending(symbol, policy, x, y, s),
+            Ge => vm.ascending(symbol, policy, x, y, s),
+            Gt => vm.descending(symbol, policy, x, y, s),
+            Le => vm.descending(symbol, policy, x, y, s),
+        };
+        have map := q.map_eq(e.map(op.project), op.answer, s, same);
+        have values := e.map_map(op.project, op.answer, s);
+        let f := λ (o: JSOrder) => Eval::pure<S>(op.answer(op.project(o)));
+        let g := λ (o: JSOrder) => Eval::pure<S>(Boolean(op.holds(o)));
+        map.trans(values).trans(e.then_eq(f, g, s, λ o t =>
+            cong_fn(λ (v: Value) => Eval::pure(v).run(t), op.table(o))))
+    }
+
+    fn ordering<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>) → Eval<S, JSOrder> {
+        let x <- l.read();
+        let y <- r.read();
+        vm.order_values(symbol, policy, x, y)
+    }
+
+    theorem one_order<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, op: Relation, l, r: Operand<S>, s: S):
+        op.run(vm, symbol, policy, l, r).run(s) =
+        vm.ordering(symbol, policy, l, r).map(λ o => Boolean(op.holds(o))).run(s)
+    {
+        let f := λ (x, y: Value) => vm.directed(symbol, policy, op, x, y).map(op.answer);
+        let g := λ (x, y: Value) => vm.order_values(symbol, policy, x, y);
+        let h := λ (o: JSOrder) => Boolean(op.holds(o));
+        let read := λ (k: Value → Value → Eval<S, Value>) =>
+            l.read().bind(λ x => r.read().bind(k(x)));
+        have first: op.run(vm, symbol, policy, l, r).run(s) = read(f).run(s) := {
+            have pair := Operand::both_step(l, r, f, s);
+            match op {
+                _ => pair,
+            }
+        };
+        first.trans(l.read().after_map(λ x => r.read().bind(f(x)), λ x => r.read().bind(g(x)), h, s,
+            λ x t => r.read().after_map(f(x), g(x), h, t, λ y u => vm.projection(symbol, policy, op, x, y, u))))
+    }
+}
+
+namespace Relation {
+    fn complement(op: Relation) → Relation {
+        match op {
+            Lt => Ge,
+            Ge => Lt,
+            Gt => Le,
+            Le => Gt,
+        }
+    }
+
+    priv theorem opposite_bits<S>(s: S): ((Ok(Boolean(true)), s): Result<Value, Value> × S) ≠ (Ok(Boolean(false)), s) {
+        λ h => impossible_ft(cong_fn(
+            λ (out: Result<Value, Value> × S) => match out.fst {
+                Ok(Boolean(b)) => ! b,
+                _ => false,
+            },
+            h,
+        ))
+    }
+
+    theorem negate_result<S>(op: Relation, host: Host, e: Eval<S, JSOrder>, s: S):
+        e.map(λ o => Boolean(op.holds(o))).map(λ v => Boolean(! host.to_boolean(v))).run(s) =
+        e.map(λ o => Boolean(op.complement().holds(o))).run(s)
+            ↔ e.run(s).fst ≠ Ok(Unordered)
+    {
+        rw(Eval::map, Eval::bind);
+        match e.run(s).fst {
+            Err(_) => ⟨λ _ => by ground, λ _ => Refl()⟩,
+            Ok(o) => match o {
+                Unordered => match op {
+                    _ => ⟨λ h => false_elim(opposite_bits(e.run(s).snd, h)), λ ne => false_elim(ne(Refl()))⟩,
+                },
+                _ => ⟨λ _ => by ground, λ _ => match op {
+                    _ => Refl(),
+                }⟩,
+            },
+        }
+    }
+
+    theorem not_iff<S>(
+        op: Relation, vm: Calls<S>, host: Host, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, s: S,
+    ):
+        host.logical_not(op.run(vm, symbol, policy, l, r).as_operand()).run(s) =
+        op.complement().run(vm, symbol, policy, l, r).run(s)
+            ↔ vm.ordering(symbol, policy, l, r).run(s).fst ≠ Ok(Unordered)
+    {
+        let e := op.run(vm, symbol, policy, l, r);
+        let result := vm.ordering(symbol, policy, l, r);
+        have read := e.read_as_operand(s).trans(vm.one_order(symbol, policy, op, l, r, s));
+        have mapped := Eval::map_eq(e.as_operand().read(), result.map(λ o => Boolean(op.holds(o))),
+            λ v => Boolean(! host.to_boolean(v)), s, read);
+        rw(host.not_step(e.as_operand(), s), mapped, vm.one_order(symbol, policy, op.complement(), l, r, s));
+        op.negate_result(host, result, s)
+    }
+
+    priv fn report<S>(op: Relation, out: Result<JSOrder, Value> × S) → (Result<Value, Value> × S) {
+        match out.fst {
+            Ok(o) => (Ok(Boolean(op.holds(o))), out.snd),
+            Err(x) => (Err(x), out.snd),
+        }
+    }
+
+    priv theorem characterized<S>(out: Result<JSOrder, Value> × S, t: S):
+        (∀ op: Relation, op.report(out) = (Ok(Boolean(false)), t)) ↔ out = (Ok(Unordered), t)
+    {
+        let ok := λ (r: Result<Value, Value> × S) => match r.fst {
+            Ok(Boolean(b)) => ! b,
+            _ => false,
+        };
+        match out {
+            (Ok(o), s) => match o {
+                Less => ⟨λ h => false_elim(impossible_ft(cong_fn(ok, h(Lt)))), λ e => by ground⟩,
+                Greater => ⟨λ h => false_elim(impossible_ft(cong_fn(ok, h(Gt)))), λ e => by ground⟩,
+                Equal => ⟨λ h => false_elim(impossible_ft(cong_fn(ok, h(Le)))), λ e => by ground⟩,
+                Unordered => ⟨
+                    λ h => {
+                        have post := cong_fn(λ (r: Result<Value, Value> × S) => r.snd, h(Le));
+                        cong_fn(λ (u: S) => (Ok(Unordered), u), post)
+                    },
+                    λ e op => {
+                        rw(e);
+                        match op {
+                            _ => Refl(),
+                        }
+                    },
+                ⟩,
+            },
+            (Err(_), _) => ⟨λ h => false_elim(impossible_ft(cong_fn(ok, h(Lt)))), λ e => by ground⟩,
+        }
+    }
+
+    theorem all_false_iff<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, l, r: Operand<S>, s, t: S):
+        (∀ op: Relation, op.run(vm, symbol, policy, l, r).run(s) = (Ok(Boolean(false)), t))
+            ↔ vm.ordering(symbol, policy, l, r).run(s) = (Ok(Unordered), t)
+    {
+        have equivalent := characterized(vm.ordering(symbol, policy, l, r).run(s), t);
+        ⟨λ h => equivalent.mp(λ op => vm.one_order(symbol, policy, op, l, r, s).symm.trans(h(op))),
+            λ h op => vm.one_order(symbol, policy, op, l, r, s).trans(equivalent.mpr(h, op))⟩
+    }
+}

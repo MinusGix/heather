@@ -1,0 +1,123 @@
+// Successful primitive conversion to a numeric type cannot observe
+// objects or mutate state. A Symbol still causes a TypeError.
+import self::order;
+import self::number_laws;
+
+fn Primitive::numeric(p: Primitive, policy: NumericText::Policy) → Option<Numeric> {
+    match p {
+        Plain(PBigInt(k)) => Some(AsBigInt(k)),
+        _ => p.as_number(policy).map(AsNumber),
+    }
+}
+
+theorem Calls::primitive_numeric<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p: Primitive):
+    vm.to_numeric(symbol, policy, p.value()) = match p.numeric(policy) {
+        None => vm.ops.error(TypeError),
+        Some(n) => Eval::pure(n),
+    }
+{
+    rw(Calls::to_numeric, vm.already_primitive(symbol, p, Some(NumberHint)));
+    match p {
+        Plain(a) => match a {
+            _ => Refl(),
+        },
+        SymbolId(_) => Refl(),
+    }
+}
+
+theorem Primitive::symbol_iff(p: Primitive, policy: NumericText::Policy):
+    p.numeric(policy) = None ↔ ∃ id: ℕ, p = SymbolId(id)
+{
+    match p {
+        Plain(a) => match a {
+            _ => ⟨λ _ => by ground, λ h => match h {
+                ⟨_, _⟩ => by ground,
+            }⟩,
+        },
+        SymbolId(i) => ⟨λ _ => ⟨i, Refl()⟩, λ _ => Refl()⟩,
+    }
+}
+
+// IsLessThan, step 6. Even if both values are Symbols, the result
+// is the same single TypeError allocation in the same initial state.
+theorem Calls::numeric_order_irrelevant<S, R>(
+    vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p, q: Primitive, k: Numeric → Numeric → Eval<S, R>,
+):
+    vm.to_numeric(symbol, policy, p.value()).bind(λ x =>
+        vm.to_numeric(symbol, policy, q.value()).bind(λ y => k(x, y))) =
+    vm.to_numeric(symbol, policy, q.value()).bind(λ y =>
+        vm.to_numeric(symbol, policy, p.value()).bind(λ x => k(x, y)))
+{
+    rw(vm.primitive_numeric(symbol, policy, p), vm.primitive_numeric(symbol, policy, q));
+    match (p.numeric(policy), q.numeric(policy)) {
+        (None, None) => Refl(),
+        (Some(_), None) => Refl(),
+        _ => Refl(),
+    }
+}
+
+inductive JSOrder {
+    Less,
+    Equal,
+    Greater,
+    Unordered,
+}
+
+namespace JSOrder {
+    fn reverse(o: JSOrder) → JSOrder {
+        match o {
+            Less => Greater,
+            Greater => Less,
+            _ => o,
+        }
+    }
+
+    fn result(o: JSOrder) → Option<Bool> {
+        match o {
+            Less => Some(true),
+            Equal => Some(false),
+            Greater => Some(false),
+            Unordered => None,
+        }
+    }
+
+    fn from_tests(lt, gt: Bool) → JSOrder {
+        if lt { Less } else if gt { Greater } else { Equal }
+    }
+
+    theorem tests_result(lt, gt: Bool): from_tests(lt, gt).result() = Some(lt) {
+        match (lt, gt) {
+            _ => Refl(),
+        }
+    }
+
+    theorem tests_reverse(lt, gt: Bool, exclusive: lt → gt → Empty): from_tests(lt, gt).reverse() = from_tests(gt, lt) {
+        match (lt, gt) {
+            (true, true) => false_elim(exclusive(Refl(), Refl())),
+            (false, true) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem double_reverse(o: JSOrder): o.reverse().reverse() = o {
+        match o {
+            _ => Refl(),
+        }
+    }
+
+    theorem tests_less(lt, gt: Bool): from_tests(lt, gt) = Less ↔ lt {
+        match (lt, gt) {
+            (false, false) => by ground(from_tests),
+            (false, true) => by ground(from_tests),
+            _ => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        }
+    }
+
+    theorem tests_ordered(lt, gt: Bool): from_tests(lt, gt) ≠ Unordered {
+        by ground(from_tests)
+    }
+
+    theorem less_iff(o: JSOrder): o.result() = Some(true) ↔ o = Less {
+        by ground(result)
+    }
+}

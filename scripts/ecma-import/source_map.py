@@ -32,6 +32,7 @@ def stats(rules):
         "assertions": sum(t["kind"] == "assertion" for t in tests),
         "calls": len(calls), "propagate": sum(s["marker"] == "?" for s in calls),
         "normal": sum(s["marker"] == "!" for s in calls), "refinements": len(narrowed),
+        "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
 
@@ -120,6 +121,9 @@ def uses(index, name):
                 if "normal" in call:
                     evidence = ", ".join(map(address, call["normal_from"]))
                     result.append(f"    !  {call['normal']} by {evidence}")
+                if "no_user_code" in call:
+                    evidence = ", ".join(map(address, call["primitive_from"]))
+                    result.append(f"    no user code  {call['no_user_code']} by {evidence}")
     if len(result) == 1:
         result.append("  No calls in the selected rules.")
     for rule in index["rules"]:

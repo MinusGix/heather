@@ -2,6 +2,12 @@
 import self::conversions;
 import self::numeric_value;
 
+// Both outcomes of a successful ToNumeric are already numeric.
+inductive Numeric {
+    AsNumber(n: JSNumber),
+    AsBigInt(z: ℤ),
+}
+
 namespace JSNumber {
     fn normal(
         F: Format,
