@@ -1,0 +1,3003 @@
+// Formal soundness and completeness of the fast native-compilable ELF64 validator
+// (`Elf::Raw::validate_elf64_u64`) against the formal structural specification
+// (`Elf::Raw::parse_elf`).
+//
+// For any byte buffer whose length fits in `u64` (`file.len() < 2 ^ 64`):
+//   `validate_elf64_u64(file) = ERR_OK ↔ Option::IsSome(parse_elf(file))`.
+import std::core;
+import std::core::bool;
+import std::core::loop::{ map_eq };
+import std::core::option;
+import std::num;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::num::pow2;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::bits;
+import std::data::bitvec::shift_nat;
+import std::data::bitvec::resize;
+import std::data::bitvec::facts;
+import std::data::bitvec::loop_rule;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::facts;
+import std::data::list::words;
+import std::word;
+import native::elf::parse;
+
+namespace Elf::Raw {
+    // ## Section 1: Generic BitVec arithmetic and bitmask lemmas
+
+    theorem bit_at_of_lt(w, k: ℕ, x: BitVec(w), h: x.to_nat() < 2 ^ k, i: ℕ, ge: k <= i): x.bit_at(i) = false {
+        match lt_or_ge(i, w) {
+            Inl(in_w) => {
+                have eq_mask: x.band(BitVec::low_mask(k, n := w)) = x := BitVec::band_low_mask_of_lt(w, k, x, h);
+                have b_eq: x.bit_at(i) = x.band(BitVec::low_mask(k, n := w)).bit_at(i) :=
+                    map_eq(λ (v: BitVec(w)) => v.bit_at(i), x, x.band(BitVec::low_mask(k, n := w)), eq_mask.symm);
+                have b_and := BitVec::bit_at_band(w, x, BitVec::low_mask(k, n := w), i);
+                have b_lm := BitVec::bit_at_low_mask(w, k, i, in_w);
+                have b_false: Nat::le_bool(Succ(i), k) = false := leb_false(Succ(i), k, by omega);
+                have af := Bool::and_false_r(x.bit_at(i));
+                by rw(b_eq, b_and, b_lm, b_false, af)
+            },
+            Inr(out_w) => BitVec::bit_at_ge(w, x, i, out_w),
+        }
+    }
+
+    theorem band_shift_left_zero(
+        w, k: ℕ, lo, hi: BitVec(w),
+        h: lo.to_nat() < 2 ^ k,
+    ): lo.band(hi.shift_left(k)) = BitVec::zero(n := w) {
+        BitVec::eq_zero_of_bits_false(
+            w,
+            lo.band(hi.shift_left(k)),
+            λ i in_w => {
+                have b_and := BitVec::bit_at_band(w, lo, hi.shift_left(k), i);
+                match lt_or_ge(i, k) {
+                    Inl(lt_k) => {
+                        have hi_z := BitVec::bit_at_shift_left_lt(w, hi, k, i, in_w, lt_k);
+                        have af := Bool::and_false_r(lo.bit_at(i));
+                        by rw(b_and, hi_z, af)
+                    },
+                    Inr(ge_k) => {
+                        have lo_z := bit_at_of_lt(w, k, lo, h, i, ge_k);
+                        by rw(b_and, lo_z)
+                    },
+                }
+            },
+        )
+    }
+
+    theorem to_nat_bor_shift_left(
+        w, k: ℕ, lo, hi: BitVec(w),
+        h_lo: lo.to_nat() < 2 ^ k,
+        h_hi: 2 ^ k * hi.to_nat() < 2 ^ w,
+    ): (lo | (hi << k)).to_nat() = lo.to_nat() + 2 ^ k * hi.to_nat() {
+        have sum := BitVec::to_nat_bor_add_band(w, lo, hi.shift_left(k));
+        have z_and: lo.band(hi.shift_left(k)) = BitVec::zero(n := w) := band_shift_left_zero(w, k, lo, hi, h_lo);
+        have z_nat: lo.band(hi.shift_left(k)).to_nat() = 0 :=
+            map_eq(λ (v: BitVec(w)) => v.to_nat(), _, _, z_and).trans(BitVec::to_nat_zero(w));
+        have sh_eq: hi.shift_left(k).to_nat() = 2 ^ k * hi.to_nat() :=
+            BitVec::to_nat_shift_left(w, hi, k, h_hi);
+        by omega
+    }
+
+    theorem sub_bits_zero_false({ w: ℕ }, x: BitVec(w)): x.sub_bits(BitVec::zero(n := w), false) = x {
+        match x {
+            BNil => Refl(),
+            BCons(k, b, t) with (ih) => match b {
+                false => map_eq(BitVec::BCons(k, false), _, _, ih),
+                true => map_eq(BitVec::BCons(k, true), _, _, ih),
+            },
+        }
+    }
+
+    theorem sub_bits_zero_true_eq_sub_one(w: ℕ, x: BitVec(w), hw: 1 <= w, hx: 1 <= x.to_nat()):
+        x.sub_bits(BitVec::zero(n := w), true) = x - BitVec::of_nat(1, n := w)
+    {
+        have one_lt: 1 < 2 ^ w := {
+            have p := Nat::pow_two_mono(1, w, hw);
+            by omega
+        };
+        have one_nat: BitVec::of_nat(1, n := w).to_nat() = 1 := BitVec::to_nat_of_nat(w, 1, one_lt);
+        have sub_eq := BitVec::to_nat_sub_bits(x, BitVec::zero(n := w), true);
+        have zero_nat := BitVec::to_nat_zero(w);
+        have b_iff := BitVec::borrow_bits_true_iff_arithmetic(w, x, BitVec::zero(n := w), true);
+        have no_borrow: x.borrow_out(BitVec::zero(n := w), true) = false :=
+            Bool::eq_false_of_not_true(_, λ bt => {
+                have lt := b_iff.mp(bt);
+                have bad: Empty := by omega;
+                bad
+            });
+        have w_zero: overflow_weight(w, x.borrow_out(BitVec::zero(n := w), true)) = 0 := {
+            rw(no_borrow);
+            mul_zero(2 ^ w)
+        };
+        have lhs_nat: x.sub_bits(BitVec::zero(n := w), true).to_nat() + 1 = x.to_nat() := by omega;
+        have rhs_nat: (x - BitVec::of_nat(1, n := w)).to_nat() + 1 = x.to_nat() := by omega;
+        BitVec::to_nat_inj(by omega)
+    }
+
+    theorem is_pow2_double_iff(m: ℕ, pos: 0 < m): (∃ k: ℕ, m + m = 2 ^ k) ↔ (∃ j: ℕ, m = 2 ^ j) {
+        ⟨
+            λ ⟨k, eq⟩ => match k {
+                0 => {
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+                j + 1 => {
+                    have step := pow_two_succ_add(j);
+                    ⟨j, by omega⟩
+                },
+            },
+            λ ⟨j, eq⟩ => ⟨Succ(j), { rw(eq); pow_two_succ_add(j).symm }⟩,
+        ⟩
+    }
+
+    theorem not_pow2_odd_gt_one(m: ℕ, pos: 0 < m): ¬(∃ k: ℕ, m + m + 1 = 2 ^ k) {
+        λ ⟨k, eq⟩ => match k {
+            0 => by omega,
+            j + 1 => {
+                have step := pow_two_succ_add(j);
+                by omega
+            },
+        }
+    }
+
+    theorem low_mask_succ_cons(k, j: ℕ):
+        BitVec::BCons(k, true, BitVec::low_mask(j, n := k)) = BitVec::low_mask(Succ(j), n := Succ(k))
+    {
+        Refl()
+    }
+
+    theorem bitvec_pow2_and_sub_one({ w: ℕ }, x: BitVec(w)):
+        ((0 < x.to_nat() ∧ x.band(x.sub_bits(BitVec::zero(n := w), true)) = BitVec::zero(n := w))
+            ↔ (∃ k: ℕ, x.to_nat() = 2 ^ k))
+            ∧ (∀ k: ℕ, x.to_nat() = 2 ^ k → x.sub_bits(BitVec::zero(n := w), true) = BitVec::low_mask(k, n := w))
+    {
+        match x {
+            BNil => ⟨
+                ⟨
+                    λ h => {
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                    λ ⟨k, eq⟩ => {
+                        have pos := pow_two_pos(k);
+                        have bad: Empty := by omega;
+                        false_elim(bad)
+                    },
+                ⟩,
+                λ k eq => {
+                    have pos := pow_two_pos(k);
+                    have bad: Empty := by omega;
+                    false_elim(bad)
+                },
+            ⟩,
+            BCons(m, b, t) with (ih) => match b {
+                false => {
+                    have sub_step:
+                        BitVec::BCons(m, false, t).sub_bits(BitVec::zero(n := Succ(m)), true)
+                        = BitVec::BCons(m, true, t.sub_bits(BitVec::zero(n := m), true))
+                        := Refl();
+                    have band_step:
+                        BitVec::BCons(m, false, t).band(BitVec::BCons(m, false, t).sub_bits(BitVec::zero(n := Succ(m)), true))
+                        = BitVec::BCons(m, false, t.band(t.sub_bits(BitVec::zero(n := m), true)))
+                        := Refl();
+                    have val_eq: BitVec::BCons(m, false, t).to_nat() = t.to_nat() + t.to_nat() :=
+                        BitVec::to_nat_cons_bit(false, t);
+                    ⟨
+                        ⟨
+                            λ ⟨pos, bz⟩ => {
+                                have t_pos: 0 < t.to_nat() := by omega;
+                                have tz: t.band(t.sub_bits(BitVec::zero(n := m), true)) = BitVec::zero(n := m) :=
+                                    map_eq(λ (v: BitVec(Succ(m))) => v.tail_bits(), _, _, band_step.symm.trans(bz));
+                                let ⟨j, jeq⟩ := ih.left.mp(⟨t_pos, tz⟩);
+                                let ⟨k, keq⟩ := is_pow2_double_iff(t.to_nat(), t_pos).mpr(⟨j, jeq⟩);
+                                ⟨k, val_eq.trans(keq)⟩
+                            },
+                            λ ⟨k, keq⟩ => {
+                                have k_pos := pow_two_pos(k);
+                                have t_pos: 0 < t.to_nat() := by omega;
+                                let ⟨j, jeq⟩ := is_pow2_double_iff(t.to_nat(), t_pos).mp(⟨k, by omega⟩);
+                                let ⟨_, tz⟩ := ih.left.mpr(⟨j, jeq⟩);
+                                ⟨by omega, band_step.trans(map_eq(BitVec::BCons(m, false), _, _, tz))⟩
+                            },
+                        ⟩,
+                        λ k keq => match k {
+                            0 => {
+                                have bad: Empty := by omega;
+                                false_elim(bad)
+                            },
+                            j + 1 => {
+                                have step := pow_two_succ_add(j);
+                                have t_eq: t.to_nat() = 2 ^ j := by omega;
+                                have t_lm := ih.right(j, t_eq);
+                                sub_step.trans(map_eq(BitVec::BCons(m, true), _, _, t_lm)).trans(low_mask_succ_cons(m, j))
+                            },
+                        },
+                    ⟩
+                },
+                true => {
+                    have sub_tail := sub_bits_zero_false(t);
+                    have sub_step:
+                        BitVec::BCons(m, true, t).sub_bits(BitVec::zero(n := Succ(m)), true)
+                        = BitVec::BCons(m, false, t)
+                        := map_eq(BitVec::BCons(m, false), _, _, sub_tail);
+                    have band_step:
+                        BitVec::BCons(m, true, t).band(BitVec::BCons(m, true, t).sub_bits(BitVec::zero(n := Succ(m)), true))
+                        = BitVec::BCons(m, false, t)
+                        := { rw(sub_step); map_eq(BitVec::BCons(m, false), _, _, BitVec::band_self(m, t)) };
+                    have val_eq: BitVec::BCons(m, true, t).to_nat() = t.to_nat() + t.to_nat() + 1 := Refl();
+                    ⟨
+                        ⟨
+                            λ ⟨_, bz⟩ => {
+                                have tz: t = BitVec::zero(n := m) :=
+                                    map_eq(λ (v: BitVec(Succ(m))) => v.tail_bits(), _, _, band_step.symm.trans(bz));
+                                have tn: t.to_nat() = 0 :=
+                                    map_eq(λ (v: BitVec(m)) => v.to_nat(), _, _, tz).trans(BitVec::to_nat_zero(m));
+                                ⟨0, by omega⟩
+                            },
+                            λ ⟨k, keq⟩ => {
+                                have tn: t.to_nat() = 0 := match lt_or_ge(0, t.to_nat()) {
+                                    Inl(t_pos) => false_elim(not_pow2_odd_gt_one(t.to_nat(), t_pos, ⟨k, by omega⟩)),
+                                    Inr(t_le) => by omega,
+                                };
+                                have tz: t = BitVec::zero(n := m) :=
+                                    BitVec::to_nat_inj(tn.trans(BitVec::to_nat_zero(m).symm));
+                                ⟨by omega, band_step.trans(map_eq(BitVec::BCons(m, false), _, _, tz))⟩
+                            },
+                        ⟩,
+                        λ k keq => {
+                            have tn: t.to_nat() = 0 := match lt_or_ge(0, t.to_nat()) {
+                                Inl(t_pos) => false_elim(not_pow2_odd_gt_one(t.to_nat(), t_pos, ⟨k, by omega⟩)),
+                                Inr(t_le) => by omega,
+                            };
+                            have tz: t = BitVec::zero(n := m) :=
+                                BitVec::to_nat_inj(tn.trans(BitVec::to_nat_zero(m).symm));
+                            have k0: k = 0 := match k {
+                                0 => Refl(),
+                                j + 1 => {
+                                    have step := pow_two_succ_add(j);
+                                    have p := pow_two_pos(j);
+                                    have bad: Empty := by omega;
+                                    false_elim(bad)
+                                },
+                            };
+                            rw(k0);
+                            sub_step.trans(map_eq(BitVec::BCons(m, false), _, _, tz)).trans(BitVec::low_mask_zero(Succ(m)).symm)
+                        },
+                    ⟩
+                },
+            },
+        }
+    }
+
+    theorem is_pow2_u64_iff(a: u64): is_pow2_u64(a) = true ↔ a.to_nat().is_pow2() = true {
+        have zero_nat: BitVec::of_nat(0, n := 64).to_nat() = 0 :=
+            map_eq(λ (v: u64) => v.to_nat(), _, _, BitVec::of_nat_zero(64)).trans(BitVec::to_nat_zero(64));
+        ⟨
+            λ h => {
+                have parts := Bool::and_true_split(h);
+                have a_pos: 0 < a.to_nat() := match eq_dec(a.to_nat(), 0) {
+                    Inl(az) => {
+                        have eq_t: a.eq_bit(0) = true := { rw(az, zero_nat); Refl() };
+                        have bad: (! true) = true := map_eq(Bool::not, _, _, eq_t).symm.trans(parts.left);
+                        impossible_tf(bad.symm)
+                    },
+                    Inr(nz) => by omega,
+                };
+                have a_and_zero: (a & (a - 1)) = 0 := BitVec::eq_of_eq_bit(64, _, _, parts.right);
+                have sub_eq: a.sub_bits(BitVec::zero(n := 64), true) = a - 1 :=
+                    sub_bits_zero_true_eq_sub_one(64, a, by omega, a_pos);
+                have bz: a.band(a.sub_bits(BitVec::zero(n := 64), true)) = BitVec::zero(n := 64) := {
+                    rw(sub_eq);
+                    a_and_zero.trans(BitVec::of_nat_zero(64))
+                };
+                Nat::is_pow2_iff(a.to_nat()).mpr(bitvec_pow2_and_sub_one(a).left.mp(⟨a_pos, bz⟩))
+            },
+            λ h => {
+                have ⟨k, keq⟩ := Nat::is_pow2_iff(a.to_nat()).mp(h);
+                have ⟨a_pos, bz⟩ := bitvec_pow2_and_sub_one(a).left.mpr(⟨k, keq⟩);
+                have sub_eq: a.sub_bits(BitVec::zero(n := 64), true) = a - 1 :=
+                    sub_bits_zero_true_eq_sub_one(64, a, by omega, a_pos);
+                have a_and_zero: (a & (a - 1)) = 0 := { rw(-sub_eq); bz.trans(BitVec::of_nat_zero(64).symm) };
+                have eq_f: Nat::eq_bool(a.to_nat(), BitVec::of_nat(0, n := 64).to_nat()) = false :=
+                    Reflects::eq_false(_, same_reflects(a.to_nat(), BitVec::of_nat(0, n := 64).to_nat()), by omega);
+                have ne_b: (! a.eq_bit(0)) = true := map_eq(Bool::not, a.eq_bit(0), false, eq_f);
+                have and_n: (a & (a - 1)).to_nat() = BitVec::of_nat(0, n := 64).to_nat() :=
+                    map_eq(λ (v: u64) => v.to_nat(), _, _, a_and_zero);
+                have and_b: (a & (a - 1)).eq_bit(0) = true :=
+                    map_eq(λ (v: ℕ) => Nat::eq_bool(v, BitVec::of_nat(0, n := 64).to_nat()), _, _, and_n).trans(same_self(_));
+                rw(is_pow2_u64);
+                Bool::and_true_of(_, _, ne_b, and_b)
+            },
+        ⟩
+    }
+
+    theorem band_sub_one_pow2(x, a: u64, h: a.to_nat().is_pow2() = true):
+        (x & (a - 1)).to_nat() = x.to_nat() % a.to_nat()
+    {
+        have ⟨k, keq⟩ := Nat::is_pow2_iff(a.to_nat()).mp(h);
+        have a_pos: 1 <= a.to_nat() := Nat::is_pow2_pos(a.to_nat(), h);
+        have sub_eq: a.sub_bits(BitVec::zero(n := 64), true) = a - 1 :=
+            sub_bits_zero_true_eq_sub_one(64, a, by omega, a_pos);
+        have mask_eq: a - 1 = BitVec::low_mask(k, n := 64) :=
+            sub_eq.symm.trans(bitvec_pow2_and_sub_one(a).right(k, keq));
+        rw(mask_eq);
+        BitVec::to_nat_band_low_mask(64, k, x).trans(map_eq(λ (m: ℕ) => x.to_nat() % m, _, _, keq.symm))
+    }
+
+    theorem range_fits_u64_iff(off, sz, n: u64):
+        range_fits_u64(off, sz, n) = true ↔ off.to_nat() + sz.to_nat() <= n.to_nat()
+    {
+        ⟨
+            λ h => {
+                have parts := Bool::and_true_split(h);
+                have h1: off.to_nat() <= n.to_nat() := le_of_leb(_, _, parts.left);
+                have h2: sz.to_nat() <= (n - off).to_nat() := le_of_leb(_, _, parts.right);
+                by omega
+            },
+            λ h => {
+                have h1: Nat::le_bool(off.to_nat(), n.to_nat()) = true := leb_true(_, _, by omega);
+                have h2: Nat::le_bool(sz.to_nat(), (n - off).to_nat()) = true := leb_true(_, _, by omega);
+                by rw(range_fits_u64, h1, h2)
+            },
+        ⟩
+    }
+
+    theorem eq_zero_of_not_ne_zero(x: u64, h: ¬(¬(x = 0))): x = ERR_OK {
+        match eq_dec(x.to_nat(), 0) {
+            Inl(z) => BitVec::to_nat_inj(z.trans(BitVec::to_nat_of_nat(64, 0, pow_two_pos(64)).symm)),
+            Inr(nz) => false_elim(h(λ e => nz(by omega))),
+        }
+    }
+
+    // ## Section 2: Byte-reading agreement (`read_u16_le`/`read_u32_le`/`read_u64_le` ↔ `Bytes::read_le`)
+
+    theorem drop_cons<A>(xs: List<A>, i: ℕ, h: i < xs.len()): xs.drop(i) = [at(xs, i, h), ..xs.drop(Succ(i))] {
+        match xs generalizing (i, h) {
+            [] => match (by omega: Empty) {},
+            [x, ..t] with (ih) => match i {
+                0 => cong_args(Cons<A>, at_of_nth([x, ..t], 0, h, x, Refl()).symm, drop_zero(t).symm),
+                j + 1 => ih(j, by omega),
+            },
+        }
+    }
+
+    theorem div_mul_add_small(q, b: ℕ, small: b < 256): (q * 256 + b) / 256 = q {
+        div_mod_unique(q * 256 + b, 256, q, b, Refl(), small).left
+    }
+
+    theorem read_le_fits(w: ℕ):
+        (bs: List<u8>) → (v: ℕ) → (rest: List<u8>) → Bytes::read_le(w)(bs) = Some((v, rest)) → Bytes::fits(w)(v) = true
+    {
+        match w {
+            0 => λ bs v rest h => {
+                have veq: 0 = v := map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(h));
+                rw(-veq);
+                Refl()
+            },
+            k + 1 with (ih) => λ bs v rest h => match bs {
+                [] => Option::none_ne_some(h),
+                [b, ..tail] => {
+                    let ⟨x, hx, hs⟩ := Option::bind_split(_, _, _, h);
+                    have veq: x.fst * 256 + b.to_nat() = v :=
+                        map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(hs));
+                    have b_lt: b.to_nat() < 256 := BitVec::to_nat_lt_pow(b);
+                    have dv: v / 256 = x.fst := { rw(-veq); div_mul_add_small(x.fst, b.to_nat(), b_lt) };
+                    have ih_ok := ih(tail, x.fst, x.snd, hx);
+                    map_eq(Bytes::fits(k), v / 256, x.fst, dv).trans(ih_ok)
+                },
+            },
+        }
+    }
+
+    theorem read_le_exists(w: ℕ):
+        (bs: List<u8>)
+            → w <= bs.len()
+            → ∃ v: ℕ, Bytes::read_le(w)(bs) = Some((v, bs.drop(w))) ∧ Bytes::fits(w)(v) = true
+    {
+        match w {
+            0 => λ bs _ => ⟨0, map_eq(λ (xs: List<u8>) => Some((0, xs)), bs, bs.drop(0), drop_zero(bs).symm), Refl()⟩,
+            k + 1 with (ih) => λ bs ok => match bs {
+                [] => match (by omega: Empty) {},
+                [b, ..tail] => {
+                    let ⟨u, hu, hfits⟩ := ih(tail, by omega);
+                    have eq: Bytes::read_le(Succ(k))([b, ..tail]) = Some((u * 256 + b.to_nat(), tail.drop(k))) :=
+                        Bytes::bind_some(_, _, _, hu);
+                    ⟨u * 256 + b.to_nat(), eq, read_le_fits(Succ(k))([b, ..tail], u * 256 + b.to_nat(), tail.drop(k), eq)⟩
+                },
+            },
+        }
+    }
+
+    theorem read_row_fits(widths: List<ℕ>):
+        (bs: List<u8>)
+            → (row: Bytes::Row(widths))
+            → (rest: List<u8>)
+            → Bytes::read_row(widths)(bs) = Some((row, rest))
+            → Bytes::row_fits(widths)(row) = true
+    {
+        match widths {
+            [] => λ _ _ _ _ => Refl(),
+            [w, ..ws] with (ih) => λ bs row rest h => {
+                let ⟨x, hx, h1⟩ := Option::bind_split(_, _, _, h);
+                let ⟨y, hy, h2⟩ := Option::bind_split(_, _, _, h1);
+                have req: (x.fst, y.fst) = row :=
+                    map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.fst, _, _, Option::some_inj(h2));
+                have f1 := read_le_fits(w)(bs, x.fst, x.snd, hx);
+                have f2 := ih(x.snd, y.fst, y.snd, hy);
+                rw(-req);
+                Bool::and_cong(f1, f2)
+            },
+        }
+    }
+
+    theorem read_row_exists(widths: List<ℕ>):
+        (bs: List<u8>)
+            → Bytes::total(widths) <= bs.len()
+            → ∃ row: Bytes::Row(widths), Bytes::read_row(widths)(bs) = Some((row, bs.drop(Bytes::total(widths))))
+    {
+        match widths {
+            [] => λ bs _ => ⟨(), map_eq(λ (xs: List<u8>) => Some(((), xs)), bs, bs.drop(0), drop_zero(bs).symm)⟩,
+            [w, ..ws] with (ih) => λ bs ok => {
+                let ⟨v, hv, _⟩ := read_le_exists(w)(bs, by omega);
+                have rem_len: Bytes::total(ws) <= bs.drop(w).len() := by omega;
+                let ⟨tail_row, htail⟩ := ih(bs.drop(w), rem_len);
+                have eq1: Bytes::read_row([w, ..ws])(bs) = Some(((v, tail_row), bs.drop(w).drop(Bytes::total(ws)))) :=
+                    Bytes::bind_some(_, _, _, hv).trans(Bytes::bind_some(_, _, _, htail));
+                ⟨(v, tail_row), eq1.trans(map_eq(λ (xs: List<u8>) => Some(((v, tail_row), xs)), _, _, drop_drop(bs, w, Bytes::total(ws))))⟩
+            },
+        }
+    }
+
+    theorem read_le_add(a, b: ℕ):
+        (bs, mid, rest: List<u8>)
+            → (lo, hi: ℕ)
+            → Bytes::read_le(a)(bs) = Some((lo, mid))
+            → Bytes::read_le(b)(mid) = Some((hi, rest))
+            → Bytes::read_le(a + b)(bs) = Some((lo + (256 ^ a) * hi, rest))
+    {
+        match a {
+            0 => λ bs mid rest lo hi h1 h2 => {
+                have lo_eq: 0 = lo := map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(h1));
+                have mid_eq: bs = mid := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(h1));
+                have val_eq: hi = lo + 1 * hi := by omega;
+                rw(-mid_eq) in h2;
+                h2.trans(map_eq(λ (k: ℕ) => Some((k, rest)), _, _, val_eq))
+            },
+            k + 1 with (ih) => λ bs mid rest lo hi h1 h2 => match bs {
+                [] => Option::none_ne_some(h1),
+                [byte, ..tail] => {
+                    let ⟨x, hx, hs⟩ := Option::bind_split(_, _, _, h1);
+                    have lo_eq: x.fst * 256 + byte.to_nat() = lo :=
+                        map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(hs));
+                    have mid_eq: x.snd = mid :=
+                        map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(hs));
+                    have tail_res := ih(tail, mid, rest, x.fst, hi, by rw(-mid_eq, hx), h2);
+                    have step := Bytes::bind_some(_, _, _, tail_res);
+                    have pow_step: 256 ^ Succ(k) = (256 ^ k) * 256 := {
+                        have sk: Succ(k) = k + 1 := add_comm(1, k);
+                        rw(sk, pow_add(256, k, 1), pow_one(256));
+                        Refl()
+                    };
+                    have arith: (x.fst + (256 ^ k) * hi) * 256 + byte.to_nat() = lo + (256 ^ Succ(k)) * hi :=
+                        by ring(lo_eq, pow_step);
+                    step.trans(map_eq(λ (v: ℕ) => Some((v, rest)), _, _, arith))
+                },
+            },
+        }
+    }
+
+    theorem read_le_1(file: List<u8>, off: ℕ, h: off < file.len()):
+        Bytes::read_le(1)(file.drop(off)) = Some((at(file, off, h).to_nat(), file.drop(off + 1)))
+    {
+        have dc := drop_cons(file, off, h);
+        have s_eq: Succ(off) = off + 1 := by omega;
+        rw(dc, s_eq);
+        Refl()
+    }
+
+    theorem read_u16_le_to_nat_and_lt(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 2 <= n.to_nat(),
+    ):
+        read_u16_le(file, n, off, fits, ok).to_nat()
+        = at(file, off.to_nat(), by omega).to_nat() + 256 * at(file, off.to_nat() + 1, by omega).to_nat()
+            ∧ read_u16_le(file, n, off, fits, ok).to_nat() < 2 ^ 16
+    {
+        let b0: u64 := file[off].resize(64);
+        let b1: u64 := file[off + 1].resize(64);
+        have b0_nat: b0.to_nat() = at(file, off.to_nat(), by omega).to_nat() :=
+            BitVec::resize_to_nat(8, 64, by omega, file[off]);
+        have off1: (off + 1).to_nat() = off.to_nat() + 1 := by omega;
+        have b1_nat: b1.to_nat() = at(file, off.to_nat() + 1, by omega).to_nat() := {
+            have r := BitVec::resize_to_nat(8, 64, by omega, file[off + 1]);
+            have a_eq: at(file, (off + 1).to_nat(), by omega) = at(file, off.to_nat() + 1, by omega) := by rw(off1);
+            r.trans(map_eq(λ (b: u8) => b.to_nat(), _, _, a_eq))
+        };
+        have b0_lt: b0.to_nat() < 2 ^ 8 := { rw(b0_nat); BitVec::to_nat_lt_pow(at(file, off.to_nat(), by omega)) };
+        have b1_lt: b1.to_nat() < 2 ^ 8 := {
+            rw(b1_nat);
+            BitVec::to_nat_lt_pow(at(file, off.to_nat() + 1, by omega))
+        };
+        have p16: (2 ^ 8) * (2 ^ 8) = 2 ^ 16 := pow_add(2, 8, 8).symm;
+        have p64: 2 ^ 16 <= 2 ^ 64 := Nat::pow_two_mono(16, 64, by omega);
+        have hi_lt16: 2 ^ 8 * b1.to_nat() < 2 ^ 16 := by omega;
+        have hi_lt64: 2 ^ 8 * b1.to_nat() < 2 ^ 64 := by omega;
+        have val_eq := to_nat_bor_shift_left(64, 8, b0, b1, b0_lt, hi_lt64);
+        have p8: 2 ^ 8 = 256 := Refl();
+        have full: read_u16_le(file, n, off, fits, ok).to_nat() = at(file, off.to_nat(), by omega).to_nat() + 256 * at(file, off.to_nat() + 1, by omega).to_nat() :=
+            val_eq.trans(by rw(b0_nat, b1_nat, p8));
+        ⟨full, by omega⟩
+    }
+
+    theorem read_u16_le_lt(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 2 <= n.to_nat(),
+    ): read_u16_le(file, n, off, fits, ok).to_nat() < 2 ^ 16 {
+        read_u16_le_to_nat_and_lt(file, n, off, fits, ok).right
+    }
+
+    theorem read_u16_le_spec(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 2 <= n.to_nat(),
+    ):
+        Bytes::read_le(2)(file.drop(off.to_nat())) = Some((read_u16_le(file, n, off, fits, ok).to_nat(), file.drop(off.to_nat() + 2)))
+    {
+        have r0 := read_le_1(file, off.to_nat(), by omega);
+        have r1 := read_le_1(file, off.to_nat() + 1, by omega);
+        have r2 :=
+            read_le_add(1, 1)(file.drop(off.to_nat()), file.drop(off.to_nat() + 1), file.drop(off.to_nat() + 1 + 1), _, _, r0, r1);
+        have off2: off.to_nat() + 1 + 1 = off.to_nat() + 2 := by omega;
+        have val_eq := read_u16_le_to_nat_and_lt(file, n, off, fits, ok).left;
+        rw(off2, -val_eq) in r2;
+        r2
+    }
+
+    theorem read_u16_le_irrel(
+        file: List<u8>, n, off: u64, fits1, fits2: n.to_nat() <= file.len(), ok1, ok2: off.to_nat() + 2 <= n.to_nat(),
+    ): read_u16_le(file, n, off, fits1, ok1) = read_u16_le(file, n, off, fits2, ok2) {
+        BitVec::to_nat_inj(
+            read_u16_le_to_nat_and_lt(file, n, off, fits1, ok1).left.trans(
+                read_u16_le_to_nat_and_lt(file, n, off, fits2, ok2).left.symm,
+            ),
+        )
+    }
+
+    theorem read_u32_le_body_eq(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 4 <= n.to_nat(),
+        ok_lo: off.to_nat() + 2 <= n.to_nat(), ok_hi: (off + 2).to_nat() + 2 <= n.to_nat(),
+    ):
+        read_u32_le(file, n, off, fits, ok)
+        = read_u16_le(file, n, off, fits, ok_lo) | (read_u16_le(file, n, off + 2, fits, ok_hi) << 16)
+    {
+        have e_lo := read_u16_le_irrel(file, n, off, fits, fits, _, ok_lo);
+        have e_hi := read_u16_le_irrel(file, n, off + 2, fits, fits, _, ok_hi);
+        cong_args(λ (a, b: u64) => a | (b << 16), e_lo, e_hi)
+    }
+
+    theorem read_u32_le_spec_and_lt(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 4 <= n.to_nat(),
+    ):
+        Bytes::read_le(4)(file.drop(off.to_nat())) = Some((read_u32_le(file, n, off, fits, ok).to_nat(), file.drop(off.to_nat() + 4)))
+            ∧ read_u32_le(file, n, off, fits, ok).to_nat() < 2 ^ 32
+    {
+        have ok_lo: off.to_nat() + 2 <= n.to_nat() := by omega;
+        have ok_hi: (off + 2).to_nat() + 2 <= n.to_nat() := by omega;
+        let lo := read_u16_le(file, n, off, fits, ok_lo);
+        let hi := read_u16_le(file, n, off + 2, fits, ok_hi);
+        have body_eq: read_u32_le(file, n, off, fits, ok) = lo | (hi << 16) :=
+            read_u32_le_body_eq(file, n, off, fits, ok, ok_lo, ok_hi);
+        have off2: (off + 2).to_nat() = off.to_nat() + 2 := by omega;
+        have r_lo := read_u16_le_spec(file, n, off, fits, ok_lo);
+        have r_hi_raw := read_u16_le_spec(file, n, off + 2, fits, ok_hi);
+        have r_hi: Bytes::read_le(2)(file.drop(off.to_nat() + 2)) = Some((hi.to_nat(), file.drop(off.to_nat() + 4))) := {
+            have step: off.to_nat() + 2 + 2 = off.to_nat() + 4 := by omega;
+            rw(off2, step) in r_hi_raw;
+            r_hi_raw
+        };
+        have r4 :=
+            read_le_add(2, 2)(file.drop(off.to_nat()), file.drop(off.to_nat() + 2), file.drop(off.to_nat() + 4), lo.to_nat(), hi.to_nat(), r_lo, r_hi);
+        have lo_lt: lo.to_nat() < 2 ^ 16 := read_u16_le_lt(file, n, off, fits, ok_lo);
+        have hi_lt: hi.to_nat() < 2 ^ 16 := read_u16_le_lt(file, n, off + 2, fits, ok_hi);
+        have p32: (2 ^ 16) * (2 ^ 16) = 2 ^ 32 := pow_add(2, 16, 16).symm;
+        have p64: 2 ^ 32 <= 2 ^ 64 := Nat::pow_two_mono(32, 64, by omega);
+        have hi_shift_lt32: 2 ^ 16 * hi.to_nat() < 2 ^ 32 := {
+            have m := mul_lt_mono_l(2 ^ 16, hi.to_nat(), 2 ^ 16, pow_two_pos(16), hi_lt);
+            rw(p32) in m;
+            m
+        };
+        have hi_shift_lt64: 2 ^ 16 * hi.to_nat() < 2 ^ 64 := by omega;
+        have val_eq: read_u32_le(file, n, off, fits, ok).to_nat() = lo.to_nat() + 2 ^ 16 * hi.to_nat() :=
+            map_eq(λ (v: u64) => v.to_nat(), _, _, body_eq).trans(to_nat_bor_shift_left(64, 16, lo, hi, lo_lt, hi_shift_lt64));
+        have p256_2: 256 ^ 2 = 2 ^ 16 := {
+            have e1: 256 = 2 ^ 8 := Refl();
+            rw(e1);
+            pow_mul(2, 8, 2).symm
+        };
+        have full: read_u32_le(file, n, off, fits, ok).to_nat() = lo.to_nat() + (256 ^ 2) * hi.to_nat() :=
+            val_eq.trans(by rw(p256_2));
+        have lt32: read_u32_le(file, n, off, fits, ok).to_nat() < 2 ^ 32 := {
+            have le_hi: Succ(hi.to_nat()) <= 2 ^ 16 := hi_lt;
+            have prod_le: 2 ^ 16 * Succ(hi.to_nat()) <= (2 ^ 16) * (2 ^ 16) :=
+                mul_le_mono_l(2 ^ 16, Succ(hi.to_nat()), 2 ^ 16, le_hi);
+            have step: 2 ^ 16 * Succ(hi.to_nat()) = 2 ^ 16 * hi.to_nat() + 2 ^ 16 := by ring;
+            rw(p32, step) in prod_le;
+            by omega
+        };
+        rw(-full) in r4;
+        ⟨r4, lt32⟩
+    }
+
+    theorem read_u32_le_lt(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 4 <= n.to_nat(),
+    ): read_u32_le(file, n, off, fits, ok).to_nat() < 2 ^ 32 {
+        read_u32_le_spec_and_lt(file, n, off, fits, ok).right
+    }
+
+    theorem read_u32_le_spec(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 4 <= n.to_nat(),
+    ):
+        Bytes::read_le(4)(file.drop(off.to_nat())) = Some((read_u32_le(file, n, off, fits, ok).to_nat(), file.drop(off.to_nat() + 4)))
+    {
+        read_u32_le_spec_and_lt(file, n, off, fits, ok).left
+    }
+
+    theorem read_u32_le_irrel(
+        file: List<u8>, n, off: u64, fits1, fits2: n.to_nat() <= file.len(), ok1, ok2: off.to_nat() + 4 <= n.to_nat(),
+    ): read_u32_le(file, n, off, fits1, ok1) = read_u32_le(file, n, off, fits2, ok2) {
+        have h1 := read_u32_le_spec(file, n, off, fits1, ok1);
+        have h2 := read_u32_le_spec(file, n, off, fits2, ok2);
+        BitVec::to_nat_inj(map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(h1.symm.trans(h2))))
+    }
+
+    theorem read_u64_le_body_eq(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 8 <= n.to_nat(),
+        ok_lo: off.to_nat() + 4 <= n.to_nat(), ok_hi: (off + 4).to_nat() + 4 <= n.to_nat(),
+    ):
+        read_u64_le(file, n, off, fits, ok)
+        = read_u32_le(file, n, off, fits, ok_lo) | (read_u32_le(file, n, off + 4, fits, ok_hi) << 32)
+    {
+        have e_lo := read_u32_le_irrel(file, n, off, fits, fits, _, ok_lo);
+        have e_hi := read_u32_le_irrel(file, n, off + 4, fits, fits, _, ok_hi);
+        cong_args(λ (a, b: u64) => a | (b << 32), e_lo, e_hi)
+    }
+
+    theorem read_u64_le_spec(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 8 <= n.to_nat(),
+    ):
+        Bytes::read_le(8)(file.drop(off.to_nat())) = Some((read_u64_le(file, n, off, fits, ok).to_nat(), file.drop(off.to_nat() + 8)))
+    {
+        have ok_lo: off.to_nat() + 4 <= n.to_nat() := by omega;
+        have ok_hi: (off + 4).to_nat() + 4 <= n.to_nat() := by omega;
+        let lo := read_u32_le(file, n, off, fits, ok_lo);
+        let hi := read_u32_le(file, n, off + 4, fits, ok_hi);
+        have body_eq: read_u64_le(file, n, off, fits, ok) = lo | (hi << 32) :=
+            read_u64_le_body_eq(file, n, off, fits, ok, ok_lo, ok_hi);
+        have off4: (off + 4).to_nat() = off.to_nat() + 4 := by omega;
+        have r_lo := read_u32_le_spec(file, n, off, fits, ok_lo);
+        have r_hi_raw := read_u32_le_spec(file, n, off + 4, fits, ok_hi);
+        have r_hi: Bytes::read_le(4)(file.drop(off.to_nat() + 4)) = Some((hi.to_nat(), file.drop(off.to_nat() + 8))) := {
+            have step: off.to_nat() + 4 + 4 = off.to_nat() + 8 := by omega;
+            rw(off4, step) in r_hi_raw;
+            r_hi_raw
+        };
+        have r8 :=
+            read_le_add(4, 4)(file.drop(off.to_nat()), file.drop(off.to_nat() + 4), file.drop(off.to_nat() + 8), lo.to_nat(), hi.to_nat(), r_lo, r_hi);
+        have lo_lt: lo.to_nat() < 2 ^ 32 := read_u32_le_lt(file, n, off, fits, ok_lo);
+        have hi_lt: hi.to_nat() < 2 ^ 32 := read_u32_le_lt(file, n, off + 4, fits, ok_hi);
+        have p64: (2 ^ 32) * (2 ^ 32) = 2 ^ 64 := pow_add(2, 32, 32).symm;
+        have hi_shift_lt64: 2 ^ 32 * hi.to_nat() < 2 ^ 64 := {
+            have m := mul_lt_mono_l(2 ^ 32, hi.to_nat(), 2 ^ 32, pow_two_pos(32), hi_lt);
+            rw(p64) in m;
+            m
+        };
+        have val_eq: read_u64_le(file, n, off, fits, ok).to_nat() = lo.to_nat() + 2 ^ 32 * hi.to_nat() :=
+            map_eq(λ (v: u64) => v.to_nat(), _, _, body_eq).trans(to_nat_bor_shift_left(64, 32, lo, hi, lo_lt, hi_shift_lt64));
+        have p256_4: 256 ^ 4 = 2 ^ 32 := {
+            have e1: 256 = 2 ^ 8 := Refl();
+            rw(e1);
+            pow_mul(2, 8, 4).symm
+        };
+        have full: read_u64_le(file, n, off, fits, ok).to_nat() = lo.to_nat() + (256 ^ 4) * hi.to_nat() :=
+            val_eq.trans(by rw(p256_4));
+        rw(-full) in r8;
+        r8
+    }
+
+    theorem read_u64_le_irrel(
+        file: List<u8>, n, off: u64, fits1, fits2: n.to_nat() <= file.len(), ok1, ok2: off.to_nat() + 8 <= n.to_nat(),
+    ): read_u64_le(file, n, off, fits1, ok1) = read_u64_le(file, n, off, fits2, ok2) {
+        have h1 := read_u64_le_spec(file, n, off, fits1, ok1);
+        have h2 := read_u64_le_spec(file, n, off, fits2, ok2);
+        BitVec::to_nat_inj(map_eq(λ (p: ℕ × List<u8>) => p.fst, _, _, Option::some_inj(h1.symm.trans(h2))))
+    }
+
+    theorem read_row_cons(
+        w: ℕ, ws: List<ℕ>, bs, mid, rest: List<u8>, v: ℕ, tail_row: Bytes::Row(ws),
+        h1: Bytes::read_le(w)(bs) = Some((v, mid)),
+        h2: Bytes::read_row(ws)(mid) = Some((tail_row, rest)),
+    ): Bytes::read_row([w, ..ws])(bs) = Some(((v, tail_row), rest)) {
+        Bytes::bind_some(_, _, _, h1).trans(Bytes::bind_some(_, _, _, h2))
+    }
+
+    theorem off_u64_add_fits(
+        n, off: u64, c, w, bound: ℕ,
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + w, bound) = true,
+    ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
+        have hcw: c + w <= bound := le_of_leb(c + w, bound, cw);
+        by omega
+    }
+
+    theorem off_u64_in_file(
+        file: List<u8>, n, off: u64, c, bound: ℕ,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + 1, bound) = true,
+    ): (off + BitVec::of_nat(c, n := 64)).to_nat() < file.len() {
+        have hcw: c + 1 <= bound := le_of_leb(c + 1, bound, cw);
+        by omega
+    }
+
+    theorem off_in_file(
+        file: List<u8>, n, off: u64, bound: ℕ,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        pos: Nat::le_bool(1, bound) = true,
+    ): off.to_nat() < file.len() {
+        have hp: 1 <= bound := le_of_leb(1, bound, pos);
+        by omega
+    }
+
+    theorem read_le_exists_at(
+        file: List<u8>, n, off: u64, c, w, bound: ℕ,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + w, bound) = true,
+    ): ∃ v: ℕ, Bytes::read_le(w)(file.drop(off.to_nat() + c)) = Some((v, file.drop(off.to_nat() + (c + w)))) {
+        have hcw: c + w <= bound := le_of_leb(c + w, bound, cw);
+        have ⟨v, hv, _⟩ := read_le_exists(w)(file.drop(off.to_nat() + c), by omega);
+        have dd := drop_drop(file, off.to_nat() + c, w);
+        have aa := add_assoc(off.to_nat(), c, w);
+        rw(dd, aa) in hv;
+        ⟨v, hv⟩
+    }
+
+    theorem read_le_1_at_u64(
+        file: List<u8>, n, off: u64, c, bound: ℕ, fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(), cw: Nat::le_bool(c + 1, bound) = true,
+    ):
+        Bytes::read_le(1)(file.drop(off.to_nat() + c))
+        = Some((at(file, (off + BitVec::of_nat(c, n := 64)).to_nat(), off_u64_in_file(file, n, off, c, bound, fits, ok, cw)).to_nat(), file.drop(off.to_nat() + (c + 1))))
+    {
+        have hcw: c + 1 <= bound := le_of_leb(c + 1, bound, cw);
+        have r := read_le_1(file, off.to_nat() + c, by omega);
+        have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
+        have byte_eq: at(file, (off + BitVec::of_nat(c, n := 64)).to_nat(), off_u64_in_file(file, n, off, c, bound, fits, ok, cw)) = at(file, off.to_nat() + c, by omega) :=
+            by rw(idx_eq);
+        have aa := add_assoc(off.to_nat(), c, 1);
+        rw(-byte_eq, aa) in r;
+        r
+    }
+
+    theorem read_le_2_at_u64(
+        file: List<u8>, n, off: u64, c, bound: ℕ, fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + 2, bound) = true,
+        ok_r: (off + BitVec::of_nat(c, n := 64)).to_nat() + 2 <= n.to_nat(),
+    ):
+        Bytes::read_le(2)(file.drop(off.to_nat() + c))
+        = Some((read_u16_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 2))))
+    {
+        have hcw: c + 2 <= bound := le_of_leb(c + 2, bound, cw);
+        have r := read_u16_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
+        have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
+        have aa := add_assoc(off.to_nat(), c, 2);
+        rw(idx_eq, aa) in r;
+        r
+    }
+
+    theorem read_le_4_at_u64(
+        file: List<u8>, n, off: u64, c, bound: ℕ, fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + 4, bound) = true,
+        ok_r: (off + BitVec::of_nat(c, n := 64)).to_nat() + 4 <= n.to_nat(),
+    ):
+        Bytes::read_le(4)(file.drop(off.to_nat() + c))
+        = Some((read_u32_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 4))))
+    {
+        have hcw: c + 4 <= bound := le_of_leb(c + 4, bound, cw);
+        have r := read_u32_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
+        have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
+        have aa := add_assoc(off.to_nat(), c, 4);
+        rw(idx_eq, aa) in r;
+        r
+    }
+
+    theorem read_le_8_at_u64(
+        file: List<u8>, n, off: u64, c, bound: ℕ, fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + bound <= n.to_nat(),
+        cw: Nat::le_bool(c + 8, bound) = true,
+        ok_r: (off + BitVec::of_nat(c, n := 64)).to_nat() + 8 <= n.to_nat(),
+    ):
+        Bytes::read_le(8)(file.drop(off.to_nat() + c))
+        = Some((read_u64_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 8))))
+    {
+        have hcw: c + 8 <= bound := le_of_leb(c + 8, bound, cw);
+        have r := read_u64_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
+        have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
+        have aa := add_assoc(off.to_nat(), c, 8);
+        rw(idx_eq, aa) in r;
+        r
+    }
+
+    // ## Section 3: Header soundness and completeness
+
+    // Table-bounds invariants enforced eagerly by `validate_header_u64` (and by
+    // `parse_phdrs` / `parse_shdrs` in `parse_elf`).
+    fn header_tables_valid(file_len: ℕ, hdr: Header) → Sort {
+        (hdr.e_phnum = 0 ∨ (PHDR_SIZE <= hdr.e_phentsize ∧ hdr.e_phoff + hdr.e_phnum * hdr.e_phentsize <= file_len))
+            ∧ (hdr.e_shnum = 0 ∨ (SHDR_SIZE <= hdr.e_shentsize ∧ hdr.e_shoff + hdr.e_shnum * hdr.e_shentsize <= file_len))
+    }
+
+    theorem parse_header_well_formed(
+        file: List<u8>, hdr: Header,
+        h: parse_header(file) = Some(hdr),
+    ): hdr.well_formed() = true {
+        have ⟨first, h_row, h_hdr⟩ := Option::bind_split(Bytes::read_row(header_widths)(file), _, hdr, h);
+        have rf: Bytes::row_fits(header_widths)(first.fst) = true :=
+            read_row_fits(header_widths)(file, first.fst, first.snd, h_row);
+        match first.fst {
+            (mag0, mag1, mag2, mag3, class, data, ident_ver, osabi, abiversion, pad, e_type, e_machine, e_version, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx, u) => {
+                have g := Option::bind_guard_some(_, _, hdr, h_hdr);
+                have eq: Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) = hdr :=
+                    Option::some_inj(g.right);
+                have c1 := Bool::and_true_split(g.left);
+                have c2 := Bool::and_true_split(c1.left);
+                have str_ok := c1.right;
+                have size_ok := c2.right;
+                have r0 := Bool::and_true_split(rf);
+                have r1 := Bool::and_true_split(r0.right);
+                have r2 := Bool::and_true_split(r1.right);
+                have r3 := Bool::and_true_split(r2.right);
+                have r4 := Bool::and_true_split(r3.right);
+                have r5 := Bool::and_true_split(r4.right);
+                have r6 := Bool::and_true_split(r5.right);
+                have r7 := Bool::and_true_split(r6.right);
+                have r8 := Bool::and_true_split(r7.right);
+                have r9 := Bool::and_true_split(r8.right);
+                have r10 := Bool::and_true_split(r9.right);
+                have r11 := Bool::and_true_split(r10.right);
+                have r12 := Bool::and_true_split(r11.right);
+                have r13 := Bool::and_true_split(r12.right);
+                have r14 := Bool::and_true_split(r13.right);
+                have r15 := Bool::and_true_split(r14.right);
+                have r16 := Bool::and_true_split(r15.right);
+                have r17 := Bool::and_true_split(r16.right);
+                have r18 := Bool::and_true_split(r17.right);
+                have r19 := Bool::and_true_split(r18.right);
+                have r20 := Bool::and_true_split(r19.right);
+                have r21 := Bool::and_true_split(r20.right);
+                have r22 := Bool::and_true_split(r21.right);
+                have f_row: Bytes::row_fits(header_widths)(header_row(Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx))) = true :=
+                    Bool::and_true_of(_, _, Refl(),
+                        Bool::and_true_of(_, _, Refl(),
+                            Bool::and_true_of(_, _, Refl(),
+                                Bool::and_true_of(_, _, Refl(),
+                                    Bool::and_true_of(_, _, Refl(),
+                                        Bool::and_true_of(_, _, Refl(),
+                                            Bool::and_true_of(_, _, Refl(),
+                                                Bool::and_true_of(_, _, r7.left,
+                                                    Bool::and_true_of(_, _, r8.left,
+                                                        Bool::and_true_of(_, _, Refl(),
+                                                            Bool::and_true_of(_, _, r10.left,
+                                                                Bool::and_true_of(_, _, r11.left,
+                                                                    Bool::and_true_of(_, _, Refl(),
+                                                                        Bool::and_true_of(_, _, r13.left,
+                                                                            Bool::and_true_of(_, _, r14.left,
+                                                                                Bool::and_true_of(_, _, r15.left,
+                                                                                    Bool::and_true_of(_, _, r16.left,
+                                                                                        Bool::and_true_of(_, _, r17.left,
+                                                                                            Bool::and_true_of(_, _, r18.left,
+                                                                                                Bool::and_true_of(_, _, r19.left,
+                                                                                                    Bool::and_true_of(_, _, r20.left,
+                                                                                                        Bool::and_true_of(_, _, r21.left,
+                                                                                                            Bool::and_true_of(_, _, r22.left, Refl())))))))))))))))))))))));
+                rw(-eq);
+                Bool::and_true_of(_, _, Bool::and_true_of(_, _, size_ok, str_ok), f_row)
+            },
+        }
+    }
+
+    theorem u16_mul_no_wrap(
+        a, b: u64,
+        ha: a.to_nat() < 2 ^ 16, hb: b.to_nat() < 2 ^ 16,
+    ): (a * b).to_nat() = a.to_nat() * b.to_nat() {
+        have p32: (2 ^ 16) * (2 ^ 16) = 2 ^ 32 := pow_add(2, 16, 16).symm;
+        have p64: 2 ^ 32 <= 2 ^ 64 := Nat::pow_two_mono(32, 64, by omega);
+        have prod_lt32: a.to_nat() * b.to_nat() < 2 ^ 32 := {
+            have m1: a.to_nat() * b.to_nat() <= a.to_nat() * (2 ^ 16) :=
+                mul_le_mono_l(a.to_nat(), b.to_nat(), 2 ^ 16, by omega);
+            have m2: a.to_nat() * (2 ^ 16) < (2 ^ 16) * (2 ^ 16) := {
+                have m := mul_lt_mono_l(2 ^ 16, a.to_nat(), 2 ^ 16, pow_two_pos(16), ha);
+                rw(mul_comm(2 ^ 16, a.to_nat())) in m;
+                m
+            };
+            rw(p32) in m2;
+            by omega
+        };
+        have prod_lt64: a.to_nat() * b.to_nat() < 2 ^ 64 := by omega;
+        BitVec::to_nat_mul_mod(a, b).trans(mod_of_lt(_, 2 ^ 64, prod_lt64))
+    }
+
+    theorem header_of_row_eq_some_iff(
+        mag0, mag1, mag2, mag3, class, data, ident_ver, osabi, abiversion, pad,
+        e_type, e_machine, e_version, e_entry, e_phoff, e_shoff, e_flags,
+        e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx: ℕ,
+        hdr: Header,
+    ):
+        header_of_row((
+            mag0, (mag1, (mag2, (mag3, (class, (data, (ident_ver, (osabi, (abiversion, (pad, (e_type, (e_machine, (e_version, (e_entry, (e_phoff, (e_shoff, (e_flags, (e_ehsize, (e_phentsize, (e_phnum, (e_shentsize, (e_shnum, (e_shstrndx, ())))))))))))))))))))))),
+        )) = Some(hdr)
+            ↔ (mag0 = 0x7f
+                ∧ mag1 = 0x45
+                ∧ mag2 = 0x4c
+                ∧ mag3 = 0x46
+                ∧ class = 2
+                ∧ data = 1
+                ∧ ident_ver = 1
+                ∧ e_version = 1
+                ∧ 64 <= e_ehsize
+                ∧ (e_shstrndx = 0 ∨ Succ(e_shstrndx) <= e_shnum)
+                ∧ hdr = Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx))
+    {
+        ⟨
+            λ h => {
+                have g := Option::bind_guard_some(_, _, hdr, h);
+                have e1 := Bool::and_true_split(g.left);
+                have e2 := Bool::and_true_split(e1.left);
+                have e3 := Bool::and_true_split(e2.left);
+                have m3 := Bool::and_true_split(e3.left);
+                have m2 := Bool::and_true_split(m3.left);
+                have m1 := Bool::and_true_split(m2.left);
+                have i3 := Bool::and_true_split(e3.right);
+                have i2 := Bool::and_true_split(i3.left);
+                have i1 := Bool::and_true_split(i2.left);
+                have hstr: e_shstrndx = 0 ∨ Succ(e_shstrndx) <= e_shnum :=
+                    match Bool::or_true_split(e1.right) {
+                        Inl(z) => Inl(same_sound(_, _, z)),
+                        Inr(lt) => Inr(le_of_leb(_, _, lt)),
+                    };
+                ⟨
+                    same_sound(_, _, m1.left),
+                    same_sound(_, _, m1.right),
+                    same_sound(_, _, m2.right),
+                    same_sound(_, _, m3.right),
+                    same_sound(_, _, i1.left),
+                    same_sound(_, _, i1.right),
+                    same_sound(_, _, i2.right),
+                    same_sound(_, _, i3.right),
+                    le_of_leb(_, _, e2.right),
+                    hstr,
+                    Option::some_inj(g.right).symm,
+                ⟩
+            },
+            λ ⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, hstr, heq⟩ => {
+                have b_mag: (Nat::eq_bool(mag0, EI_MAG0) && Nat::eq_bool(mag1, EI_MAG1) && Nat::eq_bool(mag2, EI_MAG2) && Nat::eq_bool(mag3, EI_MAG3)) = true :=
+                    by rw(q0, q1, q2, q3);
+                have b_id: (Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(data, ELFDATA2LSB) && Nat::eq_bool(ident_ver, EV_CURRENT) && Nat::eq_bool(e_version, EV_CURRENT)) = true :=
+                    by rw(q4, q5, q6, qv);
+                have b_sz: Nat::le_bool(EHDR_SIZE, e_ehsize) = true := leb_true(_, _, qeh);
+                have b_str: (Nat::eq_bool(e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(e_shstrndx), e_shnum)) = true :=
+                    match hstr {
+                        Inl(z) => { rw(z); Refl() },
+                        Inr(lt) => Bool::or_true_iff.mpr(Inr(leb_true(_, _, lt))),
+                    };
+                have all_ok :=
+                    Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, b_mag, b_id), b_sz), b_str);
+                rw(heq);
+                Option::bind_guard(_, _, all_ok)
+            },
+        ⟩
+    }
+
+    theorem check_header_tables_u64_iff(
+        n, e_phoff, e_shoff, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx: u64,
+        h_pe: e_phentsize.to_nat() < 2 ^ 16, h_pn: e_phnum.to_nat() < 2 ^ 16, h_se: e_shentsize.to_nat() < 2 ^ 16,
+        h_sn: e_shnum.to_nat() < 2 ^ 16,
+    ):
+        check_header_tables_u64(n, e_phoff, e_shoff, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) = ERR_OK
+            ↔ (e_phnum.to_nat() = 0 ∨ (PHDR_SIZE <= e_phentsize.to_nat() ∧ e_phoff.to_nat() + e_phnum.to_nat() * e_phentsize.to_nat() <= n.to_nat()))
+                ∧ (e_shnum.to_nat() = 0 ∨ (SHDR_SIZE <= e_shentsize.to_nat() ∧ e_shoff.to_nat() + e_shnum.to_nat() * e_shentsize.to_nat() <= n.to_nat()))
+                ∧ (e_shstrndx.to_nat() = 0 ∨ Succ(e_shstrndx.to_nat()) <= e_shnum.to_nat())
+    {
+        have pmul := u16_mul_no_wrap(e_phnum, e_phentsize, h_pn, h_pe);
+        have smul := u16_mul_no_wrap(e_shnum, e_shentsize, h_sn, h_se);
+        have pfits := range_fits_u64_iff(e_phoff, e_phnum * e_phentsize, n);
+        have sfits := range_fits_u64_iff(e_shoff, e_shnum * e_shentsize, n);
+        rw(pmul) in pfits;
+        rw(smul) in sfits;
+        rw(check_header_tables_u64);
+        if c1: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨hp, _, _⟩ => match hp {
+                    Inl(z) => false_elim(c1.left(by omega)),
+                    Inr(⟨ge, _⟩) => {
+                        have lt := c1.right;
+                        match (by omega: Empty) {}
+                    },
+                },
+            ⟩
+        } else if c2: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨hp, _, _⟩ => match hp {
+                    Inl(z) => false_elim(c2.left(by omega)),
+                    Inr(⟨_, le⟩) => false_elim(c2.right(pfits.mpr(le))),
+                },
+            ⟩
+        } else if c3: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, hs, _⟩ => match hs {
+                    Inl(z) => false_elim(c3.left(by omega)),
+                    Inr(⟨ge, _⟩) => {
+                        have lt := c3.right;
+                        match (by omega: Empty) {}
+                    },
+                },
+            ⟩
+        } else if c4: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, hs, _⟩ => match hs {
+                    Inl(z) => false_elim(c4.left(by omega)),
+                    Inr(⟨_, le⟩) => false_elim(c4.right(sfits.mpr(le))),
+                },
+            ⟩
+        } else if c5: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, _, hstr⟩ => match hstr {
+                    Inl(z) => false_elim(c5.left(by omega)),
+                    Inr(lt) => {
+                        have le := c5.right;
+                        match (by omega: Empty) {}
+                    },
+                },
+            ⟩
+        } else {
+            have hp: e_phnum.to_nat() = 0 ∨ (PHDR_SIZE <= e_phentsize.to_nat() ∧ e_phoff.to_nat() + e_phnum.to_nat() * e_phentsize.to_nat() <= n.to_nat()) :=
+                match eq_dec(e_phnum.to_nat(), 0) {
+                    Inl(z) => Inl(z),
+                    Inr(nz) => {
+                        have pe_ge: PHDR_SIZE <= e_phentsize.to_nat() := match lt_or_ge(e_phentsize.to_nat(), 56) {
+                            Inl(lt) => false_elim(c1(⟨λ eq => nz(by omega), by omega⟩)),
+                            Inr(ge) => ge,
+                        };
+                        have rf_t: range_fits_u64(e_phoff, e_phnum * e_phentsize, n) = true :=
+                            match hrf: range_fits_u64(e_phoff, e_phnum * e_phentsize, n) {
+                                true => Refl(),
+                                false =>
+                                    false_elim(c2(⟨λ eq => nz(by omega), λ t => impossible_tf(t.symm.trans(hrf))⟩)),
+                            };
+                        Inr(⟨pe_ge, pfits.mp(rf_t)⟩)
+                    },
+                };
+            have hs: e_shnum.to_nat() = 0 ∨ (SHDR_SIZE <= e_shentsize.to_nat() ∧ e_shoff.to_nat() + e_shnum.to_nat() * e_shentsize.to_nat() <= n.to_nat()) :=
+                match eq_dec(e_shnum.to_nat(), 0) {
+                    Inl(z) => Inl(z),
+                    Inr(nz) => {
+                        have se_ge: SHDR_SIZE <= e_shentsize.to_nat() := match lt_or_ge(e_shentsize.to_nat(), 64) {
+                            Inl(lt) => false_elim(c3(⟨λ eq => nz(by omega), by omega⟩)),
+                            Inr(ge) => ge,
+                        };
+                        have rf_t: range_fits_u64(e_shoff, e_shnum * e_shentsize, n) = true :=
+                            match hrf: range_fits_u64(e_shoff, e_shnum * e_shentsize, n) {
+                                true => Refl(),
+                                false =>
+                                    false_elim(c4(⟨λ eq => nz(by omega), λ t => impossible_tf(t.symm.trans(hrf))⟩)),
+                            };
+                        Inr(⟨se_ge, sfits.mp(rf_t)⟩)
+                    },
+                };
+            have hstr: e_shstrndx.to_nat() = 0 ∨ Succ(e_shstrndx.to_nat()) <= e_shnum.to_nat() :=
+                match eq_dec(e_shstrndx.to_nat(), 0) {
+                    Inl(z) => Inl(z),
+                    Inr(nz) => match lt_or_ge(e_shstrndx.to_nat(), e_shnum.to_nat()) {
+                        Inl(lt) => Inr(lt),
+                        Inr(ge) => false_elim(c5(⟨λ eq => nz(by omega), by omega⟩)),
+                    },
+                };
+            ⟨λ _ => ⟨hp, hs, hstr⟩, λ _ => Refl()⟩
+        }
+    }
+
+    fn check_header_fields_u64(
+        b0, b1, b2, b3, b4, b5, b6: u8,
+        n, v_ver, v_phoff, v_shoff, v_ehsize, v_phentsize, v_phnum, v_shentsize, v_shnum, v_shstrndx: u64,
+    ) → u64 {
+        if b0 != 0x7f || b1 != 0x45 || b2 != 0x4c || b3 != 0x46 {
+            2
+        } else if b4 != 2 {
+            3
+        } else if b5 != 1 {
+            4
+        } else if b6 != 1 || v_ver != 1 {
+            5
+        } else if v_ehsize < 64 {
+            6
+        } else {
+            check_header_tables_u64(n, v_phoff, v_shoff, v_phentsize, v_phnum, v_shentsize, v_shnum, v_shstrndx)
+        }
+    }
+
+    theorem check_header_fields_cong(
+        b0, b1, b2, b3, b4, b5, b6: u8,
+        n, v_ver1, v_ver2, v_phoff1, v_phoff2, v_shoff1, v_shoff2,
+        v_eh1, v_eh2, v_pe1, v_pe2, v_pn1, v_pn2, v_se1, v_se2, v_sn1, v_sn2, v_st1, v_st2: u64,
+        e_ver: v_ver1 = v_ver2,
+        e_phoff: v_phoff1 = v_phoff2,
+        e_shoff: v_shoff1 = v_shoff2,
+        e_eh: v_eh1 = v_eh2,
+        e_pe: v_pe1 = v_pe2,
+        e_pn: v_pn1 = v_pn2,
+        e_se: v_se1 = v_se2,
+        e_sn: v_sn1 = v_sn2,
+        e_st: v_st1 = v_st2,
+    ):
+        check_header_fields_u64(b0, b1, b2, b3, b4, b5, b6, n, v_ver1, v_phoff1, v_shoff1, v_eh1, v_pe1, v_pn1, v_se1, v_sn1, v_st1)
+        = check_header_fields_u64(b0, b1, b2, b3, b4, b5, b6, n, v_ver2, v_phoff2, v_shoff2, v_eh2, v_pe2, v_pn2, v_se2, v_sn2, v_st2)
+    {
+        by rw(e_ver, e_phoff, e_shoff, e_eh, e_pe, e_pn, e_se, e_sn, e_st)
+    }
+
+    theorem check_header_fields_u64_iff(
+        b0, b1, b2, b3, b4, b5, b6: u8,
+        n, v_ver, v_phoff, v_shoff, v_ehsize, v_phentsize, v_phnum, v_shentsize, v_shnum, v_shstrndx: u64,
+        h_pe: v_phentsize.to_nat() < 2 ^ 16, h_pn: v_phnum.to_nat() < 2 ^ 16, h_se: v_shentsize.to_nat() < 2 ^ 16,
+        h_sn: v_shnum.to_nat() < 2 ^ 16,
+    ):
+        check_header_fields_u64(b0, b1, b2, b3, b4, b5, b6, n, v_ver, v_phoff, v_shoff, v_ehsize, v_phentsize, v_phnum, v_shentsize, v_shnum, v_shstrndx) = ERR_OK
+            ↔ (b0.to_nat() = 0x7f
+                ∧ b1.to_nat() = 0x45
+                ∧ b2.to_nat() = 0x4c
+                ∧ b3.to_nat() = 0x46
+                ∧ b4.to_nat() = 2
+                ∧ b5.to_nat() = 1
+                ∧ b6.to_nat() = 1
+                ∧ v_ver.to_nat() = 1
+                ∧ 64 <= v_ehsize.to_nat()
+                ∧ (v_phnum.to_nat() = 0 ∨ (PHDR_SIZE <= v_phentsize.to_nat() ∧ v_phoff.to_nat() + v_phnum.to_nat() * v_phentsize.to_nat() <= n.to_nat()))
+                ∧ (v_shnum.to_nat() = 0 ∨ (SHDR_SIZE <= v_shentsize.to_nat() ∧ v_shoff.to_nat() + v_shnum.to_nat() * v_shentsize.to_nat() <= n.to_nat()))
+                ∧ (v_shstrndx.to_nat() = 0 ∨ Succ(v_shstrndx.to_nat()) <= v_shnum.to_nat()))
+    {
+        have tbl_iff := check_header_tables_u64_iff(
+            n, v_phoff, v_shoff, v_phentsize, v_phnum, v_shentsize, v_shnum, v_shstrndx,
+            h_pe, h_pn, h_se, h_sn,
+        );
+        rw(check_header_fields_u64);
+        if c_mag: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨q0, q1, q2, q3, _⟩ => match c_mag {
+                    Inl(c_mag3) => match c_mag3 {
+                        Inl(c_mag2) => match c_mag2 {
+                            Inl(ne0) => false_elim(ne0(by omega)),
+                            Inr(ne1) => false_elim(ne1(by omega)),
+                        },
+                        Inr(ne2) => false_elim(ne2(by omega)),
+                    },
+                    Inr(ne3) => false_elim(ne3(by omega)),
+                },
+            ⟩
+        } else if c_cls: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, _, _, _, q4, _⟩ => false_elim(c_cls(by omega)),
+            ⟩
+        } else if c_dat: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, _, _, _, _, q5, _⟩ => false_elim(c_dat(by omega)),
+            ⟩
+        } else if c_ver: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, _, _, _, _, _, q6, qv, _⟩ => match c_ver {
+                    Inl(ne6) => false_elim(ne6(by omega)),
+                    Inr(nev) => false_elim(nev(by omega)),
+                },
+            ⟩
+        } else if c_eh: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨_, _, _, _, _, _, _, _, qeh, _⟩ => match (by omega: Empty) {},
+            ⟩
+        } else {
+            have q0: b0.to_nat() = 0x7f := match eq_dec(b0.to_nat(), 0x7f) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_mag(Inl(Inl(Inl(λ e => ne(by omega)))))),
+            };
+            have q1: b1.to_nat() = 0x45 := match eq_dec(b1.to_nat(), 0x45) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_mag(Inl(Inl(Inr(λ e => ne(by omega)))))),
+            };
+            have q2: b2.to_nat() = 0x4c := match eq_dec(b2.to_nat(), 0x4c) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_mag(Inl(Inr(λ e => ne(by omega))))),
+            };
+            have q3: b3.to_nat() = 0x46 := match eq_dec(b3.to_nat(), 0x46) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_mag(Inr(λ e => ne(by omega)))),
+            };
+            have q4: b4.to_nat() = 2 := match eq_dec(b4.to_nat(), 2) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_cls(λ e => ne(by omega))),
+            };
+            have q5: b5.to_nat() = 1 := match eq_dec(b5.to_nat(), 1) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_dat(λ e => ne(by omega))),
+            };
+            have q6: b6.to_nat() = 1 := match eq_dec(b6.to_nat(), 1) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_ver(Inl(λ e => ne(by omega)))),
+            };
+            have qv: v_ver.to_nat() = 1 := match eq_dec(v_ver.to_nat(), 1) {
+                Inl(eq) => eq,
+                Inr(ne) => false_elim(c_ver(Inr(λ e => ne(by omega)))),
+            };
+            have qeh: 64 <= v_ehsize.to_nat() := by omega;
+            ⟨
+                λ h_tbl => {
+                    have ⟨hp, hs, hstr⟩ := tbl_iff.mp(h_tbl);
+                    ⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, hp, hs, hstr⟩
+                },
+                λ ⟨_, _, _, _, _, _, _, _, _, hp, hs, hstr⟩ => tbl_iff.mpr(⟨hp, hs, hstr⟩),
+            ⟩
+        }
+    }
+
+    theorem read_header_row_at(
+        file: List<u8>, n, off: u64, fits: n.to_nat() <= file.len(), ok: off.to_nat() + 64 <= n.to_nat(),
+        ok20: (off + 20).to_nat() + 4 <= n.to_nat(), ok24: (off + 24).to_nat() + 8 <= n.to_nat(),
+        ok32: (off + 32).to_nat() + 8 <= n.to_nat(), ok40: (off + 40).to_nat() + 8 <= n.to_nat(),
+        ok48: (off + 48).to_nat() + 4 <= n.to_nat(), ok52: (off + 52).to_nat() + 2 <= n.to_nat(),
+        ok54: (off + 54).to_nat() + 2 <= n.to_nat(), ok56: (off + 56).to_nat() + 2 <= n.to_nat(),
+        ok58: (off + 58).to_nat() + 2 <= n.to_nat(), ok60: (off + 60).to_nat() + 2 <= n.to_nat(),
+        ok62: (off + 62).to_nat() + 2 <= n.to_nat(),
+    ):
+        ∃ pad, e_type, e_machine: ℕ,
+        Bytes::read_row(header_widths)(file.drop(off.to_nat()))
+        = Some((
+            (
+                at(file, off.to_nat(), off_in_file(file, n, off, 64, fits, ok, Refl())).to_nat(),
+                (
+                    at(file, (off + 1).to_nat(), off_u64_in_file(file, n, off, 1, 64, fits, ok, Refl())).to_nat(),
+                    (
+                        at(file, (off + 2).to_nat(), off_u64_in_file(file, n, off, 2, 64, fits, ok, Refl())).to_nat(),
+                        (
+                            at(file, (off + 3).to_nat(), off_u64_in_file(file, n, off, 3, 64, fits, ok, Refl())).to_nat(),
+                            (
+                                at(file, (off + 4).to_nat(), off_u64_in_file(file, n, off, 4, 64, fits, ok, Refl())).to_nat(),
+                                (
+                                    at(file, (off + 5).to_nat(), off_u64_in_file(file, n, off, 5, 64, fits, ok, Refl())).to_nat(),
+                                    (
+                                        at(file, (off + 6).to_nat(), off_u64_in_file(file, n, off, 6, 64, fits, ok, Refl())).to_nat(),
+                                        (
+                                            at(file, (off + 7).to_nat(), off_u64_in_file(file, n, off, 7, 64, fits, ok, Refl())).to_nat(),
+                                            (
+                                                at(file, (off + 8).to_nat(), off_u64_in_file(file, n, off, 8, 64, fits, ok, Refl())).to_nat(),
+                                                (
+                                                    pad,
+                                                    (
+                                                        e_type,
+                                                        (
+                                                            e_machine,
+                                                            (
+                                                                read_u32_le(file, n, off + 20, fits, ok20).to_nat(),
+                                                                (
+                                                                    read_u64_le(file, n, off + 24, fits, ok24).to_nat(),
+                                                                    (
+                                                                        read_u64_le(file, n, off + 32, fits, ok32).to_nat(),
+                                                                        (
+                                                                            read_u64_le(file, n, off + 40, fits, ok40).to_nat(),
+                                                                            (
+                                                                                read_u32_le(file, n, off + 48, fits, ok48).to_nat(),
+                                                                                (
+                                                                                    read_u16_le(file, n, off + 52, fits, ok52).to_nat(),
+                                                                                    (
+                                                                                        read_u16_le(file, n, off + 54, fits, ok54).to_nat(),
+                                                                                        (
+                                                                                            read_u16_le(file, n, off + 56, fits, ok56).to_nat(),
+                                                                                            (
+                                                                                                read_u16_le(file, n, off + 58, fits, ok58).to_nat(),
+                                                                                                (
+                                                                                                    read_u16_le(file, n, off + 60, fits, ok60).to_nat(),
+                                                                                                    (
+                                                                                                        read_u16_le(file, n, off + 62, fits, ok62).to_nat(),
+                                                                                                        (),
+                                                                                                    ),
+                                                                                                ),
+                                                                                            ),
+                                                                                        ),
+                                                                                    ),
+                                                                                ),
+                                                                            ),
+                                                                        ),
+                                                                    ),
+                                                                ),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            file.drop(off.to_nat() + 64),
+        ))
+    {
+        have s0 := read_le_1(file, off.to_nat(), off_in_file(file, n, off, 64, fits, ok, Refl()));
+        have s1 := read_le_1_at_u64(file, n, off, 1, 64, fits, ok, Refl());
+        have s2 := read_le_1_at_u64(file, n, off, 2, 64, fits, ok, Refl());
+        have s3 := read_le_1_at_u64(file, n, off, 3, 64, fits, ok, Refl());
+        have s4 := read_le_1_at_u64(file, n, off, 4, 64, fits, ok, Refl());
+        have s5 := read_le_1_at_u64(file, n, off, 5, 64, fits, ok, Refl());
+        have s6 := read_le_1_at_u64(file, n, off, 6, 64, fits, ok, Refl());
+        have s7 := read_le_1_at_u64(file, n, off, 7, 64, fits, ok, Refl());
+        have s8 := read_le_1_at_u64(file, n, off, 8, 64, fits, ok, Refl());
+        have ⟨pad, h_pad⟩ := read_le_exists_at(file, n, off, 9, 7, 64, fits, ok, Refl());
+        have ⟨e_type, h_type⟩ := read_le_exists_at(file, n, off, 16, 2, 64, fits, ok, Refl());
+        have ⟨e_machine, h_mach⟩ := read_le_exists_at(file, n, off, 18, 2, 64, fits, ok, Refl());
+        have s20 := read_le_4_at_u64(file, n, off, 20, 64, fits, ok, Refl(), ok20);
+        have s24 := read_le_8_at_u64(file, n, off, 24, 64, fits, ok, Refl(), ok24);
+        have s32 := read_le_8_at_u64(file, n, off, 32, 64, fits, ok, Refl(), ok32);
+        have s40 := read_le_8_at_u64(file, n, off, 40, 64, fits, ok, Refl(), ok40);
+        have s48 := read_le_4_at_u64(file, n, off, 48, 64, fits, ok, Refl(), ok48);
+        have s52 := read_le_2_at_u64(file, n, off, 52, 64, fits, ok, Refl(), ok52);
+        have s54 := read_le_2_at_u64(file, n, off, 54, 64, fits, ok, Refl(), ok54);
+        have s56 := read_le_2_at_u64(file, n, off, 56, 64, fits, ok, Refl(), ok56);
+        have s58 := read_le_2_at_u64(file, n, off, 58, 64, fits, ok, Refl(), ok58);
+        have s60 := read_le_2_at_u64(file, n, off, 60, 64, fits, ok, Refl(), ok60);
+        have s62 := read_le_2_at_u64(file, n, off, 62, 64, fits, ok, Refl(), ok62);
+        have r23: Bytes::read_row([])(file.drop(off.to_nat() + 64)) = Some(((), file.drop(off.to_nat() + 64))) :=
+            Refl();
+        have r22 := read_row_cons(2, _, _, _, _, _, _, s62, r23);
+        have r21 := read_row_cons(2, _, _, _, _, _, _, s60, r22);
+        have r20 := read_row_cons(2, _, _, _, _, _, _, s58, r21);
+        have r19 := read_row_cons(2, _, _, _, _, _, _, s56, r20);
+        have r18 := read_row_cons(2, _, _, _, _, _, _, s54, r19);
+        have r17 := read_row_cons(2, _, _, _, _, _, _, s52, r18);
+        have r16 := read_row_cons(4, _, _, _, _, _, _, s48, r17);
+        have r15 := read_row_cons(8, _, _, _, _, _, _, s40, r16);
+        have r14 := read_row_cons(8, _, _, _, _, _, _, s32, r15);
+        have r13 := read_row_cons(8, _, _, _, _, _, _, s24, r14);
+        have r12 := read_row_cons(4, _, _, _, _, _, _, s20, r13);
+        have r11 := read_row_cons(2, _, _, _, _, _, _, h_mach, r12);
+        have r10 := read_row_cons(2, _, _, _, _, _, _, h_type, r11);
+        have r9 := read_row_cons(7, _, _, _, _, _, _, h_pad, r10);
+        have r8 := read_row_cons(1, _, _, _, _, _, _, s8, r9);
+        have r7 := read_row_cons(1, _, _, _, _, _, _, s7, r8);
+        have r6 := read_row_cons(1, _, _, _, _, _, _, s6, r7);
+        have r5 := read_row_cons(1, _, _, _, _, _, _, s5, r6);
+        have r4 := read_row_cons(1, _, _, _, _, _, _, s4, r5);
+        have r3 := read_row_cons(1, _, _, _, _, _, _, s3, r4);
+        have r2 := read_row_cons(1, _, _, _, _, _, _, s2, r3);
+        have r1 := read_row_cons(1, _, _, _, _, _, _, s1, r2);
+        have r0 := read_row_cons(1, _, _, _, _, _, _, s0, r1);
+        ⟨pad, e_type, e_machine, r0⟩
+    }
+
+    theorem parse_header_reads_tables(
+        file: List<u8>, n, off: u64, hdr: Header, fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+        h_hdr: parse_header(file.drop(off.to_nat())) = Some(hdr),
+        ok32: (off + 32).to_nat() + 8 <= n.to_nat(), ok40: (off + 40).to_nat() + 8 <= n.to_nat(),
+        ok54: (off + 54).to_nat() + 2 <= n.to_nat(), ok56: (off + 56).to_nat() + 2 <= n.to_nat(),
+        ok58: (off + 58).to_nat() + 2 <= n.to_nat(), ok60: (off + 60).to_nat() + 2 <= n.to_nat(),
+    ):
+        read_u64_le(file, n, off + 32, fits, ok32).to_nat() = hdr.e_phoff
+            ∧ read_u64_le(file, n, off + 40, fits, ok40).to_nat() = hdr.e_shoff
+            ∧ read_u16_le(file, n, off + 54, fits, ok54).to_nat() = hdr.e_phentsize
+            ∧ read_u16_le(file, n, off + 56, fits, ok56).to_nat() = hdr.e_phnum
+            ∧ read_u16_le(file, n, off + 58, fits, ok58).to_nat() = hdr.e_shentsize
+            ∧ read_u16_le(file, n, off + 60, fits, ok60).to_nat() = hdr.e_shnum
+    {
+        have ⟨pad, e_type, e_machine, h_row⟩ := read_header_row_at(
+            file, n, off, fits, ok,
+            off_u64_add_fits(n, off, 20, 4, 64, ok, Refl()),
+            off_u64_add_fits(n, off, 24, 8, 64, ok, Refl()),
+            ok32,
+            ok40,
+            off_u64_add_fits(n, off, 48, 4, 64, ok, Refl()),
+            off_u64_add_fits(n, off, 52, 2, 64, ok, Refl()),
+            ok54,
+            ok56,
+            ok58,
+            ok60,
+            off_u64_add_fits(n, off, 62, 2, 64, ok, Refl()),
+        );
+        have h_eval: header_of_row(_) = Some(hdr) := Bytes::bind_some(_, _, _, h_row).symm.trans(h_hdr);
+        have g := Option::bind_guard_some(_, _, hdr, h_eval);
+        have eq := Option::some_inj(g.right);
+        rw(-eq);
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem check_header_at_u64_iff(
+        file: List<u8>, n, off: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ok: off.to_nat() + 64 <= n.to_nat(),
+    ):
+        check_header_at_u64(file, n, off, fits, ok) = ERR_OK
+            ↔ ∃ hdr: Header, parse_header(file.drop(off.to_nat())) = Some(hdr) ∧ header_tables_valid(file.len(), hdr)
+    {
+        have ok20 := off_u64_add_fits(n, off, 20, 4, 64, ok, Refl());
+        have ok24 := off_u64_add_fits(n, off, 24, 8, 64, ok, Refl());
+        have ok32 := off_u64_add_fits(n, off, 32, 8, 64, ok, Refl());
+        have ok40 := off_u64_add_fits(n, off, 40, 8, 64, ok, Refl());
+        have ok48 := off_u64_add_fits(n, off, 48, 4, 64, ok, Refl());
+        have ok52 := off_u64_add_fits(n, off, 52, 2, 64, ok, Refl());
+        have ok54 := off_u64_add_fits(n, off, 54, 2, 64, ok, Refl());
+        have ok56 := off_u64_add_fits(n, off, 56, 2, 64, ok, Refl());
+        have ok58 := off_u64_add_fits(n, off, 58, 2, 64, ok, Refl());
+        have ok60 := off_u64_add_fits(n, off, 60, 2, 64, ok, Refl());
+        have ok62 := off_u64_add_fits(n, off, 62, 2, 64, ok, Refl());
+        let b0 := at(file, off.to_nat(), off_in_file(file, n, off, 64, fits, ok, Refl()));
+        let b1 := at(file, (off + 1).to_nat(), off_u64_in_file(file, n, off, 1, 64, fits, ok, Refl()));
+        let b2 := at(file, (off + 2).to_nat(), off_u64_in_file(file, n, off, 2, 64, fits, ok, Refl()));
+        let b3 := at(file, (off + 3).to_nat(), off_u64_in_file(file, n, off, 3, 64, fits, ok, Refl()));
+        let b4 := at(file, (off + 4).to_nat(), off_u64_in_file(file, n, off, 4, 64, fits, ok, Refl()));
+        let b5 := at(file, (off + 5).to_nat(), off_u64_in_file(file, n, off, 5, 64, fits, ok, Refl()));
+        let b6 := at(file, (off + 6).to_nat(), off_u64_in_file(file, n, off, 6, 64, fits, ok, Refl()));
+        let b7 := at(file, (off + 7).to_nat(), off_u64_in_file(file, n, off, 7, 64, fits, ok, Refl()));
+        let b8 := at(file, (off + 8).to_nat(), off_u64_in_file(file, n, off, 8, 64, fits, ok, Refl()));
+        have ⟨pad, e_type, e_machine, h_row⟩ := read_header_row_at(
+            file, n, off, fits, ok,
+            ok20, ok24, ok32, ok40, ok48, ok52, ok54, ok56, ok58, ok60, ok62,
+        );
+        have check_eq:
+            check_header_at_u64(file, n, off, fits, ok)
+            = check_header_fields_u64(
+                b0, b1, b2, b3, b4, b5, b6, n,
+                read_u32_le(file, n, off + 20, fits, ok20),
+                read_u64_le(file, n, off + 32, fits, ok32),
+                read_u64_le(file, n, off + 40, fits, ok40),
+                read_u16_le(file, n, off + 52, fits, ok52),
+                read_u16_le(file, n, off + 54, fits, ok54),
+                read_u16_le(file, n, off + 56, fits, ok56),
+                read_u16_le(file, n, off + 58, fits, ok58),
+                read_u16_le(file, n, off + 60, fits, ok60),
+                read_u16_le(file, n, off + 62, fits, ok62),
+            )
+            := check_header_fields_cong(
+                b0, b1, b2, b3, b4, b5, b6, n,
+                _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+                read_u32_le_irrel(file, n, off + 20, fits, fits, _, ok20),
+                read_u64_le_irrel(file, n, off + 32, fits, fits, _, ok32),
+                read_u64_le_irrel(file, n, off + 40, fits, fits, _, ok40),
+                read_u16_le_irrel(file, n, off + 52, fits, fits, _, ok52),
+                read_u16_le_irrel(file, n, off + 54, fits, fits, _, ok54),
+                read_u16_le_irrel(file, n, off + 56, fits, fits, _, ok56),
+                read_u16_le_irrel(file, n, off + 58, fits, fits, _, ok58),
+                read_u16_le_irrel(file, n, off + 60, fits, fits, _, ok60),
+                read_u16_le_irrel(file, n, off + 62, fits, fits, _, ok62),
+            );
+        have f_iff := check_header_fields_u64_iff(
+            b0, b1, b2, b3, b4, b5, b6, n,
+            read_u32_le(file, n, off + 20, fits, ok20),
+            read_u64_le(file, n, off + 32, fits, ok32),
+            read_u64_le(file, n, off + 40, fits, ok40),
+            read_u16_le(file, n, off + 52, fits, ok52),
+            read_u16_le(file, n, off + 54, fits, ok54),
+            read_u16_le(file, n, off + 56, fits, ok56),
+            read_u16_le(file, n, off + 58, fits, ok58),
+            read_u16_le(file, n, off + 60, fits, ok60),
+            read_u16_le(file, n, off + 62, fits, ok62),
+            read_u16_le_lt(file, n, off + 54, fits, ok54),
+            read_u16_le_lt(file, n, off + 56, fits, ok56),
+            read_u16_le_lt(file, n, off + 58, fits, ok58),
+            read_u16_le_lt(file, n, off + 60, fits, ok60),
+        );
+        have ph_eq: parse_header(file.drop(off.to_nat())) = header_of_row(_) := Bytes::bind_some(_, _, _, h_row);
+        rw(check_eq, ph_eq);
+        let hdr0 := Header::mk(
+            b7.to_nat(),
+            b8.to_nat(),
+            e_type, e_machine,
+            read_u64_le(file, n, off + 24, fits, ok24).to_nat(),
+            read_u64_le(file, n, off + 32, fits, ok32).to_nat(),
+            read_u64_le(file, n, off + 40, fits, ok40).to_nat(),
+            read_u32_le(file, n, off + 48, fits, ok48).to_nat(),
+            read_u16_le(file, n, off + 52, fits, ok52).to_nat(),
+            read_u16_le(file, n, off + 54, fits, ok54).to_nat(),
+            read_u16_le(file, n, off + 56, fits, ok56).to_nat(),
+            read_u16_le(file, n, off + 58, fits, ok58).to_nat(),
+            read_u16_le(file, n, off + 60, fits, ok60).to_nat(),
+            read_u16_le(file, n, off + 62, fits, ok62).to_nat(),
+        );
+        ⟨
+            λ h_ok => {
+                have ⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, hp, hs, hstr⟩ := f_iff.mp(h_ok);
+                have h_some := header_of_row_eq_some_iff(
+                    _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hdr0,
+                ).mpr(⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, hstr, Refl()⟩);
+                rw(n_eq) in hp;
+                rw(n_eq) in hs;
+                ⟨hdr0, h_some, ⟨hp, hs⟩⟩
+            },
+            λ ⟨hdr, h_some, h_tbl⟩ => {
+                have ⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, hstr, heq⟩ :=
+                    header_of_row_eq_some_iff(
+                        _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hdr,
+                    ).mp(h_some);
+                rw(heq, -n_eq) in h_tbl;
+                f_iff.mpr(⟨q0, q1, q2, q3, q4, q5, q6, qv, qeh, h_tbl.left, h_tbl.right, hstr⟩)
+            },
+        ⟩
+    }
+
+    // `validate_header_u64` succeeds iff `parse_header` yields a header whose
+    // program- and section-header tables also satisfy `header_tables_valid`.
+    theorem validate_header_u64_iff(file: List<u8>, small: file.len() < 2 ^ 64):
+        validate_header_u64(file) = ERR_OK
+            ↔ ∃ hdr: Header, parse_header(file) = Some(hdr) ∧ header_tables_valid(file.len(), hdr)
+    {
+        let n: u64 := BitVec::of_nat(file.len());
+        have n_eq: n.to_nat() = file.len() := BitVec::to_nat_of_nat(64, file.len(), small);
+        rw(validate_header_u64);
+        if h: n.to_nat() < 64 {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ ⟨hdr, h_hdr, _⟩ => {
+                    have ⟨first, h_row, _⟩ := Option::bind_split(Bytes::read_row(header_widths)(file), _, hdr, h_hdr);
+                    have full: file.len() = Bytes::total(header_widths) + first.snd.len() :=
+                        read_row_len(header_widths)(file, first.fst, first.snd, h_row);
+                    have sz: Bytes::total(header_widths) = 64 := Refl();
+                    match (by omega: Empty) {}
+                },
+            ⟩
+        } else {
+            have z_nat: BitVec::zero(n := 64).to_nat() = 0 := BitVec::to_nat_zero(64);
+            have dz: file.drop(BitVec::zero(n := 64).to_nat()) = file := { rw(z_nat); drop_zero(file) };
+            have step :=
+                check_header_at_u64_iff(file, n, BitVec::zero, n_eq, of_nat_to_nat_le(64, file.len()), zero_plus_fits(n, by omega));
+            rw(dz) in step;
+            step
+        }
+    }
+
+    // Header soundness with the parsed well-formed `Header` witness and table bounds.
+    theorem validate_header_u64_sound_hdr(
+        file: List<u8>,
+        small: file.len() < 2 ^ 64, ok: validate_header_u64(file) = ERR_OK,
+    ): ∃ hdr: Header, parse_header(file) = Some(hdr) ∧ hdr.well_formed() = true ∧ header_tables_valid(file.len(), hdr) {
+        have ⟨hdr, h_hdr, h_tbl⟩ := validate_header_u64_iff(file, small).mp(ok);
+        ⟨hdr, h_hdr, parse_header_well_formed(file, hdr, h_hdr), h_tbl⟩
+    }
+
+    // Header soundness: `validate_header_u64(file) = ERR_OK` implies `Option::IsSome(parse_header(file))`.
+    theorem validate_header_u64_sound(
+        file: List<u8>,
+        small: file.len() < 2 ^ 64, ok: validate_header_u64(file) = ERR_OK,
+    ): Option::IsSome(parse_header(file)) {
+        have ⟨hdr, h_hdr, _⟩ := validate_header_u64_iff(file, small).mp(ok);
+        Option::is_some_of_eq_some(parse_header(file), hdr, h_hdr)
+    }
+
+    // Header completeness for any parsed header satisfying `header_tables_valid`.
+    theorem validate_header_u64_complete(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+        h_tbl: header_tables_valid(file.len(), hdr),
+    ): validate_header_u64(file) = ERR_OK {
+        validate_header_u64_iff(file, small).mpr(⟨hdr, h_hdr, h_tbl⟩)
+    }
+
+    // ## Section 4: Strided-row bridge and program/section header table agreement
+
+    theorem all_map<A, B>(xs: List<A>, f: A → B, p: B → Bool): xs.map(f).all(p) = xs.all(λ x => p(f(x))) {
+        match xs {
+            [] => Refl(),
+            [x, ..t] with (ih) => Bool::and_cong(Refl(), ih),
+        }
+    }
+
+    theorem read_strided_rows_iff(
+        widths: List<ℕ>, stride, count: ℕ, file: List<u8>, valid: Bytes::Row(widths) → Bool,
+        ge: Bytes::total(widths) <= stride,
+    ):
+        (base: ℕ)
+        → base + count * stride <= file.len()
+            → ∃ rows: List<Bytes::Row(widths)>,
+        read_strided_rows(widths, stride - Bytes::total(widths), count)(file.drop(base)) = Some(rows)
+            ∧ (rows.all(valid) = true
+                ↔ ∀ j < count,
+                ∃ row: Bytes::Row(widths),
+                Bytes::read_row(widths)(file.drop(base + j * stride))
+                = Some((row, file.drop(base + j * stride + Bytes::total(widths))))
+                    ∧ valid(row) = true)
+    {
+        match count {
+            0 => λ base _ => ⟨
+                [],
+                Refl(),
+                ⟨
+                    λ _ j hj => match (by omega: Empty) {},
+                    λ _ => Refl(),
+                ⟩,
+            ⟩,
+            k + 1 with (ih) => λ base fit => {
+                have step_mul: Succ(k) * stride = stride + k * stride := Refl();
+                have step_fit: (base + stride) + k * stride <= file.len() := by omega;
+                have head_fit: Bytes::total(widths) <= file.drop(base).len() := by omega;
+                have ⟨row0, h_row0_raw⟩ := read_row_exists(widths)(file.drop(base), head_fit);
+                have h_row0: Bytes::read_row(widths)(file.drop(base)) = Some((row0, file.drop(base + Bytes::total(widths)))) := {
+                    have dd := drop_drop(file, base, Bytes::total(widths));
+                    rw(dd) in h_row0_raw;
+                    h_row0_raw
+                };
+                have pad_eq: file.drop(base + Bytes::total(widths)).drop(stride - Bytes::total(widths)) = file.drop(base + stride) := {
+                    have dd := drop_drop(file, base + Bytes::total(widths), stride - Bytes::total(widths));
+                    have sum_eq: base + Bytes::total(widths) + (stride - Bytes::total(widths)) = base + stride :=
+                        by omega;
+                    dd.trans(map_eq(λ (m: ℕ) => file.drop(m), _, _, sum_eq))
+                };
+                have ⟨rest, h_rest, h_rest_iff⟩ := ih(base + stride, step_fit);
+                have h_read: read_strided_rows(widths, stride - Bytes::total(widths), Succ(k))(file.drop(base)) = Some([row0, ..rest]) := {
+                    have b1 := Bytes::bind_some(_, _, _, h_row0);
+                    have hr2: read_strided_rows(widths, stride - Bytes::total(widths), k)(file.drop(base + Bytes::total(widths)).drop(stride - Bytes::total(widths))) = Some(rest) := {
+                        rw(pad_eq);
+                        h_rest
+                    };
+                    b1.trans(Bytes::bind_some(_, _, _, hr2))
+                };
+                ⟨
+                    [row0, ..rest],
+                    h_read,
+                    ⟨
+                        λ h_all j hj => {
+                            have parts := Bool::and_true_split(h_all);
+                            match j {
+                                0 => {
+                                    have z: base + 0 * stride = base := by omega;
+                                    rw(z);
+                                    ⟨row0, h_row0, parts.left⟩
+                                },
+                                m + 1 => {
+                                    have s: base + Succ(m) * stride = (base + stride) + m * stride := by ring;
+                                    rw(s);
+                                    h_rest_iff.mp(parts.right)(m, by omega)
+                                },
+                            }
+                        },
+                        λ h_for => {
+                            have ⟨r0, hr0, hv0⟩ := h_for(0, by omega);
+                            have z: base + 0 * stride = base := by omega;
+                            rw(z) in hr0;
+                            have r0_eq: row0 = r0 :=
+                                map_eq(λ (p: Bytes::Row(widths) × List<u8>) => p.fst, _, _, Option::some_inj(h_row0.symm.trans(hr0)));
+                            have hv_row0: valid(row0) = true := { rw(r0_eq); hv0 };
+                            have h_rest_all: rest.all(valid) = true := h_rest_iff.mpr(λ m hm => {
+                                have sm_lt: Succ(m) < Succ(k) := nat_lift_le(Succ(m), k, hm);
+                                have s: (base + stride) + m * stride = base + Succ(m) * stride := by ring;
+                                rw(s);
+                                h_for(Succ(m), sm_lt)
+                            });
+                            Bool::and_true_of(_, _, hv_row0, h_rest_all)
+                        },
+                    ⟩,
+                ⟩
+            },
+        }
+    }
+
+    // ### Program header validation agreement
+
+    fn PhdrEntryValid(file: List<u8>, base, stride, j: ℕ) → Sort {
+        ∃ row: Bytes::Row(phdr_widths),
+            Bytes::read_row(phdr_widths)(file.drop(base + j * stride))
+            = Some((row, file.drop(base + j * stride + PHDR_SIZE)))
+                ∧ phdr_valid(file.len(), phdr_of_row(row)) = true
+    }
+
+    fn PhdrsOkUpTo(file: List<u8>, base, stride, k: ℕ) → Sort {
+        (0 < k → base + k * stride <= file.len()) ∧ (∀ j < k, PhdrEntryValid(file, base, stride, j))
+    }
+
+    theorem phdr_align_u64_iff(p_offset, p_vaddr, p_align: u64):
+        (p_align <= 1 ∨ (is_pow2_u64(p_align) = true ∧ (p_offset & (p_align - 1)) = (p_vaddr & (p_align - 1))))
+            ↔ (Nat::le_bool(p_align.to_nat(), 1) || (p_align.to_nat().is_pow2() && Nat::eq_bool(p_offset.to_nat() % p_align.to_nat(), p_vaddr.to_nat() % p_align.to_nat()))) = true
+    {
+        have p2 := is_pow2_u64_iff(p_align);
+        ⟨
+            λ h => match h {
+                Inl(le1) => Bool::or_true_iff.mpr(Inl(leb_true(_, _, by omega))),
+                Inr(⟨pw, eq_u⟩) => {
+                    have pow_n: p_align.to_nat().is_pow2() = true := p2.mp(pw);
+                    have eq_n: (p_offset & (p_align - 1)).to_nat() = (p_vaddr & (p_align - 1)).to_nat() :=
+                        map_eq(λ (v: u64) => v.to_nat(), _, _, eq_u);
+                    have m1 := band_sub_one_pow2(p_offset, p_align, pow_n);
+                    have m2 := band_sub_one_pow2(p_vaddr, p_align, pow_n);
+                    have mod_eq: p_offset.to_nat() % p_align.to_nat() = p_vaddr.to_nat() % p_align.to_nat() :=
+                        m1.symm.trans(eq_n.trans(m2));
+                    have mod_b: Nat::eq_bool(p_offset.to_nat() % p_align.to_nat(), p_vaddr.to_nat() % p_align.to_nat()) = true := {
+                        rw(mod_eq);
+                        same_self(_)
+                    };
+                    Bool::or_true_iff.mpr(Inr(Bool::and_true_of(_, _, pow_n, mod_b)))
+                },
+            },
+            λ h => match Bool::or_true_split(h) {
+                Inl(le1) => {
+                    have le_n: p_align.to_nat() <= 1 := le_of_leb(_, _, le1);
+                    Inl(by omega)
+                },
+                Inr(rest) => {
+                    have parts := Bool::and_true_split(rest);
+                    have pow_u: is_pow2_u64(p_align) = true := p2.mpr(parts.left);
+                    have mod_eq: p_offset.to_nat() % p_align.to_nat() = p_vaddr.to_nat() % p_align.to_nat() :=
+                        same_sound(_, _, parts.right);
+                    have m1 := band_sub_one_pow2(p_offset, p_align, parts.left);
+                    have m2 := band_sub_one_pow2(p_vaddr, p_align, parts.left);
+                    have eq_n: (p_offset & (p_align - 1)).to_nat() = (p_vaddr & (p_align - 1)).to_nat() :=
+                        m1.trans(mod_eq.trans(m2.symm));
+                    Inr(⟨pow_u, BitVec::to_nat_inj(eq_n)⟩)
+                },
+            },
+        ⟩
+    }
+
+    theorem check_phdr_fields_u64_iff(
+        n, p_type, p_offset, p_vaddr, p_filesz, p_memsz, p_align: u64, p_flags, p_paddr: ℕ,
+    ):
+        check_phdr_fields_u64(n, p_type, p_offset, p_vaddr, p_filesz, p_memsz, p_align) = ERR_OK
+            ↔ phdr_valid(
+                n.to_nat(),
+                Phdr::mk(p_type.to_nat(), p_flags, p_offset.to_nat(), p_vaddr.to_nat(), p_paddr, p_filesz.to_nat(), p_memsz.to_nat(), p_align.to_nat()),
+            ) = true
+    {
+        have rf_iff := range_fits_u64_iff(p_offset, p_filesz, n);
+        have al_iff := phdr_align_u64_iff(p_offset, p_vaddr, p_align);
+        rw(check_phdr_fields_u64, phdr_valid);
+        if t1: p_type == 1 {
+            have eq1: p_type.to_nat() = 1 := by omega;
+            have b1: Nat::eq_bool(p_type.to_nat(), PT_LOAD) = true := { rw(eq1); Refl() };
+            rw(b1);
+            if ok: _ {
+                ⟨
+                    λ _ => {
+                        have h_fm: p_filesz.to_nat() <= p_memsz.to_nat() := ok.left.left;
+                        have h_rf: p_offset.to_nat() + p_filesz.to_nat() <= n.to_nat() := rf_iff.mp(ok.left.right);
+                        have h_al := al_iff.mp(ok.right);
+                        Bool::and_true_of(_, _, Bool::and_true_of(_, _, leb_true(_, _, h_fm), leb_true(_, _, h_rf)), h_al)
+                    },
+                    λ _ => Refl(),
+                ⟩
+            } else {
+                ⟨
+                    λ eq => match (by omega: Empty) {},
+                    λ hv => {
+                        have c1 := Bool::and_true_split(hv);
+                        have c0 := Bool::and_true_split(c1.left);
+                        have h_fm: p_filesz.to_nat() <= p_memsz.to_nat() := le_of_leb(_, _, c0.left);
+                        have h_rf: range_fits_u64(p_offset, p_filesz, n) = true :=
+                            rf_iff.mpr(le_of_leb(_, _, c0.right));
+                        have h_al := al_iff.mpr(c1.right);
+                        false_elim(ok(⟨⟨h_fm, h_rf⟩, h_al⟩))
+                    },
+                ⟩
+            }
+        } else {
+            have ne1: ¬(p_type.to_nat() = 1) := λ eq => t1(by omega);
+            have b1: Nat::eq_bool(p_type.to_nat(), PT_LOAD) = false :=
+                Reflects::eq_false(Nat::eq_bool(p_type.to_nat(), PT_LOAD), same_reflects(p_type.to_nat(), 1), ne1);
+            rw(b1);
+            if t0: p_type == 0 {
+                have eq0: p_type.to_nat() = 0 := by omega;
+                have b0: Nat::eq_bool(p_type.to_nat(), PT_NULL) = true := { rw(eq0); Refl() };
+                rw(b0);
+                ⟨λ _ => Refl(), λ _ => Refl()⟩
+            } else {
+                have ne0: ¬(p_type.to_nat() = 0) := λ eq => t0(by omega);
+                have b0: Nat::eq_bool(p_type.to_nat(), PT_NULL) = false :=
+                    Reflects::eq_false(Nat::eq_bool(p_type.to_nat(), PT_NULL), same_reflects(p_type.to_nat(), 0), ne0);
+                rw(b0);
+                if ok: _ {
+                    ⟨
+                        λ _ => match ok {
+                            Inl(z) => {
+                                have zn: p_filesz.to_nat() = 0 := by omega;
+                                Bool::or_true_iff.mpr(Inl({ rw(zn); Refl() }))
+                            },
+                            Inr(rf) => Bool::or_true_iff.mpr(Inr(leb_true(_, _, rf_iff.mp(rf)))),
+                        },
+                        λ _ => Refl(),
+                    ⟩
+                } else {
+                    ⟨
+                        λ eq => match (by omega: Empty) {},
+                        λ hv => match Bool::or_true_split(hv) {
+                            Inl(z) => {
+                                have zn: p_filesz.to_nat() = 0 := same_sound(_, _, z);
+                                false_elim(ok(Inl(by omega)))
+                            },
+                            Inr(le) => false_elim(ok(Inr(rf_iff.mpr(le_of_leb(_, _, le))))),
+                        },
+                    ⟩
+                }
+            }
+        }
+    }
+
+    theorem check_phdr_fields_cong(
+        n: u64, t1, t2, o1, o2, v1, v2, f1, f2, m1, m2, a1, a2: u64,
+        et: t1 = t2,
+        eo: o1 = o2,
+        ev: v1 = v2,
+        ef: f1 = f2,
+        em: m1 = m2,
+        ea: a1 = a2,
+    ): check_phdr_fields_u64(n, t1, o1, v1, f1, m1, a1) = check_phdr_fields_u64(n, t2, o2, v2, f2, m2, a2) {
+        by rw(et, eo, ev, ef, em, ea)
+    }
+
+    theorem check_phdr_u64_iff(
+        file: List<u8>, n, off: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ok: off.to_nat() + 56 <= n.to_nat(),
+    ):
+        ∃ row: Bytes::Row(phdr_widths),
+        Bytes::read_row(phdr_widths)(file.drop(off.to_nat())) = Some((row, file.drop(off.to_nat() + PHDR_SIZE)))
+            ∧ (check_phdr_u64(file, n, off, fits, ok) = ERR_OK ↔ phdr_valid(file.len(), phdr_of_row(row)) = true)
+    {
+        have ok0: off.to_nat() + 4 <= n.to_nat() := by omega;
+        have ok8 := off_u64_add_fits(n, off, 8, 8, 56, ok, Refl());
+        have ok16 := off_u64_add_fits(n, off, 16, 8, 56, ok, Refl());
+        have ok32 := off_u64_add_fits(n, off, 32, 8, 56, ok, Refl());
+        have ok40 := off_u64_add_fits(n, off, 40, 8, 56, ok, Refl());
+        have ok48 := off_u64_add_fits(n, off, 48, 8, 56, ok, Refl());
+        have s0 := read_u32_le_spec(file, n, off, fits, ok0);
+        have ⟨p_flags, s4⟩ := read_le_exists_at(file, n, off, 4, 4, 56, fits, ok, Refl());
+        have s8 := read_le_8_at_u64(file, n, off, 8, 56, fits, ok, Refl(), ok8);
+        have s16 := read_le_8_at_u64(file, n, off, 16, 56, fits, ok, Refl(), ok16);
+        have ⟨p_paddr, s24⟩ := read_le_exists_at(file, n, off, 24, 8, 56, fits, ok, Refl());
+        have s32 := read_le_8_at_u64(file, n, off, 32, 56, fits, ok, Refl(), ok32);
+        have s40 := read_le_8_at_u64(file, n, off, 40, 56, fits, ok, Refl(), ok40);
+        have s48 := read_le_8_at_u64(file, n, off, 48, 56, fits, ok, Refl(), ok48);
+        have r8: Bytes::read_row([])(file.drop(off.to_nat() + 56)) = Some(((), file.drop(off.to_nat() + 56))) := Refl();
+        have r7 := read_row_cons(8, _, _, _, _, _, _, s48, r8);
+        have r6 := read_row_cons(8, _, _, _, _, _, _, s40, r7);
+        have r5 := read_row_cons(8, _, _, _, _, _, _, s32, r6);
+        have r4 := read_row_cons(8, _, _, _, _, _, _, s24, r5);
+        have r3 := read_row_cons(8, _, _, _, _, _, _, s16, r4);
+        have r2 := read_row_cons(8, _, _, _, _, _, _, s8, r3);
+        have r1 := read_row_cons(4, _, _, _, _, _, _, s4, r2);
+        have r0 := read_row_cons(4, _, _, _, _, _, _, s0, r1);
+        have body_eq:
+            check_phdr_u64(file, n, off, fits, ok)
+            = check_phdr_fields_u64(
+                n,
+                read_u32_le(file, n, off, fits, ok0),
+                read_u64_le(file, n, off + 8, fits, ok8),
+                read_u64_le(file, n, off + 16, fits, ok16),
+                read_u64_le(file, n, off + 32, fits, ok32),
+                read_u64_le(file, n, off + 40, fits, ok40),
+                read_u64_le(file, n, off + 48, fits, ok48),
+            )
+            := check_phdr_fields_cong(
+                n, _, _, _, _, _, _, _, _, _, _, _, _,
+                read_u32_le_irrel(file, n, off, fits, fits, _, ok0),
+                read_u64_le_irrel(file, n, off + 8, fits, fits, _, ok8),
+                read_u64_le_irrel(file, n, off + 16, fits, fits, _, ok16),
+                read_u64_le_irrel(file, n, off + 32, fits, fits, _, ok32),
+                read_u64_le_irrel(file, n, off + 40, fits, fits, _, ok40),
+                read_u64_le_irrel(file, n, off + 48, fits, fits, _, ok48),
+            );
+        have f_iff := check_phdr_fields_u64_iff(
+            n,
+            read_u32_le(file, n, off, fits, ok0),
+            read_u64_le(file, n, off + 8, fits, ok8),
+            read_u64_le(file, n, off + 16, fits, ok16),
+            read_u64_le(file, n, off + 32, fits, ok32),
+            read_u64_le(file, n, off + 40, fits, ok40),
+            read_u64_le(file, n, off + 48, fits, ok48),
+            p_flags,
+            p_paddr,
+        );
+        rw(n_eq) in f_iff;
+        ⟨_, r0, { rw(body_eq); f_iff }⟩
+    }
+
+    theorem parse_phdrs_is_some_iff(file: List<u8>, hdr: Header):
+        Option::IsSome(parse_phdrs(file, hdr))
+            ↔ (hdr.e_phnum = 0
+                ∨ (PHDR_SIZE <= hdr.e_phentsize
+                    ∧ hdr.e_phoff + hdr.e_phnum * hdr.e_phentsize <= file.len()
+                    ∧ ∀ j < hdr.e_phnum, PhdrEntryValid(file, hdr.e_phoff, hdr.e_phentsize, j)))
+    {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_phnum {
+                0 => ⟨λ _ => Inl(Refl()), λ _ => Triv⟩,
+                k + 1 => match lt_or_ge(e_phentsize, PHDR_SIZE) {
+                    Inl(lt_sz) => {
+                        have bf1: Nat::le_bool(PHDR_SIZE, e_phentsize) = false := leb_false(_, _, lt_sz);
+                        have bf: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = false := {
+                            rw(bf1);
+                            Refl()
+                        };
+                        ⟨
+                            λ h => match h_p: parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx)) {
+                                None => false_elim(Option::not_is_some_of_eq_none(_, h_p)(h)),
+                                Some(xs) => impossible_tf(Option::bind_guard_some(_, _, xs, h_p).left.symm.trans(bf)),
+                            },
+                            λ rhs => match rhs {
+                                Inl(z) => match (by omega: Empty) {},
+                                Inr(⟨ge, _, _⟩) => match (by omega: Empty) {},
+                            },
+                        ⟩
+                    },
+                    Inr(ge) => match lt_or_ge(file.len(), e_phoff + Succ(k) * e_phentsize) {
+                        Inl(lt_fit) => {
+                            have bf2: Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len()) = false :=
+                                leb_false(_, _, lt_fit);
+                            have bf: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = false := {
+                                rw(bf2);
+                                Bool::and_false_r(_)
+                            };
+                            ⟨
+                                λ h => match h_p: parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx)) {
+                                    None => false_elim(Option::not_is_some_of_eq_none(_, h_p)(h)),
+                                    Some(xs) =>
+                                        impossible_tf(Option::bind_guard_some(_, _, xs, h_p).left.symm.trans(bf)),
+                                },
+                                λ rhs => match rhs {
+                                    Inl(z) => match (by omega: Empty) {},
+                                    Inr(⟨_, fit, _⟩) => match (by omega: Empty) {},
+                                },
+                            ⟩
+                        },
+                        Inr(fit) => {
+                            have hg: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = true :=
+                                Bool::and_true_of(_, _, leb_true(_, _, ge), leb_true(_, _, fit));
+                            have ⟨rows, h_rows, h_rows_iff⟩ := read_strided_rows_iff(
+                                phdr_widths, e_phentsize, Succ(k), file,
+                                λ r => phdr_valid(file.len(), phdr_of_row(r)),
+                                ge, e_phoff, fit,
+                            );
+                            have eval:
+                                parse_phdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, Succ(k), e_shentsize, e_shnum, e_shstrndx))
+                                = Option::guard(rows.map(phdr_of_row).all(phdr_valid(file.len()))).bind(λ _ => Some(rows.map(phdr_of_row)))
+                                := Option::bind_guard(_, _, hg).trans(Bytes::bind_some(_, _, _, h_rows));
+                            have am := all_map(rows, phdr_of_row, phdr_valid(file.len()));
+                            rw(eval, am);
+                            match ha: rows.all(λ r => phdr_valid(file.len(), phdr_of_row(r))) {
+                                true => ⟨
+                                    λ _ => Inr(⟨ge, fit, h_rows_iff.mp(ha)⟩),
+                                    λ _ => Triv,
+                                ⟩,
+                                false => ⟨
+                                    λ h => false_elim(h),
+                                    λ rhs => match rhs {
+                                        Inl(z) => match (by omega: Empty) {},
+                                        Inr(⟨_, _, all_v⟩) => impossible_tf(h_rows_iff.mpr(all_v).symm.trans(ha)),
+                                    },
+                                ⟩,
+                            }
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem parse_phdrs_table_valid(file: List<u8>, hdr: Header, h: Option::IsSome(parse_phdrs(file, hdr))):
+        hdr.e_phnum = 0 ∨ (PHDR_SIZE <= hdr.e_phentsize ∧ hdr.e_phoff + hdr.e_phnum * hdr.e_phentsize <= file.len())
+    {
+        match parse_phdrs_is_some_iff(file, hdr).mp(h) {
+            Inl(z) => Inl(z),
+            Inr(⟨ge, fit, _⟩) => Inr(⟨ge, fit⟩),
+        }
+    }
+
+    theorem step_fit_and_pos(
+        base, i, stride, file_len: ℕ, pos, step, n: u64,
+        n_eq: n.to_nat() = file_len,
+        pos_eq: pos.to_nat() = base + i * stride,
+        step_eq: step.to_nat() = stride,
+        h1: pos <= n,
+        h2: step <= n - pos,
+    ): base + Succ(i) * stride <= file_len ∧ (pos + step).to_nat() = base + Succ(i) * stride {
+        have next_mul: base + Succ(i) * stride = pos.to_nat() + step.to_nat() := by ring(pos_eq, step_eq);
+        ⟨by omega, by omega⟩
+    }
+
+    theorem step_fit_contradicts_oob(
+        base, i, stride, file_len: ℕ, pos, step, n: u64,
+        n_eq: n.to_nat() = file_len,
+        pos_eq: pos.to_nat() = base + i * stride,
+        step_eq: step.to_nat() = stride,
+        fl: base + Succ(i) * stride <= file_len,
+    ): pos <= n ∧ step <= n - pos {
+        have next_mul: base + Succ(i) * stride = pos.to_nat() + step.to_nat() := by ring(pos_eq, step_eq);
+        ⟨by omega, by omega⟩
+    }
+
+    theorem err8_ne_ok(eq: BitVec::of_nat(8, n := 64) = ERR_OK): Empty {
+        have n_eq: BitVec::of_nat(8, n := 64).to_nat() = ERR_OK.to_nat() :=
+            map_eq(λ (v: u64) => v.to_nat(), _, _, eq);
+        by omega
+    }
+
+    theorem err10_ne_ok(eq: BitVec::of_nat(10, n := 64) = ERR_OK): Empty {
+        have n_eq: BitVec::of_nat(10, n := 64).to_nat() = ERR_OK.to_nat() :=
+            map_eq(λ (v: u64) => v.to_nat(), _, _, eq);
+        by omega
+    }
+
+    theorem check_phdrs_loop_spec(
+        file: List<u8>, n, phoff, phentsize, phnum: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ge: 56 <= phentsize.to_nat(),
+    ):
+        Loop::count_by(
+            BitVec::op_count,
+            phnum,
+            λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                st
+            } else if h1: st.fst <= n {
+                if h2: phentsize <= n - st.fst {
+                    (st.fst + phentsize, check_phdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2)))
+                } else {
+                    (st.fst, 8)
+                }
+            } else {
+                (st.fst, 8)
+            },
+        ).run((BitVec::of_nat(0), (phoff, 0))).snd = ERR_OK
+            ↔ PhdrsOkUpTo(file, phoff.to_nat(), phentsize.to_nat(), phnum.to_nat())
+    {
+        Loop::word_rule(
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        (st.fst + phentsize, check_phdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2)))
+                    } else {
+                        (st.fst, 8)
+                    }
+                } else {
+                    (st.fst, 8)
+                },
+            ),
+            Refl(),
+            λ k (st: u64 × u64) =>
+                (st.snd = ERR_OK ↔ PhdrsOkUpTo(file, phoff.to_nat(), phentsize.to_nat(), k))
+                    ∧ (st.snd = ERR_OK → st.fst.to_nat() = phoff.to_nat() + k * phentsize.to_nat()),
+            λ (i: u64) (st: u64 × u64) hi before => {
+                have pos_s: 0 < Succ(i.to_nat()) := nat_lift_le(0, i.to_nat(), nonneg(i.to_nat()));
+                if h_err: st.snd != 0 {
+                    ⟨
+                        ⟨
+                            λ eq => false_elim(h_err(eq)),
+                            λ ⟨h_fit, h_all⟩ => {
+                                have prev_fit: 0 < i.to_nat() → phoff.to_nat() + i.to_nat() * phentsize.to_nat() <= file.len() := λ _ => {
+                                    have fl := h_fit(pos_s);
+                                    have mul_le: i.to_nat() * phentsize.to_nat() <= Succ(i.to_nat()) * phentsize.to_nat() :=
+                                        mul_le_mono_r(phentsize.to_nat(), i.to_nat(), Succ(i.to_nat()), le_succ_r(i.to_nat(), i.to_nat(), le_refl(i.to_nat())));
+                                    le_trans(_, _, _, add_le_mono_l(phoff.to_nat(), _, _, mul_le), fl)
+                                };
+                                have prev_ok: PhdrsOkUpTo(file, phoff.to_nat(), phentsize.to_nat(), i.to_nat()) :=
+                                    ⟨prev_fit, λ j hj => h_all(j, le_succ_r(Succ(j), i.to_nat(), hj))⟩;
+                                false_elim(h_err(before.left.mpr(prev_ok)))
+                            },
+                        ⟩,
+                        λ eq => false_elim(h_err(eq)),
+                    ⟩
+                } else {
+                    have st_ok: st.snd = ERR_OK := eq_zero_of_not_ne_zero(st.snd, h_err);
+                    have prev := before.left.mp(st_ok);
+                    have pos_eq: st.fst.to_nat() = phoff.to_nat() + i.to_nat() * phentsize.to_nat() :=
+                        before.right(st_ok);
+                    if h1: st.fst <= n {
+                        if h2: phentsize <= n - st.fst {
+                            have ⟨next_fit, next_pos⟩ := step_fit_and_pos(
+                                phoff.to_nat(), i.to_nat(), phentsize.to_nat(), file.len(),
+                                st.fst, phentsize, n, n_eq, pos_eq, Refl(), h1, h2,
+                            );
+                            have ⟨row_k, h_row_k, h_entry_iff⟩ := check_phdr_u64_iff(
+                                file, n, st.fst, n_eq, fits,
+                                step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2),
+                            );
+                            rw(pos_eq) in h_row_k;
+                            ⟨
+                                ⟨
+                                    λ ok_k => {
+                                        have v_k: phdr_valid(file.len(), phdr_of_row(row_k)) = true :=
+                                            h_entry_iff.mp(ok_k);
+                                        ⟨
+                                            λ _ => next_fit,
+                                            λ j hj => match lt_or_ge(j, i.to_nat()) {
+                                                Inl(lt_i) => prev.right(j, lt_i),
+                                                Inr(ge_i) => {
+                                                    have jeq: j = i.to_nat() :=
+                                                        le_antisym(j, i.to_nat(), nat_lower_le(j, i.to_nat(), hj), ge_i);
+                                                    rw(jeq);
+                                                    ⟨row_k, h_row_k, v_k⟩
+                                                },
+                                            },
+                                        ⟩
+                                    },
+                                    λ ⟨_, h_all⟩ => {
+                                        have i_lt: i.to_nat() < Succ(i.to_nat()) := le_refl(Succ(i.to_nat()));
+                                        have ⟨rk, hrk, hvk⟩ := h_all(i.to_nat(), i_lt);
+                                        have req: row_k = rk :=
+                                            map_eq(λ (p: Bytes::Row(phdr_widths) × List<u8>) => p.fst, _, _, Option::some_inj(h_row_k.symm.trans(hrk)));
+                                        h_entry_iff.mpr({ rw(req); hvk })
+                                    },
+                                ⟩,
+                                λ _ => next_pos,
+                            ⟩
+                        } else {
+                            ⟨
+                                ⟨
+                                    λ eq => false_elim(err8_ne_ok(eq)),
+                                    λ ⟨h_fit, _⟩ => {
+                                        have ⟨_, ok2⟩ := step_fit_contradicts_oob(
+                                            phoff.to_nat(), i.to_nat(), phentsize.to_nat(), file.len(),
+                                            st.fst, phentsize, n, n_eq, pos_eq, Refl(), h_fit(pos_s),
+                                        );
+                                        false_elim(h2(ok2))
+                                    },
+                                ⟩,
+                                λ eq => false_elim(err8_ne_ok(eq)),
+                            ⟩
+                        }
+                    } else {
+                        ⟨
+                            ⟨
+                                λ eq => false_elim(err8_ne_ok(eq)),
+                                λ ⟨h_fit, _⟩ => {
+                                    have ⟨ok1, _⟩ := step_fit_contradicts_oob(
+                                        phoff.to_nat(), i.to_nat(), phentsize.to_nat(), file.len(),
+                                        st.fst, phentsize, n, n_eq, pos_eq, Refl(), h_fit(pos_s),
+                                    );
+                                    false_elim(h1(ok1))
+                                },
+                            ⟩,
+                            λ eq => false_elim(err8_ne_ok(eq)),
+                        ⟩
+                    }
+                }
+            },
+            (phoff, 0),
+            ⟨
+                ⟨
+                    λ _ => ⟨λ pos => false_elim(nat_succ_not_le_zero(0, pos)), λ j hj => false_elim(nat_succ_not_le_zero(j, hj))⟩,
+                    λ _ => Refl(),
+                ⟩,
+                λ _ => by omega,
+            ⟩,
+        ).left
+    }
+
+    theorem check_phdrs_u64_spec(
+        file: List<u8>, n, phoff, phentsize, phnum: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(),
+    ):
+        check_phdrs_u64(file, n, phoff, phentsize, phnum, fits) = ERR_OK
+            ↔ (phnum.to_nat() = 0
+                ∨ (PHDR_SIZE <= phentsize.to_nat()
+                    ∧ phoff.to_nat() + phnum.to_nat() * phentsize.to_nat() <= file.len()
+                    ∧ ∀ j < phnum.to_nat(), PhdrEntryValid(file, phoff.to_nat(), phentsize.to_nat(), j)))
+    {
+        rw(check_phdrs_u64);
+        if h0: phnum == 0 {
+            ⟨λ _ => Inl(by omega), λ _ => Refl()⟩
+        } else if h_sz: phentsize.to_nat() < 56 {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ rhs => match rhs {
+                    Inl(z) => false_elim(h0(by omega)),
+                    Inr(⟨ge, _, _⟩) => match (by omega: Empty) {},
+                },
+            ⟩
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            have pos_num: 0 < phnum.to_nat() := by omega;
+            have inv := check_phdrs_loop_spec(file, n, phoff, phentsize, phnum, n_eq, fits, _);
+            ⟨
+                λ ok => {
+                    have ⟨h_fit, h_all⟩ := inv.mp(ok);
+                    Inr(⟨ge, h_fit(pos_num), h_all⟩)
+                },
+                λ rhs => match rhs {
+                    Inl(z) => match (by omega: Empty) {},
+                    Inr(⟨_, fit, h_all⟩) => inv.mpr(⟨λ _ => fit, h_all⟩),
+                },
+            ⟩
+        }
+    }
+
+    theorem check_phdrs_u64_iff(
+        file: List<u8>, n, phoff, phentsize, phnum: u64, hdr: Header,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(),
+        h_off: phoff.to_nat() = hdr.e_phoff,
+        h_ent: phentsize.to_nat() = hdr.e_phentsize,
+        h_num: phnum.to_nat() = hdr.e_phnum,
+    ): check_phdrs_u64(file, n, phoff, phentsize, phnum, fits) = ERR_OK ↔ Option::IsSome(parse_phdrs(file, hdr)) {
+        have s := check_phdrs_u64_spec(file, n, phoff, phentsize, phnum, n_eq, fits);
+        rw(h_off, h_ent, h_num) in s;
+        s.trans(parse_phdrs_is_some_iff(file, hdr).symm)
+    }
+
+    // Program-header soundness and completeness given a parsed ELF64 header.
+    theorem validate_phdrs_u64_iff(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+    ): validate_phdrs_u64(file) = ERR_OK ↔ Option::IsSome(parse_phdrs(file, hdr)) {
+        let n: u64 := BitVec::of_nat(file.len());
+        have n_eq: n.to_nat() = file.len() := BitVec::to_nat_of_nat(64, file.len(), small);
+        have ⟨first, h_row, _⟩ := Option::bind_split(Bytes::read_row(header_widths)(file), _, hdr, h_hdr);
+        have full: file.len() = Bytes::total(header_widths) + first.snd.len() :=
+            read_row_len(header_widths)(file, first.fst, first.snd, h_row);
+        have sz: Bytes::total(header_widths) = 64 := Refl();
+        rw(validate_phdrs_u64);
+        if h: n.to_nat() < 64 {
+            match (by omega: Empty) {}
+        } else {
+            rw(validate_phdrs_at_u64);
+            have z_nat: BitVec::zero(n := 64).to_nat() = 0 := BitVec::to_nat_zero(64);
+            have dz: file.drop(BitVec::zero(n := 64).to_nat()) = file := { rw(z_nat); drop_zero(file) };
+            have h_hdr_at: parse_header(file.drop(BitVec::zero(n := 64).to_nat())) = Some(hdr) := { rw(dz); h_hdr };
+            have ok64 := zero_plus_fits(n, by omega);
+            have tbl := parse_header_reads_tables(
+                file, n, BitVec::zero, hdr,
+                of_nat_to_nat_le(64, file.len()), ok64, h_hdr_at,
+                _,
+                off_u64_add_fits(n, BitVec::zero, 40, 8, 64, ok64, Refl()),
+                _,
+                _,
+                off_u64_add_fits(n, BitVec::zero, 58, 2, 64, ok64, Refl()),
+                off_u64_add_fits(n, BitVec::zero, 60, 2, 64, ok64, Refl()),
+            );
+            check_phdrs_u64_iff(
+                file, n, _, _, _, hdr,
+                n_eq, of_nat_to_nat_le(64, file.len()),
+                tbl.left, tbl.right.right.left, tbl.right.right.right.left,
+            )
+        }
+    }
+
+    // Program-header soundness.
+    theorem validate_phdrs_u64_sound(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+        ok: validate_phdrs_u64(file) = ERR_OK,
+    ): Option::IsSome(parse_phdrs(file, hdr)) {
+        validate_phdrs_u64_iff(file, hdr, small, h_hdr).mp(ok)
+    }
+
+    // Program-header completeness.
+    theorem validate_phdrs_u64_complete(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+        ok: Option::IsSome(parse_phdrs(file, hdr)),
+    ): validate_phdrs_u64(file) = ERR_OK {
+        validate_phdrs_u64_iff(file, hdr, small, h_hdr).mpr(ok)
+    }
+
+    // ### Section header validation agreement
+
+    fn ShdrEntryValid(file: List<u8>, base, stride, j: ℕ) → Sort {
+        ∃ row: Bytes::Row(shdr_widths),
+            Bytes::read_row(shdr_widths)(file.drop(base + j * stride))
+            = Some((row, file.drop(base + j * stride + SHDR_SIZE)))
+                ∧ shdr_valid(file.len(), shdr_of_row(row)) = true
+    }
+
+    fn ShdrsOkUpTo(file: List<u8>, base, stride, k: ℕ) → Sort {
+        (0 < k → base + k * stride <= file.len()) ∧ (∀ j < k, ShdrEntryValid(file, base, stride, j))
+    }
+
+    theorem check_shdr_fields_u64_iff(
+        n, sh_type, sh_offset, sh_size, sh_addralign: u64, sh_name, sh_flags, sh_addr, sh_link, sh_info, sh_entsize: ℕ,
+    ):
+        check_shdr_fields_u64(n, sh_type, sh_offset, sh_size, sh_addralign) = ERR_OK
+            ↔ shdr_valid(
+                n.to_nat(),
+                Shdr::mk(sh_name, sh_type.to_nat(), sh_flags, sh_addr, sh_offset.to_nat(), sh_size.to_nat(), sh_link, sh_info, sh_addralign.to_nat(), sh_entsize),
+            ) = true
+    {
+        have p2 := is_pow2_u64_iff(sh_addralign);
+        have rf := range_fits_u64_iff(sh_offset, sh_size, n);
+        rw(check_shdr_fields_u64, shdr_valid);
+        if c1: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ hv => {
+                    have parts := Bool::and_true_split(hv);
+                    match Bool::or_true_split(parts.left) {
+                        Inl(le1) => {
+                            have hle: sh_addralign.to_nat() <= 1 := le_of_leb(_, _, le1);
+                            have hgt := c1.left;
+                            match (by omega: Empty) {}
+                        },
+                        Inr(pw) => false_elim(c1.right(p2.mpr(pw))),
+                    }
+                },
+            ⟩
+        } else if c2: _ {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ hv => {
+                    have parts := Bool::and_true_split(hv);
+                    match Bool::or_true_split(parts.right) {
+                        Inl(b_or) => match Bool::or_true_split(b_or) {
+                            Inl(z) => {
+                                have zn: sh_type.to_nat() = 0 := same_sound(_, _, z);
+                                false_elim(c2.left.left(by omega))
+                            },
+                            Inr(e8) => {
+                                have n8: sh_type.to_nat() = 8 := same_sound(_, _, e8);
+                                false_elim(c2.left.right(by omega))
+                            },
+                        },
+                        Inr(le) => false_elim(c2.right(rf.mpr(le_of_leb(_, _, le)))),
+                    }
+                },
+            ⟩
+        } else {
+            have al_ok: (Nat::le_bool(sh_addralign.to_nat(), 1) || sh_addralign.to_nat().is_pow2()) = true :=
+                match lt_or_ge(1, sh_addralign.to_nat()) {
+                    Inl(gt1) => match hp: is_pow2_u64(sh_addralign) {
+                        true => Bool::or_true_iff.mpr(Inr(p2.mp(hp))),
+                        false => false_elim(c1(⟨by omega, λ t => impossible_tf(t.symm.trans(hp))⟩)),
+                    },
+                    Inr(le1) => Bool::or_true_iff.mpr(Inl(leb_true(_, _, le1))),
+                };
+            have bnd_ok: (Nat::eq_bool(sh_type.to_nat(), SHT_NULL) || Nat::eq_bool(sh_type.to_nat(), SHT_NOBITS) || Nat::le_bool(sh_offset.to_nat() + sh_size.to_nat(), n.to_nat())) = true :=
+                match eq_dec(sh_type.to_nat(), 0) {
+                    Inl(z) => Bool::or_true_iff.mpr(Inl(Bool::or_true_iff.mpr(Inl({ rw(z); Refl() })))),
+                    Inr(nz0) => match eq_dec(sh_type.to_nat(), 8) {
+                        Inl(e8) => Bool::or_true_iff.mpr(Inl(Bool::or_true_iff.mpr(Inr({ rw(e8); Refl() })))),
+                        Inr(nz8) => match hrf: range_fits_u64(sh_offset, sh_size, n) {
+                            true => Bool::or_true_iff.mpr(Inr(leb_true(_, _, rf.mp(hrf)))),
+                            false =>
+                                false_elim(c2(⟨⟨λ e => nz0(by omega), λ e => nz8(by omega)⟩, λ t => impossible_tf(t.symm.trans(hrf))⟩)),
+                        },
+                    },
+                };
+            ⟨λ _ => Bool::and_true_of(_, _, al_ok, bnd_ok), λ _ => Refl()⟩
+        }
+    }
+
+    theorem check_shdr_fields_cong(
+        n: u64, t1, t2, o1, o2, s1, s2, a1, a2: u64,
+        et: t1 = t2,
+        eo: o1 = o2,
+        es: s1 = s2,
+        ea: a1 = a2,
+    ): check_shdr_fields_u64(n, t1, o1, s1, a1) = check_shdr_fields_u64(n, t2, o2, s2, a2) {
+        by rw(et, eo, es, ea)
+    }
+
+    theorem check_shdr_u64_iff(
+        file: List<u8>, n, off: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ok: off.to_nat() + 64 <= n.to_nat(),
+    ):
+        ∃ row: Bytes::Row(shdr_widths),
+        Bytes::read_row(shdr_widths)(file.drop(off.to_nat())) = Some((row, file.drop(off.to_nat() + SHDR_SIZE)))
+            ∧ (check_shdr_u64(file, n, off, fits, ok) = ERR_OK ↔ shdr_valid(file.len(), shdr_of_row(row)) = true)
+    {
+        have ok4 := off_u64_add_fits(n, off, 4, 4, 64, ok, Refl());
+        have ok24 := off_u64_add_fits(n, off, 24, 8, 64, ok, Refl());
+        have ok32 := off_u64_add_fits(n, off, 32, 8, 64, ok, Refl());
+        have ok48 := off_u64_add_fits(n, off, 48, 8, 64, ok, Refl());
+        have ⟨sh_name, s0_raw, _⟩ := read_le_exists(4)(file.drop(off.to_nat()), by omega);
+        have s0: Bytes::read_le(4)(file.drop(off.to_nat())) = Some((sh_name, file.drop(off.to_nat() + 4))) := {
+            have dd := drop_drop(file, off.to_nat(), 4);
+            rw(dd) in s0_raw;
+            s0_raw
+        };
+        have s4 := read_le_4_at_u64(file, n, off, 4, 64, fits, ok, Refl(), ok4);
+        have ⟨sh_flags, s8⟩ := read_le_exists_at(file, n, off, 8, 8, 64, fits, ok, Refl());
+        have ⟨sh_addr, s16⟩ := read_le_exists_at(file, n, off, 16, 8, 64, fits, ok, Refl());
+        have s24 := read_le_8_at_u64(file, n, off, 24, 64, fits, ok, Refl(), ok24);
+        have s32 := read_le_8_at_u64(file, n, off, 32, 64, fits, ok, Refl(), ok32);
+        have ⟨sh_link, s40⟩ := read_le_exists_at(file, n, off, 40, 4, 64, fits, ok, Refl());
+        have ⟨sh_info, s44⟩ := read_le_exists_at(file, n, off, 44, 4, 64, fits, ok, Refl());
+        have s48 := read_le_8_at_u64(file, n, off, 48, 64, fits, ok, Refl(), ok48);
+        have ⟨sh_entsize, s56⟩ := read_le_exists_at(file, n, off, 56, 8, 64, fits, ok, Refl());
+        have r10: Bytes::read_row([])(file.drop(off.to_nat() + 64)) = Some(((), file.drop(off.to_nat() + 64))) :=
+            Refl();
+        have r9 := read_row_cons(8, _, _, _, _, _, _, s56, r10);
+        have r8 := read_row_cons(8, _, _, _, _, _, _, s48, r9);
+        have r7 := read_row_cons(4, _, _, _, _, _, _, s44, r8);
+        have r6 := read_row_cons(4, _, _, _, _, _, _, s40, r7);
+        have r5 := read_row_cons(8, _, _, _, _, _, _, s32, r6);
+        have r4 := read_row_cons(8, _, _, _, _, _, _, s24, r5);
+        have r3 := read_row_cons(8, _, _, _, _, _, _, s16, r4);
+        have r2 := read_row_cons(8, _, _, _, _, _, _, s8, r3);
+        have r1 := read_row_cons(4, _, _, _, _, _, _, s4, r2);
+        have r0 := read_row_cons(4, _, _, _, _, _, _, s0, r1);
+        have body_eq:
+            check_shdr_u64(file, n, off, fits, ok)
+            = check_shdr_fields_u64(
+                n,
+                read_u32_le(file, n, off + 4, fits, ok4),
+                read_u64_le(file, n, off + 24, fits, ok24),
+                read_u64_le(file, n, off + 32, fits, ok32),
+                read_u64_le(file, n, off + 48, fits, ok48),
+            )
+            := check_shdr_fields_cong(
+                n, _, _, _, _, _, _, _, _,
+                read_u32_le_irrel(file, n, off + 4, fits, fits, _, ok4),
+                read_u64_le_irrel(file, n, off + 24, fits, fits, _, ok24),
+                read_u64_le_irrel(file, n, off + 32, fits, fits, _, ok32),
+                read_u64_le_irrel(file, n, off + 48, fits, fits, _, ok48),
+            );
+        have f_iff := check_shdr_fields_u64_iff(
+            n,
+            read_u32_le(file, n, off + 4, fits, ok4),
+            read_u64_le(file, n, off + 24, fits, ok24),
+            read_u64_le(file, n, off + 32, fits, ok32),
+            read_u64_le(file, n, off + 48, fits, ok48),
+            sh_name, sh_flags, sh_addr, sh_link, sh_info, sh_entsize,
+        );
+        rw(n_eq) in f_iff;
+        ⟨_, r0, { rw(body_eq); f_iff }⟩
+    }
+
+    theorem parse_shdrs_is_some_iff(file: List<u8>, hdr: Header):
+        Option::IsSome(parse_shdrs(file, hdr))
+            ↔ (hdr.e_shnum = 0
+                ∨ (SHDR_SIZE <= hdr.e_shentsize
+                    ∧ hdr.e_shoff + hdr.e_shnum * hdr.e_shentsize <= file.len()
+                    ∧ ∀ j < hdr.e_shnum, ShdrEntryValid(file, hdr.e_shoff, hdr.e_shentsize, j)))
+    {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_shnum {
+                0 => ⟨λ _ => Inl(Refl()), λ _ => Triv⟩,
+                k + 1 => match lt_or_ge(e_shentsize, SHDR_SIZE) {
+                    Inl(lt_sz) => {
+                        have bf1: Nat::le_bool(SHDR_SIZE, e_shentsize) = false := leb_false(_, _, lt_sz);
+                        have bf: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = false := {
+                            rw(bf1);
+                            Refl()
+                        };
+                        ⟨
+                            λ h => match h_s: parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx)) {
+                                None => false_elim(Option::not_is_some_of_eq_none(_, h_s)(h)),
+                                Some(xs) => impossible_tf(Option::bind_guard_some(_, _, xs, h_s).left.symm.trans(bf)),
+                            },
+                            λ rhs => match rhs {
+                                Inl(z) => match (by omega: Empty) {},
+                                Inr(⟨ge, _, _⟩) => match (by omega: Empty) {},
+                            },
+                        ⟩
+                    },
+                    Inr(ge) => match lt_or_ge(file.len(), e_shoff + Succ(k) * e_shentsize) {
+                        Inl(lt_fit) => {
+                            have bf2: Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len()) = false :=
+                                leb_false(_, _, lt_fit);
+                            have bf: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = false := {
+                                rw(bf2);
+                                Bool::and_false_r(_)
+                            };
+                            ⟨
+                                λ h => match h_s: parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx)) {
+                                    None => false_elim(Option::not_is_some_of_eq_none(_, h_s)(h)),
+                                    Some(xs) =>
+                                        impossible_tf(Option::bind_guard_some(_, _, xs, h_s).left.symm.trans(bf)),
+                                },
+                                λ rhs => match rhs {
+                                    Inl(z) => match (by omega: Empty) {},
+                                    Inr(⟨_, fit, _⟩) => match (by omega: Empty) {},
+                                },
+                            ⟩
+                        },
+                        Inr(fit) => {
+                            have hg: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = true :=
+                                Bool::and_true_of(_, _, leb_true(_, _, ge), leb_true(_, _, fit));
+                            have ⟨rows, h_rows, h_rows_iff⟩ := read_strided_rows_iff(
+                                shdr_widths, e_shentsize, Succ(k), file,
+                                λ r => shdr_valid(file.len(), shdr_of_row(r)),
+                                ge, e_shoff, fit,
+                            );
+                            have eval:
+                                parse_shdrs(file, Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, Succ(k), e_shstrndx))
+                                = Option::guard(rows.map(shdr_of_row).all(shdr_valid(file.len()))).bind(λ _ => Some(rows.map(shdr_of_row)))
+                                := Option::bind_guard(_, _, hg).trans(Bytes::bind_some(_, _, _, h_rows));
+                            have am := all_map(rows, shdr_of_row, shdr_valid(file.len()));
+                            rw(eval, am);
+                            match ha: rows.all(λ r => shdr_valid(file.len(), shdr_of_row(r))) {
+                                true => ⟨
+                                    λ _ => Inr(⟨ge, fit, h_rows_iff.mp(ha)⟩),
+                                    λ _ => Triv,
+                                ⟩,
+                                false => ⟨
+                                    λ h => false_elim(h),
+                                    λ rhs => match rhs {
+                                        Inl(z) => match (by omega: Empty) {},
+                                        Inr(⟨_, _, all_v⟩) => impossible_tf(h_rows_iff.mpr(all_v).symm.trans(ha)),
+                                    },
+                                ⟩,
+                            }
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem parse_shdrs_table_valid(file: List<u8>, hdr: Header, h: Option::IsSome(parse_shdrs(file, hdr))):
+        hdr.e_shnum = 0 ∨ (SHDR_SIZE <= hdr.e_shentsize ∧ hdr.e_shoff + hdr.e_shnum * hdr.e_shentsize <= file.len())
+    {
+        match parse_shdrs_is_some_iff(file, hdr).mp(h) {
+            Inl(z) => Inl(z),
+            Inr(⟨ge, fit, _⟩) => Inr(⟨ge, fit⟩),
+        }
+    }
+
+    theorem check_shdrs_loop_spec(
+        file: List<u8>, n, shoff, shentsize, shnum: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ge: 64 <= shentsize.to_nat(),
+    ):
+        Loop::count_by(
+            BitVec::op_count,
+            shnum,
+            λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                st
+            } else if h1: st.fst <= n {
+                if h2: shentsize <= n - st.fst {
+                    (st.fst + shentsize, check_shdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2)))
+                } else {
+                    (st.fst, 10)
+                }
+            } else {
+                (st.fst, 10)
+            },
+        ).run((BitVec::of_nat(0), (shoff, 0))).snd = ERR_OK
+            ↔ ShdrsOkUpTo(file, shoff.to_nat(), shentsize.to_nat(), shnum.to_nat())
+    {
+        Loop::word_rule(
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        (st.fst + shentsize, check_shdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2)))
+                    } else {
+                        (st.fst, 10)
+                    }
+                } else {
+                    (st.fst, 10)
+                },
+            ),
+            Refl(),
+            λ k (st: u64 × u64) =>
+                (st.snd = ERR_OK ↔ ShdrsOkUpTo(file, shoff.to_nat(), shentsize.to_nat(), k))
+                    ∧ (st.snd = ERR_OK → st.fst.to_nat() = shoff.to_nat() + k * shentsize.to_nat()),
+            λ (i: u64) (st: u64 × u64) hi before => {
+                have pos_s: 0 < Succ(i.to_nat()) := nat_lift_le(0, i.to_nat(), nonneg(i.to_nat()));
+                if h_err: st.snd != 0 {
+                    ⟨
+                        ⟨
+                            λ eq => false_elim(h_err(eq)),
+                            λ ⟨h_fit, h_all⟩ => {
+                                have prev_fit: 0 < i.to_nat() → shoff.to_nat() + i.to_nat() * shentsize.to_nat() <= file.len() := λ _ => {
+                                    have fl := h_fit(pos_s);
+                                    have mul_le: i.to_nat() * shentsize.to_nat() <= Succ(i.to_nat()) * shentsize.to_nat() :=
+                                        mul_le_mono_r(shentsize.to_nat(), i.to_nat(), Succ(i.to_nat()), le_succ_r(i.to_nat(), i.to_nat(), le_refl(i.to_nat())));
+                                    le_trans(_, _, _, add_le_mono_l(shoff.to_nat(), _, _, mul_le), fl)
+                                };
+                                have prev_ok: ShdrsOkUpTo(file, shoff.to_nat(), shentsize.to_nat(), i.to_nat()) :=
+                                    ⟨prev_fit, λ j hj => h_all(j, le_succ_r(Succ(j), i.to_nat(), hj))⟩;
+                                false_elim(h_err(before.left.mpr(prev_ok)))
+                            },
+                        ⟩,
+                        λ eq => false_elim(h_err(eq)),
+                    ⟩
+                } else {
+                    have st_ok: st.snd = ERR_OK := eq_zero_of_not_ne_zero(st.snd, h_err);
+                    have prev := before.left.mp(st_ok);
+                    have pos_eq: st.fst.to_nat() = shoff.to_nat() + i.to_nat() * shentsize.to_nat() :=
+                        before.right(st_ok);
+                    if h1: st.fst <= n {
+                        if h2: shentsize <= n - st.fst {
+                            have ⟨next_fit, next_pos⟩ := step_fit_and_pos(
+                                shoff.to_nat(), i.to_nat(), shentsize.to_nat(), file.len(),
+                                st.fst, shentsize, n, n_eq, pos_eq, Refl(), h1, h2,
+                            );
+                            have ⟨row_k, h_row_k, h_entry_iff⟩ := check_shdr_u64_iff(
+                                file, n, st.fst, n_eq, fits,
+                                step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2),
+                            );
+                            rw(pos_eq) in h_row_k;
+                            ⟨
+                                ⟨
+                                    λ ok_k => {
+                                        have v_k: shdr_valid(file.len(), shdr_of_row(row_k)) = true :=
+                                            h_entry_iff.mp(ok_k);
+                                        ⟨
+                                            λ _ => next_fit,
+                                            λ j hj => match lt_or_ge(j, i.to_nat()) {
+                                                Inl(lt_i) => prev.right(j, lt_i),
+                                                Inr(ge_i) => {
+                                                    have jeq: j = i.to_nat() :=
+                                                        le_antisym(j, i.to_nat(), nat_lower_le(j, i.to_nat(), hj), ge_i);
+                                                    rw(jeq);
+                                                    ⟨row_k, h_row_k, v_k⟩
+                                                },
+                                            },
+                                        ⟩
+                                    },
+                                    λ ⟨_, h_all⟩ => {
+                                        have i_lt: i.to_nat() < Succ(i.to_nat()) := le_refl(Succ(i.to_nat()));
+                                        have ⟨rk, hrk, hvk⟩ := h_all(i.to_nat(), i_lt);
+                                        have req: row_k = rk :=
+                                            map_eq(λ (p: Bytes::Row(shdr_widths) × List<u8>) => p.fst, _, _, Option::some_inj(h_row_k.symm.trans(hrk)));
+                                        h_entry_iff.mpr({ rw(req); hvk })
+                                    },
+                                ⟩,
+                                λ _ => next_pos,
+                            ⟩
+                        } else {
+                            ⟨
+                                ⟨
+                                    λ eq => false_elim(err10_ne_ok(eq)),
+                                    λ ⟨h_fit, _⟩ => {
+                                        have ⟨_, ok2⟩ := step_fit_contradicts_oob(
+                                            shoff.to_nat(), i.to_nat(), shentsize.to_nat(), file.len(),
+                                            st.fst, shentsize, n, n_eq, pos_eq, Refl(), h_fit(pos_s),
+                                        );
+                                        false_elim(h2(ok2))
+                                    },
+                                ⟩,
+                                λ eq => false_elim(err10_ne_ok(eq)),
+                            ⟩
+                        }
+                    } else {
+                        ⟨
+                            ⟨
+                                λ eq => false_elim(err10_ne_ok(eq)),
+                                λ ⟨h_fit, _⟩ => {
+                                    have ⟨ok1, _⟩ := step_fit_contradicts_oob(
+                                        shoff.to_nat(), i.to_nat(), shentsize.to_nat(), file.len(),
+                                        st.fst, shentsize, n, n_eq, pos_eq, Refl(), h_fit(pos_s),
+                                    );
+                                    false_elim(h1(ok1))
+                                },
+                            ⟩,
+                            λ eq => false_elim(err10_ne_ok(eq)),
+                        ⟩
+                    }
+                }
+            },
+            (shoff, 0),
+            ⟨
+                ⟨
+                    λ _ => ⟨λ pos => false_elim(nat_succ_not_le_zero(0, pos)), λ j hj => false_elim(nat_succ_not_le_zero(j, hj))⟩,
+                    λ _ => Refl(),
+                ⟩,
+                λ _ => by omega,
+            ⟩,
+        ).left
+    }
+
+    theorem check_shdrs_u64_spec(
+        file: List<u8>, n, shoff, shentsize, shnum: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(),
+    ):
+        check_shdrs_u64(file, n, shoff, shentsize, shnum, fits) = ERR_OK
+            ↔ (shnum.to_nat() = 0
+                ∨ (SHDR_SIZE <= shentsize.to_nat()
+                    ∧ shoff.to_nat() + shnum.to_nat() * shentsize.to_nat() <= file.len()
+                    ∧ ∀ j < shnum.to_nat(), ShdrEntryValid(file, shoff.to_nat(), shentsize.to_nat(), j)))
+    {
+        rw(check_shdrs_u64);
+        if h0: shnum == 0 {
+            ⟨λ _ => Inl(by omega), λ _ => Refl()⟩
+        } else if h_sz: shentsize.to_nat() < 64 {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ rhs => match rhs {
+                    Inl(z) => false_elim(h0(by omega)),
+                    Inr(⟨ge, _, _⟩) => match (by omega: Empty) {},
+                },
+            ⟩
+        } else {
+            have ge: 64 <= shentsize.to_nat() := by omega;
+            have pos_num: 0 < shnum.to_nat() := by omega;
+            have inv := check_shdrs_loop_spec(file, n, shoff, shentsize, shnum, n_eq, fits, _);
+            ⟨
+                λ ok => {
+                    have ⟨h_fit, h_all⟩ := inv.mp(ok);
+                    Inr(⟨ge, h_fit(pos_num), h_all⟩)
+                },
+                λ rhs => match rhs {
+                    Inl(z) => match (by omega: Empty) {},
+                    Inr(⟨_, fit, h_all⟩) => inv.mpr(⟨λ _ => fit, h_all⟩),
+                },
+            ⟩
+        }
+    }
+
+    theorem check_shdrs_u64_iff(
+        file: List<u8>, n, shoff, shentsize, shnum: u64, hdr: Header,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(),
+        h_off: shoff.to_nat() = hdr.e_shoff,
+        h_ent: shentsize.to_nat() = hdr.e_shentsize,
+        h_num: shnum.to_nat() = hdr.e_shnum,
+    ): check_shdrs_u64(file, n, shoff, shentsize, shnum, fits) = ERR_OK ↔ Option::IsSome(parse_shdrs(file, hdr)) {
+        have s := check_shdrs_u64_spec(file, n, shoff, shentsize, shnum, n_eq, fits);
+        rw(h_off, h_ent, h_num) in s;
+        s.trans(parse_shdrs_is_some_iff(file, hdr).symm)
+    }
+
+    // Section-header soundness and completeness given a parsed ELF64 header.
+    theorem validate_shdrs_u64_iff(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+    ): validate_shdrs_u64(file) = ERR_OK ↔ Option::IsSome(parse_shdrs(file, hdr)) {
+        let n: u64 := BitVec::of_nat(file.len());
+        have n_eq: n.to_nat() = file.len() := BitVec::to_nat_of_nat(64, file.len(), small);
+        have ⟨first, h_row, _⟩ := Option::bind_split(Bytes::read_row(header_widths)(file), _, hdr, h_hdr);
+        have full: file.len() = Bytes::total(header_widths) + first.snd.len() :=
+            read_row_len(header_widths)(file, first.fst, first.snd, h_row);
+        have sz: Bytes::total(header_widths) = 64 := Refl();
+        rw(validate_shdrs_u64);
+        if h: n.to_nat() < 64 {
+            match (by omega: Empty) {}
+        } else {
+            rw(validate_shdrs_at_u64);
+            have z_nat: BitVec::zero(n := 64).to_nat() = 0 := BitVec::to_nat_zero(64);
+            have dz: file.drop(BitVec::zero(n := 64).to_nat()) = file := { rw(z_nat); drop_zero(file) };
+            have h_hdr_at: parse_header(file.drop(BitVec::zero(n := 64).to_nat())) = Some(hdr) := { rw(dz); h_hdr };
+            have ok64 := zero_plus_fits(n, by omega);
+            have tbl := parse_header_reads_tables(
+                file, n, BitVec::zero, hdr,
+                of_nat_to_nat_le(64, file.len()), ok64, h_hdr_at,
+                off_u64_add_fits(n, BitVec::zero, 32, 8, 64, ok64, Refl()),
+                _,
+                off_u64_add_fits(n, BitVec::zero, 54, 2, 64, ok64, Refl()),
+                off_u64_add_fits(n, BitVec::zero, 56, 2, 64, ok64, Refl()),
+                _,
+                _,
+            );
+            check_shdrs_u64_iff(
+                file, n, _, _, _, hdr,
+                n_eq, of_nat_to_nat_le(64, file.len()),
+                tbl.right.left, tbl.right.right.right.right.left, tbl.right.right.right.right.right,
+            )
+        }
+    }
+
+    // Section-header soundness.
+    theorem validate_shdrs_u64_sound(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+        ok: validate_shdrs_u64(file) = ERR_OK,
+    ): Option::IsSome(parse_shdrs(file, hdr)) {
+        validate_shdrs_u64_iff(file, hdr, small, h_hdr).mp(ok)
+    }
+
+    // Section-header completeness.
+    theorem validate_shdrs_u64_complete(
+        file: List<u8>, hdr: Header,
+        small: file.len() < 2 ^ 64,
+        h_hdr: parse_header(file) = Some(hdr),
+        ok: Option::IsSome(parse_shdrs(file, hdr)),
+    ): validate_shdrs_u64(file) = ERR_OK {
+        validate_shdrs_u64_iff(file, hdr, small, h_hdr).mpr(ok)
+    }
+
+    // ## Section 5: End-to-end soundness and completeness
+
+    theorem parse_elf_is_some_iff(file: List<u8>):
+        Option::IsSome(parse_elf(file))
+            ↔ ∃ hdr: Header,
+        parse_header(file) = Some(hdr)
+            ∧ Option::IsSome(parse_phdrs(file, hdr))
+            ∧ Option::IsSome(parse_shdrs(file, hdr))
+    {
+        rw(parse_elf);
+        match h_hdr: parse_header(file) {
+            None => ⟨
+                λ h => false_elim(h),
+                λ ⟨hdr, eq, _, _⟩ => Option::none_ne_some(h_hdr.symm.trans(eq)),
+            ⟩,
+            Some(hdr) => match h_p: parse_phdrs(file, hdr) {
+                None => ⟨
+                    λ h => false_elim(h),
+                    λ ⟨hdr2, eq, hp, _⟩ => {
+                        have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(eq));
+                        rw(-same) in hp;
+                        false_elim(Option::not_is_some_of_eq_none(parse_phdrs(file, hdr), h_p)(hp))
+                    },
+                ⟩,
+                Some(phdrs) => match h_s: parse_shdrs(file, hdr) {
+                    None => ⟨
+                        λ h => false_elim(h),
+                        λ ⟨hdr2, eq, _, hs⟩ => {
+                            have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(eq));
+                            rw(-same) in hs;
+                            false_elim(Option::not_is_some_of_eq_none(parse_shdrs(file, hdr), h_s)(hs))
+                        },
+                    ⟩,
+                    Some(shdrs) => ⟨
+                        λ _ => ⟨
+                            hdr,
+                            Refl(),
+                            Option::is_some_of_eq_some(parse_phdrs(file, hdr), phdrs, h_p),
+                            Option::is_some_of_eq_some(parse_shdrs(file, hdr), shdrs, h_s),
+                        ⟩,
+                        λ _ => Triv,
+                    ⟩,
+                },
+            },
+        }
+    }
+
+    theorem validate_shdrs_after_u64_iff(
+        file: List<u8>, n, p_err: u64, hdr: Header,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ok64: BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat(),
+        h_hdr: parse_header(file) = Some(hdr),
+        p_iff: p_err = ERR_OK ↔ Option::IsSome(parse_phdrs(file, hdr)),
+    ): validate_shdrs_after_u64(file, n, BitVec::zero, p_err, fits, ok64) = ERR_OK ↔ Option::IsSome(parse_elf(file)) {
+        have elf_iff := parse_elf_is_some_iff(file);
+        rw(validate_shdrs_after_u64);
+        if h_perr: p_err != 0 {
+            ⟨
+                λ eq => false_elim(h_perr(eq)),
+                λ h_some => {
+                    have ⟨hdr2, h_hdr2, hp2, _⟩ := elf_iff.mp(h_some);
+                    have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(h_hdr2));
+                    rw(-same) in hp2;
+                    false_elim(h_perr(p_iff.mpr(hp2)))
+                },
+            ⟩
+        } else {
+            have hp: Option::IsSome(parse_phdrs(file, hdr)) := p_iff.mp(eq_zero_of_not_ne_zero(p_err, h_perr));
+            have z_nat: BitVec::zero(n := 64).to_nat() = 0 := BitVec::to_nat_zero(64);
+            have dz: file.drop(BitVec::zero(n := 64).to_nat()) = file := { rw(z_nat); drop_zero(file) };
+            have h_hdr_at: parse_header(file.drop(BitVec::zero(n := 64).to_nat())) = Some(hdr) := { rw(dz); h_hdr };
+            have tbl := parse_header_reads_tables(
+                file, n, BitVec::zero, hdr, fits, ok64, h_hdr_at,
+                off_u64_add_fits(n, BitVec::zero, 32, 8, 64, ok64, Refl()),
+                _,
+                off_u64_add_fits(n, BitVec::zero, 54, 2, 64, ok64, Refl()),
+                off_u64_add_fits(n, BitVec::zero, 56, 2, 64, ok64, Refl()),
+                _,
+                _,
+            );
+            have shdrs_iff := check_shdrs_u64_iff(
+                file, n, _, _, _, hdr, n_eq, fits,
+                tbl.right.left, tbl.right.right.right.right.left, tbl.right.right.right.right.right,
+            );
+            ⟨
+                λ s_ok => elf_iff.mpr(⟨hdr, h_hdr, hp, shdrs_iff.mp(s_ok)⟩),
+                λ h_some => {
+                    have ⟨hdr2, h_hdr2, _, hs2⟩ := elf_iff.mp(h_some);
+                    have same: hdr = hdr2 := Option::some_inj(h_hdr.symm.trans(h_hdr2));
+                    rw(-same) in hs2;
+                    shdrs_iff.mpr(hs2)
+                },
+            ⟩
+        }
+    }
+
+    theorem validate_tables_after_u64_iff(
+        file: List<u8>, n: u64,
+        n_eq: n.to_nat() = file.len(),
+        fits: n.to_nat() <= file.len(), ok64: BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat(),
+    ):
+        validate_tables_after_u64(
+            file, n, BitVec::zero,
+            check_header_at_u64(file, n, BitVec::zero, fits, ok64),
+            fits, ok64,
+        ) = ERR_OK
+            ↔ Option::IsSome(parse_elf(file))
+    {
+        have elf_iff := parse_elf_is_some_iff(file);
+        have z_nat: BitVec::zero(n := 64).to_nat() = 0 := BitVec::to_nat_zero(64);
+        have dz: file.drop(BitVec::zero(n := 64).to_nat()) = file := { rw(z_nat); drop_zero(file) };
+        have hdr_iff := check_header_at_u64_iff(file, n, BitVec::zero, n_eq, fits, ok64);
+        rw(dz) in hdr_iff;
+        rw(validate_tables_after_u64);
+        if h_herr: check_header_at_u64(file, n, BitVec::zero, fits, ok64) != 0 {
+            ⟨
+                λ eq => false_elim(h_herr(eq)),
+                λ h_some => {
+                    have ⟨hdr, h_hdr, hp, hs⟩ := elf_iff.mp(h_some);
+                    have h_tbl: header_tables_valid(file.len(), hdr) :=
+                        ⟨parse_phdrs_table_valid(file, hdr, hp), parse_shdrs_table_valid(file, hdr, hs)⟩;
+                    false_elim(h_herr(hdr_iff.mpr(⟨hdr, h_hdr, h_tbl⟩)))
+                },
+            ⟩
+        } else {
+            have herr_ok := eq_zero_of_not_ne_zero(_, h_herr);
+            have ⟨hdr, h_hdr, _⟩ := hdr_iff.mp(herr_ok);
+            have h_hdr_at: parse_header(file.drop(BitVec::zero(n := 64).to_nat())) = Some(hdr) := { rw(dz); h_hdr };
+            have tbl := parse_header_reads_tables(
+                file, n, BitVec::zero, hdr, fits, ok64, h_hdr_at,
+                _,
+                off_u64_add_fits(n, BitVec::zero, 40, 8, 64, ok64, Refl()),
+                _,
+                _,
+                off_u64_add_fits(n, BitVec::zero, 58, 2, 64, ok64, Refl()),
+                off_u64_add_fits(n, BitVec::zero, 60, 2, 64, ok64, Refl()),
+            );
+            have phdrs_iff := check_phdrs_u64_iff(
+                file, n, _, _, _, hdr, n_eq, fits,
+                tbl.left, tbl.right.right.left, tbl.right.right.right.left,
+            );
+            validate_shdrs_after_u64_iff(file, n, _, hdr, n_eq, fits, ok64, h_hdr, phdrs_iff)
+        }
+    }
+
+    // End-to-end soundness and completeness of `validate_elf64_u64` against `parse_elf`
+    // for all byte buffers whose length fits in `u64`.
+    theorem validate_elf64_u64_iff(file: List<u8>, small: file.len() < 2 ^ 64):
+        validate_elf64_u64(file) = ERR_OK ↔ Option::IsSome(parse_elf(file))
+    {
+        let n: u64 := BitVec::of_nat(file.len());
+        have n_eq: n.to_nat() = file.len() := BitVec::to_nat_of_nat(64, file.len(), small);
+        rw(validate_elf64_u64, validate_elf64_buf);
+        if h_lt: n.to_nat() < 64 {
+            ⟨
+                λ eq => match (by omega: Empty) {},
+                λ h_some => {
+                    have h_none := parse_elf_truncated_header(file, by omega);
+                    false_elim(Option::not_is_some_of_eq_none(parse_elf(file), h_none)(h_some))
+                },
+            ⟩
+        } else {
+            validate_tables_after_u64_iff(file, n, n_eq, _, _)
+        }
+    }
+
+    // End-to-end soundness: if `validate_elf64_u64` accepts a buffer, `parse_elf` succeeds.
+    theorem validate_elf64_u64_sound(
+        file: List<u8>,
+        small: file.len() < 2 ^ 64, ok: validate_elf64_u64(file) = ERR_OK,
+    ): Option::IsSome(parse_elf(file)) {
+        validate_elf64_u64_iff(file, small).mp(ok)
+    }
+
+    // End-to-end completeness: if `parse_elf` accepts a buffer, `validate_elf64_u64` returns `ERR_OK`.
+    theorem validate_elf64_u64_complete(
+        file: List<u8>,
+        small: file.len() < 2 ^ 64, ok: Option::IsSome(parse_elf(file)),
+    ): validate_elf64_u64(file) = ERR_OK {
+        validate_elf64_u64_iff(file, small).mpr(ok)
+    }
+}
