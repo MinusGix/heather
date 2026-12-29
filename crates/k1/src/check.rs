@@ -434,6 +434,22 @@ impl Checker<'_> {
         let (mut stuck_l, mut stuck_r) = (false, false);
         let (mut changed_l, mut changed_r) = (false, false);
         for _ in 0..64 {
+            // After unfolding a definition, l or r can still have a lambda
+            // at its head. The spines in p and q have already taken those
+            // beta steps. Identical spines need no further reduction.
+            if (changed_l || changed_r)
+                && let (Some((id, ls, xs)), Some((jd, rs, ys))) = (&p, &q)
+                && id == jd && ls == rs && xs.len() == ys.len()
+            {
+                let mut same = true;
+                for (x, y) in xs.iter().zip(ys) {
+                    if !self.same(x, y)? {
+                        same = false;
+                        break;
+                    }
+                }
+                if same { return Ok(None); }
+            }
             let dl = if !direct_l && let Some((id, ls, xs)) = &p { self.step_elim(*id, ls, xs, false)? } else { None };
             let dr = if !direct_r && let Some((jd, rs, ys)) = &q { self.step_elim(*jd, rs, ys, false)? } else { None };
             if dl.is_none() { direct_l = true; }

@@ -1282,6 +1282,21 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
 }
 
 #[test]
+fn unfolding_exposes_the_same_recursor_before_it_needs_the_scrutinee() {
+    let mut env = Env::default();
+    // 0 Bit, 1 off, 2 on, 3 rec. The test counts down to off.
+    add(&mut env, block(vec![member(vec![ctor(vec![]), ctor(vec![])])]));
+    let delayed = |n: Expr| ElimNat(lam(nat(), con(0)), con(1), lam(nat(), lam(con(0), var(0))), n).expr();
+    let choose = |n: Expr, v: Expr| poly(3).apps([lam(con(0), nat()), v, lit(9), delayed(n)]);
+    let (m, n) = collision(NatLit(0));
+    add(&mut env, def(pi(nat(), nat()), lam(nat(), choose(var(0), lit(m)))));
+    let call = |k| con(4).app(lit(k));
+    assert_eq!(env.def_eq(0, &call(100_000), &choose(lit(100_000), lit(m)), 5_000), Ok(true));
+    // A different branch with the same hash must still be told apart.
+    assert_eq!(env.def_eq(0, &call(2), &choose(lit(2), lit(n)), GAS), Ok(false));
+}
+
+#[test]
 fn equal_spellings_with_universes_are_not_evaluated() {
     let mut env = Env::default();
     // `count.{u}` counts its argument down while mentioning `u` in its step body.

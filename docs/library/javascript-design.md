@@ -1510,7 +1510,8 @@ observable events and permitted scheduling choices.
 
 ### What this asks of Heather
 
-No kernel change was needed. Three concrete costs showed up.
+The translation uses Heather's existing typing and conversion rules.
+Four concrete costs showed up.
 
 - [Deriving equality for proof-carrying records](../../issues/generated-equality-with-a-proof-field.md)
   still needs a general solution. `Finite` carries a proof of canonical
@@ -1528,3 +1529,11 @@ No kernel change was needed. Three concrete costs showed up.
   the sequencing facts. Both kernels replay the resulting proofs at their
   defaults. Reuse those equations before generating larger proofs, and
   measure both checkers as the selection grows.
+- Comparing UTF-8 encoders exposed a cost in the reference checker.
+  Expanding a function that branches on a word can leave a lambda
+  application on one side and the very same conditional on the other.
+  The checker now also compares the constant, universe arguments and
+  every argument after the head beta reductions it already performs.
+  This can establish reflexivity before evaluating the condition. The
+  [regression](../../crates/k1/src/tests.rs) tests a changed branch
+  whose numeral has the same hash.
