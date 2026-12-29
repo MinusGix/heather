@@ -3,6 +3,7 @@ import re
 
 from usv_reader import PINS as STRING_PINS
 from web_source import capture, plain
+from web_steps import region, require
 
 PINS = {
     "url": ("whatwg/url", "a08ef586d5425254f5555838ab91ef80445b5843", "url.bs",
@@ -10,20 +11,6 @@ PINS = {
     "infra": STRING_PINS["infra"],
     "webidl": STRING_PINS["webidl"],
 }
-
-
-def region(source, anchor, end):
-    """Return inclusive line numbers and the complete anchored fragment."""
-    if source.count(anchor) != 1:
-        raise ValueError(f"expected one occurrence of {anchor}")
-    i = source.index(anchor)
-    j = source.index(end, i + len(anchor))
-    return [source.count("\n", 0, i) + 1, source.count("\n", 0, j) + 1], source[i:j]
-
-
-def require(actual, expected, label):
-    if actual != expected:
-        raise ValueError(f"unexpected {label}: {actual!r}")
 
 
 def interface(text):

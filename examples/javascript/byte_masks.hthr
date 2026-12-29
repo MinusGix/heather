@@ -1,0 +1,128 @@
+import self::byte_encoder;
+import std::data::bitvec::bits;
+import std::data::bitvec::shift_nat;
+
+namespace Encoding {
+    theorem disjoint(
+        x, y: u8, k: ℕ,
+        h: x.to_nat() < 2 ^ k,
+        low: BitVec::low_mask(k, n := 8).band(y) = 0,
+    ): x.band(y) = 0 {
+        have masked := BitVec::band_low_mask_of_lt(8, k, x, h);
+        have result := BitVec::band_assoc(8, x, BitVec::low_mask(k), y);
+        rw(masked, low) in result;
+        result.trans(BitVec::band_zero_r(8, x))
+    }
+
+    theorem mark(
+        x, y: u8, k: ℕ,
+        h: x.to_nat() < 2 ^ k,
+        low: BitVec::low_mask(k, n := 8).band(y) = 0,
+    ): (y | x).to_nat() = x.to_nat() + y.to_nat() {
+        have both := BitVec::to_nat_bor_add_band(8, y, x);
+        rw(BitVec::band_comm(8, y, x), disjoint(x, y, k, h, low)) in both;
+        by omega
+    }
+
+    theorem plus(x, y: u8, k: ℕ, h: x.to_nat() < 2 ^ k, low: BitVec::low_mask(k, n := 8).band(y) = 0): x + y = y | x {
+        have same := mark(x, y, k, h, low);
+        by omega
+    }
+
+    theorem natural(x: u32, m: ℕ, h: x < BitVec::of_nat(m)): x.to_nat() < m {
+        lt_of_lt_of_le(h, BitVec::to_nat_of_nat_le(32, m))
+    }
+
+    theorem within({ a, b, c: ℕ }, p: a <= b, q: b < c): a < c { by omega }
+
+    theorem shift(x: u32, n, k: ℕ, h: x.to_nat() / 2 ^ n < 2 ^ k): (x >> n).resize(8).to_nat() < 2 ^ k {
+        have down := BitVec::to_nat_of_nat_le(8, (x >> n).to_nat());
+        have right := BitVec::to_nat_shift_right(32, x, n);
+        rw(right.symm) in h;
+        within(down, h)
+    }
+
+    theorem clear(n, k: ℕ, h: (n % 2 ^ 8) % 2 ^ k = 0): BitVec::low_mask(k, n := 8).band(BitVec::of_nat(n)) = 0 {
+        apply BitVec::to_nat_inj;
+        rw(BitVec::band_comm, BitVec::to_nat_band_low_mask, BitVec::to_nat_of_nat_mod, h);
+        Refl()
+    }
+
+    theorem leading(
+        n, k, q: ℕ,
+        h: n < 2 ^ 8, p: 0 < 2 ^ k,
+        m: q * 2 ^ k = n,
+    ): BitVec::low_mask(k, n := 8).band(BitVec::of_nat(n)) = 0 {
+        apply clear;
+        rw(mod_of_lt(n, 2 ^ 8, h), m.symm);
+        mul_mod_self(q, 2 ^ k, p)
+    }
+
+    theorem part2(a: ℕ, h: a < 0x800): a / 2 ^ 6 < 2 ^ 6 {
+        have big: a < 2 ^ 12 := lt_of_lt_of_le(h, by omega);
+        rw(pow_add(2, 6, 6)) in big;
+        div_lt_of_lt_mul(a, 2 ^ 6, 2 ^ 6, big)
+    }
+
+    theorem masked2(x: u32, h: x < 0x800): (x >> 6).resize(8) + 0xc0 = 0xc0 | (x >> 6).resize(8) {
+        have fit := shift(x, 6, 6, part2(x.to_nat(), natural(x, 0x800, h)));
+        plus((x >> 6).resize(8), 0xc0, 6, fit, leading(0xc0, 6, 3, by omega, by omega, by omega))
+    }
+
+    theorem part3(a: ℕ, h: a < 0x10000): a / 2 ^ 12 < 2 ^ 5 {
+        have big: a < 2 ^ 17 := lt_of_lt_of_le(h, by omega);
+        rw(pow_add(2, 12, 5)) in big;
+        div_lt_of_lt_mul(a, 2 ^ 12, 2 ^ 5, big)
+    }
+
+    theorem masked3(x: u32, h: x < 0x10000): (x >> 12).resize(8) + 0xe0 = 0xe0 | (x >> 12).resize(8) {
+        have fit := shift(x, 12, 5, part3(x.to_nat(), natural(x, 0x10000, h)));
+        plus((x >> 12).resize(8), 0xe0, 5, fit, leading(0xe0, 5, 7, by omega, by omega, by omega))
+    }
+
+    theorem part4(a: ℕ, h: a < 0x110000): a / 2 ^ 18 < 2 ^ 4 {
+        have big: a < 2 ^ 22 := lt_of_lt_of_le(h, by omega);
+        rw(pow_add(2, 18, 4)) in big;
+        div_lt_of_lt_mul(a, 2 ^ 18, 2 ^ 4, big)
+    }
+
+    theorem masked4(x: u32, h: x.to_nat() < 0x110000): (x >> 18).resize(8) + 0xf0 = 0xf0 | (x >> 18).resize(8) {
+        have fit := shift(x, 18, 4, part4(x.to_nat(), h));
+        plus((x >> 18).resize(8), 0xf0, 4, fit, leading(0xf0, 4, 15, by omega, by omega, by omega))
+    }
+
+    theorem top_digit(v, m, d: ℕ, pos: 0 < m, even: 0 < d, eq: v + 1 = m * d): v % d = d - 1 {
+        have split: m = (m - 1) + 1 := by omega;
+        have total: v + 1 = (m - 1) * d + 1 * d := { rw(eq, add_mul_distr(m - 1, 1, d).symm, split.symm); Refl() };
+        rw(mul_left_one) in total;
+        div_mod_unique(v, d, m - 1, d - 1, by omega, by omega).right
+    }
+
+    theorem six_bits: BitVec::low_mask(6, n := 32) = 0x3f {
+        have full := BitVec::to_nat_all_ones(32);
+        let n := BitVec::all_ones(n := 32).to_nat();
+        have cut := top_digit(n, 2 ^ 26, 2 ^ 6, pow_two_pos(26), pow_two_pos(6), full.trans(pow_add(2, 26, 6)));
+        have value: (2: ℕ) ^ 6 - 1 = 0x3f := by omega;
+        have short: (0x3f: ℕ) < 2 ^ 6 := by omega;
+        have low: (0x3f: ℕ) < 2 ^ 32 := lt_of_lt_of_le(short, pow_le_pow_r(2, 6, 32, by omega, by omega));
+        have bits := BitVec::to_nat_band_low_mask(32, 6, BitVec::all_ones);
+        rw(BitVec::band_all_ones_l) in bits;
+        BitVec::to_nat_inj(bits.trans(cut.trans(value.trans(BitVec::to_nat_of_nat(32, 0x3f, low).symm))))
+    }
+
+    theorem six(x: u32): (x & 0x3f).to_nat() = x.to_nat() % 64 {
+        have bits := BitVec::to_nat_band_low_mask(32, 6, x);
+        rw(six_bits) in bits;
+        bits
+    }
+
+    theorem tail_digit(x: u32): (0x80 | (x & 0x3f).resize(8)).to_nat() = x.to_nat() % 64 + 128 {
+        have h := six(x);
+        have range: (x & 0x3f).to_nat() < 2 ^ 6 := { rw(h); mod_lt(x.to_nat(), 64, by omega) };
+        have small: (x & 0x3f).to_nat() < 2 ^ 8 := lt_of_lt_of_le(range, by omega);
+        have code := BitVec::to_nat_of_nat(8, (x & 0x3f).to_nat(), small);
+        have fit := within(BitVec::to_nat_of_nat_le(8, (x & 0x3f).to_nat()), range);
+        have eq := mark((x & 0x3f).resize(8), 0x80, 6, fit, leading(0x80, 6, 2, by omega, by omega, by omega));
+        eq.trans(cong_args(λ (a, b: ℕ) => a + b, code.trans(h), BitVec::to_nat_of_nat(8, 128, by omega)))
+    }
+}

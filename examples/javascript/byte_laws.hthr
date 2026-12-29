@@ -1,0 +1,53 @@
+// These checks relate the arithmetic first byte of the Encoding Standard
+// to the bit mask in Heather's library. The lower six bits are the same.
+import self::byte_masks;
+import std::text::utf8;
+
+namespace Encoding {
+    theorem fits_word(a: ℕ, h: a < 0x20000): a < 2 ^ 32 {
+        lt_of_lt_of_le(h, pow_le_pow_r(2, 17, 32, by omega, by omega))
+    }
+
+    theorem less(c: Char, n: ℕ, limit: n < 2 ^ 32): Utf8::word(c) < BitVec::of_nat(n) ↔ c.code < n {
+        have same: Utf8::word(c).to_nat() < BitVec::of_nat(n, n := 32).to_nat() ↔ c.code < n := {
+            rw(Utf8::word_code, BitVec::to_nat_of_nat(32, n, limit));
+            iff_refl
+        };
+        same
+    }
+
+    theorem ascii: (0x80: ℕ) < 2 ^ 32 { fits_word(0x80, by omega) }
+
+    theorem eleven: (0x800: ℕ) < 2 ^ 32 { fits_word(0x800, by omega) }
+
+    theorem bmp: (0x10000: ℕ) < 2 ^ 32 { fits_word(0x10000, by omega) }
+
+    theorem zero(x: u32): x.resize(8) = Utf8::first(x, 0, 0) {
+        BitVec::bor_zero_l(8, x.resize(8)).symm
+    }
+
+    theorem agrees(c: Char): encode_char(c) = Utf8::encode_char(c) {
+        let x := Utf8::word(c);
+        have low := less(c, 0x80, ascii);
+        have mid := less(c, 0x800, eleven);
+        have high := less(c, 0x10000, bmp);
+        have bound: x.to_nat() < 0x110000 := { rw(Utf8::word_code); c.bounds.left };
+        rw(encode_char, Utf8::encode_char, Utf8::write);
+        if a: x < 0x80 {
+            if h: c.code < 0x80 { cong_cons(zero(x), Refl()) } else { false_elim(h(low.mp(a))) }
+        } else if b: x < 0x800 {
+            if h: c.code < 0x80 { false_elim(a(low.mpr(h))) } else if k: c.code < 0x800 { cong_cons(masked2(x, b), Refl()) } else { false_elim(k(mid.mp(b))) }
+        } else if d: x < 0x10000 {
+            if h: c.code < 0x80 { false_elim(a(low.mpr(h))) } else if k: c.code < 0x800 { false_elim(b(mid.mpr(k))) } else if j: c.code < 0x10000 { cong_cons(masked3(x, d), Refl()) } else { false_elim(j(high.mp(d))) }
+        } else {
+            if h: c.code < 0x80 { false_elim(a(low.mpr(h))) } else if k: c.code < 0x800 { false_elim(b(mid.mpr(k))) } else if j: c.code < 0x10000 { false_elim(d(high.mpr(j))) } else { cong_cons(masked4(x, bound), Refl()) }
+        }
+    }
+
+    theorem same(cs: List<Char>): encode(cs) = Utf8::encode_chars(cs) {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => { rw(encode, agrees, ih); Refl() },
+        }
+    }
+}

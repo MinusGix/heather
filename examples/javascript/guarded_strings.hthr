@@ -1,0 +1,341 @@
+// One deliberately chosen pair of neighbours detects every difference
+// visible after adjoining any prefix and suffix and repairing the string.
+import self::chunks;
+
+namespace UTF16 {
+    theorem last_snoc(xs: List<CodeUnit>, x: CodeUnit): (xs ++ [x]).last() = Some(x) {
+        match xs {
+            [] => Refl(),
+            [y, ..t] with (ih) => match t {
+                [] => Refl(),
+                [z, ..r] => ih,
+            },
+        }
+    }
+
+    theorem trail_end(
+        xs: List<CodeUnit>, y: CodeUnit, ys: List<CodeUnit>,
+        low: trail(y),
+    ): repair(xs ++ [y, ..ys]) = repair(xs ++ [y]) ++ repair(ys) {
+        have no: ¬crosses(xs ++ [y], ys) := {
+            have bad: ¬lead(y) := λ a => disjoint(y, a, low);
+            rw(crosses, ends, last_snoc);
+            by ground
+        };
+        have split := chunks(xs ++ [y], ys).mpr(no);
+        rw(append_assoc) in split;
+        split
+    }
+
+    theorem lead_start(
+        xs: List<CodeUnit>, x: CodeUnit, ys: List<CodeUnit>,
+        high: lead(x),
+    ): repair(xs ++ [x, ..ys]) = repair(xs) ++ repair([x, ..ys]) {
+        have bad: ¬trail(x) := disjoint(x, high);
+        chunks(xs, [x, ..ys]).mpr(by ground(crosses, continues))
+    }
+
+    fn first_unit(xs: List<CodeUnit>) → List<CodeUnit> {
+        match xs {
+            [] => [],
+            [x, ..t] => [x],
+        }
+    }
+
+    fn replace_left(p, z: List<CodeUnit>) → List<CodeUnit> {
+        if ends(first_unit(z)) {
+            repair(p ++ first_unit(z.tail())) ++ z.tail().tail()
+        } else {
+            repair(p) ++ z.tail()
+        }
+    }
+
+    theorem no_lead(x: CodeUnit): ¬lead(scrub(x)) {
+        λ h => safe(x, either_left(lead(scrub(x)), trail(scrub(x)), h))
+    }
+
+    theorem prepend_arbitrary(h: CodeUnit, high: lead(h), p, xs: List<CodeUnit>):
+        repair(p ++ xs) = replace_left(p, repair([h, ..xs]))
+    {
+        if low: continues(xs.head()) {
+            match xs {
+                [] => false_elim(by ground(continues)),
+                [y, ..t] => {
+                    have good: trail(y) := low;
+                    rw(repair_two(h, y, t, high, good), replace_left);
+                    if valid: ends(first_unit([h, y, ..repair(t)])) {
+                        trail_end(p, y, t, good)
+                    } else {
+                        have yes: ends(first_unit([h, y, ..repair(t)])) := high;
+                        false_elim(by ground)
+                    }
+                },
+            }
+        } else {
+            have no: ¬joins(h, xs.head()) := by ground(joins);
+            rw(repair_one(h, xs, no), replace_left);
+            if bad: ends(first_unit([scrub(h), ..repair(xs)])) {
+                false_elim(no_lead(h, bad))
+            } else {
+                chunks(p, xs).mpr(by ground(crosses))
+            }
+        }
+    }
+
+    fn replace_right(z, q: List<CodeUnit>) → List<CodeUnit> {
+        let t := z.rev();
+        if continues(t.head()) {
+            t.tail().tail().rev() ++ repair(first_unit(t.tail()) ++ q)
+        } else {
+            t.tail().rev() ++ repair(q)
+        }
+    }
+
+    theorem no_trail(x: CodeUnit): ¬trail(scrub(x)) {
+        λ h => {
+            have yes: surrogate(scrub(x)) := by ground(surrogate);
+            safe(x, yes)
+        }
+    }
+
+    theorem closed_right(z, q: List<CodeUnit>, l: CodeUnit): replace_right(z ++ [scrub(l)], q) = z ++ repair(q) {
+        rw(replace_right, rev_append);
+        if bad: continues(([scrub(l)].rev() ++ z.rev()).head()) {
+            false_elim(no_trail(l, bad))
+        } else {
+            cong_append_l(z.rev().rev(), z, repair(q), rev_involutive(z))
+        }
+    }
+
+    theorem joined_right(z, q: List<CodeUnit>, x, l: CodeUnit, low: trail(l)):
+        replace_right(z ++ [x, l], q) = z ++ repair([x, ..q])
+    {
+        rw(replace_right, rev_append);
+        if good: continues(([x, l].rev() ++ z.rev()).head()) {
+            cong_append_l(z.rev().rev(), z, repair([x, ..q]), rev_involutive(z))
+        } else {
+            have yes: continues(([x, l].rev() ++ z.rev()).head()) := low;
+            false_elim(by ground)
+        }
+    }
+
+    theorem last_high(
+        l: CodeUnit,
+        low: trail(l),
+        q, t: List<CodeUnit>, x: CodeUnit,
+        high: lead(x),
+    ): repair((t ++ [x]) ++ q) = replace_right(repair((t ++ [x]) ++ [l]), q) {
+        have left := lead_start(t, x, q, high);
+        have right := lead_start(t, x, [l], high);
+        rw(repair_two(x, l, [], high, low)) in right;
+        rw(append_assoc, append_assoc);
+        left.trans(cong_fn(λ z => replace_right(z, q), right).trans(joined_right(repair(t), q, x, l, low)).symm)
+    }
+
+    theorem last_other(l: CodeUnit, xs, q: List<CodeUnit>, no: ¬ends(xs)):
+        repair(xs ++ q) = replace_right(repair(xs ++ [l]), q)
+    {
+        have left := chunks(xs, q).mpr(by ground(crosses));
+        have right := chunks(xs, [l]).mpr(by ground(crosses));
+        rw(repair_one(l, [], by ground(joins, continues))) in right;
+        rw(right, closed_right);
+        left
+    }
+
+    theorem at_end(l: CodeUnit, low: trail(l), q, back: List<CodeUnit>):
+        repair(back.rev() ++ q) = replace_right(repair(back.rev() ++ [l]), q)
+    {
+        match back {
+            [] => last_other(l, [], q, by ground(ends)),
+            [x, ..t] => if high: lead(x) {
+                last_high(l, low, q, t.rev(), x, high)
+            } else {
+                have no: ¬ends(t.rev() ++ [x]) := { rw(ends, last_snoc); by ground };
+                last_other(l, t.rev() ++ [x], q, no)
+            },
+        }
+    }
+
+    theorem append_arbitrary(l: CodeUnit, low: trail(l), q, xs: List<CodeUnit>):
+        repair(xs ++ q) = replace_right(repair(xs ++ [l]), q)
+    {
+        have e := at_end(l, low, q, xs.rev());
+        rw(rev_involutive) in e;
+        e
+    }
+
+    fn guard(h, l: CodeUnit, xs: List<CodeUnit>) → List<CodeUnit> { [h, ..xs] ++ [l] }
+
+    theorem extend(h, l: CodeUnit, high: lead(h), low: trail(l), p, xs, q: List<CodeUnit>):
+        repair(p ++ xs ++ q) = replace_left(p, replace_right(repair(guard(h, l, xs)), q))
+    {
+        prepend_arbitrary(h, high, p, xs ++ q).trans(
+            cong_fn(replace_left(p), append_arbitrary(l, low, q, [h, ..xs]))
+        )
+    }
+
+    theorem complete(h, l: CodeUnit, high: lead(h), low: trail(l), xs, ys: List<CodeUnit>):
+        repair(guard(h, l, xs)) = repair(guard(h, l, ys))
+            ↔ ∀ p, q: List<CodeUnit>, repair(p ++ xs ++ q) = repair(p ++ ys ++ q)
+    {
+        ⟨
+            λ same p q => { rw(extend(h, l, high, low, p, xs, q), extend(h, l, high, low, p, ys, q), same); Refl() },
+            λ all => all([h], [l]),
+        ⟩
+    }
+
+    fn Sufficient(p, q: List<CodeUnit>) → Sort {
+        ∀ xs, ys: List<CodeUnit>, repair(p ++ xs ++ q) = repair(p ++ ys ++ q)
+            → ∀ a, b: List<CodeUnit>, repair(a ++ xs ++ b) = repair(a ++ ys ++ b)
+    }
+
+    theorem undo_prefix(p, xs, ys: List<CodeUnit>): p ++ xs = p ++ ys → xs = ys {
+        match p {
+            [] => λ e => e,
+            [x, ..t] with (ih) => λ e => ih(cons_inj(e).snd),
+        }
+    }
+
+    theorem undo_suffix(xs, ys, q: List<CodeUnit>, eq: xs ++ q = ys ++ q): xs = ys {
+        have back := cong_fn(List::rev, eq);
+        rw(rev_append, rev_append) in back;
+        have same := cong_fn(List::rev, undo_prefix(q.rev(), xs.rev(), ys.rev(), back));
+        rw(rev_involutive, rev_involutive) in same;
+        same
+    }
+
+    theorem isolate(p, q: List<CodeUnit>, h, l: CodeUnit, high: lead(h), low: trail(l), xs: List<CodeUnit>):
+        repair((p ++ [h]) ++ xs ++ [l, ..q]) = repair(p) ++ repair(guard(h, l, xs)) ++ repair(q)
+    {
+        rw(append_assoc);
+        lead_start(p, h, xs ++ [l, ..q], high).trans(
+            cong_append_r(repair(p), _, _, trail_end([h, ..xs], l, q, low))
+        )
+    }
+
+    theorem both(p, q: List<CodeUnit>, h, l: CodeUnit, high: lead(h), low: trail(l)): Sufficient(p ++ [h], [l, ..q]) {
+        λ xs ys eq => {
+            rw(isolate(p, q, h, l, high, low, xs), isolate(p, q, h, l, high, low, ys)) in eq;
+            have core := undo_prefix(repair(p), _, _, eq);
+            complete(h, l, high, low, xs, ys).mp(undo_suffix(_, _, repair(q), core))
+        }
+    }
+
+    theorem both_general(back, q: List<CodeUnit>): ends(back.rev()) → continues(q.head()) → Sufficient(back.rev(), q) {
+        match back {
+            [] => λ no => false_elim(by ground(ends)),
+            [h, ..t] => match q {
+                [] => λ _ no => false_elim(by ground(continues)),
+                [l, ..r] => λ a b => {
+                    have high: ends(t.rev() ++ [h]) := a;
+                    rw(ends, last_snoc) in high;
+                    both(t.rev(), r, h, l, high, b)
+                },
+            },
+        }
+    }
+
+    theorem outside(
+        p, q: List<CodeUnit>, x: CodeUnit,
+        left: ¬(ends(p) ∧ trail(x)),
+        right: ¬(lead(x) ∧ continues(q.head())),
+    ): repair(p ++ [x] ++ q) = repair(p) ++ [scrub(x), ..repair(q)] {
+        have no: ¬crosses(p, [x, ..q]) := by ground(crosses, continues);
+        have single := repair_one(x, q, by ground(joins));
+        chunks(p, [x, ..q]).mpr(no).trans(cong_append_r(repair(p), _, _, single))
+    }
+
+    theorem twice_scrub(x: CodeUnit): scrub(scrub(x)) = scrub(x) {
+        if h: surrogate(scrub(x)) { false_elim(safe(x, h)) } else { Refl() }
+    }
+
+    theorem undetected(
+        p, q: List<CodeUnit>, x: CodeUnit,
+        left: ¬(ends(p) ∧ trail(x)),
+        right: ¬(lead(x) ∧ continues(q.head())),
+    ): repair(p ++ [x] ++ q) = repair(p ++ [scrub(x)] ++ q) {
+        have a := no_lead(x);
+        have b := no_trail(x);
+        rw(outside(p, q, x, left, right), outside(p, q, scrub(x), by ground, by ground), twice_scrub);
+        Refl()
+    }
+
+    theorem middle(h, l: CodeUnit, high: lead(h), low: trail(l), x: CodeUnit): repair([h, x, l]).get(1) = Some(x) {
+        if b: trail(x) {
+            rw(repair_two(h, x, [l], high, b));
+            Refl()
+        } else {
+            rw(repair_one(h, [x, l], by ground(joins, continues)));
+            if a: lead(x) {
+                rw(repair_two(x, l, [], a, low));
+                Refl()
+            } else {
+                have clean: scrub(x) = x := {
+                    have no: ¬surrogate(x) := by ground(surrogate);
+                    rw(scrub, Bool::eq_false_of_not_true(no));
+                    Refl()
+                };
+                rw(repair_one(x, [l], by ground(joins)), clean);
+                Refl()
+            }
+        }
+    }
+
+    theorem detect(
+        h, l: CodeUnit,
+        high: lead(h), low: trail(l),
+        p, q: List<CodeUnit>,
+        all: Sufficient(p, q),
+        x, y: CodeUnit,
+        same: repair(p ++ [x] ++ q) = repair(p ++ [y] ++ q),
+    ): x = y {
+        have eq := all([x], [y], same, [h], [l]);
+        rw(List::append) in eq;
+        have first := middle(h, l, high, low, x);
+        rw(eq, middle(h, l, high, low, y)) in first;
+        Option::some_inj(first.symm)
+    }
+
+    theorem needs_left(
+        h, l: CodeUnit,
+        high: lead(h), low: trail(l),
+        p, q: List<CodeUnit>,
+        all: Sufficient(p, q),
+    ): ends(p) {
+        if a: ends(p) {
+            a
+        } else {
+            have wrong: ¬lead(l) := λ b => disjoint(l, b, low);
+            have eq := detect(h, l, high, low, p, q, all, l, scrub(l), undetected(p, q, l, by ground, by ground));
+            have no := no_trail(l);
+            rw(-eq) in no;
+            false_elim(no(low))
+        }
+    }
+
+    theorem needs_right(
+        h, l: CodeUnit,
+        high: lead(h), low: trail(l),
+        p, q: List<CodeUnit>,
+        all: Sufficient(p, q),
+    ): continues(q.head()) {
+        if b: continues(q.head()) {
+            b
+        } else {
+            have wrong: ¬trail(h) := disjoint(h, high);
+            have eq := detect(h, l, high, low, p, q, all, h, scrub(h), undetected(p, q, h, by ground, by ground));
+            false_elim(different(h, high, eq))
+        }
+    }
+
+    theorem sufficient_iff(p, q: List<CodeUnit>): Sufficient(p, q) ↔ ends(p) ∧ continues(q.head()) {
+        let h := CodeUnit::literal(0xd800, by omega);
+        let l := CodeUnit::literal(0xdc00, by omega);
+        have high: lead(h) := lead_iff(h).mpr(⟨by omega, by omega⟩);
+        have low: trail(l) := trail_iff(l).mpr(⟨by omega, by omega⟩);
+        have suffices := both_general(p.rev(), q);
+        rw(rev_involutive) in suffices;
+        ⟨λ all => ⟨needs_left(h, l, high, low, p, q, all), needs_right(h, l, high, low, p, q, all)⟩,
+            λ good => suffices(good.left, good.right)⟩
+    }
+}

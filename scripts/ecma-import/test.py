@@ -43,6 +43,10 @@ import web_probes
 import web_source
 import web_strings
 import usv_reader
+import encoding_probes
+import encoding_reader
+import text_encoder
+import web_steps
 import url_methods
 import url_reader
 from assignment_probes import ASSIGNMENTS, Case, cases, observation
@@ -1092,6 +1096,70 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class TextEncoder(unittest.TestCase):
+    def test_reproduce_encoder_and_switch(self):
+        text = text_encoder.snapshot()
+        verify(text_encoder.generate(text))
+        handler, into = text_encoder.rules(text)
+        self.assertEqual([row["start"] for row in handler["rows"]], [128, 2048, 65536])
+        self.assertEqual([row["offset"] for row in handler["rows"]], [192, 224, 240])
+        self.assertEqual([into[key] for key in ("boundary", "short", "long")], [65535, 1, 2])
+        with self.assertRaisesRegex(ValueError, "unmodified"):
+            encoding_reader.extract({"encoding": b""})
+
+    def test_order_and_nesting_matter(self):
+        shape = {"1": "If A:", "1.1": "Do x.", "1.2": "Otherwise, stop.", "2": "Return."}
+        body = "<ol><li>If <var>A</var>:<ol><li>Do x.<li>Otherwise, stop.</ol><li>Return.</ol>"
+        self.assertEqual(web_steps.read(web_steps.steps(body), shape), {})
+        for bad in (body.replace("<li>Otherwise, stop.</ol>", "</ol><li>Otherwise, stop."),
+                    body.replace("Do x.", "Do y."), body.replace("</ol>", "", 1),
+                    body.replace("<li>Return.", "<li>Do x.<li>Return."),
+                    body.replace("Do x.", "<ol></ol>"), body.replace("Do x.", "Do x.</li></li>")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                web_steps.read(web_steps.steps(bad), shape)
+
+    def test_every_capacity_and_partial_writes(self):
+        cases = list(encoding_probes.cases())
+        self.assertEqual(len(cases), 898)
+        self.assertEqual(len(set(cases)), len(cases))
+        units = (0x41, 0xd83d, 0xde80, 0xd800)
+        full = [0x41, 0xf0, 0x9f, 0x9a, 0x80, 0xef, 0xbf, 0xbd]
+        for space, read, written in [(0, 0, 0), (4, 1, 1), (5, 3, 5), (7, 3, 5), (8, 4, 8), (9, 4, 8)]:
+            dest = full[:written] + [0xa5] * (space - written)
+            self.assertEqual(encoding_probes.predict(encoding_probes.Case(units, space)),
+                             encoding_probes.observation([full, read, written, dest]))
+
+    def test_byte_observations_require_unsigned_integers(self):
+        for row in [None, [[], 0, 0], [[256], 1, 1, [0]], [[], True, 0, []], [[], 0, -1, []],
+                    [[], 0, 0, [1.0]], [[], 0, 0, [-1]], [[], 0, 2**32, []]]:
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                encoding_probes.observation(row)
+
+    def test_encoder_rejects_gaps_overlaps_and_changed_control_flow(self):
+        for key, field, wrong in (("handler", "mask", 31), ("handler", "width", 5),
+                                  ("encode", "mode", "replacement"), ("encodeInto", "test", "greater than"),
+                                  ("encodeInto", "partial", "skip"), ("process", "bytes", "discard"),
+                                  ("interface", "source", "DOMString")):
+            data = json.loads(text_encoder.snapshot())
+            data["encoding"]["facts"][key][field] = wrong
+            with self.subTest(key=key, field=field), self.assertRaises(ValueError):
+                text_encoder.generate(json.dumps(data))
+        for field, bad in (("start", 2047), ("start", 2049), ("count", 1), ("offset", 256)):
+            data = json.loads(text_encoder.snapshot())
+            data["encoding"]["facts"]["handler"]["rows"][1][field] = bad
+            with self.subTest(field=field, bad=bad), self.assertRaises(ValueError):
+                text_encoder.generate(json.dumps(data))
+
+    def test_extracted_constants_drive_generation(self):
+        data = json.loads(text_encoder.snapshot())
+        facts = data["encoding"]["facts"]
+        facts["handler"]["rows"][2]["offset"] = 241
+        facts["encodeInto"]["long"] = 3
+        changed = text_encoder.generate(json.dumps(data))
+        self.assertIn("bytes(word(c), 3, 0xf1)", changed[text_encoder.ENCODER])
+        self.assertIn("{ 3 } else { 1 }", changed[text_encoder.BUFFER])
 
 
 class URLMethods(unittest.TestCase):
@@ -2474,22 +2542,37 @@ class Check(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
 
+    def reject_mutation(self, file, old, wrong, law):
+        path = self.directory / file.name
+        source = file.read_text()
+        self.assertEqual(source.count(old), 1)
+        path.write_text(source.replace(old, wrong))
+        valid = self.check(path.name)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        failed = self.check(law)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn(law + ":", failed.stdout)
+        path.write_text(source)
+
+    def test_encoder_errors_are_well_typed_but_break_the_proofs(self):
+        for file, old, wrong, law in [
+                (text_encoder.BUFFER, "width <= space", "width < space", "encode_into_laws.hthr"),
+                (text_encoder.BUFFER, "destination.drop(written)", "destination", "encode_into_laws.hthr"),
+                (text_encoder.BUFFER, "{ 2 } else { 1 }", "{ 3 } else { 1 }", "encode_resume.hthr"),
+                (text_encoder.ENCODER, "bytes(word(c), 3, 0xf0)", "bytes(word(c), 3, 0xf1)", "byte_laws.hthr")]:
+            with self.subTest(file=file, law=law):
+                self.reject_mutation(file, old, wrong, law)
+        for file in ("encode_resume.hthr", "byte_laws.hthr"):
+            restored = self.check(file)
+            self.assertEqual(restored.returncode, 0, restored.stdout)
+
     def test_query_errors_are_well_typed_but_break_the_proofs(self):
         for file, old, wrong, law in [
                 (url_methods.OUTPUT, "delete(t, name, None)", "t", "url_laws.hthr"),
                 (url_methods.OUTPUT, "rows.sort_by(key)", "rows.rev().sort_by(key)", "url_sort_laws.hthr"),
                 (url_methods.CALLS, "            Some(Undefined) => Eval::pure(None),\n", "", "url_arguments.hthr")]:
             with self.subTest(file=file, law=law):
-                path = self.directory / file.name
-                source = file.read_text()
-                self.assertEqual(source.count(old), 1)
-                path.write_text(source.replace(old, wrong))
-                valid = self.check(path.name)
-                self.assertEqual(valid.returncode, 0, valid.stdout)
-                failed = self.check(law)
-                self.assertNotEqual(failed.returncode, 0, failed.stdout)
-                self.assertIn(law + ":", failed.stdout)
-                path.write_text(source)
+                self.reject_mutation(file, old, wrong, law)
         restored = self.check("url_arguments.hthr")
         self.assertEqual(restored.returncode, 0, restored.stdout)
 

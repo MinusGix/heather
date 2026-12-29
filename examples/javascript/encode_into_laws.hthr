@@ -1,0 +1,232 @@
+// The result exactly fits a maximal prefix of whole scalar values.
+import self::encode_into;
+
+namespace Encoding {
+    theorem tail_length(x: u32, k: ℕ): tail(x, k).len() = k {
+        match k {
+            0 => Refl(),
+            Succ(i) with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
+        }
+    }
+
+    fn size(n: ℕ) → ℕ {
+        if n < 0x80 { 1 } else if n < 0x800 { 2 } else if n < 0x10000 { 3 } else { 4 }
+    }
+
+    theorem byte_length(x: u32, n: ℕ, offset: u8): bytes(x, n, offset).len() = Succ(n) {
+        rw(bytes, len_cons, tail_length);
+        Refl()
+    }
+
+    theorem size_eq(c: Char): encode_char(c).len() = size(c.code) {
+        rw(encode_char, size);
+        if c.code < 0x80 {
+            Refl()
+        } else if c.code < 0x800 {
+            byte_length(word(c), 1, 0xc0)
+        } else if c.code < 0x10000 {
+            byte_length(word(c), 2, 0xe0)
+        } else {
+            byte_length(word(c), 3, 0xf0)
+        }
+    }
+
+    theorem width(c: Char):
+        0 < encode_char(c).len()
+            ∧ encode_char(c).len() <= 4
+            ∧ units(c) <= encode_char(c).len()
+            ∧ encode_char(c).len() <= 3 * units(c)
+    {
+        rw(size_eq, size, units);
+        if c.code < 0x80 {
+            if c.code > 0xffff { false_elim(by omega) } else { by omega }
+        } else if c.code < 0x800 {
+            if c.code > 0xffff { false_elim(by omega) } else { by omega }
+        } else if c.code < 0x10000 {
+            if c.code > 0xffff { false_elim(by omega) } else { by omega }
+        } else {
+            if c.code > 0xffff { by omega } else { false_elim(by omega) }
+        }
+    }
+
+    fn count(cs: List<Char>) → ℕ {
+        match cs {
+            [] => 0,
+            [c, ..t] with (n) => units(c) + n,
+        }
+    }
+
+    fn Blocked(back: List<Char>, remaining: ℕ) → Sort {
+        match back {
+            [] => Unit,
+            [c, ..t] => remaining < encode_char(c).len(),
+        }
+    }
+
+    fn Optimal(cs: List<Char>, space: ℕ, chunk: Chunk) → Sort {
+        ∃ a, b: List<Char>, cs = a ++ b
+            ∧ chunk.read = count(a)
+            ∧ chunk.bytes = encode(a)
+            ∧ chunk.bytes.len() <= space
+            ∧ Blocked(b, space - chunk.bytes.len())
+    }
+
+    theorem empty(space: ℕ): Optimal([], space, Chunk::mk(0, [])) {
+        ⟨[], [], Refl(), Refl(), Refl(), by omega, ()⟩
+    }
+
+    theorem stop(
+        c: Char, t: List<Char>, space: ℕ,
+        full: ¬(encode_char(c).len() <= space),
+    ): Optimal([c, ..t], space, Chunk::mk(0, [])) {
+        have no: space - 0 < encode_char(c).len() := by omega;
+        ⟨[], [c, ..t], Refl(), Refl(), Refl(), by omega, no⟩
+    }
+
+    theorem joined(
+        xs, ys: List<u8>, n: ℕ,
+        inside: xs.len() <= n,
+        rest: ys.len() <= n - xs.len(),
+    ): (xs ++ ys).len() <= n ∧ n - (xs ++ ys).len() = n - xs.len() - ys.len() {
+        rw(len_append);
+        by omega
+    }
+
+    theorem add(
+        c: Char, t: List<Char>, space: ℕ, z: Chunk,
+        fits: encode_char(c).len() <= space,
+        h: Optimal(t, space - encode_char(c).len(), z),
+    ): Optimal([c, ..t], space, emit(c, z)) {
+        let ⟨a, b, split, read, bytes, bound, stop⟩ := h;
+        let ⟨inside, spare⟩ := joined(encode_char(c), z.bytes, space, fits, bound);
+        have blocked: Blocked(b, space - (encode_char(c) ++ z.bytes).len()) := { rw(spare); stop };
+        ⟨[c, ..a], b, cong_fn(λ u => [c, ..u], split), cong_fn(λ q => units(c) + q, read),
+            cong_fn(λ u => encode_char(c) ++ u, bytes), inside, blocked⟩
+    }
+
+    theorem exact(cs: List<Char>, space: ℕ): Optimal(cs, space, fill(cs)(space)) {
+        match cs generalizing (space) {
+            [] => empty(space),
+            [c, ..t] with (ih) => {
+                rw(fill);
+                if fits: encode_char(c).len() <= space {
+                    add(c, t, space, fill(t)(space - encode_char(c).len()), fits, ih(space - encode_char(c).len()))
+                } else {
+                    stop(c, t, space, fits)
+                }
+            },
+        }
+    }
+
+    theorem append(a, b: List<Char>): encode(a ++ b) = encode(a) ++ encode(b) {
+        match a {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                have step: encode([c, ..t ++ b]) = encode_char(c) ++ encode(t ++ b) := Refl();
+                rw(ih, -append_assoc) in step;
+                step
+            },
+        }
+    }
+
+    theorem count_append(a, b: List<Char>): count(a ++ b) = count(a) + count(b) {
+        match a {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                have step: count([c, ..t ++ b]) = units(c) + count(t ++ b) := Refl();
+                rw(ih, -add_assoc) in step;
+                step
+            },
+        }
+    }
+
+    theorem bounds(cs: List<Char>): count(cs) <= encode(cs).len() ∧ encode(cs).len() <= 3 * count(cs) {
+        match cs {
+            [] => by omega,
+            [c, ..t] with (ih) => {
+                let ⟨small, big⟩ := ih;
+                let ⟨low, high⟩ := width(c).right.right;
+                rw(count, encode, len_append);
+                by omega
+            },
+        }
+    }
+
+    theorem fits(cs: List<Char>, n: ℕ, enough: encode(cs).len() <= n): fill(cs)(n) = Chunk::mk(count(cs), encode(cs)) {
+        match cs generalizing (n, enough) {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                rw(encode, len_append) in enough;
+                rw(fill);
+                if ok: encode_char(c).len() <= n {
+                    rw(ih(n - encode_char(c).len(), by omega));
+                    Refl()
+                } else {
+                    false_elim(by omega)
+                }
+            },
+        }
+    }
+
+    theorem remove<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
+        match xs {
+            [] => drop_zero(ys),
+            [x, ..t] with (ih) => ih,
+        }
+    }
+
+    theorem view(cs: List<Char>, dst: List<u8>):
+        let z := into(cs, dst);
+        z.destination.len() = dst.len()
+            ∧ z.destination.take(z.written) = fill(cs)(dst.len()).bytes
+            ∧ z.destination.drop(z.written) = dst.drop(z.written)
+    {
+        let chunk := fill(cs)(dst.len());
+        let ⟨a, b, split, read, bytes, bound, stop⟩ := exact(cs, dst.len());
+        have n: (chunk.bytes ++ dst.drop(chunk.bytes.len())).len() = dst.len() := {
+            rw(len_append, len_drop);
+            by omega
+        };
+        ⟨n, take_append_len(chunk.bytes, dst.drop(chunk.bytes.len())), remove(chunk.bytes, dst.drop(chunk.bytes.len()))⟩
+    }
+
+    theorem spare(cs: List<Char>, n: ℕ, stop: Blocked(cs, n)): cs = [] ∨ n < 4 {
+        match cs {
+            [] => Inl(Refl()),
+            [c, ..t] => {
+                have blocked: n < encode_char(c).len() := stop;
+                Inr(lt_of_lt_of_le(blocked, width(c).right.left))
+            },
+        }
+    }
+
+    fn join(first, second: Chunk) → Chunk {
+        Chunk::mk(first.read + second.read, first.bytes ++ second.bytes)
+    }
+
+    theorem join_emit(c: Char, x, y: Chunk): join(emit(c, x), y) = emit(c, join(x, y)) {
+        cong_args(Chunk::mk, add_assoc(units(c), x.read, y.read), append_assoc(encode_char(c), x.bytes, y.bytes))
+    }
+
+    theorem preload(a, b: List<Char>, n: ℕ, room: encode(a).len() <= n):
+        fill(a ++ b)(n) = join(Chunk::mk(count(a), encode(a)), fill(b)(n - encode(a).len()))
+    {
+        match a generalizing (n, room) {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                rw(encode, len_append) in room;
+                have fits: encode_char(c).len() <= n := by omega;
+                have rest: encode(t).len() <= n - encode_char(c).len() := by omega;
+                have spare: n - encode_char(c).len() - encode(t).len() =
+                    n - (encode_char(c) ++ encode(t)).len() := { rw(len_append); by omega };
+                have step: fill([c, ..t ++ b])(n) =
+                    emit(c, fill(t ++ b)(n - encode_char(c).len())) := {
+                        rw(fill);
+                        if yes: encode_char(c).len() <= n { Refl() } else { false_elim(yes(fits)) }
+                    };
+                rw(ih(n - encode_char(c).len(), rest), spare, -join_emit) in step;
+                step
+            },
+        }
+    }
+}

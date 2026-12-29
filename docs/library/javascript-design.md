@@ -31,9 +31,12 @@ that can insert a key in the middle of the operation that requested it.
 can keep calling `forEach` forever.
 The [Unicode example](javascript-strings.md) explains why exactly 2,049
 JavaScript strings become a single U+FFFD at a Web IDL boundary.
+The [TextEncoder example](javascript-encoding.md) proves which single
+experiment detects everything that prefixing and suffixing strings can
+reveal, and when a short buffer lets us resume safely.
 The [URLSearchParams example](javascript-url.md) follows those values
 through Web IDL argument conversion, list updates and stable sorting.
-The URL methods are counted separately from the ECMAScript algorithms.
+Web standards are counted separately from the ECMAScript algorithms.
 For nine read-only operators the importer also generates an expression
 tree, an interpreter and a proof that we can rewrite inside each operator. A small
 simplifier returns a proof with each replacement. The leaves stand for

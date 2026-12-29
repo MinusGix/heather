@@ -1,0 +1,92 @@
+{
+  "encoding": {
+    "source": "https://github.com/whatwg/encoding/blob/12e5ae955f719d0cbb597547af9e1c68b28db923/encoding.bs",
+    "sha256": "124274a16bb908a441d8191e6bb657206bde0b60369eb12a049be46395903ef7",
+    "facts": {
+      "interface": {
+        "lines": [
+          1614,
+          1627
+        ],
+        "source": "USVString",
+        "defaultInput": "",
+        "destination": "Uint8Array",
+        "counts": "unsigned long long"
+      },
+      "handler": {
+        "lines": [
+          2323,
+          2365
+        ],
+        "ascii": "identity",
+        "rows": [
+          {
+            "start": 128,
+            "end": 2047,
+            "count": 1,
+            "offset": 192
+          },
+          {
+            "start": 2048,
+            "end": 65535,
+            "count": 2,
+            "offset": 224
+          },
+          {
+            "start": 65536,
+            "end": 1114111,
+            "count": 3,
+            "offset": 240
+          }
+        ],
+        "width": 6,
+        "prefix": 128,
+        "mask": 63
+      },
+      "process": {
+        "lines": [
+          348,
+          405
+        ],
+        "input": "scalar or end",
+        "bytes": "push and continue",
+        "end": "finish"
+      },
+      "encode": {
+        "lines": [
+          1660,
+          1689
+        ],
+        "output": "Uint8Array",
+        "codec": "UTF-8",
+        "mode": "fatal"
+      },
+      "encodeInto": {
+        "lines": [
+          1693,
+          1756
+        ],
+        "test": "greater than or equal to",
+        "boundary": 65535,
+        "long": 2,
+        "short": 1,
+        "partial": "break",
+        "write": "all at written"
+      }
+    }
+  },
+  "infra": {
+    "source": "https://github.com/whatwg/infra/blob/c2d734035beca82816ad108e94051b6b2047c539/infra.bs",
+    "sha256": "0499ed047fd209471b6f0f703bb693f4295ca7871a31591352297b4f87eda351",
+    "facts": {
+      "lines": [
+        1109,
+        1110
+      ],
+      "ascii": [
+        0,
+        127
+      ]
+    }
+  }
+}

@@ -1,0 +1,87 @@
+// What can be reconstructed about the original code units by placing
+// them between arbitrary strings before calling TextEncoder.encode?
+import self::encoder_context;
+
+namespace UTF16 {
+    theorem hidden(h: CodeUnit, high: lead(h), t, p, q: List<CodeUnit>):
+        repair(p ++ [h, h, ..t] ++ q) = repair(p ++ [scrub(h), h, ..t] ++ q)
+    {
+        have no: ¬trail(h) := disjoint(h, high);
+        have right: ¬(lead(h) ∧ continues([h, ..t ++ q].head())) := by ground(continues);
+        undetected(p, [h, ..t ++ q], h, by ground, right)
+    }
+}
+
+namespace Encoding {
+    theorem single_unit(
+        h, l: CodeUnit,
+        high: UTF16::lead(h), low: UTF16::trail(l),
+        x, y: CodeUnit,
+        eq: text([h, x, l]) = text([h, y, l]),
+    ): x = y {
+        have repaired := equal([h, x, l], [h, y, l]).mp(eq);
+        have middle := UTF16::middle(h, l, high, low, x);
+        rw(repaired, UTF16::middle(h, l, high, low, y)) in middle;
+        Option::some_inj(middle.symm)
+    }
+
+    fn Distinguishes(n: ℕ) → Sort {
+        ∀ xs, ys: List<CodeUnit>, xs.len() = n
+            → ys.len() = n
+            → (∀ p, q: List<CodeUnit>, text(p ++ xs ++ q) = text(p ++ ys ++ q))
+            → xs = ys
+    }
+
+    theorem empty_units(xs: List<CodeUnit>, len: xs.len() = 0): xs = [] {
+        match xs {
+            [] => Refl(),
+            [x, ..t] => false_elim(by ground),
+        }
+    }
+
+    theorem one_only(xs: List<CodeUnit>, len: xs.len() = 1): ∃ x: CodeUnit, xs = [x] {
+        match xs {
+            [] => by ground,
+            [x, ..t] => {
+                have empty: t.len() = 0 := { rw(len_cons) in len; by omega };
+                ⟨x, cong_cons(Refl(), empty_units(t, empty))⟩
+            },
+        }
+    }
+
+    theorem singleton_test(h, l: CodeUnit, high: UTF16::lead(h), low: UTF16::trail(l)): Distinguishes(1) {
+        λ xs ys a b all => {
+            let ⟨x, first⟩ := one_only(xs, a);
+            let ⟨y, second⟩ := one_only(ys, b);
+            have eq := all([h], [l]);
+            rw(first, second, List::append) in eq;
+            have found := single_unit(h, l, high, low, x, y, eq);
+            first.trans(cong_cons(found, Refl())).trans(second.symm)
+        }
+    }
+
+    theorem longer(h: CodeUnit, high: UTF16::lead(h), k: ℕ): ¬Distinguishes(Succ(Succ(k))) {
+        λ all => {
+            let t := List::replicate(k, h);
+            have len: t.len() = k := len_replicate(k, h);
+            have size: ∀ x: CodeUnit, [x, h, ..t].len() = Succ(Succ(k)) := λ x => { rw(len_cons, len_cons); by omega };
+            have same := all([h, h, ..t], [UTF16::scrub(h), h, ..t], size(h), size(UTF16::scrub(h)),
+                λ p q => context(p, q, _, _).mpr(UTF16::hidden(h, high, t, p, q)));
+            UTF16::different(h, high, cons_inj(same).fst)
+        }
+    }
+
+    theorem distinguishes_iff(n: ℕ): Distinguishes(n) ↔ n <= 1 {
+        let h := CodeUnit::literal(0xd800, by omega);
+        let l := CodeUnit::literal(0xdc00, by omega);
+        have high: UTF16::lead(h) := UTF16::lead_iff(h).mpr(⟨by omega, by omega⟩);
+        have low: UTF16::trail(l) := UTF16::trail_iff(l).mpr(⟨by omega, by omega⟩);
+        match n {
+            0 => ⟨λ _ => by omega, λ _ xs ys a b _ => empty_units(xs, a).trans(empty_units(ys, b).symm)⟩,
+            Succ(i) => match i {
+                0 => ⟨λ _ => by omega, λ _ => singleton_test(h, l, high, low)⟩,
+                Succ(k) => ⟨λ all => false_elim(longer(h, high, k, all)), λ bad => false_elim(by omega)⟩,
+            },
+        }
+    }
+}

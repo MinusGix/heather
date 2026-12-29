@@ -1,0 +1,243 @@
+// Numerical observations of TextEncoder methods. Part is one complete
+// UTF-8 sequence paired with its length in source code units.
+import self::encoder_context;
+import self::unicode_observations;
+
+namespace EncoderTrace {
+    struct Part {
+        units: ℕ,
+        bytes: List<ℕ>,
+    }
+
+    struct Answer {
+        encoded: List<ℕ>,
+        read: ℕ,
+        written: ℕ,
+        destination: List<ℕ>,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn part(c: Char) → Part { Part::mk(Encoding::units(c), Encoding::values(Encoding::encode_char(c))) }
+
+    fn compact(z: Encoding::Chunk) → Part { Part::mk(z.read, Encoding::values(z.bytes)) }
+
+    fn bytes(parts: List<Part>) → List<ℕ> {
+        match parts {
+            [] => [],
+            [p, ..t] with (rest) => p.bytes ++ rest,
+        }
+    }
+
+    fn limited(parts: List<Part>) → ℕ → Part {
+        match parts {
+            [] => λ space => Part::mk(0, []),
+            [p, ..t] with (next) => λ space => {
+                if p.bytes.len() <= space {
+                    let rest := next(space - p.bytes.len());
+                    Part::mk(p.units + rest.units, p.bytes ++ rest.bytes)
+                } else {
+                    Part::mk(0, [])
+                }
+            },
+        }
+    }
+
+    theorem concatenate(xs, ys: List<u8>): Encoding::values(xs ++ ys) = Encoding::values(xs) ++ Encoding::values(ys) {
+        map_append(_, _, _)
+    }
+
+    theorem full(cs: List<Char>): Encoding::values(Encoding::encode(cs)) = bytes(cs.map(part)) {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => { rw(Encoding::encode, concatenate, ih); Refl() },
+        }
+    }
+
+    theorem short(cs: List<Char>, space: ℕ): compact(Encoding::fill(cs)(space)) = limited(cs.map(part))(space) {
+        match cs generalizing (space) {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                have width: part(c).bytes.len() = Encoding::encode_char(c).len() := len_map(_, _);
+                rw(Encoding::fill, map_cons, limited, width);
+                if fits: Encoding::encode_char(c).len() <= space {
+                    rw(-ih(space - Encoding::encode_char(c).len()), compact, Encoding::emit, concatenate);
+                    Refl()
+                } else {
+                    Refl()
+                }
+            },
+        }
+    }
+
+    fn observe(xs: List<CodeUnit>, space: ℕ) → Answer {
+        let cs := Infra::convert(xs);
+        let dest: List<u8> := List::replicate(space, 0xa5);
+        let z := Encoding::into(cs, dest);
+        Answer::mk(Encoding::values(Encoding::encode(cs)), z.read, z.written, Encoding::values(z.destination))
+    }
+
+    fn result(all: List<ℕ>, used: Part, space: ℕ) → Answer {
+        Answer::mk(all, used.units, used.bytes.len(), used.bytes ++ List::replicate(space - used.bytes.len(), 165))
+    }
+
+    fn run(parts: List<Part>, space: ℕ) → Answer {
+        result(bytes(parts), limited(parts)(space), space)
+    }
+
+    theorem marker: (0xa5: u8).to_nat() = 165 { BitVec::to_nat_of_nat(8, 165, by omega) }
+
+    theorem padding(n, k: ℕ): Encoding::values(List::replicate(n, (0xa5: u8)).drop(k)) = List::replicate(n - k, 165) {
+        match n generalizing (k) {
+            0 => match k {
+                0 => Refl(),
+                Succ(i) => Refl(),
+            },
+            Succ(i) with (ih) => match k {
+                0 => {
+                    have tail := ih(0);
+                    rw(drop_zero) in tail;
+                    rw(drop_zero);
+                    cong_cons(marker, tail)
+                },
+                Succ(j) => ih(j),
+            },
+        }
+    }
+
+    theorem view(z: Encoding::Chunk, all: List<ℕ>, n: ℕ):
+        Answer::mk(all, z.read, z.bytes.len(),
+            Encoding::values(z.bytes ++ List::replicate(n, (0xa5: u8)).drop(z.bytes.len()))) =
+        result(all, compact(z), n)
+    {
+        have len: Encoding::values(z.bytes).len() = z.bytes.len() := len_map(_, _);
+        rw(result, compact, concatenate, padding, len);
+        Refl()
+    }
+
+    theorem converted(xs: List<CodeUnit>, space: ℕ): observe(xs, space) = run(Infra::convert(xs).map(part), space) {
+        rw(observe, Encoding::into, len_replicate, full, run, -short);
+        view(Encoding::fill(Infra::convert(xs))(space), bytes(Infra::convert(xs).map(part)), space)
+    }
+
+    fn normalized(n: ℕ) → ℕ {
+        if ! ((0xd800 <= n && n < 0xdc00) || (0xdc00 <= n && n < 0xe000)) { n } else { 0xfffd }
+    }
+
+    fn item(n: ℕ) → Part {
+        let k := normalized(n);
+        Part::mk(if k > 0xffff { 2 } else { 1 }, Encoding::digits(k))
+    }
+
+    theorem norm(c: JSCodePoint): Infra::to_scalar(c).code = normalized(c.value) {
+        rw(Infra::to_scalar, normalized, Infra::surrogate);
+        if ! ((0xd800 <= c.value && c.value < 0xdc00) || (0xdc00 <= c.value && c.value < 0xe000)) {
+            Refl()
+        } else {
+            Refl()
+        }
+    }
+
+    theorem scalar(c: JSCodePoint): part(Infra::to_scalar(c)) = item(c.value) {
+        rw(part, Encoding::units, Encoding::positional, norm);
+        Refl()
+    }
+
+    theorem parts(cs: List<JSCodePoint>): cs.map(Infra::to_scalar).map(part) = cs.map(λ c => c.value).map(item) {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => cong_cons(scalar(c), ih),
+        }
+    }
+
+    theorem by_points(
+        xs: List<CodeUnit>, ps: List<ℕ>, space: ℕ,
+        h: UnicodeTrace::observe(xs).points = ps,
+    ): observe(xs, space) = run(ps.map(item), space) {
+        rw(converted, Infra::convert, parts, -h);
+        Refl()
+    }
+
+    theorem same(n: ℕ, ok: ¬(0xd800 <= n ∧ n < 0xe000)): normalized(n) = n {
+        rw(normalized);
+        if good: ! ((0xd800 <= n && n < 0xdc00) || (0xdc00 <= n && n < 0xe000)) {
+            Refl()
+        } else {
+            false_elim(by ground)
+        }
+    }
+
+    theorem repair(n: ℕ, low: 0xd800 <= n, high: n < 0xe000): normalized(n) = 0xfffd {
+        rw(normalized);
+        if good: ! ((0xd800 <= n && n < 0xdc00) || (0xdc00 <= n && n < 0xe000)) {
+            false_elim(by ground)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem base64(n, q, r: ℕ, step: q * 64 + r = n, small: r < 64): n / 64 = q ∧ n % 64 = r {
+        div_mod_unique(n, 64, q, r, step, small)
+    }
+
+    theorem bytes1(n, a: ℕ, norm: normalized(n) = a, h: a < 0x80): item(n) = Part::mk(1, [a]) {
+        rw(item, norm, Encoding::digits);
+        if a > 0xffff { false_elim(by omega) } else { if a < 0x80 { Refl() } else { false_elim(by omega) } }
+    }
+
+    theorem bytes2(
+        n, a, b, s: ℕ,
+        norm: normalized(n) = a,
+        l: 0x80 <= a, h: a < 0x800,
+        x0: a / 64 = b ∧ a % 64 = s,
+    ): item(n) = Part::mk(1, [b + 192, s + 128]) {
+        rw(item, norm, Encoding::digits);
+        if a > 0xffff { false_elim(by omega) } else { if a < 0x80 { false_elim(by omega) } else if a < 0x800 { rw(x0.left, x0.right); Refl() } else { false_elim(by omega) } }
+    }
+
+    theorem bytes3(
+        n, a, b, c, s, v: ℕ,
+        norm: normalized(n) = a,
+        l: 0x800 <= a, h: a < 0x10000,
+        x0: a / 64 = b ∧ a % 64 = s,
+        x1: b / 64 = c ∧ b % 64 = v,
+    ): item(n) = Part::mk(1, [c + 224, v + 128, s + 128]) {
+        rw(item, norm, Encoding::digits);
+        if a > 0xffff { false_elim(by omega) } else { if a < 0x80 { false_elim(by omega) } else if a < 0x800 { false_elim(by omega) } else if a < 0x10000 { rw(x0.left, x0.right, x1.left, x1.right); Refl() } else { false_elim(by omega) } }
+    }
+
+    theorem bytes4(
+        n, a, b, c, d, s, v, w: ℕ,
+        norm: normalized(n) = a,
+        l: 0x10000 <= a,
+        x0: a / 64 = b ∧ a % 64 = s,
+        x1: b / 64 = c ∧ b % 64 = v,
+        x2: c / 64 = d ∧ c % 64 = w,
+    ): item(n) = Part::mk(2, [d + 240, w + 128, v + 128, s + 128]) {
+        rw(item, norm, Encoding::digits);
+        if a > 0xffff { if a < 0x80 { false_elim(by omega) } else if a < 0x800 { false_elim(by omega) } else if a < 0x10000 { false_elim(by omega) } else { rw(x0.left, x0.right, x1.left, x1.right, x2.left, x2.right); Refl() } } else { false_elim(by omega) }
+    }
+
+    theorem packet(
+        { n: ℕ }, { p: Part },
+        h: item(n) = p,
+        { ps: List<ℕ> }, { t: List<Part> },
+        tail: ps.map(item) = t,
+    ): [n, ..ps].map(item) = [p, ..t] {
+        cong_cons(h, tail)
+    }
+
+    theorem no_more: ([]: List<ℕ>).map(item) = [] { Refl() }
+
+    theorem prepared(
+        { xs: List<CodeUnit> }, { well: Bool }, { ps, repair: List<ℕ> },
+        scan: UnicodeTrace::observe(xs) = UnicodeTrace::Reading::mk(well, ps, repair),
+        { pieces: List<Part> },
+        proof: ps.map(item) = pieces,
+        space: ℕ,
+    ): observe(xs, space) = run(pieces, space) {
+        have points: UnicodeTrace::observe(xs).points = ps := cong_fn(λ r => r.points, scan);
+        rw(by_points(xs, ps, space, points), proof);
+        Refl()
+    }
+}

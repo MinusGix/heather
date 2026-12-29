@@ -1,0 +1,117 @@
+// A left inverse on emitted bytes. Use it only on a complete encoded
+// character followed by an arbitrary suffix. It does not validate UTF-8.
+import self::byte_values;
+
+namespace Encoding {
+    fn gather(count: ℕ) → ℕ → List<ℕ> → Option<ℕ × List<ℕ>> {
+        match count {
+            0 => λ n t => Some((n, t)),
+            Succ(k) with (more) => λ n t => match t {
+                [] => None,
+                [b, ..rest] => more(n * 64 + (b - 128), rest),
+            },
+        }
+    }
+
+    fn prefix(bs: List<ℕ>) → Option<ℕ × List<ℕ>> {
+        match bs {
+            [] => None,
+            [b, ..rest] => {
+                if b < 0x80 { Some((b, rest)) } else if b < 0xe0 { gather(1)(b - 192, rest) } else if b < 0xf0 { gather(2)(b - 224, rest) } else { gather(3)(b - 240, rest) }
+            },
+        }
+    }
+
+    theorem cancel(x, y: ℕ): x + y - y = x { by omega }
+
+    theorem collect(n, k: ℕ, rest: List<ℕ>): gather(Succ(k))(n / 64, [n % 64 + 128, ..rest]) = gather(k)(n, rest) {
+        rw(gather, cancel(n % 64, 128), div_mul_add_mod(n, 64));
+        Refl()
+    }
+
+    theorem top2(n: ℕ, h: n < 0x800): n / 64 < 32 {
+        div_lt_of_lt_mul(n, 64, 32, h)
+    }
+
+    theorem top3(n: ℕ, h: n < 0x10000): n / 64 / 64 < 16 {
+        div_lt_of_lt_mul(n / 64, 64, 16, div_lt_of_lt_mul(n, 64, 1024, h))
+    }
+
+    theorem read1(n: ℕ, t: List<ℕ>, small: n < 128): prefix([n, ..t]) = Some((n, t)) {
+        rw(prefix);
+        if h: n < 128 { Refl() } else { false_elim(h(small)) }
+    }
+
+    theorem read2(n: ℕ, t: List<ℕ>, small: n < 32): prefix([n + 192, ..t]) = gather(1)(n, t) {
+        rw(prefix);
+        if n + 192 < 128 { false_elim(by omega) } else if n + 192 < 224 { rw(cancel); Refl() } else { false_elim(by omega) }
+    }
+
+    theorem read3(n: ℕ, t: List<ℕ>, small: n < 16): prefix([n + 224, ..t]) = gather(2)(n, t) {
+        rw(prefix);
+        if n + 224 < 128 { false_elim(by omega) } else if n + 224 < 224 { false_elim(by omega) } else if n + 224 < 240 { rw(cancel); Refl() } else { false_elim(by omega) }
+    }
+
+    theorem read4(n: ℕ, t: List<ℕ>): prefix([n + 240, ..t]) = gather(3)(n, t) {
+        rw(prefix);
+        if n + 240 < 128 { false_elim(by omega) } else if n + 240 < 224 { false_elim(by omega) } else if n + 240 < 240 { false_elim(by omega) } else { rw(cancel); Refl() }
+    }
+
+    theorem recover(n: ℕ, t: List<ℕ>): prefix(digits(n) ++ t) = Some((n, t)) {
+        rw(digits);
+        if a: n < 0x80 {
+            read1(n, t, a)
+        } else if b: n < 0x800 {
+            read2(n / 64, [n % 64 + 128, ..t], top2(n, b)).trans(collect(n, 0, t))
+        } else if h: n < 0x10000 {
+            let end := [n % 64 + 128, ..t];
+            read3(n / 64 / 64, [n / 64 % 64 + 128, ..end], top3(n, h)).trans(
+                collect(n / 64, 1, end).trans(collect(n, 0, t))
+            )
+        } else {
+            let end := [n % 64 + 128, ..t];
+            let mid := [n / 64 % 64 + 128, ..end];
+            read4(n / 64 / 64 / 64, [n / 64 / 64 % 64 + 128, ..mid]).trans(
+                collect(n / 64 / 64, 2, mid).trans(collect(n / 64, 1, end).trans(collect(n, 0, t)))
+            )
+        }
+    }
+
+    theorem first(c: Char, t: List<u8>): prefix(values(encode_char(c) ++ t)) = Some((c.code, values(t))) {
+        have step: values(encode_char(c) ++ t) = values(encode_char(c)) ++ values(t) := map_append(_, _, _);
+        rw(step, positional);
+        recover(c.code, values(t))
+    }
+
+    // Even with different suffixes, equal streams start with the same
+    // scalar and have the same remaining byte values.
+    theorem cancel_char(
+        c, d: Char, t, u: List<u8>,
+        same: values(encode_char(c) ++ t) = values(encode_char(d) ++ u),
+    ): c = d ∧ values(t) = values(u) {
+        have read := cong_fn(prefix, same);
+        rw(first, first) in read;
+        have pair := Option::some_inj(read);
+        ⟨Char::of_code(cong_fn(λ p => p.fst, pair)), cong_fn(λ p => p.snd, pair)⟩
+    }
+
+    theorem unique(xs, ys: List<Char>, h: values(encode(xs)) = values(encode(ys))): xs = ys {
+        match xs generalizing (ys, h) {
+            [] => match ys {
+                [] => Refl(),
+                [d, ..u] => Option::none_ne_some(cong_fn(prefix, h).trans(first(d, encode(u)))),
+            },
+            [c, ..t] with (ih) => match ys {
+                [] => Option::none_ne_some(cong_fn(prefix, h.symm).trans(first(c, encode(t)))),
+                [d, ..u] => {
+                    let ⟨head, rest⟩ := cancel_char(c, d, encode(t), encode(u), h);
+                    cong_cons(head, ih(u, rest))
+                },
+            },
+        }
+    }
+
+    theorem faithful(xs, ys: List<Char>): encode(xs) = encode(ys) ↔ xs = ys {
+        ⟨λ h => unique(xs, ys, cong_fn(values, h)), λ h => cong_fn(encode, h)⟩
+    }
+}

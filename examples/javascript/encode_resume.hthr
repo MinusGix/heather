@@ -1,0 +1,146 @@
+// How a read count on scalar values cuts the original, possibly ill-formed string.
+import self::infra_laws;
+import self::encode_into_laws;
+
+namespace Encoding {
+    theorem unit_length(c: Char): units(c) = UTF16::encode(UTF16::character(c)).len() {
+        rw(units, UTF16::encode);
+        if small: UTF16::character(c).value <= 0xffff {
+            have low: c.code <= 0xffff := small;
+            if c.code > 0xffff { false_elim(by omega) } else { Refl() }
+        } else {
+            have big: ¬(c.code <= 0xffff) := small;
+            if c.code > 0xffff { Refl() } else { false_elim(by omega) }
+        }
+    }
+
+    theorem count_length(cs: List<Char>): count(cs) = Infra::units(cs).len() {
+        match cs {
+            [] => Refl(),
+            [c, ..t] with (ih) => { rw(count, Infra::emit, len_append, unit_length, ih); Refl() },
+        }
+    }
+
+    theorem count_all(xs: List<CodeUnit>): count(Infra::convert(xs)) = xs.len() {
+        rw(count_length, Infra::agrees, UTF16::length);
+        Refl()
+    }
+
+    fn Cut(xs: List<CodeUnit>) → Sort {
+        ∀ a, b: List<Char>, Infra::convert(xs) = a ++ b → Infra::convert(xs.drop(count(a))) = b
+    }
+
+    theorem start: Cut([]) {
+        λ a b h => match a {
+            [] => h,
+            [c, ..t] => false_elim(nil_ne_cons(h)),
+        }
+    }
+
+    theorem through(
+        xs, tail: List<CodeUnit>, c: Char,
+        ih: Cut(tail),
+        head: Infra::convert(xs) = [c, ..Infra::convert(tail)],
+        stride: xs.drop(units(c)) = tail,
+    ): Cut(xs) {
+        λ a b h => match a {
+            [] => { rw(count, drop_zero); h },
+            [d, ..t] => {
+                have same: [c, ..Infra::convert(tail)] = [d, ..t ++ b] := head.symm.trans(h);
+                let (first, rest) := cons_inj(same);
+                rw(count, first.symm, -drop_drop(xs, units(c), count(t)), stride);
+                ih(t, b, rest)
+            },
+        }
+    }
+
+    theorem single(x: CodeUnit, xs: List<CodeUnit>, no: ¬UTF16::joins(x, xs.head()), ih: Cut(xs)): Cut([x, ..xs]) {
+        let c := Infra::to_scalar(UTF16::point(x));
+        have head: Infra::convert([x, ..xs]) = [c, ..Infra::convert(xs)] := {
+            rw(Infra::convert, UTF16::points, UTF16::single(x, xs, no));
+            Refl()
+        };
+        have one: units(c) = 1 := { rw(unit_length, Infra::from_unit, UTF16::encode_point); Refl() };
+        through([x, ..xs], xs, c, ih, head, { rw(one); drop_zero(xs) })
+    }
+
+    theorem pair(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: UTF16::lead(x), b: UTF16::trail(y), ih: Cut(xs),
+    ): Cut([x, y, ..xs]) {
+        let p := UTF16::pair(x, y, a, b);
+        let c := Infra::to_scalar(p);
+        have head: Infra::convert([x, y, ..xs]) = [c, ..Infra::convert(xs)] := {
+            rw(Infra::convert, UTF16::points, UTF16::double(x, y, xs, a, b));
+            Refl()
+        };
+        have two: units(c) = 2 := {
+            rw(unit_length, Infra::preserved(p, UTF16::of_pair(x, y, a, b)), UTF16::encode_pair(x, y, a, b));
+            Refl()
+        };
+        through([x, y, ..xs], xs, c, ih, head, { rw(two); drop_zero(xs) })
+    }
+
+    theorem cut(xs: List<CodeUnit>): Cut(xs) {
+        UTF16::adjacent(Cut, start, single, pair, xs).left
+    }
+
+    theorem restart(xs: List<CodeUnit>, n: ℕ):
+        let chunk := fill(Infra::convert(xs))(n);
+        chunk.bytes ++ encode(Infra::convert(xs.drop(chunk.read))) = encode(Infra::convert(xs))
+    {
+        let ⟨a, b, split, read, bytes, bound, stop⟩ := exact(Infra::convert(xs), n);
+        have resume := cut(xs)(a, b, split);
+        rw(read, bytes, resume, split, append);
+        Refl()
+    }
+
+    // An observation in terms of the original string and the caller's view.
+    theorem resume(xs: List<CodeUnit>, dst: List<u8>):
+        let z := into(Infra::convert(xs), dst);
+        z.destination.take(z.written) ++ encode(Infra::convert(xs.drop(z.read))) = encode(Infra::convert(xs))
+    {
+        rw(view(Infra::convert(xs), dst).right.left);
+        restart(xs, dst.len())
+    }
+
+    theorem enough(xs: List<CodeUnit>, n: ℕ, space: 3 * xs.len() <= n):
+        fill(Infra::convert(xs))(n) = Chunk::mk(xs.len(), encode(Infra::convert(xs)))
+    {
+        have upper := bounds(Infra::convert(xs)).right;
+        rw(count_all) in upper;
+        rw(fits(Infra::convert(xs), n, le_trans(upper, space)), count_all);
+        Refl()
+    }
+
+    theorem partial(xs: List<CodeUnit>, n: ℕ):
+        let z := fill(Infra::convert(xs))(n);
+        z.read <= xs.len() ∧ z.bytes.len() <= n ∧ (z.read = xs.len() ∨ n - z.bytes.len() < 4)
+    {
+        let ⟨a, b, split, read, bytes, bound, stop⟩ := exact(Infra::convert(xs), n);
+        have total := count_all(xs);
+        rw(split, count_append) in total;
+        have seen: count(a) <= xs.len() := by omega;
+        have done := spare(b, n - fill(Infra::convert(xs))(n).bytes.len(), stop);
+        rw(read);
+        ⟨seen, bound, match done {
+            Inl(end) => { rw(end, count) in total; Inl(by omega) },
+            Inr(low) => Inr(low),
+        }⟩
+    }
+
+    // Keep spare room from the first call when extending the view.
+    theorem grow(xs: List<CodeUnit>, small, large: ℕ, more: small <= large):
+        let first := fill(Infra::convert(xs))(small);
+        fill(Infra::convert(xs))(large) =
+        join(first, fill(Infra::convert(xs.drop(first.read)))(large - first.bytes.len()))
+    {
+        let ⟨a, b, split, read, bytes, bound, stop⟩ := exact(Infra::convert(xs), small);
+        have resume := cut(xs)(a, b, split);
+        rw(bytes) in bound;
+        have combined := preload(a, b, large, le_trans(bound, more));
+        rw(join, read, bytes, resume);
+        rw(-split) in combined;
+        combined
+    }
+}

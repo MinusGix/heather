@@ -1,0 +1,62 @@
+// UTF-8 on JavaScript strings after Web IDL USVString conversion.
+import self::byte_inverse;
+import self::encode_resume;
+import self::guarded_strings;
+
+namespace Encoding {
+    fn text(xs: List<CodeUnit>) → List<u8> { encode(Infra::convert(xs)) }
+
+    theorem same_units(a, b: List<Char>): a = b ↔ Infra::units(a) = Infra::units(b) {
+        ⟨λ eq => cong_fn(Infra::units, eq), λ eq => {
+            have recover := cong_fn(Infra::convert, eq);
+            rw(Infra::inverse, Infra::inverse) in recover;
+            recover
+        }⟩
+    }
+
+    theorem equal(xs, ys: List<CodeUnit>): text(xs) = text(ys) ↔ UTF16::repair(xs) = UTF16::repair(ys) {
+        have iff := faithful(Infra::convert(xs), Infra::convert(ys)).trans(
+            same_units(Infra::convert(xs), Infra::convert(ys))
+        );
+        rw(Infra::agrees, Infra::agrees) in iff;
+        iff
+    }
+
+    theorem cat(a, b: List<Char>): Infra::units(a ++ b) = Infra::units(a) ++ Infra::units(b) {
+        match a {
+            [] => Refl(),
+            [c, ..t] with (ih) => {
+                have step := Infra::emit(c, t ++ b);
+                rw(ih, -append_assoc, -Infra::emit) in step;
+                step
+            },
+        }
+    }
+
+    theorem independent(xs, ys: List<CodeUnit>): text(xs ++ ys) = text(xs) ++ text(ys) ↔ ¬UTF16::crosses(xs, ys) {
+        let a := Infra::convert(xs ++ ys);
+        let b := Infra::convert(xs) ++ Infra::convert(ys);
+        have iff := faithful(a, b).trans(same_units(a, b));
+        rw(append, cat, Infra::agrees, Infra::agrees, Infra::agrees) in iff;
+        iff.trans(UTF16::chunks(xs, ys))
+    }
+
+    fn Sufficient(p, q: List<CodeUnit>) → Sort {
+        ∀ xs, ys: List<CodeUnit>, text(p ++ xs ++ q) = text(p ++ ys ++ q)
+            → ∀ a, b: List<CodeUnit>, text(a ++ xs ++ b) = text(a ++ ys ++ b)
+    }
+
+    theorem context(p, q, xs, ys: List<CodeUnit>):
+        text(p ++ xs ++ q) = text(p ++ ys ++ q) ↔ UTF16::repair(p ++ xs ++ q) = UTF16::repair(p ++ ys ++ q)
+    {
+        equal(p ++ xs ++ q, p ++ ys ++ q)
+    }
+
+    theorem sufficient_iff(p, q: List<CodeUnit>): Sufficient(p, q) ↔ UTF16::ends(p) ∧ UTF16::continues(q.head()) {
+        have iff: Sufficient(p, q) ↔ UTF16::Sufficient(p, q) := ⟨
+            λ test xs ys eq a b => context(a, b, xs, ys).mp(test(xs, ys, context(p, q, xs, ys).mpr(eq), a, b)),
+            λ test xs ys eq a b => context(a, b, xs, ys).mpr(test(xs, ys, context(p, q, xs, ys).mp(eq), a, b)),
+        ⟩;
+        iff.trans(UTF16::sufficient_iff(p, q))
+    }
+}

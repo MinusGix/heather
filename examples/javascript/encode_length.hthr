@@ -1,0 +1,274 @@
+// Compared with a buffer of three bytes per code unit, ASCII saves two
+// bytes, U+0080 through U+07FF saves one, and each pair saves two.
+import self::encoder_context;
+
+namespace Encoding {
+    fn savings(x: CodeUnit) → ℕ {
+        if x.value < 0x80 { 2 } else if x.value < 0x800 { 1 } else { 0 }
+    }
+
+    fn credit(x: CodeUnit, next: Option<CodeUnit>) → ℕ {
+        if UTF16::joins(x, next) { 2 } else { savings(x) }
+    }
+
+    fn saved(xs: List<CodeUnit>) → ℕ {
+        match xs {
+            [] => 0,
+            [x, ..t] with (rest) => credit(x, t.head()) + rest,
+        }
+    }
+
+    theorem large_unit(n: ℕ, big: 0x800 <= n, small: n < 65536): size(n) = 3 {
+        rw(size);
+        if n < 0x80 { false_elim(by omega) } else if n < 0x800 { false_elim(by omega) } else if n < 0x10000 { Refl() } else { false_elim(by omega) }
+    }
+
+    theorem surrogate_size(x: CodeUnit, bad: UTF16::surrogate(x)): size(x.value) = 3 {
+        have wide: 0x800 <= x.value := if h: UTF16::lead(x) {
+            have ranges := UTF16::lead_iff(x).mp(h);
+            by omega
+        } else {
+            have ranges := UTF16::trail_iff(x).mp(by ground(UTF16::surrogate));
+            by omega
+        };
+        large_unit(x.value, wide, x.valid)
+    }
+
+    theorem scrub_size(x: CodeUnit): size(UTF16::scrub(x).value) = size(x.value) {
+        if h: UTF16::surrogate(x) {
+            large_unit(0xfffd, by omega, by omega).trans(surrogate_size(x, h).symm)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem unit_size(x: CodeUnit): size(x.value) + savings(x) = 3 {
+        have small := x.valid;
+        rw(savings, size);
+        if x.value < 0x80 { Refl() } else if x.value < 0x800 { Refl() } else if x.value < 0x10000 { Refl() } else { false_elim(by omega) }
+    }
+
+    theorem scalar_size(x: CodeUnit): encode_char(Infra::to_scalar(UTF16::point(x))).len() + savings(x) = 3 {
+        let c := Infra::to_scalar(UTF16::point(x));
+        have code: c.code = UTF16::scrub(x).value := cong_fn(λ p => p.value, Infra::from_unit(x));
+        rw(size_eq, code, scrub_size);
+        unit_size(x)
+    }
+
+    theorem four_bytes(n: ℕ, bound: 0x10000 <= n): size(n) = 4 {
+        rw(size);
+        if n < 0x80 { false_elim(by omega) } else if n < 0x800 { false_elim(by omega) } else if n < 0x10000 { false_elim(by omega) } else { Refl() }
+    }
+
+    theorem pair_size(x, y: CodeUnit, high: UTF16::lead(x), low: UTF16::trail(y)):
+        encode_char(Infra::to_scalar(UTF16::pair(x, y, high, low))).len() = 4
+    {
+        let p := UTF16::pair(x, y, high, low);
+        have code: Infra::to_scalar(p).code = p.value :=
+            cong_fn(λ c => c.value, Infra::preserved(p, UTF16::of_pair(x, y, high, low)));
+        rw(size_eq, code);
+        four_bytes(p.value, UTF16::above(x, y, high, low))
+    }
+
+    fn Budget(xs: List<CodeUnit>) → Sort { text(xs).len() + saved(xs) = 3 * xs.len() }
+
+    theorem one_unit(x: CodeUnit, t: List<CodeUnit>, no: ¬UTF16::joins(x, t.head()), ih: Budget(t)): Budget([x, ..t]) {
+        let c := Infra::to_scalar(UTF16::point(x));
+        have head: text([x, ..t]) = encode_char(c) ++ text(t) := {
+            rw(text, Infra::convert, UTF16::points, UTF16::single(x, t, no));
+            Refl()
+        };
+        have gap: credit(x, t.head()) = savings(x) := { rw(credit, Bool::eq_false_of_not_true(no)); Refl() };
+        have width := scalar_size(x);
+        rw(Budget) in ih;
+        rw(Budget, head, len_append, saved, gap, len_cons);
+        by omega
+    }
+
+    theorem two_units(
+        x, y: CodeUnit, t: List<CodeUnit>,
+        high: UTF16::lead(x), low: UTF16::trail(y), ih: Budget(t),
+    ): Budget([x, y, ..t]) {
+        let p := UTF16::pair(x, y, high, low);
+        have head: text([x, y, ..t]) = encode_char(Infra::to_scalar(p)) ++ text(t) := {
+            rw(text, Infra::convert, UTF16::points, UTF16::double(x, y, t, high, low));
+            Refl()
+        };
+        have first: credit(x, [y, ..t].head()) = 2 := {
+            have both: UTF16::joins(x, [y, ..t].head()) := by ground(UTF16::joins, UTF16::continues);
+            rw(credit, both);
+            Refl()
+        };
+        have second: credit(y, t.head()) = 0 := {
+            have no: ¬UTF16::lead(y) := λ a => UTF16::disjoint(y, a, low);
+            have stop: ¬UTF16::joins(y, t.head()) := by ground(UTF16::joins);
+            have three := surrogate_size(y, by ground(UTF16::surrogate));
+            have budget := unit_size(y);
+            rw(credit, Bool::eq_false_of_not_true(stop));
+            have zero: savings(y) = 0 := by omega;
+            zero
+        };
+        rw(Budget) in ih;
+        rw(Budget, head, len_append, pair_size(x, y, high, low), saved, first, second, len_cons);
+        by omega
+    }
+
+    theorem length(xs: List<CodeUnit>): text(xs).len() + saved(xs) = 3 * xs.len() {
+        UTF16::adjacent(Budget, Refl(), one_unit, two_units, xs).left
+    }
+
+    theorem bare(x: CodeUnit, high: UTF16::lead(x)): savings(x) = 0 {
+        have h := surrogate_size(x, by ground(UTF16::surrogate));
+        have k := unit_size(x);
+        by omega
+    }
+
+    theorem singleton(
+        x: CodeUnit,
+        high: UTF16::lead(x),
+        ys: List<CodeUnit>,
+        low: UTF16::continues(ys.head()),
+    ): saved([x] ++ ys) = saved([x]) + saved(ys) + 2 {
+        have cost: credit(x, ys.head()) = 2 := {
+            have yes: UTF16::joins(x, ys.head()) := by ground(UTF16::joins);
+            rw(credit, yes);
+            Refl()
+        };
+        have end: credit(x, None) = 0 := {
+            have no: ¬UTF16::joins(x, None) := by ground(UTF16::joins, UTF16::continues);
+            rw(credit, Bool::eq_false_of_not_true(no));
+            bare(x, high)
+        };
+        have claim: credit(x, ys.head()) + saved(ys) = credit(x, None) + 0 + saved(ys) + 2 := by omega;
+        claim
+    }
+
+    theorem bonus(xs, ys: List<CodeUnit>): UTF16::crosses(xs, ys) → saved(xs ++ ys) = saved(xs) + saved(ys) + 2 {
+        match xs {
+            [] => λ bad => false_elim(by ground(UTF16::crosses, UTF16::ends)),
+            [x, ..t] with (ih) => match t {
+                [] => λ both => {
+                    have high: UTF16::ends([x]) := by ground(UTF16::crosses);
+                    singleton(x, high, ys, by ground(UTF16::crosses))
+                },
+                [y, ..r] => λ both => {
+                    have eq := ih(both);
+                    let c := credit(x, Some(y));
+                    have sum: c + saved([y, ..r] ++ ys) = c + saved([y, ..r]) + saved(ys) + 2 := by omega;
+                    sum
+                },
+            },
+        }
+    }
+
+    theorem split_cost(xs, ys: List<CodeUnit>):
+        text(xs).len() + text(ys).len() =
+        text(xs ++ ys).len() + (if UTF16::crosses(xs, ys) { 2 } else { 0 })
+    {
+        if h: UTF16::crosses(xs, ys) {
+            have extra := bonus(xs, ys, h);
+            have whole := length(xs ++ ys);
+            rw(len_append) in whole;
+            have left := length(xs);
+            have right := length(ys);
+            by omega
+        } else {
+            have eq := independent(xs, ys).mpr(by ground);
+            rw(eq, len_append);
+            by omega
+        }
+    }
+
+    theorem all_read(xs: List<CodeUnit>, n: ℕ): fill(Infra::convert(xs))(n).read = xs.len() ↔ text(xs).len() <= n {
+        ⟨
+            λ done => {
+                have end := remove(xs, []);
+                rw(append_nil) in end;
+                have same := restart(xs, n);
+                rw(done, end) in same;
+                let z := fill(Infra::convert(xs))(n);
+                have result: z.bytes ++ [] = text(xs) := same;
+                rw(append_nil) in result;
+                have bound := partial(xs, n).right.left;
+                rw(-result);
+                bound
+            },
+            λ enough => { rw(fits(Infra::convert(xs), n, enough), count_all); Refl() },
+        ⟩
+    }
+
+    fn witness → CodeUnit { CodeUnit::literal(0x800, by omega) }
+
+    theorem no_discount(next: Option<CodeUnit>): credit(witness, next) = 0 {
+        have no: ¬UTF16::lead(witness) := λ h => {
+            have low: 0xd800 <= 0x800 := UTF16::lead_iff(witness).mp(h).left;
+            false_elim(by omega)
+        };
+        have bad: ¬UTF16::joins(witness, next) := by ground(UTF16::joins);
+        rw(credit, Bool::eq_false_of_not_true(bad));
+        have none: savings(witness) = 0 := {
+            have three: size(witness.value) = 3 := large_unit(0x800, by omega, by omega);
+            have budget := unit_size(witness);
+            by omega
+        };
+        none
+    }
+
+    theorem maximum(k: ℕ): text(List::replicate(k, witness)).len() = 3 * k {
+        have none: saved(List::replicate(k, witness)) = 0 := match k {
+            0 => Refl(),
+            Succ(i) with (ih) => { rw(List::replicate, saved, no_discount, ih); Refl() },
+        };
+        have exact := length(List::replicate(k, witness));
+        rw(none, len_replicate) in exact;
+        by omega
+    }
+
+    // A capacity works for every input of k code units exactly at this threshold.
+    theorem minimum(k, n: ℕ): (∀ xs: List<CodeUnit>, xs.len() = k → fill(Infra::convert(xs))(n).read = k) ↔ 3 * k <= n {
+        ⟨
+            λ all => {
+                let xs := List::replicate(k, witness);
+                have len := len_replicate(k, witness);
+                have used := all(xs, len);
+                have room := all_read(xs, n).mp(used.trans(len.symm));
+                rw(maximum) in room;
+                room
+            },
+            λ room xs len => { rw(enough(xs, n, by omega), len); Refl() },
+        ⟩
+    }
+
+    theorem small_counts(
+        n, read, written, total, extra, discount, limit: ℕ,
+        short: n < limit,
+        seen: read <= n,
+        prefix: written + extra = total,
+        size: total + discount = 3 * n,
+    ): read < limit ∧ written < 4 * limit {
+        ⟨by omega, by omega⟩
+    }
+
+    theorem scale: 4 * 2 ^ 53 <= 2 ^ 64 {
+        have scaled: 2 ^ 55 = 4 * 2 ^ 53 := pow_add(2, 2, 53);
+        rw(-scaled);
+        pow_le_pow_r(2, 55, 64, by omega, by omega)
+    }
+
+    // A real ECMAScript string is shorter than 2^53 code units.
+    theorem counters(s: JSString, dst: List<u8>):
+        let result := into(Infra::convert(s.value), dst);
+        result.read < 2 ^ 53 ∧ result.written < 2 ^ 64
+    {
+        let xs := s.value;
+        let chunk := fill(Infra::convert(xs))(dst.len());
+        have limit: xs.len() < 2 ^ 53 := s.valid;
+        have seen: chunk.read <= xs.len() := partial(xs, dst.len()).left;
+        have prefix: chunk.bytes ++ text(xs.drop(chunk.read)) = text(xs) := restart(xs, dst.len());
+        have len := cong_fn(List::len, prefix);
+        rw(len_append) in len;
+        have total := length(xs);
+        have fits := small_counts(_, _, _, _, _, _, _, limit, seen, len, total);
+        ⟨fits.left, lt_of_lt_of_le(fits.right, scale)⟩
+    }
+}

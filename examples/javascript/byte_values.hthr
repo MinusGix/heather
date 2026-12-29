@@ -1,0 +1,118 @@
+// Express each output byte as an ordinary base-64 digit with a marker.
+// This proof does not import Heather's UTF-8 decoder.
+import self::byte_masks;
+
+namespace Encoding {
+    fn values(bs: List<u8>) → List<ℕ> { bs.map(λ b => b.to_nat()) }
+
+    fn digits(n: ℕ) → List<ℕ> {
+        if n < 0x80 {
+            [n]
+        } else if n < 0x800 {
+            [n / 64 + 192, n % 64 + 128]
+        } else if n < 0x10000 {
+            [n / 64 / 64 + 224, n / 64 % 64 + 128, n % 64 + 128]
+        } else {
+            [n / 64 / 64 / 64 + 240, n / 64 / 64 % 64 + 128, n / 64 % 64 + 128, n % 64 + 128]
+        }
+    }
+
+    theorem code(c: Char): word(c).to_nat() = c.code {
+        have limit := c.bounds.left;
+        BitVec::to_nat_of_nat(32, c.code, by omega)
+    }
+
+    theorem short(x: u32, n: ℕ, h: x.to_nat() < 2 ^ n, bound: n <= 8): x.resize(8).to_nat() = x.to_nat() {
+        BitVec::to_nat_of_nat(8, x.to_nat(), lt_of_lt_of_le(h, pow_le_pow_r(2, n, 8, by omega, bound)))
+    }
+
+    theorem left_digit(
+        x: u32, n, k, mark: ℕ,
+        fit: x.to_nat() / 2 ^ n < 2 ^ k,
+        within: k <= 8, small: mark < 2 ^ 8,
+        low: BitVec::low_mask(k, n := 8).band(BitVec::of_nat(mark)) = 0,
+    ): ((x >> n).resize(8) + BitVec::of_nat(mark)).to_nat() = x.to_nat() / 2 ^ n + mark {
+        have h := shift(x, n, k, fit);
+        have high := BitVec::to_nat_shift_right(32, x, n);
+        have bits: (x >> n).to_nat() < 2 ^ k := { rw(high); fit };
+        rw(plus(_, _, k, h, low), Encoding::mark(_, _, k, h, low));
+        cong_args(λ (a, b: ℕ) => a + b, short(x >> n, k, bits, within).trans(high),
+            BitVec::to_nat_of_nat(8, mark, small))
+    }
+
+    theorem twice(n: ℕ): n / 2 ^ 12 = n / 64 / 64 {
+        have split := div_div(n, 2 ^ 6, 2 ^ 6, pow_two_pos(6), pow_two_pos(6));
+        rw(-pow_add) in split;
+        split.symm
+    }
+
+    theorem thrice(n: ℕ): n / 2 ^ 18 = n / 64 / 64 / 64 {
+        have split := div_div(n, 2 ^ 12, 2 ^ 6, pow_two_pos(12), pow_two_pos(6));
+        rw(-pow_add, twice) in split;
+        split.symm
+    }
+
+    theorem later(x: u32, n: ℕ): (0x80 | (x >> n & 0x3f).resize(8)).to_nat() = x.to_nat() / 2 ^ n % 64 + 128 {
+        have same := tail_digit(x >> n);
+        rw(BitVec::to_nat_shift_right) in same;
+        same
+    }
+
+    theorem one(x: u32, fit: x.to_nat() < 0x80): values([x.resize(8)]) = [x.to_nat()] {
+        cong_cons(short(x, 7, fit, by omega), Refl())
+    }
+
+    theorem two(x: u32, fit: x.to_nat() < 0x800):
+        values(bytes(x, 1, 0xc0)) = [x.to_nat() / 64 + 192, x.to_nat() % 64 + 128]
+    {
+        have first := left_digit(x, 6, 6, 192, part2(x.to_nat(), fit), by omega, by omega,
+            leading(192, 6, 3, by omega, by omega, by omega));
+        cong_cons(first, cong_cons(tail_digit(x), Refl()))
+    }
+
+    theorem three(x: u32, fit: x.to_nat() < 0x10000):
+        values(bytes(x, 2, 0xe0)) =
+        [x.to_nat() / 64 / 64 + 224, x.to_nat() / 64 % 64 + 128, x.to_nat() % 64 + 128]
+    {
+        have first := left_digit(x, 12, 5, 224, part3(x.to_nat(), fit), by omega, by omega,
+            leading(224, 5, 7, by omega, by omega, by omega));
+        rw(twice) in first;
+        cong_cons(first, cong_cons(later(x, 6), cong_cons(tail_digit(x), Refl())))
+    }
+
+    theorem four(x: u32, fit: x.to_nat() < 0x110000):
+        values(bytes(x, 3, 0xf0)) =
+        [x.to_nat() / 64 / 64 / 64 + 240, x.to_nat() / 64 / 64 % 64 + 128,
+            x.to_nat() / 64 % 64 + 128, x.to_nat() % 64 + 128]
+    {
+        have first := left_digit(x, 18, 4, 240, part4(x.to_nat(), fit), by omega, by omega,
+            leading(240, 4, 15, by omega, by omega, by omega));
+        have next := later(x, 12);
+        rw(thrice) in first;
+        rw(twice) in next;
+        cong_cons(first, cong_cons(next, cong_cons(later(x, 6), cong_cons(tail_digit(x), Refl()))))
+    }
+
+    theorem positional(c: Char): values(encode_char(c)) = digits(c.code) {
+        let x := word(c);
+        have value := code(c);
+        rw(encode_char, digits);
+        if a: c.code < 0x80 {
+            have result := one(x, { rw(value); a });
+            rw(value) in result;
+            result
+        } else if b: c.code < 0x800 {
+            have result := two(x, { rw(value); b });
+            rw(value) in result;
+            result
+        } else if d: c.code < 0x10000 {
+            have result := three(x, { rw(value); d });
+            rw(value) in result;
+            result
+        } else {
+            have result := four(x, { rw(value); c.bounds.left });
+            rw(value) in result;
+            result
+        }
+    }
+}
