@@ -179,3 +179,74 @@ theorem List::slice_middle<A>(before, mid, after: List<A>):
     };
     Option::bind_guard(Nat::le_bool(before.len() + mid.len(), file.len()), _, leb_true(fit)).trans(cong_fn(Some<List<A>>, inner))
 }
+
+// # Fixed-size pieces
+
+namespace List {
+    // Split `xs` into `count` consecutive slices of length `size`.
+    fn pieces<A>(size, count: ℕ, xs: List<A>) → List<List<A>> {
+        match count generalizing (xs) {
+            0 => [],
+            k + 1 with (ih) => [xs.take(size), ..ih(xs.drop(size))],
+        }
+    }
+
+    theorem len_pieces<A>(size, n: ℕ, xs: List<A>): pieces(size, n, xs).len() = n {
+        match n generalizing (xs) {
+            0 => Refl(),
+            k + 1 with (ih) => next_eq(ih(xs.drop(size))),
+        }
+    }
+
+    theorem pieces_prefix<A>(
+        size, n: ℕ, xs, ys: List<A>,
+        e: xs.len() = size * n,
+    ): pieces(size, n, xs ++ ys) = pieces(size, n, xs) {
+        match n generalizing (xs, e) {
+            0 => Refl(),
+            k + 1 with (ih) => {
+                have length: xs.len() = size + size * k := e.trans(mul_succ(size, k));
+                have bound: size <= xs.len() := { rw(length); by omega };
+                let prefix := xs.take(size);
+                let tail := xs.drop(size);
+                let cut := len_take(xs, size, bound);
+                let split :=
+                    cong_fn(λ (z: List<A>) => z ++ ys, take_append_drop(xs, size).symm).trans(append_assoc(prefix, tail, ys));
+                let front :=
+                    cong_fn(λ (z: List<A>) => z.take(size), split).trans(cong_fn((prefix ++ tail ++ ys).take(), cut.symm).trans(take_append_len(prefix, tail ++ ys)));
+                let back :=
+                    cong_fn(λ (z: List<A>) => z.drop(size), split).trans(cong_fn((prefix ++ tail ++ ys).drop(), cut.symm).trans(window_drop_prefix(prefix, tail ++ ys)));
+                let remaining :=
+                    len_drop(xs, size).trans(cong_fn(λ (i: ℕ) => i - size, length).trans(window_width(size, size * k)));
+                cong_cons(front, cong_fn(pieces<A>(size, k), back).trans(ih(tail, remaining)))
+            },
+        }
+    }
+
+    theorem pieces_add<A>(size, a, b: ℕ, xs: List<A>):
+        pieces(size, a + b, xs) = pieces(size, a, xs) ++ pieces(size, b, xs.drop(size * a))
+    {
+        match a generalizing (xs) {
+            0 => cong_fn(pieces<A>(size, b), cong_fn(xs.drop(), mul_zero(size)).trans(drop_zero(xs))).symm,
+            k + 1 with (ih) => {
+                let moved := drop_drop(xs, size, (size * k)).trans(cong_fn(xs.drop(), mul_succ(size, k).symm));
+                cong_fn(λ (r: List<List<A>>) => [xs.take(size), ..r], ih(xs.drop(size)).trans(cong_fn(λ (d: List<A>) => pieces(size, k, xs.drop(size)) ++ pieces(size, b, d), moved)))
+            },
+        }
+    }
+
+    theorem pieces_split<A>(size, a, b: ℕ, xs, ys: List<A>, e: xs.len() = size * a):
+        pieces(size, a + b, xs ++ ys) = pieces(size, a, xs) ++ pieces(size, b, ys)
+    {
+        let back := cong_fn((xs ++ ys).drop(), e.symm).trans(window_drop_prefix(xs, ys));
+        pieces_add(size, a, b, xs ++ ys).trans(cong_fn(λ (zs: List<List<A>>) => zs ++ pieces(size, b, (xs ++ ys).drop((size * a))), pieces_prefix(size, a, xs, ys, e)).trans(cong_fn(λ (z: List<A>) => pieces(size, a, xs) ++ pieces(size, b, z), back)))
+    }
+
+    theorem pieces_head<A>({ size: ℕ }, n: ℕ, xs, ys: List<A>, e: xs.len() = size):
+        pieces(size, Succ(n), xs ++ ys) = [xs, ..pieces(size, n, ys)]
+    {
+        let front := cong_fn((xs ++ ys).take(), e.symm).trans(take_append_len(xs, ys));
+        let back := cong_fn((xs ++ ys).drop(), e.symm).trans(window_drop_prefix(xs, ys));
+        cong_cons(front, cong_fn(pieces<A>(size, n), back))
+    }
+}

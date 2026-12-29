@@ -12,25 +12,26 @@ import std::core::loop::{ chain, flip };
 import std::data::bitvec::bits;
 import std::data::bitvec::polynomial;
 import std::data::bitvec::shift_nat;
+import std::data::bytes;
 import std::data::list::equal;
 import std::data::list::list;
+import std::data::list::window;
 import std::num;
 import std::tactic;
 import std::word;
 import self::aes;
-import self::sha2;
 
 namespace Gcm {
     // # 6.1. Strings
 
     // The strings are lists of bytes, as 5.2.1.1 asks for. A block of 128 bits is also the number `int(X)`,
     // whose highest bit is the first one of the string.
-    fn block(x: List<u8>) → BitVec(128) { BitVec::of_nat(Sha2::be_value(x)) }
+    fn block(x: List<u8>) → BitVec(128) { BitVec::of_nat(Bytes::be_value(x)) }
 
-    fn bytes(x: BitVec(128)) → List<u8> { Sha2::be_bytes(x.to_nat(), 16) }
+    fn bytes(x: BitVec(128)) → List<u8> { Bytes::write_be(16, x.to_nat()) }
 
     // `x` in pieces of 16 bytes. The last one may be shorter.
-    fn blocks(x: List<u8>) → List<List<u8>> { Sha2::pieces(16, (x.len() + 15) / 16, x) }
+    fn blocks(x: List<u8>) → List<List<u8>> { List::pieces(16, (x.len() + 15) / 16, x) }
 
     // `X ⊕ MSB_len(X)(Y)`
     fn xor(x, y: List<u8>) → List<u8> {
@@ -88,7 +89,7 @@ namespace Gcm {
     fn padded(x: List<u8>) → List<u8> { x ++ List::replicate(Nat::padding(x.len(), 16), 0) }
 
     // `[X.len()]_64`, a number of bits
-    fn length(x: List<u8>) → List<u8> { Sha2::be_bytes(8 * x.len(), 8) }
+    fn length(x: List<u8>) → List<u8> { Bytes::write_be(8, 8 * x.len()) }
 
     // `J_0`
     fn first_counter(ciph: BitVec(128) → BitVec(128), iv: List<u8>) → BitVec(128) {
@@ -150,7 +151,7 @@ namespace Gcm {
     }
 
     theorem rest_is(ciph: BitVec(128) → BitVec(128), cb: BitVec(128), n: ℕ, x: List<u8>):
-        rest_of(ciph, cb, Sha2::pieces(16, n, x)) = xor(x, stream(ciph, cb, n))
+        rest_of(ciph, cb, List::pieces(16, n, x)) = xor(x, stream(ciph, cb, n))
     {
         match n generalizing (cb, x) {
             0 => match x {
@@ -330,7 +331,7 @@ namespace Gcm {
     // # Examples
 
     // The test cases of McGrew and Viega, who designed GCM. NIST uses them as well.
-    priv fn hex(n, value: ℕ) → List<u8> { Sha2::be_bytes(value, n) }
+    priv fn hex(n, value: ℕ) → List<u8> { Bytes::write_be(n, value) }
 
     theorem by_table(
         { nk: ℕ }, { key: Buffer(u8, 4 * nk) }, { t: ℕ }, { iv, p, a: List<u8> }, { out: List<u8> × List<u8> },
