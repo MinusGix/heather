@@ -10,7 +10,7 @@
 //
 // Two cases say by themselves how many steps are enough: `FinSet::least` for sets, in
 // `std::graph::solve`, and `Fintype::settle_fixed` for a type with finitely many values.
-export import std::algebra::order;
+export import self::core;
 export import std::num::iterate;
 import std::core::condition;
 import std::core::fintype;

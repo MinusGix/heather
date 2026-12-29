@@ -367,7 +367,7 @@ theorem few_walks_find(
             if none: s.left = 0 {
                 Inr(Inl(none))
             } else {
-                have ⟨q, place⟩ := Nat::apart(on);
+                have ⟨q, place⟩ := Line::gap(on);
                 have both :=
                     Bool::and_true_iff.mpr(⟨decide_bit_of(Nat::le_decide, less), decide_bit_of(Nat::le_decide, (by omega: 0 < s.left.to_nat()))⟩);
                 have ⟨_, yes⟩ := Condition::also_fails(stop, both);

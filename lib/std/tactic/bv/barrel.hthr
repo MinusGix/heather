@@ -35,7 +35,7 @@ namespace BvDecide {
     fn low(f: ℕ → Bool, count: ℕ) → ℕ {
         match count {
             0 => 0,
-            j + 1 with (ih) => Bool::select(f(j), bv_limit(j) + ih, ih),
+            j + 1 with (ih) => Bool::select(f(j), 2 ^ j + ih, ih),
         }
     }
 
@@ -43,7 +43,7 @@ namespace BvDecide {
         match k {
             0 => λ h => Refl(),
             j + 1 with (ih) =>
-                λ h => map_eq(λ (b: Bool) => Bool::select(b, bv_limit(j) + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), bv_limit(j) + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
+                λ h => map_eq(λ (b: Bool) => Bool::select(b, 2 ^ j + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), 2 ^ j + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
         }
     }
 
@@ -73,7 +73,7 @@ namespace BvDecide {
         match k {
             0 => low_one(f(0)),
             j + 1 with (ih) =>
-                low_step(f(Succ(j)), bv_limit(j), bv_limit(Succ(j)), low(f, Succ(j)), low(λ (i: ℕ) => f(Succ(i)), j), Nat::of_bit(f(0)), bv_limit_step(j), ih),
+                low_step(f(Succ(j)), 2 ^ j, 2 ^ Succ(j), low(f, Succ(j)), low(λ (i: ℕ) => f(Succ(i)), j), Nat::of_bit(f(0)), pow_two_succ_add(j), ih),
         }
     }
 
@@ -100,8 +100,8 @@ namespace BvDecide {
     theorem stage(
         n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), j: ℕ,
         h: y = again(n, f, x, low(bit(m, a), j)),
-    ): Bool::select(a.bit_at(j), again(n, f, y, bv_limit(j)), y) = again(n, f, x, low(bit(m, a), Succ(j))) {
-        stage_at(n, f, x, y, a.bit_at(j), bv_limit(j), low(bit(m, a), j), h)
+    ): Bool::select(a.bit_at(j), again(n, f, y, 2 ^ j), y) = again(n, f, x, low(bit(m, a), Succ(j))) {
+        stage_at(n, f, x, y, a.bit_at(j), 2 ^ j, low(bit(m, a), j), h)
     }
 
     theorem all_stages(
@@ -115,11 +115,11 @@ namespace BvDecide {
     // An amount may be written with more bits than any useful one needs. Then
     // `k` of them are enough, unless the amount is `far`.
     fn Settles(n, k: ℕ, f: BitVec(n) → BitVec(n)) → Sort {
-        (x: BitVec(n)) → (p: ℕ) → bv_limit(k) <= p → again(n, f, x, p) = again(n, f, x, bv_limit(k))
+        (x: BitVec(n)) → (p: ℕ) → 2 ^ k <= p → again(n, f, x, p) = again(n, f, x, 2 ^ k)
     }
 
-    theorem low_enough(m, k: ℕ, a: BitVec(m), h: a.to_nat() < bv_limit(k)): a.to_nat() = wide(m, k, a).to_nat() {
-        BitVec::to_nat_of_nat_mod(k, a.to_nat()).trans(mod_of_lt(a.to_nat(), bv_limit(k), h)).symm
+    theorem low_enough(m, k: ℕ, a: BitVec(m), h: a.to_nat() < 2 ^ k): a.to_nat() = wide(m, k, a).to_nat() {
+        BitVec::to_nat_of_nat_mod(k, a.to_nat()).trans(mod_of_lt(a.to_nat(), 2 ^ k, h)).symm
     }
 
     theorem far_or_near(
@@ -127,8 +127,8 @@ namespace BvDecide {
         he: e = a.to_nat(),
         settles: Settles(n, k, f),
         h: y = again(n, f, x, low(bit(k, wide(m, k, a)), k)),
-    ): again(n, f, x, e) = Bool::select(Nat::le_bool(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) {
-        Reflects::select(Nat::le_bool(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, (he).trans(low_enough(m, k, a, lt_of_same(a.to_nat(), e, bv_limit(k), (he).symm, p))), h), λ (p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
+    ): again(n, f, x, e) = Bool::select(Nat::le_bool(Succ(e), 2 ^ k), y, again(n, f, x, 2 ^ k)) {
+        Reflects::select(Nat::le_bool(Succ(e), 2 ^ k), leb_reflects(Succ(e), 2 ^ k), y, again(n, f, x, 2 ^ k), λ (z: BitVec(n)) => again(n, f, x, e) = z, λ (p: e < 2 ^ k) => all_stages(n, k, f, x, y, wide(m, k, a), e, (he).trans(low_enough(m, k, a, lt_of_same(a.to_nat(), e, 2 ^ k, (he).symm, p))), h), λ (p: e < 2 ^ k → Empty) => settles(x, e, le_of_not_lt(e, 2 ^ k, p)))
     }
 
     theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {
@@ -148,24 +148,22 @@ namespace BvDecide {
     theorem settled(
         n, k: ℕ, f: BitVec(n) → BitVec(n), end: BitVec(n) → BitVec(n),
         h: (x: BitVec(n)) → (p: ℕ) → n <= p → again(n, f, x, p) = end(x),
-        fits: Nat::le_bool(n, bv_limit(k)),
+        fits: Nat::le_bool(n, 2 ^ k),
     ): Settles(n, k, f) {
-        λ x p q => h(x, p, le_trans(n, bv_limit(k), p, le_of_leb(n, bv_limit(k), fits), q)).trans(h(x, bv_limit(k), le_of_leb(n, bv_limit(k), fits)).symm)
+        λ x p q => h(x, p, le_trans(n, 2 ^ k, p, le_of_leb(n, 2 ^ k, fits), q)).trans(h(x, 2 ^ k, le_of_leb(n, 2 ^ k, fits)).symm)
     }
 
-    theorem left_settles(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))):
-        Settles(n, k, λ (x: BitVec(n)) => x.shift_left_one())
-    {
+    theorem left_settles(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)): Settles(n, k, λ (x: BitVec(n)) => x.shift_left_one()) {
         settled(n, k, λ (x: BitVec(n)) => x.shift_left_one(), λ (x: BitVec(n)) => BitVec::zero, λ x p h => gone_left(n, x, p, h), fits)
     }
 
-    theorem right_settles(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))):
+    theorem right_settles(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)):
         Settles(n, k, λ (x: BitVec(n)) => x.shift_right_one())
     {
         settled(n, k, λ (x: BitVec(n)) => x.shift_right_one(), λ (x: BitVec(n)) => BitVec::zero, λ x p h => gone_right(n, x, p, h), fits)
     }
 
-    theorem signed_settles(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))):
+    theorem signed_settles(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)):
         Settles(n, k, λ (x: BitVec(n)) => x.arithmetic_shift_right_one())
     {
         settled(n, k, λ (x: BitVec(n)) => x.arithmetic_shift_right_one(), λ (x: BitVec(n)) => BitVec::repeat_bit(x.sign_bit()), λ x p h => only_sign(n, x, p, h), fits)
@@ -188,15 +186,15 @@ namespace BvDecide {
         Refl()
     }
 
-    theorem left_far(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))): Settles(n, k, left_step(n)) {
+    theorem left_far(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)): Settles(n, k, left_step(n)) {
         left_settles(n, k, fits)
     }
 
-    theorem right_far(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))): Settles(n, k, right_step(n)) {
+    theorem right_far(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)): Settles(n, k, right_step(n)) {
         right_settles(n, k, fits)
     }
 
-    theorem signed_far(n, k: ℕ, fits: Nat::le_bool(n, bv_limit(k))): Settles(n, k, signed_step(n)) {
+    theorem signed_far(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)): Settles(n, k, signed_step(n)) {
         signed_settles(n, k, fits)
     }
 }

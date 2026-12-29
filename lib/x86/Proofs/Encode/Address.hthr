@@ -260,7 +260,7 @@ namespace Address {
                 false => Refl(),
             },
             w + 1 => match s {
-                true => toNat_sext_ones(_, _, _, toNat_sext_fill(w, true), bv_limit_step(w)),
+                true => toNat_sext_ones(_, _, _, toNat_sext_fill(w, true), pow_two_succ_add(w)),
                 false => toNat_sext_zeros(_, toNat_sext_fill(w, false)),
             },
         }
@@ -275,7 +275,7 @@ namespace Address {
                 0 => false_elim(toNat_sext_none(k, le)),
                 w + 1 => match s {
                     true =>
-                        toNat_sext_high(_, _, Nat::of_bit(b), _, _, _, _, ih(w, true, toNat_sext_less(k, w, le)), bv_limit_step(k), bv_limit_step(w)),
+                        toNat_sext_high(_, _, Nat::of_bit(b), _, _, _, _, ih(w, true, toNat_sext_less(k, w, le)), pow_two_succ_add(k), pow_two_succ_add(w)),
                     false => toNat_sext_low(_, _, Nat::of_bit(b), ih(w, false, toNat_sext_less(k, w, le))),
                 },
             },
@@ -1068,7 +1068,7 @@ namespace Address {
     theorem short_back_room(j: ℕ, le: j <= 56): 8 <= 64 - j { by ground() }
 
     theorem short_back_small(j: ℕ, le: j <= 56): 2 ^ j < 2 ^ 64 {
-        let step: 2 ^ Succ(j) = 2 ^ j + 2 ^ j := bv_limit_step(j);
+        let step: 2 ^ Succ(j) = 2 ^ j + 2 ^ j := pow_two_succ_add(j);
         let pos: 1 <= 2 ^ j := Native::one_le_pow(j, 2, short_back_two);
         let top: 2 ^ Succ(j) <= 2 ^ 64 :=
             Native::pow_le_pow_right(n = 2, short_back_two, short_back_up(j, le));

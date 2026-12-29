@@ -171,7 +171,7 @@ theorem large_word: 86017 <= 2 ^ 64 { le_of_leb(_, _, Refl()) }
 theorem not_so_large({ x, all: ℕ }, p: all <= 21 * x, large: 86017 <= all, small: x <= 4096): Empty { by omega }
 
 theorem Fits::small({ x: u64 }, small: x.to_nat() <= 4096): Fits(x) {
-    match Word::mul_known(64, 21, x) {
+    match BitVec::mul_known(64, 21, x) {
         Inl(whole) => {
             have is := whole.right;
             rw(twenty_one) in is;

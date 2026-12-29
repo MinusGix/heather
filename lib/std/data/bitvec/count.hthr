@@ -145,7 +145,7 @@ namespace BitVec {
 // Every count fits in a word of the same width, even for the empty word.
 namespace BitVec {
     theorem count_fits(n, c: ℕ, h: c <= n): of_nat(c, n := n).to_nat() = c {
-        to_nat_of_nat(n, c, le_trans(Succ(c), Succ(n), bv_limit(n), nat_lift_le(c, n, h), lt_two_pow(n)))
+        to_nat_of_nat(n, c, le_trans(Succ(c), Succ(n), 2 ^ n, nat_lift_le(c, n, h), lt_two_pow(n)))
     }
 
     theorem ctz_to_nat({ n: ℕ }, x: BitVec(n)): x.ctz().to_nat() = x.trailing_zeros() {

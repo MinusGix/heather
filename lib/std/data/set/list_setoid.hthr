@@ -1,4 +1,4 @@
-import std::algebra::order;
+import std::order::core;
 import std::data::list::list;
 
 fn SameMembers<A>(xs, ys: List<A>) → Sort { ∀ a: A, Mem(a, xs) ↔ Mem(a, ys) }

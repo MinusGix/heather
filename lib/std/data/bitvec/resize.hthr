@@ -26,7 +26,7 @@ namespace BitVec {
     theorem resize_self(n: ℕ, x: BitVec(n)): x.resize(n) = x { of_nat_to_nat(x) }
 
     theorem resize_to_nat(n, m: ℕ, fits: n <= m, x: BitVec(n)): x.resize(m).to_nat() = x.to_nat() {
-        to_nat_of_nat(m, x.to_nat(), lt_of_lt_of_le(x.to_nat(), bv_limit(n), bv_limit(m), to_nat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits)))
+        to_nat_of_nat(m, x.to_nat(), lt_of_lt_of_le(x.to_nat(), 2 ^ n, 2 ^ m, to_nat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits)))
     }
 
     theorem resize_widened(n, m: ℕ, fits: n <= m, x: BitVec(n), w: ℕ): x.resize(m).resize(w) = x.resize(w) {
@@ -38,7 +38,7 @@ namespace BitVec {
     }
 
     theorem of_nat_narrowed(n, m: ℕ, fits: n <= m, v: ℕ): of_nat(v, n := m).resize(n) = of_nat(v, n := n) {
-        to_nat_inj(to_nat_of_nat_mod(n, of_nat(v, n := m).to_nat()).trans(cong_fn(λ (a: ℕ) => (a % bv_limit(n)), to_nat_of_nat_mod(m, v)).trans(mod_mod_of_dvd(v, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits)).trans(to_nat_of_nat_mod(n, v).symm))))
+        to_nat_inj(to_nat_of_nat_mod(n, of_nat(v, n := m).to_nat()).trans(cong_fn(λ (a: ℕ) => (a % 2 ^ n), to_nat_of_nat_mod(m, v)).trans(mod_mod_of_dvd(v, 2 ^ m, 2 ^ n, pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits)).trans(to_nat_of_nat_mod(n, v).symm))))
     }
 
     theorem resize_narrowed(n, m: ℕ, fits: n <= m, { k: ℕ }, x: BitVec(k)): x.resize(m).resize(n) = x.resize(n) {
@@ -94,17 +94,17 @@ namespace BitVec {
         n, m: ℕ,
         fits: n <= m,
         x: BitVec(m), y: BitVec(n), u, v: ℕ,
-        h: x.to_nat() = u % bv_limit(m),
+        h: x.to_nat() = u % 2 ^ m,
         e: u = v,
-        g: y.to_nat() = v % bv_limit(n),
+        g: y.to_nat() = v % 2 ^ n,
     ): x.resize(n) = y {
-        let reduce := λ (a: ℕ) => a % bv_limit(n);
+        let reduce := λ (a: ℕ) => a % 2 ^ n;
         let p :=
-            mod_mod_of_dvd(u, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits));
+            mod_mod_of_dvd(u, 2 ^ m, 2 ^ n, pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits));
         to_nat_inj(to_nat_of_nat_mod(n, x.to_nat()).trans(cong_fn(reduce, h).trans((p).trans(cong_fn(reduce, e).trans((g).symm)))))
     }
 
-    theorem to_nat_mul_mod({ n: ℕ }, a, b: BitVec(n)): a.mul(b).to_nat() = ((a.to_nat() * b.to_nat()) % bv_limit(n)) {
+    theorem to_nat_mul_mod({ n: ℕ }, a, b: BitVec(n)): a.mul(b).to_nat() = ((a.to_nat() * b.to_nat()) % 2 ^ n) {
         to_nat_of_nat_mod(n, a.to_nat() * b.to_nat())
     }
 

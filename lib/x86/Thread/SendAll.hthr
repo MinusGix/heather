@@ -160,7 +160,7 @@ namespace SendAll {
         h: x.to_nat() <= t.len(),
     ): (size - x).to_nat() = t.drop(x.to_nat()).len() {
         have less := len_left(t, x.to_nat(), h);
-        match Word::sub_known(64, size, x) {
+        match BitVec::sub_known(64, size, x) {
             Inl(small) => {
                 have sum: (size - x).to_nat() + x.to_nat() = size.to_nat() := small.right;
                 by omega

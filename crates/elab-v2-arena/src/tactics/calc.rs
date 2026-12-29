@@ -439,7 +439,7 @@ proved: {claim}").into());
     fn of_order(&mut self, relations: &[(E, u32)]) -> Result<Option<(E, E)>> {
         use super::ordered::Relation::*;
         let [(first, _), (second, _)] = *relations else { return Ok(None) };
-        if self.module.library("std::algebra::order", "Order::le_of_same_of_le").is_none() { return Ok(None) }
+        if self.module.library("std::order::core", "Order::le_of_same_of_le").is_none() { return Ok(None) }
         let order = match self.order_of(first)? { Some(o) => Some(o), None => self.order_of(second)? };
         let Some(mut o) = order else { return Ok(None) };
         let (Some(a), Some(b)) = (self.relation(&mut o, first)?, self.relation(&mut o, second)?) else { return Ok(None) };

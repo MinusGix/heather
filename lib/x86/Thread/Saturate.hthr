@@ -57,7 +57,7 @@ namespace Saturate {
 
     // `high` is what the model computes for the greatest value.
     theorem stays(k: ℕ, x: Bits(Succ(k)), high: Int, is_: high = OfNat(Nat::ones(k))):
-        BitVec::bv_int(Succ(k), Lanes::clamp(-OfNat(bv_limit(k)), high, x.to_int())) = x
+        BitVec::bv_int(Succ(k), Lanes::clamp(-OfNat(2 ^ k), high, x.to_int())) = x
     {
         cong_fn(BitVec::bv_int(Succ(k)), clamp_inside(_, _, _, BitVec::to_int_ge(k, x), eq_subst_l(λ (h: Int) => BitVec::to_int(x) <= h, is_, word_upper(BitVec::to_int(x), k, BitVec::to_int_lt(k, x))))).trans(of_int_toInt(k, x))
     }
