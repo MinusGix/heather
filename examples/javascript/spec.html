@@ -777,6 +777,22 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-requireobjectcoercible" type="abstract operation" oldids="table-requireobjectcoercible-results,table-14">
+      <h1>
+        RequireObjectCoercible (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It throws an error if _argument_ is a value that cannot be converted to an Object using ToObject.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is either *undefined* or *null*, throw a *TypeError* exception.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-iscallable" type="abstract operation">
       <h1>
         IsCallable (
@@ -806,6 +822,27 @@
       </dl>
       <emu-alg>
         1. Return ? <emu-meta effects="user-code">_O_.[[IsExtensible]]()</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-isstringwellformedunicode" type="abstract operation">
+      <h1>
+        Static Semantics: IsStringWellFormedUnicode (
+          _string_: a String,
+        ): a Boolean
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It interprets _string_ as a sequence of UTF-16 encoded code points, as described in <emu-xref href="#sec-ecmascript-language-types-string-type"></emu-xref>, and determines whether it is a <a href="http://www.unicode.org/glossary/#well_formed_code_unit_sequence">well formed</a> UTF-16 sequence.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _len_ be the length of _string_.
+        1. Let _k_ be 0.
+        1. Repeat, while _k_ &lt; _len_,
+          1. Let _cp_ be CodePointAt(_string_, _k_).
+          1. If _cp_.[[IsUnpairedSurrogate]] is *true*, return *false*.
+          1. Set _k_ to _k_ + _cp_.[[CodeUnitCount]].
+        1. Return *true*.
       </emu-alg>
     </emu-clause>
 
@@ -1748,6 +1785,109 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-utf16encodecodepoint" type="abstract operation" oldids="sec-utf16encoding,sec-codepointtoutf16codeunits">
+      <h1>
+        Static Semantics: UTF16EncodeCodePoint (
+          _cp_: a Unicode code point,
+        ): a String
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Assert: 0 ≤ _cp_ ≤ 0x10FFFF.
+        1. If _cp_ ≤ 0xFFFF, return the String value consisting of the code unit whose numeric value is _cp_.
+        1. Let _cu1_ be the code unit whose numeric value is floor((_cp_ - 0x10000) / 0x400) + 0xD800.
+        1. Let _cu2_ be the code unit whose numeric value is ((_cp_ - 0x10000) modulo 0x400) + 0xDC00.
+        1. Return the string-concatenation of _cu1_ and _cu2_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-codepointstostring" type="abstract operation" oldids="sec-utf16encode">
+      <h1>
+        Static Semantics: CodePointsToString (
+          _text_: a sequence of Unicode code points,
+        ): a String
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _text_ into a String value, as described in <emu-xref href="#sec-ecmascript-language-types-string-type"></emu-xref>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _result_ be the empty String.
+        1. For each code point _cp_ of _text_, do
+          1. Set _result_ to the string-concatenation of _result_ and UTF16EncodeCodePoint(_cp_).
+        1. Return _result_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-utf16decodesurrogatepair" type="abstract operation" oldids="sec-utf16decode,utf16decodesurrogatepair">
+      <h1>
+        Static Semantics: UTF16SurrogatePairToCodePoint (
+          _lead_: a code unit,
+          _trail_: a code unit,
+        ): a code point
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>Two code units that form a UTF-16 surrogate pair are converted to a code point.</dd>
+      </dl>
+      <emu-alg>
+        1. Assert: _lead_ is a leading surrogate and _trail_ is a trailing surrogate.
+        1. Let _cp_ be (_lead_ - 0xD800) × 0x400 + (_trail_ - 0xDC00) + 0x10000.
+        1. Return the code point _cp_.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-codepointat" type="abstract operation">
+      <h1>
+        Static Semantics: CodePointAt (
+          _string_: a String,
+          _position_: a non-negative integer,
+        ): a Record with fields [[CodePoint]] (a code point), [[CodeUnitCount]] (a positive integer), and [[IsUnpairedSurrogate]] (a Boolean)
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It interprets _string_ as a sequence of UTF-16 encoded code points, as described in <emu-xref href="#sec-ecmascript-language-types-string-type"></emu-xref>, and reads from it a single code point starting with the code unit at index _position_.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _size_ be the length of _string_.
+        1. Assert: _position_ ≥ 0 and _position_ &lt; _size_.
+        1. Let _first_ be the code unit at index _position_ within _string_.
+        1. Let _cp_ be the code point whose numeric value is the numeric value of _first_.
+        1. If _first_ is neither a leading surrogate nor a trailing surrogate, then
+          1. Return the Record { [[CodePoint]]: _cp_, [[CodeUnitCount]]: 1, [[IsUnpairedSurrogate]]: *false* }.
+        1. If _first_ is a trailing surrogate or _position_ + 1 = _size_, then
+          1. Return the Record { [[CodePoint]]: _cp_, [[CodeUnitCount]]: 1, [[IsUnpairedSurrogate]]: *true* }.
+        1. Let _second_ be the code unit at index _position_ + 1 within _string_.
+        1. If _second_ is not a trailing surrogate, then
+          1. Return the Record { [[CodePoint]]: _cp_, [[CodeUnitCount]]: 1, [[IsUnpairedSurrogate]]: *true* }.
+        1. Set _cp_ to UTF16SurrogatePairToCodePoint(_first_, _second_).
+        1. Return the Record { [[CodePoint]]: _cp_, [[CodeUnitCount]]: 2, [[IsUnpairedSurrogate]]: *false* }.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-stringtocodepoints" type="abstract operation" oldids="sec-utf16decodestring">
+      <h1>
+        Static Semantics: StringToCodePoints (
+          _string_: a String,
+        ): a List of code points
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It returns the sequence of Unicode code points that results from interpreting _string_ as UTF-16 encoded Unicode text as described in <emu-xref href="#sec-ecmascript-language-types-string-type"></emu-xref>.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _codePoints_ be a new empty List.
+        1. Let _size_ be the length of _string_.
+        1. Let _position_ be 0.
+        1. Repeat, while _position_ &lt; _size_,
+          1. Let _cp_ be CodePointAt(_string_, _position_).
+          1. Append _cp_.[[CodePoint]] to _codePoints_.
+          1. Set _position_ to _position_ + _cp_.[[CodeUnitCount]].
+        1. Return _codePoints_.
+      </emu-alg>
+    </emu-clause>
+
       <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
         <h1>Runtime Semantics: Evaluation</h1>
         <emu-grammar>MemberExpression : MemberExpression `[` Expression `]`</emu-grammar>
@@ -2291,6 +2431,39 @@
         </emu-alg>
         <p>This property has the attributes { [[Writable]]: *false*, [[Enumerable]]: *false*, [[Configurable]]: *true* }.</p>
         <p>The value of the *"name"* property of this method is *"[Symbol.toPrimitive]"*.</p>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.iswellformed" type="built-in function">
+        <h1>String.prototype.isWellFormed ( )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Return IsStringWellFormedUnicode(_S_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-string.prototype.towellformed" type="built-in function">
+        <h1>String.prototype.toWellFormed ( )</h1>
+        <p>This method returns a String representation of this object with all leading surrogates and trailing surrogates that are not part of a surrogate pair replaced with U+FFFD (REPLACEMENT CHARACTER).</p>
+        <p>It performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _O_ be the *this* value.
+          1. Perform ? RequireObjectCoercible(_O_).
+          1. Let _S_ be ? ToString(_O_).
+          1. Let _strLen_ be the length of _S_.
+          1. Let _k_ be 0.
+          1. Let _result_ be the empty String.
+          1. Repeat, while _k_ &lt; _strLen_,
+            1. Let _cp_ be CodePointAt(_S_, _k_).
+            1. If _cp_.[[IsUnpairedSurrogate]] is *true*, then
+              1. Set _result_ to the string-concatenation of _result_ and 0xFFFD (REPLACEMENT CHARACTER).
+            1. Else,
+              1. Set _result_ to the string-concatenation of _result_ and UTF16EncodeCodePoint(_cp_.[[CodePoint]]).
+            1. Set _k_ to _k_ + _cp_.[[CodeUnitCount]].
+          1. Return _result_.
+        </emu-alg>
       </emu-clause>
 
       <emu-clause id="sec-map.prototype.clear" type="built-in function">

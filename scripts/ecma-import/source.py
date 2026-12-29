@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "711e9a5c7e3c317afc086cdb25a02d39adcb85b6864778d508e099b4ef389deb"
+SNAPSHOT_SHA256 = "b96fb4c3ee063159aa17b166dfd7dae3a86bcde5835e95d8a97a4851f35d6c01"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -118,6 +118,30 @@ UPSERT = {
     "sec-map.prototype.getorinsert": "Map.prototype.getOrInsert ( _key_, _value_ )",
     "sec-map.prototype.getorinsertcomputed": "Map.prototype.getOrInsertComputed ( _key_, _callback_ )",
 }
+ENCODING = DIRECTORY / "encoding.hthr"
+CODE_POINTS = DIRECTORY / "code_points.hthr"
+WELL_FORMED = DIRECTORY / "well_formed.hthr"
+POINT_INFO = ("a Record with fields [[CodePoint]] (a code point), [[CodeUnitCount]] (a positive integer), "
+              "and [[IsUnpairedSurrogate]] (a Boolean)")
+UTF16_HEADERS = {
+    "sec-utf16encodecodepoint": "Static Semantics: UTF16EncodeCodePoint ( _cp_: a Unicode code point, ): a String",
+    "sec-codepointstostring": "Static Semantics: CodePointsToString ( _text_: a sequence of Unicode code points, ): a String",
+    "sec-utf16decodesurrogatepair": "Static Semantics: UTF16SurrogatePairToCodePoint ( _lead_: a code unit, _trail_: a code unit, ): a code point",
+}
+POINT_HEADERS = {
+    "sec-codepointat": "Static Semantics: CodePointAt ( _string_: a String, _position_: a non-negative integer, ): " + POINT_INFO,
+    "sec-stringtocodepoints": "Static Semantics: StringToCodePoints ( _string_: a String, ): a List of code points",
+    "sec-isstringwellformedunicode": "Static Semantics: IsStringWellFormedUnicode ( _string_: a String, ): a Boolean",
+}
+STRING_BUILTINS = {
+    "sec-string.prototype.iswellformed": "String.prototype.isWellFormed ( )",
+    "sec-string.prototype.towellformed": "String.prototype.toWellFormed ( )",
+}
+STRING_HEADERS = {
+    "sec-requireobjectcoercible": "RequireObjectCoercible ( " + ARGUMENT + UNUSED,
+    **STRING_BUILTINS,
+}
+UNICODE_HEADERS = {**UTF16_HEADERS, **POINT_HEADERS, **STRING_HEADERS}
 VISITS = DIRECTORY / "visits.hthr"
 VISIT_HEADERS = {f"sec-{owner.lower()}.prototype.foreach": f"{owner}.prototype.forEach ( _callback_ [ , _thisArg_ ] )"
                  for owner in ("Map", "Set")}
@@ -235,6 +259,7 @@ HEADERS = {
     **NUMBER_HEADERS,
     **ORDER_HEADERS,
     **COLLECTION_HEADERS,
+    **UNICODE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -322,7 +347,7 @@ class Algorithm:
             return PRODUCTIONS[self.clause][self.production]
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
-        name = self.header.partition(" (")[0]
+        name = self.header.removeprefix("Static Semantics: ").partition(" (")[0]
         if self.clause in INTERNAL_RECEIVERS:
             owner = INTERNAL_RECEIVERS[self.clause].split()[1:]
             return "".join(part[0].upper() + part[1:] for part in owner) + "." + name

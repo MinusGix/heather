@@ -8,16 +8,12 @@ WRAPPERS = {"Boolean": "Boolean", "Number": "Number", "String": "Str", "Symbol":
 ERROR = "throw a *TypeError* exception."
 
 
-def expand_table(text):
-    """The 2025 ToObject table has a row for every input. Read the
-    actual cells and reduce them to the same disjoint tests. Only the
-    reviewed table in the edition comparison uses this normalization.
-    """
-    section = clauses(text, {"sec-toobject": None})["sec-toobject"]
-    link = '<emu-xref href="#table-toobject-conversions"></emu-xref>'
-    tables = re.findall(r'<emu-table id="table-toobject-conversions"[^>]*>(.*?)</emu-table>', section, re.S)
+def conversion_table(text, clause, table_id):
+    section = clauses(text, {clause: None})[clause]
+    link = f'<emu-xref href="#{table_id}"></emu-xref>'
+    tables = re.findall(rf'<emu-table id="{table_id}"[^>]*>(.*?)</emu-table>', section, re.S)
     if section.count(link) != 1 or section.count("<emu-table ") != 1 or len(tables) != 1 or "<emu-alg" in section:
-        raise ValueError("expected one ToObject table and reference")
+        raise ValueError(f"expected one {clause} table and reference")
     table = " ".join(tables[0].split())
     head = "<table> <thead> <tr> <th> Argument Type </th> <th> Result </th> </tr> </thead> "
     if not table.startswith(head) or not table.endswith(" </table>"):
@@ -25,26 +21,47 @@ def expand_table(text):
     body = table[len(head):-len(" </table>")]
     rows = {}
     if not body.startswith("<tr> ") or not body.endswith(" </tr>"):
-        raise ValueError("expected ToObject rows")
+        raise ValueError("expected conversion rows")
     for line in body[len("<tr> "):-len(" </tr>")].split(" </tr> <tr> "):
         cells = re.fullmatch(r"<td> (\w+) </td> <td> (.+) </td>", line)
         if not cells or cells[1] in rows:
-            raise ValueError("expected unique ToObject table rows")
+            raise ValueError("expected unique conversion table rows")
         rows[cells[1]] = cells[2]
     if (rows.keys() != WRAPPERS.keys() | {"Null", "Undefined", "Object"}
             or rows["Undefined"] != rows["Null"] or rows["Null"] != "Throw a *TypeError* exception."):
         raise ValueError("expected complete conversion table with nullish errors")
+    return section, rows
+
+
+def expand_rows(text, section, steps):
+    numbered = "\n".join("        1. " + step for step in steps)
+    start = section.index("<emu-table ")
+    end = section.index("</emu-table>", start) + len("</emu-table>")
+    expanded = section[:start] + "<emu-alg>\n" + numbered + "\n      </emu-alg>" + section[end:]
+    return text.replace(section, expanded)
+
+
+def expand_table(text):
+    """The 2025 ToObject table has a row for every input. Read the
+    actual cells and reduce them to the same disjoint tests. Only the
+    reviewed table in the edition comparison uses this normalization.
+    """
+    section, rows = conversion_table(text, "sec-toobject", "table-toobject-conversions")
     steps = ["If _argument_ is either *undefined* or *null*, " + ERROR]
     for ty in WRAPPERS:
         if not rows[ty].startswith("Return "):
             raise ValueError(f"expected {ty} allocation")
         steps.append(f"If _argument_ is a {ty}, return " + rows[ty].removeprefix("Return "))
     steps += ["Assert: _argument_ is an Object.", rows["Object"]]
-    numbered = "\n".join("        1. " + step for step in steps)
-    start = section.index("<emu-table ")
-    end = section.index("</emu-table>", start) + len("</emu-table>")
-    expanded = section[:start] + "<emu-alg>\n" + numbered + "\n      </emu-alg>" + section[end:]
-    return text.replace(section, expanded)
+    return expand_rows(text, section, steps)
+
+
+def expand_coercible(text):
+    """The 2025 operation returns the argument. Keep that result in the comparison."""
+    section, rows = conversion_table(text, "sec-requireobjectcoercible", "table-requireobjectcoercible-results")
+    if any(rows[t] != "Return _argument_." for t in (*WRAPPERS, "Object")):
+        raise ValueError("expected each coercible value unchanged")
+    return expand_rows(text, section, ["If _argument_ is either *undefined* or *null*, " + ERROR, rows["Object"]])
 
 
 def to_object(rule):

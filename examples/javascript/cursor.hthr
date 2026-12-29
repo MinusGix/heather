@@ -1,0 +1,58 @@
+import self::code_point_laws;
+import std::data::list::loop;
+
+namespace UTF16 {
+    fn Step(xs: List<CodeUnit>, info: Info) → Sort {
+        0 < info.count
+            ∧ info.count <= xs.len()
+            ∧ records(xs) = [info, ..records(xs.drop(info.count))]
+    }
+
+    theorem step_one(x: CodeUnit, xs: List<CodeUnit>, no: ¬joins(x, xs.head())): Step([x, ..xs], read(x, xs.head())) {
+        rw(one(x, xs.head(), no));
+        have rest: [x, ..xs].drop(1) = xs := drop_zero(xs);
+        have width: 1 <= [x, ..xs].len() := by omega;
+        ⟨le_refl(1), ⟨width, { rw(rest); single(x, xs, no) }⟩⟩
+    }
+
+    theorem step_two(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: lead(x), b: trail(y),
+    ): Step([x, y, ..xs], read(x, Some(y))) {
+        rw(two(x, y, a, b));
+        have rest: [x, y, ..xs].drop(2) = xs := drop_zero(xs);
+        have width: 2 <= [x, y, ..xs].len() := by omega;
+        ⟨self_succ(1), ⟨width, { rw(rest); double(x, y, xs, a, b) }⟩⟩
+    }
+
+    theorem step(x: CodeUnit, xs: List<CodeUnit>): Step([x, ..xs], read(x, xs.head())) {
+        match xs {
+            [] => step_one(x, [], by ground(joins, continues)),
+            [y, ..ys] => if both: joins(x, Some(y)) {
+                step_two(x, y, ys, by ground(joins), by ground(joins, continues))
+            } else {
+                step_one(x, [y, ..ys], by ground)
+            },
+        }
+    }
+
+    // Indexed CodePointAt on the original JS String agrees with scanning
+    // the suffix, even when i starts inside a pair.
+    theorem indexed(s: JSString, i: ℕ, inside: i < s.value.len()): Step(s.value.drop(i), at_index(s, i, inside)) {
+        rw(drop_here(s.value, i, inside), at_index, nth_drop(s.value, i + 1), (by omega: i + 1 = Succ(i)));
+        step(at(s.value, i, inside), s.value.drop(Succ(i)))
+    }
+
+    theorem advance(s: JSString, i: ℕ, inside: i < s.value.len(), info: Info, here: at_index(s, i, inside) = info):
+        i < i + info.count
+            ∧ i + info.count <= s.value.len()
+            ∧ records(s.value.drop(i)) = [info, ..records(s.value.drop(i + info.count))]
+    {
+        have valid := indexed(s, i, inside);
+        rw(here) in valid;
+        have yes := valid.left;
+        have width := valid.right.left;
+        rw(len_drop) in width;
+        ⟨by omega, ⟨by omega, { rw(-drop_drop(s.value, i, info.count)); valid.right.right }⟩⟩
+    }
+}

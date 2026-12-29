@@ -1,0 +1,95 @@
+import self::infra_laws;
+
+namespace UTF16 {
+    fn ends(xs: List<CodeUnit>) → Bool {
+        match xs.last() {
+            None => false,
+            Some(x) => lead(x),
+        }
+    }
+
+    fn crosses(xs, ys: List<CodeUnit>) → Bool { ends(xs) && continues(ys.head()) }
+
+    theorem safe(x: CodeUnit): ¬surrogate(scrub(x)) {
+        if bad: surrogate(x) {
+            have clean := of_point(substitute).mp(of_replacement);
+            clean
+        } else {
+            by ground
+        }
+    }
+
+    theorem either_left(a, b: Bool, h: a): (a || b) = true { by ground }
+
+    theorem different(x: CodeUnit, a: lead(x)): ¬(x = scrub(x)) {
+        λ same => {
+            have clean := safe(x);
+            rw(-same) in clean;
+            have yes: surrogate(x) := either_left(lead(x), trail(x), a);
+            clean(yes)
+        }
+    }
+
+    theorem left_unit(x: CodeUnit, ys: List<CodeUnit>):
+        repair([x, ..ys]) = [scrub(x), ..repair(ys)] ↔ ¬joins(x, ys.head())
+    {
+        ⟨
+            λ same => match ys {
+                [] => by ground(joins, continues),
+                [y, ..rest] => λ both => {
+                    have a: lead(x) := by ground(joins);
+                    have b: trail(y) := by ground(joins, continues);
+                    rw(repair_two(x, y, rest, a, b)) in same;
+                    different(x, a, cons_inj(same).fst)
+                },
+            },
+            repair_one(x, ys),
+        ⟩
+    }
+
+    theorem cons_equal(x: CodeUnit, xs, ys: List<CodeUnit>): [x, ..xs] = [x, ..ys] ↔ xs = ys {
+        ⟨λ same => cons_inj(same).snd, λ same => by rw(same)⟩
+    }
+
+    fn Fits(xs, ys: List<CodeUnit>) → Sort {
+        repair(xs ++ ys) = repair(xs) ++ repair(ys) ↔ ¬crosses(xs, ys)
+    }
+
+    theorem prepend(x: CodeUnit, xs, ys: List<CodeUnit>, no: ¬joins(x, xs.head())): Fits(xs, ys) → Fits([x, ..xs], ys) {
+        match xs {
+            [] => λ _ => { rw(Fits, repair_one(x, [], no)); left_unit(x, ys) },
+            [y, ..rest] => λ ih => {
+                have take: repair([x, y, ..rest] ++ ys) =
+                    [scrub(x), ..repair([y, ..rest] ++ ys)] := repair_one(x, [y, ..rest] ++ ys, no);
+                rw(Fits, repair_one(x, [y, ..rest], no), take);
+                have skip := cons_equal(scrub(x), repair([y, ..rest] ++ ys), repair([y, ..rest]) ++ repair(ys));
+                ⟨λ e => ih.mp(skip.mp(e)), λ good => skip.mpr(ih.mpr(good))⟩
+            },
+        }
+    }
+
+    theorem after_pair(x, y: CodeUnit, xs: List<CodeUnit>, b: trail(y)): ends([x, y, ..xs]) = ends(xs) {
+        match xs {
+            [] => Bool::eq_false_of_not_true(λ a => disjoint(y, a, b)),
+            [z, ..zs] => Refl(),
+        }
+    }
+
+    theorem prepend_pair(
+        x, y: CodeUnit, xs, ys: List<CodeUnit>,
+        a: lead(x), b: trail(y),
+        ih: Fits(xs, ys),
+    ): Fits([x, y, ..xs], ys) {
+        have take: repair([x, y, ..xs] ++ ys) =
+            [x, y, ..repair(xs ++ ys)] := repair_two(x, y, xs ++ ys, a, b);
+        rw(Fits, repair_two(x, y, xs, a, b), take, crosses, after_pair(x, y, xs, b));
+        have fst := cons_equal(x, [y, ..repair(xs ++ ys)], [y, ..repair(xs) ++ repair(ys)]);
+        have snd := cons_equal(y, repair(xs ++ ys), repair(xs) ++ repair(ys));
+        ⟨λ e => ih.mp(snd.mp(fst.mp(e))), λ good => fst.mpr(snd.mpr(ih.mpr(good)))⟩
+    }
+
+    theorem chunks(xs, ys: List<CodeUnit>): repair(xs ++ ys) = repair(xs) ++ repair(ys) ↔ ¬crosses(xs, ys) {
+        adjacent(λ zs => Fits(zs, ys), ⟨λ _ => by ground(crosses, ends), λ _ => Refl()⟩,
+            λ x zs => prepend(x, zs, ys), λ x y zs => prepend_pair(x, y, zs, ys), xs).left
+    }
+}

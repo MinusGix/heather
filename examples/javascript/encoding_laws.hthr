@@ -1,0 +1,71 @@
+import self::encoding;
+
+namespace UTF16 {
+    theorem reassemble(n, base, d, high, low: ℕ, wide: base <= n):
+        ((n - base) / d + high - high) * d + ((n - base) % d + low - low) + base = n
+    {
+        rw(add_sub_cancel, add_sub_cancel, div_mul_add_mod);
+        sub_add_cancel(base, n, wide)
+    }
+
+    theorem separate(x, y, base, d, high, low: ℕ, a: high <= x, b: low <= y, small: y - low < d):
+        ((x - high) * d + (y - low) + base - base) / d + high = x
+            ∧ ((x - high) * d + (y - low) + base - base) % d + low = y
+    {
+        have parts := div_mod_unique((x - high) * d + (y - low), d, x - high, y - low, Refl(), small);
+        rw(add_sub_cancel, parts.left, parts.right);
+        ⟨sub_add_cancel(high, x, a), sub_add_cancel(low, y, b)⟩
+    }
+
+    theorem first_leads(c: JSCodePoint, wide: 0x10000 <= c.value): lead(first(c, wide)) {
+        lead_iff(first(c, wide)).mpr(high(c, wide))
+    }
+
+    theorem second_trails(c: JSCodePoint, wide: 0x10000 <= c.value): trail(second(c, wide)) {
+        trail_iff(second(c, wide)).mpr(low(c, wide))
+    }
+
+    theorem back(c: JSCodePoint, wide: 0x10000 <= c.value):
+        pair(first(c, wide), second(c, wide), first_leads(c, wide), second_trails(c, wide)) = c
+    {
+        apply project_inj;
+        reassemble(c.value, 0x10000, 0x400, 0xd800, 0xdc00, wide)
+    }
+
+    theorem above(x, y: CodeUnit, a: lead(x), b: trail(y)): 0x10000 <= pair(x, y, a, b).value {
+        le_add_r(_, 0x10000)
+    }
+
+    theorem compact(n: ℕ, h: n < 65536): n <= 0xffff { by omega }
+
+    theorem too_big(n: ℕ, h: 0x10000 <= n, small: n <= 0xffff): Empty { by omega }
+
+    theorem encode_point(u: CodeUnit): encode(point(u)) = [u] {
+        if bmp: point(u).value <= 0xffff {
+            have eq: CodeUnit::literal(point(u).value, small(point(u).value, bmp)) = u := { apply project_inj; Refl() };
+            cong_fn(λ (x: CodeUnit) => [x], eq)
+        } else {
+            false_elim(bmp(compact(u.value, u.valid)))
+        }
+    }
+
+    theorem encode_wide(c: JSCodePoint, wide: 0x10000 <= c.value): encode(c) = [first(c, wide), second(c, wide)] {
+        if bmp: c.value <= 0xffff {
+            false_elim(too_big(c.value, wide, bmp))
+        } else {
+            Refl()
+        }
+    }
+
+    theorem encode_pair(x, y: CodeUnit, a: lead(x), b: trail(y)): encode(pair(x, y, a, b)) = [x, y] {
+        let c := pair(x, y, a, b);
+        have wide := above(x, y, a, b);
+        have l := lead_iff(x).mp(a);
+        have r := trail_iff(y).mp(b);
+        have split := separate(x.value, y.value, 0x10000, 0x400, 0xd800, 0xdc00, l.left, r.left,
+            shift(y.value, 0xdc00, 0xe000, 0x400, r.right, Refl(), by omega));
+        have left: first(c, wide) = x := { apply project_inj; split.left };
+        have right: second(c, wide) = y := { apply project_inj; split.right };
+        by rw(encode_wide(c, wide), left, right)
+    }
+}

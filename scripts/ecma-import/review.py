@@ -12,8 +12,10 @@ import sys
 import draft
 import loose
 import numeric_grammar
+import unicode_model
 from assignment import assignment
-from conversions import expand_table
+from conversions import expand_coercible, expand_table
+from source import STRING_BUILTINS, ARGUMENT, VALUE_RESULT
 from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, UPSERT, Correction, clauses, correct,
                     numbered, pinned_snapshot, read_algorithms)
 from translate import VALUES, WEB_HOST, WEB_LABEL, emit, generate, verify
@@ -103,9 +105,13 @@ def web_replacement(rule, text):
 def compare_definition(parts, rule, definition, earlier):
     # The emitter chooses the name from our table. Rename only the
     # definition, keeping the dependencies fixed for this comparison.
-    head = re.match(r"fn ([\w:]+)(<[\w, ]+>)?\(", definition)
+    head = re.match(r"fn ([\w:]+)(<[\w, ]+>)?(?=\(| → )", definition)
+    if not head:
+        raise ValueError(f"{rule.label}: no definition to compare")
     name, params = head[1], head[2] or ""
     alias = "candidate_" + name.replace("::", "_")
+    if name.startswith("UTF16::"):
+        alias = "UTF16::" + alias
     parts.append(f"// {rule.label}\n" + definition.replace("fn " + name, "fn " + alias, 1))
     # The older ?? tests the opposite condition and swaps the branches.
     # Split on the actual read, then on nullishness. This still has to
@@ -169,15 +175,17 @@ import numbers;
 import order;
 import keyed;
 import visits;
+import well_formed;
 import loose;
 import references;"""]
     text = candidate.decode("utf-8")
     numeric_grammar.compare_candidate(text, full=full)
     headers = HEADERS
     if digest == ES2025:
-        text = expand_table(text)
+        text = expand_coercible(expand_table(text))
         # The projection to the two lists is the same on shared inputs.
         headers = {k: v for k, v in HEADERS.items() if k not in UPSERT}
+        headers["sec-requireobjectcoercible"] = "RequireObjectCoercible ( " + ARGUMENT + VALUE_RESULT
         headers[INITIALIZE] = headers[INITIALIZE].replace(" or a built-in function object", "")
         parts.extend(f"// No earlier body for {name}." for name in UPSERT.values())
         note = "For InitializeInstanceElements, the earlier constructor must be an ECMAScript function object."
@@ -204,6 +212,18 @@ import references;"""]
         for fix in corrections:
             if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
                 parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
+        if digest == ES2025 and rule.name == "RequireObjectCoercible":
+            parts.append(unicode_model.previous_coercion(rule))
+            if restrictions is not None:
+                restrictions.append("RequireObjectCoercible agrees after passing the original argument to the continuation.")
+            continue
+        if digest == ES2025 and rule.clause in STRING_BUILTINS:
+            # Verify the older, value-returning prefix, then compare the rest
+            # of the method at the same argument using coercible_2025_agrees.
+            value = unicode_model.Reader(rule).bind("? RequireObjectCoercible(*this* value)")
+            parts.append(unicode_model.previous_method(rule))
+            rule = replace(rule, steps=(f"1. Let {value} be the *this* value.",
+                                        f"1. Perform ? RequireObjectCoercible({value}).", *rule.steps[1:]))
         if rule.name in WEB_RULES:
             resolved = web_replacement(rule, text)
             if show_links and resolved != rule:
@@ -223,6 +243,8 @@ import references;"""]
             definition, _ = emit(rule)
         # A loop or a total subdomain can have a separately generated
         # helper. Check its agreement even if the outer call is unchanged.
+        if rule.name == unicode_model.REPAIR:
+            definition += "\n\n" + unicode_model.clean()
         for piece in re.split(r"\n\n(?=fn )", definition):
             compare_definition(parts, rule, piece, earlier)
     return "\n\n".join(parts) + "\n"

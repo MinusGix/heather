@@ -1,0 +1,82 @@
+import self::scalars;
+
+namespace UTF16 {
+    fn scrub(x: CodeUnit) → CodeUnit { if surrogate(x) { substitute } else { x } }
+
+    theorem well_one(
+        x: CodeUnit, xs: List<CodeUnit>,
+        no: ¬joins(x, xs.head()),
+    ): well([x, ..xs]) = (! surrogate(x) && well(xs)) {
+        rw(well, single(x, xs, no));
+        Refl()
+    }
+
+    theorem well_two(x, y: CodeUnit, xs: List<CodeUnit>, a: lead(x), b: trail(y)): well([x, y, ..xs]) = well(xs) {
+        rw(well, double(x, y, xs, a, b));
+        Refl()
+    }
+
+    theorem scrubbed(x: CodeUnit): (if surrogate(x) { [substitute] } else { encode(point(x)) }) = [scrub(x)] {
+        rw(encode_point);
+        if dirty: surrogate(x) { Refl() } else { Refl() }
+    }
+
+    theorem repair_one(
+        x: CodeUnit, xs: List<CodeUnit>,
+        no: ¬joins(x, xs.head()),
+    ): repair([x, ..xs]) = [scrub(x), ..repair(xs)] {
+        rw(repair, single(x, xs, no), rebuild, scrubbed(x));
+        Refl()
+    }
+
+    theorem repair_two(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: lead(x), b: trail(y),
+    ): repair([x, y, ..xs]) = [x, y, ..repair(xs)] {
+        rw(repair, double(x, y, xs, a, b), rebuild, encode_pair(x, y, a, b));
+        Refl()
+    }
+
+    theorem length(xs: List<CodeUnit>): repair(xs).len() = xs.len() {
+        adjacent(λ ys => repair(ys).len() = ys.len(), Refl(),
+            λ x ys no ih => { rw(repair_one(x, ys, no)); cong_fn(λ (n: ℕ) => Succ(n), ih) },
+            λ x y ys a b ih => { rw(repair_two(x, y, ys, a, b)); cong_fn(λ (n: ℕ) => Succ(n), cong_fn(λ (n: ℕ) => Succ(n), ih)) },
+            xs).left
+    }
+
+    theorem kept(xs: List<CodeUnit>): well(xs) → repair(xs) = xs {
+        adjacent(
+            λ ys => well(ys) → repair(ys) = ys,
+            λ _ => Refl(),
+            λ x ys no ih ok => {
+                rw(well_one(x, ys, no)) in ok;
+                have valid: surrogate(x) = false := by ground;
+                have tail: well(ys) := by ground;
+                by rw(repair_one(x, ys, no), ih(tail), scrub, valid)
+            },
+            λ x y ys a b ih ok => { rw(well_two(x, y, ys, a, b)) in ok; by rw(repair_two(x, y, ys, a, b), ih(ok)) },
+            xs,
+        ).left
+    }
+
+    theorem complement(a, b: Bool, valid: b ↔ ¬a): (! a) = b { by ground }
+
+    theorem not_surrogate(x: CodeUnit): (! surrogate(x)) = scalar(point(x)) {
+        complement(surrogate(x), scalar(point(x)), of_point(x))
+    }
+
+    theorem criterion(xs: List<CodeUnit>): well(xs) = points(xs).all(scalar) {
+        adjacent(
+            λ ys => well(ys) = points(ys).all(scalar),
+            Refl(),
+            λ x ys no ih => { rw(well_one(x, ys, no), not_surrogate, ih, points, single(x, ys, no)); Refl() },
+            λ x y ys a b ih => {
+                rw(well_two(x, y, ys, a, b), ih, points, double(x, y, ys, a, b));
+                have ok := of_pair(x, y, a, b);
+                have h: (scalar(pair(x, y, a, b)) && points(ys).all(scalar)) = points(ys).all(scalar) := by rw(ok);
+                h.symm
+            },
+            xs,
+        ).left
+    }
+}

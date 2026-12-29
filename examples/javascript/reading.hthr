@@ -1,0 +1,83 @@
+import self::encoding_laws;
+import self::code_points;
+
+namespace UTF16 {
+    fn surrogate(x: CodeUnit) → Bool { lead(x) || trail(x) }
+
+    fn continues(next: Option<CodeUnit>) → Bool {
+        match next {
+            None => false,
+            Some(y) => trail(y),
+        }
+    }
+
+    fn joins(x: CodeUnit, next: Option<CodeUnit>) → Bool { lead(x) && continues(next) }
+
+    theorem two(x, y: CodeUnit, a: lead(x), b: trail(y)): read(x, Some(y)) = Info::mk(pair(x, y, a, b), 2, false) {
+        if normal: ! lead(x) && ! trail(x) {
+            by ground
+        } else if low: trail(x) {
+            false_elim(disjoint(x, a, low))
+        } else if wrong: ! trail(y) {
+            by ground
+        } else {
+            Refl()
+        }
+    }
+
+    theorem neither(a, b: Bool, no: ¬a ∧ ¬b): (a || b) = false { by ground }
+
+    theorem either(a, b: Bool, yes: ¬(¬a ∧ ¬b)): (a || b) = true { by ground }
+
+    theorem overlaps(a, b, c: Bool, normal: ¬(¬a ∧ ¬b), low: b = false, wrong: ¬¬c): (a && c) = true { by ground }
+
+    theorem one(x: CodeUnit, next: Option<CodeUnit>):
+        ¬joins(x, next) → read(x, next) = Info::mk(point(x), 1, surrogate(x))
+    {
+        λ no => if normal: ! lead(x) && ! trail(x) {
+            have nil: surrogate(x) = false := neither(lead(x), trail(x), normal);
+            rw(nil);
+            Refl()
+        } else {
+            have yes: surrogate(x) = true := either(lead(x), trail(x), normal);
+            rw(yes);
+            if low: trail(x) {
+                Refl()
+            } else {
+                match next {
+                    None => Refl(),
+                    Some(y) => if wrong: ! trail(y) {
+                        Refl()
+                    } else {
+                        false_elim(no(overlaps(lead(x), trail(x), trail(y), normal, low, wrong)))
+                    },
+                }
+            }
+        }
+    }
+
+    // An induction principle that follows the specified stride. At a split
+    // we may use the hypothesis for the tail or for the tail of the tail.
+    theorem adjacent(
+        P: List<CodeUnit> → Sort,
+        nil: P([]),
+        single: ∀ x: CodeUnit, ∀ xs: List<CodeUnit>, ¬joins(x, xs.head()) → P(xs) → P([x, ..xs]),
+        double: ∀ x, y: CodeUnit, ∀ xs: List<CodeUnit>, lead(x) → trail(y) → P(xs) → P([x, y, ..xs]),
+        units: List<CodeUnit>,
+    ): P(units) ∧ P(units.tail()) {
+        match units {
+            [] => ⟨nil, nil⟩,
+            [x, ..xs] with (ih) => {
+                have result: P([x, ..xs]) := match xs {
+                    [] => single(x, [], by ground(joins, continues), nil),
+                    [y, ..ys] => if both: joins(x, Some(y)) {
+                        double(x, y, ys, by ground(joins), by ground(joins, continues), ih.right)
+                    } else {
+                        single(x, [y, ..ys], by ground, ih.left)
+                    },
+                };
+                ⟨result, ih.left⟩
+            },
+        }
+    }
+}

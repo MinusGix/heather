@@ -7,9 +7,10 @@ This is not a soundness argument for a lowering or a JavaScript type system.
 from dataclasses import dataclass, field
 import re
 
+import unicode_steps as utf
 from call_sites import VAR, calls
 from contracts import TYPES
-from source import COLLECTION_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
+from source import COLLECTION_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS, INTERNAL_RECEIVERS, numbered
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -42,6 +43,8 @@ SLOTS = {
     "PrivateElements": ("Object", "List<PrivateElement>"),
     "PrivateMethods": ("Function", "List<PrivateElement>"),
     "Fields": ("Function", "List<ClassField>"),
+    "CodePoint": ("PointInfo", "CodePoint"), "CodeUnitCount": ("PointInfo", "Width"),
+    "IsUnpairedSurrogate": ("PointInfo", "Boolean"),
     "ProxyTarget": ("Proxy", "Object|Null"),
     "ProxyHandler": ("Proxy", "Object|Null"),
     "Names": ("PrivateEnvironment", "List<PrivateName>"),
@@ -57,6 +60,7 @@ SLOTS = {
 }
 CONSTANTS = {
     **{"[[" + k + "]]": "SlotName" for k in DATA_SLOTS},
+    "the empty String": "String", "a new empty List": "List<CodePoint>",
     "0": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
@@ -103,6 +107,21 @@ def slot_type(owner, field):
 
 
 def infer(expr, variables, catalog):
+    if m := utf.HIGH.fullmatch(expr) or utf.LOW.fullmatch(expr):
+        argument(m[1], "CodePoint", variables, catalog)
+        return "CodeUnit"
+    if m := utf.PAIR.fullmatch(expr):
+        for operand in (m[1], m[4]):
+            argument(operand, "CodeUnit", variables, catalog)
+        return "PointValue"
+    if m := utf.NUMERIC.fullmatch(expr):
+        argument(m[1], "CodeUnit", variables, catalog)
+        return "CodePoint"
+    if m := utf.APPEND.fullmatch(expr):
+        argument(m[1], "String", variables, catalog)
+        if not utf.REPLACEMENT.fullmatch(m[2]):
+            argument(m[2], "String", variables, catalog)
+        return "String"
     if expr in CONSTANTS:
         return CONSTANTS[expr]
     if re.fullmatch(VAR, expr):
@@ -144,7 +163,7 @@ def infer(expr, variables, catalog):
 def initial(rule, catalog):
     if rule.production:
         return {}
-    if rule.clause in COLLECTION_BUILTINS or rule.name in (
+    if rule.clause in COLLECTION_BUILTINS or rule.clause in STRING_BUILTINS or rule.name in (
             "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):
         # The headings for these builtins give names but no parameter types.
         types = ["Value"] * len(rule.parameters)
@@ -218,7 +237,7 @@ LIST_LENGTH = re.compile(rf"the number of elements in ({VAR})")
 LIST_INDEX = re.compile(rf"({VAR})\[({VAR})\]")
 WHILE_INDEX = re.compile(rf"Repeat, while ({VAR}) &lt; ({VAR}),")
 REQUIRE_SLOT = re.compile(rf"Perform \? RequireInternalSlot\(({VAR}), \[\[(MapData|SetData)\]\]\)\.")
-EACH = re.compile(rf"For each (element|Private Name|PrivateElement|Record {{ \[\[Key\]\], \[\[Value\]\] }}) ({VAR}) of ({LOCATION}), do")
+EACH = re.compile(rf"For each (element|code point|Private Name|PrivateElement|Record {{ \[\[Key\]\], \[\[Value\]\] }}) ({VAR}) of ({LOCATION}), do")
 LIVE_KEY = re.compile(rf"({LOCATION} is not ~empty~) and SameValue\(")
 NO_USER_CODE = '<emu-meta suppress-effects="user-code">'
 
@@ -310,6 +329,17 @@ class Flow:
                 raise ValueError("expected a fresh binding for a String length")
             self.declared[name], self.lengths[name] = "Length", m[1]
             return
+        if new and (m := utf.UNIT_AT.fullmatch(expr)):
+            index = m[1] + (m[2] or "")
+            if name in self.declared or m[3] not in self.bounds.get(index, ()):
+                raise ValueError(f"missing bound on {index} for {m[3]}")
+            self.declared[name] = "CodeUnit"
+            return
+        if not new and (m := utf.INCREMENT.fullmatch(expr)):
+            if name != m[1] or name not in self.bounds or self.fact(m[2], catalog)[0] != "PointInfo":
+                raise ValueError("expected a bounded cursor and a CodePointAt record")
+            self.bounds.pop(name)
+            return
         if new and (m := UNIT.fullmatch(expr)):
             if name in self.declared or m[2] not in self.bounds.get(m[1], ()):
                 raise ValueError(f"missing bound on {m[1]} for {m[2]}")
@@ -373,6 +403,15 @@ class Flow:
     def assume(self, condition, truth, path, catalog):
         if condition.endswith(" is an ordinary object") and truth:
             self.facts[condition] = "Object", frozenset((path,))
+        if truth and (m := utf.BOUND.fullmatch(condition)):
+            if self.declared.get(m[1]) != "Index" or self.declared.get(m[2]) != "Length":
+                raise ValueError("expected a String position and length")
+            self.bounds[m[1]] = frozenset((self.lengths[m[2]],))
+        if not truth and (m := utf.FINAL.fullmatch(condition)):
+            source = self.lengths.get(m[3])
+            if self.declared.get(m[1]) != "CodeUnit" or source not in self.bounds.get(m[2], ()):
+                raise ValueError("expected a bounded first code unit")
+            self.bounds[m[2] + " + 1"] = frozenset((source,))
         def narrow(name, target, positive):
             ty, reason = self.fact(name, catalog)
             group = members(target)
@@ -476,6 +515,8 @@ def check_rule(rule, catalog):
                         active = flow.copy()
                         active.assume(m[1], True, path, catalog)
                 data = check_site(rule, site, active.declared, catalog)
+                if site.name == "CodePointAt" and site.args[0] not in active.bounds.get(site.args[1], ()):
+                    raise ValueError(f"missing bound on {site.args[1]} for {site.args[0]}")
                 for arg in data["arguments"]:
                     active.check(arg, catalog)
                 if site.base:
@@ -491,6 +532,8 @@ def check_rule(rule, catalog):
                     collection, _ = flow.fact(m[3], catalog)
                     item = re.fullmatch(r"List<([A-Za-z]+)>", collection)
                     kind = "MapEntry" if m[1].startswith("Record ") else m[1].replace(" ", "")
+                    if kind == "codepoint":
+                        kind = "CodePoint"
                     if not item or (kind != "element" and item[1] != kind):
                         raise ValueError(f"expected a list of {m[1]}, found {collection}")
                     if m[2] in yes.declared:
@@ -499,7 +542,7 @@ def check_rule(rule, catalog):
                     block(path, yes)
                 elif m := WHILE_INDEX.fullmatch(text):
                     if (yes.declared.get(m[1]) != "Index" or m[2] not in yes.lengths
-                            or yes.declared[m[2]] != "Index"):
+                            or yes.declared[m[2]] not in ("Index", "Length")):
                         raise ValueError("expected a list index and list length")
                     yes.bounds[m[1]] = frozenset((yes.lengths[m[2]],))
                     block(path, yes)
@@ -526,11 +569,11 @@ def check_rule(rule, catalog):
             elif m := REQUIRE_SLOT.fullmatch(text):
                 flow.assume(m[1] + " is an Object", True, path, catalog)
                 flow.facts[m[1] + ".[[" + m[2] + "]]"] = DATA_SLOTS[m[2]], frozenset((path,))
-            elif m := re.fullmatch(rf"Append ({VAR}) to ({LOCATION})\.", text):
+            elif m := re.fullmatch(rf"Append ({LOCATION}) to ({LOCATION})\.", text):
                 target, _ = flow.fact(m[2], catalog)
                 actual, _ = flow.fact(m[1], catalog)
                 need = {"List<MapEntry>": "MapEntry", "List<SetCell>": "Value",
-                        "List<PrivateElement>": "PrivateElement"}.get(target)
+                        "List<PrivateElement>": "PrivateElement", "List<CodePoint>": "CodePoint"}.get(target)
                 if not need or not members(actual) <= members(need):
                     raise ValueError(f"cannot append {actual} to {target}")
             elif m := re.fullmatch(rf"Return 𝔽\(({VAR})\)\.", text):

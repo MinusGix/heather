@@ -8,6 +8,7 @@ import sys
 
 import catalogue
 import collections_model
+import unicode_model
 import visit_model
 import contracts
 import source_map
@@ -28,6 +29,7 @@ from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, dir
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
+                    CODE_POINTS, ENCODING, POINT_HEADERS, UNICODE_HEADERS, UTF16_HEADERS, WELL_FORMED,
                     COLLECTIONS, COLLECTION_HEADERS, VISITS, VISIT_HEADERS, ORDER, ORDER_HEADERS, ORDER_OPERATORS,
                     PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
                     RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
@@ -365,6 +367,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in UNICODE_HEADERS:
+            return unicode_model.operation(algorithm), None
         if algorithm.clause in VISIT_HEADERS:
             return visit_model.read(algorithm).emit(), None
         if algorithm.clause in COLLECTION_HEADERS:
@@ -412,6 +416,12 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause in UTF16_HEADERS:
+        return ENCODING
+    if algorithm.clause in POINT_HEADERS or algorithm.name == unicode_model.REPAIR:
+        return CODE_POINTS
+    if algorithm.clause in UNICODE_HEADERS:
+        return WELL_FORMED
     if algorithm.clause in VISIT_HEADERS:
         return VISITS
     if algorithm.clause in COLLECTION_HEADERS:
@@ -455,9 +465,11 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
+              (ENCODING, "unicode_data"), (CODE_POINTS, "encoding"), (WELL_FORMED, "conversions"),
               (ORDER, "numbers"), (COLLECTIONS, "collection_data"), (VISITS, "traversal_data"),
               (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
+    files[WELL_FORMED][0] += "\nimport self::repair_laws;"
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False
@@ -479,6 +491,8 @@ def generate(algorithms, corrections=CORRECTIONS):
             if (fix.clause, fix.production) == algorithm.key:
                 notes.append(f"// Correction: {fix.reason}")
         files[destination(algorithm)].append("\n".join(notes + [code]))
+        if algorithm.name == unicode_model.REPAIR:
+            files[WELL_FORMED].append("\n".join(notes + [unicode_model.clean()]))
         if algorithm.clause == LOOSE:
             equations = loose_unfold.generate(raw, algorithm, WEB_HOST)
             files[LOOSE_UNFOLD].append("\n".join(notes + [equations]))
@@ -502,6 +516,8 @@ def snippets(algorithm, original):
     if algorithm.clause == ASSIGNMENT:
         yield OUTPUT, RIGHT
     yield destination(algorithm), body
+    if algorithm.name == unicode_model.REPAIR:
+        yield WELL_FORMED, unicode_model.clean()
     if algorithm.clause == LOOSE:
         yield LOOSE_UNFOLD, loose_unfold.generate(original, algorithm, WEB_HOST)
     if form:

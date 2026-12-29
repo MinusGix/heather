@@ -18,6 +18,8 @@ import self::visit_counted;
 import self::visit_snapshot;
 import self::visit_repeat;
 import self::visit_steps;
+import self::cursor;
+import self::replacement;
 
 inductive Event {
     Evaluate(id: ℕ),

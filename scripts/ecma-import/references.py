@@ -107,7 +107,7 @@ class Reader:
         line = self.take(depth)
         result = re.fullmatch(pattern, line)
         if not result:
-            raise ValueError(f"step {self.index}: unexpected reference step {line!r}")
+            raise ValueError(f"step {self.index}: unexpected step {line!r}")
         return result.groups()
 
     def expect(self, text, depth=0):

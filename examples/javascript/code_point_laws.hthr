@@ -1,0 +1,64 @@
+import self::reading;
+import self::code_points;
+
+namespace UTF16 {
+    theorem unroll(
+        x: CodeUnit, xs: List<CodeUnit>, info: Info,
+        step: read(x, xs.head()) = info,
+    ): records([x, ..xs]) = [info, ..scan(xs, info.count == 2)] {
+        rw(-step);
+        Refl()
+    }
+
+    theorem single(x: CodeUnit, xs: List<CodeUnit>, no: ¬joins(x, xs.head())):
+        records([x, ..xs]) = [Info::mk(point(x), 1, surrogate(x)), ..records(xs)]
+    {
+        unroll(x, xs, _, one(x, xs.head(), no))
+    }
+
+    theorem double(x, y: CodeUnit, xs: List<CodeUnit>, a: lead(x), b: trail(y)):
+        records([x, y, ..xs]) = [Info::mk(pair(x, y, a, b), 2, false), ..records(xs)]
+    {
+        unroll(x, [y, ..xs], _, two(x, y, a, b))
+    }
+
+    theorem undo_single(
+        x: CodeUnit, xs: List<CodeUnit>,
+        no: ¬joins(x, xs.head()),
+        rest: encode_all(points(xs)) = xs,
+    ): encode_all(points([x, ..xs])) = [x, ..xs] {
+        rw(points, single(x, xs, no));
+        have shape: encode_all([point(x), ..points(xs)]) = [x, ..xs] := { rw(encode_all, encode_point, rest); Refl() };
+        shape
+    }
+
+    theorem undo_double(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: lead(x), b: trail(y), rest: encode_all(points(xs)) = xs,
+    ): encode_all(points([x, y, ..xs])) = [x, y, ..xs] {
+        rw(points, double(x, y, xs, a, b));
+        have shape: encode_all([pair(x, y, a, b), ..points(xs)]) = [x, y, ..xs] := {
+            rw(encode_all, encode_pair, rest);
+            Refl()
+        };
+        shape
+    }
+
+    // CodePointsToString(StringToCodePoints(s)) = s, even for lone surrogates.
+    theorem round_trip(xs: List<CodeUnit>): encode_all(points(xs)) = xs {
+        adjacent(λ ys => encode_all(points(ys)) = ys, Refl(), undo_single, undo_double, xs).left
+    }
+
+    theorem fits(s: JSString): encode_all(points(s.value)).len() < 2 ^ 53 { rw(round_trip); s.valid }
+
+    theorem bounded(s: JSString): to_string(points(s.value), fits(s)) = s {
+        apply project_inj;
+        round_trip(s.value)
+    }
+
+    theorem injective(x, y: JSString, same: points(x.value) = points(y.value)): x = y {
+        have units := cong_fn(encode_all, same);
+        rw(round_trip(x.value), round_trip(y.value)) in units;
+        project_inj(_, x, y, units)
+    }
+}

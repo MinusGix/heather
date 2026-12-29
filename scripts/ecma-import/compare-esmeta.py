@@ -15,7 +15,8 @@ from dependencies import audit, operation_name, plan, scan, signature
 from delete_tree import delete_witness
 from loose_tree import loose_steps, loose_witness
 from order_tree import order_steps, order_witness
-from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS
+from source import COLLECTION_HEADERS, ORDER_HEADERS, ORDER_OPERATORS, UNICODE_HEADERS
+from unicode_tree import unicode_steps
 from object_tree import object_steps
 from property_tree import property_witness
 from reference_tree import reference_steps
@@ -93,6 +94,16 @@ def compare(directory, roots):
             else:
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 require(header == algorithm.header, f"signature mismatch in {header}")
+                if algorithm.clause in UNICODE_HEADERS:
+                    actual = unicode_steps(algorithm.name, parsed["body"], calls.prose)
+                    for i, (a, b) in enumerate(zip(actual, algorithm.steps, strict=True), 1):
+                        require(a == b, f"step {i}: JSON produced {a!r}, expected {b!r}")
+                    if calls.prose:
+                        print(f"{name}: reviewed {len(calls.prose)} unparsed UTF-16 fragments")
+                    if algorithm.name == "CodePointAt":
+                        print(f"{name}: used the narrower ECMA-262 non-negative integer type")
+                    values += 1
+                    continue
                 if algorithm.clause in ORDER_HEADERS:
                     actual = order_steps(algorithm.name, parsed["body"], calls.prose)
                     require(actual == algorithm.steps, "different ordering steps")

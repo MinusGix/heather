@@ -1,0 +1,93 @@
+import self::web_strings;
+import self::well_formed;
+
+namespace WebIDL {
+    theorem erase(s: JSString): to_js(scalar_string(s)) = UTF16::clean(s) {
+        apply project_inj;
+        Infra::agrees(s.value)
+    }
+
+    theorem section(s: USVString): scalar_string(to_js(s)) = s {
+        apply project_inj;
+        Infra::inverse(s.value)
+    }
+
+    theorem same(x, y: JSString): scalar_string(x) = scalar_string(y) ↔ UTF16::clean(x) = UTF16::clean(y) {
+        ⟨λ e => { by rw(-erase(x), -erase(y), e) }, λ e => {
+            rw(-erase(x), -erase(y)) in e;
+            have both := cong_fn(scalar_string, e);
+            rw(section(scalar_string(x)), section(scalar_string(y))) in both;
+            both
+        }⟩
+    }
+
+    theorem converted<S>(e: Eval<S, JSString>, s: S):
+        e.map(scalar_string).map(to_js).run(s) = e.map(UTF16::clean).run(s)
+    {
+        rw(Eval::map_map);
+        Eval::then_eq(e, λ x => Eval::pure(to_js(scalar_string(x))), λ x => Eval::pure(UTF16::clean(x)),
+            s, λ x t => by rw(erase))
+    }
+
+    // Both return values and the thrown value, including all effects of
+    // user-provided @@toPrimitive, toString or valueOf methods.
+    theorem agrees<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, value: Value,
+        ok: (value == Undefined || value == Null) = false,
+        s: S,
+    ):
+        usv_string(vm, symbol, digits, value).map(to_js).run(s) =
+        vm.to_well_formed(symbol, digits, value).run(s)
+    {
+        rw(Calls::to_well_formed, Calls::require_object_coercible, ok);
+        converted(vm.to_string(symbol, digits, value), s)
+    }
+
+    theorem abrupt<S, A>(x: A, z: Value, s, t: S): ¬((Ok<A, Value>(x), s) = (Err(z), t)) {
+        by ground
+    }
+
+    theorem distinct<S>(vm: Calls<S>, x: JSString, s: S):
+        ¬((Ok<JSString, Value>(x), s) = vm.ops.error(TypeError).run(s))
+    {
+        let allocation := vm.ops.allocate(TypeError, s);
+        abrupt(x, Object(allocation.fst), s, allocation.snd)
+    }
+
+    theorem exact<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, value: Value, s: S):
+        usv_string(vm, symbol, digits, value).map(to_js).run(s) =
+        vm.to_well_formed(symbol, digits, value).run(s) ↔ (value == Undefined || value == Null) = false
+    {
+        ⟨
+            λ same => match value {
+                Null => false_elim(distinct(vm, to_js(scalar_string(JSString::ascii("null"))), s, same)),
+                Undefined => false_elim(distinct(vm, to_js(scalar_string(JSString::ascii("undefined"))), s, same)),
+                _ => Refl(),
+            },
+            λ ok => agrees(vm, symbol, digits, value, ok, s),
+        ⟩
+    }
+
+    theorem legacy<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, s: S):
+        dom_string(vm, symbol, digits, Null, true).run(s) = (Ok(JSString::units([])), s)
+    {
+        Refl()
+    }
+
+    theorem normal<S, A>(x, y: A, good: Bool, s: S, iff: x = y ↔ good):
+        (Ok<A, Value>(x), s) = (Ok(y), s) ↔ (Ok<Bool, Value>(good), s) = (Ok(true), s)
+    {
+        by ground
+    }
+
+    theorem is_fixed<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, x: JSString, s: S):
+        vm.to_well_formed(symbol, digits, Str(x)).run(s) = (Ok(x), s)
+            ↔ vm.is_well_formed(symbol, digits, Str(x)).run(s) = (Ok(true), s)
+    {
+        have criterion: UTF16::clean(x) = x ↔ UTF16::well(x.value) := ⟨
+            λ same => UTF16::fixed(x.value).mp(cong_fn(λ (y: JSString) => y.value, same)),
+            λ valid => { apply project_inj; UTF16::kept(x.value, valid) },
+        ⟩;
+        normal(UTF16::clean(x), x, UTF16::well(x.value), s, criterion)
+    }
+}

@@ -1,0 +1,27 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::conversions;
+import self::repair_laws;
+
+// ECMA-262 #sec-requireobjectcoercible
+fn Calls::require_object_coercible<S>(vm: Calls<S>, arg: Value) → Eval<S, Unit> {
+    if arg == Undefined || arg == Null { vm.ops.error(TypeError) } else { Eval::pure(()) }
+}
+
+// ECMA-262 #sec-string.prototype.iswellformed
+fn Calls::is_well_formed<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, receiver: Value) → Eval<S, Bool> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    Eval::pure(UTF16::well(s.value))
+}
+
+// ECMA-262 #sec-string.prototype.towellformed
+fn UTF16::clean(s: JSString) → JSString {
+    JSString::units(repair(s.value), { rw(UTF16::length); s.valid })
+}
+
+fn Calls::to_well_formed<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, receiver: Value) → Eval<S, JSString> {
+    let _ <- vm.require_object_coercible(receiver);
+    let s <- vm.to_string(symbol, digits, receiver);
+    Eval::pure(UTF16::clean(s))
+}

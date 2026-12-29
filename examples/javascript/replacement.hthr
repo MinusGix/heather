@@ -1,0 +1,175 @@
+import self::web_string_laws;
+import self::chunks;
+
+namespace Replacement {
+    fn single(x: CodeUnit) → JSString { JSString::units([x]) }
+
+    fn result → WebIDL::USVString { WebIDL::scalar_string(single(UTF16::substitute)) }
+
+    theorem repair_single(x: CodeUnit): UTF16::repair([x]) = [UTF16::scrub(x)] {
+        UTF16::repair_one(x, [], by ground(UTF16::joins, UTF16::continues))
+    }
+
+    theorem substitute_fixed: UTF16::scrub(UTF16::substitute) = UTF16::substitute {
+        have ok := UTF16::of_point(UTF16::substitute).mp(UTF16::of_replacement);
+        by rw(UTF16::scrub, Bool::eq_false_of_not_true(ok))
+    }
+
+    theorem erased(x: CodeUnit): UTF16::scrub(x) = UTF16::substitute ↔ UTF16::surrogate(x) ∨ x = UTF16::substitute {
+        if bad: UTF16::surrogate(x) {
+            ⟨λ _ => Inl(bad), λ _ => Refl()⟩
+        } else {
+            ⟨λ h => Inr(h), λ p => match p {
+                Inl(yes) => by ground,
+                Inr(h) => h,
+            }⟩
+        }
+    }
+
+    theorem interval(x: CodeUnit): UTF16::surrogate(x) ↔ 0xd800 <= x.value ∧ x.value < 0xe000 {
+        ⟨
+            λ h => match Bool::or_true_split(h) {
+                Inl(a) => { have r := UTF16::lead_iff(x).mp(a); ⟨r.left, by omega⟩ },
+                Inr(a) => { have r := UTF16::trail_iff(x).mp(a); ⟨by omega, r.right⟩ },
+            },
+            λ h => Bool::or_true_iff.mpr(if mid: x.value < 0xdc00 {
+                Inl(UTF16::lead_iff(x).mpr(⟨h.left, mid⟩))
+            } else {
+                Inr(UTF16::trail_iff(x).mpr(⟨by omega, h.right⟩))
+            }),
+        ⟩
+    }
+
+    fn slot(i: Fin(2049)) → CodeUnit {
+        if h: i.value < 2048 {
+            CodeUnit::literal(i.value + 0xd800, by omega)
+        } else {
+            UTF16::substitute
+        }
+    }
+
+    theorem before(i: Fin(2049), small: i.value < 2048): slot(i).value = i.value + 0xd800 {
+        if h: i.value < 2048 { Refl() } else { false_elim(h(small)) }
+    }
+
+    theorem last(i: Fin(2049), out: ¬(i.value < 2048)): slot(i) = UTF16::substitute {
+        if h: i.value < 2048 { false_elim(out(h)) } else { Refl() }
+    }
+
+    theorem maps(i: Fin(2049)): UTF16::scrub(slot(i)) = UTF16::substitute {
+        apply erased(slot(i)).mpr;
+        if h: i.value < 2048 {
+            have code := before(i, h);
+            Inl(interval(slot(i)).mpr(⟨by omega, by omega⟩))
+        } else {
+            Inr(last(i, h))
+        }
+    }
+
+    theorem code(i: Fin(2049), out: ¬(i.value < 2048)): slot(i).value = 0xfffd { rw(last(i, out)); Refl() }
+
+    theorem distinct(i, j: Fin(2049), same: slot(i) = slot(j)): i = j {
+        have a: i.value < 2049 := i.valid;
+        have b: j.value < 2049 := j.valid;
+        have eq := cong_fn(λ (x: CodeUnit) => x.value, same);
+        apply project_inj;
+        if l: i.value < 2048 {
+            have x := before(i, l);
+            if r: j.value < 2048 {
+                have y := before(j, r);
+                by omega
+            } else {
+                have y := code(j, r);
+                by omega
+            }
+        } else if r: j.value < 2048 {
+            have x := code(i, l);
+            have y := before(j, r);
+            by omega
+        } else {
+            by omega
+        }
+    }
+
+    theorem covered(x: CodeUnit, h: UTF16::scrub(x) = UTF16::substitute): ∃ i: Fin(2049), slot(i) = x {
+        match erased(x).mp(h) {
+            Inr(same) => {
+                let i: Fin(2049) := Restricted::mk(2048, by omega);
+                have bound: ¬((2048: ℕ) < 2048) := by omega;
+                ⟨i, last(i, bound).trans(same.symm)⟩
+            },
+            Inl(bad) => {
+                have range := interval(x).mp(bad);
+                have less := UTF16::shift(x.value, 0xd800, 0xe000, 2048, range.right, Refl(), by omega);
+                let i: Fin(2049) := Restricted::mk(x.value - 0xd800, le_succ_r(_, 2048, less));
+                have same: slot(i).value = x.value :=
+                    before(i, less).trans(sub_add_cancel(0xd800, x.value, range.left));
+                ⟨i, project_inj(_, slot(i), x, same)⟩
+            },
+        }
+    }
+
+    theorem one(xs: List<CodeUnit>, len: xs.len() = 1): ∃ x: CodeUnit, xs = [x] {
+        match xs {
+            [] => by ground,
+            [x, ..ys] => match ys {
+                [] => ⟨x, Refl()⟩,
+                [y, ..rest] => by ground,
+            },
+        }
+    }
+
+    fn input(i: Fin(2049)) → JSString { single(slot(i)) }
+
+    theorem unique(i, j: Fin(2049), h: input(i) = input(j)): i = j {
+        have pair: [slot(i)] = [slot(j)] := cong_fn(λ (s: JSString) => s.value, h);
+        distinct(i, j, cons_inj(pair).fst)
+    }
+
+    theorem one_symbol(s: JSString): WebIDL::scalar_string(s) = result ↔ UTF16::repair(s.value) = [UTF16::substitute] {
+        have fixed: UTF16::repair([UTF16::substitute]) = [UTF16::substitute] := {
+            by rw(repair_single, substitute_fixed)
+        };
+        have iff := WebIDL::same(s, single(UTF16::substitute));
+        ⟨
+            λ h => {
+                have pair: UTF16::repair(s.value) = UTF16::repair([UTF16::substitute]) :=
+                    cong_fn(λ (x: JSString) => x.value, iff.mp(h));
+                pair.trans(fixed)
+            },
+            λ h => iff.mpr(project_inj(_, _, _, h.trans(fixed.symm))),
+        ⟩
+    }
+
+    // Together with unique, a bijection between Fin(2049) and the full
+    // preimage of the single replacement character under USVString.
+    theorem exhaustive(s: JSString): WebIDL::scalar_string(s) = result ↔ ∃ i: Fin(2049), input(i) = s {
+        ⟨
+            λ same => {
+                have units := one_symbol(s).mp(same);
+                have len := UTF16::length(s.value).symm;
+                rw(units) in len;
+                match one(s.value, len) {
+                    ⟨x, eq⟩ => {
+                        rw(eq, repair_single) in units;
+                        match covered(x, cons_inj(units).fst) {
+                            ⟨i, here⟩ => {
+                                have answer: [slot(i)] = s.value := by rw(here, eq);
+                                ⟨i, project_inj(_, input(i), s, answer)⟩
+                            },
+                        }
+                    },
+                }
+            },
+            λ row => match row {
+                ⟨i, h⟩ => {
+                    rw(-h);
+                    apply one_symbol(input(i)).mpr;
+                    have answer: UTF16::repair([slot(i)]) = [UTF16::substitute] :=
+                        by rw(repair_single, maps);
+                    answer
+                },
+            },
+        ⟩
+    }
+}

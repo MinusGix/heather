@@ -1,6 +1,7 @@
 """Offline importer tests. Build the release checker first for the correction test."""
 from dataclasses import replace
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,8 @@ import unittest
 
 import catalogue
 import collection_probes
+import unicode_model
+import unicode_tree
 import visit_model
 import visit_probes
 import contracts
@@ -37,6 +40,8 @@ import super_probes
 import web
 import web_probes
 import web_source
+import web_strings
+import usv_reader
 from assignment_probes import ASSIGNMENTS, Case, cases, observation
 from probe_results import classify
 from shell_tests import LOGICAL, WITH, includes, inputs, modes, test_source
@@ -49,6 +54,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
+from source import CODE_POINTS, ENCODING, UNICODE_HEADERS, WELL_FORMED
 from source import (ASSIGNMENT, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
@@ -195,11 +201,12 @@ class Import(unittest.TestCase):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
-                                        PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
+                                        CODE_POINTS, ENCODING, WELL_FORMED})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 126)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 135)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -250,8 +257,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (138, 885))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (126, 829, 35))
+        self.assertEqual((full["blocks"], full["steps"]), (147, 945))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (135, 889, 38))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -888,8 +895,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 126, "steps": 829, "tests": 298, "assertions": 35, "calls": 374,
-            "propagate": 229, "normal": 12, "refinements": 105, "from_assertions": 7, "suppressed": 3,
+            "rules": 135, "steps": 889, "tests": 311, "assertions": 38, "calls": 385,
+            "propagate": 233, "normal": 12, "refinements": 105, "from_assertions": 7, "suppressed": 3,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1082,6 +1089,104 @@ def invoke(name, *args):
 
 def marked(check, expr):
     return {"ReturnIfAbruptExpression": {"check": check, "expr": expr}}
+
+
+class Unicode(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        all_rules = read_algorithms(SNAPSHOT)
+        cls.rules = {r.name: r for r in all_rules if r.clause in UNICODE_HEADERS}
+        cls.catalog = contracts.catalog(contracts.pinned(), all_rules)
+
+    def edited(self, name, before, after):
+        rule = self.rules[name]
+        self.assertIn(before, "\n".join(rule.steps))
+        return replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+
+    def test_independent_web_inputs(self):
+        source = web_strings.snapshot()
+        verify(web_strings.generate(source))
+        for spec, key, value in (
+                ("ecma", "unitBits", 8), ("ecma", "lengthBits", 32),
+                ("infra", "trail", [0xdc00, 0xdffe]), ("infra", "max", 0x10fffe),
+                ("infra", "replace", 0x003f), ("webidl", "usv", ["DOMString"]),
+                ("webidl", "dom", ["LegacyNullToEmptyString", "! ToString", "same code units"])):
+            data = json.loads(source)
+            data[spec]["facts"][key] = value
+            with self.subTest((spec, key)), self.assertRaises(ValueError):
+                web_strings.generate(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "unmodified"):
+            usv_reader.extract({"ecma": b""})
+
+    def test_all_positions_and_binding_names(self):
+        self.assertEqual(self.rules.keys(), unicode_model.READERS.keys())
+        for rule in self.rules.values():
+            with self.subTest(rule.name):
+                check_rule(rule, self.catalog)
+                for i in range(len(rule.steps)):
+                    with self.assertRaises(ValueError):
+                        emit(replace(rule, steps=rule.steps[:i] + rule.steps[i+1:]))
+                rename = lambda s: re.sub(r"_(\w+)_", r"_new\1_", s)
+                renamed = replace(rule, steps=tuple(map(rename, rule.steps)),
+                                  parameters=tuple((rename(v), formal) for v, formal in rule.parameters))
+                self.assertEqual(emit(renamed), emit(rule))
+                check_rule(renamed, self.catalog)
+
+    def test_reject_semantic_drift_before_generation(self):
+        for name, source, changed in (
+                ("UTF16EncodeCodePoint", "floor(", "ceil("),
+                ("UTF16EncodeCodePoint", "modulo 0x400", "modulo 0x401"),
+                ("UTF16EncodeCodePoint", "_cu1_ and _cu2_", "_cu2_ and _cu1_"),
+                ("UTF16SurrogatePairToCodePoint", "× 0x400", "× 0x200"),
+                ("UTF16SurrogatePairToCodePoint", "_trail_ -", "_lead_ -"),
+                ("CodePointsToString", "of _text_", "of _result_"),
+                ("CodePointAt", "nor a trailing", "or a trailing"),
+                ("CodePointAt", "_first_ is a trailing surrogate or", "_second_ is a trailing surrogate or"),
+                ("CodePointAt", "[[CodeUnitCount]]: 2", "[[CodeUnitCount]]: 1"),
+                ("CodePointAt", "[[IsUnpairedSurrogate]]: *false*", "[[IsUnpairedSurrogate]]: *true*"),
+                ("CodePointAt", "(_first_, _second_)", "(_second_, _first_)"),
+                ("StringToCodePoints", "_cp_.[[CodeUnitCount]]", "1"),
+                ("IsStringWellFormedUnicode", "return *false*", "return *true*"),
+                ("RequireObjectCoercible", "*null*", "*false*"),
+                ("String.prototype.isWellFormed", "Perform ?", "Perform !"),
+                ("String.prototype.toWellFormed", "0xFFFD", "0xFFFE"),
+                ("String.prototype.toWellFormed", "_k_ + _cp_", "_strLen_ + _cp_")):
+            with self.subTest((name, source)), self.assertRaises(ValueError):
+                emit(self.edited(name, source, changed))
+
+    def test_bounds_types_and_effects(self):
+        for name, source, changed in (
+                ("CodePointAt", "_position_ + 1 = _size_", "_position_ = _size_"),
+                ("CodePointAt", "_position_ &lt; _size_", "_position_ ≤ _size_"),
+                ("CodePointAt", "index _position_ within", "index _size_ within"),
+                ("StringToCodePoints", "CodePointAt(_string_, _position_)", "CodePointAt(_string_, _size_)"),
+                ("StringToCodePoints", "Append _cp_.[[CodePoint]]", "Append _cp_.[[CodeUnitCount]]"),
+                ("String.prototype.toWellFormed", "UTF16EncodeCodePoint(_cp_.[[CodePoint]])",
+                 "UTF16EncodeCodePoint(_cp_.[[IsUnpairedSurrogate]])"),
+                ("String.prototype.isWellFormed", "Perform ?", "Perform !"),
+                ("String.prototype.isWellFormed", "? ToString", "ToString")):
+            with self.subTest((name, source)), self.assertRaises(ValueError):
+                check_rule(self.edited(name, source, changed), self.catalog)
+
+    def test_arithmetic_is_structural(self):
+        a = {"DecimalMathValueLiteral": {"n": 4}}
+        b = {"DecimalMathValueLiteral": {"n": 2}}
+        expr = {"BinaryExpression": {"left": a, "op": {"Sub": {}}, "right": b}}
+        division = {"BinaryExpression": {"left": expr, "op": {"Div": {}}, "right": b}}
+        self.assertEqual(unicode_tree.term(division), "(4 - 2) / 2")
+        division["BinaryExpression"]["op"] = {"Mod": {}}
+        self.assertEqual(unicode_tree.term(division), "((4 - 2) modulo 2)")
+        division["BinaryExpression"]["op"] = {"Subtract": {}}
+        with self.assertRaises(ValueError):
+            unicode_tree.term(division)
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            unicode_tree.unicode_steps("CodePointAt", {}, ["a different rule"])
+
+    def test_string_repair_spans_both_generated_files(self):
+        rules = read_algorithms(SNAPSHOT)
+        explanation = explain(unicode_model.REPAIR, rules, CORRECTIONS, generate(rules))
+        for needle in ("code_points.hthr:", "well_formed.hthr:", "fn Calls::to_well_formed", "fn UTF16::repair"):
+            self.assertIn(needle, explanation)
 
 
 class Collections(unittest.TestCase):
@@ -1373,7 +1478,7 @@ class LooseComparison(unittest.TestCase):
     def test_operand_order_and_negation_are_checked(self):
         for name in ("==", "!="):
             rule = next(a for a in self.rules if a.name == name)
-            with self.assertRaisesRegex(ValueError, "unexpected reference step"):
+            with self.assertRaisesRegex(ValueError, "unexpected step"):
                 emit(replace(rule, steps=tuple(s.replace("_rVal_, _lVal_", "_lVal_, _rVal_") for s in rule.steps)))
         with self.assertRaisesRegex(ValueError, "expected negation"):
             emit(replace(rule, steps=(*rule.steps[:5], rule.steps[5].replace("*false*", "*true*"), rule.steps[6])))
@@ -2271,6 +2376,22 @@ class Check(unittest.TestCase):
              TARGET / "k1-cache", "--root", self.directory, self.directory / file], cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_wrong_replacement_preserves_length_but_breaks_infra(self):
+        # Still a well-typed and length-preserving repair to a scalar value.
+        # Only comparison with the independent Infra conversion distinguishes it.
+        path = self.directory / CODE_POINTS.name
+        broken = CODE_POINTS.read_text().replace("literal(0xfffd)", "literal(0x003f)")
+        self.assertNotEqual(broken, CODE_POINTS.read_text())
+        path.write_text(broken)
+        valid = self.check("repair_laws.hthr")
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        failed = self.check("infra_laws.hthr")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("infra_laws.hthr", failed.stdout)
+        path.write_text(CODE_POINTS.read_text())
+        restored = self.check("web_string_laws.hthr")
+        self.assertEqual(restored.returncode, 0, restored.stdout)
 
     def test_well_typed_iteration_errors_fail_the_laws(self):
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "Map.prototype.forEach")

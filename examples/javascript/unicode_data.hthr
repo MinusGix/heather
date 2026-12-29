@@ -1,0 +1,82 @@
+import self::string_types;
+
+namespace UTF16 {
+    struct Info {
+        code: JSCodePoint,
+        count: ℕ,
+        unpaired: Bool,
+    }
+
+    theorem between({ lo, x, hi: ℕ }): ((lo <= x && x < hi): Bool) = true ↔ lo <= x ∧ x < hi { by ground }
+
+    theorem lead_iff(u: CodeUnit): lead(u) ↔ 0xd800 <= u.value ∧ u.value < 0xdc00 {
+        between
+    }
+
+    theorem trail_iff(u: CodeUnit): trail(u) ↔ 0xdc00 <= u.value ∧ u.value < 0xe000 {
+        between
+    }
+
+    theorem disjoint(u: CodeUnit, high: lead(u), low: trail(u)): Empty {
+        have a := lead_iff(u).mp(high);
+        have b := trail_iff(u).mp(low);
+        by omega
+    }
+
+    theorem cell(a, b, d: ℕ, small: a < d, rest: b < d): a * d + b < d * d {
+        have limit: Succ(a) * d <= d * d := mul_le_mono_r(d, Succ(a), d, small);
+        rw(mul_succ_left) in limit;
+        by omega
+    }
+
+    theorem square: (0x400: ℕ) * 0x400 = 0x100000 { pow_add(2, 10, 10).symm }
+
+    theorem top(n: ℕ, h: n < 0x100000): n + 0x10000 < 0x110000 { by omega }
+
+    theorem shift(n, lo, hi, width: ℕ, valid: n < hi, same: lo + width = hi, positive: 0 < width): n - lo < width {
+        by omega
+    }
+
+    theorem paired(x, y: CodeUnit, a: lead(x), b: trail(y)):
+        (x.value - 0xd800) * 0x400 + (y.value - 0xdc00) + 0x10000 < 0x110000
+    {
+        have l := lead_iff(x).mp(a);
+        have r := trail_iff(y).mp(b);
+        have joined := cell(x.value - 0xd800, y.value - 0xdc00, 0x400,
+            shift(_, 0xd800, 0xdc00, 0x400, l.right, Refl(), by omega),
+            shift(_, 0xdc00, 0xe000, 0x400, r.right, Refl(), by omega));
+        rw(square) in joined;
+        top(_, joined)
+    }
+
+    theorem digits(n: ℕ, valid: n < 0x110000, wide: 0x10000 <= n):
+        (n - 0x10000) / 0x400 < 0x400 ∧ (n - 0x10000) % 0x400 < 0x400
+    {
+        have room: n - 0x10000 < 0x100000 :=
+            shift(n, 0x10000, 0x110000, 0x100000, valid, Refl(), by omega);
+        rw(square.symm) in room;
+        ⟨div_lt_of_lt_mul(n - 0x10000, 0x400, 0x400, room), mod_lt(n - 0x10000, 0x400, by omega)⟩
+    }
+
+    theorem spans(n, lo, width, hi: ℕ, bound: n < width, sum: lo + width = hi): lo <= n + lo ∧ n + lo < hi { by omega }
+
+    theorem high(c: JSCodePoint, wide: 0x10000 <= c.value):
+        0xd800 <= (c.value - 0x10000) / 0x400 + 0xd800 ∧ (c.value - 0x10000) / 0x400 + 0xd800 < 0xdc00
+    {
+        spans(_, 0xd800, 0x400, 0xdc00, digits(c.value, c.valid, wide).left, Refl())
+    }
+
+    theorem low(c: JSCodePoint, wide: 0x10000 <= c.value):
+        0xdc00 <= (c.value - 0x10000) % 0x400 + 0xdc00 ∧ (c.value - 0x10000) % 0x400 + 0xdc00 < 0xe000
+    {
+        spans(_, 0xdc00, 0x400, 0xe000, digits(c.value, c.valid, wide).right, Refl())
+    }
+
+    theorem within(n: ℕ, h: n < 0xdc00): n < 65536 { by omega }
+
+    theorem within_more(n: ℕ, h: n < 0xe000): n < 65536 { by omega }
+
+    theorem small(n: ℕ, h: n <= 0xffff): n < 65536 { by omega }
+
+    theorem large(n: ℕ, h: ¬(n <= 0xffff)): 0x10000 <= n { by omega }
+}

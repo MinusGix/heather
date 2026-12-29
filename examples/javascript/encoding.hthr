@@ -1,0 +1,38 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::unicode_data;
+
+// ECMA-262 #sec-utf16encodecodepoint
+fn UTF16::first(c: JSCodePoint, wide: 0x10000 <= c.value) → CodeUnit {
+    CodeUnit::literal((c.value - 0x10000) / 0x400 + 0xd800, within(_, high(c, wide).right))
+}
+
+fn UTF16::second(c: JSCodePoint, wide: 0x10000 <= c.value) → CodeUnit {
+    CodeUnit::literal((c.value - 0x10000) % 0x400 + 0xdc00, within_more(_, low(c, wide).right))
+}
+
+fn UTF16::encode(c: JSCodePoint) → List<CodeUnit> {
+    if bmp: c.value <= 0xffff {
+        [CodeUnit::literal(c.value, small(c.value, bmp))]
+    } else {
+        have wide := large(c.value, bmp);
+        [first(c, wide), second(c, wide)]
+    }
+}
+
+// ECMA-262 #sec-codepointstostring
+fn UTF16::encode_all(cs: List<JSCodePoint>) → List<CodeUnit> {
+    match cs {
+        [] => [],
+        [c, ..rest] with (more) => encode(c) ++ more,
+    }
+}
+
+fn UTF16::to_string(cs: List<JSCodePoint>, fits: ∥encode_all(cs).len() < 2 ^ 53∥) → JSString {
+    JSString::units(encode_all(cs), fits)
+}
+
+// ECMA-262 #sec-utf16decodesurrogatepair
+fn UTF16::pair(x, y: CodeUnit, a: lead(x), b: trail(y)) → JSCodePoint {
+    Restricted::mk((x.value - 0xd800) * 0x400 + (y.value - 0xdc00) + 0x10000, paired(x, y, a, b))
+}

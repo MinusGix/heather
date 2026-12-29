@@ -152,13 +152,17 @@ def ecma_facts(text):
     return {"setReturn": result[1], "privateHost": {"default": "unused", "stable": True, "onlyBrowser": True}}
 
 
-def extract(inputs):
+def capture(inputs, pins, readers):
     facts = {}
-    for name, (repo, revision, file, digest) in PINS.items():
+    for name, (repo, revision, file, digest) in pins.items():
         raw = inputs[name]
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError(f"expected unmodified {repo}@{revision}/{file}")
-        read = {"html": html_facts, "webidl": idl_facts, "ecma": ecma_facts}[name]
+        read = readers[name]
         facts[name] = {"source": f"https://github.com/{repo}/blob/{revision}/{file}", "sha256": digest,
                        "facts": read(raw.decode("utf-8"))}
     return json.dumps(facts, ensure_ascii=False, indent=2) + "\n"
+
+
+def extract(inputs):
+    return capture(inputs, PINS, {"html": html_facts, "webidl": idl_facts, "ecma": ecma_facts})

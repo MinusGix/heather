@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import re
 
 from source import PARAMETER
+from unicode_steps import math_only
 
 # A marker applies to the immediate call only. Preserve the original
 # columns, including any effects annotations, until reporting.
@@ -58,6 +59,8 @@ def arguments(line, start):
 
 
 def calls(line):
+    if "(" in line and math_only(line):
+        return []
     found = []
     openings = set()
     markers = set()

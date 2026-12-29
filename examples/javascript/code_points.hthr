@@ -1,0 +1,59 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::encoding;
+
+// ECMA-262 #sec-codepointat
+fn UTF16::read(x: CodeUnit, next: Option<CodeUnit>) → Info {
+    let c := point(x);
+    if normal: ! lead(x) && ! trail(x) {
+        Info::mk(c, 1, false)
+    } else if low: trail(x) {
+        Info::mk(c, 1, true)
+    } else {
+        match next {
+            None => Info::mk(c, 1, true),
+            Some(y) => if wrong: ! trail(y) {
+                Info::mk(c, 1, true)
+            } else {
+                Info::mk(pair(x, y, by ground, by ground), 2, false)
+            },
+        }
+    }
+}
+
+fn UTF16::at_index(s: JSString, i: ℕ, inside: ∥i < s.value.len()∥) → Info {
+    read(at(s.value, i, inside), s.value.get(i + 1))
+}
+
+// ECMA-262 #sec-stringtocodepoints
+fn UTF16::scan(xs: List<CodeUnit>) → Bool → List<Info> {
+    match xs {
+        [] => λ _ => [],
+        [x, ..rest] with (more) => λ skip => if skip {
+            more(false)
+        } else {
+            let info := read(x, rest.head());
+            [info, ..more(info.count == 2)]
+        },
+    }
+}
+
+fn UTF16::records(xs: List<CodeUnit>) → List<Info> { scan(xs, false) }
+
+fn UTF16::points(xs: List<CodeUnit>) → List<JSCodePoint> { records(xs).map(λ info => info.code) }
+
+// ECMA-262 #sec-isstringwellformedunicode
+fn UTF16::well(xs: List<CodeUnit>) → Bool { records(xs).all(λ info => ! info.unpaired) }
+
+// ECMA-262 #sec-string.prototype.towellformed
+fn UTF16::substitute → CodeUnit { CodeUnit::literal(0xfffd) }
+
+fn UTF16::rebuild(rs: List<Info>) → List<CodeUnit> {
+    match rs {
+        [] => [],
+        [info, ..rest] with (more) =>
+            (if info.unpaired { [substitute] } else { encode(info.code) }) ++ more,
+    }
+}
+
+fn UTF16::repair(xs: List<CodeUnit>) → List<CodeUnit> { rebuild(records(xs)) }

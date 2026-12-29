@@ -1,0 +1,132 @@
+import self::code_point_laws;
+
+namespace UTF16 {
+    fn scalar(c: JSCodePoint) → Bool { Char::is_scalar(c.value) }
+
+    fn character(c: Char) → JSCodePoint { Restricted::mk(c.code, Char::bounds(c).left) }
+
+    theorem from_char(c: Char): scalar(character(c)) { c.valid }
+
+    theorem outside(
+        n, lo, mid, hi, top: ℕ, a, b, ok: Bool,
+        limit: n < top,
+        first: lo <= mid,
+        second: mid <= hi,
+        l: a ↔ lo <= n ∧ n < mid,
+        r: b ↔ mid <= n ∧ n < hi,
+        valid: ok ↔ n < top ∧ ¬(lo <= n ∧ n < hi),
+    ): ok ↔ ¬((a || b) = true) {
+        ⟨
+            λ good => {
+                have no := valid.mp(good).right;
+                have left: ¬a := λ yes => {
+                    have bounds := l.mp(yes);
+                    no(⟨bounds.left, by omega⟩)
+                };
+                have right: ¬b := λ yes => {
+                    have bounds := r.mp(yes);
+                    no(⟨by omega, bounds.right⟩)
+                };
+                by ground
+            },
+            λ clean => valid.mpr(⟨limit, λ bounds => if left: n < mid {
+                have high := l.mpr(⟨bounds.left, left⟩);
+                by ground
+            } else {
+                have low := r.mpr(⟨by omega, bounds.right⟩);
+                by ground
+            }⟩),
+        ⟩
+    }
+
+    theorem of_point(u: CodeUnit): scalar(point(u)) ↔ ¬surrogate(u) {
+        outside(u.value, 0xd800, 0xdc00, 0xe000, 0x110000, lead(u), trail(u),
+            scalar(point(u)), point(u).valid, by omega, by omega, lead_iff(u), trail_iff(u), Char::is_scalar_iff)
+    }
+
+    theorem of_large(c: JSCodePoint, wide: 0x10000 <= c.value): scalar(c) {
+        apply Char::is_scalar_iff.mpr;
+        ⟨c.valid, by omega⟩
+    }
+
+    theorem of_pair(x, y: CodeUnit, a: lead(x), b: trail(y)): scalar(pair(x, y, a, b)) {
+        of_large(_, above(x, y, a, b))
+    }
+
+    theorem of_replacement: scalar(replacement) {
+        apply Char::is_scalar_iff.mpr;
+        have bound: ¬(0xd800 <= (0xfffd: ℕ) ∧ (0xfffd: ℕ) < 0xe000) := by omega;
+        ⟨replacement.valid, bound⟩
+    }
+
+    fn Decoded(c: JSCodePoint, xs: List<CodeUnit>) → Sort {
+        points(encode(c) ++ xs) = [c, ..points(xs)] ∧ well(encode(c) ++ xs) = well(xs)
+    }
+
+    theorem decode_unit(x: CodeUnit, xs: List<CodeUnit>, ok: scalar(point(x))): Decoded(point(x), xs) {
+        have clean := of_point(x).mp(ok);
+        have alone: ¬joins(x, xs.head()) := by ground(surrogate, joins);
+        have valid: surrogate(x) = false := Bool::eq_false_of_not_true(clean);
+        rw(Decoded, encode_point);
+        have at_head := single(x, xs, alone);
+        rw(valid) in at_head;
+        have emit: points([x, ..xs]) = [point(x), ..points(xs)] := { rw(points, at_head); Refl() };
+        ⟨emit, { rw(well, at_head); Refl() }⟩
+    }
+
+    theorem decode_wide(c: JSCodePoint, xs: List<CodeUnit>, wide: 0x10000 <= c.value): Decoded(c, xs) {
+        have at_head := double(first(c, wide), second(c, wide), xs,
+            first_leads(c, wide), second_trails(c, wide));
+        rw(back) in at_head;
+        rw(Decoded, encode_wide(c, wide));
+        have emit: points([first(c, wide), second(c, wide), ..xs]) = [c, ..points(xs)] := {
+            rw(points, at_head);
+            Refl()
+        };
+        ⟨emit, { rw(well, at_head); Refl() }⟩
+    }
+
+    theorem decode(c: JSCodePoint, xs: List<CodeUnit>, ok: scalar(c)): Decoded(c, xs) {
+        if bmp: c.value <= 0xffff {
+            let u := CodeUnit::literal(c.value, small(c.value, bmp));
+            have same: point(u) = c := { apply project_inj; Refl() };
+            have valid: scalar(point(u)) := { rw(same); ok };
+            have result := decode_unit(u, xs, valid);
+            rw(same) in result;
+            result
+        } else {
+            decode_wide(c, xs, large(c.value, bmp))
+        }
+    }
+
+    theorem reverse(cs: List<JSCodePoint>): cs.all(scalar) → points(encode_all(cs)) = cs ∧ well(encode_all(cs)) {
+        match cs {
+            [] => λ _ => ⟨Refl(), Refl()⟩,
+            [c, ..rest] with (ih) => λ ok => {
+                have good: scalar(c) := by ground;
+                have more: rest.all(scalar) := by ground;
+                have parts := decode(c, encode_all(rest), good);
+                have tail := ih(more);
+                rw(encode_all, parts.left, parts.right, tail.left);
+                ⟨Refl(), tail.right⟩
+            },
+        }
+    }
+
+    // Two distinct code points can coalesce on the way back.
+    theorem fuse(x, y: CodeUnit, cs: List<JSCodePoint>, a: lead(x), b: trail(y)):
+        points(encode_all([point(x), point(y), ..cs])) =
+        [pair(x, y, a, b), ..points(encode_all(cs))]
+    {
+        rw(encode_all, encode_point(x), encode_point(y), points,
+            double(x, y, encode_all(cs), a, b));
+        Refl()
+    }
+}
+
+// Relate Infra's code point intervals to Heather's scalar predicate.
+theorem Infra::scalar_iff(c: JSCodePoint): UTF16::scalar(c) ↔ ¬surrogate(c) {
+    UTF16::outside(c.value, 0xd800, 0xdc00, 0xe000, 0x110000,
+        (0xd800 <= c.value && c.value < 0xdc00), (0xdc00 <= c.value && c.value < 0xe000),
+        UTF16::scalar(c), c.valid, by omega, by omega, UTF16::between, UTF16::between, Char::is_scalar_iff)
+}

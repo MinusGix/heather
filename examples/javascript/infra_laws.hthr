@@ -1,0 +1,122 @@
+import self::infra;
+import self::repair_laws;
+
+namespace Infra {
+    theorem preserved(c: JSCodePoint, ok: UTF16::scalar(c)): UTF16::character(to_scalar(c)) = c {
+        if yes: ! surrogate(c) {
+            apply project_inj;
+            Refl()
+        } else {
+            false_elim(yes(scalar_iff(c).mp(ok)))
+        }
+    }
+
+    theorem from_unit(x: CodeUnit): UTF16::character(to_scalar(UTF16::point(x))) =
+        UTF16::point(UTF16::scrub(x))
+    {
+        if good: ! surrogate(UTF16::point(x)) {
+            have valid := scalar_iff(UTF16::point(x)).mpr(good);
+            have clean := UTF16::of_point(x).mp(valid);
+            rw(UTF16::scrub, Bool::eq_false_of_not_true(clean));
+            preserved(UTF16::point(x), valid)
+        } else {
+            have bad: UTF16::surrogate(x) = true := Bool::eq_true_of_not_false(λ h => {
+                have clean: ¬UTF16::surrogate(x) := by ground;
+                good(scalar_iff(UTF16::point(x)).mp(UTF16::of_point(x).mpr(clean)))
+            });
+            rw(UTF16::scrub, bad);
+            apply project_inj;
+            Refl()
+        }
+    }
+
+    theorem emit(c: Char, cs: List<Char>): units([c, ..cs]) = UTF16::encode(UTF16::character(c)) ++ units(cs) { Refl() }
+
+    theorem one(
+        x: CodeUnit, xs: List<CodeUnit>,
+        no: ¬UTF16::joins(x, xs.head()),
+        rest: units(convert(xs)) = UTF16::repair(xs),
+    ): units(convert([x, ..xs])) = UTF16::repair([x, ..xs]) {
+        have head: convert([x, ..xs]) = [to_scalar(UTF16::point(x)), ..convert(xs)] := {
+            rw(convert, UTF16::points, UTF16::single(x, xs, no));
+            Refl()
+        };
+        rw(head, emit, from_unit, UTF16::encode_point, rest, UTF16::repair_one(x, xs, no));
+        Refl()
+    }
+
+    theorem two(
+        x, y: CodeUnit, xs: List<CodeUnit>,
+        a: UTF16::lead(x), b: UTF16::trail(y), rest: units(convert(xs)) = UTF16::repair(xs),
+    ): units(convert([x, y, ..xs])) = UTF16::repair([x, y, ..xs]) {
+        let c := UTF16::pair(x, y, a, b);
+        have head: convert([x, y, ..xs]) = [to_scalar(c), ..convert(xs)] := {
+            rw(convert, UTF16::points, UTF16::double(x, y, xs, a, b));
+            Refl()
+        };
+        rw(head, emit, preserved(c, UTF16::of_pair(x, y, a, b)), UTF16::encode_pair(x, y, a, b),
+            rest, UTF16::repair_two(x, y, xs, a, b));
+        Refl()
+    }
+
+    theorem agrees(xs: List<CodeUnit>): units(convert(xs)) = UTF16::repair(xs) {
+        UTF16::adjacent(λ ys => units(convert(ys)) = UTF16::repair(ys), Refl(), one, two, xs).left
+    }
+
+    theorem all_scalar(cs: List<Char>): cs.map(UTF16::character).all(UTF16::scalar) {
+        match cs {
+            [] => Refl(),
+            [c, ..rest] with (ih) => {
+                have good: (UTF16::scalar(UTF16::character(c))
+                    && rest.map(UTF16::character).all(UTF16::scalar)) = true := by rw(UTF16::from_char, ih);
+                good
+            },
+        }
+    }
+
+    theorem canonical(cs: List<Char>): UTF16::well(units(cs)) {
+        UTF16::reverse(cs.map(UTF16::character), all_scalar(cs)).right
+    }
+
+    theorem back(c: Char): to_scalar(UTF16::character(c)) = c {
+        have same := preserved(UTF16::character(c), UTF16::from_char(c));
+        Char::of_code(cong_fn(λ (p: JSCodePoint) => p.value, same))
+    }
+
+    theorem inverse(cs: List<Char>): convert(units(cs)) = cs {
+        have round := UTF16::reverse(cs.map(UTF16::character), all_scalar(cs)).left;
+        rw(convert, units, round, map_map);
+        map_ext(cs, λ c => to_scalar(UTF16::character(c)), λ c => c, back).trans(map_id(cs))
+    }
+}
+
+namespace UTF16 {
+    theorem repaired(xs: List<CodeUnit>): well(repair(xs)) { rw(-Infra::agrees); Infra::canonical(Infra::convert(xs)) }
+
+    theorem fixed(xs: List<CodeUnit>): repair(xs) = xs ↔ well(xs) {
+        ⟨
+            λ same => {
+                have good := repaired(xs);
+                rw(same) in good;
+                good
+            },
+            kept(xs),
+        ⟩
+    }
+
+    theorem idempotent(xs: List<CodeUnit>): repair(repair(xs)) = repair(xs) {
+        kept(repair(xs), repaired(xs))
+    }
+
+    theorem reflects(xs, ys: List<CodeUnit>): repair(xs) = repair(ys) ↔ Infra::convert(xs) = Infra::convert(ys) {
+        rw(-Infra::agrees(xs), -Infra::agrees(ys));
+        ⟨
+            λ same => {
+                have back := cong_fn(Infra::convert, same);
+                rw(Infra::inverse(Infra::convert(xs)), Infra::inverse(Infra::convert(ys))) in back;
+                back
+            },
+            cong_fn(Infra::units),
+        ⟩
+    }
+}

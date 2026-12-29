@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
-                    SUPER, THIS_HEADERS)
+                    POINT_HEADERS, STRING_BUILTINS, SUPER, THIS_HEADERS, UTF16_HEADERS)
 from structured import require, unwrap
 
 
@@ -141,6 +141,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if name == "CodePointAt" and p["name"] == "position":
+            require(p["ty"] == "a math value", "unexpected code unit index")
+            return "a non-negative integer"
         if name == "RequireInternalSlot" and p["name"] == "internalSlot":
             require(p["ty"] == "a String", "unexpected slot name representation")
             return "an internal slot name"
@@ -178,7 +181,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
         result = "an Object, *null*, or *undefined*"
-    return f"{name} ( {args}): {result}"
+    # AbstractOperationHead omits the Static Semantics prefix.
+    static = any(h.startswith(f"Static Semantics: {name} (") for h in (*UTF16_HEADERS.values(), *POINT_HEADERS.values()))
+    return ("Static Semantics: " if static else "") + f"{name} ( {args}): {result}"
 
 
 def audit(algorithm, calls, arities):
@@ -226,6 +231,8 @@ def audit(algorithm, calls, arities):
         extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
     if algorithm.name in ("PrivateGet", "PrivateSet"):
         extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
+    if algorithm.clause in STRING_BUILTINS:
+        extra.update({"RequireObjectCoercible": ("?", 1), "ToString": ("?", 1)})
     if algorithm.clause in COLLECTION_BUILTINS:
         extra["RequireInternalSlot"] = ("?", 2)
         if algorithm.name in ("Map.prototype.getOrInsertComputed", "Map.prototype.forEach", "Set.prototype.forEach"):
