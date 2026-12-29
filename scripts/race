@@ -13,7 +13,7 @@
 
 bench/README.md says how to read the results, and how to add a program.
 """
-import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, statistics, subprocess, sys, time, tomllib
+import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, statistics, struct, subprocess, sys, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,9 +99,20 @@ def machine_code(obj, name):
     """All the code of the file, and where a call of the function starts. Other routines can come before that:
     the function's own, if the call first tests its buffers, and those that it calls."""
     start = next(int(line.split()[0], 16) for line in sh("nm", obj).splitlines() if line.endswith(f" {name}"))
-    text = obj.with_suffix(".text")
-    sh("objcopy", "-O", "binary", "--only-section=.text", obj, text)
-    return {"code": text.read_bytes().hex(), "start": start}
+    raw = obj.read_bytes()
+    shoff = struct.unpack_from("<Q", raw, 40)[0]
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", raw, 58)
+    shdrs = [struct.unpack_from("<IIQQQQIIQQ", raw, shoff + i * shentsize) for i in range(shnum)]
+    str_off, str_size = shdrs[shstrndx][4], shdrs[shstrndx][5]
+    shstr = raw[str_off:str_off + str_size]
+    sections = {shstr[s[0]:shstr.index(0, s[0])].decode(): raw[s[4]:s[4] + s[5]] for s in shdrs}
+    rela_bytes = sections.get(".rela.text", b"")
+    relas = []
+    for i in range(0, len(rela_bytes), 24):
+        off, r_type, r_sym, addend = struct.unpack_from("<QIIq", rela_bytes, i)
+        assert r_type == 2 and r_sym == 2, f"unexpected relocation in {obj}: type={r_type} sym={r_sym}"
+        relas.append([off, addend])
+    return {"code": sections[".text"].hex(), "start": start, "rodata": sections.get(".rodata", b"").hex(), "relas": relas}
 
 
 def parts(symbol):
@@ -119,12 +130,28 @@ def room(far):
 def moved(exe, far): return exe.with_name(f"{exe.name}+{far}") if far else exe
 
 
+def emit_bytes(piece):
+    return [".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)]
+
+
 def assembly(form, made):
     """The machine code of a form as a file for the assembler."""
     code, start = bytes.fromhex(made["code"]), made["start"]
-    lines = [f".globl {form}", ".p2align 4"]
-    for part, piece in zip(parts(form), (code[:start], code[start:])):
-        if piece: lines += [f".type {part}, @function", f"{part}:", *(".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)), f".size {part}, .-{part}"]
+    rodata, relas = bytes.fromhex(made.get("rodata", "")), sorted(made.get("relas", []))
+    lines = ['.section .text,"ax",@progbits', f".globl {form}", ".p2align 4"]
+    for part, base, end in ((parts(form)[0], 0, start), (parts(form)[1], start, len(code))):
+        if base == end: continue
+        lines += [f".type {part}, @function", f"{part}:"]
+        pos = base
+        for off, addend in relas:
+            if base <= off < end:
+                if off > pos: lines += emit_bytes(code[pos:off])
+                lines.append(f".long {form}.rodata + ({addend}) - .")
+                pos = off + 4
+        if pos < end: lines += emit_bytes(code[pos:end])
+        lines.append(f".size {part}, .-{part}")
+    if rodata:
+        lines += ['.section .rodata,"a",@progbits', ".p2align 4", f"{form}.rodata:", *emit_bytes(rodata)]
     return "\n".join(lines) + "\n"
 
 
