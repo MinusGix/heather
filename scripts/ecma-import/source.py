@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f06b65663435013ff0b100852cb3dfab12eba51e1379413df112dbe91ca4f14e"
+SNAPSHOT_SHA256 = "f84cacfc08c294a0c4ab7cfd23f35ea2c76272083d30b89e76477b314dc9bbfb"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -22,10 +22,21 @@ REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
 CONVERSIONS = DIRECTORY / "conversions.hthr"
+PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
 # a grammar production, not its ordinal in the document, identifies a rule.
+PRIVATE_OBJECT = "_O_: an Object, _P_: a Private Name, "
+UNUSED = "): either a normal completion containing ~unused~ or a throw completion"
+PRIVATE_HEADERS = {
+    "sec-privateelementfind": f"PrivateElementFind ( {PRIVATE_OBJECT}): a PrivateElement or ~empty~",
+    "sec-privatefieldadd": f"PrivateFieldAdd ( {PRIVATE_OBJECT}_value_: an ECMAScript language value, {UNUSED}",
+    "sec-privatemethodoraccessoradd": f"PrivateMethodOrAccessorAdd ( _O_: an Object, _method_: a PrivateElement, {UNUSED}",
+    "sec-privateget": (f"PrivateGet ( {PRIVATE_OBJECT}): either a normal completion containing "
+                       "an ECMAScript language value or a throw completion"),
+    "sec-privateset": f"PrivateSet ( {PRIVATE_OBJECT}_value_: an ECMAScript language value, {UNUSED}",
+}
 NUMBER = "( _x_: a Number, _y_: a Number, ): a Boolean"
 VALUES = "( _x_: an ECMAScript language value, _y_: an ECMAScript language value, ): a Boolean"
 PROPERTY = "_O_: an Object, _P_: a property key, "
@@ -131,6 +142,7 @@ HEADERS = {
     "sec-canonicalizekeyedcollectionkey": "CanonicalizeKeyedCollectionKey ( _key_: an ECMAScript language value, ): an ECMAScript language value",
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
+    **PRIVATE_HEADERS,
     **CONVERSION_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
@@ -192,6 +204,7 @@ class Algorithm:
     header: str
     parameters: tuple[tuple[str, str], ...] = ()
     receiver: str = ""
+    accessor_field: str = ""
 
     @property
     def key(self):
@@ -289,7 +302,35 @@ def correct(algorithms, corrections):
                                    for i, line in enumerate(a.steps))) for a in algorithms]
 
 
-def clauses(text, wanted=HEADERS | PRODUCTIONS):
+PRIVATE_TABLE = "sec-privateelement-specification-type"
+
+
+def private_fields(text):
+    """Tie both spellings of the accessor fields to the edition's type table."""
+    section = clauses(text, {PRIVATE_TABLE: None})[PRIVATE_TABLE]
+    tables = re.findall(r'<emu-table id="table-privateelement-fields"[^>]*>(.*?)</emu-table>', section, re.S)
+    if len(tables) != 1:
+        raise ValueError("expected the PrivateElement fields table")
+    rows = []
+    for row in re.findall(r"<tr>(.*?)</tr>", tables[0], re.S):
+        cells = [" ".join(s.split()) for s in re.findall(r"<td>(.*?)</td>", row, re.S)]
+        if cells:
+            if len(cells) != 4:
+                raise ValueError("expected four columns for PrivateElement fields")
+            rows.append(cells[:3])
+    for get, put in (("Get", "Set"), ("Getter", "Setter")):
+        if rows == [
+            ["[[Key]]", "All", "a Private Name"],
+            ["[[Kind]]", "All", "~field~, ~method~, or ~accessor~"],
+            ["[[Value]]", "~field~ and ~method~", "an ECMAScript language value"],
+            [f"[[{get}]]", "~accessor~", "a function object or *undefined*"],
+            [f"[[{put}]]", "~accessor~", "a function object or *undefined*"],
+        ]:
+            return {"PrivateGet": get, "PrivateSet": put}
+    raise ValueError("unexpected PrivateElement fields")
+
+
+def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
     ids = "|".join(map(re.escape, wanted))
@@ -344,6 +385,7 @@ def tally(bodies):
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     wanted = headers | productions
     parts = clauses(snapshot, wanted)
+    fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     algorithms = []
     for clause in wanted:
         text = parts[clause]
@@ -398,7 +440,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")
         for production, name in expected.items():
             if name is not None:
-                algorithms.append(seen[production])
+                rule = seen[production]
+                algorithms.append(replace(rule, accessor_field=fields.get(rule.name, "")))
     return algorithms
 
 

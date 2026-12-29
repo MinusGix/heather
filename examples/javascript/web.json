@@ -14,7 +14,12 @@
       "slot": "IsHTMLDDA",
       "overrideBuiltIns": true,
       "namedSetter": false,
-      "singleNamedImage": "element"
+      "singleNamedImage": "element",
+      "HostEnsureCanAddPrivateElement": {
+        "object": "WindowProxy",
+        "implements": "Location",
+        "throw": "TypeError"
+      }
     }
   },
   "webidl": {
@@ -50,7 +55,12 @@
     "source": "https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html",
     "sha256": "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0",
     "facts": {
-      "setReturn": "Boolean"
+      "setReturn": "Boolean",
+      "privateHost": {
+        "default": "unused",
+        "stable": true,
+        "onlyBrowser": true
+      }
     }
   }
 }

@@ -1,0 +1,12 @@
+// A resolved private name supplies GetValue and PutValue with the
+// operations of the same key. The object comes from the reference base.
+import self::private_elements;
+import self::locations;
+
+fn Calls::methods<X>(vm: Calls<PrivateHeap<X>>, key: PrivateName) → PrivateMethods<PrivateHeap<X>> {
+    PrivateMethods::mk(λ obj => vm.private_get(obj, key), λ obj => vm.private_set(obj, key))
+}
+
+fn PrivateMethods::left<S>(name: PrivateMethods<S>, obj: ℕ) → LeftHand<S, Target<S, PropertyName<S>>> {
+    LeftHand::mk(Eval::pure(Located(Private(Property::mk(Object(obj), name, true, None)))), None)
+}

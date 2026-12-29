@@ -141,6 +141,7 @@ def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restricti
 // Derived from ECMA-262. © Ecma International. See examples/javascript/LICENSE-ECMA.
 import algorithms;
 import ordinary;
+import private_elements;
 import bindings;
 import super_access;
 import conversions;

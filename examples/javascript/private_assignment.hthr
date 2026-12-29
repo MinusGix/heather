@@ -1,0 +1,128 @@
+// A simple write can acquire its private field during the RHS. A
+// logical assignment to the same absent field fails before the RHS.
+import self::private_laws;
+import self::private_locations;
+
+namespace PrivateMethods {
+    fn write<S>(name: PrivateMethods<S>, obj: ℕ, right: RightHand<S>) → Eval<S, Value> {
+        let v <- right.for_target(None);
+        <- name.set(obj, v);
+        Eval::pure(v)
+    }
+
+    theorem simple<S>(name: PrivateMethods<S>, ops: PropertyOps<S>, obj: ℕ, right: RightHand<S>, s: S):
+        ops.simple_assign(Single(name.left(obj), false), right).run(s) = name.write(obj, right).run(s)
+    {
+        Refl()
+    }
+
+    theorem logical<S>(
+        name: PrivateMethods<S>, ops: PropertyOps<S>, op: ShortCircuit, host: Host, obj: ℕ, right: RightHand<S>, s: S,
+    ):
+        ops.assign(op, host, name.left(obj), right).run(s) = {
+            let old <- name.get(obj);
+            if op.keeps(host, old) { Eval::pure(old) } else { name.write(obj, right) }
+        }.run(s)
+    {
+        let left := name.left(obj);
+        let save := λ (v: Value) => Eval::pure<S>(ReadBack::mk(v, Located<S, PropertyKey>(
+            Private(Property::mk(Object(obj), name, true, None))
+        )));
+        let next := λ (read: ReadBack<Target<S, PropertyKey>>) => if op.keeps(host, read.value) {
+            Eval::pure(read.value)
+        } else {
+            ops.assignments().write_right(read.reference, None, right)
+        };
+        have first: ops.assign(op, host, left, right).run(s) =
+            ops.assignments().fetch(left).bind(next).run(s) := match op {
+                _ => by Eval::sequence(left.evaluate, ops.get_value, _, s),
+            };
+        have fetch: ops.assignments().fetch(left).bind(next).run(s) =
+            name.get(obj).bind(save).bind(next).run(s) := Refl();
+        rw(first, fetch, Eval::sequence(name.get(obj), save, next, s).symm);
+        Refl()
+    }
+}
+
+namespace Calls {
+    theorem missing_before_rhs<X>(
+        vm: Calls<PrivateHeap<X>>, op: ShortCircuit, host: Host, obj: ℕ, key: PrivateName,
+        right: RightHand<PrivateHeap<X>>, s: PrivateHeap<X>,
+        missing: PrivateHeap::lookup(s, obj, key) = None,
+    ): vm.ops.assign(op, host, vm.methods(key).left(obj), right).run(s) = vm.ops.error(TypeError).run(s) {
+        have absent: vm.private_get(obj, key).run(s) = vm.ops.error(TypeError).run(s) := {
+            rw(private_get, Eval::bind, PrivateHeap::read, PrivateHeap::find, missing);
+            Refl()
+        };
+        have read: vm.methods(key).get(obj).run(s) = vm.ops.error(TypeError).run(s) := absent;
+        rw(PrivateMethods::logical, Eval::bind, read);
+        Refl()
+    }
+
+    // A method is readable and has no setter. A logical assignment can
+    // nevertheless succeed without calling any user code.
+    theorem keep_method<X>(
+        vm: Calls<PrivateHeap<X>>, op: ShortCircuit, host: Host, obj: ℕ, key: PrivateName, method: Value,
+        right: RightHand<PrivateHeap<X>>, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) = Some(PrivateElement::mk(key, Behavior(PrivateMethod(method)))),
+        keep: op.keeps(host, method) = true,
+    ): vm.ops.assign(op, host, vm.methods(key).left(obj), right).run(s) = (Ok(method), s) {
+        have hit: vm.private_get(obj, key).run(s) = (Ok(method), s) := {
+            rw(private_get, Eval::bind, PrivateHeap::read, PrivateHeap::find, found);
+            Refl()
+        };
+        have read: vm.methods(key).get(obj).run(s) = (Ok(method), s) := hit;
+        rw(PrivateMethods::logical, Eval::bind, read, keep);
+        Refl()
+    }
+
+    // Model the effect of a derived constructor returning an existing
+    // object and initializing its private field, then yielding v.
+    fn stamp<X>(
+        vm: Calls<PrivateHeap<X>>,
+        browser: PrivateHost,
+        obj: ℕ,
+        key: PrivateName,
+        initial, v: Value,
+    ) → RightHand<PrivateHeap<X>> {
+        Expression(browser.field_add(vm.ops, obj, key, initial).map(λ _ => v).as_operand())
+    }
+
+    theorem stamp_step<X>(
+        vm: Calls<PrivateHeap<X>>, browser: PrivateHost, obj: ℕ, key: PrivateName, initial, v: Value, s: PrivateHeap<X>,
+        allowed: browser.denies(obj) = false,
+        missing: PrivateHeap::lookup(s, obj, key) = None,
+    ): vm.stamp(browser, obj, key, initial, v).for_target(None).run(s) =
+        (Ok(v), PrivateHeap::add(s, obj, PrivateElement::mk(key, PrivateField(initial))))
+    {
+        let entry := PrivateElement::mk(key, PrivateField(initial));
+        have installed: browser.field_add(vm.ops, obj, key, initial).run(s) = (Ok(()), PrivateHeap::add(s, obj, entry)) :=
+            browser.fresh(vm.ops, obj, entry, s, allowed, missing);
+        have step := browser.field_add(vm.ops, obj, key, initial).map(λ _ => v).read_as_operand(s);
+        step.trans({ rw(Eval::map, Eval::bind, installed); Refl() })
+    }
+
+    theorem install_during_assignment<X>(
+        vm: Calls<PrivateHeap<X>>, browser: PrivateHost, obj: ℕ, key: PrivateName, initial, v: Value, s: PrivateHeap<X>,
+        allowed: browser.denies(obj) = false,
+        missing: PrivateHeap::lookup(s, obj, key) = None,
+    ): {
+        let left := vm.methods(key).left(obj);
+        let right := vm.stamp(browser, obj, key, initial, v);
+        let after := PrivateHeap::add(s, obj, PrivateElement::mk(key, PrivateField(initial)));
+        vm.ops.simple_assign(Single(left, false), right).run(s) = (Ok(v), PrivateHeap::change(after, obj, key, v))
+    } {
+        let entry := PrivateElement::mk(key, PrivateField(initial));
+        let after := PrivateHeap::add(s, obj, entry);
+        have read := vm.stamp_step(browser, obj, key, initial, v, s, allowed, missing);
+        have put: vm.methods(key).set(obj, v).run(after) = (Ok(()), PrivateHeap::change(after, obj, key, v)) :=
+            vm.put_field(obj, key, initial, v, after, PrivateHeap::added(s, obj, entry, missing));
+        let right := vm.stamp(browser, obj, key, initial, v);
+        have step := vm.methods(key).simple(vm.ops, obj, right, s);
+        have result: vm.methods(key).write(obj, right).run(s) = (Ok(v), PrivateHeap::change(after, obj, key, v)) := {
+            rw(PrivateMethods::write, Eval::bind, read);
+            Eval::bind_ok(put, λ _ => Eval::pure(v))
+        };
+        step.trans(result)
+    }
+}

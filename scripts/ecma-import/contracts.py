@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "e8e1b2f8158379e21399c74904f7cb65698e8b301e0331e48b5d1f6f72eb8208"
+PIN = "11f23322ea1ff8bd04d89e70454d4383eaf20d4606020d873afba5919f03e272"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -40,7 +40,8 @@ def capture(raw, algorithms):
     # is independent work and is not required to check its callers.
     for match in re.finditer(r'<emu-clause ([^>]+)>\s*<h1>(.*?)</h1>', text, re.S):
         attrs = dict(re.findall(r'([a-z]+)="([^"]+)"', match[1]))
-        kind = {"sdo": "syntax", "numeric method": "numeric", "abstract operation": "operation"}.get(attrs.get("type"))
+        kind = {"sdo": "syntax", "numeric method": "numeric", "abstract operation": "operation",
+                "host-defined abstract operation": "operation"}.get(attrs.get("type"))
         if kind:
             header = re.sub(r"^(Static|Runtime) Semantics: ", "", " ".join(match[2].split()))
             name, sep, _ = header.partition(" (")
@@ -91,7 +92,8 @@ TYPES = {
     "either a function object or *undefined*": "Function|Undefined",
     "a Reference Record": "Reference", "a Super Reference Record": "SuperReference",
     "a Reference Record or an ECMAScript language value": "Reference|Value",
-    "a property key": "Key", "a Private Name": "PrivateName",
+    "a property key": "Key", "a Private Name": "PrivateName", "a PrivateElement": "PrivateElement",
+    "a PrivateElement or ~empty~": "PrivateElement|Empty",
     "a property key or a Private Name": "Key|PrivateName",
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",

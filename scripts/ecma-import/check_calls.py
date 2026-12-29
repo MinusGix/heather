@@ -25,10 +25,13 @@ MEMBERS = {
 }
 SLOTS = {
     "Base": ("Reference", "Value|Environment|Unresolvable"),
+    "ThisValue": ("Reference", "Value|Empty"),
     "ReferencedName": ("Reference", "Value|PrivateName"),
     "Strict": ("Reference", "Boolean"),
-    "Get": ("Descriptor", "Function|Undefined"),
-    "Set": ("Descriptor", "Function|Undefined"),
+    "Key": ("PrivateElement", "PrivateName"),
+    "Value": ("Descriptor|PrivateElement", "Value"),
+    "Get": ("Descriptor|PrivateElement", "Function|Undefined"),
+    "Set": ("Descriptor|PrivateElement", "Function|Undefined"),
     "BindingObject": ("ObjectEnvironment", "Object"),
     "OuterEnv": ("Environment", "Environment|Null"),
     "FunctionObject": ("FunctionEnvironment", "Function"),
@@ -154,7 +157,7 @@ TYPE_TESTS = {
     "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
     "a String": "String", "a Symbol": "Symbol", "a property key": "Key", "a Reference Record": "Reference",
     "an Environment Record": "Environment", "a Function Environment Record": "FunctionEnvironment",
-    "*undefined*": "Undefined", "*null*": "Null", "either *undefined* or *null*": "Undefined|Null",
+    "*undefined*": "Undefined", "*null*": "Null", "~empty~": "Empty", "either *undefined* or *null*": "Undefined|Null",
 }
 LOCATION = rf"{VAR}(?:\.\[\[[A-Za-z]+\]\])?"
 

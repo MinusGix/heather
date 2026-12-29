@@ -12,10 +12,12 @@ from assignment import RIGHT, assignment
 from bindings import binding
 from conversions import conversion
 from objects import ordinary
+from private_ops import private_operation
 from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
-                    DELETE, MAKE_SUPER, OBJECT_HEADERS, ORDINARY, OUTPUT, PRODUCTIONS, RECEIVERS,
+                    DELETE, MAKE_SUPER, OBJECT_HEADERS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS, PRIVATE_HEADERS,
+                    PRODUCTIONS, RECEIVERS,
                     REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
                     SUPER, SUPER_ACCESS, THIS_HEADERS, locate_edits, pinned_snapshot, read_algorithms, tally)
 from super_access import super_access
@@ -360,6 +362,8 @@ def emit(algorithm):
             return callable_test(algorithm), None
         if algorithm.clause == ASSIGNMENT:
             return assignment(algorithm, VALUES).emit(), None
+        if algorithm.clause in PRIVATE_HEADERS:
+            return private_operation(algorithm), None
         if algorithm.clause in OBJECT_HEADERS:
             return ordinary(algorithm), None
         if algorithm.clause in CONVERSION_HEADERS:
@@ -381,6 +385,8 @@ def destination(algorithm):
         return SUPER_ACCESS
     if algorithm.clause in THIS_HEADERS:
         return BINDINGS
+    if algorithm.clause in PRIVATE_HEADERS:
+        return PRIVATE_ELEMENTS
     if algorithm.clause in OBJECT_HEADERS:
         return ORDINARY
     if algorithm.clause in CONVERSION_HEADERS:
@@ -398,7 +404,8 @@ def generate(algorithms, corrections):
 """
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
-              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (SUPER_ACCESS, "super_scope"))}
+              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (SUPER_ACCESS, "super_scope"),
+              (PRIVATE_ELEMENTS, "private_data"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False

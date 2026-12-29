@@ -1,4 +1,4 @@
-"""Check the upstream sources behind the Document.all specialization.
+"""Check the upstream sources behind Document.all and the browser private-element hook.
 
 The input languages here are HTML source, Bikeshed and ecmarkup. Keep
 only the selected facts and provenance in the offline input. Pins cover
@@ -46,6 +46,18 @@ def fragment(text, start, end):
     return plain(text[first:text.index(end, first)])
 
 
+def private_host(text):
+    step = fragment(text, '<h5 id="the-hostensurecanaddprivateelement-implementation">', '</ol>')
+    prefix = ("HostEnsureCanAddPrivateElement(O) JavaScript contains an implementation-defined "
+              "HostEnsureCanAddPrivateElement(O) abstract operation. User agents must use the following "
+              "implementation: JAVASCRIPT ")
+    rule = re.fullmatch(re.escape(prefix) + r"If O is a (\w+) object, or implements (\w+), then return "
+                        r"ThrowCompletion\(a new (\w+)\)\. Return NormalCompletion\(unused\)\.", step)
+    if not rule:
+        raise ValueError("unexpected HTML implementation of HostEnsureCanAddPrivateElement")
+    return {"object": rule[1], "implements": rule[2], "throw": rule[3]}
+
+
 def html_facts(text):
     source = fragment(text, 'partial interface <span id="Document-partial">', "};</code></pre>")
     declaration = one(r"\[([\w, ]+)\] (readonly )?attribute (\w+) all;", source, "dom-document-all")
@@ -71,7 +83,7 @@ def html_facts(text):
         "interface": "Document", "attribute": "all", "type": collection,
         "extensions": extensions, "readonly": bool(declaration[2]),
         "method": call[1], "slot": slot[1], "overrideBuiltIns": True, "namedSetter": False,
-        "singleNamedImage": "element",
+        "singleNamedImage": "element", "HostEnsureCanAddPrivateElement": private_host(text),
     }
 
 
@@ -130,7 +142,14 @@ def ecma_facts(text):
     contains(legacy, "document.all object", "host-defined exotic object with this slot")
     method = fragment(text, '<h2>[[Set]] ( _P_, _V_, _Receiver_ )</h2>', "</ul>")
     result = one(r"The normal return type is (\w+)\.", method, "[[Set]] invariant")
-    return {"setReturn": result[1]}
+    hook = fragment(text, '<emu-clause id="sec-hostensurecanaddprivateelement"', "</emu-clause>")
+    contains(hook, "If _O_ is not a host-defined exotic object, this abstract operation must return "
+             "NormalCompletion(~unused~) and perform no other steps.",
+             "Any two calls of this abstract operation with the same argument must return the same kind "
+             "of Completion Record.",
+             "The default implementation of HostEnsureCanAddPrivateElement is to return NormalCompletion(~unused~).",
+             "This abstract operation is only invoked by ECMAScript hosts that are web browsers.")
+    return {"setReturn": result[1], "privateHost": {"default": "unused", "stable": True, "onlyBrowser": True}}
 
 
 def extract(inputs):

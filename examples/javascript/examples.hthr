@@ -6,6 +6,7 @@ import self::store_examples;
 import self::key_observations;
 import self::super_observations;
 import self::scope_observations;
+import self::private_assignment;
 
 inductive Event {
     Evaluate(id: ℕ),

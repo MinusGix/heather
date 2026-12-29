@@ -64,10 +64,11 @@ def expression(node):
         items = unwrap(data["form"], "LiteralSyntax")["entries"]
         return "« " + ", ".join(map(expression, items)) + " »"
     if kind == "RecordExpression":
-        require(data["tname"] in ("PropertyDescriptor", "Reference Record")
-                and data["form"] == {"SyntaxLiteral": {"prefix": "the"}}, "expected a record literal")
+        require(data["tname"] in ("PropertyDescriptor", "Reference Record", "PrivateElement"), "unknown record")
+        prefix = None if data["tname"] == "PrivateElement" else "the"
+        require(data["form"] == {"SyntaxLiteral": {"prefix": prefix}}, "expected a record literal")
         fields = [f"[[{unwrap(key, 'FieldLiteral')['name']}]]: {expression(value)}" for key, value in data["fields"]]
-        return "the " + data["tname"] + " { " + ", ".join(fields) + " }"
+        return ("the " if prefix else "") + data["tname"] + " { " + ", ".join(fields) + " }"
     return term(node)
 
 
@@ -76,6 +77,15 @@ def condition(node):
     data = node[kind]
     if kind == "CompoundCondition" and data["op"] == {"And": {}}:
         return condition(data["left"]) + " and " + condition(data["right"])
+    if kind == "ContainsCondition":
+        target = unwrap(data["target"], "SuchThat")
+        require(data["negation"] is False and target["tyOpt"] == "a Private Element", "expected private entry search")
+        name = variable(target["x"])
+        return f"{expression(data['list'])} contains a PrivateElement _{name}_ such that {condition(target['cond'])}"
+    if kind == "ExpressionCondition":
+        expr = unwrap(data["expr"], "YetExpression")
+        require(expr == {"str": "the host is a web browser", "block": None}, "unexpected host condition")
+        return expr["str"]
     require(type(data["negation"]) is bool, "expected a polarity")
     verb = " is not " if data["negation"] else " is "
     if kind == "PredicateCondition" and data["op"] == {"Present": {}}:

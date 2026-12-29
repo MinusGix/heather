@@ -202,6 +202,102 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-privateelement-specification-type">
+      <h1>The PrivateElement Specification Type</h1>
+      <p>The PrivateElement type is a Record used in the specification of private class fields, methods, and accessors. Although Property Descriptors are not used for private elements, private fields behave similarly to non-configurable, non-enumerable, writable data properties, private methods behave similarly to non-configurable, non-enumerable, non-writable data properties, and private accessors behave similarly to non-configurable, non-enumerable accessor properties.</p>
+      <p>Values of the PrivateElement type are Record values whose fields are defined by <emu-xref href="#table-privateelement-fields"></emu-xref>. Such values are referred to as <dfn variants="PrivateElement">PrivateElements</dfn>.</p>
+      <emu-table id="table-privateelement-fields" caption="PrivateElement Fields">
+        <table>
+          <thead>
+            <tr>
+              <th>
+                Field Name
+              </th>
+              <th>
+                Values of the [[Kind]] field for which it is present
+              </th>
+              <th>
+                Value
+              </th>
+              <th>
+                Meaning
+              </th>
+            </tr>
+          </thead>
+          <tr>
+            <td>
+              [[Key]]
+            </td>
+            <td>
+              All
+            </td>
+            <td>
+              a Private Name
+            </td>
+            <td>
+              The name of the field, method, or accessor.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              [[Kind]]
+            </td>
+            <td>
+              All
+            </td>
+            <td>
+              ~field~, ~method~, or ~accessor~
+            </td>
+            <td>
+              The kind of the element.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              [[Value]]
+            </td>
+            <td>
+              ~field~ and ~method~
+            </td>
+            <td>
+              an ECMAScript language value
+            </td>
+            <td>
+              The value of the field.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              [[Get]]
+            </td>
+            <td>
+              ~accessor~
+            </td>
+            <td>
+              a function object or *undefined*
+            </td>
+            <td>
+              The getter for a private accessor.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              [[Set]]
+            </td>
+            <td>
+              ~accessor~
+            </td>
+            <td>
+              a function object or *undefined*
+            </td>
+            <td>
+              The setter for a private accessor.
+            </td>
+          </tr>
+        </table>
+      </emu-table>
+    </emu-clause>
+
     <emu-clause id="sec-toprimitive" type="abstract operation" oldids="table-9">
       <h1>
         ToPrimitive (
@@ -608,6 +704,111 @@
         1. If _argumentsList_ is not present, set _argumentsList_ to a new empty List.
         1. If IsCallable(_F_) is *false*, throw a *TypeError* exception.
         1. Return ? <emu-meta effects="user-code">_F_.[[Call]](_V_, _argumentsList_)</emu-meta>.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-privateelementfind" type="abstract operation">
+      <h1>
+        PrivateElementFind (
+          _O_: an Object,
+          _P_: a Private Name,
+        ): a PrivateElement or ~empty~
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _O_.[[PrivateElements]] contains a PrivateElement _pe_ such that _pe_.[[Key]] is _P_, then
+          1. Return _pe_.
+        1. Return ~empty~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-privatefieldadd" type="abstract operation">
+      <h1>
+        PrivateFieldAdd (
+          _O_: an Object,
+          _P_: a Private Name,
+          _value_: an ECMAScript language value,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If the host is a web browser, then
+          1. Perform ? HostEnsureCanAddPrivateElement(_O_).
+        1. Let _entry_ be PrivateElementFind(_O_, _P_).
+        1. If _entry_ is not ~empty~, throw a *TypeError* exception.
+        1. Append PrivateElement { [[Key]]: _P_, [[Kind]]: ~field~, [[Value]]: _value_ } to _O_.[[PrivateElements]].
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-privatemethodoraccessoradd" type="abstract operation">
+      <h1>
+        PrivateMethodOrAccessorAdd (
+          _O_: an Object,
+          _method_: a PrivateElement,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Assert: _method_.[[Kind]] is either ~method~ or ~accessor~.
+        1. If the host is a web browser, then
+          1. Perform ? HostEnsureCanAddPrivateElement(_O_).
+        1. Let _entry_ be PrivateElementFind(_O_, _method_.[[Key]]).
+        1. If _entry_ is not ~empty~, throw a *TypeError* exception.
+        1. Append _method_ to _O_.[[PrivateElements]].
+        1. Return ~unused~.
+      </emu-alg>
+      <emu-note>
+        <p>The values for private methods and accessors are shared across instances. This operation does not create a new copy of the method or accessor.</p>
+      </emu-note>
+    </emu-clause>
+
+    <emu-clause id="sec-privateget" type="abstract operation">
+      <h1>
+        PrivateGet (
+          _O_: an Object,
+          _P_: a Private Name,
+        ): either a normal completion containing an ECMAScript language value or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _entry_ be PrivateElementFind(_O_, _P_).
+        1. If _entry_ is ~empty~, throw a *TypeError* exception.
+        1. If _entry_.[[Kind]] is either ~field~ or ~method~, then
+          1. Return _entry_.[[Value]].
+        1. Assert: _entry_.[[Kind]] is ~accessor~.
+        1. If _entry_.[[Get]] is *undefined*, throw a *TypeError* exception.
+        1. Let _getter_ be _entry_.[[Get]].
+        1. Return ? Call(_getter_, _O_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-privateset" type="abstract operation">
+      <h1>
+        PrivateSet (
+          _O_: an Object,
+          _P_: a Private Name,
+          _value_: an ECMAScript language value,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _entry_ be PrivateElementFind(_O_, _P_).
+        1. If _entry_ is ~empty~, throw a *TypeError* exception.
+        1. If _entry_.[[Kind]] is ~method~, throw a *TypeError* exception.
+        1. If _entry_.[[Kind]] is ~field~, then
+          1. Set _entry_.[[Value]] to _value_.
+        1. Else,
+          1. Assert: _entry_.[[Kind]] is ~accessor~.
+          1. If _entry_.[[Set]] is *undefined*, throw a *TypeError* exception.
+          1. Let _setter_ be _entry_.[[Set]].
+          1. Perform ? Call(_setter_, _O_, « _value_ »).
+        1. Return ~unused~.
       </emu-alg>
     </emu-clause>
 

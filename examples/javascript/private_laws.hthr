@@ -1,0 +1,317 @@
+// A private field stays on the exact object that received it. Neither
+// finding a name nor changing its value visits a prototype or a Proxy trap.
+import self::private_elements;
+
+namespace PrivateElement {
+    theorem find_append(xs, ys: List<PrivateElement>, key: PrivateName):
+        find(xs ++ ys, key) = match find(xs, key) {
+            None => find(ys, key),
+            Some(e) => Some(e),
+        }
+    {
+        match xs {
+            [] => Refl(),
+            [head, ..tail] with (ih) => {
+                rw(List::append, find);
+                match PrivateName.eq_bit(head.key, key) {
+                    true => Refl(),
+                    false => ih,
+                }
+            },
+        }
+    }
+
+    theorem find_new(
+        xs: List<PrivateElement>, entry: PrivateElement,
+        fresh: find(xs, entry.key) = None,
+    ): find(xs ++ [entry], entry.key) = Some(entry) {
+        rw(find_append, fresh);
+        have same := Reflects::eq_true(_, PrivateName.eq_reflects(entry.key, entry.key), Refl());
+        rw(find, same);
+        Refl()
+    }
+
+    theorem find_other(
+        xs: List<PrivateElement>, entry: PrivateElement, key: PrivateName,
+        other: entry.key ≠ key,
+    ): find(xs ++ [entry], key) = find(xs, key) {
+        rw(find_append);
+        match find(xs, key) {
+            None => {
+                have apart := Reflects::eq_false(_, PrivateName.eq_reflects(entry.key, key), other);
+                rw(find, apart);
+                Refl()
+            },
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem updated(xs: List<PrivateElement>, key: PrivateName, v: Value):
+        find(update(xs, key, v), key) = match find(xs, key) {
+            None => None,
+            Some(_) => Some(PrivateElement::mk(key, PrivateField(v))),
+        }
+    {
+        match xs {
+            [] => Refl(),
+            [head, ..tail] with (ih) => {
+                rw(update, find);
+                if same: head.key == key {
+                    rw(find, same);
+                    rw(Reflects::eq_true(_, PrivateName.eq_reflects(key, key), Refl()));
+                    Refl()
+                } else {
+                    ih
+                }
+            },
+        }
+    }
+
+    theorem update_other(
+        xs: List<PrivateElement>, key, other: PrivateName, v: Value,
+        diff: key ≠ other,
+    ): find(update(xs, key, v), other) = find(xs, other) {
+        match xs {
+            [] => Refl(),
+            [head, ..tail] with (ih) => {
+                rw(update);
+                if same: head.key == key {
+                    rw(find, same);
+                    rw(Reflects::eq_false(_, PrivateName.eq_reflects(key, other), diff));
+                    Refl()
+                } else {
+                    rw(find);
+                    match PrivateName.eq_bit(head.key, other) {
+                        true => Refl(),
+                        false => ih,
+                    }
+                }
+            },
+        }
+    }
+}
+
+namespace PrivateHost {
+    fn denies(host: PrivateHost, obj: ℕ) → Bool {
+        match host {
+            OutsideBrowser => false,
+            InBrowser(classify) => match classify(obj) {
+                WindowProxy => true,
+                Location => true,
+                _ => false,
+            },
+        }
+    }
+
+    theorem decision<S>(host: PrivateHost, ops: PropertyOps<S>, obj: ℕ):
+        host.ensure(ops, obj) = if host.denies(obj) { ops.error(TypeError) } else { Eval::pure(()) }
+    {
+        match host {
+            OutsideBrowser => Refl(),
+            InBrowser(classify) => {
+                rw(ensure, denies);
+                match classify(obj) {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    // The hook is stable across all changes to the heap, even if
+    // allocating a TypeError changes the heap and its fresh object id.
+    fn accepted<S>(host: PrivateHost, ops: PropertyOps<S>, obj: ℕ, s: S) → Bool {
+        match host.ensure(ops, obj).run(s).fst {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+
+    theorem stable<S, T>(
+        host: PrivateHost, a: PropertyOps<S>, b: PropertyOps<T>, obj: ℕ, s: S, t: T,
+    ): host.accepted(a, obj, s) = host.accepted(b, obj, t) {
+        rw(accepted, decision, host.decision(b, obj));
+        match host.denies(obj) {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace PrivateHeap {
+    fn lookup<X>(s: PrivateHeap<X>, obj: ℕ, key: PrivateName) → Option<PrivateElement> {
+        PrivateElement::find(s.extra.elements(obj), key)
+    }
+
+    theorem find<X>(s: PrivateHeap<X>, obj: ℕ, key: PrivateName):
+        PrivateElement::find(s.extra.elements(obj), key) = lookup(s, obj, key)
+    {
+        Refl()
+    }
+
+    theorem same<X>(s: PrivateHeap<X>, obj: ℕ, xs: List<PrivateElement>): replace(s, obj, xs).extra.elements(obj) = xs {
+        rw(replace);
+        by ground
+    }
+
+    theorem other<X>(
+        s: PrivateHeap<X>, obj, i: ℕ, xs: List<PrivateElement>,
+        diff: i ≠ obj,
+    ): replace(s, obj, xs).extra.elements(i) = s.extra.elements(i) {
+        rw(replace);
+        if same: i == obj {
+            match diff(same) {}
+        } else {
+            Refl()
+        }
+    }
+
+    fn add<X>(s: PrivateHeap<X>, obj: ℕ, e: PrivateElement) → PrivateHeap<X> {
+        replace(s, obj, s.extra.elements(obj) ++ [e])
+    }
+
+    fn change<X>(s: PrivateHeap<X>, obj: ℕ, key: PrivateName, v: Value) → PrivateHeap<X> {
+        replace(s, obj, PrivateElement::update(s.extra.elements(obj), key, v))
+    }
+
+    theorem added<X>(
+        s: PrivateHeap<X>, obj: ℕ, e: PrivateElement,
+        fresh: lookup(s, obj, e.key) = None,
+    ): lookup(add(s, obj, e), obj, e.key) = Some(e) {
+        rw(lookup, add, same);
+        PrivateElement::find_new(s.extra.elements(obj), e, fresh)
+    }
+
+    theorem changed<X>(
+        s: PrivateHeap<X>, obj: ℕ, key: PrivateName, e: PrivateElement, v: Value,
+        found: lookup(s, obj, key) = Some(e),
+    ): lookup(change(s, obj, key, v), obj, key) = Some(PrivateElement::mk(key, PrivateField(v))) {
+        rw(lookup, change, same, PrivateElement::updated);
+        rw(find, found);
+        Refl()
+    }
+
+    // Different private identifiers can have exactly the same spelling.
+    theorem independent<X>(
+        s: PrivateHeap<X>, obj: ℕ, key, name: PrivateName, v: Value,
+        apart: key ≠ name,
+    ): lookup(change(s, obj, key, v), obj, name) = lookup(s, obj, name) {
+        rw(lookup, change, same);
+        PrivateElement::update_other(s.extra.elements(obj), key, name, v, apart)
+    }
+}
+
+namespace PrivateHost {
+    // Both forms of installation obey the same freshness discipline.
+    fn install<X>(
+        host: PrivateHost,
+        ops: PropertyOps<PrivateHeap<X>>,
+        obj: ℕ,
+        e: PrivateElement,
+    ) → Eval<PrivateHeap<X>, Unit> {
+        match e.item {
+            PrivateField(v) => host.field_add(ops, obj, e.key, v),
+            Behavior(member) => host.member_add(ops, obj, e.key, member),
+        }
+    }
+
+    theorem install_step<X>(
+        host: PrivateHost, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, e: PrivateElement,
+    ): host.install(ops, obj, e) = {
+        <- host.ensure(ops, obj);
+        let entries <- PrivateHeap::read(obj);
+        match PrivateElement::find(entries, e.key) {
+            Some(_) => ops.error(TypeError),
+            None => PrivateHeap::write(obj, entries ++ [e]),
+        }
+    } {
+        match e {
+            PrivateElement::mk(_, item) => match item {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem blocked<X>(
+        host: PrivateHost, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, e: PrivateElement, s: PrivateHeap<X>,
+        denied: host.denies(obj) = true,
+    ): host.install(ops, obj, e).run(s) = ops.error(TypeError).run(s) {
+        rw(install_step, decision, denied);
+        Refl()
+    }
+
+    theorem fresh<X>(
+        host: PrivateHost, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, e: PrivateElement, s: PrivateHeap<X>,
+        allowed: host.denies(obj) = false,
+        missing: PrivateHeap::lookup(s, obj, e.key) = None,
+    ): host.install(ops, obj, e).run(s) = (Ok(()), PrivateHeap::add(s, obj, e)) {
+        rw(install_step, decision, allowed, Eval::bind, Eval::pure, PrivateHeap::read, PrivateHeap::find, missing);
+        Refl()
+    }
+
+    theorem duplicate<X>(
+        host: PrivateHost, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, e, old: PrivateElement, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, e.key) = Some(old),
+    ): host.install(ops, obj, e).run(s) = ops.error(TypeError).run(s) {
+        rw(install_step, decision);
+        match host.denies(obj) {
+            true => Refl(),
+            false => { rw(Eval::bind, Eval::pure, PrivateHeap::read, PrivateHeap::find, found); Refl() },
+        }
+    }
+}
+
+namespace Calls {
+    theorem get_field<X>(
+        vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName, v: Value, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) = Some(PrivateElement::mk(key, PrivateField(v))),
+    ): vm.private_get(obj, key).run(s) = (Ok(v), s) {
+        rw(private_get, Eval::bind, PrivateHeap::read, PrivateHeap::find, found);
+        Refl()
+    }
+
+    theorem put_field<X>(
+        vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName, old, v: Value, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) = Some(PrivateElement::mk(key, PrivateField(old))),
+    ): vm.private_set(obj, key, v).run(s) = (Ok(()), PrivateHeap::change(s, obj, key, v)) {
+        rw(private_set, Eval::bind, PrivateHeap::read, PrivateHeap::find, found);
+        Refl()
+    }
+
+    // No assumption on extensibility, prototypes, or the public
+    // operations, even for an object with throwing getters and setters.
+    theorem read_after_private_write<X>(
+        vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName, old, v: Value, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) = Some(PrivateElement::mk(key, PrivateField(old))),
+    ): {
+        <- vm.private_set(obj, key, v);
+        vm.private_get(obj, key)
+    }.run(s) = (Ok(v), PrivateHeap::change(s, obj, key, v)) {
+        have put := vm.put_field(obj, key, old, v, s, found);
+        have hit := PrivateHeap::changed(s, obj, key, PrivateElement::mk(key, PrivateField(old)), v, found);
+        rw(Eval::bind, put);
+        vm.get_field(obj, key, v, PrivateHeap::change(s, obj, key, v), hit)
+    }
+
+    theorem get_accessor<X>(
+        vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName, get: ℕ, set: Option<ℕ>, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) =
+            Some(PrivateElement::mk(key, Behavior(PrivateAccessor(Some(get), set)))),
+    ): vm.private_get(obj, key).run(s) = vm.call(Object(get), Object(obj), None).run(s) {
+        rw(private_get, Eval::bind, PrivateHeap::read, PrivateHeap::find, found);
+        Refl()
+    }
+
+    theorem put_accessor<X>(
+        vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName, get: Option<ℕ>, set: ℕ, v: Value, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, key) =
+            Some(PrivateElement::mk(key, Behavior(PrivateAccessor(get, Some(set))))),
+    ): vm.private_set(obj, key, v).run(s) = {
+        let (result, t) := vm.call(Object(set), Object(obj), Some([v])).run(s);
+        match result {
+            Err(error) => (Err(error), t),
+            Ok(_) => (Ok(()), t),
+        }
+    } {
+        rw(private_set, Eval::bind, PrivateHeap::read, PrivateHeap::find, found);
+        Refl()
+    }
+}

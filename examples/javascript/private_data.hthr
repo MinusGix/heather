@@ -1,0 +1,78 @@
+// A Private Name is an atom with a spelling. Serials distinguish
+// different declarations of the same spelling, including nested classes.
+import self::store;
+import self::conversions;
+import self::private_host;
+
+struct PrivateName {
+    description: JSString,
+    serial: ℕ,
+}
+
+generate decidable_eq(PrivateName);
+
+// Only the two non-field kinds are accepted by PrivateMethodOrAccessorAdd.
+// As in OwnProperty the getter and setter identities refer to functions.
+// Calls are made through the generated Call operation.
+inductive PrivateMember {
+    PrivateMethod(value: Value),
+    PrivateAccessor(getter, setter: Option<ℕ>),
+}
+
+inductive PrivateItem {
+    PrivateField(value: Value),
+    Behavior(member: PrivateMember),
+}
+
+struct PrivateElement {
+    key: PrivateName,
+    item: PrivateItem,
+}
+
+generate decidable_eq(PrivateMember);
+
+generate decidable_eq(PrivateItem);
+
+generate decidable_eq(PrivateElement);
+
+struct PrivateState<X> {
+    elements: ℕ → List<PrivateElement>,
+    extra: X,
+}
+
+// Ordinary descriptors, prototypes and the extensibility flag live in
+// the same heap as private elements. None of them gates private access.
+fn PrivateHeap<X> → Sort { ObjectHeap<PrivateState<X>> }
+
+namespace PrivateHeap {
+    fn empty<X>(extra: X) → PrivateHeap<X> {
+        ObjectHeap::empty(PrivateState::mk(λ _ => [], extra))
+    }
+
+    fn replace<X>(heap: PrivateHeap<X>, obj: ℕ, entries: List<PrivateElement>) → PrivateHeap<X> {
+        let st := heap.extra;
+        let elements := λ (i: ℕ) => if i == obj { entries } else { st.elements(i) };
+        heap with { extra = st with { elements = elements } }
+    }
+
+    fn read<X>(obj: ℕ) → Eval<PrivateHeap<X>, List<PrivateElement>> {
+        Eval::mk(λ s => (Ok(s.extra.elements(obj)), s))
+    }
+
+    fn write<X>(obj: ℕ, entries: List<PrivateElement>) → Eval<PrivateHeap<X>, Unit> {
+        Eval::modify(λ s => replace(s, obj, entries))
+    }
+}
+
+// Set [[Value]] in place at the element found by PrivateElementFind.
+// It is the field branch of PrivateSet that permits this operation.
+fn PrivateElement::update(entries: List<PrivateElement>, name: PrivateName, v: Value) → List<PrivateElement> {
+    match entries {
+        [] => [],
+        [head, ..tail] with (rest) => if head.key == name {
+            [PrivateElement::mk(head.key, PrivateField(v)), ..tail]
+        } else {
+            [head, ..rest]
+        },
+    }
+}

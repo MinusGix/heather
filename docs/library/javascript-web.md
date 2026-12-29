@@ -88,6 +88,10 @@ the [ECMA-262 review](javascript-design.md#reviewing-another-edition).
 The read and classification results need no correction. The conclusions
 about Web IDL writes are conditional on this interpretation.
 
+The same pinned inputs also determine [which objects can accept private
+elements](javascript-private.md#which-receivers-can-the-browser-reject).
+Those operations do not call the Web IDL setter.
+
 ## Reproduce the import
 
 ```sh
@@ -97,7 +101,7 @@ scripts/ecma-import/web.py --as-written
 
 The second command should fail with `without a Boolean result`. The
 first regenerates in memory and checks exact bytes. Use `--write` to
-update the generated file. [web.json](../../examples/javascript/web.json)
+update both generated files. [web.json](../../examples/javascript/web.json)
 contains only the selected facts and their sources. To repeat the source
 extraction, supply **all three** full upstream files at the listed commits.
 

@@ -1,0 +1,76 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::private_data;
+
+// ECMA-262 #sec-privateelementfind
+fn PrivateElement::find(entries: List<PrivateElement>, key: PrivateName) → Option<PrivateElement> {
+    match entries {
+        [] => None,
+        [head, .._] with (rest) => if head.key == key { Some(head) } else { rest },
+    }
+}
+
+// ECMA-262 #sec-privatefieldadd
+fn PrivateHost::field_add<X>(
+    host: PrivateHost,
+    ops: PropertyOps<PrivateHeap<X>>,
+    obj: ℕ,
+    key: PrivateName,
+    value: Value,
+) → Eval<PrivateHeap<X>, Unit> {
+    <- host.ensure(ops, obj);
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        Some(_) => ops.error(TypeError),
+        None => PrivateHeap::write(obj, entries ++ [PrivateElement::mk(key, PrivateField(value))]),
+    }
+}
+
+// ECMA-262 #sec-privatemethodoraccessoradd
+fn PrivateHost::member_add<X>(
+    host: PrivateHost,
+    ops: PropertyOps<PrivateHeap<X>>,
+    obj: ℕ,
+    key: PrivateName,
+    member: PrivateMember,
+) → Eval<PrivateHeap<X>, Unit> {
+    <- host.ensure(ops, obj);
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        Some(_) => ops.error(TypeError),
+        None => PrivateHeap::write(obj, entries ++ [PrivateElement::mk(key, Behavior(member))]),
+    }
+}
+
+// ECMA-262 #sec-privateget
+fn Calls::private_get<X>(vm: Calls<PrivateHeap<X>>, obj: ℕ, key: PrivateName) → Eval<PrivateHeap<X>, Value> {
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        None => vm.ops.error(TypeError),
+        Some(entry) => match entry.item {
+            PrivateField(value) => Eval::pure(value),
+            Behavior(PrivateMethod(value)) => Eval::pure(value),
+            Behavior(PrivateAccessor(None, _)) => vm.ops.error(TypeError),
+            Behavior(PrivateAccessor(Some(id), _)) => vm.call(Object(id), Object(obj), None),
+        },
+    }
+}
+
+// ECMA-262 #sec-privateset
+fn Calls::private_set<X>(
+    vm: Calls<PrivateHeap<X>>,
+    obj: ℕ,
+    key: PrivateName,
+    value: Value,
+) → Eval<PrivateHeap<X>, Unit> {
+    let entries <- PrivateHeap::read(obj);
+    match PrivateElement::find(entries, key) {
+        None => vm.ops.error(TypeError),
+        Some(entry) => match entry.item {
+            Behavior(PrivateMethod(_)) => vm.ops.error(TypeError),
+            PrivateField(_) => PrivateHeap::write(obj, PrivateElement::update(entries, key, value)),
+            Behavior(PrivateAccessor(_, None)) => vm.ops.error(TypeError),
+            Behavior(PrivateAccessor(_, Some(id))) => vm.call(Object(id), Object(obj), Some([value])).map(λ _ => ()),
+        },
+    }
+}

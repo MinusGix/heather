@@ -131,11 +131,15 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a Reference Record or an ECMAScript language value"
         if name in ("ToPrimitive", "OrdinaryToPrimitive") and p["ty"] == "~number~ or ~string~":
             return "~string~ or ~number~"
+        if name == "PrivateMethodOrAccessorAdd" and p["ty"] == "a Private Element":
+            return "a PrivateElement"
         return p["ty"]
 
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "PrivateElementFind" and result == "a Private Element or ~empty~":
+        result = "a PrivateElement or ~empty~"
     if name == "ToPropertyKey":
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
@@ -164,6 +168,10 @@ def audit(algorithm, calls, arities):
     if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference",
                           "DeleteBinding", "GetV", "Call"):
         syntax.add("InvokeMethodExpression")
+    if algorithm.name in ("PrivateFieldAdd", "PrivateMethodOrAccessorAdd"):
+        extra["HostEnsureCanAddPrivateElement"] = ("?", 1)
+    if algorithm.name in ("PrivateGet", "PrivateSet"):
+        extra["Call"] = ("?", 2 if algorithm.name == "PrivateGet" else 3)
     if algorithm.name == "GetV":
         extra["ToObject"] = ("?", 1)
     if algorithm.name == "GetMethod":

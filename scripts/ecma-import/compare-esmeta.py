@@ -17,7 +17,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from references import ENV_LINK
 from source import (ASSIGNMENT, BINDING_HEADERS, CONVERSION_HEADERS, CORRECTIONS, DIRECTORY,
-                    DELETE, MAKE_SUPER, OBJECT_HEADERS, RECEIVERS, REFERENCE_HEADERS, REVISION,
+                    DELETE, MAKE_SUPER, OBJECT_HEADERS, PRIVATE_HEADERS, RECEIVERS, REFERENCE_HEADERS, REVISION,
                     ROOT, SUPER, TARGET, THIS_HEADERS, TYPEOF, parse, pinned_snapshot, read_algorithms)
 from structured import require, witness
 from super_tree import super_witness
@@ -78,7 +78,7 @@ def compare(directory, roots):
                 header = signature(parsed["head"], algorithm.receiver, RECEIVERS.get(algorithm.clause))
                 require(header == algorithm.header, f"signature mismatch in {header}")
                 if (algorithm.clause in REFERENCE_HEADERS | BINDING_HEADERS | CONVERSION_HEADERS | THIS_HEADERS
-                        or algorithm.clause == MAKE_SUPER):
+                        or algorithm.clause in PRIVATE_HEADERS or algorithm.clause == MAKE_SUPER):
                     expected = tuple(s.removesuffix(ENV_LINK + ".") + "." if s.endswith(ENV_LINK + ".") else s
                                      for s in algorithm.steps)
                     wrappers = algorithm.name == "ToObject"
@@ -87,6 +87,9 @@ def compare(directory, roots):
                     if wrappers:
                         require(calls.prose == [line[3:] for line in expected[1:-2]], "unexpected wrapper prose")
                         print(f"{name}: checked {len(calls.prose)} unparsed wrapper allocations")
+                    elif algorithm.name in ("PrivateFieldAdd", "PrivateMethodOrAccessorAdd"):
+                        require(calls.prose == ["the host is a web browser"], "unexpected private-element host test")
+                        print(f"{name}: interpreted unparsed web browser condition")
                     else:
                         require(not calls.prose, "unexpected unparsed step")
                     for i, (a, b) in enumerate(zip(actual, expected), 1):

@@ -70,6 +70,8 @@ def reference_steps(body, *, allocation=False):
             return "Throw a *" + data["name"] + "* exception."
         if kind == "LetStep":
             return f"Let _{variable(data['variable'])}_ be " + expression(data["expr"]) + "."
+        if kind == "AppendStep":
+            return f"Append {expression(data['elem'])} to {access(data['ref'])}."
         if kind == "SetStep":
             ref = data["ref"]
             target = f"_{variable(ref)}_" if "Variable" in ref else access(ref)

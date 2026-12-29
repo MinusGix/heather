@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the Document.all specialization from pinned web standards."""
+"""Regenerate Document.all and the private-element hook from pinned web standards."""
 import argparse
 from dataclasses import dataclass
 import hashlib
@@ -11,8 +11,9 @@ from source import DIRECTORY
 from web_source import PINS, SNAPSHOT, extract
 
 
-SNAPSHOT_SHA256 = "07fdcbeb3fbef999e18569bd71c89609c189f5d8bb47364c4034ecd874050f37"
+SNAPSHOT_SHA256 = "f47a1fea00da66473fa3f7f85eafff41f2cfb80da758fb501ae96b015a56ef19"
 OUTPUT = DIRECTORY / "platform.hthr"
+PRIVATE_HOST = DIRECTORY / "private_host.hthr"
 
 
 @dataclass(frozen=True)
@@ -175,6 +176,49 @@ namespace DocumentAll {{
 """
 
 
+def generate_host(text):
+    # Independent of the Web IDL [[Set]] interpretation. A classifier on
+    # identity alone keeps the kind of completion stable across calls.
+    html, _ = checked(text)
+    requirements = json.loads(text)["ecma"]["facts"]["privateHost"]
+    if (requirements.keys() != {"default", "stable", "onlyBrowser"} or requirements["default"] != "unused"
+            or requirements["stable"] is not True or requirements["onlyBrowser"] is not True):
+        raise ValueError("unexpected ECMAScript host requirements")
+    rule = html["HostEnsureCanAddPrivateElement"]
+    if (rule.keys() != {"object", "implements", "throw"}
+            or (rule["object"], rule["implements"]) != ("WindowProxy", "Location")):
+        raise ValueError("unexpected categories of excluded private receivers")
+    if rule["throw"] not in ("TypeError", "ReferenceError", "RangeError"):
+        raise ValueError("unsupported exception for private elements")
+    return f"""// Derived from whatwg/html@{PINS['html'][1]}, #the-hostensurecanaddprivateelement-implementation.
+// See the pins in web.json. Regenerate with scripts/ecma-import/web.py --write.
+import self::records;
+
+inductive PrivateTarget {{
+    OrdinaryTarget,
+    OtherExotic,
+    WindowProxy,
+    Location,
+}}
+
+inductive PrivateHost {{
+    OutsideBrowser,
+    InBrowser(classify: ℕ → PrivateTarget),
+}}
+
+fn PrivateHost::ensure<S>(host: PrivateHost, ops: PropertyOps<S>, obj: ℕ) → Eval<S, Unit> {{
+    match host {{
+        OutsideBrowser => Eval::pure(()),
+        InBrowser(classify) => match classify(obj) {{
+            {rule['object']} => ops.error({rule['throw']}),
+            {rule['implements']} => ops.error({rule['throw']}),
+            _ => Eval::pure(()),
+        }},
+    }}
+}}
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name, (repo, revision, file, _) in PINS.items():
@@ -189,12 +233,13 @@ def main():
     code = generate(text, None if args.as_written else FORWARD)
     if not args.as_written:
         print(FORWARD.reason)
-    for path, contents in [(SNAPSHOT, text), (OUTPUT, code)]:
+    for path, contents in [(SNAPSHOT, text), (OUTPUT, code), (PRIVATE_HOST, generate_host(text))]:
         if args.write:
             path.write_text(contents, encoding="utf-8")
         elif contents.encode() != path.read_bytes():
             raise ValueError(f"{path.name} is stale")
-    print("Document.all: verified HTML, Web IDL and ECMA-262 inputs" if inputs else "Document.all: verified offline inputs")
+    sources = "HTML, Web IDL and ECMA-262" if inputs else "offline"
+    print(f"Document.all and HostEnsureCanAddPrivateElement: verified {sources} inputs")
 
 
 if __name__ == "__main__":

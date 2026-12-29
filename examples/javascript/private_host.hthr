@@ -1,0 +1,26 @@
+// Derived from whatwg/html@dfb63a41172a0a91253f9165cf6db69cd6a396ca, #the-hostensurecanaddprivateelement-implementation.
+// See the pins in web.json. Regenerate with scripts/ecma-import/web.py --write.
+import self::records;
+
+inductive PrivateTarget {
+    OrdinaryTarget,
+    OtherExotic,
+    WindowProxy,
+    Location,
+}
+
+inductive PrivateHost {
+    OutsideBrowser,
+    InBrowser(classify: ℕ → PrivateTarget),
+}
+
+fn PrivateHost::ensure<S>(host: PrivateHost, ops: PropertyOps<S>, obj: ℕ) → Eval<S, Unit> {
+    match host {
+        OutsideBrowser => Eval::pure(()),
+        InBrowser(classify) => match classify(obj) {
+            WindowProxy => ops.error(TypeError),
+            Location => ops.error(TypeError),
+            _ => Eval::pure(()),
+        },
+    }
+}

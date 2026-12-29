@@ -30,7 +30,8 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, REFERENCES, ROOT,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+                    REFERENCES, ROOT,
                     SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -94,12 +95,29 @@ class Web(unittest.TestCase):
 
     def test_exact_regeneration(self):
         self.assertEqual(web.generate(web.snapshot()).encode(), web.OUTPUT.read_bytes())
+        self.assertEqual(web.generate_host(web.snapshot()).encode(), web.PRIVATE_HOST.read_bytes())
         with self.assertRaisesRegex(ValueError, "expected unmodified whatwg/html"):
             web_source.extract({"html": b"changed"})
         data = json.loads(web.snapshot())
         data["webidl"]["source"] = "different edition"
         with self.assertRaisesRegex(ValueError, "unexpected pin"):
             web.generate(json.dumps(data))
+
+    def test_private_host_exclusions_and_stability_are_checked(self):
+        for field, value in [("stable", 1), ("onlyBrowser", False), ("default", "TypeError"),
+                             ("object", "Window"), ("implements", "Document"), ("throw", "other")]:
+            with self.subTest(field=field):
+                data = json.loads(web.snapshot())
+                host = data["ecma"]["facts"]["privateHost"]
+                rule = data["html"]["facts"]["HostEnsureCanAddPrivateElement"]
+                (host if field in host else rule)[field] = value
+                with self.assertRaises(ValueError):
+                    web.generate_host(json.dumps(data))
+        text = web.snapshot().replace('"throw": "TypeError"', '"throw": "RangeError"')
+        self.assertEqual(web.generate_host(text).count("ops.error(RangeError)"), 2)
+        # The web write correction does not enter the private-element hook.
+        fixed = web.snapshot().replace('"Perform"', '"Return"')
+        self.assertEqual(web.generate_host(fixed), web.generate_host(web.snapshot()))
 
     def test_correction(self):
         text = web.snapshot()
@@ -157,11 +175,12 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS, SUPER_ACCESS})
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
+                                        PRIVATE_ELEMENTS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 68)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 73)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -207,8 +226,28 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (72, 457))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (68, 422, 20))
+        self.assertEqual((full["blocks"], full["steps"]), (77, 492))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (73, 457, 23))
+
+    def test_private_elements_check_the_name_kind_owner_and_argument_list(self):
+        for before, after in [
+                ("_pe_ such that _pe_.[[Key]]", "_pe_ such that _O_.[[Key]]"),
+                ("~field~ and ~method~", "~method~"),
+                ("a function object or *undefined*", "an Object"),
+                ("Perform ? HostEnsureCanAddPrivateElement(_O_)", "Perform ! HostEnsureCanAddPrivateElement(_O_)"),
+                ("PrivateElementFind(_O_, _method_.[[Key]])", "PrivateElementFind(_O_, _method_.[[Value]])"),
+                ("If _entry_ is not ~empty~", "If _entry_ is ~empty~"),
+                ("Append _method_ to _O_", "Append _O_ to _O_"),
+                ("If _entry_ is ~empty~", "If _entry_ is *undefined*"),
+                ("_entry_.[[Get]]", "_entry_.[[Getter]]"),
+                ("_entry_.[[Set]]", "_entry_.[[Get]]"),
+                ("? Call(_getter_, _O_)", "? Call(_getter_, _getter_)"),
+                ("? Call(_setter_, _O_, « _value_ »)", "? Call(_setter_, _O_, « »)"),
+                ("Set _entry_.[[Value]] to _value_", "Set _entry_.[[Key]] to _value_")]:
+            with self.subTest(before=before):
+                self.assertIn(before, SNAPSHOT)
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
 
     def test_this_lookup_requires_a_real_outer_step_and_super_preserves_the_receiver(self):
         for before, after in [
@@ -714,8 +753,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 68, "steps": 422, "tests": 177, "assertions": 20, "calls": 201,
-            "propagate": 127, "normal": 2, "refinements": 65, "from_assertions": 4,
+            "rules": 73, "steps": 457, "tests": 192, "assertions": 23, "calls": 209,
+            "propagate": 131, "normal": 2, "refinements": 65, "from_assertions": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -742,7 +781,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 30)
+        self.assertEqual(len(data["interfaces"]), 29)
         method = self.interfaces["[[Set]]"]
         self.assertEqual((method.receiver, method.inputs, method.result),
                          ("Object", ("Key", "Value", "Value"), "Boolean"))
@@ -1250,7 +1289,8 @@ class Check(unittest.TestCase):
         self.file = self.directory / OUTPUT.name
         for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
                      ORDINARY.name, REFERENCES.name, BINDINGS.name, CONVERSIONS.name, "coercion.hthr",
-                     SUPER_ACCESS.name, "super_scope.hthr"]:
+                     SUPER_ACCESS.name, "super_scope.hthr", "store.hthr", "private_data.hthr", "private_host.hthr",
+                     PRIVATE_ELEMENTS.name]:
             shutil.copy(DIRECTORY / file, self.directory)
 
     def check(self, file):
@@ -1308,6 +1348,19 @@ class Check(unittest.TestCase):
         check = self.check("reference_laws.hthr")
         self.assertNotEqual(check.returncode, 0)
         self.assertIn("fetch", check.stdout)
+
+    def test_private_method_refusal_is_translated_and_compared_in_heather(self):
+        self.file.write_bytes(OUTPUT.read_bytes())
+        before = "If _entry_.[[Kind]] is ~method~, throw a *TypeError*"
+        self.assertEqual(SNAPSHOT.count(before), 1)
+        changed = SNAPSHOT.replace(before, before.replace("TypeError", "RangeError"))
+        code = generate(read_algorithms(changed), ())[PRIVATE_ELEMENTS]
+        self.assertIn("PrivateMethod(_)) => vm.ops.error(RangeError)", code)
+        path = self.directory / "review.hthr"
+        path.write_text(agreement(changed.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("candidate_Calls_private_set", result.stdout)
 
     def test_candidate_cannot_change_a_setter_argument(self):
         self.file.write_bytes(OUTPUT.read_bytes())

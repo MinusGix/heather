@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 68 algorithms from the
+The experiment takes 73 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -113,7 +113,7 @@ and a Private Name, but `[[Get]]` requires a property key.
 | 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
 
 The [interface reader](../../scripts/ecma-import/contracts.py) uses the
-selected headers and 30 additional declarations extracted from the same
+selected headers and 29 additional declarations extracted from the same
 revision. These include the tables of internal methods and abstract
 Environment Record methods. An interface says what callers can rely on.
 It does **not** count as a translated body. Use `--source` with the
@@ -121,9 +121,9 @@ full pinned input to check the excerpt, its upstream line numbers and
 the declarations together.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 422 numbered steps and indexes 157 conditions and 20 assertions.
+the 457 numbered steps and indexes 169 conditions and 23 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 201 sites. Of these calls 127
+input types and completion markers at 209 sites. Of these calls 131
 propagate an abrupt completion with `?`. The two `!` sites require an
 individual explanation of normal completion.
 
@@ -189,6 +189,7 @@ and produce a perfectly well-typed definition.
 | Evaluation of `=` | A single target or assignment pattern, including the optional web case |
 | `OrdinaryHasProperty`, `OrdinaryGet`, `OrdinarySet`, `OrdinarySetWithOwnDescriptor`, `CreateDataProperty` | Look up, read and write data or accessor properties, including inherited ones |
 | `IsPropertyReference`, `IsUnresolvableReference`, `IsPrivateReference`, `IsSuperReference`, `GetThisValue` | Classify a Reference Record and select the receiver |
+| `PrivateElementFind`, `PrivateFieldAdd`, `PrivateMethodOrAccessorAdd`, `PrivateGet`, `PrivateSet` | [Install, read and update private elements](javascript-private.md), including the HTML host check |
 | `GetValue`, `PutValue`, `HasProperty`, `Get`, `Set` | Operations on references and objects, including the key update, strict errors and sloppy global writes |
 | `EvaluatePropertyAccessWithExpressionKey`, `EvaluatePropertyAccessWithIdentifierKey` | Form the reference for `a[b]` or `a.b` |
 | `GetThisEnvironment`, `HasThisBinding`, `GetThisBinding`, `HasSuperBinding` | Search for the active `this` binding and read it in a Function Environment Record |
@@ -590,7 +591,8 @@ The general theorem quantifies over the conversion action. The
 [concrete key theorem](#what-can-go-wrong-during-key-conversion)
 instantiates it with the generated `ToPropertyKey`. The application
 supplies allocation of a wrapper or error, any other environment
-methods, private access and the current global object.
+methods and the current global object. The [private heap](javascript-private.md)
+supplies the read and write actions for each resolved private name.
 `ObjectHeap::properties` supplies concrete ordinary `[[Get]]` and
 `[[Set]]`. A fresh error identity is the allocator's responsibility.
 
@@ -979,12 +981,13 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Forty-seven of 61 selected clauses changed. Several variables were renamed,
+Of 67 selected clauses, 53 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
-the accessor fields. All 68 rules agreed, including the additional
+the accessor fields. For private elements these names must agree with
+the field table of that edition. All 73 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1016,7 +1019,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 36 clauses. Six changes deserve particular care.
+changed 37 clauses. Seven changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -1040,6 +1043,10 @@ changed 36 clauses. Six changes deserve particular care.
   uses an explicit `Else`. Both spellings produce the same match on an
   optional descriptor. The importer tests also change a setter argument
   to `undefined` and check that Heather rejects the agreement proof.
+- `PrivateSet` tests for a field before checking for a read-only
+  method. In 2026 the method test comes first. The reader accepts both
+  orders. Neither test can run user code and the two tags are disjoint.
+  Changing which exception the method branch throws fails comparison.
 - `ToObject` is a table. [The reader](../../scripts/ecma-import/conversions.py)
   checks the argument and result columns, all eight rows, the five wrapper
   constructors and their internal slot names before comparing them with
@@ -1049,7 +1056,7 @@ changed 36 clauses. Six changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 67 other comparisons have no such restriction.
+  patterns. The 72 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1078,20 +1085,21 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-68 blocks and 422 lines. Block, line, production and operation counts
+73 blocks and 457 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 122 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 155 | 2,935 | Generalize the refinements and branch joins |
-| Return | 90 | 2,599 | Completion Records, including empty values |
-| Set | 6 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Let | 128 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 167 | 2,935 | Generalize the refinements and branch joins |
+| Return | 97 | 2,599 | Completion Records, including empty values |
+| Set | 7 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Append | 2 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
-| Perform | 10 | 822 | Operations that can call back into user code |
-| Assert | 20 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 9 | 533 | Generalize the branch join from named evaluation |
+| Perform | 13 | 822 | Operations that can call back into user code |
+| Assert | 23 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Else | 10 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 2 | 390 | Invariants, measures and possible divergence |
 
 **How much can an existing specification parser do?**
@@ -1103,7 +1111,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 68 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 73 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1133,7 +1141,7 @@ key for a state update. Dynamic method calls retain the base,
 effect annotation, arguments and completion marker.
 
 The [reference reader](../../scripts/ecma-import/reference_tree.py)
-recovers the numbered lines of thirty-two more algorithms from structured
+recovers the numbered lines of thirty-seven more algorithms from structured
 nodes. It compares the field being updated, error kinds, inline
 conditions and the record literal including `[[ThisValue]]`. ESMeta
 orders the union of Reference Record and language value differently
@@ -1141,7 +1149,10 @@ and drops the trailing cross reference to Environment Records. These
 two presentation details are normalized in the comparison. Five wrapper
 allocations in `ToObject` are unparsed prose in ESMeta. The comparison
 requires the exact sentences checked by the source reader and reports
-that dependency. It provides no second reading of those sentences.
+that dependency. The conditions testing for a web browser in both
+private additions are also unparsed. The reader checks the exact test
+and walks the parsed block containing the host call. It provides no
+second reading of the prose.
 
 For all nine read-only Evaluation rules there is also an independent way to
 derive the read trees.
@@ -1188,7 +1199,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 201 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 209 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1201,7 +1212,9 @@ conversions and the calls to `[[Delete]]` and `DeleteBinding`. `GetV`, `GetMetho
 two dynamic calls. Primitive, string and key conversion account for the
 next twelve, including one `! ToString`. Date adds one more call to
 `OrdinaryToPrimitive`. The `super` and `this` rules add 16 sites,
-including `! GetPrototypeOf` and two `IsStrict` calls.
+including `! GetPrototypeOf` and two `IsStrict` calls. The five private
+element operations add four lookups, two host checks and two calls to
+accessor functions.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -1215,8 +1228,8 @@ method calls and `!` assertions at the operation that uses them.
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
 | `IsLooselyEqual` | 8 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
-| `GetValue` | 3 | Provide a particular environment or private name. Instantiate numeric formatting. |
-| `PutValue` | 4 | Check a concrete global object and implement private writes. |
+| `GetValue` | 1 | Supply an environment or resolve a private identifier. Instantiate numeric formatting. |
+| `PutValue` | 2 | Connect `GetGlobalObject` to the current realm. |
 
 For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual` and
 `ToPrimitive`, so they do not contribute to the eight. It calls itself
@@ -1314,8 +1327,8 @@ are a useful precedent for relating an interpreter to rules.
 reference operations and conversion proofs cover the order of effects.
 Develop numeric formatting, including signed zeros and the shortest
 round-trip decimal. Check the spellings that affect array index selection.
-Expand the methods supplied by callers to environments, private fields
-and exotic objects. Prove that allocation preserves existing identities.
+Connect private access to lexical name resolution. Extend environment
+records and exotic objects. Prove that allocation preserves existing identities.
 
 **3. Calls, iteration and control flow.** Add execution contexts, lexical
 environments and fresh identities. Model normal, throw, return, break and
