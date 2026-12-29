@@ -50,7 +50,7 @@ theorem no_open(count, first: ℕ, live: Blocks, lie: Lie(count, first, live)): 
                 });
                 by rw(none, Bool::and_false_r(_))
             } else {
-                have off: is_class(Some(k), 16) = false := not_true(_, λ e => eq(same_sound(e)));
+                have off: is_class(Some(k), 16) = false := Bool::eq_false_of_not_true(λ e => eq(same_sound(e)));
                 by rw(off)
             }
         },

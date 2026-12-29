@@ -37,7 +37,7 @@ theorem if_here<A>({ c, b: ℕ }, x, y: A, is: c = b): x = (if c = b { x } else 
 }
 
 theorem if_other<A>({ c, b: ℕ }, x, y: A, not: ¬(c = b)): y = (if c = b { x } else { y }) {
-    by rw(not_true(_, λ e => not(same_sound(e))))
+    by rw(Bool::eq_false_of_not_true(λ e => not(same_sound(e))))
 }
 
 theorem more_than_page({ n, c: ℕ }, more: ¬(n <= 512 * c), some: 1 <= c): 512 < n { by omega }

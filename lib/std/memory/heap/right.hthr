@@ -466,7 +466,7 @@ namespace Pages({ count: u64 }) {
             Some(r) => s.page_in_row(set, r, h),
         })) := λ o => match o {
             None =>
-                λ none p low => not_true(_, λ yes => impossible_ft(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
+                λ none p low => Bool::eq_false_of_not_true(λ yes => impossible_ft(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
             Some(r) => λ some => {
                 have ⟨low, on⟩ := some;
                 have ⟨under, j, small, yes⟩ := above.found(set.to_nat(), r.to_nat(), h, low, on);

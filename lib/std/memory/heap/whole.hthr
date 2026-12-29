@@ -102,7 +102,7 @@ theorem hidden_same(
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     theorem free_here(t: Tidy(count, s, live, mine), b: ℕ, none: over(s, live)(b) = None): NotAway(s, b) {
-        λ start => not_true(_, λ on => {
+        λ start => Bool::eq_false_of_not_true(λ on => {
             rw(word_of_page(b, start), over_here(s, live, b / 512, on)) in none;
             Option::none_ne_some(none.symm)
         })
@@ -117,7 +117,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     ): ∀ i < whole(n.to_nat()), NotAway(s, b + 512 * i) {
         λ i low => match zero_or_more(i) {
             Inl(first) => { rw(first, at_first(b)); t.not_away(b, n, had) },
-            Inr(some) => λ start => not_true(_, λ on => {
+            Inr(some) => λ start => Bool::eq_false_of_not_true(λ on => {
                 have empty :=
                     t.fits.inner(b, n, i, over_at(s, mine, b, t.not_away(b, n, had)).trans(had), large, some, low);
                 rw(word_of_page(_, start), over_here(s, mine, _, on)) in empty;

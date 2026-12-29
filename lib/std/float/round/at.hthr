@@ -149,7 +149,7 @@ theorem scale_zero_lost(m, u: ℕ): ScaleLost(0, m * pow(2, u), Nat::le_bool(1, 
 }
 
 theorem scale_compare(a, b, c, d: ℕ, p: a = c, q: b = d, lo: a <= b): ScaleLost(a, b, ! Nat::le_bool(d, c)) {
-    ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(lo, le_cast(d, b, c, a, q, p, le_of_leb(Bool::not_false_split(Nat::le_bool(d, c), h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(Bool::not_true_split(Nat::le_bool(d, c), h), le_cast(b, d, a, c, q, p, r)))⟩
+    ⟨λ (h: ! Nat::le_bool(d, c) = false) => le_antisym(lo, le_cast(d, b, c, a, q, p, le_of_leb(Bool::not_false_split(h)))), λ (h: ! Nat::le_bool(d, c) = true) => lt_of_not_le(a, b, λ (r: b <= a) => not_le_of_leb(Bool::not_true_split(h), le_cast(b, d, a, c, q, p, r)))⟩
 }
 
 theorem scale_pow(m, u: ℕ): m * pow(2, u) = m * Nat::pow_sq(2, u) {

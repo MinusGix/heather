@@ -138,7 +138,7 @@ theorem other_block(
     there: at(b) = Some(xs),
 ): Nat::eq_bool(b, a) = false ∧ Nat::eq_bool(a, b) = false {
     have not := apart(at, free, there);
-    ⟨not_true(_, λ e => not(same_sound(e))), not_true(_, λ e => not(same_sound(e)))⟩
+    ⟨Bool::eq_false_of_not_true(λ e => not(same_sound(e))), Bool::eq_false_of_not_true(λ e => not(same_sound(e)))⟩
 }
 
 theorem same_words(
@@ -402,12 +402,12 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     }
 
     theorem is_full(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): (3 * s.q).to_nat() = s.map().size() {
-        have full := no_room(not_true(_, no)).left;
+        have full := no_room(Bool::eq_false_of_not_true(no)).left;
         full_so(s.good.counted, full, s.holds.size_fits)
     }
 
     theorem not_there(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): s.map().get(k) = None {
-        Eq::trans(s.get_right(k), none_of(_, no_room(not_true(_, no)).right))
+        Eq::trans(s.get_right(k), none_of(_, no_room(Bool::eq_false_of_not_true(no)).right))
     }
 
     // `set` does what a finite map does, or the table is stuck and as it was.

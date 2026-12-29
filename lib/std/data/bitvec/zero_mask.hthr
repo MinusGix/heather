@@ -112,10 +112,10 @@ namespace BitVec::ZeroMask {
             BNil => λ h p => Refl(),
             BCons(k, b, t) with (ih) => match i {
                 0 =>
-                    λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), width_forced(k, t, succ_inj(0, k, h).symm)),
+                    λ h p => cong_args(BCons(k), Bool::not_true_split(p), width_forced(k, t, succ_inj(0, k, h).symm)),
                 j + 1 => λ h p => {
                     let parts := Bool::and_true_split(p);
-                    cong_args(BCons(k), Bool::not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
+                    cong_args(BCons(k), Bool::not_true_split(parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
                 },
             },
         }

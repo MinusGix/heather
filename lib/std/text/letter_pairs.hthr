@@ -81,7 +81,7 @@ namespace LetterPairs {
                 have lowest := Lanes::first_lane(block, le_refl(64), some, m := 64);
                 if over: i.to_nat() + BitVec::trailing_zeros((Lanes::bits(block): u64)) <= k { over } else { impossible_ft(Option::some_inj(lowest.before(k - i.to_nat(), by omega).symm.trans(yes))) }
             } else {
-                impossible_tf(List::any_false_iff.mp(Bool::eq_false_of_not_true(_, some))(true, nth_mem(yes)))
+                impossible_tf(List::any_false_iff.mp(Bool::eq_false_of_not_true(some))(true, nth_mem(yes)))
             }
         } else {
             by omega

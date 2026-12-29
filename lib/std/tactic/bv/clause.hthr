@@ -173,13 +173,6 @@ namespace BvDecide {
         cong_fn(λ (b: Bool) => Bool::select(b, value(n + v), ! value((n + v) - n)), leb_false(nat_lift_le(n, n + v, not_below_sum(n, v)))).trans(cong_fn(λ (x: ℕ) => ! value(x), sum_minus(n, v)))
     }
 
-    theorem not_true(b: Bool): ! b = false → b = true {
-        match b {
-            false => λ h => false_elim(impossible_ft(h)),
-            true => λ h => Refl(),
-        }
-    }
-
     theorem in_first_half(n, v: ℕ, h: v < n): v < n + n { by omega }
 
     theorem in_second_half(n, v: ℕ, h: v < n): n + v < n + n { by omega }
@@ -207,7 +200,7 @@ namespace BvDecide {
     fn variable(P: Problem, v: ℕ, inside: Nat::le_bool(Succ(v), P.vars)) → Variable(P) {
         let n := P.vars;
         let h := le_of_leb(inside);
-        Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), literal_yes(n, flat(P, value), v, h).trans(e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), literal_no(n, flat(P, value), v).trans(cong_fn(Bool::not, e))), yes_false = λ value r => Eq::trans(literal_yes(n, flat(P, value), v, h), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), Eq::trans(literal_no(n, flat(P, value), v), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
+        Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), literal_yes(n, flat(P, value), v, h).trans(e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), literal_no(n, flat(P, value), v).trans(cong_fn(Bool::not, e))), yes_false = λ value r => Eq::trans(literal_yes(n, flat(P, value), v, h), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => Bool::not_false_split(Eq::trans(literal_no(n, flat(P, value), v), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
     }
 
     // Suppose every literal of `goal` is false. Then so is every one in `refuted`.

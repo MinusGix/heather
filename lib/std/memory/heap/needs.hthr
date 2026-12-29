@@ -174,7 +174,7 @@ theorem both_same({ r, r2, s, s2: ℕ }, room: r2 = r, sum: s2 = s): r2 + s2 = r
 theorem one_here({ c, k: ℕ }, is: c = k): one(Nat::eq_bool(c, k)) = 1 { rw(is); by rw(same_self(k)) }
 
 theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(Nat::eq_bool(c, k)) = 0 {
-    by rw(not_true(_, λ e => not(same_sound(e))))
+    by rw(Bool::eq_false_of_not_true(λ e => not(same_sound(e))))
 }
 
 // Whether the new block is the first in its page.

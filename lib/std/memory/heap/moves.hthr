@@ -103,7 +103,7 @@ theorem over_at({ count: u64 }, s: Pages(count), live: Blocks, b: ℕ, not: NotA
         rw(word_of_page(b, start));
         over_none(s, live, b / 512, not(start))
     } else {
-        by rw(over, begins_page, not_true(_, λ e => start(same_sound(e))))
+        by rw(over, begins_page, Bool::eq_false_of_not_true(λ e => start(same_sound(e))))
     }
 }
 
@@ -115,7 +115,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         free: over(s, live)(512 * p) = None,
     ): s.away(p) = false ∧ live(512 * p) = None ∧ mine(512 * p) = None {
         have off: s.away(p) = false :=
-            not_true(_, λ on => Option::none_ne_some(free.symm.trans(over_here(s, live, p, on))));
+            Bool::eq_false_of_not_true(λ on => Option::none_ne_some(free.symm.trans(over_here(s, live, p, on))));
         ⟨off, over_none(s, live, p, off).symm.trans(free), over_none(s, mine, p, off).symm.trans(t.fits.nothing_at(_, free))⟩
     }
 }
@@ -182,7 +182,7 @@ theorem behind_table(n, b: ℕ, low: 512 * table_pages(n) <= b): table_size(n) <
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     theorem not_away(t: Tidy(count, s, live, mine), b: ℕ, n: u64, had: mine(b) = Some(n)): NotAway(s, b) {
-        λ start => not_true(_, λ on => {
+        λ start => Bool::eq_false_of_not_true(λ on => {
             have ⟨_, high⟩ := t.fits.inside(512 * (b / 512), 512, over_here(s, mine, b / 512, on));
             have small: b / 512 < 64 * rows(count).to_nat() := s.region.in_rows(b / 512, by omega);
             have h := had;

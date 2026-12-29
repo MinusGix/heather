@@ -1084,7 +1084,7 @@ namespace Native::Header {
                 have ⟨h_one, h_rest⟩ := then_ok_split(h);
                 have ⟨h_valid, h_no_libc⟩ := then_ok_split(h_one);
                 have not_libc: is_libc(entry.export.name) = false :=
-                    Bool::not_true_split(_, require_ok_true(h_no_libc));
+                    Bool::not_true_split(require_ok_true(h_no_libc));
                 List::each_cons.mpr(⟨⟨validate_entry_ok(entry, h_valid), not_libc⟩, ih(h_rest)⟩)
             },
         }

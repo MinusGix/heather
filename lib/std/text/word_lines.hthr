@@ -87,7 +87,7 @@ namespace Text {
         filter_none(text.lines(), λ line => line.contains(word), λ line here => {
             let ⟨a, b, is⟩ := in_flatten(text.lines(), here);
             rw(text.lines_flatten) in is;
-            Bool::eq_false_of_not_true(_, λ yes => none({ rw(is); Has::wider(contains_iff.mp(yes), a, b) }))
+            Bool::eq_false_of_not_true(λ yes => none({ rw(is); Has::wider(contains_iff.mp(yes), a, b) }))
         })
     }
 }

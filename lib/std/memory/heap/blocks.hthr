@@ -273,7 +273,7 @@ struct Opened(count, first: ℕ, live, after: Blocks, c: ℕ) {
 theorem is_same(c: ℕ): is_class(Some(c), c) { same_self(c) }
 
 theorem is_other(c, k: ℕ, other: ¬(k = c)): is_class(Some(c), k) = false {
-    not_true(_, λ e => other(same_sound(e)))
+    Bool::eq_false_of_not_true(λ e => other(same_sound(e)))
 }
 
 // What is counted for a page, once its kind is known.
@@ -401,7 +401,7 @@ theorem with_here(live: Blocks, b: ℕ, now: Option<u64>): with (live, b, now)(b
 }
 
 theorem with_other(live: Blocks, b: ℕ, now: Option<u64>, x: ℕ, other: ¬(x = b)): with (live, b, now)(x) = live(x) {
-    by rw(with, not_true(_, λ e => other(same_sound(e))))
+    by rw(with, Bool::eq_false_of_not_true(λ e => other(same_sound(e))))
 }
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {

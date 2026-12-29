@@ -164,7 +164,7 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
         let more := λ (c: ℕ) => P(c) + i(c);
         let extra := λ (c: ℕ) => pages_for(c, most(with_more(Succ(k), log), c) - free_of(count, start, c));
         have i_zero: (∀ c: ℕ, ¬(c = 16) → i(c) = 0) :=
-            λ c not => by rw(not_true(_, λ e => not(same_sound(e))));
+            λ c not => by rw(Bool::eq_false_of_not_true(λ e => not(same_sound(e))));
         have least: sum(17, more) <= sum(17, λ c => pages_of(count, start, c) + extra(c)) := sum_least(17, _, _, λ c h => if is: c = 16 {
             rw(is);
             have blocks: pages_of(count, live, 16) + free_of(count, start, 16) + gave_of(log, 16) = pages_of(count, start, 16) + free_of(count, live, 16) + took_of(log, 16) := {

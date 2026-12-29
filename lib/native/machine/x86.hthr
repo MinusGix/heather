@@ -137,7 +137,7 @@ namespace Native {
         let two := first_line(own, la, _, _, there);
         let b := both_true(_, _, ok);
         let up := raised(sign, wide, s);
-        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), cong_fn(Act::low(long(wide)), put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), cong_fn(Act::low(long(wide)), put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(e))), can)))
+        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), cong_fn(Act::low(long(wide)), put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), cong_fn(Act::low(long(wide)), put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(b.snd))(e))), can)))
     }
 
     theorem pair_runs(

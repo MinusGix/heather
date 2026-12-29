@@ -71,7 +71,7 @@ namespace Condition {
         }
     }
 
-    theorem is_false(b: Bool): ¬(b = true) → b = false { Bool::eq_false_of_not_true(b) }
+    theorem is_false(b: Bool): ¬(b = true) → b = false { @Bool::eq_false_of_not_true(b) }
 
     // `a && b` where `b` needs what `a` says, such as `i < xs.len() && xs[i] == c`.
     fn also_at(b: Bool, then: b = true → Bool, x: Bool) → b = x → Bool {

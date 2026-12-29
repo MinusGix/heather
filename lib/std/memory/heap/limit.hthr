@@ -93,7 +93,7 @@ theorem away_only_low(
     };
     have split: m = n + (m - n) := split_at(more);
     rw(how_many_away, split);
-    sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => by rw(not_true(_, λ on => not_below_itself(p, lt_of_lt_of_le(only(p, { rw(split); to }, on), from)))))
+    sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => by rw(Bool::eq_false_of_not_true(λ on => not_below_itself(p, lt_of_lt_of_le(only(p, { rw(split); to }, on), from)))))
 }
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
@@ -316,7 +316,7 @@ theorem large_is_mine(
     large: 512 < n.to_nat(),
     had: over(s, mine)(b) = Some(n),
 ): mine(b) = Some(n) {
-    have not: NotAway(s, b) := λ start => not_true(_, λ on => {
+    have not: NotAway(s, b) := λ start => Bool::eq_false_of_not_true(λ on => {
         rw(word_of_page(b, start), over_here(s, mine, b / 512, on)) in had;
         have one: n = 512 := Option::some_inj(had);
         page_not_large(by rw(one), large)
@@ -417,7 +417,7 @@ namespace State<M: Moves, count: u64> {
     ): after.live(x) = Some(m) {
         let t := s.whole.tidy;
         let u := after.whole.tidy;
-        have not: NotAway(s.room.pages, x) := λ start => not_true(_, λ on => match lt_or_ge(x / 512, 64 * rows(count).to_nat()) {
+        have not: NotAway(s.room.pages, x) := λ start => Bool::eq_false_of_not_true(λ on => match lt_or_ge(x / 512, 64 * rows(count).to_nat()) {
             Inl(small) => {
                 rw(word_of_page(x, start)) in there;
                 Option::none_ne_some(t.no_live(x / 512, small, on).right.symm.trans(there))

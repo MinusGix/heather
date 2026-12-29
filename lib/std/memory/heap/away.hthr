@@ -243,7 +243,7 @@ theorem over_same(
     if is: x % 512 = 0 {
         by rw(over, bits(is))
     } else {
-        have no: begins_page(x) = false := not_true(_, λ e => is(same_sound(e)));
+        have no: begins_page(x) = false := Bool::eq_false_of_not_true(λ e => is(same_sound(e)));
         by rw(over, no)
     }
 }

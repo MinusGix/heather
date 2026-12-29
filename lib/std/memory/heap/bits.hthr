@@ -209,13 +209,6 @@ fn OneYes(n: ℕ, ask: ℕ → Bool, found: Option<u64>) → Type {
     }
 }
 
-theorem not_true(b: Bool): ¬(b = true) → b = false {
-    match b {
-        true => λ no => match no(Refl()) {},
-        false => λ _ => Refl(),
-    }
-}
-
 theorem word_below(j, i, n: ℕ, at: j / 64 = i, low: i < n): j < 64 * n { by omega }
 
 theorem less_as_words(i, count: u64, k: ℕ, is: i.to_nat() = k, low: k < count.to_nat()): i < count { by omega }
@@ -235,7 +228,7 @@ theorem first_set_is(
     same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.to_nat() → word(i, low).bit_at(j % 64) = ask(j),
 ): OneYes(n, ask, first_set(count, word)) {
     have at: (∀ r: Option<u64>, Finds(count, word, r) → OneYes(n, ask, r)) := λ r => match r {
-        None => λ none j small => not_true(ask(j), λ yes => {
+        None => λ none j small => Bool::eq_false_of_not_true(λ yes => {
             have ⟨i, low, at⟩ := word_of(j, count, { rw(size); small });
             none(j, ⟨i, low, at, same(i, low, j, at).trans(yes)⟩)
         }),

@@ -355,7 +355,7 @@ theorem RobinHoodMap::probe_complete<V>(
                 Inl(h) =>
                     cong_fn(f, cong_fn(Nat::eq_bool(k), h.fst.symm).trans(same_self(k))).trans(cong_fn(λ (x: ℕ) => Some(x), h.snd)),
                 Inr(h) =>
-                    cong_fn(f, Bool::eq_false_of_not_true(Nat::eq_bool(k, e.fst), λ (p: Nat::eq_bool(k, e.fst)) => h.fst(same_sound(p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(h.snd.fst)).trans(later(h.snd.snd))),
+                    cong_fn(f, Bool::eq_false_of_not_true(λ (p: Nat::eq_bool(k, e.fst)) => h.fst(same_sound(p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(h.snd.fst)).trans(later(h.snd.snd))),
             }
         },
     }

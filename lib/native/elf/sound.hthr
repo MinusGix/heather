@@ -105,7 +105,7 @@ namespace Elf::Raw {
         have zero_nat := BitVec::to_nat_zero(w);
         have b_iff := BitVec::borrow_bits_true_iff_arithmetic(w, x, BitVec::zero(n := w), true);
         have no_borrow: x.borrow_out(BitVec::zero(n := w), true) = false :=
-            Bool::eq_false_of_not_true(_, λ bt => {
+            Bool::eq_false_of_not_true(λ bt => {
                 have lt := b_iff.mp(bt);
                 have bad: Empty := by omega;
                 bad

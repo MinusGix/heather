@@ -194,7 +194,7 @@ namespace SparseSet {
             if eq: idx = s.n {
                 have d_eq: read(d, idx) = x := { rw(eq); read_write_hit(s.dense, s.n, x, hn_len) };
                 have ns: Nat::eq_bool(x, y) = false :=
-                    Bool::eq_false_of_not_true(Nat::eq_bool(x, y), λ h => ne(same_sound(h).symm));
+                    Bool::eq_false_of_not_true(λ h => ne(same_sound(h).symm));
                 have r1: (Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)) && false) = false :=
                     Bool::and_false_r(Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)));
                 have r2: (Nat::le_bool(Succ(y), s.cap) && false) = false :=

@@ -16,7 +16,7 @@ namespace Native::Owning::InHeap {
     // No two have the same name.
     fn own_names(parts: List<Part>) → Bool { parts.unique_keys(part_name) }
 
-    theorem not_true(b: Bool): b.not() = true → b = false { Bool::not_true_split(b) }
+    theorem not_true(b: Bool): b.not() = true → b = false { @Bool::not_true_split(b) }
 
     theorem named(parts: List<Part>, x: Part): (i: ℕ) → parts.get(i) = Some(x) → is_named(parts, x.f.name) {
         λ i at => List::has_key_of_get(at)
@@ -200,7 +200,7 @@ namespace Native::Owning::InHeap {
                 have b := Bool::and_true_split(all);
                 match in_cons(m, ns, n, in_) {
                     Inl(here) => {
-                        have no := Bool::or_false_split(Bool::not_true_split(_, b.left));
+                        have no := Bool::or_false_split(Bool::not_true_split(b.left));
                         rw(here);
                         (no_plan(_)(no.left), no.right)
                     },

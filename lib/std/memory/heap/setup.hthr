@@ -156,7 +156,7 @@ theorem no_room({ a, b: ℕ }, far: a <= b, near: b < a): False { by omega }
 
 // None begins between two steps.
 theorem begins_off(c, i, j: ℕ, step: j % size(c) = 0, more: j < i, less: i < j + size(c)): begins(c, i) = false {
-    not_true(_, λ yes => {
+    Bool::eq_false_of_not_true(λ yes => {
         have ⟨here, _⟩ := begins_parts(c, i, yes);
         have apart: j + size(c) <= i := steps_apart(size(c), j, i, step, here, more);
         no_room(apart, less)
@@ -226,7 +226,7 @@ namespace Pages({ count: u64 }) {
         have here: (∀ i < 512, s.starts(c, i) = begins(c, i)) := λ i small => if earlier: i < j {
             d.before(i, earlier, small)
         } else {
-            d.after(i, by omega, small).trans(not_true(_, λ yes => {
+            d.after(i, by omega, small).trans(Bool::eq_false_of_not_true(λ yes => {
                 have ⟨_, room⟩ := begins_parts(c, i, yes);
                 past_end(by omega, stop, room)
             }).symm)

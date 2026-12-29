@@ -33,7 +33,7 @@ theorem nat_ne_of_same_false(a, b: ℕ, h: Nat::eq_bool(a, b) = false): a = b �
 }
 
 theorem nat_same_false_of_ne(a, b: ℕ, h: a = b → False): Nat::eq_bool(a, b) = false {
-    Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (p: Nat::eq_bool(a, b)) => h(same_sound(p)))
+    Bool::eq_false_of_not_true(λ (p: Nat::eq_bool(a, b)) => h(same_sound(p)))
 }
 
 theorem bool_not_true_of_false(b: Bool, h: b = false): Bool::not(b) { by rw(h) }
@@ -137,7 +137,7 @@ theorem int_ne_of_same_false(a, b: Int, h: int_same(a, b) = false): a = b → Fa
 }
 
 theorem int_same_false_of_ne(a, b: Int, h: a = b → False): int_same(a, b) = false {
-    Bool::eq_false_of_not_true(int_same(a, b), λ (e: int_same(a, b)) => h(int_eq_of_same_true(a, b, e)))
+    Bool::eq_false_of_not_true(λ (e: int_same(a, b)) => h(int_eq_of_same_true(a, b, e)))
 }
 
 theorem int_eq_of_eq_bit_true(a, b: Int, h: int_same(a, b)): a = b { int_eq_of_same_true(a, b, h) }
@@ -192,7 +192,7 @@ theorem cutsat_by_contra_nat_eq(a, b: ℕ, f: (a = b → False) → False): a = 
 theorem cutsat_by_contra_le(a, b: Int, f: ile(a, b) = false → False): ile(a, b) { force_true(ile(a, b), f) }
 
 theorem cutsat_by_contra_lt(a, b: Int, f: ile(b, a) → False): ile(b, a) = false {
-    Bool::eq_false_of_not_true(ile(b, a), f)
+    Bool::eq_false_of_not_true(f)
 }
 
 theorem cutsat_by_contra_nat_le(a, b: ℕ, f: ile(OfNat(a), OfNat(b)) = false → False): Nat::le_bool(a, b) {
@@ -200,7 +200,7 @@ theorem cutsat_by_contra_nat_le(a, b: ℕ, f: ile(OfNat(a), OfNat(b)) = false �
 }
 
 theorem cutsat_by_contra_nat_lt(a, b: ℕ, f: ile(OfNat(b), OfNat(a)) → False): Nat::le_bool(b, a) = false {
-    Bool::eq_false_of_not_true(Nat::le_bool(b, a), f)
+    Bool::eq_false_of_not_true(f)
 }
 
 // The shadow map implements updates by overriding one query. Equality
@@ -383,7 +383,7 @@ theorem leb_intro(i, j: ℕ, h: i <= j): Nat::le_bool(i, j) {
 }
 
 theorem leb_reject(i, j: ℕ, h: j < i): Nat::le_bool(i, j) = false {
-    Bool::eq_false_of_not_true(Nat::le_bool(i, j), λ (g: Nat::le_bool(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
+    Bool::eq_false_of_not_true(λ (g: Nat::le_bool(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
 }
 
 theorem bv_unsigned_le_bit_true(
@@ -833,7 +833,7 @@ theorem int_leb_true_of_le(a, b: Int, h: Bool::IsTrue(ile(a, b))): ile(a, b) {
 }
 
 theorem int_leb_false_of_lt(a, b: Int, h: Bool::IsTrue(ile(a, b)) → False): ile(a, b) = false {
-    Bool::eq_false_of_not_true(ile(a, b), λ (g: ile(a, b)) => h(int_le_of_leb_true(a, b, g)))
+    Bool::eq_false_of_not_true(λ (g: ile(a, b)) => h(int_le_of_leb_true(a, b, g)))
 }
 
 theorem nonpos_neg(i: ℕ): ile(engine_negative(i), OfNat(0)) {
@@ -932,7 +932,7 @@ theorem catom_not_le(
     atoms: List<Int>, a, b: IExpr,
     h: ile(int_eval(a, atom_env(atoms)), int_eval(b, atom_env(atoms))) → False,
 ): engine_denote(CLe(to_poly(ISub(IAdd(b, IConst(OfNat(1))), a))), atom_env(atoms)) {
-    catom_lt(atoms, b, a, Bool::eq_false_of_not_true(ile(int_eval(a, atom_env(atoms)), int_eval(b, atom_env(atoms))), h))
+    catom_lt(atoms, b, a, Bool::eq_false_of_not_true(h))
 }
 
 theorem catom_not_lt(

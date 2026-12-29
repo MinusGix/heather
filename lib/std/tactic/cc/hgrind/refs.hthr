@@ -38,7 +38,7 @@ namespace HG {
     theorem same_true(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) { rw(-h); same_self(a) }
 
     theorem same_false(a, b: ℕ, h: a = b → False): Nat::eq_bool(a, b) = false {
-        Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (e: Nat::eq_bool(a, b)) => h(same_sound(e)))
+        Bool::eq_false_of_not_true(λ (e: Nat::eq_bool(a, b)) => h(same_sound(e)))
     }
 
     fn empty_ty() → Sort { False }
@@ -46,20 +46,6 @@ namespace HG {
     theorem false_ty(h: False): False { h }
 
     theorem pin_false<G>(h: true = false): G { impossible_ft(h) }
-
-    theorem not_true(b: Bool): Bool::not(b) → b = false {
-        match b {
-            true => λ (h: false = true) => impossible_ft(h),
-            false => λ (h: true = true) => Refl(),
-        }
-    }
-
-    theorem not_false(b: Bool): Bool::not(b) = false → b = true {
-        match b {
-            true => λ (h: false = false) => Refl(),
-            false => λ (h: true = false) => pin_false(h),
-        }
-    }
 
     theorem ne_transport<A>(a, b, c, d: A, h: a = b → False, ha: a = c, hb: d = b): c = d → False {
         λ (e: c = d) => h(ha.trans(e.trans(hb)))
@@ -557,7 +543,7 @@ namespace HG {
     }
 
     theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: Nat::le_bool(a, b) → False): (if a <= b { t } else { e }) = e {
-        cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(Nat::le_bool(a, b), h))
+        cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(h))
     }
 
     theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: Nat::le_bool(1 + b, a)): (if a <= b { t } else { e }) = e {
