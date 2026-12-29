@@ -1,0 +1,86 @@
+# Reading JavaScript numbers from text
+
+The [two string grammars](../../examples/javascript/numeric-grammar.json)
+disagree about more than the decimal point. Reading a string as a BigInt
+uses `StringIntegerLiteral`. Reading one as a Number uses
+`StringNumericLiteral`. Neither accepts the separators in JavaScript
+source literals.
+
+| Input string | Integer grammar | Number grammar |
+| --- | --- | --- |
+| `""`, `"  "` | zero | zero |
+| `" -0 "` | zero | negative zero |
+| `"0xFe"` | 254 | 254 |
+| `"-0x1"`, `"0b"`, `"1_000"` | rejected | rejected |
+| `"1e0"`, `"1."`, `".25"`, `"+Infinity"` | rejected | accepted |
+| `"1e+"`, `"1n"`, `"NaN"` | rejected | rejected |
+
+Even the spelling `"NaN"` fails to parse. The caller of the Number grammar
+maps failure to NaN. The grammar for BigInt allows a sign on a decimal
+integer only. Surrounding whitespace can include a line separator or
+U+FEFF. U+0085, U+180E and U+200B all fail.
+
+## From two productions to a scanner
+
+```sh
+scripts/ecma-import/numeric_grammar.py
+target/release/heather check examples/javascript/numeric_text.hthr
+```
+
+The offline command verifies the checked-in excerpt and generated
+[transition table](../../examples/javascript/numeric_grammar.hthr).
+Use [the same ECMA-262 revision](javascript-design.md) as the algorithm
+importer and the Unicode 17.0.0
+[General Category data](https://github.com/unicode-org/unicodetools/blob/243a758f24ad7d9a900235c580d3ac97de8668e8/unicodetools/data/ucd/17.0.0/extracted/DerivedGeneralCategory.txt)
+to verify the excerpt too. The ESMeta argument is optional.
+
+```sh
+scripts/ecma-import/numeric_grammar.py --source target/ecma262.html \
+  --unicode target/DerivedGeneralCategory.txt --esmeta "$ESMETA_HOME/logs/extract"
+```
+
+1. The [reader](../../scripts/ecma-import/numeric_grammar.py) follows
+   both goals through 25 productions. `~Sep` disables separators. A
+   recursive `?Sep` passes that choice along. A trailing `?` on a
+   symbol means optional. The two uses are distinct.
+2. The white space and line terminator tables give eight explicit code
+   points and a reference to Unicode category `Zs`. The pinned Unicode
+   ranges supply another 17. The generator checks that every terminal is
+   a non-surrogate code point in the Basic Multilingual Plane. Thus a
+   UTF-16 scanner can reject a pair of surrogates at its first unit.
+3. The [compiler](../../scripts/ecma-import/numeric_automaton.py) turns
+   alternatives, optional symbols and positive repetitions into a graph.
+   It records a digit's mathematical value from the MV clauses. It must
+   know which action to take from the prefix alone. For example the first
+   `0` in `0xFe` first counts as a decimal digit. The `x` selects radix
+   16 and clears the initial zero. The `e` supplies a hex digit instead
+   of starting an exponent.
+4. Determinization gives 110 reachable states. Partition refinement
+   reduces them to 24. A separate traversal of pairs of states checks both
+   accepting goals and every outgoing symbol, action and successor pair.
+   Rebuilding from ESMeta's grammar uses the same MV and Unicode data and
+   produces byte-identical Heather.
+
+## What is proved?
+
+[`NumericText::integer_is_numeric`](../../examples/javascript/numeric_text.hthr)
+quantifies over every bounded UTF-16 string. Whenever the integer parser
+returns a record, the Number parser returns the **same record** with no
+infinity, fraction or exponent. Its sign and least-significant-first list
+of digits survive the parse, including the sign of `"-0"`. The result
+says nothing about whether binary64 can represent that integer.
+
+The proof uses a fact about each transition. A state is live when some
+continuation, possibly empty, can still reach an integer. Each
+`Arc(q)` must prove that a live destination had a live source and an
+integer-compatible action. The checker verifies the witness even though
+the generator proposed both the transition and the liveness annotation.
+`scan_preserves` lifts this to arbitrary input by induction.
+`no_surrogate` handles all 2,048 surrogate values at any position.
+`invalid_unit` applies to any character rejected in every state, including
+the underscore and U+0085.
+
+The automaton compiler, its interpretation of grammar notation and
+its mapping from productions to actions are outside the proof. The
+independent grammar comparison and tests which deliberately change
+individual transitions exercise that boundary.

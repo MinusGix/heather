@@ -1,0 +1,225 @@
+// Interpret the actions of the two numeric string grammars. Digits are
+// stored least significant first. No rounding occurs during recognition.
+import self::numeric_grammar;
+
+namespace NumericText {
+    struct Prefix {
+        negative: Bool,
+        radix: ℕ,
+        digits: List<ℕ>,
+        fraction: ℕ,
+        down: Bool,
+        exponent: ℕ,
+        infinite: Bool,
+    }
+
+    fn start → Prefix { Prefix::mk(false, 10, [], 0, false, 0, false) }
+
+    fn update(p: Prefix, action: Action) → Prefix {
+        match action {
+            Skip => p,
+            Minus => p with { negative = true },
+            Radix(n) => p with { radix = n, digits = [] },
+            WholeDigit(d) => p with { digits = [d, ..p.digits] },
+            FractionDigit(d) => p with { digits = [d, ..p.digits], fraction = Succ(p.fraction) },
+            ExponentMinus => p with { down = true },
+            ExponentDigit(d) => p with { exponent = 10 * p.exponent + d },
+            Infinite => p with { infinite = true },
+        }
+    }
+
+    fn scan(input: List<CodeUnit>) → Phase → Prefix → Option<Phase × Prefix> {
+        match input {
+            [] => λ q p => Some((q, p)),
+            [c, .._] with (rest) => λ q p => match step(q, c.value) {
+                None => None,
+                Some(arc) => rest(arc.next, update(p, arc.action)),
+            },
+        }
+    }
+
+    fn parse(text: JSString) → Option<Phase × Prefix> { scan(text.value, Q0, start) }
+
+    fn for_integer(q: Phase) → Bool {
+        match finish(q) {
+            EitherGoal => true,
+            _ => false,
+        }
+    }
+
+    fn for_number(q: Phase) → Bool {
+        match finish(q) {
+            Incomplete => false,
+            _ => true,
+        }
+    }
+
+    fn pick(text: JSString, goal: Phase → Bool) → Option<Prefix> {
+        match parse(text) {
+            Some((q, p)) => if goal(q) { Some(p) } else { None },
+            None => None,
+        }
+    }
+
+    fn magnitude(base: ℕ, digits: List<ℕ>) → ℕ {
+        match digits {
+            [] => 0,
+            [d, .._] with (n) => n * base + d,
+        }
+    }
+
+    fn mv(p: Prefix) → ℤ { Int::of_sign(p.negative, magnitude(p.radix, p.digits)) }
+
+    fn scale(p: Prefix) → ℤ { Int::of_sign(p.down, p.exponent) - OfNat(p.fraction) }
+
+    fn whole(p: Prefix) → Bool {
+        ! p.infinite && ! p.down && p.exponent == 0 && p.fraction == 0
+    }
+
+    theorem whole_step(p: Prefix, a: Action, was: whole(p) = true, ok: integral(a) = true): whole(update(p, a)) = true {
+        match a {
+            Skip => was,
+            WholeDigit(_) => was,
+            Minus => was,
+            Radix(_) => was,
+            _ => by ground(integral),
+        }
+    }
+
+    theorem live_step(
+        q: Phase, arc: Arc(q),
+        next: live(arc.next) = true,
+    ): live(q) = true ∧ integral(arc.action) = true {
+        have valid := arc.preserves;
+        rw(next) in valid;
+        by ground
+    }
+
+    theorem accepted(q: Phase, yes: for_integer(q) = true): live(q) = true ∧ for_number(q) = true {
+        match q {
+            _ => by ground(live, for_integer, for_number, finish),
+        }
+    }
+
+    // Even an unfinished integer prefix cannot carry an infinity,
+    // fraction or exponent from an earlier, different branch.
+    fn invariant(parsed: Option<Phase × Prefix>) → Sort {
+        match parsed {
+            None => Unit,
+            Some((q, p)) => live(q) = true → whole(p) = true,
+        }
+    }
+
+    theorem scan_preserves(input: List<CodeUnit>):
+        ∀ q: Phase, ∀ p: Prefix, (live(q) = true → whole(p) = true) → invariant(scan(input, q, p))
+    {
+        match input {
+            [] => λ _ _ valid => valid,
+            [c, ..tail] with (ih) => λ q p valid => {
+                rw(scan);
+                match step(q, c.value) {
+                    None => (),
+                    Some(arc) => ih(arc.next, update(p, arc.action), λ next => {
+                        have both := live_step(q, arc, next);
+                        whole_step(p, arc.action, valid(both.left), both.right)
+                    }),
+                }
+            },
+        }
+    }
+
+    theorem integer_is_numeric(
+        text: JSString, result: Prefix,
+        valid: pick(text, for_integer) = Some(result),
+    ): pick(text, for_number) = Some(result) ∧ whole(result) = true {
+        have clean: invariant(parse(text)) := scan_preserves(text.value, Q0, start, λ _ => Refl());
+        rw(pick) in valid;
+        rw(pick);
+        match parse(text) {
+            None => by ground,
+            Some((q, p)) => match yes: for_integer(q) {
+                false => by ground,
+                true => {
+                    have both := accepted(q, yes);
+                    have ok: whole(p) = true := clean(both.left);
+                    rw(both.right);
+                    by ground
+                },
+            },
+        }
+    }
+
+    theorem invalid_unit(
+        c: CodeUnit,
+        rejected: ∀ q: Phase, step(q, c.value) = None,
+        before, after: List<CodeUnit>,
+    ): ∀ q: Phase, ∀ p: Prefix, scan(before ++ [c, ..after], q, p) = None {
+        match before {
+            [] => λ q p => { rw(List::append, scan, rejected(q)); Refl() },
+            [head, ..rest] with (ih) => λ q p => {
+                rw(List::append, scan);
+                match step(q, head.value) {
+                    None => Refl(),
+                    Some(arc) => ih(arc.next, update(p, arc.action)),
+                }
+            },
+        }
+    }
+
+    theorem next_line(q: Phase): step(q, 133) = None {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem underscore(q: Phase): step(q, 95) = None {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem surrogate(c: ℕ, low: 55296 <= c, high: c <= 57343, q: Phase): step(q, c) = None {
+        have range: (55296 <= c && c <= 57343) = true := by omega;
+        rw(step, range);
+        Refl()
+    }
+
+    theorem no_surrogate(
+        c: CodeUnit,
+        low: 55296 <= c.value, high: c.value <= 57343,
+        before, after: List<CodeUnit>, text: JSString,
+        at: text.value = before ++ [c, ..after],
+        goal: Phase → Bool,
+    ): pick(text, goal) = None {
+        rw(pick, parse, at, invalid_unit(c, surrogate(c.value, low, high), before, after, Q0, start));
+        Refl()
+    }
+
+    // Only the two exact grammars are recognized. Whitespace can be the
+    // whole input, and the sign of a decimal zero survives recognition.
+    theorem empty_is_zero: pick(JSString::ascii(""), for_integer) = Some(start) { Refl() }
+
+    theorem negative_zero:
+        pick(JSString::ascii(" -0 "), for_integer) = Some(Prefix::mk(true, 10, [0], 0, false, 0, false))
+    {
+        Refl()
+    }
+
+    theorem fraction_and_exponent:
+        pick(JSString::ascii(" +.25e-2"), for_number) = Some(Prefix::mk(false, 10, [5, 2], 2, true, 2, false))
+    {
+        Refl()
+    }
+
+    theorem no_separator: pick(JSString::ascii("1_000"), for_number) = None { Refl() }
+
+    theorem hex_integer:
+        pick(JSString::ascii("0xFe"), for_integer) = Some(Prefix::mk(false, 16, [14, 15], 0, false, 0, false))
+    {
+        Refl()
+    }
+
+    theorem unsigned_radix: pick(JSString::ascii("-0x1"), for_number) = None { Refl() }
+
+    theorem exponent_only_for_number: pick(JSString::ascii("1e0"), for_integer) = None { Refl() }
+}

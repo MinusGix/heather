@@ -1,0 +1,267 @@
+"""Compile separator-free numeric grammars to a deterministic Heather scanner.
+
+Alternatives and optionals introduce epsilon edges. The only recursion
+in this fragment is positive repetition, on either side. A prefix must
+emit a unique action even before the rest of the string is available.
+"""
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import count
+import re
+
+SPACE = -1  # a disjoint class supplied by the whitespace tables
+
+
+@dataclass(frozen=True)
+class Move:
+    kind: str
+    value: int | None = None
+
+
+SKIP = Move("Skip")
+
+
+class Graph:
+    def __init__(self, productions, values, bases):
+        self.rules = productions
+        self.values = values
+        self.bases = bases
+        self.nodes = count()
+        self.edges = defaultdict(lambda: defaultdict(set))
+
+    def edge(self, i, j, symbol=None, action=SKIP):
+        self.edges[i][symbol].add((action, j))
+
+    def terminal(self, i, j, name, word, place):
+        if name in self.values:
+            if word not in self.values[name]:
+                raise ValueError(f"no MV of {word!r} in {name}")
+            self.edge(i, j, ord(word), Move(place, self.values[name][word]))
+        elif name == "ExponentIndicator" and len(word) == 1:
+            self.edge(i, j, ord(word))
+        elif name in ("StrDecimalLiteral", "SignedInteger") and word in ("+", "-"):
+            minus = "ExponentMinus" if place == "ExponentDigit" else "Minus"
+            self.edge(i, j, ord(word), SKIP if word == "+" else Move(minus))
+        elif name == "StrUnsignedDecimalLiteral" and word == ".":
+            self.edge(i, j, ord(word))
+        elif name == "StrUnsignedDecimalLiteral" and word == "Infinity":
+            for char in word[:-1]:
+                k = next(self.nodes)
+                self.edge(i, k, ord(char))
+                i = k
+            self.edge(i, j, ord(word[-1]), Move("Infinite"))
+        elif (m := re.fullmatch(r"(Binary|Octal|Hex)IntegerLiteral", name)) and re.fullmatch("0.", word):
+            # Prefix 0 is still compatible with decimal syntax. Its digit
+            # is discarded by the radix switch only when it actually fires.
+            k = next(self.nodes)
+            self.edge(i, k, ord("0"), Move("WholeDigit", 0))
+            self.edge(k, j, ord(word[1]), Move("Radix", self.bases[m[1] + "Digit"]))
+        else:
+            raise ValueError(f"uninterpreted terminal {name} {word!r}")
+
+    def expand(self, i, j, name, place="WholeDigit", stack=()):
+        if name in stack:
+            raise ValueError(f"unsupported recursion through {name}")
+        if name == "StrWhiteSpaceChar":
+            self.edge(i, j, SPACE)
+            return
+        alts = self.rules[name]
+        stack = (*stack, name)
+        if name == "StrWhiteSpace" and alts == ["StrWhiteSpaceChar StrWhiteSpace?"]:
+            self.repeat(i, j, "StrWhiteSpaceChar", place, stack)
+        elif name.endswith("Digits") and alts == [name[:-1], f"{name}[?Sep] {name[:-1]}"]:
+            self.repeat(i, j, name[:-1], place, stack)
+        else:
+            for body in alts:
+                self.sequence(i, j, name, body.split(), place, stack)
+
+    def repeat(self, i, j, item, place, stack):
+        # Never loop back to the shared source of other alternatives.
+        first, last = next(self.nodes), next(self.nodes)
+        self.edge(i, first)
+        self.expand(first, last, item, place, stack)
+        self.edge(last, first)
+        self.edge(last, j)
+
+    def sequence(self, i, j, name, symbols, place, stack):
+        if not symbols:
+            raise ValueError(f"unexpected empty production in {name}")
+        for n, symbol in enumerate(symbols):
+            k = j if n == len(symbols) - 1 else next(self.nodes)
+            if word := re.fullmatch(r"`([^`]+)`", symbol):
+                self.terminal(i, k, name, word[1], place)
+                if word[1] == ".":
+                    place = "FractionDigit"
+            else:
+                if symbol.endswith("?"):
+                    self.edge(i, k)
+                child = symbol.rstrip("?").split("[")[0]
+                self.expand(i, k, child, "ExponentDigit" if name == "ExponentPart" else place, stack)
+            i = k
+
+    def closure(self, items):
+        seen = set(items)
+        todo = list(seen)
+        while todo:
+            for _, dest in self.edges[todo.pop()].get(None, ()):
+                if dest not in seen:
+                    todo.append(dest)
+                    seen.add(dest)
+        return frozenset(seen)
+
+    def compile(self):
+        first, integer, number = next(self.nodes), next(self.nodes), next(self.nodes)
+        self.expand(first, integer, "StringIntegerLiteral")
+        self.expand(first, number, "StringNumericLiteral")
+        states = [self.closure([first])]
+        numbers = {states[0]: 0}
+        rows = []
+        for state in states:
+            if integer in state and number not in state:
+                raise ValueError("integer spelling missing from Number grammar")
+            accept = "EitherGoal" if integer in state else "NumberGoal" if number in state else "Incomplete"
+            targets = defaultdict(set)
+            for node in state:
+                for c, choices in self.edges[node].items():
+                    if c is not None:
+                        targets[c].update(choices)
+            row = {}
+            for c, choices in sorted(targets.items()):
+                actions = {move for move, _ in choices}
+                if len(actions) != 1:
+                    raise ValueError(f"ambiguous value for transition on {c}")
+                dest = self.closure(j for _, j in choices)
+                if dest not in numbers:
+                    numbers[dest] = len(states)
+                    states.append(dest)
+                row[c] = numbers[dest], actions.pop()
+            rows.append((accept, row))
+        return rows
+
+def check_quotient(rows, smaller):
+    """Every word induces the same actions and ends with the same two answers."""
+    todo = [(0, 0)]
+    seen = set()
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        left, a = rows[i]
+        right, b = smaller[j]
+        if left != right or a.keys() != b.keys():
+            raise ValueError(f"different accepting goals or transitions at {i}, {j}")
+        for c, (dest, move) in a.items():
+            other, step = b[c]
+            if step != move:
+                raise ValueError(f"different digit actions at {i}, {j} on {c}")
+            todo.append((dest, other))
+
+
+def minimize(rows):
+    """Moore refinement with output actions as well as acceptance and successors."""
+    groups = [0] * len(rows)
+
+    def remap(row):
+        return {c: (groups[j], move) for c, (j, move) in row.items()}
+
+    while True:
+        index = {}
+        refined = []
+        for accept, row in rows:
+            key = accept, tuple(remap(row).items())
+            refined.append(index.setdefault(key, len(index)))
+        if refined == groups:
+            break
+        groups = refined
+    smaller = [(accept, dict(edges)) for accept, edges in index]
+    check_quotient(rows, smaller)
+    return smaller
+
+
+def ranges(codes):
+    start = last = codes[0]
+    for c in codes[1:]:
+        if c != last + 1:
+            yield start, last
+            start = c
+        last = c
+    yield start, last
+
+
+def condition(a, b):
+    if a == SPACE:
+        return "white(c)"
+    return f"c == {a}" if a == b else f"{a} <= c && c <= {b}"
+
+
+def show_row(row):
+    # A run of consecutive digit values can be decoded by subtracting a
+    # constant. Never put a gap or a change of radix inside the interval.
+    groups = defaultdict(list)
+    for c, (dest, move) in row.items():
+        offset = arg = move.value
+        if move.kind.endswith("Digit"):
+            if c < move.value:
+                raise ValueError("digit exceeds its code point")
+            offset, arg = c - move.value, None
+        groups[dest, move.kind, offset, arg].append(c)
+    for (dest, kind, offset, arg), codes in sorted(groups.items(), key=lambda pair: pair[1][0] == SPACE):
+        test = " || ".join(condition(a, b) for a, b in ranges(codes))
+        action = kind
+        if kind.endswith("Digit"):
+            action += f"({codes[0] - offset})" if len(codes) == 1 else f"(c - {offset})"
+        elif arg is not None:
+            action += f"({arg})"
+        yield f"                if {test} {{\n                    return Some(Arc::mk(Q{dest}, {action}, Refl()));\n                }}"
+
+
+def can_reach_integer(rows):
+    live = {i for i, (accept, _) in enumerate(rows) if accept == "EitherGoal"}
+    while True:
+        previous = live.copy()
+        live.update(i for i, (_, row) in enumerate(rows) if any(j in previous for j, _ in row.values()))
+        if previous == live:
+            return live
+
+
+def emit(rows, white):
+    live = can_reach_integer(rows)
+    prefixes = {0: ""}
+    for i, (_, row) in enumerate(rows):
+        for c, (dest, _) in row.items():
+            prefixes.setdefault(dest, prefixes[i] + (" " if c == SPACE else chr(c)))
+    lines = ["namespace NumericText {", "    inductive Phase {"]
+    for i in range(len(rows)):
+        lines.append(f'        Q{i}, // e.g. "{prefixes[i]}"')
+    lines += ["    }", "", "    inductive Final {", "        Incomplete,", "        EitherGoal,",
+              "        NumberGoal,", "    }", "", "    inductive Action {"]
+    actions = {m.kind: m.value is not None for _, row in rows for _, m in row.values()}
+    for kind, parameter in sorted(actions.items()):
+        lines.append(f"        {kind}" + ("(n: ℕ)" if parameter else "") + ",")
+    lines += ["    }", "", "    // Can an extension of this prefix still be an integer literal?",
+              "    fn live(q: Phase) → Bool {", "        match q {"]
+    for i in range(len(rows)):
+        lines.append(f"            Q{i} => {str(i in live).lower()},")
+    lines += ["        }", "    }", "", "    fn integral(a: Action) → Bool {", "        match a {",
+              "            WholeDigit(_) => true,", "            Radix(_) => true,", "            Minus => true,",
+              "            Skip => true,", "            _ => false,", "        }", "    }", "",
+              "    struct Arc(q: Phase) {", "        next: Phase,", "        action: Action,",
+              "        preserves: (! live(next) || live(q) && integral(action)) = true,", "    }",
+              "", "    fn white(c: ℕ) → Bool {"]
+    for a, b in ranges(white):
+        lines.append(f"        if {condition(a, b)} {{\n            return true;\n        }}")
+    lines += ["        false", "    }", "", "    fn finish(q: Phase) → Final {", "        match q {"]
+    for i, (accept, _) in enumerate(rows):
+        lines.append(f"            Q{i} => {accept},")
+    lines += ["        }", "    }", "",
+              "    // Every terminal is a BMP scalar. Neither an unpaired surrogate",
+              "    // nor a pair denoting a supplementary code point can match.",
+              "    fn step(q: Phase, c: ℕ) → Option<Arc(q)> {",
+              "        if 55296 <= c && c <= 57343 {", "            return None;", "        }",
+              "        match q {"]
+    for i, (_, row) in enumerate(rows):
+        lines.append(f"            Q{i} => {{")
+        lines.extend(show_row(row))
+        lines += ["                None", "            },"]
+    return "\n".join(lines + ["        }", "    }", "}", ""])

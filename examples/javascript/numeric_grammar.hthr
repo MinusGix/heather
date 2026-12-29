@@ -1,0 +1,400 @@
+// StringNumericLiteral and StringIntegerLiteral from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd.
+// © 2026 Ecma International. Space_Separator from Unicode 17.0.0. See LICENSE-ECMA and LICENSE-UNICODE.
+// Regenerate with scripts/ecma-import/numeric_grammar.py --write.
+import self::values;
+
+namespace NumericText {
+    inductive Phase {
+        Q0, // e.g. ""
+        Q1, // e.g. "+"
+        Q2, // e.g. "."
+        Q3, // e.g. "0"
+        Q4, // e.g. "1"
+        Q5, // e.g. "I"
+        Q6, // e.g. ".0"
+        Q7, // e.g. "0 "
+        Q8, // e.g. "0B"
+        Q9, // e.g. "0E"
+        Q10, // e.g. "0O"
+        Q11, // e.g. "0X"
+        Q12, // e.g. "In"
+        Q13, // e.g. ".0 "
+        Q14, // e.g. "0B0"
+        Q15, // e.g. "0E+"
+        Q16, // e.g. "0E0"
+        Q17, // e.g. "0O0"
+        Q18, // e.g. "0X0"
+        Q19, // e.g. "Inf"
+        Q20, // e.g. "Infi"
+        Q21, // e.g. "Infin"
+        Q22, // e.g. "Infini"
+        Q23, // e.g. "Infinit"
+    }
+
+    inductive Final {
+        Incomplete,
+        EitherGoal,
+        NumberGoal,
+    }
+
+    inductive Action {
+        ExponentDigit(n: ℕ),
+        ExponentMinus,
+        FractionDigit(n: ℕ),
+        Infinite,
+        Minus,
+        Radix(n: ℕ),
+        Skip,
+        WholeDigit(n: ℕ),
+    }
+
+    // Can an extension of this prefix still be an integer literal?
+    fn live(q: Phase) → Bool {
+        match q {
+            Q0 => true,
+            Q1 => true,
+            Q2 => false,
+            Q3 => true,
+            Q4 => true,
+            Q5 => false,
+            Q6 => false,
+            Q7 => true,
+            Q8 => true,
+            Q9 => false,
+            Q10 => true,
+            Q11 => true,
+            Q12 => false,
+            Q13 => false,
+            Q14 => true,
+            Q15 => false,
+            Q16 => false,
+            Q17 => true,
+            Q18 => true,
+            Q19 => false,
+            Q20 => false,
+            Q21 => false,
+            Q22 => false,
+            Q23 => false,
+        }
+    }
+
+    fn integral(a: Action) → Bool {
+        match a {
+            WholeDigit(_) => true,
+            Radix(_) => true,
+            Minus => true,
+            Skip => true,
+            _ => false,
+        }
+    }
+
+    struct Arc(q: Phase) {
+        next: Phase,
+        action: Action,
+        preserves: (! live(next) || live(q) && integral(action)) = true,
+    }
+
+    fn white(c: ℕ) → Bool {
+        if 9 <= c && c <= 13 {
+            return true;
+        }
+        if c == 32 {
+            return true;
+        }
+        if c == 160 {
+            return true;
+        }
+        if c == 5760 {
+            return true;
+        }
+        if 8192 <= c && c <= 8202 {
+            return true;
+        }
+        if 8232 <= c && c <= 8233 {
+            return true;
+        }
+        if c == 8239 {
+            return true;
+        }
+        if c == 8287 {
+            return true;
+        }
+        if c == 12288 {
+            return true;
+        }
+        if c == 65279 {
+            return true;
+        }
+        false
+    }
+
+    fn finish(q: Phase) → Final {
+        match q {
+            Q0 => EitherGoal,
+            Q1 => Incomplete,
+            Q2 => Incomplete,
+            Q3 => EitherGoal,
+            Q4 => EitherGoal,
+            Q5 => Incomplete,
+            Q6 => NumberGoal,
+            Q7 => EitherGoal,
+            Q8 => Incomplete,
+            Q9 => Incomplete,
+            Q10 => Incomplete,
+            Q11 => Incomplete,
+            Q12 => Incomplete,
+            Q13 => NumberGoal,
+            Q14 => EitherGoal,
+            Q15 => Incomplete,
+            Q16 => NumberGoal,
+            Q17 => EitherGoal,
+            Q18 => EitherGoal,
+            Q19 => Incomplete,
+            Q20 => Incomplete,
+            Q21 => Incomplete,
+            Q22 => Incomplete,
+            Q23 => Incomplete,
+        }
+    }
+
+    // Every terminal is a BMP scalar. Neither an unpaired surrogate
+    // nor a pair denoting a supplementary code point can match.
+    fn step(q: Phase, c: ℕ) → Option<Arc(q)> {
+        if 55296 <= c && c <= 57343 {
+            return None;
+        }
+        match q {
+            Q0 => {
+                if c == 43 {
+                    return Some(Arc::mk(Q1, Skip, Refl()));
+                }
+                if c == 45 {
+                    return Some(Arc::mk(Q1, Minus, Refl()));
+                }
+                if c == 46 {
+                    return Some(Arc::mk(Q2, Skip, Refl()));
+                }
+                if c == 48 {
+                    return Some(Arc::mk(Q3, WholeDigit(0), Refl()));
+                }
+                if 49 <= c && c <= 57 {
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl()));
+                }
+                if c == 73 {
+                    return Some(Arc::mk(Q5, Skip, Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q0, Skip, Refl()));
+                }
+                None
+            },
+            Q1 => {
+                if c == 46 {
+                    return Some(Arc::mk(Q2, Skip, Refl()));
+                }
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl()));
+                }
+                if c == 73 {
+                    return Some(Arc::mk(Q5, Skip, Refl()));
+                }
+                None
+            },
+            Q2 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl()));
+                }
+                None
+            },
+            Q3 => {
+                if c == 46 {
+                    return Some(Arc::mk(Q6, Skip, Refl()));
+                }
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl()));
+                }
+                if c == 66 || c == 98 {
+                    return Some(Arc::mk(Q8, Radix(2), Refl()));
+                }
+                if c == 69 || c == 101 {
+                    return Some(Arc::mk(Q9, Skip, Refl()));
+                }
+                if c == 79 || c == 111 {
+                    return Some(Arc::mk(Q10, Radix(8), Refl()));
+                }
+                if c == 88 || c == 120 {
+                    return Some(Arc::mk(Q11, Radix(16), Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q4 => {
+                if c == 46 {
+                    return Some(Arc::mk(Q6, Skip, Refl()));
+                }
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q4, WholeDigit(c - 48), Refl()));
+                }
+                if c == 69 || c == 101 {
+                    return Some(Arc::mk(Q9, Skip, Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q5 => {
+                if c == 110 {
+                    return Some(Arc::mk(Q12, Skip, Refl()));
+                }
+                None
+            },
+            Q6 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q6, FractionDigit(c - 48), Refl()));
+                }
+                if c == 69 || c == 101 {
+                    return Some(Arc::mk(Q9, Skip, Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q13, Skip, Refl()));
+                }
+                None
+            },
+            Q7 => {
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q8 => {
+                if 48 <= c && c <= 49 {
+                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl()));
+                }
+                None
+            },
+            Q9 => {
+                if c == 43 {
+                    return Some(Arc::mk(Q15, Skip, Refl()));
+                }
+                if c == 45 {
+                    return Some(Arc::mk(Q15, ExponentMinus, Refl()));
+                }
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl()));
+                }
+                None
+            },
+            Q10 => {
+                if 48 <= c && c <= 55 {
+                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl()));
+                }
+                None
+            },
+            Q11 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl()));
+                }
+                if 65 <= c && c <= 70 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl()));
+                }
+                if 97 <= c && c <= 102 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl()));
+                }
+                None
+            },
+            Q12 => {
+                if c == 102 {
+                    return Some(Arc::mk(Q19, Skip, Refl()));
+                }
+                None
+            },
+            Q13 => {
+                if white(c) {
+                    return Some(Arc::mk(Q13, Skip, Refl()));
+                }
+                None
+            },
+            Q14 => {
+                if 48 <= c && c <= 49 {
+                    return Some(Arc::mk(Q14, WholeDigit(c - 48), Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q15 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl()));
+                }
+                None
+            },
+            Q16 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q16, ExponentDigit(c - 48), Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q13, Skip, Refl()));
+                }
+                None
+            },
+            Q17 => {
+                if 48 <= c && c <= 55 {
+                    return Some(Arc::mk(Q17, WholeDigit(c - 48), Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q18 => {
+                if 48 <= c && c <= 57 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 48), Refl()));
+                }
+                if 65 <= c && c <= 70 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 55), Refl()));
+                }
+                if 97 <= c && c <= 102 {
+                    return Some(Arc::mk(Q18, WholeDigit(c - 87), Refl()));
+                }
+                if white(c) {
+                    return Some(Arc::mk(Q7, Skip, Refl()));
+                }
+                None
+            },
+            Q19 => {
+                if c == 105 {
+                    return Some(Arc::mk(Q20, Skip, Refl()));
+                }
+                None
+            },
+            Q20 => {
+                if c == 110 {
+                    return Some(Arc::mk(Q21, Skip, Refl()));
+                }
+                None
+            },
+            Q21 => {
+                if c == 105 {
+                    return Some(Arc::mk(Q22, Skip, Refl()));
+                }
+                None
+            },
+            Q22 => {
+                if c == 116 {
+                    return Some(Arc::mk(Q23, Skip, Refl()));
+                }
+                None
+            },
+            Q23 => {
+                if c == 121 {
+                    return Some(Arc::mk(Q13, Infinite, Refl()));
+                }
+                None
+            },
+        }
+    }
+}

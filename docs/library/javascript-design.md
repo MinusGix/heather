@@ -363,6 +363,8 @@ the specification's primitive nouns and its identity test.
   `JSString::bits_back` and `string_back` prove exact round trips with
   lists of 16-bit vectors, including lone surrogates. Comparing fixed
   strings now avoids building and decoding 16 bits per character.
+  The [numeric string scanner](javascript-numbers.md) operates directly
+  on these units. Its transition proofs relate the two numeric grammars.
 - Object and Symbol identities are separate tags carrying natural numbers.
   An identity says nothing about allocation, properties or a symbol's
   description. `Standard` declines the optional web rule. `Web(has_slot)`

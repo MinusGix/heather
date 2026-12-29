@@ -12,6 +12,8 @@ import delete_probes
 import draft
 import key_probes
 import nonextensible
+import numeric_automaton
+import numeric_grammar
 import private_probes
 import probe_results
 import scope_probes
@@ -1235,6 +1237,54 @@ class PrivateTests(unittest.TestCase):
             wrong.append((case, actual.replace(old, new)))
         with TemporaryDirectory(dir=TARGET) as tmp:
             self.assertEqual(classify(private_probes.PRIVATE, right + wrong, Path(tmp)), set(wrong))
+
+
+class NumericGrammarTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = numeric_grammar.pinned()
+        self.data = json.loads(self.raw)
+
+    def test_both_goals_and_their_lexical_dependencies(self):
+        verify({numeric_grammar.OUTPUT: numeric_grammar.generate(self.raw)})
+        states, white = numeric_grammar.compile_grammar(self.data)
+        self.assertEqual(len(self.data["productions"]), 25)
+        self.assertEqual(len(white), 25)
+        self.assertTrue({9, 11, 12, 13, 0xa0, 0x2028, 0xfeff} <= set(white))
+        self.assertTrue({0x85, 0x180e, 0x200b}.isdisjoint(white))
+        smaller = numeric_automaton.minimize(states)
+        self.assertEqual(len(smaller), 24)
+        # A changed value is significant even when the accepted language is identical.
+        row = smaller[0][1]
+        row[ord("0")] = row[ord("0")][0], numeric_automaton.Move("WholeDigit", 1)
+        with self.assertRaisesRegex(ValueError, "different digit actions"):
+            numeric_automaton.check_quotient(states, smaller)
+
+    def test_no_separator_reenable_or_forgotten_grammar_argument(self):
+        for replacement in ("[+Sep]", "[?Sep]", ""):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "Sep"):
+                changed = self.raw.replace("SignedInteger[~Sep]", "SignedInteger" + replacement)
+                numeric_grammar.generate(changed)
+
+    def test_conflicting_meaning_or_unsupported_recursion(self):
+        g = self.data["productions"]
+        args = g["ExponentIndicator"]["alternatives"]
+        before = args[0]
+        args[0] += " `1`"
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            numeric_grammar.compile_grammar(self.data)
+        args[0] = before
+        g["StrNumericLiteral"]["alternatives"].append("StringNumericLiteral")
+        with self.assertRaisesRegex(ValueError, "unsupported recursion"):
+            numeric_grammar.compile_grammar(self.data)
+
+    def test_number_and_integer_grammars_are_checked_together(self):
+        with self.assertRaisesRegex(ValueError, "missing from Number"):
+            numeric_grammar.generate(self.raw.replace("StrWhiteSpace? StrNumericLiteral StrWhiteSpace?",
+                                                      "StrNumericLiteral"))
+        with self.assertRaisesRegex(ValueError, "inconsistent digit values"):
+            numeric_grammar.generate(self.raw.replace("× 16)", "× 15)"))
+        with self.assertRaisesRegex(ValueError, "whitespace and numeric terminals overlap"):
+            numeric_grammar.generate(self.raw.replace("U+0009", "U+0032"))
 
 
 class ProposalTests(unittest.TestCase):

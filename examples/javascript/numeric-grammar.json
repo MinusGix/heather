@@ -1,0 +1,260 @@
+{
+  "ecma262": "0248456c758431e4bb8e5d26333ff1865123c9cd",
+  "unicode": "243a758f24ad7d9a900235c580d3ac97de8668e8",
+  "notice": "© 2026 Ecma International. © 2025 Unicode®, Inc. See LICENSE-ECMA and LICENSE-UNICODE.",
+  "Space_Separator": [
+    "0020          ; Zs #       SPACE",
+    "00A0          ; Zs #       NO-BREAK SPACE",
+    "1680          ; Zs #       OGHAM SPACE MARK",
+    "2000..200A    ; Zs #  [11] EN QUAD..HAIR SPACE",
+    "202F          ; Zs #       NARROW NO-BREAK SPACE",
+    "205F          ; Zs #       MEDIUM MATHEMATICAL SPACE",
+    "3000          ; Zs #       IDEOGRAPHIC SPACE"
+  ],
+  "whitespace": {
+    "<TAB>": "`U+0009`",
+    "<VT>": "`U+000B`",
+    "<FF>": "`U+000C`",
+    "<ZWNBSP>": "`U+FEFF`",
+    "<USP>": "any code point in general category “Space_Separator”",
+    "<LF>": "`U+000A`",
+    "<CR>": "`U+000D`",
+    "<LS>": "`U+2028`",
+    "<PS>": "`U+2029`"
+  },
+  "productions": {
+    "BinaryDigit": {
+      "line": 16992,
+      "header": "BinaryDigit :: one of",
+      "alternatives": [
+        "`0` `1`"
+      ]
+    },
+    "BinaryDigits": {
+      "line": 16987,
+      "header": "BinaryDigits[Sep] ::",
+      "alternatives": [
+        "BinaryDigit",
+        "BinaryDigits[?Sep] BinaryDigit",
+        "[+Sep] BinaryDigits[+Sep] NumericLiteralSeparator BinaryDigit"
+      ]
+    },
+    "BinaryIntegerLiteral": {
+      "line": 16983,
+      "header": "BinaryIntegerLiteral[Sep] ::",
+      "alternatives": [
+        "`0b` BinaryDigits[?Sep]",
+        "`0B` BinaryDigits[?Sep]"
+      ]
+    },
+    "DecimalDigit": {
+      "line": 16966,
+      "header": "DecimalDigit :: one of",
+      "alternatives": [
+        "`0` `1` `2` `3` `4` `5` `6` `7` `8` `9`"
+      ]
+    },
+    "DecimalDigits": {
+      "line": 16961,
+      "header": "DecimalDigits[Sep] ::",
+      "alternatives": [
+        "DecimalDigit",
+        "DecimalDigits[?Sep] DecimalDigit",
+        "[+Sep] DecimalDigits[+Sep] NumericLiteralSeparator DecimalDigit"
+      ]
+    },
+    "ExponentIndicator": {
+      "line": 16975,
+      "header": "ExponentIndicator :: one of",
+      "alternatives": [
+        "`e` `E`"
+      ]
+    },
+    "ExponentPart": {
+      "line": 16972,
+      "header": "ExponentPart[Sep] ::",
+      "alternatives": [
+        "ExponentIndicator SignedInteger[?Sep]"
+      ]
+    },
+    "HexDigit": {
+      "line": 17033,
+      "header": "HexDigit :: one of",
+      "alternatives": [
+        "`0` `1` `2` `3` `4` `5` `6` `7` `8` `9` `a` `b` `c` `d` `e` `f` `A` `B` `C` `D` `E` `F`"
+      ]
+    },
+    "HexDigits": {
+      "line": 17027,
+      "header": "HexDigits[Sep] ::",
+      "alternatives": [
+        "HexDigit",
+        "HexDigits[?Sep] HexDigit",
+        "[+Sep] HexDigits[+Sep] NumericLiteralSeparator HexDigit"
+      ]
+    },
+    "HexIntegerLiteral": {
+      "line": 17023,
+      "header": "HexIntegerLiteral[Sep] ::",
+      "alternatives": [
+        "`0x` HexDigits[?Sep]",
+        "`0X` HexDigits[?Sep]"
+      ]
+    },
+    "LineTerminator": {
+      "line": 16612,
+      "header": "LineTerminator ::",
+      "alternatives": [
+        "<LF>",
+        "<CR>",
+        "<LS>",
+        "<PS>"
+      ]
+    },
+    "NonDecimalIntegerLiteral": {
+      "line": 16942,
+      "header": "NonDecimalIntegerLiteral[Sep] ::",
+      "alternatives": [
+        "BinaryIntegerLiteral[?Sep]",
+        "OctalIntegerLiteral[?Sep]",
+        "HexIntegerLiteral[?Sep]"
+      ]
+    },
+    "OctalDigit": {
+      "line": 17017,
+      "header": "OctalDigit :: one of",
+      "alternatives": [
+        "`0` `1` `2` `3` `4` `5` `6` `7`"
+      ]
+    },
+    "OctalDigits": {
+      "line": 16999,
+      "header": "OctalDigits[Sep] ::",
+      "alternatives": [
+        "OctalDigit",
+        "OctalDigits[?Sep] OctalDigit",
+        "[+Sep] OctalDigits[+Sep] NumericLiteralSeparator OctalDigit"
+      ]
+    },
+    "OctalIntegerLiteral": {
+      "line": 16995,
+      "header": "OctalIntegerLiteral[Sep] ::",
+      "alternatives": [
+        "`0o` OctalDigits[?Sep]",
+        "`0O` OctalDigits[?Sep]"
+      ]
+    },
+    "SignedInteger": {
+      "line": 16978,
+      "header": "SignedInteger[Sep] ::",
+      "alternatives": [
+        "DecimalDigits[?Sep]",
+        "`+` DecimalDigits[?Sep]",
+        "`-` DecimalDigits[?Sep]"
+      ]
+    },
+    "StrDecimalLiteral": {
+      "line": 5139,
+      "header": "StrDecimalLiteral :::",
+      "alternatives": [
+        "StrUnsignedDecimalLiteral",
+        "`+` StrUnsignedDecimalLiteral",
+        "`-` StrUnsignedDecimalLiteral"
+      ]
+    },
+    "StrIntegerLiteral": {
+      "line": 5592,
+      "header": "StrIntegerLiteral :::",
+      "alternatives": [
+        "SignedInteger[~Sep]",
+        "NonDecimalIntegerLiteral[~Sep]"
+      ]
+    },
+    "StrNumericLiteral": {
+      "line": 5135,
+      "header": "StrNumericLiteral :::",
+      "alternatives": [
+        "StrDecimalLiteral",
+        "NonDecimalIntegerLiteral[~Sep]"
+      ]
+    },
+    "StrUnsignedDecimalLiteral": {
+      "line": 5144,
+      "header": "StrUnsignedDecimalLiteral :::",
+      "alternatives": [
+        "`Infinity`",
+        "DecimalDigits[~Sep] `.` DecimalDigits[~Sep]? ExponentPart[~Sep]?",
+        "`.` DecimalDigits[~Sep] ExponentPart[~Sep]?",
+        "DecimalDigits[~Sep] ExponentPart[~Sep]?"
+      ]
+    },
+    "StrWhiteSpace": {
+      "line": 5128,
+      "header": "StrWhiteSpace :::",
+      "alternatives": [
+        "StrWhiteSpaceChar StrWhiteSpace?"
+      ]
+    },
+    "StrWhiteSpaceChar": {
+      "line": 5131,
+      "header": "StrWhiteSpaceChar :::",
+      "alternatives": [
+        "WhiteSpace",
+        "LineTerminator"
+      ]
+    },
+    "StringIntegerLiteral": {
+      "line": 5588,
+      "header": "StringIntegerLiteral :::",
+      "alternatives": [
+        "StrWhiteSpace?",
+        "StrWhiteSpace? StrIntegerLiteral StrWhiteSpace?"
+      ]
+    },
+    "StringNumericLiteral": {
+      "line": 5124,
+      "header": "StringNumericLiteral :::",
+      "alternatives": [
+        "StrWhiteSpace?",
+        "StrWhiteSpace? StrNumericLiteral StrWhiteSpace?"
+      ]
+    },
+    "WhiteSpace": {
+      "line": 16533,
+      "header": "WhiteSpace ::",
+      "alternatives": [
+        "<TAB>",
+        "<VT>",
+        "<FF>",
+        "<ZWNBSP>",
+        "<USP>"
+      ]
+    }
+  },
+  "MV": {
+    "17083": "The MV of <emu-grammar>DecimalDigits :: DecimalDigits DecimalDigit</emu-grammar> is (the MV of |DecimalDigits| × 10) plus the MV of |DecimalDigit|.",
+    "17086": "The MV of <emu-grammar>DecimalDigits :: DecimalDigits NumericLiteralSeparator DecimalDigit</emu-grammar> is (the MV of |DecimalDigits| × 10) plus the MV of |DecimalDigit|.",
+    "17095": "The MV of <emu-grammar>DecimalDigit :: `0`</emu-grammar> or of <emu-grammar>HexDigit :: `0`</emu-grammar> or of <emu-grammar>OctalDigit :: `0`</emu-grammar> or of <emu-grammar>LegacyOctalEscapeSequence :: `0`</emu-grammar> or of <emu-grammar>BinaryDigit :: `0`</emu-grammar> is 0.",
+    "17098": "The MV of <emu-grammar>DecimalDigit :: `1`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `1`</emu-grammar> or of <emu-grammar>HexDigit :: `1`</emu-grammar> or of <emu-grammar>OctalDigit :: `1`</emu-grammar> or of <emu-grammar>BinaryDigit :: `1`</emu-grammar> is 1.",
+    "17101": "The MV of <emu-grammar>DecimalDigit :: `2`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `2`</emu-grammar> or of <emu-grammar>HexDigit :: `2`</emu-grammar> or of <emu-grammar>OctalDigit :: `2`</emu-grammar> is 2.",
+    "17104": "The MV of <emu-grammar>DecimalDigit :: `3`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `3`</emu-grammar> or of <emu-grammar>HexDigit :: `3`</emu-grammar> or of <emu-grammar>OctalDigit :: `3`</emu-grammar> is 3.",
+    "17107": "The MV of <emu-grammar>DecimalDigit :: `4`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `4`</emu-grammar> or of <emu-grammar>HexDigit :: `4`</emu-grammar> or of <emu-grammar>OctalDigit :: `4`</emu-grammar> is 4.",
+    "17110": "The MV of <emu-grammar>DecimalDigit :: `5`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `5`</emu-grammar> or of <emu-grammar>HexDigit :: `5`</emu-grammar> or of <emu-grammar>OctalDigit :: `5`</emu-grammar> is 5.",
+    "17113": "The MV of <emu-grammar>DecimalDigit :: `6`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `6`</emu-grammar> or of <emu-grammar>HexDigit :: `6`</emu-grammar> or of <emu-grammar>OctalDigit :: `6`</emu-grammar> is 6.",
+    "17116": "The MV of <emu-grammar>DecimalDigit :: `7`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `7`</emu-grammar> or of <emu-grammar>HexDigit :: `7`</emu-grammar> or of <emu-grammar>OctalDigit :: `7`</emu-grammar> is 7.",
+    "17119": "The MV of <emu-grammar>DecimalDigit :: `8`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `8`</emu-grammar> or of <emu-grammar>NonOctalDigit :: `8`</emu-grammar> or of <emu-grammar>HexDigit :: `8`</emu-grammar> is 8.",
+    "17122": "The MV of <emu-grammar>DecimalDigit :: `9`</emu-grammar> or of <emu-grammar>NonZeroDigit :: `9`</emu-grammar> or of <emu-grammar>NonOctalDigit :: `9`</emu-grammar> or of <emu-grammar>HexDigit :: `9`</emu-grammar> is 9.",
+    "17125": "The MV of <emu-grammar>HexDigit :: `a`</emu-grammar> or of <emu-grammar>HexDigit :: `A`</emu-grammar> is 10.",
+    "17128": "The MV of <emu-grammar>HexDigit :: `b`</emu-grammar> or of <emu-grammar>HexDigit :: `B`</emu-grammar> is 11.",
+    "17131": "The MV of <emu-grammar>HexDigit :: `c`</emu-grammar> or of <emu-grammar>HexDigit :: `C`</emu-grammar> is 12.",
+    "17134": "The MV of <emu-grammar>HexDigit :: `d`</emu-grammar> or of <emu-grammar>HexDigit :: `D`</emu-grammar> is 13.",
+    "17137": "The MV of <emu-grammar>HexDigit :: `e`</emu-grammar> or of <emu-grammar>HexDigit :: `E`</emu-grammar> is 14.",
+    "17140": "The MV of <emu-grammar>HexDigit :: `f`</emu-grammar> or of <emu-grammar>HexDigit :: `F`</emu-grammar> is 15.",
+    "17143": "The MV of <emu-grammar>BinaryDigits :: BinaryDigits BinaryDigit</emu-grammar> is (the MV of |BinaryDigits| × 2) plus the MV of |BinaryDigit|.",
+    "17146": "The MV of <emu-grammar>BinaryDigits :: BinaryDigits NumericLiteralSeparator BinaryDigit</emu-grammar> is (the MV of |BinaryDigits| × 2) plus the MV of |BinaryDigit|.",
+    "17149": "The MV of <emu-grammar>OctalDigits :: OctalDigits OctalDigit</emu-grammar> is (the MV of |OctalDigits| × 8) plus the MV of |OctalDigit|.",
+    "17152": "The MV of <emu-grammar>OctalDigits :: OctalDigits NumericLiteralSeparator OctalDigit</emu-grammar> is (the MV of |OctalDigits| × 8) plus the MV of |OctalDigit|.",
+    "17167": "The MV of <emu-grammar>HexDigits :: HexDigits HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|.",
+    "17170": "The MV of <emu-grammar>HexDigits :: HexDigits NumericLiteralSeparator HexDigit</emu-grammar> is (the MV of |HexDigits| × 16) plus the MV of |HexDigit|."
+  }
+}

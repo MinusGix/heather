@@ -54,6 +54,8 @@ The [private comparisons](../docs/library/javascript-private.md#what-do-actual-c
 
 [Side-by-side comparison](../docs/library/javascript-private.md#can-both-constructors-succeed-and-leave-different-heaps) shows why the ordinary receiver matters. A proxy can revoke itself during trap lookup even when both constructors succeed. All six engines agreed with 2026 in all 257 programs. On 168, the proposed behavior differs. Both Rust kernels and Lean accepted all 5,569 entries including 514 predictions and 336 inequalities.
 
+[Numeric strings](../docs/library/javascript-numbers.md) use 25 productions checked against ESMeta and Unicode 17 space separators. A 24-state scanner proves every successful integer parse is a Number parse with the same exact digits and scale zero. The generator exposed a dependent early-return bug. The elaborator now checks direct exits against the branch type. See the regression in [leave.hthr](../crates/k1-cli/tests/leave.hthr).
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

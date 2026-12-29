@@ -9,6 +9,7 @@ import self::scope_observations;
 import self::private_observations;
 import self::proxy_laws;
 import self::proposal_observations;
+import self::numeric_text;
 
 inductive Event {
     Evaluate(id: ℕ),
