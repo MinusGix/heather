@@ -1,0 +1,641 @@
+# From ECMA-262 to proofs about JavaScript
+
+When is it safe to replace `x || y` with `x ?? y`? Suppose evaluating and
+reading `x` succeeds with value `v`. The replacement works **for every
+right operand exactly when `v` is nullish or truthy**. If the left side
+throws, both expressions stop there.
+
+Here is a counterexample to the unconditional rewrite. Let `probe(i).x`
+record the call and the getter separately. The first getter returns `+0`
+and the second throws `null`.
+
+| Expression | Completion | Events in order |
+|---|---|---|
+| `probe(1).x ?? probe(2).x` | returns `+0` | call 1, get 1 |
+| `probe(1).x \|\| probe(2).x` | throws `null` | call 1, get 1, call 2, get 2 |
+
+Both rows [check by computation](../../examples/javascript/examples.hthr).
+[`Host::or_coalesce_iff`](../../examples/javascript/operators.hthr) proves
+both directions of the general claim. For necessity, give the two operators
+a right operand that throws. If just one reads it, one result is a value
+and the other is a throw.
+
+The experiment takes 21 algorithms from the
+[2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
+The importer also generates a tree of expressions, an interpreter and
+a proof that we can rewrite inside each of these operators. A small
+simplifier returns a proof with each replacement. The leaves stand for
+literal values or caller-supplied actions. This lets us quantify over
+terminating getters that can change state and then throw. There is no
+JavaScript source parser here.
+
+To follow one rule, [try the importer](#try-it) and
+[read its proof](#a-simplifier-that-returns-its-proof). For maintenance,
+see [how to correct a rule](#correcting-a-rule-without-forking-the-model)
+and [how to review another edition](#reviewing-another-edition).
+The [feature list](#features-to-build-in-dependency-order) starts with
+the two main gaps in this experiment, understanding more specification
+steps and representing references that can be written to.
+
+## Try it
+
+From the repository root, with Python 3.11 or later and the
+[usual build tools](../../book/src/getting-started.md), run
+
+```sh
+cargo build --release -p heather-k1-cli --bin heather
+scripts/ecma-import/translate.py --show '??'
+target/release/heather check examples/javascript/observations.hthr --wire-out target/javascript.k1
+target/release/heather replay target/javascript.k1
+python3 scripts/ecma-import/test.py
+```
+
+The first check regenerates the Heather text in memory from a pinned
+[excerpt](../../examples/javascript/spec.html) and compares bytes.
+It shows the numbered lines in the excerpt alongside the generated
+function and the corresponding theorem about rewriting its operands.
+The repeated `1.` markers are literal ecmarkup.
+Use `--show '?:'` to see how repeated operands are distinguished
+or `--show SameValue` to include the common numeric dispatch.
+The second checks all ten Heather files. Start reading at
+[examples.hthr](../../examples/javascript/examples.hthr).
+`observations.hthr` adds lemmas for the optional engine comparison.
+Replay checks the proof terms with the small reference kernel.
+Neither Python nor the generated text adds a rule to the kernel.
+The connection between the English and the definitions still needs review.
+
+For another check, use [the checker proved in Lean](../../lean/k1/README.md#a-checker-that-runs)
+on the same file. From the repository root with Lean 4.19.0, run
+
+```sh
+(cd lean/k1 && lake build check)
+(ulimit -s 1000000 && lean/k1/.lake/build/bin/check target/javascript.k1)
+```
+
+Both Rust kernels and the checker in Lean accepted the model, proofs and
+imports at their default per-declaration limits, with no K1 axioms.
+
+To verify the excerpt against the entire upstream file and count the
+algorithm forms in the whole edition, run
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tc39/ecma262/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html -o target/ecma262.html
+scripts/ecma-import/translate.py --source target/ecma262.html --check --inventory
+```
+
+The release **tag** `es2026` and the maintenance **branch** of the same
+name can differ. [`source.py`](../../scripts/ecma-import/source.py) pins
+the release commit, the SHA-256 of the whole file and that of the excerpt.
+The ordinary checks need no download of the specification.
+
+## What becomes a definition
+
+Keep the specification reader outside Heather and give proof authors
+ordinary Heather definitions with stable names. The HTML, grammar
+extraction and spelling of local variables can change between editions.
+Functions like `Operand::coalesce` give clients a place to state the law
+once. Generating source also makes an edition change visible in a diff.
+The cost is a translation to audit. An importer can read the wrong rule
+and produce a perfectly well-typed definition.
+
+| Selected rules | Heather interface |
+|---|---|
+| `Number::equal`, `Number::sameValue`, `Number::sameValueZero`, `BigInt::equal` | Comparisons on the numeric payloads |
+| `SameType`, `SameValueNonNumber`, `SameValue`, `SameValueZero`, `IsStrictlyEqual` | Comparisons on all eight language types, with proof arguments for the restricted operation |
+| `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
+| Evaluation of `void`, `!`, `===`, `!==`, `&&`, `\|\|`, `??`, `?:` and `,` | An action on an arbitrary state type `S` |
+
+The importer selects a leaf clause by its ID and checks the heading.
+Value parameters are bound by position. A change to a type or the
+number of arguments stops the import. Several rules are called
+*Evaluation*. Within such a clause the
+key includes the whole grammar production, so reordering alternatives
+leaves names and corrections intact. The two occurrences of
+`AssignmentExpression` in a conditional have distinct positions. The
+equality clause also contains `==` and `!=`. Those siblings are listed as
+excluded. There is no definition for either. Loose equality can run user
+code during coercion.
+
+[The reader](../../scripts/ecma-import/source.py) turns numbered lines
+into steps with nested branches. [The translator](../../scripts/ecma-import/translate.py)
+recognizes a small set of tests, calls and recurring control flows. It
+checks variable scope and distinguishes Booleans, values and references
+or values. For Evaluation, [the intermediate form](../../scripts/ecma-import/read_rules.py)
+records each binding, return and branch with its step number. It
+distinguishes pure computations, evaluation of a particular operand
+and reading a particular reference. This gives us two ways to use the
+same steps, one for running an operator and one for reasoning about
+rewrites. Unknown selected steps, unrecognized signatures, missing
+productions and unhandled effects stop generation. This is a deliberately
+small reader for the pinned ecmarkup conventions.
+
+For example, the [coalescing rule](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L20652-L20660)
+evaluates the left expression, reads its value, and returns it if it is
+neither `undefined` nor `null`. Only the other path evaluates the right.
+The [generated file](../../examples/javascript/algorithms.hthr) contains
+
+```heather
+fn Operand::coalesce<S>(left, right: Operand<S>) → Eval<S, Value> {
+    let l_ref <- left;
+    let l_val <- l_ref.get_value();
+    if ! (l_val == Undefined || l_val == Null) {
+        Eval::pure(l_val)
+    } else {
+        let r_ref <- right;
+        r_ref.get_value()
+    }
+}
+```
+
+The specification's `?` propagates an abrupt completion. Heather's `<-`
+uses [`Eval::bind`](../../examples/javascript/evaluation.hthr), which
+threads the state and stops on a throw, retaining the state reached so
+far. A tail call can return its action directly. `Perform ? GetValue`
+still runs the read even when its value is discarded.
+
+An `Assert` has a different role. `SameValueNonNumber` requires two
+non-numbers and asserts that their types agree. Its Heather signature
+requires evidence of all three facts. The three callers share a dispatch
+that tests `SameType`, handles the Number case and supplies the proofs.
+The mixed Number branches close by contradiction. A test deliberately
+makes a Number match an Object. Heather then rejects the purported
+contradiction.
+
+## What we write by hand
+
+[Values](../../examples/javascript/values.hthr) provide the meaning of
+the specification's primitive nouns and its identity test.
+
+- `JSNumber` uses [`Float(binary64())`](../../lib/std/float/float.hthr)
+  with one NaN, two infinities and distinct signed zeros. BigInts use `ℤ`.
+  The spec's “is” compares identities. JavaScript `===` has its own rule.
+- A string is a list of 16-bit code units of length below 2⁵³. A lone
+  surrogate is valid. Heather's [`Char`](../../lib/std/text/char.hthr)
+  excludes surrogates. No Unicode normalization takes place.
+- Object and Symbol identities are separate tags carrying natural numbers.
+  An identity says nothing about allocation, properties or a symbol's
+  description. `Standard` declines the optional web rule. `Web(has_slot)`
+  says which object identities have the `[[IsHTMLDDA]]` slot. A marked
+  object is falsy and still distinct from `null` and `undefined`. The
+  predicate stays fixed during a run.
+
+[Evaluation](../../examples/javascript/evaluation.hthr) gives an operand
+two observable phases. Evaluation can return a direct value or a reference.
+A direct read is pure. A reference carries the action of reading it. Either
+phase can throw. Runs are deterministic for a fixed input and initial
+state. A state can include a supply of inputs as well as an event log.
+This models what these nine operators can observe through
+`GetValue`. It leaves the concrete Reference Record, environment lookup,
+private fields and property access to a future refinement. `Object.is` here
+is the result of the specified built-in, independent of any lookup or
+replacement of the global property.
+
+## A simplifier that returns its proof
+
+Each Evaluation production contributes a constructor to `JSExpr<A>`,
+an arm of `JSExpr::operand` and an equation such as
+`JSExpr::strict_eq_operand`. Subtrees produce suspended actions. Building
+the tree does not run a getter. `Input(key)` looks up an action using the
+function supplied by the caller. `Literal(v)` denotes a value already
+available, even when there is no JavaScript literal spelling for it.
+
+[`fold_root`](../../examples/javascript/simplify.hthr) simplifies the
+outermost operator. A known left value can select the result of `&&`,
+`||` or `??`. A known condition selects an arm. `!(a === b)` becomes
+`a !== b`. In other cases the expression stays as it is. Its return type
+`ValueRewrite(e, host)` ties the result to the original expression and
+the chosen host. Here is a [client](../../examples/javascript/examples.hthr)
+in the `Probe` namespace.
+
+```heather
+fn expr → JSExpr<ℕ> { LogicalAnd(Literal(Boolean(true)), Input(1)) }
+
+theorem simplified: expr.fold_root(Standard).result = Input(1) { Refl() }
+
+theorem read_unchanged(input: ℕ → Operand<Trace>, s: Trace):
+    expr.eval(Standard, input).run(s) = input(1).read().run(s)
+{
+    expr.fold_root(Standard).sound(Trace, input, s)
+}
+```
+
+**Why does the theorem say `eval`?** It includes the final read.
+Consider `true && obj.p`. The operator reads the property and returns
+the resulting value. After simplification, `obj.p` alone can produce a
+reference. `Probe::raw_traces` shows the difference before a surrounding
+read. In a callee position that distinction could even change `this`.
+Applying a rewrite in such a context would require a stronger contract.
+
+**Can we rewrite inside a larger expression?** All nine operators use
+each operand they inspect through an evaluation followed by a read.
+The [proof for contexts](../../examples/javascript/contexts.hthr)
+uses a small tree called `ReadRule<A>`. A node can read an operand,
+continue with the resulting value, branch on a Boolean or return a
+value. For example, the following tree expresses `left ?? right`.
+
+```heather
+Take(left, λ v => Branch(! v.nullish(), Yield(v), Read(right)))
+```
+
+`ReadRule::congr` proves by induction that if corresponding operands
+agree after being read from every starting state, the two runs of this
+tree agree. The proof follows the continuation at the state left by the
+read. A throw ends the run on both sides. Each operator has to agree
+with the interpretation of its tree for both the original and the
+replacement inputs. Heather checks that agreement by reduction.
+
+The importer derives [the traversal](../../examples/javascript/traversal.hthr)
+from the same steps as the operator. It looks for a `? Evaluation`
+immediately followed by `? GetValue` of **that** result. The pair becomes
+`Read` for a tail call and `Take` for a read followed by more work.
+`Perform` ignores the result and still runs the read. The generated
+`ReadPair::coalesce` theorem applies the general proof to the tree
+above. `ValueRewrite::coalesce` lifts it to expressions. For a new
+production within this fragment these proofs come with the operator.
+
+Two mistakes illustrate what each check buys us. A reference to the
+previous operand can be in scope and have the right type. Reading it
+again in place of the latest reference fails the pairing check.
+Swapping the two arms in the proof tree for `?:` passes the shape check.
+Heather rejects that proof because the direct definition chooses the
+other operand.
+
+`JSExpr::everywhere` applies any local rewrite with a `ValueRewrite`
+proof, visiting the children first. `JSExpr::simplify` uses `fold_root`
+as that local rule. `Probe::nested_result` checks the resulting **syntax**
+and `Probe::nested_law` proves equal **behaviour** for all inputs and
+states. Here the conditional disappears, which exposes the comparison to
+the outer negation after the `&&` disappears.
+
+```js
+!(true && (a === (null ? b : c)))  // simplifies to a !== c
+```
+
+The argument would break down for an operator that writes through a
+reference. Keeping the read-only operators explicit makes adding such
+a constructor an obligation to revisit the traversal.
+
+## Proving a law once
+
+The [operator proofs](../../examples/javascript/operators.hthr) compare
+`run(s)` on both sides. That compares the result **and** the final state,
+pointwise. A state can include an event log, so changing the order of
+observable reads can invalidate a law.
+
+- `ShortCircuit::step` describes all three operators by the decision to keep
+  the left value. `assoc` then proves that a chain of the same operator can
+  be regrouped. `same_rights` gives the general criterion behind the
+  `||` and `??` rewrite.
+- `Host::truth_table` classifies every value by tag. `double_not` reads
+  once. `same_arms` shows why `c ? e : e` can become `(c, e)`. Dropping
+  `c` altogether can lose an exception. `discard_comma` and `not_strict_eq`
+  account for `void` and `!(x === y)`.
+- [`Value::object_is_iff`](../../examples/javascript/equality.hthr)
+  turns `Object.is(x, y)` into Heather equality, suitable for rewriting.
+  `strict_self` identifies NaN as the sole failure of `x === x` for a
+  fixed value. `strict_keys` connects `===` with `SameValueZero`. The two
+  tests differ precisely when both arguments are NaN.
+  `keys_iff` turns `SameValueZero` into equality after key
+  normalization. `strict_iff` gives the same criterion for `===` with one
+  more premise, that the left value is not NaN. `canonical_idempotent`
+  shows a second pass has no effect.
+
+### When does `x !== x` detect NaN?
+
+The specification reads the operands from left to right and then passes
+their values to `IsStrictlyEqual` in **reverse** order. The importer keeps
+both orders. `strict_symm` and `strict_trans` follow from `strict_iff`.
+Using symmetry, `Operand::strict_eq_of_reads` gives the answer in the
+order familiar to callers, while threading the state through both reads.
+
+`Operand::nan_test` proves that `x !== x` detects NaN if both reads
+succeed with the same value. The state may change each time. To see why
+that premise matters, consider
+
+```js
+let flag = false;
+const obj = { get x() { flag = !flag; return !flag; } };
+obj.x !== obj.x  // true, from false !== true
+```
+
+The [toggling getter](../../examples/javascript/examples.hthr) returns
+the old flag and flips it. `Probe::toggle_twice` proves the comparison
+is true and the final state equals the starting state for **either**
+initial flag.
+
+These laws apply after the corresponding productions have been chosen.
+An unrestricted textual substitution also has to preserve parsing, early
+errors and context. For example, mixing `??` with `&&` or `||` can require
+parentheses.
+
+## Correcting a rule without forking the model
+
+Keep the upstream text intact. If a translation is wrong, fix the
+translation rule and test every use of it. If the specification permits a
+host choice, expose the choice to clients. For an actual error in a
+particular edition, keep a regression theorem and a small, reviewed edit
+in `CORRECTIONS`. The release used here has **no local corrections**.
+
+[The regression test](../../scripts/ecma-import/test.py) exercises the
+whole process on a synthetic error. It changes `null` to `+0` in step 3
+of `??`. The new program and its generated traversal still check together.
+The independent proof that zero suppresses a throwing right operand
+fails. A `Correction` names the clause, the
+production and one exact before-and-after step. The test puts `null`
+back and checks the same proof, unchanged.
+
+The importer matches each edit against the original steps, including
+indentation. It requires a reason, rejects stale, ambiguous or conflicting
+edits, and parses the replacement with the ordinary reader. Generated
+comments record the reason. In particular the test correction fails on
+the actual edition. Use `--show` to see the original and changed steps
+with the reason. For a real change, cite the erratum or upstream issue
+in the reason. Drop the edit when upgrading to a fixed revision and keep
+the theorem.
+
+### Reviewing another edition
+
+To test a candidate before changing the pin, run
+
+```sh
+scripts/ecma-import/review.py /path/to/candidate/spec.html --diff
+```
+
+The [review tool](../../scripts/ecma-import/review.py) shows changes in
+the selected clauses, including notes and the two excluded productions.
+It leaves the release files untouched. It writes each candidate body
+under a fresh name in `target/ecma/review.hthr` and asks Heather to prove
+agreement with the release. Calls refer to the same released operations
+on each side. Each translated operation has its own comparison.
+Usually the two functions are equal by reduction. A failed proof is a
+prompt to investigate. Equivalent algorithms can use different control
+flow.
+
+This caught two kinds of change in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
+Six of 18 selected clauses changed. Several variables were renamed,
+including the parameter of `ToBoolean`. `SameValueNonNumber` split its
+Boolean test into two cases. The reader verifies that exactly the two
+equal pairs return true before translating this table to Boolean equality.
+All 21 candidate functions agreed. Changing `null` to `+0` in the test
+above instead breaks the agreement proof for `??`.
+
+Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
+changed seven clauses. Two changes deserve particular care.
+
+- `ToBoolean` refers to a replacement in Annex B. The review tool checks
+  that the insertion point and the replacement refer to one another
+  and that the host condition applies. It translates the linked step
+  under the web guard. Omitting the annex is an error.
+- `??` tests for a nullish value and puts the right operand in the first
+  branch. The 2026 rule tests for a non-nullish value and returns the
+  left value first. The comparison proves equal runs for arbitrary
+  operands and initial states. It splits on the left read and then on
+  whether the value is nullish. Both Rust kernels and the checker
+  in Lean accepted all 21 comparisons.
+
+The result compares **translations**. It cannot validate the translator
+or detect a change to the meaning of a term defined elsewhere in the
+standard. The review still needs a reader.
+
+To extend the selection or update the edition, work in this order.
+
+1. Review the upstream diff, including surrounding prose, grammar and
+   normative options. For a new edition update the commit, full-file hash
+   and notices. Add the exact operation header to `HEADERS` or the complete
+   production list for a clause to `PRODUCTIONS`.
+2. Check the called operations. Add each needed representation, translation
+   rule and proof obligation or leave the caller out. The current reader
+   has no general dependency resolver. An unfamiliar line in a selected
+   body is an error, even if an earlier line appears to make it unreachable.
+3. Run `scripts/ecma-import/translate.py --source target/ecma262.html --write`.
+   Review the excerpt, algorithms and traversal, then record
+   `sha256sum examples/javascript/spec.html`
+   in `SNAPSHOT_SHA256`. For a translator-only change use `--write` without
+   `--source`. Keep proofs in separate files.
+4. Rerun the checks above. Add a client law and an example that would
+   distinguish a plausible misreading. Reversing two effectful reads is a
+   better test of sequencing than evaluating two constants.
+
+## How far can the automation go?
+
+The full-file inventory counts 2,218 `emu-alg` blocks after omitting
+blocks marked `example`, and 14,170 numbered lines. The selection covers
+21 blocks and 105 lines. Block, line, production and operation counts
+differ. A single line can contain an entire conditional return. These
+counts describe the input syntax and say nothing about conformance.
+
+| Leading word after a step annotation | Selected | Full file | What still needs work |
+|---|---:|---:|---|
+| Let | 27 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 46 | 2,935 | A condition language, branch joins and refinements |
+| Return | 28 | 2,599 | Completion Records, including empty values |
+| Set | 0 | 947 | Distinguish local updates, Reference Record edits and heap writes |
+| Perform | 2 | 822 | Operations that can call back into user code |
+| Assert | 1 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Else | 0 | 533 | The review reader handles two terminal branches. Joining scopes after them is still open. |
+| For and Repeat | 0 | 390 | Invariants, measures and possible divergence |
+
+**How much can an existing specification parser do?**
+[TC39's workflow for this edition](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/.github/workflows/esmeta-installer/action.yml)
+pins [ESMeta 0.7.3](https://github.com/es-meta/esmeta/tree/9066adf1edefd5d7e8dbc6eaa878242bb591cc2b).
+On the same source its extractor reported 2,510 complete algorithms out of
+2,909, and 22,075 complete steps out of 22,845. It expands syntax-directed
+rules and counts internal steps. Those totals use different units from the
+source inventory.
+
+The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
+exact source body for each of our 21 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+walks the JSON expressions and conditions directly, retaining the two
+signs of zero even though Python compares them equal. All twelve signatures
+and step trees match the ecmarkup reader, down to branch structure,
+argument order and line numbers. The two readers share a Heather code
+generator. This checks the parsing of those rules, leaving their
+translation into Heather for separate review.
+
+Three `YetStep` nodes needed manual interpretation. They cover the optional
+web condition in `ToBoolean` and the String and Boolean predicates in
+`SameValueNonNumber`. A pretty-printer can reproduce text that the parser
+didn't understand. The structured reader accepts only the exact reviewed
+sentences in their own operations and reports which interpretations it
+used. It still walks the parsed block under the web condition.
+
+For all nine Evaluation rules there is also an independent way to
+derive the read trees.
+[The structured reader](../../scripts/ecma-import/structured.py) walks
+ESMeta's JSON nodes directly. It looks up each numbered alternative
+in the grammar from the same extraction and checks its terminals and
+nonterminals against the ecmarkup production. This comparison omits the
+grammar parameters. The reader combines `Evaluation` and `GetValue`
+only when they occur in sequence, both have `?` and the latter reads
+the reference just bound. It takes the branch tests, calls and operand
+positions from the tree. The original source lines identify which rule
+to compare. They do not supply this second translation's control flow.
+
+The comparison writes `target/ecma/esmeta.hthr` and checks nine theorems.
+Each says that interpreting the corresponding `ReadRule` yields the same
+action as the direct translation, for arbitrary operands. All nine check.
+As a deliberate error, swapping just the two `AssignmentExpression`
+ordinals in a copy of ESMeta's conditional tree made the `?:` agreement
+proof fail. The original source text was unchanged.
+The paths share the selected productions, operation names and definitions
+of primitive values and effects. They could still share a mistake. A real
+local correction to an Evaluation step could also make these comparisons
+fail. Keep the upstream interpretation available for that review.
+
+To repeat the comparison, build that revision of ESMeta with `sbt assembly`,
+set `ESMETA_HOME` to its checkout, and check out the pinned ECMA-262
+release in `$ESMETA_HOME/ecma262`. After building Heather, run
+
+```sh
+"$ESMETA_HOME/bin/esmeta" extract -extract:log
+scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLooselyEqual --plan GetValue
+```
+
+### Finding missing operations
+
+The [call audit](../../scripts/ecma-import/dependencies.py) found 52 call
+sites in the selected trees. Of those, 18 call modeled value algorithms.
+It checks the names, argument counts and completion markers. The other
+34 form 17 pairs of `? Evaluation` and `? GetValue`. Each pair reads a
+caller-supplied operand. An unknown dependency fails the audit.
+
+Use `--plan NAME` for an abstract operation or numeric method. It follows
+named calls, stops at operations we have already modeled and visits
+recursive callers once. It reports unparsed text, syntax-directed calls,
+method calls and `!` assertions at the operation that uses them.
+
+| Starting point | Names reached, including the starting point | Some work outside this count |
+|---|---:|---|
+| `IsLooselyEqual` | 16 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `GetValue` | 20 | Resolve the two method calls in this body. Handle references to private fields and the conversion to a property key. |
+
+For example, `IsLooselyEqual` reuses `SameType` and `IsStrictlyEqual`, so
+they do not contribute to the 16. It calls itself with converted arguments.
+One path reaches `ToPrimitive`, then `GetMethod`, then `GetV` and finally
+an internal method on an object. The plan stops at that dynamic call.
+An operation can also use an implicit construct or contain opaque prose.
+Treat these counts as a way to explore the work, never a claim of closure.
+
+### Testing observations against an engine
+
+For an independent behavioural check, run
+`node scripts/ecma-import/compare.mjs` after building Heather. The
+[driver](../../scripts/ecma-import/compare.mjs) turns real Node results
+into 2,432 closed equations over 32 values. It uses `===`, `Object.is`,
+`Array.prototype.includes` and keys observed in `Set`. For each operator
+it runs the generated tree interpreter against calls and getter reads
+with a throw at each possible site in turn. Node exercises the standard
+host. The web case has a separate Heather proof.
+
+The [observation proofs](../../examples/javascript/observations.hthr)
+avoid expanding a large number one successor at a time. They establish
+the bounds for a power of two and its next representable neighbour
+symbolically. For two different strings a bit of a code unit can witness
+the difference. For a successful `===` or `!==` the driver reuses the
+proof of the comparison on the corresponding values. An incorrect
+witness still has to prove the equation with the engine's result.
+
+To add value comparisons from [Test262 at `3bdf15a`](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/is),
+use a checkout at that revision.
+
+```sh
+node scripts/ecma-import/compare.mjs --test262 /path/to/test262
+```
+
+The [adapter](../../scripts/ecma-import/test262.mjs) checks the hashes of
+the harness and 17 `Object.is` test files together before running them.
+Node runs the harness and prepares the two arguments for each assertion.
+Heather checks the result against the expected Boolean. The 86 assertions
+in each of strict and non-strict mode add 172 equations, for 2,604 in
+total. The four files about `length`, `name`, property attributes and
+construction are outside this model. These checks sample engine behaviour.
+They leave the JavaScript source to Node and the translation itself subject
+to review.
+
+The optional tools keep their generated theorems in `target/ecma`. To
+inspect or replay a comparison, use the same commands as for the model.
+For example, after the Node run
+
+```sh
+target/release/heather check --root examples/javascript target/ecma/node.hthr --wire-out target/ecma/node.k1
+target/release/heather replay target/ecma/node.k1
+```
+
+Use `esmeta.hthr` or `review.hthr` for the other comparisons. The latter
+records the hash of its input. Each run replaces the output of that tool.
+
+## Features to build, in dependency order
+
+**1. A checked path from step to definition.** Use ESMeta's structured
+[algorithm output](https://github.com/es-meta/esmeta/blob/9066adf1edefd5d7e8dbc6eaa878242bb591cc2b/src/main/scala/esmeta/phase/Extract.scala)
+to replace the remaining recognition of text inside tests and calls.
+Keep the clause, production, step path and source span on every node.
+Extend the name and arity checks to argument types and dynamic dispatch.
+Distinguish pure results from completions and attach a proof obligation
+to every `!` assertion of normal completion. Require an interpretation
+for each unknown node. Accept the new path when it reproduces the
+existing proofs and still rejects the mutations. Keep this intermediate
+language separate from JavaScript syntax.
+
+Extend the generated one-step lemmas beyond expression evaluation.
+Generalize the `ReadRule` experiment to give each new kind of step an
+interpreter in Heather and require each emitted function to agree with it.
+That narrows the translation question to the mapping from prose to steps.
+[JSCert and JSRef](https://github.com/jscert/jscert/blob/891828c11308350836cdb8e832e4d00ed3019d9c/coq/JsCorrectness.v)
+are a useful precedent for relating an interpreter to rules.
+
+**2. Real references, then logical assignment.** Start with a store of
+ordinary data properties keyed by identity and property key. Give a
+Reference Record a base, name, receiver and strictness. Prove the
+read-only projection agrees with `Operand::read`. Expand to environment
+bindings, descriptors, accessors, prototypes and exceptional reads and
+writes. Keep the reference when evaluating `base().p ??= rhs()`. Prove
+one evaluation of `base`, one getter, and a setter only when the read
+succeeds with a nullish value and the right side succeeds. Include the
+named-evaluation path for anonymous functions before accepting the
+whole production. A throwing setter must preserve earlier effects.
+
+**3. Calls, iteration and control flow.** Add execution contexts, lexical
+environments and fresh identities. Model normal, throw, return, break and
+continue with their targets. Distinguish an empty completion from a value
+of `undefined`. Test a `finally` that replaces a pending return. Use
+structural recursion or a measure for total algorithms. For recursion
+through user code, compare a small-step relation with Heather's
+[interaction trees](../../lib/std/codata/itree/core.hthr). Exhausting fuel
+must leave the outcome undecided. Prove that a completed run persists at
+larger bounds.
+
+**4. Coercion, numerics and text.** Model `ToPrimitive` with observable
+method order before loose equality. Exercise a throwing conversion and a
+Number/BigInt comparison beyond 2⁵³. Relate rounded arithmetic and decimal
+conversion to the library's binary64 semantics. Prove code-unit and
+code-point operations separately, including unpaired surrogates.
+
+**5. Programs and conformance.** Connect a source parser to the tree
+generated from grammar productions. Check grammar parameters,
+lookahead, automatic semicolon insertion and early errors. Start by
+distinguishing `a ?? b || c` from `(a ?? b) || c`. Run selected [Test262](https://github.com/tc39/test262)
+cases with their harness, strictness, feature metadata and expected error
+phase. Report unsupported cases separately. Expand to realms, jobs,
+promises, host hooks and shared-memory agents only with a stated model of
+observable events and permitted scheduling choices.
+
+### What this asks of Heather
+
+No kernel change was needed. Three concrete costs showed up.
+
+- [Deriving equality for proof-carrying records](../../issues/generated-equality-with-a-proof-field.md)
+  would simplify binary64 identity. `Finite` carries a proof of canonical
+  representation and `Float` takes a format value. For now, `JSNumber`
+  projects to ordinary fields and proves injectivity for `DecEq::along`.
+- [Rewriting a nested call](../../issues/rw-misses-a-nested-call-in-a-projection.md)
+  can require the proof author to repeat the entire operand. In
+  `double_not` the rule `Host::not_step` matches once we supply its
+  arguments explicitly. Inferring them would make proofs less sensitive
+  to the shape of the generated code.
+- A single `by ground` proof expanding a chain of effectful calls checked
+  with the fast kernel and exhausted the reference kernel's default
+  reduction budget. `Operand::bind_read` and `Operand::both_step` isolate
+  the sequencing facts. Both kernels replay the resulting proofs at their
+  defaults. Reuse those equations before generating larger proofs, and
+  measure both checkers as the selection grows.

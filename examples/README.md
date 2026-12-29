@@ -21,6 +21,16 @@ target/release/heather check examples/first-steps/sums.hthr
 | [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
+[`javascript`](javascript) translates a selection of ECMA-262 into Heather.
+[The examples](javascript/examples.hthr) show why replacing `x || y` with
+`x ?? y` can suppress a throwing getter. Check them with
+`target/release/heather check examples/javascript/examples.hthr`.
+Run `scripts/ecma-import/translate.py --show '??'` to see the source
+steps and their translation.
+[The design](../docs/library/javascript-design.md) walks through the
+importer, the generated interpreter and a [simplifier](javascript/simplify.hthr)
+that returns a proof with each rewrite.
+
 [`world`](world) has programs that read files, print and ask, each with the theorem that
 its user would want. They use [`std::world`](../lib/std/world), which is explained in
 [the outside world](../docs/language/outside-world-design.md).
