@@ -36,6 +36,15 @@ def expression(node):
     if kind == "StringLiteral":
         require(data["form"] == {"SyntaxLiteral": {}} and data["s"].isascii(), "unexpected string literal")
         return '*"' + data["s"] + '"*'
+    if kind == "NumberLiteral" and type(data["double"]) is float and data["double"] == 1.0:
+        return "*1*<sub>𝔽</sub>"
+    if kind == "NonterminalLiteral":
+        require(data["ordinal"] is None and data["flags"] == [] and data["hasArticle"] is False,
+                "expected a grammar goal")
+        return f"|{data['name']}|"
+    if kind == "ConversionExpression" and data["op"] == {"ToBigInt": {}}:
+        require(data["form"] == {"SyntaxLiteral": {}}, "expected an integer conversion")
+        return "ℤ(" + expression(data["expr"]) + ")"
     if kind == "DecimalMathValueLiteral":
         require(type(data["n"]) is int, "expected an integer literal")
         return str(data["n"])
@@ -97,7 +106,11 @@ def condition(node):
         right, = data["right"]
         return expression(left) + verb + expression(right)
     if kind == "TypeCheckCondition":
+        if len(data["ty"]) == 2:
+            return expression(data["expr"]) + verb + "either " + " or ".join(data["ty"])
         ty, = data["ty"]
+        if ty == "a List of Errors":
+            ty = "a List of errors"
         if ty == "a Symbol or a String":
             ty = "a property key"
         if ty == "an Ordinary Object":

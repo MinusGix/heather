@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The experiment takes 93 algorithms from the
+The experiment takes 96 algorithms from the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
 The importer also generates a tree of expressions, an interpreter and
 a proof that we can rewrite inside each of these operators. A small
@@ -113,7 +113,7 @@ and a Private Name, but `[[Get]]` requires a property key.
 | 3.4 | Both paths now supply a key. The receiver comes from the separate, nested call to `GetThisValue`. |
 
 The [interface reader](../../scripts/ecma-import/contracts.py) uses the
-selected headers and 30 additional declarations extracted from the same
+selected headers and 33 additional declarations extracted from the same
 revision. These include the tables of internal methods and abstract
 Environment Record methods. An interface says what callers can rely on.
 It does **not** count as a translated body. Use `--source` with the
@@ -130,9 +130,9 @@ which definition implements a method. Each implementation's parameters
 and result must match the common table signature.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 550 numbered steps and indexes 181 conditions and 29 assertions.
+the 568 numbered steps and indexes 189 conditions and 32 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 262 sites. Of these calls 167
+input types and completion markers at 269 sites. Of these calls 169
 propagate an abrupt completion with `?`. The two `!` sites require an
 individual explanation of normal completion.
 
@@ -144,7 +144,7 @@ individual explanation of normal completion.
   its prototype query as a pure function. `MethodScope::base_cases`
   covers the possible results when a method binds `super`.
 
-At 77 arguments or receivers, the declared input is too broad. The
+At 80 arguments or receivers, the declared input is too broad. The
 checker follows the true and false edges of type tests, discards paths
 that returned or threw, and keeps names bound on every path that reaches
 a join. For every narrowing, the index gives the required type and the
@@ -196,6 +196,7 @@ and produce a perfectly well-typed definition.
 | `ToBoolean`, `CanonicalizeKeyedCollectionKey`, `Object.is` | Truthiness for a given host, key normalization and the result of the built-in on two values |
 | `ToObject`, `GetV`, `GetMethod` and `Call` | Select a wrapper, preserve the original receiver, retrieve a method and call it with evidence of callability |
 | `OrdinaryToPrimitive`, `ToPrimitive`, `ToString`, `ToPropertyKey` | Convert through user-defined methods and specialize formatting to the non-Symbol primitive cases |
+| `StringToNumber`, `StringToBigInt` and `ToNumber` | Check [the numeric string grammars](javascript-numbers.md), preserve signed zero and use the Number hint for objects |
 | `Date.prototype[Symbol.toPrimitive]` | Check the receiver and hint before selecting the ordinary method order |
 | `OrdinaryDelete` and Evaluation of `delete` | Check configurability, remove one own property and turn a strict refusal into a throw |
 | `IsCallable` and Evaluation of `typeof` | Test for a `[[Call]]` internal method, distinguish an unresolvable reference and apply the optional web rule |
@@ -995,7 +996,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-93-rule count covers the released algorithms only.
+96-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1016,13 +1017,13 @@ prompt to investigate. Equivalent algorithms can use different control
 flow.
 
 This caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 82 selected clauses, 64 changed. Several variables were renamed,
+Of 85 selected clauses, 67 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. `SameValueNonNumber` split its
 Boolean test into two cases. The reader verifies that exactly the two
 equal pairs return true before translating this table to Boolean equality.
 The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
-the field table of that edition. All 93 rules agreed, including the additional
+the field table of that edition. All 96 rules agreed, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1054,7 +1055,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 42 clauses. Nine changes deserve particular care.
+changed 43 clauses. Nine changes deserve particular care.
 
 - `ToBoolean` and `typeof` refer to replacements in Annex B. The review tool checks
   that the insertion point and the replacement refer to one another
@@ -1099,7 +1100,7 @@ changed 42 clauses. Nine changes deserve particular care.
   have target type `~web-compat~` and fail at runtime. The review tool
   checks the older classification and early-error rule before accepting
   the older body. It generates separate proofs for simple targets and
-  patterns. The 91 other comparisons have no such restriction.
+  patterns. The 94 other comparisons have no such restriction.
 
 The result compares **translations**. It cannot validate the translator
 or detect a change to the meaning of a term defined elsewhere in the
@@ -1128,20 +1129,20 @@ To extend the selection or update the edition, work in this order.
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-93 blocks and 550 lines. Block, line, production and operation counts
+96 blocks and 568 lines. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 171 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 179 | 2,935 | Generalize the refinements and branch joins |
-| Return | 119 | 2,599 | Completion Records, including empty values |
+| Let | 175 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 187 | 2,935 | Generalize the refinements and branch joins |
+| Return | 122 | 2,599 | Completion Records, including empty values |
 | Set | 7 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 2 | 146 | Model list identity across aliased references |
 | Remove | 1 | 32 | Extend own-property removal to list and record operations |
 | Perform | 18 | 822 | Operations that can call back into user code |
-| Assert | 29 | 595 | Derive preconditions and show the undischarged ones at their call sites |
+| Assert | 32 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 12 | 533 | Generalize the branch join from named evaluation |
 | For and Repeat | 5 | 390 | Invariants, measures and possible divergence |
 
@@ -1154,7 +1155,7 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) found one
-exact source body for each of our 93 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
+exact source body for each of our 96 rules. The [value reader](../../scripts/ecma-import/value_steps.py)
 walks the JSON expressions and conditions directly, retaining the two
 signs of zero even though Python compares them equal. All thirteen signatures
 and step trees match the ecmarkup reader, down to branch structure,
@@ -1250,7 +1251,7 @@ scripts/ecma-import/compare-esmeta.py "$ESMETA_HOME/logs/extract" --plan IsLoose
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 262 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 269 call
 sites in the selected trees. Of those, 21 call modeled value algorithms.
 The read-only and logical rules contain 23 pairs of `? Evaluation` and
 `? GetValue`, three writes and four syntax and name operations per
@@ -1270,6 +1271,8 @@ add two calls. The property access productions add 24, and the two kinds
 of membership add eleven. Instance initialization and its helpers add six.
 The extensibility rules add ten, including the two dispatches to the
 internal method and the trap call inside a conversion to Boolean.
+The two string parsers and `ToNumber` add seven sites, including the two
+`ParseText` goals, each followed by its own syntax-directed operation.
 The readers check argument counts and completion markers.
 An unknown dependency fails the audit.
 
@@ -1282,12 +1285,12 @@ method calls and `!` assertions at the operation that uses them.
 
 | Starting point | Names reached, including the starting point | Some work outside this count |
 |---|---:|---|
-| `IsLooselyEqual` | 8 | Prove the 12 assertions of normal completion in this body. Model calls into user code and the grammar used to convert strings. |
+| `IsLooselyEqual` | 1 | Account for the 12 assertions of normal completion, including the two corrected by [TC39](https://github.com/tc39/ecma262/pull/4067). |
 | `GetValue` | 1 | Supply a concrete environment or the visible private scopes. Instantiate numeric formatting. |
 | `PutValue` | 2 | Connect `GetGlobalObject` to the current realm. |
 
 For example, `IsLooselyEqual` reuses `SameType`, `IsStrictlyEqual` and
-`ToPrimitive`, so they do not contribute to the eight. It calls itself
+`ToPrimitive` along with both numeric conversions. These do not add to the count. It calls itself
 with converted arguments. Following `ToString` as the root exposes
 the two numeric formatting operations. A plan starting at `GetValue`
 stops at `ToPropertyKey` before reaching them.

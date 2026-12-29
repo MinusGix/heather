@@ -436,6 +436,224 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-tonumber" oldids="table-tonumber-conversions" type="abstract operation">
+      <h1>
+        ToNumber (
+          _argument_: an ECMAScript language value,
+        ): either a normal completion containing a Number or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It converts _argument_ to a value of type Number.</dd>
+      </dl>
+      <emu-alg>
+        1. If _argument_ is a Number, return _argument_.
+        1. If _argument_ is either a Symbol or a BigInt, throw a *TypeError* exception.
+        1. If _argument_ is *undefined*, return *NaN*.
+        1. If _argument_ is either *null* or *false*, return *+0*<sub>𝔽</sub>.
+        1. If _argument_ is *true*, return *1*<sub>𝔽</sub>.
+        1. If _argument_ is a String, return StringToNumber(_argument_).
+        1. Assert: _argument_ is an Object.
+        1. Let _primValue_ be ? ToPrimitive(_argument_, ~number~).
+        1. Assert: _primValue_ is not an Object.
+        1. Return ? ToNumber(_primValue_).
+      </emu-alg>
+
+      <emu-clause id="sec-tonumber-applied-to-the-string-type">
+        <h1>ToNumber Applied to the String Type</h1>
+        <p>The abstract operation StringToNumber specifies how to convert a String value to a Number value, using the following grammar.</p>
+        <h2>Syntax</h2>
+        <emu-grammar type="definition">
+          StringNumericLiteral :::
+            StrWhiteSpace?
+            StrWhiteSpace? StrNumericLiteral StrWhiteSpace?
+
+          StrWhiteSpace :::
+            StrWhiteSpaceChar StrWhiteSpace?
+
+          StrWhiteSpaceChar :::
+            WhiteSpace
+            LineTerminator
+
+          StrNumericLiteral :::
+            StrDecimalLiteral
+            NonDecimalIntegerLiteral[~Sep]
+
+          StrDecimalLiteral :::
+            StrUnsignedDecimalLiteral
+            `+` StrUnsignedDecimalLiteral
+            `-` StrUnsignedDecimalLiteral
+
+          StrUnsignedDecimalLiteral :::
+            `Infinity`
+            DecimalDigits[~Sep] `.` DecimalDigits[~Sep]? ExponentPart[~Sep]?
+            `.` DecimalDigits[~Sep] ExponentPart[~Sep]?
+            DecimalDigits[~Sep] ExponentPart[~Sep]?
+        </emu-grammar>
+        <p>All grammar symbols not explicitly defined above have the definitions used in the Lexical Grammar for numeric literals (<emu-xref href="#sec-literals-numeric-literals"></emu-xref>)</p>
+        <emu-note>
+          <p>Some differences should be noted between the syntax of a |StringNumericLiteral| and a |NumericLiteral|:</p>
+          <ul>
+            <li>
+              A |StringNumericLiteral| may include leading and/or trailing white space and/or line terminators.
+            </li>
+            <li>
+              A |StringNumericLiteral| that is decimal may have any number of leading `0` digits.
+            </li>
+            <li>
+              A |StringNumericLiteral| that is decimal may include a `+` or `-` to indicate its sign.
+            </li>
+            <li>
+              A |StringNumericLiteral| that is empty or contains only white space is converted to *+0*<sub>𝔽</sub>.
+            </li>
+            <li>
+              `Infinity` and `-Infinity` are recognized as a |StringNumericLiteral| but not as a |NumericLiteral|.
+            </li>
+            <li>
+              A |StringNumericLiteral| cannot include a |BigIntLiteralSuffix|.
+            </li>
+            <li>
+              A |StringNumericLiteral| cannot include a |NumericLiteralSeparator|.
+            </li>
+          </ul>
+        </emu-note>
+
+        <emu-clause id="sec-stringtonumber" type="abstract operation">
+          <h1>
+            StringToNumber (
+              _str_: a String,
+            ): a Number
+          </h1>
+          <dl class="header">
+          </dl>
+          <emu-alg>
+            1. Let _literal_ be ParseText(_str_, |StringNumericLiteral|).
+            1. If _literal_ is a List of errors, return *NaN*.
+            1. Return the StringNumericValue of _literal_.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-runtime-semantics-stringnumericvalue" type="sdo" oldids="sec-runtime-semantics-mv-s">
+          <h1>Runtime Semantics: StringNumericValue ( ): a Number</h1>
+          <dl class="header">
+          </dl>
+          <emu-note>
+            <p>The conversion of a |StringNumericLiteral| to a Number value is similar overall to the determination of the NumericValue of a |NumericLiteral| (see <emu-xref href="#sec-literals-numeric-literals"></emu-xref>), but some of the details are different.</p>
+          </emu-note>
+          <emu-grammar>StringNumericLiteral ::: StrWhiteSpace?</emu-grammar>
+          <emu-alg>
+            1. Return *+0*<sub>𝔽</sub>.
+          </emu-alg>
+          <emu-grammar>StringNumericLiteral ::: StrWhiteSpace? StrNumericLiteral StrWhiteSpace?</emu-grammar>
+          <emu-alg>
+            1. Return the StringNumericValue of |StrNumericLiteral|.
+          </emu-alg>
+          <emu-grammar>StrNumericLiteral ::: NonDecimalIntegerLiteral</emu-grammar>
+          <emu-alg>
+            1. Return 𝔽(MV of |NonDecimalIntegerLiteral|).
+          </emu-alg>
+          <emu-grammar>StrDecimalLiteral ::: `-` StrUnsignedDecimalLiteral</emu-grammar>
+          <emu-alg>
+            1. Let _a_ be the StringNumericValue of |StrUnsignedDecimalLiteral|.
+            1. If _a_ is *+0*<sub>𝔽</sub>, return *-0*<sub>𝔽</sub>.
+            1. Return -_a_.
+          </emu-alg>
+          <emu-grammar>StrUnsignedDecimalLiteral ::: `Infinity`</emu-grammar>
+          <emu-alg>
+            1. Return *+∞*<sub>𝔽</sub>.
+          </emu-alg>
+          <emu-grammar>StrUnsignedDecimalLiteral ::: DecimalDigits `.` DecimalDigits? ExponentPart?</emu-grammar>
+          <emu-alg>
+            1. Let _a_ be the MV of the first |DecimalDigits|.
+            1. If the second |DecimalDigits| is present, then
+              1. Let _b_ be the MV of the second |DecimalDigits|.
+              1. Let _n_ be the number of code points in the second |DecimalDigits|.
+            1. Else,
+              1. Let _b_ be 0.
+              1. Let _n_ be 0.
+            1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.
+            1. Return RoundMVResult((_a_ + (_b_ × 10<sup>-_n_</sup>)) × 10<sup>_e_</sup>).
+          </emu-alg>
+          <emu-grammar>StrUnsignedDecimalLiteral ::: `.` DecimalDigits ExponentPart?</emu-grammar>
+          <emu-alg>
+            1. Let _b_ be the MV of |DecimalDigits|.
+            1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.
+            1. Let _n_ be the number of code points in |DecimalDigits|.
+            1. Return RoundMVResult(_b_ × 10<sup>_e_ - _n_</sup>).
+          </emu-alg>
+          <emu-grammar>StrUnsignedDecimalLiteral ::: DecimalDigits ExponentPart?</emu-grammar>
+          <emu-alg>
+            1. Let _a_ be the MV of |DecimalDigits|.
+            1. If |ExponentPart| is present, let _e_ be the MV of |ExponentPart|; else let _e_ be 0.
+            1. Return RoundMVResult(_a_ × 10<sup>_e_</sup>).
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-roundmvresult" type="abstract operation">
+          <h1>
+            RoundMVResult (
+              _n_: a mathematical value,
+            ): a Number
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It converts _n_ to a Number in an implementation-defined manner. For the purposes of this abstract operation, a digit is significant if it is not zero or there is a non-zero digit to its left and there is a non-zero digit to its right. For the purposes of this abstract operation, "the mathematical value denoted by" a representation of a mathematical value is the inverse of "the decimal representation of" a mathematical value.</dd>
+          </dl>
+          <emu-alg>
+            1. If the decimal representation of _n_ has 20 or fewer significant digits, return 𝔽(_n_).
+            1. Let _option1_ be the mathematical value denoted by the result of replacing each significant digit in the decimal representation of _n_ after the 20th with a 0 digit.
+            1. Let _option2_ be the mathematical value denoted by the result of replacing each significant digit in the decimal representation of _n_ after the 20th with a 0 digit and then incrementing it at the 20th position (with carrying as necessary).
+            1. Let _chosen_ be an implementation-defined choice of either _option1_ or _option2_.
+            1. Return 𝔽(_chosen_).
+          </emu-alg>
+        </emu-clause>
+      </emu-clause>
+    </emu-clause>
+
+    <emu-clause id="sec-stringtobigint" type="abstract operation">
+      <h1>
+        StringToBigInt (
+          _str_: a String,
+        ): a BigInt or *undefined*
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. Let _literal_ be ParseText(_str_, |StringIntegerLiteral|).
+        1. If _literal_ is a List of errors, return *undefined*.
+        1. Let _mv_ be the MV of _literal_.
+        1. Assert: _mv_ is an integer.
+        1. Return ℤ(_mv_).
+      </emu-alg>
+
+      <emu-clause id="sec-stringintegerliteral-grammar">
+        <h1>StringIntegerLiteral Grammar</h1>
+        <p>StringToBigInt uses the following grammar.</p>
+        <h2>Syntax</h2>
+        <emu-grammar type="definition">
+          StringIntegerLiteral :::
+            StrWhiteSpace?
+            StrWhiteSpace? StrIntegerLiteral StrWhiteSpace?
+
+          StrIntegerLiteral :::
+            SignedInteger[~Sep]
+            NonDecimalIntegerLiteral[~Sep]
+        </emu-grammar>
+      </emu-clause>
+
+      <emu-clause id="sec-runtime-semantics-mv-for-stringintegerliteral">
+        <h1>Runtime Semantics: MV</h1>
+        <ul>
+          <li>
+            The MV of <emu-grammar>StringIntegerLiteral ::: StrWhiteSpace?</emu-grammar> is 0.
+          </li>
+          <li>
+            The MV of <emu-grammar>StringIntegerLiteral ::: StrWhiteSpace? StrIntegerLiteral StrWhiteSpace?</emu-grammar> is the MV of |StrIntegerLiteral|.
+          </li>
+        </ul>
+      </emu-clause>
+    </emu-clause>
+
     <emu-clause id="sec-tostring" oldids="table-tostring-conversions" type="abstract operation">
       <h1>
         ToString (

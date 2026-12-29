@@ -237,6 +237,47 @@ def generate(text):
     return header + emit(minimize(states), white)
 
 
+def compare_candidate(text, *, full=False):
+    """The caller comparisons share the released parser. Require the same
+    grammar and actions, allowing a few presentation changes between editions.
+    Excerpts include only the numeric-string chapters and the two MV rules
+    for StringIntegerLiteral. The CLI also checks the external definitions.
+    """
+    data = json.loads(pinned())
+    origin = data["semantics"]
+    other = numeric_semantics.capture(text)
+    for step in other["StringNumericValue"]:
+        for i, line in enumerate(step["steps"]):
+            if line == numeric_semantics.EXPONENT.replace("; else", ". Otherwise,"):
+                step["steps"][i] = numeric_semantics.EXPONENT
+    rmv = other["RoundMVResult"]
+    rmv["description"] = rmv["description"].replace("“", '"').replace("”", '"')
+    if numeric_semantics.precision(rmv) != numeric_semantics.precision(origin["RoundMVResult"]):
+        raise ValueError("different decimal rounding precision")
+    numeric_semantics.plans({**data, "semantics": other})
+    if full:
+        numeric_semantics.integer_values(other["MV"])
+        rules = reachable(grammar(text))
+        if whitespace(text) != data["whitespace"] or rules.keys() != data["productions"].keys():
+            raise ValueError("different whitespace or numeric grammar dependencies")
+        mv = [line.strip().replace(") + the MV", ") plus the MV") for line in text.splitlines()
+              if re.match(r" *The MV of <emu-grammar>(?:Binary|Octal|Hex|Decimal)Digit", line)]
+        if sorted(mv) != sorted(data["MV"].values()):
+            raise ValueError("different numeric digit actions")
+    else:
+        included = [line for line in origin["MV"].values() if "<emu-grammar>StringIntegerLiteral " in line]
+        if list(other["MV"].values()) != included:
+            raise ValueError("different StringIntegerLiteral MV")
+        excerpt = [item for clause in CLAUSES[-2:] for item in productions(*definition(text, clause))]
+        rules = dict(excerpt)
+        local = {k for k, prod in data["productions"].items() if ":::" in prod["header"]}
+        if len(excerpt) != len(rules) or local != rules.keys():
+            raise ValueError("missing or duplicate string grammar definition")
+    for name, prod in rules.items():
+        if any(prod[field] != data["productions"].get(name, {}).get(field) for field in ("header", "alternatives")):
+            raise ValueError(f"{name}: different numeric production")
+
+
 def compare_grammar(text, directory):
     import numeric_tree
 

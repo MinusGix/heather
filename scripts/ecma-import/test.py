@@ -38,7 +38,7 @@ from object_tree import object_steps
 from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
-from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
+from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, NUMBER_OPERATIONS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
                     EXTENSIBILITY, INSTANCES, PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
@@ -183,11 +183,11 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        EXTENSIBILITY, INSTANCES, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
+                                        EXTENSIBILITY, INSTANCES, NUMBER_OPERATIONS, PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 93)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 96)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -235,8 +235,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (102, 618))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (93, 550, 29))
+        self.assertEqual((full["blocks"], full["steps"]), (114, 664))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (96, 568, 32))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -844,8 +844,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 93, "steps": 550, "tests": 210, "assertions": 29, "calls": 262,
-            "propagate": 167, "normal": 2, "refinements": 77, "from_assertions": 7,
+            "rules": 96, "steps": 568, "tests": 221, "assertions": 32, "calls": 269,
+            "propagate": 169, "normal": 2, "refinements": 80, "from_assertions": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -870,9 +870,43 @@ class SourceMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown interface"):
             source_map.uses(self.index, "Unreviewed")
 
+    def test_numeric_parse_goals_require_their_own_success_path(self):
+        for name, op, target, wrong in (
+                ("StringToBigInt", "MV", "StringIntegerLiteral", "StringNumericLiteral"),
+                ("StringToNumber", "StringNumericValue", "StringNumericLiteral", "StringIntegerLiteral")):
+            r = self.named[name]
+            self.assertIn(f"{target}|SyntaxErrors → {target} by 1, 2", source_map.uses(self.index, op))
+            mixed = (r.steps[0].replace(target, wrong), *r.steps[1:])
+            with self.subTest(goal=wrong), self.assertRaisesRegex(ValueError, "expected " + target):
+                check_rule(replace(r, steps=mixed), self.interfaces)
+            with self.assertRaisesRegex(ValueError, "cannot refine _literal_"):
+                check_rule(replace(r, steps=(r.steps[0], *r.steps[2:])), self.interfaces)
+            with self.assertRaisesRegex(ValueError, "step 1"):
+                emit(replace(r, steps=mixed))
+        rule = self.named["ToNumber"]
+        for before, after in (("~number~", "~string~"), ("is not an Object", "is an Object"),
+                              ("? ToNumber", "! ToNumber"), ("*1*<sub>", "*0*<sub>"),
+                              ("*+0*<sub>", "*-0*<sub>"), ("a BigInt", "a Number")):
+            with self.subTest(change=after), self.assertRaisesRegex(ValueError, "sec-tonumber"):
+                emit(replace(rule, steps=tuple(line.replace(before, after) for line in rule.steps)))
+
+    def test_review_looks_below_the_numeric_caller(self):
+        for old, new in [("after the 20th", "after the 19th"), ("_e_ - _n_", "_e_ + _n_"),
+                         ("the MV of |StrIntegerLiteral|", "0"), ("StrIntegerLiteral StrWhiteSpace?",
+                                                                "StrIntegerLiteral StrWhiteSpace")]:
+            self.assertIn(old, SNAPSHOT)
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                agreement(SNAPSHOT.replace(old, new, 1).encode())
+        grammars = clauses(SNAPSHOT, {"sec-tonumber-applied-to-the-string-type": None})
+        wrapper, = grammars.values()
+        self.assertEqual(SNAPSHOT.count(wrapper), 1)
+        misplaced = SNAPSHOT.replace(wrapper, "") + wrapper
+        with self.assertRaisesRegex(ValueError, "nested clause|misplaced"):
+            read_algorithms(misplaced)
+
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 30)
+        self.assertEqual(len(data["interfaces"]), 33)
         method = self.interfaces["[[Set]]"]
         self.assertEqual((method.receiver, method.inputs, method.result),
                          ("Object", ("Key", "Value", "Value"), "Boolean"))

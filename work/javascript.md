@@ -6,7 +6,7 @@ reviewed: 2026-12-29
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 93 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
+The [design and feature list](../docs/library/javascript-design.md) follow 96 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The release needs no correction.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 550 steps to 210 tests, 262 calls and their generated definitions. It follows 77 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 568 steps to 221 tests, 269 calls and their generated definitions. It follows 80 narrowed arguments or receivers and marks seven that use explicit assertions. ESMeta agrees on ordered calls. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -62,6 +62,8 @@ Each generated digit now has a proof of its radix bound. `correct_digits` exclud
 
 [Decimal conversion](../docs/library/javascript-numbers.md#from-digits-to-a-binary64-value) uses all eight StringNumericValue rules and checks 17 ESMeta targets. The proof brackets the exact rational between both permitted candidates for long decimals. `independent_iff` characterizes agreement for all choices. The laws for sign, zero and extreme exponents also replay in both Rust kernels and Lean.
 
+[Three numeric conversions](../docs/library/javascript-numbers.md#converting-a-javascript-value) make the two ParseText goals visible to the type checker. `integer_precludes_nan` holds for every rounding policy. `object_number` and `already_number` establish exactly where ToPrimitive can have effects.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 
@@ -69,6 +71,6 @@ The caller supplies decimal formatting for numeric keys, function bodies, the pr
 Use `--plan ToString` to follow the numeric formatting dependencies. Use `--uses ToString` and `--source-map` to trace the existing dependencies. Generate Heather witnesses for branch refinements and check which assertions of normal completion hold for loose equality.
 
 ## Handoff
-Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 68 operation signatures and step trees, 25 grammar targets and 262 call sites. The independent JSON translation of all 25 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 93 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
+Run `scripts/ecma-import/translate.py --show SetMutableBinding`, check `examples/javascript/observations.hthr` and run `python3 scripts/ecma-import/test.py`. ESMeta 0.7.3 matched 71 operation signatures and step trees, 25 grammar targets and 269 call sites. The independent JSON translation of all 25 Evaluation rules agrees by proof. The draft at `db75a09a` agrees on all 96 rules. For 2025 at `84b38ad8`, `=` only agrees on simple targets and patterns because that edition rejects web compatibility targets before execution.
 
 Both Rust kernels and the checker in Lean accepted all 4,503 globals in the super and deletion proofs. They also accepted the 57-rule model together with 2,644 Node and Test262 equations, 220 assignment equations, 99 web observations, ESMeta proofs and draft comparisons. See [[generated-equality-with-a-proof-field]] and [[rw-misses-a-nested-call-in-a-projection]] for two proof-writing limitations.

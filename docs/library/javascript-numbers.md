@@ -222,3 +222,47 @@ For instance on the conversion of 1, the arena checker finishes the
 finiteness test by reduction while the reference kernel reaches its
 ordinary per-declaration limit. That calculation is excluded from
 the portable proof files above.
+
+## Converting a JavaScript value
+
+[The three callers](../../examples/javascript/numbers.hthr) come from
+the main algorithm importer. The [call index](javascript-design.md#which-rule-made-this-call)
+distinguishes the two `ParseText` goals. In `StringToBigInt`, for example,
+the result is a `StringIntegerLiteral` or a list of syntax errors.
+The return at step 2 excludes the errors. Only then can step 3 call
+`MV`. The same steps for `StringToNumber` lead to a different syntax
+tree and a different operation. These are the only goals modeled here.
+
+```sh
+scripts/ecma-import/translate.py --show ToNumber
+scripts/ecma-import/translate.py --uses MV
+target/release/heather check examples/javascript/number_laws.hthr
+```
+
+The [conversion laws](../../examples/javascript/number_laws.hthr) include
+the effects of user code. `object_number` factors conversion of an object
+through a single `ToPrimitive` call with the Number hint. If it returns a
+BigInt, `bigint_after_get` places the allocation of the TypeError in the
+state **after** that call. This is the abstract operation `ToNumber`,
+which rejects BigInt. Calling the built-in `Number` directly has
+separate handling of BigInt. Similarly, `StringToBigInt` returns
+`undefined` on invalid syntax. The BigInt constructor throws instead.
+
+* `already_number` lets a client eliminate a second conversion of the
+  **result**. Converting the original object twice might call a method
+  twice.
+* `nan_iff` characterizes NaN for strings, and
+  `integer_precludes_nan` applies it to every successful BigInt parse.
+  `same_bigint_opposite_zeros` gives a counterexample to recovering
+  the Number from the BigInt alone. The sign disappears in the integer.
+* `NumericProbe::conversions` justifies testing the parser's acceptance
+  instead of evaluating the quotient in each of the 310 portable proofs.
+  It works for every rounding policy.
+
+The edition review also checks dependencies below the top-level
+callers. It compares the 25 reachable productions, both whitespace
+tables, the integer and digit rules, the eight value actions and
+the cutoff for rounding. This comparison fixes Unicode data to the same
+pin. It recognizes the older spelling of an inline else, typographic
+quotes in the definition of significance, and `+` in place of
+`plus` in the draft's digit recurrence.

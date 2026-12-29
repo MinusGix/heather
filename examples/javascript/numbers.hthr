@@ -1,0 +1,44 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::number_data;
+
+// ECMA-262 #sec-stringtonumber
+fn JSString::to_number(text: JSString, policy: NumericText::Policy) → JSNumber {
+    match NumericText::pick(text, NumericText::for_number) {
+        None => JSNumber::nan,
+        Some(p) => NumericText::string_numeric_value(policy, p),
+    }
+}
+
+// ECMA-262 #sec-stringtobigint
+fn JSString::to_bigint(text: JSString) → Option<ℤ> {
+    NumericText::pick(text, NumericText::for_integer).map(NumericText::mv)
+}
+
+// ECMA-262 #sec-tonumber
+fn JSNumber::of_boolean(b: Bool) → JSNumber {
+    if b { JSNumber::one } else { JSNumber::zero(false) }
+}
+
+fn Primitive::as_number(p: Primitive, policy: NumericText::Policy) → Option<JSNumber> {
+    match p {
+        Plain(PNumber(n)) => Some(n),
+        SymbolId(_) => None,
+        Plain(PBigInt(_)) => None,
+        Plain(PUndef) => Some(JSNumber::nan),
+        Plain(PNull) => Some(JSNumber::zero(false)),
+        Plain(PBool(b)) => Some(JSNumber::of_boolean(b)),
+        Plain(PString(text)) => Some(text.to_number(policy)),
+    }
+}
+
+fn Calls::to_number<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, input: Value) → Eval<S, JSNumber> {
+    let convert := λ (p: Primitive) => match p.as_number(policy) {
+        None => vm.ops.error(TypeError),
+        Some(n) => Eval::pure(n),
+    };
+    match input.split() {
+        Inl(p) => convert(p),
+        Inr(_) => vm.to_primitive(symbol, input, Some(NumberHint)).bind(convert),
+    }
+}

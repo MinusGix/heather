@@ -19,6 +19,9 @@
     "sec-toprimitive": 5003,
     "sec-ordinarytoprimitive": 5036,
     "sec-toboolean": 5060,
+    "sec-tonumber": 5096,
+    "sec-stringtonumber": 5178,
+    "sec-stringtobigint": 5567,
     "sec-tostring": 5646,
     "sec-toobject": 5672,
     "sec-topropertykey": 5694,
@@ -110,6 +113,18 @@
       "line": 4581,
       "header": "IsDataDescriptor ( _Desc_: a Property Descriptor, ): a Boolean"
     },
+    "StringNumericValue": {
+      "clause": "sec-runtime-semantics-stringnumericvalue",
+      "kind": "syntax",
+      "line": 5194,
+      "header": "StringNumericValue ( ): a Number"
+    },
+    "MV": {
+      "clause": "sec-runtime-semantics-mv-for-stringintegerliteral",
+      "kind": "syntax",
+      "line": 5599,
+      "header": "Runtime Semantics: MV"
+    },
     "HostEnsureCanAddPrivateElement": {
       "clause": "sec-hostensurecanaddprivateelement",
       "kind": "operation",
@@ -151,6 +166,12 @@
       "kind": "operation",
       "line": 11979,
       "header": "GetGlobalObject ( ): an Object"
+    },
+    "ParseText": {
+      "clause": "sec-parsetext",
+      "kind": "operation",
+      "line": 16273,
+      "header": "ParseText ( _sourceText_: a String or a sequence of Unicode code points, _goalSymbol_: a nonterminal in one of the ECMAScript grammars, ): a Parse Node or a non-empty List of *SyntaxError* objects"
     },
     "IsStrict": {
       "clause": "sec-isstrict",

@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import draft
+import numeric_grammar
 from assignment import assignment
 from conversions import expand_table
 from source import (CORRECTIONS, DATE, DIRECTORY, HEADERS, INITIALIZE, REVISION, ROOT, TARGET, TYPEOF, Correction, clauses, correct,
@@ -134,7 +135,7 @@ theorem {alias}_pattern_agrees<S>(
         parts.append(f"theorem {alias}_agrees{params}: {alias}{params} = {name}{params} {{ Refl() }}")
 
 
-def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restrictions=None):
+def agreement(candidate, corrections=CORRECTIONS, *, show_links=False, restrictions=None, full=False):
     """One obligation per definition, restricted to common inputs. Calls in both bodies refer to the released operations."""
     digest = hashlib.sha256(candidate).hexdigest()
     parts = [f"""// Candidate spec.html SHA-256 {digest} against tc39/ecma262@{REVISION}.
@@ -148,8 +149,10 @@ import property_access;
 import bindings;
 import super_access;
 import conversions;
+import numbers;
 import references;"""]
     text = candidate.decode("utf-8")
+    numeric_grammar.compare_candidate(text, full=full)
     headers = HEADERS
     if digest == ES2025:
         corrections = (*corrections, CALL_METHOD)
@@ -217,7 +220,8 @@ def review(candidate, diff):
             print(f"  {clause}")
 
     restrictions = []
-    text = agreement(candidate, show_links=diff, restrictions=restrictions)
+    text = agreement(candidate, show_links=diff, restrictions=restrictions, full=True)
+    print("Numeric grammar, whitespace, MV and StringNumericValue agree at the pinned Unicode tables.")
     for line in text.splitlines():
         if line.startswith("// Correction: "):
             print(line[3:])

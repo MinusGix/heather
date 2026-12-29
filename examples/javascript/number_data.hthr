@@ -1,0 +1,44 @@
+// A symbolic binary64 representation of the Number 1.
+import self::conversions;
+import self::numeric_value;
+
+namespace JSNumber {
+    fn normal(
+        F: Format,
+        neg: Bool,
+        mag, bexp: ℕ,
+        above: fhalf(F) <= mag,
+        below: mag <= max_mag(F),
+        exp: bexp <= F.span,
+    ) → Finite(F) {
+        have top :=
+            le_trans(Succ(mag), Succ(max_mag(F)), ftop(F), nat_lift_le(mag, max_mag(F), below), max_mag_bounds(F).right);
+        have lo := Bool::is_true_of_eq(Nat::le_bool(fhalf(F), mag), leb_true(fhalf(F), mag, above));
+        have enough := for_r(Nat::eq_bool(bexp, 0), Nat::le_bool(fhalf(F), mag), lo);
+        have ok := canonical_intro(F, mag, bexp, top, exp, enough, below);
+        Finite::mk(neg, mag, bexp, ok)
+    }
+
+    fn unit → Finite(binary64()) {
+        let f := binary64();
+        normal(f, false, fhalf(f), 1022, le_refl(fhalf(f)), max_mag_bounds(f).left, by omega)
+    }
+
+    fn one → JSNumber { FFin(unit) }
+
+    priv theorem balance(k: ℕ): Dyadic::mk(OfNat(2 ^ Succ(k)), NegSucc(k)).to_rat() ≈ Rat::of_int(OfNat(1)) {
+        let n := 2 ^ Succ(k);
+        have den := pred_recover(n, pow_two_pos(Succ(k)));
+        have equal: (n * 1) * 1 = 1 * Succ(n.pred()) := {
+            rw(den, Int::times_one, Int::times_one, mul_left_one);
+            Refl()
+        };
+        cong_fn(λ (v: ℕ) => OfNat(v), equal)
+    }
+
+    theorem unit_value: fval(binary64(), unit) ≈ Rat::of_int(OfNat(1)) {
+        have repr: fdyadic(binary64(), unit) = Dyadic::mk(OfNat(2 ^ 52), NegSucc(51)) := Refl();
+        rw(fval, repr);
+        balance(51)
+    }
+}

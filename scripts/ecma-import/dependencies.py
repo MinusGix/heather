@@ -222,6 +222,11 @@ def audit(algorithm, calls, arities):
         extra.update({"GetMethod": ("?", 2), "Call": ("?", 3), "OrdinaryToPrimitive": ("?", 2)})
     if algorithm.clause == DATE:
         extra["OrdinaryToPrimitive"] = ("?", 2)
+    if algorithm.name in ("StringToNumber", "StringToBigInt"):
+        extra["ParseText"] = ("", 2)
+        syntax.add("StringNumericValue" if algorithm.name == "StringToNumber" else "MV")
+    if algorithm.name == "ToNumber":
+        extra.update({"ToPrimitive": ("?", 2), "ToNumber": ("?", 1)})
     if algorithm.name == "ToString":
         extra.update({"ToPrimitive": ("?", 2), "ToString": ("?", 1),
                       "Number::toString": ("", 2), "BigInt::toString": ("", 2)})

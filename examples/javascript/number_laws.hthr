@@ -1,0 +1,128 @@
+// Laws at the conversion boundary. A failed BigInt parse returns undefined
+// here. Calling the BigInt constructor can still turn that into a throw.
+import self::numbers;
+import self::numeric_value_laws;
+import self::key_laws;
+
+namespace JSString {
+    theorem nan_iff(text: JSString, policy: NumericText::Policy):
+        text.to_number(policy) = JSNumber::nan ↔ NumericText::pick(text, NumericText::for_number) = None
+    {
+        rw(to_number);
+        match NumericText::pick(text, NumericText::for_number) {
+            None => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Some(p) => {
+                have safe := NumericText::no_nan(policy, p);
+                ⟨
+                    λ bad => {
+                        have err: NumericText::string_numeric_value(policy, p) = JSNumber::nan := bad;
+                        rw(err) in safe;
+                        impossible_ft(safe.symm)
+                    },
+                    λ _ => by ground,
+                ⟩
+            },
+        }
+    }
+
+    theorem integer_precludes_nan(
+        text: JSString, policy: NumericText::Policy, n: ℤ,
+        ok: text.to_bigint() = Some(n),
+    ): text.to_number(policy) ≠ JSNumber::nan {
+        rw(to_bigint) in ok;
+        match h: NumericText::pick(text, NumericText::for_integer) {
+            None => by ground,
+            Some(p) => {
+                have same := NumericText::integer_is_numeric(text, p, h).left;
+                λ bad => {
+                    have missing := text.nan_iff(policy).mp(bad);
+                    by ground
+                }
+            },
+        }
+    }
+
+    theorem single_unit(c: CodeUnit, a, b: NumericText::Policy): to_number(units([c]), a) = to_number(units([c]), b) {
+        have one: NumericText::pick(units([c]), NumericText::for_number) = NumericText::singleton(c.value) :=
+            NumericText::single(c, false);
+        rw(to_number, one, NumericText::singleton);
+        match 55296 <= c.value && c.value <= 57343 {
+            true => Refl(),
+            false => match 48 <= c.value && c.value <= 57 {
+                true =>
+                    NumericText::short_digits(NumericText::update(NumericText::start, WholeDigit(c.value - 48)), by omega, a, b),
+                false => match NumericText::white(c.value) {
+                    true => Refl(),
+                    false => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem same_bigint_opposite_zeros(policy: NumericText::Policy):
+        to_bigint(JSString::ascii("-0")) = to_bigint(JSString::ascii("0"))
+            ∧ to_number(JSString::ascii("-0"), policy) ≠ to_number(JSString::ascii("0"), policy)
+    {
+        And::mk(Refl(), λ same => {
+            have wrong: JSNumber::zero(true) = JSNumber::zero(false) := same;
+            have bits: JSNumber::fields(JSNumber::zero(true)) = Digits(false, 0, 0) := cong_fn(JSNumber::fields, wrong);
+            by ground(JSNumber::fields, JSNumber::zero, Finite::zero)
+        })
+    }
+}
+
+namespace Calls {
+    theorem normal_boolean<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, b: Bool):
+        vm.to_number(symbol, policy, Boolean(b)) = Eval::pure(JSNumber::of_boolean(b))
+    {
+        Refl()
+    }
+
+    theorem normal_text<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, text: JSString):
+        vm.to_number(symbol, policy, Str(text)) = Eval::pure(text.to_number(policy))
+    {
+        Refl()
+    }
+
+    theorem primitive_number<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, p: Primitive):
+        vm.to_number(symbol, policy, p.value()) = match p.as_number(policy) {
+            None => vm.ops.error(TypeError),
+            Some(n) => Eval::pure(n),
+        }
+    {
+        rw(to_number, p.value_split);
+        Refl()
+    }
+
+    theorem object_number<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, s: S):
+        vm.to_number(symbol, policy, Object(id)).run(s) =
+        vm.to_primitive(symbol, Object(id), Some(NumberHint)).bind(
+            λ p => vm.to_number(symbol, policy, p.value())
+        ).run(s)
+    {
+        rw(to_number, Value::split, Eval::bind);
+        match vm.to_primitive(symbol, Object(id), Some(NumberHint)).run(s).fst {
+            Err(_) => Refl(),
+            Ok(p) => { rw(vm.primitive_number(symbol, policy, p)); Refl() },
+        }
+    }
+
+    theorem bigint_after_get<S>(
+        vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, id: ℕ, s, t: S, n: ℤ,
+        got: vm.to_primitive(symbol, Object(id), Some(NumberHint)).run(s) = (Ok(Plain(PBigInt(n))), t),
+    ): vm.to_number(symbol, policy, Object(id)).run(s) = vm.ops.error(TypeError).run(t) {
+        rw(vm.object_number(symbol, policy, id, s), Eval::bind, got);
+        Refl()
+    }
+
+    theorem already_number<S>(vm: Calls<S>, symbol: ℕ, policy: NumericText::Policy, input: Value, s: S):
+        vm.to_number(symbol, policy, input).bind(λ n => vm.to_number(symbol, policy, Number(n))).run(s) =
+        vm.to_number(symbol, policy, input).run(s)
+    {
+        rw(Eval::bind);
+        match vm.to_number(symbol, policy, input).run(s) {
+            (Ok(n), t) => Refl(),
+            (Err(e), t) => Refl(),
+        }
+    }
+}

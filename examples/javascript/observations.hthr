@@ -3,22 +3,6 @@
 import self::examples;
 
 namespace Sample {
-    fn normal(
-        F: Format,
-        neg: Bool,
-        mag, bexp: ℕ,
-        above: fhalf(F) <= mag,
-        below: mag <= max_mag(F),
-        exp: bexp <= F.span,
-    ) → Float(F) {
-        have top :=
-            le_trans(Succ(mag), Succ(max_mag(F)), ftop(F), nat_lift_le(mag, max_mag(F), below), max_mag_bounds(F).right);
-        have lo := Bool::is_true_of_eq(Nat::le_bool(fhalf(F), mag), leb_true(fhalf(F), mag, above));
-        have enough := for_r(Nat::eq_bool(bexp, 0), Nat::le_bool(fhalf(F), mag), lo);
-        have ok := canonical_intro(F, mag, bexp, top, exp, enough, below);
-        FFin(Finite::mk(neg, mag, bexp, ok))
-    }
-
     theorem gap(h, t, m: ℕ, h2: 2 <= h, twice: t = h + h, max: m + 1 = t): Succ(h) <= m { by omega }
 
     theorem half_more(f: Format, no_cut: f.cut = 0, room: 2 <= fhalf(f)): Succ(fhalf(f)) <= max_mag(f) {
@@ -46,9 +30,9 @@ namespace Sample {
         let m := fhalf(f);
         if next {
             have high := half_more(f, no_cut, room(f, bits));
-            normal(f, negative, Succ(m), bexp, le_succ_r(m, m, le_refl(m)), high, valid)
+            FFin(JSNumber::normal(f, negative, Succ(m), bexp, le_succ_r(m, m, le_refl(m)), high, valid))
         } else {
-            normal(f, negative, m, bexp, le_refl(m), max_mag_bounds(f).left, valid)
+            FFin(JSNumber::normal(f, negative, m, bexp, le_refl(m), max_mag_bounds(f).left, valid))
         }
     }
 

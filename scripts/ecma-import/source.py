@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "e55428bc680d2e19b62c97f3d12b790a0388638bc9fc365b66ae23149bf12f67"
+SNAPSHOT_SHA256 = "f385be662c75d43d261d04e633784d4574aac46ff969703e8fc754fc509f046f"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -27,6 +27,7 @@ PRIVATE_LOOKUP = DIRECTORY / "private_lookup.hthr"
 PROPERTY_ACCESS = DIRECTORY / "property_access.hthr"
 INSTANCES = DIRECTORY / "instances.hthr"
 EXTENSIBILITY = DIRECTORY / "extensibility.hthr"
+NUMBER_OPERATIONS = DIRECTORY / "numbers.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -100,7 +101,20 @@ EXT_HEADERS = {
     "sec-object.isextensible": "Object.isExtensible ( _O_ )",
     "sec-reflect.isextensible": "Reflect.isExtensible ( _target_ )",
 }
-CHILDREN = {"sec-toprimitive": ("sec-ordinarytoprimitive",), ORDINARY_EXT: ("sec-ordinaryisextensible",)}
+NUMBER_HEADERS = {
+    "sec-stringtonumber": "StringToNumber ( _str_: a String, ): a Number",
+    "sec-stringtobigint": "StringToBigInt ( _str_: a String, ): a BigInt or *undefined*",
+    "sec-tonumber": f"ToNumber ( {ARGUMENT}{OP_RESULT}a Number or a throw completion",
+}
+STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
+INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
+CHILDREN = {
+    "sec-toprimitive": ("sec-ordinarytoprimitive",),
+    ORDINARY_EXT: ("sec-ordinaryisextensible",),
+    "sec-tonumber": (STRING_GRAMMAR,),
+    STRING_GRAMMAR: ("sec-stringtonumber", "sec-runtime-semantics-stringnumericvalue", "sec-roundmvresult"),
+    "sec-stringtobigint": ("sec-stringintegerliteral-grammar", INTEGER_MV),
+}
 REFERENCE_HEADERS = {
     **{"sec-" + op.lower(): op + " " + REFERENCE + "a Boolean" for op in
        ("IsPropertyReference", "IsUnresolvableReference", "IsSuperReference", "IsPrivateReference")},
@@ -176,6 +190,7 @@ HEADERS = {
               "_identifier_: a String, ): a Private Name"),
     MAKE_PRIVATE: f"MakePrivateReference ( {BASE}_privateIdentifier_: a String, ): a Reference Record",
     **CONVERSION_HEADERS,
+    **NUMBER_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
     **THIS_HEADERS,
@@ -406,24 +421,35 @@ def private_fields(text):
     raise ValueError("unexpected PrivateElement fields")
 
 
+def subtree(clause):
+    yield clause
+    for child in CHILDREN.get(clause, ()):
+        yield from subtree(child)
+
+
 def clauses(text, wanted=HEADERS | PRODUCTIONS | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
-    ids = "|".join(map(re.escape, wanted))
+    expected = dict.fromkeys(c for root in wanted for c in subtree(root))
+    ids = "|".join(map(re.escape, expected))
     start = r'<emu-clause (?:oldids="[^"\n]+" )?id="'
     pattern = rf'^(?=(?P<section>(?P<indent> *){start}(?P<id>{ids})"[^>\n]*>.*?^(?P=indent)</emu-clause>$))'
     found = {}
     for match in re.finditer(pattern, text, re.MULTILINE | re.DOTALL):
         clause, section = match["id"], match["section"]
         nested = tuple(re.findall(start + r'([^"]+)"', section))
-        if (clause in found or nested != (clause, *CHILDREN.get(clause, ()))
+        if (clause in found or nested != tuple(subtree(clause))
                 or section.count("<emu-clause ") != len(nested)):
             raise ValueError(f"{clause}: duplicate or unexpected nested clause")
         found[clause] = section
-    missing = wanted.keys() - found.keys()
+    missing = expected.keys() - found.keys()
     if missing:
         raise ValueError(f"missing clauses: {', '.join(sorted(missing))}")
-    return found
+    for clause, body in found.items():
+        for child in CHILDREN.get(clause, ()):
+            if found[child] not in body:
+                raise ValueError(f"{clause}: misplaced child {child}")
+    return {k: body for k, body in found.items() if k in wanted}
 
 
 def extract(full_source: bytes):
@@ -463,7 +489,7 @@ def tally(bodies):
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
     wanted = headers | productions
-    parts = clauses(snapshot, wanted)
+    parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     fields = private_fields(snapshot) if headers.keys() & PRIVATE_HEADERS.keys() else {}
     if headers.keys() & CLASS_HEADERS.keys():
         class_fields(snapshot)
@@ -473,8 +499,6 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         start = snapshot.index(text)
         for child in CHILDREN.get(clause, ()):
             # Preserve offsets into the unmodified source.
-            if parts[child] not in text:
-                raise ValueError(f"{clause}: misplaced child {child}")
             text = text.replace(parts[child], re.sub(r"[^\n]", " ", parts[child]))
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""

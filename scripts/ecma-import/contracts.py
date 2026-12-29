@@ -9,10 +9,10 @@ import json
 import re
 
 from call_sites import calls
-from source import DIRECTORY, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
+from source import DIRECTORY, INTEGER_MV, INTERNAL_RECEIVERS, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "e37a6c2e92502f3efc32817ec5dcd85e7fa6dcf4f0e9c74946a463fe23a5f32a"
+PIN = "c0f4f4416213a307ab7e1b1d269c35b26b35df8a764aacd443fa5e467672598f"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -42,6 +42,9 @@ def capture(raw, algorithms):
         attrs = dict(re.findall(r'([a-z]+)="([^"]+)"', match[1]))
         kind = {"sdo": "syntax", "numeric method": "numeric", "abstract operation": "operation",
                 "host-defined abstract operation": "operation"}.get(attrs.get("type"))
+        if attrs.get("id") == INTEGER_MV:
+            # This SDO has no typed signature. Keep the actual heading.
+            register("MV", "syntax", INTEGER_MV, match.start(2), " ".join(match[2].split()))
         if kind:
             header = re.sub(r"^(Static|Runtime) Semantics: ", "", " ".join(match[2].split()))
             name, sep, _ = header.partition(" (")
@@ -103,6 +106,10 @@ TYPES = {
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
     "an integer in the inclusive interval from 2 to 36": "Radix",
+    "a String or a sequence of Unicode code points": "String|CodePoints",
+    "a nonterminal in one of the ECMAScript grammars": "GrammarGoal",
+    "a Parse Node or a non-empty List of *SyntaxError* objects": "Node|SyntaxErrors",
+    "a BigInt or *undefined*": "BigInt|Undefined",
     "a Parse Node": "Node", "an |Expression| Parse Node": "Expression",
     "an |IdentifierName| Parse Node": "IdentifierName",
     "an |AssignmentExpression| Parse Node, an |Initializer| Parse Node, or an |Expression| Parse Node":
@@ -130,6 +137,10 @@ class Contract:
 
 def contract(name, kind, clause, header):
     """Read the checked header or the signature column of an internal method."""
+    if name == "MV":
+        if kind != "syntax" or clause != INTEGER_MV or header != "Runtime Semantics: MV":
+            raise ValueError("expected the mathematical value of StringIntegerLiteral")
+        return Contract(kind, "StringIntegerLiteral", (), 0, "MathematicalValue", False, clause)
     if name.startswith("[[") and clause not in INTERNAL_RECEIVERS:
         args, arrow, out = header.partition(") → ")
         if not arrow or not args.startswith("(") or kind != "method":
@@ -156,6 +167,10 @@ def contract(name, kind, clause, header):
                 raise ValueError(f"{name}: invalid parameter {arg}")
             inputs.append(TYPES[ty])
     receiver = {"method": "Environment", "syntax": "Node"}.get(kind, "")
+    if name == "StringNumericValue":
+        if kind != "syntax" or clause != "sec-runtime-semantics-stringnumericvalue":
+            raise ValueError("expected the numeric value of StringNumericLiteral")
+        receiver = "StringNumericLiteral"
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
     if not checked and clause in INTERNAL_RECEIVERS:
         checked = re.fullmatch(r"a normal completion containing (.+)", out)

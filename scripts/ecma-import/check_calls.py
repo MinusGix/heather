@@ -19,7 +19,7 @@ NODES = {
     "AssignmentExpression", "Initializer", "Expression", "IdentifierName", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
-    "SuperProperty", "AssignmentPattern",
+    "SuperProperty", "AssignmentPattern", "StringNumericLiteral", "StringIntegerLiteral",
     "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
@@ -53,6 +53,7 @@ SLOTS = {
     "HomeObject": ("Function", "Object|Undefined"),
 }
 CONSTANTS = {
+    "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
@@ -117,6 +118,9 @@ def infer(expr, variables, catalog):
         site = sites[0]
         if (expr[:site.start] in ("", "? ", "! ", "the ", '? <emu-meta effects="user-code">')
                 and expr[site.end:] in ("", "</emu-meta>") and site.name in catalog):
+            if site.name == "ParseText" and len(site.args) == 2 and site.args[1] in (
+                    "|StringIntegerLiteral|", "|StringNumericLiteral|"):
+                return site.args[1].strip("|") + "|SyntaxErrors"
             return catalog[site.name].result
     raise ValueError(f"no interface type for {expr!r}")
 
@@ -172,6 +176,7 @@ def guard(text):
 # Narrow only conditions in this fragment with a known interpretation.
 # The statement readers still check the complete spelling of every test.
 TYPE_TESTS = {
+    "a List of errors": "SyntaxErrors",
     "a Private Name": "PrivateName",
     "a Number": "Number", "a BigInt": "BigInt", "an Object": "Object", "a Boolean": "Boolean",
     "a String": "String", "a Symbol": "Symbol", "a property key": "Key", "a Reference Record": "Reference",
