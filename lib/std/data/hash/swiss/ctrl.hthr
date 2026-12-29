@@ -79,58 +79,30 @@ namespace CtrlByte {
 }
 
 namespace CtrlWord {
-    fn zero8() → u8 { BitVec::zero(n := 8) }
-
-    fn u8_128() → u8 {
+    priv fn u8_128 → u8 {
         BCons(7, false, BCons(6, false, BCons(5, false, BCons(4, false, BCons(3, false, BCons(2, false, BCons(1, false, BCons(0, true, BNil))))))))
     }
 
-    fn u8_127() → u8 {
+    priv fn u8_127 → u8 {
         BCons(7, true, BCons(6, true, BCons(5, true, BCons(4, true, BCons(3, true, BCons(2, true, BCons(1, true, BCons(0, false, BNil))))))))
     }
 
-    fn prepend_bits({ m, k: ℕ }, x: BitVec(m), rest: BitVec(k)) → BitVec(m + k) {
-        match x {
-            BNil => rest,
-            BCons(j, b, _) with (ih) => BCons(j + k, b, ih),
-        }
-    }
-
-    fn uncons_bv({ n: ℕ }, x: BitVec(Succ(n))) → Bool × BitVec(n) {
-        match x {
-            BCons(_, b, t) => (b, t),
-        }
-    }
-
-    fn split_bits(m: ℕ, { k: ℕ }, w: BitVec(m + k)) → BitVec(m) × BitVec(k) {
-        match m generalizing (w) {
-            0 => (BNil, w),
-            j + 1 with (ih) => match uncons_bv(w) {
-                (b, t) => match ih(t) {
-                    (hd, tl) => (BCons(j, b, hd), tl),
-                },
-            },
-        }
-    }
-
     fn to_u64(w: CtrlWord) → u64 {
-        prepend_bits(w.b0, prepend_bits(w.b1, prepend_bits(w.b2, prepend_bits(w.b3, prepend_bits(w.b4, prepend_bits(w.b5, prepend_bits(w.b6, w.b7)))))))
+        w.b0.concat(w.b1.concat(w.b2.concat(w.b3.concat(w.b4.concat(w.b5.concat(w.b6.concat(w.b7)))))))
     }
 
-    fn splat_u8(x: u8) → u64 {
-        prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, x)))))))
-    }
+    fn splat_u8(x: u8) → u64 { x.concat(x.concat(x.concat(x.concat(x.concat(x.concat(x.concat(x))))))) }
 
-    fn splat_byte(b: u64) → u64 { splat_u8(split_bits(8, b).fst) }
+    fn splat_byte(b: u64) → u64 { splat_u8(BitVec::truncate(8, 56, b)) }
 
-    fn swar_low7() → u64 { splat_u8(u8_127()) }
+    fn swar_low7 → u64 { splat_u8(u8_127) }
 
-    fn swar_highs() → u64 { splat_u8(u8_128()) }
+    fn swar_highs → u64 { splat_u8(u8_128) }
 
     // Carry-free 8-way SWAR control-word matchers on the packed `u64` word.
     fn match_zero(x: u64) → u64 {
-        let low7 := swar_low7();
-        x.band(low7).add(low7).bor(x).complement().band(swar_highs())
+        let low7 := swar_low7;
+        x.band(low7).add(low7).bor(x).complement().band(swar_highs)
     }
 
     fn match_h2(w: CtrlWord, h2: u64) → u64 {
@@ -139,17 +111,17 @@ namespace CtrlWord {
 
     fn match_empty(w: CtrlWord) → u64 {
         let word := w.to_u64();
-        word.band(word.shift_left(1).complement()).band(swar_highs())
+        word.band(word.shift_left(1).complement()).band(swar_highs)
     }
 
-    fn match_avail(w: CtrlWord) → u64 { w.to_u64().band(swar_highs()) }
+    fn match_avail(w: CtrlWord) → u64 { w.to_u64().band(swar_highs) }
 
     fn empty() → CtrlWord {
-        let e := u8_128();
+        let e := u8_128;
         CtrlWord { b0: e, b1: e, b2: e, b3: e, b4: e, b5: e, b6: e, b7: e }
     }
 
-    fn byte_u8(w: CtrlWord, l: ℕ) → u8 {
+    priv fn byte_u8(w: CtrlWord, l: ℕ) → u8 {
         match l {
             0 => w.b0,
             l1 + 1 => match l1 {
@@ -166,7 +138,7 @@ namespace CtrlWord {
                                     0 => w.b6,
                                     l7 + 1 => match l7 {
                                         0 => w.b7,
-                                        _ + 1 => zero8(),
+                                        _ + 1 => BitVec::zero,
                                     },
                                 },
                             },
@@ -177,12 +149,15 @@ namespace CtrlWord {
         }
     }
 
-    inductive HalfStep {
+    // Private linear-step byte conversions: `BitVec::digit` is O(2^x) in unaccelerated call-by-name `k1`
+    // (`full_data::table_delete`) until `k1-arena`'s `Op::Digit` supports linear `HalfStep`
+    // (`issues/small-kernel-doubles-its-work-with-each-bit.md`).
+    priv inductive HalfStep {
         Even(q: ℕ),
         Odd(q: ℕ),
     }
 
-    fn half_step(x: ℕ) → HalfStep {
+    priv fn half_step(x: ℕ) → HalfStep {
         match x {
             0 => Even(0),
             _ + 1 with (ih) => match ih {
@@ -192,7 +167,7 @@ namespace CtrlWord {
         }
     }
 
-    fn bv_of_nat_fast(n, x: ℕ) → BitVec(n) {
+    priv fn bv_of_nat_fast(n, x: ℕ) → BitVec(n) {
         match n generalizing (x) {
             0 => BNil,
             k + 1 with (ih) => match half_step(x) {
@@ -202,7 +177,7 @@ namespace CtrlWord {
         }
     }
 
-    fn bv_weighted(w: ℕ, { n: ℕ }, x: BitVec(n)) → ℕ {
+    priv fn bv_weighted(w: ℕ, { n: ℕ }, x: BitVec(n)) → ℕ {
         match x generalizing (w) {
             BNil => 0,
             BCons(_, b, _) with (ih) => match b {
@@ -273,7 +248,7 @@ namespace CtrlWord {
 
     fn byte(w: CtrlWord, l: ℕ) → ℕ { bv_weighted(1, w.byte_u8(l)) }
 
-    fn set_byte_u8(w: CtrlWord, l: ℕ, x: u8) → CtrlWord {
+    priv fn set_byte_u8(w: CtrlWord, l: ℕ, x: u8) → CtrlWord {
         match w {
             CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, b7) => match l {
                 0 => CtrlWord::mk(x, b1, b2, b3, b4, b5, b6, b7),
@@ -305,7 +280,7 @@ namespace CtrlWord {
 
     fn set_byte(w: CtrlWord, l, b: ℕ) → CtrlWord { w.set_byte_u8(l, bv_of_nat_fast(8, b)) }
 
-    priv theorem u8_128_to_nat: bv_weighted(1, u8_128()) = 128 { Refl() }
+    priv theorem u8_128_to_nat: bv_weighted(1, u8_128) = 128 { Refl() }
 
     priv theorem lt8_cases(
         P: ℕ → Sort, x: ℕ,
@@ -338,8 +313,8 @@ namespace CtrlWord {
         }
     }
 
-    priv theorem byte_u8_empty(l: ℕ, h: l < 8): empty().byte_u8(l) = u8_128() {
-        lt8_cases(λ k => empty().byte_u8(k) = u8_128(), l, h, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+    priv theorem byte_u8_empty(l: ℕ, h: l < 8): empty().byte_u8(l) = u8_128 {
+        lt8_cases(λ k => empty().byte_u8(k) = u8_128, l, h, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
     }
 
     theorem byte_empty(l: ℕ, h: l < 8): empty().byte(l) = 128 {
