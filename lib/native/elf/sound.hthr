@@ -2032,14 +2032,14 @@ namespace Elf::Raw {
         ⟨by omega, by omega⟩
     }
 
-    theorem err8_ne_ok(eq: BitVec::of_nat(8, n := 64) = ERR_OK): Empty {
-        have n_eq: BitVec::of_nat(8, n := 64).to_nat() = ERR_OK.to_nat() :=
+    theorem err8_ne_ok(eq: (8: u64) = ERR_OK): Empty {
+        have n_eq: (8: u64).to_nat() = ERR_OK.to_nat() :=
             cong_fn(λ (v: u64) => v.to_nat(), eq);
         by omega
     }
 
-    theorem err10_ne_ok(eq: BitVec::of_nat(10, n := 64) = ERR_OK): Empty {
-        have n_eq: BitVec::of_nat(10, n := 64).to_nat() = ERR_OK.to_nat() :=
+    theorem err10_ne_ok(eq: (10: u64) = ERR_OK): Empty {
+        have n_eq: (10: u64).to_nat() = ERR_OK.to_nat() :=
             cong_fn(λ (v: u64) => v.to_nat(), eq);
         by omega
     }
