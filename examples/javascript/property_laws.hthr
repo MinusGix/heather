@@ -1,0 +1,318 @@
+// Name resolution is lexical. Object membership never participates in
+// deciding which of two declarations with the same spelling wins.
+import self::property_access;
+import self::reference_laws;
+import self::private_assignment;
+
+// Preserve a single evaluation of a property reference through the RHS.
+theorem PropertyOps::simple_step<S>(
+    ops: PropertyOps<S>, ref: Eval<S, RefRecord<S, PropertyName<S>>>, right: RightHand<S>,
+    target: RefRecord<S, PropertyName<S>>, s, t: S,
+    evaluated: ref.run(s) = (Ok(target), t),
+):
+    ops.simple_assign(Single(Target::left(ref), false), right).run(s) =
+    ops.simple_assign(Single(LeftHand::mk(Eval::pure(Located(target)), None), false), right).run(t)
+{
+    rw(simple_assign, Target::left, Eval::map, Eval::bind, evaluated);
+    Refl()
+}
+
+namespace PrivateName {
+    theorem first(
+        name: PrivateName, more: List<PrivateName>, outer: List<List<PrivateName>>,
+    ): search([[name, ..more], ..outer], name.description) = Some(name) {
+        rw(search, local);
+        if same: name.description == name.description {
+            Refl()
+        } else {
+            match same(Refl()) {}
+        }
+    }
+
+    theorem skip(
+        names: List<PrivateName>, outer: List<List<PrivateName>>, spelling: JSString,
+        missing: local(names, spelling) = None,
+    ): search([names, ..outer], spelling) = search(outer, spelling) {
+        rw(search, missing);
+        Refl()
+    }
+
+    theorem local_spelling(names: List<PrivateName>, spelling: JSString, found: PrivateName):
+        local(names, spelling) = Some(found) → found.description = spelling
+    {
+        match names {
+            [] => λ bad => Option::none_ne_some(bad),
+            [name, .._] with (ih) => {
+                rw(local);
+                if same: name.description == spelling {
+                    λ ok => {
+                        have hit: name = found := Option::some_inj(ok);
+                        rw(hit.symm);
+                        same
+                    }
+                } else {
+                    ih
+                }
+            },
+        }
+    }
+
+    theorem spelling(
+        frames: List<List<PrivateName>>, text: JSString, found: PrivateName,
+    ): search(frames, text) = Some(found) → found.description = text {
+        match frames {
+            [] => λ bad => Option::none_ne_some(bad),
+            [names, .._] with (ih) => {
+                rw(search);
+                match h: local(names, text) {
+                    None => ih,
+                    Some(name) => λ ok => {
+                        have hit: name = found := Option::some_inj(ok);
+                        rw(hit.symm);
+                        local_spelling(names, text, name, h)
+                    },
+                }
+            },
+        }
+    }
+
+    // A match in any prefix of the scope chain shadows *every*
+    // declaration outside that prefix, including names on the object.
+    theorem extend(inner, outer: List<List<PrivateName>>, text: JSString):
+        search(inner ++ outer, text) = match search(inner, text) {
+            None => search(outer, text),
+            Some(key) => Some(key),
+        }
+    {
+        match inner {
+            [] => Refl(),
+            [names, .._] with (ih) => {
+                rw(List::append, search);
+                match local(names, text) {
+                    None => ih,
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }
+
+    // Here are the two non-null assertions used in the translation.
+    theorem nonempty(frames: List<List<PrivateName>>, text: JSString): ∥search(frames, text).is_some()∥ → frames ≠ [] {
+        λ visible empty => {
+            have present := Option::here_is(search(frames, text), visible);
+            rw(empty) in present;
+            Option::none_ne_some(present)
+        }
+    }
+
+    theorem outer_exists(
+        names: List<PrivateName>, outer: List<List<PrivateName>>, text: JSString,
+        visible: ∥search([names, ..outer], text).is_some()∥,
+        missing: local(names, text) = None,
+    ): outer ≠ [] {
+        rw(skip(names, outer, text, missing)) in visible;
+        nonempty(outer, text, visible)
+    }
+}
+
+namespace PrivateIdentifier {
+    theorem resolves<S>(id: PrivateIdentifier<S>, s: S):
+        PrivateName::search(id.frames(s), id.spelling) = Some(id.resolve(s))
+    {
+        Option::here_is(PrivateName::search(id.frames(s), id.spelling), id.visible(s))
+    }
+
+    theorem same_spelling<S>(id: PrivateIdentifier<S>, s: S): id.resolve(s).description = id.spelling {
+        PrivateName::spelling(id.frames(s), id.spelling, id.resolve(s), id.resolves(s))
+    }
+
+    fn introduce<S>(name: PrivateName, outer: List<List<PrivateName>>) → PrivateIdentifier<S> {
+        have hit := PrivateName::first(name, [], outer);
+        have visible: PrivateName::search([[name], ..outer], name.description).is_some() := { rw(hit); Refl() };
+        PrivateIdentifier::mk(name.description, λ _ => [[name], ..outer], λ _ => Squash::mk(visible))
+    }
+
+    theorem closest<S>(name: PrivateName, outer: List<List<PrivateName>>, s: S):
+        PrivateIdentifier::introduce<S>(name, outer).resolve(s) = name
+    {
+        let id := PrivateIdentifier::introduce<S>(name, outer);
+        Option::here_of_some(id.visible(s), PrivateName::first(name, [], outer))
+    }
+
+    // Even when the base is not an object, making the reference does
+    // not wrap it. Only GetValue or PutValue can do that.
+    theorem reference<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, vm: Calls<PrivateHeap<X>>, base: Value, s: PrivateHeap<X>,
+    ): id.make(vm, base, s) =
+        Private(Property::mk(base, vm.methods(id.resolve(s)), true, None))
+    {
+        Refl()
+    }
+
+    theorem membership<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, s: PrivateHeap<X>,
+    ): id.has(ops, Operand::literal(Object(obj))).run(s) =
+        (Ok(PrivateHeap::lookup(s, obj, id.resolve(s)).is_some()), s)
+    {
+        Refl()
+    }
+
+    theorem shadow<X>(
+        key: PrivateName, outer: List<List<PrivateName>>, ops: PropertyOps<PrivateHeap<X>>, obj: ℕ, s: PrivateHeap<X>,
+        missing: PrivateHeap::lookup(s, obj, key) = None,
+    ):
+        PrivateIdentifier::introduce<PrivateHeap<X>>(key, outer).has(ops, Operand::literal(Object(obj))).run(s) = (Ok(false), s)
+    {
+        let id := PrivateIdentifier::introduce<PrivateHeap<X>>(key, outer);
+        rw(id.membership(ops, obj, s), closest(key, outer, s), missing);
+        Refl()
+    }
+
+    theorem after_base<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, vm: Calls<PrivateHeap<X>>, base: Operand<PrivateHeap<X>>, value: Value,
+        s, t: PrivateHeap<X>,
+        read: base.read().run(s) = (Ok(value), t),
+    ): id.member_private(vm, base).run(s) = (Ok(id.make(vm, value, t)), t) {
+        let make_ref := λ (v: Value) => Eval::mk<PrivateHeap<X>, RefRecord<PrivateHeap<X>, PropertyName<PrivateHeap<X>>>>(
+            λ u => (Ok(id.make(vm, v, u)), u)
+        );
+        have access := base.bind_read(make_ref, s);
+        rw(Eval::bind, read) in access;
+        access
+    }
+
+    // The getter and RHS can change the current scope. They cannot
+    // change which private declaration the assignment uses for the write.
+    theorem logical_at<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, vm: Calls<PrivateHeap<X>>, op: ShortCircuit, host: Host,
+        base: Operand<PrivateHeap<X>>, right: RightHand<PrivateHeap<X>>, obj: ℕ, s, t: PrivateHeap<X>,
+        read: base.read().run(s) = (Ok(Object(obj)), t),
+    ):
+        vm.ops.assign(op, host, Target::left(id.member_private(vm, base)), right).run(s) =
+        vm.ops.assign(op, host, vm.methods(id.resolve(t)).left(obj), right).run(t)
+    {
+        let target := Target::left(id.member_private(vm, base));
+        have formed := id.after_base(vm, base, Object(obj), s, t, read);
+        have evaluated: target.evaluate.run(s) = (Ok(Located(id.make(vm, Object(obj), t))), t) := {
+            rw(Target::left, Eval::map, Eval::bind, formed);
+            Refl()
+        };
+        have step := op.left_step(host, vm.ops.assignments(), target, right, s);
+        rw(evaluated) in step;
+        step
+    }
+
+    theorem simple_at<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, vm: Calls<PrivateHeap<X>>, base: Operand<PrivateHeap<X>>,
+        right: RightHand<PrivateHeap<X>>, obj: ℕ, s, t: PrivateHeap<X>,
+        read: base.read().run(s) = (Ok(Object(obj)), t),
+    ):
+        vm.ops.simple_assign(Single(Target::left(id.member_private(vm, base)), false), right).run(s) =
+        vm.ops.simple_assign(Single(vm.methods(id.resolve(t)).left(obj), false), right).run(t)
+    {
+        have formed := id.after_base(vm, base, Object(obj), s, t, read);
+        vm.ops.simple_step(id.member_private(vm, base), right, id.make(vm, Object(obj), t), s, t, formed)
+    }
+
+    // The test of a brand never calls a getter. Presence is compatible
+    // with an attempted read throwing a TypeError.
+    theorem setter_only<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, vm: Calls<PrivateHeap<X>>, obj, setter: ℕ, s: PrivateHeap<X>,
+        found: PrivateHeap::lookup(s, obj, id.resolve(s)) =
+            Some(PrivateElement::mk(id.resolve(s), Behavior(PrivateAccessor(None, Some(setter))))),
+    ):
+        id.has(vm.ops, Operand::literal(Object(obj))).run(s) = (Ok(true), s)
+            ∧ vm.private_get(obj, id.resolve(s)).run(s) = vm.ops.error(TypeError).run(s)
+    {
+        ⟨
+            { rw(id.membership(vm.ops, obj, s), found); Refl() },
+            {
+                rw(Calls::private_get, Eval::bind, PrivateHeap::read, PrivateHeap::find(s, obj, id.resolve(s)), found);
+                Refl()
+            },
+        ⟩
+    }
+
+    theorem has_after<X>(
+        id: PrivateIdentifier<PrivateHeap<X>>, ops: PropertyOps<PrivateHeap<X>>, right: Operand<PrivateHeap<X>>, obj: ℕ,
+        s, t: PrivateHeap<X>,
+        read: right.read().run(s) = (Ok(Object(obj)), t),
+    ): id.has(ops, right).run(s) = (Ok(PrivateHeap::lookup(t, obj, id.resolve(t)).is_some()), t) {
+        let test := λ (v: Value) => match v {
+            Object(i) =>
+                Eval::mk<PrivateHeap<X>, Bool>(λ u => (Ok(PrivateHeap::lookup(u, i, id.resolve(u)).is_some()), u)),
+            _ => ops.error(TypeError),
+        };
+        have step := right.bind_read(test, s);
+        rw(Eval::bind, read) in step;
+        step
+    }
+}
+
+namespace Calls {
+    // Each operand is read in order. A non-object right operand takes
+    // precedence over any effects of key conversion on the left.
+    theorem in_after<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, left, right: Operand<S>, key, value: Value, s, t, u: S,
+        first: left.read().run(s) = (Ok(key), t),
+        second: right.read().run(t) = (Ok(value), u),
+    ): vm.contains(symbol, digits, left, right).run(s) =
+        match value {
+            Object(obj) => vm.to_property_key(symbol, digits, key).bind(vm.ops.has_property(obj)).run(u),
+            _ => vm.ops.error(TypeError).run(u),
+        }
+    {
+        let next := λ (name, target: Value) => match target {
+            Object(obj) => vm.to_property_key(symbol, digits, name).bind(vm.ops.has_property(obj)),
+            _ => vm.ops.error(TypeError),
+        };
+        have step := left.both_step(right, next, s);
+        rw(first, second) in step;
+        match value {
+            _ => step,
+        }
+    }
+}
+
+namespace PrivateIdentifier {
+    // Two lexical uses of #x on the very same receiver and heap.
+    theorem same_text_different_brand<X>(
+        text: JSString, outer, inner, obj: ℕ,
+        separate: outer ≠ inner,
+        ops: PropertyOps<PrivateHeap<X>>, s: PrivateHeap<X>, v: Value,
+        bare: s.extra.elements(obj) = [],
+    ): {
+        let a := PrivateName::mk(text, outer);
+        let b := PrivateName::mk(text, inner);
+        let t := PrivateHeap::add(s, obj, PrivateElement::mk(a, PrivateField(v)));
+        let first := PrivateIdentifier::introduce<PrivateHeap<X>>(a, []);
+        let second := PrivateIdentifier::introduce<PrivateHeap<X>>(b, [[a]]);
+        first.has(ops, Operand::literal(Object(obj))).run(t) = (Ok(true), t)
+            ∧ second.has(ops, Operand::literal(Object(obj))).run(t) = (Ok(false), t)
+    } {
+        let a := PrivateName::mk(text, outer);
+        let b := PrivateName::mk(text, inner);
+        let e := PrivateElement::mk(a, PrivateField(v));
+        let t := PrivateHeap::add(s, obj, e);
+        have diff: a ≠ b := λ h => separate(cong_fn(λ (k: PrivateName) => k.serial, h));
+        have fresh: PrivateHeap::lookup(s, obj, a) = None := { rw(PrivateHeap::lookup, bare); Refl() };
+        have missing: PrivateHeap::lookup(t, obj, b) = None := {
+            rw(PrivateHeap::lookup, PrivateHeap::add, PrivateHeap::same);
+            rw(PrivateElement::find_other(s.extra.elements(obj), e, b, diff), bare);
+            Refl()
+        };
+        let first := PrivateIdentifier::introduce<PrivateHeap<X>>(a, []);
+        have present := first.membership(ops, obj, t);
+        rw(closest(a, [], t), PrivateHeap::added(s, obj, e, fresh)) in present;
+        ⟨present, shadow(b, [[a]], ops, obj, t, missing)⟩
+    }
+}
+
+theorem Target::member_agrees<S>(base, index: Operand<S>, strict: Bool, convert: Value → Eval<S, PropertyKey>, s: S):
+    Target::left(RefRecord::member_computed(base, index, strict, convert)).evaluate.run(s) =
+    Target::computed(base, index, strict, convert).evaluate.run(s)
+{
+    let form := λ (v: Value) => RefRecord::computed(v, index, strict, convert);
+    Eval::map_eq(RefRecord::member_computed(base, index, strict, convert),
+        base.read().bind(form), Located, s, base.bind_read(form, s))
+}

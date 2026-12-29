@@ -31,8 +31,7 @@ from reference_tree import reference_steps
 from review import (ANNEX, CALL_METHOD, EARLY_ERRORS, INSERTION, NOTE, OLD_SIMPLE, OLD_TARGETS, TYPE_ANNEX,
                     TYPE_INSERTION, TYPE_NOTE, WEB_SCOPE, agreement, web_replacement)
 from source import (ASSIGNMENT, BINDINGS, CONVERSIONS, CORRECTIONS, DATE, DIRECTORY, ORDINARY, OUTPUT, PRIVATE_ELEMENTS,
-                    REFERENCES, ROOT,
-                    SUPER, SUPER_ACCESS,
+                    PRIVATE_LOOKUP, PROPERTY_ACCESS, REFERENCES, ROOT, SUPER, SUPER_ACCESS,
                     TARGET, TRAVERSAL, Correction, Step, clauses, correct, extract, inventory, numbered, pinned_snapshot,
                     read_algorithms, tally)
 from structured import witness
@@ -176,11 +175,11 @@ class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
         self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, CONVERSIONS,
-                                        PRIVATE_ELEMENTS, SUPER_ACCESS})
+                                        PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 73)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 83)
         self.assertNotIn("IsLooselyEqual", translate(SNAPSHOT))
 
     def test_wrong_revision(self):
@@ -212,6 +211,8 @@ class Import(unittest.TestCase):
                 elif algorithm.clause == SUPER:
                     self.assertIn("fn SuperContext::", view)
                     self.assertNotIn("traversal.hthr:", view)
+                elif output == PROPERTY_ACCESS:
+                    self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.production:
                     number, proof = view.rsplit("traversal.hthr:", 1)[1].split("\n", 1)
                     self.assertEqual(code[TRAVERSAL].splitlines()[int(number) - 1], proof.splitlines()[0])
@@ -226,8 +227,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(a.steps) for a in read_algorithms(SNAPSHOT)])
-        self.assertEqual((full["blocks"], full["steps"]), (77, 492))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (73, 457, 23))
+        self.assertEqual((full["blocks"], full["steps"]), (92, 575))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (83, 507, 26))
 
     def test_private_elements_check_the_name_kind_owner_and_argument_list(self):
         for before, after in [
@@ -248,6 +249,30 @@ class Import(unittest.TestCase):
                 self.assertIn(before, SNAPSHOT)
                 with self.assertRaises(ValueError):
                     generate(read_algorithms(SNAPSHOT.replace(before, after)), ())
+
+    def test_public_and_private_syntax_consume_the_right_operands(self):
+        rules = {r.name: r for r in read_algorithms(SNAPSHOT)}
+        for name, step, before, after in [
+                ("member[]", 4, "|Expression|", "|MemberExpression|"),
+                ("member.", 3, "this |MemberExpression|", "this |CallExpression|"),
+                ("member.#", 2, "_baseReference_", "_fieldNameString_"),
+                ("call[]", 4, "Return ? ", "Return ! "),
+                ("call.", 4, "_strict_", "*true*"),
+                ("call.#", 3, "|PrivateIdentifier|", "|IdentifierName|"),
+                ("in", 6, "_lVal_", "_rVal_"),
+                ("in", 6, "? ToPropertyKey", "! ToPropertyKey"),
+                ("#in", 8, "_privateName_", "_privateIdentifier_"),
+                ("#in", 6, "is not", "is"),
+                ("MakePrivateReference", 1, "PrivateEnvironment", "LexicalEnvironment"),
+                ("ResolvePrivateIdentifier", 3, "[[Description]]", "[[Key]]"),
+                ("ResolvePrivateIdentifier", 7, "_outerPrivateEnv_", "_privateEnv_")]:
+            with self.subTest(name=name, step=step):
+                rule = rules[name]
+                line = rule.steps[step - 1]
+                self.assertIn(before, line)
+                bad = change_step(rule, step, line.replace(before, after))
+                with self.assertRaises(ValueError):
+                    generate(read_algorithms(bad), ())
 
     def test_this_lookup_requires_a_real_outer_step_and_super_preserves_the_receiver(self):
         for before, after in [
@@ -697,6 +722,16 @@ class Import(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             read_algorithms(SNAPSHOT + SNAPSHOT)
 
+    def test_read_only_rules_reject_an_unbound_name_or_a_value_as_a_reference(self):
+        rule = next(r for r in read_algorithms(SNAPSHOT) if r.name == "===")
+        for step, name, reason in [(4, "_missing_", "unsupported term '_missing_'"),
+                                   (4, "_lVal_", "expected reference or value"),
+                                   (3, "_lRef_", "duplicate binding")]:
+            with self.subTest(name=name):
+                bad = change_step(rule, step, rule.steps[step - 1].replace("_rRef_", name))
+                with self.assertRaisesRegex(ValueError, reason):
+                    translate(bad)
+
     def test_reject_unrecognized_source(self):
         cases = [
             ("_x_: a Number,", "_x_: a BigInt,", "unexpected signature"),
@@ -705,9 +740,6 @@ class Import(unittest.TestCase):
             ("1. Perform ? GetValue(_expr_).", "1. Perform ! GetValue(_expr_).", "unsupported expression"),
             ("_expr_ be ? Evaluation", "_expr_ be Evaluation", "unsupported expression"),
             ("the first |AssignmentExpression|", "|AssignmentExpression|", "unsupported term"),
-            ("? GetValue(_rRef_)", "? GetValue(_missing_)", "unsupported term '_missing_'"),
-            ("? GetValue(_rRef_)", "? GetValue(_lVal_)", "expected reference or value"),
-            ("_rRef_ be", "_lRef_ be", "duplicate binding"),
             ("SameValueNonNumber(_x_, _y_)", "Other(_x_, _y_)", "expected the SameType"),
             ("Assert: SameType(_x_, _y_)", "Assert: SameType(_x_, _x_)", "expected the SameType assertion"),
             ("1. NOTE: All other ECMAScript language values are compared by identity.",
@@ -753,8 +785,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 73, "steps": 457, "tests": 192, "assertions": 23, "calls": 209,
-            "propagate": 131, "normal": 2, "refinements": 65, "from_assertions": 4,
+            "rules": 83, "steps": 507, "tests": 199, "assertions": 26, "calls": 246,
+            "propagate": 153, "normal": 2, "refinements": 70, "from_assertions": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -1242,6 +1274,17 @@ class AssignmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unmodified"):
                 inputs(root, LOGICAL)
 
+    def test_async_script_must_signal_completion(self):
+        source = "// flags below\n/*---\nflags: [async]\n---*/\npromise.then($DONE, $DONE);\n"
+        self.assertEqual(modes(source), [False, True])
+        with self.assertRaisesRegex(ValueError, "completion handler"):
+            test_source(source, False)
+        done = "function $DONE() { print('Test262:AsyncTestComplete'); }\n"
+        self.assertEqual(test_source(source, False, done=done), done + source)
+        program = test_source(source, True, node=True, done=done)
+        self.assertIn("globalThis.print", program)
+        self.assertNotIn('"ok"', program)
+
     def test_global_script_and_only_pinned_helpers(self):
         code = "var x = 1;\nif (delete x) throw 0;"
         script = test_source(code, False)
@@ -1287,11 +1330,8 @@ class Check(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.file = self.directory / OUTPUT.name
-        for file in ["evaluation.hthr", "values.hthr", "places.hthr", "descriptors.hthr", "records.hthr",
-                     ORDINARY.name, REFERENCES.name, BINDINGS.name, CONVERSIONS.name, "coercion.hthr",
-                     SUPER_ACCESS.name, "super_scope.hthr", "store.hthr", "private_data.hthr", "private_host.hthr",
-                     PRIVATE_ELEMENTS.name]:
-            shutil.copy(DIRECTORY / file, self.directory)
+        for file in DIRECTORY.glob("*.hthr"):
+            shutil.copy(file, self.directory)
 
     def check(self, file):
         return subprocess.run(
@@ -1301,8 +1341,6 @@ class Check(unittest.TestCase):
         )
 
     def test_date_upgrade_checks_both_sides_of_the_new_call(self):
-        for file in DIRECTORY.glob("*.hthr"):
-            shutil.copy(file, self.directory)
         path = self.directory / "review.hthr"
         candidate = SNAPSHOT.replace(clauses(SNAPSHOT)[DATE], draft.SNAPSHOT.read_text(encoding="utf-8"))
         path.write_text(agreement(candidate.encode()), encoding="utf-8")
@@ -1321,7 +1359,6 @@ class Check(unittest.TestCase):
                 self.assertIn(definition, result.stdout)
 
     def test_review_distinguishes_renaming_from_a_changed_branch(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         renamed = EARLIER_BRANCH.replace("_lVal_", "_leftValue_")
         path.write_text(agreement(renamed.encode()), encoding="utf-8")
@@ -1335,8 +1372,6 @@ class Check(unittest.TestCase):
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_read_cannot_save_a_different_key_for_the_write(self):
-        for file in DIRECTORY.glob("*.hthr"):
-            shutil.copy(file, self.directory)
         path = self.directory / REFERENCES.name
         good = path.read_text()
         self.assertEqual(good.count("ref.rename(key)"), 1)
@@ -1350,7 +1385,6 @@ class Check(unittest.TestCase):
         self.assertIn("fetch", check.stdout)
 
     def test_private_method_refusal_is_translated_and_compared_in_heather(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         before = "If _entry_.[[Kind]] is ~method~, throw a *TypeError*"
         self.assertEqual(SNAPSHOT.count(before), 1)
         changed = SNAPSHOT.replace(before, before.replace("TypeError", "RangeError"))
@@ -1362,8 +1396,29 @@ class Check(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate_Calls_private_set", result.stdout)
 
+    def test_private_membership_branch_order_and_return_values(self):
+        rules = {r.name: r for r in read_algorithms(SNAPSHOT)}
+        rule = rules["#in"]
+        earlier = change_step(rule, 8, rule.steps[7].replace("is ~empty~", "is not ~empty~").replace("false", "true"))
+        earlier = change_step(rule, 9, "1. Return *false*.", earlier)
+        path = self.directory / "review.hthr"
+        path.write_text(agreement(earlier.encode()), encoding="utf-8")
+        result = self.check(path.name)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for name, step, original, changed, function in [
+                ("#in", 9, "true", "false", "PrivateIdentifier_has"),
+                ("in", 5, "TypeError", "ReferenceError", "Calls_contains"),
+                ("MakePrivateReference", 4, "true", "false", "PrivateIdentifier_make")]:
+            with self.subTest(name=name):
+                rule = rules[name]
+                line = rule.steps[step - 1]
+                bad = change_step(rule, step, line.replace(original, changed))
+                path.write_text(agreement(bad.encode()), encoding="utf-8")
+                result = self.check(path.name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("candidate_" + function, result.stdout)
+
     def test_candidate_cannot_change_a_setter_argument(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         changed = SNAPSHOT.replace("« _V_ »", "« *undefined* »")
         path.write_text(agreement(changed.encode()), encoding="utf-8")
@@ -1373,7 +1428,6 @@ class Check(unittest.TestCase):
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_review_checks_helpers_as_well_as_callers(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         for before, after, definition in [
                 ('be *"default"*', 'be *"number"*', 'candidate_Hint_argument'),
@@ -1389,7 +1443,6 @@ class Check(unittest.TestCase):
                 self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_delete_review_rejects_inverted_permission_and_changed_errors(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         for before, after, definition in [
                 ("_desc_.[[Configurable]] is *true*", "_desc_.[[Configurable]] is *false*",
@@ -1406,7 +1459,6 @@ class Check(unittest.TestCase):
                 self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_super_review_catches_wrong_error_even_when_the_key_would_throw(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         before = "is ~uninitialized~, throw a *ReferenceError*"
         self.assertEqual(SNAPSHOT.count(before), 1)
@@ -1417,7 +1469,6 @@ class Check(unittest.TestCase):
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_callable_host_objects_do_not_bypass_the_web_rule(self):
-        self.file.write_bytes(OUTPUT.read_bytes())
         path = self.directory / "review.hthr"
         before = 'has an [[IsHTMLDDA]] internal slot, return *"undefined"*.'
         changed = SNAPSHOT.replace(before, before.replace("undefined", "function"))
@@ -1428,8 +1479,6 @@ class Check(unittest.TestCase):
         self.assertIn("`Refl()` proves an equality only", result.stdout)
 
     def test_strict_assignment_must_notice_a_disappearing_binding(self):
-        for file in DIRECTORY.glob("*.hthr"):
-            shutil.copy(file, self.directory)
         before = "If _stillExists_ is *false* and _S_ is *true*"
         after = "If _stillExists_ is *true* and _S_ is *true*"
         bad = generate(read_algorithms(SNAPSHOT.replace(before, after)), ())[BINDINGS]
@@ -1460,8 +1509,6 @@ class Check(unittest.TestCase):
         self.assertIn("LogicalOr(a, b).operand", result.stdout)
 
     def test_assignment_schedule_catches_a_well_typed_wrong_guard(self):
-        for file in ["operators.hthr", "equality.hthr", "contexts.hthr", "assignment_laws.hthr"]:
-            shutil.copy(DIRECTORY / file, self.directory)
         rule = next(a for a in read_algorithms(SNAPSHOT) if a.name == "??=")
         only_assignment = change_step(rule, 3, FIX.before)
         wrong = translate(only_assignment)
@@ -1476,8 +1523,6 @@ class Check(unittest.TestCase):
         self.assertEqual(self.check("assignment_laws.hthr").returncode, 0)
 
     def test_the_generated_congruence_rejects_swapped_branches(self):
-        for file in ["algorithms.hthr", "contexts.hthr"]:
-            shutil.copy(DIRECTORY / file, self.directory)
         path = self.directory / TRAVERSAL.name
         wrong = TRAVERSAL.read_text().replace("Branch(l_val, Read(yes), Read(no))", "Branch(l_val, Read(no), Read(yes))")
         path.write_text(wrong, encoding="utf-8")
@@ -1497,7 +1542,6 @@ theorem zero_kept:
     Refl()
 }
 """, encoding="utf-8")
-        shutil.copy(DIRECTORY / "contexts.hthr", self.directory)
         # The direct translation and its traversal still agree with one another.
         for path, code in generate(read_algorithms(BROKEN), ()).items():
             (self.directory / path.name).write_text(code, encoding="utf-8")

@@ -26,12 +26,16 @@ ACCESS = "test/language/expressions/property-accessors"
 DELETE = "test/language/expressions/delete"
 WITH = "test/language/statements/with"
 SUPER = "test/language/expressions/super"
+IN = "test/language/expressions/in"
+DONE = "doneprintHandle.js"
 HELPERS = {
+    IN: (DONE,),
     SIMPLE: ("propertyHelper.js",),
     DATE: ("propertyHelper.js",),
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    IN: "5090892029ef0576705dee15e2a023b4c6ccd0b38697fb3910f22521ba171cdd",
     LOGICAL: "7d2e875def8df27d91577923d3187042e8cac9a7fca27a1e4bd56104b7e70a66",
     SIMPLE: "ee634783f211641faa1e87d85561f7c7d666b58c30973ac0181ae9ee652a392b",
     ANNEX: "84d0a37cf6bd000093444c959d85679a8121ccfb07d7a6968f0c45d9855f3aa9",
@@ -46,9 +50,9 @@ PINS = {
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
-          DELETE: "delete", WITH: "with", SUPER: "super property"}
+          DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in"}
 GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
-          "delete": (DELETE,), "with": (WITH,), "super": (SUPER,)}
+          "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,)}
 ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
@@ -82,7 +86,11 @@ def shell(engine, file):
     return r.stdout.strip()
 
 
-def test_source(source, strict, *, node=False, harness=""):
+def asynchronous(source):
+    return re.findall(r"^flags: (.+)$", source, re.M) == ["[async]"]
+
+
+def test_source(source, strict, *, node=False, harness="", done=None):
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
     Use indirect eval to observe the SyntaxError in a parse-negative test.
@@ -92,8 +100,17 @@ def test_source(source, strict, *, node=False, harness=""):
     if ("negative:" in source) != negative or (negative and "$DONOTEVALUATE();" not in source):
         raise ValueError("unrecognized negative test")
     directive = '"use strict";\n' if strict else ""
-    if not negative:
+    if asynchronous(source):
+        if not done or negative:
+            raise ValueError("async tests require a pinned completion handler and a positive script")
+        # A pending promise can leave the shell with status zero. Require
+        # exactly one message from $DONE, never a synchronous pass marker.
+        if node:
+            harness += "globalThis.print = text => console.log(text);\n"
+        program = directive + harness + done + source
+    elif not negative:
         program = directive + harness + source + '\n;(typeof print === "function" ? print : console.log)("ok");\n'
+    if not negative:
         return f'require("node:vm").runInThisContext({json.dumps(program)});\n' if node else program
     return harness + f"""
 (function () {{
@@ -114,7 +131,7 @@ def modes(source):
         return [True]
     if flags == ["[noStrict]"]:
         return [False]
-    if flags not in ([], ["[generated]"]):
+    if flags not in ([], ["[generated]"], ["[async]"]):
         raise ValueError(f"unrecognized flags {flags}")
     return [False, True]
 
@@ -160,9 +177,11 @@ def run_group(engine, folder, scripts, tests):
         node = script_mode(engine, directory)
         for name, source in tests.items():
             extra = includes(source, scripts, folder)
+            expected = "Test262:AsyncTestComplete" if asynchronous(source) else "ok"
             for strict in modes(source):
                 path = Path(directory) / name
-                path.write_text(test_source(source, strict, node=node, harness=harness + extra), encoding="utf-8")
+                program = test_source(source, strict, node=node, harness=harness + extra, done=scripts.get(DONE))
+                path.write_text(program, encoding="utf-8")
                 r = subprocess.run([engine, str(path)], capture_output=True, text=True, timeout=20)
                 if r.returncode < 0:
                     raise ValueError(f"{engine} received signal {-r.returncode} in {name}")
@@ -170,8 +189,8 @@ def run_group(engine, folder, scripts, tests):
                 if r.returncode:
                     result = f"exit {r.returncode}: " + (r.stderr or r.stdout)[-600:].strip()
                 count += 1
-                if result != "ok":
-                    failed[name, result].append("strict" if strict else "sloppy")
+                if result != expected:
+                    failed[name, result or "missing completion marker"].append("strict" if strict else "sloppy")
     failures = sum(map(len, failed.values()))
     label = LABELS[folder]
     print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {len(tests)} files", flush=True)

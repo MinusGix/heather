@@ -13,13 +13,15 @@ from bindings import binding
 from conversions import conversion
 from objects import ordinary
 from private_ops import private_operation
+from property_access import property_access
 from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
 from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
-                    DELETE, MAKE_SUPER, OBJECT_HEADERS, ORDINARY, OUTPUT, PRIVATE_ELEMENTS, PRIVATE_HEADERS,
-                    PRODUCTIONS, RECEIVERS,
-                    REFERENCE_HEADERS, REFERENCES, REVISION, SNAPSHOT, TRAVERSAL, TYPEOF, correct, extract, inventory, parse,
-                    SUPER, SUPER_ACCESS, THIS_HEADERS, locate_edits, pinned_snapshot, read_algorithms, tally)
+                    DELETE, MAKE_PRIVATE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDINARY, OUTPUT,
+                    PRIVATE_ELEMENTS, PRIVATE_HEADERS, PRIVATE_LOOKUP, PRODUCTIONS, PROPERTY_ACCESS,
+                    RECEIVERS, REFERENCE_HEADERS, REFERENCES, RELATIONAL, RESOLVE, REVISION, SNAPSHOT,
+                    SUPER, SUPER_ACCESS, THIS_HEADERS, TRAVERSAL, TYPEOF, correct, extract, inventory, locate_edits,
+                    parse, pinned_snapshot, read_algorithms, tally)
 from super_access import super_access
 from type_queries import callable_test, type_of
 
@@ -352,6 +354,8 @@ def translate(snapshot, corrections=CORRECTIONS):
 
 def emit(algorithm):
     try:
+        if algorithm.clause in (RESOLVE, MAKE_PRIVATE, MEMBER, RELATIONAL):
+            return property_access(algorithm), None
         if algorithm.clause in THIS_HEADERS or algorithm.clause in (MAKE_SUPER, SUPER):
             return super_access(algorithm), None
         if algorithm.clause == TYPEOF:
@@ -381,6 +385,10 @@ def emit(algorithm):
 
 
 def destination(algorithm):
+    if algorithm.clause == RESOLVE:
+        return PRIVATE_LOOKUP
+    if algorithm.clause in (MAKE_PRIVATE, MEMBER, RELATIONAL):
+        return PROPERTY_ACCESS
     if algorithm.clause in (MAKE_SUPER, SUPER):
         return SUPER_ACCESS
     if algorithm.clause in THIS_HEADERS:
@@ -405,7 +413,8 @@ def generate(algorithms, corrections):
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (SUPER_ACCESS, "super_scope"),
-              (PRIVATE_ELEMENTS, "private_data"))}
+              (PRIVATE_ELEMENTS, "private_data"), (PRIVATE_LOOKUP, "private_data"),
+              (PROPERTY_ACCESS, "private_scope"))}
     parts = files[OUTPUT]
     dispatch = False
     assignment_rhs = False

@@ -50,6 +50,64 @@ constructor evaluation is still work to do.
   though the target is a read-only method. It returns the method and
   leaves the entire heap unchanged when the branch keeps the old value.
 
+## How does a spelling become a key?
+
+```js
+class Outer {
+  #x = 1;
+  static has(obj) { return #x in obj; }
+  static Inner = class {
+    #x = 2;
+    static has(obj) { return #x in obj; }
+  };
+}
+const obj = new Outer();
+Outer.has(obj)        // true
+Outer.Inner.has(obj)  // false
+```
+
+[ResolvePrivateIdentifier](../../examples/javascript/private_lookup.hthr)
+searches each frame in order, comparing the private names' descriptions
+to the identifier's StringValue. It returns the first match in the
+nearest matching frame. A [private identifier](../../examples/javascript/private_scope.hthr)
+supplies this spelling and a function from states to frames. The proof
+that a declaration is visible in each state stands for the static check
+on private names. The importer never inserts a default key.
+
+[`PrivateName::nonempty` and `outer_exists`](../../examples/javascript/property_laws.hthr)
+discharge the non-null assertions at the initial lookup and on each
+recursive call. `extend` proves that a match in any prefix of the chain
+shadows everything outside it. `same_text_different_brand` proves the
+two results above on one heap for arbitrary spelling, distinct serials
+and any initial field value. `setter_only` shows that even a positive
+test does not guarantee a successful read. A private setter without
+a getter counts as present.
+
+[Member and call access](../../examples/javascript/property_access.hthr)
+both evaluate and read the base first. `after_base` captures the scope
+then in force. `logical_at` and `simple_at` keep that key for the write
+even if the getter or right operand changes the state. For a computed
+public property, `Target::member_agrees` connects the translated access
+to the target used in the [assignment proofs](javascript-assignments.md).
+
+Public `in` reads **both operands** before testing for an object on the
+right. `Calls::in_after` proves the ordering. If the right side is a
+primitive, a TypeError takes precedence over any conversion of the key.
+For `#x in obj`, the right operand is the only evaluated expression.
+`has_after` uses its final state for both lookup and membership.
+
+To compare with the [pinned Test262 files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/expressions/in)
+in a local checkout, run
+
+```sh
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --group in --engine node
+```
+
+All four [tested shells](javascript-assignments.md) passed 69 runs over
+36 files. The async test uses the pinned `doneprintHandle.js`. A process
+that exits without a completion message fails. Parse errors and `await`
+in this group exercise the engines beyond the formalized fragment.
+
 ## What identifies the field?
 
 The [ECMA-262 operations](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L6675-L6779)

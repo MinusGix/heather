@@ -202,6 +202,23 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-makeprivatereference" type="abstract operation">
+        <h1>
+          MakePrivateReference (
+            _baseValue_: an ECMAScript language value,
+            _privateIdentifier_: a String,
+          ): a Reference Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _privateEnv_ be the running execution context's PrivateEnvironment.
+          1. Assert: _privateEnv_ is not *null*.
+          1. Let _privateName_ be ResolvePrivateIdentifier(_privateEnv_, _privateIdentifier_).
+          1. Return the Reference Record { [[Base]]: _baseValue_, [[ReferencedName]]: _privateName_, [[Strict]]: *true*, [[ThisValue]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-privateelement-specification-type">
       <h1>The PrivateElement Specification Type</h1>
       <p>The PrivateElement type is a Record used in the specification of private class fields, methods, and accessors. Although Property Descriptors are not used for private elements, private fields behave similarly to non-configurable, non-enumerable, writable data properties, private methods behave similarly to non-configurable, non-enumerable, non-writable data properties, and private accessors behave similarly to non-configurable, non-enumerable accessor properties.</p>
@@ -982,6 +999,26 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-resolve-private-identifier" type="abstract operation">
+        <h1>
+          ResolvePrivateIdentifier (
+            _privateEnv_: a PrivateEnvironment Record,
+            _identifier_: a String,
+          ): a Private Name
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _names_ be _privateEnv_.[[Names]].
+          1. For each Private Name _pn_ of _names_, do
+            1. If _pn_.[[Description]] is _identifier_, then
+              1. Return _pn_.
+          1. Let _outerPrivateEnv_ be _privateEnv_.[[OuterPrivateEnvironment]].
+          1. Assert: _outerPrivateEnv_ is not *null*.
+          1. Return ResolvePrivateIdentifier(_outerPrivateEnv_, _identifier_).
+        </emu-alg>
+      </emu-clause>
+
     <emu-clause id="sec-getthisenvironment" type="abstract operation">
       <h1>GetThisEnvironment ( ): an Environment Record</h1>
       <dl class="header">
@@ -1117,6 +1154,52 @@
             1. Remove the own property with name _P_ from _O_.
             1. Return *true*.
           1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-property-accessors-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>MemberExpression : MemberExpression `[` Expression `]`</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |MemberExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _strict_ be IsStrict(this |MemberExpression|).
+          1. Return ? EvaluatePropertyAccessWithExpressionKey(_baseValue_, |Expression|, _strict_).
+        </emu-alg>
+        <emu-grammar>MemberExpression : MemberExpression `.` IdentifierName</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |MemberExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _strict_ be IsStrict(this |MemberExpression|).
+          1. Return EvaluatePropertyAccessWithIdentifierKey(_baseValue_, |IdentifierName|, _strict_).
+        </emu-alg>
+        <emu-grammar>MemberExpression : MemberExpression `.` PrivateIdentifier</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |MemberExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _fieldNameString_ be the StringValue of |PrivateIdentifier|.
+          1. Return MakePrivateReference(_baseValue_, _fieldNameString_).
+        </emu-alg>
+        <emu-grammar>CallExpression : CallExpression `[` Expression `]`</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |CallExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _strict_ be IsStrict(this |CallExpression|).
+          1. Return ? EvaluatePropertyAccessWithExpressionKey(_baseValue_, |Expression|, _strict_).
+        </emu-alg>
+        <emu-grammar>CallExpression : CallExpression `.` IdentifierName</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |CallExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _strict_ be IsStrict(this |CallExpression|).
+          1. Return EvaluatePropertyAccessWithIdentifierKey(_baseValue_, |IdentifierName|, _strict_).
+        </emu-alg>
+        <emu-grammar>CallExpression : CallExpression `.` PrivateIdentifier</emu-grammar>
+        <emu-alg>
+          1. Let _baseReference_ be ? Evaluation of |CallExpression|.
+          1. Let _baseValue_ be ? GetValue(_baseReference_).
+          1. Let _fieldNameString_ be the StringValue of |PrivateIdentifier|.
+          1. Return MakePrivateReference(_baseValue_, _fieldNameString_).
         </emu-alg>
       </emu-clause>
 
@@ -1287,6 +1370,79 @@
           1. Return *true*.
         </emu-alg>
       </emu-clause>
+
+    <emu-clause id="sec-relational-operators-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>RelationalExpression : RelationalExpression `&lt;` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be ? IsLessThan(_lVal_, _rVal_, *true*).
+        1. If _r_ is *undefined*, return *false*.
+        1. Return _r_.
+      </emu-alg>
+      <emu-grammar>RelationalExpression : RelationalExpression `&gt;` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be ? IsLessThan(_rVal_, _lVal_, *false*).
+        1. If _r_ is *undefined*, return *false*.
+        1. Return _r_.
+      </emu-alg>
+      <emu-grammar>RelationalExpression : RelationalExpression `&lt;=` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be ? IsLessThan(_rVal_, _lVal_, *false*).
+        1. If _r_ is either *true* or *undefined*, return *false*.
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>RelationalExpression : RelationalExpression `&gt;=` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Let _r_ be ? IsLessThan(_lVal_, _rVal_, *true*).
+        1. If _r_ is either *true* or *undefined*, return *false*.
+        1. Return *true*.
+      </emu-alg>
+      <emu-grammar>RelationalExpression : RelationalExpression `instanceof` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. Return ? InstanceofOperator(_lVal_, _rVal_).
+      </emu-alg>
+      <emu-grammar>RelationalExpression : RelationalExpression `in` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _lRef_ be ? Evaluation of |RelationalExpression|.
+        1. Let _lVal_ be ? GetValue(_lRef_).
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. If _rVal_ is not an Object, throw a *TypeError* exception.
+        1. Return ? HasProperty(_rVal_, ? ToPropertyKey(_lVal_)).
+      </emu-alg>
+      <emu-grammar>RelationalExpression : PrivateIdentifier `in` ShiftExpression</emu-grammar>
+      <emu-alg>
+        1. Let _privateIdentifier_ be the StringValue of |PrivateIdentifier|.
+        1. Let _rRef_ be ? Evaluation of |ShiftExpression|.
+        1. Let _rVal_ be ? GetValue(_rRef_).
+        1. If _rVal_ is not an Object, throw a *TypeError* exception.
+        1. Let _privateEnv_ be the running execution context's PrivateEnvironment.
+        1. Assert: _privateEnv_ is not *null*.
+        1. Let _privateName_ be ResolvePrivateIdentifier(_privateEnv_, _privateIdentifier_).
+        1. If PrivateElementFind(_rVal_, _privateName_) is ~empty~, return *false*.
+        1. Return *true*.
+      </emu-alg>
+    </emu-clause>
 
     <emu-clause id="sec-equality-operators-runtime-semantics-evaluation" type="sdo">
       <h1>Runtime Semantics: Evaluation</h1>

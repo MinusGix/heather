@@ -1,0 +1,119 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::private_scope;
+
+// ECMA-262 #sec-makeprivatereference
+fn PrivateIdentifier::make<X>(
+    id: PrivateIdentifier<PrivateHeap<X>>,
+    vm: Calls<PrivateHeap<X>>,
+    base: Value,
+    state: PrivateHeap<X>,
+) → RefRecord<PrivateHeap<X>, PropertyName<PrivateHeap<X>>> {
+    let name := id.resolve(state);
+    Private(Property::mk(base, vm.methods(name), true, None))
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// MemberExpression : MemberExpression `[` Expression `]`
+fn RefRecord::member_computed<S>(
+    base, index: Operand<S>,
+    strict: Bool,
+    convert: Value → Eval<S, PropertyKey>,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    RefRecord::computed(value, index, strict, convert)
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// MemberExpression : MemberExpression `.` IdentifierName
+fn RefRecord::member_named<S>(base: Operand<S>, name: JSString, strict: Bool) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    Eval::pure(RefRecord::named(value, name, strict))
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// MemberExpression : MemberExpression `.` PrivateIdentifier
+fn PrivateIdentifier::member_private<X>(
+    id: PrivateIdentifier<PrivateHeap<X>>,
+    vm: Calls<PrivateHeap<X>>,
+    base: Operand<PrivateHeap<X>>,
+) → Eval<PrivateHeap<X>, RefRecord<PrivateHeap<X>, PropertyName<PrivateHeap<X>>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    Eval::mk(λ s => (Ok(id.make(vm, value, s)), s))
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// CallExpression : CallExpression `[` Expression `]`
+fn RefRecord::call_computed<S>(
+    base, index: Operand<S>,
+    strict: Bool,
+    convert: Value → Eval<S, PropertyKey>,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    RefRecord::computed(value, index, strict, convert)
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// CallExpression : CallExpression `.` IdentifierName
+fn RefRecord::call_named<S>(base: Operand<S>, name: JSString, strict: Bool) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    Eval::pure(RefRecord::named(value, name, strict))
+}
+
+// ECMA-262 #sec-property-accessors-runtime-semantics-evaluation
+// CallExpression : CallExpression `.` PrivateIdentifier
+fn PrivateIdentifier::call_private<X>(
+    id: PrivateIdentifier<PrivateHeap<X>>,
+    vm: Calls<PrivateHeap<X>>,
+    base: Operand<PrivateHeap<X>>,
+) → Eval<PrivateHeap<X>, RefRecord<PrivateHeap<X>, PropertyName<PrivateHeap<X>>>> {
+    let ref <- base;
+    let value <- ref.get_value();
+    Eval::mk(λ s => (Ok(id.make(vm, value, s)), s))
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : RelationalExpression `in` ShiftExpression
+fn Calls::contains<S>(vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, left, right: Operand<S>) → Eval<S, Bool> {
+    let a <- left;
+    let name <- a.get_value();
+    let b <- right;
+    let value <- b.get_value();
+    match value {
+        Object(obj) => {
+            let key <- vm.to_property_key(symbol, digits, name);
+            vm.ops.has_property(obj, key)
+        },
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-relational-operators-runtime-semantics-evaluation
+// RelationalExpression : PrivateIdentifier `in` ShiftExpression
+fn PrivateIdentifier::has<X>(
+    id: PrivateIdentifier<PrivateHeap<X>>,
+    ops: PropertyOps<PrivateHeap<X>>,
+    right: Operand<PrivateHeap<X>>,
+) → Eval<PrivateHeap<X>, Bool> {
+    let ref <- right;
+    let value <- ref.get_value();
+    match value {
+        Object(obj) => {
+            apply Eval::mk;
+            λ s => {
+                let name := id.resolve(s);
+                let present := match PrivateElement::find(s.extra.elements(obj), name) {
+                    None => false,
+                    Some(_) => true,
+                };
+                (Ok(present), s)
+            }
+        },
+        _ => ops.error(TypeError),
+    }
+}

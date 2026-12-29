@@ -10,7 +10,7 @@ from textwrap import dedent
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f84cacfc08c294a0c4ab7cfd23f35ea2c76272083d30b89e76477b314dc9bbfb"
+SNAPSHOT_SHA256 = "a91cfbee06f2dd89c1e1af13e85840f1e60b6723c02559fe52088614d57d92a4"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -23,6 +23,8 @@ BINDINGS = DIRECTORY / "bindings.hthr"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
 CONVERSIONS = DIRECTORY / "conversions.hthr"
 PRIVATE_ELEMENTS = DIRECTORY / "private_elements.hthr"
+PRIVATE_LOOKUP = DIRECTORY / "private_lookup.hthr"
+PROPERTY_ACCESS = DIRECTORY / "property_access.hthr"
 PARAMETER = re.compile(r"_[A-Za-z][A-Za-z0-9]*_")
 
 # Headers include the argument and return contracts. In an Evaluation clause
@@ -126,6 +128,10 @@ THIS_HEADERS = {
 }
 MAKE_SUPER = "sec-makesuperpropertyreference"
 SUPER = "sec-super-keyword-runtime-semantics-evaluation"
+RESOLVE = "sec-resolve-private-identifier"
+MAKE_PRIVATE = "sec-makeprivatereference"
+MEMBER = "sec-property-accessors-runtime-semantics-evaluation"
+RELATIONAL = "sec-relational-operators-runtime-semantics-evaluation"
 HEADERS = {
     "sec-numeric-types-number-equal": f"Number::equal {NUMBER}",
     "sec-numeric-types-number-sameValue": f"Number::sameValue {NUMBER}",
@@ -143,6 +149,9 @@ HEADERS = {
     "sec-object.is": "Object.is ( _value1_, _value2_ )",
     **OBJECT_HEADERS,
     **PRIVATE_HEADERS,
+    RESOLVE: ("ResolvePrivateIdentifier ( _privateEnv_: a PrivateEnvironment Record, "
+              "_identifier_: a String, ): a Private Name"),
+    MAKE_PRIVATE: f"MakePrivateReference ( {BASE}_privateIdentifier_: a String, ): a Reference Record",
     **CONVERSION_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
@@ -154,6 +163,18 @@ ASSIGNMENT = "sec-assignment-operators-runtime-semantics-evaluation"
 TYPEOF = "sec-typeof-operator-runtime-semantics-evaluation"
 DELETE = "sec-delete-operator-runtime-semantics-evaluation"
 PRODUCTIONS = {
+    MEMBER: {
+        f"{form}Expression : {form}Expression {suffix}": f"{form.lower()}{operator}"
+        for form in ("Member", "Call")
+        for suffix, operator in [("`[` Expression `]`", "[]"), ("`.` IdentifierName", "."),
+                                 ("`.` PrivateIdentifier", ".#")]
+    },
+    RELATIONAL: {
+        **{f"RelationalExpression : RelationalExpression `{op}` ShiftExpression": None
+           for op in ("<", ">", "<=", ">=", "instanceof")},
+        "RelationalExpression : RelationalExpression `in` ShiftExpression": "in",
+        "RelationalExpression : PrivateIdentifier `in` ShiftExpression": "#in",
+    },
     SUPER: {
         "SuperProperty : `super` `[` Expression `]`": "computed",
         "SuperProperty : `super` `.` IdentifierName": "named",
@@ -216,6 +237,8 @@ class Algorithm:
 
     @property
     def name(self):
+        if self.clause in (MEMBER, RELATIONAL):
+            return PRODUCTIONS[self.clause][self.production]
         if self.production:
             return "".join(re.findall(r"`([^`]+)`", self.production))
         name = self.header.partition(" (")[0]

@@ -10,8 +10,8 @@ def access(node):
     field = unwrap(node, "Access")
     if field.get("base") == {"RunningExecutionContext": {}}:
         require(field["form"] == {"Apo": {"desc": None}} and field["kind"] == {"Component": {"hasPostfix": False}}
-                and field["name"] == "LexicalEnvironment", "expected a lexical environment")
-        return "the running execution context's LexicalEnvironment"
+                and field["name"] in ("LexicalEnvironment", "PrivateEnvironment"), "expected an environment")
+        return "the running execution context's " + field["name"]
     require(field["form"] == {"Dot": {}}, "expected dot access")
     owner = field["base"]
     base = (access(owner) if "Access" in owner else f"_{variable(owner)}_") + "."

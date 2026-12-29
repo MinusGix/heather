@@ -1,0 +1,29 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::private_data;
+
+// ECMA-262 #sec-resolve-private-identifier
+fn PrivateName::local(names: List<PrivateName>, spelling: JSString) → Option<PrivateName> {
+    match names {
+        [] => None,
+        [name, .._] with (rest) => if name.description == spelling { Some(name) } else { rest },
+    }
+}
+
+fn PrivateName::search(frames: List<List<PrivateName>>, spelling: JSString) → Option<PrivateName> {
+    match frames {
+        [] => None,
+        [names, .._] with (outer) => match PrivateName::local(names, spelling) {
+            Some(name) => Some(name),
+            None => outer,
+        },
+    }
+}
+
+fn PrivateName::resolve(
+    frames: List<List<PrivateName>>,
+    spelling: JSString,
+    visible: ∥PrivateName::search(frames, spelling).is_some()∥,
+) → PrivateName {
+    PrivateName::search(frames, spelling).here(visible)
+}

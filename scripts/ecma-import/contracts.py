@@ -12,7 +12,7 @@ from call_sites import calls
 from source import DIRECTORY, PARAMETER, REVISION, SPEC_SHA256, clauses
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "11f23322ea1ff8bd04d89e70454d4383eaf20d4606020d873afba5919f03e272"
+PIN = "fcc10e451160b5296e2123f8a96a11a2320a03044c7348f23af785bfff4fc561"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -98,7 +98,7 @@ TYPES = {
     "a Property Descriptor or *undefined*": "Descriptor|Undefined",
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
-    "a Function Environment Record": "FunctionEnvironment",
+    "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
     "an integer in the inclusive interval from 2 to 36": "Radix",
     "a Parse Node": "Node", "an |Expression| Parse Node": "Expression",
     "an |IdentifierName| Parse Node": "IdentifierName",

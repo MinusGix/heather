@@ -7,7 +7,8 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, OBJECT_HEADERS, SUPER, THIS_HEADERS
+from source import (ASSIGNMENT, BINDING_HEADERS, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, RELATIONAL,
+                    SUPER, THIS_HEADERS)
 from structured import require, unwrap
 
 
@@ -133,6 +134,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "~string~ or ~number~"
         if name == "PrivateMethodOrAccessorAdd" and p["ty"] == "a Private Element":
             return "a PrivateElement"
+        if name == "ResolvePrivateIdentifier" and p["ty"] == "a Private Environment Record":
+            return "a PrivateEnvironment Record"
         return p["ty"]
 
     args = "".join(("optional " if i == optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
@@ -163,6 +166,18 @@ def audit(algorithm, calls, arities):
         extra["IsStrict"] = ("", 1)
         if algorithm.name == "super.":
             syntax.add("StringValue")
+    if algorithm.clause == MEMBER:
+        if algorithm.name.endswith(".#"):
+            syntax.add("StringValue")
+        else:
+            extra["IsStrict"] = ("", 1)
+            if algorithm.name.endswith("[]"):
+                extra[COMPUTED] = ("?", 3)
+    if algorithm.clause == RELATIONAL:
+        if algorithm.name == "#in":
+            syntax.add("StringValue")
+        else:
+            extra.update({"HasProperty": ("?", 2), "ToPropertyKey": ("?", 1)})
     if algorithm.clause in THIS_HEADERS or algorithm.clause in (SUPER, MAKE_SUPER):
         syntax.add("InvokeMethodExpression")
     if algorithm.name in ("Get", "Set", "GetValue", "PutValue", "HasProperty", "GetIdentifierReference",

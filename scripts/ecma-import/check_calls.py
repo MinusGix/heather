@@ -16,6 +16,7 @@ NODES = {
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
     "SuperProperty", "AssignmentPattern",
+    "PrivateIdentifier", "ShiftExpression", "MemberExpression", "CallExpression",
 }
 MEMBERS = {
     "Object": {"Object", "Function"}, "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
@@ -29,6 +30,9 @@ SLOTS = {
     "ReferencedName": ("Reference", "Value|PrivateName"),
     "Strict": ("Reference", "Boolean"),
     "Key": ("PrivateElement", "PrivateName"),
+    "Names": ("PrivateEnvironment", "List<PrivateName>"),
+    "OuterPrivateEnvironment": ("PrivateEnvironment", "PrivateEnvironment|Null"),
+    "Description": ("PrivateName", "String"),
     "Value": ("Descriptor|PrivateElement", "Value"),
     "Get": ("Descriptor|PrivateElement", "Function|Undefined"),
     "Set": ("Descriptor|PrivateElement", "Function|Undefined"),
@@ -41,6 +45,7 @@ CONSTANTS = {
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~string~": "Hint", "~number~": "Hint", "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
+    "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
     "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
 }
 # Each ! needs an individual review even when the called operation can
@@ -318,9 +323,12 @@ def check_rule(rule, catalog):
                 sites.append((site, data))
             result[path] = test, sites
             if path in blocks:
-                if m := re.fullmatch(rf"For each element ({VAR}) of ({VAR}), do", text):
-                    argument(m[2], "List<String>", flow.declared, catalog)
-                    yes.declared[m[1]] = "String"
+                if m := re.fullmatch(rf"For each (element|Private Name) ({VAR}) of ({VAR}), do", text):
+                    element = "String" if m[1] == "element" else "PrivateName"
+                    argument(m[3], f"List<{element}>", flow.declared, catalog)
+                    if m[2] in yes.declared:
+                        raise ValueError(f"duplicate loop variable {m[2]}")
+                    yes.declared[m[2]] = element
                     block(path, yes)
                 elif text == "Repeat,":
                     block(path, yes)

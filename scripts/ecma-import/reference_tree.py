@@ -30,8 +30,9 @@ def reference_steps(body, *, allocation=False):
                 yield from descend(loop["body"], prefix + "  ")
             elif "ForEachStep" in step:
                 loop = unwrap(step, "ForEachStep")
-                require(loop["ty"] is None and loop["forward"] is True, "expected forward iteration")
-                yield lead + f"For each element _{variable(loop['variable'])}_ of {expression(loop['expr'])}, do"
+                require(loop["ty"] in (None, "a Private Name") and loop["forward"] is True, "expected forward iteration")
+                kind = "Private Name" if loop["ty"] else "element"
+                yield lead + f"For each {kind} _{variable(loop['variable'])}_ of {expression(loop['expr'])}, do"
                 yield from descend(loop["body"], prefix + "  ")
             else:
                 yield lead + statement(step)

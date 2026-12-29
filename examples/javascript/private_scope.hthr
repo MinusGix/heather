@@ -1,0 +1,15 @@
+// The PrivateIdentifier is supplied after static name validation.
+// Every possible state has a visible declaration of this spelling.
+// Which declaration wins is computed by ResolvePrivateIdentifier.
+import self::private_lookup;
+import self::private_locations;
+
+struct PrivateIdentifier<S> {
+    spelling: JSString,
+    frames: S → List<List<PrivateName>>,
+    visible: ∀ s: S, ∥PrivateName::search(frames(s), spelling).is_some()∥,
+}
+
+fn PrivateIdentifier::resolve<S>(id: PrivateIdentifier<S>, s: S) → PrivateName {
+    PrivateName::resolve(id.frames(s), id.spelling, id.visible(s))
+}
