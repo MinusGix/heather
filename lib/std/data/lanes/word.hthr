@@ -61,7 +61,7 @@ namespace Lanes {
         q: m <= ys.len(),
         fits: m < 2 ^ 64,
     ) → C {
-        rounds(n, m, some, fits, λ i there totals => both(op, totals, both(f, load(xs, i, n, le_trans(_, _, _, there, p)), load(ys, i, n, le_trans(_, _, _, there, q)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, lt_of_lt_of_le(_, _, _, h, p)), at(ys, i, lt_of_lt_of_le(_, _, _, h, q)))), all(n, unit))
+        rounds(n, m, some, fits, λ i there totals => both(op, totals, both(f, load(xs, i, n, le_trans(there, p)), load(ys, i, n, le_trans(there, q)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, lt_of_lt_of_le(h, p)), at(ys, i, lt_of_lt_of_le(h, q)))), all(n, unit))
     }
 
     // The same with `n` totals of `g` neighbours each.
@@ -109,9 +109,9 @@ namespace Loop {
         Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))).run((0, start)) = Lanes::both_by(n, m, some, op, laws.unit, f, xs, ys, start, p, q, fits)
     {
         let xs_ :=
-            Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(_, _, _, h, p), many := λ i there => le_trans(_, _, _, there, p));
+            Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(h, p), many := λ i there => le_trans(there, p));
         let ys_ :=
-            Gives::load(n, m, ys, one := λ i h => lt_of_lt_of_le(_, _, _, h, q), many := λ i there => le_trans(_, _, _, there, q));
+            Gives::load(n, m, ys, one := λ i h => lt_of_lt_of_le(h, q), many := λ i there => le_trans(there, q));
         count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
     }
 
@@ -151,7 +151,7 @@ namespace Lanes {
         λ b i j there h less => {
             let now := present(n, b, i, there);
             have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) :=
-                at_of_nth(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
+                at_of_nth(nth_load(b.items, i, n, le_trans(there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
             nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(cong_args(λ g x => Some(value(i + j, g, x)), le_unique(_, _, _, h), same))
         }
     }

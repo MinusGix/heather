@@ -445,7 +445,7 @@ namespace Native {
             LinuxCall::more =>
                 (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
         };
-        for_each(15, P(c), all, l, le_of_leb(_, _, (both_of(c, l, h))))(h)
+        for_each(15, P(c), all, l, le_of_leb((both_of(c, l, h))))(h)
     }
 
     // What is in memory after the call.
@@ -480,7 +480,7 @@ namespace Native {
         results: (t: Mach) → t.at(0) = reply_of(c, vs, k, o).word → ((l: ℕ) → untouched(c, l) → t.at(l) = reg_words(x.gpr)(l)) → t.mem = Memory::mk(mem_after(call, c, x, reply_of(c, vs, k, o).word, reply_of(c, vs, k, o).bytes), world_after(c, vs, k, o)) → AtLabel(under(A, who), c.ways())(c.answered()(vs))(λ _ => Way::mk(0, few_of(c.params()), []))(0)(first_words(all_inside(0, c.convention().results), t)),
     }
 
-    theorem inside_same(p: ℕ, small: p < 15): seen_inside(0, p) = p { way_false(_, _, _, leb_false(15, p, small)) }
+    theorem inside_same(p: ℕ, small: p < 15): seen_inside(0, p) = p { way_false(_, _, _, leb_false(small)) }
 
     theorem after_reg(
         { own: Rights }, f: Frame(own), g: Gprs, v: View, m: Memory, l: ℕ,
@@ -602,9 +602,9 @@ namespace Native {
         let t :=
             entered(f, with_row(reg_words(g), v), Memory::mk(mem_after(call, c, x, a.word, a.bytes), world_after(c, vs, k, o)));
         have same_: ((l: ℕ) → untouched(c, l) → t.at(l) = reg_words(x.gpr)(l)) :=
-            λ l h => after_reg(f, g, v, Memory::mk(mem_after(call, c, x, a.word, a.bytes), world_after(c, vs, k, o)), l, le_of_leb(_, _, both_of(c, l, h))).trans(untouched_there(x.gpr, c, a, u, l, h));
+            λ l h => after_reg(f, g, v, Memory::mk(mem_after(call, c, x, a.word, a.bytes), world_after(c, vs, k, o)), l, le_of_leb(both_of(c, l, h))).trans(untouched_there(x.gpr, c, a, u, l, h));
         have kept: ((p: ℕ) → untouched(c, p) → t.at(seen_inside(0, p)) = s.at(seen_inside(0, p))) := λ p h => {
-            have small := le_of_leb(_, _, both_of(c, p, h));
+            have small := le_of_leb(both_of(c, p, h));
             rw(inside_same(p, small));
             same_(p, h).trans(reg(p, small).trans(entered_reg(f, regs, Memory::mk(x.mem, o), p, small).symm))
         };
@@ -827,7 +827,7 @@ namespace Native {
                 λ l some below => at_(l, below).trans(refused_there(x.gpr, l, some, below));
             let s := entered(f, regs, m);
             have kept: ((p: ℕ) → untouched(c, p) → t.at(seen_inside(0, p)) = s.at(seen_inside(0, p))) := λ p h' => {
-                have small := le_of_leb(_, _, both_of(c, p, h'));
+                have small := le_of_leb(both_of(c, p, h'));
                 rw(inside_same(p, small));
                 same_(p, not_first(c, p, h'), small).trans(h.reg(p, small).trans(entered_reg(f, regs, m, p, small).symm))
             };
@@ -887,17 +887,17 @@ namespace Native {
     theorem large_or_not(n, m: ℕ): Nat::le_bool(n, m) = (! blt(m, n)) {
         match is_: Nat::le_bool(n, m) {
             true => {
-                have h: n <= m := le_of_leb(n, m, is_);
-                have b: blt(m, n) = false := leb_false(Succ(m), n, by omega);
+                have h: n <= m := le_of_leb(is_);
+                have b: blt(m, n) = false := leb_false(by omega);
                 rw(b);
                 Refl()
             },
             false => {
                 have less: m < n := match lt_or_ge(m, n) {
                     Inl(h) => h,
-                    Inr(h) => impossible_tf(leb_true(n, m, h).symm.trans(is_)),
+                    Inr(h) => impossible_tf(leb_true(h).symm.trans(is_)),
                 };
-                have b: blt(m, n) = true := leb_true(Succ(m), n, less);
+                have b: blt(m, n) = true := leb_true(less);
                 rw(b);
                 Refl()
             },
@@ -1477,7 +1477,7 @@ namespace Native {
         h: Range::mk(start, size).Has(a),
     ): CameLater(o.ask(About::memory, Linux::Request::memory(start, size)), a) {
         rw(CameLater, World::ask, Linux::gained, yes);
-        Rights::or_left(_, _, leb_true(_, _, h))
+        Rights::or_left(_, _, leb_true(h))
     }
 
     theorem asks_pages_bounds(s: Space, start, size: BitVec(64), right: asks_pages(s, start, size)):
@@ -1492,15 +1492,15 @@ namespace Native {
         let more := both_true(_, _, first.snd);
         let aligned := both_true(_, _, both_.snd);
         let size_ok := both_true(_, _, aligned.snd);
-        have begins: start.to_nat() = Space::first.to_nat() + 8 * s.words.len() := same_sound(_, _, first.fst);
-        have whole: size.to_nat() = 8 * (size.to_nat() / 8) := same_sound(_, _, more.fst);
-        have room: s.words.len() + size.to_nat() / 8 <= Space::most := le_of_leb(_, _, more.snd);
+        have begins: start.to_nat() = Space::first.to_nat() + 8 * s.words.len() := same_sound(first.fst);
+        have whole: size.to_nat() = 8 * (size.to_nat() / 8) := same_sound(more.fst);
+        have room: s.words.len() + size.to_nat() / 8 <= Space::most := le_of_leb(more.snd);
         have start_first: Space::first.to_nat() = 0x10_0000_0000 := Refl();
         have most_is: Space::most = 0x400_0000_0000 := Refl();
         have upper: 2 ^ 47 = 0x8000_0000_0000 := Refl();
-        have start_mod: start.to_nat() % 4096 = 0 := same_sound(_, _, aligned.fst);
-        have size_pos: 1 <= size.to_nat() := le_of_leb(_, _, size_ok.fst);
-        have size_mod: size.to_nat() % 4096 = 0 := same_sound(_, _, size_ok.snd);
+        have start_mod: start.to_nat() % 4096 = 0 := same_sound(aligned.fst);
+        have size_pos: 1 <= size.to_nat() := le_of_leb(size_ok.fst);
+        have size_mod: size.to_nat() % 4096 = 0 := same_sound(size_ok.snd);
         ⟨by omega, start_mod, by omega, size_mod, by omega⟩
     }
 
@@ -1566,7 +1566,7 @@ namespace Native {
                 match eq_ans: beq(answer, start) {
                     true => laid_outside(x.mem, start, size.to_nat(), bytes, a, λ in_ => no({
                         rw(Linux::gained_at, LinuxCall::request, eq_ans);
-                        leb_true(_, _, in_)
+                        leb_true(in_)
                     })),
                     false => Refl(),
                 }
@@ -1628,11 +1628,11 @@ namespace Native {
             LinuxCall::receive =>
                 call_serves(own, offers, LinuxCall::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::open =>
-                serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::open, Lent::disk, BitVec::of_nat(vs.snd.fst.len()), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(4096, _, may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::open, Lent::disk, BitVec::of_nat(vs.snd.fst.len()), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::fetch =>
-                serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may), le_of_leb(_, _, right)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may), le_of_leb(right)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::close =>
-                serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
+                serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::more =>
                 call_serves(own, offers, LinuxCall::more, start, all, words, base, there, vs, Linux::Service::more, Lent::memory, λ f A regs o x reg given => more_facts(f, A, vs, right, regs, o, x, reg, given)),
         }

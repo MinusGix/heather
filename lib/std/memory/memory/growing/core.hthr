@@ -275,7 +275,7 @@ theorem piece_there({ start, count, long: u64 }, yes: is_piece(start, count, lon
     rw(is_piece) in yes;
     have ⟨both, third⟩ := Bool::and_true_split(yes);
     have ⟨first, second⟩ := Bool::and_true_split(both);
-    PieceThere::mk(region_of(count, le_of_leb(_, _, first), le_of_leb(_, _, second)), inside_is(third))
+    PieceThere::mk(region_of(count, le_of_leb(first), le_of_leb(second)), inside_is(third))
 }
 
 theorem Growing::has(

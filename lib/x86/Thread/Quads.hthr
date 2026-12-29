@@ -47,7 +47,7 @@ theorem Shuffle::unpacked({ n: ℕ }, half: Half, w: ℕ, a, b: Bits(n), i: ℕ,
 theorem Lanes::one_block(
     f: Bits(128) → Bits(128) → Bits(128), a, b: Bits(128),
 ): Lanes::zipLanes(128, f, a, b) = f(a, b) {
-    Lanes::only(Lanes::zipLanes(128, f, a, b)).symm.trans(Lanes::zip(128, f, a, b, 0, le_of_leb(1, 1, Refl())).trans(same_two(f, Lanes::only(a), Lanes::only(b))))
+    Lanes::only(Lanes::zipLanes(128, f, a, b)).symm.trans(Lanes::zip(128, f, a, b, 0, le_of_leb(Refl())).trans(same_two(f, Lanes::only(a), Lanes::only(b))))
 }
 
 namespace Bytewise {
@@ -98,7 +98,7 @@ namespace Quad {
         Quad(m.word(128, 16, la), word(m, la, 0), word(m, la, 1), word(m, la, 2), word(m, la, 3))
     {
         have at: (j: ℕ) → Nat::le_bool(4 * Succ(j), 16) → m.word(128, 16, la).lane(32, j) = word(m, la, j) :=
-            λ j h => Bytewise::lane_there(m, 128, 16, la, 4, j, Refl(), le_of_leb(_, _, h));
+            λ j h => Bytewise::lane_there(m, 128, 16, la, 4, j, Refl(), le_of_leb(h));
         Quad(first = at(0, Refl()), second = at(1, Refl()), third = at(2, Refl()), fourth = at(3, Refl()))
     }
 
@@ -122,7 +122,7 @@ namespace Quad {
         let add: Bits(32) → Bits(32) → Bits(32) := λ a b => PackedOp::apply(a, b, PackedOp::padd);
         have at: (j: ℕ) → (j < 4) → (u, w: Bits(32)) → x.lane(32, j) = u → y.lane(32, j) = w → Lanes::zipLanes(32, add, x, y).lane(32, j) = u + w :=
             λ j h u w e f => Lanes::zip(32, add, x, y, j, h).trans(added(e, f));
-        same(Operands::applied_is(λ _ _ => Lanes::zipLanes(32, add), old, x, y), Quad(first = at(0, le_of_leb(1, 4, Refl()), _, _, p.first, q.first), second = at(1, le_of_leb(2, 4, Refl()), _, _, p.second, q.second), third = at(2, le_of_leb(3, 4, Refl()), _, _, p.third, q.third), fourth = at(3, le_of_leb(4, 4, Refl()), _, _, p.fourth, q.fourth)))
+        same(Operands::applied_is(λ _ _ => Lanes::zipLanes(32, add), old, x, y), Quad(first = at(0, le_of_leb(Refl()), _, _, p.first, q.first), second = at(1, le_of_leb(Refl()), _, _, p.second, q.second), third = at(2, le_of_leb(Refl()), _, _, p.third, q.third), fourth = at(3, le_of_leb(Refl()), _, _, p.fourth, q.fourth)))
     }
 
     fn swizzled(control: ℕ) → VecFn { λ _ _ _ x => ShuffleOp::apply(bv(control, 8), x, ShuffleOp::pshufd) }
@@ -138,14 +138,14 @@ namespace Quad {
     theorem reversed({ old, left, x: Bits(128) }, { a, b, c, d: Bits(32) }, p: Quad(x, a, b, c, d)):
         Quad(Made::by (Operands::applied(swizzled(27), 128, 128), (old, (left, (x, ())))), d, c, b, a)
     {
-        Quad(first = swizzle(27, 0, le_of_leb(1, 4, Refl())).trans(p.fourth), second = swizzle(27, 1, le_of_leb(2, 4, Refl())).trans(p.third), third = swizzle(27, 2, le_of_leb(3, 4, Refl())).trans(p.second), fourth = swizzle(27, 3, le_of_leb(4, 4, Refl())).trans(p.first))
+        Quad(first = swizzle(27, 0, le_of_leb(Refl())).trans(p.fourth), second = swizzle(27, 1, le_of_leb(Refl())).trans(p.third), third = swizzle(27, 2, le_of_leb(Refl())).trans(p.second), fourth = swizzle(27, 3, le_of_leb(Refl())).trans(p.first))
     }
 
     // 0x0E takes the upper two.
     theorem upper({ old, left, x: Bits(128) }, { a, b, c, d: Bits(32) }, p: Quad(x, a, b, c, d)):
         Quad(Made::by (Operands::applied(swizzled(14), 128, 128), (old, (left, (x, ())))), c, d, a, a)
     {
-        Quad(first = swizzle(14, 0, le_of_leb(1, 4, Refl())).trans(p.third), second = swizzle(14, 1, le_of_leb(2, 4, Refl())).trans(p.fourth), third = swizzle(14, 2, le_of_leb(3, 4, Refl())).trans(p.first), fourth = swizzle(14, 3, le_of_leb(4, 4, Refl())).trans(p.first))
+        Quad(first = swizzle(14, 0, le_of_leb(Refl())).trans(p.third), second = swizzle(14, 1, le_of_leb(Refl())).trans(p.fourth), third = swizzle(14, 2, le_of_leb(Refl())).trans(p.first), fourth = swizzle(14, 3, le_of_leb(Refl())).trans(p.first))
     }
 
     fn unpacked(half: Half) → VecFn { λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, 64)) }
@@ -160,7 +160,7 @@ namespace Quad {
             λ w i k h => Lanes::inner(w, 64, 32, 2, i, k, Refl(), h);
         have move: (u, w: Bits(128)) → (i, j, k: ℕ) → (k < 2) → u.lane(64, i) = w.lane(64, j) → u.lane(32, 2 * i + k) = w.lane(32, 2 * j + k) :=
             λ u w i j k h e => Eq::trans(at(u, i, k, h), map_eq(λ (v: Bits(64)) => v.lane(32, k), _, _, e).trans(at(w, j, k, h)));
-        Quad(first = move(x, y, 0, i, 0, le_of_leb(1, 2, Refl()), low), second = move(x, y, 0, i, 1, le_of_leb(2, 2, Refl()), low), third = move(x, z, 1, j, 0, le_of_leb(1, 2, Refl()), high), fourth = move(x, z, 1, j, 1, le_of_leb(2, 2, Refl()), high))
+        Quad(first = move(x, y, 0, i, 0, le_of_leb(Refl()), low), second = move(x, y, 0, i, 1, le_of_leb(Refl()), low), third = move(x, z, 1, j, 0, le_of_leb(Refl()), high), fourth = move(x, z, 1, j, 1, le_of_leb(Refl()), high))
     }
 
     // PUNPCKLQDQ and PUNPCKHQDQ
@@ -176,7 +176,7 @@ namespace Quad {
         q: Quad(y, e, f, g, h),
     ): Quad(Made::by (Operands::applied(unpacked(Half::low), 128, 128), (old, (x, (y, ())))), a, b, e, f) {
         let r :=
-            of_halves(0, 0, unpack(old := old, x := x, y := y, Half::low, 0, le_of_leb(1, 2, Refl())), unpack(old := old, x := x, y := y, Half::low, 1, le_of_leb(2, 2, Refl())));
+            of_halves(0, 0, unpack(old := old, x := x, y := y, Half::low, 0, le_of_leb(Refl())), unpack(old := old, x := x, y := y, Half::low, 1, le_of_leb(Refl())));
         Quad(first = r.first.trans(p.first), second = r.second.trans(p.second), third = r.third.trans(q.first), fourth = r.fourth.trans(q.second))
     }
 
@@ -186,7 +186,7 @@ namespace Quad {
         q: Quad(y, e, f, g, h),
     ): Quad(Made::by (Operands::applied(unpacked(Half::high), 128, 128), (old, (x, (y, ())))), c, d, g, h) {
         let r :=
-            of_halves(1, 1, unpack(old := old, x := x, y := y, Half::high, 0, le_of_leb(1, 2, Refl())), unpack(old := old, x := x, y := y, Half::high, 1, le_of_leb(2, 2, Refl())));
+            of_halves(1, 1, unpack(old := old, x := x, y := y, Half::high, 0, le_of_leb(Refl())), unpack(old := old, x := x, y := y, Half::high, 1, le_of_leb(Refl())));
         Quad(first = r.first.trans(p.third), second = r.second.trans(p.fourth), third = r.third.trans(q.third), fourth = r.fourth.trans(q.fourth))
     }
 }

@@ -195,7 +195,7 @@ namespace Native {
 
     theorem same_at(l, k: ℕ, b: Bool, p: Nat::eq_bool(l, k) = b, h: l = k → Empty): b = false {
         match b {
-            true => false_elim(h(same_sound(l, k, p))),
+            true => false_elim(h(same_sound(p))),
             false => Refl(),
         }
     }
@@ -281,7 +281,7 @@ namespace Native {
     }
 
     theorem slot_small(i, j, n, u: ℕ, i8: i < 8, h: j < n, small: 8 * (u + n) < 2 ^ 31): 8 * (u + j) + i < 2 ^ 64 {
-        slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(2 ^ 31, 2 ^ 64, Refl()))
+        slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(Refl()))
     }
 
     theorem in_slot(
@@ -346,7 +346,7 @@ namespace Native {
         match n {
             0 => λ _ => Refl(),
             n + 1 with (ih) =>
-                λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(n, f.slots, few))),
+                λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(few))),
         }
     }
 
@@ -361,7 +361,7 @@ namespace Native {
                     Inr(q) =>
                         J(λ (j: ℕ) (_: n = j) => m.write(8, slot_at(f, n), s.at(15 + n)).word(64, 8, slot_at(f, j)) = s.at(15 + j), Bytewise::word_kept(m, slot_at(f, n), s.at(15 + n)), the_last(j, n, below, q)),
                     Inl(p) =>
-                        Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ (k: ℕ) => k < n, is_, p))))).trans(ih(le_of_lt(n, f.slots, few), j, p)),
+                        Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ (k: ℕ) => k < n, is_, p))))).trans(ih(le_of_lt(few), j, p)),
                 }
             },
         }
@@ -401,12 +401,12 @@ namespace Native {
     ): Holds(own, f, s.set(15 + j, x), v with { mem = v.mem.write(8, slot_at(f, j), x) }) {
         have slot: (∀ k < f.slots, (b: Bool) → Nat::eq_bool(j, k) = b → v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = way(b, x, s.at(15 + k))) := λ k g b => match b {
             true =>
-                λ p => eq_subst_r(λ (k: ℕ) => v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = x, same_sound(j, k, p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
+                λ p => eq_subst_r(λ (k: ℕ) => v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = x, same_sound(p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
             false =>
                 λ p => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))).trans(h.slots(k, g)),
         };
         have byte: ((a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem.write(8, slot_at(f, j), x)(a) = s.mem.bytes(a)) :=
-            λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
+            λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
         Holds::mk(λ l g => Eq::trans(h.regs(l, g), map_eq(λ (x: Bits(64)) => Some(x), _, _, put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, p)))), h.sp, λ k g => slot(k, g, Nat::eq_bool(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
     }
 

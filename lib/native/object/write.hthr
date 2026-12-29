@@ -163,19 +163,19 @@ namespace Elf {
                     eq_subst_r(λ (c: List<u8>) => read_part_payload(front ++ c ++ rest, name, Kind::nobits, use_, front.len(), c.len() + zeros, link, info, align, row) = Some(Part::mk(name, Kind::nobits, use_, link, info, align, row, c, zeros)), c_eq.symm, res)
                 },
                 bytes => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::bytes, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::bytes, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::bytes, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 symbols => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::symbols, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::symbols, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::symbols, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 names => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::names, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::names, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::names, use_, link, info, align, row, content, front, rest, Refl()))
                 },
                 rela => {
-                    have z_eq: zeros = 0 := same_sound(zeros, 0, pl);
+                    have z_eq: zeros = 0 := same_sound(pl);
                     eq_subst_r(λ (z: ℕ) => read_part_payload(front ++ content ++ rest, name, Kind::rela, use_, front.len(), content.len() + z, link, info, align, row) = Some(Part::mk(name, Kind::rela, use_, link, info, align, row, content, z)), z_eq.symm, part_payload_read_file(name, Kind::rela, use_, link, info, align, row, content, front, rest, Refl()))
                 },
             },
@@ -222,10 +222,10 @@ namespace Elf {
             Part::mk(name, kind, use_, link, info, align, row, content, zeros) => {
                 have z0: zeros = 0 := match kind generalizing (ok, not_nb) {
                     nobits => false_elim(impossible_ft(not_nb.symm)),
-                    bytes => same_sound(zeros, 0, both(_, _, ok).snd),
-                    symbols => same_sound(zeros, 0, both(_, _, ok).snd),
-                    names => same_sound(zeros, 0, both(_, _, ok).snd),
-                    rela => same_sound(zeros, 0, both(_, _, ok).snd),
+                    bytes => same_sound(both(_, _, ok).snd),
+                    symbols => same_sound(both(_, _, ok).snd),
+                    names => same_sound(both(_, _, ok).snd),
+                    rela => same_sound(both(_, _, ok).snd),
                 };
                 map_eq(λ (z: ℕ) => content.len() + z, _, _, z0).trans(add_zero_nat(content.len()))
             },
@@ -272,7 +272,7 @@ namespace Elf {
         let file := front ++ p.content ++ contents(ps);
         have sz: p.size() = p.content.len() := part_non_nobits_size(p, p_ok, not_nb);
         have guard_ok: (Nat::le_bool(end, at_) && Nat::apart(at_, p.size(), sh_start, sh_size)) = true := {
-            have g1 := leb_true(end, at_, after);
+            have g1 := leb_true(after);
             have g2 := Nat::apart_right(at_, p.size(), sh_start, sh_size, past);
             by ground(g1, g2)
         };
@@ -400,7 +400,7 @@ namespace Elf {
     }
 
     theorem mod_64_8: EHDR_SIZE % 8 = 0 {
-        div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(1, 8, Refl())).right
+        div_mod_unique(EHDR_SIZE, 8, 8, 0, Refl(), le_of_leb(Refl())).right
     }
 
     theorem header_of_ok(sections, count, names: ℕ, ge: Nat::le_bool(EHDR_SIZE, sections) = true, al: sections % 8 = 0):
@@ -456,7 +456,7 @@ namespace Elf {
         have total: file_of(names, parts).len() = EHDR_SIZE + (Succ(parts.len()) * SHDR_SIZE + contents(parts).len()) :=
             l1.trans(sums(_, _, _, _, h_len, l2.trans(sums(_, _, _, _, t_len, Refl()))));
         rw(total);
-        leb_true(_, _, add_le_inside(EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, contents(parts).len()))
+        leb_true(add_le_inside(EHDR_SIZE, Succ(parts.len()) * SHDR_SIZE, contents(parts).len()))
     }
 
     theorem file_parts(names: ℕ, parts: List<Part>, ok: all_valid(parts) = true):
@@ -648,7 +648,7 @@ namespace Elf {
     }
 
     theorem byte_zero: Nat::eq_bool(BitVec::of_nat(0, n := 8).to_nat(), 0) = true {
-        by rw(BitVec::to_nat_of_nat(8, 0, le_of_leb(1, 256, Refl())))
+        by rw(BitVec::to_nat_of_nat(8, 0, le_of_leb(Refl())))
     }
 
     theorem cstr_cons(
@@ -906,7 +906,7 @@ namespace Elf {
 
     theorem whole_rows(n, size: ℕ, h: size = n * SYM_SIZE): (size / SYM_SIZE = n) × (size % SYM_SIZE = 0) {
         let u :=
-            div_mod_unique(size, SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(1, SYM_SIZE, Refl()));
+            div_mod_unique(size, SYM_SIZE, n, 0, plus_zero_right(n * SYM_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 
@@ -937,7 +937,7 @@ namespace Elf {
             by rw(row, whole);
         have first: without_none(table.info) = Some(own.len()) := map_eq(without_none, _, _, info);
         have room: Nat::le_bool(own.len(), (own ++ others).len()) :=
-            leb_true(_, _, before_both(_, _, _, len_append(own, others)));
+            leb_true(before_both(_, _, _, len_append(own, others)));
         have own_read: read_symbols(false, names, parts, (own ++ others).take(own.len())) = Some(inside) :=
             map_eq(read_symbols(false, names, parts), _, _, take_append_len(own, others)).trans(k);
         have others_read: read_symbols(true, names, parts, (own ++ others).drop(own.len())) = Some(symbols) :=
@@ -1512,7 +1512,7 @@ namespace Elf {
 
     theorem whole_rela_rows(n, size: ℕ, h: size = n * RELA_SIZE): (size / RELA_SIZE = n) × (size % RELA_SIZE = 0) {
         let u :=
-            div_mod_unique(size, RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(1, RELA_SIZE, Refl()));
+            div_mod_unique(size, RELA_SIZE, n, 0, plus_zero_right(n * RELA_SIZE).trans(h.symm), le_of_leb(Refl()));
         (u.left, u.right)
     }
 

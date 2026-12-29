@@ -1053,7 +1053,7 @@ struct Numbers(n: u64) {
 
 namespace Numbers({ n: u64 }) {
     fn set(self: &mut Numbers(n), i, x: u64, low: i < n) {
-        self := Numbers::mk(put_at(self.words, i.to_nat(), x, lt_of_lt_of_le(_, _, _, low, self.long)), still_long(length_replace, self.long));
+        self := Numbers::mk(put_at(self.words, i.to_nat(), x, lt_of_lt_of_le(low, self.long)), still_long(length_replace, self.long));
     }
 
     // All are 0 now, whatever was there.
@@ -1070,12 +1070,12 @@ namespace Numbers({ n: u64 }) {
             λ k s => ∀ t < k, number_at(s.words, t) = 0,
             λ i s low so_far => λ t under => if is: t = i.to_nat() {
                 rw(is);
-                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(i.to_nat())) = number_or(Some(0)) :=
-                    by rw(nth_put_at_same(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)));
+                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(low, s.long)).get(i.to_nat())) = number_or(Some(0)) :=
+                    by rw(nth_put_at_same(s.words, i.to_nat(), 0, lt_of_lt_of_le(low, s.long)));
                 h
             } else {
-                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(t)) = number_or(s.words.get(t)) :=
-                    by rw(nth_put_at_other(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long), t, is));
+                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(low, s.long)).get(t)) = number_or(s.words.get(t)) :=
+                    by rw(nth_put_at_other(s.words, i.to_nat(), 0, lt_of_lt_of_le(low, s.long), t, is));
                 h.trans(so_far(t, by omega))
             },
             s,

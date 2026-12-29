@@ -90,7 +90,7 @@ theorem grown_so_often(
     b_tight: Tight(b, n),
     b_fits: n <= room_at(b),
 ): a = b {
-    le_antisym(_, _, one_step_for(a_tight, b_fits), one_step_for(b_tight, a_fits))
+    le_antisym(one_step_for(a_tight, b_fits), one_step_for(b_tight, a_fits))
 }
 
 // # The primes
@@ -163,7 +163,7 @@ fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }
 theorem counted: Nat::eq_bool(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
 
 theorem ninety_five(out: Output): primes_below(500, out).len() = 95 {
-    as_many_primes(500, out, no_output).trans(same_sound(_, _, counted))
+    as_many_primes(500, out, no_output).trans(same_sound(counted))
 }
 
 theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: AskedFor(log, n), is: n = 95): log = asked(6) {

@@ -39,7 +39,7 @@ namespace Bytewise {
         h: Range::mk(to, n).Has(a) → Empty,
     ): m.filled(to, n, x)(a) = m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - to), n) = c → (if c { x } else { m(a) }) = m(a) := λ c => match c {
-            true => λ e => false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
+            true => λ e => false_elim(h(le_of_leb(e))),
             false => λ _ => Refl(),
         };
         either(blt(Bits::toNat(a - to), n), Refl())

@@ -85,7 +85,7 @@ namespace Native {
     theorem own_after(n: ℕ): first_own <= first_own + n { at_most_more(first_own, n) }
 
     theorem some_numbers(n: ℕ): 0 < first_own + n {
-        lt_of_lt_of_le(0, first_own, _, le_of_leb(1, first_own, Refl()), own_after(n))
+        lt_of_lt_of_le(le_of_leb(Refl()), own_after(n))
     }
 
     // The words that the code starts with may be anything after the arguments.
@@ -328,7 +328,7 @@ namespace Native {
         let b := both_true(_, _, a.snd);
         have tops: (x.out + most_words(ways) <= n) × (flow_top(picked.code) <= n) := larger_right(_, _, n, le_refl(n));
         have few: up + n <= f.slots := fits_first(up, n, _, _, slots);
-        have out_few: x.out <= n := le_trans(_, _, _, at_most_sum(x.out, most_words(ways)), tops.fst);
+        have out_few: x.out <= n := le_trans(at_most_sum(x.out, most_words(ways)), tops.fst);
         have all_there: x.out <= ps.len() :=
             args_there(_, _, _, _, _, after_from(params)(first), all_places(v.kept, v.args).trans(map_eq(λ (k: ℕ) => k + v.args.len(), _, _, count)), enough);
         let q := take_right(f, up, n, few, ps)(x.out, 0, s, a.fst, all_there, none_first(_, _, out_few));
@@ -345,7 +345,7 @@ namespace Native {
         let P := λ (l: ℕ) (w, t: Mach) => Known((known_last(v, x, ways))(l), w, t) × (t.mem = w.mem);
         have leads: Prepares(up, f, n, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), P) := λ l w t g mem => {
             let e :=
-                bring_right(f, up, n, few, w, known_last(v, x, ways)(l))(t, ends_apart(up, n, f.slots, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, none_first(_, _, le_trans(_, _, _, after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))), g);
+                bring_right(f, up, n, few, w, known_last(v, x, ways)(l))(t, ends_apart(up, n, f.slots, v.kept, v.results)(x.first, 0, after_params(nth_way(ways)(l))(0), x.out, b.fst), top_both(n, _, _, from_word_top(n, v.kept)(x.first, 0, none_first(_, _, le_trans(after_least(params)(x.first), out_few))), from_word_top(n, v.results)(after_params(nth_way(ways)(l))(0), x.out, within_all(x.out, _, _, n, way_words(ways)(l), tops.fst))), g);
             (e.runs, (e.there, e.same_mem.trans(mem)))
         };
         run_first(conv, K, _, _, _, s, q.runs, ends_weaken(machine(f, conv, K), _, _, _, λ l t g => finishes(f, A, sums, told, all, v, x, params, ways, code, r, w, w', s, t, l, g.witness, ok, g.proof.fst, same_, Refl(), g.proof.snd.fst, g.proof.snd.snd), t, in_slots_right(up, f, conv, K, n, picked.code)(tops.snd, slots, b.snd, _, w', k, λ l => native::machine::slots::Native::bring(up, known_last(v, x, ways)(l)), P, leads, t, λ _ _ => Refl(), q.same_mem)))
@@ -415,7 +415,7 @@ namespace Native {
         let u' := from_inside(more, v);
         let safe := unplanned(up, conv, u', x, ways, picked.code);
         let K := calls_of(A, few_of(params), D, sums, WorldOnTheWay(may, ways, r, s.mem.world));
-        have enough: after_params(params)(0) <= v.args.len() := le_of_leb(_, _, both_true(_, _, o.fst).fst);
+        have enough: after_params(params)(0) <= v.args.len() := le_of_leb(both_true(_, _, o.fst).fst);
         have by_: ((c: Bool) → done.ok = c → f.slots = all_slots(way(c, plan.own, more), v) → GivenInside(A, way(c, plan.own, more), v, params, vs, s) → Ends(machine(f, conv, K), way(c, done.code, safe))(Finishes(own, f, may, A, few_of(params), from_inside(way(c, plan.own, more), v), x, ways, told, r, first_words(from_inside(way(c, plan.own, more), v).kept ++ from_inside(way(c, plan.own, more), v).args, s), s))(s)) := λ c => match c {
             true =>
                 λ yes slots given => planned_right(f, A, D, conv, sums, WD, told, all, same_all, u, params, ways, code, plan.moves, vs, r, s, x.first, all_slots(plan.own, v), slots, Good::mk(b.fst, fits), yes, stocked, clear, given, goes),
@@ -466,7 +466,7 @@ namespace Native {
         { own: Rights }, f: Frame(own), regs: ℕ → Bits(64), m: Memory, j: ℕ,
         h: j < f.slots,
     ): entered(f, regs, m).at(15 + j) = m.bytes.word(64, 8, slot_at(f, j)) {
-        way_false(_, _, _, leb_false(Succ(15 + j), 15, below_next_le(15, 15 + j, slot_first(j)))).trans(way_false(_, _, _, leb_false(first_wide, 15 + j, slot_not_wide(j, f.slots, f.under, h, f.small))).trans(map_eq(λ (j: ℕ) => m.bytes.word(64, 8, slot_at(f, j)), _, _, slot_back(j))))
+        way_false(_, _, _, leb_false(below_next_le(15, 15 + j, slot_first(j)))).trans(way_false(_, _, _, leb_false(slot_not_wide(j, f.slots, f.under, h, f.small))).trans(map_eq(λ (j: ℕ) => m.bytes.word(64, 8, slot_at(f, j)), _, _, slot_back(j))))
     }
 
     theorem wide_not_reg(p: ℕ, h: 2 ^ 32 <= p): 15 < Succ(p) { by omega }
@@ -476,7 +476,7 @@ namespace Native {
         { own: Rights }, f: Frame(own), regs: ℕ → Bits(64), m: Memory, p: ℕ,
         h: first_wide <= p,
     ): entered(f, regs, m).at(p) = regs(p) {
-        way_false(_, _, _, leb_false(Succ(p), 15, wide_not_reg(p, h))).trans(way_true(_, _, _, leb_true(_, _, h)))
+        way_false(_, _, _, leb_false(wide_not_reg(p, h))).trans(way_true(_, _, _, leb_true(h)))
     }
 
     theorem entered_called(
@@ -485,7 +485,7 @@ namespace Native {
         h: Entry(own, f, n, may, A, base, to, lines, regs, v),
     ): Called(own, f, n, base, lines, entered(f, regs, Memory::mk(v.mem, o)), v) {
         let m := v.mem;
-        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => Eq::trans(h.regs(l, small), map_eq(λ (x: Bits(64)) => Some(x), _, _, way_true(_, _, _, leb_true(Succ(l), 15, small)))), λ j small => entered_slot(f, regs, Memory::mk(m, o), j, small), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)), h.up)
+        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => Eq::trans(h.regs(l, small), map_eq(λ (x: Bits(64)) => Some(x), _, _, way_true(_, _, _, leb_true(small)))), λ j small => entered_slot(f, regs, Memory::mk(m, o), j, small), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)), h.up)
     }
 
     // The routine has returned by way `l`, with the values that `r` says: they are in the
@@ -579,7 +579,7 @@ namespace Native {
     theorem room_for_one(n, k: ℕ): n < Succ(n) + k { by omega }
 
     theorem first_there_(params: List<Ty>, n: ℕ): 0 < after_params(params)(Succ(n)) {
-        lt_of_lt_of_le(_, _, _, first_below(n), after_least(params)(Succ(n)))
+        lt_of_lt_of_le(first_below(n), after_least(params)(Succ(n)))
     }
 
     // The central theorem of this part of the compiler. If the program leaves by `r`, and
@@ -625,7 +625,7 @@ namespace Native {
                 let ends := known_both(_, _, _, _, g.there);
                 let count := after_params(nth_way(ways)(l))(0);
                 have few: count <= u.results.len() :=
-                    le_trans(_, _, _, way_words(ways)(l), le_trans(_, _, _, le_of_leb(_, _, room.fst), no_more_than(_, _, same_length(n, v.results))));
+                    le_trans(way_words(ways)(l), le_trans(le_of_leb(room.fst), no_more_than(_, _, same_length(n, v.results))));
                 let got := from_word_gives(u.results, g.w, t)(count, e.out, few, ends.snd);
                 let old :=
                     from_word_gives(u.kept, g.w, t)(e.first, 0, no_more_than(_, _, inside_count(n, v)), ends.fst);
@@ -633,12 +633,12 @@ namespace Native {
                 have kept: (∀ i < v.kept.len(), t'.at(seen_inside(n, nth_place(v.kept)(i))) = s.at(seen_inside(n, nth_place(v.kept)(i)))) := λ i small => {
                     let small' := up_below(i, v.kept.len(), small);
                     have there: t.at(nth_place(all_inside(n, v.kept))(i)) = s.at(nth_place(all_inside(n, v.kept))(i)) :=
-                        old(Succ(i), small').trans(map_eq(g.w.at, _, _, from_zero(Succ(i))).trans(g.kept(Succ(i), lt_of_lt_of_le(_, _, _, small', after_least(params)(e.first))).trans(kept_first(u.kept, u.args, s, Succ(i), eq_subst_l(λ (k: ℕ) => Succ(i) < k, inside_count(n, v), small')))));
+                        old(Succ(i), small').trans(map_eq(g.w.at, _, _, from_zero(Succ(i))).trans(g.kept(Succ(i), lt_of_lt_of_le(small', after_least(params)(e.first))).trans(kept_first(u.kept, u.args, s, Succ(i), eq_subst_l(λ (k: ℕ) => Succ(i) < k, inside_count(n, v), small')))));
                     tagged_clear(many, l, _, t, λ _ => inside_clear(n, _, clear_there(0, v.kept)(clear.fst, i, small))).trans(eq_subst_l(λ (p: ℕ) => t.at(p) = s.at(p), nth_inside(n, v.kept)(i), there))
                 };
                 have moved: SameFrom(e.out, 0, after_params(nth_way(ways)(l))(e.out), g.w, first_words(u.results, t')) := λ j below => {
                     have j_small: j < count := below_part(e.out, j, _, _, after_from(nth_way(ways)(l))(e.out), below);
-                    map_eq(λ (k: ℕ) => t'.at(nth_place(u.results)(k)), _, _, from_zero(j)).trans(tagged_clear(many, l, _, t, λ m => clear_there(0, u.results)(all_inside_clear(n, v.results)(when_way(_, _, clear.snd, m)), j, lt_of_lt_of_le(_, _, _, j_small, few))).trans(got(j, j_small)))
+                    map_eq(λ (k: ℕ) => t'.at(nth_place(u.results)(k)), _, _, from_zero(j)).trans(tagged_clear(many, l, _, t, λ m => clear_there(0, u.results)(all_inside_clear(n, v.results)(when_way(_, _, clear.snd, m)), j, lt_of_lt_of_le(j_small, few))).trans(got(j, j_small)))
                 };
                 have same_mem: t'.mem = g.w.mem := tagged_mem(many, l, t).trans(g.same_mem);
                 have mem: OnlyMay(own, f, may, A, s.mem, t'.mem) :=

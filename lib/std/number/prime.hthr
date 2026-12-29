@@ -102,7 +102,7 @@ theorem LeastFactor::prime({ p, n: ℕ }, h: LeastFactor(p, n)): Prime(p) {
     ?cases := match eq_dec(d, 1) {
         Inl(one) => Inl(one),
         Inr(other) => {
-            have pos: 0 < p := lt_of_lt_of_le(0, 2, p, by omega, h.large);
+            have pos: 0 < p := lt_of_lt_of_le(by omega, h.large);
             have some: 0 < d := Divides::pos(g, pos);
             have down: d <= p := Divides::le(g, pos);
             have up: p <= d := h.least(d, by omega, Divides::trans(g, h.divides));
@@ -201,7 +201,7 @@ theorem infinitely_many_primes(n: ℕ): ∃ p: ℕ, n < p ∧ Prime(p) {
 }
 
 namespace Prime {
-    theorem pos({ p: ℕ }, h: Prime(p)): 0 < p { lt_of_lt_of_le(0, 2, p, by omega, h.large) }
+    theorem pos({ p: ℕ }, h: Prime(p)): 0 < p { lt_of_lt_of_le(by omega, h.large) }
 
     theorem coprime({ p, a: ℕ }, h: Prime(p), g: ¬(p ∣ a)): Coprime(p, a) {
         Coprime::of(λ d left right => match h.only(d, left) {

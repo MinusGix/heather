@@ -135,7 +135,7 @@ namespace Allows {
         less: k < size,
         h: Allows(own, kind, la, size),
     ): Allows(own, kind, la, k) {
-        Allows(fits = first_fits(_, k, size, _, less, h.fits), each = λ j l => h.each(j, lt_trans(j, k, size, l, less)))
+        Allows(fits = first_fits(_, k, size, _, less, h.fits), each = λ j l => h.each(j, lt_trans(l, less)))
     }
 
     theorem second(
@@ -143,7 +143,7 @@ namespace Allows {
         less: k < size,
         h: Allows(own, kind, la, size),
     ): Allows(own, kind, la + bv(k, 64), size - k) {
-        have at: k + (size - k) = size := split_at(k, size, le_of_lt(k, size, less));
+        have at: k + (size - k) = size := split_at(k, size, le_of_lt(less));
         have to: Bits::toNat(la + bv(k, 64)) = la.to_nat() + k :=
             Linear::toNat_plus(la, k, first_below(_, k, size, _, less, h.fits));
         Allows(fits = eq_subst_r(λ (x: ℕ) => x + (size - k) <= 2 ^ 64, to, second_fits(_, k, _, size, _, at, h.fits)), each = λ j l => eq_subst_r(λ (a: Linear) => own.Permits(kind, a), Linear::plus_plus(la, k, j), h.each(k + j, second_below(k, _, size, j, at, l))))
@@ -218,9 +218,9 @@ namespace Prog {
             looks_inPage(own := own, f := f, see := see, kind, la, n, some, page, may);
         match lt_or_ge(first, n) {
             Inl(short) => {
-                have no: ble(n, first) = false := leb_false(n, first, short);
+                have no: ble(n, first) = false := leb_false(short);
                 have inside: la.to_nat() % 4096 + first < 4096 := first_below(_, first, n, _, short, page);
-                have at: first + (n - first) = n := split_at(first, n, le_of_lt(first, n, short));
+                have at: first + (n - first) = n := split_at(first, n, le_of_lt(short));
                 have turn: Bits::toNat(la + bv(first, 64)) % 4096 = la.to_nat() % 4096 + first :=
                     map_eq(λ (x: ℕ) => x % 4096, _, _, Linear::toNat_plus(la, first, first_below(_, first, n, _, short, may.fits))).trans(same_page(la.to_nat(), 4096, first, inside).right);
                 have page': OnePage(la + bv(first, 64), n - first) :=
@@ -233,7 +233,7 @@ namespace Prog {
                 })
             },
             Inr(whole') => {
-                have yes: ble(n, first) := leb_true(n, first, whole');
+                have yes: ble(n, first) := leb_true(whole');
                 eq_subst_r(λ (b: Bool) => Locates(own, f, see, la, n, if b { Physical::locateInPage(la, n, Access::ofUser(kind)) } else { shows(Choice::linesTranslatedApart).bind(λ apart => if apart { Physical::locateInPage(la, first, Access::ofUser(kind)).bind(λ head => Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind)).bind(λ tail => pure(head ++ tail))) } else { Physical::locateInPage(la, n, Access::ofUser(kind)) }) }), yes.symm, whole)
             },
         }
@@ -245,7 +245,7 @@ namespace Prog {
         page: OnePage(la, n),
         may: Allows(own, kind, la, n),
     ): Locates(own, f, see, la, n, Physical::locateLines(la, n, Access::ofUser(kind))) {
-        looks_lines_at(own := own, f := f, see := see, kind, la, n, 64 - (la.to_nat() % 64), room_at_least(_, _, _, mod_lt(la.to_nat(), 64, zero_below(63)), split_at(la.to_nat() % 64, 64, le_of_lt(_, _, mod_lt(la.to_nat(), 64, zero_below(63))))), some, page, may)
+        looks_lines_at(own := own, f := f, see := see, kind, la, n, 64 - (la.to_nat() % 64), room_at_least(_, _, _, mod_lt(la.to_nat(), 64, zero_below(63)), split_at(la.to_nat() % 64, 64, le_of_lt(mod_lt(la.to_nat(), 64, zero_below(63))))), some, page, may)
     }
 
     theorem looks_retried(
@@ -284,7 +284,7 @@ namespace Prog {
     ):
         Locates(own, f, see, la, n, Physical::retried(parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), ..List::map(List::map(List::range(count + 1), λ (x: ℕ) => first + 4096 * x), λ (k: ℕ) => Physical::locateInPage(la + bv(k, 64), min(4096, n - k), Access::ofUser(kind)))])).bind(λ ls => pure(ls.flatten())))
     {
-        have at: first + (n - first) = n := split_at(first, n, le_of_lt(first, n, less));
+        have at: first + (n - first) = n := split_at(first, n, le_of_lt(less));
         have page': OnePage(la + bv(first, 64), n - first) :=
             eq_subst_r(λ (x: ℕ) => x + (n - first) <= 4096, next.symm, rest_fits(first, _, n, _, at, wide));
         have pages: Looks(own, f.place(), see, PageFault(own), λ ls => ls = [List::map(la.span(first), f.place()), List::map(Linear::span(la + bv(first, 64), n - first), f.place())], parAll(d, [Physical::locateInPage(la, first, Access::ofUser(kind)), Physical::locateInPage(la + bv(first, 64), n - first, Access::ofUser(kind))])) :=
@@ -297,7 +297,7 @@ namespace Prog {
 
     theorem below_differs(a, b: ℕ, h: a < b): beq(a, b) = false {
         have by_value: (c: Bool) → beq(a, b) = c → c = false := λ c => match c {
-            true => λ e => false_elim(lt_irrefl(a, eq_subst_r(λ (x: ℕ) => a < x, same_sound(a, b, e), h))),
+            true => λ e => false_elim(lt_irrefl(a, eq_subst_r(λ (x: ℕ) => a < x, same_sound(e), h))),
             false => λ _ => Refl(),
         };
         by_value(beq(a, b), Refl())
@@ -329,7 +329,7 @@ namespace Prog {
     ): Locates(own, f, see, la, n, Physical::locate(la, n, Access::ofUser(kind))) {
         let r := la.to_nat() % 4096;
         have low: r < 4096 := mod_lt(la.to_nat(), 4096, zero_below(4095));
-        have at: r + (4096 - r) = 4096 := split_at(r, 4096, le_of_lt(_, _, low));
+        have at: r + (4096 - r) = 4096 := split_at(r, 4096, le_of_lt(low));
         have room: 0 < 4096 - r := room_at_least(r, 4096, _, low, at);
         let x := 4096 - r;
         have from: Locates(own, f, see, la, n, locateFrom(kind, la, n, min(n, x))) := match lt_or_ge(x, n) {
@@ -338,10 +338,10 @@ namespace Prog {
                 have next: Bits::toNat(la + bv(x, 64)) % 4096 = 0 :=
                     map_eq(λ (k: ℕ) => k % 4096, _, _, Linear::toNat_plus(la, x, inside)).trans(next_page(la.to_nat(), 4096, x, zero_below(4095), at));
                 have none: ((n - x) - 1) / 4096 = 0 :=
-                    div_of_lt(_, 4096, one_less(x, _, n, 4096, split_at(x, n, le_of_lt(x, n, short)), wide, zero_below(4095)));
+                    div_of_lt(_, 4096, one_less(x, _, n, 4096, split_at(x, n, le_of_lt(short)), wide, zero_below(4095)));
                 have two: Locates(own, f, see, la, n, locateFrom(kind, la, n, x)) :=
                     eq_subst_r(λ (b: Bool) => Locates(own, f, see, la, n, if b { Physical::locateLines(la, n, Access::ofUser(kind)) } else { locatePages(kind, la, n, x) }), below_differs(x, n, short).symm, looks_pages(own := own, f := f, see := see, kind, la, n, x, ((n - x) - 1) / 4096, none, if Access::ofUser(kind).isShadow() { Choice::accessesReorder } else { Choice::laterFaultFirst }, room, short, wide, page_full(r, x, 4096, at, x, le_refl(x)), next, may));
-                eq_subst_r(λ (k: ℕ) => Locates(own, f, see, la, n, locateFrom(kind, la, n, k)), min_eq_r(n, x, le_of_lt(x, n, short)), two)
+                eq_subst_r(λ (k: ℕ) => Locates(own, f, see, la, n, locateFrom(kind, la, n, k)), min_eq_r(n, x, le_of_lt(short)), two)
             },
             Inr(long) => {
                 have one: Locates(own, f, see, la, n, Physical::locateLines(la, n, Access::ofUser(kind))) :=

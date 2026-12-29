@@ -95,7 +95,7 @@ namespace Native::Optimize {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] with (after) => λ h => {
                     let P := λ (zs: List<ℕ>) => Places::has(n, zs) == true;
-                    one_of_true(P, Nat::eq_bool(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_mono_r(Nat::eq_bool(n, y), _, _, ih(ys), h)), one_of_is(P, Nat::le_bool(x, y), _, _, or_mono_r(Nat::eq_bool(n, y), _, _, after, h), Bool::or_true_iff.mpr(Inr(ih([y, ..ys], h)))))
+                    one_of_true(P, Nat::eq_bool(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(q), or_mono_r(Nat::eq_bool(n, y), _, _, ih(ys), h)), one_of_is(P, Nat::le_bool(x, y), _, _, or_mono_r(Nat::eq_bool(n, y), _, _, after, h), Bool::or_true_iff.mpr(Inr(ih([y, ..ys], h)))))
                 },
             },
         }
@@ -118,7 +118,7 @@ namespace Native::Optimize {
                 _,
                 _,
                 λ q => match Bool::or_true_split(h) {
-                    Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(n, x, e), le_of_leb(k, x, q))),
+                    Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(e), le_of_leb(q))),
                     Inr(h) => ih(h),
                 },
                 h,

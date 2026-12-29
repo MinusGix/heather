@@ -221,7 +221,7 @@ namespace BitVec {
 
 // At the sign threshold the unsigned magnitude is the half modulus.
 // Above it, subtracting the full modulus leaves a magnitude at most half.
-theorem word_diff_eq(a, m: ℕ, h: a < m): BitVec::neg_magnitude(a, m) + a = m { sub_add_cancel(a, m, le_of_lt(a, m, h)) }
+theorem word_diff_eq(a, m: ℕ, h: a < m): BitVec::neg_magnitude(a, m) + a = m { sub_add_cancel(a, m, le_of_lt(h)) }
 
 theorem word_negative_size(d, x, p, m: ℕ, h: p <= x, e: d + x = m, t: m = p + p): d <= p { by omega }
 
@@ -304,7 +304,7 @@ namespace SInt {
         let x := BitVec::of_nat(a, n := Succ(k));
         let h := le_cast(Succ(a), Succ(a), Succ(a), p, Refl(), ones_succ_pow(k), le_refl(Succ(a)));
         let e :=
-            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(a, p, m, h, word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k))));
+            BitVec::to_nat_of_nat(Succ(k), a, lt_trans(h, word_half_fits(p, m, pow_two_pos(k), pow_two_succ_add(k))));
         let s := BitVec::sign_bit_small(k, x, eq_subst_l(λ (v: ℕ) => v < p, e, h));
         BitVec::to_int_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(x.to_nat(), a, e))
     }

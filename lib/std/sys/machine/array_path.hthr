@@ -200,7 +200,7 @@ theorem List::run_agree<A>(
     agree: xs.Agree(ys, Span::mk(lo + s.base, s.len)),
 ): xs.run_list(lo, n).Agree(ys.run_list(lo, n), s) {
     λ j h => {
-        let inside := lt_of_lt_of_le(j, s.base + s.len, n, Span::bounds(s, j, h).right, within);
+        let inside := lt_of_lt_of_le(Span::bounds(s, j, h).right, within);
         List::run_list_nth(xs, lo, n, j, inside).trans(agree(lo + j, Span::shifted(s, lo, j, lo + j, Refl(), h)).trans(List::run_list_nth(ys, lo, n, j, inside).symm))
     }
 }

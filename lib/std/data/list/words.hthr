@@ -46,7 +46,7 @@ theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(Nat::eq_bool(Succ(x), m), λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(Nat::eq_bool(Succ(x), m), λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {

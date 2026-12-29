@@ -10,7 +10,7 @@ import self::rules_right;
 
 namespace Places {
     theorem less_two(n: ℕ, h: Nat::le_bool(Succ(n), 2)): n < 2 {
-        let h := le_of_leb(_, _, h);
+        let h := le_of_leb(h);
         by omega
     }
 
@@ -102,7 +102,7 @@ namespace Places {
     }
 
     theorem built_cell(last, i: ℕ, low: i <= last): built(last)([i, 0]) = Cell::num(0) {
-        rw(built, leb_true(i, last, low));
+        rw(built, leb_true(low));
         Refl()
     }
 
@@ -113,7 +113,7 @@ namespace Places {
                 true => {
                     have c0: c = [0] := eq_path_sound(c, [0], e);
                     match low: Nat::le_bool(i, last) {
-                        true => Built::cell(i, le_of_leb(i, last, low), { rw(c0); Refl() }),
+                        true => Built::cell(i, le_of_leb(low), { rw(c0); Refl() }),
                         false => Built::gone({ rw(built, e, low); Refl() }),
                     }
                 },
@@ -352,7 +352,7 @@ namespace Places {
                             have ne: a ≠ x := λ e => root({ rw(-is_x, -e); Refl() });
                             rw(write_else(take(m.mem, n), x, _, a, ne));
                             match eq: Nat::eq_bool(a.block, n) {
-                                true => match no(same_sound(a.block, n, eq)) {},
+                                true => match no(same_sound(eq)) {},
                                 false => { rw(take, eq); Refl() },
                             }
                         }),

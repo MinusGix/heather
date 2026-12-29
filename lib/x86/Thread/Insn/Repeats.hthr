@@ -209,7 +209,7 @@ namespace Strings {
         fits: d <= total(op, v),
         h: Progress(cx, op, sz, v, first, d, s, m),
     ): Clean(cx, s, m) {
-        Follows::ends_at(cx.again, cx.env.start, s, m, partway(op, sz, v, h.at, m), h.kept.switches, h.kept.regs, λ _ => Refl(), resumes(h.at, m, h.least, le_trans(h.at, d, _, h.most, fits), h.stops, halfway_fewer(h.at, d, h.most, h.half)))
+        Follows::ends_at(cx.again, cx.env.start, s, m, partway(op, sz, v, h.at, m), h.kept.switches, h.kept.regs, λ _ => Refl(), resumes(h.at, m, h.least, le_trans(h.most, fits), h.stops, halfway_fewer(h.at, d, h.most, h.half)))
     }
 
     // More is stored.
@@ -330,7 +330,7 @@ namespace Strings {
     ): Reaches(cx, done, wide(op, sz).elements(plan).bind(f), Regs::asUser(q), s, m) {
         let c := total(op, v);
         let whole := le_add(d, c, fits);
-        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
+        have low: first <= d := le_trans(way.least, way.most);
         let r := reached(run.ready.up, now);
         let see := sources(op, sz, v, m);
         Reaches::writes(cx := cx, see := see, want := want(op, sz, v), mid := λ t wrote => Did(cx, q, sz, plan, t, wrote), f, wide(op, sz).elements(plan), steady(run.ready, way.half.torn), λ m' torn => clean(run.resumes, fits, progress_torn(m', way, torn)), elements(cx := cx, see := see, want := want(op, sz, v), run.apart, op, sz, q, c - d, given(cx, op, sz, v, d, m, q, run.ready, r, c - d, whole, λ twice => since(run, low, fits, now, twice)), row(cx, op, sz, v, d, m, q, run.ready, way.half.torn, r, c - d, whole), plan, within, []), λ t wrote m' did filling => next(t, m', still_fits(d, t, Succ(plan.ahead), c, whole, did.most, within), did.moved, progress_torn(m', way, filling.torn), halfway_more(d, t, way.half, filling, λ k l j l' => { rw(-r.rdi); did.written(k, l, j, l') })))
@@ -491,7 +491,7 @@ namespace Strings {
                 false => ({ rw(min_eq_r(count, 1, some)); le_refl(1) }, min_le_l(count, 1)),
             };
             let m := most(bne(order, MoveOrder::inOrder) || redo);
-            Sees::any(cx := cx, see := see, _, λ ahead => Sem::pure(StringBatch(ahead = ahead, order = order, redo = redo)), λ ahead le => (le_trans(Succ(ahead), _, count, index_in(ahead, _, m.fst, le), m.snd), Refl()))
+            Sees::any(cx := cx, see := see, _, λ ahead => Sem::pure(StringBatch(ahead = ahead, order = order, redo = redo)), λ ahead le => (le_trans(index_in(ahead, _, m.fst, le), m.snd), Refl()))
         })))
     }
 }
@@ -649,7 +649,7 @@ namespace Strings {
         let s' := saved(r, s);
         have kept: Working(cx, partway(op, sz, v, d, m), s') :=
             turned(m, now, s.rip, way.kept.regs.rip, s.systemFlags.rf);
-        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
+        have low: first <= d := le_trans(way.least, way.most);
         rw(Reaches, Sem::bind, commit_is(cx.env, run.began.user, r));
         (kept.switches.trans(way.kept.switches.symm), next(s', Progress(at = d, least = low, most = le_refl(d), stops = Inl(counts), kept = kept, half = way.half)))
     }
@@ -776,7 +776,7 @@ namespace Strings {
         h: Progress(cx, op, sz, v, first, d, s, m),
         half: Halfway(op, sz, v, d', m),
     ): Progress(cx, op, sz, v, first, d', s, m) {
-        Progress(at = h.at, least = h.least, most = le_trans(h.at, d, d', h.most, more), stops = h.stops, kept = h.kept, half = half)
+        Progress(at = h.at, least = h.least, most = le_trans(h.most, more), stops = h.stops, kept = h.kept, half = half)
     }
 
     // The checks after a batch that isn't the last, which may save the registers.
@@ -802,7 +802,7 @@ namespace Strings {
 
 theorem some_left'(d, c, r: ℕ, whole: d + r = c, h: d < c): 0 < r { by omega }
 
-theorem some_left(d, c: ℕ, h: d < c): 0 < c - d { some_left'(d, c, _, le_add(d, c, le_of_lt(d, c, h)), h) }
+theorem some_left(d, c: ℕ, h: d < c): 0 < c - d { some_left'(d, c, _, le_add(d, c, le_of_lt(h)), h) }
 
 theorem last_of(t, n: ℕ, some: 0 < n, h: t <= n): t - 1 < n {
     match t {
@@ -855,8 +855,8 @@ namespace Strings {
         let w := wide(op, sz);
         let r := Regs::asUser(q);
         have covered: Covered(op) := covered_by(cx.own, op, sz, v, run.ready);
-        have fits: d <= c := le_of_lt(d, c, some);
-        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
+        have fits: d <= c := le_of_lt(some);
+        have low: first <= d := le_trans(way.least, way.most);
         have whole: d + (c - d) = c := le_add(d, c, fits);
         have left: n = c - d := count_is(op, sz, v, v with { rip = end }, d, v.mem, r, counts, Refl(), now.regs);
         have some': 0 < c - d := some_left(d, c, some);
@@ -1007,8 +1007,8 @@ namespace Strings {
         now: Now(cx, op, sz, v, end, d, q),
         way: Progress(cx, op, sz, v, first, d, s, m),
     ): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).iterate(0), Regs::asUser(q), s, m) {
-        have low: first <= d := le_trans(first, way.at, d, way.least, way.most);
-        one_batch(cx := cx, done := End(cx, op, sz, v, end, first), run, counts, some, now, way, wide(op, sz).suspend(), λ q' _ m' regs all => Halts::finished(regs, all), λ d' q' s' m' before l less h now' way' => halted(run, counts, le_trans(first, d, d', low, l), le_of_lt(d', _, less), now', way', before, λ e => h(between(first, d, d', low, l, e))))
+        have low: first <= d := le_trans(way.least, way.most);
+        one_batch(cx := cx, done := End(cx, op, sz, v, end, first), run, counts, some, now, way, wide(op, sz).suspend(), λ q' _ m' regs all => Halts::finished(regs, all), λ d' q' s' m' before l less h now' way' => halted(run, counts, le_trans(low, l), le_of_lt(less), now', way', before, λ e => h(between(first, d, d', low, l, e))))
     }
 
     theorem iterated(

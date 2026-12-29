@@ -216,7 +216,7 @@ theorem Series::eventual_le(
 theorem Series::index_start(s: Series, j: ℕ): s.start <= s.index(j) { le_add_r(j + s.scale(), s.start) }
 
 theorem Series::index_le(s: Series, i, j: ℕ, h: i <= j): i <= s.index(j) {
-    le_trans(i, j, s.index(j), h, le_trans(j, j + s.scale(), s.index(j), le_add_l(j, s.scale()), le_add_l(j + s.scale(), s.start)))
+    le_trans(h, le_trans(le_add_l(j, s.scale()), le_add_l(j + s.scale(), s.start)))
 }
 
 theorem Series::above(s: Series, i: ℕ, h: s.start <= i): CReal::Le(s.real(), CReal::of_rat(s.sum(i) + s.err(i))) {

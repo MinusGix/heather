@@ -55,7 +55,7 @@ theorem of_index(x: Flag): Flag::ofIndex(x.index()) = x {
 }
 
 theorem same_flag_eq(x, y: Flag, h: same_flag(x, y)): x = y {
-    Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(x.index(), y.index(), h)).trans(of_index(y)))
+    Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(h)).trans(of_index(y)))
 }
 
 namespace Flags {

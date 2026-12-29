@@ -611,12 +611,12 @@ namespace Native {
     theorem same_spot_right(a, b: Goto, h: same_spot(a, b)): a = b {
         match a {
             piece(m) => match b {
-                piece(n) => by rw(same_sound(m, n, h)),
+                piece(n) => by rw(same_sound(h)),
                 out(_) => impossible_ft(h),
             },
             out(m) => match b {
                 piece(_) => impossible_ft(h),
-                out(n) => by rw(same_sound(m, n, h)),
+                out(n) => by rw(same_sound(h)),
             },
         }
     }
@@ -1047,7 +1047,7 @@ namespace Native {
                     match yes: Nat::eq_bool(r.id, n) {
                         true => match in_list(a, _, in_) {
                             Inl(is_) =>
-                                RowStands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
+                                RowStands::mk(r, Member::head(more), same_sound(yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
                             Inr(in_) => in_later(in_),
                         },
                         false => in_later(in_),
@@ -1135,7 +1135,7 @@ namespace Native {
                 rw(left_out);
                 match is_b: has_row(rows, x.id) {
                     true => match is_y: Nat::eq_bool(x.id, n) {
-                        true => Inl({ rw(-same_sound(_, _, is_y)); is_b }),
+                        true => Inl({ rw(-same_sound(is_y)); is_b }),
                         false => ih(h),
                     },
                     false => match is_y: Nat::eq_bool(x.id, n) {

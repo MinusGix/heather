@@ -121,7 +121,7 @@ theorem few_walks_on(
     ?start := t.marks.next_after(xs, n, at, fits);
     ?keeps := λ s more on => {
         have less: s.i.to_nat() < n.to_nat() :=
-            le_of_leb(_, _, Bool::and_true_iff.mp(Condition::also_left(more)).left);
+            le_of_leb(Bool::and_true_iff.mp(Condition::also_left(more)).left);
         have after := t.marks.next_after(xs, n, s.i + 1, fits);
         have on: at.to_nat() <= t.marks.next(xs, n, s.i + 1, fits).to_nat() := by omega;
         on
@@ -346,7 +346,7 @@ theorem few_walks_find(
     };
     ?keeps := λ s more ⟨on, before⟩ => {
         have less: s.i.to_nat() < n.to_nat() :=
-            le_of_leb(_, _, Bool::and_true_iff.mp(Condition::also_left(more)).left);
+            le_of_leb(Bool::and_true_iff.mp(Condition::also_left(more)).left);
         have no := data_flip_yes(_, Condition::also_right(more));
         have after := tables.marks.next_after(xs, n, s.i + 1, fits);
         have next: (s.i + 1).to_nat() = s.i.to_nat() + 1 := by omega;
@@ -545,7 +545,7 @@ theorem find_near_finds(
     });
     ?keeps := λ s more ⟨on, before, _⟩ => {
         have less: s.i.to_nat() < n.to_nat() :=
-            le_of_leb(_, _, Bool::and_true_iff.mp(Condition::also_left(more)).left);
+            le_of_leb(Bool::and_true_iff.mp(Condition::also_left(more)).left);
         have no := data_flip_yes(_, Condition::also_right(more));
         let l := Line::around(xs, from, n, s.i, fits, on, less);
         have after := l.after;

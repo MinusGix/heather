@@ -45,7 +45,7 @@ namespace Native::Optimize {
                     let by_name: (z: Bool) → Nat::eq_bool(n, m) = z → Option<Routine::mk(n, a, u) = Routine::mk(m, b, w)> := λ z => match z {
                         false => λ _ => None,
                         true =>
-                            λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ (r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(cong_fn(λ (n: ℕ) => Routine::mk(n, b, w), same_sound(n, m, yes)))),
+                            λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ (r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(cong_fn(λ (n: ℕ) => Routine::mk(n, b, w), same_sound(yes)))),
                     };
                     by_name(Nat::eq_bool(n, m), Refl())
                 },
@@ -126,7 +126,7 @@ namespace Native::Optimize {
         match depth {
             0 => λ _ => le_refl(0),
             depth + 1 with (ih) =>
-                λ f => most_under(calls(f), _, _, λ g there => le_trans(_, _, _, level_grows(slots(g), _, _, ih(g)), most_right(before(f), λ (g: Routine) => Succ(slots(g)) + room_below(before, slots, depth)(g), g, less(f, g, there)))),
+                λ f => most_under(calls(f), _, _, λ g there => le_trans(level_grows(slots(g), _, _, ih(g)), most_right(before(f), λ (g: Routine) => Succ(slots(g)) + room_below(before, slots, depth)(g), g, less(f, g, there)))),
         }
     }
 

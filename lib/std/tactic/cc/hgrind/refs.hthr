@@ -38,7 +38,7 @@ namespace HG {
     theorem same_true(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) { rw(-h); same_self(a) }
 
     theorem same_false(a, b: ℕ, h: a = b → False): Nat::eq_bool(a, b) = false {
-        Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (e: Nat::eq_bool(a, b)) => h(same_sound(a, b, e)))
+        Bool::eq_false_of_not_true(Nat::eq_bool(a, b), λ (e: Nat::eq_bool(a, b)) => h(same_sound(e)))
     }
 
     fn empty_ty() → Sort { False }
@@ -225,7 +225,7 @@ namespace HG {
 
     theorem nat_eq_dec(a, b: ℕ): (a = b) ∨ (a = b → False) {
         match bool_dec(Nat::eq_bool(a, b)) {
-            Inl(h) => Inl(same_sound(a, b, h)),
+            Inl(h) => Inl(same_sound(h)),
             Inr(h) => Inr(λ (p: a = b) => impossible_ft(h.symm.trans(same_true(a, b, p)))),
         }
     }

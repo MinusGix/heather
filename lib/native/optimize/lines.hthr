@@ -93,7 +93,7 @@ namespace Native::Optimize {
                 Some(j) => λ p q z => {
                     let one := carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
                     let two :=
-                        carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(cong_fn(Some::<ℕ>, same_sound(i, j, z).symm)), b);
+                        carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(cong_fn(Some::<ℕ>, same_sound(z).symm)), b);
                     let u := index_is(g, i, one.witness, two.witness, one.proof.fst, two.proof.fst);
                     no(same_step(one.witness, _, _, Eq::trans(one.proof.snd, Eq::trans(two.proof.snd, cong_fn(λ (u: BitVec(64)) => u + m.step, u)))))
                 },
@@ -112,7 +112,7 @@ namespace Native::Optimize {
             },
             Some(m) => match b {
                 None => λ h => impossible_ft(h),
-                Some(n) => λ h => cong_fn(Some::<ℕ>, same_sound(m, n, h)),
+                Some(n) => λ h => cong_fn(Some::<ℕ>, same_sound(h)),
             },
         }
     }
@@ -148,7 +148,7 @@ namespace Native::Optimize {
             mk(base, step) => match base {
                 None => λ _ a => a,
                 Some(n) =>
-                    λ h a => ⟨a.witness, (Table::get_older(g, w, n, le_of_leb(_, _, h)).symm.trans(a.proof.fst), a.proof.snd)⟩,
+                    λ h a => ⟨a.witness, (Table::get_older(g, w, n, le_of_leb(h)).symm.trans(a.proof.fst), a.proof.snd)⟩,
             },
         }
     }

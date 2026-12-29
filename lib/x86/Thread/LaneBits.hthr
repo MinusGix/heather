@@ -131,7 +131,7 @@ namespace Lanes {
     ): x.lane(m, i).lane(w, j) = x.lane(w, h * i + j) {
         BitVec::ext_bit_at(λ b l => {
             have inside: w * j + b < m :=
-                in_lane(w, w * j, w * Succ(j), b, m, mul_succ(w, j), l, le_trans(_, _, _, mul_le_mono_l(w, Succ(j), h, g), at_most_same(_, _, wide.symm)));
+                in_lane(w, w * j, w * Succ(j), b, m, mul_succ(w, j), l, le_trans(mul_le_mono_l(w, Succ(j), h, g), at_most_same(_, _, wide.symm)));
             have at: m * i + (w * j + b) = w * (h * i + j) + b :=
                 inner_index(m * i, w * (h * i), w * j, w * (h * i + j), b, map_eq(λ (m: ℕ) => m * i, _, _, wide).trans(mul_assoc(w, h, i)), mul_add_distr(w, h * i, j));
             lane_bit(x.lane(m, i), w, j, b, l).trans(lane_bit(x, m, i, w * j + b, inside).trans(map_eq(x.bit(), _, _, at).trans(lane_bit(x, w, h * i + j, b, l).symm)))
@@ -320,7 +320,7 @@ namespace Bits {
 
     // `TEST x, x` that finds nothing.
     theorem test_none({ n: ℕ }, x: Bits(n), h: beq(x & x, bv(0, n)), q: ℕ): x.bit(q) = false {
-        Eq::trans(map_eq(λ (y: Bits(n)) => y.bit(q), _, _, Eq::trans(both_same(x), BitVec::to_nat_inj(same_sound(_, _, h)))), BitVec::bit_at_of_nat_zero(n, q))
+        Eq::trans(map_eq(λ (y: Bits(n)) => y.bit(q), _, _, Eq::trans(both_same(x), BitVec::to_nat_inj(same_sound(h)))), BitVec::bit_at_of_nat_zero(n, q))
     }
 
     // `TEST x, x` that finds a bit: then TZCNT finds the lowest.

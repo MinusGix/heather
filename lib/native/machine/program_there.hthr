@@ -246,7 +246,7 @@ namespace Native::Bytes {
         let at_ := first + sizes_of(ms);
         let calls := given_bytes(cs).length();
         have room: Succ(first + (sizes_of(ms) + (calls + entrances_size(es)))) <= 2147483648 :=
-            le_of_leb(_, _, small);
+            le_of_leb(small);
         let far :=
             λ (n: ℕ) (h: n <= at_ + (calls + entrances_size(es))) => up_to(n, first, sizes_of(ms), _, _, room, h);
         by_part_all(λ (n: ℕ) => n < 2147483648, parts, f, start_from(ms)(first), start_outside(parts, at_, f), λ i => up_first(_, first, sizes_of(ms), _, _, room, starts_inside(ms)(first, i)), stranger_all(λ (n: ℕ) => n < 2147483648, f, λ _ => given_start(cs)(at_, f.name), entrance_start(es)(at_ + calls), at_, λ _ => far(_, in_first(_, at_, calls, given_inside(cs)(at_, f.name), _)), λ e => far(_, in_last(_, at_, calls, _, entrance_inside(es)(at_ + calls, e))), far(at_, start_or_more(at_, _))))
@@ -259,7 +259,7 @@ namespace Native::Bytes {
     ):
         LinesGood(entrances_code(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length()))
     {
-        entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(_, _, small)))
+        entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(small)))
     }
 
     // **What the compiler wrote is what the encoder says.**
@@ -273,7 +273,7 @@ namespace Native::Bytes {
     {
         let ms := parts.map(build(conv, sums, all, plans));
         let first := in_front(all).length();
-        let p := in_program(first, sizes_of(ms), _, _, le_of_leb(_, _, small));
+        let p := in_program(first, sizes_of(ms), _, _, le_of_leb(small));
         have good: LinesGood(lines_from(layout_of(conv, sums, all, parts, ms).start, ms)(first)) :=
             lines_from_good(conv, sums, all, plans, _, starts_small(conv, plans, parts, sums, all, small), constants_first(all, _, p.snd), parts)(first, built, p.fst);
         match target {

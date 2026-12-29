@@ -14,7 +14,7 @@ namespace Native::Owning::Outline {
         n: ℕ,
     ): entered(h, base, us, vs)(n) = entered(g, base, us, vs)(n) {
         match low: Nat::le_bool(Succ(n), base) {
-            true => x(n, le_trans(_, _, _, le_of_leb(_, _, low), le)),
+            true => x(n, le_trans(le_of_leb(low), le)),
             false => Refl(),
         }
     }
@@ -31,7 +31,7 @@ namespace Native::Owning::Outline {
         let into: ∀ base <= size, (m: Met) → Entered(base, us, vs, m, h, s1, t) → Entered(base, us, vs, m, g, s, t) := λ base le m E => {
             let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) :=
                 λ n w is_ => same_entered(x, base, us, vs, le, n).symm.trans(is_);
-            Entered::mk(λ n low => E.low(n, low).trans(kept(n, le_trans(_, _, _, low, le))), λ i w is_ => more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
+            Entered::mk(λ n low => E.low(n, low).trans(kept(n, le_trans(low, le))), λ i w is_ => more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
         };
         match l {
             block(base, _) => λ A => {
@@ -95,12 +95,12 @@ namespace Native::Owning::Outline {
         h: FitsLabel(l, size, k, us),
     ): FitsLabel(l, m, k, us) {
         match l {
-            block(_, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
-            round(_, _, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
+            block(_, _) => (h.fst, le_trans(h.snd, le)),
+            round(_, _, _) => (h.fst, le_trans(h.snd, le)),
             way(_, _, _, _, o) => (h.fst, (h.snd.fst, (h.snd.snd.fst, (
                 match o {
                     None => (),
-                    Some(_) => le_trans(_, _, _, h.snd.snd.snd.fst, le),
+                    Some(_) => le_trans(h.snd.snd.snd.fst, le),
                 },
                 h.snd.snd.snd.snd,
             )))),
@@ -140,7 +140,7 @@ namespace Native::Owning::Outline {
                     true => λ there_ h => {
                         match e: Nat::eq_bool(x, n) {
                             true =>
-                                (cong_fn(λ (c: Bool) => c || Places::has(xs, n), e), Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
+                                (cong_fn(λ (c: Bool) => c || Places::has(xs, n), e), Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(e), there_)),
                             false => more(h),
                         }
                     },
@@ -223,7 +223,7 @@ namespace Native::Owning::Outline {
                             let two := Places::and_parts_(_, _, e);
                             let one := Places::and_parts_(_, _, two.fst);
                             let w2: Owned(Now::away(refs, ways, was2, left), g, t) :=
-                                Places::along(λ (n: Now) => Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, left2, two.snd)), w);
+                                Places::along(λ (n: Now) => Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(two.snd)), w);
                             ⟨w2.witness, ⟨w2.proof.witness, (w2.proof.proof.fst, (w2.proof.proof.snd.fst, λ n h => w2.proof.proof.snd.snd(n, in_first_of(was, was2, n, h).snd)))⟩⟩
                         },
                         false => no_owned(g, t),

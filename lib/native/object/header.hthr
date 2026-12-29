@@ -973,7 +973,7 @@ namespace Native::Header {
             [_] => λ _ => ⟨λ m => impossible_ft(m), List::each_nil⟩,
             [_, _, .._] => λ h => {
                 have parts := Bool::and_true_split(h);
-                ⟨λ _ => same_sound(_, _, parts.left), List::all_iff.mp(parts.right)⟩
+                ⟨λ _ => same_sound(parts.left), List::all_iff.mp(parts.right)⟩
             },
         }
     }
@@ -1139,14 +1139,14 @@ namespace Native::Header {
         match ways {
             [] => λ _ => ⟨nonneg(2), List::each_nil⟩,
             [w] => λ h => {
-                have le2: way_c_words(w) <= 2 := le_of_leb(way_c_words(w), 2, Bool::and_true_split(h).right);
+                have le2: way_c_words(w) <= 2 := le_of_leb(Bool::and_true_split(h).right);
                 have total: max(way_c_words(w), 0) <= 2 := max_le(way_c_words(w), 0, 2, le2, nonneg(2));
                 ⟨total, List::each_cons.mpr(⟨le2, List::each_nil⟩)⟩
             },
             [w0, w1, ..ws] => λ h => {
                 have each: ∀ w ∈ [w0, w1, ..ws], way_c_words(w) <= 1 := λ w m => {
                     have arm := List::all_iff.mp(h)(w, m);
-                    le_of_leb(way_c_words(w), 1, Bool::and_true_split(arm).right)
+                    le_of_leb(Bool::and_true_split(arm).right)
                 };
                 have most: most_c_words([w0, w1, ..ws]) <= 1 := most_c_words_le([w0, w1, ..ws], 1, each);
                 ⟨nat_lift_le(_, _, most), each⟩

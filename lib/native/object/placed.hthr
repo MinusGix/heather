@@ -345,7 +345,7 @@ namespace Native {
                 let two := Elf::loaded_parts(own, _, y.code, codes(all), past);
                 match i {
                     0 =>
-                        eq_subst_r(λ (x: Placed) => PlacedAt(t, cs, es, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ (n: ℕ) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
+                        eq_subst_r(λ (x: Placed) => PlacedAt(t, cs, es, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ (n: ℕ) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(ok.fst), two.fst))),
                     i + 1 =>
                         ih(start + y.code.len(), all_made.snd, ok.snd, eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, start, y.code.len()), two.snd), i, x, is_),
                 }
@@ -431,7 +431,7 @@ namespace Native {
                 let two := both_true(_, _, h);
                 match i {
                     0 =>
-                        eq_subst_r(λ (z: Placed) => z.start < 2147483648, some_same(_, _, is_), le_of_leb(_, _, two.fst)),
+                        eq_subst_r(λ (z: Placed) => z.start < 2147483648, some_same(_, _, is_), le_of_leb(two.fst)),
                     i + 1 => ih(two.snd)(i, x, is_),
                 }
             },
@@ -452,7 +452,7 @@ namespace Native {
     // Wherever a call goes, it isn't too far.
     theorem starts_near(all: Contents, h: file_near(all), f: Routine): start_of(all, find(all, f), f) < 2147483648 {
         let two := both_true(_, _, h);
-        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(_, _, two.fst);
+        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(two.fst);
         have by_place: (x: Option<Placed>) → find(all, f) = x → start_of(all, x, f) < 2147483648 := λ x => match x {
             Some(x) => λ is_ => placed_near_at(all.placed, two.snd)(_, x, is_),
             None => λ _ => {
@@ -468,7 +468,7 @@ namespace Native {
     }
 
     theorem tables_near(all: Contents, h: file_near(all)): all.tables.len() < 2147483648 {
-        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(_, _, both_true(_, _, h).fst);
+        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(both_true(_, _, h).fst);
         Bytes::constants_first(all.tables, 2147483648, eq_subst_r(λ (n: ℕ) => n < 2147483648, Elf::length_same(in_front(all.tables)), front_low(_, _, _, _, last)))
     }
 
@@ -566,10 +566,10 @@ namespace Native {
         have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), x.code.len()) :=
             Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
         have here: o.start(f) + built_size(m) < 2147483648 :=
-            eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size, le_of_leb(_, _, c.fst));
+            eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size, le_of_leb(c.fst));
         have good: well_encoded(Target::usual, lines) :=
             Bytes::build_good(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, Site::mk(o.start(f), o.start), Bytes::SiteNear::mk(here, to, constants));
-        RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), good, eq_subst_l(λ (xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
+        RoutineThere::mk(a.fst, fits.fst, same_sound(b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), good, eq_subst_l(λ (xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 
     struct Found(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {

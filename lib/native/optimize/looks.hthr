@@ -219,7 +219,7 @@ namespace Native::Optimize {
                 let go: (b: Bool) → Nat::eq_bool(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
                     true => λ q a c => (
                         λ x i => {
-                            let e := same_sound(l.n, old.size, q);
+                            let e := same_sound(q);
                             let is: w = x :=
                                 Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
                             let r :=

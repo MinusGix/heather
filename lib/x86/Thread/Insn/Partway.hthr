@@ -71,7 +71,7 @@ namespace Linear {
         Sigma(λ (i: ℕ) => (i < n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false
     {
         match blt(Bits::toNat(a - la), n).decide() {
-            Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), reach(la, a)))),
+            Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(e), reach(la, a)))),
             Inr(e) => Inr(e),
         }
     }
@@ -87,7 +87,7 @@ namespace Bytewise {
         have distance: (to + bv(i, 64)) - to = bv(i, 64) :=
             map_eq(λ (x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
         have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) :=
-            eq_subst_r(λ (k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
+            eq_subst_r(λ (k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(h, small)), leb_true(h));
         eq_subst_r(λ (c: Bool) => (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) = f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
     }
 
@@ -182,7 +182,7 @@ namespace Strings {
         less: d <= e,
         h: Halfway(op, sz, v, e, m),
     ): Halfway(op, sz, v, d, m) {
-        Halfway(torn = h.torn, done = λ i l => h.done(i, lt_of_lt_of_le(i, _, _, l, mul_le_mono_r(sz.bytes(), d, e, less))))
+        Halfway(torn = h.torn, done = λ i l => h.done(i, lt_of_lt_of_le(l, mul_le_mono_r(sz.bytes(), d, e, less))))
     }
 
     // More of it is stored.

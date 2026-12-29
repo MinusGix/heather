@@ -49,5 +49,5 @@ theorem EGraph::minimum_unique_cost<Op, R>(
     p: EgMinimum(g, w, i, x),
     q: EgMinimum(g, w, i, y),
 ): x.cost = y.cost {
-    le_antisym(x.cost, y.cost, p.snd(y, q.fst), q.snd(x, p.fst))
+    le_antisym(p.snd(y, q.fst), q.snd(x, p.fst))
 }

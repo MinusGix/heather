@@ -12,8 +12,8 @@ namespace BitVec {
     inst fn linear_order(implicit n: ℕ) → Relation::LinearOrder<BitVec(n)>(word_le(n)) {
         Relation::LinearOrder {
             rel_refl: λ x => le_refl(x.to_nat()),
-            rel_trans: λ x y z h k => le_trans(x.to_nat(), y.to_nat(), z.to_nat(), h, k),
-            rel_antisym: λ x y h k => to_nat_inj(le_antisym(x.to_nat(), y.to_nat(), h, k)),
+            rel_trans: λ x y z h k => le_trans(h, k),
+            rel_antisym: λ x y h k => to_nat_inj(le_antisym(h, k)),
             rel_total: λ x y => le_total(x.to_nat(), y.to_nat()),
         }
     }
@@ -27,7 +27,7 @@ namespace BitVec {
 
 // Pull minimum back along the same embedding as the order.
 priv theorem word_min_comm(a, b: ℕ): min(a, b) = min(b, a) {
-    le_antisym(min(a, b), min(b, a), le_min(b, a, min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, min(b, a), min_le_r(b, a), min_le_l(b, a)))
+    le_antisym(le_min(b, a, min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, min(b, a), min_le_r(b, a), min_le_l(b, a)))
 }
 
 priv theorem word_min_assoc(a, b, c: ℕ): min(min(a, b), c) = min(a, min(b, c)) {
@@ -35,7 +35,7 @@ priv theorem word_min_assoc(a, b, c: ℕ): min(min(a, b), c) = min(a, min(b, c))
     let y := min(a, min(b, c));
     let p := min_le_l(min(a, b), c);
     let q := min_le_r(a, min(b, c));
-    le_antisym(x, y, le_min(a, min(b, c), x, le_trans(x, min(a, b), a, p, min_le_l(a, b)), le_min(b, c, x, le_trans(x, min(a, b), b, p, min_le_r(a, b)), min_le_r(min(a, b), c))), le_min(min(a, b), c, y, le_min(a, b, y, min_le_l(a, min(b, c)), le_trans(y, min(b, c), b, q, min_le_l(b, c))), le_trans(y, min(b, c), c, q, min_le_r(b, c))))
+    le_antisym(le_min(a, min(b, c), x, le_trans(p, min_le_l(a, b)), le_min(b, c, x, le_trans(p, min_le_r(a, b)), min_le_r(min(a, b), c))), le_min(min(a, b), c, y, le_min(a, b, y, min_le_l(a, min(b, c)), le_trans(q, min_le_l(b, c))), le_trans(q, min_le_r(b, c))))
 }
 
 priv theorem word_ones_bound(a, b, p: ℕ, h: a < p, e: b + 1 = p): a <= b { by omega }

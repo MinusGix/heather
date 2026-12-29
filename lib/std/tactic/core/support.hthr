@@ -51,7 +51,7 @@ priv theorem put_case<A>(
 ): Nat::eq_bool(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
     match b {
         false => λ (h: Nat::eq_bool(i, k) = false) => old(i),
-        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(i, k, h)); ok },
+        true => λ (h: Nat::eq_bool(i, k)) => { rw(same_sound(h)); ok },
     }
 }
 

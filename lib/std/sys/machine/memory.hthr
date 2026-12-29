@@ -298,8 +298,8 @@ namespace Bounds {
     theorem different(a, p, q: ℕ, h: p < q, e: a + q = a + p): Empty { by omega }
 
     theorem contains(a, k, p: ℕ, h: p < k): Span::mk(a, k).has(a + p) {
-        let x := leb_true(a, a + p, by omega);
-        let y := leb_true(Succ(a + p), a + k, by omega);
+        let x := leb_true((by omega: a <= a + p));
+        let y := leb_true((by omega: Succ(a + p) <= a + k));
         cong_args(Bool::and, x, y)
     }
 
@@ -313,8 +313,8 @@ namespace Bounds {
         λ (x: ℕ, hx: Span::mk(a, k).has(x), hy: Span::mk(b, l).has(x)) => {
             let u := Bool::and_true_parts(Nat::le_bool(a, x), Nat::le_bool(Succ(x), a + k), hx);
             let v := Bool::and_true_parts(Nat::le_bool(b, x), Nat::le_bool(Succ(x), b + l), hy);
-            let hi := le_of_leb(Succ(x), a + k, u.right);
-            let lo := le_of_leb(b, x, v.left);
+            let hi := le_of_leb(u.right);
+            let lo := le_of_leb(v.left);
             gap(a + k, b, x, h, hi, lo)
         }
     }
@@ -327,7 +327,7 @@ namespace Numbering {
     ): space.Distinct(a, k) {
         λ (p: ℕ, q: ℕ, lt: p < q, hi: q < k) => {
             let u := nb.offset(a, q, Bounds::fits(nb.number(a), k, q, top, hi, fits));
-            let v := nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, lt_trans(p, q, k, lt, hi), fits));
+            let v := nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, lt_trans(lt, hi), fits));
             nb.differ(space.offset(a, q), space.offset(a, p), λ (e: nb.number(space.offset(a, q)) = nb.number(space.offset(a, p))) => Bounds::different(nb.number(a), p, q, lt, (u).symm.trans((e).trans(v))))
         }
     }
@@ -358,7 +358,7 @@ namespace Numbering {
 namespace Nat {
     fn space() → Space<ℕ> { Space::mk(Nat::eq_bool, λ (x: ℕ, i: ℕ) => x + i) }
 
-    theorem space_laws(): SpaceLaws<ℕ>(space()) { SpaceLaws::mk(same_self, same_sound) }
+    theorem space_laws(): SpaceLaws<ℕ>(space()) { SpaceLaws::mk(same_self, @same_sound) }
 
     fn numbering(top: ℕ) → Numbering<ℕ>(space(), top) {
         Numbering::mk(λ (x: ℕ) => x, SpaceLaws::same_false(space(), space_laws), λ (a: ℕ, i: ℕ, fits: a + i < top) => Refl())
@@ -480,7 +480,7 @@ namespace Perm {
     fn below(cap: ℕ) → ℕ → MemPerm { λ (i: ℕ) => Nat::le_bool(Succ(i), cap).select(data(), none()) }
 
     theorem below_data(cap, i: ℕ, inside: i < cap): below(cap, i) = data() {
-        Bool::picked_true(Nat::le_bool(Succ(i), cap), data(), none(), leb_true(Succ(i), cap, inside))
+        Bool::picked_true(Nat::le_bool(Succ(i), cap), data(), none(), leb_true(inside))
     }
 }
 

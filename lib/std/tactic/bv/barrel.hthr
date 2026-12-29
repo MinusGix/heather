@@ -43,7 +43,7 @@ namespace BvDecide {
         match k {
             0 => λ h => Refl(),
             j + 1 with (ih) =>
-                λ h => map_eq(λ (b: Bool) => Bool::select(b, 2 ^ j + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), 2 ^ j + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
+                λ h => map_eq(λ (b: Bool) => Bool::select(b, 2 ^ j + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ (v: ℕ) => Bool::select(g(j), 2 ^ j + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(p, le_of_lt(le_refl(Succ(j)))))))),
         }
     }
 
@@ -132,17 +132,17 @@ namespace BvDecide {
     }
 
     theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {
-        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(i, n, p, q, h)).trans(BitVec::bit_at_zero(n, i).symm))
+        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(q, h)).trans(BitVec::bit_at_zero(n, i).symm))
     }
 
     theorem gone_right(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_right(p) = BitVec::zero {
-        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm)))
+        BitVec::ext_bit_at(λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm)))
     }
 
     theorem only_sign(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p):
         x.arithmetic_shift_right(p) = BitVec::repeat_bit(x.sign_bit())
     {
-        BitVec::ext_bit_at(λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm)))
+        BitVec::ext_bit_at(λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm)))
     }
 
     theorem settled(
@@ -150,7 +150,7 @@ namespace BvDecide {
         h: (x: BitVec(n)) → (p: ℕ) → n <= p → again(n, f, x, p) = end(x),
         fits: Nat::le_bool(n, 2 ^ k),
     ): Settles(n, k, f) {
-        λ x p q => h(x, p, le_trans(n, 2 ^ k, p, le_of_leb(n, 2 ^ k, fits), q)).trans(h(x, 2 ^ k, le_of_leb(n, 2 ^ k, fits)).symm)
+        λ x p q => h(x, p, le_trans(le_of_leb(fits), q)).trans(h(x, 2 ^ k, le_of_leb(fits)).symm)
     }
 
     theorem left_settles(n, k: ℕ, fits: Nat::le_bool(n, 2 ^ k)): Settles(n, k, λ (x: BitVec(n)) => x.shift_left_one()) {

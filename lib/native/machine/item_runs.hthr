@@ -42,10 +42,10 @@ namespace Native {
 
     theorem item_some_bytes(w: Width): 0 < bytes_of(w) {
         match w {
-            w8 => le_of_leb(1, 1, Refl()),
-            w16 => le_of_leb(1, 2, Refl()),
-            w32 => le_of_leb(1, 4, Refl()),
-            w64 => le_of_leb(1, 8, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 

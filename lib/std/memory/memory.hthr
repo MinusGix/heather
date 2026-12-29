@@ -52,7 +52,7 @@ theorem Contents::other(
     bs: Contents, b: ℕ, now: Option<List<u64>>, { c: ℕ },
     not: ¬(c = b),
 ): (bs.with (b, now))(c) = bs(c) {
-    cong_fn(λ (t: Bool) => if t { now } else { bs(c) }, not_true(_, λ e => not(same_sound(c, b, e))))
+    cong_fn(λ (t: Bool) => if t { now } else { bs(c) }, not_true(_, λ e => not(same_sound(e))))
 }
 
 // The answer to "may I have `n` words?". What a new block holds, nobody says.

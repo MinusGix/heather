@@ -72,7 +72,7 @@ namespace Nat {
             0 => by omega,
             m + 1 with (ih) => {
                 have grown: b ^ m * 2 <= b ^ Succ(m) := mul_le_mono_l(b ^ m, 2, b, hb);
-                lt_of_lt_of_le(_, _, _, (by omega: Succ(m) < b ^ m * 2), grown)
+                lt_of_lt_of_le((by omega: Succ(m) < b ^ m * 2), grown)
             },
         }
     }

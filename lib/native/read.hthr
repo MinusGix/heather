@@ -155,7 +155,7 @@ namespace Native {
         w: Width, v: Vals(Owning::takes(Owning::part_of_block(w))),
         h: small(Owning::block_ty(w))(v.fst),
     ): small(Ty::buffer(w))(Owning::compute(Owning::part_of_block(w))(v)) {
-        lt_of_le_lt(_, _, _, Owning::part_few(v.fst, _, _), h)
+        lt_of_le_lt(Owning::part_few(v.fst, _, _), h)
     }
 
     // Of the operations on places and blocks, only those on blocks give something long.
@@ -193,7 +193,7 @@ namespace Native {
             store_item(_) => λ v _ h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h.fst),
             owning(o) => small_owning(o),
             prefix(_) =>
-                λ v f h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
+                λ v f h => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, len_take(v.fst, _, f), le_trans(nat_lift_le(_, _, f), h.fst)),
             run_of(_) =>
                 λ v _ _ => carry(λ (n: ℕ) => n < 2 ^ 64, _, _, items_long(_, _, _, _).symm, by omega),
             suffix(_) =>
@@ -328,7 +328,7 @@ namespace Native {
             let ways := LinuxCall::fetch.ways();
             have long := h.snd.snd.snd.snd.fst;
             have asked: LinuxCall::fetch.duty()(v) = true → small_left(ways)(LinuxCall::fetch.answered()(v)) :=
-                λ fits => ((), ((), (along(λ (n: ℕ) => n < 2 ^ 64, Linux::in_part_length(page, _, _, _, le_of_leb(_, _, fits)).symm, long), ())));
+                λ fits => ((), ((), (along(λ (n: ℕ) => n < 2 ^ 64, Linux::in_part_length(page, _, _, _, le_of_leb(fits)).symm, long), ())));
             have done: LinuxCall::fetch.duty()(v) = true → small_left(ways)(LinuxCall::fetch.done()(v)) := λ fits => match LinuxCall::fetch.allowed()(v) {
                 true => asked(fits),
                 false => ((), ((), (long, ()))),

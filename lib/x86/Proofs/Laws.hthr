@@ -23,7 +23,7 @@ instance LawfulEq<Bool> {
     same := bool_same,
 }
 
-theorem nat_sound(a, b: ℕ, h: beq(a, b)): a = b { same_sound(a, b, h) }
+theorem nat_sound(a, b: ℕ, h: beq(a, b)): a = b { same_sound(h) }
 
 theorem same_refl(a: ℕ): Nat::eq_bool(a, a) {
     match a {

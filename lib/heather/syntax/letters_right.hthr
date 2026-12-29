@@ -153,7 +153,7 @@ namespace Automaton {
                     ⟨
                         λ y m => {
                             have next: second.to_nat() <= y.to_nat() := Sorted::head_le(later, m);
-                            have less: first.to_nat() < second.to_nat() := std::num::nat::le_of_leb(_, _, less);
+                            have less: first.to_nat() < second.to_nat() := std::num::nat::le_of_leb(less);
                             have both: first.to_nat() <= y.to_nat() := by omega;
                             both
                         },

@@ -138,7 +138,7 @@ theorem other_block(
     there: at(b) = Some(xs),
 ): Nat::eq_bool(b, a) = false ∧ Nat::eq_bool(a, b) = false {
     have not := apart(at, free, there);
-    ⟨not_true(_, λ e => not(same_sound(b, a, e))), not_true(_, λ e => not(same_sound(a, b, e)))⟩
+    ⟨not_true(_, λ e => not(same_sound(e))), not_true(_, λ e => not(same_sound(e)))⟩
 }
 
 theorem same_words(
@@ -202,7 +202,7 @@ theorem others_stay<S>(
 ): H.block(H.give(H.store(after, b, words), a, n), c) = H.block(s0, c) {
     rw(-size, H.gave(H.store(after, b, words), a, old, kept, c));
     match is: Nat::eq_bool(c, a) {
-        true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, a, is))),
+        true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(is))),
         false =>
             written_past(H, after, b, words, here, wrote, c, not).trans(now(c).trans(not_same(not, _, _).trans(before(c, is)))),
     }
@@ -279,7 +279,7 @@ fn Store::moved<S>(
     have old: Holds(7 * s.q, 4 * s.q, (3 * s.q).to_nat(), from, s.map()) :=
         s.good.holds(from, rows_are(H, after, s.block, still, s.good.long, s.good.fits));
     have holds :=
-        poured_holds(from, found, long, fits, still_some(s.good.fits, s.good.some), old, le_trans(_, _, _, s.holds.size_fits, le_of_lt(_, _, s.good.fits.more(fits, s.good.some))));
+        poured_holds(from, found, long, fits, still_some(s.good.fits, s.good.some), old, le_trans(s.holds.size_fits, le_of_lt(s.good.fits.more(fits, s.good.some))));
     have grew: Heard(H, s0, grown(Succ(s.good.level)), H.give(copied, s.block, (21 * s.q).to_nat())) :=
         heard_grown(s.good.heard, got, here, wrote, both.left, s.good.long, same_words(fits, s.good.fits.next_power(s.good.size)), same_words(s.good.fits, s.good.size));
     Store {
@@ -459,7 +459,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // Then every block is as it was at the start: the table keeps nothing.
     theorem close_right(s: Store(H, s0), c: ℕ): H.block(s.close(), c) = H.block(s0, c) {
         have given: H.block(H.give(s.heap, s.block, s.good.words.len()), c) = H.block(s0, c) := H.gave(s.heap, s.block, s.good.words, s.good.here, c).trans(match is: Nat::eq_bool(c, s.block) {
-            true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, s.block, is))),
+            true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), @same_sound(c, s.block, is))),
             false => s.good.others(c, is),
         });
         eq_subst_r(λ (n: ℕ) => H.block(H.give(s.heap, s.block, n), c) = H.block(s0, c), s.good.long, given)

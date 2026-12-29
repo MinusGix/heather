@@ -157,12 +157,12 @@ namespace Halved {
     theorem length(l: Length): Halved(l.bits()) {
         match l {
             _ =>
-                Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl()),
+                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
         }
     }
 
     theorem quadword(): Halved(64) {
-        Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl())
+        Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl())
     }
 }
 
@@ -480,7 +480,7 @@ namespace Prog {
         let see := Seen(mem = m, sure = λ _ => False);
         let place := f.place();
         have small: n <= 2 ^ 64 :=
-            le_trans(n, 4096, 2 ^ 64, Halved::length(l).wide, le_of_leb(4096, _, Refl()));
+            le_trans(Halved::length(l).wide, le_of_leb(Refl()));
         fills_all(own := own, place := place, see := see, want := want, λ _ no => false_elim(no), r, λ x m' e k => { rw(same_pair(x, ((), Regs::asUser(q)), Refl(), e)); onDone(m', k) }, onFault, _, fills_mono(λ x wrote k => (k.fst, written_full(m, la, n, v, wrote, k.snd)), λ _ e => e, _, [], fills_storeUnmasked(own := own, f := f, see := see, want := want, atomicity, StoreKind::plain, v, Halved::length(l), p, low, allows, wants_write(m, la, n, v, small), [])))
     }
 }

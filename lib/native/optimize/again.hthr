@@ -251,7 +251,7 @@ namespace Native::Optimize {
         }) := λ t => match t {
             false => λ _ => (),
             true =>
-                λ h => typed_instead(D, f.name, us, d, os, _, _, _, _, _, _, xs, ks, ups, r, x, carry(λ (n: ℕ) => D(Routine::mk(n, g.params, g.ways), read(g.params, d)(xs), x), g.name, f.name, same_sound(_, _, h), did), leads),
+                λ h => typed_instead(D, f.name, us, d, os, _, _, _, _, _, _, xs, ks, ups, r, x, carry(λ (n: ℕ) => D(Routine::mk(n, g.params, g.ways), read(g.params, d)(xs), x), g.name, f.name, same_sound(h), did), leads),
         };
         go(_, Refl())
     }

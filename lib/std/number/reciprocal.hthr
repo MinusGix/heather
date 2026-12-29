@@ -93,7 +93,7 @@ theorem Reciprocal::shrink_good(d, limit, m, k: ℕ, h: Reciprocal(d, limit, m, 
 theorem reciprocal_good({ d: ℕ }, pos: 0 < d, w: ℕ): Reciprocal(d, 2 ^ w, reciprocal(d, w).fst, reciprocal(d, w).snd) {
     Reciprocal::shrink_good(_, _, _, _, Reciprocal::of_large(pos, ?large));
     ?large := calc {
-        2 ^ w * d <= 2 ^ w * 2 ^ d.width() := Nat::mul_le(le_refl(2 ^ w), le_of_lt(d, 2 ^ d.width(), lt_pow_width(d))),
+        2 ^ w * d <= 2 ^ w * 2 ^ d.width() := Nat::mul_le(le_refl(2 ^ w), le_of_lt(lt_pow_width(d))),
         _ = 2 ^ (w + d.width()) := by rw(pow_add(2, w, d.width())),
     };
 }

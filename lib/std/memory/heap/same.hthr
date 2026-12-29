@@ -143,7 +143,7 @@ namespace Pages({ count: u64 }) {
         low: i < table_end(count.to_nat()),
     ): t.words.get(i) = s.words.get(i) {
         have inside: i < 512 * count.to_nat() :=
-            lt_of_lt_of_le(_, _, _, low, le_trans(_, _, _, end_before(count.to_nat()), size_in(count.to_nat(), s.region.some)));
+            lt_of_lt_of_le(low, le_trans(end_before(count.to_nat()), size_in(count.to_nat(), s.region.some)));
         have words: at(t.words, i, t.in_words(inside)) = at(s.words, i, s.in_words(inside)) :=
             BitVec::ext_bit_at(λ k small => bit_at_word(t.words, i, t.in_words(inside), k).symm.trans(same_bits(a, b, i, k, low, small).trans(bit_at_word(s.words, i, s.in_words(inside), k))));
         by rw(at_nth(t.words, i, t.in_words(inside)), words, -at_nth(s.words, i, s.in_words(inside)))

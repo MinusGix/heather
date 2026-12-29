@@ -687,7 +687,7 @@ namespace Linux {
                         have two := Bool::and_true_split(h);
                         have yes: beq(answer, v.gpr.rdi) := two.left;
                         rw(is, gained, yes);
-                        Inr(Rights::having_first(own, Range(start = v.gpr.rdi, size = v.gpr.rsi.to_nat()), more, la, le_of_leb(_, _, two.right)))
+                        Inr(Rights::having_first(own, Range(start = v.gpr.rdi, size = v.gpr.rsi.to_nat()), more, la, le_of_leb(two.right)))
                     },
                     _ => old(h),
                 },

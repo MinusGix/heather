@@ -162,7 +162,7 @@ theorem restore_step(q, r, m: ℕ, b: Bool):
 {
     match b {
         true =>
-            λ (h: Nat::eq_bool(Succ(r), m)) => cong_fn(λ (j: ℕ) => plus(j, times(q, m)), same_sound(Succ(r), m, h)),
+            λ (h: Nat::eq_bool(Succ(r), m)) => cong_fn(λ (j: ℕ) => plus(j, times(q, m)), same_sound(h)),
         false => λ (h: Nat::eq_bool(Succ(r), m) = false) => Refl(),
     }
 }
@@ -273,7 +273,7 @@ theorem catom_int_mod_dvd(
 
 fn exact_division(x: Int, dm: ℕ, h: divides(dm, x)) → ModWitness(Succ(dm), x, OfNat(0)) {
     let r := residue(x, dm);
-    let g := cong_fn(λ (n: ℕ) => OfNat(n), same_sound(r, 0, h));
+    let g := cong_fn(λ (n: ℕ) => OfNat(n), same_sound(h));
     move_mod(Succ(dm), x, OfNat(0), x, OfNat(r), Refl(), g, divide_int(x, dm))
 }
 

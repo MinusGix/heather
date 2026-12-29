@@ -57,7 +57,7 @@ namespace Native {
 
     // Bit `i` of a word is in byte `q`.
     theorem of_byte(i: ℕ, small: i < 64): ∃ q: ℕ, ∃ b: ℕ, (i = 8 * q + b) × (q < 8) × (b < 8) {
-        ⟨i / 8, ⟨i % 8, (Eq::trans(div_mul_add_mod(i, 8), eight_first(i / 8, i % 8)), (div_lt_of_lt_mul(i, 8, 8, small), mod_lt(i, 8, le_of_leb(1, 8, Refl()))))⟩⟩
+        ⟨i / 8, ⟨i % 8, (Eq::trans(div_mul_add_mod(i, 8), eight_first(i / 8, i % 8)), (div_lt_of_lt_mul(i, 8, 8, small), mod_lt(i, 8, le_of_leb(Refl()))))⟩⟩
     }
 
     // Eight bytes in memory are the word that `little` makes of them.
@@ -85,9 +85,9 @@ namespace Native {
         few: n < 2 ^ 64,
     ): (Linux::overlay(m, p, n, bytes))(p.add(BitVec::of_nat(i))) = laid_at(bytes, i) {
         let a := p.add(BitVec::of_nat(i));
-        have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
+        have within_: Linux::Fills::within(p, n, a) := leb_true(Range::at(p, n, i, low));
         have place: Bits::toNat(a.sub(p)) = i :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, n, 2 ^ 64, low, few)));
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(low, few)));
         map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ (k: ℕ) => bytes.getD(k, BitVec::of_nat(0)), _, _, place).trans(byte_there(bytes, i)))
     }
 
@@ -155,7 +155,7 @@ namespace Native {
         no: Range::mk(p, n).Has(a) → Empty,
     ): (Linux::overlay(m, p, n, bytes))(a) = m(a) {
         match in_: Linux::Fills::within(p, n, a) {
-            true => false_elim(no(le_of_leb(_, _, in_))),
+            true => false_elim(no(le_of_leb(in_))),
             false =>
                 map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, in_),
         }
@@ -185,9 +185,9 @@ namespace Native {
         let old := s.words.len();
         let first := both_true(_, _, next);
         let more := both_true(_, _, first.snd);
-        have begins: start.to_nat() = Space::first.to_nat() + 8 * old := same_sound(_, _, first.fst);
-        have whole: size.to_nat() = 8 * n := same_sound(_, _, more.fst);
-        have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
+        have begins: start.to_nat() = Space::first.to_nat() + 8 * old := same_sound(first.fst);
+        have whole: size.to_nat() = 8 * n := same_sound(more.fst);
+        have room: old + n <= Space::most := le_of_leb(more.snd);
         let few := new_bytes(room, Offsets::small_space);
         have here: start = later_start.add(BitVec::of_nat(8 * old)) :=
             place_behind(start, old, begins, old_bytes(room, Offsets::small_space));

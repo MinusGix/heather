@@ -278,7 +278,7 @@ namespace Bytewise {
     }
 
     theorem front(la: Linear, n, m: ℕ, h: m <= n): Range::mk(la, m).Inside(Range::mk(la, n)) {
-        λ _ x => lt_of_lt_of_le(_, m, n, x, h)
+        λ _ x => lt_of_lt_of_le(x, h)
     }
 
     // The words after the first one are apart from what all of them are apart from.
@@ -297,7 +297,7 @@ namespace Bytewise {
             [] => λ _ _ => Refl(),
             [w, ..ws] => {
                 have here: Range::mk(spot(la, k), 8).Apart(r) :=
-                    eq_subst_r(λ (s: Linear) => Range::mk(s, 8).Apart(r), spot_is(la, k), λ a x y => h(a, front(la + bv(k, 64), 8 + sizeOf(ws), 8, le_of_leb(8, 8 + sizeOf(ws), Refl()), a, x), y));
+                    eq_subst_r(λ (s: Linear) => Range::mk(s, 8).Apart(r), spot_is(la, k), λ a x y => h(a, front(la + bv(k, 64), 8 + sizeOf(ws), 8, le_of_leb(Refl()), a, x), y));
                 λ a in' => store_elsewhere(m.write(8, spot(la, k), w), la, 8 + k, ws, r, others_apart(la, k, sizeOf(ws), r, h), a, in').trans(write_elsewhere(m, 8, spot(la, k), w, r, here, a, in'))
             },
         }
@@ -308,7 +308,7 @@ namespace Bytewise {
     theorem on_eight(la: Linear): (la + bv(8, 64)) - la = bv(8, 64) { by bv_decide }
 
     theorem eight_less(n: ℕ, h: 8 + n <= 2 ^ 64): n <= 18446744073709551608 {
-        le_of_leb(n, 18446744073709551608, leb_true(8 + n, 2 ^ 64, h))
+        le_of_leb(leb_true(h))
     }
 
     theorem next_apart(la: Linear, n: ℕ, h: 8 + n <= 2 ^ 64): Range::mk(la + bv(8, 64), n).Apart(Range::mk(la, 8)) {
@@ -331,7 +331,7 @@ namespace Bytewise {
                     same_word(m'.store(la, 8 + k, ws), m', 64, 8, s, store_elsewhere(m', la, 8 + k, ws, Range::mk(s, 8), apart));
                 have first: m'.store(la, 8 + k, ws).word(64, 8, spot(la, k)) = w :=
                     Eq::trans(eq_subst_r(λ (t: Linear) => m'.store(la, 8 + k, ws).word(64, 8, t) = m'.word(64, 8, t), spot_is(la, k), later), word_kept(m, spot(la, k), w));
-                cong_args(λ (x: Bits(64), xs: List<Bits(64)>) => [x, ..xs], first, words_stored(m', la, 8 + k, ws, le_trans(sizeOf(ws), 8 + sizeOf(ws), 2 ^ 64, le_more(sizeOf(ws)), h)))
+                cong_args(λ (x: Bits(64), xs: List<Bits(64)>) => [x, ..xs], first, words_stored(m', la, 8 + k, ws, le_trans(le_more(sizeOf(ws)), h)))
             },
         }
     }

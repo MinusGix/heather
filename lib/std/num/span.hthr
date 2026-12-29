@@ -14,12 +14,12 @@ namespace Nat {
     theorem apart_iff(a, n, b, m: ℕ): Nat::apart(a, n, b, m) = true ↔ Nat::Apart(a, n, b, m) {
         ⟨
             λ h => match Bool::or_true_iff.mp(h) {
-                Inl(l) => Inl(le_of_leb(a + n, b, l)),
-                Inr(r) => Inr(le_of_leb(b + m, a, r)),
+                Inl(l) => Inl(le_of_leb(l)),
+                Inr(r) => Inr(le_of_leb(r)),
             },
             λ h => Bool::or_true_iff.mpr(match h {
-                Inl(l) => Inl(leb_true(a + n, b, l)),
-                Inr(r) => Inr(leb_true(b + m, a, r)),
+                Inl(l) => Inl(leb_true(l)),
+                Inr(r) => Inr(leb_true(r)),
             }),
         ⟩
     }

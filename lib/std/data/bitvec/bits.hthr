@@ -40,19 +40,19 @@ namespace BitVec {
     }
 
     theorem bit_at_mask_ge_lt(n, b, i: ℕ, h: i < n, p: i < b): mask_ge(n, b).bit_at(i) = false {
-        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_false(b, i, p))
+        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_false(p))
     }
 
     theorem bit_at_mask_ge_ge(n, b, i: ℕ, h: i < n, p: b <= i): mask_ge(n, b).bit_at(i) {
-        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_true(b, i, p))
+        bit_at_tabulate(n, Nat::le_bool(b), i, h).trans(leb_true(p))
     }
 
     theorem bit_at_mask_le_gt(n, b, i: ℕ, h: i < n, p: b < i): mask_le(n, b).bit_at(i) = false {
-        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_false(i, b, p))
+        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_false(p))
     }
 
     theorem bit_at_mask_le_le(n, b, i: ℕ, h: i < n, p: i <= b): mask_le(n, b).bit_at(i) {
-        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_true(i, b, p))
+        bit_at_tabulate(n, λ (v: ℕ) => Nat::le_bool(v, b), i, h).trans(leb_true(p))
     }
 
     theorem mask_le_eq_low_mask(n, b: ℕ): mask_le(n, b) = low_mask(Succ(b), n := n) { Refl() }
@@ -694,14 +694,14 @@ namespace BitVec {
             let c := bit_at_low_mask(n, k, i, h);
             match lt_or_ge(i, k) {
                 Inl(p) => {
-                    let d := leb_true(Succ(i), k, p);
+                    let d := leb_true(p);
                     let e := bit_at_shift_left_lt(n, y, k, i, h, p);
                     have u: ! true = false := Refl();
                     let f := Bool::and_false_r(x.bit_at(i));
                     by rw(a, b, c, d, e, u, f)
                 },
                 Inr(p) => {
-                    let d := leb_false(Succ(i), k, nat_lift_le(k, i, p));
+                    let d := leb_false(nat_lift_le(k, i, p));
                     let e := bit_at_shift_left_ge(n, y, k, i, h, p);
                     let f := bit_at_shift_right(n, x, k, (i - k));
                     let g := bit_at_cong(n, x, k + (i - k), i, le_add(k, i, p));
@@ -762,7 +762,7 @@ namespace BitVec {
         let z := x.band(low_mask(k, n := n).complement());
         let d := doubled(y.to_nat(), k);
         let h :=
-            le_trans(Succ(d), Succ(x.to_nat()), 2 ^ n, nat_lift_le(d, x.to_nat(), to_nat_shift_right_le(n, x, k)), to_nat_lt_pow(x));
+            le_trans(nat_lift_le(d, x.to_nat(), to_nat_shift_right_le(n, x, k)), to_nat_lt_pow(x));
         map_eq(λ (w: BitVec(n)) => w.to_nat(), y.shift_left(k), z, shift_right_shift_left(n, k, x)).symm.trans(to_nat_shift_left(n, y, k, h))
     }
 

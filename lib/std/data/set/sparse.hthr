@@ -93,8 +93,8 @@ namespace SparseSet {
     theorem dense_member(s: SparseSet, v: SparseValid(s), i: ℕ, h: i < s.n): s.has(read(s.dense, i)) {
         let x := read(s.dense, i);
         have hinv: read(s.sparse, x) = i := v.inverse(i, h);
-        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, v.bounded(i, h));
-        have hidx: Nat::le_bool(Succ(i), s.n) = true := leb_true(Succ(i), s.n, h);
+        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(v.bounded(i, h));
+        have hidx: Nat::le_bool(Succ(i), s.n) = true := leb_true(h);
         have hsame: Nat::eq_bool(x, x) = true := same_self(x);
         have step:
             (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(read(s.sparse, x)), s.n) && Nat::eq_bool(read(s.dense, read(s.sparse, x)), x)) = (Nat::le_bool(Succ(x), s.cap) && Nat::le_bool(Succ(i), s.n) && Nat::eq_bool(read(s.dense, i), x))
@@ -108,7 +108,7 @@ namespace SparseSet {
         let idx := read(s.sparse, x);
         have p12 := Bool::and_true_split(h);
         have p1 := Bool::and_true_split(p12.left);
-        (leb_reflects(Succ(x), s.cap).left(p1.left), (leb_reflects(Succ(idx), s.n).left(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
+        (leb_reflects(Succ(x), s.cap).left(p1.left), (leb_reflects(Succ(idx), s.n).left(p1.right), same_sound(p12.right)))
     }
 
     theorem add_hit(s: SparseSet, v: SparseValid(s), x: ℕ, hx: x < s.cap, hn: s.n < s.cap): s.add(x).has(x) {
@@ -118,7 +118,7 @@ namespace SparseSet {
         have hn_len: s.n < s.dense.len() := { rw(v.dense_len); hn };
         have hp: read(p, x) = s.n := read_write_hit(s.sparse, x, s.n, hx_len);
         have hd: read(d, s.n) = x := read_write_hit(s.dense, s.n, x, hn_len);
-        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, hx);
+        have hcap: Nat::le_bool(Succ(x), s.cap) = true := leb_true(hx);
         have hidx: Nat::le_bool(Succ(s.n), Succ(s.n)) = true := leb_refl(Succ(s.n));
         have hsame: Nat::eq_bool(x, x) = true := same_self(x);
         have step:
@@ -186,22 +186,22 @@ namespace SparseSet {
         if lt: idx < s.n {
             have ne_n: (idx = s.n) → Empty := by omega;
             have d_eq: read(d, idx) = read(s.dense, idx) := read_write_miss(s.dense, s.n, x, idx, ne_n);
-            have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = true := leb_true(Succ(idx), Succ(s.n), by omega);
-            have l2: Nat::le_bool(Succ(idx), s.n) = true := leb_true(Succ(idx), s.n, lt);
+            have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = true := leb_true(by omega);
+            have l2: Nat::le_bool(Succ(idx), s.n) = true := leb_true(lt);
             by rw(d_eq, l1, l2)
         } else {
-            have l2: Nat::le_bool(Succ(idx), s.n) = false := leb_false(Succ(idx), s.n, by omega);
+            have l2: Nat::le_bool(Succ(idx), s.n) = false := leb_false(by omega);
             if eq: idx = s.n {
                 have d_eq: read(d, idx) = x := { rw(eq); read_write_hit(s.dense, s.n, x, hn_len) };
                 have ns: Nat::eq_bool(x, y) = false :=
-                    Bool::eq_false_of_not_true(Nat::eq_bool(x, y), λ h => ne(same_sound(x, y, h).symm));
+                    Bool::eq_false_of_not_true(Nat::eq_bool(x, y), λ h => ne(same_sound(h).symm));
                 have r1: (Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)) && false) = false :=
                     Bool::and_false_r(Nat::le_bool(Succ(y), s.cap) && Nat::le_bool(Succ(idx), Succ(s.n)));
                 have r2: (Nat::le_bool(Succ(y), s.cap) && false) = false :=
                     Bool::and_false_r(Nat::le_bool(Succ(y), s.cap));
                 by rw(d_eq, ns, r1, l2, r2)
             } else {
-                have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = false := leb_false(Succ(idx), Succ(s.n), by omega);
+                have l1: Nat::le_bool(Succ(idx), Succ(s.n)) = false := leb_false(by omega);
                 have r1: (Nat::le_bool(Succ(y), s.cap) && false) = false :=
                     Bool::and_false_r(Nat::le_bool(Succ(y), s.cap));
                 by rw(l1, l2, r1)

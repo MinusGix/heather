@@ -63,7 +63,7 @@ theorem word_rep_add(
 }
 
 theorem word_sub_add(a, b, p: ℕ, pos: 0 < p, h: b < p, l: a < p): (BitVec::diff(a, p, b) % p + b) % p = a {
-    mod_add_mod(BitVec::diff(a, p, b), b, p, pos).trans(cong_fn(λ (v: ℕ) => v % p, sub_add_cancel(b, a + p, le_trans(b, p, a + p, le_of_lt(b, p, h), le_add_r(a, p)))).trans(BitVec::reduce_one(a, p, pos).trans(mod_of_lt(a, p, l))))
+    mod_add_mod(BitVec::diff(a, p, b), b, p, pos).trans(cong_fn(λ (v: ℕ) => v % p, sub_add_cancel(b, a + p, le_trans(le_of_lt(h), le_add_r(a, p)))).trans(BitVec::reduce_one(a, p, pos).trans(mod_of_lt(a, p, l))))
 }
 
 namespace BitVec {

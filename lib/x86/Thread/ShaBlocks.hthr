@@ -43,7 +43,7 @@ namespace Sha256 {
         have clear: ! Shuffle::laneSign(8, order, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, order, i).not(), Refl(), i, h);
         have index: from(i) = source(i) :=
-            same_sound(_, _, BigEndian::every_is(16, λ i => Nat::eq_bool(from(i), source(i)), Refl(), i, h));
+            same_sound(BigEndian::every_is(16, λ i => Nat::eq_bool(from(i), source(i)), Refl(), i, h));
         BigEndian::chosen(x, order, i, source(i), h, clear, index)
     }
 

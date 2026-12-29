@@ -96,7 +96,7 @@ namespace Nat {
         ⟨
             λ h => match n {
                 0 => false_elim(impossible_ft(h)),
-                m + 1 => ⟨Succ(m).width().pred(), same_sound(Succ(m), 2 ^ Succ(m).width().pred(), h)⟩,
+                m + 1 => ⟨Succ(m).width().pred(), same_sound(h)⟩,
             },
             λ ⟨k, eq⟩ => { rw(eq); is_pow2_pow(k) },
         ⟩

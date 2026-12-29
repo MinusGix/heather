@@ -11,7 +11,7 @@ namespace BvDecide {
     theorem difference_next(p, x, d, e: ℕ, a: d + x = p, b: e + Succ(x) = p): d = Succ(e) { by omega }
 
     theorem negative_form(x, p: ℕ, h: x < p): Int::sub_nat_nat(x, p) = NegSucc(p - Succ(x)) {
-        BitVec::sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, p - x, Succ(p - Succ(x)), difference_next(p, x, p - x, p - Succ(x), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
+        BitVec::sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, p - x, Succ(p - Succ(x)), difference_next(p, x, p - x, p - Succ(x), sub_add_cancel(x, p, le_of_lt(h)), sub_add_cancel(Succ(x), p, h))))
     }
 
     fn int_less(a, b: Int) → Bool { Int::le_bool(a.succ(), b) }
@@ -25,7 +25,7 @@ namespace BvDecide {
 
     theorem negative_first(d, b: ℕ): int_less(NegSucc(d), OfNat(b)) {
         match d {
-            0 => leb_true(0, b, nonneg(b)),
+            0 => leb_true(nonneg(b)),
             k + 1 => Refl(),
         }
     }
@@ -39,7 +39,7 @@ namespace BvDecide {
         x: d + Succ(a) = p,
         y: e + Succ(b) = p,
     ): Nat::le_bool(Succ(e), d) = Nat::le_bool(Succ(a), b) {
-        same_truth(Nat::le_bool(Succ(e), d), Nat::le_bool(Succ(a), b), λ h => leb_true(Succ(a), b, flipped_to(d, e, a, b, p, x, y, le_of_leb(Succ(e), d, h))), λ h => leb_true(Succ(e), d, flipped_from(d, e, a, b, p, x, y, le_of_leb(Succ(a), b, h))))
+        same_truth(Nat::le_bool(Succ(e), d), Nat::le_bool(Succ(a), b), λ h => leb_true(flipped_to(d, e, a, b, p, x, y, le_of_leb(h))), λ h => leb_true(flipped_from(d, e, a, b, p, x, y, le_of_leb(h))))
     }
 
     theorem negative_word(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit()):
@@ -68,11 +68,11 @@ namespace BvDecide {
                 false =>
                     cong_args(int_less, BitVec::to_int_eq_of_sign_false(Succ(k), x, hs), BitVec::to_int_eq_of_sign_false(Succ(k), y, ht)).trans(xor_nothing(Nat::le_bool(Succ(a), b))),
                 true =>
-                    Eq::trans(cong_args(int_less, BitVec::to_int_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ (v: Bool) => v.xor(true), Nat::le_bool(Succ(a), b), true, leb_true(Succ(a), b, lt_of_lt_of_le(a, 2 ^ k, b, BitVec::to_nat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_to_nat_of_sign_true(k, y, ht))))),
+                    Eq::trans(cong_args(int_less, BitVec::to_int_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ (v: Bool) => v.xor(true), Nat::le_bool(Succ(a), b), true, leb_true(lt_of_lt_of_le(BitVec::to_nat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_to_nat_of_sign_true(k, y, ht))))),
             },
             true => match t {
                 false =>
-                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::to_int_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(p - Succ(a), b), map_eq(λ (v: Bool) => v.xor(true), Nat::le_bool(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, 2 ^ k, a, BitVec::to_nat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_to_nat_of_sign_true(k, x, hs)))))))),
+                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::to_int_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(p - Succ(a), b), map_eq(λ (v: Bool) => v.xor(true), Nat::le_bool(Succ(a), b), false, leb_false(nat_lift_le(b, a, le_of_lt(lt_of_lt_of_le(BitVec::to_nat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_to_nat_of_sign_true(k, x, hs)))))))),
                 true =>
                     cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(p - Succ(a), p - Succ(b)).trans(flipped_less(p - Succ(a), p - Succ(b), a, b, p, sub_add_cancel(Succ(a), p, BitVec::to_nat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::to_nat_lt_pow(y)))).trans(xor_nothing(Nat::le_bool(Succ(a), b)))),
             },

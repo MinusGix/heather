@@ -63,11 +63,11 @@ theorem trig_ratio_bound(
 theorem trig_den_bound(u, v: ℕ): u + u <= u + (u + (u + (u + 0))) + v { by omega }
 
 theorem sin_small(a: Rat, k: ℕ, h: Rat::abs_ceil(a) <= k): sin_ratio(a, k).abs() <= Rat::inv_succ(1) {
-    trig_ratio_bound(a, k, sin_den(k), h, le_trans(k * k + k * k, 4 * (k * k) + 10 * k, sin_den(k), trig_den_bound(k * k, 10 * k), le_add_l(4 * (k * k) + 10 * k, 5)))
+    trig_ratio_bound(a, k, sin_den(k), h, le_trans(trig_den_bound(k * k, 10 * k), le_add_l(4 * (k * k) + 10 * k, 5)))
 }
 
 theorem cos_small(a: Rat, k: ℕ, h: Rat::abs_ceil(a) <= k): cos_ratio(a, k).abs() <= Rat::inv_succ(1) {
-    trig_ratio_bound(a, k, cos_den(k), h, le_trans(k * k + k * k, 4 * (k * k) + 6 * k, cos_den(k), trig_den_bound(k * k, 6 * k), le_add_l(4 * (k * k) + 6 * k, 1)))
+    trig_ratio_bound(a, k, cos_den(k), h, le_trans(trig_den_bound(k * k, 6 * k), le_add_l(4 * (k * k) + 6 * k, 1)))
 }
 
 fn sin_series(a: Rat) → Series { Series::mk(a, sin_ratio(a), Rat::abs_ceil(a), sin_small(a)) }
@@ -87,7 +87,7 @@ theorem Series::constant_sum(s: Series, h: ∀ k: ℕ, s.ratio(k) ≈ 0, n: ℕ)
 
 theorem Series::constant(s: Series, h: ∀ k: ℕ, s.ratio(k) ≈ 0, g: 0 < s.start, n: ℕ): s.real().at(n) ≈ s.first {
     let i := s.index(n);
-    have p: 1 <= i := le_trans(1, s.start, i, g, le_add_r(n + s.scale(), s.start));
+    have p: 1 <= i := le_trans(g, le_add_r(n + s.scale(), s.start));
     have e: 1 + sub(i, 1) = i := by omega;
     have res: s.sum(i) ≈ s.first := { rw(-e); Series::constant_sum(s, h, sub(i, 1)) };
     res

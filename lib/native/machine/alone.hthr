@@ -145,6 +145,6 @@ namespace Native {
         h: words <= more,
         s: ServesAlone(own, o, words, base, at_, g, vs, r),
     ): ServesAlone(own, o, more, base, at_, g, vs, r) {
-        λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough))
+        λ f slots enough => s(f, slots, le_trans(h, enough))
     }
 }

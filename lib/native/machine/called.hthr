@@ -192,7 +192,7 @@ namespace Native {
     ): Gets(own, frame_shown(f), v, past_lines(la, lines_of(tag_code(many, k))), tagged(many, k, s)) {
         match many {
             true =>
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => λ u => write_reg(h, Size::b32, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => g)),
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => λ u => write_reg(h, Size::b32, 0, le_of_leb(Refl()), _, _, λ w g => g)),
             false => Eventually::now(v, (h, at_)),
         }
     }
@@ -245,7 +245,7 @@ namespace Native {
     // The number of the way is in register 0, and changes no slot.
     theorem tagged_slot(many: Bool, k: ℕ, s: Mach, j: ℕ): tagged(many, k, s).at(15 + j) = s.at(15 + j) {
         match many {
-            true => put_other(s.at, 0, 15 + j, way_number(k), reg_not_slot(0, j, le_of_leb(1, 15, Refl()))),
+            true => put_other(s.at, 0, 15 + j, way_number(k), reg_not_slot(0, j, le_of_leb(Refl()))),
             false => Refl(),
         }
     }

@@ -259,7 +259,7 @@ theorem VecAt::moved_new<M: Remembers>(
             bs.here(b.to_nat(), _),
             f.long.trans(is),
             { rw(empty); take_zero(_) },
-            { rw(empty); le_of_leb(0, 4, Refl()) },
+            { rw(empty); le_of_leb(Refl()) },
         );
         have low: v.len < n := by omega;
         let t := put_behind(now_as(is, f.now), b, v.len, items, size, by omega, x);
@@ -410,7 +410,7 @@ theorem Lies::small<M: Remembers>(
 ): room_at(l.step) + room_at(l.step) < 2 ^ 64 {
     match l {
         Lies::mk(bs, step, now, _, _, items, _) => match step {
-            0 => le_of_leb(1, 2 ^ 64, Refl()),
+            0 => le_of_leb(Refl()),
             k + 1 => {
                 let b: InBlock(bs, v.start.to_nat(), doubled(k), xs) := items;
                 eq_subst_l(λ (n: ℕ) => n + n < 2 ^ 64, b.long, M.bound(s, _, h, bs, now, _, _, b.here))

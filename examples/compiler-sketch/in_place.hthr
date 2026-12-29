@@ -137,7 +137,7 @@ fn hand_on(
 ) → Nat::eq_bool(v, from) = b → Result<HandedOver([v, ..holds], from, to), Refused> {
     match b {
         true =>
-            λ p => Ok(HandedOver(file = 0, after = [to, ..holds], right = λ vars text => both(chain(map_eq(λ (w: ℕ) => vars(w) ++ text, _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
+            λ p => Ok(HandedOver(file = 0, after = [to, ..holds], right = λ vars text => both(chain(map_eq(λ (w: ℕ) => vars(w) ++ text, _, _, std::num::nat::same_sound(p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
         false => λ _ => match later {
             Err(e) => Err(e),
             Ok(h) =>
@@ -215,7 +215,7 @@ fn returned_by(
         false => λ _ => Err(Refused::lost(w)),
         true => λ p => match rest {
             Err(e) => Err(e),
-            Ok(q) => Ok(both(std::num::nat::same_sound(w, v, p), q)),
+            Ok(q) => Ok(both(std::num::nat::same_sound(p), q)),
         },
     }
 }

@@ -472,7 +472,7 @@ namespace BetweenCalls {
                     have before: x < w := done.snd.fst.snd;
                     let g := done.snd.snd.fst;
                     let ⟨there, completes⟩ := done.snd.snd.snd;
-                    (x, ((since, before), (g, (calm.in_stretch(calm.still_through(s, x, w, le_trans(_, _, _, after_s, since), le_of_lt(_, _, before), here), there), completes))))
+                    (x, ((since, before), (g, (calm.in_stretch(calm.still_through(s, x, w, le_trans(after_s, since), le_of_lt(before), here), there), completes))))
                 }))
             },
             fair = calm.fair,

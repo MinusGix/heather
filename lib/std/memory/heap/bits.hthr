@@ -223,7 +223,7 @@ theorem less_as_words(i, count: u64, k: ℕ, is: i.to_nat() = k, low: k < count.
 theorem word_of(j: ℕ, count: u64, low: j < 64 * count.to_nat()): ∃ i: u64, i < count ∧ j / 64 = i.to_nat() {
     have small: j / 64 < count.to_nat() := by omega;
     have is: BitVec::of_nat<64>(j / 64).to_nat() = j / 64 :=
-        BitVec::to_nat_of_nat(64, j / 64, lt_trans(_, _, _, small, BitVec::to_nat_lt_pow(count)));
+        BitVec::to_nat_of_nat(64, j / 64, lt_trans(small, BitVec::to_nat_lt_pow(count)));
     ⟨BitVec::of_nat(j / 64), less_as_words(_, count, _, is, small), is⟩
 }
 

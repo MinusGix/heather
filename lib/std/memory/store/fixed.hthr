@@ -27,7 +27,7 @@ fn pages_at(level: ℕ) → ℕ { new_pages(λ _ => 0, in_pages(growing(level)))
 theorem pages_on(level, more: ℕ): pages_at(level) <= pages_at(more + level) {
     match more {
         0 => le_refl(_),
-        more + 1 with (ih) => le_trans(_, _, _, ih, {
+        more + 1 with (ih) => le_trans(ih, {
             have longer :=
                 new_pages_longer(λ _ => 0, in_pages(growing(more + level)), in_pages([Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]));
             eq_subst_r(λ (log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]), longer)
@@ -37,12 +37,12 @@ theorem pages_on(level, more: ℕ): pages_at(level) <= pages_at(more + level) {
 
 // The step from 21504 words to 43008 needs 130 pages: 42 and 84 for the two blocks, and 4 for
 // the small ones at the beginning.
-theorem last_step: pages_at(10) <= 130 { le_of_leb(_, _, Refl()) }
+theorem last_step: pages_at(10) <= 130 { le_of_leb(Refl()) }
 
 theorem up_to({ level: ℕ }, low: level < 11): (10 - level) + level = 10 { by omega }
 
 theorem small_enough(level: ℕ, low: level < 11): pages_at(level) <= 130 {
-    le_trans(_, _, _, pages_on(level, 10 - level), eq_subst_l(λ (l: ℕ) => pages_at(l) <= 130, up_to(low), last_step))
+    le_trans(pages_on(level, 10 - level), eq_subst_l(λ (l: ℕ) => pages_at(l) <= 130, up_to(low), last_step))
 }
 
 theorem own_pages: table_pages(256) = 5 { by omega }
@@ -72,7 +72,7 @@ theorem power_large({ level: ℕ }, not: ¬(level < 11)): 2048 <= power(level) {
 }
 
 theorem power_small({ level: ℕ }, low: level < 11): power(level) <= 1024 {
-    le_trans(_, _, _, power_from(level, 10 - level), eq_subst_l(λ (l: ℕ) => power(l) <= 1024, up_to(low), le_of_leb(_, _, Refl())))
+    le_trans(power_from(level, 10 - level), eq_subst_l(λ (l: ℕ) => power(l) <= 1024, up_to(low), le_of_leb(Refl())))
 }
 
 theorem entries(
@@ -142,7 +142,7 @@ theorem never_refused<M: Moves>(
     λ why => {
         have little := State::refused_little(s0, [], s0, Heard::begins, 21, why);
         have short: s0.Short([Ask::took(21)]) := s0.short_of(enough, little);
-        not_all(new([Ask::took(21)], short), own_pages, le_of_leb(_, _, Refl()))
+        not_all(new([Ask::took(21)], short), own_pages, le_of_leb(Refl()))
     }
 }
 

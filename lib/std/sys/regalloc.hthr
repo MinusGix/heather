@@ -310,7 +310,7 @@ namespace Scan {
                 have all := BitTree::has_of(k, k.range(), r);
                 ⟨λ h => ⟨List::mem_range(k, r).mp(all.mp(h).left), λ nowhere => match nowhere {}⟩, λ h => {
                     have small: r < k := h.left;
-                    all.mpr(⟨List::mem_range(k, r).mpr(small), lt_of_lt_of_le(r, k, _, small, room)⟩)
+                    all.mpr(⟨List::mem_range(k, r).mpr(small), lt_of_lt_of_le(small, room)⟩)
                 }⟩
             },
             distinct: Triv,
@@ -381,7 +381,7 @@ namespace Scan {
                                 match mem_append(keep, gone, x, Perm::mem(Perm::sym(split(s, p)), there)) {
                                     Inl(m) => match now.right(mem_regs(keep, r).mpr(⟨x, m, same⟩)) {},
                                     Inr(m) =>
-                                        Inr(⟨mem_regs(gone, r).mpr(⟨x, m, same⟩), lt_of_lt_of_le(r, k, _, small, room)⟩),
+                                        Inr(⟨mem_regs(gone, r).mpr(⟨x, m, same⟩), lt_of_lt_of_le(small, room)⟩),
                                 }
                             } else {
                                 Inl(before.mpr(⟨small, λ m => by ground(List::has_iff_mem.mpr(m), held)⟩))

@@ -117,7 +117,7 @@ namespace Memcpy {
                 have inside: i < n :=
                     turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rdx))));
                 have byte: m.word(8, 1, from) = v.mem(from) :=
-                    Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(_, i, n, in_, within)))));
+                    Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(in_, within)))));
                 (Rights::reading(from, 1, λ a at => g.reads(a, Range::byte(v.gpr.rsi, n, i, inside, a, at))), (Rights::writing(to, 1, λ a at => g.writes(a, Range::byte(v.gpr.rdi, n, i, inside, a, at))), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Copied(i = Succ(i), r8 = _, mem = _, flags = _, left = turn_kept(i, k, n, left, inside), copied = λ a => Bytewise::write_same(m, v.mem.copy(v.gpr.rdi, v.gpr.rsi, i), 1, to, Bits::low8(r8, m.word(8, 1, from)).trans(byte), a, copied(a)).trans(Bytewise::copy_next(v.mem, v.gpr.rdi, v.gpr.rsi, i, Bits::small(i, v.gpr.rdx, within), a)), at = head_at(v, base, Bits::count_up(i)), up = up))))
             },
         ))

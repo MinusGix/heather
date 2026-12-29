@@ -474,8 +474,8 @@ theorem TwoWay::smaller_later<F>(
             have less: t.len() + size(after) < size(before) := by omega;
             less
         },
-        (Got::end, _) => le_trans(_, _, _, h, same),
-        (Got::failed(_), _) => le_trans(_, _, _, h, same),
+        (Got::end, _) => le_trans(h, same),
+        (Got::failed(_), _) => le_trans(h, same),
     }
 }
 
@@ -528,7 +528,7 @@ namespace File {
                 have quiet := F.quiet(file, t);
                 match F.send(file, t) {
                     (Answer::did(_), _) => quiet,
-                    (Answer::interrupted, _) => λ last later => le_trans(_, _, _, later, quiet),
+                    (Answer::interrupted, _) => λ last later => le_trans(later, quiet),
                     (Answer::failed(_), _) => quiet,
                 }
             },
@@ -549,7 +549,7 @@ namespace File {
                     match send_some(file, t) {
                         (Err(_), _) => quiet,
                         (Ok(n), after) =>
-                            if some: 0 < n && n.to_nat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.to_nat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
+                            if some: 0 < n && n.to_nat() <= t.len() { le_trans(shorter(t.drop(n.to_nat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
                     }
                 }
             },

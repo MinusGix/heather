@@ -10,7 +10,7 @@ theorem taylor_tail(
     x: CReal, a, b: Rat, k: ℕ,
     h: (∀ i: ℕ, k <= i → (x.at(i) - a).abs() <= b),
 ): CReal::Le(cabs(csub(x, CReal::of_rat(a))), CReal::of_rat(b)) {
-    Series::eventual_le(cabs(csub(x, CReal::of_rat(a))), CReal::of_rat(b), k, λ (i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i))))
+    Series::eventual_le(cabs(csub(x, CReal::of_rat(a))), CReal::of_rat(b), k, λ (i: ℕ, hi: k <= i) => h(Succ(i), le_trans(hi, cnext(i))))
 }
 
 theorem series_taylor_remainder(s: Series, k: ℕ, h: s.start <= k):

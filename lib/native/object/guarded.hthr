@@ -391,9 +391,9 @@ namespace Native {
             ∨ way(Nat::le_bool(words, 6), 0, words - 5) = Succ(words - 6)
     {
         match bool_dec(Nat::le_bool(words, 6)) {
-            Inl(yes) => Inl((few_words(words, le_of_leb(_, _, yes)), way_true(_, _, _, yes))),
+            Inl(yes) => Inl((few_words(words, le_of_leb(yes)), way_true(_, _, _, yes))),
             Inr(no) =>
-                Inr(way_false(_, _, _, no).trans(more_words(words, lt_of_not_le(6, words, λ e => impossible_tf(Eq::trans(leb_true(_, _, e), no)))))),
+                Inr(way_false(_, _, _, no).trans(more_words(words, lt_of_not_le(6, words, λ e => impossible_tf(Eq::trans(leb_true(e), no)))))),
         }
     }
 
@@ -448,7 +448,7 @@ namespace Native {
         match k {
             0 => λ _ => Refl(),
             k + 1 with (ih) =>
-                λ i => cong_args(λ (p: ℕ) (ps: List<ℕ>) => [p, ..ps], way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(one_above(i)), ih(Succ(i))),
+                λ i => cong_args(λ (p: ℕ) (ps: List<ℕ>) => [p, ..ps], way_true(_, _, _, leb_true(slot_first(i))).trans(one_above(i)), ih(Succ(i))),
         }
     }
 
@@ -463,7 +463,7 @@ namespace Native {
     theorem back_from(v: Convention, k: ℕ): (i: ℕ) → each_is(gives_back(v), places_from(k)(15 + i)) {
         match k {
             0 => λ _ => Refl(),
-            k + 1 with (ih) => λ i => both_hold(_, _, way_true(_, _, _, leb_true(_, _, slot_first(i))), ih(Succ(i))),
+            k + 1 with (ih) => λ i => both_hold(_, _, way_true(_, _, _, leb_true(slot_first(i))), ih(Succ(i))),
         }
     }
 
@@ -580,7 +580,7 @@ namespace Native {
     theorem more_words_there(n, m: ℕ, le: n <= m, ss: List<Span>): SpansOk(n, ss) → SpansOk(m, ss) {
         match ss {
             [] => λ _ => (),
-            [_, .._] with (ih) => λ h => (le_trans(_, _, _, h.fst, le), ih(h.snd)),
+            [_, .._] with (ih) => λ h => (le_trans(h.fst, le), ih(h.snd)),
         }
     }
 
@@ -624,7 +624,7 @@ namespace Native {
         h: words <= more,
         s: Stops(own, o, words, home, at_, g, vs),
     ): Stops(own, o, more, home, at_, g, vs) {
-        λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough))
+        λ f slots enough => s(f, slots, le_trans(h, enough))
     }
 }
 

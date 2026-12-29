@@ -82,8 +82,8 @@ namespace Native {
     // A small distance is itself in an address.
     theorem small_far(k: ℕ, small: k < 2147483648): signed_far(BitVec::of_nat(k)) = BitVec::of_nat(k) {
         have is_: BitVec::of_nat(k, n := 32).to_nat() = k :=
-            BitVec::to_nat_of_nat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
-        no_sign(_, eq_subst_l(λ (n: ℕ) => Nat::le_bool(Succ(n), 2147483648), is_, leb_true(_, _, small))).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, is_))
+            BitVec::to_nat_of_nat(32, k, lt_of_lt_of_le(small, le_of_leb(Refl())));
+        no_sign(_, eq_subst_l(λ (n: ℕ) => Nat::le_bool(Succ(n), 2147483648), is_, leb_true(small))).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, is_))
     }
 
     // Operations on two values of 128 bits.
@@ -539,10 +539,10 @@ namespace Native {
         }
     }
 
-    theorem reg_ok(l: ℕ, h: is_reg(l)): l < 15 { le_of_leb(Succ(l), 15, h) }
+    theorem reg_ok(l: ℕ, h: is_reg(l)): l < 15 { le_of_leb(h) }
 
     theorem frame_ok({ own: Rights }, f: Frame(own), l: ℕ, h: in_frame(f.slots, l)): Within(f, l) {
-        le_of_leb(Succ(l), 15 + f.slots, h)
+        le_of_leb(h)
     }
 
     theorem arg_is_ok({ own: Rights }, f: Frame(own), a: Arg, h: arg_ok(f.slots, a)): ArgIn(f, a) {
@@ -915,7 +915,7 @@ namespace Native {
     ): Holds(own, f, s.set(d, s.at(d)), w) {
         have same_: ((k: ℕ) → s.set(d, s.at(d)).at(k) = s.at(k)) := λ k => match bool_dec(Nat::eq_bool(d, k)) {
             Inl(e) =>
-                Eq::trans(map_eq(s.set(d, s.at(d)).at, _, _, same_sound(d, k, e)), put_same(s.at, d, _).trans(map_eq(s.at, _, _, same_sound(d, k, e)))),
+                Eq::trans(map_eq(s.set(d, s.at(d)).at, _, _, same_sound(e)), put_same(s.at, d, _).trans(map_eq(s.at, _, _, same_sound(e)))),
             Inr(e) => put_other(s.at, d, k, _, ne_of_same(d, k, e)),
         };
         Holds::mk(λ k g => Eq::trans(h.regs(k, g), map_eq(λ (x: Bits(64)) => Some(x), _, _, same_(k))), h.sp, λ j g => Eq::trans(h.slots(j, g), same_(15 + j)), h.mem, h.kept, row_same(h.row, λ p _ => same_(p)), h.up)
@@ -981,7 +981,7 @@ namespace Native {
     ): Does(own, Act::count(count_of(k)), v, λ c w => Q(c.field(0, Scalar::countBits(size)), w)) {
         match k {
             Some(k) => ((), then),
-            None => read_reg(h, Size::b8, 1, le_of_leb(2, 15, Refl()), _, then),
+            None => read_reg(h, Size::b8, 1, le_of_leb(Refl()), _, then),
         }
     }
 
@@ -1226,7 +1226,7 @@ namespace Native {
         h: Holds(own, f, s, v),
         size: Size16Up,
     ): InsDoes(f, v, Instr::move(Move::cwd(size)), spread(s, size)) {
-        λ u => Does::bind(Act::readGpr(size.size(), Gpr::rax), λ x => Act::writeGpr(size.size(), Gpr::rdx, x.sshiftRight(size.bits())), v, _, read_reg(h, size.size(), 0, le_of_leb(1, 15, Refl()), _, write_reg(h, size.size(), 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g)))
+        λ u => Does::bind(Act::readGpr(size.size(), Gpr::rax), λ x => Act::writeGpr(size.size(), Gpr::rdx, x.sshiftRight(size.bits())), v, _, read_reg(h, size.size(), 0, le_of_leb(Refl()), _, write_reg(h, size.size(), 2, le_of_leb(Refl()), _, _, λ w g => g)))
     }
 
     theorem spread_is(wide: Bool, s: Mach):
@@ -1248,9 +1248,9 @@ namespace Native {
         match sign {
             unsigned => match wide {
                 true =>
-                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
+                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b64, 2, le_of_leb(Refl()), _, _, λ w g => g))),
                 false =>
-                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
+                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b32, 2, le_of_leb(Refl()), _, _, λ w g => g))),
             },
             signed =>
                 eq_subst_r(λ (t: Mach) => InsDoes(f, v, raise_code(Sign::signed, wide), t), spread_is(wide, s), spread_does(h, way(wide, Size16Up::b64, Size16Up::b32))),
@@ -1339,9 +1339,9 @@ namespace Native {
     {
         match wide {
             true =>
-                Does::bind(Act::writeGpr(Size::b64, Gpr::rax, x), _, v, _, write_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b64, Gpr::rdx, y), _, w, _, write_reg(g, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => set_effect(g, _, _, λ f => Refl()))))),
+                Does::bind(Act::writeGpr(Size::b64, Gpr::rax, x), _, v, _, write_reg(h, Size::b64, 0, le_of_leb(Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b64, Gpr::rdx, y), _, w, _, write_reg(g, Size::b64, 2, le_of_leb(Refl()), _, _, λ w g => set_effect(g, _, _, λ f => Refl()))))),
             false =>
-                Does::bind(Act::writeGpr(Size::b32, Gpr::rax, x), _, v, _, write_reg(h, Size::b32, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b32, Gpr::rdx, y), _, w, _, write_reg(g, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => set_effect(g, _, _, λ f => Refl()))))),
+                Does::bind(Act::writeGpr(Size::b32, Gpr::rax, x), _, v, _, write_reg(h, Size::b32, 0, le_of_leb(Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b32, Gpr::rdx, y), _, w, _, write_reg(g, Size::b32, 2, le_of_leb(Refl()), _, _, λ w g => set_effect(g, _, _, λ f => Refl()))))),
         }
     }
 
@@ -1382,9 +1382,9 @@ namespace Native {
     {
         match wide {
             true =>
-                Does::bind(_, _, v, _, read_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, goal)))))),
+                Does::bind(_, _, v, _, read_reg(h, Size::b64, 2, le_of_leb(Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b64, 0, le_of_leb(Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, goal)))))),
             false =>
-                Does::bind(_, _, v, _, read_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b32, 0, le_of_leb(1, 15, Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b32, l, in_, _, goal)))))),
+                Does::bind(_, _, v, _, read_reg(h, Size::b32, 2, le_of_leb(Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b32, 0, le_of_leb(Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b32, l, in_, _, goal)))))),
         }
     }
 
@@ -1433,7 +1433,7 @@ namespace Native {
     ):
         Does(own, mul_ends(u, Size::b64, x, y, c), v, λ _ w => Holds(own, f, over(over(s, Size::b64, 0, x), Size::b64, 2, y), w))
     {
-        Does::bind(Act::writeGpr(Size::b64, Gpr::rax, x), _, v, _, write_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b64, Gpr::rdx, y), _, w, _, write_reg(g, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => set_effect(g, _, _, up)))))
+        Does::bind(Act::writeGpr(Size::b64, Gpr::rax, x), _, v, _, write_reg(h, Size::b64, 0, le_of_leb(Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b64, Gpr::rdx, y), _, w, _, write_reg(g, Size::b64, 2, le_of_leb(Refl()), _, _, λ w g => set_effect(g, _, _, up)))))
     }
 
     theorem paired_product(a, b: Bits(64), s: Mach):
@@ -1475,7 +1475,7 @@ namespace Native {
     ):
         Does(own, Act::readGpr(Size::b64, Gpr::rax).bind(λ a => Act::readRegMem(place_operand(Size::b64, l)).bind(λ b => mul_by(u, Sign::unsigned, Size::b64, a, b))), v, Q)
     {
-        Does::bind(_, _, v, _, read_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, goal))))
+        Does::bind(_, _, v, _, read_reg(h, Size::b64, 0, le_of_leb(Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, goal))))
     }
 
     theorem mul_does(

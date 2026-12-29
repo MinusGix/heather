@@ -39,7 +39,7 @@ namespace Native {
         h: Range::mk(later_start, 8 * n).Has(a),
     ): a.to_nat() < 2 ^ 47 {
         have inside: Range::mk(later_start, 8 * Space::most).Has(a) := by omega;
-        Range::place(end := 2 ^ 47, le_refl(_), 2 ^ 36, 8 * Space::most, le_of_leb(_, _, Refl()), a, inside).right
+        Range::place(end := 2 ^ 47, le_refl(_), 2 ^ 36, 8 * Space::most, le_of_leb(Refl()), a, inside).right
     }
 
     // Linux has given this byte.
@@ -226,7 +226,7 @@ namespace Native {
         Rights::Within::mk(
             last.reads,
             λ a w => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
-                Inl(yes) => came_writes(o.given, a, came(a, le_of_leb(_, _, yes))),
+                Inl(yes) => came_writes(o.given, a, came(a, le_of_leb(yes))),
                 Inr(no) => or_first(_, _, no, last.writes(a, w)),
             },
             last.code,
@@ -245,14 +245,14 @@ namespace Native {
                 Inl(readable) => match readable {
                     Inl(reads) => sound.low(la, Inl(Inl(reads))),
                     Inr(writes) => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
-                        Inl(yes) => low(la, le_of_leb(_, _, yes)),
+                        Inl(yes) => low(la, le_of_leb(yes)),
                         Inr(no) => sound.low(la, Inl(Inr(or_first(_, _, no, writes)))),
                     },
                 },
                 Inr(code) => sound.low(la, Inr(code)),
             },
             fixedCode = λ la writes => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
-                Inl(yes) => clear(la, le_of_leb(_, _, yes)),
+                Inl(yes) => clear(la, le_of_leb(yes)),
                 Inr(no) => sound.fixedCode(la, or_first(_, _, no, writes)),
             },
         )

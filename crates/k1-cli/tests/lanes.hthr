@@ -215,7 +215,7 @@ theorem same_for_found(
 theorem find_byte_block(
     xs: List<u8>, n, i: u64, c: u8, within: n.to_nat() <= xs.len(), there: i.to_nat() + 32 <= n.to_nat(),
 ):
-    Lanes::stops(32, n.to_nat(), by omega, λ i e => ! BitVec::eq_bit(at(xs, i.to_nat(), le_trans(_, _, _, Condition::yes(Nat::le_decide, e), within)), c), i, there) = Lanes::each(λ x => ! ! BitVec::eq_bit(x, c), Lanes::load(xs, i.to_nat(), 32, by omega))
+    Lanes::stops(32, n.to_nat(), by omega, λ i e => ! BitVec::eq_bit(at(xs, i.to_nat(), le_trans(Condition::yes(Nat::le_decide, e), within)), c), i, there) = Lanes::each(λ x => ! ! BitVec::eq_bit(x, c), Lanes::load(xs, i.to_nat(), 32, by omega))
 {
     chain(Lanes::of_each(λ x => ! ! BitVec::eq_bit(x, c), _), cong_fn(Lanes::each(λ x => ! ! BitVec::eq_bit(x, c)), Lanes::of_load_at(xs, n.to_nat(), by omega, within, i, there)))
 }

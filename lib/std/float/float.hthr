@@ -84,7 +84,7 @@ fn e5m2 → Format { full_format(2, NegSucc(13), 29, Ieee) }
 
 theorem two_four: 2 <= 4 { by omega }
 
-fn e4m3 → Format { Format::mk(3, NegSucc(5), 14, 1, NanOnly, le_trans(2, 4, pow(2, 3), two_four, lt_two_pow(3))) }
+fn e4m3 → Format { Format::mk(3, NegSucc(5), 14, 1, NanOnly, le_trans(two_four, lt_two_pow(3))) }
 
 fn e3m2 → Format { full_format(2, NegSucc(1), 6, FiniteOnly) }
 
@@ -224,7 +224,7 @@ theorem canonical_intro(
     lo: Bool::IsTrue(Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)),
     hi: m <= max_mag(F),
 ): Bool::IsTrue(canonical(F, m, b)) {
-    fand(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && ((Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)) && (Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span))), Bool::is_true_of_eq(Nat::le_bool(Succ(m), ftop(F)), leb_true(Succ(m), ftop(F), mt)), fand(Nat::le_bool(b, F.span), (Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)) && (Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span)), Bool::is_true_of_eq(Nat::le_bool(b, F.span), leb_true(b, F.span, bs)), fand(Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m), Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span), lo, for_l(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(m, max_mag(F)), leb_true(m, max_mag(F), hi))))))
+    fand(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && ((Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)) && (Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span))), Bool::is_true_of_eq(Nat::le_bool(Succ(m), ftop(F)), leb_true(mt)), fand(Nat::le_bool(b, F.span), (Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m)) && (Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span)), Bool::is_true_of_eq(Nat::le_bool(b, F.span), leb_true(bs)), fand(Nat::eq_bool(b, 0) || Nat::le_bool(fhalf(F), m), Nat::le_bool(m, max_mag(F)) || Nat::le_bool(Succ(b), F.span), lo, for_l(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), Bool::is_true_of_eq(Nat::le_bool(m, max_mag(F)), leb_true(hi))))))
 }
 
 theorem flow_lt(m, h, t: ℕ, a: m <= h, p: 0 < h, q: t = h + h): Succ(m) <= t { by omega }
@@ -232,7 +232,7 @@ theorem flow_lt(m, h, t: ℕ, a: m <= h, p: 0 < h, q: t = h + h): Succ(m) <= t {
 theorem fzero_le(a: ℕ): 0 <= a { by omega }
 
 theorem canonical_low(F: Format, m: ℕ, h: m <= fhalf(F)): Bool::IsTrue(canonical(F, m, 0)) {
-    canonical_intro(F, m, 0, flow_lt(m, fhalf(F), ftop(F), h, fhalf_pos(F), top_double(F)), fzero_le(F.span), Triv, le_trans(m, fhalf(F), max_mag(F), h, max_mag_bounds(F).left))
+    canonical_intro(F, m, 0, flow_lt(m, fhalf(F), ftop(F), h, fhalf_pos(F), top_double(F)), fzero_le(F.span), Triv, le_trans(h, max_mag_bounds(F).left))
 }
 
 fn fzero(F: Format, neg: Bool) → Finite(F) { Finite::mk(neg, 0, 0, canonical_low(F, 0, fzero_le(fhalf(F)))) }
@@ -242,7 +242,7 @@ fn min_subnormal(F: Format) → Finite(F) { Finite::mk(false, 1, 0, canonical_lo
 fn min_normal(F: Format) → Finite(F) { Finite::mk(false, fhalf(F), 0, canonical_low(F, fhalf(F), le_refl(fhalf(F)))) }
 
 fn max_finite(F: Format) → Finite(F) {
-    Finite::mk(false, max_mag(F), F.span, canonical_intro(F, max_mag(F), F.span, max_mag_bounds(F).right, le_refl(F.span), for_r(Nat::eq_bool(F.span, 0), Nat::le_bool(fhalf(F), max_mag(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), max_mag(F)), leb_true(fhalf(F), max_mag(F), max_mag_bounds(F).left))), le_refl(max_mag(F))))
+    Finite::mk(false, max_mag(F), F.span, canonical_intro(F, max_mag(F), F.span, max_mag_bounds(F).right, le_refl(F.span), for_r(Nat::eq_bool(F.span, 0), Nat::le_bool(fhalf(F), max_mag(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), max_mag(F)), leb_true(max_mag_bounds(F).left))), le_refl(max_mag(F))))
 }
 
 fn ftruth_dec(b: Bool) → Bool::IsTrue(b) ∨ (Bool::IsTrue(b) → Empty) {
@@ -430,8 +430,8 @@ theorem fnorm_bounds(
     p: Bool::IsTrue(Nat::eq_bool(b, 0)) ∨ Bool::IsTrue(Nat::le_bool(h, m)),
 ): b = 0 ∨ h <= m {
     match p {
-        Inl(q) => Inl(same_sound(b, 0, eq_true_of_is_true(Nat::eq_bool(b, 0), q))),
-        Inr(q) => Inr(le_of_leb(h, m, eq_true_of_is_true(Nat::le_bool(h, m), q))),
+        Inl(q) => Inl(same_sound(eq_true_of_is_true(Nat::eq_bool(b, 0), q))),
+        Inr(q) => Inr(le_of_leb(eq_true_of_is_true(Nat::le_bool(h, m), q))),
     }
 }
 
@@ -447,9 +447,9 @@ theorem ftop_room(
 ): Succ(m + k) <= t {
     match h {
         Inl(a) =>
-            ftop_room_at(m, k, t, sub(t, Succ(k)), le_of_leb(m, sub(t, Succ(k)), eq_true_of_is_true(Nat::le_bool(m, sub(t, Succ(k))), a)), recov),
+            ftop_room_at(m, k, t, sub(t, Succ(k)), le_of_leb(eq_true_of_is_true(Nat::le_bool(m, sub(t, Succ(k))), a)), recov),
         Inr(a) =>
-            false_elim(ftop_impossible(b, s, sb, le_of_leb(Succ(b), s, eq_true_of_is_true(Nat::le_bool(Succ(b), s), a)))),
+            false_elim(ftop_impossible(b, s, sb, le_of_leb(eq_true_of_is_true(Nat::le_bool(Succ(b), s), a)))),
     }
 }
 
@@ -461,7 +461,7 @@ theorem canonical_elim(F: Format, m, b: ℕ, ok: Bool::IsTrue(canonical(F, m, b)
     let a := fand_elim(Nat::le_bool(Succ(m), ftop(F)), Nat::le_bool(b, F.span) && (lo && hi), ok);
     let p := fand_elim(Nat::le_bool(b, F.span), lo && hi, a.right);
     let q := fand_elim(lo, hi, p.right);
-    ⟨le_of_leb(Succ(m), ftop(F), eq_true_of_is_true(Nat::le_bool(Succ(m), ftop(F)), a.left)), le_of_leb(b, F.span, eq_true_of_is_true(Nat::le_bool(b, F.span), p.left)), fnorm_bounds(b, fhalf(F), m, for_elim(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), m), q.left)), ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), q.right), sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)))⟩
+    ⟨le_of_leb(eq_true_of_is_true(Nat::le_bool(Succ(m), ftop(F)), a.left)), le_of_leb(eq_true_of_is_true(Nat::le_bool(b, F.span), p.left)), fnorm_bounds(b, fhalf(F), m, for_elim(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), m), q.left)), ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(Nat::le_bool(m, max_mag(F)), Nat::le_bool(Succ(b), F.span), q.right), sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)))⟩
 }
 
 theorem fmin_normal_dyadic(F: Format): Dyadic::Same(fdyadic(F, min_normal(F)), Dyadic::mk(OfNat(1), F.emin)) {

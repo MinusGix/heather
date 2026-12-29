@@ -139,13 +139,13 @@ namespace Native::Owning::Outline {
                     }) := λ i => match i {
                         true => λ e _ _ => {
                             have at_ := args.fst;
-                            rw(same_sound(x, n, e)) in at_;
+                            rw(same_sound(e)) in at_;
                             (old(b, vs.snd.fst, y, args.snd.fst, on_place(_, _, _, one_ref(h, n, p, here, a, vs.fst, at_), fine)), later)
                         },
                         false => λ _ j => match j {
                             true => λ e => {
                                 have at_ := args.snd.fst;
-                                rw(same_sound(y, n, e)) in at_;
+                                rw(same_sound(e)) in at_;
                                 (old(a, vs.fst, x, args.fst, on_place(_, _, _, one_ref(h, n, p, here, b, vs.snd.fst, at_), apart_other(_, _, fine))), later)
                             },
                             false => λ _ => later,
@@ -176,7 +176,7 @@ namespace Native::Owning::Outline {
                     up_low(low),
                     push(e, Native::compute(o)(vs)),
                     r,
-                    λ y l => x.older(y, lt_trans(_, _, _, l, low)).trans(same_(y, l)),
+                    λ y l => x.older(y, lt_trans(l, low)).trans(same_(y, l)),
                     {
                         let ⟨k, ⟨w, two⟩⟩ := here;
                         ⟨k, ⟨w, (x.older(n, low).trans(two.fst), two.snd)⟩⟩
@@ -244,7 +244,7 @@ namespace Native::Owning::Outline {
                 let one := Places::and_parts_(_, _, all_.fst);
                 let two := Places::and_parts_(_, _, all_.snd);
                 have now2: a.now = Now::away(refs, ways, was, l) :=
-                    now_.trans(away_as(_, _, _, _, was, _, _, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, l, two.snd)));
+                    now_.trans(away_as(_, _, _, _, was, _, _, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(two.snd)));
                 Places::along(to, E.same_, take_back_right(sh, ways, w, l, refs, was, now2, two.fst, vs, args, fine, x))
             },
         };

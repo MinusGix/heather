@@ -169,8 +169,8 @@ namespace IncrementalCC {
         in_b: b < n,
     ): s.uf().link_needed(a, b) ↔ ¬(s.root(a) = s.root(b)) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
-        have at_a: s.uf().inside(a) := leb_true(Succ(a), _, by omega);
-        have at_b: s.uf().inside(b) := leb_true(Succ(b), _, by omega);
+        have at_a: s.uf().inside(a) := leb_true(by omega);
+        have at_b: s.uf().inside(b) := leb_true(by omega);
         by ground(UnionFind::link_needed, at_a, at_b, connected(right, in_a, in_b))
     }
 
@@ -307,7 +307,7 @@ namespace IncrementalCC {
                 Inl(⟨work, count⟩) => { rw(-work, -count); second.fewer },
                 Inr(less) => match second.fewer {
                     Inl(⟨_, count⟩) => Inr({ rw(count); less }),
-                    Inr(lesser) => Inr(lt_trans(_, _, _, lesser, less)),
+                    Inr(lesser) => Inr(lt_trans(lesser, less)),
                 },
             }
         })
@@ -605,8 +605,8 @@ namespace IncrementalCC {
             rw(-e) in in_i;
             lt_irrefl(n, in_i)
         }).trans(is_x);
-        have yes_a: s.uf().inside(a) := leb_true(Succ(a), _, by omega);
-        have yes_b: s.uf().inside(b) := leb_true(Succ(b), _, by omega);
+        have yes_a: s.uf().inside(a) := leb_true(by omega);
+        have yes_b: s.uf().inside(b) := leb_true(by omega);
         have made: s.push_app(a, b) = Some((after, n)) := {
             let f := s.uf();
             have pushed: s.push_app(a, b) = Some((IncrementalCC::mk(s.forest.push(), s.tables.register(f.n, app, f.find(a), f.find(b)), s.saved), f.n)) :=

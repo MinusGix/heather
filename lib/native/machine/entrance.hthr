@@ -143,7 +143,7 @@ namespace Native {
     ) → Areas(own.with_range(r), part_frame(f, r, sound), may') {
         let g := part_frame(f, r, sound);
         have mine: CanWrite(g, r) :=
-            (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), λ a on_stack in_ => ClearGiven::not_frame(f, clear, a, came(a, in_), on_stack));
+            (λ a in_ => Rights::or_right(_, _, leb_true(in_)), λ a on_stack in_ => ClearGiven::not_frame(f, clear, a, came(a, in_), on_stack));
         have none_read: CanRead(g, nowhere) :=
             (λ a bad => false_elim(not_nowhere(a, bad)), λ a _ bad => not_nowhere(a, bad));
         have none_write: CanWrite(g, nowhere) :=
@@ -173,7 +173,7 @@ namespace Native {
             A.few,
             A.full,
             λ a in_ writes => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
-                Inl(yes) => ClearGiven::not_readable(clear, a, came(a, le_of_leb(_, _, yes)), A.reads(0).fst(a, in_)),
+                Inl(yes) => ClearGiven::not_readable(clear, a, came(a, le_of_leb(yes)), A.reads(0).fst(a, in_)),
                 Inr(none) => A.fixed(a, in_, or_first(_, _, none, writes)),
             },
         )
@@ -281,7 +281,7 @@ namespace Native {
         match lt_or_ge(p, 15) {
             Inl(lower) => {
                 have low: p < 15 := lower;
-                have here: seen_inside(n, p) = p := way_false(_, _, _, leb_false(15, p, low));
+                have here: seen_inside(n, p) = p := way_false(_, _, _, leb_false(low));
                 have old: reg_words(x.gpr)(p) = regs(p) :=
                     some_same(_, _, Eq::trans(reg_words_right(x.gpr, p, low), had(p, low)));
                 have word_: words_at(w)(p) = regs(p) :=
@@ -294,7 +294,7 @@ namespace Native {
                 have split: p = 15 + t := Offsets::past_is(p, 15, high);
                 let j := t + Succ(n);
                 have here: seen_inside(n, p) = 15 + j :=
-                    way_true(_, _, _, leb_true(_, _, high)).trans(over_index(p, t, n, split));
+                    way_true(_, _, _, leb_true(high)).trans(over_index(p, t, n, split));
                 have few: j < f.slots :=
                     eq_subst_l(λ (k: ℕ) => j < k, slots, stack_index(n, v.over, t, p, split, small));
                 {
@@ -406,7 +406,7 @@ namespace Native {
         have same_: ∀ j: ℕ, s'.at(b + Succ(j)) = s.at(b + Succ(j)) :=
             λ j => Eq::trans(arg_word(g, n, v, words_at(w), Memory::mk(w.mem, o), Succ(j)), Eq::trans(same_place(f, r, sound, n, v, slots, regs, x, w, _, had, turned_, mem, o, o, _, small_arg(v, h, Succ(j)), h.more(j)), arg_word(f, n, v, regs, Memory::mk(x.mem, o), Succ(j))));
         have rdi: x.gpr.rdi = start := {
-            have four: (4: ℕ) < 15 := le_of_leb(5, 15, Refl());
+            have four: (4: ℕ) < 15 := le_of_leb(Refl());
             have at_four: entered(f, regs, Memory::mk(x.mem, o)).at(seen_inside(n, 4)) = regs(4) :=
                 entered_reg(f, regs, Memory::mk(x.mem, o), 4, four);
             have word_: s.at(b + 0) = regs(4) :=
@@ -414,7 +414,7 @@ namespace Native {
             Eq::trans(some_same(_, _, had(4, four)), Eq::trans(Eq::symm(word_), start_))
         };
         have address: s'.at(b + 0) = part_start(e.item, start.to_nat()) := {
-            have four: (4: ℕ) < 15 := le_of_leb(5, 15, Refl());
+            have four: (4: ℕ) < 15 := le_of_leb(Refl());
             have at_four: entered(g, words_at(w), Memory::mk(w.mem, o)).at(seen_inside(n, 4)) = words_at(w)(4) :=
                 entered_reg(g, words_at(w), Memory::mk(w.mem, o), 4, four);
             have value: words_at(w)(4) = part_start(e.item, x.gpr.rdi.to_nat()) :=

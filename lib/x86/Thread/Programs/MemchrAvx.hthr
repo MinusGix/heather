@@ -100,7 +100,7 @@ namespace MemchrAvx {
 
     theorem le_of_not_below(a, b: ℕ, h: blt(a, b) = false): b <= a {
         match lt_or_ge(a, b) {
-            Inl(g) => false_elim(impossible_ft(Eq::trans(h, leb_true(Succ(a), b, g)))),
+            Inl(g) => false_elim(impossible_ft(Eq::trans(h, leb_true(g)))),
             Inr(g) => g,
         }
     }
@@ -155,7 +155,7 @@ namespace MemchrAvx {
     // The place that TZCNT found, added to RAX.
     theorem found_at(i, t: ℕ, h: t < 32, p: Bits(64)): bv(i, 64) + Bits::zext(64, bv(t, 32)) + p = p + bv(i + t, 64) {
         have same: Bits::zext(64, bv(t, 32)) = bv(t, 64) :=
-            map_eq(λ (k: ℕ) => bv(k, 64), _, _, BitVec::to_nat_of_nat(32, t, le_trans(_, _, _, h, le_of_leb(32, 2 ^ 32, Refl()))));
+            map_eq(λ (k: ℕ) => bv(k, 64), _, _, BitVec::to_nat_of_nat(32, t, le_trans(h, le_of_leb(Refl()))));
         map_eq(λ (x: Bits(64)) => bv(i, 64) + x + p, _, _, same).trans(map_eq(λ (x: Bits(64)) => x + p, _, _, BitVec::of_nat_add(64, i, t).symm).trans(BitVec::add_comm(bv(i + t, 64), p)))
     }
 
@@ -257,7 +257,7 @@ namespace MemchrAvx {
                 have at: i + q = j := split_at(i, j, past);
                 have near: q < t := right_near(i, q, j, t, at, below);
                 have bit: beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) = false :=
-                    Eq::trans(low_mask_is(v, i, old, q, le_trans(_, _, _, near, h)), clear(q, near));
+                    Eq::trans(low_mask_is(v, i, old, q, le_trans(near, h)), clear(q, near));
                 impossible_ft(Eq::trans(bit, eq_subst_r(λ (j: ℕ) => beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(j, 64))), at.symm, eq_subst_r(λ (x: Byte) => beq(Memchr::byte(v), x), e, Bits::same_reflexive(Memchr::byte(v))))))
             },
         }
@@ -289,8 +289,8 @@ namespace MemchrAvx {
                     have first: LowestBit(32, found, Lanes::trailingZeros(found)) := Bits::test_some(found, some);
                     let t := Lanes::trailingZeros(found);
                     have here: v.mem(p' + bv(i + t, 64)) = Memchr::byte(v) :=
-                        BitVec::to_nat_inj(same_sound(_, _, low_mask_is(v, i, old, t, first.inside).symm.trans(first.set)));
-                    (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
+                        BitVec::to_nat_inj(same_sound(low_mask_is(v, i, old, t, first.inside).symm.trans(first.set)));
+                    (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
                 },
                 λ miss => {
                     have clear: (q: ℕ) → (q < 32) → found.bit(q) = false :=

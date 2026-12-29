@@ -100,7 +100,7 @@ namespace Native::Optimize {
                 let old :=
                     Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code);
                 moved_by(g, x.f.name, x.f.params, f.params, x.f.ways, f.ways, _, _, x.code).trans(
-                    cong_fn(λ (n: ℕ) => old.map(g(Routine::mk(n, f.params, f.ways))), same_sound(_, _, h)),
+                    cong_fn(λ (n: ℕ) => old.map(g(Routine::mk(n, f.params, f.ways))), same_sound(h)),
                 )
             },
         }

@@ -28,7 +28,7 @@ theorem digit_is(h: Bits(128), j: ℕ, in': j < 128): h.to_nat().digitAt(j) = h.
 }
 
 theorem append_low(h, l: Bits(128), i: ℕ, in': i < 128): Bits::bit(h.append(l), i) = l.bit(i) {
-    Nat::bit_ofNat(256, h.to_nat() * 2 ^ 128 + l.to_nat(), i, lt_of_lt_of_le(i, 128, 256, in', le_of_leb(128, 256, Refl()))).trans(map_eq(λ (x: ℕ) => x.digitAt(i), _, _, swapped(h.to_nat(), l.to_nat())).trans(Nat::digit_low(l, h.to_nat(), i, in')))
+    Nat::bit_ofNat(256, h.to_nat() * 2 ^ 128 + l.to_nat(), i, lt_of_lt_of_le(in', le_of_leb(Refl()))).trans(map_eq(λ (x: ℕ) => x.digitAt(i), _, _, swapped(h.to_nat(), l.to_nat())).trans(Nat::digit_low(l, h.to_nat(), i, in')))
 }
 
 theorem append_high(h, l: Bits(128), k, j: ℕ, at: k = 128 + j, in': k < 256): Bits::bit(h.append(l), k) = h.bit(j) {
@@ -97,7 +97,7 @@ namespace Ymm {
     }
 
     theorem reads_low(r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(128, r) = y.low() {
-        reads(128, le_of_leb(128, 256, Refl()), r, y, h).trans(low_of(y))
+        reads(128, le_of_leb(Refl()), r, y, h).trans(low_of(y))
     }
 
     theorem reads_part(
@@ -181,7 +181,7 @@ namespace Ymm {
             x,
             above(keep, y),
             λ i in' => {
-                have in256: i < 256 := lt_of_lt_of_le(i, 128, 256, in', le_of_leb(128, 256, Refl()));
+                have in256: i < 256 := lt_of_lt_of_le(in', le_of_leb(Refl()));
                 Bits::zext_bit(256, stored_in(r, wide, to), i, in256).trans(stored_bit(r, wide, to, i, in256).trans(spliced_low(kept(keep, r), x, i, in', within_512(i, in256))))
             },
             λ k j at in' => Bits::zext_bit(256, stored_in(r, wide, to), k, in').trans(stored_bit(r, wide, to, k, in').trans(spliced_above(kept(keep, r), x, k, up_from(k, j, at), within_512(k, in')).trans(kept_above(keep, r, y, h, k, j, at, in')))),

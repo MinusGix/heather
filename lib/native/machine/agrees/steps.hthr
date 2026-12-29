@@ -111,7 +111,7 @@ namespace Native {
         match x {
             None => h,
             Some(x) =>
-                λ i small no on => h(i, small, no, below_stays(k, i, x.wrote, lt_of_lt_of_le(_, _, _, small, le), on)),
+                λ i small no on => h(i, small, no, below_stays(k, i, x.wrote, lt_of_lt_of_le(small, le), on)),
         }
     }
 
@@ -673,7 +673,7 @@ namespace Native {
                     have kn := known_second(few, may, outs.len(), k, few_, seen, s, x, e, is_, mine);
                     rw(-same_seen) in kn;
                     rw(-same_seen);
-                    ih'(ahead, m, next, to, ds', later, ways, same_.size, λ l => le_trans(_, _, _, small(l), up), le_trans(_, _, _, few_, up), ok, w', kn)
+                    ih'(ahead, m, next, to, ds', later, ways, same_.size, λ l => le_trans(small(l), up), le_trans(few_, up), ok, w', kn)
                 })
             },
             repeat(outs, ts, us, begin_, body) with (ih) => λ ahead n k names ds now ways size small first ok h mine => {
@@ -723,9 +723,9 @@ namespace Native {
                         same_.size,
                         λ l => match l {
                             0 => up,
-                            l + 1 => le_trans(_, _, _, small(l), up),
+                            l + 1 => le_trans(small(l), up),
                         },
-                        le_trans(_, _, _, first, up),
+                        le_trans(first, up),
                         b.snd,
                         inside,
                         kn,
@@ -739,7 +739,7 @@ namespace Native {
                 });
                 have changed: all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote) := all_within_of(_, _, λ i on => {
                     let low_ := below_small(k, i, areas_in(mark_at(a.wrote)(0)))(on);
-                    below_stays(k, i, _, low_, told_in(next, _, _, done.snd(0), i, lt_of_lt_of_le(_, _, _, low_, up), below_was(k, i, _, low_, on)))
+                    below_stays(k, i, _, low_, told_in(next, _, _, done.snd(0), i, lt_of_lt_of_le(low_, up), below_was(k, i, _, low_, on)))
                 });
                 (both_hold(_, _, both_hold(_, _, fit, changed), done.fst), all_told_inner(k, next, up, wrote, _, λ i low_ on => below_was(k, i, _, low_, on), _, _, all_told_out(next, a.wrote, look.snd, done.snd)))
             },

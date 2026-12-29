@@ -155,7 +155,7 @@ theorem in_window(
 ): Bits::toNat((la - dst) + bv(x, 64)) < x + y {
     have sum: Bits::toNat(bv(x, 64) + bv(y, 64)) = x + y :=
         map_eq(λ (z: Bits(64)) => z.to_nat(), _, _, BitVec::of_nat_add(64, x, y).symm).trans(BitVec::to_nat_of_nat(64, x + y, short_sum(x, y, hx, hy)));
-    eq_subst_r(λ (n: ℕ) => Bits::toNat((la - dst) + bv(x, 64)) < n, sum, le_of_leb(_, _, h))
+    eq_subst_r(λ (n: ℕ) => Bits::toNat((la - dst) + bv(x, 64)) < n, sum, le_of_leb(h))
 }
 
 // Such an address is one of the operand's, where the spans stay in the operand.
@@ -211,7 +211,7 @@ namespace Strings {
         let x := min(128, (g + k) * b);
         let y := min(128, r * b);
         have hx: x <= (d + k) * b :=
-            le_trans(x, (g + k) * b, _, min_le_r(128, (g + k) * b), mul_le_mono_r(b, g + k, d + k, count_since(d0, g, d, k, since)));
+            le_trans(min_le_r(128, (g + k) * b), mul_le_mono_r(b, g + k, d + k, count_since(d0, g, d, k, since)));
         window_index(base, la, dst, x, y, (d + k) * b, r * b, c * b, at, hx, min_le_r(128, r * b), Eq::trans(add_mul_distr(d + k, r, b), map_eq(λ (x: ℕ) => x * b, _, _, count_whole(d, k, r, c, whole))), in_window(la, dst, x, y, min_le_l(128, (g + k) * b), min_le_l(128, r * b), test))
     }
 }
@@ -253,7 +253,7 @@ namespace Strings {
                 have in_: i < total(op, v) * sz.bytes() := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
                 have same: Act::low(sz, v.gpr.rax) = Bits::zext(sz.bits(), q.gpr.get(Gpr::rax)) :=
                     Eq::trans(Follows::low_part(sz, v.gpr.rax), map_eq(λ (x: Bits(64)) => Bits::zext(sz.bits(), x), _, _, r.rax.symm));
-                tiled_at(sz, Act::low(sz, v.gpr.rax), d + k, j, l', lt_of_lt_of_le(_, _, _, in_, ready.small)).trans(map_eq(λ (x: Bits(sz.bits())) => x.lane(8, j), _, _, same))
+                tiled_at(sz, Act::low(sz, v.gpr.rax), d + k, j, l', lt_of_lt_of_le(in_, ready.small)).trans(map_eq(λ (x: Bits(sz.bits())) => x.lane(8, j), _, _, same))
             },
             lods(_, _) => false_elim(ready.from),
             cmps(_, _) => false_elim(ready.from),
@@ -297,7 +297,7 @@ namespace Strings {
                         λ j l' => eq_subst_r(λ (a: Linear) => cx.own.Readable(a), from(j), ready.from.snd.fst((d + k) * b + j, row_index(d + k, c, j, b, l'', l')));
                     Copies(source = Job::Reads(same = Refl(), may = λ j l' => (reads(j, l'), (Refl(), ((d + k) * b + j, (row_index(d + k, c, j, b, l'', l'), from(j)))))), from = element_allows(cx, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz, reads), to = element_allows(cx, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ (a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, c, j, b, l'', l')))), alone = λ twice la h => {
                         let s := counts(twice);
-                        have rest: k + (left - k) = left := le_add(k, left, le_of_lt(k, left, l));
+                        have rest: k + (left - k) = left := le_add(k, left, le_of_lt(l));
                         have dst: Strings::at(q, sz, Gpr::rdi, k) = v.gpr.rdi + bv((d + k) * b, 64) :=
                             Eq::trans(map_eq(λ (x: Linear) => x + bv(k * b, 64), _, _, r.rdi), Eq::trans(Linear::plus_plus(v.gpr.rdi, d * b, k * b), map_eq(λ (i: ℕ) => v.gpr.rdi + bv(i, 64), _, _, add_mul_distr(d, k, b))));
                         let i :=

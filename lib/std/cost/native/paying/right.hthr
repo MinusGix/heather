@@ -37,7 +37,7 @@ namespace Native {
         le: n <= m,
         g: Agree(m, b, c),
     ): Agree(n, a, c) {
-        λ i small => g(i, le_trans(_, _, _, small, le)).trans(h(i, small))
+        λ i small => g(i, le_trans(small, le)).trans(h(i, small))
     }
 
     // What is known when one arrives somewhere is so.
@@ -84,7 +84,7 @@ namespace Native {
         match outs {
             [] => λ _ _ _ => (),
             [us, .._] with (ih) =>
-                λ k Q works => ⟨λ ks v seen c t agree more => works.left(ks, v, seen, c, t, agree_through(h, le, agree), le_trans(_, _, _, le, more)), ih(k.snd, λ x => Q(Inr(x)), works.right)⟩,
+                λ k Q works => ⟨λ ks v seen c t agree more => works.left(ks, v, seen, c, t, agree_through(h, le, agree), le_trans(le, more)), ih(k.snd, λ x => Q(Inr(x)), works.right)⟩,
         }
     }
 
@@ -107,7 +107,7 @@ namespace Native {
     theorem put_below(env: Open, n, x: ℕ): Agree(n, env, put(env, n, x)) {
         λ i small => match is: Nat::eq_bool(i, n) {
             true => {
-                have here: i = n := same_sound(_, _, is);
+                have here: i = n := same_sound(is);
                 have no: Empty := by omega;
                 match no {}
             },

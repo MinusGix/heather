@@ -77,7 +77,7 @@ fn arithmetic_nat() → NatArith<ℕ>(id_nat, all_nat) {
 }
 
 theorem fits_of_lt<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), a, b: ℕ, h: a < b, q: F(b)): F(a) {
-    d.mono(a, b, le_of_lt(a, b, h), q)
+    d.mono(a, b, le_of_lt(h), q)
 }
 
 theorem fits_squash_mono<C>(
@@ -97,7 +97,7 @@ theorem fits_squash_of_lt<C>(
     h: a < b,
     q: Squash(F(b)),
 ): Squash(F(a)) {
-    fits_squash_mono(f, F, d, a, b, le_of_lt(a, b, h), q)
+    fits_squash_mono(f, F, d, a, b, le_of_lt(h), q)
 }
 
 theorem to_nat_add_checked<C>(
@@ -237,7 +237,7 @@ fn finite_repr(n: ℕ) → SubRepr<Fin(n), ℕ>(project(below(n)), below(n)) {
 }
 
 fn finite_nat(n: ℕ, pos: 0 < n) → SubNat<Fin(n)>(project(below(n)), below(n)) {
-    SubNat::mk(finite_repr(n), pos, λ (a, b: ℕ, h: a <= b, p: b < n) => le_trans(Succ(a), Succ(b), n, nat_lift_le(a, b, h), p))
+    SubNat::mk(finite_repr(n), pos, λ (a, b: ℕ, h: a <= b, p: b < n) => le_trans(nat_lift_le(a, b, h), p))
 }
 
 // Downward closure suffices for subtraction, even with no extra fit premise.

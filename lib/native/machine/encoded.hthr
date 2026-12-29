@@ -58,7 +58,7 @@ namespace Native {
                 [] => impossible_ft(h),
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
-                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(b.fst)), ih(ys, b.snd))
                 },
             },
         }
@@ -243,7 +243,7 @@ namespace Native {
         Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), t.least())
     {
         match t {
-            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, has, le_of_leb(0, _, Refl()), λ h => impossible_ft(h)),
+            x86_64 => Dialect::Extends::mk(Refl(), λ h => h, has, le_of_leb(Refl()), λ h => impossible_ft(h)),
         }
     }
 
@@ -270,7 +270,7 @@ namespace Native {
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
                     let g := ih(ys, b.snd);
-                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), g.is_), g.on)
+                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(b.fst)), g.is_), g.on)
                 },
             },
         }

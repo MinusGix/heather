@@ -156,7 +156,7 @@ namespace BvDecide {
         k: ℕ,
         inside: Nat::le_bool(Succ(k), n),
     ): BitIs(value, x.bit_at(k), Spread(k, w)) {
-        h(k, le_of_leb(Succ(k), n, inside))
+        h(k, le_of_leb(inside))
     }
 
     // Reading a word that isn't in constructor form.
@@ -302,7 +302,7 @@ namespace BvDecide {
 
     theorem less_is_borrow(n: ℕ, x, y: BitVec(n)): x.unsigned_lt_bit(y) = x.borrow_out(y, false) {
         let h := BitVec::borrow_sub_bit_true_iff(n, x, y);
-        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(Succ(x.to_nat()), y.to_nat(), p)), λ p => leb_true(Succ(x.to_nat()), y.to_nat(), h.mp(p)))
+        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(p)), λ p => leb_true(h.mp(p)))
     }
 
     theorem less_is(
@@ -314,8 +314,8 @@ namespace BvDecide {
 
     theorem not_less(a, b: ℕ): Nat::le_bool(a, b) = ! Nat::le_bool(Succ(b), a) {
         match lt_or_ge(b, a) {
-            Inl(h) => by rw(leb_false(a, b, h), leb_true(Succ(b), a, h)),
-            Inr(h) => by rw(leb_true(a, b, h), leb_false(Succ(b), a, nat_lift_le(a, b, h))),
+            Inl(h) => by rw(leb_false(h), leb_true(h)),
+            Inr(h) => by rw(leb_true(h), leb_false(nat_lift_le(a, b, h))),
         }
     }
 
@@ -351,7 +351,7 @@ namespace BvDecide {
                 match lt_or_ge(i, k) {
                     Inl(q) => ih(parts.left, i, q),
                     Inr(q) =>
-                        J(λ (j: ℕ, e: k = j) => f(j) = g(j), equal_bits_eq(f(k), g(k), parts.right), le_antisym(k, i, q, nat_lower_le(i, k, p))),
+                        J(λ (j: ℕ, e: k = j) => f(j) = g(j), equal_bits_eq(f(k), g(k), parts.right), le_antisym(q, nat_lower_le(i, k, p))),
                 }
             },
         }
@@ -398,7 +398,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), k: ℕ,
         past: Nat::le_bool(n, k),
     ): BitIs(value, x.bit_at(k), nothing()) {
-        BitVec::bit_at_ge(n, x, k, le_of_leb(n, k, past))
+        BitVec::bit_at_ge(n, x, k, le_of_leb(past))
     }
 
     // Choices.

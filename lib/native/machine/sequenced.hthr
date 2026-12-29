@@ -58,7 +58,7 @@ namespace Native {
         g: arg_below(a, Succ(k)),
     ): arg_value(s, placed_arg(x, n, a)) = arg_value(Mach::mk(xs, s.mem), a) {
         match a {
-            at_(i) => h(i, le_of_succ(i, k, le_of_leb(_, _, g))),
+            at_(i) => h(i, le_of_succ(i, k, le_of_leb(g))),
             imm(c) => Refl(),
         }
     }

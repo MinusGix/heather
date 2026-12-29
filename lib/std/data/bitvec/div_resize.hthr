@@ -48,7 +48,7 @@ namespace BitVec {
         match lt_or_ge(0, y.to_nat()) {
             Inl(p) => resize_udiv_pos(n, m, fits, x, y, p),
             Inr(h) => {
-                let e := le_antisym(y.to_nat(), 0, h, nonneg(y.to_nat()));
+                let e := le_antisym(h, nonneg(y.to_nat()));
                 let z := quotient_zero(x.resize(m), y.resize(m), resize_to_nat(n, m, fits, y).trans(e));
                 map_eq(λ (v: BitVec(m)) => v.resize(n), x.resize(m).udiv(y.resize(m)), all_ones, z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
             },

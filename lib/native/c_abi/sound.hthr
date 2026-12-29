@@ -353,10 +353,10 @@ namespace Native::CAbi {
     theorem way_max_eq(a, b: ℕ): Native::way(Nat::le_bool(Succ(b), a), a, b) = max(a, b) {
         match le_decb(a, b) {
             Inl(le) => {
-                have h1: Nat::le_bool(a, b) = true := leb_true(a, b, le);
+                have h1: Nat::le_bool(a, b) = true := leb_true(le);
                 have h2: Nat::le_bool(Succ(b), a) = false := match hb: Nat::le_bool(Succ(b), a) {
                     true => {
-                        have ge := le_of_leb(Succ(b), a, hb);
+                        have ge: Succ(b) <= a := le_of_leb(hb);
                         have bad: Empty := by omega;
                         false_elim(bad)
                     },
@@ -366,10 +366,10 @@ namespace Native::CAbi {
                 Refl()
             },
             Inr(gt) => {
-                have h2: Nat::le_bool(Succ(b), a) = true := leb_true(Succ(b), a, by omega);
+                have h2: Nat::le_bool(Succ(b), a) = true := leb_true(by omega);
                 have h1: Nat::le_bool(a, b) = false := match ha: Nat::le_bool(a, b) {
                     true => {
-                        have le := le_of_leb(a, b, ha);
+                        have le: a <= b := le_of_leb(ha);
                         have bad: Empty := by omega;
                         false_elim(bad)
                     },
@@ -706,7 +706,7 @@ namespace Native::CAbi {
                 have parts := Bool::and_true_split(ret_ok);
                 have all_c := List::all_iff.mp(parts.left);
                 have le2: Native::Header::way_c_words(w) <= 2 :=
-                    le_of_leb(Native::Header::way_c_words(w), 2, parts.right);
+                    le_of_leb(parts.right);
                 match w {
                     [] => ⟨Refl(), Triv⟩,
                     [t] => {
@@ -776,7 +776,7 @@ namespace Native::CAbi {
                     λ w m => {
                         have arm := List::all_iff.mp(ret_ok)(w, m);
                         have p := Bool::and_true_split(arm);
-                        ⟨p.left, le_of_leb(Native::Header::way_c_words(w), 1, p.right)⟩
+                        ⟨p.left, le_of_leb(p.right)⟩
                     };
                 match hd: Native::Header::distinct_way_tys(many) {
                     [] => {

@@ -250,7 +250,7 @@ namespace Native {
     }
 
     theorem ok_limit_did(x: Bits(64), ok: blt(x.to_nat(), ok_limit.to_nat())): Answer::of(x) = Answer::did(x) {
-        have low: x.to_nat() < ok_limit.to_nat() := le_of_leb(_, _, ok);
+        have low: x.to_nat() < ok_limit.to_nat() := le_of_leb(ok);
         have lim := ok_limit_to_nat;
         have far: (Bits::toNat(x.neg()) = 0) ∨ (4095 < Bits::toNat(x.neg())) := match BitVec::to_nat_neg_cases(x) {
             Inl(zero) => Inl(zero.left),
@@ -512,7 +512,7 @@ namespace Native {
     }
 
     theorem ReserveInv::standing({ o0, o: World }, inv: ReserveInv(3, o0, o)): Standing(o) {
-        Standing::mk(inv.low(0, le_of_leb(1, 3, Refl())), inv.low(1, le_of_leb(2, 3, Refl())), inv.low(2, le_refl(3)), inv.sorts, ge_of_eq(inv.count), λ x large => map_eq(About::together, _, _, inv.high(x, large)))
+        Standing::mk(inv.low(0, le_of_leb(Refl())), inv.low(1, le_of_leb(Refl())), inv.low(2, le_refl(3)), inv.sorts, ge_of_eq(inv.count), λ x large => map_eq(About::together, _, _, inv.high(x, large)))
     }
 
     theorem ReserveInv::same_numbers(
@@ -960,7 +960,7 @@ namespace Native {
                 0,
                 v.gpr.rsp,
                 v.mem,
-                le_of_leb(1, 3, Refl()),
+                le_of_leb(Refl()),
                 p,
                 slash,
                 xs0,
@@ -971,12 +971,12 @@ namespace Native {
                 Refl(),
                 λ asked0 eq0 => on_wait(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
                 λ asked0 eq0 => on_fail(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
-                λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(1, 2, Refl()), p, w1, at_n0), λ w1' at1 => {
+                λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(Refl()), p, w1, at_n0), λ w1' at1 => {
                     reserve_one(
                         1,
                         v.gpr.rsp,
                         v.mem,
-                        le_of_leb(2, 3, Refl()),
+                        le_of_leb(Refl()),
                         p,
                         slash,
                         rest1,

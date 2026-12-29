@@ -106,8 +106,8 @@ namespace Native {
     // `m` more places are there.
     theorem up_block(i, m, n: u64, on: (m <= n && i <= n - m) = true): (i + m).to_nat() = i.to_nat() + m.to_nat() {
         let ⟨fits, room⟩ := Bool::and_true_split(on);
-        have fits: m <= n := le_of_leb(_, _, fits);
-        have room: i <= n - m := le_of_leb(_, _, room);
+        have fits: m <= n := le_of_leb(fits);
+        have room: i <= n - m := le_of_leb(room);
         by omega
     }
 

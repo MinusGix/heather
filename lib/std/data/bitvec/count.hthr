@@ -35,7 +35,7 @@ namespace BitVec {
 
     priv theorem length_step_le(b: Bool, t, k: ℕ): t <= k → length_step(b, t) <= Succ(k) {
         match t {
-            0 => λ h => le_trans(Nat::of_bit(b), 1, Succ(k), of_bit_le_one(b), nat_lift_le(0, k, h)),
+            0 => λ h => le_trans(of_bit_le_one(b), nat_lift_le(0, k, h)),
             j + 1 => λ h => nat_lift_le(Succ(j), k, h),
         }
     }
@@ -145,7 +145,7 @@ namespace BitVec {
 // Every count fits in a word of the same width, even for the empty word.
 namespace BitVec {
     theorem count_fits(n, c: ℕ, h: c <= n): of_nat(c, n := n).to_nat() = c {
-        to_nat_of_nat(n, c, le_trans(Succ(c), Succ(n), 2 ^ n, nat_lift_le(c, n, h), lt_two_pow(n)))
+        to_nat_of_nat(n, c, le_trans(nat_lift_le(c, n, h), lt_two_pow(n)))
     }
 
     theorem ctz_to_nat({ n: ℕ }, x: BitVec(n)): x.ctz().to_nat() = x.trailing_zeros() {

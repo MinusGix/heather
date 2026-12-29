@@ -208,7 +208,7 @@ namespace Native {
                     let b := both_true(_, _, h);
                     let more := ih(ys, b.snd);
                     PartOf::mk(one_more_fits(_, _, more.fits), λ i g => match i {
-                        0 => BitVec::to_nat_inj(same_sound(_, _, b.fst)),
+                        0 => BitVec::to_nat_inj(same_sound(b.fst)),
                         i + 1 => more.same_(i, less_before(i, xs.len(), g)),
                     })
                 },

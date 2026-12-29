@@ -148,7 +148,7 @@ namespace Native::Owning::Whole {
                     }) = Some(d) → R(f, d) := λ b => match b {
                         false => λ _ => before(f, d),
                         true => λ e => {
-                            let e := same_sound(m, n, e);
+                            let e := same_sound(e);
                             let in_: (a: Option<(vs = us)>) → (b: Option<(qs = os)>) → (match moved(vs, us, qs, os, a, b, c) {
                                 None => p(f),
                                 Some(c) => Some(c),
@@ -334,7 +334,7 @@ namespace Native::Owning::Whole {
                     },
                 },
             },
-            ⟨3, λ b le => cong_fn(Bool::not, leb_true(3, b, le))⟩,
+            ⟨3, λ b le => cong_fn(Bool::not, leb_true(le))⟩,
         )
     }
 

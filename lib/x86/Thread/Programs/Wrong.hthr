@@ -63,7 +63,7 @@ namespace Wrong {
     }
 
     theorem called(n: ℕ): Called(own, before(n)) {
-        Called(readable = λ a at => Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl()), up = Refl())
+        Called(readable = λ a at => Inl(leb_true(at)), lands = le_of_leb(Refl()), up = Refl())
     }
 
     // Reading past the return address isn't allowed.

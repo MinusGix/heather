@@ -229,7 +229,7 @@ namespace Native::Bytes {
     theorem later_ends(at_: List<ℕ × ℕ>, end, top: ℕ, h: StartsIn(at_, end), le: end <= top): StartsIn(at_, top) {
         match at_ {
             [] => (),
-            [_, .._] with (ih) => (le_trans(_, _, _, h.fst, le), ih(h.snd)),
+            [_, .._] with (ih) => (le_trans(h.fst, le), ih(h.snd)),
         }
     }
 
@@ -271,7 +271,7 @@ namespace Native::Bytes {
     }
 
     theorem in_room(n, top: ℕ, r: Room(top), h: n <= top): n < 2147483648 {
-        le_trans(Succ(n), Succ(top), 2147483648, nat_lift_le(n, top, h), r.small)
+        le_trans(nat_lift_le(n, top, h), r.small)
     }
 
     theorem jump_good(k, to, top: ℕ, r: Room(top), a: k + 5 <= top, b: to <= top): LinesGood([jump_to(k, to)]) {
@@ -367,7 +367,7 @@ namespace Native::Bytes {
         match rows {
             [] => λ _ _ => Refl(),
             [row, ..more] with (ih) =>
-                λ k ends => good_append(_, _, piece_good(z, P, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, le_trans(_, _, _, starts_before(z.size, more, _).first, ends)), ih(all.snd, _, ends)),
+                λ k ends => good_append(_, _, piece_good(z, P, T, top, r, codes, _, _, all.fst.snd, all.fst.fst, at_, _, goes, k, le_trans(starts_before(z.size, more, _).first, ends)), ih(all.snd, _, ends)),
         }
     }
 

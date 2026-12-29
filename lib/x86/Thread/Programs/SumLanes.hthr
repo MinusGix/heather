@@ -293,7 +293,7 @@ namespace SumLanes {
     }
 
     theorem not_below(a, b: ℕ, h: blt(a, b) = false): b <= a {
-        le_of_not_lt(a, b, λ less => impossible_tf(Eq::trans(leb_true(_, _, less), h)))
+        le_of_not_lt(a, b, λ less => impossible_tf(Eq::trans(leb_true(less), h)))
     }
 
     // ## From the start to the loop
@@ -324,7 +324,7 @@ namespace SumLanes {
         far: d = 4 * (i.to_nat() + from),
         e: a = v.gpr.rdi + bv(d, 64),
     ): InLanes(eight(v, i, there), from, 4, v.mem.word(128, 16, a)) {
-        InLanes::same(cong_fn(v.mem.word(128, 16), e.trans(cong_fn(λ d => v.gpr.rdi + bv(d, 64), far))), InLanes::as_it_is(Bytewise::loaded(v.mem, 4, v.gpr.rdi, count(v), i.to_nat(), 8, there, from, 4, inside, le_of_leb(16, 16, Refl()))))
+        InLanes::same(cong_fn(v.mem.word(128, 16), e.trans(cong_fn(λ d => v.gpr.rdi + bv(d, 64), far))), InLanes::as_it_is(Bytewise::loaded(v.mem, 4, v.gpr.rdi, count(v), i.to_nat(), 8, there, from, 4, inside, le_of_leb(Refl()))))
     }
 
     // The first address of a round is `d` bytes from the start, and so on.
@@ -358,7 +358,7 @@ namespace SumLanes {
         Program::run(own := own.using(features), base := base, lines := code, p, [10, 43], Eventually::Around(Rounds(v, base), Summed(v, base), k), 10, standing(v, base, 10, s), Refl(), λ us => (
             λ above => {
                 have past: count(v) < Bits::toNat(next) :=
-                    le_of_leb(_, _, Compare::below64(v.gpr.rsi, next).symm.trans(above));
+                    le_of_leb(Compare::below64(v.gpr.rsi, next).symm.trans(above));
                 have no: ¬(i + 8 <= words(v).len()) := λ there => by omega;
                 Eventually::Around::left(Summed(x = h.x, s = Mess(rax = next, rcx = s.rcx, low0 = s.low0, low1 = s.low1, y2 = s.y2, flags = _), inside = within, same = h.same.symm.trans(rounds_end(v, h.x, s.rcx, no)), held = h.held, at = Refl(), up = Eq::trans(Refl(), h.up)))
             },
@@ -370,8 +370,8 @@ namespace SumLanes {
                 have rest: Bits::toNat(next) + (k - 8) = count(v) := by omega;
                 (Rights::reading(first, 16, reading(v, g, first, _, 16, first_is, by omega)), (Rights::reading(second, 16, reading(v, g, second, _, 16, second_is, by omega)),
                     Eventually::Around::turned(k - 8, fewer, Rounds(x = _, s = _, left = rest, same = round_on(v, h.x, s.rcx, there).symm.trans(h.same), held = Totals(
-                        low = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, _), InLanes::both(λ (total, x: u32) => total + x, h.held.low, loaded(v, s.rcx, there, first, 0, _, by omega, Refl(), first_is), le_of_leb(4, 4, Refl()))),
-                        high = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low1, _), InLanes::both(λ (total, x: u32) => total + x, h.held.high, loaded(v, s.rcx, there, second, 4, _, by omega, Refl(), second_is), le_of_leb(4, 4, Refl()))),
+                        low = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, _), InLanes::both(λ (total, x: u32) => total + x, h.held.low, loaded(v, s.rcx, there, first, 0, _, by omega, Refl(), first_is), le_of_leb(Refl()))),
+                        high = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low1, _), InLanes::both(λ (total, x: u32) => total + x, h.held.high, loaded(v, s.rcx, there, second, 4, _, by omega, Refl(), second_is), le_of_leb(Refl()))),
                     ), at = Refl(), up = Eq::trans(Refl(), h.up)))))
             },
         ))
@@ -392,7 +392,7 @@ namespace SumLanes {
         let one := Lanes::halved(n := 4, plus, x);
         let two := Lanes::halved(n := 2, plus, one);
         have halves: Lanes::together(λ total x => total + x, 0, x) = a.lane(32, 0) :=
-            Lanes::together_halved(n := 4, laws, x).symm.trans(Lanes::together_halved(n := 2, laws, one).symm.trans(Lanes::together_halved(n := 1, laws, two).symm.trans(Lanes::together_one(laws, _, _, h(0, le_of_leb(1, 1, Refl()))))));
+            Lanes::together_halved(n := 4, laws, x).symm.trans(Lanes::together_halved(n := 2, laws, one).symm.trans(Lanes::together_halved(n := 1, laws, two).symm.trans(Lanes::together_one(laws, _, _, h(0, le_of_leb(Refl()))))));
         BitVec::zero_add(_).trans(halves)
     }
 
@@ -406,11 +406,11 @@ namespace SumLanes {
         let b := InLanes::packed(32, PackedOp::padd, a, InLanes::down(8, a, a));
         let c := InLanes::packed(32, PackedOp::padd, b, InLanes::down(4, b, b));
         have four: InLanes(Lanes::halved(n := 4, plus, h.x), 0, 4, a) :=
-            InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, s.low1), InLanes::halved(n := 4, plus, h.held.low, h.held.high, le_of_leb(4, 4, Refl())));
+            InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, s.low1), InLanes::halved(n := 4, plus, h.held.low, h.held.high, le_of_leb(Refl())));
         have two: InLanes(Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, h.x)), 0, 2, b) :=
-            InLanes::halved_down(n := 2, 32, PackedOp::padd, 8, four, Refl(), le_of_leb(2, 4, Refl()));
+            InLanes::halved_down(n := 2, 32, PackedOp::padd, 8, four, Refl(), le_of_leb(Refl()));
         have one: InLanes(last(h.x), 0, 1, c) :=
-            InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(1, 4, Refl()));
+            InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(Refl()));
         have left: s.rcx.to_nat() + (count(v) - s.rcx.to_nat()) = count(v) := {
             have inside: s.rcx.to_nat() <= count(v) := h.inside;
             by omega
@@ -461,7 +461,7 @@ namespace SumLanes {
                 have there: i < words(v).len() := by omega;
                 have fewer: k - 1 < k := by omega;
                 have up: Bits::toNat(s.rcx + bv(1, 64)) = i + 1 :=
-                    word_on(s.rcx, 1, count(v), le_of_lt(_, _, inside), by omega, g.whole);
+                    word_on(s.rcx, 1, count(v), le_of_lt(inside), by omega, g.whole);
                 have rest: Bits::toNat(s.rcx + bv(1, 64)) + (k - 1) = count(v) := by omega;
                 have now: Bits::zext(32, s.rax) + v.mem.word(32, 4, here) = h.total + at(words(v), i, there) :=
                     cong_args(λ a b => a + b, low_again(s.rax, h.total, h.held), word_at(v, i, there).trans(cong_fn(v.mem.word(32, 4), here_is.symm)).symm);

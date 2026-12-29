@@ -119,9 +119,9 @@ namespace Equalities<R> {
         match at_a {
             Inl(in_a) => match at_b {
                 Inl(in_b) => link_adds(s, a, b, reason, in_a, in_b, eq_dec(_, _)),
-                Inr(out) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, in_b, out)) {},
+                Inr(out) => match lt_irrefl(_, lt_of_lt_of_le(in_b, out)) {},
             },
-            Inr(out) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, in_a, out)) {},
+            Inr(out) => match lt_irrefl(_, lt_of_lt_of_le(in_a, out)) {},
         }
     }
 
@@ -147,7 +147,7 @@ namespace Equalities<R> {
 
     theorem equal_outside(s: Equalities<R>, a: ℕ, { b: ℕ }, outside: s.size() <= b): s.equal(a, b) = false {
         match UnionFind::cases(s.equal(a, b)) {
-            Inl(yes) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, s.equal_inside(yes).right, outside)) {},
+            Inl(yes) => match lt_irrefl(_, lt_of_lt_of_le(s.equal_inside(yes).right, outside)) {},
             Inr(no) => no,
         }
     }
@@ -207,7 +207,7 @@ namespace Equalities<R> {
     } {
         have at: ∀ i < s.size(), ∃ h: i < s.size(), side(i, s.size()) = Inl(h) := λ i inside => match side(i, s.size()) {
             Inl(h) => ⟨h, Refl()⟩,
-            Inr(outside) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, inside, outside)) {},
+            Inr(outside) => match lt_irrefl(_, lt_of_lt_of_le(inside, outside)) {},
         };
         let ⟨here, is_a⟩ := at(a, in_a);
         let ⟨there, is_b⟩ := at(b, in_b);

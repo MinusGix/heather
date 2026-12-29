@@ -53,7 +53,7 @@ theorem not_true({ b: Bool }, h: (! b) = true): b = false {
     }
 }
 
-theorem same_nat(a, b: ℕ, h: beq(a, b)): a = b { same_sound(a, b, h) }
+theorem same_nat(a, b: ℕ, h: beq(a, b)): a = b { same_sound(h) }
 
 theorem other_nat({ a, b: ℕ }, h: beq(a, b) = false): a = b → Empty { ne_of_same(a, b, h) }
 

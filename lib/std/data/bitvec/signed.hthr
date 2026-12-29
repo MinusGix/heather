@@ -22,7 +22,7 @@ namespace BitVec {
     priv theorem sub_eq(z, p, k, x, y: ℕ, h: z < p, g: z + y + 0 = x + p * k, b: y < p): z = ((x + p) - y) % p {
         let d := (x + p) - y;
         let hp := pos(z, p, h);
-        let e := sub_add_cancel(y, x + p, le_trans(y, p, x + p, le_of_lt(y, p, b), le_add_r(x, p)));
+        let e := sub_add_cancel(y, x + p, le_trans(le_of_lt(b), le_add_r(x, p)));
         mod_of_lt(z, p, h).symm.trans(reduce_one(z, p, hp).symm.trans(cong_fn(λ (v: ℕ) => v % p, sub_step(z, x, y, p, p * k, d, g, e)).trans(reduce_weight(d, p, k, hp))))
     }
 
@@ -56,10 +56,10 @@ namespace BitVec {
         s: d = p + p,
     ): Nat::le_bool(p, q) = Nat::le_bool(d, t) {
         match nat_le_dec(d, t) {
-            Inl(h) => Eq::trans(leb_true(p, q, large_digit(t, q, r, d, p, e, b, s, h)), leb_true(d, t, h)),
+            Inl(h) => Eq::trans(leb_true(large_digit(t, q, r, d, p, e, b, s, h)), leb_true(h)),
             Inr(g) => {
                 let h := lt_of_not_le(t, d, g);
-                Eq::trans(leb_false(p, q, small_digit(t, q, r, d, p, e, b, s, h)), leb_false(d, t, h))
+                Eq::trans(leb_false(small_digit(t, q, r, d, p, e, b, s, h)), leb_false(h))
             },
         }
     }
@@ -114,19 +114,19 @@ namespace BitVec {
     }
 
     theorem sign_bit_small(k: ℕ, x: BitVec(Succ(k)), h: x.to_nat() < 2 ^ k): x.sign_bit() = false {
-        sign_bit_eq(k, x).trans(leb_false(2 ^ k, x.to_nat(), h))
+        sign_bit_eq(k, x).trans(leb_false(h))
     }
 
     theorem sign_bit_large(k: ℕ, x: BitVec(Succ(k)), h: 2 ^ k <= x.to_nat()): x.sign_bit() {
-        sign_bit_eq(k, x).trans(leb_true(2 ^ k, x.to_nat(), h))
+        sign_bit_eq(k, x).trans(leb_true(h))
     }
 
     theorem to_nat_lt_half_of_sign_false(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit() = false): x.to_nat() < 2 ^ k {
-        lt_of_not_le(x.to_nat(), 2 ^ k, not_le_of_leb(2 ^ k, x.to_nat(), Eq::trans(sign_bit_eq(k, x), h)))
+        lt_of_not_le(x.to_nat(), 2 ^ k, not_le_of_leb(Eq::trans(sign_bit_eq(k, x), h)))
     }
 
     theorem half_le_to_nat_of_sign_true(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit()): 2 ^ k <= x.to_nat() {
-        le_of_leb(2 ^ k, x.to_nat(), Eq::trans(sign_bit_eq(k, x), h))
+        le_of_leb(Eq::trans(sign_bit_eq(k, x), h))
     }
 
     theorem to_int_eq_of_sign_false(n: ℕ, x: BitVec(n), h: x.sign_bit() = false): x.to_int() = OfNat(x.to_nat()) {
@@ -147,22 +147,22 @@ namespace BitVec {
     theorem sub_negative(x, p: ℕ): x < p → Int::sub_nat_nat(x, p) = Int::neg_of_nat(p - x) {
         match p {
             0 => λ (h: x < 0) => false_elim(nat_succ_not_le_zero(x, h)),
-            k + 1 => λ (h: x < Succ(k)) => of_nat_sub_of_le(x, Succ(k), le_of_lt(x, Succ(k), h)),
+            k + 1 => λ (h: x < Succ(k)) => of_nat_sub_of_le(x, Succ(k), le_of_lt(h)),
         }
     }
 
     priv theorem positive_difference(x, p, d: ℕ, h: x < p, e: d + x = p): 0 < d { by omega }
 
     theorem difference_limit(x, p: ℕ, lo: 0 < x, hi: x < p): p - x < p {
-        sub_lt_of_pos(p, x, lo, le_of_lt(x, p, hi))
+        sub_lt_of_pos(p, x, lo, le_of_lt(hi))
     }
 
     theorem difference_pos(x, p: ℕ, hi: x < p): 0 < p - x {
-        positive_difference(x, p, p - x, hi, sub_add_cancel(x, p, le_of_lt(x, p, hi)))
+        positive_difference(x, p, p - x, hi, sub_add_cancel(x, p, le_of_lt(hi)))
     }
 
     priv theorem negate_formula(z, x, d, p: ℕ, h: z = 0, e: d = p - x, hi: x < p): diff(z, p, d) % p = x {
-        cong_fn(λ (v: ℕ) => v % p, cong_args(λ (u, v: ℕ) => u - v, cong_fn(λ (t: ℕ) => t + p, h), e).trans(sub_sub_self(p, x, le_of_lt(x, p, hi)))).trans(mod_of_lt(x, p, hi))
+        cong_fn(λ (v: ℕ) => v % p, cong_args(λ (u, v: ℕ) => u - v, cong_fn(λ (t: ℕ) => t + p, h), e).trans(sub_sub_self(p, x, le_of_lt(hi)))).trans(mod_of_lt(x, p, hi))
     }
 
     fn neg_magnitude(x, p: ℕ) → ℕ { p - x }
@@ -194,7 +194,7 @@ namespace BitVec {
         let p := 2 ^ Succ(k);
         let u := of_int(x.to_int(), n := Succ(k));
         let f := λ (i: Int) => of_int(i, n := Succ(k));
-        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.to_int(), Int::sub_nat_nat(x.to_nat(), p), to_int_eq_of_sign_true(Succ(k), x, h)).trans(of_int_negative_word(Succ(k), x, le_trans(1, 2 ^ k, x.to_nat(), pow_two_pos(k), half_le_to_nat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.to_int(), OfNat(x.to_nat()), to_int_eq_of_sign_false(Succ(k), x, h)).trans(of_nat_to_nat(x)), x.sign_bit(), Refl())
+        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.to_int(), Int::sub_nat_nat(x.to_nat(), p), to_int_eq_of_sign_true(Succ(k), x, h)).trans(of_int_negative_word(Succ(k), x, le_trans(pow_two_pos(k), half_le_to_nat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.to_int(), OfNat(x.to_nat()), to_int_eq_of_sign_false(Succ(k), x, h)).trans(of_nat_to_nat(x)), x.sign_bit(), Refl())
     }
 
     theorem to_int_inj(n: ℕ, { a, b: BitVec(n) }): a.to_int() = b.to_int() → a = b {

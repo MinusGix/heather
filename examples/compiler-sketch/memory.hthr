@@ -389,7 +389,7 @@ theorem no_bit(b: Bool): (b = true → False) → b = false {
 }
 
 theorem apart_no({ b, c: ℕ }, ne: b = c → False): Nat::eq_bool(b, c) = false {
-    no_bit(Nat::eq_bool(b, c), λ h => ne(std::num::nat::same_sound(b, c, h)))
+    no_bit(Nat::eq_bool(b, c), λ h => ne(std::num::nat::same_sound(h)))
 }
 
 theorem among_yes({ b: Bool }, { c: Bool }, h: b = true): (if c { true } else { b }) = true { by ground(h) }
@@ -620,7 +620,7 @@ theorem not_ours<S>(
     match p {
         None => λ _ c no => std::core::bool::impossible_ft(no),
         Some(p) =>
-            λ lies c yes => no_bit(Nat::eq_bool(c, b), λ e => some_none(chain(chain(flip(lies.there), map_eq(h.block(s), _, _, chain(flip(std::num::nat::same_sound(c, p.block, yes)), std::num::nat::same_sound(c, b, e)))), free))),
+            λ lies c yes => no_bit(Nat::eq_bool(c, b), λ e => some_none(chain(chain(flip(lies.there), map_eq(h.block(s), _, _, chain(flip(std::num::nat::same_sound(yes)), std::num::nat::same_sound(e)))), free))),
     }
 }
 
@@ -725,7 +725,7 @@ theorem full_or_not<S>(
     match b {
         true => λ _ => grow_one(h, s, Some(q), xs, x, larger(q.len), lies, by ground(larger), h.take(s, larger(q.len))),
         false => λ e => put_right(h, s, q, xs, x, lies, {
-            have no: q.room <= q.len → False := std::num::nat::not_le_of_leb(q.room, q.len, e);
+            have no: q.room <= q.len → False := std::num::nat::not_le_of_leb(e);
             by omega
         }),
     }
@@ -797,7 +797,7 @@ theorem apart_from<S>(
     match p {
         None => λ _ no => std::core::bool::impossible_ft(no),
         Some(p) =>
-            λ lies yes => chain(map_eq(among(regs), _, _, std::num::nat::same_sound(c, p.block, yes)), hidden_some(lies.there).left),
+            λ lies yes => chain(map_eq(among(regs), _, _, std::num::nat::same_sound(yes)), hidden_some(lies.there).left),
     }
 }
 
@@ -1434,7 +1434,7 @@ theorem need_longer(l, more: List<Ask>): need(l) <= need(more ++ l) {
     match more {
         [] => by omega,
         [a, ..more] with (ih) => match a {
-            took(n) => std::num::nat::le_trans(_, _, _, ih, std::num::nat::le_max_l(_, _)),
+            took(n) => std::num::nat::le_trans(ih, std::num::nat::le_max_l(_, _)),
             gave(_) => ih,
         },
     }
@@ -1906,7 +1906,7 @@ theorem fill_grows(
     });
     match b {
         true => λ e => {
-            have full: r <= xs.len() := std::num::nat::le_of_leb(r, xs.len(), e);
+            have full: r <= xs.len() := std::num::nat::le_of_leb(e);
             have new: larger(xs.len()) = xs.len() + xs.len() + 4 := Refl();
             have sum: larger(xs.len()) + taken(log) = (r + given(log)) + larger(xs.len()) := by omega;
             Filled::mk(xs ++ [7], Some(larger(xs.len())), [Ask::gave(r), Ask::took(larger(xs.len())), ..log], Refl(), longer, by omega, sum, at_most(i, xs.len(), r, taken(log), given(log), need(log), long, by omega, books, so_far))
@@ -2086,8 +2086,8 @@ theorem still_unused(
     unused: (b: ℕ) → next <= b → blocks(b) = None,
 ): (c: ℕ) → std::num::nat::max(next, 1 + b) <= c → set(blocks, b, to)(c) = None {
     λ c far => {
-        have after: next <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_l(next, 1 + b), far);
-        have past: 1 + b <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_r(next, 1 + b), far);
+        have after: next <= c := std::num::nat::le_trans(std::num::nat::le_max_l(next, 1 + b), far);
+        have past: 1 + b <= c := std::num::nat::le_trans(std::num::nat::le_max_r(next, 1 + b), far);
         have ne: Nat::eq_bool(c, b) = false := apart_no(λ e => by omega);
         chain(map_eq(λ (o: Bool) => if o { to } else { blocks(c) }, _, _, ne), unused(c, after))
     }
@@ -2313,7 +2313,7 @@ theorem after_yes(
     match yes {
         again(some, others, left) => {
             have used: none_free(z, log, k, there(k)) = false :=
-                std::num::nat::leb_false(there(k) + gave_of(z, log)(k), took_of(z, log)(k), by omega);
+                std::num::nat::leb_false(by omega);
             have now: cut(z, start, [Ask::took(n), ..log]) = there := if_no(used);
             have paid: cost(z, start, [Ask::took(n), ..log]) = cost(z, start, log) := if_no(used);
             have before: room + cost(z, start, log) = all := was.paid;
@@ -2326,7 +2326,7 @@ theorem after_yes(
         },
         new(none, others, left) => {
             have used: none_free(z, log, k, there(k)) :=
-                std::num::nat::leb_true(there(k) + gave_of(z, log)(k), took_of(z, log)(k), by omega);
+                std::num::nat::leb_true(by omega);
             have now: cut(z, start, [Ask::took(n), ..log]) = one_more(k, there) := if_yes(used);
             have paid: cost(z, start, [Ask::took(n), ..log]) = z.size(k) + cost(z, start, log) := if_yes(used);
             have before: room + cost(z, start, log) = all := was.paid;
@@ -2386,7 +2386,7 @@ theorem cost_longer(z: Sizes, start: ℕ → ℕ, l, more: List<Ask>): cost(z, s
     match more {
         [] => by omega,
         [a, ..more] with (ih) => match a {
-            took(n) => std::num::nat::le_trans(_, _, _, ih, if_more(_, _, _)),
+            took(n) => std::num::nat::le_trans(ih, if_more(_, _, _)),
             gave(_) => ih,
         },
     }
@@ -2413,7 +2413,7 @@ theorem classes_short<S>(
     have here: k.free(s.heap)(z.of(n)) + took_of(z, s.sofar)(z.of(n)) = cut(z, free, s.sofar)(z.of(n)) + gave_of(z, s.sofar)(z.of(n)) :=
         b.blocks(z.of(n));
     have used: none_free(z, s.sofar, z.of(n), cut(z, free, s.sofar)(z.of(n))) :=
-        std::num::nat::leb_true(cut(z, free, s.sofar)(z.of(n)) + gave_of(z, s.sofar)(z.of(n)), took_of(z, s.sofar)(z.of(n)), by omega);
+        std::num::nat::leb_true(by omega);
     have ⟨more, e⟩ := s.last;
     have longer: cost(z, free, [Ask::took(n), ..s.sofar]) <= cost(z, free, log) :=
         eq_subst_l(λ (l: List<Ask>) => cost(z, free, [Ask::took(n), ..s.sofar]) <= cost(z, free, l), e, cost_longer(z, free, [Ask::took(n), ..s.sofar], more));

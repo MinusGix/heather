@@ -171,7 +171,7 @@ namespace Native {
     theorem same_top_is(a: Top): ∀ b: Top, same_top(a)(b) = true → a = b {
         match a {
             literal(j) => λ b => match b {
-                literal(k) => λ h => cong_fn(λ k => literal(k), same_sound(j, k, h)),
+                literal(k) => λ h => cong_fn(λ k => literal(k), same_sound(h)),
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
@@ -179,7 +179,7 @@ namespace Native {
             },
             argument(m) => λ b => match b {
                 literal(_) => λ no => impossible_ft(no),
-                argument(n) => λ h => cong_fn(λ n => argument(n), same_sound(m, n, h)),
+                argument(n) => λ h => cong_fn(λ n => argument(n), same_sound(h)),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
                 over_top(_, _) => λ no => impossible_ft(no),
@@ -213,7 +213,7 @@ namespace Native {
                 times_top(_, _) => λ no => impossible_ft(no),
                 over_top(x, k) => λ h => {
                     let both := Bool::and_true_split(h);
-                    rw(f(x, both.left), same_sound(j, k, both.right));
+                    rw(f(x, both.left), same_sound(both.right));
                     Refl()
                 },
             },
@@ -347,7 +347,7 @@ namespace Native {
     ): Stepped(W.args, far, p, a, end) {
         match end {
             None => h,
-            Some(end) => ⟨h.left, le_trans(_, _, _, h.right, i.args(end))⟩,
+            Some(end) => ⟨h.left, le_trans(h.right, i.args(end))⟩,
         }
     }
 
@@ -374,7 +374,7 @@ namespace Native {
         { note: Note }, { a: ℕ },
         h: Holds(V, note, a),
     ): Holds(W, note, a) {
-        Holds { yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(_, _, _, h.most(t, is), i.args(t)), links: tied_into(i, h.links) }
+        Holds { yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(h.most(t, is), i.args(t)), links: tied_into(i, h.links) }
     }
 
     fn Note::and_also(note: Note, facts: Facts) → Note {
@@ -466,8 +466,8 @@ namespace Native {
         let ⟨from, far⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Step::mk(a, b, c), Step::mk(d, e, f)) => {
-                have from: a = d := same_sound(_, _, from);
-                have far: b = e := same_sound(_, _, far);
+                have from: a = d := same_sound(from);
+                have far: b = e := same_sound(far);
                 have end: c = f := same_end_is(_, _, end);
                 rw(from, far, end);
                 Refl()
@@ -479,7 +479,7 @@ namespace Native {
 
     theorem same_two_is(x, y: ℕ × ℕ, h: same_two(x, y)): x = y {
         let both := Bool::and_true_split(h);
-        both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
+        both_same(same_sound(both.left), same_sound(both.right))
     }
 
     fn same_difference(x, y: Difference) → Bool {
@@ -491,9 +491,9 @@ namespace Native {
         let ⟨whole, less⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Difference::mk(a, b, c), Difference::mk(d, e, f)) => {
-                have whole: a = d := same_sound(_, _, whole);
-                have less: b = e := same_sound(_, _, less);
-                have bits: c = f := same_sound(_, _, bits);
+                have whole: a = d := same_sound(whole);
+                have less: b = e := same_sound(less);
+                have bits: c = f := same_sound(bits);
                 rw(whole, less, bits);
                 Refl()
             },
@@ -524,14 +524,14 @@ namespace Native {
 
     theorem holds_common_left({ V: View }, a, b: Note, n: ℕ, h: Holds(V, a, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).left),
+            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, @same_sound, _, _, k, is).left),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).left), links: tied_common_left(_, _, _, h.links)
         }
     }
 
     theorem holds_common_right({ V: View }, a, b: Note, n: ℕ, h: Holds(V, b, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).right),
+            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, @same_sound, _, _, k, is).right),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).right), links: tied_common_right(_, _, _, h.links)
         }
     }

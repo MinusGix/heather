@@ -568,7 +568,7 @@ namespace Places {
                     rw(ours_root(in_, j, u)) in low;
                     ⟨up(n, j), (
                         { rw(up_is(n, j)); low_held(j, n, _, low) },
-                        source_name(n, j, Name::root(j), side_true(_, _, _, leb_true(Succ(j), n, low))),
+                        source_name(n, j, Name::root(j), side_true(_, _, _, leb_true(low))),
                     )⟩
                 },
             },
@@ -864,7 +864,7 @@ namespace Places {
             λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b))));
         let h := every_one(count(c), _, every_one(count(c), _, h, i, low), j, less);
         match yes: Nat::eq_bool(i, j) {
-            true => Inl(same_sound(i, j, yes)),
+            true => Inl(same_sound(yes)),
             false => {
                 let h := from_some(_, false, far, one.a, one.is_).symm.trans(or_right(_, _, yes, h));
                 let h :=

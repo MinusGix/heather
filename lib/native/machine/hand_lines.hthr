@@ -59,7 +59,7 @@ namespace Native::Bytes {
     }
 
     theorem below_far(n: ℕ, h: n < 2147483648): BitVec::of_nat(n, n := 64).unsigned_lt_bit(BitVec::of_nat(2147483648)) {
-        eq_subst_l(λ (n: ℕ) => Nat::le_bool(Succ(n), 2147483648), BitVec::to_nat_of_nat(64, n, lt_of_lt_of_le(_, _, _, h, le_of_leb(2147483648, 18446744073709551616, Refl()))), leb_true(_, _, h))
+        eq_subst_l(λ (n: ℕ) => Nat::le_bool(Succ(n), 2147483648), BitVec::to_nat_of_nat(64, n, lt_of_lt_of_le(h, le_of_leb(Refl()))), leb_true(h))
     }
 
     // Everything in a program of less than 2 GiB is near.

@@ -229,7 +229,7 @@ namespace Elf {
         la.add(BitVec::of_nat(n)).to_nat() = BitVec::to_nat(la) + n
     {
         have gap: 2 ^ 47 <= 2 ^ 64 := Nat::large_power(47, 64, Refl());
-        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, _, _, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, gap))))
+        BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => (BitVec::to_nat(la) + m) % 2 ^ 64, _, _, BitVec::to_nat_of_nat(64, n, second_small(_, _, _, _, h, gap))).trans(mod_of_lt(_, _, lt_of_lt_of_le(h, gap))))
     }
 
     theorem loaded_parts(
@@ -487,11 +487,11 @@ namespace Elf {
     fn in_range_bit(la: Linear, size: ℕ, a: Linear) → Bool { blt(BitVec::to_nat(a - la), size) }
 
     theorem in_range_true(la: Linear, n: ℕ, a: Linear, h: Range::mk(la, n).Has(a)): in_range_bit(la, n, a) = true {
-        leb_true(_, _, h)
+        leb_true(h)
     }
 
     theorem in_range_has(la: Linear, n: ℕ, a: Linear, h: in_range_bit(la, n, a) = true): Range::mk(la, n).Has(a) {
-        le_of_leb(_, _, h)
+        le_of_leb(h)
     }
 
     theorem in_range_false_of_apart(
@@ -613,7 +613,7 @@ namespace Elf {
                 map_eq(BitVec::to_nat, _, _, sub_eq).trans(BitVec::to_nat_of_nat(64, i, second_small(_, _, _, _, below_top(_, _, _, _, below, r_text), gap)))
             };
             have in_t: in_range_bit(text_la, live.len(), text_la.add(BitVec::of_nat(i))) = true :=
-                map_eq(λ (k: ℕ) => blt(k, live.len()), _, _, diff).trans(leb_true(_, _, below));
+                map_eq(λ (k: ℕ) => blt(k, live.len()), _, _, diff).trans(leb_true(below));
             have at_i: own.code(text_la.add(BitVec::of_nat(i))) = live.get(i) :=
                 map_eq(λ (x: Bool) => if x { live.get(BitVec::to_nat(text_la.add(BitVec::of_nat(i)) - text_la)) } else { None }, _, _, in_t).trans(map_eq(λ (k: ℕ) => live.get(k), _, _, diff));
             map_eq(own.code, _, _, step0).trans(at_i)

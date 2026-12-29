@@ -88,7 +88,7 @@ namespace Native::Spread {
 
     theorem some_bytes(w: Width): 0 < bytes_of(w) {
         match w {
-            _ => le_of_leb(_, _, Refl()),
+            _ => le_of_leb(Refl()),
         }
     }
 
@@ -365,7 +365,7 @@ namespace Native::Spread {
                 match z: byte_signs(joined(a, more, d, s)).eq_bit(bv(0, 64)) {
                     false => Refl(),
                     true =>
-                        false_elim(one_full(w, all, full, j, small, still, BitVec::to_nat_inj(same_sound(BitVec::to_nat(byte_signs(joined(a, more, d, s))), bv(0, 64).to_nat(), z)))),
+                        false_elim(one_full(w, all, full, j, small, still, BitVec::to_nat_inj(same_sound(z)))),
                 }
             },
         }

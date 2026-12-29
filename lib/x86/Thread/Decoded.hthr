@@ -72,7 +72,7 @@ namespace Code {
                     CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx) =>
                         here(v, CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx), apx),
                 };
-                (AsmLine::Right::mk(le_of_leb(1, l.size(), map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), λ cpu apx => map_eq(others, _, _, intel(cpu, apx)), λ cpu apx => map_eq(others, _, _, amd(cpu, apx))))
+                (AsmLine::Right::mk(le_of_leb(map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), λ cpu apx => map_eq(others, _, _, intel(cpu, apx)), λ cpu apx => map_eq(others, _, _, amd(cpu, apx))))
             },
         }
     }

@@ -367,7 +367,7 @@ theorem Stack::has(
     inside: Range(start = bv(first, 64), size = n).Has(la),
 ): stack.covers(la) {
     let ⟨after, before⟩ := Range::place(ends, first, n, to, la, inside);
-    both_true(leb_true(_, _, le_trans(_, _, _, from, after)), leb_true(_, _, before))
+    both_true(leb_true(le_trans(from, after)), leb_true(before))
 }
 
 // And if it isn't below RSP, then it is from Linux.
@@ -380,7 +380,7 @@ theorem Stack::given_reads(
 ): stack.given().Reads(Range(start = bv(first, 64), size = n)) {
     λ la inside => {
         let ⟨after, before⟩ := Range::place(ends, first, n, to, la, inside);
-        Inl(both_true(leb_true(_, _, le_trans(_, _, _, from, after)), leb_true(_, _, before)))
+        Inl(both_true(leb_true(le_trans(from, after)), leb_true(before)))
     }
 }
 
@@ -405,19 +405,19 @@ theorem Linux::Begins::below(
     inside: Range(start = v.gpr.rsp + Asm::back(n), size = n).Has(la),
 ): stack.low <= la.to_nat() ∧ la.to_nat() < stack.top() {
     let first := stack.low + (stack.below - n);
-    have top: first + n = stack.top() := below_top(stack.low, stack.below, n, le_trans(_, _, _, few, begins.enough));
+    have top: first + n = stack.top() := below_top(stack.low, stack.below, n, le_trans(few, begins.enough));
     have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) :=
         map_eq(λ (a: Linear) => a + Asm::back(n), _, _, begins.top.trans(Eq::trans(map_eq(λ (a: ℕ) => bv(a, 64), _, _, top), BitVec::of_nat_add(64, first, n)))).trans(BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
-    have ends: stack.top() <= 2 ^ 47 := le_trans(_, _, _, from_start(stack.top(), stack.above), begins.ends);
+    have ends: stack.top() <= 2 ^ 47 := le_trans(from_start(stack.top(), stack.above), begins.ends);
     let ⟨after, before⟩ := Range::place(ends, first, n, up_to(top, le_refl(_)), la, eq_subst_r(λ (start: Linear) => Range(start = start, size = n).Has(la), start, inside));
-    ⟨le_trans(_, _, _, from_start(stack.low, _), after), before⟩
+    ⟨le_trans(from_start(stack.low, _), after), before⟩
 }
 
 theorem Stack::under(
     stack: Stack, la: Linear,
     h: stack.low <= la.to_nat() ∧ la.to_nat() < stack.top(),
 ): stack.covers(la) {
-    both_true(leb_true(_, _, h.left), leb_true(_, _, lt_of_lt_of_le(_, _, _, h.right, from_start(stack.top(), stack.above))))
+    both_true(leb_true(h.left), leb_true(lt_of_lt_of_le(h.right, from_start(stack.top(), stack.above))))
 }
 
 // And they are the program's to write to.
@@ -488,7 +488,7 @@ theorem Linux::Begins::far(
 ): Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) = false {
     match inside: Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) {
         false => Refl(),
-        true => false_elim(above(begins.below(n, few, la, le_of_leb(_, _, inside)))),
+        true => false_elim(above(begins.below(n, few, la, le_of_leb(inside)))),
     }
 }
 
@@ -501,9 +501,9 @@ theorem Linux::Begins::given_finds(
     λ la may => match may {
         Inl(may) => {
             let ⟨after, before⟩ := Bool::and_true_split(may);
-            have after := le_of_leb(_, _, after);
+            have after := le_of_leb(after);
             have covers: stack.covers(la) :=
-                both_true(leb_true(_, _, le_trans(_, _, _, from_start(stack.low, stack.below), after)), before);
+                both_true(leb_true(le_trans(from_start(stack.low, stack.below), after)), before);
             ⟨Rights::without_reads(Inr(program.image.stack_writes(stack, program.features, la, covers)), begins.far(n, few, la, λ low => crossed(after, low.right))), Refl()⟩
         },
         Inr(no) => impossible_ft(no),

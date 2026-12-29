@@ -290,7 +290,7 @@ namespace Elf {
                 let two := both(_, _, h);
                 match in_ {
                     Inl(same_) =>
-                        eq_subst_l(λ (f: Named) => f.start <= room, same_, le_trans(_, _, _, first_of(g.start, g.size), le_of_leb(_, _, both(_, _, two.fst).snd))),
+                        eq_subst_l(λ (f: Named) => f.start <= room, same_, le_trans(first_of(g.start, g.size), le_of_leb(both(_, _, two.fst).snd))),
                     Inr(later) => ih(two.snd, f, later),
                 }
             },

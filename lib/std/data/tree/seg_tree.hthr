@@ -545,10 +545,10 @@ theorem SegTree::query_shortcuts<A: Setoid>(
         Bool::select(Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi)), v, w),
         SegTree::slice(xs, lo, hi).foldr(op, z),
         λ (p: Bool::or(Nat::le_bool(hi, lo), Nat::le_bool(n, lo))) => A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), Eq::symm(match SegTree::either_parts(Nat::le_bool(hi, lo), Nat::le_bool(n, lo), p) {
-            Inl(h) => SegTree::slice_empty(xs, lo, hi, le_of_leb(hi, lo, h)),
-            Inr(h) => SegTree::slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(n, lo, h))),
+            Inl(h) => SegTree::slice_empty(xs, lo, hi, le_of_leb(h)),
+            Inr(h) => SegTree::slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(h))),
         }))),
-        SegTree::shortcut(Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi)), v, w, SegTree::slice(xs, lo, hi).foldr(op, z), λ (p: Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi))) => A.trans(agg, A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), SegTree::slice_full(xs, lo, hi, same_sound(lo, 0, SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).fst), le_cast(n, xs.len(), hi, hi, size, Refl(), le_of_leb(n, hi, SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).snd)))))), rest),
+        SegTree::shortcut(Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi)), v, w, SegTree::slice(xs, lo, hi).foldr(op, z), λ (p: Bool::and(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi))) => A.trans(agg, A.same_of_eq(cong_fn(λ (ys: List<A>) => ys.foldr(op, z), SegTree::slice_full(xs, lo, hi, same_sound(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).fst), le_cast(n, xs.len(), hi, hi, size, Refl(), le_of_leb(SegTree::both_parts(Nat::eq_bool(lo, 0), Nat::le_bool(n, hi), p).snd)))))), rest),
     )
 }
 

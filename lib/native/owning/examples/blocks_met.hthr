@@ -242,7 +242,7 @@ namespace Native::Owning::Blocks {
         λ n takes => {
             have by_side: (b: Bool) → Nat::eq_bool(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false := λ b => match b {
                 true =>
-                    λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(_, _, is).symm, Refl()),
+                    λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(is).symm, Refl()),
                 false => λ _ => small_plans(parts, Refl())(n, takes),
             };
             by_side(_, Refl())

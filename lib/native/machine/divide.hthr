@@ -154,7 +154,7 @@ namespace Native {
     }
 
     theorem product_fits(a, b, m: ℕ, some: 0 < m, h: a < m, g: b < m): a * b < m * m {
-        le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ (k: ℕ) => k < m * m, mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h)))
+        le_trans(succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(g))), eq_subst_l(λ (k: ℕ) => k < m * m, mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h)))
     }
 
     theorem product_whole({ n: ℕ }, x, y: Bits(n)):
@@ -279,15 +279,15 @@ namespace Native {
 
     theorem fits_between(wide: Bool): long_bits(wide) <= between_(wide) {
         match wide {
-            true => le_of_leb(64, 129, Refl()),
-            false => le_of_leb(32, 65, Refl()),
+            true => le_of_leb(Refl()),
+            false => le_of_leb(Refl()),
         }
     }
 
     theorem twice_fits(wide: Bool): long_bits(wide) + long_bits(wide) <= between_(wide) {
         match wide {
-            true => le_of_leb(128, 129, Refl()),
-            false => le_of_leb(64, 65, Refl()),
+            true => le_of_leb(Refl()),
+            false => le_of_leb(Refl()),
         }
     }
 
@@ -445,13 +445,13 @@ namespace Native {
             Inr(h) => match bool_dec(y.eq_bit(BitVec::of_nat(1))) {
                 Inl(g) => or_second(_, _, or_second(_, _, g)),
                 Inr(g) =>
-                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, one).trans(same_self(1)), g))))))),
+                    or_first(_, _, leb_true(eq_subst_l(λ k => k < x.to_nat(), BitVec::to_nat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(Nat::eq_bool, e, one).trans(same_self(1)), g))))))),
             },
         }
     }
 
     theorem not_larger({ n: ℕ }, x, y: BitVec(n), pos: 0 < y.to_nat()): x.unsigned_lt_bit(x.udiv(y)) = false {
-        leb_false(_, _, below_next_le(_, _, eq_subst_l(λ k => k <= x.to_nat(), BitVec::to_nat_udiv(x, y, pos), div_le(_, _))))
+        leb_false(below_next_le(_, _, eq_subst_l(λ k => k <= x.to_nat(), BitVec::to_nat_udiv(x, y, pos), div_le(_, _))))
     }
 
     theorem same_word({ n: ℕ }, x, y: BitVec(n), h: x = y): bne(x, y) = false {
@@ -529,12 +529,12 @@ namespace Native {
         have ones: BitVec::zero(n := n).complement().to_nat() + (BitVec::zero(n := n).to_nat() + 1) = 2 ^ n :=
             BitVec::complement_to_nat_add(n, BitVec::zero);
         have none: BitVec::zero(n := n).to_nat() = 0 := BitVec::to_nat_zero(n);
-        have top: q.to_nat() <= x.magnitude().to_nat() := le_of_not_lt(_, _, not_le_of_leb(_, _, le));
+        have top: q.to_nat() <= x.magnitude().to_nat() := le_of_not_lt(_, _, not_le_of_leb(le));
         have cases: q.to_nat() < x.magnitude().to_nat() ∨ x.magnitude().to_nat() = 0 ∨ y.magnitude().to_nat() = 1 := match Bool::or_true_split(small) {
-            Inl(h) => Inl(le_of_leb(_, _, h)),
+            Inl(h) => Inl(le_of_leb(h)),
             Inr(h) => match Bool::or_true_split(h) {
-                Inl(h) => Inr(Inl(same_sound(_, _, h).trans(none))),
-                Inr(h) => Inr(Inr(same_sound(_, _, h).trans(BitVec::to_nat_of_nat(n, 1, two)))),
+                Inl(h) => Inr(Inl(same_sound(h).trans(none))),
+                Inr(h) => Inr(Inr(same_sound(h).trans(BitVec::to_nat_of_nat(n, 1, two)))),
             },
         };
         have away: (x.to_nat() + x.to_nat() = 2 ^ n → Empty) ∨ (y.to_nat() + 1 = 2 ^ n → Empty) := match not_both(_, _, fits) {
@@ -547,8 +547,8 @@ namespace Native {
 
     theorem some_bits(wide: Bool): 0 < long_bits(wide) {
         match wide {
-            true => le_of_leb(1, 64, Refl()),
-            false => le_of_leb(1, 32, Refl()),
+            true => le_of_leb(Refl()),
+            false => le_of_leb(Refl()),
         }
     }
 

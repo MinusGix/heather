@@ -114,12 +114,12 @@ namespace Automaton {
                 None => impossible_ft(right),
                 Some(k) => {
                     have ⟨inside, some⟩ := Bool::and_true_iff.mp(right);
-                    have inside: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, inside);
+                    have inside: k.to_nat() < 64 := std::num::nat::le_of_leb(inside);
                     match third: columns.get(k.to_nat()) {
                         None => impossible_ft(some),
                         Some(letters) => {
                             have ⟨d, there, same⟩ := List::any_iff.mp(some);
-                            rw(std::num::nat::same_sound(d, c, same)) in there;
+                            rw(std::num::nat::same_sound(same)) in there;
                             ⟨c, k, letters, Refl(), Refl(), inside, third, there⟩
                         },
                     }
@@ -217,13 +217,13 @@ namespace Automaton {
             have low: (s.resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
             table_at(row_table, _, low, {
                 have lengths: ∀ row ∈ rows, row.len() = 64 :=
-                    λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff.mp(List::all_iff.mp(rows_have_64, row, there)).left);
+                    λ row there => std::num::nat::same_sound(Bool::and_true_iff.mp(List::all_iff.mp(rows_have_64, row, there)).left);
                 rw(place_is(s, k, inside));
                 nth_flatten(rows, lengths, s.to_nat(), row, row_there, k.to_nat(), inside).trans(leads)
             })
         };
         rw(goes);
-        Is::of_state(std::num::nat::le_of_leb(_, _, List::all_iff.mp(each, to, nth_mem(leads))), Condition::yes(DecEq::decides, is).symm)
+        Is::of_state(std::num::nat::le_of_leb(List::all_iff.mp(each, to, nth_mem(leads))), Condition::yes(DecEq::decides, is).symm)
     }
 
     // # The first character
@@ -265,7 +265,7 @@ namespace Automaton {
         rw(same) in one;
         match Bool::or_true_iff.mp(one) {
             Inl(far) => {
-                have far := std::num::nat::le_of_leb(_, _, far);
+                have far := std::num::nat::le_of_leb(far);
                 false_elim(by omega)
             },
             Inr(right) => right,
@@ -343,8 +343,8 @@ namespace Automaton {
             None => Condition::yes(DecEq::decides, fits),
             Some(r) => {
                 have ⟨same, small⟩ := Bool::and_true_iff.mp(fits);
-                have same := std::num::nat::same_sound(_, _, same);
-                have small := std::num::nat::le_of_leb(_, _, small);
+                have same := std::num::nat::same_sound(same);
+                have small := std::num::nat::le_of_leb(small);
                 ⟨same, λ no => by omega⟩
             },
         }
@@ -410,7 +410,7 @@ namespace Automaton {
                 have ⟨low, goes⟩ := Bool::and_true_iff.mp(known);
                 have usual: Is(first_table[a], start(false).after(c)) := {
                     rw(table_at(first_table, a.to_nat(), _, there));
-                    Is::of_state(std::num::nat::le_of_leb(_, _, low), Condition::yes(DecEq::decides, goes).symm)
+                    Is::of_state(std::num::nat::le_of_leb(low), Condition::yes(DecEq::decides, goes).symm)
                 };
                 match ends_value {
                     false => usual,
@@ -423,7 +423,7 @@ namespace Automaton {
                     } else {
                         match Bool::or_true_iff.mp(same) {
                             Inl(is) => {
-                                have is: a.to_nat() = 125 := std::num::nat::same_sound(_, _, is);
+                                have is: a.to_nat() = 125 := std::num::nat::same_sound(is);
                                 false_elim(brace(by omega))
                             },
                             Inr(is) => {

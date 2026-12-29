@@ -35,7 +35,7 @@ namespace Native::Spread {
         small: bytes_of(w) * Succ(j) <= 16,
     ): m.write(16, word_place(w, p, i), v).word(bits(w), bytes_of(w), word_place(w, p, i + j)) = v.lane(bits(w), j) {
         let m' := m.write(16, word_place(w, p, i), v);
-        cong_fn(m'.word(bits(w), bytes_of(w)), next_place(w, p, i, j).symm).trans(Eq::trans(lane_word(w, m', word_place(w, p, i), j, small), cong_fn(λ x => x.lane(bits(w), j), Bytewise::word_written(m, 128, 16, word_place(w, p, i), v, Refl(), le_of_leb(16, 2 ^ 64, Refl())))))
+        cong_fn(m'.word(bits(w), bytes_of(w)), next_place(w, p, i, j).symm).trans(Eq::trans(lane_word(w, m', word_place(w, p, i), j, small), cong_fn(λ x => x.lane(bits(w), j), Bytewise::word_written(m, 128, 16, word_place(w, p, i), v, Refl(), le_of_leb(Refl())))))
     }
 
     // A word that isn't among them is apart from these 16 bytes.
@@ -123,7 +123,7 @@ namespace Native::Spread {
             λ a out => {
                 have not_in: Range::mk(word_place(w, p, i), 16).Has(a) → Empty :=
                     λ bad => out(part_of_buffer(lies, i, parts, whole, room)(a, bad));
-                Bytewise::write_out(t.mem.bytes, 16, word_place(w, p, i), v, a, not_true(_, λ yes => not_in(le_of_leb(_, _, yes)))).trans(h.elsewhere(a, out))
+                Bytewise::write_out(t.mem.bytes, 16, word_place(w, p, i), v, a, not_true(_, λ yes => not_in(le_of_leb(yes)))).trans(h.elsewhere(a, out))
             },
         )
     }

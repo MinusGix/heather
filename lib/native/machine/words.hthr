@@ -441,7 +441,7 @@ namespace Native {
 
     theorem owns_right(a: Arg, d: ℕ, h: owns(a, d)): a = Arg::at_(d) {
         match a {
-            at_(l) => map_eq(λ (l: ℕ) => Arg::at_(l), l, d, same_sound(l, d, h)),
+            at_(l) => map_eq(λ (l: ℕ) => Arg::at_(l), l, d, same_sound(h)),
             imm(_) => impossible_ft(h),
         }
     }

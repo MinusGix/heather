@@ -54,7 +54,7 @@ namespace Bytes {
     }
 
     theorem low_byte(n: ℕ): (n / 256) * 256 + BitVec::of_nat(n % 256, n := 8).to_nat() = n {
-        by rw(BitVec::to_nat_of_nat(8, n % 256, mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256))
+        by rw(BitVec::to_nat_of_nat(8, n % 256, mod_lt(n, 256, le_of_leb(Refl()))), div_mul_add_mod(n, 256))
     }
 
     theorem bind_some<A, B>(o: Option<A>, next: A → Option<B>, a: A, h: o = Some(a)): Option::bind(o, next) = next(a) {
@@ -65,7 +65,7 @@ namespace Bytes {
         (n: ℕ) → (rest: List<u8>) → fits(width)(n) = true → read_le(width)(write_le(width)(n) ++ rest) = Some((n, rest))
     {
         match width {
-            0 => λ n rest h => map_eq(λ (k: ℕ) => Some((k, rest)), _, _, same_sound(n, 0, h)),
+            0 => λ n rest h => map_eq(λ (k: ℕ) => Some((k, rest)), _, _, same_sound(h)),
             _ + 1 with (ih) => λ n rest h =>
                 bind_some(_, _, _, ih(n / 256, rest, h)).trans(map_eq(λ (k: ℕ) => Some((k, rest)), _, _, low_byte(n))),
         }

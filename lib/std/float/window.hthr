@@ -4,7 +4,7 @@ import self::round::core;
 fn fwindow(F: Format, j, c: ℕ) → Format { F with { emin = F.emin + OfNat(j), span = c } }
 
 fn flead(F: Format, b: ℕ, le: b <= F.span) → Finite(F) {
-    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left))
+    Finite::mk(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(le_refl(fhalf(F))))), max_mag_bounds(F).left))
 }
 
 fn Window::up(
@@ -105,7 +105,7 @@ theorem lead_le_units(F: Format, m, b, k: ℕ, norm: fhalf(F) <= m, p: k <= b): 
 }
 
 theorem units_lt_lead(F: Format, m, b, k: ℕ, fits: 1 + m <= ftop(F), p: b < k): m * pow(2, b) < fhalf(F) * pow(2, k) {
-    lt_of_lt_of_le(m * pow(2, b), fhalf(F) * pow(2, 1 + b), fhalf(F) * pow(2, k), lt_cast(pow(2, b) * m, m * pow(2, b), pow(2, b) * ftop(F), fhalf(F) * pow(2, 1 + b), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
+    lt_of_lt_of_le(lt_cast(pow(2, b) * m, m * pow(2, b), pow(2, b) * ftop(F), fhalf(F) * pow(2, 1 + b), mul_comm(pow(2, b), m), mul_comm(pow(2, b), ftop(F)).trans(fbinade_top(F.frac, b)), mul_lt_mono_l(pow(2, b), m, ftop(F), pow_two_pos(b), fits)), lead_le_units(F, fhalf(F), k, 1 + b, le_refl(fhalf(F)), p))
 }
 
 theorem Window::grid(F: Format, j, c: ℕ, n: Int): fgrid(fwindow(F, j, c), n) ≈ fgrid(F, dscale(n, j)) {

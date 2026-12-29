@@ -419,7 +419,7 @@ namespace Native {
         below: Below(m, p),
         h: n.code_time_le(p, c, most),
     ): n.code_cost_le(m, c, most) {
-        (h.fst, each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, c)(_, r, h, _, s, 0), fits(D, clock, r, h)), h.snd))
+        (h.fst, each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(spend_by_prices(m, p, below, D, calls, clock, under, _, _, c)(_, r, h, _, s, 0), fits(D, clock, r, h)), h.snd))
     }
 
     theorem NativeCode::cost_by_prices<S>(
@@ -427,7 +427,7 @@ namespace Native {
         below: Below(m, p),
         h: n.time_le(p, most),
     ): n.cost_le(m, most) {
-        each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, n.code)(_, r, h, _, s, 0), fits(D, clock, r, h)), h)
+        each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(spend_by_prices(m, p, below, D, calls, clock, under, _, _, n.code)(_, r, h, _, s, 0), fits(D, clock, r, h)), h)
     }
 
     // What one shows of the code for these arguments.

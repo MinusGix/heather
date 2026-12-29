@@ -479,7 +479,7 @@ namespace Native {
                 Some(x) => λ i small on => below_stays(k, i, _, small, match in_one(i, ws, only_below(k, us), on) {
                     Inl(one) => in_together_left(i, vs, x.wrote, h(i, small, one)),
                     Inr(two) =>
-                        in_together_right(i, vs, x.wrote, g(i, lt_of_lt_of_le(_, _, _, small, le), below_was(k, i, us, small, two))),
+                        in_together_right(i, vs, x.wrote, g(i, lt_of_lt_of_le(small, le), below_was(k, i, us, small, two))),
                 }),
             },
         }

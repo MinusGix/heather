@@ -30,7 +30,7 @@ namespace Native {
     // ## The whole buffer
 
     theorem byte_word(m: Bytewise, a: Linear): m.word(8, 1, a) = m(a) {
-        BitVec::ext_bit_at(λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())).trans(map_eq(λ (a: Linear) => m(a).bit(i), _, _, Linear::plus_zero(a))))
+        BitVec::ext_bit_at(λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(Refl())).trans(map_eq(λ (a: Linear) => m(a).bit(i), _, _, Linear::plus_zero(a))))
     }
 
     theorem one_each(n, m: ℕ, h: 1 * n < m): n < m { by omega }
@@ -60,9 +60,9 @@ namespace Native {
     {
         let a := p.add(BitVec::of_nat(i));
         let all := Linux::overlay(m, p, n, bytes);
-        have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
+        have within_: Linux::Fills::within(p, n, a) := leb_true(Range::at(p, n, i, low));
         have place: Bits::toNat(a.sub(p)) = i :=
-            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, n, 2 ^ 64, low, small)));
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(low, small)));
         byte_word(all, a).trans(map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ (k: ℕ) => bytes.getD(k, BitVec::of_nat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
     }
 
@@ -87,7 +87,7 @@ namespace Native {
         no: Range::mk(p, n).Has(a) → Empty,
     ): Linux::overlay(m, p, n, bytes)(a) = m(a) {
         match in_: Linux::Fills::within(p, n, a) {
-            true => false_elim(no(le_of_leb(_, _, in_))),
+            true => false_elim(no(le_of_leb(in_))),
             false =>
                 map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, in_),
         }
@@ -125,7 +125,7 @@ namespace Native {
                     map_eq(λ (a: Linear) => a.sub(q), _, _, byte_item(p, i)).trans(same_distance(p, BitVec::of_nat(i), BitVec::of_nat(at_)));
                 have near: ((BitVec::of_nat(i): Bits(64)) - BitVec::of_nat(at_)).to_nat() < most :=
                     eq_subst_r(λ (x: Bits(64)) => x.to_nat() < most, apart, in_);
-                lt_irrefl(_, lt_of_lt_of_le(_, _, _, near, far))
+                lt_irrefl(_, lt_of_lt_of_le(near, far))
             };
             match lt_or_ge(i, at_) {
                 Inl(lower) =>

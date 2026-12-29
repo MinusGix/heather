@@ -7,7 +7,7 @@ namespace Nat({ a, b: Nat }) {
 
     theorem at_least(p: a = b): b <= a { by omega }
 
-    fn eq_again(p: a = b) → a = b { le_antisym(a, b, at_most(p), at_least(p)) }
+    fn eq_again(p: a = b) → a = b { le_antisym(at_most(p), at_least(p)) }
 
     theorem eq_again_same(p, q: a = b): eq_again(p) = eq_again(q) {
         by rw(le_unique(a, b, at_most(p), at_most(q)), le_unique(b, a, at_least(p), at_least(q)))

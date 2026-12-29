@@ -91,7 +91,7 @@ namespace Native {
     }
 
     theorem byte_right(x: BitVec(8)): byte_ones(x).to_nat() = x.count_ones() {
-        same_sound(_, _, all_words_right(x)(λ x => Nat::eq_bool(byte_ones(x).to_nat(), x.count_ones()), Refl()))
+        same_sound(all_words_right(x)(λ x => Nat::eq_bool(byte_ones(x).to_nat(), x.count_ones()), Refl()))
     }
 
     // ## The whole word
@@ -134,7 +134,7 @@ namespace Native {
     ): Small(u.add(v), a + b, l + m) {
         have small: a + b <= l + m := small_sum(a, b, l, m, h.snd, g.snd);
         have less: a + b < 2 ^ 64 :=
-            le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, 2 ^ 64, Refl()));
+            le_trans(next_le(_, le_trans(small, le_of_leb(fits))), le_of_leb(Refl()));
         (BitVec::to_nat_add_mod(u, v).trans(cong_args(λ (a: ℕ) (b: ℕ) => (a + b) % (2 ^ 64), h.fst, g.fst).trans(mod_of_lt(_, _, less))), small)
     }
 
@@ -144,7 +144,7 @@ namespace Native {
     ): Small(wide_byte(y, k), byte_at(x, k).count_ones(), 8) {
         have byte: byte_at(y, k).to_nat() = byte_at(x, k).count_ones() :=
             map_eq(λ (x: BitVec(8)) => x.to_nat(), _, _, h).trans(byte_right(_));
-        (BitVec::resize_to_nat(8, 64, le_of_leb(8, 64, Refl()), byte_at(y, k)).trans(byte), BitVec::count_ones_le(8, _))
+        (BitVec::resize_to_nat(8, 64, le_of_leb(Refl()), byte_at(y, k)).trans(byte), BitVec::count_ones_le(8, _))
     }
 
     theorem in_eights(a, b, c, d, e, f, g, h: ℕ):

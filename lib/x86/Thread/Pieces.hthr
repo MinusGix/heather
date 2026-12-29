@@ -171,7 +171,7 @@ namespace Parts {
         high: j < e,
     ): Piece::In(List::map(gs, Piece::of), j) {
         match gs {
-            [] => false_elim(lt_irrefl(j, lt_of_lt_of_le(j, e, j, high, le_cast(k, e, j, j, h, Refl(), low)))),
+            [] => false_elim(lt_irrefl(j, lt_of_lt_of_le(high, le_cast(k, e, j, j, h, Refl(), low)))),
             [g, ..rest] => {
                 have size: g.snd.length() = h.snd.fst :=
                     map_eq(λ (x: Loc) => x.length(), _, _, h.snd.snd.fst).trans(Linear::span_length(place, la + bv(k, 64), h.snd.fst));
@@ -341,8 +341,8 @@ namespace Bytewise {
         h: j < n,
         small: n <= 2 ^ 64,
     ): m.write(n, la, v)(la + bv(j, 64)) = v.lane(8, j) {
-        have at: Bits::toNat((la + bv(j, 64)) - la) = j := Linear::between(la, j, lt_of_lt_of_le(j, n, _, h, small));
-        have in_: blt(j, n) := leb_true(Succ(j), n, h);
+        have at: Bits::toNat((la + bv(j, 64)) - la) = j := Linear::between(la, j, lt_of_lt_of_le(h, small));
+        have in_: blt(j, n) := leb_true(h);
         eq_subst_r(λ (i: ℕ) => (if blt(i, n) { v.lane(8, i) } else { m(la + bv(j, 64)) }) = v.lane(8, j), at, eq_subst_r(λ (b: Bool) => (if b { v.lane(8, j) } else { m(la + bv(j, 64)) }) = v.lane(8, j), in_.symm, Refl()))
     }
 

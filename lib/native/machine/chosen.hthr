@@ -160,7 +160,7 @@ namespace Native {
         g: Ran(own, f, may, A, who, next, m, ys, k, more, run_all(xs)(s)),
     ): Ran(own, f, may, A, who, next, n, xs ++ ys, k, areas ++ more, s) {
         let e: run_all(ys)(run_all(xs)(s)) = run_all(xs ++ ys)(s) := run_append(xs, ys)(s);
-        Ran::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_r(λ (t: Mach) => Below(n, s.at, t.at), e, below_then(n, _, _, _, h.at_, below_less(n, m, _, _, h.le, g.at_))), eq_subst_r(λ (t: Mach) => Wrote(own, f, may, A, who, next, areas ++ more, s.mem, t.mem), e, wrote_then(A, who, next, areas, more, _, _, _, h.mem, g.mem)))
+        Ran::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(h.le, g.le), eq_subst_r(λ (t: Mach) => Below(n, s.at, t.at), e, below_then(n, _, _, _, h.at_, below_less(n, m, _, _, h.le, g.at_))), eq_subst_r(λ (t: Mach) => Wrote(own, f, may, A, who, next, areas ++ more, s.mem, t.mem), e, wrote_then(A, who, next, areas, more, _, _, _, h.mem, g.mem)))
     }
 
     // ## Bits
@@ -462,7 +462,7 @@ namespace Native {
         below: Below(n, s.at, at'),
     ): arg_value(Mach::mk(at', m), a) = arg_value(s, a) {
         match a {
-            at_(k) => below(k, le_of_leb(_, _, h)),
+            at_(k) => below(k, le_of_leb(h)),
             imm(_) => Refl(),
         }
     }
@@ -474,7 +474,7 @@ namespace Native {
         }
     }
 
-    theorem only_one(i, a: ℕ, h: within(i, [a])): a = i { same_sound(a, i, only_if(Nat::eq_bool(a, i), h)) }
+    theorem only_one(i, a: ℕ, h: within(i, [a])): a = i { same_sound(only_if(Nat::eq_bool(a, i), h)) }
 
     theorem buffer_known(
         next: ℕ, now: Versions, d: Desc,
@@ -508,7 +508,7 @@ namespace Native {
         in_: element(w, p, k).Inside(A.at_(who(a))),
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(bytes_of(w), element(w, p, k).start, v)) {
         have out_: ((la: Linear) → (A.at_(who(a)).Has(la) → Empty) → m.bytes.write(bytes_of(w), element(w, p, k).start, v)(la) = m.bytes(la)) :=
-            λ la out => Bytewise::write_out(m.bytes, bytes_of(w), element(w, p, k).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
+            λ la out => Bytewise::write_out(m.bytes, bytes_of(w), element(w, p, k).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(yes)))));
         let m' := m.write(bytes_of(w), element(w, p, k).start, v);
         have kept: ((k: Lent) → KeptThing(A.at_, k, m, m')) :=
             λ _ => KeptThing::mk(Refl(), λ _ => Refl(), λ _ grows la in_ => out_(la, λ bad => ClearGiven::not_readable(clear(grows), la, in_, A.reads(who(a)).fst(la, bad))), λ _ had => had);
@@ -548,7 +548,7 @@ namespace Native {
 
     theorem arg_later(a: Arg, n: ℕ, h: arg_below(a, n)): arg_below(a, n + 1) {
         match a {
-            at_(k) => leb_true(_, _, le_trans(_, n, _, le_of_leb(_, _, h), by omega)),
+            at_(k) => leb_true(le_trans(le_of_leb(h), by omega)),
             imm(_) => Refl(),
         }
     }

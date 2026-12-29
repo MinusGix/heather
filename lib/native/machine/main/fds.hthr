@@ -202,7 +202,7 @@ namespace Native {
             have away: Range::mk(v.down(), 8).Has(constant_at(base, i)) → False :=
                 λ bad => code_fixed(own, h.stack.sound, base, o.constants, h.constants.code, constant_at(base, i), Range::at(base, o.constants.len(), i, small), push(_, bad));
             have eq: v.mem.write(8, v.down(), back)(constant_at(base, i)) = word_at(o.constants, i) := {
-                rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(base, i), leb_false(_, _, not_has(_, 8, away))), text_is(v.mem, o.constants)(base, h.constants.text, i, small));
+                rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(base, i), leb_false(not_has(_, 8, away))), text_is(v.mem, o.constants)(base, h.constants.text, i, small));
                 Refl()
             };
             eq
@@ -221,7 +221,7 @@ namespace Native {
             λ was => was,
         );
         have as_it_was: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → (a: Linear) → s.Has(a) → x.mem(a) = v.mem(a) :=
-            λ s mine a in_ => Bytewise::write_out(v.mem, 8, v.down(), back, a, leb_false(_, _, not_has(_, 8, λ bad => {
+            λ s mine a in_ => Bytewise::write_out(v.mem, 8, v.down(), back, a, leb_false(not_has(_, 8, λ bad => {
                 rw(-down) in bad;
                 mine.apart(a, slot_inside(fr, n, le_refl(_), a, bad), in_)
             })));

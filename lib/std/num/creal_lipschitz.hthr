@@ -296,7 +296,7 @@ theorem sub_to_sum(a, b, e: Rat, h: a - b <= e): a <= b + e {
 theorem upper_from_order(x, y: CReal, h: real_le(x.at, y.at), w: CReal::Gap(fixed(0), delta(x, y))): Empty {
     h(CReal::Gap::mk(w.k, Succ(w.start), λ (j: ℕ, p: Succ(w.start) <= j) => {
         have hp: 0 + Rat::inv_succ(w.k) <= x.at(j) - y.at(j) :=
-            J(λ (i: ℕ, e: Succ(j.pred()) = i) => 0 + Rat::inv_succ(w.k) <= x.at(i) - y.at(i), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p)));
+            J(λ (i: ℕ, e: Succ(j.pred()) = i) => 0 + Rat::inv_succ(w.k) <= x.at(i) - y.at(i), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(nat_lift_le(0, w.start, nonneg(w.start)), p)));
         have shifted :=
             OrderedRing::add_le_right::<Rat>(Order::le_congr::<Rat>(hp, Rat::field.zero_add(Rat::inv_succ(w.k)), Rat::field.refl(x.at(j) - y.at(j))), y.at(j));
         Order::le_congr::<Rat>(shifted, Rat::field.add_comm(Rat::inv_succ(w.k), y.at(j)), Rat::field.trans(Rat::field.add_assoc(x.at(j), -y.at(j), y.at(j)), Rat::field.trans(Rat::field.add_congr(Rat::field.refl(x.at(j)), Ring::neg_add_cancel::<Rat>(y.at(j))), AddCommMonoid::add_zero::<Rat>(x.at(j)))))

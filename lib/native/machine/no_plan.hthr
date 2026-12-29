@@ -150,7 +150,7 @@ namespace Native {
 
     // The caller's first slots, for the arguments that don't come in registers.
     theorem args_usable(up, n, m, i: ℕ, h: i < up, le: up <= m): usable(up, n, m, 15 + i) {
-        Bool::or_true_iff.mpr(Inr(both_hold(_, _, Bool::or_true_iff.mpr(Inl(leb_true(Succ(15 + i), 15 + up, by omega))), leb_true(Succ(15 + i), 15 + m, by omega))))
+        Bool::or_true_iff.mpr(Inr(both_hold(_, _, Bool::or_true_iff.mpr(Inl(leb_true(by omega))), leb_true(by omega))))
     }
 
     theorem not_zero(i: ℕ): 0 = 15 + i → Empty { by omega }
@@ -223,7 +223,7 @@ namespace Native {
         have reg: ((p: ℕ) → (p = 0 → Empty) → p < 15 → all_untouched(p, places_from(k)(15))) :=
             λ p pos h => untouched_later(p, pos, k)(15, h);
         have at_: ((p: ℕ) → Nat::eq_bool(p, 0) = false → Nat::le_bool(Succ(p), 15) → all_untouched(p, places_from(k)(15))) :=
-            λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(_, _, h));
+            λ p pos h => reg(p, apart_from_zero(p, pos), le_of_leb(h));
         have last: places_apart(up, n, m, places_from(k)(15)) :=
             slots_apart_(up, n, m, k)(0, first_slots(up, n, m, k, le, few));
         both_hold(_, _, at_(4, Refl(), Refl()), both_hold(_, _, at_(3, Refl(), Refl()), both_hold(_, _, at_(2, Refl(), Refl()), both_hold(_, _, at_(1, Refl(), Refl()), both_hold(_, _, at_(5, Refl(), Refl()), both_hold(_, _, at_(6, Refl(), Refl()), last))))))
@@ -262,7 +262,7 @@ namespace Native {
         match bool_dec(rax_too(ways)) {
             Inl(yes) => {
                 have both: (many_ways(ways) = false) × Nat::le_bool(most_words(ways), 9) := not_and(_, _, yes);
-                eq_subst_l(all, yes, eq_subst_l(λ (k: ℕ) => P([0, 2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k), none_over(_, le_of_leb(_, _, both.snd)), few(both.fst)))
+                eq_subst_l(all, yes, eq_subst_l(λ (k: ℕ) => P([0, 2, 1, 3, 4, 5, 6, 7, 8].append(places_from(k)(15)))(k), none_over(_, le_of_leb(both.snd)), few(both.fst)))
             },
             Inr(no) => eq_subst_l(all, no, more(_)),
         }
@@ -314,7 +314,7 @@ namespace Native {
         let Fits := λ (f: Routine) (v: Convention) => fits(v, f) = true;
         usual_cases(
             Fits,
-            λ f => way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))).trans(leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))),
+            λ f => way_true(_, _, _, leb_true(enough_places(args_count(f), f.ways))).trans(leb_true(enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))),
             λ c => match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => Refl(),
@@ -326,8 +326,8 @@ namespace Native {
                 let g := e.inside();
                 let v := plain_convention(g);
                 have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= way(many_ways(ways_out(e.ways)), [0, ..v.results], v.results).len() :=
-                    enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
-                way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
+                    enough_with_way(_, _, _, le_trans(most_out(e.ways), enough_results(args_count(g), e.ways)));
+                way_true(_, _, _, leb_true(enough_places(args_count(g), e.ways))).trans(leb_true(results))
             },
             f,
         )
@@ -341,7 +341,7 @@ namespace Native {
     ): can_call(up, n, m, usual_convention(f), f) {
         let Apart :=
             λ (f: Routine) (v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), can_take(up, n, m, result_places(v, f.ways)));
-        both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f), usual_cases(
+        both_hold(_, _, leb_true(over), both_hold(_, _, fits_usual(f), usual_cases(
             Apart,
             λ f over => {
                 let o := larger_right(_, _, _, over);
@@ -395,11 +395,11 @@ namespace Native {
 
     // From the return address on, the slots aren't its own.
     theorem above_usable(up, n, m, j: ℕ, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) {
-        Bool::or_true_iff.mpr(Inr(both_hold(_, _, Bool::or_true_iff.mpr(Inr(leb_true(15 + (up + n), 15 + j, by omega))), leb_true(Succ(15 + j), 15 + m, by omega))))
+        Bool::or_true_iff.mpr(Inr(both_hold(_, _, Bool::or_true_iff.mpr(Inr(leb_true(by omega))), leb_true(by omega))))
     }
 
     theorem seen_later(own, i: ℕ): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) {
-        way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(seen_slot(own, i))
+        way_true(_, _, _, leb_true(slot_first(i))).trans(seen_slot(own, i))
     }
 
     theorem one_after(own, i: ℕ): Succ(own) + Succ(i) = Succ(Succ(own) + i) { by omega }
@@ -433,7 +433,7 @@ namespace Native {
             [] => Refl(),
             [q, .._] with (ih) => {
                 let b := both_true(_, _, h);
-                both_hold(_, _, untouched_by(15 + j, q, above_registers(j, q, le_of_leb(_, _, b.fst)), no_zero(j)), ih(b.snd))
+                both_hold(_, _, untouched_by(15 + j, q, above_registers(j, q, le_of_leb(b.fst)), no_zero(j)), ih(b.snd))
             },
         }
     }
@@ -465,7 +465,7 @@ namespace Native {
                 let a := both_true(_, _, ok);
                 let b := both_true(_, _, a.snd);
                 have pos: p = 0 → Empty := λ e => ne_of_same(0, p, was_false(_, c.fst))(e);
-                both_hold(_, _, a.fst, both_hold(_, _, untouched_after(p, ps, _, b.fst, untouched_later(p, pos, k)(15 + i, register_first(p, i, le_of_leb(_, _, r.fst)))), ih(r.snd, c.snd, b.snd)))
+                both_hold(_, _, a.fst, both_hold(_, _, untouched_after(p, ps, _, b.fst, untouched_later(p, pos, k)(15 + i, register_first(p, i, le_of_leb(r.fst)))), ih(r.snd, c.snd, b.snd)))
             },
         }
     }
@@ -534,7 +534,7 @@ namespace Native {
         have gives: places_apart(up, n, m, from_inside(own, v).kept ++ from_inside(own, v).results) :=
             gives_apart(up, n, own, words, ways, by omega);
         have places: has_places(v, params, ways) :=
-            both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, leb_true(_, _, enough_results(words, ways)), first_free(words, ways)));
+            both_hold(_, _, leb_true(enough_places(words, ways)), both_hold(_, _, leb_true(enough_results(words, ways)), first_free(words, ways)));
         both_hold(_, _, places, both_hold(_, _, chosen, Bool::or_true_iff.mpr(Inr(both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_))))))))
     }
 
@@ -544,7 +544,7 @@ namespace Native {
         match m {
             0 => λ _ _ => Refl(),
             m + 1 with (ih) =>
-                λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega)),
+                λ i h => both_hold(_, _, leb_true((by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega)),
         }
     }
 

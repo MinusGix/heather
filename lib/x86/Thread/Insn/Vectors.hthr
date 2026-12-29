@@ -111,7 +111,7 @@ theorem Span::halved(w: Span, h: w.loads()): Halved(w.bits()) {
         low(sz) => match sz {
             b8 => impossible_ft(h),
             _ =>
-                Halved(whole = Refl(), some = le_of_leb(1, _, Refl()), wide = le_of_leb(_, 4096, Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(1, _, Refl()), wideHalf = le_of_leb(_, 4096, Refl()), both = Refl(), sum = Refl()),
+                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
         },
     }
 }
@@ -366,7 +366,7 @@ namespace Follows {
                 v512 => impossible_ft(known),
             },
             low(sz) => match sz {
-                _ => Ymm::reads_part(_, le_of_leb(_, 128, Refl()), r, y, h),
+                _ => Ymm::reads_part(_, le_of_leb(Refl()), r, y, h),
             },
         }
     }

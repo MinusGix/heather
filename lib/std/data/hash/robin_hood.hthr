@@ -299,7 +299,7 @@ theorem RobinHoodMap::probe_some<V>(
         None => Triv,
         Some(e) => {
             let b := Nat::le_bool(RobinHoodMap::distance(m.cap(), k, i), RobinHoodMap::distance(m.cap(), e.fst, i));
-            m.hit_choose(k, i, Nat::eq_bool(k, e.fst), Bool::select(b, rest, None), λ (p: Nat::eq_bool(k, e.fst)) => (bound, Eq::trans(cong_fn(λ (s: Option<ℕ × V>) => s.map(λ (a: ℕ × V) => a.fst), eq), cong_fn(λ (x: ℕ) => Some(x), same_sound(k, e.fst, p)))), m.hit_guard(k, b, rest, later))
+            m.hit_choose(k, i, Nat::eq_bool(k, e.fst), Bool::select(b, rest, None), λ (p: Nat::eq_bool(k, e.fst)) => (bound, Eq::trans(cong_fn(λ (s: Option<ℕ × V>) => s.map(λ (a: ℕ × V) => a.fst), eq), cong_fn(λ (x: ℕ) => Some(x), same_sound(p)))), m.hit_guard(k, b, rest, later))
         },
     }
 }
@@ -355,7 +355,7 @@ theorem RobinHoodMap::probe_complete<V>(
                 Inl(h) =>
                     cong_fn(f, cong_fn(Nat::eq_bool(k), h.fst.symm).trans(same_self(k))).trans(cong_fn(λ (x: ℕ) => Some(x), h.snd)),
                 Inr(h) =>
-                    cong_fn(f, Bool::eq_false_of_not_true(Nat::eq_bool(k, e.fst), λ (p: Nat::eq_bool(k, e.fst)) => h.fst(same_sound(k, e.fst, p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(d, u, h.snd.fst)).trans(later(h.snd.snd))),
+                    cong_fn(f, Bool::eq_false_of_not_true(Nat::eq_bool(k, e.fst), λ (p: Nat::eq_bool(k, e.fst)) => h.fst(same_sound(p)))).trans(cong_fn(λ (b: Bool) => Bool::select(b, rest, None), leb_true(h.snd.fst)).trans(later(h.snd.snd))),
             }
         },
     }

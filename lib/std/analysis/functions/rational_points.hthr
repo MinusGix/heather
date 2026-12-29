@@ -156,7 +156,7 @@ theorem exp_sum::eq_real(
 ): exp_sum(c, hc, y) ≈ x {
     have sums: SeqConverges(λ n => partial_sum(c, count(n), y), exp_sum(c, hc, y)) := λ e he => {
         have ⟨j, near⟩ := exp_sum::limit(hc, y)(e, he);
-        ⟨j, λ n hn => near(count(n), le_trans(_, _, _, hn, more(n)))⟩
+        ⟨j, λ n hn => near(count(n), le_trans(hn, more(n)))⟩
     };
     SeqConverges::unique(sums.congr(same, CReal::field.refl(_)), CReal::limit_at(x))
 }

@@ -311,7 +311,7 @@ namespace Elf {
     theorem enough_room(n, m: ℕ): n <= n + m { by omega }
 
     theorem nothing_there(file: List<u8>): List::slice(file, 0, 0) = Some([]) {
-        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(_, _, enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
+        passed(Nat::le_bool(0 + 0, file.len()), _, leb_true(enough_room(0, file.len()))).trans(map_eq(λ (xs: List<u8>) => Some(xs), _, _, take_zero(file.drop(0))))
     }
 
     // Its bytes are in the file where its row says.
@@ -331,7 +331,7 @@ namespace Elf {
     ):
         read_segment(front ++ s.bytes ++ rest, end, (PT_LOAD, (may_number(s.may), (s.place_of(front.len()), (s.address, (s.address, (s.bytes.len(), (s.size(), (align, ()))))))))) = Some(s.segment())
     {
-        have fits := leb_true(_, _, enough_room(s.bytes.len(), s.zeros));
+        have fits := leb_true(enough_room(s.bytes.len(), s.zeros));
         have sizes: (Nat::eq_bool(PT_LOAD, PT_LOAD) && Nat::le_bool(s.bytes.len(), s.size()) && Nat::eq_bool(align, page)) = true :=
             by rw(fits, align_ok);
         passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ (z: ℕ) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(s.bytes.len(), s.zeros))))))

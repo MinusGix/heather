@@ -48,11 +48,11 @@ namespace Native::Optimize {
         }
 
         theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_false(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_false(h))
         }
 
         theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, n - to.same) {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_true(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_true(h))
         }
 
         theorem one_more(to: Moved, m: ℕ): to.push(m).size() = to.size() + 1 { by omega }
@@ -591,7 +591,7 @@ namespace Native::Optimize {
         let go: (s: Bool) → Nat::eq_bool(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
             true => λ q => next(ts, e, a, grows_self(e.vals), match t {
                 true => ha,
-                false => cong_fn(e.vals.get(), same_sound(a, b, q)).trans(hb),
+                false => cong_fn(e.vals.get(), same_sound(q)).trans(hb),
             }),
             false => λ _ => select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next),
         };

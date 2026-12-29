@@ -299,7 +299,7 @@ namespace Follows {
     theorem moved_sum(x, disp: Bits(64)): x + disp = Act::moved(x, disp) {
         have either: (c: Bool) → beq(disp, bv(0, 64)) = c → x + disp = (if c { x } else { x + disp }) := λ c => match c {
             true =>
-                λ e => map_eq(λ (d: Bits(64)) => x + d, _, _, BitVec::to_nat_inj(same_sound(_, _, e))).trans(BitVec::add_zero(x)),
+                λ e => map_eq(λ (d: Bits(64)) => x + d, _, _, BitVec::to_nat_inj(same_sound(e))).trans(BitVec::add_zero(x)),
             false => λ _ => Refl(),
         };
         either(beq(disp, bv(0, 64)), Refl())

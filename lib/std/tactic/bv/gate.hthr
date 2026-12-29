@@ -466,7 +466,7 @@ namespace BvDecide {
         a, b, c, d: Variable(P),
         other: Clause(P),
     ) → Clause(P) {
-        clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other)
+        clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(h)), other)
     }
 
     // A variable is true or false. This is the clause to fall back on.

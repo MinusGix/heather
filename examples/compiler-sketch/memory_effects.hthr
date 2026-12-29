@@ -131,7 +131,7 @@ theorem enough_step<A>(
     room: ℕ,
     fits: n + need(then(true)) <= room,
 ): run(Takes::take(n, then), room, heap := counting).fst = value(then(true)) {
-    chain(map_eq(λ (b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting).fst, Nat::le_bool(n, room), true, leb_true(n, room, by omega)), ih(room - n, by omega))
+    chain(map_eq(λ (b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting).fst, Nat::le_bool(n, room), true, leb_true(by omega)), ih(room - n, by omega))
 }
 
 theorem more_after(n, m, room: ℕ, fits: m - n <= room): m <= room + n { by omega }

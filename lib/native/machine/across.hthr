@@ -105,7 +105,7 @@ namespace Native {
         match us {
             [] => λ _ _ _ _ _ => (),
             [u, ..rest] with (ih) =>
-                λ vs base areas le h => (param_stays(area, u, vs.fst, base, areas, [], n, s, le_trans(_, _, _, after_least(rest)(base + words_in(u)), le), h.fst), ih(vs.snd, base + words_in(u), later_areas(u, areas), le, h.snd)),
+                λ vs base areas le h => (param_stays(area, u, vs.fst, base, areas, [], n, s, le_trans(after_least(rest)(base + words_in(u)), le), h.fst), ih(vs.snd, base + words_in(u), later_areas(u, areas), le, h.snd)),
         }
     }
 
@@ -191,7 +191,7 @@ namespace Native {
                     λ l => reaches_in(few, names, next, n, ways(l), reach(l), called_homes(names, areas, homes), _, n, more, le_refl(n));
                 let go :=
                     go_right(A, K, few, b.who_, next + buffers_in(us), to, means, [], us, l, vs, descs_from(us)(base, own_areas(us)(next)), descs_known(_, us)(base, next, le_refl(_)), ways, n, reach', s, descs_shown(under(A, b.who_), n, s, us)(vs, base, own_areas(us)(next), fit, there), ok);
-                ends_weaken(word_machine(f, K), _, _, _, λ j t h => GotTo::mk(h.who_, λ i low_ => h.same_(i, low_).trans(b.same_(i, lt_of_lt_of_le(_, _, _, low_, reach(j).next))), h.means, h.there, h.at_, eq_subst_r(λ (ms: Marks) => WroteTo(A, who, next, mark_at(ms)(j), s.mem, t.mem), only_nothing(next, label_number(l)), wrote_inner(A, who, next, b.who_, next + buffers_in(us), more, le_trans(_, _, _, b.means.all, first), b.same_, _, _, mark_only(label_number(l)))(j, h.mem))), s, go)
+                ends_weaken(word_machine(f, K), _, _, _, λ j t h => GotTo::mk(h.who_, λ i low_ => h.same_(i, low_).trans(b.same_(i, lt_of_lt_of_le(low_, reach(j).next))), h.means, h.there, h.at_, eq_subst_r(λ (ms: Marks) => WroteTo(A, who, next, mark_at(ms)(j), s.mem, t.mem), only_nothing(next, label_number(l)), wrote_inner(A, who, next, b.who_, next + buffers_in(us), more, le_trans(b.means.all, first), b.same_, _, _, mark_only(label_number(l)))(j, h.mem))), s, go)
             },
         }
     }
@@ -316,7 +316,7 @@ namespace Native {
             ways,
             λ l => {
                 let q := reach(l);
-                Reaches::mk(le_trans(_, _, _, q.base, at_most_sum(c.d, _)), q.first, q.next, q.agree)
+                Reaches::mk(le_trans(q.base, at_most_sum(c.d, _)), q.first, q.next, q.agree)
             },
             u,
             os,
@@ -333,7 +333,7 @@ namespace Native {
                     eq_subst_l(λ (b: Bool) => 0 < way(b, 1, 0) + most_words(os), many, one_there_(most_words(os)));
                 map_eq(u.at, _, _, no_first(c.d)).trans(back.results(0, some).trans(came.way_(many).trans(map_eq(way_number, _, _, from_zero(l)))))
             },
-            eq_subst_l(λ (n: ℕ) => n <= 2 ^ 32, zero_first(os.len()), le_of_leb(_, _, small_)),
+            eq_subst_l(λ (n: ℕ) => n <= 2 ^ 32, zero_first(os.len()), le_of_leb(small_)),
             Back::mk(came.who_, came.same_, came.homes, came.known, came.means),
             there,
         )

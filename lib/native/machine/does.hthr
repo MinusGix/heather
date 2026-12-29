@@ -240,9 +240,9 @@ namespace Native {
         m.word(sz.bits(), sz.bytes(), la) = Act::low(sz, m.word(64, 8, la))
     {
         match sz {
-            b8 => word_part(m, la, 8, 1, Refl(), le_of_leb(1, 8, Refl())),
-            b16 => word_part(m, la, 16, 2, Refl(), le_of_leb(2, 8, Refl())),
-            b32 => word_part(m, la, 32, 4, Refl(), le_of_leb(4, 8, Refl())),
+            b8 => word_part(m, la, 8, 1, Refl(), le_of_leb(Refl())),
+            b16 => word_part(m, la, 16, 2, Refl(), le_of_leb(Refl())),
+            b32 => word_part(m, la, 32, 4, Refl(), le_of_leb(Refl())),
             b64 => Refl(),
         }
     }
@@ -267,25 +267,25 @@ namespace Native {
 
     theorem spot({ own: Rights }, f: Frame(own), l: ℕ, h: Within(f, l)): Spot(own, f, l) {
         match below_or_ge(l, 15) {
-            Inl(g) => Spot::in_reg(leb_true(Succ(l), 15, g), g),
+            Inl(g) => Spot::in_reg(leb_true(g), g),
             Inr(g) => {
                 let n := slot_number(l, f.slots, l - 15, sub_add_cancel(15, l, g), h);
-                Spot::on_stack(leb_false(Succ(l), 15, below_next_le(15, l, g)), n.fst, n.snd)
+                Spot::on_stack(leb_false(below_next_le(15, l, g)), n.fst, n.snd)
             },
         }
     }
 
     theorem few_bytes_8(sz: Size): sz.bytes() <= 8 {
         match sz {
-            b8 => le_of_leb(1, 8, Refl()),
-            b16 => le_of_leb(2, 8, Refl()),
-            b32 => le_of_leb(4, 8, Refl()),
-            b64 => le_of_leb(8, 8, Refl()),
+            b8 => le_of_leb(Refl()),
+            b16 => le_of_leb(Refl()),
+            b32 => le_of_leb(Refl()),
+            b64 => le_of_leb(Refl()),
         }
     }
 
     theorem inside_first(la: Linear, n, m: ℕ, h: n <= m): Range::mk(la, n).Inside(Range::mk(la, m)) {
-        λ a in_ => lt_of_lt_of_le(_, n, m, in_, h)
+        λ a in_ => lt_of_lt_of_le(in_, h)
     }
 
     theorem slot_reads(

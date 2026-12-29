@@ -460,7 +460,7 @@ namespace Native::Optimize {
                 }) := λ b => match b {
                     false => λ _ => (),
                     true =>
-                        λ q => along(λ (v: BitVec(bits(w))) => leave(os, [Ty::word(w)], g.to)((v, ())) = r, newest_is(e, _, g.what, same_sound(_, _, q)), h),
+                        λ q => along(λ (v: BitVec(bits(w))) => leave(os, [Ty::word(w)], g.to)((v, ())) = r, newest_is(e, _, g.what, same_sound(q)), h),
                 };
                 go(_, Refl())
             },
@@ -600,7 +600,7 @@ namespace Native::Optimize {
             },
         }) := λ t => match t {
             false => λ _ => (),
-            true => λ q => left(_, newest_is(d, b, x, same_sound(_, _, q))),
+            true => λ q => left(_, newest_is(d, b, x, same_sound(q))),
         };
         let first: (t: Bool) → Nat::eq_bool(y.n, us.size) = t → SumOf(k, w, us, d, b, s, match t {
             true => match from_outside(us, Ty::word(w), x.n) {
@@ -615,7 +615,7 @@ namespace Native::Optimize {
                 },
             },
         }) := λ t => match t {
-            true => λ q => right(_, newest_is(d, b, y, same_sound(_, _, q))),
+            true => λ q => right(_, newest_is(d, b, y, same_sound(q))),
             false => λ _ => second(_, Refl()),
         };
         first(_, Refl())
@@ -898,7 +898,7 @@ namespace Native::Optimize {
         }) := λ t => match t {
             false => λ _ => (),
             true =>
-                λ h => summed_typed_is(D, k, name, w, us, os, gs, f.params, ps, f.ways, _, _, xs, ks, d, r, x, carry(λ (n: ℕ) => D(Routine::mk(n, f.params, f.ways), read(f.params, d)(xs), x), f.name, name, same_sound(_, _, h), did), leads),
+                λ h => summed_typed_is(D, k, name, w, us, os, gs, f.params, ps, f.ways, _, _, xs, ks, d, r, x, carry(λ (n: ℕ) => D(Routine::mk(n, f.params, f.ways), read(f.params, d)(xs), x), f.name, name, same_sound(h), did), leads),
         };
         go(_, Refl())
     }

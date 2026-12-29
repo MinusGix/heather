@@ -837,11 +837,11 @@ namespace Native {
     }
 
     theorem from_below<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: k < n): from(n, f, new)(k) = f(k) {
-        side_false(Nat::le_bool(n, k), _, _, leb_false(n, k, h))
+        side_false(Nat::le_bool(n, k), _, _, leb_false(h))
     }
 
     theorem from_start<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: n <= k): from(n, f, new)(k) = new(k - n) {
-        side_true(Nat::le_bool(n, k), _, _, leb_true(n, k, h))
+        side_true(Nat::le_bool(n, k), _, _, leb_true(h))
     }
 
     theorem take_back(n, i, x: ℕ, p: x + n = n + i): x = i { by omega }
@@ -1127,15 +1127,15 @@ namespace Native {
             more.there,
             λ i a name => match more.origin(i, a, name) {
                 own(place, free) =>
-                    Origin::own(λ low => chain(place(low), from_below(m, at_, vals, a, lt_of_lt_of_le(a, base, m, low, outer))), λ h => free(inside(vals2(i), h).snd)),
+                    Origin::own(λ low => chain(place(low), from_below(m, at_, vals, a, lt_of_lt_of_le(low, outer))), λ h => free(inside(vals2(i), h).snd)),
                 kept(low, place, k, known) => {
-                    let here := chain(place, from_below(m, at_, vals, a, lt_of_lt_of_le(a, base, m, low, outer)));
+                    let here := chain(place, from_below(m, at_, vals, a, lt_of_lt_of_le(low, outer)));
                     match known_is_(n, holds, one, names, k, a, known) {
                         old(_, known, _) => Origin::kept(low, here, k, known),
                         new(j, _, name) => match came.origin(j, a, name) {
                             kept(_, _, l, known) => Origin::kept(low, here, l, known),
                             own(q, free) =>
-                                Origin::own(λ _ => here, λ h => free(carry(Theirs(holds, at_, one, mem), vals2(i), vals(j), chain(here, flip(q(lt_of_lt_of_le(a, base, m, low, outer)))), Theirs::mk(h.filled, λ k a known in_ => h.other_(k, a, known, in_one(a, in_)))))),
+                                Origin::own(λ _ => here, λ h => free(carry(Theirs(holds, at_, one, mem), vals2(i), vals(j), chain(here, flip(q(lt_of_lt_of_le(low, outer)))), Theirs::mk(h.filled, λ k a known in_ => h.other_(k, a, known, in_one(a, in_)))))),
                         },
                     }
                 },
@@ -1475,7 +1475,7 @@ namespace Native {
     // ## Handing over
 
     theorem below_no(base, a: ℕ, h: a < base, g: Nat::le_bool(base, a)): False {
-        impossible_tf(chain(flip(g), leb_false(base, a, h)))
+        impossible_tf(chain(flip(g), leb_false(h)))
     }
 
     // `x` is the area of the value that goes to a parameter named `a`.
@@ -1493,9 +1493,9 @@ namespace Native {
             area_there(h, v, λ x => Bool::select(Nat::le_bool(base, a), refuse_if(! may(x), Refused::only_read(v)), refuse_if(! Nat::eq_bool(x, a), Refused::elsewhere(v))))(carry(λ (name: Held) => hand_one(may, base, name, h, v) = None, name, Held::is_(a), p, ok));
         ⟨x.witness, (x.proof.fst, match below_or_ge(a, base) {
             Inl(low) =>
-                Goes_to::stays(low, same_sound(_, _, not_false(_, refused_not(_, Refused::elsewhere(v), chain(flip(side_false(Nat::le_bool(base, a), _, _, leb_false(base, a, low))), x.proof.snd))))),
+                Goes_to::stays(low, same_sound(not_false(_, refused_not(_, Refused::elsewhere(v), chain(flip(side_false(Nat::le_bool(base, a), _, _, leb_false(low))), x.proof.snd))))),
             Inr(g) =>
-                Goes_to::given(leb_true(base, a, g), not_false(_, refused_not(_, Refused::only_read(v), chain(flip(side_true(Nat::le_bool(base, a), _, _, leb_true(base, a, g))), x.proof.snd)))),
+                Goes_to::given(leb_true(g), not_false(_, refused_not(_, Refused::only_read(v), chain(flip(side_true(Nat::le_bool(base, a), _, _, leb_true(g))), x.proof.snd)))),
         })⟩
     }
 
@@ -1570,7 +1570,7 @@ namespace Native {
     }
 
     theorem not_same_(i, j: ℕ, no: i = j → False): ! Nat::eq_bool(i, j) = true {
-        not_so(Nat::eq_bool(i, j), λ p => no(same_sound(i, j, p)))
+        not_so(Nat::eq_bool(i, j), λ p => no(same_sound(p)))
     }
 
     theorem all_three(a, b, c: Bool, p: a = true, q: b = true, r: c = true): (a && (b && c)) = true { by rw(p, q, r) }
@@ -1730,7 +1730,7 @@ namespace Native {
             [x, ..xs] with (ih) => λ h a in_ => {
                 let two := both_are(may(x), all_may(may, xs), h);
                 match side_out(Nat::eq_bool(a, x), within(a, xs), in_) {
-                    Inl(p) => chain(cong_fn(may, same_sound(a, x, p)), two.fst),
+                    Inl(p) => chain(cong_fn(may, same_sound(p)), two.fst),
                     Inr(p) => ih(two.snd, a, p),
                 }
             },
@@ -1761,7 +1761,7 @@ namespace Native {
                 not_false(_, refused_not(_, Refused::no_plan, each_right(names.len(), λ i => refuse_if(! name_fits(m, i, held_at(names)(i)), Refused::no_plan), h, i, held_below(names, a)(i, p))));
             match either_is(Nat::le_bool(1 + a, m), Nat::eq_bool(a, m + i), carry(λ (h: Held) => name_fits(m, i, h), held_at(names)(i), Held::is_(a), p, one)) {
                 Inl(q) => Inl(leb_is(1 + a, m, q)),
-                Inr(q) => Inr(same_sound(a, m + i, q)),
+                Inr(q) => Inr(same_sound(q)),
             }
         }
     }
@@ -1881,7 +1881,7 @@ namespace Native {
         no: b = c → False,
     ): change(mem, b, xs)(c) = mem(c) {
         side_false(Nat::eq_bool(c, b), _, _, match same_or(Nat::eq_bool(c, b)) {
-            Inl(p) => false_elim(no(flip(same_sound(c, b, p)))),
+            Inl(p) => false_elim(no(flip(same_sound(p)))),
             Inr(p) => p,
         })
     }
@@ -1994,7 +1994,7 @@ namespace Native {
                     λ i c p => Inl(carry(λ (a: ℕ) => a < m, a, c, one_name(a)(i, c, p), low)),
                     λ c in_ => match side_out(Nat::eq_bool(c, a), false, in_) {
                         Inl(p) =>
-                            chain(cong_fn(may, same_sound(c, a, p)), not_false(_, refused_not(_, Refused::only_read(n), ok))),
+                            chain(cong_fn(may, same_sound(p)), not_false(_, refused_not(_, Refused::only_read(n), ok))),
                         Inr(p) => impossible_ft(p),
                     },
                     carry(λ (b: ℕ) => Came(may, holds, at_, m, [a], mem, held_at([Held::is_(a)]), λ _ => b, change(mem, b, Some(contents(v)))), regs(k.witness), b, flip(k.proof.snd), store_came(w, k.witness, a, k.proof.fst, contents(v))),
@@ -2571,9 +2571,9 @@ namespace Native {
         match h {
             is_(c) => λ p => match below_or_ge(c, k) {
                 Inl(low) =>
-                    Placed::lent(c, low, Refl(), chain(flip(side_false(Nat::le_bool(k, c), _, _, leb_false(k, c, low))), p)),
+                    Placed::lent(c, low, Refl(), chain(flip(side_false(Nat::le_bool(k, c), _, _, leb_false(low))), p)),
                 Inr(g) =>
-                    Placed::fresh(c, leb_true(k, c, g), Refl(), flip(same_name(chain(flip(side_true(Nat::le_bool(k, c), _, _, leb_true(k, c, g))), p)))),
+                    Placed::fresh(c, leb_true(g), Refl(), flip(same_name(chain(flip(side_true(Nat::le_bool(k, c), _, _, leb_true(g))), p)))),
             },
             gone(_) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
             other => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
@@ -2708,7 +2708,7 @@ namespace Native {
         match h {
             is_(x) => match same_or(taken(n)) {
                 Inl(t) => match side_out(Nat::eq_bool(a, x), within(a, rest), chain(flip(cong_fn(within(a), side_true(taken(n), [x, ..rest], rest, t))), in_)) {
-                    Inl(p) => Inr((t, cong_fn(λ (a: ℕ) => Held::is_(a), flip(same_sound(a, x, p))))),
+                    Inl(p) => Inr((t, cong_fn(λ (a: ℕ) => Held::is_(a), flip(same_sound(p))))),
                     Inr(p) => Inl(p),
                 },
                 Inr(t) => Inl(chain(flip(cong_fn(within(a), side_false(taken(n), [x, ..rest], rest, t))), in_)),
@@ -3286,7 +3286,7 @@ namespace Native {
             Inl(t) => {
                 let o :=
                     moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c);
-                one_checked(deal, p, rest, r, c, ok, f, d, o, λ d h => moved_checked(deal, f.name, r.params, f.params, r.ways, f.ways, _, _, c, d, carry(λ (n: ℕ) => check_routine(deal, Routine::mk(n, r.params, r.ways), c) = None, r.name, f.name, same_sound(_, _, t), ok), h))(carry(
+                one_checked(deal, p, rest, r, c, ok, f, d, o, λ d h => moved_checked(deal, f.name, r.params, f.params, r.ways, f.ways, _, _, c, d, carry(λ (n: ℕ) => check_routine(deal, Routine::mk(n, r.params, r.ways), c) = None, r.name, f.name, same_sound(t), ok), h))(carry(
                     λ (b: Bool) => (match b {
                         false => p(f),
                         true => match o {

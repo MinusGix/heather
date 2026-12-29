@@ -270,7 +270,7 @@ theorem Lag::iter_within<A, B>(
             let inside :=
                 IsTrace::of_same(E, CoTree::approx(E, m, u), CoTree::approx(E, m, v), tr, CoTree::iter_unfold(E, g, a, m), it);
             let step :=
-                Lag::bind_within(E, f(a), g(a), h, k, m, λ d _ => hb(a).within(d), λ x d p => Lag::next_within(E, f, g, j, ih, x, d, le_trans(d, m, Succ(j), p, le)), tr, inside);
+                Lag::bind_within(E, f(a), g(a), h, k, m, λ d _ => hb(a).within(d), λ x d p => Lag::next_within(E, f, g, j, ih, x, d, le_trans(p, le)), tr, inside);
             IsTrace::of_same(E, CoTree::approx(E, m, s), CoTree::approx(E, m, t), tr, Bisim::sym(E, t, s, CoTree::iter_unfold(E, f, a), m), step)
         },
     }

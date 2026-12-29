@@ -138,7 +138,7 @@ namespace Native::Wide {
             have now: v.vec.set(r, y).get(k) = found(beq(k.number(), r.number())) := Vecs::get_set(v.vec, r, y, k);
             match bool_dec(beq(k.number(), r.number())) {
                 Inl(yes) =>
-                    wide_there(s, r, k, x, same_sound(_, _, yes)).trans(Eq::trans(low, cong_fn(Ymm::low, now.trans(cong_fn(found, yes)).symm))),
+                    wide_there(s, r, k, x, same_sound(yes)).trans(Eq::trans(low, cong_fn(Ymm::low, now.trans(cong_fn(found, yes)).symm))),
                 Inr(no) =>
                     Eq::trans(wide_other(s, r, k, x, ne_of_same(_, _, no)), Eq::trans(h.row(k), cong_fn(Ymm::low, now.trans(cong_fn(found, no))))),
             }
@@ -420,7 +420,7 @@ namespace Native::Wide {
 
     // ## All of them
 
-    theorem slot_pair(j, n: ℕ, h: Nat::le_bool(2 + j, n)): Succ(j) < n { le_of_leb(2 + j, n, h) }
+    theorem slot_pair(j, n: ℕ, h: Nat::le_bool(2 + j, n)): Succ(j) < n { le_of_leb(h) }
 
     theorem wide_does(
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },

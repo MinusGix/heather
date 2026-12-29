@@ -251,7 +251,7 @@ namespace Pass {
     }
 
     theorem some_is(x: Bits(64), h: some(x)): (0 < x.to_nat()) ∧ (x.to_nat() <= 4096) {
-        have below: Bits::toNat(x - bv(1, 64)) < 4096 := le_of_leb(_, _, h);
+        have below: Bits::toNat(x - bv(1, 64)) < 4096 := le_of_leb(h);
         match BitVec::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
                 have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
@@ -265,7 +265,7 @@ namespace Pass {
     }
 
     theorem none_is(x: Bits(64), h: some(x) = false): (x.to_nat() = 0) ∨ (4096 < x.to_nat()) {
-        have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(Eq::trans(h, leb_true(_, _, below)));
+        have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(Eq::trans(h, leb_true(below)));
         match BitVec::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
                 have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
@@ -495,7 +495,7 @@ namespace Pass {
     {
         have full: w.gpr.rdx.to_nat() = 4096 := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, a.rdx);
         have lies: Linux::Text(own.using(features), Linux::overlay(w.mem, buffer, 4096, x.bytes), buffer, x.text(Bits::toNat(x.word))) :=
-            Linux::has_read(w.mem, buffer, 4096, Bits::toNat(x.word), x, few, le_of_leb(_, _, Refl()), mine);
+            Linux::has_read(w.mem, buffer, 4096, Bits::toNat(x.word), x, few, le_of_leb(Refl()), mine);
         eq_subst_l(λ (start: Linear) => Linux::Text(own.using(features), Linux::overlay(w.mem, start, w.gpr.rdx.to_nat(), x.bytes), buffer, x.text(Bits::toNat(x.word))), a.rsi, eq_subst_l(λ (size: ℕ) => Linux::Text(own.using(features), Linux::overlay(w.mem, buffer, size, x.bytes), buffer, x.text(Bits::toNat(x.word))), full, lies))
     }
 

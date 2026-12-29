@@ -90,9 +90,9 @@ namespace Native {
         let ⟨low, high⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Apart::mk(a, b, c), Apart::mk(d, e, f)) => {
-                have low: a = d := same_sound(_, _, low);
-                have high: b = e := same_sound(_, _, high);
-                have gap: c = f := same_sound(_, _, gap);
+                have low: a = d := same_sound(low);
+                have high: b = e := same_sound(high);
+                have gap: c = f := same_sound(gap);
                 rw(low, high, gap);
                 Refl()
             },

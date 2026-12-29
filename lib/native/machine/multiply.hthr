@@ -93,9 +93,9 @@ namespace Native {
 
     theorem product_part(w: Width, a, b: Bits(64)): low_part(w, a.mul(b)) = low_part(w, a).mul(low_part(w, b)) {
         match w {
-            w8 => mul_low(8, 64, le_of_leb(8, 64, Refl()), a, b),
-            w16 => mul_low(16, 64, le_of_leb(16, 64, Refl()), a, b),
-            w32 => mul_low(32, 64, le_of_leb(32, 64, Refl()), a, b),
+            w8 => mul_low(8, 64, le_of_leb(Refl()), a, b),
+            w16 => mul_low(16, 64, le_of_leb(Refl()), a, b),
+            w32 => mul_low(32, 64, le_of_leb(Refl()), a, b),
             w64 => Refl(),
         }
     }

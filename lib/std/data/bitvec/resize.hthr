@@ -26,7 +26,7 @@ namespace BitVec {
     theorem resize_self(n: ℕ, x: BitVec(n)): x.resize(n) = x { of_nat_to_nat(x) }
 
     theorem resize_to_nat(n, m: ℕ, fits: n <= m, x: BitVec(n)): x.resize(m).to_nat() = x.to_nat() {
-        to_nat_of_nat(m, x.to_nat(), lt_of_lt_of_le(x.to_nat(), 2 ^ n, 2 ^ m, to_nat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits)))
+        to_nat_of_nat(m, x.to_nat(), lt_of_lt_of_le(to_nat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits)))
     }
 
     theorem resize_widened(n, m: ℕ, fits: n <= m, x: BitVec(n), w: ℕ): x.resize(m).resize(w) = x.resize(w) {

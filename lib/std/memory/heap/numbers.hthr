@@ -6,10 +6,10 @@ import std::data::bitvec::facts;
 fn as_word(n: ℕ) → u64 { BitVec::of_nat(n) }
 
 theorem as_word_small(n: ℕ, small: n <= 512): as_word(n).to_nat() = n {
-    have low: Nat::le_bool(Succ(n), 1024) := leb_true(_, _, by omega);
+    have low: Nat::le_bool(Succ(n), 1024) := leb_true(by omega);
     BitVec::literal_value(10, 64, n, low, Refl())
 }
 
 theorem as_word_below(n: ℕ, w: u64, low: n < w.to_nat()): as_word(n).to_nat() = n {
-    BitVec::to_nat_of_nat(64, n, lt_trans(_, _, _, low, BitVec::to_nat_lt_pow(w)))
+    BitVec::to_nat_of_nat(64, n, lt_trans(low, BitVec::to_nat_lt_pow(w)))
 }

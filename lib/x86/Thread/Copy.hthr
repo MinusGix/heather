@@ -19,7 +19,7 @@ import x86::Thread::Words;
 
 theorem below_one(a: ℕ, h: a < 1): a = 0 { by omega }
 
-theorem one_fits: 1 <= 2 ^ 64 { le_of_leb(1, 2 ^ 64, Refl()) }
+theorem one_fits: 1 <= 2 ^ 64 { le_of_leb(Refl()) }
 
 theorem one_later(d, i: ℕ, h: d < i): d < Succ(i) { by omega }
 
@@ -34,7 +34,7 @@ namespace Bytewise {
         h: Range::mk(to, n).Has(a) → Empty,
     ): m.copy(to, from, n)(a) = m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - to), n) = c → (if c { m(from + (a - to)) } else { m(a) }) = m(a) := λ c => match c {
-            true => λ e => false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
+            true => λ e => false_elim(h(le_of_leb(e))),
             false => λ _ => Refl(),
         };
         either(blt(Bits::toNat(a - to), n), Refl())
@@ -44,7 +44,7 @@ namespace Bytewise {
         m: Bytewise, to, from: Linear, n: ℕ, a: Linear,
         h: Range::mk(to, n).Has(a),
     ): m.copy(to, from, n)(a) = m(from + (a - to)) {
-        eq_subst_r(λ (c: Bool) => (if c { m(from + (a - to)) } else { m(a) }) = m(from + (a - to)), leb_true(Succ(Bits::toNat(a - to)), n, h).symm, Refl())
+        eq_subst_r(λ (c: Bool) => (if c { m(from + (a - to)) } else { m(a) }) = m(from + (a - to)), leb_true(h).symm, Refl())
     }
 
     // Writing one byte is a matter of one address.
@@ -55,7 +55,7 @@ namespace Bytewise {
     theorem write_there(m: Bytewise, la: Linear, x: Byte, a: Linear, h: a = la → Empty): m.write(1, la, x)(a) = m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - la), 1) = c → (if c { x.lane(8, Bits::toNat(a - la)) } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => {
-                have none: Bits::toNat(a - la) = 0 := below_one(_, le_of_leb(Succ(Bits::toNat(a - la)), 1, e));
+                have none: Bits::toNat(a - la) = 0 := below_one(_, le_of_leb(e));
                 false_elim(h(Eq::trans(Linear::reach(la, a), map_eq(λ (k: ℕ) => la + bv(k, 64), _, _, none).trans(Linear::plus_zero(la)))))
             },
             false => λ _ => Refl(),
@@ -88,7 +88,7 @@ namespace Bytewise {
         have either: (c: Bool) → Nat::eq_bool(Bits::toNat(a - to), i) = c → m.copy(to, from, i).write(1, here, x)(a) = m.copy(to, from, Succ(i))(a) := λ c => match c {
             true => λ e => {
                 have is: a = here :=
-                    Eq::trans(Linear::reach(to, a), map_eq(λ (k: ℕ) => to + bv(k, 64), _, _, same_sound(_, _, e)));
+                    Eq::trans(Linear::reach(to, a), map_eq(λ (k: ℕ) => to + bv(k, 64), _, _, same_sound(e)));
                 have there: m.copy(to, from, Succ(i))(here) = x :=
                     copy_inside(m, to, from, Succ(i), here, Range::at(to, Succ(i), i, below_next(i))).trans(map_eq(λ (d: Linear) => m(from + d), _, _, at));
                 eq_subst_r(λ (a: Linear) => m.copy(to, from, i).write(1, here, x)(a) = m.copy(to, from, Succ(i))(a), is, Eq::trans(write_here(m.copy(to, from, i), here, x), there))
@@ -98,12 +98,12 @@ namespace Bytewise {
                     λ q => impossible_ft(Eq::trans(e, eq_subst_r(λ (k: ℕ) => Nat::eq_bool(k, i), q.symm, self_nat(i))));
                 have near: (c: Bool) → blt(Bits::toNat(a - to), i) = c → m.copy(to, from, i)(a) = m.copy(to, from, Succ(i))(a) := λ c => match c {
                     true => λ b => {
-                        have in_: Range::mk(to, i).Has(a) := le_of_leb(_, _, b);
+                        have in_: Range::mk(to, i).Has(a) := le_of_leb(b);
                         Eq::trans(copy_inside(m, to, from, i, a, in_), copy_inside(m, to, from, Succ(i), a, one_later(_, i, in_)))
                     },
                     false => λ b => {
                         have out: Range::mk(to, i).Has(a) → Empty :=
-                            λ in_ => impossible_ft(Eq::trans(b, leb_true(_, _, in_)));
+                            λ in_ => impossible_ft(Eq::trans(b, leb_true(in_)));
                         Eq::trans(copy_outside(m, to, from, i, a, out), copy_outside(m, to, from, Succ(i), a, λ in_ => out(last_or_before(_, i, in_, other))))
                     },
                 };

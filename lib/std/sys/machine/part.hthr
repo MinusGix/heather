@@ -20,7 +20,7 @@ theorem part_cut<A>(
     let m := d - c;
     let x := part_width(a, c, lo);
     let y := part_width(c, d, mid);
-    let z := part_width(a, b, le_trans(a, c, b, lo, le_trans(c, d, b, mid, hi)));
+    let z := part_width(a, b, le_trans(lo, le_trans(mid, hi)));
     let bound: k + m <= n := part_room(a, b, c, d, k, m, n, x, y, z, hi);
     let room := part_width(k, n, le_of_add_le(k, m, n, bound));
     let enough: m <= n - k := part_enough(k, m, n, n - k, bound, room);

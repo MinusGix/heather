@@ -67,9 +67,9 @@ namespace Elf {
 
     theorem word_kept(w: Native::Width, v: BitVec(Native::bits(w))): Native::low_part(w, Bits::zext(64, v)) = v {
         match w {
-            w8 => BitVec::resize_round_trip(8, 64, le_of_leb(8, 64, Refl()), v),
-            w16 => BitVec::resize_round_trip(16, 64, le_of_leb(16, 64, Refl()), v),
-            w32 => BitVec::resize_round_trip(32, 64, le_of_leb(32, 64, Refl()), v),
+            w8 => BitVec::resize_round_trip(8, 64, le_of_leb(Refl()), v),
+            w16 => BitVec::resize_round_trip(16, 64, le_of_leb(Refl()), v),
+            w32 => BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), v),
             w64 => BitVec::resize_self(64, v),
         }
     }

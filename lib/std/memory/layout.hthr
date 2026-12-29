@@ -662,7 +662,7 @@ namespace List<P: Compare + Home, V> {
                 [e, ..t] => if first: P.home(e.fst) <= i {
                     rw(lay_first(Entry::home, e, t, m, first));
                     if stop: p <= e.fst {
-                        have here: P.home(p) <= i := le_trans(_, _, _, P.in_order(stop), first);
+                        have here: P.home(p) <= i := le_trans(P.in_order(stop), first);
                         rw(stop_at(p, i, _, _, e, stop));
                         if same: p = e.fst {
                             rw(lay_first(Entry::home, (p, v), t, m, here));

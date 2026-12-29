@@ -20,7 +20,7 @@ namespace Native::Spread {
         two_value(VecTwo::two_mixed(Half::low, l), a, b).lane(l.bits(), 0) = a.lane(l.bits(), 0)
     {
         match l {
-            _ => mixed_lane(Half::low, l, a, b, 0, le_of_leb(_, _, Refl())),
+            _ => mixed_lane(Half::low, l, a, b, 0, le_of_leb(Refl())),
         }
     }
 
@@ -28,7 +28,7 @@ namespace Native::Spread {
         two_value(VecTwo::two_mixed(Half::low, l), a, b).lane(l.bits(), 1) = b.lane(l.bits(), 0)
     {
         match l {
-            _ => mixed_lane(Half::low, l, a, b, 1, le_of_leb(_, _, Refl())),
+            _ => mixed_lane(Half::low, l, a, b, 1, le_of_leb(Refl())),
         }
     }
 
@@ -210,10 +210,10 @@ namespace Native::Spread {
 
     theorem few_steps(w: Width): steps(w) <= 4 {
         match w {
-            w8 => le_of_leb(_, _, Refl()),
-            w16 => le_of_leb(_, _, Refl()),
-            w32 => le_of_leb(_, _, Refl()),
-            w64 => le_of_leb(_, _, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 
@@ -311,7 +311,7 @@ namespace Native::Spread {
         op_value(WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(c))), s) = s.at(d).shift_right(c)
     {
         have is_: BitVec::to_nat((BitVec::of_nat(c): Bits(64))) = c := BitVec::count_fits(64, c, by omega);
-        cong_fn(λ (c: ℕ) => ShiftOp::apply(s.at(d), c, ShiftOp::shr), count_right(Width::w64, BitVec::of_nat(c), leb_true(_, 64, eq_subst_r(λ (k: ℕ) => k < 64, is_, small))).trans(is_)).trans(shift_same(Shift::right, s.at(d), c, small))
+        cong_fn(λ (c: ℕ) => ShiftOp::apply(s.at(d), c, ShiftOp::shr), count_right(Width::w64, BitVec::of_nat(c), leb_true(eq_subst_r(λ (k: ℕ) => k < 64, is_, small))).trans(is_)).trans(shift_same(Shift::right, s.at(d), c, small))
     }
 
     theorem down_right_to({ own: Rights }, f: Frame(own), w: Width, k, d: ℕ, s: Mach, less: k < half_lanes(w)):
@@ -319,7 +319,7 @@ namespace Native::Spread {
     {
         match e: Nat::eq_bool(k, 0) {
             true => {
-                have none: k = 0 := same_sound(_, _, e);
+                have none: k = 0 := same_sound(e);
                 Gets::mk(made_more(made_nothing(f, Succ(d), s), by omega), by omega, eq_subst_l(λ (k: ℕ) => low_part(w, s.at(d)) = s.at(d).lane(bits(w), k), none, word_at_start(w, s.at(d))))
             },
             false => {
@@ -332,10 +332,10 @@ namespace Native::Spread {
 
     theorem halves(w: Width): (lanes_in(w) = half_lanes(w) + half_lanes(w)) × (0 < half_lanes(w)) {
         match w {
-            w8 => (Refl(), le_of_leb(_, _, Refl())),
-            w16 => (Refl(), le_of_leb(_, _, Refl())),
-            w32 => (Refl(), le_of_leb(_, _, Refl())),
-            w64 => (Refl(), le_of_leb(_, _, Refl())),
+            w8 => (Refl(), le_of_leb(Refl())),
+            w16 => (Refl(), le_of_leb(Refl())),
+            w32 => (Refl(), le_of_leb(Refl())),
+            w64 => (Refl(), le_of_leb(Refl())),
         }
     }
 
@@ -347,7 +347,7 @@ namespace Native::Spread {
         have twice: lanes_in(w) = h + h := halves(w).fst;
         match e: upper_lane(w, j) {
             true => {
-                have over: h <= j := le_of_leb(_, _, e);
+                have over: h <= j := le_of_leb(e);
                 have rest: j % h = j - h :=
                     div_mod_unique(j, h, 1, j - h, by omega, by omega).right;
                 have one: h * 1 = h := by omega;
@@ -355,7 +355,7 @@ namespace Native::Spread {
             },
             false => {
                 have under: j < h := {
-                    have no: h <= j → Empty := not_le_of_leb(_, _, e);
+                    have no: h <= j → Empty := not_le_of_leb(e);
                     by omega
                 };
                 have rest: j % h = j := div_mod_unique(j, h, 0, j, by omega, under).right;
@@ -403,6 +403,6 @@ namespace Native::Spread {
             cong_fn(λ (v: Bits(64)) => v.lane(bits(w), k), one.value).trans(Lanes::inner(v, 64, bits(w), half_lanes(w), half_of_it(u), k, half_fits(w), mod_lt(j, half_lanes(w), halves(w).snd)).trans(cong_fn(v.lane(bits(w)), in_which_half(w, j, small))));
         have held: word_at(x.items, i) = v.lane(bits(w), j) :=
             cong_fn(λ (o: Option<Bits(bits(w))>) => or_zero(o), Eq::trans(cong_fn(x.items.get(), parts), h(q, there)(j, small)));
-        Gets::mk(made_more(made_then(one.made, two.made), by omega), lt_of_lt_of_le(_, _, _, two.there, (by omega: Succ(Succ(d + 2)) <= d + 4)), eq_subst_l(λ (t: Mach) => low_part(w, t.at(lane_place(w, i, d))) = word_at(x.items, i), run_append(half_code(u, register(a, q), d), down_code(w, k, d + 2))(s), Eq::trans(two.value, Eq::trans(lane, held))))
+        Gets::mk(made_more(made_then(one.made, two.made), by omega), lt_of_lt_of_le(two.there, (by omega: Succ(Succ(d + 2)) <= d + 4)), eq_subst_l(λ (t: Mach) => low_part(w, t.at(lane_place(w, i, d))) = word_at(x.items, i), run_append(half_code(u, register(a, q), d), down_code(w, k, d + 2))(s), Eq::trans(two.value, Eq::trans(lane, held))))
     }
 }

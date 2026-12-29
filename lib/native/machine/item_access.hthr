@@ -47,10 +47,10 @@ namespace Native {
 
     theorem some_per(w: Width): 0 < Owning::InHeap::per(w) {
         match w {
-            w8 => le_of_leb(1, 8, Refl()),
-            w16 => le_of_leb(1, 4, Refl()),
-            w32 => le_of_leb(1, 2, Refl()),
-            w64 => le_of_leb(1, 1, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         }
     }
 
@@ -63,12 +63,12 @@ namespace Native {
 
     theorem few_per(w: Width, k: ℕ, low: k < Owning::InHeap::per(w)): k < 2 ^ 64 {
         have few: Owning::InHeap::per(w) <= 2 ^ 64 := match w {
-            w8 => le_of_leb(8, 2 ^ 64, Refl()),
-            w16 => le_of_leb(4, 2 ^ 64, Refl()),
-            w32 => le_of_leb(2, 2 ^ 64, Refl()),
-            w64 => le_of_leb(1, 2 ^ 64, Refl()),
+            w8 => le_of_leb(Refl()),
+            w16 => le_of_leb(Refl()),
+            w32 => le_of_leb(Refl()),
+            w64 => le_of_leb(Refl()),
         };
-        lt_of_lt_of_le(_, _, _, low, few)
+        lt_of_lt_of_le(low, few)
     }
 
     theorem split_up(b, n, q, k: ℕ): b * (q * n + k) = (b * n) * q + b * k {

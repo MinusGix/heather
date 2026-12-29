@@ -171,7 +171,7 @@ namespace Gprs {
         k: among(regs, other.position()) = false,
     ): beq(r.position(), other.position()) = false {
         have either: (b: Bool) → beq(r.position(), other.position()) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(regs), _, _, same_sound(_, _, e)).trans(k))),
+            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(regs), _, _, same_sound(e)).trans(k))),
             false => λ _ => Refl(),
         };
         either(beq(r.position(), other.position()), Refl())
@@ -189,7 +189,7 @@ namespace Vecs {
 
     theorem apart(vecs: List<ℕ>, n, k: ℕ, h: among(vecs, n), g: among(vecs, k) = false): beq(n, k) = false {
         have either: (b: Bool) → beq(n, k) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(vecs), _, _, same_sound(_, _, e)).trans(g))),
+            true => λ e => impossible_tf(Eq::trans(h, map_eq(among(vecs), _, _, same_sound(e)).trans(g))),
             false => λ _ => Refl(),
         };
         either(beq(n, k), Refl())
@@ -197,7 +197,7 @@ namespace Vecs {
 
     theorem apart_from(vecs: List<ℕ>, n, k: ℕ, h: among(vecs, n), g: among(vecs, k) = false): beq(k, n) = false {
         have either: (b: Bool) → beq(k, n) = b → b = false := λ b => match b {
-            true => λ e => impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(_, _, e)), g))),
+            true => λ e => impossible_tf(h.symm.trans(Eq::trans(map_eq(among(vecs), _, _, same_sound(e)), g))),
             false => λ _ => Refl(),
         };
         either(beq(k, n), Refl())

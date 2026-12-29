@@ -81,7 +81,7 @@ namespace Bytewise {
     }
 }
 
-theorem eight_fits: 8 <= 2 ^ 64 { le_of_leb(8, 2 ^ 64, Refl()) }
+theorem eight_fits: 8 <= 2 ^ 64 { le_of_leb(Refl()) }
 
 // A stored word is what a load at the same place reads.
 theorem Bytewise::word_kept(m: Bytewise, la: Linear, x: Bits(64)): m.write(8, la, x).word(64, 8, la) = x {

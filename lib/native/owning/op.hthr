@@ -297,7 +297,7 @@ namespace Native::Owning {
     }
 
     theorem part_few<A>(xs: List<Option<A>>, i, n: ℕ): written(places_from(xs, i, n)).len() <= xs.len() {
-        le_trans(_, _, _, written_few(_), le_trans(_, _, _, take_few(_)(n), drop_few(xs)(i)))
+        le_trans(written_few(_), le_trans(take_few(_)(n), drop_few(xs)(i)))
     }
 
     fn stepped(p: Place, i: ℕ) → Place { p.map(λ c => [i, ..c]) }

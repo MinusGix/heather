@@ -105,7 +105,7 @@ namespace Native {
             Inl(none) => λ x l _ => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(r.start).to_nat() < n, none, l)),
             Inr(there) => match there {
                 Inl(none) => λ x _ l => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(s.start).to_nat() < n, none, l)),
-                Inr(both) => Range::apart(r, s, le_of_leb(_, _, both.fst), le_of_leb(_, _, both.snd)),
+                Inr(both) => Range::apart(r, s, le_of_leb(both.fst), le_of_leb(both.snd)),
             },
         }
     }
@@ -127,7 +127,7 @@ namespace Native {
     {
         match below_or_ge(s.start.sub(r.start).to_nat(), r.size) {
             Inl(a) => false_elim(starts_in(r, s, some, a, h)),
-            Inr(b) => leb_true(_, _, b),
+            Inr(b) => leb_true(b),
         }
     }
 
@@ -406,11 +406,11 @@ namespace Native {
     theorem after_words(n, k: ℕ): (n + k) - n = k { by omega }
 
     theorem size_there(n: ℕ, words: ℕ → Bits(64), k: ℕ): tested_word(n, words, n + k) = size_word(k) {
-        map_eq(λ (b: Bool) => if b { size_word((n + k) - n) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
+        map_eq(λ (b: Bool) => if b { size_word((n + k) - n) } else { words(n + k) }, _, _, leb_true(not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
     }
 
     theorem word_there(n: ℕ, words: ℕ → Bits(64), i: ℕ, h: i < n): tested_word(n, words, i) = words(i) {
-        map_eq(λ (b: Bool) => if b { size_word(i - n) } else { words(i) }, _, _, leb_false(n, i, h))
+        map_eq(λ (b: Bool) => if b { size_word(i - n) } else { words(i) }, _, _, leb_false(h))
     }
 
     fn with_size(ts: Scope) → Scope { ts.push(Ty::word(Width::w64)) }
@@ -483,7 +483,7 @@ namespace Native {
     ): look(tested_env(n, at_), place_from(n, i, d)) = tested_word(n, at_, i) {
         match d {
             Inl(g) => look_is(tested_env(n, at_), _, tested_word(n, at_, i), tested_holds(n, at_).vals(i, g)),
-            Inr(g) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, h, g))),
+            Inr(g) => false_elim(lt_irrefl(_, lt_of_lt_of_le(h, g))),
         }
     }
 

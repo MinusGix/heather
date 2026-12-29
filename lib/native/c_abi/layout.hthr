@@ -206,7 +206,7 @@ namespace Native::CAbi {
         match ms {
             [] => by omega,
             [m, ..rest] with (ih) =>
-                le_trans(1, union_max_align(rest), max(union_ty_align(m.ty), union_max_align(rest)), ih, le_max_r(union_ty_align(m.ty), union_max_align(rest))),
+                le_trans(ih, le_max_r(union_ty_align(m.ty), union_max_align(rest))),
         }
     }
 
@@ -324,9 +324,6 @@ namespace Native::CAbi {
                         have r_props := ih(λ eq => cons_ne_nil(eq), both.right);
                         have ma_lo: 1 <= max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
                             le_trans(
-                                1,
-                                union_ty_align(m.ty),
-                                max(union_ty_align(m.ty), union_max_align([m2, ..rest2])),
                                 m_props.left,
                                 le_max_l(union_ty_align(m.ty), union_max_align([m2, ..rest2])),
                             );
@@ -454,9 +451,6 @@ namespace Native::CAbi {
                 let fa := ctype_align(f.ty);
                 let off := align_up(cur, fa);
                 le_trans(
-                    max_align,
-                    max(max_align, fa),
-                    struct_layout_step(rest, off + ctype_size(f.ty), max(max_align, fa)).align,
                     le_max_l(max_align, fa),
                     ih(off + ctype_size(f.ty), max(max_align, fa)),
                 )
@@ -477,7 +471,7 @@ namespace Native::CAbi {
                 let fa := ctype_align(f.ty);
                 let off := align_up(cur, fa);
                 have ma_pos: 0 < max(max_align, fa) :=
-                    lt_of_lt_of_le(0, max_align, max(max_align, fa), pos, le_max_l(max_align, fa));
+                    lt_of_lt_of_le(pos, le_max_l(max_align, fa));
                 ih(off + ctype_size(f.ty), max(max_align, fa), ma_pos)
             },
         }
@@ -583,7 +577,7 @@ namespace Native::CAbi {
         have max_1a: max(1, scalar_align(a)) = scalar_align(a) := max_eq_r(1, scalar_align(a), by omega);
         have max_a1: max(scalar_align(a), 1) = scalar_align(a) := max_eq_l(scalar_align(a), 1, by omega);
         have ma_lo: 1 <= max(scalar_align(a), scalar_align(b)) :=
-            le_trans(1, scalar_align(a), max(scalar_align(a), scalar_align(b)), by omega, le_max_l(scalar_align(a), scalar_align(b)));
+            le_trans(by omega, le_max_l(scalar_align(a), scalar_align(b)));
         have ma_hi: max(scalar_align(a), scalar_align(b)) <= 8 :=
             max_le(scalar_align(a), scalar_align(b), 8, by omega, by omega);
         have ma_p2: max(scalar_align(a), scalar_align(b)).is_pow2() = true :=
@@ -624,7 +618,7 @@ namespace Native::CAbi {
         match h8: Nat::le_bool(8, scalar_size(a)) {
             true => {
                 have a_is_8: scalar_size(a) = 8 := {
-                    have ge8: 8 <= scalar_size(a) := le_of_leb(8, scalar_size(a), h8);
+                    have ge8: 8 <= scalar_size(a) := le_of_leb(h8);
                     by omega
                 };
                 have lay_eq: struct_layout(padded_pair_fields(a, b))
@@ -641,7 +635,7 @@ namespace Native::CAbi {
             },
             false => {
                 have lt8: scalar_size(a) < 8 := match le_decb(8, scalar_size(a)) {
-                    Inl(ge8) => false_elim(impossible_tf(leb_true(8, scalar_size(a), ge8).symm.trans(h8))),
+                    Inl(ge8) => false_elim(impossible_tf(leb_true(ge8).symm.trans(h8))),
                     Inr(nle) => by omega,
                 };
                 have sum8: scalar_size(a) + (8 - scalar_size(a)) = 8 := by omega;

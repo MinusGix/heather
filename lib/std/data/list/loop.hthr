@@ -10,7 +10,7 @@ theorem drop_all<A>(xs: List<A>, i: ℕ): ¬(i < xs.len()) → xs.drop(i) = Nil<
     match xs generalizing (i) {
         [] => λ n => Refl(),
         [x, ..rest] with (ih) => match i {
-            0 => λ n => false_elim(n(le_of_leb(1, Succ(rest.len()), Refl()))),
+            0 => λ n => false_elim(n(le_of_leb(Refl()))),
             j + 1 => λ n => ih(j, λ h => n(lift_le(Succ(j), rest.len(), h))),
         },
     }

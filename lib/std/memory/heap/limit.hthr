@@ -34,7 +34,7 @@ theorem later_in_page({ x, p: ℕ }, page: x / 512 = p, other: ¬(x = 512 * p)):
 theorem no_place({ n: ℕ }, none: Nat::le_bool(1, n) = false): n = 0 {
     match n {
         0 => Refl(),
-        n + 1 => impossible_ft(none.symm.trans(leb_true(1, Succ(n), by omega))),
+        n + 1 => impossible_ft(none.symm.trans(leb_true(by omega))),
     }
 }
 
@@ -93,7 +93,7 @@ theorem away_only_low(
     };
     have split: m = n + (m - n) := split_at(more);
     rw(how_many_away, split);
-    sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => by rw(not_true(_, λ on => not_below_itself(p, lt_of_lt_of_le(_, _, _, only(p, { rw(split); to }, on), from)))))
+    sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => by rw(not_true(_, λ on => not_below_itself(p, lt_of_lt_of_le(only(p, { rw(split); to }, on), from)))))
 }
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
@@ -277,7 +277,7 @@ namespace State<M: Moves, count: u64> {
         match little {
             Inl(short) => {
                 rw(in_pages_both(log, more));
-                Inl(lt_of_lt_of_le(_, _, _, short, new_pages_longer(s.spare, in_pages(log), in_pages(more))))
+                Inl(lt_of_lt_of_le(short, new_pages_longer(s.spare, in_pages(log), in_pages(more))))
             },
             Inr(no) => Inr(⟨no.left, large_longer(log, more, no.right)⟩),
         }
@@ -516,8 +516,8 @@ theorem pages_behind(first: ℕ): ∀ n: ℕ, sum(n, λ p => one(Nat::le_bool(fi
     λ n => match n {
         0 => zero_less(first),
         m + 1 with (ih) => match lt_or_ge(m, first) {
-            Inl(before) => { rw(sum, leb_false(first, m, before)); none_yet(ih, before) },
-            Inr(after) => { rw(sum, leb_true(first, m, after)); one_behind(ih, after) },
+            Inl(before) => { rw(sum, leb_false(before)); none_yet(ih, before) },
+            Inr(after) => { rw(sum, leb_true(after)); one_behind(ih, after) },
         },
     }
 }

@@ -70,7 +70,7 @@ theorem each_map<A, B>(f: A → B, P: B → Sort, xs: List<A>, h: Each(λ x => P
 }
 
 namespace Linear {
-    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::to_nat_inj(same_sound(_, _, h)) }
+    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::to_nat_inj(same_sound(h)) }
 
     theorem same_self(a: Linear): beq(a, a) { self_nat(BitVec::to_nat(a)) }
 }
@@ -307,7 +307,7 @@ namespace Prog {
             have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Sigma(λ (p: Piece) => Member<_>(p, ps) × Sigma(λ (d: ℕ) => (d < p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a))) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
                 true => λ e => {
-                    let i := h.all(Bits::toNat(a - la), le_of_leb(_, _, e));
+                    let i := h.all(Bits::toNat(a - la), le_of_leb(e));
                     let d := i.snd.snd.fst;
                     Inr((i.fst, (i.snd.fst, (d, (i.snd.snd.snd.snd, Linear::plus_plus(la, i.fst.offset, d).trans(map_eq(λ (j: ℕ) => la + bv(j, 64), _, _, i.snd.snd.snd.fst).trans(Linear::reach(la, a))))))))
                 },

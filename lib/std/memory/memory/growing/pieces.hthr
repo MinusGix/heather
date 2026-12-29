@@ -139,7 +139,7 @@ theorem choose_here<A>({ d, c: ℕ }, x, y: A, is: d = c): (if d = c { x } else 
 }
 
 theorem choose_other<A>({ d, c: ℕ }, x, y: A, not: ¬(d = c)): (if d = c { x } else { y }) = y {
-    cong_fn(λ (t: Bool) => if t { x } else { y }, not_true(_, λ e => not(same_sound(d, c, e))))
+    cong_fn(λ (t: Bool) => if t { x } else { y }, not_true(_, λ e => not(same_sound(e))))
 }
 
 // # One of them changes

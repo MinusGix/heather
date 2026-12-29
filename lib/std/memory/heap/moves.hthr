@@ -52,7 +52,7 @@ theorem Added::whole_page(
         Inr(had) => {
             have closed: is_open(live, 16, b / 512) = false := no_open(count, first, live, l)(b / 512, a.page.right);
             have room: 1 <= places(live, 16, b / 512) := one_after(a.places_before);
-            have open: is_open(live, 16, b / 512) = true := by rw(is_open, had, leb_true(1, _, room));
+            have open: is_open(live, 16, b / 512) = true := by rw(is_open, had, leb_true(room));
             impossible_ft(closed.symm.trans(open))
         },
     };
@@ -103,7 +103,7 @@ theorem over_at({ count: u64 }, s: Pages(count), live: Blocks, b: ℕ, not: NotA
         rw(word_of_page(b, start));
         over_none(s, live, b / 512, not(start))
     } else {
-        by rw(over, begins_page, not_true(_, λ e => start(same_sound(_, _, e))))
+        by rw(over, begins_page, not_true(_, λ e => start(same_sound(e))))
     }
 }
 
@@ -212,7 +212,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         { after: Pages(count) },
         kept: Kept(count, table_size(count.to_nat()), s, after),
     ): Still(s, after, mine) {
-        λ b n had i from _ => kept.words(i, behind_table(count.to_nat(), i, le_trans(_, _, _, t.near_inside(b, n, had).left, from)))
+        λ b n had i from _ => kept.words(i, behind_table(count.to_nat(), i, le_trans(t.near_inside(b, n, had).left, from)))
     }
 
     theorem still(
@@ -321,7 +321,7 @@ theorem Tidy::changed(
         λ i k low => by rw(Pages::has, bit, only.others(i, Inl(before_page(low, table_in_pages(count.to_nat()), page))));
     have away := s.same_away(after, front);
     Changed {
-        tidy: Tidy::mk(t.fits.moves_on(after, t.fits.right.stays(after, λ i k low => front(i, k, lt_of_lt_of_le(_, _, _, low, end_before(count.to_nat()))))).alike(λ x => over_same(s, after, live, x, λ _ => away(_)), λ x => over_same(s, after, mine, x, λ _ => away(_))), λ q low is => t.no_live(q, low, away(q).symm.trans(is)), λ q low is => t.no_mine(q, low, away(q).symm.trans(is))),
+        tidy: Tidy::mk(t.fits.moves_on(after, t.fits.right.stays(after, λ i k low => front(i, k, lt_of_lt_of_le(low, end_before(count.to_nat()))))).alike(λ x => over_same(s, after, live, x, λ _ => away(_)), λ x => over_same(s, after, mine, x, λ _ => away(_))), λ q low is => t.no_live(q, low, away(q).symm.trans(is)), λ q low is => t.no_mine(q, low, away(q).symm.trans(is))),
         kept: λ b n had i from to => {
             have full: over(s, mine)(b) = Some(n) := t.marked_too(b, n, had);
             only.others(i, match lt_or_ge(b, 512 * p) {

@@ -41,7 +41,7 @@ theorem ITree::deep_mono<R>(E: Events, t: ITree<R>(E)):
         Ret(_) => λ d e le deep => Triv,
         Tau(u) with (rec) => λ d e le deep => rec(d.pred(), e.pred(), pred_mono(e, d, le), deep),
         Vis(_, k) with (rec) => λ d e le deep => λ a => rec(a, d, e, le, deep(a)),
-        Cut => λ d e le deep => le_antisym(e, 0, tree_subst(deep, λ x _ => e <= x, le), nonneg(e)),
+        Cut => λ d e le deep => le_antisym(tree_subst(deep, λ x _ => e <= x, le), nonneg(e)),
     }
 }
 
@@ -73,7 +73,7 @@ theorem ITree::deep_iter_le<A, B>(
     each: (x: A) → ITree::Deep(E, body(x), d),
 ): (a: A) → ITree::Deep(E, ITree::iter(E, n, body, a), d) {
     match n generalizing (d, le, each) {
-        0 => λ a => le_antisym(d, 0, le, nonneg(d)),
+        0 => λ a => le_antisym(le, nonneg(d)),
         m + 1 with (ih) => λ a => ITree::deep_bind<ITreeStep<A, B>, B>(E, body(a), λ x => ITree::iter_next(E, m, body, x), d, each(a), λ x => match x {
             Continue(a2) =>
                 ih(d.pred(), pred_mono(d, Succ(m), le), λ y => ITree::deep_mono(E, body(y), d, d.pred(), pred_le(d), each(y)), a2),

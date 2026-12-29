@@ -130,7 +130,7 @@ theorem Found::below<A: Compare>(
     mid: Middle(lo, hi, m, next),
     no: ¬(xs[m] < key),
 ): Found(xs, key, lo, m) {
-    Found { order: mid.low, inside: le_of_lt(_, _, here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
+    Found { order: mid.low, inside: le_of_lt(here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
 }
 
 theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs), fits: Fits<N>(xs.len())): {
@@ -171,7 +171,7 @@ theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A):
         };
     };
     have most: N.of(xs.len()).to_nat() - N.of(0).to_nat() <= xs.len() := by omega;
-    le_trans(_, _, _, rounds, Nat::width_mono(most))
+    le_trans(rounds, Nat::width_mono(most))
 }
 
 // In ℕ there is a list for every `n`, so one can say how the number of rounds grows.
@@ -191,7 +191,7 @@ fn rounds_grow<K: OrderedRing>() → BigO(λ n => K.of_nat(n.width()), λ n => K
 theorem at_most_64_rounds<A: Compare>(xs: List<A>, key: A, fits: Fits<u64>(xs.len())):
     lower_bound::loop<u64, A>(xs, key).round_count((0, BitVec::of_nat(xs.len()))) <= 64
 {
-    le_trans(_, _, _, lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
+    le_trans(lower_bound_rounds<u64, A>(xs, key), Nat::width_le.mpr(fits))
 }
 
 // The search from the top of the file, in ℕ and in `u8`.

@@ -58,17 +58,17 @@ namespace Elf {
     }
 
     theorem pad_to_64_aligned(n: ℕ): (n + pad_to_64(n)) % 64 = 0 {
-        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(1, 64, Refl()));
+        have lt: n % 64 < 64 := mod_lt(n, 64, le_of_leb(Refl()));
         have eq: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
         match r: n % 64 {
             0 => {
                 have sum: (n / 64) * 64 + 0 = n + 0 := by omega;
-                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + 0, 64, n / 64, 0, sum, le_of_leb(Refl())).right
             },
             k + 1 => {
                 have step: Succ(n / 64) * 64 = (n / 64) * 64 + 64 := by omega;
                 have sum: Succ(n / 64) * 64 + 0 = n + (64 - Succ(k)) := by omega;
-                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(1, 64, Refl())).right
+                div_mod_unique(n + (64 - Succ(k)), 64, Succ(n / 64), 0, sum, le_of_leb(Refl())).right
             },
         }
     }

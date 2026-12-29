@@ -59,10 +59,10 @@ theorem held_most(log: List<Ask>, c: ℕ): took_of(log, c) - gave_of(log, c) <= 
                 rw(took_of, one_here(is));
                 le_max_r(_, _)
             } else {
-                held_none(one_other(is), le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)))
+                held_none(one_other(is), le_trans(ih, most_more(Ask::took(n), log, c)))
             },
             gave(n) =>
-                le_trans(_, _, _, gave_less(took_of(log, c), gave_of(log, c), one(Nat::eq_bool(c, class_for(n)))), ih),
+                le_trans(gave_less(took_of(log, c), gave_of(log, c), one(Nat::eq_bool(c, class_for(n)))), ih),
         },
     }
 }
@@ -89,13 +89,13 @@ theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: ℕ): most(l
     match f {
         begins => by omega,
         both(log, less, a, before) with (ih) => match a {
-            took(n) => next_most(less, n, c, _, le_trans(_, _, _, ih, most_more(Ask::took(n), log, c)), λ is => {
+            took(n) => next_most(less, n, c, _, le_trans(ih, most_more(Ask::took(n), log, c)), λ is => {
                 rw(most_same(log, is));
-                le_trans(_, _, _, held_less(holds_less(before, c)), le_max_r(_, _))
+                le_trans(held_less(holds_less(before, c)), le_max_r(_, _))
             }),
             gave(_) => ih,
         },
-        first(log, _, a, _, _) with (ih) => le_trans(_, _, _, ih, most_more(a, log, c)),
+        first(log, _, a, _, _) with (ih) => le_trans(ih, most_more(a, log, c)),
         second(log, less, a, _, fits) with (ih) => match a {
             took(n) => {
                 have here: (took_of(less, c) + one(Nat::eq_bool(c, class_for(n)))) + gave_of(log, c) <= took_of(log, c) + gave_of(less, c) :=

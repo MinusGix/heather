@@ -288,7 +288,7 @@ namespace Stored {
 
     theorem drop_room<A>(xs: List<A>, k, n: ℕ): k + n <= xs.len() → n <= xs.drop(k).len() {
         match xs generalizing (k) {
-            [] => λ (h: k + n <= 0) => le_trans(n, k + n, 0, le_add_r(k, n), h),
+            [] => λ (h: k + n <= 0) => le_trans(le_add_r(k, n), h),
             [x, ..rest] with (ih) => match k {
                 0 => λ (h: n <= Succ(rest.len())) => h,
                 j + 1 => λ (h: Succ(j + n) <= Succ(rest.len())) => ih(j, by omega),
@@ -477,7 +477,7 @@ namespace Stored {
             [] => match ys {
                 [] => λ (h: at + 0 <= 0) => Refl(),
                 [y, ..more] =>
-                    λ (h: at + Succ(more.len()) <= 0) => false_elim(nat_succ_not_le_zero(more.len(), le_trans(Succ(more.len()), at + Succ(more.len()), 0, le_add_r(at, Succ(more.len())), h))),
+                    λ (h: at + Succ(more.len()) <= 0) => false_elim(nat_succ_not_le_zero(more.len(), le_trans(le_add_r(at, Succ(more.len())), h))),
             },
             [x, ..rest] with (ih) => match at {
                 0 => match ys {
@@ -563,7 +563,7 @@ namespace Stored {
         let w := v.put(r, b);
         let f := λ (x: BitVec(8)) => b;
         let changed := BitVec::bytes_be(k, BitVec::of_bytes_be(w));
-        let room := le_trans(at, at + k, bytes.len(), le_add_l(at, k), fits);
+        let room := le_trans(le_add_l(at, k), fits);
         have ok: r < v.value.len() := { rw(v.len_value); below };
         let size := len_take(bytes.drop(at), k, drop_room(bytes, at, k, fits));
         let restore :=

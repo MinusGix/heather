@@ -272,7 +272,7 @@ theorem writes_number<W: Write>(out: W, n: u64): {
         here.trans(Refl())
     };
     have all := Digits::given(n, 19, 10_000_000_000_000_000_000, start, out);
-    rw(Digits::whole(19, n.to_nat(), le_trans(_, _, _, BitVec::to_nat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
+    rw(Digits::whole(19, n.to_nat(), le_trans(BitVec::to_nat_lt_pow(n), le_of_leb(Refl())))) in all;
     have same: write_number(out, n) = Digits::left(n, 10_000_000_000_000_000_000, out) := {
         rw(write_number, Digits::left);
         match write_number::loop(W := W, n).run((out, 10_000_000_000_000_000_000)) {

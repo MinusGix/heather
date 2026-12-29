@@ -70,7 +70,7 @@ namespace Elf {
     theorem low_enough(a, n, p, top: ℕ, h: a + n + p <= top, some: 0 < p): a + n < top { by omega }
 
     theorem well_low(at_, address, size, end: ℕ, h: well_placed(at_, address, size, end)): address + size < 2 ^ 47 {
-        low_enough(_, _, page, _, le_of_leb(_, _, both(_, _, h).snd), le_of_leb(1, page, Refl()))
+        low_enough(_, _, page, _, le_of_leb(both(_, _, h).snd), le_of_leb(Refl()))
     }
 
     theorem small_part(a, n, k, top: ℕ, h: a + n < top, le: k <= n): a + k < top { by omega }
@@ -213,7 +213,7 @@ namespace Elf {
 
     theorem well_after(at_, address, size, end: ℕ, h: well_placed(at_, address, size, end)): end <= address {
         have pages: (end + 4095) / 4096 <= address / 4096 :=
-            le_of_leb(_, _, both(_, _, both(_, _, both(_, _, h).fst).fst).snd);
+            le_of_leb(both(_, _, both(_, _, both(_, _, h).fst).fst).snd);
         by omega
     }
 

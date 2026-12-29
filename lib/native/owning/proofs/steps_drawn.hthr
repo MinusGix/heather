@@ -389,7 +389,7 @@ namespace Native::Owning::Outline {
 
     theorem only_one(m, n: ℕ, h: Places::has([m], n)): m = n {
         have e := cong_fn(λ (b: Bool) => b, h);
-        same_sound(m, n, or_false(_, e))
+        same_sound(or_false(_, e))
     }
 
     // An operation that writes one leaf. Its result is the newest owners.

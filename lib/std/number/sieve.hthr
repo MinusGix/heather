@@ -43,7 +43,7 @@ namespace Unstruck {
     theorem first({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, [p, ..rest]), m: ℕ, g: Mem(m, [p, ..rest])): p <= m {
         match g {
             Inl(same) => by omega,
-            Inr(later) => le_of_lt(p, m, h.rising.fst(m, later)),
+            Inr(later) => le_of_lt(h.rising.fst(m, later)),
         }
     }
 

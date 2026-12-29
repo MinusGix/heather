@@ -66,7 +66,7 @@ namespace UnionFind {
     ): UFParents(s.parent, value) ∧ value(a) = value(b) {
         have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
         match equal: Nat::eq_bool(a, b) {
-            true => ⟨h, cong_fn(value, same_sound(a, b, equal))⟩,
+            true => ⟨h, cong_fn(value, same_sound(equal))⟩,
             false => match Nat::le_bool(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
                 true => unattach(top_a.snd, by omega, value, h),
                 false => {
@@ -293,9 +293,9 @@ namespace UnionFind {
         in_a: a < s.n,
         in_b: b < s.n,
     ): s.connected(a, b) ↔ s.find(a) = s.find(b) {
-        ⟨λ yes => same_sound(_, _, Bool::and_true_split(yes).right), λ one => {
-            have there_a: s.inside(a) := leb_true(Succ(a), s.n, in_a);
-            have there_b: s.inside(b) := leb_true(Succ(b), s.n, in_b);
+        ⟨λ yes => same_sound(Bool::and_true_split(yes).right), λ one => {
+            have there_a: s.inside(a) := leb_true(in_a);
+            have there_b: s.inside(b) := leb_true(in_b);
             have all: Bool::and(Bool::and(s.inside(a), s.inside(b)), Nat::eq_bool(s.find(a), s.find(b))) := {
                 rw(there_a, there_b, one);
                 same_self(s.find(b))
@@ -306,6 +306,6 @@ namespace UnionFind {
 
     theorem connected_inside(s: UnionFind, { a, b: ℕ }, h: s.connected(a, b)): a < s.n ∧ b < s.n {
         let inside := Bool::and_true_split(h).left;
-        ⟨le_of_leb(_, _, Bool::and_true_split(inside).left), le_of_leb(_, _, Bool::and_true_split(inside).right)⟩
+        ⟨le_of_leb(Bool::and_true_split(inside).left), le_of_leb(Bool::and_true_split(inside).right)⟩
     }
 }

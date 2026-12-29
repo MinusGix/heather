@@ -34,7 +34,7 @@ namespace Bytewise {
         let d := Bits::toNat(a - la);
         have by_place: (b: Bool) → blt(d, n) = b → (if b { m.word(w, n, la).lane(8, d) } else { m(a) }) = m(a) := λ b => match b {
             true =>
-                λ e => word_lane(m, w, n, la, wide, d, le_of_leb(Succ(d), n, e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
+                λ e => word_lane(m, w, n, la, wide, d, le_of_leb(e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
             false => λ _ => Refl(),
         };
         by_place(blt(d, n), Refl())

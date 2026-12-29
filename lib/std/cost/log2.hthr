@@ -69,7 +69,7 @@ namespace Nat {
     theorem two_pow_width_le(n: ℕ): 2 ^ n.width() <= 2 * n + 1 {
         match n {
             0 => by omega,
-            m + 1 => le_trans(_, _, _, pow_width_le(Succ(m), by omega), by omega),
+            m + 1 => le_trans(pow_width_le(Succ(m), by omega), by omega),
         }
     }
 
@@ -140,7 +140,7 @@ namespace Nat {
 
     // Rounding up adds at most 1.
     theorem log2_up_le_succ_log2(n: ℕ): n.log2_up() <= Succ(n.log2()) {
-        log2_up_le.mpr(le_of_lt(_, _, lt_two_pow_log2(n)))
+        log2_up_le.mpr(le_of_lt(lt_two_pow_log2(n)))
     }
 
     theorem log2_le_log2_up(n: ℕ): n.log2() <= n.log2_up() {
@@ -150,7 +150,7 @@ namespace Nat {
         log2_le.mpr(by omega)
     }
 
-    theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(_, _, _, lt_two_pow(_), two_pow_log2_le(pos)) }
+    theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(lt_two_pow(_), two_pow_log2_le(pos)) }
 
     theorem two_pow_log2_up_le(n: ℕ): 2 ^ n.log2_up() <= 2 * n + 1 {
         have close: 2 ^ n.log2_up() <= 2 * n.pred() + 1 := two_pow_width_le(n.pred());
@@ -178,7 +178,7 @@ namespace Nat {
     }
 
     theorem log2_up_two_pow(k: ℕ): (2 ^ k).log2_up() = k {
-        le_antisym(_, _, log2_up_le.mpr(le_refl(_)), le_of_two_pow(le_two_pow_log2_up(_)))
+        le_antisym(log2_up_le.mpr(le_refl(_)), le_of_two_pow(le_two_pow_log2_up(_)))
     }
 
     // Halving
@@ -212,11 +212,11 @@ namespace Nat {
     // -----------
 
     theorem log2_mono({ m, n: ℕ }, h: m <= n): m.log2() <= n.log2() {
-        log2_le.mpr(lt_of_le_lt(_, _, _, h, lt_two_pow_log2(n)))
+        log2_le.mpr(lt_of_le_lt(h, lt_two_pow_log2(n)))
     }
 
     theorem log2_up_mono({ m, n: ℕ }, h: m <= n): m.log2_up() <= n.log2_up() {
-        log2_up_le.mpr(le_trans(_, _, _, h, le_two_pow_log2_up(n)))
+        log2_up_le.mpr(le_trans(h, le_two_pow_log2_up(n)))
     }
 
     // `n` is halved into `a` and `b`. What both need, and `n` more for this level, is what `n` needs.
@@ -244,7 +244,7 @@ namespace Nat {
         let some := two_pow_pos(Succ(k));
         let double := two_pow_succ(Succ(k));
         match lt_or_ge(Succ(n), 2 ^ Succ(k)) {
-            Inl(h) => Inl(⟨h, le_antisym(_, _, log2_le.mpr(h), log2_mono(by omega))⟩),
+            Inl(h) => Inl(⟨h, le_antisym(log2_le.mpr(h), log2_mono(by omega))⟩),
             Inr(h) => Inr(⟨by omega, log2_eq(h, by omega)⟩),
         }
     }
@@ -258,7 +258,7 @@ namespace Nat {
         let some := two_pow_pos(k);
         let double := two_pow_succ(k);
         match lt_or_ge(n, 2 ^ k) {
-            Inl(h) => Inl(⟨h, le_antisym(_, _, log2_up_le.mpr(h), log2_up_mono(by omega))⟩),
+            Inl(h) => Inl(⟨h, le_antisym(log2_up_le.mpr(h), log2_up_mono(by omega))⟩),
             Inr(h) => Inr(⟨by omega, log2_up_eq(by omega, by omega)⟩),
         }
     }

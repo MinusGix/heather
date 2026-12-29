@@ -78,7 +78,7 @@ namespace Native {
         theorem place_from(
             w: ℕ, regs: ℕ → Bits(64), words: List<Bits(64)>, k: ℕ,
         ): from_place(w, regs, words)(w + k) = word_at(words, k) {
-            way_true(_, _, _, leb_true(_, _, le_add_l(w, k))).trans(cong_fn(word_at(words), past_by(w, k)))
+            way_true(_, _, _, leb_true(le_add_l(w, k))).trans(cong_fn(word_at(words), past_by(w, k)))
         }
 
         theorem place_next(w: ℕ, regs: ℕ → Bits(64), words: List<Bits(64)>, k: ℕ):
@@ -91,7 +91,7 @@ namespace Native {
             w: ℕ, regs: ℕ → Bits(64), words: List<Bits(64)>, l: ℕ,
             h: l < w,
         ): from_place(w, regs, words)(l) = regs(l) {
-            way_false(_, _, _, leb_false(w, l, h))
+            way_false(_, _, _, leb_false(h))
         }
 
         theorem row_from(w: ℕ, regs: ℕ → Bits(64), low, high: Xmm → Bits(64), x: Xmm):
@@ -110,7 +110,7 @@ namespace Native {
     fn with_row(regs: ℕ → Bits(64), v: View) → ℕ → Bits(64) { Row::from_place(first_wide, regs, wide_words(v)) }
 
     theorem below_row(regs: ℕ → Bits(64), v: View, l: ℕ, h: l < 15): with_row(regs, v)(l) = regs(l) {
-        Row::place_before(first_wide, regs, wide_words(v), l, le_trans(_, _, _, h, le_of_leb(15, first_wide, Refl())))
+        Row::place_before(first_wide, regs, wide_words(v), l, le_trans(h, le_of_leb(Refl())))
     }
 
     theorem row_there(regs: ℕ → Bits(64), v: View): Second(with_row(regs, v), v) {

@@ -149,7 +149,7 @@ namespace Sum {
                 have word: m.word(64, 8, here) = m'.word(64, 8, here) :=
                     Bytewise::same_word(m, m', 64, 8, here, λ a at => h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
                 have before: m.Agree(m', Range::mk(p, 8 * i)) :=
-                    λ a at => h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
+                    λ a at => h(a, le_trans(at, eight_more(i)));
                 map_eq(λ (t: Bits(64)) => t + m.word(64, 8, here), _, _, total_same(m, m', p, i, before)).trans(map_eq(λ (x: Bits(64)) => total(m', p, i) + x, _, _, word))
             },
         }

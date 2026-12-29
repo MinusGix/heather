@@ -158,7 +158,7 @@ theorem next_line_with(
         };
         have early: i.to_nat() <= n.to_nat() := by omega;
         have first: Text::fitting(xs.window(from.to_nat(), start), has) = [] :=
-            nothing(start, le_trans(_, _, _, begun, early), begun);
+            nothing(start, le_trans(begun, early), begun);
         rw(whole) in stands;
         have this: has(xs.window(start, stop)) :=
             Text::contains_iff.mpr(Text::has_from_stands(word, xs, start, stop, i.to_nat(), by omega, begun, by omega, stands));

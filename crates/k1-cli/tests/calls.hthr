@@ -163,7 +163,7 @@ inductive Except<A, E> {
     bad(e: E),
 }
 
-fn went_well<E>(answer: Pair<Except<Unit, E>, Nat>) → Bool {
+fn went_well<E>(answer: Except<Unit, E> × Nat) → Bool {
     match answer {
         (good(()), _) => true,
         (bad(_), _) => false,
@@ -204,4 +204,4 @@ theorem flipped(a, b: Nat, h: a + 0 = b): a = b { by omega }
 
 theorem both_ways(x, y: Nat, h: x = y, g: x + 0 = y): x <= y ∧ y = x { ⟨back(_, _, h), flipped(_, _, g)⟩ }
 
-theorem one_in_another(x, y, z: Nat, h: x = y, g: y <= z): x <= z { std::num::nat::le_trans(_, _, _, back(_, _, h), g) }
+theorem one_in_another(x, y, z: Nat, h: x = y, g: y <= z): x <= z { std::num::nat::le_trans(back(_, _, h), g) }

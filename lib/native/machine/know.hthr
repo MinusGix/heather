@@ -58,7 +58,7 @@ namespace Native {
             [e, ..hs] => match Bool::or_true_split(h) {
                 Inl(g) => {
                     let b := both_true(_, _, g);
-                    map_eq(s.at, p, e.fst, same_sound(e.fst, p, b.fst)).trans(k.fst.trans(map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
+                    map_eq(s.at, p, e.fst, same_sound(b.fst)).trans(k.fst.trans(map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
                 },
                 Inr(g) => has_right(hs, p, a, w, s, k.snd, g),
             },
@@ -202,7 +202,7 @@ namespace Native {
     // The place of a vector register.
     fn is_xmm(p: ℕ) → Bool { and_then(Nat::le_bool(first_wide, p), Nat::eq_bool(wide_place(xmm_at(p)), p)) }
 
-    theorem xmm_right(p: ℕ, h: is_xmm(p)): wide_place(xmm_at(p)) = p { same_sound(_, _, both_true(_, _, h).snd) }
+    theorem xmm_right(p: ℕ, h: is_xmm(p)): wide_place(xmm_at(p)) = p { same_sound(both_true(_, _, h).snd) }
 
     theorem xmm_value(s: Mach, p: ℕ, h: is_xmm(p)): wide_at(s, xmm_at(p)) = both_at(s.at, p) {
         cong_fn(both_at(s.at), xmm_right(p, h))
@@ -375,7 +375,7 @@ namespace Native {
         ((can, ()), eq_subst_l(λ (t: Mach) => Known(both_copied(hs, p, q), w, t) × (t.mem = w.mem), does, (both_copied_known(hs, p, q, w, s, k, apart), mem)))
     }
 
-    theorem slot_right(p: ℕ, h: is_slot(p)): 15 + slot_of(p) = p { same_sound(_, _, h) }
+    theorem slot_right(p: ℕ, h: is_slot(p)): 15 + slot_of(p) = p { same_sound(h) }
 
     theorem vec_copy_right(
         { own: Rights }, f: Frame(own), p, q: ℕ, hs: Know, w, s: Mach,

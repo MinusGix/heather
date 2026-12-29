@@ -62,7 +62,7 @@ namespace Native {
     }
 
     theorem in_first<A>(xs: List<A>, n, i: ℕ, fits: n <= xs.len(), h: i < xs.take(n).len()): i < xs.len() {
-        le_trans(_, _, _, eq_subst_r(λ (k: ℕ) => i < k, len_take(xs, n, fits), h), fits)
+        le_trans(eq_subst_r(λ (k: ℕ) => i < k, len_take(xs, n, fits), h), fits)
     }
 
     theorem lies_first(

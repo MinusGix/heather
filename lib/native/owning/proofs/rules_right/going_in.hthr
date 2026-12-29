@@ -371,9 +371,9 @@ namespace Places {
             [i, ..c] with (ih) => match c {
                 [] => {
                     let go: (b: Bool) → Nat::le_bool(Succ(i), n) = b → IsRooted(n, [i], b) := λ b => match b {
-                        true => λ h => IsRooted::yes(in_one(n, i, le_of_leb(Succ(i), n, h))),
+                        true => λ h => IsRooted::yes(in_one(n, i, le_of_leb(h))),
                         false =>
-                            λ h => IsRooted::no(λ g => impossible_tf(Eq::trans(leb_true(Succ(i), n, in_single(i, g)), h))),
+                            λ h => IsRooted::no(λ g => impossible_tf(Eq::trans(leb_true(in_single(i, g)), h))),
                     };
                     go(_, Refl())
                 },
@@ -482,7 +482,7 @@ namespace Places {
             part(p, b, l) => λ h => {
                 let ⟨one, two⟩ := Bool::and_true_split(h);
                 let ⟨two, three⟩ := Bool::and_true_split(two);
-                ⟨b, ⟨l, (cong_fn(λ (p: Path) => Cell::part(p, b, l), eq_path_sound(p, q, one)), (std::num::nat::le_of_leb(_, _, two), std::num::nat::le_of_leb(_, _, three)))⟩⟩
+                ⟨b, ⟨l, (cong_fn(λ (p: Path) => Cell::part(p, b, l), eq_path_sound(p, q, one)), (std::num::nat::le_of_leb(two), std::num::nat::le_of_leb(three)))⟩⟩
             },
             _ => λ h => impossible_ft(h),
         }
@@ -491,7 +491,7 @@ namespace Places {
     theorem in_window(a, m, b, l, i: ℕ, from_: b <= a, to: a + m <= b + l, h: i < m):
         (Nat::le_bool(b, a + i) && Nat::le_bool(Succ(a + i), b + l)) = true
     {
-        and_true(_, _, leb_true(_, _, by omega), leb_true(_, _, by omega))
+        and_true(_, _, leb_true(by omega), leb_true(by omega))
     }
 
     // A piece of a slice that was lent.
@@ -578,7 +578,7 @@ namespace Places {
     }
 
     theorem no_cells(m, i: ℕ, none_: Nat::eq_bool(m, 0), h: i < m): False {
-        below_zero(i, { rw(-(same_sound(m, 0, none_))); h })
+        below_zero(i, { rw(-(same_sound(none_))); h })
     }
 
     theorem into_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ):
@@ -939,8 +939,8 @@ namespace Places {
         match v {
             part(q, a, m) => λ h => {
                 let ⟨low, high⟩ := Bool::and_true_split(h);
-                let is_ := le_add(a, i, le_of_leb(a, i, low));
-                ⟨i - a, (rest_low(a, i - a, i, m, is_, le_of_leb(_, _, high)), cong_fn(λ (i: ℕ) => [i, ..q], is_))⟩
+                let is_ := le_add(a, i, le_of_leb(low));
+                ⟨i - a, (rest_low(a, i - a, i, m, is_, le_of_leb(high)), cong_fn(λ (i: ℕ) => [i, ..q], is_))⟩
             },
             _ => λ h => impossible_ft(h),
         }
@@ -1394,7 +1394,7 @@ namespace Places {
         let i_ := ours_root(a.cell, i, one);
         let j_ := ours_root(b.cell, j, two);
         match yes: Nat::eq_bool(i, j) {
-            true => Inl(i_.trans(same_sound(i, j, yes).trans(j_.symm))),
+            true => Inl(i_.trans(same_sound(yes).trans(j_.symm))),
             false => match far: is_apart(f.know(Name::reg(a.a), Name::reg(b.a))) {
                 true => Inr({
                     rw(i_, j_);

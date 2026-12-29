@@ -32,7 +32,7 @@ namespace BitVec {
             ∨ Nat::of_bit(x.sign_bit()) = 1 ∧ 2 ^ n <= x.to_nat() + x.to_nat()
     {
         match x {
-            BNil => Inl(⟨Refl(), le_of_leb(1, 1, Refl())⟩),
+            BNil => Inl(⟨Refl(), le_of_leb(Refl())⟩),
             BCons(k, b, t) => {
                 let x := BCons(k, b, t);
                 have half: 2 ^ Succ(k) = 2 ^ k + 2 ^ k := pow_two_succ_add(k);

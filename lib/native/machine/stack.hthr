@@ -221,7 +221,7 @@ namespace Native {
         match h {
             Inl(reads) => {
                 let ⟨from, to⟩ := Bool::and_true_split(reads);
-                (le_of_leb(_, _, from), le_of_leb(_, _, to))
+                (le_of_leb(from), le_of_leb(to))
             },
             Inr(none) => impossible_ft(none),
         }
@@ -409,8 +409,8 @@ namespace Native {
         inside: Range::mk(v.gpr.rsp, stack.above).Has(la),
     ): stack.covers(la) {
         let h := above_place(begins, la, inside);
-        have low: stack.low <= la.to_nat() := le_trans(_, _, _, (by omega: stack.low <= stack.top()), h.fst);
-        both_bits(leb_true(_, _, low), leb_true(_, _, h.snd))
+        have low: stack.low <= la.to_nat() := le_trans((by omega: stack.low <= stack.top()), h.fst);
+        both_bits(leb_true(low), leb_true(h.snd))
     }
 
     theorem above_writes(
@@ -435,6 +435,6 @@ namespace Native {
     }
 
     theorem fewer_bytes(p: Linear, k, n: ℕ, h: k <= n): Range::mk(p, k).Inside(Range::mk(p, n)) {
-        λ a in_ => lt_of_lt_of_le(_, _, _, in_, h)
+        λ a in_ => lt_of_lt_of_le(in_, h)
     }
 }

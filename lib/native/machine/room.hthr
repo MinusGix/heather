@@ -211,7 +211,7 @@ namespace Native {
         let j := Asm::movImm(Size::b32, Gpr::rsi, count);
         let one := two_parts(own, la, [i], [j], there);
         let P1 := λ (w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::of_nat(count) } });
-        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(_, _, Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
+        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
     }
 
     theorem second_runs(
@@ -280,7 +280,7 @@ namespace Native {
                         let r := Room::mk(width, Succ(n), args, Succ(k));
                         let two :=
                             two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, Succ(n))], setup_second(r), there);
-                        Eventually::then(first_runs(own, sound, Succ(n), small, v, la, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, second_at, Succ(k), le_of_leb(_, _, Refl()), behind, x, _, h.snd, two.snd), λ w g => {
+                        Eventually::then(first_runs(own, sound, Succ(n), small, v, la, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, second_at, Succ(k), le_of_leb(Refl()), behind, x, _, h.snd, two.snd), λ w g => {
                             let same := SameBehind::then(h.fst.same, g.fst.same);
                             WithRoom::mk(g.snd, same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
                         }))

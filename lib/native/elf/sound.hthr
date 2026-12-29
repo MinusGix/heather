@@ -38,7 +38,7 @@ namespace Elf::Raw {
                     map_eq(λ (v: BitVec(w)) => v.bit_at(i), x, x.band(BitVec::low_mask(k, n := w)), eq_mask.symm);
                 have b_and := BitVec::bit_at_band(w, x, BitVec::low_mask(k, n := w), i);
                 have b_lm := BitVec::bit_at_low_mask(w, k, i, in_w);
-                have b_false: Nat::le_bool(Succ(i), k) = false := leb_false(Succ(i), k, by omega);
+                have b_false: Nat::le_bool(Succ(i), k) = false := leb_false(by omega);
                 have af := Bool::and_false_r(x.bit_at(i));
                 by rw(b_eq, b_and, b_lm, b_false, af)
             },
@@ -336,13 +336,13 @@ namespace Elf::Raw {
         ⟨
             λ h => {
                 have parts := Bool::and_true_split(h);
-                have h1: off.to_nat() <= n.to_nat() := le_of_leb(_, _, parts.left);
-                have h2: sz.to_nat() <= (n - off).to_nat() := le_of_leb(_, _, parts.right);
+                have h1: off.to_nat() <= n.to_nat() := le_of_leb(parts.left);
+                have h2: sz.to_nat() <= (n - off).to_nat() := le_of_leb(parts.right);
                 by omega
             },
             λ h => {
-                have h1: Nat::le_bool(off.to_nat(), n.to_nat()) = true := leb_true(_, _, by omega);
-                have h2: Nat::le_bool(sz.to_nat(), (n - off).to_nat()) = true := leb_true(_, _, by omega);
+                have h1: Nat::le_bool(off.to_nat(), n.to_nat()) = true := leb_true(by omega);
+                have h2: Nat::le_bool(sz.to_nat(), (n - off).to_nat()) = true := leb_true(by omega);
                 by rw(range_fits_u64, h1, h2)
             },
         ⟩
@@ -727,7 +727,7 @@ namespace Elf::Raw {
         ok: off.to_nat() + bound <= n.to_nat(),
         cw: Nat::le_bool(c + w, bound) = true,
     ): (off + BitVec::of_nat(c, n := 64)).to_nat() + w <= n.to_nat() {
-        have hcw: c + w <= bound := le_of_leb(c + w, bound, cw);
+        have hcw: c + w <= bound := le_of_leb(cw);
         by omega
     }
 
@@ -737,7 +737,7 @@ namespace Elf::Raw {
         ok: off.to_nat() + bound <= n.to_nat(),
         cw: Nat::le_bool(c + 1, bound) = true,
     ): (off + BitVec::of_nat(c, n := 64)).to_nat() < file.len() {
-        have hcw: c + 1 <= bound := le_of_leb(c + 1, bound, cw);
+        have hcw: c + 1 <= bound := le_of_leb(cw);
         by omega
     }
 
@@ -747,7 +747,7 @@ namespace Elf::Raw {
         ok: off.to_nat() + bound <= n.to_nat(),
         pos: Nat::le_bool(1, bound) = true,
     ): off.to_nat() < file.len() {
-        have hp: 1 <= bound := le_of_leb(1, bound, pos);
+        have hp: 1 <= bound := le_of_leb(pos);
         by omega
     }
 
@@ -757,7 +757,7 @@ namespace Elf::Raw {
         ok: off.to_nat() + bound <= n.to_nat(),
         cw: Nat::le_bool(c + w, bound) = true,
     ): ∃ v: ℕ, Bytes::read_le(w)(file.drop(off.to_nat() + c)) = Some((v, file.drop(off.to_nat() + (c + w)))) {
-        have hcw: c + w <= bound := le_of_leb(c + w, bound, cw);
+        have hcw: c + w <= bound := le_of_leb(cw);
         have ⟨v, hv, _⟩ := read_le_exists(w)(file.drop(off.to_nat() + c), by omega);
         have dd := drop_drop(file, off.to_nat() + c, w);
         have aa := add_assoc(off.to_nat(), c, w);
@@ -772,7 +772,7 @@ namespace Elf::Raw {
         Bytes::read_le(1)(file.drop(off.to_nat() + c))
         = Some((at(file, (off + BitVec::of_nat(c, n := 64)).to_nat(), off_u64_in_file(file, n, off, c, bound, fits, ok, cw)).to_nat(), file.drop(off.to_nat() + (c + 1))))
     {
-        have hcw: c + 1 <= bound := le_of_leb(c + 1, bound, cw);
+        have hcw: c + 1 <= bound := le_of_leb(cw);
         have r := read_le_1(file, off.to_nat() + c, by omega);
         have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
         have byte_eq: at(file, (off + BitVec::of_nat(c, n := 64)).to_nat(), off_u64_in_file(file, n, off, c, bound, fits, ok, cw)) = at(file, off.to_nat() + c, by omega) :=
@@ -791,7 +791,7 @@ namespace Elf::Raw {
         Bytes::read_le(2)(file.drop(off.to_nat() + c))
         = Some((read_u16_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 2))))
     {
-        have hcw: c + 2 <= bound := le_of_leb(c + 2, bound, cw);
+        have hcw: c + 2 <= bound := le_of_leb(cw);
         have r := read_u16_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
         have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
         have aa := add_assoc(off.to_nat(), c, 2);
@@ -808,7 +808,7 @@ namespace Elf::Raw {
         Bytes::read_le(4)(file.drop(off.to_nat() + c))
         = Some((read_u32_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 4))))
     {
-        have hcw: c + 4 <= bound := le_of_leb(c + 4, bound, cw);
+        have hcw: c + 4 <= bound := le_of_leb(cw);
         have r := read_u32_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
         have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
         have aa := add_assoc(off.to_nat(), c, 4);
@@ -825,7 +825,7 @@ namespace Elf::Raw {
         Bytes::read_le(8)(file.drop(off.to_nat() + c))
         = Some((read_u64_le(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r).to_nat(), file.drop(off.to_nat() + (c + 8))))
     {
-        have hcw: c + 8 <= bound := le_of_leb(c + 8, bound, cw);
+        have hcw: c + 8 <= bound := le_of_leb(cw);
         have r := read_u64_le_spec(file, n, off + BitVec::of_nat(c, n := 64), fits, ok_r);
         have idx_eq: (off + BitVec::of_nat(c, n := 64)).to_nat() = off.to_nat() + c := by omega;
         have aa := add_assoc(off.to_nat(), c, 8);
@@ -967,19 +967,19 @@ namespace Elf::Raw {
                 have i1 := Bool::and_true_split(i2.left);
                 have hstr: e_shstrndx = 0 ∨ Succ(e_shstrndx) <= e_shnum :=
                     match Bool::or_true_split(e1.right) {
-                        Inl(z) => Inl(same_sound(_, _, z)),
-                        Inr(lt) => Inr(le_of_leb(_, _, lt)),
+                        Inl(z) => Inl(same_sound(z)),
+                        Inr(lt) => Inr(le_of_leb(lt)),
                     };
                 ⟨
-                    same_sound(_, _, m1.left),
-                    same_sound(_, _, m1.right),
-                    same_sound(_, _, m2.right),
-                    same_sound(_, _, m3.right),
-                    same_sound(_, _, i1.left),
-                    same_sound(_, _, i1.right),
-                    same_sound(_, _, i2.right),
-                    same_sound(_, _, i3.right),
-                    le_of_leb(_, _, e2.right),
+                    same_sound(m1.left),
+                    same_sound(m1.right),
+                    same_sound(m2.right),
+                    same_sound(m3.right),
+                    same_sound(i1.left),
+                    same_sound(i1.right),
+                    same_sound(i2.right),
+                    same_sound(i3.right),
+                    le_of_leb(e2.right),
                     hstr,
                     Option::some_inj(g.right).symm,
                 ⟩
@@ -989,11 +989,11 @@ namespace Elf::Raw {
                     by rw(q0, q1, q2, q3);
                 have b_id: (Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(data, ELFDATA2LSB) && Nat::eq_bool(ident_ver, EV_CURRENT) && Nat::eq_bool(e_version, EV_CURRENT)) = true :=
                     by rw(q4, q5, q6, qv);
-                have b_sz: Nat::le_bool(EHDR_SIZE, e_ehsize) = true := leb_true(_, _, qeh);
+                have b_sz: Nat::le_bool(EHDR_SIZE, e_ehsize) = true := leb_true(qeh);
                 have b_str: (Nat::eq_bool(e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(e_shstrndx), e_shnum)) = true :=
                     match hstr {
                         Inl(z) => { rw(z); Refl() },
-                        Inr(lt) => Bool::or_true_iff.mpr(Inr(leb_true(_, _, lt))),
+                        Inr(lt) => Bool::or_true_iff.mpr(Inr(leb_true(lt))),
                     };
                 have all_ok :=
                     Bool::and_true_of(_, _, Bool::and_true_of(_, _, Bool::and_true_of(_, _, b_mag, b_id), b_sz), b_str);
@@ -1722,7 +1722,7 @@ namespace Elf::Raw {
         have p2 := is_pow2_u64_iff(p_align);
         ⟨
             λ h => match h {
-                Inl(le1) => Bool::or_true_iff.mpr(Inl(leb_true(_, _, by omega))),
+                Inl(le1) => Bool::or_true_iff.mpr(Inl(leb_true(by omega))),
                 Inr(⟨pw, eq_u⟩) => {
                     have pow_n: p_align.to_nat().is_pow2() = true := p2.mp(pw);
                     have eq_n: (p_offset & (p_align - 1)).to_nat() = (p_vaddr & (p_align - 1)).to_nat() :=
@@ -1740,14 +1740,14 @@ namespace Elf::Raw {
             },
             λ h => match Bool::or_true_split(h) {
                 Inl(le1) => {
-                    have le_n: p_align.to_nat() <= 1 := le_of_leb(_, _, le1);
+                    have le_n: p_align.to_nat() <= 1 := le_of_leb(le1);
                     Inl(by omega)
                 },
                 Inr(rest) => {
                     have parts := Bool::and_true_split(rest);
                     have pow_u: is_pow2_u64(p_align) = true := p2.mpr(parts.left);
                     have mod_eq: p_offset.to_nat() % p_align.to_nat() = p_vaddr.to_nat() % p_align.to_nat() :=
-                        same_sound(_, _, parts.right);
+                        same_sound(parts.right);
                     have m1 := band_sub_one_pow2(p_offset, p_align, parts.left);
                     have m2 := band_sub_one_pow2(p_vaddr, p_align, parts.left);
                     have eq_n: (p_offset & (p_align - 1)).to_nat() = (p_vaddr & (p_align - 1)).to_nat() :=
@@ -1780,7 +1780,7 @@ namespace Elf::Raw {
                         have h_fm: p_filesz.to_nat() <= p_memsz.to_nat() := ok.left.left;
                         have h_rf: p_offset.to_nat() + p_filesz.to_nat() <= n.to_nat() := rf_iff.mp(ok.left.right);
                         have h_al := al_iff.mp(ok.right);
-                        Bool::and_true_of(_, _, Bool::and_true_of(_, _, leb_true(_, _, h_fm), leb_true(_, _, h_rf)), h_al)
+                        Bool::and_true_of(_, _, Bool::and_true_of(_, _, leb_true(h_fm), leb_true(h_rf)), h_al)
                     },
                     λ _ => Refl(),
                 ⟩
@@ -1790,9 +1790,9 @@ namespace Elf::Raw {
                     λ hv => {
                         have c1 := Bool::and_true_split(hv);
                         have c0 := Bool::and_true_split(c1.left);
-                        have h_fm: p_filesz.to_nat() <= p_memsz.to_nat() := le_of_leb(_, _, c0.left);
+                        have h_fm: p_filesz.to_nat() <= p_memsz.to_nat() := le_of_leb(c0.left);
                         have h_rf: range_fits_u64(p_offset, p_filesz, n) = true :=
-                            rf_iff.mpr(le_of_leb(_, _, c0.right));
+                            rf_iff.mpr(le_of_leb(c0.right));
                         have h_al := al_iff.mpr(c1.right);
                         false_elim(ok(⟨⟨h_fm, h_rf⟩, h_al⟩))
                     },
@@ -1820,7 +1820,7 @@ namespace Elf::Raw {
                                 have zn: p_filesz.to_nat() = 0 := by omega;
                                 Bool::or_true_iff.mpr(Inl({ rw(zn); Refl() }))
                             },
-                            Inr(rf) => Bool::or_true_iff.mpr(Inr(leb_true(_, _, rf_iff.mp(rf)))),
+                            Inr(rf) => Bool::or_true_iff.mpr(Inr(leb_true(rf_iff.mp(rf)))),
                         },
                         λ _ => Refl(),
                     ⟩
@@ -1829,10 +1829,10 @@ namespace Elf::Raw {
                         λ eq => match (by omega: Empty) {},
                         λ hv => match Bool::or_true_split(hv) {
                             Inl(z) => {
-                                have zn: p_filesz.to_nat() = 0 := same_sound(_, _, z);
+                                have zn: p_filesz.to_nat() = 0 := same_sound(z);
                                 false_elim(ok(Inl(by omega)))
                             },
-                            Inr(le) => false_elim(ok(Inr(rf_iff.mpr(le_of_leb(_, _, le))))),
+                            Inr(le) => false_elim(ok(Inr(rf_iff.mpr(le_of_leb(le))))),
                         },
                     ⟩
                 }
@@ -1931,7 +1931,7 @@ namespace Elf::Raw {
                 0 => ⟨λ _ => Inl(Refl()), λ _ => Triv⟩,
                 k + 1 => match lt_or_ge(e_phentsize, PHDR_SIZE) {
                     Inl(lt_sz) => {
-                        have bf1: Nat::le_bool(PHDR_SIZE, e_phentsize) = false := leb_false(_, _, lt_sz);
+                        have bf1: Nat::le_bool(PHDR_SIZE, e_phentsize) = false := leb_false(lt_sz);
                         have bf: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = false := {
                             rw(bf1);
                             Refl()
@@ -1950,7 +1950,7 @@ namespace Elf::Raw {
                     Inr(ge) => match lt_or_ge(file.len(), e_phoff + Succ(k) * e_phentsize) {
                         Inl(lt_fit) => {
                             have bf2: Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len()) = false :=
-                                leb_false(_, _, lt_fit);
+                                leb_false(lt_fit);
                             have bf: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = false := {
                                 rw(bf2);
                                 Bool::and_false_r(_)
@@ -1969,7 +1969,7 @@ namespace Elf::Raw {
                         },
                         Inr(fit) => {
                             have hg: (Nat::le_bool(PHDR_SIZE, e_phentsize) && Nat::le_bool(e_phoff + Succ(k) * e_phentsize, file.len())) = true :=
-                                Bool::and_true_of(_, _, leb_true(_, _, ge), leb_true(_, _, fit));
+                                Bool::and_true_of(_, _, leb_true(ge), leb_true(fit));
                             have ⟨rows, h_rows, h_rows_iff⟩ := read_strided_rows_iff(
                                 phdr_widths, e_phentsize, Succ(k), file,
                                 λ r => phdr_valid(file.len(), phdr_of_row(r)),
@@ -2098,7 +2098,7 @@ namespace Elf::Raw {
                                     have fl := h_fit(pos_s);
                                     have mul_le: i.to_nat() * phentsize.to_nat() <= Succ(i.to_nat()) * phentsize.to_nat() :=
                                         mul_le_mono_r(phentsize.to_nat(), i.to_nat(), Succ(i.to_nat()), le_succ_r(i.to_nat(), i.to_nat(), le_refl(i.to_nat())));
-                                    le_trans(_, _, _, add_le_mono_l(phoff.to_nat(), _, _, mul_le), fl)
+                                    le_trans(add_le_mono_l(phoff.to_nat(), _, _, mul_le), fl)
                                 };
                                 have prev_ok: PhdrsOkUpTo(file, phoff.to_nat(), phentsize.to_nat(), i.to_nat()) :=
                                     ⟨prev_fit, λ j hj => h_all(j, le_succ_r(Succ(j), i.to_nat(), hj))⟩;
@@ -2134,7 +2134,7 @@ namespace Elf::Raw {
                                                 Inl(lt_i) => prev.right(j, lt_i),
                                                 Inr(ge_i) => {
                                                     have jeq: j = i.to_nat() :=
-                                                        le_antisym(j, i.to_nat(), nat_lower_le(j, i.to_nat(), hj), ge_i);
+                                                        le_antisym(nat_lower_le(j, i.to_nat(), hj), ge_i);
                                                     rw(jeq);
                                                     ⟨row_k, h_row_k, v_k⟩
                                                 },
@@ -2337,7 +2337,7 @@ namespace Elf::Raw {
                     have parts := Bool::and_true_split(hv);
                     match Bool::or_true_split(parts.left) {
                         Inl(le1) => {
-                            have hle: sh_addralign.to_nat() <= 1 := le_of_leb(_, _, le1);
+                            have hle: sh_addralign.to_nat() <= 1 := le_of_leb(le1);
                             have hgt := c1.left;
                             match (by omega: Empty) {}
                         },
@@ -2353,15 +2353,15 @@ namespace Elf::Raw {
                     match Bool::or_true_split(parts.right) {
                         Inl(b_or) => match Bool::or_true_split(b_or) {
                             Inl(z) => {
-                                have zn: sh_type.to_nat() = 0 := same_sound(_, _, z);
+                                have zn: sh_type.to_nat() = 0 := same_sound(z);
                                 false_elim(c2.left.left(by omega))
                             },
                             Inr(e8) => {
-                                have n8: sh_type.to_nat() = 8 := same_sound(_, _, e8);
+                                have n8: sh_type.to_nat() = 8 := same_sound(e8);
                                 false_elim(c2.left.right(by omega))
                             },
                         },
-                        Inr(le) => false_elim(c2.right(rf.mpr(le_of_leb(_, _, le)))),
+                        Inr(le) => false_elim(c2.right(rf.mpr(le_of_leb(le)))),
                     }
                 },
             ⟩
@@ -2372,7 +2372,7 @@ namespace Elf::Raw {
                         true => Bool::or_true_iff.mpr(Inr(p2.mp(hp))),
                         false => false_elim(c1(⟨by omega, λ t => impossible_tf(t.symm.trans(hp))⟩)),
                     },
-                    Inr(le1) => Bool::or_true_iff.mpr(Inl(leb_true(_, _, le1))),
+                    Inr(le1) => Bool::or_true_iff.mpr(Inl(leb_true(le1))),
                 };
             have bnd_ok: (Nat::eq_bool(sh_type.to_nat(), SHT_NULL) || Nat::eq_bool(sh_type.to_nat(), SHT_NOBITS) || Nat::le_bool(sh_offset.to_nat() + sh_size.to_nat(), n.to_nat())) = true :=
                 match eq_dec(sh_type.to_nat(), 0) {
@@ -2380,7 +2380,7 @@ namespace Elf::Raw {
                     Inr(nz0) => match eq_dec(sh_type.to_nat(), 8) {
                         Inl(e8) => Bool::or_true_iff.mpr(Inl(Bool::or_true_iff.mpr(Inr({ rw(e8); Refl() })))),
                         Inr(nz8) => match hrf: range_fits_u64(sh_offset, sh_size, n) {
-                            true => Bool::or_true_iff.mpr(Inr(leb_true(_, _, rf.mp(hrf)))),
+                            true => Bool::or_true_iff.mpr(Inr(leb_true(rf.mp(hrf)))),
                             false =>
                                 false_elim(c2(⟨⟨λ e => nz0(by omega), λ e => nz8(by omega)⟩, λ t => impossible_tf(t.symm.trans(hrf))⟩)),
                         },
@@ -2480,7 +2480,7 @@ namespace Elf::Raw {
                 0 => ⟨λ _ => Inl(Refl()), λ _ => Triv⟩,
                 k + 1 => match lt_or_ge(e_shentsize, SHDR_SIZE) {
                     Inl(lt_sz) => {
-                        have bf1: Nat::le_bool(SHDR_SIZE, e_shentsize) = false := leb_false(_, _, lt_sz);
+                        have bf1: Nat::le_bool(SHDR_SIZE, e_shentsize) = false := leb_false(lt_sz);
                         have bf: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = false := {
                             rw(bf1);
                             Refl()
@@ -2499,7 +2499,7 @@ namespace Elf::Raw {
                     Inr(ge) => match lt_or_ge(file.len(), e_shoff + Succ(k) * e_shentsize) {
                         Inl(lt_fit) => {
                             have bf2: Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len()) = false :=
-                                leb_false(_, _, lt_fit);
+                                leb_false(lt_fit);
                             have bf: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = false := {
                                 rw(bf2);
                                 Bool::and_false_r(_)
@@ -2518,7 +2518,7 @@ namespace Elf::Raw {
                         },
                         Inr(fit) => {
                             have hg: (Nat::le_bool(SHDR_SIZE, e_shentsize) && Nat::le_bool(e_shoff + Succ(k) * e_shentsize, file.len())) = true :=
-                                Bool::and_true_of(_, _, leb_true(_, _, ge), leb_true(_, _, fit));
+                                Bool::and_true_of(_, _, leb_true(ge), leb_true(fit));
                             have ⟨rows, h_rows, h_rows_iff⟩ := read_strided_rows_iff(
                                 shdr_widths, e_shentsize, Succ(k), file,
                                 λ r => shdr_valid(file.len(), shdr_of_row(r)),
@@ -2612,7 +2612,7 @@ namespace Elf::Raw {
                                     have fl := h_fit(pos_s);
                                     have mul_le: i.to_nat() * shentsize.to_nat() <= Succ(i.to_nat()) * shentsize.to_nat() :=
                                         mul_le_mono_r(shentsize.to_nat(), i.to_nat(), Succ(i.to_nat()), le_succ_r(i.to_nat(), i.to_nat(), le_refl(i.to_nat())));
-                                    le_trans(_, _, _, add_le_mono_l(shoff.to_nat(), _, _, mul_le), fl)
+                                    le_trans(add_le_mono_l(shoff.to_nat(), _, _, mul_le), fl)
                                 };
                                 have prev_ok: ShdrsOkUpTo(file, shoff.to_nat(), shentsize.to_nat(), i.to_nat()) :=
                                     ⟨prev_fit, λ j hj => h_all(j, le_succ_r(Succ(j), i.to_nat(), hj))⟩;
@@ -2648,7 +2648,7 @@ namespace Elf::Raw {
                                                 Inl(lt_i) => prev.right(j, lt_i),
                                                 Inr(ge_i) => {
                                                     have jeq: j = i.to_nat() :=
-                                                        le_antisym(j, i.to_nat(), nat_lower_le(j, i.to_nat(), hj), ge_i);
+                                                        le_antisym(nat_lower_le(j, i.to_nat(), hj), ge_i);
                                                     rw(jeq);
                                                     ⟨row_k, h_row_k, v_k⟩
                                                 },

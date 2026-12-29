@@ -42,18 +42,18 @@ namespace Pages({ count: u64 }) {
     theorem away_bit(s: Pages(count), p: ℕ, low: p < 64 * rows(count).to_nat()):
         s.away(p) = s.has(table_end(count.to_nat()) + p / 64, p % 64)
     {
-        by rw(Pages::away, leb_true(_, _, low))
+        by rw(Pages::away, leb_true(low))
     }
 
     theorem away_past(s: Pages(count), p: ℕ, past: 64 * rows(count).to_nat() <= p): s.away(p) = false {
-        by rw(Pages::away, leb_false(_, _, le_refl_next(past)))
+        by rw(Pages::away, leb_false(le_refl_next(past)))
     }
 
     theorem away_place(s: Pages(count), p: u64, low: p < count):
         away_at(count, p >> 6).to_nat() = table_end(count.to_nat()) + p.to_nat() / 64
     {
         have row: p >> 6 < rows(count) := s.region.row_of(p, low);
-        away_word_is(p, _, used_at(p), s.region.away_is(p >> 6, le_of_lt(_, _, row)))
+        away_word_is(p, _, used_at(p), s.region.away_is(p >> 6, le_of_lt(row)))
     }
 }
 
@@ -90,7 +90,7 @@ namespace Pages({ count: u64 }) {
         s: Pages(count), r: u64, low: r < rows(count), p: ℕ,
         at: p / 64 = r.to_nat(),
     ): s.away_word(r, low).bit_at(p % 64) = s.away(p) {
-        s.has_word(away_at(count, r), _, table_end(count.to_nat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(_, _, low)), at)).trans(s.away_bit(p, word_below(p, r.to_nat(), rows(count).to_nat(), at, low)).symm)
+        s.has_word(away_at(count, r), _, table_end(count.to_nat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(low)), at)).trans(s.away_bit(p, word_below(p, r.to_nat(), rows(count).to_nat(), at, low)).symm)
     }
 
     theorem some_away_is(s: Pages(count)): OneYes(64 * rows(count).to_nat(), s.away, s.some_away()) {
@@ -243,7 +243,7 @@ theorem over_same(
     if is: x % 512 = 0 {
         by rw(over, bits(is))
     } else {
-        have no: begins_page(x) = false := not_true(_, λ e => is(same_sound(_, _, e)));
+        have no: begins_page(x) = false := not_true(_, λ e => is(same_sound(e)));
         by rw(over, no)
     }
 }

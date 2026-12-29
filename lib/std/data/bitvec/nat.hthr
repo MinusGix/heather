@@ -179,7 +179,7 @@ namespace BitVec {
 
 namespace BitVec {
     theorem eq_of_eq_bit(n: ℕ, a, b: BitVec(n), h: a.eq_bit(b)): a = b {
-        to_nat_inj(same_sound(a.to_nat(), b.to_nat(), h))
+        to_nat_inj(same_sound(h))
     }
 
     theorem ne_of_eq_bit(n: ℕ, a, b: BitVec(n), h: a.eq_bit(b) = false): ¬(a = b) {

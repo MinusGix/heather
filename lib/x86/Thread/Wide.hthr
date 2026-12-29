@@ -642,7 +642,7 @@ namespace Prog {
         λ a => {
             have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Member<_>(a, wrote) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
-                true => λ e => Inr({ rw(-Linear::reach(la, a)); h(Bits::toNat(a - la), le_of_leb(_, _, e)) }),
+                true => λ e => Inr({ rw(-Linear::reach(la, a)); h(Bits::toNat(a - la), le_of_leb(e)) }),
             };
             by_place(blt(Bits::toNat(a - la), n), Refl())
         }

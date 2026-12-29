@@ -44,7 +44,7 @@ namespace BitString {
 
 theorem differ(a, b: ℕ, h: a = b → Empty): beq(a, b) = false {
     have by_value: (c: Bool) → beq(a, b) = c → c = false := λ c => match c {
-        true => λ e => false_elim(h(same_sound(a, b, e))),
+        true => λ e => false_elim(h(same_sound(e))),
         false => λ _ => Refl(),
     };
     by_value(beq(a, b), Refl())
@@ -64,7 +64,7 @@ theorem xor_back(p, x: Bool): p.xor(p.xor(x)) = x {
 
 theorem alike_after(k, a, b: ℕ): beq(k + a, k + b) = beq(a, b) {
     have by_value: (c: Bool) → beq(a, b) = c → beq(k + a, k + b) = c := λ c => match c {
-        true => λ e => alike(k + a, k + b, map_eq(λ x => k + x, a, b, same_sound(a, b, e))),
+        true => λ e => alike(k + a, k + b, map_eq(λ x => k + x, a, b, same_sound(e))),
         false => λ e => differ(k + a, k + b, λ h => impossible_tf(Eq::trans(alike(a, b, by omega), e))),
     };
     by_value(beq(a, b), Refl())
@@ -174,7 +174,7 @@ namespace Bytewise {
         let d := Bits::toNat(a - la);
         have by_place: (c: Bool) → blt(d, n) = c → (if c { old.setBit(8 * j + b, x).lane(8, d) } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => {
-                have in_: d < n := le_of_leb(Succ(d), n, e);
+                have in_: d < n := le_of_leb(e);
                 BitVec::ext_bit_at(λ c l => {
                     have fits: 8 * d + c < w :=
                         eq_subst_r(λ (k: ℕ) => 8 * d + c < k, wide, byte_before(d, n, c, in_, l));
@@ -207,15 +207,15 @@ namespace Bytewise {
         have by_place: (c: Bool) → beq(d, j) = c → part(a) = whole(a) := λ c => match c {
             true => λ e => {
                 have here: a = at :=
-                    Eq::trans(Linear::reach(la, a), map_eq(λ (k: ℕ) => la + bv(k, 64), d, j, same_sound(d, j, e)));
+                    Eq::trans(Linear::reach(la, a), map_eq(λ (k: ℕ) => la + bv(k, 64), d, j, same_sound(e)));
                 have one: part(at) = m(at).setBit(b, x) :=
-                    eq_subst_r(λ (a: Linear) => part(a) = m(a).setBit(b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(1, 2 ^ 64, Refl()), 0, b, lt_succ_self(0), g, x));
+                    eq_subst_r(λ (a: Linear) => part(a) = m(a).setBit(b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(Refl()), 0, b, lt_succ_self(0), g, x));
                 eq_subst_r(λ (a: Linear) => part(a) = whole(a), here, Eq::trans(one, set_here(m, w, n, la, wide, small, j, b, h, g, x)))
             },
             false => λ e => {
                 have far: d = j → Empty := λ k => impossible_tf(Eq::trans(alike(d, j, k), e));
                 have out: Bits::toNat(a - at) = 0 → Empty :=
-                    λ k => far(map_eq(λ (a: Linear) => Bits::toNat(a - la), a, at, Eq::trans(Linear::reach(at, a), map_eq(λ (k: ℕ) => at + bv(k, 64), _, 0, k).trans(Linear::plus_zero(at)))).trans(Linear::between(la, j, lt_of_lt_of_le(j, n, _, h, small))));
+                    λ k => far(map_eq(λ (a: Linear) => Bits::toNat(a - la), a, at, Eq::trans(Linear::reach(at, a), map_eq(λ (k: ℕ) => at + bv(k, 64), _, 0, k).trans(Linear::plus_zero(at)))).trans(Linear::between(la, j, lt_of_lt_of_le(h, small))));
                 Eq::trans(set_apart(m, 8, 1, at, Refl(), 0, b, lt_succ_self(0), g, x, a, out), set_apart(m, w, n, la, wide, j, b, h, g, x, a, far))
             },
         };

@@ -36,7 +36,7 @@ theorem pages_grow(step, more: ℕ): pages_until(step) <= pages_until(more + ste
                 have longer := new_pages_longer(λ _ => 0, in_pages(next_asked(more + step)), in_pages(first));
                 eq_subst_l(λ (log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, in_pages(log)), is, eq_subst_l(λ (log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, log), in_pages_both(_, _), longer))
             };
-            le_trans(_, _, _, ih, next)
+            le_trans(ih, next)
         },
     }
 }
@@ -97,7 +97,7 @@ theorem steps_left({ k: ℕ }, late: 7 <= k): (k - 7) + 7 = k { by omega }
 
 theorem step_early(step: ℕ, small: room_at(step) < 512): step <= 7 {
     match step {
-        0 => le_of_leb(0, 7, Refl()),
+        0 => le_of_leb(Refl()),
         k + 1 => match lt_or_ge(k, 7) {
             Inl(early) => early,
             Inr(late) => {
@@ -116,4 +116,4 @@ theorem next_small(step: ℕ, small: room_at(step) < 512, early: step <= 7): roo
 }
 
 // 16 pages are enough for 512 items.
-theorem sixteen_pages: Enough(16, 7) { Enough::mk(le_of_leb(_, _, Refl()), Refl()) }
+theorem sixteen_pages: Enough(16, 7) { Enough::mk(le_of_leb(Refl()), Refl()) }

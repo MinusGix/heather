@@ -452,7 +452,7 @@ namespace ByteTable {
                 have fine: d.step(s, c) = d.step(s, b.to_nat()) := tells.same(s, c, b.to_nat(), fine(s, m), like);
                 have class: of(d, key, letters, all).class_of(b.to_nat()) = ByteTable::place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
                     rw(class_of, of, nth_classes(key, letters, b.to_nat(), b.to_nat_lt_pow));
-                    BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(_, _, _, near, few))
+                    BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(near, few))
                 };
                 have even: ∀ r ∈ all.map(row(d, letters, all)), r.len() = letters.len() := λ r m => {
                     let ⟨s, _, is⟩ := Mem::map.mp(m);

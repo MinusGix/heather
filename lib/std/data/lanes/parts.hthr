@@ -41,7 +41,7 @@ namespace Lanes {
     inst fn place_number({ m: ℕ }) → Place(m, λ i _ => i) { Place::mk(λ _ _ => Refl()) }
 
     theorem word_number({ w: ℕ }, x: BitVec(w), i: ℕ, h: i < x.to_nat()): BitVec::of_nat<w>(i).to_nat() = i {
-        BitVec::to_nat_of_nat(w, i, lt_trans(_, _, _, h, BitVec::to_nat_lt_pow(x)))
+        BitVec::to_nat_of_nat(w, i, lt_trans(h, BitVec::to_nat_lt_pow(x)))
     }
 
     inst fn place_word({ w: ℕ }, { x: BitVec(w) }) → Place(x.to_nat(), λ i _ => BitVec::of_nat<w>(i).to_nat()) {
@@ -150,7 +150,7 @@ namespace Lanes {
         { low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < m },
         inst p: Place(m, place),
     ) → @There(A, A, n, m, λ i out h => Buffer::get(m, out, place(i, h), low(i, h))) {
-        There::mk(λ _ _ x => x, λ i out h => at_place(λ k g => Buffer::get(m, out, k, g), p.is(i, h), h, low(i, h)), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(_, _, _, there, out.room)))
+        There::mk(λ _ _ x => x, λ i out h => at_place(λ k g => Buffer::get(m, out, k, g), p.is(i, h), h, low(i, h)), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(there, out.room)))
     }
 
     // Something that doesn't look.

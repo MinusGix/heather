@@ -239,7 +239,7 @@ namespace LastText {
         one: Native::OnStack(m, sp, size, i, t),
         up: size <= larger,
     ): Native::OnStack(m, sp, larger, i, t) {
-        Native::OnStack { off: one.off, address: one.address, ends: le_trans(_, _, _, one.ends, up), text: one.text }
+        Native::OnStack { off: one.off, address: one.address, ends: le_trans(one.ends, up), text: one.text }
     }
 
     theorem last_or_later(i, j: ℕ, h: i <= j): i = j ∨ Succ(i) <= j {
@@ -334,7 +334,7 @@ namespace LastText {
         h: Bits::msb(((x.complement()) & y) | (((x.complement()) | y) & (x - y))).not() = true,
     ): q <= p {
         have b: blt(x.to_nat(), y.to_nat()) = false := Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h));
-        if low: x.to_nat() < y.to_nat() { impossible_tf(leb_true(_, _, low).symm.trans(b)) } else { by omega }
+        if low: x.to_nat() < y.to_nat() { impossible_tf(leb_true(low).symm.trans(b)) } else { by omega }
     }
 
     theorem is_below(
@@ -344,7 +344,7 @@ namespace LastText {
         h: Bits::msb(((x.complement()) & y) | (((x.complement()) | y) & (x - y))).not() = false,
     ): p <= q {
         have b: x.to_nat() < y.to_nat() :=
-            le_of_leb(_, _, Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h)));
+            le_of_leb(Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h)));
         by omega
     }
 
@@ -393,7 +393,7 @@ namespace LastText {
     }
 
     theorem no_more(k: ℕ, few: Succ(k) < 2 ^ 64, h: beq(fewer(k), bv(0, 64))): k = 0 {
-        have same: fewer(k).to_nat() = Bits::toNat(bv(0, 64)) := same_sound(_, _, h);
+        have same: fewer(k).to_nat() = Bits::toNat(bv(0, 64)) := same_sound(h);
         have low: k < 2 ^ 64 := by omega;
         Eq::trans(BitVec::to_nat_of_nat(64, k, low), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, one_fewer(k).symm).trans(same))
     }
@@ -448,7 +448,7 @@ namespace LastText {
                 have seen' :=
                     seen_more(seen, l.first, r.found, Native::OnStack { off: one.off, address: one.address, ends: l.second, text: one.text });
                 have few': i <= texts.length() := by omega;
-                have list' := le_trans(_, _, _, list, l.first);
+                have list' := le_trans(list, l.first);
                 match c.snd {
                     Inl(end_) =>
                         Inl(⟨end_.left, Left(size = l.to, a = _, flags = _, few = few', fits = fits', list = list', seen = seen', at_ = end_.right)⟩),
@@ -478,7 +478,7 @@ namespace LastText {
         g: Given(own, v, most, texts), { w: View },
         l: Left(own, v, base, most, texts, g, 41, 0, w),
     ): Found(v, base, most, texts, w) {
-        Found(size = l.size, a = l.a, flags = l.flags, fits = l.fits, all = Native::AllOnStack { small: le_trans(_, _, _, l.fits, g.all.small), count: g.all.count, few: l.list, each: λ i t there => l.seen(i, t, there, le_zero_n(i)) }, at_ = l.at_)
+        Found(size = l.size, a = l.a, flags = l.flags, fits = l.fits, all = Native::AllOnStack { small: le_trans(l.fits, g.all.small), count: g.all.count, few: l.list, each: λ i t there => l.seen(i, t, there, le_zero_n(i)) }, at_ = l.at_)
     }
 
     theorem list_ends(sp: Linear, n: ℕ): end_of_list(sp, bv(n, 64)) = sp + bv(8 * n + 8, 64) {

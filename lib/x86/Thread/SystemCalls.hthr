@@ -99,7 +99,7 @@ namespace Linux {
             eq_subst_l(λ (x: Bits(64)) => service(x) = Some(Service::read), r.number, Refl());
         have mine: own.Writes(Range(start = v.gpr.rsi, size = v.gpr.rdx.to_nat())) :=
             eq_subst_l(λ (size: ℕ) => own.Writes(Range(start = v.gpr.rsi, size = size)), r.size, r.mine);
-        Asks(here = r.here, known = Known(call = Service::read, listed = listed, room = λ la covers => mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
+        Asks(here = r.here, known = Known(call = Service::read, listed = listed, room = λ la covers => mine(la, le_of_leb(covers)), meant = ()), texts = ())
     }
 
     theorem Reading::is(
@@ -178,7 +178,7 @@ namespace Linux {
             have small: k < n := eq_subst_r(λ (n: ℕ) => k < n, firsts_length(a.bytes, n), small);
             have inside: Range(start = start, size = room).Has(start + bv(k, 64)) :=
                 Range::at(start, room, k, by omega);
-            have within: Fills::within(start, room, start + bv(k, 64)) := leb_true(_, _, inside);
+            have within: Fills::within(start, room, start + bv(k, 64)) := leb_true(inside);
             have place: Bits::toNat((start + bv(k, 64)) - start) = k :=
                 map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, offset(start, bv(k, 64))).trans(BitVec::to_nat_of_nat(64, k, by omega));
             have here: overlay(mem, start, room, a.bytes)(start + bv(k, 64)) = a.bytes.getD(Bits::toNat((start + bv(k, 64)) - start), bv(0, 8)) :=
@@ -419,7 +419,7 @@ namespace Linux {
     {
         match is: beq(b, bv(0, 8)) {
             true => {
-                have zero: BitVec::to_nat(b) = 0 := same_sound(_, _, is);
+                have zero: BitVec::to_nat(b) = 0 := same_sound(is);
                 rw(zero);
                 Refl()
             },
@@ -461,7 +461,7 @@ namespace Linux {
         have listed: service(v.gpr.rax) = Some(Service::open) :=
             eq_subst_l(λ (x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
         have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) :=
-            λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(_, _, _, few_within(longest, _, _, at).right, h.long));
+            λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(few_within(longest, _, _, at).right, h.long));
         Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
     }
 
@@ -513,7 +513,7 @@ namespace Linux {
     fn Timing::asks({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::time) :=
             eq_subst_l(λ (x: Bits(64)) => service(x) = Some(Service::time), h.number, Refl());
-        Asks(here = h.here, known = Known(call = Service::time, listed = listed, room = λ la covers => h.mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
+        Asks(here = h.here, known = Known(call = Service::time, listed = listed, room = λ la covers => h.mine(la, le_of_leb(covers)), meant = ()), texts = ())
     }
 
     theorem Timing::is(

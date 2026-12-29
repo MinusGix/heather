@@ -50,7 +50,7 @@ theorem no_open(count, first: ℕ, live: Blocks, lie: Lie(count, first, live)): 
                 });
                 by rw(none, Bool::and_false_r(_))
             } else {
-                have off: is_class(Some(k), 16) = false := not_true(_, λ e => eq(same_sound(k, 16, e)));
+                have off: is_class(Some(k), 16) = false := not_true(_, λ e => eq(same_sound(e)));
                 by rw(off)
             }
         },
@@ -228,7 +228,7 @@ namespace Pages({ count: u64 }) {
 
 theorem ones_there(x: u64, j: ℕ, low: j < x.complement().ctz().to_nat()): j < 64 ∧ x.bit_at(j) {
     have under: j < x.complement().trailing_zeros() := { rw(-BitVec::ctz_to_nat(x.complement())); low };
-    have small: j < 64 := lt_of_lt_of_le(_, _, _, under, BitVec::trailing_zeros_le(64, x.complement()));
+    have small: j < 64 := lt_of_lt_of_le(under, BitVec::trailing_zeros_le(64, x.complement()));
     have off: x.complement().bit_at(j) = false := BitVec::bit_at_under_trailing_zeros(64, x.complement(), j, under);
     have flips: (! x.bit_at(j)) = false := BitVec::bit_at_complement(64, x, j, small).symm.trans(off);
     ⟨small, match x.bit_at(j) {

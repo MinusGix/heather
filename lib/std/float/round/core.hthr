@@ -593,10 +593,10 @@ theorem funits_inner(
     p: Succ(m) <= ftop(F),
     h: Succ(b) <= F.span,
 ): m * pow(2, b) <= max_mag(F) * pow(2, F.span) {
-    let a := mul_le_mono_r(pow(2, b), m, ftop(F), le_of_lt(m, ftop(F), p));
+    let a := mul_le_mono_r(pow(2, b), m, ftop(F), le_of_lt(p));
     let q :=
         le_cast(m * pow(2, b), m * pow(2, b), ftop(F) * pow(2, b), fhalf(F) * pow(2, Succ(b)), Refl(), fbinade_top(F.frac, b), a);
-    le_trans(m * pow(2, b), fhalf(F) * pow(2, Succ(b)), max_mag(F) * pow(2, F.span), q, mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left, pow_le_pow_r(2, Succ(b), F.span, two_positive, h)))
+    le_trans(q, mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left, pow_le_pow_r(2, Succ(b), F.span, two_positive, h)))
 }
 
 theorem flast_bound(m, k, t, r: ℕ, h: Succ(m + k) <= t, e: r + Succ(k) = t): m <= r { by omega }
@@ -686,9 +686,9 @@ theorem grid_bracket(
 ): Nat::le_bool(Succ(a), b) = st → Round::Approx(F, x, h, st) {
     match st {
         false =>
-            λ (p: Nat::le_bool(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => drat(Dyadic::mk(OfNat(j), e)) ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+            λ (p: Nat::le_bool(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => drat(Dyadic::mk(OfNat(j), e)) ≈ fgrid(F, OfNat(h)), le_antisym(lo, le_of_not_lt(a, b, not_le_of_leb(p))), l)),
         true =>
-            λ (p: Nat::le_bool(Succ(a), b)) => ⟨by linarith(l, v, (dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): drat(Dyadic::mk(OfNat(a), e)) < drat(Dyadic::mk(OfNat(b), e)))), by linarith(v, r, (dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi): drat(Dyadic::mk(OfNat(b), e)) < drat(Dyadic::mk(OfNat(c), e))))⟩,
+            λ (p: Nat::le_bool(Succ(a), b)) => ⟨by linarith(l, v, (dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(p)): drat(Dyadic::mk(OfNat(a), e)) < drat(Dyadic::mk(OfNat(b), e)))), by linarith(v, r, (dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi): drat(Dyadic::mk(OfNat(b), e)) < drat(Dyadic::mk(OfNat(c), e))))⟩,
     }
 }
 

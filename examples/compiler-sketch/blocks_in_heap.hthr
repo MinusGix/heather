@@ -30,7 +30,7 @@ theorem stays<S>(h: Heap<S>, s, after: S, c: ℕ, same: h.block(after, c) = h.bl
 
 theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if Nat::eq_bool(c, b) { x } else { y }) = y {
     match is: Nat::eq_bool(c, b) {
-        true => false_elim(no(same_sound(c, b, is))),
+        true => false_elim(no(same_sound(is))),
         false => Refl(),
     }
 }

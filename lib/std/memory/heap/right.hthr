@@ -635,7 +635,7 @@ theorem search_place(
                 by rw(same(k.to_nat(), low).symm.trans(on));
             have part: one(begins(c, k.to_nat()) && live(512 * p + k.to_nat()).is_none()) <= places(live, c, p) :=
                 sum_part(512, λ j => one(begins(c, j) && live(512 * p + j).is_none()), k.to_nat(), low);
-            leb_true(1, _, less_first(here, part))
+            leb_true(less_first(here, part))
         },
     }
 }
@@ -762,7 +762,7 @@ namespace Pages({ count: u64 }) {
             s.some_used(p, k).is_some() && s.place_in(c, p, h, k).is_some(),
             _,
             _,
-            by rw(is_free, has, not_some_none(_), leb_true(first, P, a.low)),
+            by rw(is_free, has, not_some_none(_), leb_true(a.low)),
             by rw(is_open, has, room, used_and_room(_, C, _, a.kinds)),
         )
     }
@@ -841,7 +841,7 @@ theorem low_page({ x, p, n: ℕ }, page: x = p, low: n <= x): n <= p { by omega 
 theorem class_is(o: Option<ℕ>, c: ℕ): is_class(o, c) → o = Some(c) {
     match o {
         None => λ no => impossible_ft(no),
-        Some(k) => λ yes => by rw(same_sound(k, c, yes)),
+        Some(k) => λ yes => by rw(same_sound(yes)),
     }
 }
 
@@ -861,7 +861,7 @@ theorem open_parts(live: Blocks, c, p: ℕ, yes: is_open(live, c, p)):
 
 theorem free_parts(first: ℕ, live: Blocks, p: ℕ, yes: is_free(first, live, p)): first <= p ∧ kind(live, p) = None {
     have ⟨low, none⟩ := Bool::and_true_split(yes);
-    ⟨le_of_leb(_, _, low), none_is(_, none)⟩
+    ⟨le_of_leb(low), none_is(_, none)⟩
 }
 
 theorem some_places(c: ℕ, h: c < 17): Nat::le_bool(1, per_page(c)) {

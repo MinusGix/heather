@@ -104,7 +104,7 @@ namespace Native::Owning::Outline {
         ∃ t: Places::State, Through(L, hand_over(us, base, free, xs))(s, t) × Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)
     {
         let H :=
-            handed_over(S, us, base, free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, λ n v e => lt_of_lt_of_le(n, size, free, below_size(sh, n, v, e), le)), args_kept(sh, us)(xs, vs, args, ok), le2);
+            handed_over(S, us, base, free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, λ n v e => lt_of_lt_of_le(below_size(sh, n, v, e), le)), args_kept(sh, us)(xs, vs, args, ok), le2);
         ⟨Places::State::mk(H.regs, s.tree), (H.runs, Entered::mk(
             H.low,
             λ i v e => { rw(good_at(us)(vs, i, v, e)); H.kept(i, v, e) },
@@ -137,7 +137,7 @@ namespace Native::Owning::Outline {
             [x, ..xs] with (ih) => λ h => {
                 let h := Places::and_parts_(_, _, h);
                 let on: (b: Bool) → Nat::eq_bool(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(ys, n) := λ b => match b {
-                    true => λ e _ => Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), h.fst),
+                    true => λ e _ => Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(e), h.fst),
                     false => λ _ => ih(h.snd),
                 };
                 on(_, Refl())

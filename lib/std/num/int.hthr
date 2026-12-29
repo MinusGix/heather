@@ -144,12 +144,12 @@ namespace Int {
     theorem le_antisym_raw(a, b: Int): Int::Le(a, b) → Int::Le(b, a) → a = b {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(m, n, le_antisym(m, n, h, p)),
+                OfNat(n) => λ (h: m <= n, p: n <= m) => cong_ofnat(m, n, le_antisym(h, p)),
                 NegSucc(k) => λ (h: Empty, p: Unit) => ElimEmpty(λ (e: Empty) => OfNat(m) = NegSucc(k), h),
             },
             NegSucc(m) => match b {
                 OfNat(n) => λ (h: Unit, p: Empty) => ElimEmpty(λ (e: Empty) => NegSucc(m) = OfNat(n), p),
-                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(m, k, le_antisym(m, k, p, h)),
+                NegSucc(k) => λ (h: k <= m, p: m <= k) => cong_negsucc(m, k, le_antisym(p, h)),
             },
         }
     }
@@ -158,7 +158,7 @@ namespace Int {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => match c {
-                    OfNat(k) => le_trans(m, n, k),
+                    OfNat(k) => @le_trans(m, n, k),
                     NegSucc(_) => λ (h: m <= n, q: Empty) => q,
                 },
                 NegSucc(n) =>
@@ -171,7 +171,7 @@ namespace Int {
                 },
                 NegSucc(n) => match c {
                     OfNat(_) => λ (h: n <= m, q: Unit) => Triv,
-                    NegSucc(k) => λ (h: n <= m, q: k <= n) => le_trans(k, n, m, q, h),
+                    NegSucc(k) => λ (h: n <= m, q: k <= n) => le_trans(q, h),
                 },
             },
         }

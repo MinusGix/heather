@@ -256,7 +256,7 @@ namespace Places::Short {
             },
             {
                 rw(about_filled(k, j, whole, near, near_of(x), j), same_self(j));
-                filled_own(Nat::le_bool(k, j), whole, about(near, j), X(j), { rw(N(j)); G.self_(j, j_in) }, leb_false(k, j, low))
+                filled_own(Nat::le_bool(k, j), whole, about(near, j), X(j), { rw(N(j)); G.self_(j, j_in) }, leb_false(low))
             },
         )
     }
@@ -403,7 +403,7 @@ namespace Places::Short {
                     λ i n in_ less no_ h g a => match eq_dec(j, i) {
                         Inl(p) => {
                             rw(-p, R.to(n));
-                            says(n).both_x(leb_false(k, n, less), λ yes e => no_(yes, p.symm.trans(same_sound(_, _, e))), a)
+                            says(n).both_x(leb_false(less), λ yes e => no_(yes, p.symm.trans(same_sound(e))), a)
                         },
                         Inr(no) => {
                             let in_ := rest(i, no, in_);
@@ -496,7 +496,7 @@ namespace Places::Short {
         }
     }
 
-    theorem not_over_less(k, n: ℕ, h: Nat::le_bool(k, n) = false): n < k { less_when(k, n, not_le_of_leb(_, _, h)) }
+    theorem not_over_less(k, n: ℕ, h: Nat::le_bool(k, n) = false): n < k { less_when(k, n, not_le_of_leb(h)) }
 
     theorem homes_entries_are(k, j: ℕ, xs: List<Rev<ℕ> × Says>):
         Listed(homes_entries(k, xs), j) → (j < k) × (is_apart(about_entries(xs, j).to) = false)
@@ -660,7 +660,7 @@ namespace Places::Short {
                     match yes: Nat::eq_bool(j, who.val) {
                         true => {
                             have f1 := two.fst;
-                            rw(of_same(who, says, j, same_sound(_, _, yes).symm)) in f1;
+                            rw(of_same(who, says, j, same_sound(yes).symm)) in f1;
                             rw(f1);
                             Refl()
                         },
@@ -742,7 +742,7 @@ namespace Places::Short {
                                     let one: js = [i] := only_one(js, i, down_homes(k, xs), l, λ j l2 => {
                                         let less := homes_are(k, j, xs)(l2).fst;
                                         match p: Nat::eq_bool(j, i) {
-                                            true => same_sound(j, i, p),
+                                            true => same_sound(p),
                                             false => {
                                                 have ev := every_one(k, _)(two.snd, j, less);
                                                 rw(p, out(j, l2)) in ev;
@@ -957,7 +957,7 @@ namespace Places::Short {
                                     impossible_tf(pb)
                                 });
                                 have sp: (two_owners(k, i, j) && (two_there(t, i, j) && ! pair_of(t, i, j).both)) = true := {
-                                    rw(two_owners, two_there, leb_true(_, _, low1), leb_true(_, _, low2), here_there(_, was(i, a)), here_there(_, was(j, b)), nb);
+                                    rw(two_owners, two_there, leb_true(low1), leb_true(low2), here_there(_, was(i, a)), here_there(_, was(j, b)), nb);
                                     Refl()
                                 };
                                 sp

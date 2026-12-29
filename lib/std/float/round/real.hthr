@@ -392,7 +392,7 @@ theorem tie_low(b, h, m: ℕ, p: b = 0 ∨ h <= m): Bool::IsTrue(Nat::eq_bool(b,
     match p {
         Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(Nat::eq_bool(j, 0) || Nat::le_bool(h, Succ(m))), (e).symm, Triv),
         Inr(l) =>
-            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, Succ(m)), Bool::is_true_of_eq(Nat::le_bool(h, Succ(m)), leb_true(h, Succ(m), by omega))),
+            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, Succ(m)), Bool::is_true_of_eq(Nat::le_bool(h, Succ(m)), leb_true(by omega))),
     }
 }
 
@@ -419,23 +419,23 @@ theorem tie_step_parity(
         λ (p: F.span <= a.bexp) => Eft::room(b.mag, Succ(a.mag), F.cut, ftop(F), l, ok.right.right.right(le_cast(F.span, F.span, a.bexp, b.bexp, Refl(), e, p)));
     let c := Finite::mk::<F>(false, Succ(a.mag), a.bexp, tie_step(F, a, room.right, cut));
     let step :=
-        le_antisym(Succ(a.mag), b.mag, l, le_of_not_lt(Succ(a.mag), b.mag, λ (lt: Succ(a.mag) < b.mag) => gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), tie_mag_lt(F, c, b, e, lt))));
+        le_antisym(l, le_of_not_lt(Succ(a.mag), b.mag, λ (lt: Succ(a.mag) < b.mag) => gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), tie_mag_lt(F, c, b, e, lt))));
     parity_step(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp), cong_fn(lsb(F, b.mag), (e).symm).trans(cong_fn(λ (m: ℕ) => lsb(F, m, a.bexp), (step).symm).trans(lsb_step(F.frac, a.mag, a.bexp, room.left, canonical_elim(F, a.mag, a.bexp, a.ok).right.right.left))))
 }
 
 theorem tie_last(F: Format, a, b: Finite(F), l: a.bexp < b.bexp, gap: mag_gap(F, a, b)): Succ(a.mag) = ftop(F) {
-    let span := lt_of_lt_of_le(a.bexp, b.bexp, F.span, l, canonical_elim(F, b.mag, b.bexp, b.ok).right.left);
+    let span := lt_of_lt_of_le(l, canonical_elim(F, b.mag, b.bexp, b.ok).right.left);
     let cut :=
         λ (p: F.span <= a.bexp) => false_elim::<Succ(Succ(a.mag) + F.cut) <= ftop(F)>(ftop_impossible(a.bexp, F.span, p, span));
     let stop := λ (lt: Succ(a.mag) < ftop(F)) => {
         let c := Finite::mk::<F>(false, Succ(a.mag), a.bexp, tie_step(F, a, lt, cut));
         gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), Eft::mag_lt(F, c, b, l))
     };
-    le_antisym(Succ(a.mag), ftop(F), canonical_elim(F, a.mag, a.bexp, a.ok).left, le_of_not_lt(Succ(a.mag), ftop(F), stop))
+    le_antisym(canonical_elim(F, a.mag, a.bexp, a.ok).left, le_of_not_lt(Succ(a.mag), ftop(F), stop))
 }
 
 theorem tie_first(F: Format, b: ℕ, le: b <= F.span): Bool::IsTrue(canonical(F, fhalf(F), b)) {
-    canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(fhalf(F), fhalf(F), le_refl(fhalf(F))))), max_mag_bounds(F).left)
+    canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(Nat::eq_bool(b, 0), Nat::le_bool(fhalf(F), fhalf(F)), Bool::is_true_of_eq(Nat::le_bool(fhalf(F), fhalf(F)), leb_true(le_refl(fhalf(F))))), max_mag_bounds(F).left)
 }
 
 theorem tie_carry_parity(
@@ -444,13 +444,13 @@ theorem tie_carry_parity(
     gap: mag_gap(F, a, b),
 ): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
     let ok := canonical_elim(F, b.mag, b.bexp, b.ok);
-    let span := lt_of_lt_of_le(a.bexp, b.bexp, F.span, l, ok.right.left);
+    let span := lt_of_lt_of_le(l, ok.right.left);
     let c := Finite::mk::<F>(false, fhalf(F), Succ(a.bexp), tie_first(F, Succ(a.bexp), span));
     let stop := gap(c, Eft::mag_lt(F, a, c, le_refl(Succ(a.bexp))));
     let e :=
-        le_antisym(c.bexp, b.bexp, l, le_of_not_lt(c.bexp, b.bexp, λ (lt: c.bexp < b.bexp) => stop(Eft::mag_lt(F, c, b, lt))));
+        le_antisym(l, le_of_not_lt(c.bexp, b.bexp, λ (lt: c.bexp < b.bexp) => stop(Eft::mag_lt(F, c, b, lt))));
     let m :=
-        le_antisym(c.mag, b.mag, Eft::normal_mag(a.bexp, b.bexp, fhalf(F), b.mag, l, ok.right.right.left), le_of_not_lt(c.mag, b.mag, λ (lt: c.mag < b.mag) => stop(tie_mag_lt(F, c, b, e, lt))));
+        le_antisym(Eft::normal_mag(a.bexp, b.bexp, fhalf(F), b.mag, l, ok.right.right.left), le_of_not_lt(c.mag, b.mag, λ (lt: c.mag < b.mag) => stop(tie_mag_lt(F, c, b, e, lt))));
     eq_subst_r(λ (v: ℕ) => OppParity(lsb(F, a.mag, a.bexp), v), cong_fn(lsb(F, c.mag), e).trans(cong_fn(λ (j: ℕ) => lsb(F, j, b.bexp), m)), lsb_carry(F.frac, a.mag, a.bexp, tie_last(F, a, b, l, gap)))
 }
 
@@ -766,7 +766,7 @@ theorem tie_pick_even(
     let k := Nat::low_bit(lsb(F, d.mag, d.bexp));
     match bit {
         true =>
-            λ (e: Nat::eq_bool(k, 0)) => ⟨⟨nd, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(same_sound(k, 0, e))⟩, fits⟩,
+            λ (e: Nat::eq_bool(k, 0)) => ⟨⟨nd, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(same_sound(e))⟩, fits⟩,
         false =>
             λ (e: Nat::eq_bool(k, 0) = false) => ⟨⟨nu, λ (g: Finite(F), n: Round::Nearest(F, x, g)) => Inr(par.left(ne_of_same(k, 0, e)))⟩, fits⟩,
     }
@@ -1010,9 +1010,9 @@ theorem feven_nn(
     let u := feven_mag_order(F, a, b, p, q, h);
     let v := feven_mag_order(F, b, a, q, p, j);
     let t :=
-        le_antisym(a.bexp, b.bexp, le_of_not_lt(b.bexp, a.bexp, λ (l: b.bexp < a.bexp) => u(Eft::mag_lt(F, b, a, l))), le_of_not_lt(a.bexp, b.bexp, λ (l: a.bexp < b.bexp) => v(Eft::mag_lt(F, a, b, l))));
+        le_antisym(le_of_not_lt(b.bexp, a.bexp, λ (l: b.bexp < a.bexp) => u(Eft::mag_lt(F, b, a, l))), le_of_not_lt(a.bexp, b.bexp, λ (l: a.bexp < b.bexp) => v(Eft::mag_lt(F, a, b, l))));
     let z :=
-        le_antisym(a.mag, b.mag, le_of_not_lt(b.mag, a.mag, λ (l: b.mag < a.mag) => u(tie_mag_lt(F, b, a, (t).symm, l))), le_of_not_lt(a.mag, b.mag, λ (l: a.mag < b.mag) => v(tie_mag_lt(F, a, b, t, l))));
+        le_antisym(le_of_not_lt(b.mag, a.mag, λ (l: b.mag < a.mag) => u(tie_mag_lt(F, b, a, (t).symm, l))), le_of_not_lt(a.mag, b.mag, λ (l: a.mag < b.mag) => v(tie_mag_lt(F, a, b, t, l))));
     eq_subst_r(λ (i: ℕ) => Nat::Even(i), cong_fn(lsb(F, a.mag), t).trans(cong_fn(λ (m: ℕ) => lsb(F, m, b.bexp), z)), e)
 }
 
@@ -1561,7 +1561,7 @@ theorem last_even_tie(
     let k := Nat::low_bit(lsb(F, max_mag(F), F.span));
     let t := Nat::eq_bool(k, 0);
     let a := Rat::abs_of_nonneg(x, Order::le_of_lt::<Rat>(last_positive(F, x, h)));
-    last_even_pick(F, x, t, λ (p: t = true) => last_even(F, x, h, λ (q: Bool::IsTrue(has_inf(F.specials))) => Inr(And::mk(And::mk(Triv, same_sound(k, 0, p)), Rat::field.trans(a, e)))), λ (p: t = false) => last_over_even(F, x, h, ⟨l, λ (q: TieStays(F, true)) => false_elim(ne_of_same(k, 0, p, q.right))⟩))
+    last_even_pick(F, x, t, λ (p: t = true) => last_even(F, x, h, λ (q: Bool::IsTrue(has_inf(F.specials))) => Inr(And::mk(And::mk(Triv, same_sound(p)), Rat::field.trans(a, e)))), λ (p: t = false) => last_over_even(F, x, h, ⟨l, λ (q: TieStays(F, true)) => false_elim(ne_of_same(k, 0, p, q.right))⟩))
 }
 
 theorem last_cell_tie(F: Format, m: Mode, x: Rat, j: ℕ, e: x ≈ ovf(F)):
@@ -1622,7 +1622,7 @@ theorem GridCell::low_ok(b, h, k: ℕ, ok: b = 0 ∨ h <= k): Bool::IsTrue(Nat::
     match ok {
         Inl(e) => eq_subst_r(λ (j: ℕ) => Bool::IsTrue(Nat::eq_bool(j, 0) || Nat::le_bool(h, k)), (e).symm, Triv),
         Inr(l) =>
-            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, k), Bool::is_true_of_eq(Nat::le_bool(h, k), leb_true(h, k, l))),
+            for_r(Nat::eq_bool(b, 0), Nat::le_bool(h, k), Bool::is_true_of_eq(Nat::le_bool(h, k), leb_true(l))),
     }
 }
 
@@ -1632,7 +1632,7 @@ theorem GridCell::binade_inner(
     hi: k < ftop(F),
     inner: b < F.span,
 ): Bool::IsTrue(canonical(F, k, b)) {
-    Eft::canonical_ok(F, k, b, hi, le_of_lt(b, F.span, inner), GridCell::low_ok(b, fhalf(F), k, low), λ (h: F.span <= b) => false_elim(ftop_impossible(b, F.span, h, inner)))
+    Eft::canonical_ok(F, k, b, hi, le_of_lt(inner), GridCell::low_ok(b, fhalf(F), k, low), λ (h: F.span <= b) => false_elim(ftop_impossible(b, F.span, h, inner)))
 }
 
 theorem GridCell::at_end(
@@ -1651,7 +1651,7 @@ theorem GridCell::last_of_le(
     p: max_mag(F) <= k,
 ): CellLast(F, k, b) {
     let a := canonical_elim(F, k, b, ok);
-    ⟨le_antisym(k, max_mag(F), Eft::cut_bound(k, F.cut, ftop(F), a.right.right.right(l)), p), le_antisym(b, F.span, a.right.left, l)⟩
+    ⟨le_antisym(Eft::cut_bound(k, F.cut, ftop(F), a.right.right.right(l)), p), le_antisym(a.right.left, l)⟩
 }
 
 theorem GridCell::succ_low(b, h, k: ℕ, low: b = 0 ∨ h <= k): b = 0 ∨ h <= Succ(k) {
@@ -1706,7 +1706,7 @@ theorem GridCell::after_case(
 }) {
     match carry {
         true => λ (h: Nat::eq_bool(Succ(k), ftop(F))) => {
-            let e := same_sound(Succ(k), ftop(F), h);
+            let e := same_sound(h);
             let w := fbinade_top(F.frac, b).symm.trans(cong_fn(λ (v: ℕ) => v * pow(2, b), (e).symm));
             GridCell::after_test(F, k, b, fhalf(F), Succ(b), cong_fn(λ (v: ℕ) => v * 2, w), GridCell::last_carry(F, k, b, ok, e), ftruth_dec(canonical(F, fhalf(F), Succ(b))))
         },
@@ -1902,7 +1902,7 @@ theorem GridCell::large_binade(
 ): Succ(max_mag(F)) * pow(2, F.span) <= k * pow(2, b) {
     let a := pow(2, F.span);
     let t := fhalf(F) * pow(2, Succ(F.span));
-    le_trans(Succ(max_mag(F)) * a, t, k * pow(2, b), le_cast(Succ(max_mag(F)) * a, Succ(max_mag(F)) * a, ftop(F) * a, t, Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), Eft::normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
+    le_trans(le_cast(Succ(max_mag(F)) * a, Succ(max_mag(F)) * a, ftop(F) * a, t, Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), Eft::normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
 }
 
 theorem GridCell::large_units(
@@ -1928,7 +1928,7 @@ theorem GridCell::large_count(
     let s := pow(2, F.span);
     let a := (Succ(m) + Succ(m)) * s;
     let t := (n.half() + n.half()) * pow(2, b);
-    lt_of_lt_of_le(ovf_h(F), a, n * pow(2, b), tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), GridCell::double_next(m)), le_trans(a, t, n * pow(2, b), le_cast(GridCell::H(Succ(m), F.span), a, GridCell::H(n.half(), b), t, GridCell::H_dbl(Succ(m), F.span), GridCell::H_dbl(n.half(), b), mul_le_mono_r(2, Succ(m) * s, n.half() * pow(2, b), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
+    lt_of_lt_of_le(tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), GridCell::double_next(m)), le_trans(le_cast(GridCell::H(Succ(m), F.span), a, GridCell::H(n.half(), b), t, GridCell::H_dbl(Succ(m), F.span), GridCell::H_dbl(n.half(), b), mul_le_mono_r(2, Succ(m) * s, n.half() * pow(2, b), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
 }
 
 theorem GridCell::left_le(F: Format, x: Rat, b, n: ℕ, st: Bool):

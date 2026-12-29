@@ -165,7 +165,7 @@ namespace State({ count: u64 }) {
         let l := s.lying(b.to_nat(), ws, had);
         have less: i.to_nat() < l.m.to_nat() := { rw(-l.long); low };
         have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
-        have room := le_trans(_, _, _, l.inside, s.room.pages.room);
+        have room := le_trans(l.inside, s.room.pages.room);
         have there: (b + i).to_nat() < s.room.pages.words.len() := by omega;
         have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.to_nat(), x, low), length_replace);
         have set := s.room.pages.word_set(b, i, x, in_heap);

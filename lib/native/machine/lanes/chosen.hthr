@@ -83,7 +83,7 @@ namespace Native::Spread {
     }
 
     theorem whole_right(m: ℕ, w: Width, h: whole(m, w)): registers_for(m, w) * lanes_in(w) = m {
-        same_sound(_, _, h)
+        same_sound(h)
     }
 
     // ## Answers in registers
@@ -279,7 +279,7 @@ namespace Native::Spread {
         let first := there(0, by omega);
         let second := there(1, by omega);
         let r :=
-            recipe_right(f, λ i => registers_of(at_(i)), 2, n, count, λ i less => there(i, less).snd, ts, Refl(), le_of_leb(_, _, Refl()), s);
+            recipe_right(f, λ i => registers_of(at_(i)), 2, n, count, λ i less => there(i, less).snd, ts, Refl(), le_of_leb(Refl()), s);
         new_lanes(A, who, next, n, now, _, m, Width::w64, _, s, r.made, recipe_shows(r, shown(A, who, n, m, Width::w64, v.fst, at_(0), s, h.fst, first.fst), shown(A, who, n, m, Width::w64, v.snd.fst, at_(1), s, h.snd.fst, second.fst), lanes_fit(Width::w64), low_times, long_products_right), r.low)
     }
 
@@ -384,7 +384,7 @@ namespace Native::Spread {
                 let count := registers_for(m, w);
                 let c := halvings(count)(count);
                 let r :=
-                    folded_right(f, k, w, adds(k, w, o, e), c.fst - 1, c.snd, _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(_, _, u.fst), whole_right(m, w, t.fst));
+                    folded_right(f, k, w, adds(k, w, o, e), c.fst - 1, c.snd, _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(u.fst), whole_right(m, w, t.fst));
                 ChosenRight::mk(ran(A, who, next, r.made), λ at' below => Eq::trans(cong_fn(low_part(w), below(_, by omega)), r.word), ())
             },
         }
@@ -402,7 +402,7 @@ namespace Native::Spread {
         let u := both_true(_, _, t.fst);
         let a := both_true(_, _, t.snd);
         let r :=
-            one_lane_right(f, w, i, registers_of(at_(0)), registers_for(m, w), n, s, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), whole_right(m, w, u.fst), le_of_leb(_, _, u.snd));
+            one_lane_right(f, w, i, registers_of(at_(0)), registers_for(m, w), n, s, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), whole_right(m, w, u.fst), le_of_leb(u.snd));
         ChosenRight::mk(ran(A, who, next, r.made), λ at' below => cong_fn(low_part(w), below(_, r.there)).trans(r.value), ())
     }
 
@@ -419,7 +419,7 @@ namespace Native::Spread {
         let count := registers_for(m, w);
         let xs := Lanes::mk(listed_words(w, m)(v), len_listed_words(w, m)(v));
         let r :=
-            gathered_right(f, w, λ q => word_arg(at_(q)), xs, count, n, s, row_right(A, who, next, n, w, s, m)(v)(at_)(h)(t.snd), same_sound(_, _, u.snd));
+            gathered_right(f, w, λ q => word_arg(at_(q)), xs, count, n, s, row_right(A, who, next, n, w, s, m)(v)(at_)(h)(t.snd), same_sound(u.snd));
         have full: 1 * doubled(steps(w)) = lanes_in(w) :=
             (by omega: 1 * doubled(steps(w)) = doubled(steps(w))).trans(as_steps(w));
         new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ (p: ℕ) => Shows(m, bits(w), p, count, xs, gathered(w, count, n), run_all(gather_from(λ q => word_arg(at_(q)), w, count, n))(s)), full, r.shows), r.low)
@@ -521,7 +521,7 @@ namespace Native::Spread {
         let count := registers_for(m, w);
         let t := both_true(_, _, ok);
         let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
-        let r := invert_right(f, w, _, n, count, s, a.shows, a.low, le_of_leb(1, count, t.fst), lanes_fit(w));
+        let r := invert_right(f, w, _, n, count, s, a.shows, a.low, le_of_leb(t.fst), lanes_fit(w));
         new_answers(A, who, next, n, now, _, m, w, _, s, r.made, r.shows, low_from(n + 2, count, _, le_refl(_)))
     }
 
@@ -538,7 +538,7 @@ namespace Native::Spread {
         let t := both_true(_, _, ok);
         let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
         let more := count - 1;
-        have is_: Succ(more) = count := one_more(count, le_of_leb(1, count, t.fst));
+        have is_: Succ(more) = count := one_more(count, le_of_leb(t.fst));
         let r :=
             any_right(f, w, registers_of(at_(0)), more, lanes_in(w), n, s, eq_subst_l(λ (c: ℕ) => ShowsMasks(m, bits(w), lanes_in(w), c, v.fst, registers_of(at_(0)), s), is_, a.shows), cong_fn(λ (c: ℕ) => c * lanes_in(w), is_).trans(a.whole), bytes_in(w), lanes_fit(w), eq_subst_l(λ (c: ℕ) => Low(registers_of(at_(0)), c, n), is_, a.low));
         ChosenRight::mk(ran(A, who, next, r.made), λ at' below => asked_later(n + 2 * more, _, at', below(n + 2 * more, by omega)).trans(r.right), ())
@@ -562,8 +562,8 @@ namespace Native::Spread {
             recut_right(f, w, Width::w8, registers_of(at_(0)), count, n, s, a.low, le_of_eq_nat(_, _, a.whole.symm), a.shows);
         let more := b.count - 1;
         let t1 := run_all(b.code)(s);
-        have is_: Succ(more) = b.count := one_more(b.count, le_of_leb(1, b.count, few.fst));
-        have small: b.count <= 4 := le_of_leb(b.count, 4, few.snd);
+        have is_: Succ(more) = b.count := one_more(b.count, le_of_leb(few.fst));
+        have small: b.count <= 4 := le_of_leb(few.snd);
         let r :=
             bits_right(f, b.at_, more, b.next, by omega, eq_subst_l(λ (c: ℕ) => Low(b.at_, c, b.next), is_, less.low), t1, eq_subst_l(λ (c: ℕ) => ShowsMasks(m, 8, 16, c, v.fst, b.at_, t1), is_, less.shows), to, eq_subst_l(λ (c: ℕ) => m <= c * 16, is_, less.all));
         let place := bits_place(m, more, b.next);
@@ -598,7 +598,7 @@ namespace Native::Spread {
         let u := both_true(_, _, t.fst);
         let a := both_true(_, _, t.snd);
         let r :=
-            shorter_cut_right(f, from, to, le_of_leb(_, _, u.fst), registers_of(at_(0)), n, s, low_right(_, _, _, a.snd), whole_right(m, to, u.snd), shown(A, who, n, m, from, v.fst, at_(0), s, h.fst, a.fst));
+            shorter_cut_right(f, from, to, le_of_leb(u.fst), registers_of(at_(0)), n, s, low_right(_, _, _, a.snd), whole_right(m, to, u.snd), shown(A, who, n, m, from, v.fst, at_(0), s, h.fst, a.fst));
         new_lanes(A, who, next, n, now, _, m, to, _, s, r.made, r.shows, r.low)
     }
 

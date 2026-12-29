@@ -35,7 +35,7 @@ namespace Native::Owning::InHeap {
 
     priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): Nat::eq_bool(a, b) = false {
         match e: Nat::eq_bool(a, b) {
-            true => match ne(same_sound(a, b, e)) {},
+            true => match ne(same_sound(e)) {},
             false => Refl(),
         }
     }

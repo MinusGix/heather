@@ -322,7 +322,7 @@ namespace SlotMap {
         match e {
             Vacant(g) => data_choose_self(Nat::eq_bool(g, k.generation), Vacant<A>(g)),
             Occupied(g, v) =>
-                cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(g)), Occupied(g, v)), Bool::eq_false_of_not_true(Nat::eq_bool(g, k.generation), λ (q: Nat::eq_bool(g, k.generation)) => no(⟨v, p.trans(cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
+                cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(g)), Occupied(g, v)), Bool::eq_false_of_not_true(Nat::eq_bool(g, k.generation), λ (q: Nat::eq_bool(g, k.generation)) => no(⟨v, p.trans(cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(q)))⟩))),
         }
     }
 

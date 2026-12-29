@@ -68,7 +68,7 @@ theorem some_needs:
 
 // # What is easy to say about it
 
-theorem per_page_some(c: ℕ, h: c < 17): 1 <= per_page(c) { le_of_leb(_, _, some_places(c, h)) }
+theorem per_page_some(c: ℕ, h: c < 17): 1 <= per_page(c) { le_of_leb(some_places(c, h)) }
 
 theorem full_pages(
     x, r, up, n, per, y: ℕ,
@@ -135,7 +135,7 @@ theorem new_pages_more(free: ℕ → ℕ, a: Ask, log: List<Ask>): new_pages(fre
 theorem new_pages_longer(free: ℕ → ℕ, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, more ++ log) {
     match more {
         [] => le_refl(_),
-        [a, ..more] with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, more ++ log)),
+        [a, ..more] with (ih) => le_trans(ih, new_pages_more(free, a, more ++ log)),
     }
 }
 
@@ -174,7 +174,7 @@ theorem both_same({ r, r2, s, s2: ℕ }, room: r2 = r, sum: s2 = s): r2 + s2 = r
 theorem one_here({ c, k: ℕ }, is: c = k): one(Nat::eq_bool(c, k)) = 1 { rw(is); by rw(same_self(k)) }
 
 theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(Nat::eq_bool(c, k)) = 0 {
-    by rw(not_true(_, λ e => not(same_sound(c, k, e))))
+    by rw(not_true(_, λ e => not(same_sound(e))))
 }
 
 // Whether the new block is the first in its page.
@@ -376,7 +376,7 @@ theorem nothing_open(
         Inr(none) => {
             have zero: places(live, c, p) = 0 := match zero_or_more(places(live, c, p)) {
                 Inl(is) => is,
-                Inr(some) => impossible_ft(none.symm.trans(leb_true(1, _, some))),
+                Inr(some) => impossible_ft(none.symm.trans(leb_true(some))),
             };
             rw(places_in);
             if h: _ { zero } else { Refl() }

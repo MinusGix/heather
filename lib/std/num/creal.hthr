@@ -117,7 +117,7 @@ theorem clt_sample(x, y: CReal, h: CReal::Lt(x, y), n: ℕ, p: h.start <= n): x.
 }
 
 theorem clt_trans(x, y, z: CReal, h: CReal::Lt(x, y), g: CReal::Lt(y, z)): CReal::Lt(x, z) {
-    CReal::Gap::mk(h.k, h.start + g.start, λ (n: ℕ, p: h.start + g.start <= n) => Rat::field.le_trans(h.persists(n, le_trans(h.start, h.start + g.start, n, le_add_l(h.start, g.start), p)), Order::le_of_lt::<Rat>(clt_sample(y, z, g, n, le_trans(g.start, h.start + g.start, n, le_add_r(h.start, g.start), p)))))
+    CReal::Gap::mk(h.k, h.start + g.start, λ (n: ℕ, p: h.start + g.start <= n) => Rat::field.le_trans(h.persists(n, le_trans(le_add_l(h.start, g.start), p)), Order::le_of_lt::<Rat>(clt_sample(y, z, g, n, le_trans(le_add_r(h.start, g.start), p)))))
 }
 
 theorem cle_of_lt(x, y: CReal, h: CReal::Lt(x, y)): CReal::Le(x, y) {
@@ -878,7 +878,7 @@ fn cjump(c, n: ℕ) → ℕ { Succ(n) + c }
 theorem cjump_later(c: ℕ): CReal::Later(cjump(c)) { λ (n: ℕ) => cmul_index_ge(n, c) }
 
 theorem cjump_twice(a, b: ℕ): CReal::Later(λ (n: ℕ) => cjump(a, cjump(b, n))) {
-    λ (n: ℕ) => le_trans(n, cjump(b, n), cjump(a, cjump(b, n)), cjump_later(b, n), cjump_later(a, cjump(b, n)))
+    λ (n: ℕ) => le_trans(cjump_later(b, n), cjump_later(a, cjump(b, n)))
 }
 
 theorem cjump_comm(a, b, n: ℕ): Succ(Succ(n) + a) + b = Succ(Succ(n) + b) + a { by omega }
@@ -951,9 +951,9 @@ theorem csquare_bounds_aux(
     let u := cadd(x, cstep(cunit_seq()));
     let a := λ (n: ℕ) => f(cjump(p.shift, n));
     let b := λ (n: ℕ) => f(Succ(cjump(q.shift, n)));
-    let ha := λ (n: ℕ) => le_trans(n, cjump(p.shift, n), a(n), cjump_later(p.shift, n), h(cjump(p.shift, n)));
+    let ha := λ (n: ℕ) => le_trans(cjump_later(p.shift, n), h(cjump(p.shift, n)));
     let hb :=
-        λ (n: ℕ) => le_trans(n, cjump(q.shift, n), b(n), cjump_later(q.shift, n), le_trans(cjump(q.shift, n), Succ(cjump(q.shift, n)), b(n), cnext(cjump(q.shift, n)), h(Succ(cjump(q.shift, n)))));
+        λ (n: ℕ) => le_trans(cjump_later(q.shift, n), le_trans(cnext(cjump(q.shift, n)), h(Succ(cjump(q.shift, n)))));
     let l := cresample(y, a, ha);
     let r := cresample(y, b, hb);
     let e :=
@@ -1075,9 +1075,9 @@ theorem cmul_pos(
         Order::le_of_lt::<Rat>(Rat::small_step(t, Rat::field.mul_pos(Rat::inv_succ_pos(h.k), Rat::inv_succ_pos(g.k))));
     cgap(czero(), p.value, t.den(), s, λ (n: ℕ, e: s <= n) => {
         let i := cjump(p.shift, n);
-        let v := le_trans(s, n, i, e, cjump_later(p.shift, n));
-        let l := cpositive_sample(x, h, i, le_trans(h.start, s, i, le_add_l(h.start, g.start), v));
-        let r := cpositive_sample(y, g, i, le_trans(g.start, s, i, le_add_r(h.start, g.start), v));
+        let v := le_trans(e, cjump_later(p.shift, n));
+        let l := cpositive_sample(x, h, i, le_trans(le_add_l(h.start, g.start), v));
+        let r := cpositive_sample(y, g, i, le_trans(le_add_r(h.start, g.start), v));
         have h1: a * b <= x.at(i) * b := OrderedRing::mul_le::<Rat>(l, Order::le_of_lt::<Rat>(Rat::inv_succ_pos(g.k)));
         have h2: b * x.at(i) <= y.at(i) * x.at(i) :=
             OrderedRing::mul_le::<Rat>(r, by linarith(l, Rat::inv_succ_pos(h.k)));

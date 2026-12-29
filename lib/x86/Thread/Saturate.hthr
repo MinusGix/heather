@@ -41,12 +41,12 @@ namespace Saturate {
     theorem ble_of_le(a, b: Int, h: a <= b): ble(a, b) {
         match a {
             OfNat(m) => match b {
-                OfNat(n) => leb_true(m, n, h),
+                OfNat(n) => leb_true(h),
                 NegSucc(_) => false_elim(h),
             },
             NegSucc(m) => match b {
                 OfNat(_) => Refl(),
-                NegSucc(n) => leb_true(n, m, h),
+                NegSucc(n) => leb_true(h),
             },
         }
     }

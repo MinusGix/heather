@@ -45,13 +45,13 @@ namespace Native {
     theorem below_of_not(a, b: ℕ, h: ble(a, b) = false): b < a {
         match below_or_ge(b, a) {
             Inl(small) => small,
-            Inr(big) => impossible_tf(Eq::trans(leb_true(a, b, big), h)),
+            Inr(big) => impossible_tf(Eq::trans(leb_true(big), h)),
         }
     }
 
     theorem no_leb(a, b: ℕ, h: a <= b → Empty): ble(a, b) = false {
         match bool_dec(ble(a, b)) {
-            Inl(e) => false_elim(h(le_of_leb(a, b, e))),
+            Inl(e) => false_elim(h(le_of_leb(e))),
             Inr(e) => e,
         }
     }
@@ -187,7 +187,7 @@ namespace Native {
     theorem highest_once(n, a, b: ℕ, h: Highest(n, a), g: Highest(n, b)): a = b {
         have one: ((a, b: ℕ) → 2 ^ a <= n → n < 2 ^ Succ(b) → a <= b) := λ a b low_ high_ => match below_or_ge(b, a) {
             Inl(small) =>
-                false_elim(not_both(_, _, _, low_, high_, pow_le_pow_r(2, Succ(b), a, le_of_leb(1, 2, Refl()), small))),
+                false_elim(not_both(_, _, _, low_, high_, pow_le_pow_r(2, Succ(b), a, le_of_leb(Refl()), small))),
             Inr(big) => big,
         };
         both_ways(_, _, one(a, b, h.fst, g.snd), one(b, a, g.fst, h.snd))
@@ -235,10 +235,10 @@ namespace Native {
             0 => λ _ _ => Refl(),
             fuel + 1 with (ih) => λ w pos => {
                 have large: ble(2 ^ w, 1) = false :=
-                    no_leb(_, _, λ e => not_both(_, _, _, e, le_refl(2), pow_le_pow_r(2, 1, w, le_of_leb(1, 2, Refl()), pos)));
+                    no_leb(_, _, λ e => not_both(_, _, _, e, le_refl(2), pow_le_pow_r(2, 1, w, le_of_leb(Refl()), pos)));
                 map_eq(λ (b: Bool) => if b { w + fuel.log2Fuel(2 * w, 1 / 2 ^ w) } else { if ble(2, w) { fuel.log2Fuel(w / 2, 1) } else { 0 } }, _, _, large).trans(match bool_dec(ble(2, w)) {
                     Inl(e) =>
-                        map_eq(λ (b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e).trans(ih(w / 2, half_there(w, le_of_leb(_, _, e)))),
+                        map_eq(λ (b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e).trans(ih(w / 2, half_there(w, le_of_leb(e)))),
                     Inr(e) => map_eq(λ (b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e),
                 })
             },
@@ -252,7 +252,7 @@ namespace Native {
                 let q := n / 2 ^ w;
                 match bool_dec(ble(2 ^ w, n)) {
                     Inl(e) => {
-                        have fits: 2 ^ w <= n := le_of_leb(_, _, e);
+                        have fits: 2 ^ w <= n := le_of_leb(e);
                         have some: 1 <= q := quotient_there(n, w, fits);
                         have rest: Highest(q, fuel.log2Fuel(2 * w, q)) := match below_or_ge(1, q) {
                             Inl(large) =>
@@ -264,7 +264,7 @@ namespace Native {
                     },
                     Inr(e) => eq_subst_l(λ (b: Bool) => Highest(n, if b { w + fuel.log2Fuel(2 * w, q) } else { if ble(2, w) { fuel.log2Fuel(w / 2, n) } else { 0 } }), e, match bool_dec(ble(2, w)) {
                         Inl(g) =>
-                            eq_subst_l(λ (b: Bool) => Highest(n, if b { fuel.log2Fuel(w / 2, n) } else { 0 }), g, ih(w / 2, n, half_there(w, le_of_leb(_, _, g)), two, half_fewer(n, w, fuel, le_of_leb(_, _, g), few))),
+                            eq_subst_l(λ (b: Bool) => Highest(n, if b { fuel.log2Fuel(w / 2, n) } else { 0 }), g, ih(w / 2, n, half_there(w, le_of_leb(g)), two, half_fewer(n, w, fuel, le_of_leb(g), few))),
                         Inr(g) =>
                             false_elim(not_both(_, _, _, le_refl(_), below_of_not(_, _, e), eq_subst_l(λ (w: ℕ) => 2 ^ w <= n, only_one_left(w, pos, below_of_not(_, _, g)), two))),
                     }),

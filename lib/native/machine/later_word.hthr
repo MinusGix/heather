@@ -96,7 +96,7 @@ namespace Native {
     ): Wrote(own, f, may, A, who, next, ws, m, m.write(n, la, x)) {
         let m' := m.write(n, la, x);
         have out_: ((a: Linear) → (CameLater(m.world, a) → Empty) → m'.bytes(a) = m.bytes(a)) :=
-            λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
+            λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(yes)))));
         have mine: may(six) := eq_subst_r(λ (i: ℕ) => may(i), common, can);
         have other_: ((k: Lent) → (k = Lent::memory → Empty) → KeptThing(A.at_, k, m, m')) :=
             λ k no => KeptThing::mk(Refl(), λ _ => Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);

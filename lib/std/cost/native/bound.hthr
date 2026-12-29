@@ -43,7 +43,7 @@ namespace Native {
                 None => h,
                 Some(y) => {
                     have now: t <= w(x.loops) + x.once := h;
-                    le_trans(_, _, _, now, add_le_mono(_, _, _, _, grows(x.loops, y.loops).left, le_max_l(_, _)))
+                    le_trans(now, add_le_mono(_, _, _, _, grows(x.loops, y.loops).left, le_max_l(_, _)))
                 },
             },
         }
@@ -61,7 +61,7 @@ namespace Native {
                 None => h,
                 Some(x) => {
                     have now: t <= w(y.loops) + y.once := h;
-                    le_trans(_, _, _, now, add_le_mono(_, _, _, _, grows(x.loops, y.loops).right, le_max_r(_, _)))
+                    le_trans(now, add_le_mono(_, _, _, _, grows(x.loops, y.loops).right, le_max_r(_, _)))
                 },
             },
         }
@@ -283,13 +283,13 @@ namespace Native {
                     false => {
                         let dearer := λ (j: ℕ) => total(x.once, value(j)(more(x.loops, y.loops)));
                         have each: ∀ j: ℕ, paid(λ x => amount(value(j)(x)), again) <= dearer(j) :=
-                            λ j => le_trans(_, _, _, dear(j), total_mono(_, _, _, _, grows(j)(x.loops, y.loops).left, le_refl(_)));
+                            λ j => le_trans(dear(j), total_mono(_, _, _, _, grows(j)(x.loops, y.loops).left, le_refl(_)));
                         let one := sum_up(each, i);
                         have two: (∑ j < i, dearer(j)) + dearer(i) <= ∑ j < Succ(most), dearer(j) :=
                             sum_further(dearer, Succ(i), Succ(most), by omega);
                         have three: amount(value(i)(y.loops)) <= dearer(i) := {
                             rw(total_amount);
-                            le_trans(_, _, _, grows(i)(x.loops, y.loops).right, le_add_l(_, _))
+                            le_trans(grows(i)(x.loops, y.loops).right, le_add_l(_, _))
                         };
                         (by omega: t <= (∑ j < Succ(most), dearer(j)) + y.once)
                     },
@@ -468,7 +468,7 @@ namespace Native {
                         )(so.left);
                         ⟨done, at_most_each(
                             λ i => worth([us, ..outs], inner, b)(End, m(i)), without_loops(_, _, b), λ i => dearer_right(_, _, b, End, m(i)), λ y free i => without_worth(_, _, b)(y, free, End, m(i)),
-                            _, most, λ x y => Refl(), no_loops(_, _, b), i, _, last, early, price(0), _, fits, le_trans(_, _, _, le_add_l(_, _), all),
+                            _, most, λ x y => Refl(), no_loops(_, _, b), i, _, last, early, price(0), _, fits, le_trans(le_add_l(_, _), all),
                         )⟩
                     },
                 }

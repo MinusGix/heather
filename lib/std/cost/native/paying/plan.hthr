@@ -106,12 +106,12 @@ namespace Native {
             argument(k) => λ s => {
                 rw(source_of);
                 match small: Nat::le_bool(Succ(k), m) {
-                    true => λ is => { rw(-(Option::some_inj(is))); h.arguments(k, le_of_leb(_, _, small)).symm },
+                    true => λ is => { rw(-(Option::some_inj(is))); h.arguments(k, le_of_leb(small)).symm },
                     false => match use: answers {
                         true => λ is => {
                             rw(-(Option::some_inj(is)));
                             have there := h.answer(use, k - m);
-                            have over: ¬(Succ(k) <= m) := not_le_of_leb(_, _, small);
+                            have over: ¬(Succ(k) <= m) := not_le_of_leb(small);
                             rw((by omega: m + (k - m) = k)) in there;
                             there.symm
                         },

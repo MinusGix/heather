@@ -183,13 +183,13 @@ theorem eight_bytes(sz: Size): sz.bits() = 8 * sz.bytes() {
 
 theorem some_bytes(sz: Size): 0 < sz.bytes() {
     match sz {
-        _ => le_of_leb(1, _, Refl()),
+        _ => le_of_leb(Refl()),
     }
 }
 
 theorem few_bytes(sz: Size): sz.bytes() <= 4096 {
     match sz {
-        _ => le_of_leb(_, 4096, Refl()),
+        _ => le_of_leb(Refl()),
     }
 }
 
@@ -229,7 +229,7 @@ namespace Follows {
         };
         have first: cx.own.Permits(kind, la) :=
             eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), each(0, some));
-        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(_, _, Refl())), each = each)
+        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(Refl())), each = each)
     }
 
     theorem in_half(
@@ -293,7 +293,7 @@ namespace Follows {
         λ v p s m w same _ met => {
             let place := cx.frames.place();
             let loc := List::map(la.span(sz.bytes()), place);
-            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, 2 ^ 64, Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
+            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(few_bytes(sz), le_of_leb(Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
         }
     }
 
