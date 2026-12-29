@@ -235,8 +235,8 @@ theorem iff_iff_congr<P, Q, R, S>(h1: P ↔ Q, h2: R ↔ S): P ↔ R ↔ (Q ↔ 
 }
 
 // Below a `∀` the step is pointwise.
-theorem iff_forall_congr<A>(
-    P, Q: A → Sort,
+theorem iff_forall_congr.[u, v, w]<A: Sort(u)>(
+    P: A → Sort(v), Q: A → Sort(w),
     h: Pi(λ (x: A) => P(x) ↔ Q(x)),
 ): Pi(λ (x: A) => P(x)) ↔ Pi(λ (x: A) => Q(x)) {
     Iff::mk::<Pi(λ (x: A) => P(x)), Pi(λ (x: A) => Q(x))>(mp = λ (f: Pi(λ (x: A) => P(x)), x: A) => h(x).mp(f(x)), mpr = λ (g: Pi(λ (x: A) => Q(x)), x: A) => h(x).mpr(g(x)))
