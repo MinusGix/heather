@@ -496,7 +496,7 @@ theorem drecip_bounds(d: Dyadic, p: ℕ, pos: Dyadic::Lt(dzero, d)): DRecipBound
     let h :=
         dmant_lt_of_lt(OfNat(0), d.mant, d.exp, dlt_respects(dzero, z, d, d, dsame_sym(z, dzero, dzero_mant(d.exp)), dsame_refl(d), pos));
     let n := d.mant.to_nat();
-    let e := of_nat_to_nat(d.mant, Order::le_of_lt::<Int>(h));
+    let e := Int::of_nat_to_nat(d.mant, Order::le_of_lt::<Int>(h));
     let hn := eq_subst_l(λ (m: Int) => 0 < m, e, h);
     eq_subst_r(λ (m: Int) => DRecipBounds(Dyadic::mk(m, d.exp), p), e, ⟨drecip_down_at(n, d.exp, p, hn), drecip_up_at(n, d.exp, p, hn)⟩)
 }

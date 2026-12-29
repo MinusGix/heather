@@ -265,7 +265,7 @@ theorem unsigned_sign(F: ℕ → Sort, z: Int, h: Squash(nonnegative_fit(F, z)))
 }
 
 fn unsigned_repr<C>(f: C → ℕ, F: ℕ → Sort, r: SubRepr<C, ℕ>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) {
-    SubRepr::mk(λ (x: C) => ⟨nonneg(f(x)), r.self_fit(x)⟩, λ (z: Int, h: Squash(nonnegative_fit(F, z))) => r.of_model(z.to_nat(), unsigned_fit(F, z, h)), λ (z: Int, h: Squash(nonnegative_fit(F, z))) => cong_ofnat(f(r.of_model(z.to_nat(), unsigned_fit(F, z, h))), z.to_nat(), r.section(z.to_nat(), unsigned_fit(F, z, h))).trans(std::num::int::of_nat_to_nat(z, unsigned_sign(F, z, h))), λ (a, b: C, e: unsigned(f, a) = unsigned(f, b)) => r.inj(a, b, Int::of_nat_inj(f(a), f(b), e)))
+    SubRepr::mk(λ (x: C) => ⟨nonneg(f(x)), r.self_fit(x)⟩, λ (z: Int, h: Squash(nonnegative_fit(F, z))) => r.of_model(z.to_nat(), unsigned_fit(F, z, h)), λ (z: Int, h: Squash(nonnegative_fit(F, z))) => cong_ofnat(f(r.of_model(z.to_nat(), unsigned_fit(F, z, h))), z.to_nat(), r.section(z.to_nat(), unsigned_fit(F, z, h))).trans(Int::of_nat_to_nat(z, unsigned_sign(F, z, h))), λ (a, b: C, e: unsigned(f, a) = unsigned(f, b)) => r.inj(a, b, Int::of_nat_inj(f(a), f(b), e)))
 }
 
 theorem to_nat_mono(x, b: Int): x <= b → x.to_nat() <= b.to_nat() {

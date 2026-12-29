@@ -3,5 +3,6 @@
 export import self::data;
 export import self::core::when;
 export import self::num;
+export import self::order::orders;
 export import self::tactic::base;
 export import self::tactic::engines;

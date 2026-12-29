@@ -182,7 +182,7 @@ namespace Mod {
     theorem of_nat_remainder({ n: ℕ }, pos: 0 < n, x: Mod(n)): ↑x.remainder() = x {
         have low: 0 <= x.value % OfNat(n) := Int::mod_nonneg(x.value, pos);
         rw(value_mod(x)) in low;
-        have same: OfNat(x.value.to_nat()) = x.value := of_nat_to_nat(x.value, low);
+        have same: OfNat(x.value.to_nat()) = x.value := Int::of_nat_to_nat(x.value, low);
         have whole: (of(OfNat(x.value.to_nat())): Mod(n)) = of(x.value) := by rw(same);
         whole.trans(of_value(x))
     }

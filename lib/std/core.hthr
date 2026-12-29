@@ -6,3 +6,4 @@ export import self::core::fintype;
 export import self::core::fintype_card;
 export import self::core::perm;
 export import self::core::relation;
+export import self::core::relation::setoid;

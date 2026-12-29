@@ -35,7 +35,7 @@ theorem sum_known(s, p, a, b, w: ℕ, c: Bool, small: s < p, e: s + w = a + b + 
     }
 }
 
-theorem difference_fits(s, a, b, w: ℕ, z: w = 0, e: s + b + 0 = a + w): b <= a ∧ s + b = a { ⟨by omega, by omega⟩ }
+priv theorem difference_fits(s, a, b, w: ℕ, z: w = 0, e: s + b + 0 = a + w): b <= a ∧ s + b = a { ⟨by omega, by omega⟩ }
 
 theorem difference_wraps(s, p, a, b, w: ℕ, small: s < p, o: w = p, e: s + b + 0 = a + w): a < b ∧ s + b = a + p {
     ⟨by omega, by omega⟩

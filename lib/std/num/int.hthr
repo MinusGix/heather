@@ -487,7 +487,7 @@ fn Int::ModEq(m: ℕ, a, b: Int) → Sort { Congruent(m, a, b) }
 
 theorem to_nat_of_nat(n: ℕ): OfNat(n).to_nat() = n { Refl() }
 
-theorem of_nat_to_nat(a: Int): 0 <= a → OfNat(a.to_nat()) = a {
+theorem Int::of_nat_to_nat(a: Int): 0 <= a → OfNat(a.to_nat()) = a {
     match a {
         OfNat(n) => λ (_: 0 <= n) => Refl(),
         NegSucc(k) => λ (h: Empty) => ElimEmpty(λ (e: Empty) => OfNat(0) = NegSucc(k), h),

@@ -24,7 +24,7 @@ theorem to_nat_zero<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F)): f(zer
     d.repr.section(0, Squash::mk(d.origin))
 }
 
-theorem of_nat_to_nat<C>(
+theorem SubNat::of_nat_to_nat<C>(
     f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), x: C, ok: Squash(F(f(x))),
 ): from_nat(f, F, d, f(x), ok) = x {
     of_model_to_model(f, F, d.repr, x, ok)

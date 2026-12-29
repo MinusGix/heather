@@ -15,7 +15,7 @@ fn skip_back(p, i: ℕ) → ℕ { if i < p { i } else { i - 1 } }
 
 theorem skip_below({ m, i: ℕ }, p: ℕ, low: i < m): skip(p, i) < Succ(m) { by ground(skip, low) }
 
-theorem skipped({ m, i, p: ℕ }, inside: p < Succ(m), low: i < Succ(m), other: ¬(i = p)): ∃ h < m, i = skip(p, h) {
+priv theorem skipped({ m, i, p: ℕ }, inside: p < Succ(m), low: i < Succ(m), other: ¬(i = p)): ∃ h < m, i = skip(p, h) {
     ⟨skip_back(p, i), by ground(skip_back, inside, low, other), by ground(skip, skip_back, other)⟩
 }
 

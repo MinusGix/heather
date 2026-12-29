@@ -535,6 +535,6 @@ about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothes
 proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr)
 has those for words, and [sresize.hthr](../lib/std/data/bitvec/sresize.hthr) those for their signs.
 
-[num.hthr](../lib/std/num.hthr) has more small proofs. See the
+[num/smoke.hthr](../lib/std/num/smoke.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and
 [Names](../crates/k1-modules/README.md#names) for imports that share names.

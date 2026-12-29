@@ -1515,8 +1515,14 @@ fn type_selection_and_whole_module_facades() {
 fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
-            let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), Cons(Nat::eq_bool(xs.len(), 1), Nil).get(0)))
+            let cs: List<List<Nat>> := [[0], [1]];
+            let sat := check(formula_of(cs), cd_refutation(cs, 1, 3));
+            let ring := match RSub(RMul(RAtom(0), RAtom(1)), RMul(RAtom(1), RAtom(0))).norm() {
+                PZero => true,
+                PTerm(_, _, _) => false,
+            };
+            let xs := Cons(sat, Nil);
+            Pair::swap(Pair::mk(ring, Cons(Nat::eq_bool(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) { Refl() }")
 }
