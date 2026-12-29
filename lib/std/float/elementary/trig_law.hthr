@@ -68,12 +68,12 @@ theorem Sin::sum_neg(x: Rat, n: ℕ): sin_series(-x).sum(n) ≈ -sin_series(x).s
 
 theorem Trig::zero_ratio(i: ℕ): -(0 * 0) * Rat::inv_succ(i) ≈ 0 { by ring }
 
-theorem Sin::rat_zero(): RealSame(sin_rat(0), czero()) {
-    csame_of_terms(sin_rat(0), czero(), Series::constant(sin_series(0), λ (k: ℕ) => Trig::zero_ratio(sin_den(k)), le_refl(1)))
+theorem Sin::rat_zero(): sin_rat(0) ≈ 0 {
+    CReal::same_of_terms(sin_rat(0), 0, Series::constant(sin_series(0), λ (k: ℕ) => Trig::zero_ratio(sin_den(k)), le_refl(1)))
 }
 
-theorem Cos::rat_zero(): RealSame(cos_rat(0), cone()) {
-    csame_of_terms(cos_rat(0), cone(), Series::constant(cos_series(0), λ (k: ℕ) => Trig::zero_ratio(cos_den(k)), le_refl(1)))
+theorem Cos::rat_zero(): cos_rat(0) ≈ 1 {
+    CReal::same_of_terms(cos_rat(0), 1, Series::constant(cos_series(0), λ (k: ℕ) => Trig::zero_ratio(cos_den(k)), le_refl(1)))
 }
 
 theorem Trig::ratio_respects(a, b: Rat, h: a ≈ b, i: ℕ): -(a * a) * Rat::inv_succ(i) ≈ -(b * b) * Rat::inv_succ(i) {
@@ -94,11 +94,9 @@ theorem Cos::term_respects(a, b: Rat, h: a ≈ b, n: ℕ): cos_series(a).term(n)
     }
 }
 
-theorem Series::neg_samples(
-    s, t: Series,
-    h: ∀ k: ℕ, s.sum(k) ≈ -t.sum(k),
-    m, n: ℕ,
-): (s.sample(m) - -t.sample(n)).abs() <= 0 + errsum(m, n) {
+theorem Series::neg_samples(s, t: Series, h: ∀ k: ℕ, s.sum(k) ≈ -t.sum(k), m, n: ℕ):
+    (s.sample(m) - -t.sample(n)).abs() <= 0 + CReal::errsum(m, n)
+{
     let i := s.index(m);
     let j := t.index(n);
     let a := s.sample(m);
@@ -106,18 +104,18 @@ theorem Series::neg_samples(
     let u := s.sum(i + j);
     let v := t.sum(i + j);
     let p := Rat::dist_reverse(u, a, Rat::inv_pow2(m), Series::after(s, m, i + j, le_add_l(i, j)));
-    let q :=
-        cdist_respects(u, -b, -v, -b, Rat::inv_pow2(n), h(i + j), Rat::field.refl(-b), std::num::creal_lipschitz::neg_samples(v, b, Rat::inv_pow2(n), Series::after(t, n, i + j, le_add_r(i, j))));
+    have q: (u - -b).abs() <= Rat::inv_pow2(n) :=
+        by linarith(Rat::abs_congr((by ring(h(i + j)): u - -b ≈ -v - -b)), Rat::abs_neg_sub_neg(v, b), Series::after(t, n, i + j, le_add_r(i, j)));
     by linarith(Rat::dist_join(a, u, -b, Rat::inv_pow2(m), Rat::inv_pow2(n), p, q))
 }
 
-theorem Series::neg_of_sums(s, t: Series, h: ∀ k: ℕ, s.sum(k) ≈ -t.sum(k)): RealSame(s.real(), real_neg(t.real())) {
-    real_equal(s.real(), real_neg(t.real()), Series::neg_samples(s, t, h))
+theorem Series::neg_of_sums(s, t: Series, h: ∀ k: ℕ, s.sum(k) ≈ -t.sum(k)): s.real() ≈ -t.real() {
+    CReal::same_of_near(s.real(), -t.real(), Series::neg_samples(s, t, h))
 }
 
 theorem Sin::rat_series(a: Rat): sin_rat(a) = sin_series(a).real() { Refl() }
 
-theorem Sin::rat_respects(a, b: Rat, h: a ≈ b): RealSame(sin_rat(a), sin_rat(b)) {
+theorem Sin::rat_respects(a, b: Rat, h: a ≈ b): sin_rat(a) ≈ sin_rat(b) {
     rw(Sin::rat_series(a), Sin::rat_series(b));
     Series::same_terms(sin_series(a), sin_series(b), Sin::term_respects(a, b, h))
 }

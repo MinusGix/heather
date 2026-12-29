@@ -1,13 +1,6 @@
 import std::core::equality;
 import std::core::logic;
 
-// Numeric aliases share the core constructors and projections.
-fn NumIff<P, Q>() → Sort { P ↔ Q }
-
-fn NumAnd<P, Q>() → Sort { P ∧ Q }
-
-fn NumOr<P, Q>() → Sort { P ∨ Q }
-
 theorem sym<A>(x, y: A, h: x = y): y = x { by rw(h) }
 
 theorem map_eq<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { by rw(h) }
@@ -26,11 +19,7 @@ theorem of_model_to_model<C, M>(
     r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok))
 }
 
-theorem eq_iff_model<C, M>(
-    f: C → M, fits: M → Sort,
-    r: SubRepr<C, M>(f, fits),
-    a, b: C,
-): NumIff::<(a = b), f(a) = f(b)>() {
+theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): (a = b) ↔ f(a) = f(b) {
     ⟨map_eq(f, a, b), r.inj(a, b)⟩
 }
 
@@ -64,7 +53,7 @@ inst fn Restricted::dec_eq<M: DecEq>(implicit F: M → Sort) → DecEq<Restricte
     DecEq::along(project(F), project_inj(F))
 }
 
-fn recover<P>(h: Squash(P), c: NumOr::<P, P → Empty>()) → P {
+fn recover<P>(h: Squash(P), c: P ∨ (P → Empty)) → P {
     match c {
         Inl(p) => p,
         Inr(no) =>

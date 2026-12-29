@@ -778,8 +778,14 @@ impl Arena {
     /// Make a binder that the source gives a name.
     pub fn binder(&mut self, node: Node, name: Option<heather_syntax_v2::SymId>) -> Result<ExprId> {
         let x = self.put(node)?;
-        // An older node can be shared, and keeps the name it has.
-        if let Some(name) = name && self.labels.last().is_none_or(|l| l.0.0 < x.0) { self.labels.push((x, name)) }
+        // An older node can be shared, and keeps the name it has, if any.
+        if let Some(name) = name {
+            if self.labels.last().is_none_or(|l| l.0.0 < x.0) {
+                self.labels.push((x, name));
+            } else if let Err(at) = self.labels.binary_search_by_key(&x.0, |l| l.0.0) {
+                self.labels.insert(at, (x, name));
+            }
+        }
         Ok(x)
     }
     pub fn labelled(&self, x: ExprId) -> Option<heather_syntax_v2::SymId> {

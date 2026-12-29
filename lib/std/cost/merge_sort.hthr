@@ -20,7 +20,7 @@
 //     perm_merge_sort           the same elements come out
 //     sorted_merge_sort         in the order of their keys
 //     stable_merge_sort         and those with the same key in the order they had
-import std::algebra::order;
+import std::order::core;
 import std::core;
 import std::core::perm;
 import self::log2;

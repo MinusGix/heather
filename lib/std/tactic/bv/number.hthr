@@ -32,8 +32,8 @@ namespace BvDecide {
         h.trans(wide_value(n, m, x, fits).symm)
     }
 
-    theorem limit_grows(n, m, v: ℕ, h: v < bv_limit(n), fits: n <= m): v < bv_limit(m) {
-        lt_of_lt_of_le(v, bv_limit(n), bv_limit(m), h, pow_le_pow_r(2, n, m, self_succ(1), fits))
+    theorem limit_grows(n, m, v: ℕ, h: v < 2 ^ n, fits: n <= m): v < 2 ^ m {
+        lt_of_lt_of_le(v, 2 ^ n, 2 ^ m, h, pow_le_pow_r(2, n, m, self_succ(1), fits))
     }
 
     theorem sum_below(a, b, p, q: ℕ, h: a < p, g: b < p, e: q = p + p): a + b < q { by omega }
@@ -42,11 +42,11 @@ namespace BvDecide {
         m, n1, n2: ℕ, x: BitVec(n1), y: BitVec(n2),
         p: Succ(n1) <= m,
         q: Succ(n2) <= m,
-    ): x.to_nat() + y.to_nat() < bv_limit(m) {
+    ): x.to_nat() + y.to_nat() < 2 ^ m {
         match m {
             0 => false_elim(nat_succ_not_le_zero(n1, p)),
             k + 1 =>
-                sum_below(x.to_nat(), y.to_nat(), bv_limit(k), bv_limit(Succ(k)), limit_grows(n1, k, x.to_nat(), BitVec::to_nat_lt_pow(x), nat_lower_le(n1, k, p)), limit_grows(n2, k, y.to_nat(), BitVec::to_nat_lt_pow(y), nat_lower_le(n2, k, q)), bv_limit_step(k)),
+                sum_below(x.to_nat(), y.to_nat(), 2 ^ k, 2 ^ Succ(k), limit_grows(n1, k, x.to_nat(), BitVec::to_nat_lt_pow(x), nat_lower_le(n1, k, p)), limit_grows(n2, k, y.to_nat(), BitVec::to_nat_lt_pow(y), nat_lower_le(n2, k, q)), pow_two_succ_add(k)),
         }
     }
 
@@ -60,7 +60,7 @@ namespace BvDecide {
         let u := wide_value(n1, m, x, leb_true(n1, m, le_of_lt(n1, m, le_of_leb(Succ(n1), m, p))));
         let v := wide_value(n2, m, y, leb_true(n2, m, le_of_lt(n2, m, le_of_leb(Succ(n2), m, q))));
         let sum := cong_args(λ (u, v: ℕ) => u + v, u, v);
-        cong_args(λ (u, v: ℕ) => u + v, ha, hb).trans(BitVec::to_nat_add_mod(wide(n1, m, x), wide(n2, m, y)).trans(cong_fn(λ (t: ℕ) => t % bv_limit(m), sum).trans(mod_of_lt(x.to_nat() + y.to_nat(), bv_limit(m), sum_fits(m, n1, n2, x, y, le_of_leb(Succ(n1), m, p), le_of_leb(Succ(n2), m, q))))).symm)
+        cong_args(λ (u, v: ℕ) => u + v, ha, hb).trans(BitVec::to_nat_add_mod(wide(n1, m, x), wide(n2, m, y)).trans(cong_fn(λ (t: ℕ) => t % 2 ^ m, sum).trans(mod_of_lt(x.to_nat() + y.to_nat(), 2 ^ m, sum_fits(m, n1, n2, x, y, le_of_leb(Succ(n1), m, p), le_of_leb(Succ(n2), m, q))))).symm)
     }
 
     theorem le_of_same(a, b: ℕ, h: a = b): a <= b { by omega }
@@ -69,8 +69,8 @@ namespace BvDecide {
 
     theorem less_product(p, a, b: ℕ, h: a < b, pos: 0 < p): p * a < p * b { mul_lt_mono_l(p, a, b, pos, h) }
 
-    theorem limit_product(n, k, v: ℕ, h: v < bv_limit(n)): doubled(v, k) < bv_limit(k + n) {
-        lt_of_lt_of_le(doubled(v, k), bv_limit(k) * bv_limit(n), bv_limit(k + n), less_product(bv_limit(k), v, bv_limit(n), h, pow_two_pos(k)), le_of_same(bv_limit(k) * bv_limit(n), bv_limit(k + n), pow_add(2, k, n).symm))
+    theorem limit_product(n, k, v: ℕ, h: v < 2 ^ n): doubled(v, k) < 2 ^ (k + n) {
+        lt_of_lt_of_le(doubled(v, k), 2 ^ k * 2 ^ n, 2 ^ (k + n), less_product(2 ^ k, v, 2 ^ n, h, pow_two_pos(k)), le_of_same(2 ^ k * 2 ^ n, 2 ^ (k + n), pow_add(2, k, n).symm))
     }
 
     // A number times a power of two.
@@ -78,20 +78,20 @@ namespace BvDecide {
         n, m, k, e: ℕ, x: BitVec(n),
         h: e = x.to_nat(),
         fits: Nat::le_bool(k + n, m),
-    ): bv_limit(k) * e = wide(n, m, x).shift_left(k).to_nat() {
+    ): 2 ^ k * e = wide(n, m, x).shift_left(k).to_nat() {
         let u :=
             wide_number(n, m, e, x, h, leb_true(n, m, le_trans(n, k + n, m, le_add_r(k, n), le_of_leb(k + n, m, fits))));
         let small :=
-            limit_grows(k + n, m, doubled(wide(n, m, x).to_nat(), k), limit_product(n, k, wide(n, m, x).to_nat(), lt_of_same(wide(n, m, x).to_nat(), x.to_nat(), bv_limit(n), (u).symm.trans(h), BitVec::to_nat_lt_pow(x))), le_of_leb(k + n, m, fits));
-        cong_fn(λ (v: ℕ) => bv_limit(k) * v, u).trans(BitVec::to_nat_shift_left(m, wide(n, m, x), k, small).symm)
+            limit_grows(k + n, m, doubled(wide(n, m, x).to_nat(), k), limit_product(n, k, wide(n, m, x).to_nat(), lt_of_same(wide(n, m, x).to_nat(), x.to_nat(), 2 ^ n, (u).symm.trans(h), BitVec::to_nat_lt_pow(x))), le_of_leb(k + n, m, fits));
+        cong_fn(λ (v: ℕ) => 2 ^ k * v, u).trans(BitVec::to_nat_shift_left(m, wide(n, m, x), k, small).symm)
     }
 
-    theorem quotient_number(n, k, e: ℕ, x: BitVec(n), h: e = x.to_nat()): e / bv_limit(k) = x.shift_right(k).to_nat() {
-        cong_fn(λ (v: ℕ) => v / bv_limit(k), h).trans(BitVec::to_nat_shift_right(n, x, k).symm)
+    theorem quotient_number(n, k, e: ℕ, x: BitVec(n), h: e = x.to_nat()): e / 2 ^ k = x.shift_right(k).to_nat() {
+        cong_fn(λ (v: ℕ) => v / 2 ^ k, h).trans(BitVec::to_nat_shift_right(n, x, k).symm)
     }
 
-    theorem remainder_number(n, k, e: ℕ, x: BitVec(n), h: e = x.to_nat()): e % bv_limit(k) = wide(n, k, x).to_nat() {
-        cong_fn(λ (v: ℕ) => v % bv_limit(k), h).trans(BitVec::to_nat_of_nat_mod(k, x.to_nat()).symm)
+    theorem remainder_number(n, k, e: ℕ, x: BitVec(n), h: e = x.to_nat()): e % 2 ^ k = wide(n, k, x).to_nat() {
+        cong_fn(λ (v: ℕ) => v % 2 ^ k, h).trans(BitVec::to_nat_of_nat_mod(k, x.to_nat()).symm)
     }
 
     theorem choice_number(
@@ -127,7 +127,7 @@ namespace BvDecide {
             true =>
                 sub_zero_of_le(x.to_nat(), y.to_nat(), le_of_lt(x.to_nat(), y.to_nat(), r.left(Refl()))).trans(BitVec::to_nat_zero(m).symm),
             false =>
-                difference_when(x.sub(y).to_nat(), x.to_nat(), y.to_nat(), no_borrow(x.sub(y).to_nat(), y.to_nat(), x.to_nat(), bv_limit(m), x.borrow_out(y, false), BitVec::to_nat_sub_bits(x, y, false), Eq::trans(less_is_borrow(m, x, y), leb_false(Succ(x.to_nat()), y.to_nat(), le_of_not_lt_lift(x.to_nat(), y.to_nat(), r.right(Refl())))))),
+                difference_when(x.sub(y).to_nat(), x.to_nat(), y.to_nat(), no_borrow(x.sub(y).to_nat(), y.to_nat(), x.to_nat(), 2 ^ m, x.borrow_out(y, false), BitVec::to_nat_sub_bits(x, y, false), Eq::trans(less_is_borrow(m, x, y), leb_false(Succ(x.to_nat()), y.to_nat(), le_of_not_lt_lift(x.to_nat(), y.to_nat(), r.right(Refl())))))),
         }
     }
 
@@ -172,23 +172,21 @@ namespace BvDecide {
         BitVec::of_nat_add(n, a, b)
     }
 
-    theorem word_of_product(n, k, e: ℕ):
-        BitVec::of_nat(bv_limit(k) * e, n := n) = BitVec::shift_left(BitVec::of_nat(e), k)
-    {
-        BitVec::of_nat_mul(n, bv_limit(k), e).trans(BitVec::shift_left_eq_of_nat(n, BitVec::of_nat(e), k).trans(BitVec::of_nat_mul(n, bv_limit(k), BitVec::of_nat(e, n := n).to_nat()).trans(map_eq(λ (v: BitVec(n)) => BitVec::mul(BitVec::of_nat(bv_limit(k)), v), BitVec::of_nat(BitVec::of_nat(e, n := n).to_nat()), BitVec::of_nat(e), BitVec::of_nat_to_nat(BitVec::of_nat(e, n := n))))).symm)
+    theorem word_of_product(n, k, e: ℕ): BitVec::of_nat(2 ^ k * e, n := n) = BitVec::shift_left(BitVec::of_nat(e), k) {
+        BitVec::of_nat_mul(n, 2 ^ k, e).trans(BitVec::shift_left_eq_of_nat(n, BitVec::of_nat(e), k).trans(BitVec::of_nat_mul(n, 2 ^ k, BitVec::of_nat(e, n := n).to_nat()).trans(map_eq(λ (v: BitVec(n)) => BitVec::mul(BitVec::of_nat(2 ^ k), v), BitVec::of_nat(BitVec::of_nat(e, n := n).to_nat()), BitVec::of_nat(e), BitVec::of_nat_to_nat(BitVec::of_nat(e, n := n))))).symm)
     }
 
     // Any other factor is taken apart into sums and powers of two.
     theorem times_next(c, e: ℕ): Succ(c) * e = e + c * e { Refl() }
 
-    theorem times_power(k, c, e: ℕ): (bv_limit(k) * c) * e = bv_limit(k) * (c * e) {
-        mul_assoc(bv_limit(k), c, e)
+    theorem times_power(k, c, e: ℕ): (2 ^ k * c) * e = 2 ^ k * (c * e) {
+        mul_assoc(2 ^ k, c, e)
     }
 
     theorem same_value(a, b, c: ℕ, h: a = b, g: b = c): a = c { (h).trans(g) }
 
-    theorem fixed_number(n, c: ℕ, small: Nat::le_bool(Succ(c), bv_limit(n))): c = BitVec::of_nat(c, n := n).to_nat() {
-        BitVec::to_nat_of_nat(n, c, le_of_leb(Succ(c), bv_limit(n), small)).symm
+    theorem fixed_number(n, c: ℕ, small: Nat::le_bool(Succ(c), 2 ^ n)): c = BitVec::of_nat(c, n := n).to_nat() {
+        BitVec::to_nat_of_nat(n, c, le_of_leb(Succ(c), 2 ^ n, small)).symm
     }
 
     theorem word_value(n: ℕ, x: BitVec(n)): x.to_nat() = x.to_nat() { Refl() }
@@ -223,7 +221,7 @@ namespace BvDecide {
     // Names of our own for what terms are made of.
     fn multiplied(a, b: ℕ) → ℕ { a * b }
 
-    fn limit(k: ℕ) → ℕ { bv_limit(k) }
+    fn limit(k: ℕ) → ℕ { 2 ^ k }
 
     fn choose(A: Sort, b: Bool, x, y: A) → A { Bool::select(b, x, y) }
 

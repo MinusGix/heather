@@ -27,7 +27,7 @@ fn all<A>(op as ⋄: A → A → A, unit: A, xs: List<A>) → A {
     }
 }
 
-theorem all_sums: all(add, 0, [1, 2, 3]) = 6 { Refl() }
+theorem all_sums: all((+), 0, [1, 2, 3]) = 6 { Refl() }
 
 inductive Tree<A>(op as ⋄: A → A → A) {
     Leaf(x: A),

@@ -34,7 +34,7 @@ namespace Native::Owning {
     fn digits(n: ℕ) → List<BitVec(n)> → ℕ {
         λ xs => match xs {
             [] => 0,
-            [x, .._] with (ih) => Succ(x.to_nat() + ih * bv_limit(n)),
+            [x, .._] with (ih) => Succ(x.to_nat() + ih * 2 ^ n),
         }
     }
 
@@ -44,7 +44,7 @@ namespace Native::Owning {
             0 => λ _ => [],
             _ + 1 with (ih) => λ m => match m {
                 0 => [],
-                m + 1 => [BitVec::of_nat(m), ..ih(m / bv_limit(n))],
+                m + 1 => [BitVec::of_nat(m), ..ih(m / 2 ^ n)],
             },
         }
     }

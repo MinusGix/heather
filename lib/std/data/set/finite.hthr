@@ -1,4 +1,4 @@
-import std::algebra::order;
+import std::order::core;
 import std::core::logic;
 import std::core::pair;
 

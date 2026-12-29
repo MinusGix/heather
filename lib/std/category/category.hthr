@@ -5,7 +5,7 @@ export import std::core::pair;
 struct Category.[u]: Sort(max(1, u + 1)) {
     obj: Sort(u),
     hom: obj → obj → Sort,
-    eqv: (x, y: obj) → hom(x, y) → hom(x, y) → Sort,
+    prop eqv: (x, y: obj) → hom(x, y) → hom(x, y) → Sort,
     ident: (x: obj) → hom(x, x),
     comp: (x, y, z: obj) → hom(x, y) → hom(y, z) → hom(x, z),
     hrefl: (x, y: obj) → (f: hom(x, y)) → eqv(x, y, f, f),
@@ -19,7 +19,7 @@ struct Category.[u]: Sort(max(1, u + 1)) {
 
 struct HSetoid: Sort(1) {
     carrier: Sort,
-    rel: carrier → carrier → Sort,
+    prop rel: carrier → carrier → Sort,
     sr: (x: carrier) → rel(x, x),
     ss: (x, y: carrier) → rel(x, y) → rel(y, x),
     st: (x, y, z: carrier) → rel(x, y) → rel(y, z) → rel(x, z),

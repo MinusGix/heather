@@ -3,34 +3,33 @@ import self::interval;
 
 fn DyadicInterval::has_real(I: DyadicInterval, x: CReal) → Sort {
     match I {
-        Bnd(lo, hi) => CReal::Le(CReal::of_rat(drat(lo)), x) ∧ CReal::Le(x, CReal::of_rat(drat(hi))),
+        Bnd(lo, hi) => CReal::of_rat(lo.to_rat()) <= x ∧ x <= CReal::of_rat(hi.to_rat()),
         Whole => Unit,
     }
 }
 
-theorem dyadic_real_le(a, b: Dyadic, h: Dyadic::Le(a, b)): CReal::Le(CReal::of_rat(drat(a)), CReal::of_rat(drat(b))) {
-    of_rat_le(drat(a), drat(b), h)
+theorem dyadic_real_le(a, b: Dyadic, h: a <= b): CReal::of_rat(a.to_rat()) <= CReal::of_rat(b.to_rat()) {
+    CReal::of_rat::le(h)
 }
 
-theorem dyadic_real_lt(a, b: Dyadic, h: Dyadic::Lt(a, b)): CReal::Lt(CReal::of_rat(drat(a)), CReal::of_rat(drat(b))) {
-    of_rat_lt(drat(a), drat(b), h)
+theorem dyadic_real_lt(a, b: Dyadic, h: a < b): CReal::of_rat(a.to_rat()) < CReal::of_rat(b.to_rat()) {
+    CReal::of_rat::lt(h)
 }
 
 theorem DyadicInterval::has_real_of_has(I: DyadicInterval, x: Rat): I.has(x) → I.has_real(CReal::of_rat(x)) {
     match I {
-        Bnd(a, b) =>
-            λ (h: Bnd(a, b).has(x)) => ⟨of_rat_le(drat(a), x, h.left), of_rat_le(x, drat(b), h.right)⟩,
+        Bnd(a, b) => λ (h: Bnd(a, b).has(x)) => ⟨CReal::of_rat::le(h.left), CReal::of_rat::le(h.right)⟩,
         Whole => λ (h: Unit) => Triv,
     }
 }
 
-theorem DyadicInterval::point_has_real(d: Dyadic): DyadicInterval::point(d).has_real(CReal::of_rat(drat(d))) {
-    DyadicInterval::has_real_of_has(DyadicInterval::point(d), drat(d), DyadicInterval::point_has(d))
+theorem DyadicInterval::point_has_real(d: Dyadic): DyadicInterval::point(d).has_real(CReal::of_rat(d.to_rat())) {
+    DyadicInterval::has_real_of_has(DyadicInterval::point(d), d.to_rat(), DyadicInterval::point_has(d))
 }
 
 fn DyadicInterval::excludes_zero(I: DyadicInterval) → Bool {
     match I {
-        Bnd(lo, hi) => dltb(dzero(), lo) || dltb(hi, dzero()),
+        Bnd(lo, hi) => (0: Dyadic).lt_bool(lo) || hi.lt_bool(0),
         Whole => false,
     }
 }
@@ -49,12 +48,12 @@ fn DyadicInterval::span_rat(a, b: Rat, p: ℕ) → DyadicInterval {
     DyadicInterval::of_rat(a, p).span(DyadicInterval::of_rat(b, p))
 }
 
-fn Enclosed::radius(n: ℕ) → Dyadic { Dyadic::mk(OfNat(1), Int::neg_of_nat(n)) }
+fn Enclosed::radius(n: ℕ) → Dyadic { Dyadic::mk(1, Int::neg_of_nat(n)) }
 
 fn Enclosed::enclose_real(x: CReal, n, p: ℕ) → DyadicInterval {
-    let a := dfloor_rat(x.at(n), p);
-    let r := dadd(Enclosed::radius(p), Enclosed::radius(n));
-    Bnd(dsub(a, r), dadd(a, r))
+    let a := Dyadic::floor_rat(x.at(n), p);
+    let r := Enclosed::radius(p) + Enclosed::radius(n);
+    Bnd(a - r, a + r)
 }
 
 struct Enclosed {
@@ -71,7 +70,7 @@ inductive RealExpr {
     CRNeg(a: RealExpr),
     CRMul(a: RealExpr, b: RealExpr),
     CRPow(a: RealExpr, n: ℕ),
-    CRInv(a: RealExpr, x: CReal, h: CReal::Apart(x, czero())),
+    CRInv(a: RealExpr, x: CReal, h: x # 0),
     CRBox(b: Enclosed),
 }
 
@@ -128,12 +127,12 @@ fn RealExpr::eval(e: RealExpr) → CReal {
     match e {
         CRRat(q) => CReal::of_rat(q),
         CRReal(x) => x,
-        CRAdd(a, b) with (x, y) => cadd(x, y),
-        CRSub(a, b) with (x, y) => csub(x, y),
-        CRNeg(a) with (x) => real_neg(x),
-        CRMul(a, b) with (x, y) => cmul(x, y),
-        CRPow(a, k) with (x) => cnpow(x, k),
-        CRInv(a, u, h) => cinv(u, h),
+        CRAdd(a, b) with (x, y) => x + y,
+        CRSub(a, b) with (x, y) => x - y,
+        CRNeg(a) with (x) => -x,
+        CRMul(a, b) with (x, y) => x * y,
+        CRPow(a, k) with (x) => x ^ k,
+        CRInv(a, u, h) => CReal::field.inv(u, h),
         CRBox(b) => b.x,
     }
 }
@@ -147,136 +146,124 @@ fn RealExpr::wf(e: RealExpr) → Sort {
         CRNeg(a) with (x) => x,
         CRMul(a, b) with (x, y) => x ∧ y,
         CRPow(a, k) with (x) => x,
-        CRInv(a, u, h) with (x) => RealSame(a.eval(), u) ∧ x,
+        CRInv(a, u, h) with (x) => a.eval() ≈ u ∧ x,
         CRBox(_) => Unit,
     }
 }
 
 theorem DyadicInterval::lt_of_below_real(I, J: DyadicInterval, x, y: CReal):
-    I.has_real(x) → J.has_real(y) → I.below(J) → CReal::Lt(x, y)
+    I.has_real(x) → J.has_real(y) → I.below(J) → x < y
 {
     match I {
         Whole => λ (hx: Unit, hy: J.has_real(y), h: false = true) => impossible_ft(h),
         Bnd(a, b) => match J {
             Whole => λ (hx: Bnd(a, b).has_real(x), hy: Unit, h: false = true) => impossible_ft(h),
             Bnd(c, d) =>
-                λ (hx: Bnd(a, b).has_real(x), hy: Bnd(c, d).has_real(y), h: drat(b).lt_bool(drat(c))) => point_le_lt(x, CReal::of_rat(drat(b)), y, hx.right, point_lt_le(CReal::of_rat(drat(b)), CReal::of_rat(drat(c)), y, dyadic_real_lt(b, c, dlt_of_bool(b, c, h)), hy.left)),
+                λ (hx: Bnd(a, b).has_real(x), hy: Bnd(c, d).has_real(y), h: b.to_rat().lt_bool(c.to_rat())) => by linarith(hx.right, dyadic_real_lt(b, c, Dyadic::lt_of_bool(b, c, h)), hy.left),
         },
     }
 }
 
 theorem DyadicInterval::le_of_below_eq_real(I, J: DyadicInterval, x, y: CReal):
-    I.has_real(x) → J.has_real(y) → I.below_eq(J) → CReal::Le(x, y)
+    I.has_real(x) → J.has_real(y) → I.below_eq(J) → x <= y
 {
     match I {
         Whole => λ (hx: Unit, hy: J.has_real(y), h: false = true) => impossible_ft(h),
         Bnd(a, b) => match J {
             Whole => λ (hx: Bnd(a, b).has_real(x), hy: Unit, h: false = true) => impossible_ft(h),
             Bnd(c, d) =>
-                λ (hx: Bnd(a, b).has_real(x), hy: Bnd(c, d).has_real(y), h: drat(b).le_bool(drat(c))) => cle_trans(x, CReal::of_rat(drat(b)), y, hx.right, cle_trans(CReal::of_rat(drat(b)), CReal::of_rat(drat(c)), y, dyadic_real_le(b, c, dle_of_bool(b, c, h)), hy.left)),
+                λ (hx: Bnd(a, b).has_real(x), hy: Bnd(c, d).has_real(y), h: b.to_rat().le_bool(c.to_rat())) => by linarith(hx.right, dyadic_real_le(b, c, Dyadic::le_of_bool(b, c, h)), hy.left),
         },
     }
 }
 
-theorem DyadicInterval::has_real_respects(
-    I: DyadicInterval, x, y: CReal,
-    h: RealSame(x, y),
-): I.has_real(x) → I.has_real(y) {
+theorem DyadicInterval::has_real_respects(I: DyadicInterval, x, y: CReal, h: x ≈ y): I.has_real(x) → I.has_real(y) {
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ (p: Bnd(a, b).has_real(x)) => ⟨cle_trans(CReal::of_rat(drat(a)), x, y, p.left, h.left), cle_trans(y, x, CReal::of_rat(drat(b)), h.right, p.right)⟩,
+            λ (p: Bnd(a, b).has_real(x)) => ⟨by linarith(p.left, h), by linarith(h, p.right)⟩,
     }
 }
 
 // The margin required to rule out a gap is eventually smaller than
 // any fixed reciprocal. This also applies to nonconstant endpoints.
-theorem enclosure_order(x, y: CReal, h: (i: ℕ) → x.at(i) <= y.at(i) + Rat::inv_pow2(i), w: CReal::Lt(y, x)): False {
+theorem enclosure_order(x, y: CReal, h: (i: ℕ) → x.at(i) <= y.at(i) + Rat::inv_pow2(i), w: y < x): False {
     let i := w.start + Rat::finer(w.k);
     let m := Rat::finer(w.k);
     let e := Rat::inv_pow2(i);
     let p :=
         Rat::field.le_trans(Rat::inv_pow2_le_inv_succ(i), Rat::inv_succ_antitone(m, i, le_add_r(w.start, m)));
-    gap_conflict(x.at(i), y.at(i), e, w.k, h(i), p, w.persists(i, le_add_l(w.start, m)))
+    CReal::gap_conflict(x.at(i), y.at(i), e, w.k, h(i), p, w.persists(i, le_add_l(w.start, m)))
 }
 
 fn InBall(x: CReal, q, r: Rat) → Sort { (i: ℕ) → (q - x.at(i)).abs() <= r + Rat::inv_pow2(i) }
 
-theorem enclosure_upper(x: CReal, q, r: Rat, h: InBall(x, q, r)): CReal::Le(x, CReal::of_rat(q + r)) {
+theorem enclosure_upper(x: CReal, q, r: Rat, h: InBall(x, q, r)): x <= CReal::of_rat(q + r) {
     enclosure_order(x, CReal::of_rat(q + r), λ (i: ℕ) => by linarith(Rat::le_add_of_dist(x.at(i), q, r + Rat::inv_pow2(i), Rat::dist_reverse(q, x.at(i), r + Rat::inv_pow2(i), h(i)))))
 }
 
-theorem enclosure_lower(x: CReal, q, r: Rat, h: InBall(x, q, r)): CReal::Le(CReal::of_rat(q - r), x) {
+theorem enclosure_lower(x: CReal, q, r: Rat, h: InBall(x, q, r)): CReal::of_rat(q - r) <= x {
     enclosure_order(CReal::of_rat(q - r), x, λ (i: ℕ) => by linarith(Rat::le_add_of_dist(q, x.at(i), r + Rat::inv_pow2(i), h(i))))
 }
 
-theorem Enclosed::radius_rat(n: ℕ): drat(Enclosed::radius(n)) ≈ Rat::inv_pow2(n) { dgrid_value(OfNat(1), n) }
+theorem Enclosed::radius_rat(n: ℕ): Enclosed::radius(n).to_rat() ≈ Rat::inv_pow2(n) { Dyadic::grid_value(1, n) }
 
-theorem enclosure_ball(
-    x: CReal, a, b: Dyadic,
-    h: InBall(x, drat(a), drat(b)),
-): Bnd(dsub(a, b), dadd(a, b)).has_real(x) {
-    let lo := drat(a) - drat(b);
-    let hi := drat(a) + drat(b);
-    let l := drat(dsub(a, b));
-    let u := drat(dadd(a, b));
-    ⟨cle_trans(CReal::of_rat(l), CReal::of_rat(lo), x, of_rat_respects(l, lo, drat_sub(a, b)).left, enclosure_lower(x, drat(a), drat(b), h)), cle_trans(x, CReal::of_rat(hi), CReal::of_rat(u), enclosure_upper(x, drat(a), drat(b), h), of_rat_respects(u, hi, drat_add(a, b)).right)⟩
+theorem enclosure_ball(x: CReal, a, b: Dyadic, h: InBall(x, a.to_rat(), b.to_rat())): Bnd(a - b, a + b).has_real(x) {
+    ⟨by linarith(CReal::of_rat::congr(Dyadic::to_rat_sub(a, b)), enclosure_lower(x, a.to_rat(), b.to_rat(), h)), by linarith(enclosure_upper(x, a.to_rat(), b.to_rat(), h), CReal::of_rat::congr(Dyadic::to_rat_add(a, b)))⟩
 }
 
 theorem Enclosed::sample_ball(x: CReal, n, p, i: ℕ):
-    (drat(dfloor_rat(x.at(n), p)) - x.at(i)).abs() <= drat(dadd(Enclosed::radius(p), Enclosed::radius(n))) + Rat::inv_pow2(i)
+    (Dyadic::floor_rat(x.at(n), p).to_rat() - x.at(i)).abs() <= (Enclosed::radius(p) + Enclosed::radius(n)).to_rat() + Rat::inv_pow2(i)
 {
-    let q := drat(dfloor_rat(x.at(n), p));
+    let q := Dyadic::floor_rat(x.at(n), p).to_rat();
     let a := Rat::inv_pow2(p);
     let b := Rat::inv_pow2(n);
     let c := Rat::inv_pow2(i);
-    let h := Rat::dist_join(q, x.at(n), x.at(i), a, b + c, dfloor_rat_close(x.at(n), p), x.regular(n, i));
-    let g :=
-        dadd_image(Enclosed::radius(p), Enclosed::radius(n), a, b, Enclosed::radius_rat(p), Enclosed::radius_rat(n));
-    by linarith(h, g)
+    let h := Rat::dist_join(q, x.at(n), x.at(i), a, b + c, Dyadic::floor_rat_close(x.at(n), p), x.regular(n, i));
+    by linarith(h, Dyadic::to_rat_add(Enclosed::radius(p), Enclosed::radius(n)), Enclosed::radius_rat(p), Enclosed::radius_rat(n))
 }
 
 theorem Enclosed::enclose_real_has(x: CReal, n, p: ℕ): Enclosed::enclose_real(x, n, p).has_real(x) {
-    enclosure_ball(x, dfloor_rat(x.at(n), p), dadd(Enclosed::radius(p), Enclosed::radius(n)), Enclosed::sample_ball(x, n, p))
+    enclosure_ball(x, Dyadic::floor_rat(x.at(n), p), Enclosed::radius(p) + Enclosed::radius(n), Enclosed::sample_ball(x, n, p))
 }
 
 fn Enclosed::of_real(x: CReal) → Enclosed { Enclosed::mk(x, Enclosed::enclose_real(x), Enclosed::enclose_real_has(x)) }
 
-theorem dyadic_real_neg(a: Dyadic): RealSame(CReal::of_rat(drat(dneg(a))), real_neg(CReal::of_rat(drat(a)))) {
-    csame_trans(CReal::of_rat(drat(dneg(a))), CReal::of_rat(-drat(a)), real_neg(CReal::of_rat(drat(a))), of_rat_respects(drat(dneg(a)), -drat(a), drat_neg(a)), of_rat_neg(drat(a)))
+theorem dyadic_real_neg(a: Dyadic): CReal::of_rat((-a).to_rat()) ≈ -CReal::of_rat(a.to_rat()) {
+    CReal::field.trans(CReal::of_rat::congr(Dyadic::to_rat_neg(a)), CReal::of_rat::neg(a.to_rat()))
 }
 
 theorem dyadic_real_add(a, b: Dyadic):
-    RealSame(CReal::of_rat(drat(dadd(a, b))), cadd(CReal::of_rat(drat(a)), CReal::of_rat(drat(b))))
+    CReal::of_rat((a + b).to_rat()) ≈ CReal::of_rat(a.to_rat()) + CReal::of_rat(b.to_rat())
 {
-    csame_trans(CReal::of_rat(drat(dadd(a, b))), CReal::of_rat(drat(a) + drat(b)), cadd(CReal::of_rat(drat(a)), CReal::of_rat(drat(b))), of_rat_respects(drat(dadd(a, b)), drat(a) + drat(b), drat_add(a, b)), of_rat_add(drat(a), drat(b)))
+    CReal::field.trans(CReal::of_rat::congr(Dyadic::to_rat_add(a, b)), CReal::of_rat::add(a.to_rat(), b.to_rat()))
 }
 
-theorem DyadicInterval::neg_has_real(u: DyadicInterval, x: CReal): u.has_real(x) → u.neg().has_real(real_neg(x)) {
+theorem DyadicInterval::neg_has_real(u: DyadicInterval, x: CReal): u.has_real(x) → u.neg().has_real(-x) {
     match u {
         Whole => λ (h: Unit) => Triv,
         Bnd(a, b) =>
-            λ (h: Bnd(a, b).has_real(x)) => ⟨cle_trans(CReal::of_rat(drat(dneg(b))), real_neg(CReal::of_rat(drat(b))), real_neg(x), dyadic_real_neg(b).left, cneg_le(x, CReal::of_rat(drat(b)), h.right)), cle_trans(real_neg(x), real_neg(CReal::of_rat(drat(a))), CReal::of_rat(drat(dneg(a))), cneg_le(CReal::of_rat(drat(a)), x, h.left), dyadic_real_neg(a).right)⟩,
+            λ (h: Bnd(a, b).has_real(x)) => ⟨by linarith(dyadic_real_neg(b), h.right), by linarith(h.left, dyadic_real_neg(a))⟩,
     }
 }
 
 theorem DyadicInterval::real_outward(
     a, b: Dyadic, p: ℕ, x: CReal,
-    l: CReal::Le(CReal::of_rat(drat(a)), x),
-    h: CReal::Le(x, CReal::of_rat(drat(b))),
-): Bnd(ddown(a, p), dup(b, p)).has_real(x) {
-    ⟨cle_trans(CReal::of_rat(drat(ddown(a, p))), CReal::of_rat(drat(a)), x, dyadic_real_le(ddown(a, p), a, ddown_le(a, p)), l), cle_trans(x, CReal::of_rat(drat(b)), CReal::of_rat(drat(dup(b, p))), h, dyadic_real_le(b, dup(b, p), dle_up(b, p)))⟩
+    l: CReal::of_rat(a.to_rat()) <= x,
+    h: x <= CReal::of_rat(b.to_rat()),
+): Bnd(a.down(p), b.up(p)).has_real(x) {
+    ⟨by linarith(dyadic_real_le(a.down(p), a, Dyadic::down_le(a, p)), l), by linarith(h, dyadic_real_le(b, b.up(p), Dyadic::le_up(b, p)))⟩
 }
 
 theorem DyadicInterval::add_has_real(u, v: DyadicInterval, p: ℕ, x, y: CReal):
-    u.has_real(x) → v.has_real(y) → u.add(v, p).has_real(cadd(x, y))
+    u.has_real(x) → v.has_real(y) → u.add(v, p).has_real(x + y)
 {
     match u {
         Whole => λ (h: Unit, g: v.has_real(y)) => Triv,
         Bnd(a, b) => match v {
             Whole => λ (h: Bnd(a, b).has_real(x), g: Unit) => Triv,
             Bnd(c, d) =>
-                λ (h: Bnd(a, b).has_real(x), g: Bnd(c, d).has_real(y)) => DyadicInterval::real_outward(dadd(a, c), dadd(b, d), p, cadd(x, y), cle_trans(CReal::of_rat(drat(dadd(a, c))), cadd(CReal::of_rat(drat(a)), CReal::of_rat(drat(c))), cadd(x, y), dyadic_real_add(a, c).left, cadd_le_mono(CReal::of_rat(drat(a)), x, CReal::of_rat(drat(c)), y, h.left, g.left)), cle_trans(cadd(x, y), cadd(CReal::of_rat(drat(b)), CReal::of_rat(drat(d))), CReal::of_rat(drat(dadd(b, d))), cadd_le_mono(x, CReal::of_rat(drat(b)), y, CReal::of_rat(drat(d)), h.right, g.right), dyadic_real_add(b, d).right)),
+                λ (h: Bnd(a, b).has_real(x), g: Bnd(c, d).has_real(y)) => DyadicInterval::real_outward(a + c, b + d, p, x + y, by linarith(dyadic_real_add(a, c), h.left, g.left), by linarith(dyadic_real_add(b, d), h.right, g.right)),
         },
     }
 }
@@ -285,21 +272,21 @@ theorem DyadicInterval::sub_has_real(
     u, v: DyadicInterval, p: ℕ, x, y: CReal,
     h: u.has_real(x),
     g: v.has_real(y),
-): u.sub(v, p).has_real(csub(x, y)) {
-    DyadicInterval::add_has_real(u, v.neg(), p, x, real_neg(y), h, DyadicInterval::neg_has_real(v, y, g))
+): u.sub(v, p).has_real(x - y) {
+    DyadicInterval::add_has_real(u, v.neg(), p, x, -y, h, DyadicInterval::neg_has_real(v, y, g))
 }
 
 theorem Enclosed::lt_of_enclose(
     x, y: CReal, n, p: ℕ,
     h: Enclosed::enclose_real(x, n, p).below(Enclosed::enclose_real(y, n, p)),
-): CReal::Lt(x, y) {
+): x < y {
     DyadicInterval::lt_of_below_real(Enclosed::enclose_real(x, n, p), Enclosed::enclose_real(y, n, p), x, y, Enclosed::enclose_real_has(x, n, p), Enclosed::enclose_real_has(y, n, p), h)
 }
 
 theorem Enclosed::le_of_enclose(
     x, y: CReal, n, p: ℕ,
     h: Enclosed::enclose_real(x, n, p).below_eq(Enclosed::enclose_real(y, n, p)),
-): CReal::Le(x, y) {
+): x <= y {
     DyadicInterval::le_of_below_eq_real(Enclosed::enclose_real(x, n, p), Enclosed::enclose_real(y, n, p), x, y, Enclosed::enclose_real_has(x, n, p), Enclosed::enclose_real_has(y, n, p), h)
 }
 
@@ -336,7 +323,7 @@ theorem DyadicInterval::apart_real(
     h: I.has_real(x),
     g: J.has_real(y),
     p: I.disjoint(J),
-): CReal::Apart(x, y) {
+): x # y {
     match RealExpr::or_true(I.below(J), J.below(I), p) {
         Inl(q) => Inl(DyadicInterval::lt_of_below_real(I, J, x, y, h, g, q)),
         Inr(q) => Inr(DyadicInterval::lt_of_below_real(J, I, y, x, g, h, q)),
@@ -358,20 +345,16 @@ theorem Enclosed::search_sound(
     }
 }
 
-theorem Enclosed::lt_of_search(a, b: Enclosed, n, p, tries: ℕ):
-    CRBox(a).lt_search(CRBox(b), n, p, tries) → CReal::Lt(a.x, b.x)
-{
-    Enclosed::search_sound(a, b, DyadicInterval::below, CReal::Lt(a.x, b.x), λ (I, J: DyadicInterval) => DyadicInterval::lt_of_below_real(I, J, a.x, b.x), n, p, tries)
+theorem Enclosed::lt_of_search(a, b: Enclosed, n, p, tries: ℕ): CRBox(a).lt_search(CRBox(b), n, p, tries) → a.x < b.x {
+    Enclosed::search_sound(a, b, DyadicInterval::below, a.x < b.x, λ (I, J: DyadicInterval) => DyadicInterval::lt_of_below_real(I, J, a.x, b.x), n, p, tries)
 }
 
-theorem Enclosed::le_of_search(a, b: Enclosed, n, p, tries: ℕ):
-    CRBox(a).le_search(CRBox(b), n, p, tries) → CReal::Le(a.x, b.x)
-{
-    Enclosed::search_sound(a, b, DyadicInterval::below_eq, CReal::Le(a.x, b.x), λ (I, J: DyadicInterval) => DyadicInterval::le_of_below_eq_real(I, J, a.x, b.x), n, p, tries)
+theorem Enclosed::le_of_search(a, b: Enclosed, n, p, tries: ℕ): CRBox(a).le_search(CRBox(b), n, p, tries) → a.x <= b.x {
+    Enclosed::search_sound(a, b, DyadicInterval::below_eq, a.x <= b.x, λ (I, J: DyadicInterval) => DyadicInterval::le_of_below_eq_real(I, J, a.x, b.x), n, p, tries)
 }
 
 theorem Enclosed::apart_of_search(a, b: Enclosed, n, p, tries: ℕ):
-    CRBox(a).apart_search(CRBox(b), n, p, tries) → CReal::Apart(a.x, b.x)
+    CRBox(a).apart_search(CRBox(b), n, p, tries) → a.x # b.x
 {
-    Enclosed::search_sound(a, b, DyadicInterval::disjoint, CReal::Apart(a.x, b.x), λ (I, J: DyadicInterval) => DyadicInterval::apart_real(I, J, a.x, b.x), n, p, tries)
+    Enclosed::search_sound(a, b, DyadicInterval::disjoint, a.x # b.x, λ (I, J: DyadicInterval) => DyadicInterval::apart_real(I, J, a.x, b.x), n, p, tries)
 }

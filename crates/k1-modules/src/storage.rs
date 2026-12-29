@@ -292,6 +292,23 @@ pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[
     while !layout.is_empty() {
         let start = u32::from_le_bytes(take(&mut layout, 4)?.try_into().unwrap()) as usize;
         let width = take(&mut layout, 1)?[0] as usize;
+        if width == 0 {
+            let count = u16::from_le_bytes(take(&mut layout, 2)?.try_into().unwrap()) as usize;
+            if start < next || count == 0 || !matches!(rows.get(start), Some((_, 1 | 2 | MODULE_OPAQUE, _))) {
+                return Err(invalid("helper offset"))
+            }
+            let mut generated = Vec::with_capacity(count);
+            for _ in 0..count {
+                let len = u16::from_le_bytes(take(&mut layout, 2)?.try_into().unwrap()) as usize;
+                let id = std::str::from_utf8(take(&mut layout, len)?).map_err(invalid)?.to_owned();
+                if !is_lifted(&id) { return Err(invalid("helper kind")) }
+                let facts = digest(id.as_bytes());
+                generated.push((id, 2, facts));
+            }
+            rows.splice(start..start, generated);
+            next = start + count;
+            continue;
+        }
         if start < next || !matches!(rows.get(start), Some((_, 0..=2 | MODULE_OPAQUE, _))) {
             return Err(invalid("helper offset"))
         }
@@ -315,9 +332,9 @@ pub(super) fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[
                 generated.push((id, tag, facts));
             }
         }
-        if width == 0 || !kinds.is_empty() { return Err(invalid("helper count")) }
+        if !kinds.is_empty() { return Err(invalid("helper count")) }
         rows.splice(start..start, generated);
-        next = start + width + 1;
+        next = start + width;
     }
     // Importers find a declaration by its name. With two of one name, a theorem
     // about one would be about the other for them. The elaborator refuses these
@@ -348,8 +365,8 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
 /// A declaration that the kernel accepts, and that is too deep to be stored.
 fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
     let ast = unit.ast();
-    // Shared helpers belong to no declaration of the source.
-    let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#')).count();
+    // Shared helpers and lifted proof theorems belong to no declaration of their own in the source.
+    let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#') && !is_lifted(&row.0)).count();
     let root = unit.widths.iter().position(|&width| { let here = left < width; left = left.saturating_sub(width); here });
     let message = format!("the term that `{}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
         rows[i].0, k::nesting::limit());

@@ -3,7 +3,7 @@
 // `by linarith` proves any `<`, `<=` or `≈` that follows by adding up what is
 // known, so the lemmas below are the ones that multiply, and short names.
 export import std::algebra::ring;
-export import std::algebra::order;
+export import std::order::core;
 import std::num::nat;
 import std::num::facts;
 

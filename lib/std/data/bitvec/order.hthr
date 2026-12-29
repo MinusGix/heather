@@ -55,7 +55,7 @@ namespace BitVec {
     }
 
     theorem to_nat_le_all_ones({ n: ℕ }, x: BitVec(n)): x.to_nat() <= all_ones(n := n).to_nat() {
-        word_ones_bound(x.to_nat(), all_ones(n := n).to_nat(), bv_limit(n), to_nat_lt_pow(x), to_nat_all_ones(n))
+        word_ones_bound(x.to_nat(), all_ones(n := n).to_nat(), 2 ^ n, to_nat_lt_pow(x), to_nat_all_ones(n))
     }
 
     theorem umin_comm({ n: ℕ }, x, y: BitVec(n)): x.umin(y) = y.umin(x) {

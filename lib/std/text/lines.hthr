@@ -353,9 +353,10 @@ struct LineAround(xs: Text, from, n, i, start, stop: ℕ) {
     begin: from + at.before.len() = start,
 }
 
-theorem Nat::apart({ a, b: ℕ }, h: a <= b): ∃ d: ℕ, a + d = b { ⟨b - a, by omega⟩ }
-
 namespace Line {
+    // Existential gap witness so `omega` sees an addition instead of `-` (`[[omega-five-subtractions]]`).
+    theorem gap({ a, b: ℕ }, h: a <= b): ∃ d: ℕ, a + d = b { ⟨b - a, by omega⟩ }
+
     // What `Line::start` asks for. It is said once, so that every use has the same proof in it.
     theorem next_fits(
         { xs: Text }, { n, i: u64 },
@@ -378,7 +379,7 @@ namespace Line {
             by omega
         };
         // workaround: [[omega-five-subtractions]]. Each `-` in the context doubles the time of every `omega`, so the differences get names.
-        have ⟨p, place⟩ := Nat::apart(on);
+        have ⟨p, place⟩ := Line::gap(on);
         have ⟨before, line, rest, whole, lines, after, inside, one, fresh, closed⟩ := text.line_at(p, by omega);
         have ends: rest = [] ∨ ∃ l: Text, line = l ++ [Text::newline()] := match closed {
             Inl(⟨last, _⟩) => Inl(last),
@@ -410,7 +411,7 @@ namespace Line {
         };
         // Where it starts. Going back begins at place `i`, so only `up_to` is read of the line.
         have before_next: before.len() <= p + 1 := by omega;
-        have ⟨q, letters⟩ := Nat::apart(before_next);
+        have ⟨q, letters⟩ := Line::gap(before_next);
         let up_to := line.take(q);
         have width: up_to.len() = q := len_take(line, q, by omega);
         have next: (i + 1).to_nat() = i.to_nat() + 1 := by omega;

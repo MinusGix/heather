@@ -53,7 +53,7 @@ theorem either_far(
 namespace Bits {
     // Making a number a word never makes it larger.
     theorem at_most(j: ℕ): toNat(bv(j, 64)) <= j {
-        eq_subst_r(λ (k: ℕ) => k <= j, BitVec::to_nat_of_nat_mod(64, j), mod_le(j, bv_limit(64)))
+        eq_subst_r(λ (k: ℕ) => k <= j, BitVec::to_nat_of_nat_mod(64, j), mod_le(j, 2 ^ 64))
     }
 }
 

@@ -2034,3 +2034,268 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     }).collect();
     assert_eq!(missing, [""; 0]);
 }
+
+#[test]
+fn priv_fn_computes_across_modules() {
+    let c = Cache::new();
+    let base = "priv fn inc(n: Nat) -> Nat { Succ(n) }
+        fn add2(n: Nat) -> Nat { inc(inc(n)) }
+        priv theorem inc_zero: inc(0) == 1 { Refl() }
+        fn one_eq() -> (1 == 1) { inc_zero }";
+    let app = "import base;
+        theorem check_add2: add2(2) == 4 { Refl() }
+        theorem check_one: 1 == 1 { one_eq() }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    let err = build(&c.0, &[("base", base), ("bad", "import base; fn f -> Nat { inc(0) }")]).unwrap_err();
+    assert!(err.to_string().contains("private"), "{err}");
+}
+
+#[test]
+fn interface_fn_unfolding_rejected_in_transparent_fn() {
+    let c = Cache::new();
+    let bad = "interface fn secret -> Nat { 0 }
+        fn leak() -> (secret == 0) { Refl() }";
+    let err = build(&c.0, &[("base", bad)]).unwrap_err();
+    assert!(!err.to_string().is_empty(), "{err}");
+    let good = "interface fn secret -> Nat { 0 }
+        theorem spec: secret == 0 { Refl() }";
+    let b = build(&c.0, &[("base", good), ("app", "import base; theorem ok: secret == 0 { spec }")]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    assert!(build(&c.0, &[("base", good), ("bad", "import base; theorem no: secret == 0 { Refl() }")]).is_err());
+}
+
+#[test]
+fn private_type_in_public_signature_rejected() {
+    let c = Cache::new();
+    let fn_leak = "priv struct Secret { x: Nat }
+        fn leak(s: Secret) -> Nat { s.x }";
+    let err = build(&c.0, &[("a", fn_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let struct_leak = "priv struct Secret { x: Nat }
+        struct Pub { s: Secret }";
+    let err = build(&c.0, &[("b", struct_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let inst_type_leak = "class HasState<A> { State: Sort, init: State }
+        priv struct Secret { x: Nat }
+        inst fn has_nat -> HasState<Nat> { HasState { State: Secret, init: Secret { x: 0 } } }";
+    let err = build(&c.0, &[("c", inst_type_leak)]).unwrap_err();
+    assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let inst_internal_ok = "class Box<A> { get: A -> Nat }
+        priv struct Helper { x: Nat }
+        inst fn box_nat -> Box<Nat> { Box { get: λ n => Helper { x: n }.x } }";
+    let b = build(&c.0, &[("d", inst_internal_ok), ("e", "import d; theorem ok: box_nat.get(3) = 3 { Refl() }")]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+}
+
+#[test]
+fn opaque_fn_stays_opaque_with_eq_and_replay() {
+    let c = Cache::new();
+    let base = "opaque fn answer -> Nat { 42 }
+        opaque fn bump(n: Nat) -> Nat { Succ(Succ(n)) }
+        opaque fn id_op<A>(x: A) -> A { x }
+        priv opaque fn hidden(n: Nat) -> Nat { Succ(n) }
+        theorem answer_is: answer = 42 { answer_eq }
+        theorem bump_is(n: Nat): bump(n) = Succ(Succ(n)) { bump_eq(n) }
+        theorem bump_rw(n: Nat): bump(n) = Succ(Succ(n)) { rw(bump); Refl() }
+        theorem id_is<A>(x: A): id_op(x) = x { id_op_eq(x) }
+        theorem hidden_is(n: Nat): hidden(n) = Succ(n) { hidden_eq(n) }";
+    let app = "import base;
+        theorem app_answer: answer = 42 { answer_eq }
+        theorem app_bump_rw(n: Nat): bump(n) = Succ(Succ(n)) { rw(bump); Refl() }
+        theorem app_poly(n: Nat): id_op(n) = n { id_op_eq(n) }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    // Statements read back cleanly for both owner and importer.
+    let stmts = b.statements().unwrap();
+    assert!(stmts.read_back("base").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    assert!(stmts.read_back("app").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    // Replay-preserving opacity: even in flat k1 replay, `answer` does NOT reduce to `42`.
+    let linked = b.link(["base", "app"]).unwrap();
+    let mut env = heather_k1::Env::default();
+    for d in &linked.decls { env.add(d, 10_000_000).unwrap(); }
+    let answer_id = linked.symbols.iter().position(|s| s.module == "base" && s.name == "answer").unwrap() as u32;
+    assert_eq!(
+        env.def_eq(0, &heather_k1::Node::Const(answer_id, vec![]).expr(), &heather_k1::Node::NatLit(42).expr(), 100_000),
+        Ok(false),
+        "opaque fn must stay opaque in flat k1 replay"
+    );
+    // Formatting preserves `opaque fn` and `priv opaque fn`.
+    let formatted = heather_syntax_v2::format_source("opaque fn a -> Nat { 1 }\npriv opaque fn b(n: Nat) -> Nat { n }\n").unwrap();
+    assert!(formatted.contains("opaque fn a"), "{formatted}");
+    assert!(formatted.contains("priv opaque fn b"), "{formatted}");
+    // Negative controls: Refl fails in owner and importer; priv opaque fn & its _eq stay private.
+    assert!(build(&c.0, &[("owner_bad", "opaque fn c -> Nat { 42 } theorem no: c = 42 { Refl() }")]).is_err());
+    assert!(build(&c.0, &[("base", base), ("imp_bad", "import base; theorem no: bump(0) = 2 { Refl() }")]).is_err());
+    let priv_err = build(&c.0, &[("base", base), ("p1", "import base; fn f(n: Nat) -> Nat { hidden(n) }")]).unwrap_err();
+    assert!(priv_err.to_string().contains("private"), "{priv_err}");
+    let priv_eq_err = build(&c.0, &[("base", base), ("p2", "import base; theorem t(n: Nat): n = n { let _ := hidden_eq(n); Refl() }")]).unwrap_err();
+    assert!(priv_eq_err.to_string().contains("private"), "{priv_eq_err}");
+    let inst_err = build(&c.0, &[("inst_bad", "class C<A> { x: A } opaque inst fn c_nat -> C<Nat> { C { x: 0 } }")]).unwrap_err();
+    assert!(inst_err.to_string().contains("`fn` after `opaque`"), "{inst_err}");
+    let dec_err = build(&c.0, &[("dec_bad", "opaque fn f(n: Nat) -> Nat decreases n { n }")]).unwrap_err();
+    assert!(dec_err.to_string().contains("decreases"), "{dec_err}");
+}
+
+#[test]
+fn proof_fields_and_loop_proofs_lift_to_theorems() {
+    let c = Cache::new();
+    let base = "struct Bag {
+            carrier: Sort,
+            prop eqv: carrier -> carrier -> Sort,
+            val: carrier,
+            law: eqv(val, val),
+        }
+        fn make_bag(n: Nat) -> Bag {
+            Bag {
+                carrier: Nat,
+                eqv: λ x y => x = y,
+                val: Succ(n),
+                law: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        theorem owner_val(n: Nat): make_bag(n).val = Succ(n) { Refl() }";
+    let app = "import base;
+        theorem app_val(n: Nat): make_bag(n).val = Succ(n) { Refl() }
+        theorem app_law(n: Nat): make_bag(n).eqv(make_bag(n).val, make_bag(n).val) { make_bag(n).law }";
+    let b = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    let lifted_sig = b.modules["base"].declarations().iter()
+        .find(|d| d.name == "make_bag#proof/law")
+        .expect("proof field `law` should be lifted to `make_bag#proof/law`");
+    assert!(!lifted_sig.reducible() && lifted_sig.is_theorem(), "lifted proof must be an opaque theorem");
+    // Warm cache hit reuses segments cleanly with lifted layout entries.
+    let b2 = build(&c.0, &[("base", base), ("app", app)]).unwrap();
+    assert!(b2.checked.is_empty(), "expected warm hit, checked: {:?}", b2.checked);
+    b2.verify_project_k1(10_000_000).unwrap();
+    let stmts = b2.statements().unwrap();
+    assert!(stmts.read_back("base").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    assert!(stmts.read_back("app").unwrap().iter().all(|(_, r)| r.problem.is_none()));
+    // Formatting preserves `prop` on struct fields.
+    let formatted = heather_syntax_v2::format_source("struct S { prop rel: Nat -> Nat -> Sort, }\n").unwrap();
+    assert!(formatted.contains("prop rel:"), "{formatted}");
+
+    // Loop termination proof (`while ... decreases`) and body proof (`for` with `have`) lift and
+    // stay synchronized with `loop_eq` across both kernels and warm cache.
+    let lc = Cache::new();
+    std_project(&lc, "client", "import std::core;");
+    let loop_src = "import std::core;
+        fn count_down(n: Nat) -> Nat {
+            let mut i := 0;
+            let mut acc := 0;
+            while i < n decreases n - i {
+                acc := acc + 1;
+                i := i + 1;
+            }
+            acc
+        }
+        fn checked_sum(n: Nat) -> Nat {
+            let mut acc := 0;
+            for k in n {
+                have ok: k + 1 <= n + 1 := by omega;
+                acc := acc + k;
+            }
+            acc
+        }
+        theorem count_down_step(n, i, acc: Nat): count_down::loop(n).run((i, acc)) = count_down::loop(n).run((i, acc)) {
+            let _ := count_down::loop_eq(n, i, acc);
+            let _ := checked_sum::loop_eq(n, i, acc);
+            Refl()
+        }";
+    let entry = lc.0.join("loops_lift.hthr");
+    fs::write(&entry, loop_src).unwrap();
+    let lb = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    assert!(
+        lb.modules["loops_lift"].declarations().iter().any(|d| d.name.starts_with("count_down::loop#proof/")),
+        "expected lifted termination proof on `count_down::loop`"
+    );
+    assert!(
+        lb.modules["loops_lift"].declarations().iter().any(|d| d.name.starts_with("checked_sum::loop#proof/")),
+        "expected lifted `have` proof on `checked_sum::loop`"
+    );
+    lb.verify_project_k1(10_000_000).unwrap();
+    lb.verify_project_arena(10_000_000).unwrap();
+    let lb2 = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    assert!(lb2.checked.is_empty(), "expected warm loop hit, checked: {:?}", lb2.checked);
+}
+
+#[test]
+fn proof_lifting_preserves_plain_data_refl_and_post_loop_omega() {
+    let c = Cache::new();
+    let src = "struct Carry {
+            val: Nat,
+            prop ok: val = val,
+        }
+        fn make_carry(n: Nat) -> Carry {
+            Carry {
+                val: Succ(n),
+                ok: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        struct PlainData {
+            val: Nat,
+            eq: val = val,
+        }
+        fn plain_a(n: Nat) -> PlainData {
+            PlainData {
+                val: Succ(n),
+                eq: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        fn plain_b(n: Nat) -> PlainData {
+            PlainData {
+                val: Succ(n),
+                eq: J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, J(λ (v: Nat, p: Succ(n) = v) => Succ(n) = v, Refl(), Refl(Succ(n))), Refl(Succ(n))),
+            }
+        }
+        theorem plain_refl(n: Nat): plain_a(n) = plain_b(n) { Refl() }";
+    let b = build(&c.0, &[("data_lift", src)]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    assert!(
+        b.modules["data_lift"].declarations().iter().any(|d| d.name == "make_carry#proof/ok"),
+        "value-valued `prop` field should lift to `make_carry#proof/ok`"
+    );
+    assert!(
+        !b.modules["data_lift"].declarations().iter().any(|d| d.name.starts_with("plain_a#proof/")),
+        "plain data struct `Id` field should not lift and break `Refl()`"
+    );
+
+    // Loop that lifts a non-irrelevant proof inside its step followed by `by omega`
+    // mentioning the loop result must stay definitionally consistent in K1.
+    let lc = Cache::new();
+    std_project(&lc, "client", "import std::core;");
+    let loop_omega = "import std::core;
+        struct Box { room: Nat, len: Nat }
+        axiom bump(v: Box, small: v.room < 100): Box;
+        fn after_loop_omega(n, k: Nat) -> Nat {
+            let mut v := Box { room: 4, len: 0 };
+            for i in n {
+                if small: v.room < 100 {
+                    v := bump(v, small);
+                }
+            }
+            if there: k < v.len {
+                have ok: k < v.len := by omega;
+                0
+            } else {
+                0
+            }
+        }";
+    let entry = lc.0.join("post_loop_omega.hthr");
+    fs::write(&entry, loop_omega).unwrap();
+    let lb = heather_k1_modules::build_file(&lc.0, &entry, Some(&lc.0)).unwrap();
+    lb.verify_project_k1(10_000_000).unwrap();
+    lb.verify_project_arena(10_000_000).unwrap();
+}
+
+
+

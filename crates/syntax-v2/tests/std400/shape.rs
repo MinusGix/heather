@@ -124,6 +124,6 @@ variants!(Surface, GeneratorCall(d), CompoundAssign(s, n),
     Induction(e), PrefixCapture(e),
     Goal(e, n), Fills(e, fs),
     Generate(d), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), Sign(e), LoopMeasure(s, e),
-    Modifier(d, n), Class(d, fs), Prop(d), Instance(d), Section(d, ps), Definition(d),
+    Modifier(d, n), Class(d, fs), Prop(d), PropField(n), OpaqueFn(d), Instance(d), Section(d, ps), Definition(d),
     Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
     Qualifier(n, p), Signature(n), Alias(x, y), Brackets(n));

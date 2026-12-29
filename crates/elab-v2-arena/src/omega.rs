@@ -90,6 +90,7 @@ impl Module {
             recursors: self.recursors.clone(),
             along_measures: self.along_measures,
             observations: self.observations.clone(),
+            prop_projections: self.prop_projections.clone(),
             instances: self.instances.clone(),
             delta: self.delta.clone(),
             reads: self.reads.clone(),
@@ -100,6 +101,10 @@ impl Module {
             notations: self.notations.clone(),
             unknown: self.unknown.clone(),
             private: self.private.clone(),
+            sealed_db: self.sealed_db.as_ref().map(|d| d.borrow().copy().into()),
+            sealed_late: self.sealed_late.clone(),
+            interface_defs: self.interface_defs.clone(),
+            sealed_mode: self.sealed_mode.clone(),
             explaining: self.explaining,
             format_on_demand: self.format_on_demand,
             told_less: Default::default(),
@@ -356,8 +361,8 @@ impl Module {
         }
         let helpers = inputs.len();
         inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
-        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?, part)?; }
-        replay(&mut db, &self.reference_input(decl,params)?, fuel)?;
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input, params)?, part)?; }
+        replay(&mut db, &self.reference_input(decl, params)?, fuel)?;
         for input in &inputs {
             let (d, params) = match input {
                 Checked::Block(b) => { self.db.get_mut().add_ind(b,2*GAS)?; continue }
