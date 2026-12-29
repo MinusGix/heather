@@ -149,3 +149,54 @@ and translations are adapted from WHATWG standards, copyright © WHATWG
 [upstream license](../../examples/javascript/LICENSE-WHATWG) for the
 terms applying to source code and prose. Web IDL also
 [credits the W3C WebIDL Level 1 Recommendation](https://github.com/whatwg/webidl/blob/fac975b6f6c86c94723696d68ab12e367d42091b/index.bs#L15630-L15633).
+
+## Comparing browsers to Web Platform Tests
+
+The [Window runner](../../scripts/ecma-import/wpt.mjs) uses the original
+[testharness.js and nine URLSearchParams files](https://github.com/web-platform-tests/wpt/tree/268d47fe0e5c674060fc32e088cf956d754715b0/url)
+from Web Platform Tests. It checks the SHA-256 of every file and the
+number of tests registered in each document. Each file gets a fresh
+offline document. This covers the Window variant of the `.any.js`
+tests. No upstream tests run in the default build.
+
+Given a WPT checkout at `268d47fe0e5c674060fc32e088cf956d754715b0`,
+run these commands from the Heather root. Only the nine pinned files
+under `url/` and `resources/testharness.js` are required. Verification
+works before installing the browser driver.
+
+```sh
+node scripts/ecma-import/wpt.mjs /path/to/wpt --verify
+npm install --prefix target/ecma/browser --ignore-scripts --save-exact puppeteer-core@26.3.0
+node scripts/ecma-import/wpt.mjs /path/to/wpt chrome /path/to/chromium
+node scripts/ecma-import/wpt.mjs /path/to/wpt firefox /path/to/firefox
+```
+
+Chromium 156.0.8078.79 and Firefox 153.5.1 each passed 49 of 51
+tests. Both missed the same two cases in
+[delete](https://github.com/web-platform-tests/wpt/blob/268d47fe0e5c674060fc32e088cf956d754715b0/url/urlsearchparams-delete.any.js).
+The runner prints the failing names and exits unsuccessfully for these
+versions. The cases involve an associated URL and are outside the
+detached list theorem above. The following separates the initial
+parse from the effect of deleting the only query parameter.
+
+```js
+for (const fragment of ["", "#test"]) {
+  const url = new URL("data:space    ?test" + fragment);
+  const before = url.pathname;
+  url.searchParams.delete("test");
+  console.log(JSON.stringify([before, url.pathname]));
+}
+```
+
+In this table each `␠` stands for one literal space.
+
+| Implementation | Before deletion | After deletion | After deletion with fragment |
+| --- | --- | --- | --- |
+| [URL Standard](https://github.com/whatwg/url/blob/a08ef586d5425254f5555838ab91ef80445b5843/url.bs#L3034-L3070), Node 24.22.3 and 26.15.1 | `"space␠␠␠%20"` | `"space␠␠␠%20"` | `"space␠␠␠%20"` |
+| Chromium 156 | `"space␠␠␠␠"` | `"space␠␠␠␠"` | `"space␠␠␠␠"` |
+| Firefox 153 | `"space␠␠␠␠"` | `"space"` | `"space␠␠␠␠"` |
+
+Both browsers keep all four spaces on input. Firefox also drops them
+when the query disappears and there is no fragment. The standard
+encodes the last space before `?` or `#` and leaves the path alone
+when the associated query changes.
