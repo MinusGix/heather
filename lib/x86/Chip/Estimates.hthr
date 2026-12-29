@@ -31,7 +31,7 @@ record EstimateBlock {
 namespace Estimates {
     // The true result for the least operand at position `p`, cut to `bits` binary places.
     fn ideal(root, bits, p: ℕ) → ℕ {
-        let power := pow(2, (bits * root) + 16) / ((pow(2, 16) + (p % pow(2, 16))) * pow(2, p / pow(2, 16)));
+        let power := 2 ^ ((bits * root) + 16) / ((2 ^ 16 + (p % 2 ^ 16)) * 2 ^ (p / 2 ^ 16));
         if beq(root, 1) { power } else { power.sqrt() }
     }
 
@@ -58,7 +58,7 @@ namespace Estimates {
             let row := (p / 256) % 16;
             {
                 let column := (p / 16) % 16;
-                (ideal(root, 13, middle(256, p)) + ((b.rows / pow(2, row)) % 2) + ideal(root, 13, middle(4096, p) + (16 * column)) + ((b.columns / pow(2, column)) % 2)) - b.base
+                (ideal(root, 13, middle(256, p)) + ((b.rows / 2 ^ row) % 2) + ideal(root, 13, middle(4096, p) + (16 * column)) + ((b.columns / 2 ^ column) % 2)) - b.base
             }
         }
     }
@@ -77,9 +77,9 @@ namespace Estimates {
     fn fine(root, p: ℕ) → ℕ {
         let start := List::getD(if beq(root, 1) { rcpStarts } else { rsqrtStarts }, p / root / 1024, 0);
         {
-            let slope := pow(ideal(root, 20, middle(1024 * root, p)), root + 1) * pow(2, p / pow(2, 16));
+            let slope := ideal(root, 20, middle(1024 * root, p)) ^ (root + 1) * 2 ^ (p / 2 ^ 16);
             {
-                let fall := ((slope / pow(2, (20 * root) + 11)) * 2) + 1;
+                let fall := ((slope / 2 ^ ((20 * root) + 11)) * 2) + 1;
                 ((128 * start) - (fall * ((p / root) % 1024))) / 512
             }
         }
@@ -96,8 +96,8 @@ namespace Estimates {
             finite(s, u) => {
                 let exponent := u.log2() + ((root - 1) * Ieee::one(t).log2());
                 {
-                    let p := ((exponent % root) * pow(2, 16)) + (((u * pow(2, 16)) / pow(2, u.log2())) % pow(2, 16));
-                    Ieee::round(t, c, s, curve(root, p) * pow(Ieee::one(t), 2), pow(2, bits + (exponent / root))).value.to_nat()
+                    let p := ((exponent % root) * 2 ^ 16) + (((u * 2 ^ 16) / 2 ^ u.log2()) % 2 ^ 16);
+                    Ieee::round(t, c, s, curve(root, p) * Ieee::one(t) ^ 2, 2 ^ (bits + (exponent / root))).value.to_nat()
                 }
             },
             _ => 0,

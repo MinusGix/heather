@@ -361,16 +361,18 @@ namespace Native {
     theorem whole_runs(
         { own: Rights }, f: Frame(own), n: ℕ,
         own_: n < f.slots,
-        conv: Routine → Convention, K: Calls, at_: Site, to: Linear,
+        { Stopped: World → Sort }, conv: Routine → Convention, K: Calls, at_: Site, to: Linear,
         low: Low(to),
         flow: PlaceFlow, many: Bool, count: ℕ, base: Linear,
-        program: InProgram(own, f, conv, K, base, at_),
+        program: InProgram(own, f, Stopped, conv, K, base, at_),
         s: Mach, v: View,
         h: Called(own, f, n, base, whole_lines(at_, n, flow, many, count), s, v),
         Q: ℕ → Mach → Sort,
         e: Ends(machine(f, conv, K), flow)(Q)(s),
         good: (l: ℕ) → (t: Mach) → Q(l)(t) → (l < count) × (t.at(15 + n) = to),
-    ): ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Q(l)(t) × Home(own, f, n, tagged(many, l, t), to, w), s, v) {
+    ):
+        ComesTo(own, frame_shown(f), Stopped, λ t w => ∃ l: ℕ, Q(l)(t) × Home(own, f, n, tagged(many, l, t), to, w), s, v)
+    {
         let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);

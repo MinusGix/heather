@@ -71,7 +71,7 @@ fn shift_var(amount, d, i: Nat) → Expr { Bool::select(le(d, i), Var(plus(i, am
 fn shift(e: Expr, amount, cutoff: Nat) → Expr { walk(e, λ (l: LevelExpr) => l, shift_var(amount), cutoff) }
 
 fn subst_var(arg: Expr, d, i: Nat) → Expr {
-    match same(d, i) {
+    match Nat::eq_bool(d, i) {
         true => shift(arg, d, 0),
         false => match le(i, d) {
             true => Var(i),
@@ -127,11 +127,11 @@ fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
         Unresolved(t, w) => match y {
             Unresolved(u, v) =>
-                Bool::and(same(t, u), Bool::and(compare_digits(w, v, true), compare_digits(v, w, true))),
+                Bool::and(Nat::eq_bool(t, u), Bool::and(compare_digits(w, v, true), compare_digits(v, w, true))),
             _ => false,
         },
         Var(i) => match y {
-            Var(j) => same(i, j),
+            Var(j) => Nat::eq_bool(i, j),
             _ => false,
         },
         ESort(l) => match y {

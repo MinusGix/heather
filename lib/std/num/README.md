@@ -3,8 +3,8 @@
 Check this library with `heather check --root lib lib/std/num.hthr`.
 Import `std::num::numbers` for Nat, Int and Rat. The nine numeric files
 declare 1,429 items including 1,116 theorems. They share Bool, Option, Pair, And, Or and
-Iff with core. The numeric names `nat_choose`, `nat_twice`, `nat_cong` and
-`int_neg` distinguish arithmetic operations from other library helpers.
+Iff with core. Numeric helpers live under `Nat::*`, `Int::*`, and `Rat::*`
+alongside Heather's native arithmetic and order operators.
 
 > The port coverage below records the pre-cutover audit. See
 > `legacy-final-2026-12:crates/k1-corpus/tests/full_num.rs` for the

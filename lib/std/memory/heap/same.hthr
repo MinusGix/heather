@@ -46,7 +46,7 @@ theorem last_bits(w, k: ℕ, small: k < 64): (64 * w + k) % 64 = k { parts_of(64
 theorem same_when({ a, b: Bool }, left: a = true → b = true, right: b = true → a = true): a = b {
     match a {
         true => left(Refl()),
-        false => not_true(b, λ on => clash(right(on))),
+        false => not_true(b, λ on => impossible_ft(right(on))),
     }
 }
 
@@ -145,7 +145,7 @@ namespace Pages({ count: u64 }) {
         have inside: i < 512 * count.to_nat() :=
             lt_of_lt_of_le(_, _, _, low, le_trans(_, _, _, end_before(count.to_nat()), size_in(count.to_nat(), s.region.some)));
         have words: at(t.words, i, t.in_words(inside)) = at(s.words, i, s.in_words(inside)) :=
-            BitVec::ext_bit_at(64, _, _, λ k small => bit_at_word(t.words, i, t.in_words(inside), k).symm.trans(same_bits(a, b, i, k, low, small).trans(bit_at_word(s.words, i, s.in_words(inside), k))));
+            BitVec::ext_bit_at(λ k small => bit_at_word(t.words, i, t.in_words(inside), k).symm.trans(same_bits(a, b, i, k, low, small).trans(bit_at_word(s.words, i, s.in_words(inside), k))));
         by rw(at_nth(t.words, i, t.in_words(inside)), words, -at_nth(s.words, i, s.in_words(inside)))
     }
 }
@@ -204,7 +204,7 @@ theorem same_get(
     low: at < table_end(count.to_nat()),
 ): t.get(i, h) = s.get(i, k) {
     have here: t.words.get(i.to_nat()) = s.words.get(i.to_nat()) := table(i.to_nat(), { rw(is); low });
-    Option::some_inj(_, _, at_nth(t.words, i.to_nat(), t.in_words(h)).symm.trans(here.trans(at_nth(s.words, i.to_nat(), s.in_words(k)))))
+    Option::some_inj(at_nth(t.words, i.to_nat(), t.in_words(h)).symm.trans(here.trans(at_nth(s.words, i.to_nat(), s.in_words(k)))))
 }
 
 theorem used_word_low(n, p, i: ℕ, page: p < n, low: i < 8): 8 * p + i < table_end(n) {

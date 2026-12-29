@@ -274,7 +274,7 @@ theorem Loop::count_by_same<I, S>(
     i: I, s: S,
 ): Loop::count_by(c, n, one).run((i, s)) = Loop::count_by(c, n, other).run((i, s)) {
     let first := Loop::count_by(c, n, one);
-    Loop::repeat_is<I × S, S>(λ s => sub(c.number(n), c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), other(s.fst, s.snd, h)),
+    Loop::repeat_is<I × S, S>(λ s => (c.number(n)) - (c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => (c.next(s.fst), other(s.fst, s.snd, h)),
         λ s h => count_closer(c.number(n), c.number(s.fst), c.number(c.next(s.fst)), c.steps(s.fst, n, h), h), λ s => s.snd, λ now => first.run(now),
         λ now => Loop::count_by_unfold(c, n, one, first, Refl(), now.fst, now.snd).trans(Condition::choose_same(Range::under(c, n, now.fst), λ h => first.run((c.next(now.fst), one(now.fst, now.snd, h))), λ h => first.run((c.next(now.fst), other(now.fst, now.snd, h))), now.snd, now.snd,
             λ h => cong_fn(λ s => first.run((c.next(now.fst), s)), same(now.fst, now.snd, h)), λ _ => Refl())),

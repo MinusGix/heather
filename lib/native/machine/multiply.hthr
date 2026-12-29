@@ -6,7 +6,6 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::num::nat::{ sub };
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::rotate;
 import std::data::bitvec::nat;
@@ -64,7 +63,7 @@ namespace Native {
             [] => false_elim(none_is_some(s, is_)),
             [t, ..ss] with (ih) => match bool_dec(multiple(t).eq_bit(k)) {
                 Inl(yes) =>
-                    Eq::trans(map_eq(multiple, _, _, Option::some_inj(_, _, way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+                    Eq::trans(map_eq(multiple, _, _, Option::some_inj(way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
                 Inr(no) => ih(way_false(_, _, _, no).symm.trans(is_)),
             },
         }

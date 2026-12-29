@@ -5,7 +5,7 @@ import self::terms;
 fn abstract_local(t, x: Expr) → Expr {
     match x {
         Var(k) =>
-            walk(t, λ (l: LevelExpr) => l, λ (d: ℕ, i: ℕ) => Bool::select(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
+            walk(t, λ (l: LevelExpr) => l, λ (d: ℕ, i: ℕ) => (if i = plus(k, d) { Var(d) } else { shift_var(1, d, i) }), 0),
         _ => shift(t, 1, 0),
     }
 }
@@ -42,7 +42,7 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<ℕ>>> {
                 SName(n) => name_index(ordered, n).is_none(),
                 _ => true,
             };
-            match Bool::and(valid, same(ordered.len(), requested.len())) {
+            match Bool::and(valid, Nat::eq_bool(ordered.len(), requested.len())) {
                 true => Some(ordered),
                 false => None,
             }
@@ -105,16 +105,16 @@ struct CaseArm {
 fn case_fields(p: CasePattern, ih: STerm, fields, count: ℕ, nat_step: Bool) → Option<List<List<ℕ>>> {
     match case_names(ih) {
         None => None,
-        Some(ns) => match same(p.fields.len(), fields) {
+        Some(ns) => match Nat::eq_bool(p.fields.len(), fields) {
             true => match ns {
                 [] => Some(p.fields ++ List::replicate(subtract(count, fields), Nil<ℕ>)),
-                [_, .._] => match same(plus(fields, ns.len()), count) {
+                [_, .._] => match Nat::eq_bool(plus(fields, ns.len()), count) {
                     true => Some(p.fields ++ ns),
                     false => None,
                 },
             },
             // The primitive Succ pattern also permits Succ(k, ih).
-            false => match Bool::and(nat_step, Bool::and(same(p.fields.len(), 2), ns.is_nil())) {
+            false => match Bool::and(nat_step, Bool::and(Nat::eq_bool(p.fields.len(), 2), ns.is_nil())) {
                 true => Some(p.fields),
                 false => None,
             },
@@ -219,7 +219,7 @@ fn apply_prefix(t: Expr, args: Ctx) → Option<Expr> {
 
 fn constructor_name(env: ElabEnv, i: ℕ, n: List<ℕ>) → Bool {
     match resolve_name(env, empty_scope, n) {
-        Some(Const(j, _)) => same(i, j),
+        Some(Const(j, _)) => Nat::eq_bool(i, j),
         _ => false,
     }
 }

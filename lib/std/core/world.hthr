@@ -8,9 +8,9 @@ fn Dne::pure<P>(p: P) → Dne<P> { Dne::mk<P>(λ k => k(p)) }
 
 fn Dne::bind<P, Q>(m: Dne<P>, f: P → Dne<Q>) → Dne<Q> { Dne::mk<Q>(λ k => m.run(λ p => f(p).run(k))) }
 
-inst fn bind_dne() → Bind(λ A => Dne<A>) { Bind::mk(λ A B m f => m.bind(f)) }
+inst fn bind_dne → Bind(λ A => Dne<A>) { Bind::mk(λ A B m f => m.bind(f)) }
 
-inst fn pointed_dne() → Pointed(λ A => Dne<A>) { Pointed::mk(λ A a => Dne::pure(a)) }
+inst fn pointed_dne → Pointed(λ A => Dne<A>) { Pointed::mk(λ A a => Dne::pure(a)) }
 
 theorem Dne::em(P: Sort): Dne<P ∨ ¬P> { Dne::mk<P ∨ ¬P>(λ k => k(Inr<P, ¬P>(λ (p: P) => k(Inl<P, ¬P>(p))))) }
 
@@ -29,9 +29,9 @@ theorem Stable::of_decide<P>(d: Decide<P>, h: ¬¬P): P {
     }
 }
 
-inst fn stable_void() → Stable<Empty> { Stable::mk<Empty>(λ h => h(λ f => f)) }
+inst fn stable_void → Stable<Empty> { Stable::mk<Empty>(λ h => h(λ f => f)) }
 
-inst fn stable_not<P>() → Stable<¬P> { Stable::mk<¬P>(λ h p => h(λ np => np(p))) }
+inst fn stable_not<P> → Stable<¬P> { Stable::mk<¬P>(λ h p => h(λ np => np(p))) }
 
 inst fn stable_and<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<P ∧ Q> {
     Stable::mk<P ∧ Q>(λ h => ⟨sp.dne(λ np => h(λ pq => np(pq.left))), sq.dne(λ nq => h(λ pq => nq(pq.right)))⟩)
@@ -55,17 +55,17 @@ fn Trunc::pure<A>(a: A) → Trunc<A> { Trunc::mk(Squash::mk(a)) }
 
 fn Trunc::bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { Trunc::mk(squash_bind<A, B>(q.val, λ a => f(a).val)) }
 
-inst fn bind_trunc() → Bind(λ A => Trunc<A>) { Bind::mk(λ A B q f => q.bind(f)) }
+inst fn bind_trunc → Bind(λ A => Trunc<A>) { Bind::mk(λ A B q f => q.bind(f)) }
 
-inst fn pointed_trunc() → Pointed(λ A => Trunc<A>) { Pointed::mk(λ A a => Trunc::pure(a)) }
+inst fn pointed_trunc → Pointed(λ A => Trunc<A>) { Pointed::mk(λ A a => Trunc::pure(a)) }
 
 class SquashOut<P> {
     out: Squash(P) → P,
 }
 
-inst fn out_void() → SquashOut<Empty> { SquashOut::mk<Empty>(λ q => UnsquashEmpty(q)) }
+inst fn out_void → SquashOut<Empty> { SquashOut::mk<Empty>(λ q => UnsquashEmpty(q)) }
 
-inst fn out_not<P>() → SquashOut<¬P> {
+inst fn out_not<P> → SquashOut<¬P> {
     SquashOut::mk<¬P>(λ q p => UnsquashEmpty(squash_map<¬P, Empty>(q, λ f => f(p))))
 }
 
@@ -73,9 +73,9 @@ inst fn out_and<P, Q>(inst sp: SquashOut<P>, inst sq: SquashOut<Q>) → SquashOu
     SquashOut::mk<P ∧ Q>(λ q => ⟨sp.out(squash_map<P ∧ Q, P>(q, λ h => h.left)), sq.out(squash_map<P ∧ Q, Q>(q, λ h => h.right))⟩)
 }
 
-inst fn bind_squash() → Bind(λ A => Squash(A)) { Bind::mk(λ A B q f => squash_bind(q, f)) }
+inst fn bind_squash → Bind(λ A => Squash(A)) { Bind::mk(λ A B q f => squash_bind(q, f)) }
 
-inst fn pointed_squash() → Pointed(λ A => Squash(A)) { Pointed::mk(λ A a => Squash::mk(a)) }
+inst fn pointed_squash → Pointed(λ A => Squash(A)) { Pointed::mk(λ A a => Squash::mk(a)) }
 
 fn Squash::exit<P>(q: Squash(P), o: SquashOut<P>) → P { o.out(q) }
 
@@ -156,7 +156,7 @@ class DefaultOrder<I: Sort>: Sort(1) {
     le: I → I → Sort,
 }
 
-inst fn default_nat() → DefaultOrder<ℕ> { DefaultOrder::mk<ℕ>(nat_order) }
+inst fn default_nat → DefaultOrder<ℕ> { DefaultOrder::mk<ℕ>(nat_order) }
 
 fn Eventually::synth<I: Sort>(P: I → Sort, o: DefaultOrder<I>, e: Eventually<I>(o.le, P)) → Eventually<I>(o.le, P) { e }
 
@@ -235,6 +235,6 @@ theorem upper_right(a, b: ℕ, d: a <= b ∨ b <= a): b <= or_pick(d, a, b) {
     }
 }
 
-inst fn directed_nat() → Directed<ℕ>(nat_order) {
+inst fn directed_nat → Directed<ℕ>(nat_order) {
     Directed::mk(0, nat_reflexive, nat_trans, λ a b => or_pick(nat_total(a, b), a, b), λ a b => upper_left(a, b, nat_total(a, b)), λ a b => upper_right(a, b, nat_total(a, b)))
 }

@@ -12,7 +12,6 @@ import std::data::list::list;
 import std::data::list::tabulate;
 import std::data::list::words;
 import std::num::nat;
-import std::num::nat::{ sub };
 import std::word;
 import std::tactic::bv_decide;
 import std::tactic::ground;
@@ -52,7 +51,7 @@ namespace Native {
     }
 
     struct AllOnStack(m: Bytewise, sp: Linear, size: ℕ, texts: List<List<Byte>>) {
-        small: size <= pow(2, 47),
+        small: size <= 2 ^ 47,
         count: m.word(64, 8, sp) = bv(texts.length(), 64),
         few: 8 * texts.length() + 8 <= size,
         each: (i: ℕ) → (t: List<Byte>) → texts.get(i) = Some(t) → OnStack(m, sp, size, i, t),
@@ -119,7 +118,7 @@ namespace Native {
     theorem word_there(
         m: Bytewise, p: Linear, n: ℕ, i: u64,
         inside: i.to_nat() + 8 <= n,
-        small: n <= pow(2, 47),
+        small: n <= 2 ^ 47,
     ): Arguments::word(bytes_at(m, p, n), i) = m.word(64, 8, p + bv(i.to_nat(), 64)) {
         let x := m.word(64, 8, p + bv(i.to_nat(), 64));
         have long := bytes_count(m, p, n);
@@ -151,8 +150,8 @@ namespace Native {
         where_: place.to_nat() = 8 * i + 8,
     ): Arguments::text_at(sp, bytes_at(m, sp, size), place) = t {
         have few: 8 * all.length() + 8 <= size := h.few;
-        have small: size <= pow(2, 47) := h.small;
-        have low: i < all.length() := nth_some_below(all, i, t)(there);
+        have small: size <= 2 ^ 47 := h.small;
+        have low: i < all.length() := nth_some_below(there);
         let xs := bytes_at(m, sp, size);
         let one := h.each(i, t, there);
         have fits: place.to_nat() + 8 <= size := by omega;
@@ -160,30 +159,50 @@ namespace Native {
             word_there(m, sp, size, _, fits, small).trans(map_eq(λ (k: ℕ) => m.word(64, 8, sp + bv(k, 64)), _, _, where_).trans(one.address));
         let off := one.off;
         have ends: off + Succ(t.length()) <= size := one.ends;
-        have rest: off + (sub(size, off)) = size := by omega;
-        Arguments::text_is(sp, xs, place, off, by omega, address).trans(Eq::trans(map_eq(λ (k: ℕ) => Arguments::marked(bytes_at(m, sp, k).drop(off)), _, _, rest), map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, sub(size, off))).trans(marked_there(m, t)(sp + bv(off, 64), sub(size, off), by omega, one.text))))
+        have rest: off + (size - off) = size := by omega;
+        Arguments::text_is(sp, xs, place, off, by omega, address).trans(Eq::trans(map_eq(λ (k: ℕ) => Arguments::marked(bytes_at(m, sp, k).drop(off)), _, _, rest), map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, size - off)).trans(marked_there(m, t)(sp + bv(off, 64), size - off, by omega, one.text))))
     }
 
     // **The buffer from the stack pointer on has all words that the program was started with,** if it is long enough.
     theorem words_are(
-        { m: Bytewise }, { sp: Linear }, { size: ℕ }, { name: List<Byte> }, { args: List<List<Byte>> },
-        h: AllOnStack(m, sp, size, [name, ..args]),
-    ): Arguments::words(sp, bytes_at(m, sp, size)) = [name, ..args] {
-        let n := args.length();
-        have all: 8 * Succ(n) + 8 <= size := h.few;
-        have small: size <= pow(2, 47) := h.small;
-        let xs := bytes_at(m, sp, size);
-        have first: Arguments::word(xs, 0) = BitVec::of_nat(Succ(n)) :=
-            word_there(m, sp, size, 0, by omega, small).trans(map_eq(λ (a: Linear) => m.word(64, 8, a), _, _, Linear::plus_zero(sp)).trans(h.count));
-        have many: Arguments::count(xs).to_nat() = args.len() := Arguments::count_is(xs, n, first, by omega);
-        have texts: (i: ℕ) → (t: List<Byte>) → args.get(i) = Some(t) → Arguments::text(sp, xs, BitVec::of_nat(i)) = t := λ i t there => {
-            have low: i < n := nth_some_below(args, i, t)(there);
-            have where_: (8 * (BitVec::of_nat(i): u64) + 16).to_nat() = 8 * i + 16 :=
-                Arguments::address_at(i, by omega);
-            text_there(h, Succ(i), t, there, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8)))
-        };
-        have called: Arguments::name(sp, xs) = name := text_there(h, 0, name, Refl(), 8, by omega);
-        cong_args(λ (name: Text) (args: List<Text>) => [name, ..args], called, map_eq(λ (k: ℕ) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::of_nat(i))), _, _, many).trans(tabulated(_, args, texts)))
+        { m: Bytewise }, { sp: Linear }, { size: ℕ }, { texts: List<List<Byte>> },
+        h: AllOnStack(m, sp, size, texts),
+    ): Arguments::words(sp, bytes_at(m, sp, size)) = texts {
+        match texts generalizing (h) {
+            [] => {
+                have all: 8 * 0 + 8 <= size := h.few;
+                have small: size <= 2 ^ 47 := h.small;
+                let xs := bytes_at(m, sp, size);
+                have first: Arguments::word(xs, 0) = 0 :=
+                    word_there(m, sp, size, 0, by omega, small).trans(map_eq(λ (a: Linear) => m.word(64, 8, a), _, _, Linear::plus_zero(sp)).trans(h.count));
+                rw(Arguments::words, first);
+                Refl()
+            },
+            [name, ..args] => {
+                let n := args.length();
+                have all: 8 * Succ(n) + 8 <= size := h.few;
+                have small: size <= 2 ^ 47 := h.small;
+                let xs := bytes_at(m, sp, size);
+                have first: Arguments::word(xs, 0) = BitVec::of_nat(Succ(n)) :=
+                    word_there(m, sp, size, 0, by omega, small).trans(map_eq(λ (a: Linear) => m.word(64, 8, a), _, _, Linear::plus_zero(sp)).trans(h.count));
+                have is_n: (BitVec::of_nat(Succ(n)): u64).to_nat() = Succ(n) :=
+                    BitVec::to_nat_of_nat(64, Succ(n), by omega);
+                have many: Arguments::count(xs).to_nat() = args.len() := Arguments::count_is(xs, n, first, by omega);
+                have texts_eq: (i: ℕ) → (t: List<Byte>) → args.get(i) = Some(t) → Arguments::text(sp, xs, BitVec::of_nat(i)) = t := λ i t there => {
+                    have low: i < n := nth_some_below(there);
+                    have where_: (8 * (BitVec::of_nat(i): u64) + 16).to_nat() = 8 * i + 16 :=
+                        Arguments::address_at(i, by omega);
+                    text_there(h, Succ(i), t, there, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8)))
+                };
+                have called: Arguments::text_at(sp, xs, 8) = name := text_there(h, 0, name, Refl(), 8, by omega);
+                rw(Arguments::words, first);
+                if z: (BitVec::of_nat(Succ(n)): u64) = 0 {
+                    false_elim({ rw(z) in is_n; by omega })
+                } else {
+                    cong_args(λ (name: Text) (args: List<Text>) => [name, ..args], called, map_eq(λ (k: ℕ) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::of_nat(i))), _, _, many).trans(tabulated(_, args, texts_eq)))
+                }
+            },
+        }
     }
 
     // ## What Linux says at the start
@@ -192,7 +211,7 @@ namespace Native {
     // The stack pointer `sp` is the number `s.top`.
     struct Pointed(s: Stack, sp: Linear) {
         top: sp.to_nat() = s.top(),
-        ends: s.end() <= pow(2, 47),
+        ends: s.end() <= 2 ^ 47,
     }
 
     theorem readable_between(
@@ -201,7 +220,7 @@ namespace Native {
     ): (s.top() <= a.to_nat()) × (a.to_nat() < s.end()) {
         match h {
             Inl(reads) => {
-                let ⟨from, to⟩ := Bool::and_true_split(_, _, reads);
+                let ⟨from, to⟩ := Bool::and_true_split(reads);
                 (le_of_leb(_, _, from), le_of_leb(_, _, to))
             },
             Inr(none) => impossible_ft(none),
@@ -216,10 +235,10 @@ namespace Native {
         near: k <= s.above,
         h: s.given().Readable(sp + bv(k, 64)),
     ): k < s.above {
-        have room: sp.to_nat() + k < pow(2, 64) := {
+        have room: sp.to_nat() + k < 2 ^ 64 := {
             have top_ := p.top;
             have ends_ := p.ends;
-            have wide: sp.to_nat() < pow(2, 64) := BitVec::to_nat_lt_pow(sp);
+            have wide: sp.to_nat() < 2 ^ 64 := BitVec::to_nat_lt_pow(sp);
             by omega
         };
         have here: Bits::toNat(sp + bv(k, 64)) = s.top() + k :=
@@ -268,7 +287,7 @@ namespace Native {
         match t {
             [] => λ p h _ => h.fst.snd,
             [b, ..t] with (ih) => λ p h whole => {
-                let no := Bool::or_false_split(_, _, whole);
+                let no := Bool::or_false_split(whole);
                 ((h.fst.snd, λ zero => impossible_ft(Eq::trans(no.left, map_eq(λ (b: Byte) => beq(b, bv(0, 8)), _, _, zero).trans(Compare::same_zero(8))))), ih(p + bv(1, 64), h.snd, no.right))
             },
         }
@@ -285,14 +304,12 @@ namespace Native {
     }
 
     // How far an address is behind another one.
-    theorem distance(sp, a: Linear, later: sp.to_nat() <= a.to_nat()):
-        Bits::toNat(a - sp) = sub(a.to_nat(), sp.to_nat())
-    {
-        let d := sub(a.to_nat(), sp.to_nat());
-        have wide: a.to_nat() < pow(2, 64) := BitVec::to_nat_lt_pow(a);
+    theorem distance(sp, a: Linear, later: sp.to_nat() <= a.to_nat()): Bits::toNat(a - sp) = a.to_nat() - sp.to_nat() {
+        let d := a.to_nat() - sp.to_nat();
+        have wide: a.to_nat() < 2 ^ 64 := BitVec::to_nat_lt_pow(a);
         have sum: sp.to_nat() + d = a.to_nat() := by omega;
         have there: sp + bv(d, 64) = a :=
-            BitVec::to_nat_inj(_, _, Linear::toNat_plus(sp, d, eq_subst_l(λ (n: ℕ) => n < pow(2, 64), sum, wide)).trans(sum));
+            BitVec::to_nat_inj(Linear::toNat_plus(sp, d, eq_subst_l(λ (n: ℕ) => n < (2 ^ 64), sum, wide)).trans(sum));
         Eq::trans(map_eq(λ (a: Linear) => Bits::toNat(a - sp), _, _, there), Linear::between(sp, d, by omega))
     }
 
@@ -310,7 +327,7 @@ namespace Native {
             let ⟨from, to⟩ := text_starts(t, h.there);
             have top_ := p.top;
             have later: sp.to_nat() <= at_.to_nat() := by omega;
-            have apart: off = sub(at_.to_nat(), sp.to_nat()) := distance(sp, at_, later);
+            have apart: off = at_.to_nat() - sp.to_nat() := distance(sp, at_, later);
             by omega
         };
         have text: Linux::Text(s.given(), m, sp + bv(off, 64), t ++ [bv(0, 8)]) :=
@@ -344,7 +361,7 @@ namespace Native {
                     ih(Succ(j), by omega, eq_subst_r(λ (a: Linear) => Linux::Addresses(s.given(), m, a, rest), Eq::trans(Linear::plus_plus(sp, 8 * j + 8, 8), map_eq(λ (n: ℕ) => sp + bv(n, 64), _, _, up)), h.snd));
                 (eq_subst_r(λ (n: ℕ) => 8 * n + 16 <= s.above, (by omega: Succ(j) + rest.length() = j + Succ(rest.length())), later.fst), λ i u there => match i {
                     0 =>
-                        eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: j = j + 0), eq_subst_r(λ (u: List<Byte>) => OnStack(m, sp, s.above, j, u), Option::some_inj(_, _, there), text_placed(p, m, j, t, at_, one.fst.is, one.snd))),
+                        eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: j = j + 0), eq_subst_r(λ (u: List<Byte>) => OnStack(m, sp, s.above, j, u), Option::some_inj(there), text_placed(p, m, j, t, at_, one.fst.is, one.snd))),
                     i + 1 =>
                         eq_subst_r(λ (i: ℕ) => OnStack(m, sp, s.above, i, u), (by omega: Succ(j) + i = j + Succ(i)), later.snd(i, u, there)),
                 })
@@ -352,19 +369,19 @@ namespace Native {
         }
     }
 
-    // **At the first instruction the texts are there:** the name of the program and its arguments.
+    // **At the first instruction the texts are there:** the words of `argv` that Linux put on the stack.
     theorem all_on_stack(
         { program: Executable }, { command: Command }, { stack: Stack }, { v: View },
         begins: Linux::Begins(program, command, stack, v),
-    ): AllOnStack(v.mem, v.gpr.rsp, stack.above, [command.name, ..command.args]) {
-        have ends_: stack.end() <= pow(2, 47) := begins.ends;
-        have low: stack.top() < pow(2, 64) := by omega;
+    ): AllOnStack(v.mem, v.gpr.rsp, stack.above, command.words()) {
+        have ends_: stack.end() <= 2 ^ 47 := begins.ends;
+        have low: stack.top() < 2 ^ 64 := by omega;
         let p :=
             Pointed { top: map_eq(λ (a: Linear) => a.to_nat(), _, _, begins.top).trans(BitVec::to_nat_of_nat(64, stack.top(), low)), ends: begins.ends };
         have first: 0 + 8 <= stack.above :=
             next_inside(p, 0)(8, (by omega: 0 <= stack.above), eq_subst_r(λ (a: Linear) => stack.given().Reads(Range::mk(a, 8)), Linear::plus_zero(v.gpr.rsp), begins.count.may));
-        let all := addresses_placed(p, v.mem, [command.name, ..command.args])(0, first, begins.words);
-        let n := [command.name, ..command.args].length();
+        let all := addresses_placed(p, v.mem, command.words())(0, first, begins.words);
+        let n := command.words().length();
         have more: 8 * (0 + n) + 16 <= stack.above := all.fst;
         have few: 8 * n + 8 <= stack.above := by omega;
         AllOnStack { small: by omega, count: begins.count.is, few: few, each: λ i t there => eq_subst_r(λ (i: ℕ) => OnStack(v.mem, v.gpr.rsp, stack.above, i, t), (by omega: 0 + i = i), all.snd(i, t, there)) }

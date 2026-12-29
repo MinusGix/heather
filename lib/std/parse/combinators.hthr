@@ -120,7 +120,7 @@ namespace Parser<T> {
 // `bind` is a monad: `pure_bind`, `bind_pure` and `bind_bind` are what one expects of it.
 namespace Parser<T> {
     theorem from_here<A>(
-        { text: List<T> }, { begin: Cursor(text) }, h: ∥begin.offset <= begin.offset∥, r: Reply(begin, A),
+        { text: List<T> }, { begin: Cursor(text) }, { h: ∥begin.offset <= begin.offset∥ }, { r: Reply(begin, A) },
     ): from(h, None, r) = r {
         match r {
             Ok(_) => Refl(),
@@ -129,8 +129,8 @@ namespace Parser<T> {
     }
 
     theorem from_from<A>(
-        { text: List<T> }, { a, b, c: Cursor(text) }, ab: ∥a.offset <= b.offset∥, bc: ∥b.offset <= c.offset∥,
-        ac: ∥a.offset <= c.offset∥, s, t: Option<Failure(text)>, r: Reply(c, A),
+        { text: List<T> }, { a, b, c: Cursor(text) }, { ab: ∥a.offset <= b.offset∥ }, { bc: ∥b.offset <= c.offset∥ },
+        { ac: ∥a.offset <= c.offset∥ }, { s, t: Option<Failure(text)> }, { r: Reply(c, A) },
     ): from(ab, s, from(bc, t, r)) = from(ac, Failure::also(s, t), r) {
         match r {
             Ok(x) => by ground(from, Failure::also_also(s, t, x.stopped)),
@@ -145,11 +145,11 @@ namespace Parser<T> {
     }
 
     theorem from_then<A, B>(
-        { text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥,
-        stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>,
+        { text: List<T> }, { begin, middle: Cursor(text) }, { forward: ∥begin.offset <= middle.offset∥ },
+        { stopped: Option<Failure(text)> }, { r: Reply(middle, A) }, { next: A → Parser<T, B> },
     ): from(forward, stopped, r).then(next) = from(forward, stopped, r.then(next)) {
         match r {
-            Ok(s) => from_from(forward, s.forward, _, _, _, _).symm,
+            Ok(_) => from_from.symm,
             Err(_) => Refl(),
         }
     }
@@ -157,7 +157,7 @@ namespace Parser<T> {
     theorem pure_bind<A, B>(
         a: A, next: A → Parser<T, B>, { text: List<T> }, begin: Cursor(text),
     ): pure(a).bind(next).run(begin) = next(a).run(begin) {
-        from_here(_, _)
+        from_here
     }
 
     theorem bind_pure<A>(
@@ -175,7 +175,7 @@ namespace Parser<T> {
     ): p.bind(f).bind(g).run(begin) = p.bind(λ a => f(a).bind(g)).run(begin) {
         rw(bind);
         match p.run(begin) {
-            Ok(s) => from_then(s.forward, s.stopped, f(s.value).run(s.end), g),
+            Ok(_) => from_then,
             Err(_) => Refl(),
         }
     }

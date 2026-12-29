@@ -102,8 +102,8 @@ namespace Mmu {
 
 inductive Evict(m: Mmu): Mmu → Sort {
     host(before, after: Tlb, w: Walk, held: m.tlb = before ++ [w, ..after]): Evict(m, m with { tlb = before ++ after }),
-    linear(k: ℕ, held: Lt(k, m.guestTlb.linear.length())): Evict(m, m with { guestTlb = m.guestTlb with { linear = m.guestTlb.linear.eraseIdx(k) } }),
-    nested(k: ℕ, held: Lt(k, m.guestTlb.nested.length())): Evict(m, m with { guestTlb = m.guestTlb with { nested = m.guestTlb.nested.eraseIdx(k) } }),
+    linear(k: ℕ, held: k < m.guestTlb.linear.length()): Evict(m, m with { guestTlb = m.guestTlb with { linear = m.guestTlb.linear.eraseIdx(k) } }),
+    nested(k: ℕ, held: k < m.guestTlb.nested.length()): Evict(m, m with { guestTlb = m.guestTlb with { nested = m.guestTlb.nested.eraseIdx(k) } }),
 }
 
 namespace Mmu {

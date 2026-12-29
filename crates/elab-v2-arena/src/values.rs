@@ -18,19 +18,23 @@ pub(super) struct Bound {
     pub written: bool,
 }
 
-impl Arena {
+impl Elab<'_, '_> {
     /// What the evaluation of `x` waits for, and so on inside that.
-    fn waits_for(&mut self, module: &Module, mut x: E, value: E) -> Result<bool> {
+    fn waits_for(&mut self, mut x: E, value: E, d: usize) -> Result<bool> {
         loop {
-            self.tick(0)?;
-            let (head, args) = self.head_args(x);
+            self.a.tick(0)?;
+            let (head, args) = self.a.head_args(x);
             x = match head {
-                Rec(id, _) => match Self::major(module, id).and_then(|at| args.get(at)) { Some(&x) => x, None => return Ok(false) },
+                Rec(id, _) => match Arena::major(self.module, id).and_then(|at| args.get(at)) { Some(&x) => x, None => return Ok(false) },
                 ElimNat(_, _, _, n) => n,
                 Fst(p) | Snd(p) => p,
                 _ => return Ok(false),
             };
-            if self.alike(x, value)? { return Ok(true) }
+            if self.a.alike(x, value)? { return Ok(true) }
+            let ox = self.canonical_bit(x, d)?;
+            if ox != x && self.a.alike(ox, value)? { return Ok(true) }
+            let ov = self.canonical_bit(value, d)?;
+            if ov != value && self.a.alike(ox, ov)? { return Ok(true) }
         }
     }
 }
@@ -67,7 +71,17 @@ impl Arena {
             let parts = match self.head_args(arg) {
                 (Succ(k), _) => vec![k],
                 (Global(id, _), parts) if module.built_by(id).is_some() => parts,
-                _ => continue,
+                _ => {
+                    let reduced = self.whnf(module, arg, d)?;
+                    if reduced == arg { continue }
+                    let reduced = self.beta_inside(reduced, &mut HashMap::default(), d)?;
+                    let reduced = self.with_calls(module, reduced, arg, d + 1)?;
+                    match self.head_args(reduced) {
+                        (Succ(k), _) => vec![k],
+                        (Global(id, _), parts) if module.built_by(id).is_some() => parts,
+                        _ => continue,
+                    }
+                }
             };
             for part in parts {
                 let mut args = args.clone();
@@ -247,7 +261,7 @@ impl Elab<'_, '_> {
             if inside == x { return Ok(x) }
             let inside = self.a.beta_inside(inside, &mut HashMap::default(), d)?;
             // If an argument shows the choice, the call can stay.
-            if self.a.waits_for(self.module, inside, value)? && !self.chooses_by(x, value, d)? {
+            if self.waits_for(inside, value, d)? && !self.chooses_by(x, value, d)? {
                 return self.a.with_calls(self.module, inside, x, d)
             }
         }

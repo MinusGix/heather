@@ -3,7 +3,7 @@
 // docs/native/vectors-in-the-source.md explains it.
 import std::data::bitvec::resize;
 import std::data::bitvec::ring;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::tactic::bv_decide;
 import std::tactic::arith::ring;
 import x86::Syntax::General::{ Sign };
@@ -33,7 +33,7 @@ namespace Native::Spread {
     // The same for a part of two lanes.
     theorem by_halves(
         w, takes: ℕ, ts: List<Step>,
-        even: mul(2, 128 / (2 * w)) = 128 / w,
+        even: 2 * (128 / (2 * w)) = 128 / w,
         real: recipe_ok(takes, ts)(0) = true,
         ok: all_in_parts(2 * w, ts),
         f: (ℕ → Bits(w)) → Bits(w),
@@ -41,15 +41,15 @@ namespace Native::Spread {
         h: ∀ u: ℕ → Bits(2 * w), ∀ j < 2, part_gives(2 * w, ts, u).lane(w, j) = f(λ k => u(k).lane(w, j)),
     ): LanesDo(ts, w, f) {
         λ u j less => {
-            let i := div(j, 2);
-            let r := mod(j, 2);
+            let i := j / 2;
+            let r := j % 2;
             let up := λ (k: ℕ) => u(k).lane(2 * w, i);
-            have parts: mul(i, 2) + r = j := std::num::nat::div_mul_add_mod(j, 2);
+            have parts: i * 2 + r = j := std::num::nat::div_mul_add_mod(j, 2);
             have place: 2 * i + r = j := by omega;
             have small: r < 2 := std::num::nat::mod_lt(j, 2, by omega);
             have inside: i < 128 / (2 * w) :=
                 std::num::nat::div_lt_of_lt_mul(j, 2, 128 / (2 * w), eq_subst_l(λ (n: ℕ) => j < n, even, less));
-            have wide: 2 * w = mul(w, 2) := std::num::nat::mul_comm(2, w);
+            have wide: 2 * w = w * 2 := std::num::nat::mul_comm(2, w);
             have lane_: ∀ x: Bits(128), x.lane(2 * w, i).lane(w, r) = x.lane(w, j) :=
                 λ x => Lanes::inner(x, 2 * w, w, 2, i, r, wide, small).trans(cong_fn(λ (j: ℕ) => x.lane(w, j), place));
             Eq::trans(lane_(_), cong_fn(λ (v: Bits(2 * w)) => v.lane(w, r), in_each_part(2 * w, takes, ts, real, ok, u, i, inside)).trans(h(up, r, small).trans(only_values(_, _, λ k => lane_(u(k))))))
@@ -62,20 +62,20 @@ namespace Native::Spread {
         ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), compare_of(k, u(0), u(1))))
     {
         match k {
-            equal => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).eq_bit(u(1)))), Option::some_inj(_, _, e), match w {
+            equal => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).eq_bit(u(1)))), Option::some_inj(e), match w {
                 w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w64 => by_part(64, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
             }),
-            signed_below => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).signed_lt_bit(u(1)))), Option::some_inj(_, _, e), match w {
+            signed_below => λ ts e => eq_subst_r(λ (ts: List<Step>) => LanesDo(ts, bits(w), λ u => Packed::filled(bits(w), u(0).signed_lt_bit(u(1)))), Option::some_inj(e), match w {
                 w8 => by_part(8, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w16 => by_part(16, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w32 => by_part(32, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
                 w64 => by_part(64, 2, _, Refl(), Refl(), _, λ u => by bv_decide),
             }),
-            below => λ _ e => Option::none_ne_some(_, e, _),
-            at_most => λ _ e => Option::none_ne_some(_, e, _),
+            below => λ _ e => Option::none_ne_some(e),
+            at_most => λ _ e => Option::none_ne_some(e),
         }
     }
 
@@ -95,9 +95,9 @@ namespace Native::Spread {
         let a := x.to_nat();
         let b := y.to_nat();
         let all := bv_limit(n);
-        have smaller: x.resize(n).mul(y.resize(n)).to_nat() = mod(mul(a, b), all) :=
-            BitVec::to_nat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ (i, j: ℕ) => mod(mul(i, j), all), BitVec::to_nat_of_nat_mod(n, a), BitVec::to_nat_of_nat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
-        BitVec::resize_residue(n, m, fits, _, _, mul(a, b), mul(a, b), BitVec::to_nat_mul_mod(x, y), Refl(), smaller)
+        have smaller: x.resize(n).mul(y.resize(n)).to_nat() = (a * b) % all :=
+            BitVec::to_nat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ (i, j: ℕ) => (i * j) % all, BitVec::to_nat_of_nat_mod(n, a), BitVec::to_nat_of_nat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
+        BitVec::resize_residue(n, m, fits, _, _, a * b, a * b, BitVec::to_nat_mul_mod(x, y), Refl(), smaller)
     }
 
     fn shifted_part(g: ℕ, k: Shift, l: Size16Up, by_: ℕ, x: Bits(g)) → Bits(g) {
@@ -356,8 +356,8 @@ namespace Native::Spread {
 
     theorem way_some<A>(b: Bool, { x, y: A }, e: way(b, Some(x), None) = Some(y)): (b = true) × (x = y) {
         match b {
-            true => (Refl(), Option::some_inj(_, _, e)),
-            false => Option::none_ne_some(_, e, _),
+            true => (Refl(), Option::some_inj(e)),
+            false => Option::none_ne_some(e),
         }
     }
 
@@ -402,14 +402,14 @@ namespace Native::Spread {
 
     theorem compare_recipe_can(k: Compare, w: Width): ∀ ts: List<Step>, compare_recipe(k, w) = Some(ts) → CanDo(2, ts) {
         match k {
-            equal => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(_, _, e), match w {
+            equal => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
                 _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
             }),
-            signed_below => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(_, _, e), match w {
+            signed_below => λ ts e => eq_subst_r(CanDo(2), Option::some_inj(e), match w {
                 _ => CanDo::mk(Refl(), le_of_leb(_, _, Refl())),
             }),
-            below => λ _ e => Option::none_ne_some(_, e, _),
-            at_most => λ _ e => Option::none_ne_some(_, e, _),
+            below => λ _ e => Option::none_ne_some(e),
+            at_most => λ _ e => Option::none_ne_some(e),
         }
     }
 
@@ -442,7 +442,7 @@ namespace Native::Spread {
     ):
         Shows(n, w, p, count, Lanes::each(f, x), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
     {
-        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(x.items, f, mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
+        λ q less => InLanes::same(r.gives(q, less), λ j there => nth_map_some(f, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), does_(_, j, lt_of_lt_of_le(_, p, _, there, room)).symm)))
     }
 
     section({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x, y: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), g: Shows(n, w, p, count, y, have_(1), s), room: p <= 128 / w) {
@@ -459,7 +459,7 @@ namespace Native::Spread {
         ):
             ShowsMasks(n, w, p, count, Lanes::both(f, x, y), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
         {
-            λ q less j small inside => Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(w, j), r.gives(q, less)), Eq::trans(does_(_, j, by omega), cong_fn(Packed::filled(w), Lanes::lane_both(f, x, y, mul(q, p) + j, inside).trans(cong_args(f, lane_there_(h(q, less), j, small, inside), lane_there_(g(q, less), j, small, inside))))))
+            λ q less j small inside => Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(w, j), r.gives(q, less)), Eq::trans(does_(_, j, by omega), cong_fn(Packed::filled(w), Lanes::lane_both(f, x, y, q * p + j, inside).trans(cong_args(f, lane_there_(h(q, less), j, small, inside), lane_there_(g(q, less), j, small, inside))))))
         }
     }
 }

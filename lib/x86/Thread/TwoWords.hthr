@@ -4,7 +4,7 @@
 import std::core::bool::{ impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::num::nat::{ mul, sub };
+import std::num::nat::{ sub };
 import std::tactic;
 import std::tactic::bv_decide;
 import x86::Arith::Lanes;
@@ -55,13 +55,13 @@ namespace TwoWords {
 
     theorem succ_le({ m, n: ℕ }, h: m <= n): m < Succ(n) { by omega }
 
-    theorem far(D: ℕ, low: 8 <= D, high: D < 16): sub(D, 8) < 8 { by omega }
+    theorem far(D: ℕ, low: 8 <= D, high: D < 16): D - 8 < 8 { by omega }
 
-    theorem past(D: ℕ, out: 16 <= D): 8 < Succ(sub(D, 8)) { by omega }
+    theorem past(D: ℕ, out: 16 <= D): 8 < Succ(D - 8) { by omega }
 
-    theorem in_first(D: ℕ): mul(8, 0) + D = D { by omega }
+    theorem in_first(D: ℕ): 8 * 0 + D = D { by omega }
 
-    theorem in_second(D: ℕ, from: 8 <= D): mul(8, 1) + sub(D, 8) = D { by omega }
+    theorem in_second(D: ℕ, from: 8 <= D): 8 * 1 + (D - 8) = D { by omega }
 
     // And written at once.
     theorem write(m: Bytewise, la: Linear, x: Bits(128), a: Linear):
@@ -82,7 +82,7 @@ namespace TwoWords {
                 Eq::trans(if_yes(inside), to.trans(if_no(near(d, first)).trans(if_yes(first).trans(value))))
             },
             Inr(from) => {
-                have back: Bits::toNat(d - bv(8, 64)) = sub(D, 8) := word_back(d, from);
+                have back: Bits::toNat(d - bv(8, 64)) = D - 8 := word_back(d, from);
                 have not_first: blt(D, 8) = false := leb_false(_, _, succ_le(from));
                 match lt_or_ge(D, 16) {
                     Inl(late) => {
@@ -90,7 +90,7 @@ namespace TwoWords {
                         have second: blt(Bits::toNat(d - bv(8, 64)), 8) :=
                             cong_fn(λ n => blt(n, 8), back).trans(leb_true(_, _, far(D, from, late)));
                         have value: upper(x).lane(8, Bits::toNat(d - bv(8, 64))) = x.lane(8, D) :=
-                            cong_fn(upper(x).lane(8), back).trans(Bits::lane_lane(x, 64, 8, 1, sub(D, 8), Refl(), far(D, from, late)).trans(cong_fn(x.lane(8), in_second(D, from))));
+                            cong_fn(upper(x).lane(8), back).trans(Bits::lane_lane(x, 64, 8, 1, D - 8, Refl(), far(D, from, late)).trans(cong_fn(x.lane(8), in_second(D, from))));
                         Eq::trans(if_yes(inside), to.trans(if_yes(second).trans(value)))
                     },
                     Inr(out) => {

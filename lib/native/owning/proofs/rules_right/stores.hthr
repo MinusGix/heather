@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -12,12 +12,12 @@ namespace Places {
     // ### Stores
 
     theorem same_adr(a, b: Adr, h: eq_adr(a, b)): a = b {
-        have two := Bool::and_true_split(_, _, h);
+        have two := Bool::and_true_split(h);
         cong_args(λ (x, y: ℕ) => Adr::mk(x, y), same_sound(_, _, two.left), same_sound(_, _, two.right))
     }
 
     theorem adr_self(a: Adr): eq_adr(a, a) {
-        cong_fn(λ (b: Bool) => b && same(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
+        cong_fn(λ (b: Bool) => b && Nat::eq_bool(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
     }
 
     theorem not_true(b: Bool): (b ≠ true) → b = false {
@@ -169,13 +169,13 @@ namespace Places {
         two: Under(e, [j]),
         h: Points(s.tree(c), p),
         g: Points(s.tree(e), q),
-    ): Fact(Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing), p, q) {
+    ): Fact(Bool::select(f.split(i, j), if i = j { Know::beside } else { Know::apart }, Know::nothing), p, q) {
         match yes: f.split(i, j) {
             false => (),
             true => by_path(
                 c,
                 e,
-                λ _ => Fact(Bool::select(same(i, j), Know::beside, Know::apart), p, q),
+                λ _ => Fact(if i = j { Know::beside } else { Know::apart }, p, q),
                 λ here => {
                     let i_j := root_of(c, i, j, one, { rw(here); two });
                     rw(-i_j, same_self(i));
@@ -223,7 +223,7 @@ namespace Places {
             }),
             λ y a q h is_q => match y {
                 root(i) =>
-                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing)), a, q, j, low, {
+                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), if i = j { Know::beside } else { Know::apart }, Know::nothing)), a, q, j, low, {
                         rw(in_);
                         loaded_among(w, i, j, h.witness, p, a, q, h.proof.fst, u, h.proof.snd, held(q, is_q).proof.snd)
                     }),
@@ -480,14 +480,14 @@ namespace Places {
                 f.know(x, y),
                 a,
                 b,
-                λ t => match Bool::or_true_split(_, _, t) {
+                λ t => match Bool::or_true_split(t) {
                     Inl(t) => {
-                        let ⟨i, two⟩ := Bool::and_true_split(_, _, t);
-                        let ⟨reg_, j⟩ := Bool::and_true_split(_, _, two);
+                        let ⟨i, two⟩ := Bool::and_true_split(t);
+                        let ⟨reg_, j⟩ := Bool::and_true_split(two);
                         far(a, b, was_reg(s, d, x, a, i, h), spot_holds(s, n, y, b, reg_, j, g))
                     },
                     Inr(t) => {
-                        let ⟨i, j⟩ := Bool::and_true_split(_, _, t);
+                        let ⟨i, j⟩ := Bool::and_true_split(t);
                         apart_flip(far(b, a, spot_reg(s, d, y, b, j, g), { rw(name_eq(n, x, i)); h }))
                     },
                 },
@@ -550,7 +550,7 @@ namespace Places {
         }
     }
 
-    theorem one_some(j: ℕ): [j] = [] → False { cons_ne_nil(j, []) }
+    theorem one_some(j: ℕ): [j] = [] → False { cons_ne_nil }
 
     // A cell lies in a node, or it is one of a slice that was lent.
     theorem lies_in(
@@ -650,7 +650,7 @@ namespace Places {
             λ n => match n {
                 reg(_) => λ _ h => h,
                 root(j) =>
-                    λ old h => Bool::and_true_split(_, _, side_false(_, _, _, older(j, old)).symm.trans(h)).right,
+                    λ old h => Bool::and_true_split(side_false(_, _, _, older(j, old)).symm.trans(h)).right,
             },
             λ a b c d => match a {
                 reg(_) => λ _ h => h,
@@ -666,7 +666,7 @@ namespace Places {
                     match is_all_of(k, f, r, j) {
                         true => may,
                         false =>
-                            or_right(_, _, is_in(w, r, p, points(at_r), j, u), Bool::and_true_split(_, _, may).left),
+                            or_right(_, _, is_in(w, r, p, points(at_r), j, u), Bool::and_true_split(may).left),
                     }
                 };
                 { rw(-is_); w.facts.live(x, ok) }
@@ -679,8 +679,8 @@ namespace Places {
                 })
             },
             λ i j c e a b ok no one two => {
-                let ⟨old, sides⟩ := Bool::and_true_split(_, _, ok);
-                let ⟨left, right⟩ := Bool::and_true_split(_, _, sides);
+                let ⟨old, sides⟩ := Bool::and_true_split(ok);
+                let ⟨left, right⟩ := Bool::and_true_split(sides);
                 by_path(
                     c,
                     p,
@@ -1008,17 +1008,17 @@ namespace Places {
     theorem name_number(k: ℕ, x: Name, i: ℕ, h: number(k, x) = Some(i)): name(k, i) = x {
         match x {
             reg(r) => {
-                let e: up(k, r) = i := Option::some_inj(_, _, h);
+                let e: up(k, r) = i := Option::some_inj(h);
                 {
                     rw(-e);
                     side_false(_, _, _, leb_false(Succ(up(k, r)), k, last_over(r, k))).trans(cong_fn(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
                 }
             },
             root(j) => {
-                let go: (b: Bool) → leb(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
+                let go: (b: Bool) → Nat::le_bool(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
                     true =>
-                        λ t h => { rw(-(Option::some_inj(_, _, h))); side_true(_, _, _, t) },
-                    false => λ _ h => Option::none_ne_some(i, h, _),
+                        λ t h => { rw(-(Option::some_inj(h))); side_true(_, _, _, t) },
+                    false => λ _ h => Option::none_ne_some(h),
                 };
                 go(_, Refl(), h)
             },

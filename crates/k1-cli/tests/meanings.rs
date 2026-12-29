@@ -8,35 +8,36 @@ fn a_name_in_its_own_definition_is_itself() {
     let library = "import std::core; import std::num; import std::data;\n";
     let itself = "is the function that is being declared here, and nothing shows that the recursion ends.";
     let same = "`n` doesn't get smaller at each call (omega: counterexample to n < n [n = 0]). If another number does, write it after the type, as in `decreases n`";
-    // The library has a `low_bit` too, and this once meant that one.
+    // The library has an `id_nat` too, and this once meant that one.
     wrong_refusals("own-name", library, &[
-        ("fn low_bit(n: Nat) → Nat { if 1 < n { low_bit(n) } else { 0 } }", &format!(":2:39: error: `low_bit` {itself} `n` doesn't get smaller at each call (omega: counterexample to n < n [n = 2]). \
-            If another number does, write it after the type, as in `decreases n`. For the one that was there before, write `std::num::nat::low_bit`\n")),
+        ("fn id_nat(n: Nat) → Nat { if 1 < n { id_nat(n) } else { 0 } }", &format!(":2:38: error: `id_nat` {itself} `n` doesn't get smaller at each call (omega: counterexample to n < n [n = 2]). \
+            If another number does, write it after the type, as in `decreases n`. For the one that was there before, write `std::num::bounded::id_nat`\n")),
         ("fn sum(n: Nat) → Nat { Succ(match n { Zero => 0, Succ(k) => sum(n) }) }", &format!(":2:61: error: `sum` {itself}")),
-        ("namespace T { fn low_bit(n: Nat) → Nat { low_bit(n) } }", &format!("`low_bit` {itself} {same}. For the one")),
-        ("fn T::low_bit(n: Nat) → Nat { low_bit(n) }", &format!("`low_bit` {itself} {same}. For the one")),
-        ("fn T::low_bit(n: Nat) → Nat { T::low_bit(n) }", &format!(" {itself} {same}. For the one")),
+        ("namespace T { fn id_nat(n: Nat) → Nat { id_nat(n) } }", &format!("`id_nat` {itself} {same}. For the one")),
+        ("fn T::id_nat(n: Nat) → Nat { id_nat(n) }", &format!("`id_nat` {itself} {same}. For the one")),
+        ("fn T::id_nat(n: Nat) → Nat { T::id_nat(n) }", &format!(" {itself} {same}. For the one")),
         ("fn step(n: Nat) → Nat { n + 1 } fn T::step(n: Nat) → Nat { step(n) }", &format!(":2:60: error: `step` {itself} {same}\n")),
-        ("fn Nat::low_bit(n: Nat) → Nat { if 1 < n { (n - 2).low_bit() } else { 0 } }", &format!("`Nat::low_bit` {itself} A number gets smaller at each call. Write it after the type: `decreases n`\n")),
-        ("fn low_bit(n: Nat) → Nat { let mut i = 0; while i < n decreasing n - i { i = low_bit(i) + 1; } i }", "while decrease proof failed: omega: counterexample to n - (low_bit(i) + 1) < n - i ["),
+        ("fn Nat::id_nat(n: Nat) → Nat { if 1 < n { (n - 2).id_nat() } else { 0 } }", &format!("`Nat::id_nat` {itself} A number gets smaller at each call. Write it after the type: `decreases n`\n")),
+        ("fn id_nat(n: Nat) → Nat { let mut i = 0; while i < n decreasing n - i { i = id_nat(i) + 1; } i }", "while decrease proof failed: omega: counterexample to n - (id_nat(i) + 1) < n - i ["),
         ("fn Some(n: Nat) → Option<Nat> { Some(n) }", &format!("`Some` {itself} {same}. For the one that was there before, write `std::core::option::Some`\n")),
         ("fn Option::Some(n: Nat) → Option<Nat> { Option::Some(n) }", &format!("`Some` {itself} {same}")),
-        ("fn low_bit(n: Nat, h: low_bit(n) = 0) → Nat { n }", ":2:23: error: `low_bit` is being declared here, so it can't be part of its own type. For the one that was there before, write `std::num::nat::low_bit`\n"),
-        ("axiom low_bit(n: Nat): low_bit(n) = n;", "`low_bit` is being declared here, so it can't be part of its own type"),
+        ("fn id_nat(n: Nat, h: id_nat(n) = 0) → Nat { n }", ":2:22: error: `id_nat` is being declared here, so it can't be part of its own type. For the one that was there before, write `std::num::bounded::id_nat`\n"),
+        ("axiom id_nat(n: Nat): id_nat(n) = n;", "`id_nat` is being declared here, so it can't be part of its own type"),
         ("theorem half_le(n: Nat): n ≤ n { half_le(n) }", &format!("`half_le` is the theorem that is being declared here, and nothing shows that the recursion ends. {same}. For the one that was there before, write `std::num::nat::half_le`\n")),
         ("theorem omega(n: Nat): n ≤ n { omega() }", "`omega` is the theorem that is being declared here"),
         ("theorem same(n: Nat): n = n + 0 { by rw(same(n)) }", "`same` is the theorem that is being declared here"),
     ]);
     for (ok, text) in check("own-name-control", &[
-        "fn low_bit(n: Nat) → Nat { if 1 < n { low_bit(n - 2) + 1 } else { 0 } } theorem four: low_bit(9) = 4 { Refl() }",
-        "fn T::low_bit(n: Nat) → Nat { match n { Succ(Succ(k)) => T::low_bit(k), _ => 7 } } theorem seven: T::low_bit(9) = 7 { Refl() }",
-        "fn T::low_bit(n: Nat) → Nat decreases n { if 1 < n { T::low_bit(n - 2) } else { 7 } } theorem seven: T::low_bit(9) = 7 { Refl() }",
-        "fn low_bit(n: Nat) → Nat decreases n { if 1 < n { low_bit(n - 2) + 1 } else { 0 } } theorem four: low_bit(9) = 4 { Refl() }",
-        "fn low_bit(n: Nat) → Nat { match n { Succ(Succ(k)) => low_bit(k), _ => 7 } } theorem seven: low_bit(9) = 7 { Refl() }",
-        "fn T::low_bit(n: Nat) → Nat { std::num::nat::low_bit(n) } theorem one: T::low_bit(9) = 1 { Refl() }",
+        "fn id_nat(n: Nat) → Nat { if 1 < n { id_nat(n - 2) + 1 } else { 0 } } theorem four: id_nat(9) = 4 { Refl() }",
+        "fn T::id_nat(n: Nat) → Nat { match n { Succ(Succ(k)) => T::id_nat(k), _ => 7 } } theorem seven: T::id_nat(9) = 7 { Refl() }",
+        "fn T::id_nat(n: Nat) → Nat decreases n { if 1 < n { T::id_nat(n - 2) } else { 7 } } theorem seven: T::id_nat(9) = 7 { Refl() }",
+        "fn id_nat(n: Nat) → Nat decreases n { if 1 < n { id_nat(n - 2) + 1 } else { 0 } } theorem four: id_nat(9) = 4 { Refl() }",
+        "fn id_nat(n: Nat) → Nat { match n { Succ(Succ(k)) => id_nat(k), _ => 7 } } theorem seven: id_nat(9) = 7 { Refl() }",
+        "fn T::id_nat(n: Nat) → Nat { std::num::bounded::id_nat(n) } theorem nine: T::id_nat(9) = 9 { Refl() }",
+        "fn T::low_bit(n: Nat) → Nat { std::num::nat::Nat::low_bit(n) } theorem one: T::low_bit(9) = 1 { Refl() }",
         "fn Some(n: Nat) → Option<Nat> { Option::Some(n) }",
         // A parameter hides the function.
-        "fn low_bit(low_bit: Nat → Nat) → Nat { low_bit(3) } theorem three: low_bit(λ n => n) = 3 { Refl() }",
+        "fn id_nat(id_nat: Nat → Nat) → Nat { id_nat(3) } theorem three: id_nat(λ n => n) = 3 { Refl() }",
     ].map(|source| format!("{library}{source}\n"))) { assert!(ok, "{text}"); }
 }
 

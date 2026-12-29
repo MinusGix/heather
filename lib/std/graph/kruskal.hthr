@@ -99,17 +99,17 @@ struct Link::Swap<V: Compare>(e: Link<V>, r, f: List<Link<V>>) {
 
 namespace Link<V: Compare> {
     theorem mem_right(r, f: List<Link<V>>, e: Link<V>): (r ++ [e, ..f]).label(e.a) = (r ++ [e, ..f]).label(e.b) {
-        label_mem(mem_append_r(e, r, _, Inl(Refl())))
+        label_mem(mem_append_r(Inl(Refl())))
     }
 
     theorem keeps_right(r, f: List<Link<V>>): Keeps(f, r ++ f) {
-        keeps_of(λ e m => label_mem(mem_append_r(e, r, f, m)))
+        keeps_of(λ e m => label_mem(mem_append_r(m)))
     }
 
     theorem keeps_insert(r, f: List<Link<V>>, e: Link<V>): Keeps(r ++ f, r ++ [e, ..f]) {
         keeps_of(λ d m => label_mem(match mem_append(r, f, d, m) {
-            Inl(m) => mem_append_l(d, r, _, m),
-            Inr(m) => mem_append_r(d, r, _, Inr(m)),
+            Inl(m) => mem_append_l(m),
+            Inr(m) => mem_append_r(Inr(m)),
         }))
     }
 
@@ -202,7 +202,7 @@ namespace Graph<V: Compare> {
 
     theorem has_one_way(g: Graph<V>, a, b: V): (a, b) ∈ g.one_way() ↔ g.edge(a, b) ∧ a <= b {
         rw(FinSet::has_filter(g.edges, λ p => V.is_le(p.fst, p.snd), (a, b)));
-        let parts := Bool::and_true_iff(g.edge(a, b), V.is_le(a, b));
+        let parts := Bool::and_true_iff(a := g.edge(a, b), b := V.is_le(a, b));
         ⟨
             λ h => {
                 let ⟨edge, up⟩ := parts.mp(h);
@@ -252,14 +252,14 @@ namespace Weighted<V: Compare> {
         let edges := g.graph.edges.elems;
         ⟨
             λ m => {
-                let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, perm_mem(e, _, _, perm_sym(_, _, g.perm_links), m));
+                let ⟨p, there, is_e⟩ := mem_map_inv(edges, g.link, e, perm_mem(perm_sym(g.perm_links), m));
                 rw(-is_e);
-                ⟨List::has_iff_mem(edges, p).mpr(there), Refl()⟩
+                ⟨List::has_iff_mem.mpr(there), Refl()⟩
             },
             λ h => {
                 have is_e: g.link((e.a, e.b)) = e := by ground(link, h.right);
                 rw(-is_e);
-                perm_mem(_, _, _, g.perm_links, mem_map((e.a, e.b), edges, g.link, List::has_iff_mem(edges, _).mp(h.left)))
+                perm_mem(g.perm_links, mem_map((e.a, e.b), edges, g.link, List::has_iff_mem.mp(h.left)))
             },
         ⟩
     }
@@ -351,7 +351,7 @@ namespace Weighted<V: Compare> {
         let once := t.one_way();
         let other := once.elems.map(g.link);
         have mem_other: (∀ a, b: V, t.edge(a, b) → a <= b → g.link((a, b)) ∈ other) := λ a b h le =>
-            mem_map((a, b), once.elems, g.link, List::has_iff_mem(_, _).mp(t.has_one_way(a, b).mpr(⟨h, le⟩)));
+            mem_map((a, b), once.elems, g.link, List::has_iff_mem.mp(t.has_one_way(a, b).mpr(⟨h, le⟩)));
         have other_joins: (∀ a, b: V, t.edge(a, b) → other.label(a) = other.label(b)) := λ a b h => if le: a <= b {
             Link::label_mem(mem_other(a, b, h, le))
         } else {
@@ -360,7 +360,7 @@ namespace Weighted<V: Compare> {
         have inside: (∀ d ∈ other, d ∈ g.links()) := λ d m => {
             let ⟨p, there, is_d⟩ := mem_map_inv(once.elems, g.link, d, m);
             rw(-is_d);
-            let ⟨edge, _⟩ := t.has_one_way(p.fst, p.snd).mp(List::has_iff_mem(_, p).mpr(there));
+            let ⟨edge, _⟩ := t.has_one_way(p.fst, p.snd).mp(List::has_iff_mem.mpr(there));
             g.mem_links(_).mpr(⟨spans.edges(_, _, edge), Refl()⟩)
         };
         have covers: Link::Covers(other ++ [], g.links()) := λ d m => {

@@ -28,14 +28,14 @@ theorem stays<S>(h: Heap<S>, s, after: S, c: ℕ, same: h.block(after, c) = h.bl
     λ slots has => Has::mk(has.words, trans(_, _, _, same, has.here), has.holds)
 }
 
-theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if same(c, b) { x } else { y }) = y {
-    match is: same(c, b) {
+theorem another<A>({ c, b: ℕ }, no: ¬(c = b), { x, y: A }): (if Nat::eq_bool(c, b) { x } else { y }) = y {
+    match is: Nat::eq_bool(c, b) {
         true => false_elim(no(same_sound(c, b, is))),
         false => Refl(),
     }
 }
 
-theorem itself<A>(b: ℕ, { x, y: A }): (if same(b, b) { x } else { y }) = x { by rw(same_self(b)) }
+theorem itself<A>(b: ℕ, { x, y: A }): (if Nat::eq_bool(b, b) { x } else { y }) = x { by rw(same_self(b)) }
 
 theorem no_block({ ws: List<u64> }, e: None = Some(ws)): False { by ground(e) }
 
@@ -44,7 +44,7 @@ theorem no_block({ ws: List<u64> }, e: None = Some(ws)): False { by ground(e) }
 theorem taken<S>(
     h: Heap<S>, s, after: S, b: ℕ, found: List<u64>,
     free: h.block(s, b) = None,
-    now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) }),
+    now: ∀ c: ℕ, h.block(after, c) = (if Nat::eq_bool(c, b) { Some(found) } else { h.block(s, c) }),
 ): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
     ⟨Has::mk(found, trans(_, _, _, now(b), itself(b)), new_holds(found)), λ c slots has => {
         have other: ¬(c = b) := λ e => { rw(e) in has; no_block(trans(_, _, _, sym(_, _, free), has.here)) };

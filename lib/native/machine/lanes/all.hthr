@@ -1,6 +1,5 @@
 // The same word in every lane. One register does for the whole value.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::registers;
 
 namespace Native::Spread {
@@ -52,7 +51,7 @@ namespace Native::Spread {
     theorem copy_of_copies(
         { w: ℕ }, h: ℕ, v: Bits(w), i, r, j: ℕ,
         parts: 32 = w * h,
-        place: mul(i, h) + r = j,
+        place: i * h + r = j,
         block: i < 4,
         lane: r < h,
         few: r < 32 / w,
@@ -83,16 +82,16 @@ namespace Native::Spread {
     {
         match w {
             w8 => λ j less => {
-                let i := std::num::nat::div(j, 4);
-                let r := std::num::nat::mod(j, 4);
-                have place: mul(i, 4) + r = j := std::num::nat::div_mul_add_mod(j, 4);
+                let i := j / 4;
+                let r := j % 4;
+                have place: i * 4 + r = j := std::num::nat::div_mul_add_mod(j, 4);
                 have lane: r < 4 := std::num::nat::mod_lt(j, 4, le_of_leb(_, _, Refl()));
                 by_four(j, four_of_8(x), copy_of_copies(4, Bits::zext(8, x), i, r, j, Refl(), place, by omega, lane, lane))
             },
             w16 => λ j less => {
-                let i := std::num::nat::div(j, 2);
-                let r := std::num::nat::mod(j, 2);
-                have place: mul(i, 2) + r = j := std::num::nat::div_mul_add_mod(j, 2);
+                let i := j / 2;
+                let r := j % 2;
+                have place: i * 2 + r = j := std::num::nat::div_mul_add_mod(j, 2);
                 have lane: r < 2 := std::num::nat::mod_lt(j, 2, le_of_leb(_, _, Refl()));
                 by_four(j, two_of_16(x), copy_of_copies(2, Bits::zext(16, x), i, r, j, Refl(), place, by omega, lane, lane))
             },
@@ -147,17 +146,17 @@ namespace Native::Spread {
     }
 
     theorem all_code_shows(
-        w: Width, x: Arg, d, n, p, count: ℕ, s: Mach, all: mul(count, p) <= n,
+        w: Width, x: Arg, d, n, p, count: ℕ, s: Mach, all: count * p <= n,
         room: p <= 128 / bits(w),
     ):
         Shows(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, low_part(w, arg_value(s, x))), all_in(w, d), run_all(all_code(w, x, d))(s))
     {
         λ q less => InLanes::same(cong_fn(both_at(run_all(all_code(w, x, d))(s).at), (by omega: all_place(w, d) + 0 * q = all_place(w, d))), λ j below => {
-            have inside: mul(q, p) + j < n := {
-                have next: p + mul(q, p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
+            have inside: q * p + j < n := {
+                have next: p + q * p <= count * p := mul_le_mono_r(p, Succ(q), count, less);
                 by omega
             };
-            nth_replicate(low_part(w, arg_value(s, x)), n, mul(q, p) + j, inside).trans(cong_fn(λ v => Some(v), cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), all_code_is(w, x, d, s)).trans(everywhere_is(w, arg_value(s, x), j, by omega)).symm))
+            nth_replicate(low_part(w, arg_value(s, x)), n, q * p + j, inside).trans(cong_fn(λ v => Some(v), cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), all_code_is(w, x, d, s)).trans(everywhere_is(w, arg_value(s, x), j, by omega)).symm))
         })
     }
 }

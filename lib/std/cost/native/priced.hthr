@@ -144,9 +144,9 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => λ notes facts => true,
             set(_, _, o, xs, _) with (rest) =>
-                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+                λ notes facts => rest(notes.push(Note::of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(_, _, c, _, _) with (yes, no) => λ notes facts => {
-                let test := note_at(notes, c.n);
+                let test := Note::at(notes, c.n);
                 yes(notes, facts.together(test.yes)) && no(notes, facts.together(test.no))
             },
             block(_, ts, us, a, _) with (first, then) => λ notes facts => {
@@ -231,9 +231,9 @@ namespace Native {
         match c {
             jump(_, _, _, _, _) => λ notes facts x => None,
             set(_, _, o, xs, _) with (rest) =>
-                λ notes facts => rest(notes.push(note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+                λ notes facts => rest(notes.push(Note::of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
             branch(_, _, c, _, _) with (yes, no) => λ notes facts x => {
-                let test := note_at(notes, c.n);
+                let test := Note::at(notes, c.n);
                 sum_top(yes(notes, facts.together(test.yes), x.fst), no(notes, facts.together(test.no), x.snd))
             },
             block(_, ts, us, a, _) with (first, then) => λ notes facts x => {
@@ -365,13 +365,13 @@ namespace Native {
     {
         rw(formula);
         match ok: countable(outs, ts, c)(notes, no_facts) {
-            false => λ no => Option::none_ne_some(ts', no, _),
+            false => λ no => Option::none_ne_some(no),
             true => λ is => ⟨countable_is(args, outs, ts, c)(notes, no_facts).trans(ok), {
                 rw(dearest_way);
                 match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
-                    None => { rw(-(Option::some_inj(_, _, is))); Refl() },
+                    None => { rw(-(Option::some_inj(is))); Refl() },
                     Some(x) => {
-                        rw(-(Option::some_inj(_, _, is)));
+                        rw(-(Option::some_inj(is)));
                         let bill := bill_top_is(args, outs, ts, c)(End, done, notes, no_facts, x.loops);
                         cong_fn(λ w => total(x.once, w), bill).trans(total_top_is(args, x.once, _).symm.trans(simple_is(args, _).symm))
                     },

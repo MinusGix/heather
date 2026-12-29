@@ -2,7 +2,6 @@
 import std::core::condition;
 import std::data::list::sum;
 import std::data::map::key::{ Keyed };
-import std::data::hash::smaller;
 import self::ctrl;
 import self::probe;
 
@@ -538,7 +537,7 @@ namespace SwissTable {
                 Frame::same_key_lane(m, p, c, s, n, e, k, g, l, v, h),
                 λ z => ⟨l, (h.lane_lt, z)⟩,
                 λ f => ({ rw(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), h.key_eq); Refl() }, Frame::old_closed(m, p, c, s, n, e, g, l, k, v, h)),
-                length_replace(s, i, w),
+                length_replace,
                 v.valid_ctrl,
                 n,
                 e,
@@ -574,7 +573,7 @@ namespace SwissTable {
         let d := CtrlWord::put_byte(c, g, l, tag);
         let z := CtrlWord::write(c, g, l, tag, h, q, by omega);
         let key := Slot::key_written(s, i, k, a, b);
-        let size := length_replace(c, g, CtrlWord::at(c, g).set_byte(l, tag));
+        have size: d.len() = c.len() := length_replace;
         let r: Frame(c, d, s, t, g, l, k) := Frame::mk(
             size,
             z.other,
@@ -607,7 +606,7 @@ namespace SwissTable {
                 λ u j y => match no(⟨u, j, y⟩) {},
                 λ y => { rw(SlotEmpty, z.here) in y; match (by omega: False) {} },
                 λ _ => (z.here, path),
-                length_replace(s, i, w),
+                length_replace,
                 CtrlWord::valid_put_byte(c, g, l, tag, v.valid_ctrl, h, q, Inl(lt)),
                 Commit::next_len(n, code),
                 Commit::next_emp(e, code),
@@ -814,7 +813,7 @@ namespace Remove {
         let only := Frame::same_key_lane(m, p, c, s, n, e, k, g, l, v, h);
         let vacant := Slot::vacant_after_write(c, g, l, b, h.group_lt, h.lane_lt, hb, u.vacant);
         let r: Frame(c, d, s, s, g, l, k) :=
-            Frame::mk(length_replace(c, g, CtrlWord::at(c, g).set_byte(l, b)), z.other, λ _ _ _ _ => Refl(), λ _ => h.key_eq, λ _ => h.key_eq);
+            Frame::mk(length_replace, z.other, λ _ _ _ _ => Refl(), λ _ => h.key_eq, λ _ => h.key_eq);
         have down: 1 + CtrlWord::total_full(d) = n := {
             have vl := v.len_eq;
             have df := z.counts.fst;

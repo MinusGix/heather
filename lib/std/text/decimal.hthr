@@ -10,58 +10,57 @@ import std::tactic::ground;
 // The byte that stands for a number below 10.
 fn digit(d: ℕ) → u8 { BitVec::of_nat(d + 48) }
 
+namespace digit {
+    theorem value({ d: ℕ }, small: d < 10): digit(d).to_nat() = d + 48 { BitVec::to_nat_of_nat(8, d + 48, by omega) }
+
+    theorem is({ d: ℕ }, small: d < 10): digit(d).is_digit() {
+        have v := value(small);
+        BitVec::is_digit_iff.mpr(⟨by omega, by omega⟩)
+    }
+
+    theorem read({ d: ℕ }, small: d < 10): digit(d).to_nat() - 48 = d { rw(value(small)); add_sub_cancel(d, 48) }
+}
+
 fn Nat::decimal(n: ℕ) → List<u8> { if n < 10 { [digit(n)] } else { decimal(n / 10) ++ [digit(n % 10)] } }
 
-// The number that these digits stand for.
-fn decimal_value(ds: List<u8>) → ℕ { ds.foldl(λ n d => n * 10 + (d.to_nat() - 48), 0) }
+namespace decimal {
+    // The number that these digits stand for.
+    fn value(ds: List<u8>) → ℕ { ds.foldl(λ n d => n * 10 + (d.to_nat() - 48), 0) }
 
-theorem decimal_value_append(ds: List<u8>, d: u8):
-    decimal_value(ds ++ [d]) = decimal_value(ds) * 10 + (d.to_nat() - 48)
-{
-    foldl_append(ds, [d], _, 0)
-}
-
-theorem decimal_one({ n: ℕ }, small: n < 10): n.decimal() = [digit(n)] { rw(Nat::decimal); Condition::taken(small) }
-
-theorem decimal_more({ n: ℕ }, big: 10 <= n): n.decimal() = (n / 10).decimal() ++ [digit(n % 10)] {
-    rw(Nat::decimal);
-    Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
-}
-
-theorem digit_value({ d: ℕ }, small: d < 10): digit(d).to_nat() = d + 48 { BitVec::to_nat_of_nat(8, d + 48, by omega) }
-
-theorem digit_is({ d: ℕ }, small: d < 10): digit(d).is_digit() {
-    have value := digit_value(small);
-    BitVec::is_digit_iff.mpr(⟨by omega, by omega⟩)
-}
-
-// A number has at least one digit, and nothing but digits.
-theorem decimal_is_digits(n: ℕ): ¬(n.decimal() = []) ∧ n.decimal().all(BitVec::is_digit) {
-    if small: n < 10 {
-        rw(decimal_one(small), List::all_one);
-        ⟨λ h => cons_ne_nil(_, _, h), digit_is(small)⟩
-    } else {
-        have ⟨some, all⟩ := decimal_is_digits(n / 10);
-        rw(decimal_more(n := n, by omega), List::all_append, List::all_one, all);
-        ⟨λ h => some(append_nil_parts(_, _, h).fst), digit_is(mod_lt(n, 10, by omega))⟩
+    theorem value_append(ds: List<u8>, d: u8): value(ds ++ [d]) = value(ds) * 10 + (d.to_nat() - 48) {
+        foldl_append(ds, [d], _, 0)
     }
-}
 
-theorem digit_read({ d: ℕ }, small: d < 10): digit(d).to_nat() - 48 = d {
-    rw(digit_value(small));
-    add_sub_cancel(d, 48)
-}
+    theorem one({ n: ℕ }, small: n < 10): n.decimal() = [digit(n)] { rw(Nat::decimal); Condition::taken(small) }
 
-theorem decimal_roundtrip(n: ℕ): decimal_value(n.decimal()) = n {
-    if small: n < 10 {
-        rw(decimal_one(small));
-        digit_read(small)
-    } else {
-        rw(decimal_more(n := n, by omega), decimal_value_append(_, _), decimal_roundtrip(n / 10), digit_read(mod_lt(n, 10, by omega)));
-        div_mul_add_mod(n, 10)
+    theorem more({ n: ℕ }, big: 10 <= n): n.decimal() = (n / 10).decimal() ++ [digit(n % 10)] {
+        rw(Nat::decimal);
+        Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
     }
-}
 
-theorem decimal_injective({ m, n: ℕ }, same: m.decimal() = n.decimal()): m = n {
-    by rw(-decimal_roundtrip(m), same, decimal_roundtrip(n))
+    // A number has at least one digit, and nothing but digits.
+    theorem is_digits(n: ℕ): ¬(n.decimal() = []) ∧ n.decimal().all(BitVec::is_digit) {
+        if small: n < 10 {
+            rw(one(small), List::all_one);
+            ⟨λ h => cons_ne_nil(h), digit::is(small)⟩
+        } else {
+            have ⟨some, all⟩ := is_digits(n / 10);
+            rw(more(n := n, by omega), List::all_append, List::all_one, all);
+            ⟨λ h => some(append_nil_parts(_, _, h).fst), digit::is(mod_lt(n, 10, by omega))⟩
+        }
+    }
+
+    theorem roundtrip(n: ℕ): value(n.decimal()) = n {
+        if small: n < 10 {
+            rw(one(small));
+            digit::read(small)
+        } else {
+            rw(more(n := n, by omega), value_append(_, _), roundtrip(n / 10), digit::read(mod_lt(n, 10, by omega)));
+            div_mul_add_mod(n, 10)
+        }
+    }
+
+    theorem injective({ m, n: ℕ }, same: m.decimal() = n.decimal()): m = n {
+        by rw(-roundtrip(m), same, roundtrip(n))
+    }
 }

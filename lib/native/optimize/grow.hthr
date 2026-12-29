@@ -135,7 +135,7 @@ namespace Native::Optimize {
 
         // Classes `a` and `b` have the same value.
         fn unite_roots(p: Property, again: ℕ → ℕ → Graph(p) → Graph(p), a, b: ℕ, G: Graph(p)) → Graph(p) {
-            one_of(same(a, b), G, for_each(p, again(one_of(leb(a, b), a, b)), one_of(leb(a, b), users_of(p, G, b), users_of(p, G, a)))(join_roots(p, G, a, b)))
+            one_of(Nat::eq_bool(a, b), G, for_each(p, again(one_of(Nat::le_bool(a, b), a, b)), one_of(Nat::le_bool(a, b), users_of(p, G, b), users_of(p, G, a)))(join_roots(p, G, a, b)))
         }
 
         fn unite(p: Property, again: ℕ → ℕ → Graph(p) → Graph(p), a, b: ℕ, G: Graph(p)) → Graph(p) {
@@ -154,7 +154,7 @@ namespace Native::Optimize {
     ): Later(p, g, vals, Graph::unite(p, again, a, b, G)) {
         let a2 := Graph::root(p, G, a);
         let b2 := Graph::root(p, G, b);
-        one_of_is(Later(p, g, vals), same(a2, b2), G, _, later_self(p, g, vals, G, h), for_each_keeps(p, vals, again(one_of(leb(a2, b2), a2, b2)), k(_), _)(g, _, join_roots_holds(p, g, vals, G, h, a2, b2, w, root_is(p, g, vals, G, h, a, w, x), root_is(p, g, vals, G, h, b, w, y))))
+        one_of_is(Later(p, g, vals), Nat::eq_bool(a2, b2), G, _, later_self(p, g, vals, G, h), for_each_keeps(p, vals, again(one_of(Nat::le_bool(a2, b2), a2, b2)), k(_), _)(g, _, join_roots_holds(p, g, vals, G, h, a2, b2, w, root_is(p, g, vals, G, h, a, w, x), root_is(p, g, vals, G, h, b, w, y))))
     }
 
     // ## Constants
@@ -337,7 +337,7 @@ namespace Native::Optimize {
                     Some(q) => {
                         let b := p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k));
                         let is: p.Is(c.ty, b, i.v) :=
-                            p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(_, _, Eq::trans(x, i.here))));
+                            p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(Eq::trans(x, i.here))));
                         let H := Graph::edited(p, G, n, Some(c), λ _ => Graph::with_known(p, c, b));
                         let hh: Holds(p, g, vals, H) :=
                             edited_holds(p, g, vals, G, h, n, λ _ => Graph::with_known(p, c, b), λ _ _ => ClassIs::mk(i.v, i.here, is, i.forms, i.cheap, i.head, held_known_is(vals, c.ty, c.first, c.held, _, i.held), held_known_ready(g, n, c.ty, c.first, c.held, _, i.ready)), Some(c))(r);
@@ -888,7 +888,7 @@ namespace Native::Optimize {
         }) := λ c => match c {
             Some(_) => h,
             None => edit_holds(p, g, vals, G, h, n, Graph::with_way(p, Graph::way(p, G, price, f)), λ c j => {
-                let i := carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
+                let i := carry(NodeIs(g, f), w, _, Option::some_inj(chain(flip(x), j.here)), i);
                 ClassIs::mk(j.v, j.here, j.known, j.forms, way_is(p, g, G, price, f, _, i), j.head, j.held, j.ready)
             }),
         };
@@ -997,7 +997,7 @@ namespace Native::Optimize {
                 None => true,
                 Some(m) => match new {
                     None => false,
-                    Some(n) => leb(n.work + less, m.work),
+                    Some(n) => Nat::le_bool(n.work + less, m.work),
                 },
             }
         }
@@ -1191,7 +1191,7 @@ namespace Native::Optimize {
         fn is_there(n: ℕ, m: Option<ℕ>) → Bool {
             match m {
                 None => false,
-                Some(m) => same(m, n),
+                Some(m) => Nat::eq_bool(m, n),
             }
         }
 
@@ -1309,7 +1309,7 @@ namespace Native::Optimize {
                 vals,
                 _,
                 edit_holds(p, g, vals, G, h, n, Graph::with_form(p, f, _), λ c j => {
-                    let i := carry(NodeIs(g, f), w, _, Option::some_inj(_, _, Eq::trans(x, j.here)), i);
+                    let i := carry(NodeIs(g, f), w, _, Option::some_inj(Eq::trans(x, j.here)), i);
                     ClassIs::mk(j.v, j.here, j.known, (i, j.forms), cheaper_is(g, _, _, _, j.cheap, way_is(p, g, G, t.price, f, _, i)), j.head, j.held, j.ready)
                 }),
                 _,

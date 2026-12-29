@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::paths;
@@ -64,7 +64,7 @@ namespace Places {
     // Is number `i` one of the cells of this slice?
     fn has_cell(v: Cell, i: ℕ) → Bool {
         match v {
-            part(_, a, n) => leb(a, i) && leb(Succ(i), a + n),
+            part(_, a, n) => Nat::le_bool(a, i) && Nat::le_bool(Succ(i), a + n),
             _ => false,
         }
     }
@@ -123,7 +123,7 @@ namespace Places {
     // Are these cells some of the slice `v`?
     fn is_part(v: Cell, q: Path, a, m: ℕ) → Bool {
         match v {
-            part(p, b, n) => eq_path(p, q) && (leb(b, a) && leb(a + m, b + n)),
+            part(p, b, n) => eq_path(p, q) && (Nat::le_bool(b, a) && Nat::le_bool(a + m, b + n)),
             _ => false,
         }
     }
@@ -152,7 +152,7 @@ namespace Places {
     }
 
     fn into_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
-        Bool::select(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)))
+        if m = 0 { Cell::part(q, a, m) } else { or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)) }
     }
 
     fn into(n: ℕ, ps: ℕ → Cell, v: Cell) → Cell {
@@ -167,7 +167,7 @@ namespace Places {
         match c {
             [] => false,
             [i, ..c] with (ih) => match c {
-                [] => leb(Succ(i), n),
+                [] => Nat::le_bool(Succ(i), n),
                 [_, .._] => ih,
             },
         }
@@ -189,7 +189,7 @@ namespace Places {
     fn has(xs: List<ℕ>, i: ℕ) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (ih) => same(x, i) || ih,
+            [x, .._] with (ih) => Nat::eq_bool(x, i) || ih,
         }
     }
 
@@ -271,7 +271,7 @@ namespace Places {
                 reg(r) => from_arg(arg(c.passed, r), Know::apart, λ a => f.know(Name::reg(a), Name::reg(b))),
                 root(j) => from_arg(arg(c.lent, j), Know::nothing, λ a => row_around(k, f, a, Name::reg(b))),
             })),
-            λ i j => from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => (same(i, j) || (is_apart(f.know(Name::reg(a), Name::reg(b))) || every(k, λ i => not_in(f, a, i) || holds_none(k, f, i)))) && every(k, λ i => not_in(f, a, i) || every(k, λ j => not_in(f, b, j) || f.split(i, j))))),
+            λ i j => from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => (Nat::eq_bool(i, j) || (is_apart(f.know(Name::reg(a), Name::reg(b))) || every(k, λ i => not_in(f, a, i) || holds_none(k, f, i)))) && every(k, λ i => not_in(f, a, i) || every(k, λ j => not_in(f, b, j) || f.split(i, j))))),
             λ x z => ! same_source(Source::name(x), z),
         )
     }
@@ -335,7 +335,7 @@ namespace Places {
     fn outward(ps: ℕ → Cell, v: Cell) → Cell {
         match v {
             ref(c) => Cell::ref(outer(ps)(c)),
-            part(c, a, m) => Bool::select(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
+            part(c, a, m) => (if m = 0 { v } else { Cell::part(outer(ps)(c), a, m) }),
             _ => v,
         }
     }
@@ -343,7 +343,7 @@ namespace Places {
     fn pick(back: List<ℕ × ℕ>, r: ℕ) → Option<ℕ> {
         match back {
             [] => None,
-            [b, .._] with (ih) => Bool::select(same(r, b.fst), Some(b.snd), ih),
+            [b, .._] with (ih) => (if r = b.fst { Some(b.snd) } else { ih }),
         }
     }
 
@@ -460,7 +460,7 @@ namespace Places {
     // What the routine knows of two places. They may lie in two of its owners, and those may be the
     // same memory, if both were lent for reading. Then it is all lost, but for one place and itself.
     fn parted(f: Facts, c: Call) → Bool {
-        every(count(c), λ i => every(count(c), λ j => same(i, j) || from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b)))))))
+        every(count(c), λ i => every(count(c), λ j => Nat::eq_bool(i, j) || from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b)))))))
     }
 
     fn still_known(f: Facts, c: Call, g: Facts, x, y: Name) → Know {

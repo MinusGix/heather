@@ -9,7 +9,7 @@
 // `homes` places, and there are `room` more places after them, so that the search for a
 // place never has to start again from the front.
 //
-// What it means is a finite map, `t.map()`, and the theorems at the end say what each
+// What it means is a finite map, `t.to_map()`, and the theorems at the end say what each
 // operation does with it. `Table::ext` says that the map is all there is to a table: two
 // tables with the same entries are the same, in whatever order the entries came and
 // whatever was removed in between. So what an operation costs can't depend on that
@@ -25,7 +25,7 @@ import std::finite::orders;
 // order of these, so they are stored, and the hash is found only once.
 fn place<K: Hash>(homes: ℕ, k: K) → ℕ × K { (K.hash(k).to_nat() % homes, k) }
 
-theorem not_less<P: Compare>({ p, q: P }, h: p <= q): ¬(q < p) { P.not_lt_of_le(h) }
+priv theorem not_less<P: Compare>({ p, q: P }, h: p <= q): ¬(q < p) { P.not_lt_of_le(h) }
 
 theorem place_in_order<K: Compare>({ p, q: ℕ × K }, h: p <= q): p.fst <= q.fst {
     match le_dec(p.fst, q.fst) {
@@ -54,7 +54,7 @@ struct Sound<K: Hash + Compare>(homes, room: ℕ, keys: List<Option<ℕ × K>>, 
     fits: count <= room,
 }
 
-fn known_or_not<P: Compare>(x, y: P) → x = y ∨ ¬(x = y) { P.eq_decide(x, y).dec }
+priv fn known_or_not<P: Compare>(x, y: P) → x = y ∨ ¬(x = y) { P.eq_decide(x, y).dec }
 
 namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Nat × K>> }, { count: Nat }) {
     // Each part can be tested, so a proof of it doesn't have to be stored.
@@ -102,7 +102,7 @@ namespace Placed<K: Hash>(homes: Nat) {
             [] => λ _ p no => match no {},
             [q, ..t] => λ same p m => {
                 have parts: (place(homes, q.snd) = q) × (t.map(λ p => place(homes, p.snd)) = t) :=
-                    cons_inj(_, _, _, _, same);
+                    cons_inj(same);
                 match m {
                     Inl(here) => { rw(here); parts.fst },
                     Inr(later) => of_map(homes, t, parts.snd, p, later),
@@ -289,8 +289,8 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
         λ q m => {
             rw(List::keys_put(es, place(homes, k), v)) in m;
             have there: [place(homes, k), ..es.keys()].has(q) :=
-                List::has_insert_new(es.keys(), place(homes, k), q).symm.trans(List::has_iff_mem(es.keys().insert_new(place(homes, k)), q).mpr(m));
-            match List::has_iff_mem([place(homes, k), ..es.keys()], q).mp(there) {
+                List::has_insert_new(es.keys(), place(homes, k), q).symm.trans(List::has_iff_mem.mpr(m));
+            match List::has_iff_mem.mp(there) {
                 Inl(same) => { rw(same); Refl() },
                 Inr(later) => h(q, later),
             }
@@ -510,7 +510,7 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
         no: ¬(p = place(homes, p.snd)),
     ): es.lookup(p) = None {
         have absent: es.keys().has(p) = false :=
-            Condition::is_false(_, λ yes => no(placed(p, List::has_iff_mem(es.keys(), p).mp(yes))));
+            Condition::is_false(_, λ yes => no(placed(p, List::has_iff_mem.mp(yes))));
         Option::not_some(_, List::has_keys(es, p).symm.trans(absent))
     }
 

@@ -1,0 +1,65 @@
+// Greatest common divisor by Euclid's algorithm.
+import self::nat;
+import self::facts;
+import std::core::condition;
+
+// `b` and `a % b` have the same common divisors as `a` and `b`, and are smaller.
+fn gcd(a, b: ℕ) → ℕ decreases b {
+    if b = 0 { a } else { gcd(b, a % b) }
+}
+
+priv theorem dvd_self(a: ℕ): a ∣ a {
+    match a {
+        0 => Refl(),
+        k + 1 => dvd_refl(Succ(k), by omega),
+    }
+}
+
+priv theorem dvd_of_mod(d, a, b: ℕ, hb: d ∣ b, hr: d ∣ a % b): d ∣ a {
+    match d {
+        0 => {
+            have b0: b = 0 := mod_zero(b).symm.trans(hb);
+            have r0: a % b = 0 := mod_zero(a % b).symm.trans(hr);
+            rw(b0) in r0;
+            rw(mod_zero(a)) in r0;
+            rw(r0);
+            Refl()
+        },
+        k + 1 => {
+            have m: Succ(k) ∣ b * (a / b) := dvd_mul_right(Succ(k), b, a / b, by omega, hb);
+            rw(mul_comm(b, a / b)) in m;
+            have s: Succ(k) ∣ (a / b) * b + a % b := dvd_add(Succ(k), (a / b) * b, a % b, by omega, m, hr);
+            rw(div_mul_add_mod(a, b)) in s;
+            s
+        },
+    }
+}
+
+namespace gcd {
+    theorem zero(a: ℕ): gcd(a, 0) = a { Refl() }
+
+    theorem step(a, b: ℕ, h: 0 < b): gcd(a, b) = gcd(b, a % b) {
+        have some: ¬(b = 0) := by omega;
+        gcd_eq(a, b).trans(Condition::skipped(some))
+    }
+
+    // What holds for `(a, 0)`, and for `(a, b)` once it holds for `(b, a % b)`, holds
+    // for all pairs. Proofs about `gcd` go the way that the algorithm goes.
+    theorem euclid(
+        P: ℕ → ℕ → Sort,
+        base: ∀ a: ℕ, P(a, 0),
+        step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b),
+        a, b: ℕ,
+    ): P(a, b) decreases b {
+        match b {
+            0 => base(a),
+            k + 1 => step(a, Succ(k), by omega, euclid(P, base, step, Succ(k), a % Succ(k))),
+        }
+    }
+
+    theorem divides(a, b: ℕ): gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b {
+        euclid(λ a b => gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b, ?base, ?step, a, b);
+        ?base := λ a => { rw(zero(a)); ⟨dvd_self(a), dvd_zero(a)⟩ };
+        ?step := λ a b h ih => { rw(step(a, b, h)); ⟨dvd_of_mod(gcd(b, a % b), a, b, ih.left, ih.right), ih.left⟩ };
+    }
+}

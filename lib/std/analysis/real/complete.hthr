@@ -1,5 +1,4 @@
 import std::num::creal;
-import std::analysis::sequence;
 
 // Dyadic radii give a countable family of entourages. In this concrete
 // construction all errors are estimates on regular rational approximations.

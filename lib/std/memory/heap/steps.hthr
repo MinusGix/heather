@@ -233,7 +233,7 @@ theorem ones_there(x: u64, j: ℕ, low: j < x.complement().ctz().to_nat()): j < 
     have flips: (! x.bit_at(j)) = false := BitVec::bit_at_complement(64, x, j, small).symm.trans(off);
     ⟨small, match x.bit_at(j) {
         true => Refl(),
-        false => match clash(flips) {},
+        false => impossible_ft(flips),
     }⟩
 }
 
@@ -257,7 +257,7 @@ namespace Pages({ count: u64 }) {
             have at: (p.to_nat() + j) / 64 = (p >> 6).to_nat() := row.trans(used_at(p).symm);
             ⟨word_below(p.to_nat() + j, (p >> 6).to_nat(), rows(count).to_nat(), at, s.region.row_of(p, k)), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), p.to_nat() + j, at).symm.trans(by rw(bit, there))⟩
         } else {
-            match clash(BitVec::bit_at_ge(64, word, p.to_nat() % 64 + j, by omega).symm.trans(there)) {}
+            impossible_ft(BitVec::bit_at_ge(64, word, p.to_nat() % 64 + j, by omega).symm.trans(there))
         }
     }
 }

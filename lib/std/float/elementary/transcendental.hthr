@@ -60,7 +60,7 @@ fn Float::exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> 
     }
 }
 
-fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))) → Option<Float(F)> {
+fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Bool::IsTrue(has_nan(F.specials))) → Option<Float(F)> {
     match x {
         FFin(a) => match a.mag {
             0 => Some(div_by_zero(F, true, nan)),
@@ -84,43 +84,43 @@ theorem Float::exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
 }
 
 theorem Float::exp_inf(
-    F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode,
+    F: Format, h: Bool::IsTrue(has_inf(F.specials)), tries: ℕ, m: Mode,
 ): Float::exp(F, Inf(false, h), tries, m) = Some(Inf(false, h)) {
     Refl()
 }
 
-theorem Float::exp_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode):
+theorem Float::exp_neg_inf(F: Format, h: Bool::IsTrue(has_inf(F.specials)), tries: ℕ, m: Mode):
     Float::exp(F, Inf(true, h), tries, m) = Some(FFin(Finite::zero(F, false)))
 {
     Refl()
 }
 
 theorem Float::exp_nan(
-    F: Format, h: Truth(has_nan(F.specials)), tries: ℕ, m: Mode,
+    F: Format, h: Bool::IsTrue(has_nan(F.specials)), tries: ℕ, m: Mode,
 ): Float::exp(F, NaN(h), tries, m) = Some(NaN(h)) {
     Refl()
 }
 
-theorem Float::log_zero(F: Format, s: Bool, tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))):
+theorem Float::log_zero(F: Format, s: Bool, tries: ℕ, m: Mode, nan: Bool::IsTrue(has_nan(F.specials))):
     Float::log(F, FFin(Finite::zero(F, s)), tries, m, nan) = Some(div_by_zero(F, true, nan))
 {
     Refl()
 }
 
 theorem Float::log_inf(
-    F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
+    F: Format, h: Bool::IsTrue(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Bool::IsTrue(has_nan(F.specials)),
 ): Float::log(F, Inf(false, h), tries, m, nan) = Some(Inf(false, h)) {
     Refl()
 }
 
 theorem Float::log_neg_inf(
-    F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
+    F: Format, h: Bool::IsTrue(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Bool::IsTrue(has_nan(F.specials)),
 ): Float::log(F, Inf(true, h), tries, m, nan) = Some(NaN(nan)) {
     Refl()
 }
 
 theorem Float::log_nan(
-    F: Format, h: Truth(has_nan(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
+    F: Format, h: Bool::IsTrue(has_nan(F.specials)), tries: ℕ, m: Mode, nan: Bool::IsTrue(has_nan(F.specials)),
 ): Float::log(F, NaN(h), tries, m, nan) = Some(NaN(h)) {
     Refl()
 }

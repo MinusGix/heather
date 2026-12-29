@@ -215,8 +215,6 @@ namespace Keyboard {
         }
     }
 
-    theorem more(n, m: ℕ): m <= n + m { by omega }
-
     theorem smaller(typed: List<Answer<Text>>, shown: Text, calls: List<Call>):
         Received::Smaller(λ keyboard => size(keyboard.typed), Keyboard { typed: typed, shown: shown, calls: calls }, receive(Keyboard { typed: typed, shown: shown, calls: calls }))
     {
@@ -224,11 +222,11 @@ namespace Keyboard {
             [] => le_refl(_),
             [answer, ..rest] => match answer {
                 Answer::did(t) => match t {
-                    [] => more(1, size(rest)),
+                    [] => le_add_r(1, size(rest)),
                     [c, ..t] => below_next(Cons(c, t).len() + size(rest)),
                 },
-                Answer::interrupted => more(1, size(rest)),
-                Answer::failed(_) => more(1, size(rest)),
+                Answer::interrupted => le_add_r(1, size(rest)),
+                Answer::failed(_) => le_add_r(1, size(rest)),
             },
         }
     }

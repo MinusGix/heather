@@ -7,7 +7,6 @@ import std::memory::memory;
 import std::memory::memory::watched;
 import std::memory::memory::fixed;
 import std::memory::memory::growing;
-import std::memory::memory::growing::right;
 import std::memory::heap::contract::{ Ask };
 import std::memory::vec;
 import std::memory::vec::at;
@@ -107,7 +106,7 @@ theorem Along::memory_says<M: Remembers>(
     yes: fine = true,
 ): AskedFor(h.log, primes_below(limit, out0).len()) {
     match fine {
-        false => none_or_some(cong_fn(λ (b: Bool) => if b { Some(0) } else { None }, yes)),
+        false => Option::none_ne_some(cong_fn(λ (b: Bool) => if b { Some(0) } else { None }, yes)),
         true => {
             let a: Going(Watched::of(m), limit, out0, limit.to_nat(), h, out, v) := a;
             have same: a.xs = primes_below(limit, out0) :=
@@ -161,7 +160,7 @@ theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() =
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }
 
 // There are 95 of them.
-theorem counted: same(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
+theorem counted: Nat::eq_bool(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
 
 theorem ninety_five(out: Output): primes_below(500, out).len() = 95 {
     as_many_primes(500, out, no_output).trans(same_sound(_, _, counted))

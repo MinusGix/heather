@@ -24,26 +24,13 @@ namespace List {
             },
         }
     }
-
-    theorem drop_known<A>(xs: List<A>, n: ℕ): xs.drop(n).len() = xs.len() - n {
-        match xs generalizing (n) {
-            [] => by omega,
-            [x, ..rest] with (ih) => match n {
-                0 => Refl(),
-                i + 1 => calc {
-                    rest.drop(i).len() == rest.len() - i := ih(i),
-                    _ == Succ(rest.len()) - Succ(i) := by omega,
-                },
-            },
-        }
-    }
 }
 
 register omega List::replaced_known;
 
 register omega List::take_known;
 
-register omega List::drop_known;
+register omega len_drop;
 
 register omega len_append;
 
@@ -66,10 +53,10 @@ theorem pairwise_split<A>({ xs, ys: List<A> }, { r: A → A → Sort }):
         [x, ..t] with (ih) => λ all => {
             let ⟨left, right, across⟩ := ih(all.snd);
             ⟨
-                pairwise_cons(r, x, t, λ y m => all.fst(y, mem_append_l(y, t, ys, m)), left),
+                pairwise_cons(r, x, t, λ y m => all.fst(y, mem_append_l(m)), left),
                     right,
                     λ a b m n => match m {
-                        Inl(same) => { rw(same); all.fst(b, mem_append_r(b, t, ys, n)) },
+                        Inl(same) => { rw(same); all.fst(b, mem_append_r(n)) },
                         Inr(m) => across(a, b, m, n),
                     },
             ⟩
@@ -98,12 +85,7 @@ theorem window_drop_prefix<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
     }
 }
 
-theorem window_width(start, n: ℕ): index_sub(start + n, start) = n {
-    match start {
-        0 => index_sub_zero(n),
-        _ + 1 with (ih) => ih,
-    }
-}
+theorem window_width(start, n: ℕ): (start + n) - start = n { by omega }
 
 theorem take_append_rest<A>(xs: List<A>, n: ℕ): xs.take(n) ++ xs.drop(xs.take(n).len()) = xs {
     match xs generalizing (n) {
@@ -149,12 +131,48 @@ theorem nth_of_take<A>(xs: List<A>, n, i: ℕ, h: i < n): xs.take(n).get(i) = xs
     }
 }
 
-theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
-    match n generalizing (k) {
-        0 => by omega,
-        _ + 1 with (ih) => match k {
-            0 => by omega,
-            j + 1 => Eq::trans(ih(j), by omega),
+theorem take_both<A>(a, b: List<A>, n: ℕ): (a ++ b).take(n) = a.take(n) ++ b.take(n - a.len()) {
+    match a generalizing (n) {
+        [] => Refl(),
+        [c, ..a] with (later) => match n {
+            0 => {
+                have z: 0 - [c, ..a].len() = 0 := by omega;
+                rw(z, take_zero(b))
+            },
+            n + 1 => cong_fn(Cons(c), later(n)),
+        },
+    }
+}
+
+theorem drop_both<A>(a, b: List<A>, n: ℕ): (a ++ b).drop(n) = a.drop(n) ++ b.drop(n - a.len()) {
+    match a generalizing (n) {
+        [] => Refl(),
+        [c, ..a] with (later) => match n {
+            0 => {
+                have z: 0 - [c, ..a].len() = 0 := by omega;
+                rw(z, drop_zero(b))
+            },
+            n + 1 => later(n),
+        },
+    }
+}
+
+theorem take_whole<A>(xs: List<A>, n: ℕ, enough: xs.len() <= n): xs.take(n) = xs {
+    match xs generalizing (n, enough) {
+        [] => Refl(),
+        [c, ..xs] with (later) => match n {
+            0 => false_elim(by omega),
+            n + 1 => cong_fn(Cons(c), later(n, by omega)),
+        },
+    }
+}
+
+theorem drop_whole<A>(xs: List<A>, n: ℕ, enough: xs.len() <= n): xs.drop(n) = [] {
+    match xs generalizing (n, enough) {
+        [] => Refl(),
+        [_, ..xs] with (later) => match n {
+            0 => false_elim(by omega),
+            n + 1 => later(n, by omega),
         },
     }
 }
@@ -172,7 +190,7 @@ theorem take_same<A>(
             ([], _) => match (by omega: Empty) {},
             ([_, .._], []) => match (by omega: Empty) {},
             ([x, ..s], [y, ..t]) => {
-                have first: x = y := Option::some_inj(_, _, same(0, by omega));
+                have first: x = y := Option::some_inj(same(0, by omega));
                 rw(first);
                 cong_fn(Cons(y), ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
             },
@@ -182,10 +200,10 @@ theorem take_same<A>(
 
 theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.take(n + 1) = xs.take(n) ++ [a] {
     match xs generalizing (n, h) {
-        [] => Option::none_ne_some(_, h, _),
+        [] => Option::none_ne_some(h),
         [x, ..t] with (ih) => match n {
             0 => {
-                have same: x = a := Option::some_inj(_, _, h);
+                have same: x = a := Option::some_inj(h);
                 rw(same);
                 cong_fn(Cons(a), take_zero(t))
             },

@@ -4,11 +4,11 @@ import self::optimal;
 // certifies that the stored tree actually realizes its advertised cost.
 fn EgCanonical<Op, R>(g: EGraph<Op, R>) → Sort { (i: ℕ) → g.find(g.find(i)) = g.find(i) }
 
-fn EgWitnesses<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) → Sort {
+fn EgWitnesses<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: NatTrie<EChoice<Op>>) → Sort {
     (c: ℕ) → (x: EChoice<Op>) → t.get(c) = Some(x) → EgTreeAt(g, w, x, g.find(c))
 }
 
-struct EgExactCosts<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) {
+struct EgExactCosts<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: NatTrie<EChoice<Op>>) {
     witness: EgWitnesses(g, w, t),
     optimal: EgOptimal(g, w, t),
 }
@@ -26,16 +26,16 @@ theorem EGraph::tree_move<Op, R>(
 }
 
 theorem EGraph::affordable_hit<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, n: ℕ,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>, n: ℕ,
     hit: t.get(i) = Some(x),
     a: EgAffordable(t, i, n),
 ): x.cost <= n {
-    let eq := Option::some_inj(a.witness, x, Eq::trans(a.proof.fst, hit));
+    let eq := Option::some_inj(a.proof.fst.symm.trans(hit));
     le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
 }
 
 theorem EGraph::exact_minimum<Op, R>(
-    g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>,
+    g: EGraph<Op, R>, w: Op → ℕ, t: NatTrie<EChoice<Op>>,
     canon: EgCanonical(g),
     exact: EgExactCosts<Op, R>(g, w, t),
     i: ℕ, x: EChoice<Op>,

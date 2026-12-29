@@ -8,19 +8,18 @@
 //
 // On a machine it is a buffer of marks, filled with `false` at the start, and `Slots`,
 // which nobody has to fill. The proof in it says that they agree.
-import std::core::loop;
 import self::buffer;
 import self::slots;
 
 struct Marked<A, n: ℕ> {
-    marks: Buffer<Bool, n>,
+    marks: BoundedBuffer<Bool, n>,
     slots: Slots<A, n>,
     agree: ∥marks.items = slots.slots.map(λ slot => slot.is_some())∥,
 }
 
 // All marks are `false`.
 fn Marked::new<A, n: ℕ>() → Marked<A, n> {
-    Marked { marks: Buffer::filled(false), slots: Slots::new(), agree: Squash::mk(List::marks_replicate(n)) }
+    Marked { marks: BoundedBuffer::filled(false), slots: Slots::new(), agree: Squash::mk(List::marks_replicate(n)) }
 }
 
 namespace Marked<A, n: Nat> {
@@ -42,7 +41,7 @@ namespace Marked<A, n: Nat> {
             rw(s.agrees);
             List::nth_marks(s.slots.slots, i, by omega)
         };
-        Option::some_inj(_, _, s.marks.get_at(i, by omega).symm.trans(mark))
+        Option::some_inj(s.marks.get_at(i, by omega).symm.trans(mark))
     }
 
     theorem written(s: Marked<A, n>, i: ℕ, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) {
@@ -60,15 +59,16 @@ namespace Marked<A, n: Nat> {
 
     // The marks tell the truth, so this is what is known about the slot.
     theorem get_is_look(s: Marked<A, n>, i: ℕ): s.get(i) = s.slots.look(i) {
-        Condition::if_rule(
-            λ o => o = s.slots.look(i),
-            λ (h: i < n) => Bool::if_rule(
-                s.marks[i], _, _, λ o => o = s.slots.look(i),
-                λ marked => s.slots.look_get(i, s.written(i, h, marked)).symm,
-                λ unmarked => Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked)).symm,
-            ),
-            λ (past: ¬(i < n)) => s.slots.look_past(i, by omega).symm,
-        )
+        rw(Marked::get);
+        if h: _ {
+            if marked: _ {
+                s.slots.look_get(i, _).symm
+            } else {
+                Option::not_some(_, s.mark_is_right(i, h).symm.trans(marked)).symm
+            }
+        } else {
+            s.slots.look_past(i, by omega).symm
+        }
     }
 
     // One slot and its mark change together.
@@ -153,22 +153,26 @@ theorem Marked::get_take<A, n: ℕ>(s: Marked<A, n>, i: ℕ): {
     let x := s.take(i);
     x = was.get(i) ∧ (∀ j: ℕ, s.get(j) = if j = i { None } else { was.get(j) })
 } {
-    Condition::if_rule(
-        s.Took(i),
-        λ (h: i < n) => Bool::if_rule(
-            s.marks[i], _, _, s.Took(i),
-            λ marked => s.took_out(i, s.written(i, h, marked)),
-            λ unmarked => s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked))),
-        ),
-        λ (past: ¬(i < n)) => s.took_nothing(i, s.slots.look_past(i, by omega)),
-    )
+    have r: s.Took(i, Marked::take(s, i)) := {
+        rw(Marked::take);
+        if h: _ {
+            if marked: _ {
+                s.took_out(i, _)
+            } else {
+                s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(marked)))
+            }
+        } else {
+            s.took_nothing(i, s.slots.look_past(i, by omega))
+        }
+    };
+    r
 }
 
 // Two of them are equal if the same is in each slot. The marks follow from that.
 theorem Marked::ext<A, n: ℕ>({ s, t: Marked<A, n> }, same: ∀ i: ℕ, s.get(i) = t.get(i)): s = t {
     have slots: s.slots = t.slots := Slots::ext(λ i => s.get_is_look(i).symm.trans(same(i).trans(t.get_is_look(i))));
-    have marks: s.marks = t.marks := Buffer::ext({ rw(s.agrees, t.agrees, slots); Refl() });
-    have fields: (∀ m: Buffer<Bool, n>, ∀ x: Slots<A, n>, s.marks = m → s.slots = x → ∀ agree: ∥m.items = x.slots.map(λ slot => slot.is_some())∥, s = Marked::mk(m, x, agree)) := λ m x hm hx => {
+    have marks: s.marks = t.marks := BoundedBuffer::ext({ rw(s.agrees, t.agrees, slots); Refl() });
+    have fields: (∀ m: BoundedBuffer<Bool, n>, ∀ x: Slots<A, n>, s.marks = m → s.slots = x → ∀ agree: ∥m.items = x.slots.map(λ slot => slot.is_some())∥, s = Marked::mk(m, x, agree)) := λ m x hm hx => {
         rw(-hm, -hx);
         λ _ => Refl()
     };

@@ -8,7 +8,7 @@ import std::data::list::mem;
 import std::tactic::ground;
 
 // Some letters, as ranges. Both ends are in it.
-fn LetterSet → Type { List<Regex::Span()> }
+fn LetterSet → Type { List<Regex::Span> }
 
 namespace LetterSet {
     fn has(s: LetterSet, c: ℕ) → Bool { s.any(λ r => r.fst <= c && c <= r.snd) }
@@ -168,8 +168,8 @@ namespace Beginning {
 
     theorem fits_left({ a, b: Beginning }, { w, rest: List<ℕ> }, f: Fits(a, w, rest)): Fits(a.or(b), w, rest) {
         ⟨starts_left(a.sets, b.sets, w, f.left), λ whole => {
-            have ⟨both, same⟩ := Bool::and_true_iff(_, _).mp(whole);
-            have ⟨whole, _⟩ := Bool::and_true_iff(_, _).mp(both);
+            have ⟨both, same⟩ := Bool::and_true_iff.mp(whole);
+            have ⟨whole, _⟩ := Bool::and_true_iff.mp(both);
             rw(both_sets_len(a.sets, b.sets, by ground(same)));
             f.right(whole)
         }⟩
@@ -177,8 +177,8 @@ namespace Beginning {
 
     theorem fits_right({ a, b: Beginning }, { w, rest: List<ℕ> }, f: Fits(b, w, rest)): Fits(a.or(b), w, rest) {
         ⟨starts_right(a.sets, b.sets, w, f.left), λ whole => {
-            have ⟨both, same⟩ := Bool::and_true_iff(_, _).mp(whole);
-            have ⟨_, whole⟩ := Bool::and_true_iff(_, _).mp(both);
+            have ⟨both, same⟩ := Bool::and_true_iff.mp(whole);
+            have ⟨_, whole⟩ := Bool::and_true_iff.mp(both);
             have same: a.sets.len() = b.sets.len() := by ground(same);
             rw(both_sets_len(a.sets, b.sets, same), same);
             f.right(whole)

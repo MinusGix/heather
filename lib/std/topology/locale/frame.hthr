@@ -1,16 +1,11 @@
 // A frame has a large carrier, small order and joins indexed by small types.
 // We use inequalities both ways for equality. The carrier needs no extensionality.
+export import std::algebra::order;
+export import std::order::order;
 import std::core::logic;
 import std::core::bool;
 
-class Preorder1<A: Sort(1)>(le: A → A → Sort) {
-    le_refl: (x: A) → le(x, x),
-    le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z),
-}
-
 class FiniteMeets<A: Sort(1)>(le: A → A → Sort, meet: A → A → A) {
-    le_refl: (x: A) → le(x, x),
-    le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z),
     meet_le_l: (x, y: A) → le(meet(x, y), x),
     meet_le_r: (x, y: A) → le(meet(x, y), y),
     le_meet: (x, y, z: A) → le(z, x) → le(z, y) → le(z, meet(x, y)),
@@ -19,59 +14,34 @@ class FiniteMeets<A: Sort(1)>(le: A → A → Sort, meet: A → A → A) {
 }
 
 class SupLattice<A: Sort(1)>(le: A → A → Sort, sup: (I: Sort) → (I → A) → A) {
-    le_refl: (x: A) → le(x, x),
-    le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z),
     le_sup: (I: Sort, f: I → A, i: I) → le(f(i), sup(I, f)),
     sup_le: (I: Sort, f: I → A, z: A) → ((i: I) → le(f(i), z)) → le(sup(I, f), z),
 }
 
-class LocaleFrame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A) {
-    le_refl: (x: A) → le(x, x),
-    le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z),
-    meet_le_l: (x, y: A) → le(meet(x, y), x),
-    meet_le_r: (x, y: A) → le(meet(x, y), y),
-    le_meet: (x, y, z: A) → le(z, x) → le(z, y) → le(z, meet(x, y)),
-    top: A,
-    le_top: (x: A) → le(x, top),
-    le_sup: (I: Sort, f: I → A, i: I) → le(f(i), sup(I, f)),
-    sup_le: (I: Sort, f: I → A, z: A) → ((i: I) → le(f(i), z)) → le(sup(I, f), z),
-    meet_sup_le: (x: A, I: Sort, f: I → A) → le(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i)))),
-}
-
-fn LocaleFrame::finite<A: Sort(1)>(
-    le: A → A → Sort,
-    meet: A → A → A,
-    sup: (I: Sort) → (I → A) → A,
-    f: LocaleFrame<A>(le, meet, sup),
-) → FiniteMeets<A>(le, meet) {
-    FiniteMeets::mk(f.le_refl, f.le_trans, f.meet_le_l, f.meet_le_r, f.le_meet, f.top, f.le_top)
-}
-
-fn LocaleFrame::lattice<A: Sort(1)>(
-    le: A → A → Sort,
-    meet: A → A → A,
-    sup: (I: Sort) → (I → A) → A,
-    f: LocaleFrame<A>(le, meet, sup),
-) → SupLattice<A>(le, sup) {
-    SupLattice::mk(f.le_refl, f.le_trans, f.le_sup, f.sup_le)
-}
+class LocaleFrame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A)
+    extends Relation::Preorder<A>(le) as preorder, FiniteMeets<A>(le, meet) as finite, SupLattice<A>(le, sup) as lattice
+    {
+        meet_sup_le: (x: A, I: Sort, f: I → A) → le(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i)))),
+    }
 
 theorem FiniteMeets::le_meet_iff<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x, y, z: A,
 ): le(z, meet(x, y)) ↔ (le(z, x) ∧ le(z, y)) {
-    ⟨λ h => ⟨fa.le_trans(z, meet(x, y), x, h, fa.meet_le_l(x, y)), fa.le_trans(z, meet(x, y), y, h, fa.meet_le_r(x, y))⟩, λ h => fa.le_meet(x, y, z, h.left, h.right)⟩
+    ⟨λ h => ⟨pr.rel_trans(z, meet(x, y), x, h, fa.meet_le_l(x, y)), pr.rel_trans(z, meet(x, y), y, h, fa.meet_le_r(x, y))⟩, λ h => fa.le_meet(x, y, z, h.left, h.right)⟩
 }
 
 theorem FiniteMeets::meet_mono<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x, x2, y, y2: A,
     hx: le(x, x2),
     hy: le(y, y2),
 ): le(meet(x, y), meet(x2, y2)) {
-    fa.le_meet(x2, y2, meet(x, y), fa.le_trans(meet(x, y), x, x2, fa.meet_le_l(x, y), hx), fa.le_trans(meet(x, y), y, y2, fa.meet_le_r(x, y), hy))
+    fa.le_meet(x2, y2, meet(x, y), pr.rel_trans(meet(x, y), x, x2, fa.meet_le_l(x, y), hx), pr.rel_trans(meet(x, y), y, y2, fa.meet_le_r(x, y), hy))
 }
 
 theorem FiniteMeets::meet_comm_le<A: Sort(1)>(
@@ -84,43 +54,49 @@ theorem FiniteMeets::meet_comm_le<A: Sort(1)>(
 
 theorem FiniteMeets::meet_assoc_le<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x, y, z: A,
 ): le(meet(meet(x, y), z), meet(x, meet(y, z))) {
     let xy: (le(meet(meet(x, y), z), meet(x, y))) := fa.meet_le_l(meet(x, y), z);
-    fa.le_meet(x, meet(y, z), meet(meet(x, y), z), fa.le_trans(meet(meet(x, y), z), meet(x, y), x, xy, fa.meet_le_l(x, y)), fa.le_meet(y, z, meet(meet(x, y), z), fa.le_trans(meet(meet(x, y), z), meet(x, y), y, xy, fa.meet_le_r(x, y)), fa.meet_le_r(meet(x, y), z)))
+    fa.le_meet(x, meet(y, z), meet(meet(x, y), z), pr.rel_trans(meet(meet(x, y), z), meet(x, y), x, xy, fa.meet_le_l(x, y)), fa.le_meet(y, z, meet(meet(x, y), z), pr.rel_trans(meet(meet(x, y), z), meet(x, y), y, xy, fa.meet_le_r(x, y)), fa.meet_le_r(meet(x, y), z)))
 }
 
 theorem FiniteMeets::meet_assoc_ge<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x, y, z: A,
 ): le(meet(x, meet(y, z)), meet(meet(x, y), z)) {
     let yz: (le(meet(x, meet(y, z)), meet(y, z))) := fa.meet_le_r(x, meet(y, z));
-    fa.le_meet(meet(x, y), z, meet(x, meet(y, z)), fa.le_meet(x, y, meet(x, meet(y, z)), fa.meet_le_l(x, meet(y, z)), fa.le_trans(meet(x, meet(y, z)), meet(y, z), y, yz, fa.meet_le_l(y, z))), fa.le_trans(meet(x, meet(y, z)), meet(y, z), z, yz, fa.meet_le_r(y, z)))
+    fa.le_meet(meet(x, y), z, meet(x, meet(y, z)), fa.le_meet(x, y, meet(x, meet(y, z)), fa.meet_le_l(x, meet(y, z)), pr.rel_trans(meet(x, meet(y, z)), meet(y, z), y, yz, fa.meet_le_l(y, z))), pr.rel_trans(meet(x, meet(y, z)), meet(y, z), z, yz, fa.meet_le_r(y, z)))
 }
 
 theorem FiniteMeets::le_meet_self<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x: A,
 ): le(x, meet(x, x)) {
-    fa.le_meet(x, x, x, fa.le_refl(x), fa.le_refl(x))
+    fa.le_meet(x, x, x, pr.rel_refl(x), pr.rel_refl(x))
 }
 
 theorem FiniteMeets::le_top_meet<A: Sort(1)>(
-    le: A → A → Sort, meet: A → A → A, fa: FiniteMeets<A>(le, meet), x: A,
+    le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
+    fa: FiniteMeets<A>(le, meet), x: A,
 ): le(x, meet(fa.top, x)) {
-    fa.le_meet(fa.top, x, x, fa.le_top(x), fa.le_refl(x))
+    fa.le_meet(fa.top, x, x, fa.le_top(x), pr.rel_refl(x))
 }
 
 theorem FiniteMeets::le_meet_of_le<A: Sort(1)>(
     le: A → A → Sort, meet: A → A → A,
+    pr: Relation::Preorder<A>(le),
     fa: FiniteMeets<A>(le, meet),
     x, y: A,
     h: le(x, y),
 ): le(x, meet(x, y)) {
-    fa.le_meet(x, y, x, fa.le_refl(x), h)
+    fa.le_meet(x, y, x, pr.rel_refl(x), h)
 }
 
 fn SupLattice::bot<A: Sort(1)>(sup: (I: Sort) → (I → A) → A) → A { sup(Empty, λ e => ElimEmpty(λ v => A, e)) }
@@ -138,28 +114,31 @@ fn SupLattice::join<A: Sort(1)>(sup: (I: Sort) → (I → A) → A, x, y: A) →
 
 theorem SupLattice::sup_le_iff<A: Sort(1)>(
     le: A → A → Sort, sup: (I: Sort) → (I → A) → A,
+    pr: Relation::Preorder<A>(le),
     fa: SupLattice<A>(le, sup),
     I: Sort, f: I → A, z: A,
 ): le(sup(I, f), z) ↔ ((i: I) → le(f(i), z)) {
-    ⟨λ h i => fa.le_trans(f(i), sup(I, f), z, fa.le_sup(I, f, i), h), λ h => fa.sup_le(I, f, z, h)⟩
+    ⟨λ h i => pr.rel_trans(f(i), sup(I, f), z, fa.le_sup(I, f, i), h), λ h => fa.sup_le(I, f, z, h)⟩
 }
 
 theorem SupLattice::le_sup_of<A: Sort(1)>(
     le: A → A → Sort, sup: (I: Sort) → (I → A) → A,
+    pr: Relation::Preorder<A>(le),
     fa: SupLattice<A>(le, sup),
     I: Sort, f: I → A, x: A, i: I,
     h: le(x, f(i)),
 ): le(x, sup(I, f)) {
-    fa.le_trans(x, f(i), sup(I, f), h, fa.le_sup(I, f, i))
+    pr.rel_trans(x, f(i), sup(I, f), h, fa.le_sup(I, f, i))
 }
 
 theorem SupLattice::sup_mono<A: Sort(1)>(
     le: A → A → Sort, sup: (I: Sort) → (I → A) → A,
+    pr: Relation::Preorder<A>(le),
     fa: SupLattice<A>(le, sup),
     I: Sort, f, g: I → A,
     h: (i: I) → le(f(i), g(i)),
 ): le(sup(I, f), sup(I, g)) {
-    fa.sup_le(I, f, sup(I, g), λ i => SupLattice::le_sup_of(le, sup, fa, I, g, f(i), i, h(i)))
+    fa.sup_le(I, f, sup(I, g), λ i => SupLattice::le_sup_of(le, sup, pr, fa, I, g, f(i), i, h(i)))
 }
 
 theorem SupLattice::sup_reindex<A: Sort(1)>(
@@ -172,11 +151,12 @@ theorem SupLattice::sup_reindex<A: Sort(1)>(
 
 theorem SupLattice::sup_le_sup<A: Sort(1)>(
     le: A → A → Sort, sup: (I: Sort) → (I → A) → A,
+    pr: Relation::Preorder<A>(le),
     fa: SupLattice<A>(le, sup),
     I, J: Sort, f: I → A, g: J → A,
     h: (i: I) → ∃ j: J, le(f(i), g(j)),
 ): le(sup(I, f), sup(J, g)) {
-    fa.sup_le(I, f, sup(J, g), λ i => SupLattice::le_sup_of(le, sup, fa, J, g, f(i), h(i).witness, h(i).proof))
+    fa.sup_le(I, f, sup(J, g), λ i => SupLattice::le_sup_of(le, sup, pr, fa, J, g, f(i), h(i).witness, h(i).proof))
 }
 
 theorem SupLattice::bot_le<A: Sort(1)>(
@@ -221,7 +201,7 @@ theorem LocaleFrame::sup_meet_le_meet_sup<A: Sort(1)>(
     fa: LocaleFrame<A>(le, meet, sup),
     x: A, I: Sort, f: I → A,
 ): le(sup(I, λ i => meet(x, f(i))), meet(x, sup(I, f))) {
-    fa.sup_le(I, λ i => meet(x, f(i)), meet(x, sup(I, f)), λ i => FiniteMeets::meet_mono(le, meet, LocaleFrame::finite(le, meet, sup, fa), x, x, f(i), sup(I, f), fa.le_refl(x), fa.le_sup(I, f, i)))
+    fa.sup_le(I, λ i => meet(x, f(i)), meet(x, sup(I, f)), λ i => FiniteMeets::meet_mono(le, meet, fa.preorder, fa.finite, x, x, f(i), sup(I, f), fa.rel_refl(x), fa.le_sup(I, f, i)))
 }
 
 theorem LocaleFrame::meet_sup<A: Sort(1)>(
@@ -237,7 +217,7 @@ theorem LocaleFrame::sup_meet_le<A: Sort(1)>(
     fa: LocaleFrame<A>(le, meet, sup),
     x: A, I: Sort, f: I → A,
 ): le(meet(sup(I, f), x), sup(I, λ i => meet(f(i), x))) {
-    fa.le_trans(meet(sup(I, f), x), meet(x, sup(I, f)), sup(I, λ i => meet(f(i), x)), FiniteMeets::meet_comm_le(le, meet, LocaleFrame::finite(le, meet, sup, fa), sup(I, f), x), fa.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), sup(I, λ i => meet(f(i), x)), fa.meet_sup_le(x, I, f), SupLattice::sup_mono(le, sup, LocaleFrame::lattice(le, meet, sup, fa), I, λ i => meet(x, f(i)), λ i => meet(f(i), x), λ i => FiniteMeets::meet_comm_le(le, meet, LocaleFrame::finite(le, meet, sup, fa), x, f(i)))))
+    fa.rel_trans(meet(sup(I, f), x), meet(x, sup(I, f)), sup(I, λ i => meet(f(i), x)), FiniteMeets::meet_comm_le(le, meet, fa.finite, sup(I, f), x), fa.rel_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))), sup(I, λ i => meet(f(i), x)), fa.meet_sup_le(x, I, f), SupLattice::sup_mono(le, sup, fa.preorder, fa.lattice, I, λ i => meet(x, f(i)), λ i => meet(f(i), x), λ i => FiniteMeets::meet_comm_le(le, meet, fa.finite, x, f(i)))))
 }
 
 theorem LocaleFrame::meet_join_le<A: Sort(1)>(
@@ -245,9 +225,9 @@ theorem LocaleFrame::meet_join_le<A: Sort(1)>(
     fa: LocaleFrame<A>(le, meet, sup),
     x, y, z: A,
 ): le(meet(x, SupLattice::join(sup, y, z)), SupLattice::join(sup, meet(x, y), meet(x, z))) {
-    fa.le_trans(meet(x, SupLattice::join(sup, y, z)), sup(Bool, λ b => meet(x, SupLattice::pick(y, z, b))), SupLattice::join(sup, meet(x, y), meet(x, z)), fa.meet_sup_le(x, Bool, λ b => SupLattice::pick(y, z, b)), SupLattice::sup_mono(le, sup, LocaleFrame::lattice(le, meet, sup, fa), Bool, λ b => meet(x, SupLattice::pick(y, z, b)), λ b => SupLattice::pick(meet(x, y), meet(x, z), b), λ b => match b {
-        true => fa.le_refl(meet(x, y)),
-        false => fa.le_refl(meet(x, z)),
+    fa.rel_trans(meet(x, SupLattice::join(sup, y, z)), sup(Bool, λ b => meet(x, SupLattice::pick(y, z, b))), SupLattice::join(sup, meet(x, y), meet(x, z)), fa.meet_sup_le(x, Bool, λ b => SupLattice::pick(y, z, b)), SupLattice::sup_mono(le, sup, fa.preorder, fa.lattice, Bool, λ b => meet(x, SupLattice::pick(y, z, b)), λ b => SupLattice::pick(meet(x, y), meet(x, z), b), λ b => match b {
+        true => fa.rel_refl(meet(x, y)),
+        false => fa.rel_refl(meet(x, z)),
     }))
 }
 
@@ -256,7 +236,7 @@ theorem LocaleFrame::meet_bot_le<A: Sort(1)>(
     fa: LocaleFrame<A>(le, meet, sup),
     x: A,
 ): le(meet(x, SupLattice::bot(sup)), SupLattice::bot(sup)) {
-    fa.le_trans(meet(x, SupLattice::bot(sup)), SupLattice::bot(sup), SupLattice::bot(sup), fa.meet_le_r(x, SupLattice::bot(sup)), fa.le_refl(SupLattice::bot(sup)))
+    fa.meet_le_r(x, SupLattice::bot(sup))
 }
 
 struct FrameHom<A: Sort(1), B: Sort(1)>(map: A → B, le_a: A → A → Sort, meet_a: A → A → A, top_a: A, sup_a: (I: Sort) → (I → A) → A, le_b: B → B → Sort, meet_b: B → B → B, top_b: B, sup_b: (I: Sort) → (I → B) → B) {
@@ -293,9 +273,9 @@ fn FrameHom::id<A: Sort(1)>(
     meet: A → A → A,
     top: A,
     sup: (I: Sort) → (I → A) → A,
-    fa: Preorder1<A>(le),
+    fa: Relation::Preorder<A>(le),
 ) → FrameHom<A, A>(λ x => x, le, meet, top, sup, le, meet, top, sup) {
-    FrameHom::mk(λ x y h => h, λ x y => fa.le_refl(meet(x, y)), fa.le_refl(top), λ I f => fa.le_refl(sup(I, f)))
+    FrameHom::mk(λ x y h => h, λ x y => fa.rel_refl(meet(x, y)), fa.rel_refl(top), λ I f => fa.rel_refl(sup(I, f)))
 }
 
 fn FrameHom::comp<A: Sort(1), B: Sort(1), C: Sort(1)>(
@@ -313,11 +293,11 @@ fn FrameHom::comp<A: Sort(1), B: Sort(1), C: Sort(1)>(
     meet_c: C → C → C,
     top_c: C,
     sup_c: (I: Sort) → (I → C) → C,
-    fc: Preorder1<C>(le_c),
+    fc: Relation::Preorder<C>(le_c),
     hf: FrameHom<A, B>(f, le_a, meet_a, top_a, sup_a, le_b, meet_b, top_b, sup_b),
     hg: FrameHom<B, C>(g, le_b, meet_b, top_b, sup_b, le_c, meet_c, top_c, sup_c),
 ) → FrameHom<A, C>(λ x => g(f(x)), le_a, meet_a, top_a, sup_a, le_c, meet_c, top_c, sup_c) {
-    FrameHom::mk(λ x y h => hg.map_mono(f(x), f(y), hf.map_mono(x, y, h)), λ x y => fc.le_trans(meet_c(g(f(x)), g(f(y))), g(meet_b(f(x), f(y))), g(f(meet_a(x, y))), hg.map_meet(f(x), f(y)), hg.map_mono(meet_b(f(x), f(y)), f(meet_a(x, y)), hf.map_meet(x, y))), fc.le_trans(top_c, g(top_b), g(f(top_a)), hg.map_top, hg.map_mono(top_b, f(top_a), hf.map_top)), λ I k => fc.le_trans(g(f(sup_a(I, k))), g(sup_b(I, λ i => f(k(i)))), sup_c(I, λ i => g(f(k(i)))), hg.map_mono(f(sup_a(I, k)), sup_b(I, λ i => f(k(i))), hf.map_sup(I, k)), hg.map_sup(I, λ i => f(k(i)))))
+    FrameHom::mk(λ x y h => hg.map_mono(f(x), f(y), hf.map_mono(x, y, h)), λ x y => fc.rel_trans(meet_c(g(f(x)), g(f(y))), g(meet_b(f(x), f(y))), g(f(meet_a(x, y))), hg.map_meet(f(x), f(y)), hg.map_mono(meet_b(f(x), f(y)), f(meet_a(x, y)), hf.map_meet(x, y))), fc.rel_trans(top_c, g(top_b), g(f(top_a)), hg.map_top, hg.map_mono(top_b, f(top_a), hf.map_top)), λ I k => fc.rel_trans(g(f(sup_a(I, k))), g(sup_b(I, λ i => f(k(i)))), sup_c(I, λ i => g(f(k(i)))), hg.map_mono(f(sup_a(I, k)), sup_b(I, λ i => f(k(i))), hf.map_sup(I, k)), hg.map_sup(I, λ i => f(k(i)))))
 }
 
 // A map X -> Y is given by the inverse image homomorphism on opens.
@@ -339,8 +319,37 @@ fn Omega::top() → Omega { Omega::mk(Unit) }
 
 fn Omega::sup(I: Sort, f: I → Omega) → Omega { Omega::mk(∃ i: I, f(i).holds) }
 
-inst fn Omega::frame() → LocaleFrame<Omega>(Omega::Le, Omega::meet, Omega::sup) {
-    LocaleFrame::mk(λ p h => h, λ p q r h1 h2 h => h2(h1(h)), λ p q h => h.left, λ p q h => h.right, λ p q r h1 h2 h => ⟨h1(h), h2(h)⟩, Omega::top(), λ p h => Triv, λ I f i h => ⟨i, h⟩, λ I f r h e => h(e.witness, e.proof), λ p I f h => ⟨h.right.witness, h.left, h.right.proof⟩)
+inst fn Omega::frame → LocaleFrame<Omega>(Omega::Le, Omega::meet, Omega::sup) {
+    LocaleFrame {
+        rel_refl: λ p h => h,
+        rel_trans: λ p q r h1 h2 h => h2(h1(h)),
+        meet_le_l: λ p q h => h.left,
+        meet_le_r: λ p q h => h.right,
+        le_meet: λ p q r h1 h2 h => ⟨h1(h), h2(h)⟩,
+        top: Omega::top(),
+        le_top: λ p h => Triv,
+        le_sup: λ I f i h => ⟨i, h⟩,
+        sup_le: λ I f r h e => h(e.witness, e.proof),
+        meet_sup_le: λ p I f h => ⟨h.right.witness, h.left, h.right.proof⟩,
+    }
+}
+
+instance Setoid<Omega> {
+    same := λ p q => p.holds ↔ q.holds,
+    refl := λ p => Iff::refl,
+    symm := λ p q h => h.symm,
+    trans := λ p q r h g => h.trans(g),
+}
+
+instance Preorder<Omega> {
+    le := Omega::Le,
+    le_refl := λ p h => h,
+    le_trans := λ p q r h1 h2 h => h2(h1(h)),
+}
+
+instance PartialOrder<Omega> {
+    le_of_same := λ p q h => h.mp,
+    le_antisymm := λ p q h1 h2 => ⟨h1, h2⟩,
 }
 
 fn Omega::dn(p: Omega) → Omega { Omega::mk(¬¬p.holds) }
@@ -391,8 +400,37 @@ fn Opens::top<X>() → Opens<X> { Opens::mk(λ x => Unit) }
 
 fn Opens::sup<X>(I: Sort, f: I → Opens<X>) → Opens<X> { Opens::mk(λ x => ∃ i: I, f(i).has(x)) }
 
-inst fn Opens::frame<X>() → LocaleFrame<Opens<X>>(Opens::Le<X>, Opens::meet<X>, Opens::sup<X>) {
-    LocaleFrame::mk(λ u x h => h, λ u v w h1 h2 x h => h2(x, h1(x, h)), λ u v x h => h.left, λ u v x h => h.right, λ u v w h1 h2 x h => ⟨h1(x, h), h2(x, h)⟩, Opens::top<X>(), λ u x h => Triv, λ I f i x h => ⟨i, h⟩, λ I f w h x e => h(e.witness, x, e.proof), λ u I f x h => ⟨h.right.witness, h.left, h.right.proof⟩)
+inst fn Opens::frame<X> → LocaleFrame<Opens<X>>(Opens::Le<X>, Opens::meet<X>, Opens::sup<X>) {
+    LocaleFrame {
+        rel_refl: λ u x h => h,
+        rel_trans: λ u v w h1 h2 x h => h2(x, h1(x, h)),
+        meet_le_l: λ u v x h => h.left,
+        meet_le_r: λ u v x h => h.right,
+        le_meet: λ u v w h1 h2 x h => ⟨h1(x, h), h2(x, h)⟩,
+        top: Opens::top<X>(),
+        le_top: λ u x h => Triv,
+        le_sup: λ I f i x h => ⟨i, h⟩,
+        sup_le: λ I f w h x e => h(e.witness, x, e.proof),
+        meet_sup_le: λ u I f x h => ⟨h.right.witness, h.left, h.right.proof⟩,
+    }
+}
+
+instance<X: Type> Setoid<Opens<X>> {
+    same := λ u v => ∀ x: X, u.has(x) ↔ v.has(x),
+    refl := λ u x => Iff::refl,
+    symm := λ u v h x => h(x).symm,
+    trans := λ u v w h g x => h(x).trans(g(x)),
+}
+
+instance<X: Type> Preorder<Opens<X>> {
+    le := Opens::Le<X>,
+    le_refl := λ u x h => h,
+    le_trans := λ u v w h1 h2 x h => h2(x, h1(x, h)),
+}
+
+instance<X: Type> PartialOrder<Opens<X>> {
+    le_of_same := λ u v h x hu => h(x).mp(hu),
+    le_antisymm := λ u v h1 h2 x => ⟨h1(x), h2(x)⟩,
 }
 
 fn Opens::point<X>(

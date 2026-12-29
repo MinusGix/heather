@@ -138,7 +138,7 @@ namespace Sound {
     ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = y)) {
         match o generalizing (h) {
             None => Feed::none_ne(h),
-            Some(x) => (x, (Refl(), Option::some_inj(_, _, h))),
+            Some(x) => (x, (Refl(), Option::some_inj(h))),
         }
     }
 }
@@ -323,7 +323,7 @@ namespace Sound {
 
 record OpcodeOk(E: Slots, key, map: ℕ, v: Variant) {
     whole: ((0x100 * [0, 15, 0xF38, 0xF3A].getD(map, map)) + (key % 0x100)) = key,
-    small: Lt(map, 8) × (v.encoding = Encoding::legacy → Lt(map, 4)) × (v.encoding = Encoding::vex → ¬(map = 4)),
+    small: (map < 8) × (v.encoding = Encoding::legacy → map < 4) × (v.encoding = Encoding::vex → ¬(map = 4)),
     starts: Head::startsOpcode(v.conditions.contains(When::not64), v.encoding, map, key % 0x100) = false → Sound::isFarLoad(E, key, v),
     ud: [0xFB9, 0xFFF].contains(key) = false,
     clwb: key = 0xFAE → ¬(v.encoding = Encoding::legacy) → ¬(Form::prefixIn(v.conditions) = MandatoryPrefix::p66),
@@ -404,11 +404,11 @@ namespace Sound {
     // By hand.
     theorem tidy_head_never<A>(h: false = true): A { false_elim(Ground::differ(h)) }
 
-    theorem tidy_head_positive: Lt(0, 16) { by ground() }
+    theorem tidy_head_positive: 0 < 16 { by ground() }
 
-    theorem tidy_head_four(n: ℕ, m: n = 4, h: Lt(n, 4)): False { by ground(m, h) }
+    theorem tidy_head_four(n: ℕ, m: n = 4, h: n < 4): False { by ground(m, h) }
 
-    theorem tidy_head_small(n: ℕ): ((Form::upper(n) % 8) = 0) × Lt(Form::upper(n), 32) {
+    theorem tidy_head_small(n: ℕ): ((Form::upper(n) % 8) = 0) × (Form::upper(n) < 32) {
         by ground(Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 
@@ -420,15 +420,15 @@ namespace Sound {
         by ground(Prefixes::bit4)
     }
 
-    theorem tidy_head_low(n: ℕ, h: Lt(n, 8)): (Form::upper(n) = 0) × ((8 * Prefixes::bit3(n)) = 0) {
+    theorem tidy_head_low(n: ℕ, h: n < 8): (Form::upper(n) = 0) × ((8 * Prefixes::bit3(n)) = 0) {
         by ground(h, Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 
-    theorem tidy_head_mid(n: ℕ, h: Lt(n, 16)): Lt(Form::upper(n), 16) × ((16 * Prefixes::bit4(n)) = 0) {
+    theorem tidy_head_mid(n: ℕ, h: n < 16): (Form::upper(n) < 16) × ((16 * Prefixes::bit4(n)) = 0) {
         by ground(h, Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 
-    theorem tidy_head_top(k, a, b, c: ℕ, h: ble(k, max(a, max(b, c))) = false): Lt(a, k) × Lt(b, k) × Lt(c, k) {
+    theorem tidy_head_top(k, a, b, c: ℕ, h: ble(k, max(a, max(b, c))) = false): (a < k) × (b < k) × (c < k) {
         by ground(h, max)
     }
 
@@ -451,7 +451,7 @@ namespace Sound {
         let l := beq(e, Encoding::legacy);
         let top := max(R, max(B, I));
         let rex2 := l && (ble(16, top) || c);
-        ((if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) = MandatoryPrefix::np) × ((beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) = false → (w = false) × (Form::upper(R) = 0) × ((8 * Prefixes::bit3(I)) = 0) × (Form::upper(B) = 0)) × (rex2 = false → Lt(Form::upper(R), 16) × Lt(Form::upper(B), 16) × ((16 * Prefixes::bit4(I)) = 0))
+        ((if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) = MandatoryPrefix::np) × ((beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) = false → (w = false) × (Form::upper(R) = 0) × ((8 * Prefixes::bit3(I)) = 0) × (Form::upper(B) = 0)) × (rex2 = false → (Form::upper(R) < 16) × (Form::upper(B) < 16) × ((16 * Prefixes::bit4(I)) = 0))
     } {
         rw(k);
         (Refl(), (
@@ -537,7 +537,7 @@ namespace Sound {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, modrmOf)
     }
 
-    theorem modrm_digit(f: Form, rb: RmBytes): Lt(rb.rm, 8) → modrmOf(f, rb).field(3, 3) = (f.reg().number() % 8) {
+    theorem modrm_digit(f: Form, rb: RmBytes): (rb.rm < 8) → modrmOf(f, rb).field(3, 3) = (f.reg().number() % 8) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, modrmOf)
     }
 
@@ -619,9 +619,9 @@ namespace Sound {
         }
     }
 
-    theorem context_small(a: ℕ, h: Lt(a, 3)): Lt(a, 4) × ¬(a = 3) { (by omega, λ e => by ground(e, h)) }
+    theorem context_small(a: ℕ, h: a < 3): (a < 4) × ¬(a = 3) { (by omega, λ e => by ground(e, h)) }
 
-    theorem context_four(a: ℕ, h: a = 4): Lt(a, 8) { by omega }
+    theorem context_four(a: ℕ, h: a = 4): a < 8 { by omega }
 
     theorem context_clash(b: Bool, x: b = false, y: b = true): False { by ground(x, y) }
 
@@ -629,7 +629,7 @@ namespace Sound {
         d: Dialect, f: Form,
         v: Form::valid(d, f),
         rb: RmBytes,
-        low: Lt(rb.rm, 8), small: Lt(rb.modBits, 3),
+        low: rb.rm < 8, small: rb.modBits < 3,
         A: ModrmAddress,
         mem: context_mem(d, f, modrmOf(f, rb), rb.rest, A, f.rm()),
         vsib: context_vsib(d, f, modrmOf(f, rb), rb.rest, A, f.rm()),
@@ -676,7 +676,7 @@ namespace Sound {
         let bare: f.rm().bare() := Path::along(RmField::bare, k);
         let m := modrmOf(f, RmBytes(modBits = 3, rm = r.number() % 8, rest = []));
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), λ b => false_elim(context_clash(_, b, bare)), ops,
-            Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), Option::some_inj(_, _, e)))
+            Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), Option::some_inj(e)))
     }
 
     theorem context_register(
@@ -690,7 +690,7 @@ namespace Sound {
     ): Starts(d, f, ops) {
         let bare: f.rm().bare() = false := Path::along(RmField::bare, k);
         let m := modrmOf(f, RmBytes(modBits = 3, rm = r.number() % 8, rest = []));
-        let is: [m] = ops := Option::some_inj(_, _, e);
+        let is: [m] = ops := Option::some_inj(e);
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), λ _ => Path::carry(λ (x: List<Byte>) => recordedIn(d, f, x), Path::back(is), rec), ops,
             Path::then(Path::along(λ (b: Bool) => Prefixes::byteIf(! b, m) ++ [], bare), is))
     }
@@ -1054,7 +1054,7 @@ namespace Sound {
 // What the shape says of the operand.
 record Shaped(E: Slots, f: Form) {
     bare: f.rm().bare() = beq(Sound::shapeOf(E, f.variant), Select::Shape::bare),
-    base: Off(E, Slots::Slot::rm) → Lt(f.rm().baseNumber(), 8),
+    base: Off(E, Slots::Slot::rm) → f.rm().baseNumber() < 8,
     fixed: Sound::shapeOf(E, f.variant) = Select::Shape::fixed → (f.rm().isMemory() = false) × (f.rm().indexNumber() = 0),
     memory: Off(E, Slots::Slot::memory) → f.rm().isMemory() = false,
     notReg: On(E, Slots::Slot::notReg) → f.rm().isMemory(),
@@ -1526,7 +1526,7 @@ namespace Sound::Patient {
             (next(j), [b, ..bs]) => bind(j(b), k, bs, e),
             (ret(x), [b, ..bs]) => {
                 let n: [b, ..bs] = [] :=
-                    by ground(Option::some_inj(_, _, e), Parser::patient, Parser::accepting, Parser::feed, Parser::bind);
+                    by ground(Option::some_inj(e), Parser::patient, Parser::accepting, Parser::feed, Parser::bind);
                 by ground(Parser::patient, Parser::accepting, Parser::feed, Parser::bind)
             },
             (_, []) => (Refl(), Refl()),
@@ -1604,7 +1604,7 @@ namespace Sound::Patient {
 namespace Sound {
     theorem ret_of_feed<α>(p: Parser<α>, { a: α }, e: p.feed([]) = Some((a, []))): p = Parser::ret(a) {
         match p generalizing (e) {
-            ret(x) => by ground(Option::some_inj(_, _, e), Parser::feed),
+            ret(x) => by ground(Option::some_inj(e), Parser::feed),
             _ => Feed::none_ne(e),
         }
     }
@@ -2574,7 +2574,7 @@ namespace Sound {
                 let ran: Encodable::decodeBytes(d, all(ops)) = Some(i) :=
                     Parser::run_upTo(_, _, _, i).snd((Parser::run_iff(_, _, i).snd(fed), Native::leb_iff(_, _).fst(Basics::and_right(_, _, v))));
                 let same: all(ops) = bs :=
-                    Option::some_inj(_, _, Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
+                    Option::some_inj(Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
                 Path::carry(λ (x: List<Byte>) => Encodable::decodeBytes(d, x) = Some(i), same, ran)
             },
             λ v => Feed::none_ne(Path::then(Path::back(Path::along(λ (b: Bool) => if b { Some(all(ops)) } else { None }, v)), found.snd.snd)),
@@ -2594,7 +2594,7 @@ namespace Sound {
         }
     }
 
-    theorem low_lt(E: Slots, n: ℕ, e: E.lows().contains(n)): Lt(n, 16) {
+    theorem low_lt(E: Slots, n: ℕ, e: E.lows().contains(n)): n < 16 {
         by ground(Slots::lows, List::contains, List::range, List::range', List::any)
     }
 
@@ -2606,7 +2606,7 @@ namespace Sound {
     theorem calm_parts_row(
         code, low: ℕ, lo, leg, p, q: Bool,
         e: (blt(0xF01, code) || blt(code + 15, 0xF01) || ((! lo) && leg && (bne(code, 0xF01) || p || q))) = true,
-        lt: Lt(low, 16),
+        lt: low < 16,
         z: lo = false → low = 0,
         k: (code + low) = 0xF01,
     ): (leg = true) × ((p || q) = true) {
@@ -2636,7 +2636,7 @@ namespace Sound {
     }
 
     theorem calm_parts(E: Slots, code, low: ℕ, v: Variant, e: calm(E, (code, v))):
-        Lt(low, 16)
+        (low < 16)
             → (Off(E, Slots::Slot::low) → low = 0)
             → (v.encoding = Encoding::evex → On(E, Slots::Slot::rounding) → Off(E, Slots::Slot::imm)) × ((code + low) = 0xF01 → (v.encoding = Encoding::legacy) × Sum::<Off(E, Slots::Slot::memory) × Off(E, Slots::Slot::imm), Sum::<Off(E, Slots::Slot::rep) × Off(E, Slots::Slot::size) × (Form::prefixIn(v.conditions) = MandatoryPrefix::np), On(E, Slots::Slot::operand) × Select::linesAt(0xF01, Encoding::legacy).all(Unfit(E, v)) >>)
     {
@@ -2893,7 +2893,7 @@ namespace Sound {
     // By hand.
     theorem relaxes_parts_key(
         code, low: ℕ,
-        k: Lt(low, 16), e: (blt(0xF01, code) || blt(code + 15, 0xF01)) = true,
+        k: low < 16, e: (blt(0xF01, code) || blt(code + 15, 0xF01)) = true,
     ): ¬((code + low) = 0xF01) {
         λ n => by ground(n, e, k)
     }
@@ -2922,18 +2922,14 @@ namespace Sound {
         (p.fst, (p.snd.fst, (p.snd.snd.fst, (Basics::eq_of_beq(_, _, p.snd.snd.snd.fst), p.snd.snd.snd.snd))))
     }
 
-    theorem relaxes_parts_no(
-        E: Slots, code, low: ℕ, v: Variant,
-        k: Lt(low, 16),
-        h: relaxes_parts_if(E, code, v, false),
-    ):
+    theorem relaxes_parts_no(E: Slots, code, low: ℕ, v: Variant, k: low < 16, h: relaxes_parts_if(E, code, v, false)):
         (¬((code + low) = 0xF01)) × Off(E, Slots::Slot::size) × Off(E, Slots::Slot::static) × Off(E, Slots::Slot::low) × (Complete::firstLength(v) = Length::v128) × alone((code, v))
     {
         let p := relaxes_parts_five(blt(0xF01, code) || blt(code + 15, 0xF01), _, _, _, _, _, h);
         (relaxes_parts_key(code, low, k, p.fst), (p.snd.fst, (p.snd.snd.fst, (p.snd.snd.snd.fst, (Basics::eq_of_beq(_, _, p.snd.snd.snd.snd.fst), p.snd.snd.snd.snd.snd)))))
     }
 
-    theorem relaxes_parts(E: Slots, code, low: ℕ, v: Variant, e: relaxes(E, (code, v)), k: Lt(low, 16)):
+    theorem relaxes_parts(E: Slots, code, low: ℕ, v: Variant, e: relaxes(E, (code, v)), k: low < 16):
         Sum::<Off(E, Slots::Slot::rounding) × Off(E, Slots::Slot::rep) × Off(E, Slots::Slot::split) × (v.encoding = Encoding::legacy) × (v.conditions.any(Complete::isPrefix) = false) × Off(E, Slots::Slot::length), (¬((code + low) = 0xF01)) × Off(E, Slots::Slot::size) × Off(E, Slots::Slot::static) × Off(E, Slots::Slot::low) × (Complete::firstLength(v) = Length::v128) × alone((code, v)) >
     {
         let h: relaxes_parts_if(E, code, v, beq(code, 0xF01)) := e;

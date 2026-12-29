@@ -3,13 +3,13 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::owning::rules;
 import self::rules_right;
 
 namespace Places {
-    theorem less_two(n: ℕ, h: leb(Succ(n), 2)): n < 2 {
+    theorem less_two(n: ℕ, h: Nat::le_bool(Succ(n), 2)): n < 2 {
         let h := le_of_leb(_, _, h);
         by omega
     }
@@ -112,7 +112,7 @@ namespace Places {
             [i, ..c] => match e: eq_path(c, [0]) {
                 true => {
                     have c0: c = [0] := eq_path_sound(c, [0], e);
-                    match low: leb(i, last) {
+                    match low: Nat::le_bool(i, last) {
                         true => Built::cell(i, le_of_leb(i, last, low), { rw(c0); Refl() }),
                         false => Built::gone({ rw(built, e, low); Refl() }),
                     }
@@ -303,8 +303,8 @@ namespace Places {
                 [j],
                 h,
                 λ e => { rw(same_head(e)); by omega },
-                λ _ _ e => match nil_ne_cons(0, [], same_tail(e)) {},
-            ), λ i j c h => built_there(last, at_, b, _, h, λ e => match nil_ne_cons(j, c, same_tail(e).symm) {}, λ x low e => Inl(⟨last, (
+                λ _ _ e => match nil_ne_cons(same_tail(e)) {},
+            ), λ i j c h => built_there(last, at_, b, _, h, λ e => match nil_ne_cons(same_tail(e).symm) {}, λ x low e => Inl(⟨last, (
                 { rw(same_tail(e)); Refl() },
                 { rw(same_head(e)); low },
             )⟩)), λ c => built_is(last, Sits, no_part(()), no_part(()), no_part(()), c), λ c n h i low => at_node(λ c n => i <= n → There(T, [i, ..c]), λ low => there_(T, [i, 0], _, built_cell(last, i, low), ()), c, n, h)(low)),
@@ -351,7 +351,7 @@ namespace Places {
                         ((or_other(_, _, was)), {
                             have ne: a ≠ x := λ e => root({ rw(-is_x, -e); Refl() });
                             rw(write_else(take(m.mem, n), x, _, a, ne));
-                            match eq: same(a.block, n) {
+                            match eq: Nat::eq_bool(a.block, n) {
                                 true => match no(same_sound(a.block, n, eq)) {},
                                 false => { rw(take, eq); Refl() },
                             }
@@ -430,7 +430,7 @@ namespace Places {
             [] => λ no _ => no(Refl()),
             [i, ..c] => match c {
                 [] => λ _ h => { rw(crossed_root(i)) in h; one_some(other(i), h) },
-                [j, ..c] => λ _ h => nil_ne_cons(i, crossed([j, ..c]), h),
+                [j, ..c] => λ _ h => cons_ne_nil(h),
             },
         }
     }
@@ -447,7 +447,7 @@ namespace Places {
                     },
                 },
                 [j, ..c] => {
-                    rw(crossed_step(i, crossed([j, ..c]), crossed_some([j, ..c], λ h => nil_ne_cons(j, c, h))), ih);
+                    rw(crossed_step(i, crossed([j, ..c]), crossed_some([j, ..c], λ h => cons_ne_nil(h))), ih);
                     Refl()
                 },
             },
@@ -510,7 +510,7 @@ namespace Places {
         match w {
             [] => { rw(crossed_root(j), other_high(j, over)); Refl() },
             [i, ..w] with (ih) => {
-                rw(crossed_step(i, w ++ [j], λ e => append_some(w, [j], λ e => cons_ne_nil(j, [], e), e)), ih);
+                rw(crossed_step(i, w ++ [j], λ e => append_some(w, [j], λ e => cons_ne_nil(e), e)), ih);
                 Refl()
             },
         }
@@ -637,7 +637,7 @@ namespace Places {
                     },
                 },
                 [j, ..c] => λ h => {
-                    let some: crossed([j, ..c]) = [] → False := crossed_some(_, λ e => nil_ne_cons(j, c, e));
+                    let some: crossed([j, ..c]) = [] → False := crossed_some(_, λ e => cons_ne_nil(e));
                     rest(_, h, λ e => some(same_tail(e)), λ e => some(same_tail(e)))
                 },
             },
@@ -673,7 +673,7 @@ namespace Places {
             [i, ..c] => match c {
                 [] => λ h => ⟨[i], ((root_there(T, i, h), Refl()), Inl(⟨i, (Refl(), Refl())⟩))⟩,
                 [j, ..c] =>
-                    λ h => ⟨crossed([i, j, ..c]), ((h, Refl()), Inr((Refl(), λ j2 e => crossed_some([j, ..c], λ e => nil_ne_cons(j, c, e), same_tail(e)))))⟩,
+                    λ h => ⟨crossed([i, j, ..c]), ((h, Refl()), Inr((Refl(), λ j2 e => crossed_some([j, ..c], λ e => cons_ne_nil(e), same_tail(e)))))⟩,
             },
         };
         let fixed_: (c, d: Path) → (∃ j: ℕ, (c = [j]) × (d = [j])) ∨ (d = crossed(c)) × ((j: ℕ) → d = [j] → False) → Fixed(fixed, d) → Fixed(fixed, c) := λ c d o h => match o {
@@ -731,7 +731,7 @@ namespace Places {
             TreeShape::mk(
                 l.shape.top,
                 λ j h => l.shape.no_more(j, root_there(T, j, h)),
-                λ i j c h => match lies_in(l, i, crossed([j, ..c]), crossed_some(_, λ e => nil_ne_cons(j, c, e)), h) {
+                λ i j c h => match lies_in(l, i, crossed([j, ..c]), crossed_some(_, λ e => cons_ne_nil(e)), h) {
                     Inl(node) => Inl(node),
                     Inr(slice) => {
                         let o := slice.witness;
@@ -765,7 +765,7 @@ namespace Places {
         match w {
             [] => { rw(crossed_root(i)); under_self([other(i)]) },
             [j, ..w] with (ih) => {
-                rw(crossed_step(j, w ++ [i], λ e => append_some(w, [i], λ e => cons_ne_nil(i, [], e), e)));
+                rw(crossed_step(j, w ++ [i], λ e => append_some(w, [i], λ e => cons_ne_nil(e), e)));
                 under_child(_, _, j, ih)
             },
         }

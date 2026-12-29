@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::list::mem;
 import std::data::map::sorted;
@@ -118,7 +118,7 @@ namespace Places::Short {
 
     // Does `x` stay when `y` is used? `s` is what the row of `y` says of it, and `a` is what `x` is.
     fn remains(k, y, x: ℕ, a: Kind, s: Says) → Bool {
-        (same(x, y) || ! only_reads(a)) && (s.up && ! s.down) || (leb(Succ(x), k) || is_apart(s.to)) && ((leb(Succ(y), k) || is_apart(s.back)) && ! s.both)
+        (Nat::eq_bool(x, y) || ! only_reads(a)) && (s.up && ! s.down) || (Nat::le_bool(Succ(x), k) || is_apart(s.to)) && ((Nat::le_bool(Succ(y), k) || is_apart(s.back)) && ! s.both)
     }
 
     struct Seen {
@@ -136,7 +136,7 @@ namespace Places::Short {
             here(u, m, a, near, from) => {
                 let ends := hits(uses, a) && ! remains(k, y, who.val, a, says);
                 let near := Bool::select(new, near_cons(y, flipped(says), near), near);
-                Bool::select(ends && (leb(k, who.val) && m), Seen::mk(t.rows.put(who.val, Row::gone(y)), t.near), Seen::mk(Bool::select(ends || new, t.rows.put(who.val, Row::here(u, m && ! ends, a, near, from)), t.rows), SortedMap::mk([(who, says), ..t.near.entries])))
+                Bool::select(ends && (Nat::le_bool(k, who.val) && m), Seen::mk(t.rows.put(who.val, Row::gone(y)), t.near), Seen::mk(Bool::select(ends || new, t.rows.put(who.val, Row::here(u, m && ! ends, a, near, from)), t.rows), SortedMap::mk([(who, says), ..t.near.entries])))
             },
         }
     }
@@ -186,7 +186,7 @@ namespace Places::Short {
     fn drop_newer(far: List<ℕ>, n: ℕ) → List<ℕ> {
         match far {
             [] => [],
-            [f, ..far] with (ih) => Bool::select(leb(Succ(n), f), ih, [f, ..far]),
+            [f, ..far] with (ih) => (if n < f { ih } else { [f, ..far] }),
         }
     }
 
@@ -200,7 +200,7 @@ namespace Places::Short {
         match far {
             [] => [(who, says), ..more([])],
             [f, ..far] =>
-                Bool::select(same(f, who.val), Bool::select(leb(k, who.val), more(far), [(who, Says::mk(says.to, Know::apart, says.up, says.down, says.both)), ..more(far)]), [(who, says), ..more([f, ..far])]),
+                (if f = who.val { if k <= who.val { more(far) } else { [(who, Says::mk(says.to, Know::apart, says.up, says.down, says.both)), ..more(far)] } } else { [(who, says), ..more([f, ..far])] }),
         }
     }
 
@@ -223,7 +223,7 @@ namespace Places::Short {
 
     // The own place of the owner `j`, for the entries in the row of `j`. It lies in no other owner.
     fn cell_of(k: ℕ, who: Rev<ℕ>, s: Says) → Says {
-        Says::mk(Bool::select(leb(k, who.val), through(s.back), Know::apart), s.back, false, false, false)
+        Says::mk(if k <= who.val { through(s.back) } else { Know::apart }, s.back, false, false, false)
     }
 
     fn cells(k, j: ℕ, xs: NearMap) → NearMap {
@@ -232,7 +232,7 @@ namespace Places::Short {
 
     // A place that is stored in the owner `j`. Another owner only holds it if `both` says so.
     fn stored_in(k: ℕ, who: Rev<ℕ>, s: Says) → Says {
-        Says::mk(s.to, Bool::select(leb(k, who.val), through(s.to), Bool::select(s.both, Know::nothing, Know::apart)), s.up, false, false)
+        Says::mk(s.to, if k <= who.val { through(s.to) } else { Bool::select(s.both, Know::nothing, Know::apart) }, s.up, false, false)
     }
 
     fn stored(k, j: ℕ, xs: NearMap) → NearMap {
@@ -244,7 +244,7 @@ namespace Places::Short {
         match xs {
             [] => [n],
             [x, ..xs] with (ih) =>
-                Bool::select(leb(Succ(x), n), [n, x, ..xs], Bool::select(same(x, n), [x, ..xs], [x, ..ih])),
+                (if x < n { [n, x, ..xs] } else { if x = n { [x, ..xs] } else { [x, ..ih] } }),
         }
     }
 
@@ -253,7 +253,7 @@ namespace Places::Short {
         match xs {
             [] => [],
             [(who, says), .._] with (ih) =>
-                Bool::select(leb(k, who.val) || is_apart(says.to), ih, put_number(who.val, ih)),
+                Bool::select(Nat::le_bool(k, who.val) || is_apart(says.to), ih, put_number(who.val, ih)),
         }
     }
 
@@ -289,7 +289,7 @@ namespace Places::Short {
 
     // The entry for `j` in the row of another name.
     fn renew(j: ℕ, s: Says, near: NearMap) → NearMap {
-        let dropped := near.filter(λ k _ => ! same(k.val, j));
+        let dropped := near.filter(λ k _ => ! Nat::eq_bool(k.val, j));
         Bool::select(nothing_in(s), dropped, dropped.insert_with(either, Rev::mk(j), s))
     }
 
@@ -304,7 +304,7 @@ namespace Places::Short {
         match xs {
             [] => t,
             [(who, says), .._] with (ih) =>
-                Bool::select(same(j, who.val), ih, change(ih, who.val, renew(j, flipped(says)))),
+                (if j = who.val { ih } else { change(ih, who.val, renew(j, flipped(says))) }),
         }
     }
 
@@ -323,12 +323,12 @@ namespace Places::Short {
 
     // The entry in the row of `j` without what is known of the places in `j`.
     fn emptied(j: ℕ, who: Rev<ℕ>, s: Says) → Says {
-        Bool::select(same(j, who.val), Says::mk(Know::apart, Know::apart, s.up, false, false), Says::mk(Know::apart, s.back, false, s.down, false))
+        if j = who.val { Says::mk(Know::apart, Know::apart, s.up, false, false) } else { Says::mk(Know::apart, s.back, false, s.down, false) }
     }
 
     // `s` is in the row of the place that goes in.
     fn goes_in(k, j: ℕ, whole: Bool, who: Rev<ℕ>, s: Says) → Says {
-        Says::mk(s.to, Bool::select(same(j, who.val), s.to, Know::apart), s.up, false, Bool::select(leb(k, who.val), false, ! (whole && same(j, who.val)) && ! is_apart(s.back)))
+        Says::mk(s.to, if j = who.val { s.to } else { Know::apart }, s.up, false, if k <= who.val { false } else { ! (whole && Nat::eq_bool(j, who.val)) && ! is_apart(s.back) })
     }
 
     // What the owner `j` has to do with, once the place with the row `x` is stored in it.
@@ -358,7 +358,7 @@ namespace Places::Short {
         match js {
             [] => false,
             [j, ..more] => match more {
-                [] => every_near(λ k s => ! (same(j, k.val) && is_nothing(s.to)), xs),
+                [] => every_near(λ k s => ! (Nat::eq_bool(j, k.val) && is_nothing(s.to)), xs),
                 [_, .._] => false,
             },
         }
@@ -379,7 +379,7 @@ namespace Places::Short {
 
     // The owner `j` surely doesn't hold one place twice, or only for reading.
     fn not_twice(r: Row, j: ℕ) → Bool {
-        only_reads(kind_in(r)) || every_near(λ k s => ! (same(j, k.val) && s.both), near_of(r))
+        only_reads(kind_in(r)) || every_near(λ k s => ! (Nat::eq_bool(j, k.val) && s.both), near_of(r))
     }
 
     // An `&mut` that one sees through an `&` is an `&`.
@@ -439,14 +439,14 @@ namespace Places::Short {
         match xs {
             [] => Bool::select(nothing_in(g.snd), more([]), false),
             [(ek, es), ..xs] with (ih) =>
-                Bool::select(leb(Succ(g.fst.val), ek.val), ih, Bool::select(same(ek.val, g.fst.val), Bool::select(allows(es, g.snd), more(xs), false), Bool::select(nothing_in(g.snd), more([(ek, es), ..xs]), false))),
+                (if g.fst.val < ek.val { ih } else { if ek.val = g.fst.val { Bool::select(allows(es, g.snd), more(xs), false) } else { Bool::select(nothing_in(g.snd), more([(ek, es), ..xs]), false) } }),
         }
     }
 
     fn allows_all(n: ℕ, ys: List<Rev<ℕ> × Says>) → List<Rev<ℕ> × Says> → Bool {
         match ys {
             [] => λ _ => true,
-            [g, .._] with (ih) => Bool::select(leb(n, g.fst.val), ih, allows_first(g, ih)),
+            [g, .._] with (ih) => (if n <= g.fst.val { ih } else { allows_first(g, ih) }),
         }
     }
 
@@ -486,7 +486,7 @@ namespace Places::Short {
 
     // What two names from before the loop have to do with each other never changes, unless one is
     // an owner. So for the others of the `old` ones it is enough that they are still there.
-    fn compares(k, old, i: ℕ) → Bool { leb(Succ(i), k) || leb(old, i) }
+    fn compares(k, old, i: ℕ) → Bool { Nat::le_bool(Succ(i), k) || Nat::le_bool(old, i) }
 
     // `xs` are the names that count.
     fn still(k, old, n: ℕ, t, u: Rows, xs: List<ℕ>) → Bool {
@@ -499,7 +499,7 @@ namespace Places::Short {
 
     // ## What a row says
 
-    fn of_name(k: Rev<ℕ>, s: Says, n: ℕ) → Says { Bool::select(same(k.val, n), s, quiet()) }
+    fn of_name(k: Rev<ℕ>, s: Says, n: ℕ) → Says { if k.val = n { s } else { quiet() } }
 
     // What isn't in the list is apart. If a name is in it twice, both entries count.
     fn about_entries(xs: List<Rev<ℕ> × Says>, n: ℕ) → Says {
@@ -524,7 +524,7 @@ namespace Places::Short {
 
     fn two_there(t: Rows, i, j: ℕ) → Bool { there(row_at(t, i)) && there(row_at(t, j)) }
 
-    fn two_owners(k, i, j: ℕ) → Bool { leb(Succ(i), k) && leb(Succ(j), k) }
+    fn two_owners(k, i, j: ℕ) → Bool { Nat::le_bool(Succ(i), k) && Nat::le_bool(Succ(j), k) }
 
     // A name that is gone, or was never there, is one that nothing is known of.
     fn facts(k: ℕ, t: Rows) → Facts {
@@ -577,7 +577,7 @@ namespace Places::Short {
     }
 
     // The names below `n`.
-    fn cut(n: ℕ, xs: NearMap) → NearMap { xs.filter(λ k _ => ! leb(n, k.val)) }
+    fn cut(n: ℕ, xs: NearMap) → NearMap { xs.filter(λ k _ => ! Nat::le_bool(n, k.val)) }
 
     // What two old names have to do with each other only changes if one of them is an owner. An
     // owner's row that isn't the same as before gets what either way says.
@@ -603,7 +603,7 @@ namespace Places::Short {
     fn called(gave: List<ℕ × ℕ>, i: ℕ) → ℕ {
         match gave {
             [] => i,
-            [e, .._] with (ih) => Bool::select(same(e.fst, i), e.snd, ih),
+            [e, .._] with (ih) => (if e.fst = i { e.snd } else { ih }),
         }
     }
 
@@ -765,7 +765,7 @@ namespace Places::Short {
     }
 
     fn is_home(k: ℕ, t: Rows, c: Call, i: ℕ) → Bool {
-        ! every(count(c), λ j => all_of(homes_of(k, t, c, j), λ h => ! same(h, i)))
+        ! every(count(c), λ j => all_of(homes_of(k, t, c, j), λ h => ! Nat::eq_bool(h, i)))
     }
 
     fn lent_owners(k: ℕ, t: Rows, c: Call) → ℕ → List<ℕ> {
@@ -789,11 +789,11 @@ namespace Places::Short {
     // That is allowed if both are lent for reading. Two names of the routine may be the same
     // memory then too, whatever it says of them. Only who was taken from whom stays.
     fn all_apart(k: ℕ, t: Rows, c: Call) → Bool {
-        every(count(c), λ i => every(count(c), λ j => same(i, j) || from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(pair_of(t, up(k, a), up(k, b)).to)))))
+        every(count(c), λ i => every(count(c), λ j => Nat::eq_bool(i, j) || from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(pair_of(t, up(k, a), up(k, b)).to)))))
     }
 
     fn vague(m, i, j: ℕ, s: Says) → Says {
-        Bool::select(same(i, j), Says::mk(s.to, s.back, s.up, s.down, leb(Succ(i), m) || s.both), Says::mk(Know::nothing, Know::nothing, s.up, s.down, true))
+        if i = j { Says::mk(s.to, s.back, s.up, s.down, Nat::le_bool(Succ(i), m) || s.both) } else { Says::mk(Know::nothing, Know::nothing, s.up, s.down, true) }
     }
 
     fn said_entries(f: ℕ → Says) → ℕ → List<Rev<ℕ> × Says> {

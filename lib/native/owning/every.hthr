@@ -97,7 +97,7 @@ namespace Every {
     theorem same_found<A>(t: Native::Table<A>, b: A, i: ℕ): same(t, b).get(i) = instead(b, t.get(i)) {
         if low: i < t.size {
             rw(Native::Table::get_there(same(t, b), i, low), Native::Table::get_there(t, i, low));
-            spine_found(t.spine, b, sub(t.size, Succ(i)))
+            spine_found(t.spine, b, t.size - Succ(i))
         } else {
             rw(Native::Table::get_above(same(t, b), i, by omega), Native::Table::get_above(t, i, by omega));
             Refl()
@@ -157,11 +157,11 @@ namespace Every {
     ): P(over_tree(f, t)(b)) {
         match t generalizing (i, e, b) {
             leaf(x) => match i {
-                0 => { rw(Option::some_inj(x, a, e)); met(b) },
-                _ + 1 => Option::none_ne_some(a, e, _),
+                0 => { rw(Option::some_inj(e)); met(b) },
+                _ + 1 => Option::none_ne_some(e),
             },
             node(x, half, l, r) => match i {
-                0 => { rw(Option::some_inj(x, a, e)); met(_) },
+                0 => { rw(Option::some_inj(e)); met(_) },
                 j + 1 => if low: j < half {
                     keep(x, _, met_tree(P, f, keep, a, met, l, j, e, over_tree(f, r)(b)))
                 } else {
@@ -181,7 +181,7 @@ namespace Every {
         b: B,
     ): P(over_spine(f, s)(b)) {
         match s generalizing (i, e, b) {
-            nil => Option::none_ne_some(a, e, _),
+            nil => Option::none_ne_some(e),
             cons(w, t, rest) => if low: i < w {
                 met_tree(P, f, keep, a, met, t, i, e, over_spine(f, rest)(b))
             } else {
@@ -200,7 +200,7 @@ namespace Every {
         b: B,
     ): P(over(f, t, b)) {
         have low: i < t.size := Native::Table::get_below(t, i, a, h);
-        met_spine(P, f, keep, a, met, t.spine, sub(t.size, Succ(i)), Native::Table::get_there(t, i, low).symm.trans(h), b)
+        met_spine(P, f, keep, a, met, t.spine, t.size - Succ(i), Native::Table::get_there(t, i, low).symm.trans(h), b)
     }
 
     theorem kept<A, B>(

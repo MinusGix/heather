@@ -5,7 +5,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -144,14 +144,14 @@ namespace Places::Short {
     theorem none_first(a, b: Option<Why>): first_of(a, b) = None → (a = None) × (b = None) {
         match a {
             None => λ h => (Refl(), h),
-            Some(w) => λ h => Option::none_ne_some(w, h, _),
+            Some(w) => λ h => Option::none_ne_some(h.symm),
         }
     }
 
     theorem none_or(b: Bool, w: Why): or_why(b, w) = None → b = true {
         match b {
             true => λ _ => Refl(),
-            false => λ h => Option::none_ne_some(w, h, _),
+            false => λ h => Option::none_ne_some(h.symm),
         }
     }
 
@@ -159,11 +159,11 @@ namespace Places::Short {
         first_why(why, rs) = None → (j, a: ℕ) → arg(rs, j) = Some(a) → why(a) = None
     {
         match rs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [r, ..rs] with (ih) => λ h j a => {
                 let two := none_first(_, _, h);
                 match j {
-                    0 => λ e => along(λ (r: ℕ) => why(r) = None, Option::some_inj(_, _, e), two.fst),
+                    0 => λ e => along(λ (r: ℕ) => why(r) = None, Option::some_inj(e), two.fst),
                     j + 1 => λ e => ih(two.snd, j, a, e),
                 }
             },
@@ -172,10 +172,10 @@ namespace Places::Short {
 
     theorem not_stale(k: ℕ, p: Known, r: ℕ, h: is_stale(k, p, r) = None): usable(reg_row(k, p, r)) {
         let go: (x: Row) → (match x {
-            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(if now(p)(r) = 0 { Why::stale(r) } else { Why::ended(r) }),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }) = None → usable(x) := λ x => match x {
-            gone(_) => λ h => Option::none_ne_some(_, h.symm, _),
+            gone(_) => λ h => Option::none_ne_some(h.symm),
             here(use_, _, _, _, _) => λ h => none_or(use_, _, h),
         };
         go(reg_row(k, p, r), h)
@@ -190,7 +190,7 @@ namespace Places::Short {
 
     // # One operation
 
-    theorem less_now(n, m: ℕ, h: leb(Succ(n), m)): n < m {
+    theorem less_now(n, m: ℕ, h: Nat::le_bool(Succ(n), m)): n < m {
         let h := le_of_leb(_, _, h);
         by omega
     }
@@ -258,8 +258,8 @@ namespace Places::Short {
                 let U := used_right(k, t, up(k, r), Use::read, G, fits.snd);
                 new_(_, U.good, U.size, _, _, _, _, _, _)
             },
-            store_word(_, _) => λ d h => Option::none_ne_some(d, h, _),
-            store_ref(_, _) => λ d h => Option::none_ne_some(d, h, _),
+            store_word(_, _) => λ d h => Option::none_ne_some(h),
+            store_ref(_, _) => λ d h => Option::none_ne_some(h),
         }
     }
 
@@ -337,9 +337,9 @@ namespace Places::Short {
         (j, b: ℕ) → arg(each(n, xs), j) = Some(b) → ∃ a: ℕ, (arg(xs, j) = Some(a)) × (b = n(a))
     {
         match xs {
-            [] => λ _ b h => Option::none_ne_some(b, h, _),
+            [] => λ _ b h => Option::none_ne_some(h),
             [x, .._] with (ih) => λ j b => match j {
-                0 => λ h => ⟨x, (Refl(), Option::some_inj(_, _, h))⟩,
+                0 => λ h => ⟨x, (Refl(), Option::some_inj(h))⟩,
                 j + 1 => λ h => ih(j, b, h),
             },
         }
@@ -693,7 +693,7 @@ namespace Places::Short {
     theorem live_below(k, n: ℕ, xs: List<ℕ>): AllBelow(live_names(k, n, xs), n) {
         match xs {
             [] => λ _ l => false_elim(l),
-            [x, .._] with (ih) => side_when(same(x, 0) || leb(n, up(k, x)), λ (ys: List<ℕ>) => AllBelow(ys, n), λ _ => ih, λ no => λ i l => match l {
+            [x, .._] with (ih) => side_when(Nat::eq_bool(x, 0) || Nat::le_bool(n, up(k, x)), λ (ys: List<ℕ>) => AllBelow(ys, n), λ _ => ih, λ no => λ i l => match l {
                 Inl(e) => along(λ (i: ℕ) => i < n, e, not_over_less(_, _, or_no(_, _)(no).snd)),
                 Inr(l) => ih(i, l),
             }),
@@ -709,7 +709,7 @@ namespace Places::Short {
         match xs {
             [] => λ _ some _ => false_elim(some(Refl())),
             [x, ..xs] with (ih) => λ r some low => {
-                let c := same(x, 0) || leb(n, up(k, x));
+                let c := Nat::eq_bool(x, 0) || Nat::le_bool(n, up(k, x));
                 match r {
                     0 =>
                         along(λ (ys: List<ℕ>) => Listed(ys, up(k, x)), side_false(c, _, _, or_false(_, _, not_same(_, _, some), leb_false(_, _, low))).symm, Inl(Refl())),
@@ -889,7 +889,7 @@ namespace Places::Short {
         };
         let named: (x: Name) → Named(now(h), x) → (i: ℕ) → number(k, name_there(now(h), x)) = Some(i) → Here(row_at(h.rows, i)) → Listed(and_owners(k, live), i) := λ x => match x {
             reg(r) =>
-                λ some i e _ => along(Listed(and_owners(k, live)), Option::some_inj(_, _, e), also_listed(k, live, _, live_listed(k, h.rows.size, h.now)(r, some, A.fine.below(r)))),
+                λ some i e _ => along(Listed(and_owners(k, live)), Option::some_inj(e), also_listed(k, live, _, live_listed(k, h.rows.size, h.now)(r, some, A.fine.below(r)))),
             root(j) => λ _ i e _ => {
                 let two := root_number(k, j, i)(e);
                 owners_listed(k, live, i)(along(λ (n: ℕ) => n < k, two.fst, two.snd))

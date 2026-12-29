@@ -86,7 +86,7 @@ namespace Native::Optimize::Report {
                         peek(_) => true,
                         lanes(_, _) => true,
                         compare(k, w) =>
-                            one_of(is_order(k).and(same(bits(w), 64)), holds_for_one(f.args, ih), true),
+                            one_of(is_order(k).and(Nat::eq_bool(bits(w), 64)), holds_for_one(f.args, ih), true),
                         _ => holds_for_one(f.args, ih),
                     },
                 },
@@ -125,7 +125,7 @@ namespace Native::Optimize::Report {
                             let new :=
                                 nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0);
                             let gain :=
-                                std::num::nat::sub(t.price(f.op), terms_price(t.price, r.vars, [gives(r.top)], i.new));
+                                (t.price(f.op)) - terms_price(t.price, r.vars, [gives(r.top)], i.new);
                             [hint(Kind::fact, worth(gain), node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(open_.map(quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
                         },
                     },

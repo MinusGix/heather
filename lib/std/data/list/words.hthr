@@ -1,4 +1,5 @@
 import self::pointwise;
+import std::core::condition;
 import std::num::operators;
 
 // The natural value of a wrapping counter, specialized below to 64 bits.
@@ -21,7 +22,7 @@ fn max_word(n: ℕ) → ℕ {
     }
 }
 
-fn increment(m, x: ℕ) → ℕ { Bool::select(same(Succ(x), m), 0, Succ(x)) }
+fn increment(m, x: ℕ) → ℕ { if Succ(x) = m { 0 } else { Succ(x) } }
 
 fn wrap(m, n: ℕ) → ℕ {
     match n {
@@ -40,12 +41,12 @@ theorem step_bound(b: Bool, x, n: ℕ, h: x <= n): Bool::select(b, 0, Succ(x)) <
 theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
     match n {
         0 => le_base(0),
-        k + 1 with (ih) => step_bound(same(Succ(wrap(m, k)), m), wrap(m, k), k, ih),
+        k + 1 with (ih) => step_bound(Nat::eq_bool(Succ(wrap(m, k)), m), wrap(m, k), k, ih),
     }
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(Nat::eq_bool(Succ(x), m), λ (e: Nat::eq_bool(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {
@@ -76,7 +77,7 @@ theorem put_at_eq_update<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥):
     Refl()
 }
 
-theorem length_replace<A>(xs: List<A>, i: ℕ, v: A): xs.replace(i, v).len() = xs.len() {
+theorem length_replace<A>({ xs: List<A> }, { i: ℕ }, { v: A }): xs.replace(i, v).len() = xs.len() {
     match xs generalizing (i) {
         [] => Refl(),
         [x, ..t] with (ih) => match i {
@@ -87,7 +88,7 @@ theorem length_replace<A>(xs: List<A>, i: ℕ, v: A): xs.replace(i, v).len() = x
 }
 
 theorem len_put_at<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): put_at(xs, i, v, h).len() = xs.len() {
-    length_replace(xs, i, v)
+    length_replace
 }
 
 theorem len_eq_put_at<A>(
@@ -164,19 +165,22 @@ inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operato
     Operator::Store::mk(λ xs i => p.position(i) < xs.len(), λ xs i v h => put_at(xs, p.position(i), v, h))
 }
 
-theorem at_of_nth<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥, v: A, e: xs.get(i) = Some(v)): at(xs, i, h) = v {
-    Option::some_inj(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e))
+theorem at_of_nth<A>(
+    { xs: List<A> }, { i: ℕ }, { h: ∥i < xs.len()∥ }, { v: A },
+    e: xs.get(i) = Some(v),
+): at(xs, i, h) = v {
+    Option::some_inj(Eq::trans(read_index(xs, i, h).found, e))
 }
 
 theorem at_put_at_same<A>(
     xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥, hu: ∥i < put_at(xs, i, v, h).len()∥,
 ): at(put_at(xs, i, v, h), i, hu) = v {
-    at_of_nth(put_at(xs, i, v, h), i, hu, v, nth_put_at_same(xs, i, v, h))
+    at_of_nth(nth_put_at_same(xs, i, v, h))
 }
 
 theorem at_put_at_other<A>(
     xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥, k: ℕ, hu: ∥k < put_at(xs, i, v, h).len()∥, hk: ∥k < xs.len()∥,
     ne: (k = i) → Empty,
 ): at(put_at(xs, i, v, h), k, hu) = at(xs, k, hk) {
-    at_of_nth(put_at(xs, i, v, h), k, hu, at(xs, k, hk), nth_put_at_other(xs, i, v, h, k, ne).trans(read_index(xs, k, hk).found))
+    at_of_nth(nth_put_at_other(xs, i, v, h, k, ne).trans(read_index(xs, k, hk).found))
 }

@@ -67,25 +67,10 @@ theorem Eutt::trans<R>(E: Events, t, u, v: CoTree<R>(E), a: Eutt<R>(E, t, u), b:
     Eutt::mk(λ tr h => b.forward(tr, a.forward(tr, h)), λ tr h => a.backward(tr, b.backward(tr, h)))
 }
 
-theorem Eutt::traces<R>(
-    E: Events, t, u: CoTree<R>(E),
-    e: Eutt<R>(E, t, u),
-    tr: Trace<R>(E),
-    h: Program::Produces(E, CoTree::program(E, t), tr),
-): Program::Produces(E, CoTree::program(E, u), tr) {
-    e.forward(tr, h)
-}
-
 theorem Eutt::refines<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)):
     Program::Refines(E, CoTree::program(E, t), CoTree::program(E, u))
 {
     e.forward
-}
-
-theorem Eutt::refined<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)):
-    Program::Refines(E, CoTree::program(E, u), CoTree::program(E, t))
-{
-    e.backward
 }
 
 theorem Eutt::up_to_bisim<R>(
@@ -189,8 +174,6 @@ theorem CoTree::after_via<R>(
     g
 }
 
-fn Eutt::Rel<R>(E: Events, t, u: CoTree<R>(E)) → Sort { Eutt<R>(E, t, u) }
-
 // Discarding an actual silent transition decreases the available depth by
 // one. Both directions retain the trace, including the empty prefix.
 theorem CoTree::trace_resume<R>(
@@ -219,7 +202,7 @@ theorem CoTree::trace_drop1<R>(
     n: ℕ, tr: Trace<R>(E),
 ): IsTrace(E, CoTree::approx(E, n, t), tr) → Program::Produces(E, CoTree::program(E, CoTree::resume(E, t, s)), tr) {
     match n {
-        0 => λ p => @Converges::mk(R, E, CoTree::program(E, CoTree::resume(E, t, s)).at, tr, Zero, p),
+        0 => λ p => @Converges::mk(R, E, CoTree::program(E, CoTree::resume(E, t, s)).at, tr, 0, p),
         k + 1 =>
             λ p => @Converges::mk(R, E, CoTree::program(E, CoTree::resume(E, t, s)).at, tr, k, CoTree::trace_resume(E, t, s, e, k, tr, p)),
     }
@@ -324,7 +307,7 @@ theorem Eutt::traces_ret<R>(
     at: CoTree::obs(E, t) = ORet(r),
     h: RetTrace<R>(E, r, tr),
 ): Program::Produces(E, CoTree::program(E, u), tr) {
-    Eutt::traces_obs(E, t, u, e, tr, Zero, ORet(r), at, h)
+    Eutt::traces_obs(E, t, u, e, tr, 0, ORet(r), at, h)
 }
 
 theorem Eutt::traces_vis<R>(
@@ -366,9 +349,9 @@ theorem CoTree::after_map_step<A, B>(
     t: CoTree<A>(E), o: Obs<t.State, A>(E),
 ): CoTree::obs(E, t) = o → AfterIs<B>(F, f(t), f(CoTree::drop_obs(E, t, o))) {
     match o {
-        ORet(_) => λ _ => AfterIs::mk(Zero, Refl()),
+        ORet(_) => λ _ => AfterIs::mk(0, Refl()),
         OTau(s) => λ h => AfterIs::mk(1, step(t, s, h)),
-        OVis(_, _) => λ _ => AfterIs::mk(Zero, Refl()),
+        OVis(_, _) => λ _ => AfterIs::mk(0, Refl()),
     }
 }
 
@@ -378,7 +361,7 @@ theorem CoTree::after_map<A, B>(
     n: ℕ, t: CoTree<A>(E),
 ): AfterIs<B>(F, f(t), f(CoTree::after(E, n, t))) {
     match n generalizing (t) {
-        0 => AfterIs::mk(Zero, Refl()),
+        0 => AfterIs::mk(0, Refl()),
         k + 1 with (ih) => {
             let first := CoTree::after_map_step(E, F, f, step, t, CoTree::obs(E, t), Refl());
             let more := ih(CoTree::drop(E, t));

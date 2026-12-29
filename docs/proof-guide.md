@@ -11,7 +11,7 @@ target/release/heather check examples/first-steps/sums.hthr
 ```
 
 - `Refl()` proves an equality whose sides compute to the same value, such as
-  `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
+  `3 * 5 = 15`, also for large numbers.
   `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
   can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
@@ -397,8 +397,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   of smaller ones, write `decreases Work::mk(todo)` with `import std::data::list::work;`.
   Where `omega` can't show that a call goes down, put the proof before it with
   `have h := Work::next(…);`. [descent.hthr](../crates/k1-cli/tests/descent.hthr) has one of each.
-- The name of a function never means another one in its own body: `BitVec::mul` calls the one
-  for numbers as `std::num::nat::mul`.
+- The name of a function never means another one in its own body: a shadowing `sub` calls the one
+  for numbers as `std::num::nat::sub`.
 - Functions that call each other stand next to each other, and so do theorems that use each
   other. No word says so. Each function has its own equation. If the functions are on types of
   one `mutual` block, a `match` has the arms of its own type:

@@ -11,7 +11,7 @@ import x86::Std::Fin;
 import x86::Std::Nat;
 
 namespace Native {
-    theorem unique(n, d, q, r: ℕ, parts: mul(q, d) + r = n, bound: r < d): mod(n, d) = r {
+    theorem unique(n, d, q, r: ℕ, parts: q * d + r = n, bound: r < d): n % d = r {
         div_mod_unique(n, d, q, r, parts, bound).right
     }
 
@@ -50,21 +50,21 @@ namespace Native {
         }
     }
 
-    theorem div_eq_of_lt({ a, b: ℕ }, h: Lt(a, b)): a / b = 0 { div_of_lt(a, b, h) }
+    theorem div_eq_of_lt({ a, b: ℕ }, h: a < b): a / b = 0 { div_of_lt(a, b, h) }
 
-    theorem div_le_self(n, k: ℕ): Le(n / k, n) { div_le(n, k) }
+    theorem div_le_self(n, k: ℕ): n / k <= n { div_le(n, k) }
 
-    theorem min_eq_left({ a, b: ℕ }, h: Le(a, b)): min(a, b) = a { min_eq_l(a, b, h) }
+    theorem min_eq_left({ a, b: ℕ }, h: a <= b): min(a, b) = a { min_eq_l(a, b, h) }
 
-    theorem min_eq_right({ a, b: ℕ }, h: Le(b, a)): min(a, b) = b { min_eq_r(a, b, h) }
+    theorem min_eq_right({ a, b: ℕ }, h: b <= a): min(a, b) = b { min_eq_r(a, b, h) }
 
-    theorem mod_eq_of_lt({ a, b: ℕ }, h: Lt(a, b)): a % b = a { mod_of_lt(a, b, h) }
+    theorem mod_eq_of_lt({ a, b: ℕ }, h: a < b): a % b = a { mod_of_lt(a, b, h) }
 
-    theorem mod_lt(a: ℕ, { b: ℕ }, h: Lt(0, b)): Lt(a % b, b) { std::num::nat::mod_lt(a, b, h) }
+    theorem mod_lt(a: ℕ, { b: ℕ }, h: 0 < b): a % b < b { std::num::nat::mod_lt(a, b, h) }
 
-    theorem one_le_pow(n, m: ℕ, h: Lt(0, m)): Le(1, pow(m, n)) { std::num::nat::one_le_pow(m, n, h) }
+    theorem one_le_pow(n, m: ℕ, h: 0 < m): 1 <= m ^ n { std::num::nat::one_le_pow(m, n, h) }
 
-    theorem pow_le_pow_right({ n, m, k: ℕ }, h: Lt(0, n), le: Le(m, k)): Le(pow(n, m), pow(n, k)) {
+    theorem pow_le_pow_right({ n, m, k: ℕ }, h: 0 < n, le: m <= k): n ^ m <= n ^ k {
         pow_le_pow_r(n, m, k, h, le)
     }
 
@@ -83,11 +83,11 @@ namespace Native {
         std::data::list::list::append_assoc(xs, ys, zs)
     }
 
-    theorem leb_iff(a, b: ℕ): (ble(a, b) → Le(a, b)) × (Le(a, b) → ble(a, b)) {
+    theorem leb_iff(a, b: ℕ): (ble(a, b) → a <= b) × ((a <= b) → ble(a, b)) {
         (λ h => le_of_leb(a, b, h), λ h => by ground())
     }
 
-    theorem ltb_iff(a, b: ℕ): (blt(a, b) → Lt(a, b)) × (Lt(a, b) → blt(a, b)) {
+    theorem ltb_iff(a, b: ℕ): (blt(a, b) → a < b) × ((a < b) → blt(a, b)) {
         (λ h => le_of_leb(Succ(a), b, h), λ h => by ground())
     }
 
@@ -95,25 +95,25 @@ namespace Native {
         by ground()
     }
 
-    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(x, y, h) }
+    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(h) }
 
-    theorem toNat_lt({ n: ℕ }, x: BitVec(n)): Lt(x.to_nat(), pow(2, n)) { BitVec::to_nat_lt_pow(x) }
+    theorem toNat_lt({ n: ℕ }, x: BitVec(n)): x.to_nat() < 2 ^ n { BitVec::to_nat_lt_pow(x) }
 
-    theorem toNat_ofNat(n, x: ℕ): bv(x, n).to_nat() = x % pow(2, n) { BitVec::to_nat_of_nat_mod(n, x) }
+    theorem toNat_ofNat(n, x: ℕ): bv(x, n).to_nat() = x % 2 ^ n { BitVec::to_nat_of_nat_mod(n, x) }
 
     theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j { x86::Proofs::Laws::fin_ext(i, j, h) }
 
     // What `ground` reads words with: each operation as one on numbers.
-    theorem shift_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = x.to_nat() / pow(2, k) {
+    theorem shift_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = x.to_nat() / 2 ^ k {
         BitVec::to_nat_shift_right(n, x, k)
     }
 
     // The shift of `x86::Std::BitVec` stops at the width, where nothing is left.
-    theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).to_nat() = x.to_nat() / pow(2, k) {
+    theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).to_nat() = x.to_nat() / 2 ^ k {
         match std::num::nat::le_total(k, n) {
             Inl(h) => by ground(shift_number(x, min(k, n)), min_eq_left(h)),
             Inr(h) => {
-                let small: x.to_nat() < pow(2, k) := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
+                let small: x.to_nat() < 2 ^ k := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
                 by ground(shift_number(x, min(k, n)), min_eq_right(h), div_eq_of_lt(small), div_eq_of_lt(toNat_lt(x)))
             },
         }
@@ -129,23 +129,21 @@ namespace Native {
         }
     }
 
-    theorem bit_number({ n: ℕ }, x: BitVec(n), i: ℕ): x.bit_at(i) = beq((x.to_nat() / pow(2, i)) % 2, 1) {
+    theorem bit_number({ n: ℕ }, x: BitVec(n), i: ℕ): x.bit_at(i) = beq((x.to_nat() / 2 ^ i) % 2, 1) {
         by ground(BitVec::low_bit_shift_right(n, x, i), first_bit(x.shift_right(i)), shift_number(x, i))
     }
 
-    theorem rest_after(a, b, n: ℕ, h: a + b = n): a = std::num::nat::sub(n, b) {
+    theorem rest_after(a, b, n: ℕ, h: a + b = n): a = n - b {
         by ground(std::num::nat::add_sub_cancel(a, b), -h)
     }
 
-    theorem not_number({ n: ℕ }, x: BitVec(n)):
-        x.complement().to_nat() = std::num::nat::sub(pow(2, n), x.to_nat() + 1)
-    {
+    theorem not_number({ n: ℕ }, x: BitVec(n)): x.complement().to_nat() = (2 ^ n) - (x.to_nat() + 1) {
         rest_after(_, _, _, BitVec::complement_to_nat_add(n, x))
     }
 }
 
 namespace Ground {
     theorem word_apart({ n: ℕ }, x, y: BitVec(n), h: beq(x, y) = false): x.to_nat() = y.to_nat() → Empty {
-        λ e => by ground(h, BitVec::to_nat_inj(x, y, e))
+        λ e => by ground(h, BitVec::to_nat_inj(e))
     }
 }

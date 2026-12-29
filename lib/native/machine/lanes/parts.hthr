@@ -2,7 +2,7 @@
 // register, for instance to each half of it, and don't look at the others. So what a recipe does is settled
 // by what it does to one part, which `bv_decide` can compute.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::tactic::bv_decide;
 import self::recipe;
 import self::recipe_runs;
@@ -12,10 +12,12 @@ namespace Native::Spread {
     // ## Which steps go part by part
 
     // Do lanes of `w` bits fill parts of `g` bits?
-    fn fills(w, g: ℕ) → Bool { same(g, mul(w, div(g, w))) }
+    fn fills(w, g: ℕ) → Bool { Nat::eq_bool(g, w * (g / w)) }
 
     // PSHUFD that stays in each half: 177 swaps the two words, 160 takes the lower one twice and 245 the upper one.
-    fn stays(which: ℕ) → Bool { way(same(which, 177), true, way(same(which, 160), true, same(which, 245))) }
+    fn stays(which: ℕ) → Bool {
+        way(Nat::eq_bool(which, 177), true, way(Nat::eq_bool(which, 160), true, Nat::eq_bool(which, 245)))
+    }
 
     fn two_in_parts(g: ℕ, o: VecTwo) → Bool {
         match o {
@@ -35,7 +37,7 @@ namespace Native::Spread {
     fn in_parts(g: ℕ, t: Step) → Bool {
         match t {
             step_two(o, _, _) => two_in_parts(g, o),
-            step_turn(which, _) => and_then(same(g, 64), stays(which)),
+            step_turn(which, _) => and_then(Nat::eq_bool(g, 64), stays(which)),
         }
     }
 
@@ -69,7 +71,7 @@ namespace Native::Spread {
     // ## Why
 
     // `<` of the processor's model and of `std` is the same.
-    theorem not_at_most(n, m: ℕ): leb(n, m).not() = leb(Succ(m), n) {
+    theorem not_at_most(n, m: ℕ): Nat::le_bool(n, m).not() = Nat::le_bool(Succ(m), n) {
         match n generalizing (m) {
             0 => Refl(),
             n + 1 with (ih) => match m {
@@ -104,18 +106,18 @@ namespace Native::Spread {
     // Words are the same if their lanes are.
     theorem by_lanes(
         { n: ℕ }, w, h: ℕ,
-        size: n = mul(w, h),
+        size: n = w * h,
         x, y: Bits(n),
         each_: ∀ j < h, x.lane(w, j) = y.lane(w, j),
     ): x = y {
-        BitVec::ext_bit_at(n, x, y, λ i less => {
-            let j := div(i, w);
-            let b := mod(i, w);
+        BitVec::ext_bit_at(λ i less => {
+            let j := (i / w);
+            let b := (i % w);
             have some: 0 < w := match w {
                 0 => false_elim(by omega),
                 _ + 1 => by omega,
             };
-            have parts: mul(j, w) + b = i := std::num::nat::div_mul_add_mod(i, w);
+            have parts: j * w + b = i := std::num::nat::div_mul_add_mod(i, w);
             have inside: b < w := std::num::nat::mod_lt(i, w, some);
             have place: i = w * j + b := Eq::trans(parts, cong_fn(λ (k: ℕ) => k + b, std::num::nat::mul_comm(j, w)));
             have there: j < h := std::num::nat::div_lt_of_lt_mul(i, w, h, eq_subst_r(λ (n: ℕ) => i < n, size, less));
@@ -126,7 +128,7 @@ namespace Native::Spread {
     // A part of a register that was made lane by lane is made of the lanes that it has.
     theorem part_of(
         w, h, g: ℕ,
-        size: g = mul(w, h),
+        size: g = w * h,
         some: 0 < w,
         i: ℕ,
         inside: i < 128 / g,
@@ -134,19 +136,19 @@ namespace Native::Spread {
         same_: ∀ j < h, f(h * i + j) = f'(j),
     ): Bits::ofLanes(128, w, f).lane(g, i) = Bits::ofLanes(g, w, f') {
         have lanes_: h = g / w :=
-            eq_subst_l(λ (g: ℕ) => h = g / w, size, std::num::nat::div_mod_unique(mul(w, h), w, h, 0, by ring, some).left);
+            eq_subst_l(λ (g: ℕ) => h = g / w, size, std::num::nat::div_mod_unique(w * h, w, h, 0, by ring, some).left);
         by_lanes(w, h, size, _, _, λ j less => {
             have there: h * i + j < 128 / w := {
-                let all := mul(div(128, g), g);
-                have fit: all + mod(128, g) = 128 := std::num::nat::div_mul_add_mod(128, g);
-                have before: mul(Succ(i), g) <= all := mul_le_mono_r(g, Succ(i), div(128, g), inside);
-                have lanes_there: mul(w, Succ(h * i + j)) <= mul(w, h * i + h) :=
+                let all := (128 / g) * g;
+                have fit: all + 128 % g = 128 := std::num::nat::div_mul_add_mod(128, g);
+                have before: Succ(i) * g <= all := mul_le_mono_r(g, Succ(i), 128 / g, inside);
+                have lanes_there: w * Succ(h * i + j) <= w * (h * i + h) :=
                     std::num::nat::mul_le_mono_l(w, Succ(h * i + j), h * i + h, by omega);
-                have whole_: mul(w, h * i + h) = mul(Succ(i), g) := {
-                    have one: mul(w, h * i + h) = mul(w, h * i) + mul(w, h) := mul_add_distr(w, h * i, h);
-                    have two: mul(w, h * i) = mul(i, g) :=
-                        Eq::trans(mul_assoc(w, h, i), cong_fn(λ (k: ℕ) => mul(k, i), size.symm).trans(std::num::nat::mul_comm(g, i)));
-                    have next: mul(Succ(i), g) = g + mul(i, g) := Refl();
+                have whole_: w * (h * i + h) = Succ(i) * g := {
+                    have one: w * (h * i + h) = w * (h * i) + w * h := mul_add_distr(w, h * i, h);
+                    have two: w * (h * i) = i * g :=
+                        Eq::trans(mul_assoc(w, h, i), cong_fn(λ (k: ℕ) => k * i, size.symm).trans(std::num::nat::mul_comm(g, i)));
+                    have next: Succ(i) * g = g + i * g := Refl();
                     by omega
                 };
                 std::num::nat::le_div_of_mul_le(128, w, Succ(h * i + j), some, by omega)
@@ -155,7 +157,7 @@ namespace Native::Spread {
         })
     }
 
-    theorem fills_is(w, g: ℕ, ok: fills(w, g)): g = mul(w, div(g, w)) { same_sound(g, mul(w, div(g, w)), ok) }
+    theorem fills_is(w, g: ℕ, ok: fills(w, g)): g = w * (g / w) { same_sound(g, w * (g / w), ok) }
 
     theorem part_zip(
         w, g: ℕ,
@@ -167,7 +169,7 @@ namespace Native::Spread {
         inside: i < 128 / g,
     ): Lanes::zipLanes(w, f, x, y).lane(g, i) = Lanes::zipLanes(w, f', x.lane(g, i), y.lane(g, i)) {
         let size := fills_is(w, g, ok);
-        part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => same_(_, _).trans(cong_args(f', Lanes::inner(x, g, w, div(g, w), i, j, size, less).symm, Lanes::inner(y, g, w, div(g, w), i, j, size, less).symm)))
+        part_of(w, g / w, g, size, some, i, inside, _, _, λ j less => same_(_, _).trans(cong_args(f', Lanes::inner(x, g, w, g / w, i, j, size, less).symm, Lanes::inner(y, g, w, g / w, i, j, size, less).symm)))
     }
 
     theorem part_map(
@@ -178,7 +180,7 @@ namespace Native::Spread {
         inside: i < 128 / g,
     ): Lanes::mapLanes(w, f, x).lane(g, i) = Lanes::mapLanes(w, f, x.lane(g, i)) {
         let size := fills_is(w, g, ok);
-        part_of(w, div(g, w), g, size, some, i, inside, _, _, λ j less => cong_fn(f, Lanes::inner(x, g, w, div(g, w), i, j, size, less)))
+        part_of(w, g / w, g, size, some, i, inside, _, _, λ j less => cong_fn(f, Lanes::inner(x, g, w, g / w, i, j, size, less)))
     }
 
     // PAND, POR and PXOR do the same to a part of any size.
@@ -188,11 +190,11 @@ namespace Native::Spread {
         x, y: Bits(128), p, i: ℕ,
         inside: i < 128 / p,
     ): Lanes::zipLanes(64, f(64), x, y).lane(p, i) = f(p, x.lane(p, i), y.lane(p, i)) {
-        let all := mul(div(128, p), p);
-        have fit: all + mod(128, p) = 128 := std::num::nat::div_mul_add_mod(128, p);
-        have before: mul(Succ(i), p) <= all := mul_le_mono_r(p, Succ(i), div(128, p), inside);
-        have next: mul(Succ(i), p) = p + mul(i, p) := Refl();
-        have turned: mul(i, p) = p * i := std::num::nat::mul_comm(i, p);
+        let all := (128 / p) * p;
+        have fit: all + 128 % p = 128 := std::num::nat::div_mul_add_mod(128, p);
+        have before: Succ(i) * p <= all := mul_le_mono_r(p, Succ(i), 128 / p, inside);
+        have next: Succ(i) * p = p + i * p := Refl();
+        have turned: i * p = p * i := std::num::nat::mul_comm(i, p);
         bitwise_lanes(h, x, y, p, i, by omega)
     }
 
@@ -314,9 +316,9 @@ namespace Native::Spread {
     }
 
     theorem turn_right(which: ℕ, ok: stays(which), v: Bits(128)): Turns(which, v) {
-        match a: same(which, 177) generalizing (ok) {
+        match a: Nat::eq_bool(which, 177) generalizing (ok) {
             true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 177, a), swaps(v)),
-            false => match b: same(which, 160) generalizing (ok) {
+            false => match b: Nat::eq_bool(which, 160) generalizing (ok) {
                 true => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 160, b), lowers(v)),
                 false => eq_subst_l(λ (which: ℕ) => Turns(which, v), same_sound(which, 245, ok), uppers(v)),
             },
@@ -361,7 +363,7 @@ namespace Native::Spread {
             [t, ..ts] with (ih) => λ k real ok old part same_ => {
                 let a := both_true(_, _, real);
                 let b := both_true(_, _, ok);
-                ih(Succ(k), a.snd, b.snd, _, _, λ j => match same(j, k) {
+                ih(Succ(k), a.snd, b.snd, _, _, λ j => match Nat::eq_bool(j, k) {
                     true => part_value_right(g, takes, k, t, a.fst, b.fst, i, inside, _, _, λ x => match x {
                         given(_) => Refl(),
                         from_step(j) => same_(j),

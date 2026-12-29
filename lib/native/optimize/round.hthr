@@ -61,7 +61,7 @@ namespace Native::Optimize::Report {
             None => b,
             Some(x) => match b {
                 None => a,
-                Some(y) => one_of(leb(x.cost, y.cost), b, a),
+                Some(y) => one_of(Nat::le_bool(x.cost, y.cost), b, a),
             },
         }
     }
@@ -173,7 +173,7 @@ namespace Native::Optimize::Report {
     fn deeper(a, b: Round) → Round() {
         let m := count(a.rounds);
         let n := count(b.rounds);
-        one_of(same(m, n), one_of(leb(a.tally.cost, b.tally.cost), b, a), one_of(leb(m, n), b, a))
+        one_of(Nat::eq_bool(m, n), one_of(Nat::le_bool(a.tally.cost, b.tally.cost), b, a), one_of(Nat::le_bool(m, n), b, a))
     }
 
     fn deepest(rs: List<Round>) → Option<Round> {
@@ -191,7 +191,7 @@ namespace Native::Optimize::Report {
     fn dearest_round(price: Op → ℕ, outs: Ways, us: Scope, c: Code(outs, us)) → ℕ × Tally {
         let w := work_in(price, outs, us, c)(1, outs.map(λ _ => next_round(0)));
         match deepest(w.loops) {
-            Some(r) => (std::num::nat::sub(count(r.rounds), 1), r.tally),
+            Some(r) => (count(r.rounds) - 1, r.tally),
             None => (0, match tally_of(0)(w.ways) {
                 None => no_work,
                 Some(a) => a,

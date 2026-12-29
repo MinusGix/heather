@@ -26,7 +26,7 @@ import std::memory::heap::whole;
 import std::memory::heap::in_place;
 import std::memory::memory::inside;
 import std::memory::memory::fixed;
-import std::memory::memory::growing;
+import self::core;
 import std::world::thing;
 import self::pieces;
 import self::held;
@@ -54,7 +54,7 @@ theorem new_serves(
     let s := new_own(words, room, region);
     λ no => match no {
         Inl(small) =>
-            clash(Eq::trans(small.right.pages(first, some), new_page_free(words, room, region, first, le_refl(_)))),
+            impossible_ft(Eq::trans(small.right.pages(first, some), new_page_free(words, room, region, first, le_refl(_)))),
         Inr(large) =>
             large.right(first, λ i low => ⟨by omega, s.whole.tidy.fits.right.free(first + i, by omega).trans(new_page_free(words, room, region, first + i, by omega))⟩),
     }
@@ -137,7 +137,7 @@ theorem Space::grow_yes(s: Space, at, pages: u64):
     if yes: Thing::ask(s.linux, Space::request(at, pages)).fst.word = Space::address(at) {
         λ _ => yes
     } else {
-        λ no => false_elim(clash(no))
+        λ no => false_elim(impossible_ft(no))
     }
 }
 
@@ -278,7 +278,11 @@ theorem Growing::set_table_right(
     yes: is_piece(start, count, h.long),
 ): TableSet(h, start.to_nat(), count, Growing::set_table(h, start, count)) {
     rw(Growing::set_table);
-    Bool::if_both(is_piece(start, count, h.long), λ y => Growing::new_piece(h, start, count, piece_there(y)), λ _ => h, λ after => TableSet(h, start.to_nat(), count, after), λ y => h.new_piece_right(start, count, few, piece_there(y)), λ no => false_elim(clash(Eq::trans(no, yes))))
+    if y: _ {
+        h.new_piece_right(start, count, few, _)
+    } else {
+        false_elim(impossible_ft(Eq::trans(y, yes)))
+    }
 }
 
 // # The list of the pieces
@@ -342,7 +346,7 @@ theorem Held::more(
         number: number,
         stored: λ i j p at sum => match i {
             0 => {
-                have is: q = p := Option::some_inj(_, _, at);
+                have is: q = p := Option::some_inj(at);
                 have sum: 0 + j + 1 = Succ(ps.len()) := sum;
                 have j_is: j = ps.len() := by omega;
                 rw(-is, j_is);
@@ -539,7 +543,7 @@ theorem added_right(
             have zero: (0: u64).to_nat() = 0 := Refl();
             have first: after.space.words.get(0) = Some(after.pieces()) := after.at_is(0, by omega);
             have is: after.pieces() = BitVec::of_nat(ps.len()) :=
-                Option::some_inj(_, _, Eq::trans(first, more.first(0, by omega).trans(held.number)));
+                Option::some_inj(Eq::trans(first, more.first(0, by omega).trans(held.number)));
             have k_is: after.pieces().to_nat() = ps.len() := { rw(is); BitVec::to_nat_of_nat(64, ps.len(), by omega) };
             let a := Growing::set_up_right(h, after, ps, held, count, few, some, more, room, after.pieces(), k_is);
             have after_long: Growing::set_up(after, after.pieces(), h.long, count).long.to_nat() = h.long.to_nat() + 512 * count.to_nat() :=
@@ -571,7 +575,7 @@ theorem held_aligned(
     rw(held.end) in m;
     have q: (long >> 9).to_nat() = long.to_nat() / 512 := by omega;
     have p: ((long >> 9) << 9).to_nat() = (long >> 9).to_nat() * 512 := by omega;
-    BitVec::to_nat_inj(_, _, by omega)
+    BitVec::to_nat_inj(by omega)
 }
 
 theorem Growing::add_pages_right(
@@ -646,7 +650,7 @@ fn TryingStep(h, g: Growing, least, size: u64, i: ℕ) → Sort {
                 ∧ (size.to_nat() <= larger_nat(P, 16) ∨ size = least)
                 ∧ (2 * P <= M → larger_nat(P, 16) <= size.to_nat())
                 ∧ (M < 2 * P → R < size.to_nat() ∨ R <= 2 * size.to_nat())
-                ∧ (size = least ∨ size.to_nat() * pow(2, i) <= M))
+                ∧ (size = least ∨ size.to_nat() * 2 ^ i <= M))
 }
 
 fn TryLarge(h: Growing, ps: List<Piece>, least: u64, i: ℕ, after: Growing, size: u64, done: Bool) → Type {
@@ -759,7 +763,7 @@ theorem Growing::try_size_right(
                                 by omega
                             }
                         };
-                        have pow_i: size.to_nat() * pow(2, i) <= M := match c4 {
+                        have pow_i: size.to_nat() * 2 ^ i <= M := match c4 {
                             Inl(eq_l) => {
                                 have eq_n: size.to_nat() = least.to_nat() := cong_fn(λ (x: u64) => x.to_nat(), eq_l);
                                 false_elim(by omega)
@@ -772,7 +776,7 @@ theorem Growing::try_size_right(
                             ⟨by omega, Inr(Refl()), λ h2 => false_elim(by omega), λ _ => Inr(by omega), Inl(Refl())⟩
                         } else {
                             have two_half: 2 * (size >> 1).to_nat() <= size.to_nat() := by omega;
-                            have scaled := mul_le_mono_r(pow(2, i), 2 * (size >> 1).to_nat(), size.to_nat(), two_half);
+                            have scaled := mul_le_mono_r(2 ^ i, 2 * (size >> 1).to_nat(), size.to_nat(), two_half);
                             have pow_next := mul_pow_two_succ((size >> 1).to_nat(), i);
                             ⟨by omega, Inl(by omega), λ h2 => false_elim(by omega), λ _ => Inr(by omega), Inr(by omega)⟩
                         }
@@ -812,7 +816,7 @@ theorem size_round_right(
                     Inl(ref1) => Inl(ref1),
                     Inr(inv) => Inr(λ least_fits => {
                         have ⟨c0, c1, c2, c3, _⟩ := inv(least_fits);
-                        have eq_s: size = least := BitVec::to_nat_inj(size, least, by omega);
+                        have eq_s: size = least := BitVec::to_nat_inj(by omega);
                         ⟨c0, c1, c2, c3, Inl(eq_s)⟩
                     }),
                 };
@@ -845,7 +849,7 @@ theorem large_end(
                     let R := M - P;
                     have m_val: M = 0x2_0000_0000 := Refl();
                     have most_val: Space::most = 0x400_0000_0000 := Refl();
-                    have p34: pow(2, 34) = 0x4_0000_0000 := Refl();
+                    have p34: 2 ^ 34 = 0x4_0000_0000 := Refl();
                     have aligned_m := in_order_aligned(ps, held.order);
                     rw(held.end) in aligned_m;
                     have h_small := h.small;
@@ -862,8 +866,8 @@ theorem large_end(
                                 Inr(pow_b) => {
                                     have pow_ge := pow_le_pow_r(2, 34, tries, by omega, enough_tries);
                                     have prod_ge :=
-                                        mul_le_mono(1, size.to_nat(), pow(2, 34), pow(2, tries), by omega, pow_ge);
-                                    have u: 1 * pow(2, 34) = pow(2, 34) := mul_left_one(pow(2, 34));
+                                        mul_le_mono(1, size.to_nat(), 2 ^ 34, 2 ^ tries, by omega, pow_ge);
+                                    have u: 1 * 2 ^ 34 = 2 ^ 34 := mul_left_one(2 ^ 34);
                                     false_elim(by omega)
                                 },
                             };
@@ -927,7 +931,7 @@ theorem Growing::add_large_right(
         have most_val: Space::most = 0x400_0000_0000 := Refl();
         have h_small := h.small;
         have sh: (h.long >> 9).to_nat() = P := by omega;
-        have p0: pow(2, 0) = 1 := Refl();
+        have p0: 2 ^ 0 = 1 := Refl();
         have inner_nat: larger(h.long >> 9, 16).to_nat() = larger_nat(P, 16) := {
             rw(larger, larger_nat);
             if h.long >> 9 < 16 {

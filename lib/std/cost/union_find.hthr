@@ -1,8 +1,8 @@
 // Union-find: `find` climbs at most `log₂ n` steps.
 //
 // A union-find keeps a set of trees. Every element knows its parent, and an
-// element that is its own parent is the root of its tree. `uf_find(s, i)` climbs
-// from `i` to the root. `uf_union(s, a, b)` hangs one root below the other: the
+// element that is its own parent is the root of its tree. `UnionFind::find(s, i)` climbs
+// from `i` to the root. `UnionFind::union(s, a, b)` hangs one root below the other: the
 // one with the smaller rank below the one with the larger. If the ranks are the
 // same, the root that stays gets a rank one higher.
 //
@@ -28,12 +28,11 @@
 //    `2 ^ r + 2 ^ r` elements.
 // 3. So `2 ^ steps <= n`.
 //
-// `uf_union` also shortens the paths that it climbs: it hangs every element that
+// `UnionFind::union` also shortens the paths that it climbs: it hangs every element that
 // it met right below the root. That moves elements inside of one tree. The ranks
 // and the roots stay, and so the three points stay true. (With the shorter paths a
 // long sequence of calls needs far fewer steps still. That isn't proved here.)
 import self::log2;
-import self::run;
 import std::core;
 import std::num;
 import std::num::facts;
@@ -43,7 +42,7 @@ import std::data::uf::union_find;
 import std::tactic::ground;
 
 namespace UnionFind {
-    // How often `uf_walk` goes on to a parent. It is the same recursion. The two
+    // How often `UnionFind::walk` goes on to a parent. It is the same recursion. The two
     // theorems `walk_next` and `walk_enough` say that these are the steps of the walk.
     fn walk_steps(budget: ℕ, parents: List<ℕ>, i: ℕ) → ℕ {
         match budget generalizing (i) {
@@ -445,38 +444,27 @@ namespace UnionFind {
         top_a: UFRoot(s, a),
         top_b: UFRoot(s, b),
     ): ∃ root: ℕ → ℕ, Forest(s.link(a, b), root) {
-        let good := λ (t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root);
-        match eq_dec(a, b) {
-            Inl(same) => along(good, Condition::taken(same), ⟨root, forest⟩),
-            Inr(apart) => {
-                apply along(good, Condition::skipped(apart));
-                match lt_or_ge(UnionFind::read(s.rank, a), UnionFind::read(s.rank, b)) {
-                    Inl(lower) =>
-                        along(good, Condition::taken(lower), ⟨joined(root, a, b), attach_keeps(forest, top_a, top_b, apart, forest.ranks, λ i _ => Refl(), le_refl(_), lower, by omega)⟩),
-                    Inr(not_lower) => {
-                        let no_lower: ¬(UnionFind::read(s.rank, a) < UnionFind::read(s.rank, b)) := by omega;
-                        apply along(good, Condition::skipped(no_lower));
-                        let above :=
-                            λ (ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, UnionFind::set(s.parent, b, a), ranks, s.comps.pred()), root);
-                        let flipped: ¬(b = a) := λ e => apart(e);
-                        match eq_dec(UnionFind::read(s.rank, a), UnionFind::read(s.rank, b)) {
-                            Inl(tie) => {
-                                let raised := UnionFind::read_set(s.rank, a, Succ(UnionFind::read(s.rank, a)), {
-                                    rw(forest.ranks);
-                                    top_a.fst
-                                });
-                                let doubled := Nat::two_pow_succ(UnionFind::read(s.rank, a));
-                                along(above, Condition::taken(tie), ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, len_update(s.rank, a, _).trans(forest.ranks), λ i other => UnionFind::read_other(s.rank, a, _, i, other), by omega, by omega, {
-                                    rw(raised, doubled, tie);
-                                    by omega
-                                })⟩)
-                            },
-                            Inr(higher) =>
-                                along(above, Condition::skipped(higher), ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, forest.ranks, λ i _ => Refl(), le_refl(_), (by omega: UnionFind::read(s.rank, b) < UnionFind::read(s.rank, a)), by omega)⟩),
-                        }
-                    },
+        if same: a = b {
+            ⟨root, forest⟩
+        } else {
+            if lower: UnionFind::read(s.rank, a) < UnionFind::read(s.rank, b) {
+                ⟨joined(root, a, b), attach_keeps(forest, top_a, top_b, same, forest.ranks, λ i _ => Refl(), le_refl(_), lower, by omega)⟩
+            } else {
+                let flipped: ¬(b = a) := λ e => same(e);
+                if tie: UnionFind::read(s.rank, a) = UnionFind::read(s.rank, b) {
+                    let raised := UnionFind::read_set(s.rank, a, Succ(UnionFind::read(s.rank, a)), {
+                        rw(forest.ranks);
+                        top_a.fst
+                    });
+                    let doubled := Nat::two_pow_succ(UnionFind::read(s.rank, a));
+                    ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, len_update(s.rank, a, _).trans(forest.ranks), λ i other => UnionFind::read_other(s.rank, a, _, i, other), by omega, by omega, {
+                        rw(raised, doubled, tie);
+                        by omega
+                    })⟩
+                } else {
+                    ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, forest.ranks, λ i _ => Refl(), le_refl(_), (by omega: UnionFind::read(s.rank, b) < UnionFind::read(s.rank, a)), by omega)⟩
                 }
-            },
+            }
         }
     }
 
@@ -509,24 +497,34 @@ namespace UnionFind {
         forest: Forest(s, root),
         a, b: ℕ,
     ): ∃ root: ℕ → ℕ, Forest(s.union(a, b), root) {
-        either_branch(
-            Bool::and(s.inside(a), s.inside(b)),
-            λ (t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root),
-            λ yes => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(_, _, yes).left);
-                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(_, _, yes).right);
+        rw(UnionFind::union);
+        match yes: Bool::and(s.inside(a), s.inside(b)) {
+            true => {
+                let in_a := leb_reflects(Succ(a), s.n).left(Bool::and_true_split(yes).left);
+                let in_b := leb_reflects(Succ(b), s.n).left(Bool::and_true_split(yes).right);
                 let first := compress_keeps(forest, in_a);
                 let second := compress_keeps(first, in_b);
                 let stays := compress_top(first, in_b);
                 link_keeps(second, stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a))), stays(_).mpr(compress_finds(first, in_b)))
             },
-            λ no => ⟨root, forest⟩,
-        )
+            false => ⟨root, forest⟩,
+        }
     }
 
     theorem union_size(s: UnionFind, a, b: ℕ): s.union(a, b).n = s.n {
-        let good := λ (t: UnionFind) => t.n = s.n;
-        either_branch(_, good, λ _ => either_branch(_, good, λ _ => Refl(), λ _ => either_branch(_, good, λ _ => Refl(), λ _ => Refl())), λ _ => Refl())
+        rw(UnionFind::union);
+        match Bool::and(s.inside(a), s.inside(b)) {
+            true => {
+                rw(UnionFind::link);
+                if _ {
+                    Refl()
+                } else {
+                    rw(UnionFind::link_distinct);
+                    if _ { Refl() } else { Refl() }
+                }
+            },
+            false => Refl(),
+        }
     }
 
     // The roots after `uf_push`, which adds the element `n`. A number outside has the
@@ -687,19 +685,17 @@ namespace UnionFind {
 
     theorem union_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), a, b: ℕ): s.union_steps(a, b) <= 2 * n.log2() {
         let ⟨size, _⟩ := made_forest(made);
-        either_branch(
-            Bool::and(s.inside(a), s.inside(b)),
-            λ k => k <= 2 * n.log2(),
-            λ yes => {
-                have in_a: a < n := { rw(-size); leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(_, _, yes).left) };
+        match yes: Bool::and(s.inside(a), s.inside(b)) {
+            true => {
+                have in_a: a < n := { rw(-size); leb_reflects(Succ(a), s.n).left(Bool::and_true_split(yes).left) };
                 have in_b: b < n :=
-                    { rw(-size); leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(_, _, yes).right) };
+                    { rw(-size); leb_reflects(Succ(b), s.n).left(Bool::and_true_split(yes).right) };
                 let first := find_steps(made, in_a);
                 let second := find_steps(Compress(_, s, made, a, in_a), in_b);
                 by omega
             },
-            λ no => nonneg(_),
-        )
+            false => nonneg(_),
+        }
     }
 
     fn unions_steps(s: UnionFind, joins: List<ℕ × ℕ>) → ℕ {

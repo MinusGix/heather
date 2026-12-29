@@ -368,7 +368,7 @@ namespace Select {
     fn spans(key: ℕ, l: Line) → Bool { l.first.ble(key) && key.blt(l.first + l.count) }
 
     fn rowsAt(n: ℕ, rows: List<ℕ × List<Line>>) → List<Line> {
-        List::foldr(rows, λ r rest => if same(r.fst, n) { r.snd ++ rest } else { rest }, [])
+        List::foldr(rows, λ r rest => if r.fst = n { r.snd ++ rest } else { rest }, [])
     }
 
     theorem filter_both(
@@ -458,7 +458,7 @@ namespace Select {
         by ground(of_all(λ x => ((x.first % 256) + x.count).ble(256), m, one_map), spans)
     }
 
-    theorem getD_range<α>(f: ℕ → α, x: α, n, a, k: ℕ, h: Lt(k, n)):
+    theorem getD_range<α>(f: ℕ → α, x: α, n, a, k: ℕ, h: k < n):
         List::map(List::range'(a, n), f).getD(k, x) = f(a + k)
     {
         match (n, k) {

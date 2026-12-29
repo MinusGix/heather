@@ -101,7 +101,7 @@ namespace Arithmetic {
         let extra <- if (<- Sem::quirk(Quirk::fixedPartialRemainder)) { Sem::pure(Bits::ofNat(5, gap)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::remainderStep, 5))([gap])) };
         <- setQuotientBits((<- if (<- Sem::shows(Choice::partialQuotientFree)) { Sem::anyBits(3) } else { Sem::pure(bv(0, 3)) }));
         <- Stack::setC2(true);
-        Sem::pure(u % (v * pow(2, max(3, gap - 32 - extra.to_nat()))))
+        Sem::pure(u % (v * 2 ^ max(3, gap - 32 - extra.to_nat())))
     }
 }
 
@@ -298,7 +298,7 @@ namespace Trigonometric {
 
     fn run(op: Trigonometric) → Sem(Unit) {
         let x <- op.operand();
-        if X87Value::isBeyond(λ y => ble(pow(2, 63) * Extended::one, y), x) {
+        if X87Value::isBeyond(λ y => ble(2 ^ 63 * Extended::one, y), x) {
             <- Stack::setC2(true);
             Sem::whenShown(Choice::outsideDomainFree, { Stack::setC1((<- Sem::anyBool)) })
         } else {

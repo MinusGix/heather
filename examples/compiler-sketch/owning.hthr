@@ -14,7 +14,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::lanes::core::{ Lanes, Lanes::all };
 import std::data::list::list;
 import std::data::bitvec::core;
@@ -53,7 +53,7 @@ namespace Native {
     }
 
     // `f` with `new` from `n` on.
-    fn from<A>(n: ℕ, f, new: ℕ → A) → ℕ → A { λ k => Bool::select(leb(n, k), new(sub(k, n)), f(k)) }
+    fn from<A>(n: ℕ, f, new: ℕ → A) → ℕ → A { λ k => Bool::select(Nat::le_bool(n, k), new(k - n), f(k)) }
 
     fn contents({ n: ℕ }, xs: List<BitVec(n)>) → List<ℕ> { xs.map(λ (x: BitVec(n)) => x.to_nat()) }
 
@@ -99,7 +99,7 @@ namespace Native {
     fn seen(t: Ty, c: ℕ, mem: Memory) → Val(t) {
         match t {
             word(w) => BitVec::of_nat(c),
-            bit => same(c, 1),
+            bit => Nat::eq_bool(c, 1),
             buffer(w) => words(bits(w), or_nil(mem(c))),
             owning(k) => nothing_owned(k),
             thing(k) => no_thing(k),
@@ -131,14 +131,14 @@ namespace Native {
         }
     }
 
-    fn change(mem: Memory, b: ℕ, xs: Option<List<ℕ>>) → Memory { λ c => Bool::select(same(c, b), xs, mem(c)) }
+    fn change(mem: Memory, b: ℕ, xs: Option<List<ℕ>>) → Memory { λ c => Bool::select(Nat::eq_bool(c, b), xs, mem(c)) }
 
     // The number for a result, and what memory holds then. A buffer goes over the block
     // `b`, which is the one that the first argument lies in.
     fn placed(t: Ty) → Val(t) → ℕ → Memory → ℕ × Memory {
         match t {
             word(_) => λ v _ mem => (v.to_nat(), mem),
-            bit => λ v _ mem => (of_bit(v), mem),
+            bit => λ v _ mem => (Nat::of_bit(v), mem),
             buffer(_) => λ v b mem => (b, change(mem, b, Some(contents(v)))),
             owning(_) => λ _ _ mem => (0, mem),
             thing(_) => λ _ _ mem => (0, mem),
@@ -285,7 +285,7 @@ namespace Native {
     fn within(a: ℕ, xs: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => Bool::select(same(a, x), true, rest),
+            [x, .._] with (rest) => Bool::select(Nat::eq_bool(a, x), true, rest),
         }
     }
 
@@ -335,7 +335,7 @@ namespace Native {
     fn hand_one(may: ℕ → Bool, base: ℕ, name, h: Held, v: ℕ) → Option<Refused> {
         match name {
             is_(a) =>
-                area_of(h, v, λ x => Bool::select(leb(base, a), refuse_if(! may(x), Refused::only_read(v)), refuse_if(! same(x, a), Refused::elsewhere(v)))),
+                area_of(h, v, λ x => Bool::select(Nat::le_bool(base, a), refuse_if(! may(x), Refused::only_read(v)), refuse_if(! Nat::eq_bool(x, a), Refused::elsewhere(v)))),
             _ => match h {
                 gone(by) => Some(Refused::used_up(v, by)),
                 _ => None,
@@ -345,7 +345,7 @@ namespace Native {
 
     fn is_own(base: ℕ, name: Held) → Bool {
         match name {
-            is_(a) => leb(base, a),
+            is_(a) => Nat::le_bool(base, a),
             _ => false,
         }
     }
@@ -353,7 +353,7 @@ namespace Native {
     fn same_area(h, g: Held) → Bool {
         match h {
             is_(a) => match g {
-                is_(b) => same(a, b),
+                is_(b) => Nat::eq_bool(a, b),
                 _ => false,
             },
             _ => false,
@@ -362,7 +362,7 @@ namespace Native {
 
     // A block that is handed over can't be handed to somebody else as well.
     fn hand_two(taken: ℕ → Bool, held: ℕ → Held, number: ℕ → ℕ, i, j: ℕ) → Option<Refused> {
-        refuse_if(taken(i) && (! same(i, j) && same_area(held(i), held(j))), Refused::shared(number(i), number(j)))
+        refuse_if(taken(i) && (! Nat::eq_bool(i, j) && same_area(held(i), held(j))), Refused::shared(number(i), number(j)))
     }
 
     fn hand_pairs(n: ℕ, taken: ℕ → Bool, held: ℕ → Held, number: ℕ → ℕ) → Option<Refused> {
@@ -416,7 +416,7 @@ namespace Native {
     // A name is an area outside, or the parameter's own.
     fn name_fits(m, i: ℕ, name: Held) → Bool {
         match name {
-            is_(a) => leb(1 + a, m) || same(a, m + i),
+            is_(a) => Nat::le_bool(1 + a, m) || Nat::eq_bool(a, m + i),
             _ => true,
         }
     }
@@ -432,7 +432,7 @@ namespace Native {
     fn chosen(m, i: ℕ, a, b: Held) → Held {
         match a {
             is_(x) => match b {
-                is_(y) => Bool::select(same(x, y) && leb(1 + x, m), Held::is_(x), Held::is_(m + i)),
+                is_(y) => Bool::select(Nat::eq_bool(x, y) && Nat::le_bool(1 + x, m), Held::is_(x), Held::is_(m + i)),
                 _ => Held::other,
             },
             _ => Held::other,
@@ -522,7 +522,7 @@ namespace Native {
     // The place of a result in the caller: the argument's area, or a new one.
     fn result_name(k, m, i: ℕ, args: ℕ → Held, name: Held) → Held {
         match name {
-            is_(a) => Bool::select(leb(k, a), Held::is_(m + i), args(a)),
+            is_(a) => Bool::select(Nat::le_bool(k, a), Held::is_(m + i), args(a)),
             _ => Held::other,
         }
     }
@@ -745,7 +745,7 @@ namespace Native {
     }
 
     // A routine may change what its caller lent for that, and any block that is its own.
-    fn may_in(k: ℕ, d: Deal) → ℕ → Bool { λ a => leb(k, a) || within(a, d.taken) }
+    fn may_in(k: ℕ, d: Deal) → ℕ → Bool { λ a => Nat::le_bool(k, a) || within(a, d.taken) }
 
     fn check_routine(deal: Routine → Deal, f: Routine, c: Code(f.ways, Table::of_list(f.params))) → Option<Refused> {
         let k := f.params.len();
@@ -783,14 +783,14 @@ namespace Native {
     theorem first_none(a, b: Option<Refused>): first_of(a, b) = None → (a = None) × (b = None) {
         match a {
             None => λ h => (Refl(), h),
-            Some(r) => λ h => Option::none_ne_some(r, flip(h), _),
+            Some(r) => λ h => Option::none_ne_some(flip(h)),
         }
     }
 
     theorem refused_not(b: Bool, r: Refused): refuse_if(b, r) = None → b = false {
         match b {
             false => λ _ => Refl(),
-            true => λ h => Option::none_ne_some(r, flip(h), _),
+            true => λ h => Option::none_ne_some(flip(h)),
         }
     }
 
@@ -837,11 +837,11 @@ namespace Native {
     }
 
     theorem from_below<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: k < n): from(n, f, new)(k) = f(k) {
-        side_false(leb(n, k), _, _, leb_false(n, k, h))
+        side_false(Nat::le_bool(n, k), _, _, leb_false(n, k, h))
     }
 
-    theorem from_start<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: n <= k): from(n, f, new)(k) = new(sub(k, n)) {
-        side_true(leb(n, k), _, _, leb_true(n, k, h))
+    theorem from_start<A>(n: ℕ, f, new: ℕ → A, k: ℕ, h: n <= k): from(n, f, new)(k) = new(k - n) {
+        side_true(Nat::le_bool(n, k), _, _, leb_true(n, k, h))
     }
 
     theorem take_back(n, i, x: ℕ, p: x + n = n + i): x = i { by omega }
@@ -854,7 +854,7 @@ namespace Native {
 
     theorem take_out(n, k, x: ℕ, p: x + n = k): k = n + x { by omega }
 
-    theorem past(n, k: ℕ, h: n <= k): k = n + sub(k, n) { take_out(n, k, _, sub_add_cancel(n, k, h)) }
+    theorem past(n, k: ℕ, h: n <= k): k = n + (k - n) { take_out(n, k, _, sub_add_cancel(n, k, h)) }
 
     // ## Where things are
 
@@ -938,7 +938,7 @@ namespace Native {
                 Known::old(low, two.fst, two.snd)
             },
             Inr(g) =>
-                Known::new(sub(k, n), past(n, k, g), chain(flip(from_start(n, faded(holds, wrote, n), held_at(names), k, g)), h)),
+                Known::new(k - n, past(n, k, g), chain(flip(from_start(n, faded(holds, wrote, n), held_at(names), k, g)), h)),
         }
     }
 
@@ -1156,7 +1156,7 @@ namespace Native {
     fn Shown(t: Ty) → Val(t) → Held → ℕ → Memory → Sort {
         match t {
             word(_) => λ v _ c _ => c = v.to_nat(),
-            bit => λ v _ c _ => c = of_bit(v),
+            bit => λ v _ c _ => c = Nat::of_bit(v),
             owning(k) => λ v _ _ _ => v = nothing_owned(k),
             thing(k) => λ v _ _ _ => v = no_thing(k),
             lanes(n, k) => λ v _ _ _ => v = empty_lanes(n, k),
@@ -1235,7 +1235,7 @@ namespace Native {
             before(low) => h(k, w, chain(flip(Table::get_older(e.vals, Value::mk(u, v), k, low)), p)),
             last(q) => {
                 let is_ :=
-                    Option::some_inj(_, _, chain(flip(Table::get_newest(e.vals, Value::mk(u, v))), carry(λ (k: ℕ) => e.vals.push(Value::mk(u, v)).get(k) = Some(w), k, e.vals.size, q, p)));
+                    Option::some_inj(chain(flip(Table::get_newest(e.vals, Value::mk(u, v))), carry(λ (k: ℕ) => e.vals.push(Value::mk(u, v)).get(k) = Some(w), k, e.vals.size, q, p)));
                 carry(λ (w: Value) => Shown(w.ty)(w.val)(hs(k))(cs(k))(mem), Value::mk(u, v), w, is_, carry(λ (k: ℕ) => Shown(u)(v)(hs(k))(cs(k))(mem), ts.size, k, flip(chain(q, env_size(e))), new))
             },
         }
@@ -1311,7 +1311,7 @@ namespace Native {
 
     theorem held_there(o: Option<Value>, t: Ty, v: Val(t), h: val_of(o, t) = Some(v)): o = Some(Value::mk(t, v)) {
         match o {
-            None => Option::none_ne_some(v, h, _),
+            None => Option::none_ne_some(h),
             Some(w) => cong_fn(λ (w: Value) => Some(w), held_value(w, t, v, h)),
         }
     }
@@ -1353,7 +1353,7 @@ namespace Native {
         }
     }
 
-    theorem bit_back(b: Bool): same(of_bit(b), 1) = b {
+    theorem bit_back(b: Bool): Nat::eq_bool(Nat::of_bit(b), 1) = b {
         match b {
             true => Refl(),
             false => Refl(),
@@ -1380,8 +1380,8 @@ namespace Native {
     {
         match h {
             is_(a) => λ p => ⟨a, (Refl(), p)⟩,
-            gone(b) => λ p => Option::none_ne_some(Refused::used_up(v, b), flip(p), _),
-            other => λ p => Option::none_ne_some(Refused::no_place(v), flip(p), _),
+            gone(b) => λ p => Option::none_ne_some(flip(p)),
+            other => λ p => Option::none_ne_some(flip(p)),
         }
     }
 
@@ -1434,7 +1434,7 @@ namespace Native {
             [u, .._] with (ih) => λ vs hs cs mem there h => {
                 let one: seen(u, cs(0), mem) = vs.fst := match u {
                     word(_) => chain(cong_fn(λ (c: ℕ) => BitVec::of_nat(c), h.fst), BitVec::of_nat_to_nat(vs.fst)),
-                    bit => chain(cong_fn(λ (c: ℕ) => same(c, 1), h.fst), bit_back(vs.fst)),
+                    bit => chain(cong_fn(λ (c: ℕ) => Nat::eq_bool(c, 1), h.fst), bit_back(vs.fst)),
                     owning(_) => flip(h.fst),
                     thing(_) => flip(h.fst),
                     lanes(_, _) => flip(h.fst),
@@ -1474,14 +1474,14 @@ namespace Native {
 
     // ## Handing over
 
-    theorem below_no(base, a: ℕ, h: a < base, g: leb(base, a)): False {
+    theorem below_no(base, a: ℕ, h: a < base, g: Nat::le_bool(base, a)): False {
         impossible_tf(chain(flip(g), leb_false(base, a, h)))
     }
 
     // `x` is the area of the value that goes to a parameter named `a`.
     inductive Goes_to(may: ℕ → Bool, base, a, x: ℕ) {
         stays(low: a < base, same_: x = a),
-        given(own: leb(base, a), can: may(x)),
+        given(own: Nat::le_bool(base, a), can: may(x)),
     }
 
     theorem hand_right(
@@ -1490,12 +1490,12 @@ namespace Native {
         ok: hand_one(may, base, name, h, v) = None,
     ): ∃ x: ℕ, (h = Held::is_(x)) × Goes_to(may, base, a, x) {
         let x :=
-            area_there(h, v, λ x => Bool::select(leb(base, a), refuse_if(! may(x), Refused::only_read(v)), refuse_if(! same(x, a), Refused::elsewhere(v))))(carry(λ (name: Held) => hand_one(may, base, name, h, v) = None, name, Held::is_(a), p, ok));
+            area_there(h, v, λ x => Bool::select(Nat::le_bool(base, a), refuse_if(! may(x), Refused::only_read(v)), refuse_if(! Nat::eq_bool(x, a), Refused::elsewhere(v))))(carry(λ (name: Held) => hand_one(may, base, name, h, v) = None, name, Held::is_(a), p, ok));
         ⟨x.witness, (x.proof.fst, match below_or_ge(a, base) {
             Inl(low) =>
-                Goes_to::stays(low, same_sound(_, _, not_false(_, refused_not(_, Refused::elsewhere(v), chain(flip(side_false(leb(base, a), _, _, leb_false(base, a, low))), x.proof.snd))))),
+                Goes_to::stays(low, same_sound(_, _, not_false(_, refused_not(_, Refused::elsewhere(v), chain(flip(side_false(Nat::le_bool(base, a), _, _, leb_false(base, a, low))), x.proof.snd))))),
             Inr(g) =>
-                Goes_to::given(leb_true(base, a, g), not_false(_, refused_not(_, Refused::only_read(v), chain(flip(side_true(leb(base, a), _, _, leb_true(base, a, g))), x.proof.snd)))),
+                Goes_to::given(leb_true(base, a, g), not_false(_, refused_not(_, Refused::only_read(v), chain(flip(side_true(Nat::le_bool(base, a), _, _, leb_true(base, a, g))), x.proof.snd)))),
         })⟩
     }
 
@@ -1511,13 +1511,13 @@ namespace Native {
         h: within(x, rest),
     ): within(x, Bool::select(t, [a, ..rest], rest)) {
         match t {
-            true => in_rest(same(x, a), within(x, rest), h),
+            true => in_rest(Nat::eq_bool(x, a), within(x, rest), h),
             false => h,
         }
     }
 
     theorem in_first(x: ℕ, rest: List<ℕ>): within(x, [x, ..rest]) {
-        side_true(same(x, x), true, within(x, rest), same_self(x))
+        side_true(Nat::eq_bool(x, x), true, within(x, rest), same_self(x))
     }
 
     theorem handed_step(
@@ -1569,8 +1569,8 @@ namespace Native {
         }
     }
 
-    theorem not_same_(i, j: ℕ, no: i = j → False): ! same(i, j) = true {
-        not_so(same(i, j), λ p => no(same_sound(i, j, p)))
+    theorem not_same_(i, j: ℕ, no: i = j → False): ! Nat::eq_bool(i, j) = true {
+        not_so(Nat::eq_bool(i, j), λ p => no(same_sound(i, j, p)))
     }
 
     theorem all_three(a, b, c: Bool, p: a = true, q: b = true, r: c = true): (a && (b && c)) = true { by rw(p, q, r) }
@@ -1590,7 +1590,7 @@ namespace Native {
         impossible_tf(chain(flip(all_three(_, _, _, t, not_same_(i, j, no), same_area_right(held(i), held(j), x, p, q))), refused_not(_, Refused::shared(number(i), number(j)), each_right(n, λ j => hand_two(taken, held, number, i, j), each_right(n, λ i => each_below(n, λ j => hand_two(taken, held, number, i, j)), ok, i, low), j, less))))
     }
 
-    theorem own_name(base: ℕ, name: Held, a: ℕ, p: name = Held::is_(a), h: leb(base, a)): is_own(base, name) {
+    theorem own_name(base: ℕ, name: Held, a: ℕ, p: name = Held::is_(a), h: Nat::le_bool(base, a)): is_own(base, name) {
         carry(λ (n: Held) => is_own(base, n), Held::is_(a), name, flip(p), h)
     }
 
@@ -1710,7 +1710,7 @@ namespace Native {
     theorem in_left(a: ℕ, xs, ys: List<ℕ>): within(a, xs) → within(a, xs ++ ys) {
         match xs {
             [] => λ h => impossible_ft(h),
-            [x, ..xs] with (ih) => λ h => side_in(same(a, x), within(a, xs ++ ys), match side_out(same(a, x), within(a, xs), h) {
+            [x, ..xs] with (ih) => λ h => side_in(Nat::eq_bool(a, x), within(a, xs ++ ys), match side_out(Nat::eq_bool(a, x), within(a, xs), h) {
                 Inl(p) => Inl(p),
                 Inr(p) => Inr(ih(p)),
             }),
@@ -1720,7 +1720,7 @@ namespace Native {
     theorem in_right(a: ℕ, xs, ys: List<ℕ>, h: within(a, ys)): within(a, xs ++ ys) {
         match xs {
             [] => h,
-            [x, ..xs] with (ih) => side_in(same(a, x), within(a, xs ++ ys), Inr(ih)),
+            [x, ..xs] with (ih) => side_in(Nat::eq_bool(a, x), within(a, xs ++ ys), Inr(ih)),
         }
     }
 
@@ -1729,7 +1729,7 @@ namespace Native {
             [] => λ _ _ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h a in_ => {
                 let two := both_are(may(x), all_may(may, xs), h);
-                match side_out(same(a, x), within(a, xs), in_) {
+                match side_out(Nat::eq_bool(a, x), within(a, xs), in_) {
                     Inl(p) => chain(cong_fn(may, same_sound(a, x, p)), two.fst),
                     Inr(p) => ih(two.snd, a, p),
                 }
@@ -1748,7 +1748,7 @@ namespace Native {
         }
     }
 
-    theorem leb_is(n, k: ℕ, h: leb(n, k)): n <= k {
+    theorem leb_is(n, k: ℕ, h: Nat::le_bool(n, k)): n <= k {
         match below_or_ge(k, n) {
             Inl(low) => false_elim(below_no(n, k, low, h)),
             Inr(g) => g,
@@ -1759,7 +1759,7 @@ namespace Native {
         λ i a p => {
             let one :=
                 not_false(_, refused_not(_, Refused::no_plan, each_right(names.len(), λ i => refuse_if(! name_fits(m, i, held_at(names)(i)), Refused::no_plan), h, i, held_below(names, a)(i, p))));
-            match either_is(leb(1 + a, m), same(a, m + i), carry(λ (h: Held) => name_fits(m, i, h), held_at(names)(i), Held::is_(a), p, one)) {
+            match either_is(Nat::le_bool(1 + a, m), Nat::eq_bool(a, m + i), carry(λ (h: Held) => name_fits(m, i, h), held_at(names)(i), Held::is_(a), p, one)) {
                 Inl(q) => Inl(leb_is(1 + a, m, q)),
                 Inr(q) => Inr(same_sound(a, m + i, q)),
             }
@@ -1873,14 +1873,14 @@ namespace Native {
     }
 
     theorem changed_here(mem: Memory, b: ℕ, xs: Option<List<ℕ>>): change(mem, b, xs)(b) = xs {
-        side_true(same(b, b), _, _, same_self(b))
+        side_true(Nat::eq_bool(b, b), _, _, same_self(b))
     }
 
     theorem changed_there(
         mem: Memory, b, c: ℕ, xs: Option<List<ℕ>>,
         no: b = c → False,
     ): change(mem, b, xs)(c) = mem(c) {
-        side_false(same(c, b), _, _, match same_or(same(c, b)) {
+        side_false(Nat::eq_bool(c, b), _, _, match same_or(Nat::eq_bool(c, b)) {
             Inl(p) => false_elim(no(flip(same_sound(c, b, p)))),
             Inr(p) => p,
         })
@@ -1992,7 +1992,7 @@ namespace Native {
                 let low := w.low(k.witness, a, k.proof.fst);
                 Step::mk(
                     λ i c p => Inl(carry(λ (a: ℕ) => a < m, a, c, one_name(a)(i, c, p), low)),
-                    λ c in_ => match side_out(same(c, a), false, in_) {
+                    λ c in_ => match side_out(Nat::eq_bool(c, a), false, in_) {
                         Inl(p) =>
                             chain(cong_fn(may, same_sound(c, a, p)), not_false(_, refused_not(_, Refused::only_read(n), ok))),
                         Inr(p) => impossible_ft(p),
@@ -2001,8 +2001,8 @@ namespace Native {
                     changed_here(mem, b, Some(contents(v))),
                 )
             },
-            gone(_) => λ ok => Option::none_ne_some(Refused::no_place(n), flip(ok), _),
-            other => λ ok => Option::none_ne_some(Refused::no_place(n), flip(ok), _),
+            gone(_) => λ ok => Option::none_ne_some(flip(ok)),
+            other => λ ok => Option::none_ne_some(flip(ok)),
         }
     }
 
@@ -2017,14 +2017,14 @@ namespace Native {
             keeps(o, none, plain, real) =>
                 (real, carry(λ (x: Effect) => Step(may, holds, at_, m, mem, gives(o), v, b, x), no_effect, effect(may, o, h, n), flip(none), quiet_step(may, holds, at_, m, mem, gives(o), v, b, plain))),
             stores(wide) => (Refl(), store_step(w, wide, v, b, h, n, link)(ok)),
-            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            run(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            store_items(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
-            pokes(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            constant(_, _) => false_elim(Option::none_ne_some(flip(ok))),
+            first(_) => false_elim(Option::none_ne_some(flip(ok))),
+            last(_) => false_elim(Option::none_ne_some(flip(ok))),
+            run(_) => false_elim(Option::none_ne_some(flip(ok))),
+            side(_, _) => false_elim(Option::none_ne_some(flip(ok))),
+            places(_) => false_elim(Option::none_ne_some(flip(ok))),
+            store_items(_) => false_elim(Option::none_ne_some(flip(ok))),
+            pokes(_) => false_elim(Option::none_ne_some(flip(ok))),
         }
     }
 
@@ -2156,10 +2156,10 @@ namespace Native {
             let two := first_none(_, _, ok);
             let one := check(may, deal, a)(holds, m, labels);
             let other_ := check(may, deal, b)(holds, m, labels);
-            let shown: regs(c.n) = of_bit(look(e, c)) :=
+            let shown: regs(c.n) = Nat::of_bit(look(e, c)) :=
                 h(c.n, Value::mk(Ty::bit, look(e, c)), held_there(e.vals.get(c.n), Ty::bit, look(e, c), known_right(_, _)));
             let same_: seen(Ty::bit, regs(c.n), mem) = look(e, c) :=
-                chain(cong_fn(λ (c: ℕ) => same(c, 1), shown), bit_back(look(e, c)));
+                chain(cong_fn(λ (c: ℕ) => Nat::eq_bool(c, 1), shown), bit_back(look(e, c)));
             match same_or(look(e, c)) {
                 Inl(p) =>
                     more_leaves(M, may, outs, ts, a, Code::branch(outs, ts, c, a, b), one.wrote, one.wrote ++ other_.wrote, λ i h => in_left(i, one.wrote, other_.wrote, h), holds, labels, at_, State::mk(regs, mem), r, λ x h => taken_true(_, _, _, chain(same_, p), h), yes(holds, m, labels, at_, regs, mem, w, e, h, lower, r, two.fst, carry(λ (b_: Bool) => Taken(b_, Goes(D, outs, ts, a)(e, r), Goes(D, outs, ts, b)(e, r)), look(e, c), true, p, goes))),
@@ -2499,7 +2499,7 @@ namespace Native {
     }
 
     theorem lent_in(k: ℕ, d: Deal, a: ℕ, low: a < k, h: may_in(k, d)(a) = true): within(a, d.taken) {
-        match either_is(leb(k, a), within(a, d.taken), h) {
+        match either_is(Nat::le_bool(k, a), within(a, d.taken), h) {
             Inl(p) => false_elim(below_no(k, a, low, p)),
             Inr(p) => p,
         }
@@ -2562,7 +2562,7 @@ namespace Native {
     // The place of result `i` in the caller, when the routine calls it `h`.
     inductive Placed(k, m: ℕ, args: ℕ → Held, h: Held, i, a: ℕ) {
         lent(c: ℕ, low: c < k, name: h = Held::is_(c), arg: args(c) = Held::is_(a)),
-        fresh(c: ℕ, high: leb(k, c), name: h = Held::is_(c), new: a = m + i),
+        fresh(c: ℕ, high: Nat::le_bool(k, c), name: h = Held::is_(c), new: a = m + i),
     }
 
     theorem result_one(k, m, i, a: ℕ, args: ℕ → Held, h: Held):
@@ -2571,9 +2571,9 @@ namespace Native {
         match h {
             is_(c) => λ p => match below_or_ge(c, k) {
                 Inl(low) =>
-                    Placed::lent(c, low, Refl(), chain(flip(side_false(leb(k, c), _, _, leb_false(k, c, low))), p)),
+                    Placed::lent(c, low, Refl(), chain(flip(side_false(Nat::le_bool(k, c), _, _, leb_false(k, c, low))), p)),
                 Inr(g) =>
-                    Placed::fresh(c, leb_true(k, c, g), Refl(), flip(same_name(chain(flip(side_true(leb(k, c), _, _, leb_true(k, c, g))), p)))),
+                    Placed::fresh(c, leb_true(k, c, g), Refl(), flip(same_name(chain(flip(side_true(Nat::le_bool(k, c), _, _, leb_true(k, c, g))), p)))),
             },
             gone(_) => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
             other => λ p => false_elim(not_area(Held::other, a, λ no => no, p)),
@@ -2616,14 +2616,14 @@ namespace Native {
         by omega
     }
 
-    theorem high_named(k, i, c: ℕ, fit: c < k ∨ c = k + i, high: leb(k, c)): c = k + i {
+    theorem high_named(k, i, c: ℕ, fit: c < k ∨ c = k + i, high: Nat::le_bool(k, c)): c = k + i {
         match fit {
             Inl(low) => false_elim(below_no(k, c, low, high)),
             Inr(p) => p,
         }
     }
 
-    theorem own_may(k: ℕ, d: Deal, c: ℕ, h: leb(k, c)): may_in(k, d)(c) = true {
+    theorem own_may(k: ℕ, d: Deal, c: ℕ, h: Nat::le_bool(k, c)): may_in(k, d)(c) = true {
         cong_fn(λ (b: Bool) => b || within(c, d.taken), h)
     }
 
@@ -2672,11 +2672,11 @@ namespace Native {
                     lent(c2, low2, name2, arg2) =>
                         w.apart(link(c, a, arg).witness, link(c2, b, arg2).witness, a, b, link(c, a, arg).proof.fst, link(c2, b, arg2).proof.fst, can, no, chain(flip(block(i, c, a, low, name, arg)), chain(e, block(j, c2, b, low2, name2, arg2)))),
                     fresh(c2, high, name2, _) =>
-                        came.apart(j, i, c2, c, name2, name, own_may(k, d, c2, high), λ r => below_no(k, c, low, chain(cong_fn(leb(k), flip(r)), high)), flip(e)),
+                        came.apart(j, i, c2, c, name2, name, own_may(k, d, c2, high), λ r => below_no(k, c, low, chain(cong_fn(Nat::le_bool(k), flip(r)), high)), flip(e)),
                 },
                 fresh(c, high, name, new) => match is_(j, b, q) {
                     lent(c2, low, name2, _) =>
-                        came.apart(i, j, c, c2, name, name2, own_may(k, d, c, high), λ r => below_no(k, c2, low, chain(cong_fn(leb(k), flip(r)), high)), e),
+                        came.apart(i, j, c, c2, name, name2, own_may(k, d, c, high), λ r => below_no(k, c2, low, chain(cong_fn(Nat::le_bool(k), flip(r)), high)), e),
                     fresh(c2, high2, name2, new2) =>
                         came.apart(i, j, c, c2, name, name2, own_may(k, d, c, high), λ r => no(only_one(k, i, j, c, c2, m, a, b, high_named(k, i, c, fit(i, c, name), high), high_named(k, j, c2, fit(j, c2, name2), high2), r, new, new2)), e),
                 },
@@ -2707,7 +2707,7 @@ namespace Native {
     ): within(a, rest) ∨ taken(n) × (h = Held::is_(a)) {
         match h {
             is_(x) => match same_or(taken(n)) {
-                Inl(t) => match side_out(same(a, x), within(a, rest), chain(flip(cong_fn(within(a), side_true(taken(n), [x, ..rest], rest, t))), in_)) {
+                Inl(t) => match side_out(Nat::eq_bool(a, x), within(a, rest), chain(flip(cong_fn(within(a), side_true(taken(n), [x, ..rest], rest, t))), in_)) {
                     Inl(p) => Inr((t, cong_fn(λ (a: ℕ) => Held::is_(a), flip(same_sound(a, x, p))))),
                     Inr(p) => Inl(p),
                 },
@@ -3246,17 +3246,17 @@ namespace Native {
         ok: check_routine(deal, Routine::mk(name, a, u), c) = None,
     ): moved(a, b, u, v, p, q, c) = Some(d) → check_routine(deal, Routine::mk(name, b, v), d) = None {
         match p {
-            None => λ h => Option::none_ne_some(d, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(p) => match q {
-                None => λ h => Option::none_ne_some(d, h, _),
+                None => λ h => Option::none_ne_some(h),
                 Some(q) =>
-                    λ h => carry(λ (d: Code(v, Table::of_list(b))) => check_routine(deal, Routine::mk(name, b, v), d) = None, _, d, Option::some_inj(_, _, h), J(λ (v: Ways, q: u = v) => check_routine(deal, Routine::mk(name, b, v), carry(λ (w: Ways) => Code(w, Table::of_list(b)), u, v, q, carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c))) = None, J(λ (b: List<Ty>, p: a = b) => check_routine(deal, Routine::mk(name, b, u), carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c)) = None, ok, p), q)),
+                    λ h => carry(λ (d: Code(v, Table::of_list(b))) => check_routine(deal, Routine::mk(name, b, v), d) = None, _, d, Option::some_inj(h), J(λ (v: Ways, q: u = v) => check_routine(deal, Routine::mk(name, b, v), carry(λ (w: Ways) => Code(w, Table::of_list(b)), u, v, q, carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c))) = None, J(λ (b: List<Ty>, p: a = b) => check_routine(deal, Routine::mk(name, b, u), carry(λ (a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c)) = None, ok, p), q)),
             },
         }
     }
 
     theorem none_checked(deal: Routine → Deal): AllChecked(Program::empty, deal) {
-        λ f c h => Option::none_ne_some(c, h, _)
+        λ f c h => Option::none_ne_some(h)
     }
 
     theorem one_checked(
@@ -3282,7 +3282,7 @@ namespace Native {
         r: Routine, c: Code(r.ways, Table::of_list(r.params)),
         ok: check_routine(deal, r, c) = None,
     ): AllChecked(Program::with (p, r, c), deal) {
-        λ f d h => match same_or(same(r.name, f.name)) {
+        λ f d h => match same_or(Nat::eq_bool(r.name, f.name)) {
             Inl(t) => {
                 let o :=
                     moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c);
@@ -3294,7 +3294,7 @@ namespace Native {
                             Some(c) => Some(c),
                         },
                     }) = Some(d),
-                    same(r.name, f.name),
+                    Nat::eq_bool(r.name, f.name),
                     true,
                     t,
                     h,
@@ -3308,7 +3308,7 @@ namespace Native {
                         Some(c) => Some(c),
                     },
                 }) = Some(d),
-                same(r.name, f.name),
+                Nat::eq_bool(r.name, f.name),
                 false,
                 t,
                 h,
@@ -3400,7 +3400,7 @@ theorem no_more(i, a: ℕ):
 // `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
 theorem fill_in_place(
     xs: List<u8>, n: u64, v: u8, room: n.to_nat() <= xs.len(),
-    size: xs.len() < pow(2, 64),
+    size: xs.len() < 2 ^ 64,
     b: ℕ, mem: Native::Memory,
     here: mem(b) = Some(Native::contents(xs)),
     out: Native::Out,
@@ -3499,7 +3499,7 @@ namespace Native {
 
     fn push_deal → Deal { Deal::mk([0], λ _ => [Held::is_(2)]) }
 
-    fn deals(f: Routine) → Deal { Bool::select(same(f.name, 1), grow_deal, push_deal) }
+    fn deals(f: Routine) → Deal { Bool::select(Nat::eq_bool(f.name, 1), grow_deal, push_deal) }
 
     // for i in n { let b = if i < b.len() { b } else { grow(b) }; b[i] := 7; }
     fn push_many_code → Code([[bytes]], Table::of_list([bytes, count])) {
@@ -3532,7 +3532,7 @@ namespace Native {
     fn Roomy → Sort { (mem: Memory) → ∃ b: ℕ, mem(b) = None }
 
     theorem not_free(mem: Memory, b: ℕ, free: mem(b) = None, h: Filled(mem(b))): False {
-        Option::none_ne_some(h.witness, chain(flip(free), h.proof), _)
+        Option::none_ne_some(chain(flip(free), h.proof))
     }
 
     theorem not_one(a: ℕ, p: a = 1, h: a < 1): False { by omega }
@@ -3698,7 +3698,9 @@ namespace Native {
     // Takes one buffer to change and one to read, and gives the first back.
     fn copy → Routine { Routine::mk(1, [bytes, bytes], [[bytes]]) }
 
-    fn copies(f: Routine) → Deal { Bool::select(same(f.name, 1), lends_first, Deal::mk([0, 1], λ _ => [Held::is_(2)])) }
+    fn copies(f: Routine) → Deal {
+        Bool::select(Nat::eq_bool(f.name, 1), lends_first, Deal::mk([0, 1], λ _ => [Held::is_(2)]))
+    }
 
     fn user → Routine { Routine::mk(2, [bytes, bytes], [[bytes]]) }
 
@@ -3722,7 +3724,9 @@ namespace Native {
 
     theorem read_after_grow: check_routine(deals, push_many, after_grow) = Some(Refused::used_up(0, 2)) { Refl() }
 
-    fn push_reads(f: Routine) → Deal { Bool::select(same(f.name, 1), grow_deal, Deal::mk([], λ _ => [Held::is_(2)])) }
+    fn push_reads(f: Routine) → Deal {
+        Bool::select(Nat::eq_bool(f.name, 1), grow_deal, Deal::mk([], λ _ => [Held::is_(2)]))
+    }
 
     theorem grows_a_loan: check_routine(push_reads, push_many, push_many_code) = Some(Refused::only_read(0)) { Refl() }
 

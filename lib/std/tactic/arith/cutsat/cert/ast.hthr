@@ -106,7 +106,7 @@ fn insert_branch(eq, le: Bool, c: Int, v: ℕ, t: CTerm, rest, rec: List<CTerm>)
 fn terms_insert_go(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> {
     match ts {
         [] => [CTerm::mk(c, v)],
-        [t, ..rest] with (ih) => insert_branch(same(v, t.var), leb(v, t.var), c, v, t, rest, ih),
+        [t, ..rest] with (ih) => insert_branch(Nat::eq_bool(v, t.var), Nat::le_bool(v, t.var), c, v, t, rest, ih),
     }
 }
 
@@ -337,7 +337,7 @@ fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<ℕ × CAtom> {
                         Some(rowi2) => {
                             let d2 := rowi2.fst;
                             let p2 := rowi2.snd;
-                            match Bool::and(same(d1, Succ(dm)), same(d2, Succ(dm))) {
+                            match Bool::and(Nat::eq_bool(d1, Succ(dm)), Nat::eq_bool(d2, Succ(dm))) {
                                 true => Some((out, CDvd(Succ(dm), comb(c1, p1, c2, p2)))),
                                 false => None,
                             }
@@ -379,7 +379,7 @@ fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<ℕ × CAtom> {
                 Some(rowi_dvd) => {
                     let d := rowi_dvd.fst;
                     let p := rowi_dvd.snd;
-                    match same(times(Succ(dm), q), d) {
+                    match Nat::eq_bool(times(Succ(dm), q), d) {
                         true => Some((out, CDvd(Succ(dm), p))),
                         false => None,
                     }
@@ -724,7 +724,7 @@ fn engine_denote(a: CAtom, env: ℕ → Int) → Sort {
     match a {
         CLe(p) => NonPositive(p, env),
         CEq(p) => linear_eval(p, env) = OfNat(0),
-        CDvd(d, p) => leb(1, d) × Multiple(d, linear_eval(p, env)),
+        CDvd(d, p) => Nat::le_bool(1, d) × Multiple(d, linear_eval(p, env)),
         CNe(p) => CNeq(linear_eval(p, env), OfNat(0)),
         COrLe(p, q) => Disj<NonPositive(p, env), NonPositive(q, env)>,
     }

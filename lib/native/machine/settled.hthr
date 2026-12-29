@@ -185,11 +185,11 @@ namespace Native {
 
     theorem same_place(k, i: ℕ, le: k <= i, over: i <= k): k = i { by omega }
 
-    theorem not_here(k, i: ℕ, le: k <= i, no: same(k, i) = false): Succ(k) <= i {
+    theorem not_here(k, i: ℕ, le: k <= i, no: Nat::eq_bool(k, i) = false): Succ(k) <= i {
         match below_or_ge(k, i) {
             Inl(small) => small,
             Inr(over) =>
-                impossible_ft(Eq::trans(no, eq_subst_l(λ (n: ℕ) => same(n, i), same_place(k, i, le, over), same_self(i)))),
+                impossible_ft(Eq::trans(no, eq_subst_l(λ (n: ℕ) => Nat::eq_bool(n, i), same_place(k, i, le, over), same_self(i)))),
         }
     }
 
@@ -200,7 +200,7 @@ namespace Native {
             0 => λ k le small => false_elim(none_between(k, i, le, small)),
             n + 1 with (ih) => λ k le small => {
                 let rest := numbers_in(xs, n)(Succ(k));
-                match bool_dec(same(k, i)) {
+                match bool_dec(Nat::eq_bool(k, i)) {
                     Inl(yes) => {
                         have here: within(k, xs) := eq_subst_l(λ (k: ℕ) => within(k, xs), same_sound(k, i, yes), on);
                         map_eq(λ (b: Bool) => within(i, way(b, [k, ..rest], rest)), _, _, here).trans(map_eq(λ (b: Bool) => way(b, true, within(i, rest)), _, _, yes))
@@ -214,7 +214,7 @@ namespace Native {
         }
     }
 
-    theorem not_nothing(i: ℕ, no: same(i, 0) = false): 1 <= i {
+    theorem not_nothing(i: ℕ, no: Nat::eq_bool(i, 0) = false): 1 <= i {
         match i {
             0 => impossible_tf(no),
             i + 1 => above_zero(i),
@@ -231,7 +231,7 @@ namespace Native {
         match us {
             [] => λ k i le small => false_elim(none_between(k, i, le, small)),
             [u, ..us] with (ih) => λ k i le => match u {
-                buffer(_) => λ small => match bool_dec(same(k, i)) {
+                buffer(_) => λ small => match bool_dec(Nat::eq_bool(k, i)) {
                     Inl(yes) => map_eq(λ (b: Bool) => way(b, true, within(i, own_areas(us)(Succ(k)))), _, _, yes),
                     Inr(no) => in_rest(i, k, _, ih(Succ(k), i, not_here(k, i, le, no), past_first(k, i, _, small))),
                 },
@@ -258,7 +258,7 @@ namespace Native {
     theorem any_changed(
         params: List<Ty>, i: ℕ,
         small: i < few_of(params),
-        no: same(i, 0) = false,
+        no: Nat::eq_bool(i, 0) = false,
     ): within(i, can_change(params)) {
         match below_or_ge(i, first_own) {
             Inr(over) =>
@@ -320,7 +320,7 @@ namespace Native {
         conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, f: Part → Summary,
         h: (i: ℕ) → (x: Part) → parts.get(i) = Some(x) → Heard(conv, sums, x, f(x)),
     ): AllHeard(conv, sums, parts, parts.map(f)) {
-        λ i x is_ => eq_subst_l(λ (o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(parts, f, i, x, is_), h(i, x, is_))
+        λ i x is_ => eq_subst_l(λ (o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(f, is_), h(i, x, is_))
     }
 
     theorem same_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>):

@@ -126,10 +126,10 @@ const RESULTS: &[(&str, &str, &str)] = &[
         lower_bound_finds lower_bound_rounds search_needs lower_bound_is_halves lower_bound_as_in_nat push_all_copies count_to_flips number_count_to \
         euclid_rounds UnionFind::find_in_log2_steps Weighted::choose_cost Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result Loop::round_count_is"),
-    ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
-        functor_preserves_inverse BZ2::loop_ne_refl path_assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
-        Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
-        list_join_assoc option_join_assoc nat_comp_example"),
+    ("category", "std::category", "op_op Adjunction::recover_unit HomAdj::recover_forth interchange IsPullback::cancel_right Iso::inverse_unique \
+        Groupoid::functor_preserves_inverse BZ2::loop_ne_refl Path::assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
+        Yoneda::natural_obj Yoneda::natural_functor HSetoid::curry_adjunction Product::associativity IsPullback::pasting \
+        ListMonad::join_assoc OptionMonad::join_assoc NatCat::comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives SortedVec::has_iff_mem SortedVec::mem_insert SortedVec::mem_remove Index::followed UnionFind::find_is_root UnionFind::find_compress_valid UnionFind::union_parents \
         EGraph::close_agrees EGraph::preview_spec ESearch::winner_minimum ESession::advance_exact IncrementalCC::undo_restore IncrementalCC::close_connected_sound \
         IncrementalCC::rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window SegTree::lookup_modify_other SegTree::query_modify SummaryMap::get_insert \
@@ -250,4 +250,37 @@ fn shifts_in_the_small_kernel() {
     let first = ids("entries")[0] - theorems;
     let unfinished: Vec<_> = ids("unfinished").into_iter().chain(ids("dependent")).filter(|&id| id >= first).collect();
     assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
+}
+
+/// The ELF64 object/executable specifications, writer-round-trip proofs, and
+/// C99/System V AMD64 ABI layout and classification proofs, checked in the small
+/// kernel with zero unfinished declarations.
+#[test]
+fn elf_format_in_the_small_kernel() {
+    heather_k1::nesting::deep(|| {
+        let modules = [
+            "native/elf/parse",
+            "native/object/constants",
+            "native/object/format",
+            "native/object/write",
+            "native/executable/format",
+            "native/c_abi/types",
+            "native/c_abi/layout",
+            "native/c_abi/sysv",
+        ];
+        let build = build(&modules, &[]);
+        for (area, names) in [
+            ("native::elf::parse", "Elf::Raw::parse_elf_phdr_count Elf::Raw::parse_elf_shdr_count Elf::Raw::parse_elf_phdrs_valid Elf::Raw::parse_elf_shdrs_valid Elf::Raw::parse_write_header"),
+            ("native::object::write", "Elf::object_reads Elf::object_extended_reads"),
+            ("native::executable::format", "Elf::written_reads Elf::program_reads Elf::separated_reads Elf::separated_program_reads"),
+            ("native::c_abi::layout", "Native::CAbi::padded_pair_layout Native::CAbi::buffer_result_layout Native::CAbi::tagged_union_layout"),
+            ("native::c_abi::sysv", "Native::CAbi::padded_pair_sysv_return Native::CAbi::lower_params_eq_system_v_prefix"),
+        ] {
+            let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.as_str() == area)
+                .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
+            let missing: Vec<_> = names.split_whitespace().filter(|name| !proved.contains(name)).collect();
+            assert!(missing.is_empty(), "{area} no longer proves {missing:?}");
+        }
+        replay("elf", &build, &["std"], ALL_STEPS);
+    })
 }

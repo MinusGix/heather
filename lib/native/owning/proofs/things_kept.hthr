@@ -19,10 +19,10 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ => (),
             [u, ..us] with (ih) => λ xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is ours => {
                     let p := vals_split(is);
-                    let eq := cons_inj(_, _, _, _, p.is_);
+                    let eq := cons_inj(p.is_);
                     have one: Since(k, a)(Value::mk(u, v.fst)) := match b: used_once(u) {
                         false => since_other(k, a, _, plain_no_thing(u)(b)),
                         true =>
@@ -52,10 +52,10 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ _ => (),
             [u, ..us] with (ih) => λ takes xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is ours => {
                     let p := vals_split(is);
-                    let eq := cons_inj(_, _, _, _, p.is_);
+                    let eq := cons_inj(p.is_);
                     let goes := sent_in(true, us)(Places::Short::tail(takes), xs);
                     let g := goes_too(true, u, Places::at_or(takes, false)(0));
                     have one: Since(k, a)(Value::mk(u, v.fst)) := match b: is_thing(u) {
@@ -89,10 +89,10 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ _ _ no => impossible_tf(no.symm),
             [u, ..us] with (ih) => λ takes xs => match xs {
-                [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
+                [] => λ v is => false_elim(cons_ne_nil(Option::some_inj(is).symm)),
                 [x, ..xs] => λ v is has_ => {
                     let p := vals_split(is);
-                    let eq := cons_inj(_, _, _, _, p.is_);
+                    let eq := cons_inj(p.is_);
                     let goes := sent_in(true, us)(Places::Short::tail(takes), xs);
                     let g := goes_too(true, u, Places::at_or(takes, false)(0));
                     let later := λ (yes: is_kind(k, things_of(us))) => {
@@ -154,7 +154,7 @@ namespace Native::Owning::InHeap {
             Some(u) => match u {
                 thing(k) => match newest(now.things, k) {
                     None => false,
-                    Some(n) => same(n, v),
+                    Some(n) => Nat::eq_bool(n, v),
                 },
                 _ => true,
             },
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
             cong_fn(λ (o: Option<Ty>) => newest_is(o, now, v), ty).symm.trans(yes);
         have by_side: (o: Option<ℕ>) → newest(now.things, k) = o → (match o {
             None => false,
-            Some(n) => same(n, v),
+            Some(n) => Nat::eq_bool(n, v),
         }) = true → newest(now.things, k) = Some(v) := λ o => match o {
             None => λ _ no => impossible_tf(no.symm),
             Some(n) => λ is same_ => is.trans(cong_fn(λ (n: ℕ) => Some(n), same_sound(n, v, same_))),
@@ -194,7 +194,7 @@ namespace Native::Owning::InHeap {
             let n := newest_number(e, now, v, x, there, k, kind, newest_one(ts, now, now.ours, v)(all, mine));
             let y := right(k, v, n);
             have same_: a = x :=
-                Option::some_inj(_, _, is.symm.trans(cong_fn(newest_in(e.vals, k), env_size(e)).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
+                Option::some_inj(is.symm.trans(cong_fn(newest_in(e.vals, k), env_size(e)).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
             ⟨[], append_nil(asked_of(a)).trans(cong_fn(asked_of, same_))⟩
         }
     }

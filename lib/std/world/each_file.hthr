@@ -86,7 +86,7 @@ theorem no_complaints(
         [] => Refl(),
         [file, ..rest] with (later) => {
             have both: (file.is_whole() && rest.all(λ file => file.is_whole())) = true := whole;
-            let ⟨first, others⟩ := Bool::and_true_iff(_, _).mp(both);
+            let ⟨first, others⟩ := Bool::and_true_iff.mp(both);
             have none: file.complaint(program) = b"" := {
                 rw(Found::complaint);
                 rw(Found::is_whole) in first;

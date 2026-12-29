@@ -201,7 +201,7 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 
 // `rw` in a goal and in a hypothesis.
 theorem known_after_set(
-    dist: DataNatMap<Nat>, P: Nat → Nat → Sort,
+    dist: NatTrie<Nat>, P: Nat → Nat → Sort,
     known: ∀ v, d: Nat, dist.get(v) = Some(d) → P(v, d),
     u, d: Nat,
     new: P(u, d),
@@ -211,7 +211,7 @@ theorem known_after_set(
     match eq_dec(u, v) {
         Inl(eq) => {
             rw(-eq, dist.get_set_same(u, d)) in h;
-            rw(-eq, -Option::some_inj(d, c, h));
+            rw(-eq, -Option::some_inj(h));
             new
         },
         Inr(ne) => { rw(dist.get_set_other(u, d, v, ne)) in h; known(v, c, h) },
@@ -1066,3 +1066,178 @@ theorem by_their_names: over(b = 1, a = 2) = 21 { Refl() }
 theorem from_afar(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c {
     std::num::nat::le_trans(m = b, n = a, k = c, q = g, p = h)
 }
+
+// # Rewriting `if` directly with a condition proof, `Sort`-slot `Bool` `if`, and projected guards
+
+theorem larger_direct_rw(a, b: ℕ, h: a <= b): larger(a, b) + 1 = b + 1 { rw(larger, h); Refl() }
+
+theorem larger_unfold_rw(a, b: ℕ, h: a <= b): larger(a, b) = b { by rw(h) }
+
+theorem larger_neg_rw(a, b: ℕ, h: ¬(a <= b)): larger(a, b) = a { rw(larger, h); Refl() }
+
+theorem rw_ne_on_eq(a, b, x, y: ℕ, h: a != b): (if a = b { x } else { y }) = y { rw(h); Refl() }
+
+theorem rw_ne_on_ne(a, b, x, y: ℕ, h: a != b): (if a != b { x } else { y }) = x { rw(h); Refl() }
+
+theorem rw_pos_on_not(a, b, x, y: ℕ, h: a <= b): (if ! (a <= b) { x } else { y }) = y { rw(h); Refl() }
+
+theorem rw_if_in_hyp(a, b, x, y: ℕ, h: a <= b, p: (if a <= b { x } else { y }) = 7): x = 7 { rw(h) in p; p }
+
+theorem rw_if_quantified(k, x, y: ℕ, all: ∀ n: ℕ, n < n + 1): (if k < k + 1 { x } else { y }) = x { rw(all); Refl() }
+
+theorem rw_dep_if(n: ℕ, h: ¬(n = 0)): down(n) = Succ(down(n - 1)) { rw(down, h); Refl() }
+
+theorem rw_inside_a_match(n: ℕ, few: n < 3): {
+    let a: Option<ℕ> × ℕ := (Some(n), 3);
+    let b := match a.fst {
+        Some(n) => if n < a.snd { n } else { 3 },
+        None => 0,
+    };
+    b = n
+} { rw(few); Refl() }
+
+struct BoolView {
+    here_: ℕ → Sort,
+}
+
+fn mk_bool_view(n: ℕ, f, g: ℕ → Bool) → BoolView { BoolView::mk(λ a => if n <= a { f(a) } else { g(a) }) }
+
+theorem bool_view_at_new(n, a: ℕ, h: n <= a, f, g: ℕ → Bool, p: f(a) = true): mk_bool_view(n, f, g).here_(a) {
+    have eq: (if n <= a { f(a) } else { g(a) }) = f(a) := by rw(h);
+    eq.trans(p)
+}
+
+theorem mixed_sort_bool_if(n: ℕ): (if n = 0 { n = 0 } else { true }) {
+    if h: n = 0 { h } else { Refl() }
+}
+
+struct BoxedNat<A> {
+    val: A,
+}
+
+fn of_boxed(k: BoxedNat<ℕ>, s, n: ℕ) → ℕ { if k.val = n { s } else { 0 } }
+
+theorem boxed_if_multi(j, s, n: ℕ):
+    of_boxed(BoxedNat::mk(j), s, n) + (if j = n { 1 } else { 2 }) = (if j = n { s + 1 } else { 2 })
+{
+    rw(of_boxed);
+    if h: j = n { Refl() } else { Refl() }
+}
+
+// # `omega` reflects `Decide` bits in hypotheses and goals
+
+theorem omega_leb_hyp(a, b: ℕ, h: Nat::le_bool(a, b) = true): a <= b { by omega }
+
+theorem omega_leb_false_hyp(a, b: ℕ, h: Nat::le_bool(a, b) = false): b < a { by omega }
+
+theorem omega_same_hyp(a, b: ℕ, h: Nat::eq_bool(a, b) = true): a = b { by omega }
+
+theorem omega_same_false_hyp(a, b: ℕ, h: Nat::eq_bool(a, b) = false): a != b { by omega }
+
+theorem omega_leb_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) = true { by omega }
+
+theorem omega_leb_false_goal(a, b: ℕ, h: b < a): Nat::le_bool(a, b) = false { by omega }
+
+theorem omega_same_goal(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) = true { by omega }
+
+theorem omega_same_false_goal(a, b: ℕ, h: a != b): Nat::eq_bool(a, b) = false { by omega }
+
+theorem omega_bare_bit_hyp(a, b: ℕ, h: Nat::le_bool(a, b)): a <= b { by omega }
+
+theorem omega_bare_bit_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) { by omega }
+
+theorem omega_is_true_hyp(a, b: ℕ, h: Bool::IsTrue(Nat::le_bool(a, b))): a <= b { by omega }
+
+theorem omega_is_true_goal(a, b: ℕ, h: a <= b): Bool::IsTrue(Nat::le_bool(a, b)) { by omega }
+
+theorem omega_not_is_true_hyp(a, b: ℕ, h: ¬Bool::IsTrue(Nat::le_bool(a, b))): b < a { by omega }
+
+theorem omega_not_is_true_goal(a, b: ℕ, h: b < a): ¬Bool::IsTrue(Nat::le_bool(a, b)) { by omega }
+
+theorem omega_flipped_hyp(a, b: ℕ, h: true = Nat::le_bool(a, b)): a <= b { by omega }
+
+theorem omega_flipped_goal(a, b: ℕ, h: b < a): false = Nat::le_bool(a, b) { by omega }
+
+theorem omega_ne_bool_hyp(a, b: ℕ, h: Nat::le_bool(a, b) != false): a <= b { by omega }
+
+theorem omega_ne_bool_goal(a, b: ℕ, h: a <= b): Nat::le_bool(a, b) != false { by omega }
+
+theorem omega_flipped_ne_in_or(a, b: ℕ, h: a = 0 ∨ true != Nat::le_bool(a, b), k: a != 0): b < a { by omega }
+
+theorem omega_flipped_ne_false_in_or(a, b: ℕ, h: a = 0 ∨ false != Nat::le_bool(a, b), k: a != 0): a <= b { by omega }
+
+theorem omega_bool_not(a, b: ℕ, h: Bool::not(Nat::le_bool(a, b)) = true): Bool::not(Nat::le_bool(b, a)) = false {
+    by omega
+}
+
+theorem omega_bool_and_hyp(a, b, c: ℕ, h: Bool::and(Nat::le_bool(a, b), Nat::le_bool(b, c)) = true): a <= c { by omega }
+
+theorem omega_bool_and_false_hyp(
+    a, b, c: ℕ,
+    h: Bool::and(Nat::le_bool(a, b), Nat::le_bool(b, c)) = false,
+    k: a <= b,
+): c < b {
+    by omega
+}
+
+theorem omega_bool_and_goal(a, b, c: ℕ, h: a <= b, k: b <= c):
+    Bool::and(Nat::le_bool(a, b), Nat::le_bool(a, c)) = true
+{
+    by omega
+}
+
+theorem omega_bool_and_taut(x: ℕ): Bool::and(Nat::le_bool(x, 0), Nat::le_bool(1, x)) = false { by omega }
+
+theorem omega_bool_and_opaque(a, b: ℕ, flag: Bool, h: b < a): Bool::and(Nat::le_bool(a, b), flag) = false { by omega }
+
+theorem omega_bool_or_hyp(a, b, c: ℕ, h: Bool::or(Nat::le_bool(a, b), Nat::eq_bool(a, c)) = true, k: b < a): a = c {
+    by omega
+}
+
+theorem omega_bool_or_false_goal(a, b, c, d: ℕ, h: b < a, k: d < c):
+    Bool::or(Nat::le_bool(a, b), Nat::le_bool(c, d)) = false
+{
+    by omega
+}
+
+theorem omega_bool_or_taut(x, y: ℕ): Bool::or(Nat::le_bool(x, y), Nat::le_bool(y, x)) = true { by omega }
+
+theorem omega_bool_or_opaque(a, b: ℕ, flag: Bool, h: a <= b): Bool::or(Nat::le_bool(a, b), flag) = true { by omega }
+
+theorem omega_also_hyp(a, b, c: ℕ, h: Condition::also(Nat::le_bool(a, b), λ _ => Nat::le_bool(b, c)) = true): a <= c {
+    by omega
+}
+
+theorem omega_also_goal(a, b: ℕ, h: a < b): Condition::also(Nat::le_bool(a, b), λ _ => Nat::le_bool(a + 1, b)) = true {
+    by omega
+}
+
+theorem omega_also_false_goal(x: ℕ): Condition::also(Nat::le_bool(x, 0), λ _ => Nat::le_bool(1, x)) = false { by omega }
+
+theorem omega_unless_hyp(
+    a, b, c, d: ℕ,
+    h: Condition::unless(Nat::le_bool(a, b), λ _ => Nat::le_bool(c, d)) = false,
+): b < a ∧ d < c {
+    by omega
+}
+
+theorem omega_unless_goal(x, y: ℕ): Condition::unless(Nat::le_bool(x, y), λ _ => Nat::le_bool(y, x)) = true { by omega }
+
+fn below_bit(x, n: ℕ) → Bool { Nat::le_bool(x + 1, n) }
+
+inst fn below_bit_dec({ x, n: ℕ }) → Decide<x < n> {
+    Decide::mk(
+        match le_decb(x + 1, n) {
+            Inl(h) => Inl(by omega),
+            Inr(h) => Inr(by omega),
+        },
+        below_bit(x, n),
+        And::mk(λ h => { rw(below_bit) in h; by omega }, λ h => { rw(below_bit) in h; by omega }),
+    )
+}
+
+theorem omega_custom_decide(x, n: ℕ, h: below_bit(x, n) = true): below_bit(x, n + 1) = true { by omega }
+
+theorem omega_custom_decide_false(x, n: ℕ, h: below_bit(x, n) = false): n <= x { by omega }
+
+theorem omega_deceq_bit(a, b: ℕ, h: Nat::dec_eq.eq_bit(a, b) = true): Nat::dec_eq.eq_bit(b, a) = true { by omega }

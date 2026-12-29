@@ -161,10 +161,10 @@ theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=)
                 by omega
             } else {
                 have next: room(y.at(b)) < room(x.at(b)) :=
-                    less(_, _, low(b, List::has_iff_mem(_, b).mpr(m)), h(b), back);
+                    less(_, _, low(b, List::has_iff_mem.mpr(m)), h(b), back);
                 by omega
             };
-            List::sum_lt(s.elems, λ a => room(y.at(a)), λ a => room(x.at(a)), a, less(_, _, low(a, here), h(a), no), each, List::has_iff_mem(_, a).mp(here))
+            List::sum_lt(s.elems, λ a => room(y.at(a)), λ a => room(x.at(a)), a, less(_, _, low(a, here), h(a), no), each, List::has_iff_mem.mp(here))
         },
     }
 }
@@ -181,7 +181,7 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=)> {
 
     theorem le_after(flow: Flow<V, L>, x: V → L, { a, b: V }, h: flow.graph.edge(a, b)): x(b) <= flow.after(x, a) {
         have next: b ∈ flow.graph.next(a) := flow.graph.has_next(a, b).trans(h);
-        List::le_joined(_, x, b, List::has_iff_mem(_, b).mp(next))
+        List::le_joined(_, x, b, List::has_iff_mem.mp(next))
     }
 
     theorem after_le(
@@ -189,7 +189,7 @@ namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=)> {
         h: ∀ b: V, flow.graph.edge(a, b) → x(b) <= y,
     ): flow.after(x, a) <= y {
         List::joined_le(_, x, y, λ b m => {
-            have next: b ∈ flow.graph.next(a) := List::has_iff_mem(_, b).mpr(m);
+            have next: b ∈ flow.graph.next(a) := List::has_iff_mem.mpr(m);
             h(b, Eq::trans(flow.graph.has_next(a, b), next))
         })
     }

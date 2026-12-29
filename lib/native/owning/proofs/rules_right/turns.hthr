@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -28,7 +28,7 @@ namespace Places {
             reg(a) => match y {
                 reg(b) => λ h => {
                     have kn := w.facts.known(Name::reg(a), Name::reg(b), p, q, one, two);
-                    rw(is_apart_(_, Bool::and_true_split(_, _, h).left)) in kn;
+                    rw(is_apart_(_, Bool::and_true_split(h).left)) in kn;
                     kn
                 },
                 root(j) => λ h => apart_flip({
@@ -52,7 +52,7 @@ namespace Places {
                         p,
                         q,
                         h,
-                        λ e => impossible_tf(Eq::trans(same_self(i), cong_fn(same(i), root_of(
+                        λ e => impossible_tf(Eq::trans(same_self(i), cong_fn(Nat::eq_bool(i), root_of(
                             two.witness,
                             i,
                             j,
@@ -150,7 +150,7 @@ namespace Places {
         f: Facts, kind: Name → Kind, T: Turn, z: Name, u: Use, y: Name,
         h: used(f, kind, T, z, u).mine(y),
     ): T.mine(y) × StaysBy(f, kind, T, y, z, u) {
-        have two := Bool::and_true_split(_, _, h);
+        have two := Bool::and_true_split(h);
         (two.left, λ hit => or_right(_, _, cong_fn(Bool::not, hit), two.right))
     }
 
@@ -274,14 +274,14 @@ namespace Places {
             → StaysBy(f, kind, T, y, Name::reg(r), use_of(kind(Name::reg(r))))
     {
         match xs {
-            [] => λ h => (h, λ _ r no => Option::none_ne_some(r, no, _)),
+            [] => λ h => (h, λ _ r no => Option::none_ne_some(no)),
             [a, ..xs] with (ih) => λ h => {
                 let two :=
                     used_keeps(f, kind, used_regs(f, kind, T, xs), Name::reg(a), use_of(kind(Name::reg(a))), y, h);
                 let rest := ih(two.fst);
                 (rest.fst, λ n r is_ => match n {
                     0 =>
-                        { rw(-(Option::some_inj(_, _, is_))); stays_free(regs_free(f, kind, T, xs), two.snd) },
+                        { rw(-(Option::some_inj(is_))); stays_free(regs_free(f, kind, T, xs), two.snd) },
                     n + 1 => rest.snd(n, r, is_),
                 })
             },
@@ -297,7 +297,7 @@ namespace Places {
             → StaysBy(f, kind, T, y, Name::reg(r), u(kind(Name::reg(r))))
     {
         match xs {
-            [] => λ _ h => (h, λ _ r no => Option::none_ne_some(r, no, _)),
+            [] => λ _ h => (h, λ _ r no => Option::none_ne_some(no)),
             [a, ..xs] with (ih) => λ on => {
                 let rest: ℕ → Bool := λ j => on(Succ(j));
                 let U := used_lent(f, kind, u, T, xs)(rest);
@@ -307,7 +307,7 @@ namespace Places {
                         let more := ih(rest, two.fst);
                         (more.fst, λ n r is_ => match n {
                             0 => λ _ => {
-                                rw(-Option::some_inj(_, _, is_));
+                                rw(-Option::some_inj(is_));
                                 stays_free(lent_free(f, kind, u, T, xs, rest), two.snd)
                             },
                             n + 1 => more.snd(n, r, is_),
@@ -389,7 +389,7 @@ namespace Places {
                     Some(_) => λ no _ => impossible_tf(no),
                 }
             },
-            root(i) => λ _ h => Bool::and_true_split(_, _, h).left,
+            root(i) => λ _ h => Bool::and_true_split(h).left,
         }
     }
 
@@ -408,7 +408,7 @@ namespace Places {
         h: Points(s.tree(c), p),
         g: Points(s.tree(e), q),
     ): Apart(p, q) {
-        w.facts.split(i, i, c, e, p, q, or_right(_, _, writes, Bool::and_true_split(_, _, one).right), differ, a, b, h, g)
+        w.facts.split(i, i, c, e, p, q, or_right(_, _, writes, Bool::and_true_split(one).right), differ, a, b, h, g)
     }
 
     // # Knowing less
@@ -491,9 +491,9 @@ namespace Places {
 
     theorem use_at(f: Facts, rs: List<ℕ>): AllUse(f, rs) → (j, a: ℕ) → arg(rs, j) = Some(a) → f.use_(Name::reg(a)) {
         match rs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [r, ..rs] with (ih) => λ all j a => match j {
-                0 => λ h => { rw(-(Option::some_inj(_, _, h))); all.fst },
+                0 => λ h => { rw(-(Option::some_inj(h))); all.fst },
                 j + 1 => λ h => ih(all.snd, j, a, h),
             },
         }
@@ -501,11 +501,11 @@ namespace Places {
 
     theorem all_at(xs: List<ℕ>, p: ℕ → Bool): all_of(xs, p) → (j, a: ℕ) → arg(xs, j) = Some(a) → p(a) {
         match xs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [x, ..xs] with (ih) => λ all j a => {
-                have both := Bool::and_true_split(_, _, all);
+                have both := Bool::and_true_split(all);
                 match j {
-                    0 => λ h => { rw(-Option::some_inj(_, _, h)); both.left },
+                    0 => λ h => { rw(-Option::some_inj(h)); both.left },
                     j + 1 => λ h => ih(both.right, j, a, h),
                 }
             },
@@ -517,7 +517,7 @@ namespace Places {
     {
         match xs {
             [] => λ h => impossible_ft(h),
-            [x, ..xs] with (ih) => λ h => match Bool::or_true_split(_, _, h) {
+            [x, ..xs] with (ih) => λ h => match Bool::or_true_split(h) {
                 Inl(h) => ⟨0, ⟨x, (Refl(), h)⟩⟩,
                 Inr(h) => {
                     let ⟨j, a, is_, whole⟩ := ih(h);
@@ -531,7 +531,7 @@ namespace Places {
         (on: ℕ → Bool) → (n, a: ℕ) → arg(lent_open(xs)(on), n) = Some(a) → ∃ j: ℕ, (arg(xs, j) = Some(a)) × on(j)
     {
         match xs {
-            [] => λ _ _ a h => Option::none_ne_some(a, h, _),
+            [] => λ _ _ a h => Option::none_ne_some(h),
             [x, ..xs] with (ih) => λ on n a => {
                 let on2 := λ (j: ℕ) => on(Succ(j));
                 let more: (n: ℕ) → arg(lent_open(xs)(on2), n) = Some(a) → ∃ j: ℕ, (arg([x, ..xs], j) = Some(a)) × on(j) := λ n h => {
@@ -553,7 +553,7 @@ namespace Places {
     theorem has_at(xs: List<ℕ>, r: ℕ): has(xs, r) → ∃ j: ℕ, arg(xs, j) = Some(r) {
         match xs {
             [] => λ h => impossible_ft(h),
-            [x, ..xs] with (ih) => λ h => match Bool::or_true_split(_, _, h) {
+            [x, ..xs] with (ih) => λ h => match Bool::or_true_split(h) {
                 Inl(yes) => ⟨0, cong_fn(λ (x: ℕ) => Some(x), same_sound(x, r, yes))⟩,
                 Inr(more) => {
                     let ⟨j, is_⟩ := ih(more);
@@ -633,7 +633,7 @@ namespace Places {
         }
     }
 
-    theorem not_none(m: ℕ): same(m, 0) = false → 0 < m {
+    theorem not_none(m: ℕ): Nat::eq_bool(m, 0) = false → 0 < m {
         match m {
             0 => λ h => impossible_tf(h),
             m + 1 => λ _ => by omega,
@@ -652,7 +652,7 @@ namespace Places {
 
     // A slice that doesn't go in has cells, isn't a piece of one that was lent, and lies in no node that was.
     theorem part_lost(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ, h: into_part(n, ps, q, a, m) = Cell::none):
-        (same(m, 0) = false) × (inner_part(n, ps, q, a, m) = Cell::none) × (node_part(inner(n, ps, q), a, m) = Cell::none)
+        (Nat::eq_bool(m, 0) = false) × (inner_part(n, ps, q, a, m) = Cell::none) × (node_part(inner(n, ps, q), a, m) = Cell::none)
     {
         let w := or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m));
         let go: (b: Bool) → Bool::select(b, Cell::part(q, a, m), w) = Cell::none → (b = false) × (w = Cell::none) := λ b => match b {
@@ -713,7 +713,7 @@ namespace Places {
         h: every(k, λ i => is_apart(f.know(x, Name::root(i))) || all_lent(k, f, not_slices(c), i)),
     ): InLent(c, s, p) {
         let ⟨i, low, under⟩ := under_root(w.lies, p, there);
-        match Bool::or_true_split(_, _, every_one(k, λ i => is_apart(f.know(x, Name::root(i))) || all_lent(k, f, not_slices(c), i), h, i, low)) {
+        match Bool::or_true_split(every_one(k, λ i => is_apart(f.know(x, Name::root(i))) || all_lent(k, f, not_slices(c), i), h, i, low)) {
             Inl(e) =>
                 match surely_apart_(_, p, [i], e, w.facts.known(x, Name::root(i), p, [i], holds, Refl()), under) {},
             Inr(e) => {
@@ -747,7 +747,7 @@ namespace Places {
         lends: Lends(c, s),
         h: goes_along(k, f, c),
     ): Fit(c, s) {
-        let ⟨regs, trees⟩ := Bool::and_true_split(_, _, h);
+        let ⟨regs, trees⟩ := Bool::and_true_split(h);
         let n := count(c);
         let ps := spots(s, c);
         let lent_: (j, a: ℕ) → arg(c.lent, j) = Some(a) → Covered(n, ps, s.regs(a)) := λ j a is_ => {
@@ -766,13 +766,13 @@ namespace Places {
         };
         Fit::mk(
             lends.places,
-            λ r a is_ => match Bool::or_true_split(_, _, all_at(c.passed, λ r => has(c.lent, r) || stays_inside(k, f, not_slices(c), Name::reg(r)), regs, r, a, is_)) {
+            λ r a is_ => match Bool::or_true_split(all_at(c.passed, λ r => has(c.lent, r) || stays_inside(k, f, not_slices(c), Name::reg(r)), regs, r, a, is_)) {
                 Inl(sent) => {
                     let ⟨j, sent⟩ := has_at(c.lent, a, sent);
                     lent_(j, a, sent)
                 },
                 Inr(inside_) => {
-                    let ⟨good, inside_⟩ := Bool::and_true_split(_, _, inside_);
+                    let ⟨good, inside_⟩ := Bool::and_true_split(inside_);
                     let go: (v: Cell) → s.regs(a) = v → Covered(n, ps, v) := λ v => match v {
                         ref(p) => λ e => {
                             have at_a: Points(s.regs(a), p) := points(e);
@@ -800,11 +800,11 @@ namespace Places {
                 let below_: Under(outer(ps)(z), [j]) := under_trans(_, q, _, below_, under);
                 let test :=
                     every_one(k, λ j => not_in(f, a, j) || stays_inside(k, f, not_slices(c), Name::root(j)), all_at(c.lent, λ a => every(k, λ j => not_in(f, a, j) || stays_inside(k, f, not_slices(c), Name::root(j))), trees, in_.j, a, is_), j, low);
-                let inside_: (p: Path) → Points(s.tree(outer(ps)(z)), p) → InLent(c, s, p) := λ p h => match Bool::or_true_split(_, _, test) {
+                let inside_: (p: Path) → Points(s.tree(outer(ps)(z)), p) → InLent(c, s, p) := λ p h => match Bool::or_true_split(test) {
                     Inl(no) =>
                         match surely_apart_(_, q, [j], no, w.facts.known(Name::reg(a), Name::root(j), q, [j], at_a, Refl()), under) {},
                     Inr(yes) => {
-                        let ⟨good, inside_⟩ := Bool::and_true_split(_, _, yes);
+                        let ⟨good, inside_⟩ := Bool::and_true_split(yes);
                         inside_right(w, c, use_, lends, Name::root(j), p, ⟨outer(ps)(z), (below_, h)⟩, leads_points(_, p, w.facts.stored(j, _, good, below_), h), inside_)
                     },
                 };

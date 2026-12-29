@@ -126,19 +126,19 @@ namespace Native::Owning::InHeap {
             → Places::has(there_are(blocks), c)
     {
         match zs {
-            [] => λ _ _ _ v no => Option::none_ne_some(v, no, _),
+            [] => λ _ _ _ v no => Option::none_ne_some(no),
             [z, ..zs] with (ih) => {
                 have by_side: (b: Bool) → (blocks: List<Option<ℕ>>) → (n, c, v: ℕ) → one_name(b, new_names(zs))(blocks, n)(c) = Some(v) → Places::has(there_are(blocks), c) := λ b => match b {
                     false => λ blocks n c v is => ih(blocks, Succ(n), c, v, is),
                     true => λ blocks => match blocks {
-                        [] => λ _ _ v no => Option::none_ne_some(v, no, _),
+                        [] => λ _ _ v no => Option::none_ne_some(no),
                         [b, ..blocks] => match b {
                             None => λ n c v is => ih(blocks, Succ(n), c, v, is),
                             Some(at_) => λ n c v is => match is_or_not(c, at_) {
                                 Inl(here) =>
                                     cong_fn(Places::has([at_, ..there_are(blocks)]), here).trans(has_cons_here(_, _)),
                                 Inr(other) =>
-                                    cong_fn(λ (b: Bool) => same(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
+                                    cong_fn(λ (b: Bool) => Nat::eq_bool(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
                             },
                         },
                     },
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
             mk(u, x) => match u {
                 thing(l) => match e: l.same_(k).is_some() {
                     true =>
-                        λ is => Inl((Option::some_inj(_, _, is).symm, cong_fn(λ (b: Bool) => Bool::select(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
+                        λ is => Inl((Option::some_inj(is).symm, cong_fn(λ (b: Bool) => Bool::select(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
                     false =>
                         λ is => Inr((is, cong_fn(λ (b: Bool) => Bool::select(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
                 },
@@ -224,7 +224,7 @@ namespace Native::Owning::InHeap {
         have names: (c: ℕ) → new_names([z, ..zs])(blocks, vals.size)(c) = new_names(zs)(blocks, vals.size + 1)(c) :=
             λ c => names_plain(z, zs, blocks, vals.size, c, plain).trans(cong_fn(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(vals.size).symm));
         let split := vals_split(s.there);
-        let eq := cons_inj(_, _, _, _, split.is_);
+        let eq := cons_inj(split.is_);
         Coming::mk(
             s.holds,
             s.tidy,
@@ -280,7 +280,7 @@ namespace Native::Owning::InHeap {
             [] => λ is => Inr(is),
             [_, .._] => λ is => match is_or_not(c, at_.to_nat()) {
                 Inl(here) =>
-                    Inl((Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_.to_nat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
+                    Inl((Option::some_inj(cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_.to_nat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
                 Inr(other) => Inr(put_else(_, _, _, c, other).symm.trans(is)),
             },
         }
@@ -340,9 +340,9 @@ namespace Native::Owning::InHeap {
             place_new(now.places, n, w).trans(cong_fn(λ (k: Width) => Where::block(now.size, now.size + 1, k), width_is(wide)));
         let ours := has_cons_here(n, now.ours);
         let first := vals_split(s.there);
-        let eq := cons_inj(_, _, _, _, first.is_);
+        let eq := cons_inj(first.is_);
         let second := vals_split(first.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd)));
-        let eq2 := cons_inj(_, _, _, _, second.is_);
+        let eq2 := cons_inj(second.is_);
         have begins: t.get(now.size) = Some(word_value(at_)) :=
             first.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst));
         have places: t.get(now.size + 1) = Some(word_value(k)) :=
@@ -433,7 +433,7 @@ namespace Native::Owning::InHeap {
                     s.values,
                     λ c v has_ => match s.owned(c, v, has_) {
                         Inl(o) => o,
-                        Inr(no) => Option::none_ne_some(v, no, _),
+                        Inr(no) => Option::none_ne_some(no),
                     },
                     s.things,
                     s.lent,
@@ -467,17 +467,17 @@ namespace Native::Owning::InHeap {
         (blocks: List<Option<ℕ>>) → (n, c, v: ℕ) → new_names(zs)(blocks, n)(c) = Some(v) → n <= v
     {
         match zs {
-            [] => λ _ _ _ v no => Option::none_ne_some(v, no, _),
+            [] => λ _ _ _ v no => Option::none_ne_some(no),
             [z, ..zs] with (ih) => {
                 have by_side: (b: Bool) → (blocks: List<Option<ℕ>>) → (n, c, v: ℕ) → one_name(b, new_names(zs))(blocks, n)(c) = Some(v) → n <= v := λ b => match b {
                     false => λ blocks n c v is => one_less(n, v, ih(blocks, Succ(n), c, v, is)),
                     true => λ blocks => match blocks {
-                        [] => λ _ _ v no => Option::none_ne_some(v, no, _),
+                        [] => λ _ _ v no => Option::none_ne_some(no),
                         [b, ..blocks] => match b {
                             None => λ n c v is => one_less(n, v, ih(blocks, Succ(n), c, v, is)),
                             Some(at_) => λ n c v is => match is_or_not(c, at_) {
                                 Inl(here) =>
-                                    carry(λ (v: ℕ) => n <= v, _, _, Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_, Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)), le_refl(n)),
+                                    carry(λ (v: ℕ) => n <= v, _, _, Option::some_inj(cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_, Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)), le_refl(n)),
                                 Inr(other) =>
                                     one_less(n, v, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))),
                             },

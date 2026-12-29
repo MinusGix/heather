@@ -130,9 +130,9 @@ namespace Packs {
         n: ℕ, ds: Digits, i, lo, len: ℕ,
         is: n = ds.pack(),
         fit: ds.Fit(),
-        at: ds.unit(i) = pow(2, lo),
-        wide: ds.values(i) = pow(2, len),
-    ): (n / pow(2, lo)) % pow(2, len) = ds.at(i) {
+        at: ds.unit(i) = 2 ^ lo,
+        wide: ds.values(i) = 2 ^ len,
+    ): (n / 2 ^ lo) % 2 ^ len = ds.at(i) {
         by rw(is, Path::back(at), Path::back(wide), Digits::reads(ds, i, fit))
     }
 
@@ -140,17 +140,17 @@ namespace Packs {
     theorem reduced(
         n: ℕ, ds: Digits, i, lo, len: ℕ,
         k: Packs(n, ds),
-        at: ds.unit(i) = pow(2, lo),
-        wide: ds.values(i) = pow(2, len),
-    ): ((n % 256) / pow(2, lo)) % pow(2, len) = ds.at(i) {
+        at: ds.unit(i) = 2 ^ lo,
+        wide: ds.values(i) = 2 ^ len,
+    ): ((n % 256) / 2 ^ lo) % 2 ^ len = ds.at(i) {
         by rw(Native::mod_eq_of_lt(sides(n, ds, k).fst), number(n, ds, i, lo, len, k.fst, k.snd.fst, at, wide))
     }
 
     theorem field(
         n: ℕ, ds: Digits, i, lo, len: ℕ,
         k: Packs(n, ds),
-        at: ds.unit(i) = pow(2, lo),
-        wide: ds.values(i) = pow(2, len),
+        at: ds.unit(i) = 2 ^ lo,
+        wide: ds.values(i) = 2 ^ len,
     ): Prefixes::byte(n).field(lo, len) = ds.at(i) {
         Path::then(Feed::field_byte(n, lo, len), reduced(n, ds, i, lo, len, k, at, wide))
     }
@@ -163,10 +163,10 @@ namespace Packs {
     theorem inverted(
         n: ℕ, ds: Digits, i, lo, len: ℕ,
         k: Packs(n, ds),
-        at: ds.flip().unit(i) = pow(2, lo),
-        wide: ds.flip().values(i) = pow(2, len),
+        at: ds.flip().unit(i) = 2 ^ lo,
+        wide: ds.flip().values(i) = 2 ^ len,
     ): Head::inverted(Prefixes::byte(n), lo, len) = ds.flip().at(i) {
         let s := sides(n, ds, k);
-        Path::then(Feed::field_eq(Prefixes::byte(n).complement(), lo, len), Path::then(Path::along(λ z => (z / pow(2, lo)) % pow(2, len), complement(n, s.fst)), number(_, ds.flip(), i, lo, len, s.snd, Digits::flips(ds, k.snd.fst).snd, at, wide)))
+        Path::then(Feed::field_eq(Prefixes::byte(n).complement(), lo, len), Path::then(Path::along(λ z => (z / 2 ^ lo) % 2 ^ len, complement(n, s.fst)), number(_, ds.flip(), i, lo, len, s.snd, Digits::flips(ds, k.snd.fst).snd, at, wide)))
     }
 }

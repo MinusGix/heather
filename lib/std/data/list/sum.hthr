@@ -5,6 +5,7 @@
 // The values can be of any type with a commutative `+`. `std::finite::sum` has the same for
 // multisets, sets and maps.
 import self::list;
+import std::core::perm;
 export import std::algebra::ring::naturals;
 
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
@@ -53,6 +54,16 @@ namespace List<A, B: AddCommMonoid> {
                 λ h => B.trans(B.add_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))), B.zero_add(0)),
         }
     }
+
+    // The order of a list doesn't matter for its sum.
+    theorem sum_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys), f: A → B): xs.sum(f) ≈ ys.sum(f) {
+        match p {
+            PNil => B.refl(0),
+            PCons(x, s, t, _) with (ih) => B.add_congr(B.refl(f(x)), ih),
+            PSwap(x, y, t) => B.add_left_comm(f(x), f(y), t.sum(f)),
+            PTrans(_, _, _, _, _) with (first, second) => B.trans(first, second),
+        }
+    }
 }
 
 // A sum of sums, in the other order.
@@ -72,10 +83,10 @@ theorem List::sum_update<A, B: AddCommMonoid>(
     h: xs.get(i) = Some(x),
 ): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
     match xs generalizing (i, h) {
-        [] => Option::none_ne_some(_, h, _),
+        [] => Option::none_ne_some(h),
         [a, ..t] with (ih) => match i {
             0 => {
-                have same: a = x := Option::some_inj(_, _, h);
+                have same: a = x := Option::some_inj(h);
                 rw(same);
                 have swapped: (f(g(x)) + t.sum(f)) + f(x) ≈ (f(x) + t.sum(f)) + f(g(x)) := by abel;
                 swapped
@@ -140,5 +151,83 @@ namespace List<A: AddCommMonoid> {
     // For a loop over the items: `x` comes after those that are done.
     theorem sum_last(xs: List<A>, x: A): (∑ y ∈ xs ++ [x], y) ≈ (∑ y ∈ xs, y) + x {
         A.trans(List::sum_append(xs, [x], λ y => y), A.add_congr(A.refl(_), AddCommMonoid::add_zero(x)))
+    }
+}
+
+// Products are sums for the monoid with `*` and `1`.
+fn CommSemiring::product_monoid<K: CommSemiring> → AddCommMonoid<K> {
+    AddCommMonoid {
+        zero: K.one,
+        add: K.mul,
+        add_congr: λ x x2 y y2 h g => K.mul_congr(h, g),
+        add_assoc: K.mul_assoc,
+        add_comm: K.mul_comm,
+        zero_add: K.one_mul,
+    }
+}
+
+fn List::prod<A, K: Semiring>(xs: List<A>, f: A → K) → K {
+    match xs {
+        [] => 1,
+        [x, ..t] with (ih) => f(x) * ih,
+    }
+}
+
+namespace List<A, K: Semiring> {
+    theorem prod_append(xs, ys: List<A>, f: A → K): (xs ++ ys).prod(f) ≈ xs.prod(f) * ys.prod(f) {
+        match xs {
+            [] => K.symm(K.one_mul(_)),
+            [x, ..t] with (ih) => calc {
+                f(x) * (t ++ ys).prod(f) ≈ f(x) * (t.prod(f) * ys.prod(f)) := K.mul_congr(K.refl(_), ih),
+                _ ≈ (f(x) * t.prod(f)) * ys.prod(f) := K.symm(K.mul_assoc(_, _, _)),
+            },
+        }
+    }
+
+    theorem prod_map<C>(xs: List<C>, g: C → A, f: A → K): xs.map(g).prod(f) ≈ ∏ x ∈ xs, f(g(x)) {
+        match xs {
+            [] => K.refl(1),
+            [x, .._] with (ih) => K.mul_congr(K.refl(f(g(x))), ih),
+        }
+    }
+
+    theorem prod_congr(xs: List<A>, { f, g: A → K }): (∀ x ∈ xs, f(x) ≈ g(x)) → xs.prod(f) ≈ xs.prod(g) {
+        match xs {
+            [] => λ _ => K.refl(1),
+            [x, ..t] with (ih) => λ h => K.mul_congr(h(x, Inl(Refl())), ih(λ y m => h(y, Inr(m)))),
+        }
+    }
+}
+
+namespace List<A, K: CommSemiring> {
+    // The order of a list doesn't matter for its product.
+    theorem prod_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys), f: A → K): xs.prod(f) ≈ ys.prod(f) {
+        match p {
+            PNil => K.refl(1),
+            PCons(x, s, t, _) with (ih) => K.mul_congr(K.refl(f(x)), ih),
+            PSwap(x, y, t) => calc {
+                f(x) * (f(y) * t.prod(f)) ≈ f(x) * f(y) * t.prod(f) := K.symm(K.mul_assoc(_, _, _)),
+                _ ≈ f(y) * f(x) * t.prod(f) := K.mul_congr(K.mul_comm(_, _), K.refl(_)),
+                _ ≈ f(y) * (f(x) * t.prod(f)) := K.mul_assoc(_, _, _),
+            },
+            PTrans(_, _, _, _, _) with (first, second) => K.trans(first, second),
+        }
+    }
+
+    theorem prod_scale(a: K, xs: List<A>, f: A → K): (∏ x ∈ xs, a * f(x)) ≈ a ^ xs.len() * xs.prod(f) {
+        match xs {
+            [] => K.symm(K.one_mul(1)),
+            [x, ..t] with (ih) => calc {
+                a * f(x) * (∏ y ∈ t, a * f(y)) ≈ a * f(x) * (a ^ t.len() * t.prod(f)) := K.mul_congr(K.refl(_), ih),
+                _ ≈ a * (f(x) * (a ^ t.len() * t.prod(f))) := K.mul_assoc(_, _, _),
+                _ ≈ a * (a ^ t.len() * (f(x) * t.prod(f))) := K.mul_congr(K.refl(_), calc {
+                    f(x) * (a ^ t.len() * t.prod(f)) ≈ f(x) * a ^ t.len() * t.prod(f) := K.symm(K.mul_assoc(_, _, _)),
+                    _ ≈ a ^ t.len() * f(x) * t.prod(f) := K.mul_congr(K.mul_comm(_, _), K.refl(_)),
+                    _ ≈ a ^ t.len() * (f(x) * t.prod(f)) := K.mul_assoc(_, _, _),
+                }),
+                _ ≈ a * a ^ t.len() * (f(x) * t.prod(f)) := K.symm(K.mul_assoc(_, _, _)),
+                _ ≈ a ^ t.len() * a * (f(x) * t.prod(f)) := K.mul_congr(K.mul_comm(_, _), K.refl(_)),
+            },
+        }
     }
 }

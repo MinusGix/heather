@@ -128,7 +128,7 @@ namespace Native {
     fn free_of(p: ℕ, hs: Know) → Bool {
         match hs {
             [] => true,
-            [h, .._] with (rest) => and_then(same(p, h.fst).not(), rest),
+            [h, .._] with (rest) => and_then(Nat::eq_bool(p, h.fst).not(), rest),
         }
     }
 
@@ -217,7 +217,9 @@ namespace Native {
         }
     }
 
-    theorem differs(a, b: ℕ, h: a = b → Empty): same(a, b).not() = true { map_eq(Bool::not, _, _, chosen_not(a, b, h)) }
+    theorem differs(a, b: ℕ, h: a = b → Empty): Nat::eq_bool(a, b).not() = true {
+        map_eq(Bool::not, _, _, chosen_not(a, b, h))
+    }
 
     theorem operands_free(xs: List<Arg>): (p, q: ℕ) → q < p → free_of(q, operands(xs)(p)) = true {
         match xs {
@@ -528,7 +530,7 @@ namespace Native {
         λ k small => Wide::below_both(s, wide_place(r), first_wide, 15 + (up + k), x, Wide::place_up(r), Wide::slot_below(f, up + k, up_small(up, n, f.slots, k, le, small))).trans(g(k, small))
     }
 
-    theorem pair_room(up, n, m, x: ℕ, le: up + n <= m, top: 2 + x <= n): leb(2 + (up + x), m) {
+    theorem pair_room(up, n, m, x: ℕ, le: up + n <= m, top: 2 + x <= n): Nat::le_bool(2 + (up + x), m) {
         leb_true(_, _, by omega)
     }
 
@@ -875,7 +877,7 @@ namespace Native {
     // ## Calls
 
     theorem larger_least(a, b, n: ℕ, h: a <= n, g: b <= n): larger_of(a, b) <= n {
-        match bool_dec(leb(Succ(b), a)) {
+        match bool_dec(Nat::le_bool(Succ(b), a)) {
             Inl(e) => eq_subst_l(λ (k: ℕ) => k <= n, map_eq(λ (c: Bool) => way(c, a, b), _, _, e), h),
             Inr(e) => eq_subst_l(λ (k: ℕ) => k <= n, map_eq(λ (c: Bool) => way(c, a, b), _, _, e), g),
         }
@@ -886,7 +888,9 @@ namespace Native {
     // These are registers and slots. A slot of a convention has no word of ours: it is below
     // them, with an argument for a call, or above, with the return address or an argument
     // of ours. `m` is how many slots there are.
-    fn no_word(up, n, m, p: ℕ) → Bool { and_then(leb(Succ(p), 15 + up) || leb(15 + (up + n), p), in_frame(m, p)) }
+    fn no_word(up, n, m, p: ℕ) → Bool {
+        and_then(Nat::le_bool(Succ(p), 15 + up) || Nat::le_bool(15 + (up + n), p), in_frame(m, p))
+    }
 
     fn usable(up, n, m, p: ℕ) → Bool { is_reg(p) || no_word(up, n, m, p) }
 
@@ -900,9 +904,9 @@ namespace Native {
 
     // It isn't the slot of a word.
     theorem word_apart(up, n, m, p, k: ℕ, h: usable(up, n, m, p), small: k < n, e: p = 15 + (up + k)): Empty {
-        match Bool::or_true_split(_, _, h) {
+        match Bool::or_true_split(h) {
             Inl(r) => reg_apart(up, p, k, reg_ok(p, r), e),
-            Inr(r) => match Bool::or_true_split(_, _, both_true(_, _, r).fst) {
+            Inr(r) => match Bool::or_true_split(both_true(_, _, r).fst) {
                 Inl(below_) => {
                     have less: Succ(p) <= 15 + up := le_of_leb(_, _, below_);
                     by omega
@@ -933,7 +937,7 @@ namespace Native {
     }
 
     // A place isn't touched on the way to `q`.
-    fn untouched(p, q: ℕ) → Bool { and_then(same(p, q).not(), is_reg(q) || same(p, 0).not()) }
+    fn untouched(p, q: ℕ) → Bool { and_then(Nat::eq_bool(p, q).not(), is_reg(q) || Nat::eq_bool(p, 0).not()) }
 
     fn all_untouched(p: ℕ, ps: List<ℕ>) → Bool {
         match ps {
@@ -1054,7 +1058,9 @@ namespace Native {
         }
     }
 
-    theorem clear_there(p: ℕ, ps: List<ℕ>): clear_of(p, ps) → ∀ i < ps.len(), same(p, nth_place(ps)(i)) = false {
+    theorem clear_there(p: ℕ, ps: List<ℕ>):
+        clear_of(p, ps) → ∀ i < ps.len(), Nat::eq_bool(p, nth_place(ps)(i)) = false
+    {
         match ps {
             [] => λ _ i small => false_elim(below_zero(i, small)),
             [q, ..ps] with (ih) => λ h i small => {
@@ -1169,7 +1175,7 @@ namespace Native {
     // The callee can be called: its places are different ones, and enough of them. Those on
     // the stack are the slots before the words.
     fn can_call(up, n, m: ℕ, v: Convention, f: Routine) → Bool {
-        and_then(leb(v.over, up), and_then(fits(v, f), and_then(places_apart(up, n, m, v.args), can_take(up, n, m, result_places(v, f.ways)))))
+        and_then(Nat::le_bool(v.over, up), and_then(fits(v, f), and_then(places_apart(up, n, m, v.args), can_take(up, n, m, result_places(v, f.ways)))))
     }
 
     fn call_top(c: WordCall) → ℕ { larger_of(c.base + args_count(c.c.f), c.d + results_count(c.c.f)) }
@@ -1236,9 +1242,9 @@ namespace Native {
 
     theorem fits_first(u, n, a, m: ℕ, h: u + (n + a) <= m): u + n <= m { by omega }
 
-    theorem fits_after(u, n, a, m: ℕ, h: u + (n + a) <= m): a <= sub(m, u + n) { by omega }
+    theorem fits_after(u, n, a, m: ℕ, h: u + (n + a) <= m): a <= m - (u + n) { by omega }
 
-    theorem fits_before(u, n, a, m: ℕ, h: u + (n + a) <= m, b: ℕ, g: b <= sub(m, u + n)): u + (n + b) <= m { by omega }
+    theorem fits_before(u, n, a, m: ℕ, h: u + (n + a) <= m, b: ℕ, g: b <= m - (u + n)): u + (n + b) <= m { by omega }
 
     fn step_top(i: WordStep) → ℕ {
         match i {

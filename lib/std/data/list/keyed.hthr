@@ -73,7 +73,7 @@ namespace List {
         { xs: List<A> }, { key: A → K }, { i: ℕ }, { x: A },
         at: xs.get(i) = Some(x),
     ): xs.has_key(key, key(x)) {
-        has_key_of_mem(nth_mem(xs, i, x, at))
+        has_key_of_mem(nth_mem(at))
     }
 
     theorem has_key_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
@@ -107,7 +107,7 @@ namespace List {
         match xs {
             [] => ⟨λ _ _ m => false_elim(m), λ _ => Refl()⟩,
             [x, ..rest] with (ih) => if e: key(x) = k {
-                ⟨λ h => Option::none_ne_some(x, h.symm, _), λ all => false_elim(all(x, Inl(Refl()), e))⟩
+                ⟨λ h => Option::none_ne_some(h.symm), λ all => false_elim(all(x, Inl(Refl()), e))⟩
             } else {
                 ⟨
                     λ h y m => match m {
@@ -125,9 +125,9 @@ namespace List {
         h: xs.find_by(key, k) = Some(x),
     ): x ∈ xs ∧ key(x) = k {
         match xs {
-            [] => Option::none_ne_some(x, h, _),
+            [] => Option::none_ne_some(h),
             [y, ..rest] with (ih) => if e: key(y) = k {
-                have same: y = x := Option::some_inj(_, _, h);
+                have same: y = x := Option::some_inj(h);
                 rw(-same);
                 ⟨Inl(Refl()), e⟩
             } else {
@@ -170,7 +170,7 @@ namespace List {
         u: UniqueKeys(xs, key),
         at: xs.get(i) = Some(x),
     ): xs.find_by(key, key(x)) = Some(x) {
-        find_by_mem(u, nth_mem(xs, i, x, at))
+        find_by_mem(u, nth_mem(at))
     }
 
     theorem find_by_append<A, K: DecEq>(xs, ys: List<A>, key: A → K, k: K):
@@ -248,7 +248,7 @@ namespace UniqueKeys {
                         Refl()
                     },
                 ⟩;
-                Bool::and_true_iff(_, _).trans(iff_and_congr(head, ih))
+                Bool::and_true_iff(a := _, b := _).trans(iff_and_congr(head, ih))
             },
         }
     }
@@ -319,21 +319,21 @@ namespace UniqueKeys {
         same_k: key(x) = key(y),
     ): i = j ∧ x = y {
         match xs {
-            [] => Option::none_ne_some(x, hi, _),
+            [] => Option::none_ne_some(hi),
             [z, ..rest] => match i {
                 0 => match j {
-                    0 => ⟨Refl(), Option::some_inj(_, _, hi.symm.trans(hj))⟩,
+                    0 => ⟨Refl(), Option::some_inj(hi.symm.trans(hj))⟩,
                     j0 + 1 => {
-                        have hx: z = x := Option::some_inj(_, _, hi);
+                        have hx: z = x := Option::some_inj(hi);
                         rw(-hx) in same_k;
-                        false_elim(u.left(y, nth_mem(rest, j0, y, hj), same_k.symm))
+                        false_elim(u.left(y, nth_mem(hj), same_k.symm))
                     },
                 },
                 i0 + 1 => match j {
                     0 => {
-                        have hy: z = y := Option::some_inj(_, _, hj);
+                        have hy: z = y := Option::some_inj(hj);
                         rw(-hy) in same_k;
-                        false_elim(u.left(x, nth_mem(rest, i0, x, hi), same_k))
+                        false_elim(u.left(x, nth_mem(hi), same_k))
                     },
                     j0 + 1 => {
                         let ⟨eq_ij, eq_xy⟩ := get_inj(xs = rest, u.right, i = i0, j = j0, hi, hj, same_k);

@@ -44,7 +44,7 @@ fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
         Nil => match ys { Nil => true, Cons(_, _) => false },
         Cons(a, ar) with (ih) => match ys {
             Nil => false,
-            Cons(b, br) => match same(a, b) { true => ih(br), false => false },
+            Cons(b, br) => match Nat::eq_bool(a, b) { true => ih(br), false => false },
         },
     }
 }
@@ -52,7 +52,7 @@ fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
         match result.snd {
             Nil => false,
             Cons(note, rest) => Bool::and(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
-                note.detail.find(same(59)).is_some())
+                note.detail.find(Nat::eq_bool(59)).is_some())
         }
      }",
 ]);
@@ -454,7 +454,7 @@ fn scoped_protocol() {
         ],
         "match opaque { Some(_) => Blank, None => match v {
         HGlobal(n, xs) => match two_args(args_of(s,s.target)) {
-            None => Blank, Some(pair) => Bool::select(Bool::and(eq,same(pair.fst,pair.snd)),Hd(1),Blank)
+            None => Blank, Some(pair) => Bool::select(Bool::and(eq,Nat::eq_bool(pair.fst,pair.snd)),Hd(1),Blank)
         }, HPi => Blank, HOther => Blank } }",
     );
     extend(&mut m, &mut batch, &format!("theorem inspection{goal}"));
@@ -468,7 +468,7 @@ fn scoped_protocol() {
             ("Spine(2)", "sp: SpineInfo"),
             ("Defeq(Hd(Option::unwrap_or(w,1)),Hd(Option::unwrap_or(u,1)))", "eq: Bool"),
         ],
-        "match w { None => Blank, Some(i) => Bool::select(Bool::and(eq,same(List::len(sp.args),2)),Hd(1),Blank) }",
+        "match w { None => Blank, Some(i) => Bool::select(Bool::and(eq,Nat::eq_bool(List::len(sp.args),2)),Hd(1),Blank) }",
     );
     extend(&mut m, &mut batch, &format!("theorem reductions{goal}"));
     script(

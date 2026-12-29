@@ -9,6 +9,7 @@ import std::word;
 import self::list;
 import self::facts;
 import self::buffer;
+import self::window;
 
 // # Many items at once
 
@@ -16,16 +17,14 @@ theorem nth_take<A>(xs: List<A>, n, j: ℕ, h: j < xs.take(n).len()): xs.take(n)
     Eq::trans(nth_append_lt(xs.take(n), xs.drop(n), j, h), cong_fn(λ ys => ys.get(j), take_append_drop(xs, n)))
 }
 
-fn stored<A>(xs: List<A>, i: ℕ, ys: List<A>) → List<A> { xs.take(i) ++ ys ++ xs.drop(i + ys.len()) }
+fn stored<A>(xs: List<A>, i: ℕ, ys: List<A>) → List<A> { xs.put_window(i, ys) }
 
 theorem len_stored<A>(xs: List<A>, i: ℕ, ys: List<A>, h: i + ys.len() <= xs.len()): stored(xs, i, ys).len() = xs.len() {
-    have before: xs.take(i).len() = i := len_take(xs, i, by omega);
-    have all: (xs.take(i) ++ ys ++ xs.drop(i + ys.len())).len() = xs.len() := by omega;
-    all
+    len_put_window(xs, i, ys, by omega)
 }
 
 theorem nth_stored<A>(xs: List<A>, i: ℕ, ys: List<A>, j: ℕ, h: i <= xs.len()):
-    stored(xs, i, ys).get(i + j) = (ys ++ xs.drop(i + ys.len())).get(j)
+    stored(xs, i, ys).get(i + j) = (ys ++ xs.drop(i).drop(ys.len())).get(j)
 {
     cong_fn(λ k => stored(xs, i, ys).get(k + j), len_take(xs, i, h).symm).trans(nth_append_r(xs.take(i), _, j))
 }
@@ -35,8 +34,7 @@ theorem nth_stored_before<A>(
     h: i <= xs.len(),
     less: k < i,
 ): stored(xs, i, ys).get(k) = xs.get(k) {
-    have in_it: k < xs.take(i).len() := { rw(len_take(xs, i, h)); less };
-    nth_append_lt(xs.take(i), _, k, in_it).trans(nth_take(xs, i, k, in_it))
+    nth_put_window_before(xs, i, ys, k, h, less)
 }
 
 theorem nth_stored_after<A>(
@@ -44,15 +42,7 @@ theorem nth_stored_after<A>(
     h: i <= xs.len(),
     more: i + ys.len() <= k,
 ): stored(xs, i, ys).get(k) = xs.get(k) {
-    let past := k - (i + ys.len());
-    have split: k = i + (ys.len() + past) := by omega;
-    calc {
-        stored(xs, i, ys).get(k) = stored(xs, i, ys).get(i + (ys.len() + past)) := cong_fn(stored(xs, i, ys).get(), split),
-        _ = (ys ++ xs.drop(i + ys.len())).get(ys.len() + past) := nth_stored(xs, i, ys, _, h),
-        _ = xs.drop(i + ys.len()).get(past) := nth_append_r(ys, _, past),
-        _ = xs.get(i + ys.len() + past) := nth_from(xs, _, past),
-        _ = xs.get(k) := cong_fn(xs.get(), by omega),
-    }
+    nth_put_window_after(xs, i, ys, k, h, more)
 }
 
 namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i + ys.len() <= m) {
@@ -63,7 +53,7 @@ namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i +
 
     // Writes `ys` to the places from `i` on.
     fn set_all → Buffer(A, m) {
-        Buffer::mk(stored(b.items, i, ys), { rw(len_stored(b.items, i, ys, fits(b, i, ys, there))); b.room })
+        Buffer::mk(b.items.put_window(i, ys), { rw(len_put_window(b.items, i, ys, { have f := fits(b, i, ys, there); by omega })); b.room })
     }
 }
 
@@ -120,7 +110,7 @@ namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
         a, b: Buffer(A, m), k: ℕ, h: k < m,
         e: a.items.get(k) = b.items.get(k),
     ): Buffer::get(m, a, k, h) = Buffer::get(m, b, k, h) {
-        at_of_nth(_, _, _, _, e.trans(read_index(b.items, k, _).found))
+        at_of_nth(e.trans(read_index(b.items, k, _).found))
     }
 
     theorem up_to(
@@ -185,22 +175,21 @@ namespace Written<A>({ m: Nat }, { value: (i: Nat) → i < m → A → A }) {
     ): Written(m, value, i, i + ys.len(), b, b.set_all(i, ys, there)) {
         have room: m <= b.items.len() := b.room;
         Written(
-            length = len_stored(_, _, _, Buffer::fits(b, i, ys, there)),
+            length = len_put_window(b.items, i, ys, by omega),
             inside = λ k g from to => {
                 let j := k - i;
                 have split: i + j = k := by omega;
                 calc {
-                    stored(b.items, i, ys).get(k) = stored(b.items, i, ys).get(i + j) := cong_fn(stored(b.items, i, ys).get(), split),
-                    _ = (ys ++ b.items.drop(i + ys.len())).get(j) := nth_stored(b.items, i, ys, j, by omega),
-                    _ = ys.get(j) := nth_append_lt(ys, _, j, by omega),
+                    b.items.put_window(i, ys).get(k) = b.items.put_window(i, ys).get(i + j) := cong_fn(b.items.put_window(i, ys).get(), split),
+                    _ = ys.get(j) := nth_put_window(b.items, i, ys, j, by omega, by omega),
                     _ = Some(value(i + j, by omega, Buffer::get(m, b, i + j, by omega))) := each(j, by omega, by omega),
                     _ = Some(value(k, g, Buffer::get(m, b, k, g))) := cong_fn(λ v => Some(v), same_value(value, b, split, by omega, by omega, g)),
                 }
             },
             outside = λ k not => if less: k < i {
-                nth_stored_before(b.items, i, ys, k, by omega, less)
+                nth_put_window_before(b.items, i, ys, k, by omega, less)
             } else {
-                nth_stored_after(b.items, i, ys, k, by omega, le_of_not_lt(_, _, λ to => not(⟨by omega, to⟩)))
+                nth_put_window_after(b.items, i, ys, k, by omega, le_of_not_lt(_, _, λ to => not(⟨by omega, to⟩)))
             },
         )
     }

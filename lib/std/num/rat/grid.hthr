@@ -23,18 +23,18 @@ namespace Rat {
 
     theorem inv_succ_le_one(n: ℕ): inv_succ(n) <= 1 { inv_succ_antitone(0, n, nonneg(n)) }
 
-    theorem inv_pow2_pos(n: ℕ): 0 < inv_pow2(n) { inv_succ_pos(std::num::nat::pow(2, n).pred()) }
+    theorem inv_pow2_pos(n: ℕ): 0 < inv_pow2(n) { inv_succ_pos((2 ^ n).pred()) }
 
     theorem inv_pow2_nonneg(n: ℕ): 0 <= inv_pow2(n) { Order::le_of_lt::<Rat>(inv_pow2_pos(n)) }
 
-    theorem inv_pow2_le_one(n: ℕ): inv_pow2(n) <= 1 { inv_succ_le_one(std::num::nat::pow(2, n).pred()) }
+    theorem inv_pow2_le_one(n: ℕ): inv_pow2(n) <= 1 { inv_succ_le_one((2 ^ n).pred()) }
 
     theorem inv_pow2_antitone(m, n: ℕ, h: m <= n): inv_pow2(n) <= inv_pow2(m) {
-        inv_succ_antitone(std::num::nat::pow(2, m).pred(), std::num::nat::pow(2, n).pred(), pred_mono(std::num::nat::pow(2, m), std::num::nat::pow(2, n), pow_le_pow_r(2, m, n, self_succ(1), h)))
+        inv_succ_antitone((2 ^ m).pred(), (2 ^ n).pred(), pred_mono(2 ^ m, 2 ^ n, pow_le_pow_r(2, m, n, self_succ(1), h)))
     }
 
     theorem inv_pow2_le_inv_succ(n: ℕ): inv_pow2(n) <= inv_succ(n) {
-        inv_succ_antitone(n, std::num::nat::pow(2, n).pred(), pred_mono(Succ(n), std::num::nat::pow(2, n), lt_two_pow(n)))
+        inv_succ_antitone(n, (2 ^ n).pred(), pred_mono(Succ(n), 2 ^ n, lt_two_pow(n)))
     }
 
     theorem scale_unit(l, a, b: ℕ, e: l * Succ(b) = Succ(a)): Rat::of_nat(l) * inv_succ(a) ≈ inv_succ(b) {
@@ -47,8 +47,8 @@ namespace Rat {
 
     theorem succ_mul_inv_succ(k: ℕ): Rat::of_nat(Succ(k)) * inv_succ(k) ≈ 1 { scale_unit(Succ(k), k, 0, by ring) }
 
-    theorem scale_inv_pow2(b, n: ℕ): Rat::of_nat(std::num::nat::pow(2, b)) * inv_pow2(n + b) ≈ inv_pow2(n) {
-        scale_unit(std::num::nat::pow(2, b), std::num::nat::pow(2, n + b).pred(), std::num::nat::pow(2, n).pred(), cong_fn(std::num::nat::mul(std::num::nat::pow(2, b)), power_den(n)).trans(std::num::nat::mul_comm(std::num::nat::pow(2, b), std::num::nat::pow(2, n)).trans(pow_add(2, n, b).symm.trans(power_den(n + b).symm))))
+    theorem scale_inv_pow2(b, n: ℕ): Rat::of_nat(2 ^ b) * inv_pow2(n + b) ≈ inv_pow2(n) {
+        scale_unit(2 ^ b, (2 ^ (n + b)).pred(), (2 ^ n).pred(), cong_fn(λ (v: ℕ) => (2 ^ b) * v, power_den(n)).trans(std::num::nat::mul_comm(2 ^ b, 2 ^ n).trans(pow_add(2, n, b).symm.trans(power_den(n + b).symm))))
     }
 
     theorem inv_pow2_double(n: ℕ): inv_pow2(n + n) ≈ inv_pow2(n) * inv_pow2(n) {
@@ -125,7 +125,7 @@ namespace Rat {
     }
 
     theorem abs_le_abs_ceil(x: Rat): x.abs() <= Rat::of_nat(abs_ceil(x)) {
-        ceil_le(x.num.nat_abs(), x.den(), quot(ldiv(x.num.nat_abs(), x.den())), rem(ldiv(x.num.nat_abs(), x.den())), ldiv_parts(x.num.nat_abs(), x.den()), ldiv_rem_lt(x.num.nat_abs(), x.den(), x.den_int_pos))
+        ceil_le(x.num.nat_abs(), x.den(), Nat::DivMod::quot(Nat::ldiv(x.num.nat_abs(), x.den())), Nat::DivMod::rem(Nat::ldiv(x.num.nat_abs(), x.den())), ldiv_parts(x.num.nat_abs(), x.den()), ldiv_rem_lt(x.num.nat_abs(), x.den(), x.den_int_pos))
     }
 
     priv theorem mul_le_left({ a, b, c: Rat }, h: a <= b, hc: 0 <= c): c * a <= c * b {
@@ -135,23 +135,19 @@ namespace Rat {
     theorem scale_order(
         x, e: Rat, m, b: ℕ,
         hx: 0 <= x, h: 0 <= e,
-        bound: x <= Rat::of_nat(std::num::nat::pow(2, b)),
+        bound: x <= Rat::of_nat(2 ^ b),
         g: e <= inv_pow2(m + b),
     ): x * e <= inv_pow2(m) {
         calc {
-            x * e <= Rat::of_nat(std::num::nat::pow(2, b)) * e := OrderedRing::mul_le::<Rat>(bound, h),
-            _ <= Rat::of_nat(std::num::nat::pow(2, b)) * inv_pow2(m + b) :=
-                mul_le_left(g, OrderedRing::of_nat_nonneg::<Rat>(std::num::nat::pow(2, b))),
+            x * e <= Rat::of_nat(2 ^ b) * e := OrderedRing::mul_le::<Rat>(bound, h),
+            _ <= Rat::of_nat(2 ^ b) * inv_pow2(m + b) :=
+                mul_le_left(g, OrderedRing::of_nat_nonneg::<Rat>(2 ^ b)),
             _ ≈ inv_pow2(m) := scale_inv_pow2(b, m),
         }
     }
 
-    theorem ceil_width(
-        x: Rat, n, b: ℕ,
-        h: x <= Rat::of_nat(n),
-        p: n < std::num::nat::pow(2, b),
-    ): x <= Rat::of_nat(std::num::nat::pow(2, b)) {
-        Rat::field.le_trans(h, OrderedRing::of_nat_le::<Rat>(le_of_lt(n, std::num::nat::pow(2, b), p)))
+    theorem ceil_width(x: Rat, n, b: ℕ, h: x <= Rat::of_nat(n), p: n < 2 ^ b): x <= Rat::of_nat(2 ^ b) {
+        Rat::field.le_trans(h, OrderedRing::of_nat_le::<Rat>(le_of_lt(n, 2 ^ b, p)))
     }
 
     theorem scaled_small(
@@ -292,15 +288,15 @@ namespace Rat {
 
     theorem step_nat(n: ℕ): n + 1 = Succ(n) { by omega }
 
-    theorem half_pow(j: ℕ): inv_succ(1) ^ j ≈ inv_succ(ones(j)) {
+    theorem half_pow(j: ℕ): inv_succ(1) ^ j ≈ inv_succ(Nat::ones(j)) {
         match j {
             0 => Rat::field.refl(1),
             k + 1 with (ih) => calc {
-                inv_succ(1) ^ Succ(k) ≈ inv_succ(ones(k)) * inv_succ(1) :=
+                inv_succ(1) ^ Succ(k) ≈ inv_succ(Nat::ones(k)) * inv_succ(1) :=
                     Rat::field.mul_congr(ih, Rat::field.refl(inv_succ(1))),
-                _ ≈ inv_succ(ones(k) * Succ(1) + 1) := inv_succ_mul(ones(k), 1),
-                _ ≈ inv_succ(ones(Succ(k))) :=
-                    same_of_parts(inv_succ(ones(k) * 2 + 1), inv_succ(ones(Succ(k))), Refl(), cong_fn(λ (v: ℕ) => Succ(v), step_nat(ones(k) * 2))),
+                _ ≈ inv_succ(Nat::ones(k) * Succ(1) + 1) := inv_succ_mul(Nat::ones(k), 1),
+                _ ≈ inv_succ(Nat::ones(Succ(k))) :=
+                    same_of_parts(inv_succ(Nat::ones(k) * 2 + 1), inv_succ(Nat::ones(Succ(k))), Refl(), cong_fn(λ (v: ℕ) => Succ(v), step_nat(Nat::ones(k) * 2))),
             },
         }
     }
@@ -314,7 +310,7 @@ namespace Rat {
     }
 
     theorem step_frac(k, j: ℕ): frac(Succ(k), j) ≈ frac(k, j) + inv_succ(j) {
-        same_scaled(frac(Succ(k), j), frac(k, j) + inv_succ(j), OfNat(Succ(j)), cong_ofnat(k * Succ(j) + 1 * Succ(j), Succ(k) * Succ(j), cong_fn(std::num::nat::add(k * Succ(j)), mul_left_one(Succ(j))).trans(std::num::nat::add_comm(k * Succ(j), Succ(j)))), Refl())
+        same_scaled(frac(Succ(k), j), frac(k, j) + inv_succ(j), OfNat(Succ(j)), cong_ofnat(k * Succ(j) + 1 * Succ(j), Succ(k) * Succ(j), cong_fn(λ (v: ℕ) => k * Succ(j) + v, mul_left_one(Succ(j))).trans(std::num::nat::add_comm(k * Succ(j), Succ(j)))), Refl())
     }
 
     priv theorem grid_step(
@@ -332,7 +328,7 @@ namespace Rat {
         a, d, j, q, r, k: ℕ,
         parts: q * Succ(d) + r = a * (Succ(j) * Succ(j)),
         small: r < Succ(d),
-        root: IsRoot(q, k),
+        root: Nat::IsRoot(q, k),
     ): RootBounds(frac(k, j), frac(a, d), inv_succ(j)) {
         grid_step(a, d, j, k, le_trans((k * k) * Succ(d), q * Succ(d), a * (Succ(j) * Succ(j)), mul_le_mono_r(Succ(d), k * k, q, root.left), le_cast(q * Succ(d), q * Succ(d), q * Succ(d) + r, a * (Succ(j) * Succ(j)), Refl(), parts, le_add_l(q * Succ(d), r))), lt_cast(q * Succ(d) + r, a * (Succ(j) * Succ(j)), (Succ(k) * Succ(k)) * Succ(d) + 0, (Succ(k) * Succ(k)) * Succ(d), parts, plus_zero_right((Succ(k) * Succ(k)) * Succ(d)), scaled_lt(q, Succ(k) * Succ(k), r, 0, Succ(d), root.right, small)))
     }
@@ -340,27 +336,27 @@ namespace Rat {
     priv theorem grid_pos(d: ℕ): 0 < Succ(d) { by omega }
 
     priv theorem grid_div(
-        a, d, j: ℕ, s: DivMod,
-        parts: Parts(a * (Succ(j) * Succ(j)), Succ(d), s),
-        small: rem(s) < Succ(d),
-    ): RootBounds(frac(isqrt(quot(s)), j), frac(a, d), inv_succ(j)) {
-        grid_parts(a, d, j, quot(s), rem(s), isqrt(quot(s)), parts, small, isqrt_spec(quot(s)))
+        a, d, j: ℕ, s: Nat::DivMod,
+        parts: Nat::DivMod::Parts(a * (Succ(j) * Succ(j)), Succ(d), s),
+        small: s.rem() < Succ(d),
+    ): RootBounds(frac(Nat::isqrt(s.quot()), j), frac(a, d), inv_succ(j)) {
+        grid_parts(a, d, j, s.quot(), s.rem(), Nat::isqrt(s.quot()), parts, small, isqrt_spec(s.quot()))
     }
 
-    priv fn grid_cell(a, d, j, p: ℕ) → Rat { frac(isqrt(quot(ldiv(a * (p * p), Succ(d)))), j) }
+    priv fn grid_cell(a, d, j, p: ℕ) → Rat { frac(Nat::isqrt(Nat::DivMod::quot(Nat::ldiv(a * (p * p), Succ(d)))), j) }
 
     priv theorem grid_bound(a, d, j, p: ℕ, e: Succ(j) = p): RootBounds(grid_cell(a, d, j, p), frac(a, d), inv_succ(j)) {
-        J(λ (v: ℕ, h: Succ(j) = v) => RootBounds(grid_cell(a, d, j, v), frac(a, d), inv_succ(j)), grid_div(a, d, j, ldiv(a * (Succ(j) * Succ(j)), Succ(d)), ldiv_parts(a * (Succ(j) * Succ(j)), Succ(d)), ldiv_rem_lt(a * (Succ(j) * Succ(j)), Succ(d), grid_pos(d))), e)
+        J(λ (v: ℕ, h: Succ(j) = v) => RootBounds(grid_cell(a, d, j, v), frac(a, d), inv_succ(j)), grid_div(a, d, j, Nat::ldiv(a * (Succ(j) * Succ(j)), Succ(d)), ldiv_parts(a * (Succ(j) * Succ(j)), Succ(d)), ldiv_rem_lt(a * (Succ(j) * Succ(j)), Succ(d), grid_pos(d))), e)
     }
 
     theorem root_floor_spec(q: Rat, n: ℕ): RootBounds(root_floor(q, n), q.abs(), inv_pow2(n)) {
-        grid_bound(q.num.nat_abs(), q.denominator_index, std::num::nat::pow(2, n).pred(), std::num::nat::pow(2, n), power_den(n))
+        grid_bound(q.num.nat_abs(), q.denominator_index, (2 ^ n).pred(), 2 ^ n, power_den(n))
     }
 
     theorem frac_nonneg(k, j: ℕ): 0 <= frac(k, j) { nonneg(k * 1) }
 
     theorem root_floor_nonneg(q: Rat, n: ℕ): 0 <= root_floor(q, n) {
-        frac_nonneg(isqrt(quot(ldiv(q.num.nat_abs() * (std::num::nat::pow(2, n) * std::num::nat::pow(2, n)), q.den()))), std::num::nat::pow(2, n).pred())
+        frac_nonneg(Nat::isqrt(Nat::DivMod::quot(Nat::ldiv(q.num.nat_abs() * (2 ^ n * 2 ^ n), q.den()))), (2 ^ n).pred())
     }
 
     priv theorem root_compare(

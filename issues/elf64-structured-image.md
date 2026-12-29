@@ -29,7 +29,7 @@ and a function that looks something up in a table, such as CRC-32, since a file 
 - **Tables** in a section of their own, which can't be written or run ([[owned-table-after-routine]]).
 - **Declarations for Rust**, as the header is for C. The previous toolchain wrote them.
 
-The handoff is [work/native-object-files.md](../work/native-object-files.md), and the way through C goes away with [[no-c-in-the-build]]. A
+The overview and roadmap for the ELF64 formalization is [docs/native/elf-design.md](../docs/native/elf-design.md). The handoff is [work/native-object-files.md](../work/native-object-files.md), and the way through C goes away with [[no-c-in-the-build]]. A
 file that Linux runs by itself is [[static-linux-programs]].
 
 ## Done when

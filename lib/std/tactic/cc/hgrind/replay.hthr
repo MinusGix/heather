@@ -90,7 +90,7 @@ fn replay_ctor_args(
             [b, ..w] => {
                 let i := cc_of_snap(g, a);
                 let j := cc_of_snap(g, b);
-                match same(i, j) {
+                match Nat::eq_bool(i, j) {
                     true => ih(w, EngineApp(f, snap_term(s, a)), extend_arg(r, snap_term(s, a), p)),
                     false => match step(i, j) {
                         None => None,
@@ -187,8 +187,8 @@ fn replay_ordinary(r: HGRefs, s: List<EngineSNode>, g: CCGraph, step: ReplayStep
         },
         app(al, ar) => match b.kind {
             atom => None,
-            app(bl, br) => match same(al, bl) {
-                true => match same(ar, br) {
+            app(bl, br) => match Nat::eq_bool(al, bl) {
+                true => match Nat::eq_bool(ar, br) {
                     true => Some(r.mk_refl(graph_expr(a.expr))),
                     false => match node_at(g, al) {
                         None => None,
@@ -201,7 +201,7 @@ fn replay_ordinary(r: HGRefs, s: List<EngineSNode>, g: CCGraph, step: ReplayStep
                 },
                 false => match step(al, bl) {
                     None => None,
-                    Some(l) => match same(ar, br) {
+                    Some(l) => match Nat::eq_bool(ar, br) {
                         true => match node_at(g, ar) {
                             None => None,
                             Some(x) => Some(r.mk_congr_fun(graph_expr(x.expr), l)),
@@ -233,12 +233,12 @@ fn replay_spines(
             [] => None,
             [i, ..xs] => match b.args {
                 [] => None,
-                [j, ..ys] => match Bool::and(same(xs.len(), u.args.len()), same(ys.len(), v.args.len())) {
+                [j, ..ys] => match Bool::and(Nat::eq_bool(xs.len(), u.args.len()), Nat::eq_bool(ys.len(), v.args.len())) {
                     false => run(a.args, b.args, None),
                     true => {
                         let x := cc_of_snap(g, i);
                         let y := cc_of_snap(g, j);
-                        match same(x, y) {
+                        match Nat::eq_bool(x, y) {
                             true => run(xs, ys, None),
                             false => match step(x, y) {
                                 None => None,
@@ -386,14 +386,14 @@ fn replay_edge_forward(
     step: ReplayStep,
     e: ProofEdge,
 ) → Option<HGExpr> {
-    let result := match same(e.kind, 1) {
+    let result := match Nat::eq_bool(e.kind, 1) {
         true => match g.eqs.get(e.arg_a) {
             None => None,
             Some(q) => Some(graph_expr(q.proof)),
         },
-        false => match same(e.kind, 2) {
+        false => match Nat::eq_bool(e.kind, 2) {
             true => replay_cong(h, r, s, g, step, e.arg_a, e.arg_b),
-            false => match same(e.kind, 3) {
+            false => match Nat::eq_bool(e.kind, 3) {
                 true => replay_injection(h, step, e),
                 false => None,
             },
@@ -401,7 +401,7 @@ fn replay_edge_forward(
     };
     match result {
         None => None,
-        Some(p) => Some(Bool::select(same(e.dir, 0), p, r.mk_sym(p))),
+        Some(p) => Some(if e.dir = 0 { p } else { r.mk_sym(p) }),
     }
 }
 
@@ -447,8 +447,8 @@ fn replay_eq(
     src, dst, depth: ℕ,
 ) → Option<HGExpr> {
     match depth generalizing (src, dst) {
-        0 => Bool::select(same(src, dst), replay_self(r, g, src), None),
-        d + 1 with (ih) => match same(src, dst) {
+        0 => (if src = dst { replay_self(r, g, src) } else { None }),
+        d + 1 with (ih) => match Nat::eq_bool(src, dst) {
             true => replay_self(r, g, src),
             false => match find_path(edges, src, dst, [src], 1 + edges.len()) {
                 None => None,
@@ -461,11 +461,11 @@ fn replay_eq(
 fn common_head(h: ReplayHost, x, y: EngineSHead) → Option<HGExpr> {
     match x {
         EngineSLocal(a) => match y {
-            EngineSLocal(b) => Bool::select(same(a, b), Some(h.local(a)), None),
+            EngineSLocal(b) => (if a = b { Some(h.local(a)) } else { None }),
             _ => None,
         },
         EngineSGlobal(a, _) => match y {
-            EngineSGlobal(b, _) => Bool::select(same(a, b), Some(HGGlobal(a)), None),
+            EngineSGlobal(b, _) => (if a = b { Some(HGGlobal(a)) } else { None }),
             _ => None,
         },
         _ => None,
@@ -514,7 +514,7 @@ fn try_squash_target(
                     Some(b) => {
                         let u := cc_of_snap(g, a.fst);
                         let v := cc_of_snap(g, b.fst);
-                        match same(rep_of(reps, u), rep_of(reps, v)) {
+                        match Nat::eq_bool(rep_of(reps, u), rep_of(reps, v)) {
                             false => None,
                             true => match common_head(h, x.head, y.head) {
                                 None => None,

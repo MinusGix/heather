@@ -27,7 +27,7 @@ namespace BitVec({ w: ℕ }) {
     }
 
     theorem of_residue({ x, y: BitVec(w) }, same: x.residue() = y.residue()): x = y {
-        to_nat_inj(x, y, Mod::same_number(to_nat_lt_pow(x), to_nat_lt_pow(y), same))
+        to_nat_inj(Mod::same_number(to_nat_lt_pow(x), to_nat_lt_pow(y), same))
     }
 }
 

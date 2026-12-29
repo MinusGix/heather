@@ -4,7 +4,7 @@
 // `start_in_memory` is the same for a room of a fixed size. Here no number says how much memory there is, and the only
 // reason to run out is that Linux refused.
 // docs/native/push-to-memory.md
-import std::memory::memory::growing::right;
+import std::memory::memory::growing;
 import self::growing_in_program;
 import self::start_in_memory;
 import self::proofs::linux_ends;
@@ -228,8 +228,8 @@ namespace Native::Owning::InHeap {
             carry(λ (k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did, ran_on(n, k, at_)), table_on(front, ks, linux, before, lent), Q), _, _, many, ends);
         have ⟨r, does_, same_⟩ :=
             start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
-        let first := cons_inj(_, _, _, _, same_);
-        let second := cons_inj(_, _, _, _, first.snd);
+        let first := cons_inj(same_);
+        let second := cons_inj(first.snd);
         ⟨r, does_, Value::inj(Ty::thing(Lent::memory), r.snd.fst, after, second.fst), both_first(first.fst, second.snd)⟩
     }
 
@@ -244,8 +244,8 @@ namespace Native::Owning::InHeap {
         have second: routine_with(GrowingHeap::code, f).ways.get(1) = Some(ran) :=
             cong_fn(λ (ws: Ways) => (ws.map(with_heap(GrowingHeap::code, true)) ++ [ran]).get(1), ways);
         have both_: ran = types([after, long, ..ts]) :=
-            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(GrowingHeap::code, f).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd).fst));
-        cons_inj(_, _, _, _, cons_inj(_, _, _, _, both_).snd).snd.symm
+            Option::some_inj(second.symm.trans(way_types(routine_with(GrowingHeap::code, f).ways)(h.proof.witness)(1, [after, long, ..ts], h.proof.proof.fst.snd).fst));
+        cons_inj(cons_inj(both_).snd).snd.symm
     }
 
     theorem no_more_out_of_room(
@@ -259,7 +259,7 @@ namespace Native::Owning::InHeap {
     theorem only_out_of_room(
         u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: HasGrowing(parts),
         i: HasParts(parts, growing_items_of(u)), n: Wanted, after: Growing,
-        few: n.count < pow(2, 64),
+        few: n.count < 2 ^ 64,
         why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
     ): ∃ k: u64, k.to_nat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         match why {
@@ -302,11 +302,11 @@ namespace Native::Owning::InHeap {
 
     theorem nth_is_kind(ks: List<Lent>, k: Lent): (i: ℕ) → ks.get(i) = Some(k) → is_kind(k, ks) {
         match ks {
-            [] => λ _ no => Option::none_ne_some(_, no, _),
+            [] => λ _ no => Option::none_ne_some(no),
             [l, ..ls] with (ih) => λ i => match i {
                 0 => λ at_ => {
                     have same_: k.same_(l).is_some() :=
-                        carry(λ (l: Lent) => k.same_(l).is_some(), _, _, Option::some_inj(_, _, at_).symm, cong_fn(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k)));
+                        carry(λ (l: Lent) => k.same_(l).is_some(), _, _, Option::some_inj(at_).symm, cong_fn(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k)));
                     cong_fn(λ (b: Bool) => b || is_kind(k, ls), same_)
                 },
                 i + 1 => λ at_ => {
@@ -395,7 +395,7 @@ namespace Native::Owning::InHeap {
                     ran_types_growing(q, f, back_types(true, ks), Refl(), _, _, _, o.things, o.does_).trans(cong_fn(lent_types, things_front));
                 let a := th.snd(at_, Lent::errors, s.errors);
                 let e :=
-                    of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(ks, Ty::thing, at_, Lent::errors, s.errors)));
+                    of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(Ty::thing, s.errors)));
                 have there: o.things.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e.witness)) :=
                     a.there.trans(cong_fn(λ (v: Value) => Some(v), e.proof));
                 have ⟨r, does_, space_is, is_⟩ :=
@@ -404,13 +404,13 @@ namespace Native::Owning::InHeap {
                     cong_fn(λ (s: std::memory::space::Space) => s.linux, space_is);
                 let begins := λ (i: ℕ) (a, b: Value) (one: o.things.get(i) = Some(a)) (two: returned([back_types(true, ks)])(x).snd.get(Succ(i)) = Some(b)) => {
                     let k :=
-                        nth_here(ks)(i, carry(λ (n: ℕ) => i < n, _, _, th.fst, nth_some_below(o.things, i, a, one)));
+                        nth_here(ks)(i, carry(λ (n: ℕ) => i < n, _, _, th.fst, nth_some_below(one)));
                     let then := th.snd(i, k.witness, k.proof);
                     let w := way_only(x);
                     have ret: returned([back_types(true, ks)])(x).snd = listed(back_types(true, ks))(w.witness) :=
                         cong_fn(λ (x: Left([back_types(true, ks)])) => returned([back_types(true, ks)])(x).snd, w.proof);
                     have kind: b.ty = Ty::thing(k.witness) :=
-                        nth_type(_, back_types(true, ks), cong_fn(types, ret).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
+                        nth_type(_, back_types(true, ks), cong_fn(types, ret).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(Ty::thing, k.proof));
                     have lent: is_kind(k.witness, things_of(us)) :=
                         carry(λ (ks: List<Lent>) => is_kind(k.witness, ks), _, _, things_front.symm, nth_is_kind(ks, k.witness)(i, k.proof));
                     says.begins(o.n, o.w, o.asks_, k.witness, lent, a, then.is_.trans(then.there.symm.trans(one)), Succ(i), b, two, kind)

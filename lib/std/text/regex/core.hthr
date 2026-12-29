@@ -85,18 +85,18 @@ namespace Regex {
     // # Classes
 
     // The characters from the first number up to and with the second.
-    fn Span() → Type { ℕ × ℕ }
+    fn Span → Type { ℕ × ℕ }
 
-    fn in_class(spans: List<Span()>) → Regex { any_of(spans.map(λ (lo, hi) => Range(lo, hi))) }
+    fn in_class(spans: List<Span>) → Regex { any_of(spans.map(λ (lo, hi) => Range(lo, hi))) }
 
     // What is left of the second without the first.
-    fn without(gone, span: Span()) → List<Span()> {
+    fn without(gone, span: Span) → List<Span> {
         let (lo, hi) := gone;
         let (from, to) := span;
         if hi < from || to < lo { [span] } else { (if from < lo { [(from, lo - 1)] } else { [] }) ++ (if hi < to { [(hi + 1, to)] } else { [] }) }
     }
 
-    fn not_in_class(spans: List<Span()>) → Regex {
+    fn not_in_class(spans: List<Span>) → Regex {
         in_class(spans.foldl(λ left gone => left.map(without(gone)).flatten(), [(0, 0x10ffff)]))
     }
 
@@ -184,8 +184,8 @@ namespace Regex {
     // What is in a class, up to its `]`, and what is made of it there.
     fn read_class(
         cs: List<ℕ>,
-        spans: List<Span()>,
-        class: List<Span()> → Regex,
+        spans: List<Span>,
+        class: List<Span> → Regex,
         now: Open,
         outside: List<Open>,
     ) → Option<Regex> decreases cs.len() {

@@ -1,0 +1,42 @@
+// Large powers by repeated squaring: `Semiring::fast_pow(x, e)` is `x ^ e`, and a program can compute it.
+import std::algebra::ring;
+import std::algebra::short;
+import std::core;
+import self::division;
+
+namespace Semiring<K: Semiring + Short> {
+    // `x ^ e` multiplies `e` times. `Semiring::fast_pow(x, e)` needs only a few products for each binary digit
+    // of `e`, and writes intermediate results as short as possible.
+    fn fast_pow(x: K, e: ℕ) → K decreases e {
+        if e = 0 { 1 } else { K.short(fast_pow(K.short(x * x).witness, e / 2) * x ^ (e % 2)).witness }
+    }
+
+    theorem pow_fast(x: K, e: ℕ): x ^ e ≈ fast_pow(x, e) {
+        let claim := λ (e: ℕ) => ∀ x: K, x ^ e ≈ fast_pow(x, e);
+        Nat::strong_induction(claim, ?step, e, x);
+        ?step := λ e smaller x => {
+            rw(fast_pow_eq(x, e));
+            if none: e = 0 {
+                by rw(none)
+            } else {
+                let sq := K.short(x * x);
+                have half: sq.witness ^ (e / 2) ≈ fast_pow(sq.witness, e / 2) :=
+                    smaller(e / 2, by omega, sq.witness);
+                have outer := K.short(fast_pow(sq.witness, e / 2) * x ^ (e % 2)).proof;
+                calc {
+                    x ^ e ≈ x ^ (e / 2 * 2 + e % 2) := by rw(div_mul_add_mod(e, 2)),
+                    _ ≈ x ^ (e / 2 * 2) * x ^ (e % 2) := Semiring::pow_add(x, e / 2 * 2, e % 2),
+                    _ ≈ (x ^ 2) ^ (e / 2) * x ^ (e % 2) := by rw(Semiring::pow_mul(x, e / 2, 2)),
+                    _ ≈ (x * x) ^ (e / 2) * x ^ (e % 2) := by rw(Semiring::pow_two(x)),
+                    _ ≈ sq.witness ^ (e / 2) * x ^ (e % 2) := K.mul_congr(Semiring::pow_congr(K.symm(sq.proof), e / 2), K.refl(_)),
+                    _ ≈ fast_pow(sq.witness, e / 2) * x ^ (e % 2) := K.mul_congr(half, K.refl(_)),
+                    _ ≈ K.short(fast_pow(sq.witness, e / 2) * x ^ (e % 2)).witness := K.symm(outer),
+                }
+            }
+        };
+    }
+}
+
+theorem Semiring::pow_fast_eq<K: Semiring + Short + Exact>(x: K, e: ℕ): x ^ e = Semiring::fast_pow(x, e) {
+    K.eq_of_same(Semiring::pow_fast(x, e))
+}

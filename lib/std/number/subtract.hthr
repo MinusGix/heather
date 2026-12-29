@@ -6,18 +6,20 @@ fn subtract_once(n, x: ℕ) → ℕ {
     if n <= x { x - n } else { x }
 }
 
-theorem subtract_once_mod(n, x: ℕ): subtract_once(n, x) % n = x % n {
-    if large: n <= x {
-        have ⟨k, hk⟩ := Nat::le_split(large);
-        have rest: x - n = k := by omega;
-        have parts: OfNat(k) = OfNat(x) + OfNat(n) * -1 := { rw(hk); by ring };
-        rw(rest);
-        Nat::mod_eq(_, parts)
-    } else {
-        Refl()
+namespace subtract_once {
+    theorem mod(n, x: ℕ): subtract_once(n, x) % n = x % n {
+        if large: n <= x {
+            have ⟨k, hk⟩ := Nat::le_split(large);
+            have rest: x - n = k := by omega;
+            have parts: OfNat(k) = OfNat(x) + OfNat(n) * -1 := { rw(hk); by ring };
+            rw(rest);
+            Nat::mod_eq(_, parts)
+        } else {
+            Refl()
+        }
     }
-}
 
-theorem subtract_once_lt({ n, x, bound: ℕ }, h: x < n + bound, le: n <= bound): subtract_once(n, x) < bound {
-    if n <= x { by omega } else { by omega }
+    theorem lt({ n, x, bound: ℕ }, h: x < n + bound, le: n <= bound): subtract_once(n, x) < bound {
+        if n <= x { by omega } else { by omega }
+    }
 }

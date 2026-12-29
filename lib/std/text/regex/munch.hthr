@@ -297,9 +297,9 @@ namespace Rules {
         match rules {
             [] => λ all => all,
             [rule, ..rest] with (ih) => λ all => {
-                have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
+                have ⟨here, later⟩ := Bool::and_true_iff.mp(all);
                 rw(after);
-                if _ { ih(later) } else { Bool::and_true_iff(_, _).mpr(⟨here, ih(later)⟩) }
+                if _ { ih(later) } else { Bool::and_true_iff.mpr(⟨here, ih(later)⟩) }
             },
         }
     }
@@ -308,10 +308,10 @@ namespace Rules {
         match rules {
             [] => λ _ no => by ground(no),
             [rule, ..rest] with (ih) => λ all is => {
-                have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
+                have ⟨here, later⟩ := Bool::and_true_iff.mp(all);
                 rw(ends) in is;
                 match possible: rule.texts.nullable() {
-                    true => { rw(-Option::some_inj(_, _, is)); here },
+                    true => { rw(-Option::some_inj(is)); here },
                     false => ih(later, is),
                 }
             },

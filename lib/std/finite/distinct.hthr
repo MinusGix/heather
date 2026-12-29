@@ -42,7 +42,7 @@ fn List::distinct<A: Compare>(xs: List<A>) → List<A> {
 }
 
 namespace List<A: Compare> {
-    theorem has_iff_mem(xs: List<A>, a: A): xs.has(a) ↔ a ∈ xs {
+    theorem has_iff_mem({ xs: List<A> }, { a: A }): xs.has(a) ↔ a ∈ xs {
         match xs {
             [] => by ground(),
             [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x)),
@@ -52,7 +52,7 @@ namespace List<A: Compare> {
     theorem has_head(xs: List<A>, a, other: A): xs.has(a) → xs.has(xs.head_or(other)) {
         match xs {
             [] => λ none => impossible_ft(none),
-            [x, ..t] => λ _ => has_iff_mem([x, ..t], x).mpr(Inl(Refl())),
+            [x, ..t] => λ _ => has_iff_mem.mpr(Inl(Refl())),
         }
     }
 
@@ -123,11 +123,8 @@ namespace Increasing<A: Compare> {
             [] => λ h => ⟨λ y none => match none {}, Triv⟩,
             [y, ..t] with (ih) => λ h => {
                 have later: (y < x → ∀ z ∈ t.insert_new(x), y < z) := λ lt z m => {
-                    have there: [x, ..t].has(z) := {
-                        rw(-List::has_insert_new(t, x, z));
-                        List::has_iff_mem(t.insert_new(x), z).mpr(m)
-                    };
-                    match List::has_iff_mem([x, ..t], z).mp(there) {
+                    have there: [x, ..t].has(z) := { rw(-List::has_insert_new(t, x, z)); List::has_iff_mem.mpr(m) };
+                    match List::has_iff_mem.mp(there) {
                         Inl(e) => { rw(e); lt },
                         Inr(m) => h.fst(z, m),
                     }
@@ -149,7 +146,7 @@ namespace Increasing<A: Compare> {
     }
 
     theorem head_new({ x: A }, { t: List<A> }, h: Increasing([x, ..t])): ¬t.has(x) {
-        λ again => A.lt_irrefl(x, h.fst(x, List::has_iff_mem(t, x).mp(again)))
+        λ again => A.lt_irrefl(x, h.fst(x, List::has_iff_mem.mp(again)))
     }
 
     // In such a list, `count` says no more than `has`.
@@ -215,7 +212,7 @@ theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(xs ++ ys) → x ∈ x
     match xs {
         [] => λ _ none => match none {},
         [z, ..t] with (ih) => λ h m there => match m {
-            Inl(e) => h.fst({ rw(-e); mem_append_r(x, t, ys, there) }),
+            Inl(e) => h.fst({ rw(-e); mem_append_r(there) }),
             Inr(m) => ih(h.snd, m, there),
         },
     }

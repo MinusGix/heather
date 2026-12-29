@@ -157,7 +157,7 @@ namespace Dijkstra<V: Compare> {
             [] => λ a d known p => {
                 have same: a = b := p;
                 rw(same, new) in known;
-                Option::none_ne_some(d, known, _)
+                Option::none_ne_some(known)
             },
             [x, ..t] with (ih) => λ a d known p => match found: now.known.get(x) {
                 None =>
@@ -224,23 +224,23 @@ namespace Dijkstra<V: Compare> {
         λ way => {
             let ⟨via, p⟩ := way;
             let ⟨x, r, has, _⟩ := crosses_from(h, new, ⟨via, p, Refl()⟩);
-            Option::none_ne_some(r, Eq::trans(PriorityQueue::first_none(none, x), has), _)
+            Option::none_ne_some(Eq::trans(PriorityQueue::first_none(none, x), has))
         }
     }
 
     theorem right_start(g: Weighted<V>, s: V): Right(g, s, start(s)) {
         Right {
-            known: λ a d none => Option::none_ne_some(d, none, _),
+            known: λ a d none => Option::none_ne_some(none),
             waits: λ a d h => {
                 rw(PriorityQueue::get_insert(PriorityQueue::empty, s, 0, a)) in h;
                 if same: a = s {
-                    rw(same, -Option::some_inj(0, d, h));
+                    rw(same, -Option::some_inj(h));
                     ⟨Refl(), Costs::refl(g, s)⟩
                 } else {
-                    Option::none_ne_some(d, h, _)
+                    Option::none_ne_some(h)
                 }
             },
-            edges: λ a b d none _ _ => Option::none_ne_some(d, none, _),
+            edges: λ a b d none _ _ => Option::none_ne_some(none),
             begins: λ _ => PriorityQueue::within_insert(PriorityQueue::empty, s, 0),
         }
     }
@@ -259,7 +259,7 @@ namespace Dijkstra<V: Compare> {
             λ a other => SummaryMap::get_insert_other(now.known, d, other);
         have fresh: (∀ a: V, known.get(a) = None → ¬(a = v)) := λ a none same => {
             rw(same, SummaryMap::get_insert_here(now.known, v, d)) in none;
-            Option::none_ne_some(d, none, _)
+            Option::none_ne_some(none.symm)
         };
         have stays: (∀ a: V, ∀ c: ℕ, ¬(a = v) → now.queue.Within(a, c) → step(g, now, v, d).queue.Within(a, c)) := λ a c other w => {
             let ⟨r, has, small⟩ := w;
@@ -268,7 +268,7 @@ namespace Dijkstra<V: Compare> {
         Right {
             known: λ a c found => if same: a = v {
                 rw(same, SummaryMap::get_insert_here(now.known, v, d)) in found;
-                rw(same, -Option::some_inj(d, c, found));
+                rw(same, -Option::some_inj(found));
                 here
             } else {
                 h.known(a, c, Eq::trans(before(a, same), found))
@@ -277,21 +277,21 @@ namespace Dijkstra<V: Compare> {
                 Inl(old) => {
                     have other: ¬(a = v) := λ same => {
                         rw(same, SummaryMap::get_remove_here(now.queue.priorities, v)) in old;
-                        Option::none_ne_some(c, old, _)
+                        Option::none_ne_some(old)
                     };
                     let ⟨new, way⟩ := h.waits(a, c, SummaryMap::get_remove_other(now.queue.priorities, other).symm.trans(old));
                     ⟨before(a, other).trans(new), way⟩
                 },
                 Inr(new) => ⟨new.left, {
                     rw(new.right.right);
-                    Costs::trans(here.left, Costs::edge(g, Graph::has_next(g.graph, v, a).symm.trans(List::has_iff_mem(next, a).mpr(new.right.left))))
+                    Costs::trans(here.left, Costs::edge(g, Graph::has_next(g.graph, v, a).symm.trans(List::has_iff_mem.mpr(new.right.left))))
                 }⟩,
             },
             edges: λ a b c found edge none => if same: a = v {
                 rw(same, SummaryMap::get_insert_here(now.known, v, d)) in found;
-                rw(same, -Option::some_inj(d, c, found));
+                rw(same, -Option::some_inj(found));
                 rw(same) in edge;
-                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem(next, b).mp(Graph::has_next(g.graph, v, b).trans(edge)))
+                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem.mp(Graph::has_next(g.graph, v, b).trans(edge)))
             } else {
                 stays(b, _, fresh(b, none), h.edges(a, b, c, Eq::trans(before(a, same), found), edge, Eq::trans(before(b, fresh(b, none)), none)))
             },

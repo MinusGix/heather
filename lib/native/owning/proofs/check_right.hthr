@@ -6,7 +6,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -230,7 +230,7 @@ namespace Places::Short {
 
     theorem numberless(k: ℕ, p: Known, x: Name): number(k, x) = None → name_there(now(p), x) = x {
         match x {
-            reg(r) => λ h => Option::none_ne_some(up(k, r), h, _),
+            reg(r) => λ h => Option::none_ne_some(h.symm),
             root(_) => λ _ => Refl(),
         }
     }
@@ -259,10 +259,10 @@ namespace Places::Short {
                     numbered(j, low2, g) =>
                         along(λ (x: Name) => le_know(a.know(x, y), f.know(x, y)), e, along(λ (y: Name) => le_know(a.know(name(k, i), y), f.know(name(k, i), y)), g, every_one(n, _, row(i, low).snd, j, low2))),
                     unnumbered(g) =>
-                        along(λ (q: Know) => le_know(q, f.know(x, y)), nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), λ _ j _ q => Option::none_ne_some(j, Eq::trans(none_of(y, g), q), _)).symm, Refl()),
+                        along(λ (q: Know) => le_know(q, f.know(x, y)), nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), λ _ j _ q => Option::none_ne_some(Eq::trans(none_of(y, g), q))).symm, Refl()),
                 },
                 unnumbered(e) =>
-                    along(λ (q: Know) => le_know(q, f.know(x, y)), nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), λ i _ q _ => Option::none_ne_some(i, Eq::trans(none_of(x, e), q), _)).symm, Refl()),
+                    along(λ (q: Know) => le_know(q, f.know(x, y)), nothing_known(k, p.rows, name_there(now(p), x), name_there(now(p), y), λ i _ q _ => Option::none_ne_some(Eq::trans(none_of(x, e), q))).symm, Refl()),
             },
             λ i j u => {
                 let both := and_parts_(_, _, and_parts_(_, _, u).fst);
@@ -692,7 +692,7 @@ namespace Places::Short {
                 ok(o, ys) => λ s m at_ w e s2 run => {
                     let ⟨i, is_, yes, no⟩ := run;
                     let is_ := num.same_(w, x, i, is_);
-                    match told_bool(same(i, 0)) {
+                    match told_bool(Nat::eq_bool(i, 0)) {
                         Inl(zero) => ran_as(two(s, m, at_, w, e, s2, no(zero)), λ _ h => ⟨i, (is_, (λ z => impossible_tf(Eq::trans(zero, z)), λ _ => h))⟩, λ _ _ h => match e {
                             None => join_is_right(F, n, o, E.fst, B.fst, h),
                             Some(l) => exits_right(F, xs, ys, E.snd, B.snd, l, h),
@@ -843,11 +843,11 @@ namespace Places::Short {
             → both(j) ∨ TwoApart(f, x, b)
     {
         match xs {
-            [] => λ _ _ _ b h => Option::none_ne_some(b, h, _),
+            [] => λ _ _ _ b h => Option::none_ne_some(h),
             [y, .._] with (ih) => λ both h j b => {
                 let two := none_first(_, _, h);
                 match j {
-                    0 => λ e => along(λ (b: ℕ) => both(0) ∨ TwoApart(f, x, b), Option::some_inj(_, _, e), match Places::either(_, _, none_or(_, _, two.fst)) {
+                    0 => λ e => along(λ (b: ℕ) => both(0) ∨ TwoApart(f, x, b), Option::some_inj(e), match Places::either(_, _, none_or(_, _, two.fst)) {
                         Inl(yes) => Inl(yes),
                         Inr(q) => {
                             let q := and_parts_(_, _, q);
@@ -875,20 +875,20 @@ namespace Places::Short {
             → BothOrApart(f, fixed, i, j, a, b)
     {
         match xs {
-            [] => λ _ _ _ _ a _ _ h _ => Option::none_ne_some(a, h, _),
+            [] => λ _ _ _ _ a _ _ h _ => Option::none_ne_some(h),
             [x, ..xs] with (ih) => λ fixed all i j a b => {
                 let two := none_first(_, _, all);
                 let first := apart_next(f, x, xs, λ j => fixed(0) && fixed(Succ(j)), two.fst);
                 match i {
                     0 => match j {
                         0 => λ no _ _ => false_elim(no(Refl())),
-                        j + 1 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, 0, Succ(j), x, b), Option::some_inj(_, _, h), match first(j, b, g) {
+                        j + 1 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, 0, Succ(j), x, b), Option::some_inj(h), match first(j, b, g) {
                             Inl(yes) => Inl(and_parts_(_, _, yes)),
                             Inr(q) => Inr(q.fst),
                         }),
                     },
                     i + 1 => match j {
-                        0 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, Succ(i), 0, a, x), Option::some_inj(_, _, g), match first(i, a, h) {
+                        0 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, Succ(i), 0, a, x), Option::some_inj(g), match first(i, a, h) {
                             Inl(yes) => Inl((and_parts_(_, _, yes).snd, and_parts_(_, _, yes).fst)),
                             Inr(q) => Inr(q.snd),
                         }),

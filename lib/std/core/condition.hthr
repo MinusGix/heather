@@ -4,14 +4,14 @@ import self::bool;
 import std::num::nat;
 
 inst fn Nat::le_decide(implicit m: ℕ, implicit n: ℕ) → Decide<m <= n> {
-    Decide::mk(le_decb(m, n), leb(m, n), ⟨leb_reflects(m, n).yes, leb_reflects(m, n).no⟩)
+    Decide::mk(le_decb(m, n), Nat::le_bool(m, n), leb_reflects(m, n))
 }
 
 inst fn Nat::eq_decide(implicit m: ℕ, implicit n: ℕ) → Decide::<(m = n)> {
-    Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩)
+    Decide::mk(eq_dec(m, n), Nat::eq_bool(m, n), same_reflects(m, n))
 }
 
-inst fn Nat::dec_eq() → DecEq<ℕ> { DecEq::mk(eq_dec, same, λ m n => ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
+inst fn Nat::dec_eq → DecEq<ℕ> { DecEq::mk(eq_dec, Nat::eq_bool, same_reflects) }
 
 namespace Condition {
     // A `Bool` condition says that the bit is true.
@@ -130,19 +130,21 @@ namespace Condition {
         }
     }
 
-    fn also_left(b: Bool, then: b = true → Bool, h: also(b, then)) → b = true { also_left_at(b, then, b, Refl(), h) }
+    fn also_left({ b: Bool }, { then: b = true → Bool }, h: also(b, then)) → b = true {
+        also_left_at(b, then, b, Refl(), h)
+    }
 
-    theorem also_right(b: Bool, then: b = true → Bool, h: also(b, then)): then(also_left(b, then, h)) {
+    theorem also_right({ b: Bool }, { then: b = true → Bool }, h: also(b, then)): then(also_left(h)) {
         also_right_at(b, then, b, Refl(), h)
     }
 
-    fn unless_left(b: Bool, then: b = false → Bool, h: unless(b, then) = false) → b = false {
+    fn unless_left({ b: Bool }, { then: b = false → Bool }, h: unless(b, then) = false) → b = false {
         unless_left_at(b, then, b, Refl(), h)
     }
 
     theorem unless_right(
-        b: Bool, then: b = false → Bool, h: unless(b, then) = false,
-    ): then(unless_left(b, then, h)) = false {
+        { b: Bool }, { then: b = false → Bool }, h: unless(b, then) = false,
+    ): then(unless_left(h)) = false {
         unless_right_at(b, then, b, Refl(), h)
     }
 
@@ -157,7 +159,7 @@ namespace Condition {
     }
 
     theorem also_fails(
-        b: Bool, then: b = true → Bool,
+        { b: Bool }, { then: b = true → Bool },
         no: ¬(also(b, then)),
         h: b = true,
     ): ∃ h: b = true, then(h) = false {

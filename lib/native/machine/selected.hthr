@@ -40,6 +40,8 @@ import self::across;
 import self::names;
 import self::renamed;
 import self::constants;
+import self::world_goes;
+import native::machine::chosen::{ Native::run_all };
 
 namespace Native {
     // Everything in scope means something.
@@ -85,20 +87,20 @@ namespace Native {
     {
         match o {
             data(w, xs) => {
-                let same_c := Option::some_inj(_, _, is_);
+                let same_c := Option::some_inj(is_);
                 let p := constant_at(home_of(A), k);
                 have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) :=
                     eq_subst_l(λ (i: ℕ) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, map_eq(λ (c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c).trans(at_))));
                 λ at' below => BufShows::mk(map_eq(λ (c: Constant) => BitVec::of_nat(c.size), _, _, same_c), eq_subst_l(λ (p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), below(n, by omega).trans(put_same(s.at, n, p)), lies))
             },
-            _ => Option::none_ne_some(c, is_, _),
+            _ => Option::none_ne_some(is_),
         }
     }
 
     theorem not_below(j, n: ℕ, h: j < n, e: n = j): Empty { by omega }
 
     theorem constant_right(
-        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls,
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls, Stopped: World → Sort,
         home: K.home = home_of(A),
         few: ℕ, who: ℕ → ℕ, next: ℕ, names: Names,
         zero_: who(0) = 0, some: 0 < next,
@@ -107,12 +109,13 @@ namespace Native {
         reach: (l: ℕ) → Reaches(few, names, next, n, ways(l)),
         h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s),
         then: ℕ → Table<Desc> → Versions → Picked,
-        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
+        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → StopsAfter(may, outs, r, then(m, ds', now').wrote, t.mem.world, Stopped) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
         c: Constant,
         is_: constant_of(o) = Some(c),
         p: Option<ℕ>,
         at_: find_bytes(c.bytes, A.constants) = p,
         ok: Good(at_constant(p, c, n, ds, now, then)),
+        done_stops: StopsAfter(may, outs, r, at_constant(p, c, n, ds, now, then).wrote, s.mem.world, Stopped),
     ):
         Leaves(word_machine(f, K), A, few, who, next, at_constant(p, c, n, ds, now, then).code, at_constant(p, c, n, ds, now, then).wrote, outs, r, ways, s)
     {
@@ -124,7 +127,7 @@ namespace Native {
                 let h' :=
                     rel_push(rel_later(h, now, [], same_versions(now), Succ(n), le_succ_r(n, n, le_refl(n)), t, others, wrote_none(A, who, next, [], s.mem)), gives(o), _, constant_desc(c, now, n), constant_shows(A, who, zero_, n, now, o, read(takes(o), e)(xs), s, c, is_, k, at_, h.stocked), (le_refl(_), some));
                 let done :=
-                    ends_weaken(word_machine(f, K), then(Succ(n), _, now).code, _, _, lands_after(A, few, who, next, outs, r, ways, [], then(Succ(n), _, now).wrote, n, names, reach, s, t, others, wrote_none(A, who, next, [], s.mem)), t, rest(Succ(n), _, now, t, le_succ_r(n, n, le_refl(n)), Good::mk(ok.ok, ok.fits), h'));
+                    ends_weaken(word_machine(f, K), then(Succ(n), _, now).code, _, _, lands_after(A, few, who, next, outs, r, ways, [], then(Succ(n), _, now).wrote, n, names, reach, s, t, others, wrote_none(A, who, next, [], s.mem)), t, rest(Succ(n), _, now, t, le_succ_r(n, n, le_refl(n)), Good::mk(ok.ok, ok.fits), h', λ p l lw wt o' ear => done_stops(p, l, lw, world_wrote_after([], world_wrote_none(may, [], s.mem.world), _)(l, wt), o', ear)));
                 eq_subst_l(λ (a: Linear) => Ends(word_machine(f, K), then(Succ(n), ds.push(constant_desc(c, now, n)), now).code)(Lands(A, few, who, next, outs, r, ways, marks_after([], then(Succ(n), ds.push(constant_desc(c, now, n)), now).wrote), s))(s.set(n, constant_at(a, k))), home, done)
             },
         }
@@ -132,7 +135,7 @@ namespace Native {
 
     // One operation, when `rest` says that the code after it is right.
     theorem op_right(
-        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls,
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls, Stopped: World → Sort,
         home: K.home = home_of(A),
         few: ℕ, who: ℕ → ℕ, next: ℕ, names: Names,
         means: Means(few, names, next, who),
@@ -144,10 +147,11 @@ namespace Native {
         h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s),
         fine: Fine(o)(read(takes(o), e)(xs)),
         then: ℕ → Table<Desc> → Versions → Picked,
-        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
+        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → StopsAfter(may, outs, r, then(m, ds', now').wrote, t.mem.world, Stopped) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
         c: Option<Constant>,
         is_: constant_of(o) = c,
         ok: Good(with_op(c, choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then)),
+        done_stops: StopsAfter(may, outs, r, with_op(c, choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).wrote, s.mem.world, Stopped),
     ):
         Leaves(word_machine(f, K), A, few, who, next, with_op(c, choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).code, with_op(c, choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).wrote, outs, r, ways, s)
     {
@@ -157,13 +161,13 @@ namespace Native {
                 let x :=
                     choose_op(ahead, may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n);
                 let k :=
-                    choose_right(A, who, next, n, now, o, ahead, read(takes(o), e)(xs), place_descs(takes(o), ds, now)(xs), s, args_shown(h, takes(o))(xs), all_known(h, takes(o))(xs), may_through(few, may, names), contacts(names), stores_fit(few, may, names, next, who, first, means), fine, b.fst);
+                    choose_right(A, who, next, n, now, o, ahead, read(takes(o), e)(xs), place_descs(takes(o), ds, now)(xs), s, h.clear, args_shown(h, takes(o))(xs), all_known(h, takes(o))(xs), may_through(few, may, names), contacts(names), stores_fit(few, may, names, next, who, first, means), fine, b.fst);
                 let h' :=
                     rel_push(rel_later(h, bump_all(now, x.wrote), x.wrote, bump_all_newer(now, x.wrote), x.next, k.ran.le, _, k.ran.at_, k.ran.mem), gives(o), _, x.desc, k.shows, k.old);
-                leaves_after(K, A, few, who, next, x.code, _, x.wrote, _, outs, r, ways, n, names, reach, s, k.ran.fine, k.ran.at_, k.ran.mem, rest(x.next, _, _, _, k.ran.le, Good::mk(b.snd, ok.fits), h'))
+                leaves_after(K, A, few, who, next, x.code, _, x.wrote, _, outs, r, ways, n, names, reach, s, k.ran.fine, k.ran.at_, k.ran.mem, rest(x.next, _, _, _, k.ran.le, Good::mk(b.snd, ok.fits), h', λ p l lw wt o' ear => done_stops(p, l, lw, world_wrote_after(x.wrote, wrote_to_world(k.ran.mem), _)(l, wt), o', ear)))
             },
             Some(c) =>
-                constant_right(A, K, home, few, who, next, names, means.own_(0, some), lt_of_lt_of_le(0, few, next, some, first), n, o, xs, s, outs, r, ways, reach, h, then, rest, c, is_, find_bytes(c.bytes, A.constants), Refl(), ok),
+                constant_right(A, K, Stopped, home, few, who, next, names, means.own_(0, some), lt_of_lt_of_le(0, few, next, some, first), n, o, xs, s, outs, r, ways, reach, h, then, rest, c, is_, find_bytes(c.bytes, A.constants), Refl(), ok, done_stops),
         }
     }
 
@@ -171,10 +175,10 @@ namespace Native {
 
     theorem no_store(o: Op, c: Constant, h: constant_of(o) = Some(c)): is_store(o) = false {
         match o {
-            store(_) => Option::none_ne_some(c, h, _),
-            store_item(_) => Option::none_ne_some(c, h, _),
-            poke(_) => Option::none_ne_some(c, h, _),
-            lanes(_, _) => Option::none_ne_some(c, h, _),
+            store(_) => Option::none_ne_some(h),
+            store_item(_) => Option::none_ne_some(h),
+            poke(_) => Option::none_ne_some(h),
+            lanes(_, _) => Option::none_ne_some(h),
             _ => Refl(),
         }
     }
@@ -284,7 +288,7 @@ namespace Native {
 
     // `op_right`, if what the callers know is tested apart.
     theorem set_right(
-        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls,
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), K: Calls, Stopped: World → Sort,
         home: K.home = home_of(A),
         few: ℕ, who: ℕ → ℕ, next: ℕ, names: Names,
         means: Means(few, names, next, who),
@@ -296,10 +300,11 @@ namespace Native {
         h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s),
         fine: Fine(o)(read(takes(o), e)(xs)),
         then: ℕ → Table<Desc> → Versions → Picked,
-        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
+        rest: (m: ℕ) → (ds': Table<Desc>) → (now': Versions) → (t: Mach) → n <= m → Good(then(m, ds', now')) → Rel(own, f, may, A, who, next, m, ts.push(gives(o)), ds', now', push(e, compute(o)(read(takes(o), e)(xs))), t) → StopsAfter(may, outs, r, then(m, ds', now').wrote, t.mem.world, Stopped) → Leaves(word_machine(f, K), A, few, who, next, then(m, ds', now').code, then(m, ds', now').wrote, outs, r, ways, t),
         c: Option<Constant>,
         is_: constant_of(o) = c,
         ok: Good(needs(store_may(few, may, names, o, place_descs(takes(o), ds, now)(xs)(0)), with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then))),
+        done_stops: StopsAfter(may, outs, r, with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).wrote, s.mem.world, Stopped),
     ):
         Leaves(word_machine(f, K), A, few, who, next, with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).code, with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), A.constants, n, ds, now, then).wrote, outs, r, ways, s)
     {
@@ -307,10 +312,10 @@ namespace Native {
         let fits := both_true(_, _, ok.fits);
         let choice := λ (can: ℕ → Bool) => choose_op(ahead, can, contacts(names), o, at_, now, n);
         let P :=
-            λ (x: Chosen) => Good(with_op(c, x, A.constants, n, ds, now, then)) → Leaves(word_machine(f, K), A, few, who, next, with_op(c, x, A.constants, n, ds, now, then).code, with_op(c, x, A.constants, n, ds, now, then).wrote, outs, r, ways, s);
+            λ (x: Chosen) => Good(with_op(c, x, A.constants, n, ds, now, then)) → StopsAfter(may, outs, r, with_op(c, x, A.constants, n, ds, now, then).wrote, s.mem.world, Stopped) → Leaves(word_machine(f, K), A, few, who, next, with_op(c, x, A.constants, n, ds, now, then).code, with_op(c, x, A.constants, n, ds, now, then).wrote, outs, r, ways, s);
         have e: choice(may_through(few, not_table, names)) = choice(may_through(few, may, names)) :=
             same_choice(ahead, may_through(few, not_table, names), may_through(few, may, names), contacts(names), o, at_, now, n, no_table_there(ahead, few, names, o, at_, now, n, A.constants, ds, then, c, is_, ok.ok).trans(fits.fst.symm));
-        eq_subst_l(P, e, λ ok => op_right(A, K, home, few, who, next, names, means, some, first, n, o, ahead, xs, s, outs, r, ways, reach, h, fine, then, rest, c, is_, ok))(Good::mk(ok.ok, fits.snd))
+        eq_subst_l(P, e, λ ok ds_ => op_right(A, K, Stopped, home, few, who, next, names, means, some, first, n, o, ahead, xs, s, outs, r, ways, reach, h, fine, then, rest, c, is_, ok, ds_))(Good::mk(ok.ok, fits.snd), done_stops)
     }
 
     theorem reaches_later(
@@ -326,9 +331,10 @@ namespace Native {
 
     theorem code_right(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), few: ℕ,
-        some: 0 < few,
-        D: native::code::Native::Does, sums: Routine → Summary, { outs: Ways }, { ts: Scope },
-        c: Native::Code(outs, ts),
+        some: 0 < few, all_few: first_own <= few,
+        D: native::code::Native::Does, sums: Routine → Summary,
+        WD: WorldDoes(D, sums),
+        Stopped: World → Sort, { outs: Ways }, { ts: Scope }, c: Native::Code(outs, ts),
     ):
         (ahead: Ahead)
             → (n, k: ℕ)
@@ -346,16 +352,23 @@ namespace Native {
             → few <= k
             → Rel(own, f, may, A, who, k, n, ts, ds, now, e, s)
             → Goes(D, outs, ts, c)(e, r)
-            → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, select_code(sums, few, may, A.constants, c)(ahead, n, k, names, ds, now, ways).code, select_code(sums, few, may, A.constants, c)(ahead, n, k, names, ds, now, ways).wrote, outs, r, ways, s)
+            → StopsAfter(may, outs, r, select_code(sums, few, may, A.constants, c)(ahead, n, k, names, ds, now, ways).wrote, s.mem.world, Stopped)
+            → Leaves(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, who, k, select_code(sums, few, may, A.constants, c)(ahead, n, k, names, ds, now, ways).code, select_code(sums, few, may, A.constants, c)(ahead, n, k, names, ds, now, ways).wrote, outs, r, ways, s)
     {
         match c {
             jump(outs, ts, us, l, xs) =>
-                λ ahead n k names ds now ways e r s who ok reach means first h g => eq_subst_r(λ (r: Left(outs)) => Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, go_to(names, us, l, place_descs(us, ds, now)(xs), ways(label_number(l)), n).code, mark_only(label_number(l)), outs, r, ways, s), g, go_right(A, calls_of(A, few, D, sums), few, who, k, names, means, now, us, l, read(us, e)(xs), place_descs(us, ds, now)(xs), all_known(h, us)(xs), ways, n, reach, s, args_shown(h, us)(xs), ok)),
+                λ ahead n k names ds now ways e r s who ok reach means first h g _ => eq_subst_r(λ (r: Left(outs)) => Leaves(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, who, k, go_to(names, us, l, place_descs(us, ds, now)(xs), ways(label_number(l)), n).code, mark_only(label_number(l)), outs, r, ways, s), g, go_right(A, calls_of(A, few, D, sums, Stopped), few, who, k, names, means, now, us, l, read(us, e)(xs), place_descs(us, ds, now)(xs), all_known(h, us)(xs), ways, n, reach, s, args_shown(h, us)(xs), ok)),
             set(outs, ts, o, xs, _) with (rest) =>
-                λ ahead n k names ds now ways e r s who ok reach means first h g => set_right(A, calls_of(A, few, D, sums), Refl(), few, who, k, names, means, some, first, n, o, is_ahead(ahead, o, spot_of(o)(xs)), xs, s, outs, r, ways, reach, h, g.fst, _, λ m ds' now' t le fine h' => rest(ahead, m, k, names, ds', now', ways, _, r, t, who, fine, λ l => reaches_later(few, names, k, n, m, le, _, reach(l)), means, first, h', g.snd), constant_of(o), Refl(), ok),
-            branch(outs, ts, x, _, _) with (left_, right_) =>
-                λ ahead n k names ds now ways e r s who ok reach means first h g => two_ways_right(calls_of(A, few, D, sums), A, few, who, k, desc_at(ds, now, x.n), _, _, look(e, x), outs, r, ways, s, shown_now(under(A, who), n, Ty::bit, look(e, x), _, s, h.shows(x.n, Value::mk(Ty::bit, look(e, x)), look_held(e, x))), ok, λ fine is_ => left_(ahead, n, k, names, ds, now, ways, e, r, s, who, fine, reach, means, first, h, taken_yes(_, _, _, is_, g)), λ fine is_ => right_(ahead, n, k, names, ds, now, ways, e, r, s, who, fine, reach, means, first, h, taken_no(_, _, _, is_, g))),
-            block(outs, ts, us, first_, _) with (one, two) => λ ahead n k names ds now ways e r s who ok reach means first h g => {
+                λ ahead n k names ds now ways e r s who ok reach means first h g done_stops => set_right(A, calls_of(A, few, D, sums, Stopped), Stopped, Refl(), few, who, k, names, means, some, first, n, o, is_ahead(ahead, o, spot_of(o)(xs)), xs, s, outs, r, ways, reach, h, g.fst, _, λ m ds' now' t le fine h' ds_ => rest(ahead, m, k, names, ds', now', ways, _, r, t, who, fine, λ l => reaches_later(few, names, k, n, m, le, _, reach(l)), means, first, h', g.snd, ds_), constant_of(o), Refl(), ok, done_stops),
+            branch(outs, ts, x, first_c, second_c) with (left_, right_) =>
+                λ ahead n k names ds now ways e r s who ok reach means first h g done_stops => {
+                    let sh :=
+                        shown_now(under(A, who), n, Ty::bit, look(e, x), _, s, h.shows(x.n, Value::mk(Ty::bit, look(e, x)), look_held(e, x)));
+                    let a_p := select_code(sums, few, may, A.constants, first_c)(ahead, n, k, names, ds, now, ways);
+                    let b_p := select_code(sums, few, may, A.constants, second_c)(ahead, n, k, names, ds, now, ways);
+                    two_ways_right(calls_of(A, few, D, sums, Stopped), A, few, who, k, desc_at(ds, now, x.n), a_p, b_p, look(e, x), outs, r, ways, s, sh, ok, λ fine is_ => left_(ahead, n, k, names, ds, now, ways, e, r, s, who, fine, reach, means, first, h, taken_yes(_, _, _, is_, g), λ p l lw wt o' ear => done_stops(p, l, lw, world_wrote_two_left(under(A, who), desc_at(ds, now, x.n), a_p, b_p, look(e, x), s, sh, is_.symm, l, wt), o', ear)), λ fine is_ => right_(ahead, n, k, names, ds, now, ways, e, r, s, who, fine, reach, means, first, h, taken_no(_, _, _, is_, g), λ p l lw wt o' ear => done_stops(p, l, lw, world_wrote_two_right(under(A, who), desc_at(ds, now, x.n), a_p, b_p, look(e, x), s, sh, is_.symm, l, wt), o', ear)))
+                },
+            block(outs, ts, us, first_, second_) with (one, two) => λ ahead n k names ds now ways e r s who ok reach means first h g done_stops => {
                 let m := after_params(us)(n);
                 let more := after_least(us)(n);
                 let next := k + buffers_in(us);
@@ -369,21 +382,51 @@ namespace Native {
                 let b := good_two(a, if_seen(x, mark, _), ok.ok, ok.fits);
                 let wrote := only_below(k, areas_in(mark));
                 let later := bump_all(now, wrote);
+                let all_k := le_trans(_, _, _, all_few, first);
                 have reach_m: ((l: ℕ) → Reaches(few, names, k, m, ways(l))) :=
                     λ l => reaches_later(few, names, k, n, m, more, _, reach(l));
                 have own_: Reaches(few, names, k, m, Way::mk(n, k, to)) :=
                     Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes));
+                have stops1: StopsAfter(may, [us, ..outs], g.witness, a.wrote, s.mem.world, Stopped) := λ p1 l lw1 w1 o' ear1 => match l generalizing (lw1, w1) {
+                    0 => match y: g.witness generalizing (g, lw1) {
+                        Inl(v) => {
+                            let w1_below := world_wrote_below(k, all_k, areas_in(mark), world_wrote_in(mark, w1));
+                            let h' :=
+                                world_rel_params(later, p1, us)(ts, ds, n, own_areas(us)(k), e, v, world_rel_later(rel_to_world(h), later, wrote, bump_all_newer(now, wrote), p1, w1_below), lw1);
+                            let res2 :=
+                                world_seen_right(x, mark, w1, _, b.snd, λ fine => goes_world(may, few, all_few, D, sums, WD, A.constants, second_)(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, p1, fine, le_trans(_, _, _, first, more_k), h', g.proof.snd));
+                            done_stops(res2.witness, res2.proof.witness, res2.proof.proof.fst, world_wrote_second(marks_out(a.wrote))(_, _, world_wrote_through(mark, w1, marks_below(k, _), _, world_wrote_inner(k, all_k, _)(_, res2.proof.proof.snd))), o', earlier_then(o', p1, res2.witness, ear1, world_wrote_to_only(res2.proof.proof.snd).earlier))
+                        },
+                        Inr(_) => match lw1 {},
+                    },
+                    l + 1 => match y: g.witness generalizing (g, lw1) {
+                        Inl(_) => match lw1 {},
+                        Inr(_) =>
+                            done_stops(p1, l, eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(l)(p1), g.proof.snd, lw1), world_wrote_first(marks_out(a.wrote))(_, l, world_wrote_out(a.wrote, l, w1)), o', ear1),
+                    },
+                };
                 let start :=
-                    one(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways), e, g.witness, s, who, b.fst, with_reach(few, names, k, m, ways, Way::mk(n, k, to), own_, reach_m), means, first, rel_later(h, now, [], same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, [], s.mem)), g.proof.fst);
-                block_right(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, us, outs, a.code, _, n, to, a.wrote, _, ways, names, reach, s, r, _, g.witness, start, g.proof.snd, λ v q t c => {
+                    one(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways), e, g.witness, s, who, b.fst, with_reach(few, names, k, m, ways, Way::mk(n, k, to), own_, reach_m), means, first, rel_later(h, now, [], same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, [], s.mem)), g.proof.fst, stops1);
+                block_right(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, who, k, us, outs, a.code, _, n, to, a.wrote, _, ways, names, reach, s, r, _, g.witness, start, g.proof.snd, λ v q t c => {
                     have mem: Wrote(own, f, may, A, who, k, wrote, s.mem, t.mem) :=
                         wrote_below(A, who, k, who, k, le_refl(k), le_trans(_, _, _, means.all, first), λ _ _ => Refl(), _, _, _, wrote_in(A, who, k, _, _, _, c.mem));
                     let h' :=
                         rel_renamed(rel_later(h, later, wrote, bump_all_newer(now, wrote), m, more, t, c.at_, mem), c.who_, next, more_k, c.same_);
-                    seen_right(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, c.who_, next, _, _, outs, r, ways, t, x, mark, c.mem, _, b.snd, λ fine => two(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, t, c.who_, fine, λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more), c.means, le_trans(_, _, _, first, more_k), rel_params(A, c.who_, next, m, later, t, us)(ts, ds, n, k, e, v, h', c.there, le_refl(m), le_refl(next)), q))
+                    let w1 := wrote_to_world_to(mark, c.mem);
+                    let two_p :=
+                        select_code(sums, few, may, A.constants, second_)(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways);
+                    have by_x: ((x': Option<Exit>) → (m': Option<List<ℕ>>) → WorldWroteTo(may, m', s.mem.world, t.mem.world) → Good(if_seen(x', m', two_p)) → if_seen(x', m', two_p).wrote = two_p.wrote) := λ x' m' w_ ok_ => match x' generalizing (ok_) {
+                        None => match m' generalizing (w_, ok_) {
+                            None => match w_ {},
+                            Some(_) => false_elim(impossible_ft(ok_.fits)),
+                        },
+                        Some(_) => Refl(),
+                    };
+                    let seen_eq := by_x(x, mark, w1, b.snd);
+                    seen_right(word_machine(f, calls_of(A, few, D, sums, Stopped)), A, few, who, k, c.who_, next, _, _, outs, r, ways, t, x, mark, c.mem, two_p, b.snd, λ fine => two(ahead, m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, t, c.who_, fine, λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more), c.means, le_trans(_, _, _, first, more_k), rel_params(A, c.who_, next, m, later, t, us)(ts, ds, n, k, e, v, h', c.there, le_refl(m), le_refl(next)), q, λ p2 l2 lw2 w2 o' ear2 => done_stops(p2, l2, lw2, eq_subst_l(λ (ms: Marks) => WorldWroteTo(may, mark_at(marks_either(marks_out(a.wrote))(marks_then(mark, marks_below(k, ms))))(l2), s.mem.world, p2), seen_eq, world_wrote_second(marks_out(a.wrote))(_, _, world_wrote_through(mark, w1, marks_below(k, _), _, world_wrote_inner(k, all_k, _)(_, w2)))), o', ear2)))
                 })
             },
-            repeat(outs, ts, us, begin_, body) with (again_) => λ ahead n k names ds now ways e r s who ok reach means first h g => {
+            repeat(outs, ts, us, begin_, body) with (again_) => λ ahead n k names ds now ways e r s who ok reach means first h g done_stops => {
                 let b := both_true(_, _, ok.ok);
                 let d := both_true(_, _, ok.fits);
                 let t := both_true(_, _, d.fst);
@@ -400,6 +443,7 @@ namespace Native {
                 let to := names_with(names, k, homes);
                 let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
                 let later := bump_all(now, wrote);
+                let all_k := le_trans(_, _, _, all_few, first);
                 let a :=
                     select_code(sums, few, may, A.constants, body)(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways));
                 let vs := read(us, e)(begin_);
@@ -408,7 +452,7 @@ namespace Native {
                 let x :=
                     came_in(A, few, who, k, names, means, now, us, vs, at_, all_known(h, us)(begin_), Way::mk(n, k, to), m, Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes)), s, args_shown(same_, us)(begin_), b.fst, t.fst);
                 let all := again(
-                    word_machine(f, calls_of(A, few, D, sums)),
+                    word_machine(f, calls_of(A, few, D, sums, Stopped)),
                     A,
                     few,
                     who,
@@ -427,19 +471,37 @@ namespace Native {
                     reach,
                     s,
                     _,
-                    λ v x u starts_ q => {
+                    r,
+                    λ v x u starts_ q after_ => {
                         let h' :=
                             rel_renamed(rel_later(h, later, wrote, bump_all_newer(now, wrote), m, more, u, starts_.at_, starts_.mem), starts_.who_, next, more_k, starts_.same_);
-                        again_(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, starts_.who_, Good::mk(b.snd, d.snd), with_reach(few, to, next, m, ways, Way::mk(n, k, to), reaches_own(few, names, k, n, first, homes, next, m, more_k, more), λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more)), starts_.means, le_trans(_, _, _, first, more_k), rel_params(A, starts_.who_, next, m, later, u, us)(ts, ds, n, k, e, v, h', starts_.params, le_refl(m), le_refl(next)), q)
+                        let w_u := wrote_to_world(starts_.mem);
+                        have stops_round: StopsAfter(may, [us, ..outs], x, a.wrote, u.mem.world, Stopped) := λ p1 l lw1 w1 o' ear1 => match l generalizing (lw1, w1) {
+                            0 => match x generalizing (lw1, after_) {
+                                Inl(v') => {
+                                    let w_step :=
+                                        world_wrote_more(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote, all_within_right(_, _, t.snd), world_wrote_below(k, all_k, areas_in(mark_at(a.wrote)(0)), world_wrote_in(mark_at(a.wrote)(0), w1)));
+                                    let res :=
+                                        goes_world_rounds(k, all_k, ds, now, n, wrote, a.wrote, all_within_right(_, _, t.snd), e, s.mem.world, rel_to_world(h), _, λ v0 x0 u0 h_u q0 => goes_world(may, few, all_few, D, sums, WD, A.constants, body)(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v0), x0, u0, Good::mk(b.snd, d.snd), le_trans(_, _, _, first, more_k), h_u, q0), v', r, after_)(p1, world_wrote_again(wrote, w_u, w_step), lw1);
+                                    done_stops(res.witness, res.proof.snd.witness, res.proof.snd.proof.fst, res.proof.snd.proof.snd, o', earlier_then(o', p1, res.witness, ear1, res.proof.fst))
+                                },
+                                Inr(_) => match lw1 {},
+                            },
+                            l + 1 => match x generalizing (lw1, after_) {
+                                Inl(_) => match lw1 {},
+                                Inr(_) =>
+                                    done_stops(p1, l, eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(l)(p1), after_, lw1), world_wrote_after(wrote, w_u, marks_below(k, marks_out(a.wrote)))(l, world_wrote_inner(k, all_k, marks_out(a.wrote))(l, world_wrote_out(a.wrote, l, w1))), o', ear1),
+                            },
+                        };
+                        again_(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, starts_.who_, Good::mk(b.snd, d.snd), with_reach(few, to, next, m, ways, Way::mk(n, k, to), reaches_own(few, names, k, n, first, homes, next, m, more_k, more), λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more)), starts_.means, le_trans(_, _, _, first, more_k), rel_params(A, starts_.who_, next, m, later, u, us)(ts, ds, n, k, e, v, h', starts_.params, le_refl(m), le_refl(next)), q, stops_round)
                     },
                     vs,
-                    r,
                     g,
                 );
-                run_words_ends(f, calls_of(A, few, D, sums), _, _, _)(s, x.fine, ⟨all.witness, all.proof(_, RoundStarts::mk(x.who_, x.same_, x.means, x.at_, wrote_more(A, who, k, [], wrote, _, _, λ _ bad => impossible_ft(bad), x.mem), x.params))⟩)
+                run_words_ends(f, calls_of(A, few, D, sums, Stopped), _, _, _)(s, x.fine, ⟨all.witness, all.proof(_, RoundStarts::mk(x.who_, x.same_, x.means, x.at_, wrote_more(A, who, k, [], wrote, _, _, λ _ bad => impossible_ft(bad), x.mem), x.params))⟩)
             },
-            call(outs, ts, callee, xs, ls) => λ ahead n k names ds now ways e r s who ok reach means first h g => {
-                let K := calls_of(A, few, D, sums);
+            call(outs, ts, callee, xs, ls) => λ ahead n k names ds now ways e r s who ok reach means first h g done_stops => {
+                let K := calls_of(A, few, D, sums, Stopped);
                 let us := callee.params;
                 let at_ := place_descs(us, ds, now)(xs);
                 let areas := sent_areas(us)(at_);
@@ -466,11 +528,24 @@ namespace Native {
                 let args := λ (i: ℕ) => t.at(n + i);
                 have given: ParamsAt(under(A, who), us)(vs)(0)(areas)(Mach::mk(args, t.mem)) :=
                     params_moved(under(A, who), t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => map_eq(λ (j: ℕ) => t.at(n + j), _, _, zero_first(j)), j.params);
+                let vw := params_at_world(under(A, who), us)(vs, 0, areas, Mach::mk(args, t.mem), given);
+                let called := WD(callee, vs, g.witness, g.proof.fst, t.mem.world, vw);
+                have on_way: ((o': World) → WorldOnTheWay(changing(sums(callee).wrote), callee.ways, g.witness, t.mem.world)(o') → Stopped(o')) := λ o' way_ => match way_ {
+                    ⟨p, pair⟩ => {
+                        let w_call :=
+                            world_call_wrote(few, may, names, areas, sums(callee).wrote, all_few, given_.fst, pair.snd.world);
+                        let w_tot :=
+                            world_wrote_again(wrote, world_wrote_more([], wrote, λ _ bad => impossible_ft(bad), wrote_to_world(j.mem)), w_call);
+                        let routed :=
+                            world_take_routes(names, k, numbered(areas), c.d, c.d + results_from(callee.ways), c.d + results_count(callee), ways, p, callee.ways)(ls, 0, sums(callee).back, g.witness, called.homes, called.known, pair.snd.results);
+                        done_stops(routed.witness, routed.proof.witness, eq_subst_r(λ (r: Left(outs)) => LeftWorldAt(outs)(r)(routed.proof.witness)(routed.witness), g.proof.snd, routed.proof.proof.fst), world_wrote_after(wrote, w_tot, chain_.wrote)(routed.proof.witness, routed.proof.proof.snd), o', earlier_then(o', p, routed.witness, pair.fst, world_wrote_to_only(routed.proof.proof.snd).earlier))
+                    },
+                };
                 have low_d: n <= c.d := le_trans(_, _, _, more, x.ran.le);
                 let Q := Lands(A, few, who, k, outs, r, ways, marks_after(wrote, chain_.wrote), s);
-                run_words_ends(f, K, is_, Native::Flow::run(Step::call(c), chain_.code), Q)(s, j.fine, ⟨args, (λ _ _ => Refl(), (both_hold(_, _, given_.fst, both_true(_, _, q.fst).snd), ⟨vs, g.witness, MayCall::mk(who, means, first, sent_known(k, now, us)(at_, n, m, known, b.fst), sent_len(us)(at_), g.proof.fst, given, stocked_later(A, who, k, [], s.mem, t.mem, j.mem, h.stocked), λ ys m' l came u back => {
+                run_words_ends(f, K, is_, Native::Flow::run(Step::call(c), chain_.code), Q)(s, j.fine, ⟨args, (λ _ _ => Refl(), (both_hold(_, _, given_.fst, both_true(_, _, q.fst).snd), ⟨vs, g.witness, MayCall::mk(who, means, first, sent_known(k, now, us)(at_, n, m, known, b.fst), sent_len(us)(at_), g.proof.fst, given, stocked_later(A, who, k, [], s.mem, t.mem, j.mem, h.clear, h.stocked), j.mem.outside.clear(h.clear), on_way, λ ys m' l came u back => {
                     let done :=
-                        back_right(A, few, who, D, sums, c, first, ls, ways, λ l => reaches_later(few, names, k, n, c.d, low_d, _, reach(l)), t, g.witness, ys, m', l, came, u, back, last.fst, Good::mk(last.snd, given_.snd));
+                        back_right(A, few, who, D, sums, Stopped, c, first, ls, ways, λ l => reaches_later(few, names, k, n, c.d, low_d, _, reach(l)), t, g.witness, ys, m', l, came, u, back, last.fst, Good::mk(last.snd, given_.snd));
                     let same_words :=
                         below_then(n, _, _, _, j.at_, λ k small => back.others(k, lt_of_lt_of_le(_, _, _, small, low_d)));
                     have mem: Wrote(own, f, may, A, who, k, wrote, s.mem, u.mem) :=

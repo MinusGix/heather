@@ -91,7 +91,7 @@ namespace Native::Owning::InHeap {
             newest_number(e, now, s.u, s.x, s.is_, k, s.kind, newest_one(ts, now, now.ours, s.u)(all, g.snd));
         have two: newest(now.things, k) = Some(u) :=
             newest_number(e, now, u, x, is, k, kind, newest_one(ts, now, now.ours, u)(all, ours_before(on, u, mine)));
-        have same_: s.u = u := Option::some_inj(_, _, one.symm.trans(two));
+        have same_: s.u = u := Option::some_inj(one.symm.trans(two));
         impossible_tf(mine.symm.trans(cong_fn(Places::has(after.ours), same_).symm.trans(g.fst)))
     }
 
@@ -259,7 +259,7 @@ namespace Native::Owning::InHeap {
         let now0 :=
             Now::mk(first + heap, Outline::from_on(first, heap), [], [], λ _ => Where::here(0), [], [], 0);
         let one :=
-            things_come_in(listed(f.params)(v))(takes, now0, nothing, λ _ n no => Option::none_ne_some(n, no, _));
+            things_come_in(listed(f.params)(v))(takes, now0, nothing, λ _ n no => Option::none_ne_some(no));
         let two :=
             carry(λ (us: List<Ty>) => ThingsRight(come_in(us)(takes, 0, now0), Table::push_all(listed(f.params)(v))(nothing)), _, _, types_listed(f.params)(v), one);
         carry(λ (vals: Table<Value>) => ThingsRight(at_start(C, f.params, takes), vals), _, _, pushed_vals(f.params)(Table::empty, no_values, v).symm, two)

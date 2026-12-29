@@ -294,24 +294,26 @@ namespace Native {
             let b := main_begins(c, tables, below, r, res, f, status, fine_, begins);
             let start := b.snd;
             let la := bv(code_start(r, res), 64);
-            have behind: bv(search_start(r, res), 64) + bv(arguments_size(r), 64) = la :=
-                BitVec::of_nat_add(64, search_start(r, res), arguments_size(r)).symm;
+            have behind: bv(search_start(res), 64) + bv(arguments_size(r), 64) = la := {
+                rw(code_start, add_comm(arguments_size(r), search_start(res)));
+                BitVec::of_nat_add(64, search_start(res), arguments_size(r)).symm
+            };
             match on: reserves_fds(ks) {
                 true => {
                     let res_part := start.reserves_part(on);
-                    let entry_ := bv(main_start(r), 64);
+                    let entry_ := bv(main_start, 64);
                     have prog_res: x86::Thread::Program::Program(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code) :=
                         x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code, [], {
                             rw(append_nil(Code::bytes(reserve_code)));
                             res_part.fst
                         }));
-                    have done_is_search: entry_ + bv(90, 64) = bv(search_start(r, res), 64) := {
+                    have done_is_search: entry_ + bv(90, 64) = bv(search_start(res), 64) := {
                         have sr: reserve_size(res) = 90 := { rw(on); Refl() };
-                        rw(search_start, sr, -BitVec::of_nat_add(64, main_start(r), 90));
+                        rw(search_start, sr, add_comm(90, main_start), -BitVec::of_nat_add(64, main_start, 90));
                         Refl()
                     };
                     reserve_runs(
-                        reserve_done_low(r),
+                        reserve_done_low,
                         prog_res,
                         v,
                         start.at_,
@@ -321,11 +323,11 @@ namespace Native {
                         Stopped(given),
                         on_wait(on, given, start.any_filled),
                         on_fail(on, given, start.any_filled),
-                        λ asked ok_eq o' w4 stand' _ ask' others' at4 => {
+                        λ asked ok_eq o' w4 stand' empty' ask' others' at4 => {
                             let Q :=
-                                λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
-                            have w4_at: w4.rip = bv(search_start(r, res), 64) := at4.rip.trans(done_is_search);
-                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.args.length(), command.words(), Refl(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                                λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(res), 64) + bv(arguments_size(r), 64), u);
+                            have w4_at: w4.rip = bv(search_start(res), 64) := at4.rip.trans(done_is_search);
+                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.words(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
                                 let g :=
                                     start.begins(u, searched_same_view(r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w, ready);
                                 have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
@@ -336,6 +338,7 @@ namespace Native {
                                     fine_.fixed,
                                     o',
                                     stand',
+                                    empty',
                                     Stopped(given),
                                     after(o_std),
                                     λ m => {
@@ -349,14 +352,14 @@ namespace Native {
                     )
                 },
                 false => {
-                    have entry_is_search: v.rip = bv(search_start(r, res), 64) := {
+                    have entry_is_search: v.rip = bv(search_start(res), 64) := {
                         have sr: reserve_size(res) = 0 := { rw(on); Refl() };
-                        rw(start.at_, search_start, sr, after_zero(main_start(r)));
+                        rw(start.at_, search_start, sr);
                         Refl()
                     };
                     let Q :=
-                        λ (u: View) => Searched(r, v, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
-                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.args.length(), command.words(), Refl(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                        λ (u: View) => Searched(r, v, stack.above, command.words(), bv(search_start(res), 64) + bv(arguments_size(r), 64), u);
+                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.words(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
                         let g := start.begins(u, found, w, ready);
                         main_walks_from(
                             g.fst,
@@ -365,6 +368,7 @@ namespace Native {
                             o_std,
                             o_init,
                             Standing::start(given),
+                            Refl(),
                             AlikeWorld::start(init, About::together, given),
                             Stopped(given),
                             asked_only(given),

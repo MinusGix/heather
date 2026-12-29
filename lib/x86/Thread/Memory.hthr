@@ -181,13 +181,13 @@ theorem eight_bytes(sz: Size): sz.bits() = 8 * sz.bytes() {
     }
 }
 
-theorem some_bytes(sz: Size): Lt(0, sz.bytes()) {
+theorem some_bytes(sz: Size): 0 < sz.bytes() {
     match sz {
         _ => le_of_leb(1, _, Refl()),
     }
 }
 
-theorem few_bytes(sz: Size): Le(sz.bytes(), 4096) {
+theorem few_bytes(sz: Size): sz.bytes() <= 4096 {
     match sz {
         _ => le_of_leb(_, 4096, Refl()),
     }
@@ -218,23 +218,23 @@ namespace Act {
 namespace Follows {
     theorem allowed(
         cx: Running, kind: AccessKind, la: Linear, n: ℕ,
-        some: Lt(0, n), wide: Le(n, 4096),
+        some: 0 < n, wide: n <= 4096,
         v: View,
         met: Meets(cx.own, Act::find(cx.frames, kind, la, n)(v).needs),
     ): Allows(cx.own, kind, la, n) {
-        have each: (j: ℕ) → Lt(j, n) → cx.own.Permits(kind, la + bv(j, 64)) := match kind {
+        have each: (j: ℕ) → (j < n) → cx.own.Permits(kind, la + bv(j, 64)) := match kind {
             read => met.fst,
             write => met.fst,
             _ => false_elim(met.fst),
         };
         have first: cx.own.Permits(kind, la) :=
             eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), each(0, some));
-        Allows(fits = fits_low(_, n, pow(2, 47), 4096, pow(2, 64), cx.low(kind, la, first), wide, le_of_leb(_, _, Refl())), each = each)
+        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(_, _, Refl())), each = each)
     }
 
     theorem in_half(
         cx: Running, kind: AccessKind, la: Linear, n: ℕ,
-        some: Lt(0, n),
+        some: 0 < n,
         h: Allows(cx.own, kind, la, n),
     ): InHalf(la, n) {
         InHalf(first = Low::of_nat(la, cx.low(kind, la, Allows::here(some, h))), last = Low::of_nat(_, cx.low(kind, _, h.each(n - 1, last_below(n, some)))))
@@ -244,7 +244,7 @@ namespace Follows {
         cx: Running, seg: Seg,
         zero: Act::flat(seg),
         la: Linear, n: ℕ, kind: AccessKind,
-        some: Lt(0, n), wide: Le(n, 4096),
+        some: 0 < n, wide: n <= 4096,
     ): Follows(cx, false, false, Access::locate(seg, la, n, kind), λ _ => Act::find(cx.frames, kind, la, n)) {
         at_user(cx := cx, a := false, b := false, Access::locate(seg, la, n, kind), λ _ => Act::find(cx.frames, kind, la, n), λ v q s m w same clean met => {
             let place := cx.frames.place();
@@ -293,7 +293,7 @@ namespace Follows {
         λ v p s m w same _ met => {
             let place := cx.frames.place();
             let loc := List::map(la.span(sz.bytes()), place);
-            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
+            Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, 2 ^ 64, Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
         }
     }
 

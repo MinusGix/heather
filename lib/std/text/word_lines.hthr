@@ -30,7 +30,7 @@ namespace Text {
             by omega
         };
         have here: t.drop(p).take(word.len()) = word := {
-            have left: word.len() <= t.drop(p).len() := { rw(len_rest(t, p)); by omega };
+            have left: word.len() <= t.drop(p).len() := { rw(len_drop(t, p)); by omega };
             have same := take_same(t.drop(p), word, word.len(), left, le_refl(_), λ j less => {
                 have there: start + (p + j) < stop := by omega;
                 have sum: start + (p + j) = k + j := by omega;
@@ -116,8 +116,8 @@ theorem next_line_with(
 ):
     let i := find_word(word, xs, m, n, from, some, all, fits);
     Text::fitting(xs.window(from.to_nat(), n.to_nat()), λ line => line.contains(word)) = if there: i < n {
-        let start := line_start(xs, from, i + 1, next_fits(fits, there));
-        let stop := line_stop(xs, n, i, fits);
+        let start := Line::start(xs, from, i + 1, Line::next_fits(fits, there));
+        let stop := Line::stop(xs, n, i, fits);
         [xs.window(start.to_nat(), stop.to_nat()), ..Text::fitting(xs.window(stop.to_nat(), n.to_nat()), λ line => line.contains(word))]
     } else {
         []
@@ -139,9 +139,9 @@ theorem next_line_with(
             Inl(last) => false_elim(by omega),
             Inr(found) => found,
         };
-        have ⟨lines, _, begun, _, within, ends, _, _, _, _, _, _⟩ := line_around(xs, from, n, i, fits, on, there);
-        let start := line_start(xs, from, i + 1, next_fits(fits, there)).to_nat();
-        let stop := line_stop(xs, n, i, fits).to_nat();
+        have ⟨lines, _, begun, _, within, ends, _, _, _, _, _, _⟩ := Line::around(xs, from, n, i, fits, on, there);
+        let start := Line::start(xs, from, i + 1, Line::next_fits(fits, there)).to_nat();
+        let stop := Line::stop(xs, n, i, fits).to_nat();
         // The word has no newline in it, so all of it is in the line.
         have all_in: i.to_nat() + m.to_nat() <= stop := if over: i.to_nat() + m.to_nat() <= stop {
             over
@@ -152,7 +152,7 @@ theorem next_line_with(
                     have ⟨j, place⟩ := Nat::apart((by omega: i.to_nat() <= stop - 1));
                     have letter := stands(j, by omega);
                     rw(place, newline) in letter;
-                    false_elim(plain(nth_mem(word, j, Text::newline(), letter.symm)))
+                    false_elim(plain(nth_mem(letter.symm)))
                 },
             }
         };
@@ -204,10 +204,12 @@ theorem no_newline({ t: Text }, none: any_newline(t) = false): ¬(Text::newline(
 // # As a search
 
 namespace WordLines {
-    theorem all_of({ a, b: ℕ }, same: a = b): a <= b { by omega }
+    priv theorem all_of({ a, b: ℕ }, same: a = b): a <= b { by omega }
 
     // It tries every place in one line after the other.
-    fn plain(word, text: Text) → Option<(line: Text, rest: Text)> { first_line(λ line => line.contains(word), text) }
+    fn plain(word, text: Text) → Option<(line: Text, rest: Text)> {
+        LineSearch::first_line(λ line => line.contains(word), text)
+    }
 
     // The next line with the word in it, and what comes after it. A word that is empty or has a newline in it is for
     // the plain search, and so is a text that is longer than all memory.
@@ -218,8 +220,8 @@ namespace WordLines {
             let i :=
                 find_word(word, text, m, n, 0, usable.left, all_of(usable.right.left), all_of(usable.right.right.left));
             if there: i.to_nat() < n.to_nat() {
-                let start := line_start(text, 0, i + 1, next_fits(all_of(usable.right.right.left), there));
-                let stop := line_stop(text, n, i, all_of(usable.right.right.left));
+                let start := Line::start(text, 0, i + 1, Line::next_fits(all_of(usable.right.right.left), there));
+                let stop := Line::stop(text, n, i, all_of(usable.right.right.left));
                 Some((text.window(start.to_nat(), stop.to_nat()), text.window(stop.to_nat(), n.to_nat())))
             } else {
                 None
@@ -247,7 +249,7 @@ namespace WordLines {
             rw(found);
             if there: _ { Refl() } else { Refl() }
         } else {
-            first_line_right(λ line => line.contains(word), text)
+            LineSearch::first_line_right(λ line => line.contains(word), text)
         }
     }
 }

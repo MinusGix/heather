@@ -47,14 +47,14 @@ namespace Forall2 {
     theorem nil_left_iff<A, B>({ R: A → B → Sort }, { ys: List<B> }): Forall2(R, [], ys) ↔ ys = [] {
         match ys {
             [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
         }
     }
 
     theorem nil_right_iff<A, B>({ R: A → B → Sort }, { xs: List<A> }): Forall2(R, xs, []) ↔ xs = [] {
         match xs {
             [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+            [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
         }
     }
 
@@ -81,12 +81,12 @@ namespace Forall2 {
         at: xs.get(k) = Some(x),
     ): ∃ y: B, ys.get(k) = Some(y) ∧ R(x, y) {
         match xs {
-            [] => Option::none_ne_some(x, at, _),
+            [] => Option::none_ne_some(at),
             [x0, ..xs_t] => match ys {
                 [] => false_elim(h),
                 [y0, ..ys_t] => match k {
                     0 => {
-                        have same: x0 = x := Option::some_inj(_, _, at);
+                        have same: x0 = x := Option::some_inj(at);
                         rw(-same);
                         ⟨y0, Refl(), h.left⟩
                     },
@@ -104,14 +104,14 @@ namespace Forall2 {
     ): ∃ x: A, xs.get(k) = Some(x) ∧ R(x, y) {
         match xs {
             [] => match ys {
-                [] => Option::none_ne_some(y, at, _),
+                [] => Option::none_ne_some(at),
                 [_, .._] => false_elim(h),
             },
             [x0, ..xs_t] => match ys {
                 [] => false_elim(h),
                 [y0, ..ys_t] => match k {
                     0 => {
-                        have same: y0 = y := Option::some_inj(_, _, at);
+                        have same: y0 = y := Option::some_inj(at);
                         rw(-same);
                         ⟨x0, Refl(), h.left⟩
                     },
@@ -129,7 +129,7 @@ namespace Forall2 {
         hy: ys.get(k) = Some(y),
     ): R(x, y) {
         let ⟨y0, at_y, rel⟩ := get(h, hx);
-        have same: y0 = y := Option::some_inj(_, _, at_y.symm.trans(hy));
+        have same: y0 = y := Option::some_inj(at_y.symm.trans(hy));
         rw(-same);
         rel
     }
@@ -307,10 +307,10 @@ namespace Forall2 {
         match xs {
             [] => match ys {
                 [] => ⟨λ _ => Refl(), λ _ => Triv⟩,
-                [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(nil_ne_cons(_, _, h))⟩,
+                [_, .._] => ⟨λ h => false_elim(h), λ h => false_elim(nil_ne_cons(h))⟩,
             },
             [x, ..xs_t] => match ys {
-                [] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(_, _, h))⟩,
+                [] => ⟨λ h => false_elim(h), λ h => false_elim(cons_ne_nil(h))⟩,
                 [y, ..ys_t] => ⟨
                     λ h => {
                         have tail: xs_t = ys_t := eq_iff(xs = xs_t, ys = ys_t).mp(h.right);
@@ -330,7 +330,7 @@ namespace Forall2 {
     ): ∃ y ∈ ys, R(x, y) {
         let ⟨k, _, at_x⟩ := mem_to_nth(xs, x, m);
         let ⟨y, at_y, rel⟩ := get(h, at_x);
-        ⟨y, nth_mem(ys, k, y, at_y), rel⟩
+        ⟨y, nth_mem(at_y), rel⟩
     }
 
     theorem mem_right<A, B>(

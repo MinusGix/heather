@@ -49,7 +49,6 @@ std::crypto::ghash::Gcm::up_shifted
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
-std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_schedule::Sha2::next_four_is
@@ -77,7 +76,6 @@ std::data::lanes::word::Loop::both_in_lanes
 std::data::lanes::word::Loop::count_in_lanes
 std::data::lanes::word::Loop::each_in_groups
 std::data::lanes::word::Loop::each_in_lanes
-std::data::list::window::window_window
 std::data::map::examples::entries
 std::data::map::examples::found
 std::data::map::examples::in_both
@@ -89,8 +87,6 @@ std::data::map::examples::missing
 std::data::map::examples::size
 std::data::map::examples::starts
 std::data::map::route::path_of_a_million
-std::data::tier2::Tier2::congruence
-std::data::tier2::Tier2::range_sum
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right
 std::data::tree::bit_levels::BitLevels::sums_insert
@@ -106,8 +102,6 @@ std::data::uf::examples::because
 std::data::uf::examples::follows
 std::data::uf::examples::no_reason
 std::data::uf::examples::why
-# std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
-std::finite::product::List::has_row
 # std::graph: examples that compute, and theorems about pairs, sets and tables (issues/small-kernel-opens-structures-first.md)
 std::graph::dominator_tree::ParentTable::lift
 std::graph::examples::all_below_six
@@ -282,15 +276,9 @@ std::memory::memory::fixed::Fixed::begins
 std::memory::memory::fixed::half_word
 std::memory::memory::fixed::new_own
 std::memory::memory::fixed::new_unused
-std::memory::memory::growing::Growing::add_large::loop_eq
-std::memory::memory::growing::Growing::new
-std::memory::memory::growing::Growing::take_any::loop_eq
-std::memory::memory::growing::Room::give_long
-std::memory::memory::growing::Room::take_long
 std::memory::memory::growing::adding::Growing::add_large_right
 std::memory::memory::growing::adding::Growing::add_right
 std::memory::memory::growing::adding::Growing::new_piece_right
-std::memory::memory::growing::adding::Growing::set_table_right
 std::memory::memory::growing::adding::Growing::set_up_right
 std::memory::memory::growing::adding::Growing::try_size_right
 std::memory::memory::growing::adding::added_right
@@ -303,9 +291,16 @@ std::memory::memory::growing::adding::new_page_free
 std::memory::memory::growing::adding::table_words_low
 std::memory::memory::growing::adding::too_long
 std::memory::memory::growing::adding::too_many
+std::memory::memory::growing::core::Growing::add_large::loop_eq
+std::memory::memory::growing::core::Growing::new
+std::memory::memory::growing::core::Growing::take_any::loop_eq
+std::memory::memory::growing::core::Room::give_long
+std::memory::memory::growing::core::Room::take_long
+std::memory::memory::growing::core::first_low
+std::memory::memory::growing::core::longer
+std::memory::memory::growing::core::one_is_few
+std::memory::memory::growing::core::region_of
 std::memory::memory::growing::examples::none_at_all
-std::memory::memory::growing::first_low
-std::memory::memory::growing::giving::Growing::give_to_right
 std::memory::memory::growing::held::Growing::at_is
 std::memory::memory::growing::held::Growing::put_is
 std::memory::memory::growing::held::HasPieces::pieces
@@ -317,9 +312,6 @@ std::memory::memory::growing::linux::GrowthBound::normal_step
 std::memory::memory::growing::linux::at_frontier_request
 std::memory::memory::growing::linux::reply_refused_doubling_yes
 std::memory::memory::growing::linux::reply_words_yes
-std::memory::memory::growing::longer
-std::memory::memory::growing::one_is_few
-std::memory::memory::growing::region_of
 std::memory::memory::growing::right::$instance
 std::memory::memory::growing::right::Growing::begin_right
 std::memory::memory::growing::right::Growing::begins
@@ -404,7 +396,7 @@ std::memory::vec::room::programs::squares_same
 std::memory::vec::room::pushed_is
 std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
-std::number::barrett::barrett_computes
+std::number::barrett::Barrett::computes
 std::number::certificate::seventeen
 std::number::chinese::sun_tzu
 std::number::chinese::three_and_five
@@ -413,9 +405,9 @@ std::number::divides::seven_divides
 std::number::euler::totient_of_12
 std::number::factorization::factors_of_360
 std::number::fractions::Rat::reduced_example
-std::number::gcd::bezout_computes
-std::number::gcd::gcd_computes
-std::number::gcd::lcm_computes
+std::number::gcd::bezout::computes
+std::number::gcd::gcd::computes
+std::number::gcd::lcm::computes
 std::number::known_primes::Prime::curve25519
 std::number::known_primes::Prime::ed25519_order
 std::number::known_primes::Prime::goldilocks
@@ -430,9 +422,9 @@ std::number::limbs::mul_1305_le
 std::number::limbs::mul_25519
 std::number::limbs::mul_25519_fits
 std::number::limbs::mul_25519_le
-std::number::montgomery::redc_example
-std::number::order::order_of_two
-std::number::prime::least_factor_computes
+std::number::montgomery::Montgomery::redc_example
+std::number::order::Mod::order::of_two
+std::number::prime::least_factor::computes
 std::number::prime::ninety_one
 std::number::prime::ninety_seven
 std::number::reciprocal::by_eight
@@ -510,7 +502,9 @@ std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
-std::text::decimal::digit_is
+std::text::Literal::escapes
+std::text::Literal::escapes_len
+std::text::decimal::digit::is
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
@@ -530,14 +524,12 @@ std::text::letter_pairs::LetterPairs::skip_stays
 std::text::letter_test::any_case
 std::text::letter_test::digits
 std::text::letter_test::everything
+std::text::lines::Line::start_is
 std::text::lines::Text::cut_line
 std::text::lines::Text::cut_none
 std::text::lines::Text::cut_plain
-std::text::lines::line_start_is
-std::text::literal_escapes
-std::text::literal_escapes_len
-std::text::number_in::kept_small
-std::text::number_in::kept_word
+std::text::number_in::NumberIn::kept_small
+std::text::number_in::NumberIn::kept_word
 std::text::regex::bytes::ByteTable::of_right
 std::text::regex::bytes::ByteTable::step_is
 std::text::regex::bytes::ByteTable::step_loads
@@ -591,7 +583,7 @@ std::text::regex::within::Pattern::at_the_end
 std::text::regex::within::Pattern::at_the_start
 std::text::regex::within::Pattern::looks_alike
 std::text::regex::within::Pattern::same_side_iff
-std::text::search::plain_one
+std::text::search::LineSearch::plain_one
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
@@ -646,9 +638,10 @@ std::world::disk::Thing::asked_less
 std::world::each_file::EachFile::gives_from
 std::world::each_file::EachFile::round
 std::world::error::Error::known
-std::world::error::says_another
-std::world::error::says_missing
-std::world::error::says_number
+std::world::error::Error::says_another
+std::world::error::Error::says_broken_pipe
+std::world::error::Error::says_missing
+std::world::error::Error::says_number
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::line_disk::Filling::asks_once
@@ -724,4 +717,3 @@ std::world::text::Text::lines_cut
 std::world::text::Text::lines_flatten
 std::world::text::Text::lines_of_a_poem
 std::world::write::Buffered::write#agrees
-std::world::write::Buffered::write_next

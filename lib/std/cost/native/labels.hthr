@@ -38,7 +38,7 @@ namespace Native {
     fn notes_of(notes: Table<Note>, facts: Facts, { ts: Scope }, us: List<Ty>) → Places(ts, us) → Notes(us) {
         match us {
             [] => λ _ => (),
-            [_, .._] with (rest) => λ xs => (note_at(notes, xs.fst.n).and_also(facts), rest(xs.snd)),
+            [_, .._] with (rest) => λ xs => (Note::at(notes, xs.fst.n).and_also(facts), rest(xs.snd)),
         }
     }
 
@@ -163,30 +163,32 @@ namespace Native {
         }
     }
 
-    theorem fit_into({ V, W: View }, i: Into(V, W), us: List<Ty>):
-        ∀ notes: Notes(us), ∀ v: Vals(us), Fit(V, us)(notes, v) → Fit(W, us)(notes, v)
-    {
-        match us {
-            [] => λ _ _ h => h,
-            [_, .._] with (ih) => λ notes v h => ⟨holds_into(i, h.left), ih(_, _, h.right)⟩,
+    namespace Fit {
+        theorem into({ V, W: View }, i: Into(V, W), us: List<Ty>):
+            ∀ notes: Notes(us), ∀ v: Vals(us), Fit(V, us)(notes, v) → Fit(W, us)(notes, v)
+        {
+            match us {
+                [] => λ _ _ h => h,
+                [_, .._] with (ih) => λ notes v h => ⟨holds_into(i, h.left), ih(_, _, h.right)⟩,
+            }
         }
-    }
 
-    theorem fit_left(V: View, us: List<Ty>):
-        ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(a, v) → Fit(V, us)(common_notes(us)(a, b), v)
-    {
-        match us {
-            [] => λ _ _ _ h => h,
-            [_, .._] with (ih) => λ a b v h => ⟨holds_common_left(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+        theorem common_left(V: View, us: List<Ty>):
+            ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(a, v) → Fit(V, us)(common_notes(us)(a, b), v)
+        {
+            match us {
+                [] => λ _ _ _ h => h,
+                [_, .._] with (ih) => λ a b v h => ⟨holds_common_left(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+            }
         }
-    }
 
-    theorem fit_right(V: View, us: List<Ty>):
-        ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(b, v) → Fit(V, us)(common_notes(us)(a, b), v)
-    {
-        match us {
-            [] => λ _ _ _ h => h,
-            [_, .._] with (ih) => λ a b v h => ⟨holds_common_right(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+        theorem common_right(V: View, us: List<Ty>):
+            ∀ a, b: Notes(us), ∀ v: Vals(us), Fit(V, us)(b, v) → Fit(V, us)(common_notes(us)(a, b), v)
+        {
+            match us {
+                [] => λ _ _ _ h => h,
+                [_, .._] with (ih) => λ a b v h => ⟨holds_common_right(_, _, _, h.left), ih(_, _, _, h.right)⟩,
+            }
         }
     }
 
@@ -198,7 +200,7 @@ namespace Native {
             None => match h {},
             Some(_) => match b {
                 None => h,
-                Some(_) => ⟨common_left(_, _, _, h.left), fit_left(_, us)(_, _, _, h.right)⟩,
+                Some(_) => ⟨common_left(_, _, _, h.left), Fit::common_left(_, us)(_, _, _, h.right)⟩,
             },
         }
     }
@@ -211,32 +213,34 @@ namespace Native {
             None => h,
             Some(_) => match b {
                 None => match h {},
-                Some(_) => ⟨common_right(_, _, _, h.left), fit_right(_, us)(_, _, _, h.right)⟩,
+                Some(_) => ⟨common_right(_, _, _, h.left), Fit::common_right(_, us)(_, _, _, h.right)⟩,
             },
         }
     }
 
-    theorem reached_left(V: View, outs: Ways):
-        ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(V, outs)(either_exit(outs)(x, y), r)
-    {
-        match outs {
-            [] => λ _ _ _ h => h,
-            [us, ..outs] with (ih) => λ x y r => match r {
-                Inl(v) => arrives_left(V, _, _, v),
-                Inr(z) => ih(_, _, z),
-            },
+    namespace Reached {
+        theorem left(V: View, outs: Ways):
+            ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(V, outs)(either_exit(outs)(x, y), r)
+        {
+            match outs {
+                [] => λ _ _ _ h => h,
+                [us, ..outs] with (ih) => λ x y r => match r {
+                    Inl(v) => arrives_left(V, _, _, v),
+                    Inr(z) => ih(_, _, z),
+                },
+            }
         }
-    }
 
-    theorem reached_right(V: View, outs: Ways):
-        ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(y, r) → Reached(V, outs)(either_exit(outs)(x, y), r)
-    {
-        match outs {
-            [] => λ _ _ _ h => h,
-            [us, ..outs] with (ih) => λ x y r => match r {
-                Inl(v) => arrives_right(V, _, _, v),
-                Inr(z) => ih(_, _, z),
-            },
+        theorem right(V: View, outs: Ways):
+            ∀ x, y: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(y, r) → Reached(V, outs)(either_exit(outs)(x, y), r)
+        {
+            match outs {
+                [] => λ _ _ _ h => h,
+                [us, ..outs] with (ih) => λ x y r => match r {
+                    Inl(v) => arrives_right(V, _, _, v),
+                    Inr(z) => ih(_, _, z),
+                },
+            }
         }
     }
 
@@ -271,11 +275,11 @@ namespace Native {
     ): Arrives(W, a, v) {
         match a {
             None => match h {},
-            Some(_) => ⟨all_map(fact_into(i), _, h.left), fit_into(i, us)(_, _, h.right)⟩,
+            Some(_) => ⟨all_map(fact_into(i), _, h.left), Fit::into(i, us)(_, _, h.right)⟩,
         }
     }
 
-    theorem reached_into({ V, W: View }, i: Into(V, W), outs: Ways):
+    theorem Reached::into({ V, W: View }, i: Into(V, W), outs: Ways):
         ∀ x: Exits(outs), ∀ r: Left(outs), Reached(V, outs)(x, r) → Reached(W, outs)(x, r)
     {
         match outs {
@@ -300,7 +304,7 @@ namespace Native {
     }
 
     // Only what is about values that are still in scope.
-    fn in_scope(size: ℕ, x: Apart) → Bool { leb(Succ(x.low), size) && leb(Succ(x.high), size) }
+    fn in_scope(size: ℕ, x: Apart) → Bool { Nat::le_bool(Succ(x.low), size) && Nat::le_bool(Succ(x.high), size) }
 
     // `a`, if the places in it are still in scope.
     fn if_within<A>(inside: A → Bool, a: Option<A>) → Option<A> {
@@ -314,20 +318,20 @@ namespace Native {
         if_within(inside, a) = Some(x) → a = Some(x) ∧ inside(x)
     {
         match a {
-            None => λ no => Option::none_ne_some(x, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(y) => λ h => {
                 let ⟨yes, is⟩ := if_some_is(_, _, x, h);
-                rw(Option::some_inj(_, _, is)) in yes;
+                rw(Option::some_inj(is)) in yes;
                 ⟨is, yes⟩
             },
         }
     }
 
-    fn step_within(size: ℕ, x: Step) → Bool { leb(Succ(x.from), size) }
+    fn step_within(size: ℕ, x: Step) → Bool { Nat::le_bool(Succ(x.from), size) }
 
-    fn same_within(size: ℕ, x: ℕ × ℕ) → Bool { leb(Succ(x.fst), size) }
+    fn same_within(size: ℕ, x: ℕ × ℕ) → Bool { Nat::le_bool(Succ(x.fst), size) }
 
-    fn difference_within(size: ℕ, x: Difference) → Bool { leb(Succ(x.whole), size) }
+    fn difference_within(size: ℕ, x: Difference) → Bool { Nat::le_bool(Succ(x.whole), size) }
 
     fn Links::within(l: Links, size: ℕ) → Links {
         Links { next: if_within(step_within(size), l.next), same: if_within(same_within(size), l.same), minus: if_within(difference_within(size), l.minus) }
@@ -357,7 +361,7 @@ namespace Native {
         h: Fact(leaving(args, e), x),
         is: in_scope(ts.size, x),
     ): Fact(seen(args, e), x) {
-        let both := Bool::and_true_split(_, _, is);
+        let both := Bool::and_true_split(is);
         ⟨⟨le_of_leb(_, _, both.left), le_of_leb(_, _, both.right)⟩, h.right⟩
     }
 
@@ -390,7 +394,7 @@ namespace Native {
         Holds { yes: λ is => all_filter(_, fact_within(args, e), _, h.yes(is)), no: λ is => all_filter(_, fact_within(args, e), _, h.no(is)), known: h.known, most: h.most, links: tied_within(args, e, _, _, h.links) }
     }
 
-    theorem fit_within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), us: List<Ty>):
+    theorem Fit::within({ ts: Scope }, args: ℕ → ℕ, e: Env(ts), us: List<Ty>):
         ∀ notes: Notes(us), ∀ v: Vals(us), Fit(leaving(args, e), us)(notes, v) → Fit(seen(args, e), us)(within_all(ts.size, us)(notes), v)
     {
         match us {
@@ -406,7 +410,7 @@ namespace Native {
         match us {
             [] => λ ts notes facts e new v h fit => h,
             [t, ..us] with (ih) =>
-                λ ts notes facts e new v h fit => ih(ts.push(t), _, _, push(e, v.fst), new.snd, v.snd, noted_push(e, v.fst, new.fst, h, fit.left), fit_into(pushed(args, e, v.fst), us)(_, _, fit.right)),
+                λ ts notes facts e new v h fit => ih(ts.push(t), _, _, push(e, v.fst), new.snd, v.snd, noted_push(e, v.fst, new.fst, h, fit.left), Fit::into(pushed(args, e, v.fst), us)(_, _, fit.right)),
         }
     }
 
@@ -437,7 +441,7 @@ namespace Native {
         match a {
             None => match g {},
             Some(a) =>
-                noted_push_all(us, args)(ts, _, _, e, _, v, noted_facts(h, _, all_filter(_, fact_within(args, e), _, g.left)), fit_within(args, e, us)(_, _, g.right)),
+                noted_push_all(us, args)(ts, _, _, e, _, v, noted_facts(h, _, all_filter(_, fact_within(args, e), _, g.left)), Fit::within(args, e, us)(_, _, g.right)),
         }
     }
 }

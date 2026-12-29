@@ -4,7 +4,7 @@ import self::elementary::exp_law;
 fn Pade::lead(n: ℕ) → Rat {
     match n {
         0 => 1,
-        m + 1 with (ih) => ih * Rat::inv_succ(mul(4, m) + 5),
+        m + 1 with (ih) => ih * Rat::inv_succ(4 * m + 5),
     }
 }
 
@@ -12,7 +12,7 @@ theorem Pade::lead_nonneg(n: ℕ): 0 <= Pade::lead(n) {
     match n {
         0 => by linarith,
         m + 1 with (ih) => {
-            let k := mul(4, m) + 5;
+            let k := 4 * m + 5;
             OrderedRing::mul_nonneg::<Rat>(ih, Order::le_of_lt::<Rat>(Rat::inv_succ_pos(k)))
         },
     }
@@ -37,7 +37,7 @@ struct PadePair {
 }
 
 fn PadePair::step(r: PadePair, x: Rat, m: ℕ) → PadePair {
-    let a := Rat::of_nat(mul(4, m) + 6);
+    let a := Rat::of_nat(4 * m + 6);
     let b := x * x;
     PadePair::mk(r.p1, r.q1, a * r.p1 + b * r.p0, a * r.q1 + b * r.q0)
 }
@@ -71,7 +71,7 @@ struct PadeInts {
 }
 
 fn PadeInts::step(r: PadeInts, u, v: Int, m: ℕ) → PadeInts {
-    let a := OfNat(mul(4, m) + 6) * v;
+    let a := OfNat(4 * m + 6) * v;
     let b := u * u;
     PadeInts::mk(r.p1, r.q1, a * r.p1 + b * r.p0, a * r.q1 + b * r.q0)
 }
@@ -93,12 +93,12 @@ fn Pade::int_err(x: Rat, u, v: Int, n: ℕ) → CReal {
     CReal::of_rat(Rat::of_int(r.q0)) * exp_rat(x) - CReal::of_rat(Rat::of_int(r.p0))
 }
 
-fn Pade::beta_ratio(r: Rat, k: ℕ) → Rat { r * Rat::inv_succ(mul(4, k) + 5) }
+fn Pade::beta_ratio(r: Rat, k: ℕ) → Rat { r * Rat::inv_succ(4 * k + 5) }
 
 theorem Pade::beta_far(t, k: ℕ, h: t <= k): t + t <= k + (k + (k + (k + 0))) + 5 { by omega }
 
 theorem Pade::beta_small(r: Rat, k: ℕ, h: Rat::abs_ceil(r) <= k): Pade::beta_ratio(r, k).abs() <= Rat::inv_succ(1) {
-    ratio_bound(r, Rat::abs_ceil(r), mul(4, k) + 5, Rat::abs_le_abs_ceil(r), Pade::beta_far(Rat::abs_ceil(r), k, h))
+    ratio_bound(r, Rat::abs_ceil(r), 4 * k + 5, Rat::abs_le_abs_ceil(r), Pade::beta_far(Rat::abs_ceil(r), k, h))
 }
 
 fn Pade::beta(x, v: Rat) → Series {
@@ -165,7 +165,7 @@ theorem Pade::lead_le(n: ℕ): Pade::lead(n).abs() <= 1 {
     match n {
         0 => Rat::field.le_refl(1),
         i + 1 with (ih) => {
-            let k := mul(4, i) + 5;
+            let k := 4 * i + 5;
             Rat::field.le_trans(Pade::contract(Pade::lead(i), Rat::inv_succ(k), Order::le_of_lt::<Rat>(Rat::inv_succ_pos(k)), Rat::inv_succ_le_one(k)), ih)
         },
     }

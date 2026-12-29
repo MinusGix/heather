@@ -129,14 +129,14 @@ namespace Native::Owning::InHeap {
             → t.get(x) = Some(v)
     {
         match xs {
-            [] => λ _ _ _ _ x _ no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ _ _ x _ no => Option::none_ne_some(no),
             [y, ..xs] with (ih) => λ vs is i v x there => {
                 let s := vals_split(is);
                 have there2: Cons(s.v, s.rest).get(i) = Some(v) :=
                     cong_fn(λ (vs: List<Value>) => vs.get(i), s.is_).trans(there);
                 match i {
                     0 =>
-                        λ here => cong_fn(t.get(), Option::some_inj(_, _, here).symm).trans(s.one.trans(there2)),
+                        λ here => cong_fn(t.get(), Option::some_inj(here).symm).trans(s.one.trans(there2)),
                     i + 1 => λ later => ih(s.rest, s.more, i, v, x, there2, later),
                 }
             },
@@ -148,7 +148,7 @@ namespace Native::Owning::InHeap {
     {
         match xs {
             [] =>
-                λ vs i is => carry(λ (vs: List<Value>) => vals_at(t, (Nil::<ℕ>).replace(i, x)) = Some(vs.replace(i, v)), _, _, Option::some_inj(_, _, is), Refl()),
+                λ vs i is => carry(λ (vs: List<Value>) => vals_at(t, (Nil::<ℕ>).replace(i, x)) = Some(vs.replace(i, v)), _, _, Option::some_inj(is), Refl()),
             [y, ..xs] with (ih) => λ vs i is => {
                 let s := vals_split(is);
                 have one: vals_at(t, Cons(y, xs).replace(i, x)) = Some(Cons(s.v, s.rest).replace(i, v)) := match i {
@@ -192,7 +192,7 @@ namespace Native::Owning::InHeap {
         have s4: t4.size = m + 1 := cong_fn(λ (k: ℕ) => k + 1, s3);
         have things: vals_at(t3, xs) = Some(ts) :=
             both_numbers(λ (a: ℕ, b: ℕ) => vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm).trans(newest_all(ts)(th));
-        have low: at_ < k := carry(λ (k: ℕ) => at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
+        have low: at_ < k := carry(λ (k: ℕ) => at_ < k, _, _, long, nth_some_below(there));
         have e_there: t3.get(n + 4 + at_) = Some(e) :=
             value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(k)(n + 4, at_, low));
         have e2_there: t5.get(m + 1) = Some(e2) := cong_fn(t5.get(), s4.symm).trans(Table::get_newest(t4, e2));

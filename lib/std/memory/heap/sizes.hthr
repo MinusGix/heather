@@ -68,7 +68,7 @@ theorem all_below_holds(n: ℕ, test: ℕ → Bool): all_below(n, test) → ∀ 
     match n {
         0 => λ _ i no => by omega,
         m + 1 with (ih) => λ all i low => {
-            have ⟨last, rest⟩ := Bool::and_true_split(test(m), all_below(m, test), all);
+            have ⟨last, rest⟩ := Bool::and_true_split(all);
             if is: i = m {
                 rw(is);
                 last
@@ -81,8 +81,8 @@ theorem all_below_holds(n: ℕ, test: ℕ → Bool): all_below(n, test) → ∀ 
 
 // The blocks of a class are large enough. All sizes are tried.
 theorem size_enough(n: u64, small: n.to_nat() <= 512): n.to_nat() <= size(class_of(n).to_nat()) {
-    have here: leb(n.to_nat(), size(class_of(BitVec::of_nat(n.to_nat())).to_nat())) :=
-        all_below_holds(513, λ n => leb(n, size(class_of(BitVec::of_nat(n)).to_nat())), Refl(), n.to_nat(), by omega);
+    have here: Nat::le_bool(n.to_nat(), size(class_of(BitVec::of_nat(n.to_nat())).to_nat())) :=
+        all_below_holds(513, λ n => Nat::le_bool(n, size(class_of(BitVec::of_nat(n)).to_nat())), Refl(), n.to_nat(), by omega);
     rw(BitVec::of_nat_to_nat(n)) in here;
     le_of_leb(_, _, here)
 }
@@ -98,16 +98,16 @@ theorem per_page_is: 17.range().map(per_page) = [512, 256, 170, 128, 85, 64, 42,
 }
 
 theorem size_word_is(c: u64, h: c.to_nat() < 17): size_word(c).to_nat() = size(c.to_nat()) {
-    have here: same(size_word(BitVec::of_nat(c.to_nat())).to_nat(), size(c.to_nat())) :=
-        all_below_holds(17, λ n => same(size_word(BitVec::of_nat(n)).to_nat(), size(n)), Refl(), c.to_nat(), h);
+    have here: Nat::eq_bool(size_word(BitVec::of_nat(c.to_nat())).to_nat(), size(c.to_nat())) :=
+        all_below_holds(17, λ n => Nat::eq_bool(size_word(BitVec::of_nat(n)).to_nat(), size(n)), Refl(), c.to_nat(), h);
     rw(BitVec::of_nat_to_nat(c)) in here;
     same_sound(_, _, here)
 }
 
 theorem size_low(c: ℕ, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {
-    have both: (leb(1, size(c)) && leb(size(c), 512)) = true :=
-        all_below_holds(17, λ c => leb(1, size(c)) && leb(size(c), 512), Refl(), c, h);
-    have ⟨some, small⟩ := Bool::and_true_split(_, _, both);
+    have both: (Nat::le_bool(1, size(c)) && Nat::le_bool(size(c), 512)) = true :=
+        all_below_holds(17, λ c => Nat::le_bool(1, size(c)) && Nat::le_bool(size(c), 512), Refl(), c, h);
+    have ⟨some, small⟩ := Bool::and_true_split(both);
     ⟨le_of_leb(_, _, some), le_of_leb(_, _, small)⟩
 }
 

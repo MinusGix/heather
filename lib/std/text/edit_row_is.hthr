@@ -15,8 +15,6 @@ import std::num::facts;
 import std::data::list::list;
 import std::data::list::window;
 import std::data::list::buffer;
-import std::finite::compare;
-import std::finite::orders;
 import self::edit_distance;
 import self::edit_row;
 

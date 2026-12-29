@@ -44,7 +44,7 @@ import x86::Machine::Shootdown::{ Machine::shootdown, Machine::splitShootdown };
 namespace Processor {
     // Processor `c` answers a request, with the event it shows and its state after.
     inductive Answer(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, c: Processor): (q: Req) → q.Ans() → ProcessorEvent → Processor → Sort {
-        any(bound, v: ℕ, within: Le(v, bound)): Answer(p, cpu, isRam, c, Req::any(bound), v, ProcessorEvent::tau, c),
+        any(bound, v: ℕ, within: v <= bound): Answer(p, cpu, isRam, c, Req::any(bound), v, ProcessorEvent::tau, c),
         choice(d: Choice, b: Bool, ok: p(d).admits(b)): Answer(p, cpu, isRam, c, Req::choice(d), b, ProcessorEvent::tau, c),
         translate(la: Bits(64), acc: Access, e: Option<MemEvent>, a: Translation, m: Mmu, answer: Mmu::Translate(p, cpu, isRam, Regs::paging(c.regs), c.mmu, Lookup::linear(la, acc), e, a, m)): Answer(p, cpu, isRam, c, Req::translate(la, acc), a, ProcessorEvent::ofTranslation(e), c with { mmu = m }),
         translatePhysical(x: PAddr, kind: AccessKind, e: Option<MemEvent>, a: Translation, m: Mmu, answer: Mmu::Translate(p, cpu, isRam, Regs::paging(c.regs), c.mmu, Lookup::physical(x, kind), e, a, m)): Answer(p, cpu, isRam, c, Req::translatePhysical(x, kind), a, ProcessorEvent::ofTranslation(e), c with { mmu = m }),

@@ -117,7 +117,7 @@ namespace Native::Bytes {
                 let size := c.bytes().length();
                 have later: given_start(rest)(k + size, name) <= k + (size + given_bytes(rest).length()) :=
                     start_past(k, size, _, _, ih(k + size, name));
-                eq_subst_l(λ (n: ℕ) => given_start([c, ..rest])(k, name) <= k + n, Feed::length_append(c.bytes(), given_bytes(rest)), match same(name, c.name()) {
+                eq_subst_l(λ (n: ℕ) => given_start([c, ..rest])(k, name) <= k + n, Feed::length_append(c.bytes(), given_bytes(rest)), match Nat::eq_bool(name, c.name()) {
                     true => start_or_more(k, _),
                     false => later,
                 })

@@ -15,10 +15,9 @@ theorem drop_front<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
 }
 
 theorem window_from<A>(xs: List<A>, start, k, end: ℕ): xs.window(start + k, end) = xs.window(start, end).drop(k) {
-    have a: xs.window(start + k, end) = xs.drop(start + k).take(index_sub(end, start + k)) := Refl();
-    have b: xs.window(start, end) = xs.drop(start).take(index_sub(end, start)) := Refl();
-    have size: index_sub(index_sub(end, start), k) = index_sub(end, start + k) := {
-        rw(index_sub_is, index_sub_is, index_sub_is);
+    have a: xs.window(start + k, end) = xs.drop(start + k).take(end - (start + k)) := Refl();
+    have b: xs.window(start, end) = xs.drop(start).take(end - start) := Refl();
+    have size: (end - start) - k = end - (start + k) := {
         by omega
     };
     rw(a, b, drop_take, drop_drop, size);

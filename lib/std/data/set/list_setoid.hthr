@@ -1,5 +1,5 @@
+import std::algebra::order;
 import std::data::list::list;
-import self::finite;
 
 fn SameMembers<A>(xs, ys: List<A>) → Sort { ∀ a: A, Mem(a, xs) ↔ Mem(a, ys) }
 
@@ -19,6 +19,27 @@ theorem same_members_of_eq<A>(xs, ys: List<A>, h: xs = ys): SameMembers(xs, ys) 
     J(λ (zs: List<A>, e: xs = zs) => SameMembers(xs, zs), same_members_refl(xs), h)
 }
 
+// Named setoid and subset partial order on lists by membership (not global
+// instances, since `List` already has elementwise `Forall2` equality).
+fn List::member_setoid<A: Type> → Setoid<List<A>> {
+    Setoid {
+        same: SameMembers<A>,
+        refl: same_members_refl<A>,
+        symm: λ xs ys h => same_members_sym(xs, ys, h),
+        trans: λ xs ys zs h g => same_members_trans(xs, ys, zs, h, g),
+    }
+}
+
+fn List::member_partial_order<A: Type> → @PartialOrder(List<A>, List::member_setoid<A>) {
+    PartialOrder {
+        le: λ xs ys => ∀ a: A, Mem(a, xs) → Mem(a, ys),
+        le_refl: λ xs a h => h,
+        le_trans: λ xs ys zs h g a m => g(a, h(a, m)),
+        le_of_same: λ xs ys h a m => h(a).mp(m),
+        le_antisymm: λ xs ys h g a => ⟨h(a), g(a)⟩,
+    }
+}
+
 theorem append_same_members<A>(
     xs, xs2: List<A>,
     hx: SameMembers(xs, xs2),
@@ -33,9 +54,15 @@ theorem append_assoc_same_members<A>(xs, ys, zs: List<A>): SameMembers((xs ++ ys
 }
 
 theorem append_comm_same_members<A>(xs, ys: List<A>): SameMembers(xs ++ ys, ys ++ xs) {
-    λ (a: A) => mem_append_iff(xs, ys, a).trans(set_or_comm<Mem(a, xs), Mem(a, ys)>.trans(mem_append_iff(ys, xs, a).symm))
+    λ (a: A) => mem_append_iff(xs, ys, a).trans(Iff::mk(mp = or_swap, mpr = or_swap).trans(mem_append_iff(ys, xs, a).symm))
 }
 
 theorem append_self_same_members<A>(xs: List<A>): SameMembers(xs ++ xs, xs) {
-    λ (a: A) => mem_append_iff(xs, xs, a).trans(set_or_idem<Mem(a, xs)>)
+    λ (a: A) => mem_append_iff(xs, xs, a).trans(Iff::mk(
+        mp = λ (h: Mem(a, xs) ∨ Mem(a, xs)) => match h {
+            Inl(p) => p,
+            Inr(p) => p,
+        },
+        mpr = λ (p: Mem(a, xs)) => Inl(p),
+    ))
 }

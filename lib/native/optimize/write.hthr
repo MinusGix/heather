@@ -79,7 +79,7 @@ namespace Native::Optimize {
         let is: ts.get(n) = Some(t) :=
             found_some(_, _, squash_map(e.fits, λ (f: Fits(ts, e.vals)) => Eq::trans(f.types(n).symm, cong_fn(ty_of, h))));
         let go: (u: Option<Ty>) → (q: ts.get(n) = u) → There(λ (x: Place(ts, t)) => look(e, x) = v, place_if(ts, t, n, u)(q)) := λ u => match u {
-            None => λ q => Option::none_ne_some(t, Eq::trans(q.symm, is))(_),
+            None => λ q => Option::none_ne_some(Eq::trans(q.symm, is)),
             Some(u) => λ q => {
                 let on: (r: Option<(u = t)>) → Has(r) → There(λ (x: Place(ts, t)) => look(e, x) = v, match r {
                     None => None,
@@ -88,7 +88,7 @@ namespace Native::Optimize {
                     None => λ a => false_elim(a),
                     Some(r) => λ _ => look_is(e, _, v, h),
                 };
-                on(same_ty(u, t), same_ty_found(u, t, Option::some_inj(u, t, Eq::trans(q.symm, is))))
+                on(same_ty(u, t), same_ty_found(u, t, Option::some_inj(Eq::trans(q.symm, is))))
             },
         };
         go(_, Refl())
@@ -226,7 +226,7 @@ namespace Native::Optimize {
     // Whether this is label number `n`.
     fn is_label(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → ℕ → Bool {
         match l {
-            here(_, _) => λ n => same(n, 0),
+            here(_, _) => λ n => Nat::eq_bool(n, 0),
             there(_, _, _, _) with (ih) => λ n => match n {
                 0 => false,
                 n + 1 => ih(n),

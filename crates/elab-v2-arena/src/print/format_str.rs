@@ -10,14 +10,14 @@ impl<'a> Printer<'a> {
             let key = [instance::Head::Global(class), instance::Head::Any];
             let ids: Vec<_> = self.m.instances.candidates(key.to_vec()).map(|x| x.0).filter(|&id| self.m.knows(id)).collect();
             for id in ids {
-                let Some((params, operands, term)) = self.method(id, class, 0) else { continue };
+                let Some((arity, params, operands, term)) = self.method(id, class, 0) else { continue };
                 // `shown := decimal` is `λ n => decimal(n)`.
                 let term = if operands == 0 {
                     let (Ok(f), Ok(x)) = (self.a.shift(term, 1), self.a.put(Var(0))) else { continue };
                     let Ok(term) = self.a.put(App(f, x)) else { continue };
                     term
                 } else { term };
-                if operands <= 1 && let Global(id, _) = self.a.head_of(term) && self.m.names_a_text(id) { found.push(Meaning { symbol: "show", params, operands: 1, term }); }
+                if operands <= 1 && let Global(id, _) = self.a.head_of(term) && self.m.names_a_text(id) { found.push(Meaning { symbol: "show", arity, params, operands: 1, term }); }
             }
         }
         // `decimal(w.to_nat())` is a word, and not the number that it stands for.
@@ -39,7 +39,8 @@ impl<'a> Printer<'a> {
         if let (Global(id, _), args) = self.a.head_args(t) && let Some(value) = self.shown_value(id, &args) { return Some(value) }
         for x in self.shows().iter() {
             let mut found = vec![None; x.params + 1];
-            if self.matches(x.term, t, &mut found) && let Some(given) = found[x.params] { return Some(given) }
+            self.begin_levels(x.arity);
+            if self.matches(x.term, t, &mut found) && self.finish_levels() && let Some(given) = found[x.params] { return Some(given) }
         }
         None
     }
@@ -350,7 +351,8 @@ impl<'a> Printer<'a> {
         for id in ids {
             let Some(&Some(body)) = m.definitions.get(id as usize) else { continue };
             let ty = m.arena().decl_type(id).ok()?;
-            let ls = self.a.levels.list(vec![0; m.arity(id) as usize]).ok()?;
+            let arity = m.arity(id);
+            let Some(ls) = self.pattern_levels(arity) else { continue };
             let mut body = self.a.import(m, body, ls, 0).ok()?;
             let mut result = self.a.import(m, ty, ls, 0).ok()?;
             let mut params = 0;
@@ -361,12 +363,77 @@ impl<'a> Printer<'a> {
             let constant = matches!(self.a.head_of(pattern), Global(id, _) if m.built_by(id).is_some());
             if m.built_by(ctor) != class || constant || matches!(self.a.get(pattern), Var(_)) { continue }
             let mut found = vec![None; params];
-            if !self.matches(pattern, bit, &mut found) { continue }
+            self.begin_levels(arity);
+            if !self.matches(pattern, bit, &mut found) || !self.finish_levels() { continue }
             let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else { continue };
+            if arity > 0 {
+                let matched = self.level_found.iter().map(|l| self.a.levels.put(l.clone().unwrap_or_else(k::LevelExpr::zero))).collect::<Result<Vec<_>>>().ok()?;
+                let matched_ls = self.a.levels.list(matched).ok()?;
+                result = self.a.import(m, ty, matched_ls, 0).ok()?;
+                for _ in 0..params {
+                    let Pi(_, rest) = self.a.get(result) else { break };
+                    result = rest;
+                }
+            }
             let App(_, claim) = self.a.get(result) else { continue };
             return self.a.instantiate_domain(claim, &found).ok();
         }
         None
+    }
+
+    pub(crate) fn begin_levels(&mut self, arity: u16) {
+        self.level_found.clear();
+        self.level_found.resize(arity as usize, None);
+        self.level_checks.clear();
+    }
+
+    fn match_level(&mut self, pat_id: u32, term_id: u32) -> bool {
+        let pat = self.a.levels.expr(pat_id).clone();
+        let Ok(term) = self.a.levels.resolve(term_id) else { return false };
+        if pat.const_only() {
+            return term == pat;
+        }
+        if pat.floor() == 0 && let &[(p, k)] = pat.offsets() && (p as usize) < self.level_found.len() {
+            let candidate = if k == 0 {
+                Some(term.clone())
+            } else if term.const_only() && term.floor() >= k {
+                Some(k::LevelExpr::constant(term.floor() - k))
+            } else if term.floor() == 0 && let &[(q, m)] = term.offsets() && m >= k {
+                k::LevelExpr::param(q).add(m - k).ok()
+            } else {
+                None
+            };
+            if let Some(val) = candidate {
+                return match &self.level_found[p as usize] {
+                    Some(old) => *old == val,
+                    None => { self.level_found[p as usize] = Some(val); true }
+                };
+            }
+        }
+        self.level_checks.push((pat, term));
+        true
+    }
+
+    fn match_level_lists(&mut self, pat_ls: u32, term_ls: u32) -> bool {
+        let n = self.a.levels.args(pat_ls).len();
+        if n != self.a.levels.args(term_ls).len() { return false }
+        for i in 0..n {
+            let (p, t) = (self.a.levels.args(pat_ls)[i], self.a.levels.args(term_ls)[i]);
+            if !self.match_level(p, t) { return false }
+        }
+        true
+    }
+
+    pub(crate) fn finish_levels(&self) -> bool {
+        self.level_checks.iter().all(|(pat, term)| {
+            let mut out = k::LevelExpr::constant(pat.floor());
+            for &(p, k) in pat.offsets() {
+                let Some(Some(bound)) = self.level_found.get(p as usize) else { return false };
+                let Ok(part) = (if k == 0 { Ok(bound.clone()) } else { bound.add(k) }) else { return false };
+                out = out.max(&part);
+            }
+            out == *term
+        })
     }
 
     pub(crate) fn matches(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
@@ -418,12 +485,19 @@ impl<'a> Printer<'a> {
                 };
                 if !head_ok { return false }
                 let before = found.to_vec();
-                if !self.matches_part(x, y, found) { found.copy_from_slice(&before); }
+                let before_levels = self.level_found.clone();
+                let before_checks = self.level_checks.len();
+                if !self.matches_part(x, y, found) {
+                    found.copy_from_slice(&before);
+                    self.level_found = before_levels;
+                    self.level_checks.truncate(before_checks);
+                }
                 true
             }
             (App(f, x), App(g, y)) => self.matches_part(f, g, found) && self.matches_part(x, y, found),
             (Succ(x), Succ(y)) => self.matches_part(x, y, found),
-            (Global(i, _), Global(j, _)) => i == j,
+            (Global(i, l1), Global(j, l2)) => i == j && self.match_level_lists(l1, l2),
+            (Sort(l1), Sort(l2)) => self.match_level(l1, l2),
             (x, y) => self.a.is_closed(pattern) && x == y,
         }
     }

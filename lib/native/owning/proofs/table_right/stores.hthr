@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -31,7 +31,7 @@ namespace Places::Short {
     }
 
     theorem about_emptied(j: ℕ, xs: NearMap, n: ℕ):
-        about(xs.map_values(emptied(j)), n) = emptied_says(same(j, n), about(xs, n))
+        about(xs.map_values(emptied(j)), n) = emptied_says(Nat::eq_bool(j, n), about(xs, n))
     {
         let none: (o: Bool) → emptied_says(o, quiet()) = quiet() := λ o => match o {
             true => Refl(),
@@ -43,7 +43,7 @@ namespace Places::Short {
         };
         about_map_values(
             emptied(j),
-            emptied_says(same(j, n)),
+            emptied_says(Nat::eq_bool(j, n)),
             n,
             none(_),
             two(_),
@@ -97,11 +97,11 @@ namespace Places::Short {
     }
 
     theorem about_goes(k, j: ℕ, whole: Bool, xs: NearMap, n: ℕ):
-        about(xs.map_values(goes_in(k, j, whole)), n) = goes_says(leb(k, n), same(j, n), whole, about(xs, n))
+        about(xs.map_values(goes_in(k, j, whole)), n) = goes_says(Nat::le_bool(k, n), Nat::eq_bool(j, n), whole, about(xs, n))
     {
         about_map_values(
             goes_in(k, j, whole),
-            goes_says(leb(k, n), same(j, n), whole),
+            goes_says(Nat::le_bool(k, n), Nat::eq_bool(j, n), whole),
             n,
             goes_quiet(_, _, _),
             goes_two(_, _, _),
@@ -111,9 +111,9 @@ namespace Places::Short {
     }
 
     theorem about_filled(k, j: ℕ, whole: Bool, near, x: NearMap, n: ℕ):
-        about(filled(k, j, whole, near, x), n) = filled_says(leb(k, n), same(j, n), whole, about(near, n), about(x, n))
+        about(filled(k, j, whole, near, x), n) = filled_says(Nat::le_bool(k, n), Nat::eq_bool(j, n), whole, about(near, n), about(x, n))
     {
-        have kept: about(Bool::select(whole, near.map_values(emptied(j)), near), n) = Bool::select(whole, emptied_says(same(j, n), about(near, n)), about(near, n)) := match whole {
+        have kept: about(Bool::select(whole, near.map_values(emptied(j)), near), n) = Bool::select(whole, emptied_says(Nat::eq_bool(j, n), about(near, n)), about(near, n)) := match whole {
             true => about_emptied(j, near, n),
             false => Refl(),
         };
@@ -251,12 +251,12 @@ namespace Places::Short {
             λ n big => {
                 have lt := here_below(v, j, j_in);
                 have gf: pair_of(v, j, n) = quiet() := G.fresh(j, n, big);
-                rw(about_filled(k, j, whole, near, near_of(x), n), N(n), gf, new(n, big), not_same(j, n, λ p => by omega), filled_quiet(leb(k, n), whole));
+                rw(about_filled(k, j, whole, near, near_of(x), n), N(n), gf, new(n, big), not_same(j, n, λ p => by omega), filled_quiet(Nat::le_bool(k, n), whole));
                 Refl()
             },
             {
                 rw(about_filled(k, j, whole, near, near_of(x), j), same_self(j));
-                filled_own(leb(k, j), whole, about(near, j), X(j), { rw(N(j)); G.self_(j, j_in) }, leb_false(k, j, low))
+                filled_own(Nat::le_bool(k, j), whole, about(near, j), X(j), { rw(N(j)); G.self_(j, j_in) }, leb_false(k, j, low))
             },
         )
     }
@@ -285,9 +285,9 @@ namespace Places::Short {
                 let N: (n: ℕ) → about(near, n) = pair_of(v, j, n) := λ n => { rw(pair_of, is_); Refl() };
                 let X := λ (n: ℕ) => about(near_of(x), n);
                 let j_in: Here(row_at(v, j)) := F.good.owners(j, low);
-                let says: (n: ℕ) → FillSays(leb(k, n), same(j, n), whole, pair_of(v, j, n), X(n), about(xs, n)) := λ n => {
+                let says: (n: ℕ) → FillSays(Nat::le_bool(k, n), Nat::eq_bool(j, n), whole, pair_of(v, j, n), X(n), about(xs, n)) := λ n => {
                     rw(-N(n), about_filled(k, j, whole, near, near_of(x), n));
-                    filled_right(leb(k, n), same(j, n), whole, about(near, n), X(n))
+                    filled_right(Nat::le_bool(k, n), Nat::eq_bool(j, n), whole, about(near, n), X(n))
                 };
                 let R := fill_row(
                     k,
@@ -496,7 +496,7 @@ namespace Places::Short {
         }
     }
 
-    theorem not_over_less(k, n: ℕ, h: leb(k, n) = false): n < k { less_when(k, n, not_le_of_leb(_, _, h)) }
+    theorem not_over_less(k, n: ℕ, h: Nat::le_bool(k, n) = false): n < k { less_when(k, n, not_le_of_leb(_, _, h)) }
 
     theorem homes_entries_are(k, j: ℕ, xs: List<Rev<ℕ> × Says>):
         Listed(homes_entries(k, xs), j) → (j < k) × (is_apart(about_entries(xs, j).to) = false)
@@ -512,7 +512,7 @@ namespace Places::Short {
                     })
                 };
                 rw(homes_entries);
-                match q: leb(k, who.val) || is_apart(says.to) {
+                match q: Nat::le_bool(k, who.val) || is_apart(says.to) {
                     true => past,
                     false => λ h => match listed_put(who.val, homes_entries(k, xs), j)(h) {
                         Inr(h) => past(h),
@@ -547,7 +547,8 @@ namespace Places::Short {
 
     // If nothing were known, an entry would say so.
     theorem some_known_entries(j: ℕ, xs: List<Rev<ℕ> × Says>):
-        xs.all(λ e => ! (same(j, e.fst.val) && is_nothing(e.snd.to))) → is_nothing(about_entries(xs, j).to) = false
+        xs.all(λ e => ! (Nat::eq_bool(j, e.fst.val) && is_nothing(e.snd.to)))
+            → is_nothing(about_entries(xs, j).to) = false
     {
         match xs {
             [] => λ _ => Refl(),
@@ -567,7 +568,7 @@ namespace Places::Short {
     }
 
     theorem some_known(j: ℕ, xs: NearMap):
-        every_near(λ k s => ! (same(j, k.val) && is_nothing(s.to)), xs) → is_nothing(about(xs, j).to) = false
+        every_near(λ k s => ! (Nat::eq_bool(j, k.val) && is_nothing(s.to)), xs) → is_nothing(about(xs, j).to) = false
     {
         some_known_entries(j, xs.entries)
     }
@@ -603,7 +604,7 @@ namespace Places::Short {
             [] => (),
             [(who, says), ..xs] with (ih) => {
                 rw(homes_entries);
-                match leb(k, who.val) || is_apart(says.to) {
+                match Nat::le_bool(k, who.val) || is_apart(says.to) {
                     true => ih,
                     false => down_put(who.val, _, ih),
                 }
@@ -646,7 +647,8 @@ namespace Places::Short {
     }
 
     theorem known_some_entries(j: ℕ, xs: List<Rev<ℕ> × Says>):
-        is_nothing(about_entries(xs, j).to) = false → xs.all(λ e => ! (same(j, e.fst.val) && is_nothing(e.snd.to)))
+        is_nothing(about_entries(xs, j).to) = false
+            → xs.all(λ e => ! (Nat::eq_bool(j, e.fst.val) && is_nothing(e.snd.to)))
     {
         match xs {
             [] => λ _ => Refl(),
@@ -655,7 +657,7 @@ namespace Places::Short {
                 and_true(
                     _,
                     _,
-                    match yes: same(j, who.val) {
+                    match yes: Nat::eq_bool(j, who.val) {
                         true => {
                             have f1 := two.fst;
                             rw(of_same(who, says, j, same_sound(_, _, yes).symm)) in f1;
@@ -671,7 +673,7 @@ namespace Places::Short {
     }
 
     theorem known_some(j: ℕ, xs: NearMap):
-        is_nothing(about(xs, j).to) = false → every_near(λ k s => ! (same(j, k.val) && is_nothing(s.to)), xs)
+        is_nothing(about(xs, j).to) = false → every_near(λ k s => ! (Nat::eq_bool(j, k.val) && is_nothing(s.to)), xs)
     {
         known_some_entries(j, xs.entries)
     }
@@ -739,7 +741,7 @@ namespace Places::Short {
                                     let two := and_parts_(_, _, y2);
                                     let one: js = [i] := only_one(js, i, down_homes(k, xs), l, λ j l2 => {
                                         let less := homes_are(k, j, xs)(l2).fst;
-                                        match p: same(j, i) {
+                                        match p: Nat::eq_bool(j, i) {
                                             true => same_sound(j, i, p),
                                             false => {
                                                 have ev := every_one(k, _)(two.snd, j, less);
@@ -779,10 +781,10 @@ namespace Places::Short {
                                         Refl()
                                     },
                                     all_every(k, _)(λ j less => {
-                                        let step: (b: Bool) → not_in(f, r, j) = b → (same(j, i) || b) = true := λ b => match b {
-                                            true => λ _ => or_right_(same(j, i), true, Refl()),
+                                        let step: (b: Bool) → not_in(f, r, j) = b → (Nat::eq_bool(j, i) || b) = true := λ b => match b {
+                                            true => λ _ => or_right_(Nat::eq_bool(j, i), true, Refl()),
                                             false =>
-                                                λ y2 => or_left_(same(j, i), false, same_yes(j, i, only_(j, in_(j, less, y2)).symm.trans(p))),
+                                                λ y2 => or_left_(Nat::eq_bool(j, i), false, same_yes(j, i, only_(j, in_(j, less, y2)).symm.trans(p))),
                                         };
                                         step(not_in(f, r, j), Refl())
                                     }),
@@ -903,7 +905,7 @@ namespace Places::Short {
             store_facts(k, f, r, x),
             λ y => match y {
                 reg(q) =>
-                    λ i e a => read_use(k, t, Name::reg(q), i, e).trans(old_use(i, I.use_old(i, Inr(not_reg(q, i, Option::some_inj(_, _, e))), a))),
+                    λ i e a => read_use(k, t, Name::reg(q), i, e).trans(old_use(i, I.use_old(i, Inr(not_reg(q, i, Option::some_inj(e))), a))),
                 root(q) => λ i e a => {
                     let two := root_number(k, q, i)(e);
                     let old: whole = false ∨ (Listed(js, i) → False) → f.use_(Name::root(q)) :=
@@ -913,7 +915,7 @@ namespace Places::Short {
             },
             λ y => match y {
                 reg(q) =>
-                    λ z i j e d a b => mild_le(_, _, old_know(Name::reg(q), z, i, j, e, d, a, b, Inr(not_reg(q, i, Option::some_inj(_, _, e))))),
+                    λ z i j e d a b => mild_le(_, _, old_know(Name::reg(q), z, i, j, e, d, a, b, Inr(not_reg(q, i, Option::some_inj(e))))),
                 root(q) => λ z i j e d a b => {
                     let two := root_number(k, q, i)(e);
                     let of_x: Listed(js, i) → le_know(pair_of(v, i, j).to, f.know(Name::reg(x), z)) := λ l => {
@@ -967,7 +969,7 @@ namespace Places::Short {
             },
             λ y => match y {
                 reg(q) =>
-                    λ i e a z m => read_from(k, t, Name::reg(q), i, e, z).trans(and_true(_, _, here_there(_, was(i, a)), old_from(i, a, z, I.from_old(i, z, Inr(not_reg(q, i, Option::some_inj(_, _, e))), m)))),
+                    λ i e a z m => read_from(k, t, Name::reg(q), i, e, z).trans(and_true(_, _, here_there(_, was(i, a)), old_from(i, a, z, I.from_old(i, z, Inr(not_reg(q, i, Option::some_inj(e))), m)))),
                 root(q) => λ i e a z m => {
                     let two := root_number(k, q, i)(e);
                     let old: whole = false ∨ (Listed(js, i) → False) → f.not_from(Name::root(q), z) :=
@@ -1142,7 +1144,7 @@ namespace Places::Short {
         let c := and_parts_(_, _, b.snd);
         let d := and_parts_(_, _, c.snd);
         rw(of_name, same_);
-        on_either_two(same(gk.val, m), es, gs, Allowed::mk(a.fst, b.fst, bit_over(_, _)(c.fst), bit_over(_, _)(d.fst), bit_over(_, _)(d.snd)))
+        on_either_two(Nat::eq_bool(gk.val, m), es, gs, Allowed::mk(a.fst, b.fst, bit_over(_, _)(c.fst), bit_over(_, _)(d.fst), bit_over(_, _)(d.snd)))
     }
 
     // An entry that says nothing changes nothing.
@@ -1151,7 +1153,10 @@ namespace Places::Short {
         q: nothing_in(g.snd),
     ): about_entries([g, ..ys], m) = about_entries(ys, m) {
         match g generalizing (q) {
-            (gk, gs) => { rw(about_entries, of_name, nothing_quiet(gs, q), either_side(same(gk.val, m))); Refl() },
+            (gk, gs) => {
+                rw(about_entries, of_name, nothing_quiet(gs, q));
+                if h: gk.val = m { Refl() } else { Refl() }
+            },
         }
     }
 
@@ -1171,15 +1176,15 @@ namespace Places::Short {
                     [] => silent([]),
                     [(ek, es), ..xs] with (ih) => {
                         rw(allows_first);
-                        match leb(Succ(gk.val), ek.val) {
-                            true => λ h => allowed_more(of_name(ek, es, m), ih(h)),
-                            false => match is_: same(ek.val, gk.val) {
-                                true => λ h => {
-                                    let two := on_both(_, _)(h);
-                                    allowed_both(allows_right(ek, gk, es, gs, same_sound(_, _, is_), m, two.fst), rest(xs, two.snd))
-                                },
-                                false => silent([(ek, es), ..xs]),
-                            },
+                        if h: gk.val < ek.val {
+                            λ h => allowed_more(of_name(ek, es, m), ih(h))
+                        } else if is_: ek.val = gk.val {
+                            λ h => {
+                                let two := on_both(_, _)(h);
+                                allowed_both(allows_right(ek, gk, es, gs, is_, m, two.fst), rest(xs, two.snd))
+                            }
+                        } else {
+                            silent([(ek, es), ..xs])
                         }
                     },
                 }
@@ -1194,13 +1199,10 @@ namespace Places::Short {
             [] => λ xs _ => allowed_quiet(about_entries(xs, m)),
             [(gk, gs), ..ys] with (ih) => λ xs => {
                 rw(allows_all);
-                match over: leb(n, gk.val) {
-                    true => λ h => {
-                        have le := le_of_leb(_, _, over);
-                        rw(about_entries, of_other(gk, gs, m, not_same(gk.val, m, λ p => by omega)));
-                        ih(xs, h)
-                    },
-                    false => first_allowed(n, m, (gk, gs), ys, ih, xs),
+                if over: n <= gk.val {
+                    λ h => { rw(about_entries, of_other(gk, gs, m, not_same(gk.val, m, λ p => by omega))); ih(xs, h) }
+                } else {
+                    first_allowed(n, m, (gk, gs), ys, ih, xs)
                 }
             },
         }
@@ -1348,7 +1350,7 @@ namespace Places::Short {
                 have lt := here_below(t, i, h);
                 rw(S.size) in lt;
                 have of := owners_first(k, r);
-                rw(Option::some_inj(_, _, e)) in of;
+                rw(Option::some_inj(e)) in of;
                 match (by omega: False) {}
             },
             root(j) => λ i e _ => { rw(root_number(k, j, i)(e).fst); Refl() },

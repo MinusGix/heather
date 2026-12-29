@@ -174,6 +174,4 @@ namespace Nat {
         have parts: n = d * q + (n - d * q) := by omega;
         div_mod_unique(parts, by omega).left
     }
-
-    theorem pow_sum(a, m, n: ℕ): a ^ (m + n) = a ^ m * a ^ n { pow_add(a, m, n) }
 }

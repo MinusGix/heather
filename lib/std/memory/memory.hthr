@@ -41,7 +41,7 @@ fn Contents → Type { ℕ → Option<List<u64>> }
 
 // The same, but for the block at `b`.
 fn Contents::with (bs: Contents, b: ℕ, now: Option<List<u64>>) → Contents {
-    λ c => if same(c, b) { now } else { bs(c) }
+    λ c => if c = b { now } else { bs(c) }
 }
 
 theorem Contents::here(bs: Contents, b: ℕ, now: Option<List<u64>>): (bs.with (b, now))(b) = now {
@@ -100,7 +100,7 @@ class Remembers<M: Memory> {
     seen: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, n: u64, ∀ ws: List<u64>, bs(b.to_nat()) = Some(ws) → n.to_nat() <= ws.len() → ∀ R: Type, ∀ f: List<u64> → R, M.see(R, m, b, n, f) = f(ws.take(n.to_nat())),
     nothing: ∀ m: M, ∀ b: u64, ∀ R: Type, ∀ f: List<u64> → R, M.see(R, m, b, 0, f) = f([]),
     // No block is so large that its size doesn't fit in a word when it is doubled.
-    bound: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b: ℕ, ∀ ws: List<u64>, bs(b) = Some(ws) → ws.len() + ws.len() < pow(2, 64),
+    bound: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b: ℕ, ∀ ws: List<u64>, bs(b) = Some(ws) → ws.len() + ws.len() < 2 ^ 64,
 }
 
 // `h` is what became of the memory `s` when a program used it. `log` says what it took and gave back.
@@ -151,7 +151,7 @@ theorem copied_next<M: Remembers>(
         now: M.written(s, log, m, c.cs, c.now, to, i, x, c.ws, c.here, low),
         ws: ws,
         here: c.cs.here(to.to_nat(), _),
-        long: length_replace(_, _, _).trans(c.long),
+        long: length_replace.trans(c.long),
         first: {
             have next: Succ(i.to_nat()) = i.to_nat() + 1 := by omega;
             rw(next);
@@ -175,7 +175,7 @@ theorem copied_right<M: Remembers>(
 }
 
 theorem copy_none<M: Memory>(h: M, from, to, n: u64, none: n.to_nat() = 0): copy_words(h, from, to, n) = h {
-    have is: n = 0 := BitVec::to_nat_inj(_, _, none);
+    have is: n = 0 := BitVec::to_nat_inj(none);
     rw(is);
     Refl()
 }

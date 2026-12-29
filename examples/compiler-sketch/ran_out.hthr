@@ -100,13 +100,12 @@ theorem next_word(end, top: u64, h: top < end): (top + 1).to_nat() = top.to_nat(
 theorem new_box_right(
     end: u64, mem: Buffer(u64, end.to_nat()), top, x: u64,
 ): NewBoxRight(mem, top, x, new_box(end, mem, top, x)) {
-    have room: (∀ h: top < end, NewBoxRight(mem, top, x, NewBox::done(Buffer::set(_, mem, top.to_nat(), x, h), top + 1, top))) := λ h => {
+    if h: top < end {
         have fits: top.to_nat() < mem.items.len() := lt_of_lt_of_le(_, _, _, h, mem.room);
         ⟨stored_here(mem.items, top.to_nat(), x, fits), Refl(), h, next_word(end, top, h), λ i low => stored_elsewhere(mem.items, top.to_nat(), i.to_nat(), x, fits, low)⟩
-    };
-    have full: (¬(top < end) → NewBoxRight(mem, top, x, NewBox::ran_out(mem, top))) :=
-        λ past => ⟨Refl(), Refl(), by omega⟩;
-    Bool::if_rule(_, _, _, NewBoxRight(mem, top, x), λ h => room(Condition::yes(Nat::le_decide, h)), λ h => full(Condition::no(Nat::le_decide, h)))
+    } else {
+        ⟨Refl(), Refl(), by omega⟩
+    }
 }
 
 // `both_code` does what `both` says, or it ran out.

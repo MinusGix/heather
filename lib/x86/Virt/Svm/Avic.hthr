@@ -233,7 +233,7 @@ namespace SvmGuest {
         let members: ℕ → List<ℕ> := λ width => List::filter(List::range(width), x.bit());
         let limit := g.vmcb.apicLimit((<- Sem::cpu));
         let named: ℕ → ℕ → IpiTarget :=
-            λ k id => IpiTarget(index = if ble(id, limit) { k } else { pow(2, 32) - 1 }, id = Some(id), optional = false);
+            λ k id => IpiTarget(index = if ble(id, limit) { k } else { 2 ^ 32 - 1 }, id = Some(id), optional = false);
         if ! Icr::logical(command) {
             Sem::pure([named(x.to_nat(), x.to_nat())])
         } else if ! g.vmcb.xAvic() {
@@ -269,7 +269,7 @@ namespace SvmGuest {
         let all :=
             List::map(List::range(g.vmcb.lastApic() + 1), λ k => IpiTarget(index = k, id = Some(k), optional = true));
         let entries <- Sem::mapM(g.physicalEntry(), all);
-        let own := (<- g.apic().read(VirtualApic::apicId)).to_nat() / (if g.vmcb.xAvic() { pow(2, 24) } else { 1 });
+        let own := (<- g.apic().read(VirtualApic::apicId)).to_nat() / (if g.vmcb.xAvic() { 2 ^ 24 } else { 1 });
         <- Fault::stuckIf(g.vmcb.xAvic() && isValid(entries.getD(255, bv(0, 64))));
         <- asMeasured((! sender) && bne(entryPage(entries.getD(own, bv(0, 64))), g.apic()));
         Sem::pure(List::filter(all, λ x => sender || bne(x.index, own)))
@@ -292,7 +292,7 @@ namespace SvmGuest {
         } else {
             <- Sem::when(! isValid(entry), g.incomplete(command, IpiFailure::target, x.index));
             <- Fault::stuckUnless(beq(entry.field(52, 10), 0));
-            <- Sem::when(ble(pow(2, (<- Sem::cpu).physBits()), entryPage(entry)), g.incomplete(command, IpiFailure::backingPage, x.index));
+            <- Sem::when(ble(2 ^ ((<- Sem::cpu).physBits()), entryPage(entry)), g.incomplete(command, IpiFailure::backingPage, x.index));
             Sem::pure(Some(entry))
         }
     }

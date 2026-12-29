@@ -1,5 +1,6 @@
 // What is in use in a heap, without its words: for each address, the size that was asked
 // for if a block begins there.
+import std::core::option_result;
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -11,18 +12,11 @@ fn Blocks → Type { ℕ → Option<u64> }
 
 fn kind_of(n: u64) → ℕ { class_of(n).to_nat() }
 
-fn or_else<A>(o, rest: Option<A>) → Option<A> {
-    match o {
-        None => rest,
-        Some(a) => Some(a),
-    }
-}
-
 // The last of `n` that is there.
 fn some_of<A>(n: ℕ, f: ℕ → Option<A>) → Option<A> {
     match n {
         0 => None,
-        m + 1 with (rest) => or_else(f(m), rest),
+        m + 1 with (rest) => f(m).or(rest),
     }
 }
 
@@ -71,10 +65,6 @@ theorem some_of_is<A>(n: ℕ, f: ℕ → Option<A>): (some_of(n, f) = None ∧ N
     }
 }
 
-theorem none_or_some<A, B>({ a: A }, no: None = Some(a)): B {
-    match Option::not_is_some_of_eq_none(Some(a), no)(()) {}
-}
-
 // If all that are there are the same, and one is there.
 theorem some_of_one<A>(
     n: ℕ, f: ℕ → Option<A>, i: ℕ, a: A,
@@ -83,7 +73,7 @@ theorem some_of_one<A>(
     alike: ∀ j: ℕ, ∀ b: A, j < n → f(j) = Some(b) → b = a,
 ): some_of(n, f) = Some(a) {
     match some_of_is(n, f) {
-        Inl(all) => none_or_some(all.right(i, low).symm.trans(is)),
+        Inl(all) => Option::none_ne_some(all.right(i, low).symm.trans(is)),
         Inr(o) => by rw(o.is, alike(o.at, o.value, o.low, o.there)),
     }
 }
@@ -91,14 +81,14 @@ theorem some_of_one<A>(
 // The class of the blocks in page `p`, if it has any.
 fn kind(live: Blocks, p: ℕ) → Option<ℕ> { some_of(512, λ j => live(512 * p + j).map(kind_of)) }
 
-fn is_class(o: Option<ℕ>, c: ℕ) → Bool { o.is_some_and(λ k => same(k, c)) }
+fn is_class(o: Option<ℕ>, c: ℕ) → Bool { o.is_some_and(λ k => Nat::eq_bool(k, c)) }
 
 // How many blocks of class `c` can still begin in page `p`.
 fn places(live: Blocks, c, p: ℕ) → ℕ { sum(512, λ j => one(begins(c, j) && live(512 * p + j).is_none())) }
 
-fn is_free(first: ℕ, live: Blocks, p: ℕ) → Bool { leb(first, p) && kind(live, p).is_none() }
+fn is_free(first: ℕ, live: Blocks, p: ℕ) → Bool { Nat::le_bool(first, p) && kind(live, p).is_none() }
 
-fn is_open(live: Blocks, c, p: ℕ) → Bool { is_class(kind(live, p), c) && leb(1, places(live, c, p)) }
+fn is_open(live: Blocks, c, p: ℕ) → Bool { is_class(kind(live, p), c) && Nat::le_bool(1, places(live, c, p)) }
 
 theorem parts_512(p, j: ℕ, low: j < 512): (512 * p + j) / 512 = p ∧ (512 * p + j) % 512 = j {
     have ⟨parts, under⟩ := split_512(512 * p + j);
@@ -118,14 +108,14 @@ theorem same_page(live, after: Blocks, p: ℕ, same: ∀ x: ℕ, x / 512 = p →
 theorem mapped_none(o: Option<u64>): o.map(kind_of) = None → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => none_or_some(no.symm),
+        Some(_) => λ no => Option::none_ne_some(no.symm),
     }
 }
 
 theorem mapped_some(o: Option<u64>, k: ℕ): o.map(kind_of) = Some(k) → ∃ n: u64, o = Some(n) ∧ kind_of(n) = k {
     match o {
-        None => λ no => none_or_some(no),
-        Some(n) => λ is => ⟨n, Refl(), Option::some_inj(_, _, is)⟩,
+        None => λ no => Option::none_ne_some(no),
+        Some(n) => λ is => ⟨n, Refl(), Option::some_inj(is)⟩,
     }
 }
 
@@ -135,7 +125,7 @@ theorem kind_none(live: Blocks, p: ℕ, none: kind(live, p) = None, x: ℕ, here
     have at: 512 * p + x % 512 = x := by omega;
     match some_of_is(512, λ j => live(512 * p + j).map(kind_of)) {
         Inl(all) => { rw(-at); mapped_none(_, all.right(x % 512, low)) },
-        Inr(o) => none_or_some(none.symm.trans(o.is)),
+        Inr(o) => Option::none_ne_some(none.symm.trans(o.is)),
     }
 }
 
@@ -143,10 +133,10 @@ theorem kind_some(live: Blocks, p, k: ℕ, some: kind(live, p) = Some(k)):
     ∃ x: ℕ, ∃ n: u64, x / 512 = p ∧ live(x) = Some(n) ∧ kind_of(n) = k
 {
     match some_of_is(512, λ j => live(512 * p + j).map(kind_of)) {
-        Inl(all) => none_or_some(all.left.symm.trans(some)),
+        Inl(all) => Option::none_ne_some(all.left.symm.trans(some)),
         Inr(o) => {
             have ⟨n, there, is⟩ := mapped_some(_, _, o.there);
-            have same: o.value = k := Option::some_inj(_, _, o.is.symm.trans(some));
+            have same: o.value = k := Option::some_inj(o.is.symm.trans(some));
             ⟨512 * p + o.at, n, parts_512(p, o.at, o.low).left, there, is.trans(same)⟩
         },
     }
@@ -214,7 +204,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem kind_now(a: Added(count, first, live, after, b, n)): kind(after, b / 512) = Some(kind_of(n)) {
         kind_here(after, b, n, a.now, λ y m here there => if is: y = b {
             rw(is) in there;
-            by rw(Option::some_inj(_, _, there.symm.trans(a.now)))
+            by rw(Option::some_inj(there.symm.trans(a.now)))
         } else {
             a.alike(y, m, here, a.others(y, is).symm.trans(there))
         })
@@ -400,11 +390,11 @@ struct Lie(count, first: ℕ, live: Blocks) {
 }
 
 theorem Lie::nothing(count, first: ℕ): Lie(count, first, λ _ => None) {
-    Lie::mk(λ _ _ no => none_or_some(no), λ _ _ _ _ _ no => none_or_some(no))
+    Lie::mk(λ _ _ no => Option::none_ne_some(no), λ _ _ _ _ _ no => Option::none_ne_some(no))
 }
 
 // `live` with something else at `b`.
-fn with (live: Blocks, b: ℕ, now: Option<u64>) → Blocks { λ x => if same(x, b) { now } else { live(x) } }
+fn with (live: Blocks, b: ℕ, now: Option<u64>) → Blocks { λ x => if x = b { now } else { live(x) } }
 
 theorem with_here(live: Blocks, b: ℕ, now: Option<u64>): with (live, b, now)(b) = now {
     by rw(with, same_self(b))
@@ -418,7 +408,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem lie(a: Added(count, first, live, after, b, n), l: Lie(count, first, live)): Lie(count, first, after) {
         have new: (∀ x: ℕ, ∀ m: u64, x = b → after(x) = Some(m) → m = n) := λ x m is there => {
             rw(is) in there;
-            Option::some_inj(_, _, there.symm.trans(a.now))
+            Option::some_inj(there.symm.trans(a.now))
         };
         have old: (∀ x: ℕ, ∀ m: u64, ¬(x = b) → after(x) = Some(m) → live(x) = Some(m)) :=
             λ x m not there => a.others(x, not).symm.trans(there);
@@ -448,7 +438,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem lie_back(a: Added(count, first, live, after, b, n), l: Lie(count, first, after)): Lie(count, first, live) {
         have old: (∀ x: ℕ, ∀ m: u64, live(x) = Some(m) → after(x) = Some(m)) := λ x m there => if is: x = b {
             rw(is) in there;
-            none_or_some(a.was.symm.trans(there))
+            Option::none_ne_some(a.was.symm.trans(there))
         } else {
             a.others(x, is).trans(there)
         };
@@ -479,14 +469,14 @@ theorem Added::given(
     have ⟨small, low, fits, at⟩ := l.placed(b, n, had);
     Added::mk(small, ⟨low, fits⟩, at, with_here(live, b, None), had, λ x other => with_other(live, b, None, x, other), λ x m page there => if is: x = b {
         rw(is, with_here(live, b, None)) in there;
-        none_or_some(there)
+        Option::none_ne_some(there)
     } else {
         l.alike(x, b, m, n, page, with_other(live, b, None, x, is).symm.trans(there), had)
     })
 }
 
 theorem begins_parts(c, j: ℕ, at: begins(c, j)): j % size(c) = 0 ∧ j + size(c) <= 512 {
-    have ⟨whole, room⟩ := Bool::and_true_split(_, _, at);
+    have ⟨whole, room⟩ := Bool::and_true_split(at);
     ⟨same_sound(_, _, whole), le_of_leb(_, _, room)⟩
 }
 
@@ -515,9 +505,9 @@ theorem step_back(
 // Two multiples of `s` are at least `s` apart.
 theorem steps_apart(s, x, y: ℕ, left: x % s = 0, right: y % s = 0, less: x < y): x + s <= y {
     if before: x / s < y / s {
-        step_sum(x, y, s, mul(x / s, s), mul(y / s, s), mul(Succ(x / s), s), _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
+        step_sum(x, y, s, (x / s) * s, (y / s) * s, Succ(x / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, Refl(), mul_le_mono_r(s, _, _, before))
     } else {
-        match step_back(x, y, mul(x / s, s), mul(y / s, s), _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
+        match step_back(x, y, (x / s) * s, (y / s) * s, _, _, div_mul_add_mod(x, s), div_mul_add_mod(y, s), left, right, less, mul_le_mono_r(s, _, _, by omega)) {}
     }
 }
 

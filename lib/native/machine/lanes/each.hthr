@@ -1,7 +1,6 @@
 // An operation on each lane of a value: one instruction for each register, and why it is right for the
 // operations of the source.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import self::registers;
 
 namespace Native::Spread {
@@ -27,12 +26,12 @@ namespace Native::Spread {
         x, y: Bits(128), i: ℕ,
         less: i < 128,
     ): Lanes::zipLanes(64, f(64), x, y).bit(i) = g(x.bit(i), y.bit(i)) {
-        let j := std::num::nat::div(i, 64);
-        let b := std::num::nat::mod(i, 64);
-        have parts: mul(j, 64) + b = i := std::num::nat::div_mul_add_mod(i, 64);
+        let j := i / 64;
+        let b := i % 64;
+        have parts: j * 64 + b = i := std::num::nat::div_mul_add_mod(i, 64);
         have there: j < 128 / 64 := by omega;
         have inside: b < 64 := by omega;
-        have place: i = mul(64, j) + b := by omega;
+        have place: i = 64 * j + b := by omega;
         have lane: ∀ z: Bits(128), z.lane(64, j).bit(b) = z.bit(i) :=
             λ z => Eq::trans(Lanes::lane_bit(z, 64, j, b, inside), cong_fn(z.bit(), place));
         cong_fn(Lanes::zipLanes(64, f(64), x, y).bit(), place).trans(Lanes::bit_of(128, 64, λ i => f(64, x.lane(64, i), y.lane(64, i)), j, b, there, inside).trans(h(64, _, _, b).trans(cong_args(g, lane(x), lane(y)))))
@@ -44,7 +43,7 @@ namespace Native::Spread {
         x, y: Bits(128), w, j: ℕ,
         inside: w * j + w <= 128,
     ): Lanes::zipLanes(64, f(64), x, y).lane(w, j) = f(w, x.lane(w, j), y.lane(w, j)) {
-        BitVec::ext_bit_at(w, _, _, λ b less => Lanes::lane_bit(_, w, j, b, less).trans(bitwise_bit(h, x, y, w * j + b, by omega).trans(h(w, _, _, b).trans(cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less))).symm)))
+        BitVec::ext_bit_at(λ b less => Lanes::lane_bit(_, w, j, b, less).trans(bitwise_bit(h, x, y, w * j + b, by omega).trans(h(w, _, _, b).trans(cong_args(g, Lanes::lane_bit(x, w, j, b, less), Lanes::lane_bit(y, w, j, b, less))).symm)))
     }
 
     theorem lane_end(w: Width, j: ℕ, less: j < 128 / bits(w)): bits(w) * j + bits(w) <= 128 {
@@ -61,7 +60,7 @@ namespace Native::Spread {
         e: Some(o) = Some(o'),
         h: Lanewise(o, w, f),
     ): Lanewise(o', w, f) {
-        eq_subst_r(λ (o: VecTwo) => Lanewise(o, w, f), Option::some_inj(_, _, e), h)
+        eq_subst_r(λ (o: VecTwo) => Lanewise(o, w, f), Option::some_inj(e), h)
     }
 
     theorem by_width(
@@ -85,9 +84,9 @@ namespace Native::Spread {
             minus => λ _ e => it_is(e, by_width(PackedOp::psub, w, λ n => BitVec::sub, λ _ _ _ => Refl())),
             times => match w {
                 w16 => λ _ e => it_is(e, lanewise(PackedOp::pmull, Size::b16)),
-                w8 => λ _ e => Option::none_ne_some(_, e, _),
-                w32 => λ _ e => Option::none_ne_some(_, e, _),
-                w64 => λ _ e => Option::none_ne_some(_, e, _),
+                w8 => λ _ e => Option::none_ne_some(e),
+                w32 => λ _ e => Option::none_ne_some(e),
+                w64 => λ _ e => Option::none_ne_some(e),
             },
             both =>
                 λ _ e => it_is(e, λ x y j less => bitwise_lanes(f := λ n => BitVec::band, g := Bool::and, λ n x y i => BitVec::bit_at_band(n, x, y, i), x, y, bits(w), j, lane_end(w, j, less))),
@@ -100,7 +99,7 @@ namespace Native::Spread {
 
     // SSE2 has each of these instructions.
     theorem is_real({ o, o': VecTwo }, e: Some(o) = Some(o'), h: two_real(o)): two_real(o') {
-        eq_subst_r(λ (o: VecTwo) => two_real(o), Option::some_inj(_, _, e), h)
+        eq_subst_r(λ (o: VecTwo) => two_real(o), Option::some_inj(e), h)
     }
 
     theorem lane_op_real(k: Arith, w: Width): ∀ o: VecTwo, lane_op(k, w) = Some(o) → two_real(o) {
@@ -119,9 +118,9 @@ namespace Native::Spread {
             },
             times => match w {
                 w16 => λ _ e => is_real(e, Refl()),
-                w8 => λ _ e => Option::none_ne_some(_, e, _),
-                w32 => λ _ e => Option::none_ne_some(_, e, _),
-                w64 => λ _ e => Option::none_ne_some(_, e, _),
+                w8 => λ _ e => Option::none_ne_some(e),
+                w32 => λ _ e => Option::none_ne_some(e),
+                w64 => λ _ e => Option::none_ne_some(e),
             },
             both => λ _ e => is_real(e, Refl()),
             either => λ _ e => is_real(e, Refl()),
@@ -178,7 +177,7 @@ namespace Native::Spread {
         Shows(n, l.bits(), p, count, Lanes::each(λ v => shifted(k, v, by_), x), from_(d), run_all(both_code(shifts(k, l, by_), a, a, d, count))(s))
     {
         λ q less => InLanes::same(both_code_makes(shifts(k, l, by_), a, a, d, count, s, free, free, q, less), λ j there => {
-            nth_map_some(x.items, λ v => shifted(k, v, by_), mul(q, p) + j, _, h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
+            nth_map_some(λ v => shifted(k, v, by_), h(q, less)(j, there)).trans(cong_fn(λ v => Some(v), shifts_lane(k, l, by_, small, fits, _, _, j, by omega).symm))
         })
     }
 }

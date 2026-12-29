@@ -78,7 +78,7 @@ namespace Automaton {
             List::all_iff.mp(run_part(11, runs_11, i / 24, by omega), i % 24, List::mem_range(24, i % 24).mpr(by omega));
         have whole: 24 * (i / 24) + i % 24 = i := by omega;
         rw(whole) in one;
-        match Bool::or_true_iff(_, _).mp(one) {
+        match Bool::or_true_iff.mp(one) {
             Inl(far) => {
                 have far := std::num::nat::le_of_leb(_, _, far);
                 false_elim(by omega)
@@ -127,8 +127,8 @@ namespace Automaton {
         some: kinds.any(λ kind => kind.column == c && kind.first == f && kind.run_column == k),
     ): (column: c, first: f, run_column: k) ∈ kinds {
         have ⟨(c', new, k'), among, same⟩ := List::any_iff.mp(some);
-        have ⟨two, k_is⟩ := Bool::and_true_iff(_, _).mp(same);
-        have ⟨c_is, f_is⟩ := Bool::and_true_iff(_, _).mp(two);
+        have ⟨two, k_is⟩ := Bool::and_true_iff.mp(same);
+        have ⟨c_is, f_is⟩ := Bool::and_true_iff.mp(two);
         have c_is: c' = c := Condition::yes(DecEq::decides, c_is);
         have f_is: new = f := Condition::yes(DecEq::decides, f_is);
         have k_is: k' = k := Condition::yes(DecEq::decides, k_is);
@@ -161,12 +161,12 @@ namespace Automaton {
                                 Some(rule) => match run_rule_there: run_last.get(state.to_nat()) {
                                     None => impossible_ft(row),
                                     Some(run_rule) => {
-                                        have ⟨three, listed⟩ := Bool::and_true_iff(_, _).mp(kind);
-                                        have ⟨two, k_small⟩ := Bool::and_true_iff(_, _).mp(three);
-                                        have ⟨ascii, c_small⟩ := Bool::and_true_iff(_, _).mp(two);
+                                        have ⟨three, listed⟩ := Bool::and_true_iff.mp(kind);
+                                        have ⟨two, k_small⟩ := Bool::and_true_iff.mp(three);
+                                        have ⟨ascii, c_small⟩ := Bool::and_true_iff.mp(two);
                                         have c_small: c.to_nat() < 64 := std::num::nat::le_of_leb(_, _, c_small);
                                         have k_small: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, k_small);
-                                        have ⟨same_rule, all⟩ := Bool::and_true_iff(_, _).mp(row);
+                                        have ⟨same_rule, all⟩ := Bool::and_true_iff.mp(row);
                                         have one :=
                                             List::all_iff.mp(all, (column: c, first: f, run_column: k), kind_among(run_kinds, c, f, k, listed));
                                         match to_there: old.get(c.to_nat()) {
@@ -174,7 +174,7 @@ namespace Automaton {
                                             Some(to) => match next_there: new.get(k.to_nat()) {
                                                 None => impossible_ft(one),
                                                 Some(next) => {
-                                                    have ⟨goes, only_ascii⟩ := Bool::and_true_iff(_, _).mp(one);
+                                                    have ⟨goes, only_ascii⟩ := Bool::and_true_iff.mp(one);
                                                     have low: (base(state).resize(64) << 6 | (c & 63).resize(64): u64) < 16384 :=
                                                         by bv_decide;
                                                     have run_low: (state.resize(64) << 6 | (k & 63).resize(64): u64) < 16384 :=
@@ -194,12 +194,12 @@ namespace Automaton {
                                                     have run_ends: run_last_table[state] = run_rule :=
                                                         table_at(run_last_table, state.to_nat(), _, run_rule_there);
                                                     rw(step_goes, run_goes, begins, ends, run_ends);
-                                                    ⟨Condition::yes(DecEq::decides, same_rule).symm, goes, λ some => match Bool::or_true_iff(_, _).mp(ascii) {
+                                                    ⟨Condition::yes(DecEq::decides, same_rule).symm, goes, λ some => match Bool::or_true_iff.mp(ascii) {
                                                         Inl(small) => {
                                                             have small := std::num::nat::le_of_leb(_, _, small);
                                                             by omega
                                                         },
-                                                        Inr(last) => match Bool::or_true_iff(_, _).mp(only_ascii) {
+                                                        Inr(last) => match Bool::or_true_iff.mp(only_ascii) {
                                                             Inl(not) =>
                                                                 false_elim(Condition::yes(Condition::not(DecEq::decides), not, Condition::yes(DecEq::decides, last))),
                                                             Inr(none) =>
@@ -240,22 +240,22 @@ namespace Automaton {
             Inl(stops)
         } else {
             rw(may_go) in goes;
-            match Bool::or_true_iff(_, _).mp(goes) {
+            match Bool::or_true_iff.mp(goes) {
                 Inl(zero) => false_elim(stops(Condition::yes(DecEq::decides, zero))),
                 Inr(goes) => {
-                    have ⟨low, goes⟩ := Bool::and_true_iff(_, _).mp(goes);
+                    have ⟨low, goes⟩ := Bool::and_true_iff.mp(goes);
                     if stays: step(base(state), byte) = 0 {
                         rw(Condition::taken(stays)) in goes;
-                        have ⟨three, no_format⟩ := Bool::and_true_iff(_, _).mp(goes);
-                        have ⟨two, no_end⟩ := Bool::and_true_iff(_, _).mp(three);
-                        have ⟨new, few⟩ := Bool::and_true_iff(_, _).mp(two);
+                        have ⟨three, no_format⟩ := Bool::and_true_iff.mp(goes);
+                        have ⟨two, no_end⟩ := Bool::and_true_iff.mp(three);
+                        have ⟨new, few⟩ := Bool::and_true_iff.mp(two);
                         have few := std::num::nat::le_of_leb(_, _, few);
                         rw(-same) in no_end;
                         rw(-same) in no_format;
                         Inr(Inr(⟨ascii(stops), few, Condition::yes(DecEq::decides, new), stays, Condition::yes(Condition::not(DecEq::decides), no_end), Condition::yes(Condition::not(DecEq::decides), no_format)⟩))
                     } else {
                         rw(Condition::skipped(stays)) in goes;
-                        have ⟨many, is⟩ := Bool::and_true_iff(_, _).mp(goes);
+                        have ⟨many, is⟩ := Bool::and_true_iff.mp(goes);
                         have many := std::num::nat::le_of_leb(_, _, many);
                         have low := std::num::nat::le_of_leb(_, _, low);
                         Inr(Inl(⟨ascii(stops), low, many, Condition::yes(DecEq::decides, is)⟩))
@@ -316,7 +316,7 @@ namespace Automaton {
         there: text.get(i) = Some(b),
         h: i < text.len(),
     ): text[i] = b {
-        Option::some_inj(_, _, at_nth(text, i, h).symm.trans(there))
+        Option::some_inj(at_nth(text, i, h).symm.trans(there))
     }
 
     // One round, for the byte that is there.
@@ -338,13 +338,9 @@ namespace Automaton {
         if yes: _ {
             rw(index_is(there, _));
             if stops: _ {
-                if again: _ { Refl() } else { false_elim(again(stops)) }
+                Refl()
             } else {
-                if near: _ {
-                    if again: _ { false_elim(stops(again)) } else { Refl() }
-                } else {
-                    false_elim(near(short))
-                }
+                if near: _ { Refl() } else { false_elim(near(short)) }
             }
         } else {
             false_elim(yes(more))
@@ -397,7 +393,7 @@ namespace Automaton {
     theorem nothing_opens(rule: u8, no_format: rule != 31): kind_at(rule.to_nat()).then_in([]) = [] {
         have one :=
             List::all_iff.mp(quiet_with_nothing_open, rule.to_nat(), List::mem_range(256, rule.to_nat()).mpr(by omega));
-        match Bool::or_true_iff(_, _).mp(one) {
+        match Bool::or_true_iff.mp(one) {
             Inl(is) => {
                 have is: rule.to_nat() = 31 := std::num::nat::same_sound(_, _, is);
                 false_elim(no_format(by omega))
@@ -434,7 +430,7 @@ namespace Automaton {
             }
         };
         have stops := Rules::longest_stops([d, ..rest].map(Char::stands_for), can_end, λ e more same => {
-            have ⟨is, _⟩ := cons_inj(_, _, _, _, same);
+            have ⟨is, _⟩ := cons_inj(same);
             rw(-is);
             nowhere
         });
@@ -631,7 +627,7 @@ namespace Automaton {
     theorem first_is_few(byte: u8): first_table[byte] <= 66 {
         have ⟨state, there⟩ := nth_present(first, byte.to_nat(), by omega);
         have few: state.to_nat() <= 66 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(_, _, _, there)));
+            std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(there)));
         rw(table_at(first_table, byte.to_nat(), _, there));
         by omega
     }
@@ -640,13 +636,13 @@ namespace Automaton {
         have ⟨k, k_there⟩ := nth_present(run_column, byte.to_nat(), by omega);
         have ⟨row, row_there⟩ := nth_present(run_rows, 0, by omega);
         have low: k.to_nat() < 64 :=
-            std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(_, _, _, k_there)));
+            std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(k_there)));
         have long: row.len() = 64 :=
-            std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(_, _, _, row_there)));
+            std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(row_there)));
         have ⟨next, next_there⟩ := nth_present(row, k.to_nat(), by omega);
         have first: run_rows.take(1).get(0) = Some(row) := row_there;
         have zero :=
-            List::all_iff.mp(List::all_iff.mp(run_row_0, row, nth_mem(_, _, _, first)), next, nth_mem(_, _, _, next_there));
+            List::all_iff.mp(List::all_iff.mp(run_row_0, row, nth_mem(first)), next, nth_mem(next_there));
         have inside: ((0: u8).resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
         have goes: run_step(0, byte) = next := {
             rw(run_step, table_at(run_column_table, byte.to_nat(), _, k_there));

@@ -85,10 +85,10 @@ namespace Gcm {
     // # 7. GCM
 
     // `A || 0^v`, up to a whole number of blocks
-    fn padded(x: List<u8>) → List<u8> { x ++ List::replicate(padding(x.len(), 16), 0) }
+    fn padded(x: List<u8>) → List<u8> { x ++ List::replicate(Nat::padding(x.len(), 16), 0) }
 
     // `[X.len()]_64`, a number of bits
-    fn length(x: List<u8>) → List<u8> { Sha2::be_bytes(mul(8, x.len()), 8) }
+    fn length(x: List<u8>) → List<u8> { Sha2::be_bytes(8 * x.len(), 8) }
 
     // `J_0`
     fn first_counter(ciph: BitVec(128) → BitVec(128), iv: List<u8>) → BitVec(128) {
@@ -171,7 +171,7 @@ namespace Gcm {
         append_nil(_).symm.trans(rounds.trans(rest_is(ciph, icb, _, x)))
     }
 
-    theorem len_stream(ciph: BitVec(128) → BitVec(128), cb: BitVec(128), n: ℕ): stream(ciph, cb, n).len() = mul(16, n) {
+    theorem len_stream(ciph: BitVec(128) → BitVec(128), cb: BitVec(128), n: ℕ): stream(ciph, cb, n).len() = 16 * n {
         match n generalizing (cb) {
             0 => Refl(),
             k + 1 with (ih) =>
@@ -204,7 +204,7 @@ namespace Gcm {
     theorem stream_covers(
         ciph: BitVec(128) → BitVec(128), cb: BitVec(128), n: ℕ,
     ): n <= stream(ciph, cb, (n + 15) / 16).len() {
-        have length: stream(ciph, cb, (n + 15) / 16).len() = mul(16, (n + 15) / 16) := len_stream(ciph, cb, _);
+        have length: stream(ciph, cb, (n + 15) / 16).len() = 16 * ((n + 15) / 16) := len_stream(ciph, cb, _);
         by omega
     }
 
@@ -262,14 +262,14 @@ namespace Gcm {
             have tested: (if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, icb, c)) } else { None }) = Some(p) :=
                 Eq::trans(decrypt_fits(ciph, t, iv, c, a, tag', fits), accepted);
             if same: tag' = tag(ciph, t, iv, c, a) {
-                have is: gctr(ciph, icb, c) = p := Option::some_inj(_, _, Condition::taken(same).symm.trans(tested));
+                have is: gctr(ciph, icb, c) = p := Option::some_inj(Condition::taken(same).symm.trans(tested));
                 have back: gctr(ciph, icb, p) = c := Eq::trans(cong_fn(gctr(ciph, icb), is), gctr_gctr(ciph, icb, c));
                 cong_fn(λ c => (c, tag(ciph, t, iv, c, a)), back).trans(cong_fn(λ t => (c, t), same.symm))
             } else {
-                Option::none_ne_some(p, Condition::skipped(same).symm.trans(tested), _)
+                Option::none_ne_some(Condition::skipped(same).symm.trans(tested))
             }
         } else {
-            Option::none_ne_some(p, Eq::trans(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits)), accepted), _)
+            Option::none_ne_some(Eq::trans(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits)), accepted))
         }
     }
 
@@ -277,19 +277,19 @@ namespace Gcm {
 
     fn aes_block(cipher: Aes::State → Aes::State, x: BitVec(128)) → BitVec(128) {
         let input := bytes(x);
-        block(cipher(Aes::State::read(λ i => or_pad(input.get(i), 0))).bytes())
+        block(cipher(Aes::State::read(λ i => Option::unwrap_or(input.get(i), 0))).bytes())
     }
 
-    fn aes_encrypt(nk: ℕ, key: Buffer(u8, mul(4, nk)), t: ℕ, iv, p, a: List<u8>) → List<u8> × List<u8> {
+    fn aes_encrypt(nk: ℕ, key: Buffer(u8, 4 * nk), t: ℕ, iv, p, a: List<u8>) → List<u8> × List<u8> {
         encrypt(aes_block(Aes::encrypt(nk, key)), t, iv, p, a)
     }
 
-    fn aes_decrypt(nk: ℕ, key: Buffer(u8, mul(4, nk)), t: ℕ, iv, c, a, tag': List<u8>) → Option<List<u8>> {
+    fn aes_decrypt(nk: ℕ, key: Buffer(u8, 4 * nk), t: ℕ, iv, c, a, tag': List<u8>) → Option<List<u8>> {
         decrypt(aes_block(Aes::encrypt(nk, key)), t, iv, c, a, tag')
     }
 
     theorem aes_decrypt_encrypt(
-        nk: ℕ, key: Buffer(u8, mul(4, nk)), t: ℕ, iv, p, a: List<u8>,
+        nk: ℕ, key: Buffer(u8, 4 * nk), t: ℕ, iv, p, a: List<u8>,
         lengths: supported(iv.len(), p.len(), a.len()),
     ):
         aes_decrypt(nk, key, t, iv, aes_encrypt(nk, key, t, iv, p, a).fst, a, aes_encrypt(nk, key, t, iv, p, a).snd) = Some(p)
@@ -333,7 +333,7 @@ namespace Gcm {
     fn hex(n, value: ℕ) → List<u8> { Sha2::be_bytes(value, n) }
 
     theorem by_table(
-        { nk: ℕ }, { key: Buffer(u8, mul(4, nk)) }, { t: ℕ }, { iv, p, a: List<u8> }, { out: List<u8> × List<u8> },
+        { nk: ℕ }, { key: Buffer(u8, 4 * nk) }, { t: ℕ }, { iv, p, a: List<u8> }, { out: List<u8> × List<u8> },
         computed: encrypt(aes_block(Aes::table_encrypt(nk, key)), t, iv, p, a) = out,
     ): aes_encrypt(nk, key, t, iv, p, a) = out {
         encrypt_same(_, _, λ x => cong_fn(λ s => block(s.bytes()), Aes::table_encrypt_is(nk, key, _).symm), t, iv, p, a).trans(computed)

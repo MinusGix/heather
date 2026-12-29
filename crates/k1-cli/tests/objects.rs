@@ -100,7 +100,7 @@ fn a_c_program_links_and_calls_proved_code() {
     let buffers = format!("{ROOT}/lib/native/examples/buffers.hthr");
     let said = at.ok(&["build", &buffers, "--export", "sum", "--export", "memchr", "--export", "memcmp", "--export", "lower_bound",
         "--obj", "found.o", "--header", "found.h", "--proof", "found.hthr"]);
-    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("The header isn't proved"), "{said}");
+    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("and the header matches the C99/System V ABI."), "{said}");
 
     at.write("caller.c", CALLER);
     for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
@@ -131,6 +131,18 @@ fn a_c_program_links_and_calls_proved_code() {
     at.write("wrong.hthr", &format!("{}{later:02x}{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good && said.contains("theorem file_right: "), "{said}");
+
+    // The proof also pins the C99 header bytes and proves structural and C99/SysV ABI soundness against the exports.
+    assert!(proof.contains("theorem header_right:") && proof.contains("theorem header_valid:") && proof.contains("theorem header_abi_sound:"), "{proof}");
+    let (h_start, h_end) = (proof.find("fn header →").unwrap(), proof.find("theorem header_right").unwrap());
+    let h_bytes: Vec<_> = proof[h_start..h_end].match_indices("\\x").map(|(i, _)| h_start + i + 2).collect();
+    let header_bytes: Vec<_> = h_bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
+    assert_eq!(header_bytes, fs::read(at.0.join("found.h")).unwrap());
+    let h_byte = h_bytes[0];
+    let flipped = u8::from_str_radix(&proof[h_byte..h_byte + 2], 16).unwrap() ^ 1;
+    at.write("wrong_header.hthr", &format!("{}{flipped:02x}{}", &proof[..h_byte], &proof[h_byte + 2..]));
+    let (good, said) = at.heather(&["check", "wrong_header.hthr"]);
+    assert!(!good && said.contains("theorem header_right: "), "{said}");
 }
 
 /// One function for each form that a header can have.
@@ -361,6 +373,83 @@ fn the_header_fits_the_code() {
     at.write("caller.cc", "#include \"shapes.h\"\nint main() { return count_down(5, 5) != 0; }\n");
     at.run("c++", &["-Wall", "-Wextra", "-Werror", "caller.cc", "shapes.o", "-o", "caller"]);
     at.run("./caller", &[]);
+}
+
+/// Multi-constructor return types through transparent, parameterized, and qualified type aliases,
+/// with unrelated declarations immediately following each alias.
+const ALIASES: &str = r#"
+fn Found → Sort { Option<u64> }
+fn unrelated → u64 { 0 }
+fn another → u64 { 1 }
+
+fn lookup(x: u64) → Found { if x == 0 { None } else { Some(x + 1) } }
+
+fn Maybe(A: Sort) → Sort { Option<A> }
+fn decoy → u64 { 2 }
+fn other_decoy → u64 { 3 }
+
+fn maybe_byte(x: u8) → Maybe(u8) { if x == 0 { None } else { Some(x) } }
+
+namespace Kinds {
+    inductive Tag { empty, small(value: u8), large(value: u32) }
+}
+fn TagAlias → Sort { Kinds::Tag }
+fn stray → u64 { 4 }
+
+fn tagged(x: u32) → TagAlias {
+    if x == 0 { Kinds::Tag::empty } else {
+        if x < 256 { Kinds::Tag::small(x.resize(8)) } else { Kinds::Tag::large(x) }
+    }
+}
+"#;
+const ALIASES_CALLER: &str = r#"
+#include "aliases.h"
+#include <stdio.h>
+#define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+int main(void) {
+    struct lookup_result a = lookup(0);
+    CHECK(a.way == lookup_None);
+    a = lookup(41);
+    CHECK(a.way == lookup_Some && a.value == 42);
+
+    struct maybe_byte_result b = maybe_byte(0);
+    CHECK(b.way == maybe_byte_None);
+    b = maybe_byte(7);
+    CHECK(b.way == maybe_byte_Some && b.value == 7);
+
+    struct tagged_result t = tagged(0);
+    CHECK(t.way == tagged_empty);
+    t = tagged(200);
+    CHECK(t.way == tagged_small && t.value.small == 200);
+    t = tagged(4000000000u);
+    CHECK(t.way == tagged_large && t.value.large == 4000000000u);
+    return 0;
+}
+"#;
+
+#[test]
+fn type_aliases_keep_constructor_names_in_the_header() {
+    let at = Place::new("aliases");
+    at.write("aliases.hthr", &format!("{IMPORTS}{ALIASES}"));
+    let exports = ["lookup", "maybe_byte", "tagged"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "aliases.hthr", "--obj", "aliases.o", "--header", "aliases.h"], &exports[..]].concat());
+    let header = at.read("aliases.h");
+    for part in [
+        "enum { lookup_None, lookup_Some };",
+        "enum { maybe_byte_None, maybe_byte_Some };",
+        "enum { tagged_empty, tagged_small, tagged_large };",
+    ] {
+        assert!(header.contains(part), "{part}\n{header}");
+    }
+    for wrong in ["unrelated", "another", "decoy", "stray"] {
+        assert!(!header.contains(wrong), "header leaked `{wrong}`:\n{header}");
+    }
+    at.write("caller.c", ALIASES_CALLER);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "aliases.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
 }
 
 /// Preconditions that are tested: with all six registers in use, in a function that calls
@@ -1246,3 +1335,132 @@ fn a_function_without_code_is_refused_with_the_reason() {
         });
     });
 }
+
+/// An object emitted by `Elf::object_extended` with separate `.text` (`AX`), `.rodata` (`A`),
+/// `.data` (`WA`), `.bss` (`SHT_NOBITS`, `WA`), and `.rela.text` (`R_X86_64_PC32` targeting
+/// `.rodata` with addend `-4`) passes `readelf` inspection and links and runs against C in
+/// `-no-pie`, `-pie`, and `-static` modes.
+#[test]
+fn an_object_with_rodata_bss_and_rela_links_with_c() {
+    heather_k1::nesting::deep(|| {
+        let at = Place::new("ext-rela");
+        let imports = "\
+import std::core;\n\
+import std::num::nat;\n\
+import native::answer;\n\
+import native::object::format;\n\
+import native::object::write;\n";
+        let full = format!(
+            "{imports}\n\
+fn obj_bytes → ℕ {{\n\
+    Native::answer(match Elf::object_extended(Elf::ExtendedSpec::mk(\n\
+        b\"\\x48\\x8b\\x05\\x00\\x00\\x00\\x00\\xc3\",\n\
+        b\"\\x88\\x77\\x66\\x55\\x44\\x33\\x22\\x11\",\n\
+        b\"\\x01\\x02\\x03\\x04\",\n\
+        64,\n\
+        [Elf::Rela::mk(3, 2, Elf::RelaKind::pc32, 0xffff_ffff_ffff_fffc)],\n\
+        [],\n\
+        [Elf::Named::mk(b\"get_const\", Elf::What::function, 0, 8)],\n\
+        [],\n\
+    )) {{\n\
+        None => [],\n\
+        Some(bytes) => bytes,\n\
+    }})\n\
+}}\n"
+        );
+        at.write("emit_ext.hthr", imports);
+        let own_cache = at.0.join("cache");
+        fs::create_dir(&own_cache).unwrap();
+        let lib = std::path::Path::new(ROOT).join("lib");
+        let cache = std::path::Path::new(ROOT).join("target/k1-cache");
+        let roots = heather_k1_modules::files::Roots::new(&at.0, &Ok(lib)).unwrap();
+        let entry = roots.start().join("emit_ext.hthr");
+        let sources = heather_k1_modules::files::discover_all(&[entry.as_path()], roots).unwrap();
+        let module_name = sources.iter().find(|s| s.path == entry).unwrap().name.clone();
+        let caches = heather_k1_modules::Caches { own: &own_cache, library: &cache };
+        let opened = heather_k1_modules::open_files(caches, &sources).unwrap();
+        let bytes = opened.with_client(&module_name, |client| {
+            let mut elab = client.elaborate(&full)?;
+            let (words, _steps) = elab
+                .number(0, 100_000_000)
+                .map_err(|e| std::io::Error::other(format!("number evaluation failed: {e:?}")))?
+                .ok_or_else(|| std::io::Error::other("obj_bytes did not evaluate to a Nat"))?;
+            let mut bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            while bytes.last() == Some(&0) {
+                bytes.pop();
+            }
+            assert_eq!(bytes.pop(), Some(1), "missing leading sentinel byte from Native::answer");
+            bytes.reverse();
+            Ok(bytes)
+        }).unwrap();
+        assert_eq!(bytes.len(), 907, "expected 907-byte object with 0-byte SHT_NOBITS .bss");
+        fs::write(at.0.join("ext.o"), &bytes).unwrap();
+
+        let sh_out = Command::new("readelf").args(["-S", "-W", "ext.o"]).current_dir(&at.0).output().unwrap();
+        assert!(sh_out.status.success(), "readelf -S failed: {}", String::from_utf8_lossy(&sh_out.stderr));
+        let sh_text = String::from_utf8(sh_out.stdout).unwrap();
+        let section = |sec: &str| -> Vec<&str> {
+            sh_text
+                .lines()
+                .filter_map(|line| line.split_once(']').map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>()))
+                .find(|cols| cols.first() == Some(&sec))
+                .unwrap_or_else(|| panic!("missing section {sec} in:\n{sh_text}"))
+        };
+        let text = section(".text");
+        assert_eq!((text[1], text[6]), ("PROGBITS", "AX"), "{sh_text}");
+        let rodata = section(".rodata");
+        assert_eq!((rodata[1], rodata[6]), ("PROGBITS", "A"), "{sh_text}");
+        let data = section(".data");
+        assert_eq!((data[1], data[6]), ("PROGBITS", "WA"), "{sh_text}");
+        let bss = section(".bss");
+        assert_eq!((bss[1], bss[6]), ("NOBITS", "WA"), "{sh_text}");
+        assert_eq!(u64::from_str_radix(bss[4], 16), Ok(64), "{sh_text}");
+        let rela_text = section(".rela.text");
+        assert_eq!(rela_text[1], "RELA", "{sh_text}");
+
+        let rel_out = Command::new("readelf").args(["-r", "-W", "ext.o"]).current_dir(&at.0).output().unwrap();
+        assert!(rel_out.status.success(), "readelf -r failed: {}", String::from_utf8_lossy(&rel_out.stderr));
+        let rel_text = String::from_utf8(rel_out.stdout).unwrap();
+        assert!(
+            rel_text.contains("Relocation section '.rela.text'")
+                && rel_text.contains("R_X86_64_PC32")
+                && rel_text.contains(".rodata - 4"),
+            "{rel_text}"
+        );
+
+        at.write(
+            "caller.c",
+            "#include <stdint.h>\n\
+#include <stdio.h>\n\
+extern uint64_t get_const(void);\n\
+int main(void) {\n\
+    uint64_t v = get_const();\n\
+    if (v != 0x1122334455667788ULL) {\n\
+        printf(\"got 0x%llx\\n\", (unsigned long long)v);\n\
+        return 1;\n\
+    }\n\
+    return 0;\n\
+}\n",
+        );
+        for (place, layout) in [("-fno-pie", "-no-pie"), ("-fPIE", "-pie"), ("-fno-pie", "-static")] {
+            at.run(
+                "cc",
+                &[
+                    "-std=c99",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    place,
+                    layout,
+                    "-Wl,--fatal-warnings",
+                    "caller.c",
+                    "ext.o",
+                    "-o",
+                    "caller",
+                ],
+            );
+            at.run("./caller", &[]);
+        }
+    });
+}
+

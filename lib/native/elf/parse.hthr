@@ -1,0 +1,1029 @@
+// General structural ELF64 (little-endian) parser and native-compilable validator.
+//
+// This module separates pure ELF64 structural parsing (`Elf::Raw`) from Heather's stricter
+// `Linkable` and `Startable` semantic filters (`native::object::format` and
+// `native::executable::format`). It accepts any structurally sound 64-bit little-endian ELF
+// file (`ET_REL`, `ET_EXEC`, `ET_DYN`, `ET_CORE`, arbitrary `e_machine`/`EI_OSABI`,
+// stripped files with `e_shnum = 0`, arbitrary `PT_*` and `SHT_*` kinds, `SHT_NOBITS`, and
+// extended table strides `e_phentsize >= 56`, `e_shentsize >= 64`) while enforcing the gABI
+// bounds, table-size, and alignment invariants.
+//
+// Note on extended numbering: `SHN_XINDEX` (`0xffff`) and `PN_XNUM` (`0xffff`) extended
+// section/program counts (for files with >= 65,280 sections or >= 65,535 segments) are not
+// expanded here; `e_shstrndx` must be `0` (`SHN_UNDEF`) or `< e_shnum`.
+//
+// Imports only `std` and keeps all theorems 100% `k1` small-kernel replayable.
+import std::core;
+import std::core::loop::{ map_eq };
+import std::core::option;
+import std::num;
+import std::num::nat;
+import std::num::nat::{ same_self };
+import std::num::pow2;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::word;
+
+namespace Elf::Raw {
+    // ## ELF64 gABI constants
+
+    // Magic bytes `e_ident[0..4]` (`"\x7fELF"`).
+    fn EI_MAG0 → ℕ { 0x7f }
+
+    fn EI_MAG1 → ℕ { 0x45 }
+
+    fn EI_MAG2 → ℕ { 0x4c }
+
+    fn EI_MAG3 → ℕ { 0x46 }
+
+    // File class, data encoding, version, and common OS/ABI tags.
+    fn ELFCLASS64 → ℕ { 2 }
+
+    fn ELFDATA2LSB → ℕ { 1 }
+
+    fn ELFDATA2MSB → ℕ { 2 }
+
+    fn EV_CURRENT → ℕ { 1 }
+
+    fn ELFOSABI_NONE → ℕ { 0 }
+
+    fn ELFOSABI_LINUX → ℕ { 3 }
+
+    // Object file types (`e_type`).
+    fn ET_NONE → ℕ { 0 }
+
+    fn ET_REL → ℕ { 1 }
+
+    fn ET_EXEC → ℕ { 2 }
+
+    fn ET_DYN → ℕ { 3 }
+
+    fn ET_CORE → ℕ { 4 }
+
+    // Common 64-bit machine architectures (`e_machine`).
+    fn EM_X86_64 → ℕ { 62 }
+
+    fn EM_AARCH64 → ℕ { 183 }
+
+    fn EM_RISCV → ℕ { 243 }
+
+    // Minimum ELF64 header and table entry sizes in bytes.
+    fn EHDR_SIZE → ℕ { 64 }
+
+    fn PHDR_SIZE → ℕ { 56 }
+
+    fn SHDR_SIZE → ℕ { 64 }
+
+    // Program header types (`p_type`).
+    fn PT_NULL → ℕ { 0 }
+
+    fn PT_LOAD → ℕ { 1 }
+
+    fn PT_DYNAMIC → ℕ { 2 }
+
+    fn PT_INTERP → ℕ { 3 }
+
+    fn PT_NOTE → ℕ { 4 }
+
+    fn PT_PHDR → ℕ { 6 }
+
+    fn PT_TLS → ℕ { 7 }
+
+    fn PT_GNU_EH_FRAME → ℕ { 0x6474e550 }
+
+    fn PT_GNU_STACK → ℕ { 0x6474e551 }
+
+    fn PT_GNU_RELRO → ℕ { 0x6474e552 }
+
+    // Section header types (`sh_type`) and special section indices (`SHN_*`).
+    fn SHT_NULL → ℕ { 0 }
+
+    fn SHT_PROGBITS → ℕ { 1 }
+
+    fn SHT_SYMTAB → ℕ { 2 }
+
+    fn SHT_STRTAB → ℕ { 3 }
+
+    fn SHT_RELA → ℕ { 4 }
+
+    fn SHT_NOBITS → ℕ { 8 }
+
+    fn SHT_DYNSYM → ℕ { 11 }
+
+    fn SHN_UNDEF → ℕ { 0 }
+
+    fn SHN_XINDEX → ℕ { 0xffff }
+
+    // Program header permission flags (`p_flags`).
+    fn PF_X → ℕ { 1 }
+
+    fn PF_W → ℕ { 2 }
+
+    fn PF_R → ℕ { 4 }
+
+    // ## Row schemas (little-endian widths in bytes)
+
+    // `e_ident[0..4]` (4 bytes), class, data, version, osabi, abiversion, pad (7 bytes) |
+    // type, machine, version | entry, phoff, shoff | flags | ehsize, phentsize, phnum,
+    // shentsize, shnum, shstrndx. Total = 64 bytes.
+    fn header_widths → List<ℕ> { [1, 1, 1, 1, 1, 1, 1, 1, 1, 7, 2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2] }
+
+    // `p_type`, `p_flags`, `p_offset`, `p_vaddr`, `p_paddr`, `p_filesz`, `p_memsz`, `p_align`. Total = 56 bytes.
+    fn phdr_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 8, 8] }
+
+    // `sh_name`, `sh_type`, `sh_flags`, `sh_addr`, `sh_offset`, `sh_size`, `sh_link`,
+    // `sh_info`, `sh_addralign`, `sh_entsize`. Total = 64 bytes.
+    fn shdr_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 4, 4, 8, 8] }
+
+    // ## Parsed ELF64 structures
+
+    // Parsed fields of a 64-bit little-endian ELF file header (`Elf64_Ehdr`).
+    struct Header {
+        osabi: ℕ,
+        abiversion: ℕ,
+        e_type: ℕ,
+        e_machine: ℕ,
+        e_entry: ℕ,
+        e_phoff: ℕ,
+        e_shoff: ℕ,
+        e_flags: ℕ,
+        e_ehsize: ℕ,
+        e_phentsize: ℕ,
+        e_phnum: ℕ,
+        e_shentsize: ℕ,
+        e_shnum: ℕ,
+        e_shstrndx: ℕ,
+    }
+
+    // One entry of the program header table (`Elf64_Phdr`).
+    struct Phdr {
+        p_type: ℕ,
+        p_flags: ℕ,
+        p_offset: ℕ,
+        p_vaddr: ℕ,
+        p_paddr: ℕ,
+        p_filesz: ℕ,
+        p_memsz: ℕ,
+        p_align: ℕ,
+    }
+
+    // One entry of the section header table (`Elf64_Shdr`).
+    struct Shdr {
+        sh_name: ℕ,
+        sh_type: ℕ,
+        sh_flags: ℕ,
+        sh_addr: ℕ,
+        sh_offset: ℕ,
+        sh_size: ℕ,
+        sh_link: ℕ,
+        sh_info: ℕ,
+        sh_addralign: ℕ,
+        sh_entsize: ℕ,
+    }
+
+    // A structurally valid 64-bit little-endian ELF file.
+    struct RawElf {
+        header: Header,
+        phdrs: List<Phdr>,
+        shdrs: List<Shdr>,
+    }
+
+    // ## Header parsing and encoding
+
+    // Validate and unpack one decoded `Elf64_Ehdr` row.
+    fn header_of_row(row: Bytes::Row(header_widths)) → Option<Header> {
+        let (mag0, mag1, mag2, mag3, class, data, ident_ver, osabi, abiversion, _, e_type, e_machine, e_version, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx, _) := row;
+        let magic_ok :=
+            Nat::eq_bool(mag0, EI_MAG0) && Nat::eq_bool(mag1, EI_MAG1) && Nat::eq_bool(mag2, EI_MAG2) && Nat::eq_bool(mag3, EI_MAG3);
+        let ident_ok :=
+            Nat::eq_bool(class, ELFCLASS64) && Nat::eq_bool(data, ELFDATA2LSB) && Nat::eq_bool(ident_ver, EV_CURRENT) && Nat::eq_bool(e_version, EV_CURRENT);
+        let size_ok := Nat::le_bool(EHDR_SIZE, e_ehsize);
+        let str_ok := Nat::eq_bool(e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(e_shstrndx), e_shnum);
+        <- Option::guard(magic_ok && ident_ok && size_ok && str_ok);
+        Some(Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx))
+    }
+
+    // Parse an ELF64 little-endian header from the start of `file`.
+    fn parse_header(file: List<u8>) → Option<Header> {
+        let first <- Bytes::read_row(header_widths)(file);
+        header_of_row(first.fst)
+    }
+
+    fn header_row(h: Header) → Bytes::Row(header_widths) {
+        (EI_MAG0, (EI_MAG1, (EI_MAG2, (EI_MAG3, (ELFCLASS64, (ELFDATA2LSB, (EV_CURRENT, (h.osabi, (h.abiversion, (0, (h.e_type, (h.e_machine, (EV_CURRENT, (h.e_entry, (h.e_phoff, (h.e_shoff, (h.e_flags, (h.e_ehsize, (h.e_phentsize, (h.e_phnum, (h.e_shentsize, (h.e_shnum, (h.e_shstrndx, ())))))))))))))))))))))))
+    }
+
+    // Encode a `Header` into its 64-byte little-endian ELF64 representation (zeroing `EI_PAD`).
+    fn write_header(h: Header) → List<u8> { Bytes::write_row(header_widths)(header_row(h)) }
+
+    // Conditions under which `write_header(h)` round-trips cleanly through `parse_header`.
+    fn Header::well_formed(h: Header) → Bool {
+        Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) && Bytes::row_fits(header_widths)(header_row(h))
+    }
+
+    // ## Program headers and section headers
+
+    fn phdr_of_row(row: Bytes::Row(phdr_widths)) → Phdr {
+        let (p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align, _) := row;
+        Phdr::mk(p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align)
+    }
+
+    fn phdr_row(p: Phdr) → Bytes::Row(phdr_widths) {
+        (p.p_type, (p.p_flags, (p.p_offset, (p.p_vaddr, (p.p_paddr, (p.p_filesz, (p.p_memsz, (p.p_align, ()))))))))
+    }
+
+    fn write_phdr(p: Phdr) → List<u8> { Bytes::write_row(phdr_widths)(phdr_row(p)) }
+
+    fn shdr_of_row(row: Bytes::Row(shdr_widths)) → Shdr {
+        let (sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_addralign, sh_entsize, _) := row;
+        Shdr::mk(sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_addralign, sh_entsize)
+    }
+
+    fn shdr_row(s: Shdr) → Bytes::Row(shdr_widths) {
+        (s.sh_name, (s.sh_type, (s.sh_flags, (s.sh_addr, (s.sh_offset, (s.sh_size, (s.sh_link, (s.sh_info, (s.sh_addralign, (s.sh_entsize, ()))))))))))
+    }
+
+    fn write_shdr(s: Shdr) → List<u8> { Bytes::write_row(shdr_widths)(shdr_row(s)) }
+
+    // Structural gABI validity of one program header against `file_len`:
+    // - `PT_LOAD`: `p_filesz <= p_memsz`, `p_offset + p_filesz <= file_len`, `p_align <= 1`
+    //   or `p_align` is a power of two with `p_offset % p_align = p_vaddr % p_align`.
+    // - `PT_NULL`: unused entry, always valid.
+    // - Any other `p_type`: if `p_filesz > 0`, `p_offset + p_filesz <= file_len`.
+    fn phdr_valid(file_len: ℕ, p: Phdr) → Bool {
+        if Nat::eq_bool(p.p_type, PT_LOAD) {
+            Nat::le_bool(p.p_filesz, p.p_memsz) && Nat::le_bool(p.p_offset + p.p_filesz, file_len) && (Nat::le_bool(p.p_align, 1) || (p.p_align.is_pow2() && Nat::eq_bool(p.p_offset % p.p_align, p.p_vaddr % p.p_align)))
+        } else if Nat::eq_bool(p.p_type, PT_NULL) {
+            true
+        } else {
+            Nat::eq_bool(p.p_filesz, 0) || Nat::le_bool(p.p_offset + p.p_filesz, file_len)
+        }
+    }
+
+    // Structural gABI validity of one section header against `file_len`:
+    // - `sh_addralign` is `0`, `1`, or a power of two.
+    // - Non-`SHT_NULL`, non-`SHT_NOBITS` sections have `sh_offset + sh_size <= file_len`.
+    fn shdr_valid(file_len: ℕ, s: Shdr) → Bool {
+        let align_ok := Nat::le_bool(s.sh_addralign, 1) || s.sh_addralign.is_pow2();
+        let bounds_ok :=
+            Nat::eq_bool(s.sh_type, SHT_NULL) || Nat::eq_bool(s.sh_type, SHT_NOBITS) || Nat::le_bool(s.sh_offset + s.sh_size, file_len);
+        align_ok && bounds_ok
+    }
+
+    // Read `count` rows where each entry is followed by `pad` trailing stride bytes.
+    fn read_strided_rows(widths: List<ℕ>, pad, count: ℕ) → List<u8> → Option<List<Bytes::Row(widths)>> {
+        match count {
+            0 => λ _ => Some([]),
+            _ + 1 with (more) => λ bs => {
+                let parsed <- Bytes::read_row(widths)(bs);
+                let rest <- more(parsed.snd.drop(pad));
+                Some([parsed.fst, ..rest])
+            },
+        }
+    }
+
+    // Parse and validate the program header table using stride `hdr.e_phentsize`.
+    fn parse_phdrs(file: List<u8>, hdr: Header) → Option<List<Phdr>> {
+        match hdr.e_phnum {
+            0 => Some([]),
+            _ + 1 => {
+                <- Option::guard(Nat::le_bool(PHDR_SIZE, hdr.e_phentsize) && Nat::le_bool(hdr.e_phoff + hdr.e_phnum * hdr.e_phentsize, file.len()));
+                let rows <- read_strided_rows(phdr_widths, hdr.e_phentsize - PHDR_SIZE, hdr.e_phnum)(file.drop(hdr.e_phoff));
+                let phdrs := rows.map(phdr_of_row);
+                <- Option::guard(phdrs.all(phdr_valid(file.len())));
+                Some(phdrs)
+            },
+        }
+    }
+
+    // Parse and validate the section header table using stride `hdr.e_shentsize`.
+    fn parse_shdrs(file: List<u8>, hdr: Header) → Option<List<Shdr>> {
+        match hdr.e_shnum {
+            0 => Some([]),
+            _ + 1 => {
+                <- Option::guard(Nat::le_bool(SHDR_SIZE, hdr.e_shentsize) && Nat::le_bool(hdr.e_shoff + hdr.e_shnum * hdr.e_shentsize, file.len()));
+                let rows <- read_strided_rows(shdr_widths, hdr.e_shentsize - SHDR_SIZE, hdr.e_shnum)(file.drop(hdr.e_shoff));
+                let shdrs := rows.map(shdr_of_row);
+                <- Option::guard(shdrs.all(shdr_valid(file.len())));
+                Some(shdrs)
+            },
+        }
+    }
+
+    // Parse a full 64-bit little-endian ELF file structurally.
+    fn parse_elf(file: List<u8>) → Option<RawElf> {
+        let hdr <- parse_header(file);
+        let phdrs <- parse_phdrs(file, hdr);
+        let shdrs <- parse_shdrs(file, hdr);
+        Some(RawElf::mk(hdr, phdrs, shdrs))
+    }
+
+    // ## Query helpers
+
+    // Look up a section's NUL-terminated name in the section header string table (`e_shstrndx`).
+    fn RawElf::section_name(e: RawElf, file: List<u8>, s: Shdr) → Option<List<u8>> {
+        <- Option::guard(Nat::le_bool(1, e.header.e_shstrndx));
+        let strtab <- e.shdrs.get(e.header.e_shstrndx);
+        <- Option::guard(Nat::eq_bool(strtab.sh_type, SHT_STRTAB));
+        let table <- file.slice(strtab.sh_offset, strtab.sh_size);
+        <- Option::guard(Nat::le_bool(Succ(s.sh_name), table.len()));
+        Bytes::read_cstr(table.drop(s.sh_name))
+    }
+
+    // On-disk bytes of a section (`[]` for `SHT_NULL` and `SHT_NOBITS`).
+    fn RawElf::section_bytes(file: List<u8>, s: Shdr) → Option<List<u8>> {
+        if Nat::eq_bool(s.sh_type, SHT_NULL) || Nat::eq_bool(s.sh_type, SHT_NOBITS) {
+            Some([])
+        } else {
+            file.slice(s.sh_offset, s.sh_size)
+        }
+    }
+
+    // On-disk bytes of a segment (`[]` for `PT_NULL` or `p_filesz = 0`).
+    fn RawElf::segment_bytes(file: List<u8>, p: Phdr) → Option<List<u8>> {
+        if Nat::eq_bool(p.p_type, PT_NULL) || Nat::eq_bool(p.p_filesz, 0) {
+            Some([])
+        } else {
+            file.slice(p.p_offset, p.p_filesz)
+        }
+    }
+
+    fn RawElf::is_relocatable(e: RawElf) → Bool { Nat::eq_bool(e.header.e_type, ET_REL) }
+
+    fn RawElf::is_executable(e: RawElf) → Bool { Nat::eq_bool(e.header.e_type, ET_EXEC) }
+
+    fn RawElf::is_shared_or_pie(e: RawElf) → Bool { Nat::eq_bool(e.header.e_type, ET_DYN) }
+
+    // True iff the file declares a non-executable `PT_GNU_STACK` (`PF_X` clear).
+    fn RawElf::has_nx_stack(e: RawElf) → Bool {
+        e.phdrs.any(λ p => Nat::eq_bool(p.p_type, PT_GNU_STACK) && Nat::eq_bool(p.p_flags % 2, 0))
+    }
+
+    // True iff no `PT_LOAD` segment is simultaneously writable (`PF_W`) and executable (`PF_X`).
+    fn RawElf::wx_clean(e: RawElf) → Bool {
+        e.phdrs.all(λ p => ! (Nat::eq_bool(p.p_type, PT_LOAD) && Nat::eq_bool(p.p_flags % 4, PF_W + PF_X)))
+    }
+
+    // ## Structural theorems (`k1` small-kernel replayable)
+
+    theorem read_le_len(width: ℕ):
+        (bs: List<u8>)
+            → (v: ℕ)
+            → (rest: List<u8>)
+            → Bytes::read_le(width)(bs) = Some((v, rest))
+            → bs.len() = width + rest.len()
+    {
+        match width {
+            0 => λ bs v rest h => {
+                have eq: (0, bs) = (v, rest) := Option::some_inj(h);
+                have r_eq: bs = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, eq);
+                map_eq(List::len<u8>, _, _, r_eq)
+            },
+            w + 1 with (ih) => λ bs v rest h => match bs {
+                [] => Option::none_ne_some(h),
+                [b, ..tail] => {
+                    let ⟨x, h_tail, h_some⟩ := Option::bind_split(_, _, _, h);
+                    have r_eq: x.snd = rest := map_eq(λ (p: ℕ × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                    have tail_len: tail.len() = w + rest.len() := ih(tail, x.fst, rest, by rw(-r_eq, h_tail));
+                    map_eq(λ (k: ℕ) => Succ(k), _, _, tail_len)
+                },
+            },
+        }
+    }
+
+    theorem read_row_len(widths: List<ℕ>):
+        (bs: List<u8>)
+            → (row: Bytes::Row(widths))
+            → (rest: List<u8>)
+            → Bytes::read_row(widths)(bs) = Some((row, rest))
+            → bs.len() = Bytes::total(widths) + rest.len()
+    {
+        match widths {
+            [] => λ bs row rest h => {
+                have r_eq: bs = rest := map_eq(λ (p: Unit × List<u8>) => p.snd, _, _, Option::some_inj(h));
+                map_eq(List::len<u8>, _, _, r_eq)
+            },
+            [w, ..ws] with (ih) => λ bs row rest h => {
+                let ⟨x, h_head, h_after⟩ := Option::bind_split(_, _, _, h);
+                let ⟨y, h_tail, h_some⟩ := Option::bind_split(_, _, _, h_after);
+                have r_eq: y.snd = rest :=
+                    map_eq(λ (p: Bytes::Row([w, ..ws]) × List<u8>) => p.snd, _, _, Option::some_inj(h_some));
+                have l1: bs.len() = w + x.snd.len() := read_le_len(w)(bs, x.fst, x.snd, h_head);
+                have l2: x.snd.len() = Bytes::total(ws) + rest.len() := ih(x.snd, y.fst, rest, by rw(-r_eq, h_tail));
+                by omega
+            },
+        }
+    }
+
+    theorem read_strided_rows_len(widths: List<ℕ>, pad, count: ℕ):
+        (bs: List<u8>)
+            → (rows: List<Bytes::Row(widths)>)
+            → read_strided_rows(widths, pad, count)(bs) = Some(rows)
+            → rows.len() = count
+    {
+        match count {
+            0 => λ bs rows h => {
+                have eq: [] = rows := Option::some_inj(h);
+                map_eq(List::len<Bytes::Row(widths)>, _, _, eq.symm)
+            },
+            k + 1 with (ih) => λ bs rows h => {
+                let ⟨parsed, _, h_after⟩ := Option::bind_split(_, _, _, h);
+                let ⟨rest, h_rest, h_some⟩ := Option::bind_split(_, _, _, h_after);
+                have eq: [parsed.fst, ..rest] = rows := Option::some_inj(h_some);
+                have tail_len: rest.len() = k := ih(parsed.snd.drop(pad), rest, h_rest);
+                map_eq(List::len<Bytes::Row(widths)>, _, _, eq.symm).trans(map_eq(λ (n: ℕ) => Succ(n), _, _, tail_len))
+            },
+        }
+    }
+
+    theorem parse_phdrs_len(
+        file: List<u8>, hdr: Header, phdrs: List<Phdr>,
+        h: parse_phdrs(file, hdr) = Some(phdrs),
+    ): phdrs.len() = hdr.e_phnum {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_phnum {
+                0 => {
+                    have eq: [] = phdrs := Option::some_inj(h);
+                    map_eq(List::len<Phdr>, _, _, eq.symm)
+                },
+                k + 1 => {
+                    let g1 := Option::bind_guard_some(_, _, phdrs, h);
+                    let ⟨rows, h_rows, h_after⟩ := Option::bind_split(_, _, _, g1.right);
+                    let g2 := Option::bind_guard_some(_, _, phdrs, h_after);
+                    have eq: rows.map(phdr_of_row) = phdrs := Option::some_inj(g2.right);
+                    have r_len: rows.len() = Succ(k) :=
+                        read_strided_rows_len(phdr_widths, e_phentsize - PHDR_SIZE, Succ(k))(file.drop(e_phoff), rows, h_rows);
+                    map_eq(List::len<Phdr>, _, _, eq.symm).trans(len_map(rows, phdr_of_row).trans(r_len))
+                },
+            },
+        }
+    }
+
+    theorem parse_shdrs_len(
+        file: List<u8>, hdr: Header, shdrs: List<Shdr>,
+        h: parse_shdrs(file, hdr) = Some(shdrs),
+    ): shdrs.len() = hdr.e_shnum {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_shnum {
+                0 => {
+                    have eq: [] = shdrs := Option::some_inj(h);
+                    map_eq(List::len<Shdr>, _, _, eq.symm)
+                },
+                k + 1 => {
+                    let g1 := Option::bind_guard_some(_, _, shdrs, h);
+                    let ⟨rows, h_rows, h_after⟩ := Option::bind_split(_, _, _, g1.right);
+                    let g2 := Option::bind_guard_some(_, _, shdrs, h_after);
+                    have eq: rows.map(shdr_of_row) = shdrs := Option::some_inj(g2.right);
+                    have r_len: rows.len() = Succ(k) :=
+                        read_strided_rows_len(shdr_widths, e_shentsize - SHDR_SIZE, Succ(k))(file.drop(e_shoff), rows, h_rows);
+                    map_eq(List::len<Shdr>, _, _, eq.symm).trans(len_map(rows, shdr_of_row).trans(r_len))
+                },
+            },
+        }
+    }
+
+    theorem parse_phdrs_valid(
+        file: List<u8>, hdr: Header, phdrs: List<Phdr>,
+        h: parse_phdrs(file, hdr) = Some(phdrs),
+    ): ∀ p ∈ phdrs, phdr_valid(file.len(), p) = true {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_phnum {
+                0 => {
+                    have eq: [] = phdrs := Option::some_inj(h);
+                    rw(-eq);
+                    List::each_nil
+                },
+                k + 1 => {
+                    let g1 := Option::bind_guard_some(_, _, phdrs, h);
+                    let ⟨rows, _, h_after⟩ := Option::bind_split(_, _, _, g1.right);
+                    let g2 := Option::bind_guard_some(_, _, phdrs, h_after);
+                    have eq: rows.map(phdr_of_row) = phdrs := Option::some_inj(g2.right);
+                    have all_ok: phdrs.all(phdr_valid(file.len())) = true := by rw(-eq, g2.left);
+                    List::all_iff.mp(all_ok)
+                },
+            },
+        }
+    }
+
+    theorem parse_shdrs_valid(
+        file: List<u8>, hdr: Header, shdrs: List<Shdr>,
+        h: parse_shdrs(file, hdr) = Some(shdrs),
+    ): ∀ s ∈ shdrs, shdr_valid(file.len(), s) = true {
+        match hdr {
+            Header::mk(osabi, abiversion, e_type, e_machine, e_entry, e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx) => match e_shnum {
+                0 => {
+                    have eq: [] = shdrs := Option::some_inj(h);
+                    rw(-eq);
+                    List::each_nil
+                },
+                k + 1 => {
+                    let g1 := Option::bind_guard_some(_, _, shdrs, h);
+                    let ⟨rows, _, h_after⟩ := Option::bind_split(_, _, _, g1.right);
+                    let g2 := Option::bind_guard_some(_, _, shdrs, h_after);
+                    have eq: rows.map(shdr_of_row) = shdrs := Option::some_inj(g2.right);
+                    have all_ok: shdrs.all(shdr_valid(file.len())) = true := by rw(-eq, g2.left);
+                    List::all_iff.mp(all_ok)
+                },
+            },
+        }
+    }
+
+    theorem parse_elf_phdr_count(
+        file: List<u8>, e: RawElf,
+        h: parse_elf(file) = Some(e),
+    ): e.phdrs.len() = e.header.e_phnum {
+        let ⟨hdr, _, h1⟩ := Option::bind_split(parse_header(file), _, _, h);
+        let ⟨phdrs, h_phdrs, h2⟩ := Option::bind_split(parse_phdrs(file, hdr), _, _, h1);
+        let ⟨shdrs, _, h_some⟩ := Option::bind_split(parse_shdrs(file, hdr), _, _, h2);
+        have eq: RawElf::mk(hdr, phdrs, shdrs) = e := Option::some_inj(h_some);
+        rw(-eq);
+        parse_phdrs_len(file, hdr, phdrs, h_phdrs)
+    }
+
+    theorem parse_elf_shdr_count(
+        file: List<u8>, e: RawElf,
+        h: parse_elf(file) = Some(e),
+    ): e.shdrs.len() = e.header.e_shnum {
+        let ⟨hdr, _, h1⟩ := Option::bind_split(parse_header(file), _, _, h);
+        let ⟨phdrs, _, h2⟩ := Option::bind_split(parse_phdrs(file, hdr), _, _, h1);
+        let ⟨shdrs, h_shdrs, h_some⟩ := Option::bind_split(parse_shdrs(file, hdr), _, _, h2);
+        have eq: RawElf::mk(hdr, phdrs, shdrs) = e := Option::some_inj(h_some);
+        rw(-eq);
+        parse_shdrs_len(file, hdr, shdrs, h_shdrs)
+    }
+
+    theorem parse_elf_phdrs_valid(
+        file: List<u8>, e: RawElf,
+        h: parse_elf(file) = Some(e),
+    ): ∀ p ∈ e.phdrs, phdr_valid(file.len(), p) = true {
+        let ⟨hdr, _, h1⟩ := Option::bind_split(parse_header(file), _, _, h);
+        let ⟨phdrs, h_phdrs, h2⟩ := Option::bind_split(parse_phdrs(file, hdr), _, _, h1);
+        let ⟨shdrs, _, h_some⟩ := Option::bind_split(parse_shdrs(file, hdr), _, _, h2);
+        have eq: RawElf::mk(hdr, phdrs, shdrs) = e := Option::some_inj(h_some);
+        rw(-eq);
+        parse_phdrs_valid(file, hdr, phdrs, h_phdrs)
+    }
+
+    theorem parse_elf_shdrs_valid(
+        file: List<u8>, e: RawElf,
+        h: parse_elf(file) = Some(e),
+    ): ∀ s ∈ e.shdrs, shdr_valid(file.len(), s) = true {
+        let ⟨hdr, _, h1⟩ := Option::bind_split(parse_header(file), _, _, h);
+        let ⟨phdrs, _, h2⟩ := Option::bind_split(parse_phdrs(file, hdr), _, _, h1);
+        let ⟨shdrs, h_shdrs, h_some⟩ := Option::bind_split(parse_shdrs(file, hdr), _, _, h2);
+        have eq: RawElf::mk(hdr, phdrs, shdrs) = e := Option::some_inj(h_some);
+        rw(-eq);
+        parse_shdrs_valid(file, hdr, shdrs, h_shdrs)
+    }
+
+    theorem parse_elf_truncated_header(file: List<u8>, short: file.len() < EHDR_SIZE): parse_elf(file) = None {
+        match h: parse_elf(file) {
+            None => Refl(),
+            Some(e) => {
+                let ⟨hdr, h_hdr, _⟩ := Option::bind_split(parse_header(file), _, _, h);
+                let ⟨first, h_row, _⟩ := Option::bind_split(Bytes::read_row(header_widths)(file), _, _, h_hdr);
+                have full: file.len() = Bytes::total(header_widths) + first.snd.len() :=
+                    read_row_len(header_widths)(file, first.fst, first.snd, h_row);
+                have sz: Bytes::total(header_widths) = EHDR_SIZE := Refl();
+                have bad: Empty := by omega;
+                false_elim(bad)
+            },
+        }
+    }
+
+    theorem write_header_len(h: Header): write_header(h).len() = EHDR_SIZE {
+        Bytes::row_len(header_widths)(header_row(h))
+    }
+
+    theorem header_of_row_ok(
+        h: Header, m0, m1, m2, m3, cls, dat, ver: ℕ,
+        e0: Nat::eq_bool(m0, EI_MAG0) = true, e1: Nat::eq_bool(m1, EI_MAG1) = true,
+        e2: Nat::eq_bool(m2, EI_MAG2) = true, e3: Nat::eq_bool(m3, EI_MAG3) = true,
+        ec: Nat::eq_bool(cls, ELFCLASS64) = true, ed: Nat::eq_bool(dat, ELFDATA2LSB) = true,
+        ev: Nat::eq_bool(ver, EV_CURRENT) = true, sz_ok: Nat::le_bool(EHDR_SIZE, h.e_ehsize) = true,
+        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) = true,
+    ):
+        header_of_row((m0, (m1, (m2, (m3, (cls, (dat, (ver, (h.osabi, (h.abiversion, (0, (h.e_type, (h.e_machine, (ver, (h.e_entry, (h.e_phoff, (h.e_shoff, (h.e_flags, (h.e_ehsize, (h.e_phentsize, (h.e_phnum, (h.e_shentsize, (h.e_shnum, (h.e_shstrndx, ())))))))))))))))))))))))) = Some(h)
+    {
+        have ok: ((Nat::eq_bool(m0, EI_MAG0) && Nat::eq_bool(m1, EI_MAG1) && Nat::eq_bool(m2, EI_MAG2) && Nat::eq_bool(m3, EI_MAG3)) && (Nat::eq_bool(cls, ELFCLASS64) && Nat::eq_bool(dat, ELFDATA2LSB) && Nat::eq_bool(ver, EV_CURRENT) && Nat::eq_bool(ver, EV_CURRENT)) && Nat::le_bool(EHDR_SIZE, h.e_ehsize) && (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum))) = true :=
+            by rw(e0, e1, e2, e3, ec, ed, ev, sz_ok, str_ok);
+        match h {
+            Header::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _) => Option::bind_guard(_, _, ok),
+        }
+    }
+
+    theorem header_read(
+        h: Header,
+        sz_ok: Nat::le_bool(EHDR_SIZE, h.e_ehsize) = true,
+        str_ok: (Nat::eq_bool(h.e_shstrndx, SHN_UNDEF) || Nat::le_bool(Succ(h.e_shstrndx), h.e_shnum)) = true,
+    ): header_of_row(header_row(h)) = Some(h) {
+        header_of_row_ok(h, EI_MAG0, EI_MAG1, EI_MAG2, EI_MAG3, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, same_self(EI_MAG0), same_self(EI_MAG1), same_self(EI_MAG2), same_self(EI_MAG3), same_self(ELFCLASS64), same_self(ELFDATA2LSB), same_self(EV_CURRENT), sz_ok, str_ok)
+    }
+
+    theorem parse_header_steps(
+        file, rest: List<u8>, row: Bytes::Row(header_widths), h: Header,
+        r_ok: Bytes::read_row(header_widths)(file) = Some((row, rest)),
+        h_ok: header_of_row(row) = Some(h),
+    ): parse_header(file) = Some(h) {
+        Bytes::bind_some(_, _, _, r_ok).trans(h_ok)
+    }
+
+    theorem write_header_reads(
+        h: Header, rest: List<u8>,
+        fits: Bytes::row_fits(header_widths)(header_row(h)) = true,
+    ): Bytes::read_row(header_widths)(write_header(h) ++ rest) = Some((header_row(h), rest)) {
+        have def_eq: write_header(h) ++ rest = Bytes::write_row(header_widths)(header_row(h)) ++ rest := Refl();
+        map_eq(Bytes::read_row(header_widths), _, _, def_eq).trans(Bytes::row_read(header_widths)(header_row(h), rest, fits))
+    }
+
+    theorem parse_write_header(
+        h: Header, rest: List<u8>,
+        wf: h.well_formed() = true,
+    ): parse_header(write_header(h) ++ rest) = Some(h) {
+        have b1 := Bool::and_true_split(wf);
+        have b0 := Bool::and_true_split(b1.left);
+        parse_header_steps(write_header(h) ++ rest, rest, header_row(h), h, write_header_reads(h, rest, b1.right), header_read(h, b0.left, b0.right))
+    }
+
+    // ## Fast native-compilable `u64` structural validator
+
+    //
+    // Pure `u8`/`u64`/`Bool`/`List<u8>` implementation of the exact structural rules of
+    // `parse_elf`, directly compilable to proved x86-64 machine code via `heather build`.
+    // Returns `0` (`ERR_OK`) on valid ELF64 little-endian structure, or `1..=15` naming the
+    // first violated invariant.
+
+    fn ERR_OK → u64 { 0 }
+
+    fn ERR_TRUNCATED_HEADER → u64 { 1 }
+
+    fn ERR_BAD_MAGIC → u64 { 2 }
+
+    fn ERR_BAD_CLASS → u64 { 3 }
+
+    fn ERR_BAD_DATA → u64 { 4 }
+
+    fn ERR_BAD_VERSION → u64 { 5 }
+
+    fn ERR_BAD_EHSIZE → u64 { 6 }
+
+    fn ERR_BAD_PHENTSIZE → u64 { 7 }
+
+    fn ERR_PHDR_TABLE_OOB → u64 { 8 }
+
+    fn ERR_BAD_SHENTSIZE → u64 { 9 }
+
+    fn ERR_SHDR_TABLE_OOB → u64 { 10 }
+
+    fn ERR_BAD_SHSTRNDX → u64 { 11 }
+
+    fn ERR_BAD_PT_LOAD → u64 { 12 }
+
+    fn ERR_BAD_PHDR_OOB → u64 { 13 }
+
+    fn ERR_BAD_SHDR_ALIGN → u64 { 14 }
+
+    fn ERR_BAD_SHDR_OOB → u64 { 15 }
+
+    fn read_u16_le(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 2 <= n.to_nat(),
+    ) → u64 {
+        let b0: u64 := file[off].resize(64);
+        let b1: u64 := file[off + 1].resize(64);
+        b0 | (b1 << 8)
+    }
+
+    fn read_u32_le(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 4 <= n.to_nat(),
+    ) → u64 {
+        let lo := read_u16_le(file, n, off, fits, by omega);
+        let hi := read_u16_le(file, n, off + 2, fits, by omega);
+        lo | (hi << 16)
+    }
+
+    fn read_u64_le(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 8 <= n.to_nat(),
+    ) → u64 {
+        let lo := read_u32_le(file, n, off, fits, by omega);
+        let hi := read_u32_le(file, n, off + 4, fits, by omega);
+        lo | (hi << 32)
+    }
+
+    fn is_pow2_u64(a: u64) → Bool { a != 0 && (a & (a - 1)) == 0 }
+
+    // Overflow-safe test for `off + sz <= n` on `u64`.
+    fn range_fits_u64(off, sz, n: u64) → Bool { off <= n && sz <= n - off }
+
+    fn check_header_tables_u64(
+        n, e_phoff, e_shoff, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx: u64,
+    ) → u64 {
+        if e_phnum != 0 && e_phentsize < 56 {
+            7
+        } else if e_phnum != 0 && ! range_fits_u64(e_phoff, e_phnum * e_phentsize, n) {
+            8
+        } else if e_shnum != 0 && e_shentsize < 64 {
+            9
+        } else if e_shnum != 0 && ! range_fits_u64(e_shoff, e_shnum * e_shentsize, n) {
+            10
+        } else if e_shstrndx != 0 && e_shnum <= e_shstrndx {
+            11
+        } else {
+            0
+        }
+    }
+
+    fn check_header_at_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        if file[off] != 0x7f || file[off + 1] != 0x45 || file[off + 2] != 0x4c || file[off + 3] != 0x46 {
+            2
+        } else if file[off + 4] != 2 {
+            3
+        } else if file[off + 5] != 1 {
+            4
+        } else if file[off + 6] != 1 || read_u32_le(file, n, off + 20, fits, by omega) != 1 {
+            5
+        } else if read_u16_le(file, n, off + 52, fits, by omega) < 64 {
+            6
+        } else {
+            check_header_tables_u64(
+                n,
+                read_u64_le(file, n, off + 32, fits, by omega),
+                read_u64_le(file, n, off + 40, fits, by omega),
+                read_u16_le(file, n, off + 54, fits, by omega),
+                read_u16_le(file, n, off + 56, fits, by omega),
+                read_u16_le(file, n, off + 58, fits, by omega),
+                read_u16_le(file, n, off + 60, fits, by omega),
+                read_u16_le(file, n, off + 62, fits, by omega),
+            )
+        }
+    }
+
+    fn check_phdr_fields_u64(n, p_type, p_offset, p_vaddr, p_filesz, p_memsz, p_align: u64) → u64 {
+        if p_type == 1 {
+            let align_ok :=
+                p_align <= 1 || (is_pow2_u64(p_align) && (p_offset & (p_align - 1)) == (p_vaddr & (p_align - 1)));
+            if p_filesz <= p_memsz && range_fits_u64(p_offset, p_filesz, n) && align_ok { 0 } else { 12 }
+        } else if p_type == 0 {
+            0
+        } else if p_filesz == 0 || range_fits_u64(p_offset, p_filesz, n) {
+            0
+        } else {
+            13
+        }
+    }
+
+    fn check_phdr_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 56 <= n.to_nat(),
+    ) → u64 {
+        check_phdr_fields_u64(
+            n,
+            read_u32_le(file, n, off, fits, by omega),
+            read_u64_le(file, n, off + 8, fits, by omega),
+            read_u64_le(file, n, off + 16, fits, by omega),
+            read_u64_le(file, n, off + 32, fits, by omega),
+            read_u64_le(file, n, off + 40, fits, by omega),
+            read_u64_le(file, n, off + 48, fits, by omega),
+        )
+    }
+
+    theorem step_range_fits(
+        pos, step, n: u64, need: ℕ,
+        ge: need <= step.to_nat(),
+        h1: pos <= n,
+        h2: step <= n - pos,
+    ): pos.to_nat() + need <= n.to_nat() {
+        by omega
+    }
+
+    fn check_phdrs_u64(file: List<u8>, n, phoff, phentsize, phnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if phnum == 0 {
+            0
+        } else if h_sz: phentsize.to_nat() < 56 {
+            7
+        } else {
+            have ge: 56 <= phentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                phnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: phentsize <= n - st.fst {
+                        (st.fst + phentsize, check_phdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, phentsize, n, 56, ge, h1, h2)))
+                    } else {
+                        (st.fst, 8)
+                    }
+                } else {
+                    (st.fst, 8)
+                },
+            ).run((BitVec::of_nat(0), (phoff, 0))).snd
+        }
+    }
+
+    fn check_shdr_fields_u64(n, sh_type, sh_offset, sh_size, sh_addralign: u64) → u64 {
+        if 1 < sh_addralign && ! is_pow2_u64(sh_addralign) {
+            14
+        } else if sh_type != 0 && sh_type != 8 && ! range_fits_u64(sh_offset, sh_size, n) {
+            15
+        } else {
+            0
+        }
+    }
+
+    fn check_shdr_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        check_shdr_fields_u64(
+            n,
+            read_u32_le(file, n, off + 4, fits, by omega),
+            read_u64_le(file, n, off + 24, fits, by omega),
+            read_u64_le(file, n, off + 32, fits, by omega),
+            read_u64_le(file, n, off + 48, fits, by omega),
+        )
+    }
+
+    fn check_shdrs_u64(file: List<u8>, n, shoff, shentsize, shnum: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if shnum == 0 {
+            0
+        } else if h_sz: shentsize.to_nat() < 64 {
+            9
+        } else {
+            have ge: 64 <= shentsize.to_nat() := by omega;
+            Loop::count_by(
+                BitVec::op_count,
+                shnum,
+                λ _ (st: u64 × u64) _ => if st.snd != 0 {
+                    st
+                } else if h1: st.fst <= n {
+                    if h2: shentsize <= n - st.fst {
+                        (st.fst + shentsize, check_shdr_u64(file, n, st.fst, fits, step_range_fits(st.fst, shentsize, n, 64, ge, h1, h2)))
+                    } else {
+                        (st.fst, 10)
+                    }
+                } else {
+                    (st.fst, 10)
+                },
+            ).run((BitVec::of_nat(0), (shoff, 0))).snd
+        }
+    }
+
+    theorem of_nat_to_nat_le(w, x: ℕ): BitVec::of_nat(x, n := w).to_nat() <= x {
+        rw(BitVec::to_nat_of_nat_mod(w, x));
+        mod_le(x, bv_limit(w))
+    }
+
+    theorem zero_plus_fits(n: u64, ok: 64 <= n.to_nat()): BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat() {
+        rw(BitVec::to_nat_zero(64));
+        ok
+    }
+
+    fn validate_shdrs_after_u64(
+        file: List<u8>,
+        n, off, p_err: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        if p_err != 0 {
+            p_err
+        } else {
+            check_shdrs_u64(
+                file,
+                n,
+                read_u64_le(file, n, off + 40, fits, by omega),
+                read_u16_le(file, n, off + 58, fits, by omega),
+                read_u16_le(file, n, off + 60, fits, by omega),
+                fits,
+            )
+        }
+    }
+
+    fn validate_tables_after_u64(
+        file: List<u8>,
+        n, off, h_err: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        if h_err != 0 {
+            h_err
+        } else {
+            validate_shdrs_after_u64(
+                file,
+                n,
+                off,
+                check_phdrs_u64(
+                    file,
+                    n,
+                    read_u64_le(file, n, off + 32, fits, by omega),
+                    read_u16_le(file, n, off + 54, fits, by omega),
+                    read_u16_le(file, n, off + 56, fits, by omega),
+                    fits,
+                ),
+                fits,
+                ok,
+            )
+        }
+    }
+
+    fn validate_elf64_buf(file: List<u8>, n: u64, fits: n.to_nat() <= file.len()) → u64 {
+        if h: n.to_nat() < 64 {
+            1
+        } else {
+            have ok: BitVec::zero(n := 64).to_nat() + 64 <= n.to_nat() := zero_plus_fits(n, by omega);
+            validate_tables_after_u64(file, n, BitVec::zero, check_header_at_u64(file, n, BitVec::zero, fits, ok), fits, ok)
+        }
+    }
+
+    // Validate only the ELF64 header (magic, class, data, version, ehsize, table bounds, shstrndx).
+    fn validate_header_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if h: n.to_nat() < 64 {
+            1
+        } else {
+            check_header_at_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    fn validate_phdrs_at_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        check_phdrs_u64(
+            file,
+            n,
+            read_u64_le(file, n, off + 32, fits, by omega),
+            read_u16_le(file, n, off + 54, fits, by omega),
+            read_u16_le(file, n, off + 56, fits, by omega),
+            fits,
+        )
+    }
+
+    // Validate all program headers in `file` (returns `ERR_TRUNCATED_HEADER` if `file.len() < 64`).
+    fn validate_phdrs_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if h: n.to_nat() < 64 {
+            1
+        } else {
+            validate_phdrs_at_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    fn validate_shdrs_at_u64(
+        file: List<u8>,
+        n, off: u64,
+        fits: n.to_nat() <= file.len(),
+        ok: off.to_nat() + 64 <= n.to_nat(),
+    ) → u64 {
+        check_shdrs_u64(
+            file,
+            n,
+            read_u64_le(file, n, off + 40, fits, by omega),
+            read_u16_le(file, n, off + 58, fits, by omega),
+            read_u16_le(file, n, off + 60, fits, by omega),
+            fits,
+        )
+    }
+
+    // Validate all section headers in `file` (returns `ERR_TRUNCATED_HEADER` if `file.len() < 64`).
+    fn validate_shdrs_u64(file: List<u8>) → u64 {
+        let n: u64 := BitVec::of_nat(file.len());
+        have fits: n.to_nat() <= file.len() := of_nat_to_nat_le(64, file.len());
+        if h: n.to_nat() < 64 {
+            1
+        } else {
+            validate_shdrs_at_u64(file, n, BitVec::zero, fits, zero_plus_fits(n, by omega))
+        }
+    }
+
+    // Validate a byte buffer as a structurally sound 64-bit little-endian ELF file.
+    // Returns `0` (`ERR_OK`) when valid, or an error code in `1..=15`.
+    fn validate_elf64_u64(file: List<u8>) → u64 {
+        validate_elf64_buf(file, BitVec::of_nat(file.len()), of_nat_to_nat_le(64, file.len()))
+    }
+}

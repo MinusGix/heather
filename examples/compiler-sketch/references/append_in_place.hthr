@@ -6,7 +6,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -231,10 +231,10 @@ namespace Places::Short {
         let fit: Fit(grow_(), w) := Fit::mk(
             λ j a => match j {
                 0 =>
-                    λ h => along(λ (a: ℕ) => LentAs(grow_(), 0, w.regs(a)), Option::some_inj(_, _, h), along(LentAs(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
-                _ + 1 => λ h => Option::none_ne_some(a, h, _),
+                    λ h => along(λ (a: ℕ) => LentAs(grow_(), 0, w.regs(a)), Option::some_inj(h), along(LentAs(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
+                _ + 1 => λ h => Option::none_ne_some(h),
             },
-            λ _ a h => Option::none_ne_some(a, h, _),
+            λ _ a h => Option::none_ne_some(h),
             λ c _ => bare_covered(1, ps, _, bare(outer(ps)(c))),
         );
         let plain: Plain(Places::enter(grow_(), w).tree([0])) :=

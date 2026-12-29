@@ -41,6 +41,7 @@ The generic `cat a b c` compiles, with arguments, a disk and a `Result`. [What a
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
 ## Handoff
+- Overview and roadmap for the ELF64 formalization (objects, executables, gaps, unification, loader portability, Rust trust gaps, external test suites, `k1` replay): [docs/native/elf-design.md](../docs/native/elf-design.md).
 - `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `placed` (the routines of a file, each once, and that they are a program in memory), `exported` (the claim), `guarded` (the tests in front of the code, and the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).
 - The tests: `lib/native/guard.hthr` finds those of the preconditions, `lib/native/clear.hthr` and `lib/native/machine/separate.hthr` are about buffers. `machine/guarded.hthr` proves what code with a guard does, and `machine/handed.hthr` says it for any buffers of a caller.
 - `lib/native/executable/`: `format` (what a program's file means, and writing one), `started` (what is assumed about Linux), `starts` (that it can hold), `arguments` (the values of a call as words and bytes), `start` and `program` (the start code, and the file for a call), `called`, `answer` and `begins` (from the first instruction to the call, and from there to the output), `runs` (the claim), `outcome` (what the command asks the kernel).

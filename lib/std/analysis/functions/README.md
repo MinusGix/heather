@@ -52,8 +52,8 @@ theorem means({ x, y: CReal }, hx: 0 <= x, hy: 0 <= y): 2 * (sqrt(x) * sqrt(y)) 
 theorem twice(x: CReal): exp(2 * x) ≈ exp(x) ^ 2 {
     calc {
         exp(2 * x) ≈ exp(x + x) := exp::congr(by ring),
-        ≈ exp(x) * exp(x) := exp::add(x, x),
-        ≈ exp(x) ^ 2 := by ring,
+        _ ≈ exp(x) * exp(x) := exp::add(x, x),
+        _ ≈ exp(x) ^ 2 := by ring,
     }
 }
 theorem log_of_quotient({ x, y: CReal }, hx: 0 < x, hy: 0 < y): log(x / y) ≈ log(x) - log(y) { log::div(hx, hy) }

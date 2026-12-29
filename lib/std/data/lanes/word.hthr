@@ -24,7 +24,7 @@ namespace Lanes {
     fn count_by<A>(
         n, m: ℕ,
         some: 0 < n,
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
         op: A → A → A,
         unit: A,
         value: (i: ℕ) → i < m → A,
@@ -42,7 +42,7 @@ namespace Lanes {
         f: A → B,
         xs: List<A>,
         start: B,
-        fits: xs.len() < pow(2, 64),
+        fits: xs.len() < 2 ^ 64,
     ) → B {
         rounds(n, xs.len(), some, fits, λ i there totals => both(op, totals, each(f, load(xs, i, n, there))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
     }
@@ -59,7 +59,7 @@ namespace Lanes {
         start: C,
         p: m <= xs.len(),
         q: m <= ys.len(),
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
     ) → C {
         rounds(n, m, some, fits, λ i there totals => both(op, totals, both(f, load(xs, i, n, le_trans(_, _, _, there, p)), load(ys, i, n, le_trans(_, _, _, there, q)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, lt_of_lt_of_le(_, _, _, h, p)), at(ys, i, lt_of_lt_of_le(_, _, _, h, q)))), all(n, unit))
     }
@@ -73,7 +73,7 @@ namespace Lanes {
         f: A → B,
         xs: List<A>,
         start: B,
-        fits: xs.len() < pow(2, 64),
+        fits: xs.len() < 2 ^ 64,
     ) → B {
         rounds(n * g, xs.len(), some, fits, λ i there totals => both(op, totals, neighbours(n, g, op, unit, each(f, load(xs, i, n * g, there)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
     }
@@ -84,7 +84,7 @@ namespace Lanes {
 namespace Loop {
     theorem count_in_lanes<A: Exact>(
         n, m: ℕ, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A }, start: A,
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
     ):
         Loop::count(m, λ i total h => op(total, value(i, h))).run((0, start)) = Lanes::count_by(n, m, some, fits, op, laws.unit, value, start)
     {
@@ -93,7 +93,7 @@ namespace Loop {
 
     theorem each_in_lanes<A, B: Exact>(
         n: ℕ, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
-        fits: xs.len() < pow(2, 64),
+        fits: xs.len() < 2 ^ 64,
     ):
         Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_by(n, some, op, laws.unit, f, xs, start, fits)
     {
@@ -104,7 +104,7 @@ namespace Loop {
     theorem both_in_lanes<A, B, C: Exact>(
         n, m: ℕ, some: 0 < n, { op: C → C → C }, inst laws: CommMonoid<C>(op), { f: A → B → C }, xs: List<A>,
         ys: List<B>, start: C, p: m <= xs.len(), q: m <= ys.len(), { here: ∀ i < m, i < xs.len() },
-        { there: ∀ i < m, i < ys.len() }, fits: m < pow(2, 64),
+        { there: ∀ i < m, i < ys.len() }, fits: m < 2 ^ 64,
     ):
         Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))).run((0, start)) = Lanes::both_by(n, m, some, op, laws.unit, f, xs, ys, start, p, q, fits)
     {
@@ -117,7 +117,7 @@ namespace Loop {
 
     theorem each_in_groups<A, B: Exact>(
         n, g: ℕ, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
-        fits: xs.len() < pow(2, 64),
+        fits: xs.len() < 2 ^ 64,
     ):
         Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.unit, f, xs, start, fits)
     {
@@ -132,7 +132,7 @@ namespace Lanes {
     fn write_by<A>(
         n, m: ℕ,
         some: 0 < n,
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
         value: (i: ℕ) → i < m → A → A,
         block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n>,
         out: Buffer(A, m),
@@ -151,7 +151,7 @@ namespace Lanes {
         λ b i j there h less => {
             let now := present(n, b, i, there);
             have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) :=
-                at_of_nth(_, _, _, _, nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
+                at_of_nth(nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
             nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(cong_args(λ g x => Some(value(i + j, g, x)), le_unique(_, _, _, h), same))
         }
     }
@@ -161,7 +161,7 @@ namespace Loop {
     // `out[i] := value(i, out[i])`. `here` and `there` are the proofs that the place is in the buffer.
     theorem change_in_lanes<A>(
         n, m: ℕ, some: 0 < n, out: Buffer(A, m), value: (i: ℕ) → i < m → A → A, { here, there: ∀ i < m, i < m },
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
     ):
         Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))).run((0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
     {
@@ -171,7 +171,7 @@ namespace Loop {
     // `out[i] := value(i)`
     theorem write_in_lanes<A>(
         n, m: ℕ, some: 0 < n, out: Buffer(A, m), { value: (i: ℕ) → i < m → A }, { there: ∀ i < m, i < m },
-        fits: m < pow(2, 64),
+        fits: m < 2 ^ 64,
     ):
         Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h), there(i, h))).run((0, out)) = Lanes::write_by(n, m, some, fits, λ i h _ => value(i, h), λ i there _ => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less))), out)
     {
@@ -182,7 +182,7 @@ namespace Loop {
 // # One round of either loop
 
 // For whoever follows them step by step, as a proof about a program does.
-namespace Lanes<S, T>({ n, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }) {
+namespace Lanes<S, T>({ n, m: Nat }, { some: 0 < n }, { fits: m < 2 ^ 64 }) {
     theorem next_round({ round: (i: ℕ) → i + n <= m → T → T }, t: T, i: u64, there: i.to_nat() + n <= m):
         rounds::loop(n, m, some, fits, round).run((t, i)) = rounds::loop(n, m, some, fits, round).run((round(i.to_nat(), there, t), i + BitVec::of_nat(n)))
     {

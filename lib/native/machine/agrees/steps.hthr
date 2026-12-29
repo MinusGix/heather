@@ -72,7 +72,7 @@ namespace Native {
     // The callers know of every buffer of theirs that `x` says is changed. A table of constants
     // isn't theirs.
     fn KnownOf(few: ℕ, may: ℕ → Bool, x: Option<Exit>) → Sort {
-        ∀ i < few, same(i, 0) = false → within(i, wrote_of(x)) → may(i)
+        ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, wrote_of(x)) → may(i)
     }
 
     // That is what `see` says of the label `l`, which stands for all ways.
@@ -360,7 +360,7 @@ namespace Native {
     theorem known_changing(
         few: ℕ, may: ℕ → Bool, l: ℕ, ws: List<ℕ>, xs: Seen,
         h: AllKnownOf(few, may, l, seen_changing(l, ws, xs)),
-    ): (∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, xs) {
+    ): (∀ i < few, Nat::eq_bool(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, xs) {
         let b := all_known_either(few, may, l, _, _, h);
         have b2 := b.snd;
         rw(AllKnownOf, seen_ever_at(l, ws)) in b2;
@@ -371,13 +371,13 @@ namespace Native {
     theorem all_may_of(
         few: ℕ, may: ℕ → Bool, areas: List<ℕ>,
         no: all_may(few, not_table, areas),
-        h: ∀ i < few, same(i, 0) = false → within(i, areas) → may(i),
+        h: ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, areas) → may(i),
     ): all_may(few, may, areas) {
         match areas {
             [] => Refl(),
             [a, ..rest] with (ih) => {
                 let b := both_true(_, _, no);
-                have first: way(leb(few, a), true, may(a)) := match small: leb(few, a) {
+                have first: way(Nat::le_bool(few, a), true, may(a)) := match small: Nat::le_bool(few, a) {
                     true => Refl(),
                     false => {
                         have table := b.fst;
@@ -385,7 +385,7 @@ namespace Native {
                         h(
                             a,
                             not_leb(few, a, small),
-                            not_true(same(a, 0), λ yes => { rw(not_table, yes) in table; impossible_ft(table) }),
+                            not_true(Nat::eq_bool(a, 0), λ yes => { rw(not_table, yes) in table; impossible_ft(table) }),
                             { rw(within, same_self(a)); Refl() },
                         )
                     },
@@ -398,7 +398,7 @@ namespace Native {
     theorem may_through_of(
         few: ℕ, may: ℕ → Bool, names: Names, b: ℕ,
         no: may_through(few, not_table, names, b),
-        h: ∀ i < few, same(i, 0) = false → within(i, contacts(names, b)) → may(i),
+        h: ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, contacts(names, b)) → may(i),
     ): may_through(few, may, names, b) {
         all_may_of(few, may, [b, ..near_of(names, b)], no, λ i small no on => h(i, small, no, in_contacts(names, b, i, on)))
     }
@@ -406,7 +406,7 @@ namespace Native {
     theorem all_may_through_of(
         few: ℕ, may: ℕ → Bool, names: Names, areas, wrote: List<ℕ>,
         no: all_may_through(few, not_table, names, areas, wrote),
-        h: ∀ i < few, same(i, 0) = false → within(i, all_contacts(names, areas, wrote)) → may(i),
+        h: ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, all_contacts(names, areas, wrote)) → may(i),
     ): all_may_through(few, may, names, areas, wrote) {
         match wrote {
             [] => Refl(),
@@ -442,7 +442,7 @@ namespace Native {
     theorem known_store(
         { ts: Scope }, ahead: Bool, few: ℕ, may: ℕ → Bool, names: Names, ds: Table<Desc>, now: Versions, n: ℕ,
         all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: ℕ → Table<Desc> → Versions → Picked,
-        h: is_store(o) → ∀ i < few, same(i, 0) = false → within(i, contacts(names, op_area(o, first_area(areas_of(takes(o), ds)(xs))))) → may(i),
+        h: is_store(o) → ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, contacts(names, op_area(o, first_area(areas_of(takes(o), ds)(xs))))) → may(i),
         ok: with_op(constant_of(o), choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then).ok,
     ): store_may(few, may, names, o, place_descs(takes(o), ds, now)(xs)(0)) {
         let at_ := place_descs(takes(o), ds, now)(xs);
@@ -471,7 +471,7 @@ namespace Native {
     {
         match o {
             data(_, _) => λ _ _ => Refl(),
-            _ => λ _ h => Option::none_ne_some(c, h, _),
+            _ => λ _ h => Option::none_ne_some(h),
         }
     }
 
@@ -492,7 +492,7 @@ namespace Native {
     theorem known_op(
         few: ℕ, may: ℕ → Bool, l: ℕ, o: Op, ws: List<ℕ>, s: Seen,
         h: AllKnownOf(few, may, l, op_seen(l, o, ws, s)),
-    ): (is_store(o) → ∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, s) {
+    ): (is_store(o) → ∀ i < few, Nat::eq_bool(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, s) {
         rw(op_seen) in h;
         match is_store(o) {
             true => {

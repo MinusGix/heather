@@ -14,7 +14,7 @@ theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
 }
 
 theorem Option::pair_inj<A, B>({ a, c: A }, { b, d: B }, h: Some((a, b)) = Some((c, d))): a = c ∧ b = d {
-    let same := Option::some_inj((a, b), (c, d), h);
+    let same := Option::some_inj(h);
     ⟨cong_fn(λ e => e.fst, same), cong_fn(λ e => e.snd, same)⟩
 }
 
@@ -23,15 +23,15 @@ theorem Option::of_map<A, B>(
     h: o.map(f) = Some(b),
 ): ∃ a: A, o = Some(a) ∧ f(a) = b {
     match o {
-        None => Option::none_ne_some(b, h, _),
-        Some(a) => ⟨a, Refl(), Option::some_inj(f(a), b, h)⟩,
+        None => Option::none_ne_some(h),
+        Some(a) => ⟨a, Refl(), Option::some_inj(h)⟩,
     }
 }
 
 theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) = None): o = None {
     match o {
         None => Refl(),
-        Some(a) => Option::none_ne_some(f(a), h, _),
+        Some(a) => Option::none_ne_some(h.symm),
     }
 }
 
@@ -112,7 +112,7 @@ namespace List<K: Compare, V> {
             ([], [_, .._]) => λ keys _ _ => by ground(),
             ([_, .._], []) => λ keys _ _ => by ground(),
             ([(k, v), ..s], [(l, w), ..t]) => λ keys h same => {
-                have ⟨key, rest⟩ := cons_inj(k, l, s.keys(), t.keys(), keys);
+                have ⟨key, rest⟩ := (cons_inj(keys): (k = l) × (s.keys() = t.keys()));
                 have value: v = w := by ground(same(k), K.eq_bit(k, l), K.eq_bit(k, k));
                 have fresh: ¬s.lookup(k).is_some() := { rw(-has_keys(s, k)); Increasing::head_new(h) };
                 have fresh2: ¬t.lookup(k).is_some() := { rw(-has_keys(t, k), -rest, has_keys(s, k)); fresh };

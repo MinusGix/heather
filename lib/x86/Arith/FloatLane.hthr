@@ -25,7 +25,7 @@ namespace FloatLane {
 namespace RoundGrid {
     fn control(g: RoundGrid, c: Mxcsr) → Mxcsr { c with { mode = g.mode.getD(c.mode) } }
 
-    fn step(g: RoundGrid, t: FloatFormat) → ℕ { Ieee::one(t) / pow(2, g.places.to_nat()) }
+    fn step(g: RoundGrid, t: FloatFormat) → ℕ { Ieee::one(t) / 2 ^ g.places.to_nat() }
 }
 
 namespace Inexact {
@@ -75,7 +75,7 @@ namespace Interval {
             oneToTwo => false,
             halfToTwo => beq((u.log2() + Ieee::one(t).log2()) % 2, 1),
             halfToOne => true,
-            aroundOne => ble(3 * pow(2, u.log2()), 2 * u),
+            aroundOne => ble(3 * 2 ^ u.log2(), 2 * u),
         }
     }
 }
@@ -109,7 +109,7 @@ namespace FloatLane {
         match v {
             finite(s, u) => {
                 let shift := if Interval::halves(t, u, interval) { u.log2() + 1 } else { u.log2() };
-                if beq(u, 0) { ExactResult::ratio(SignKept::apply(s, sign), Ieee::one(t), 1) } else if Negatives::rejects(s, negatives) { ExactResult::invalid } else { ExactResult::ratio(SignKept::apply(s, sign), u * Ieee::one(t), pow(2, shift)) }
+                if beq(u, 0) { ExactResult::ratio(SignKept::apply(s, sign), Ieee::one(t), 1) } else if Negatives::rejects(s, negatives) { ExactResult::invalid } else { ExactResult::ratio(SignKept::apply(s, sign), u * Ieee::one(t), 2 ^ shift) }
             },
             infinity(s) =>
                 if Negatives::rejects(s, negatives) { ExactResult::invalid } else { ExactResult::ratio(SignKept::apply(s, sign), Ieee::one(t), 1) },
@@ -138,7 +138,7 @@ namespace FloatLane {
         match z {
             finite(s, v) => {
                 let power :=
-                    pow(2, min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), pow(2, t.exponent) + t.fraction));
+                    2 ^ min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), 2 ^ t.exponent + t.fraction);
                 if s { Ieee::scale(1, power, Ieee::exactly(a)) } else { Ieee::scale(power, 1, Ieee::exactly(a)) }
             },
             infinity(false) => Ieee::mul(t, a, FloatValue::infinity(false)),
@@ -274,7 +274,7 @@ namespace FloatLane {
     // The results an entry can name. The long ratio is π/2.
     fn fixupResults(t: FloatFormat, old, x: Bits(t.width())) → List<Bits(t.width())> {
         let infinity := Ieee::infinityCode(t);
-        [old, x, Ieee::quiet(t, x | Ieee::pack(t, false, infinity)), Ieee::defaultNan(t), Ieee::pack(t, true, infinity), Ieee::pack(t, false, infinity), Ieee::pack(t, x.msb(), infinity), Ieee::pack(t, true, 0), Ieee::pack(t, false, 0), nearest(t, true, 1, 1), nearest(t, false, 1, 1), nearest(t, false, 1, 2), nearest(t, false, 90, 1), nearest(t, false, 157079632679489661923, pow(10, 20)), Ieee::pack(t, false, infinity - 1), Ieee::pack(t, true, infinity - 1)]
+        [old, x, Ieee::quiet(t, x | Ieee::pack(t, false, infinity)), Ieee::defaultNan(t), Ieee::pack(t, true, infinity), Ieee::pack(t, false, infinity), Ieee::pack(t, x.msb(), infinity), Ieee::pack(t, true, 0), Ieee::pack(t, false, 0), nearest(t, true, 1, 1), nearest(t, false, 1, 1), nearest(t, false, 1, 2), nearest(t, false, 90, 1), nearest(t, false, 157079632679489661923, 10 ^ 20), Ieee::pack(t, false, infinity - 1), Ieee::pack(t, true, infinity - 1)]
     }
 
     fn fixUp(t: FloatFormat, c: Mxcsr, raises: Byte, old, x, table: Bits(t.width())) → FloatResult(t.width()) {

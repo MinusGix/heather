@@ -105,14 +105,14 @@ namespace Sum {
     {
         let n := count(v);
         let here := v.gpr.rdi + Act::scaled(bv(i, 64), Scale::x8);
-        have within: Le(i, n) := turns_done(i, k, n, left);
+        have within: i <= n := turns_done(i, k, n, left);
         Program::run(own := own, base := base, lines := code, p, [4], Eventually::Around(Added(v, base), Done(v), k), 4, head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f), Refl(), λ us => (
             λ end => {
                 have all: i = n := Bits::counted(i, v.gpr.rsi, within, Compare::equal(bv(i, 64), v.gpr.rsi, end));
                 (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(λ (i: ℕ) => total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
             },
             λ more => {
-                have inside: Lt(i, n) :=
+                have inside: i < n :=
                     turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rsi, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rsi))));
                 have reads: own.Reads(Range::mk(here, 8)) :=
                     eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), place(v.gpr.rdi, i), λ a at => g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));

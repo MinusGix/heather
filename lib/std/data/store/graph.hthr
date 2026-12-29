@@ -17,7 +17,7 @@ struct GraphNode {
     next: List<Key>,
 }
 
-fn Graph() → Sort { Store<GraphNode> }
+fn Graph → Sort { Store<GraphNode> }
 
 fn bumped(n: GraphNode) → GraphNode { GraphNode::mk(Succ(n.value), n.next) }
 
@@ -32,14 +32,14 @@ namespace Store {
     fn slot_check<V>(slot: Option<ℕ × V>, g: ℕ) → Bool {
         match slot {
             None => false,
-            Some(p) => same(p.fst, g),
+            Some(p) => Nat::eq_bool(p.fst, g),
         }
     }
 
     fn slot_get<V>(slot: Option<ℕ × V>, g: ℕ) → Option<V> {
         match slot {
             None => None,
-            Some(p) => Bool::select(same(p.fst, g), Some(p.snd), None),
+            Some(p) => (if p.fst = g { Some(p.snd) } else { None }),
         }
     }
 
@@ -116,8 +116,8 @@ namespace Store {
         Bool::select(b, Some(p.snd), None) = Some(n) → Bool::select(b, Some(bumped(p.snd)), None) = Some(bumped(n))
     {
         match b {
-            false => λ h => Option::none_ne_some(n, h, _),
-            true => λ h => cong_fn(λ (v: GraphNode) => Some(bumped(v)), Option::some_inj(p.snd, n, h)),
+            false => λ h => Option::none_ne_some(h),
+            true => λ h => cong_fn(λ (v: GraphNode) => Some(bumped(v)), Option::some_inj(h)),
         }
     }
 
@@ -125,8 +125,8 @@ namespace Store {
         slot_get(slot, g) = Some(n) → slot_get(bump_slot(slot), g) = Some(bumped(n))
     {
         match slot {
-            None => λ h => Option::none_ne_some(n, h, _),
-            Some(p) => slot_bump_get_bool(p, n, same(p.fst, g)),
+            None => λ h => Option::none_ne_some(h),
+            Some(p) => slot_bump_get_bool(p, n, Nat::eq_bool(p.fst, g)),
         }
     }
 
@@ -148,7 +148,7 @@ namespace Store {
                         cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_get(o, c.gen), entry);
                     e.symm.trans(hc)
                 };
-                Option::none_ne_some(n, bad, _)
+                Option::none_ne_some(bad)
             },
             Some(slot) => {
                 have get_eq: slot_get(slot, c.gen) = Some(n) := {

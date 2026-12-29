@@ -24,28 +24,32 @@ theorem approx::near(x: CReal, n: ℕ, inst way: Approx(x)):
 
 // The steps of the proofs below, for any numbers. The kernels check them here once.
 namespace Bound<K: OrderedField>({ x, y, z, a, b, c, e: K }) {
-    theorem via(hx: |x - y| <= a, hy: |y - z| <= b, sum: a + b ≈ e): |x - z| <= e { by linarith }
+    priv theorem via(hx: |x - y| <= a, hy: |y - z| <= b, sum: a + b ≈ e): |x - z| <= e { by linarith }
 
-    theorem back(h: |x - y| <= e): |y - x| <= e { by linarith }
+    priv theorem back(h: |x - y| <= e): |y - x| <= e { by linarith }
 
-    theorem ends(hx: |x - y| <= a, hy: |x - z| <= b, sum: e ≈ a + b): |y - z| <= e { by linarith }
+    priv theorem ends(hx: |x - y| <= a, hy: |x - z| <= b, sum: e ≈ a + b): |y - z| <= e { by linarith }
 
-    theorem same_left(h: |x - z| <= e, same: y ≈ x): |y - z| <= e { by linarith }
+    priv theorem same_left(h: |x - z| <= e, same: y ≈ x): |y - z| <= e { by linarith }
 
-    theorem same_right(h: |x - y| <= e, same: z ≈ y): |x - z| <= e { by linarith }
+    priv theorem same_right(h: |x - y| <= e, same: z ≈ y): |x - z| <= e { by linarith }
 
     theorem wider(h: |x - y| <= a, more: a <= e): |x - y| <= e { by linarith }
 
-    theorem below(
+    priv theorem below(
         hx: |x - a| <= b, hb: b <= 1, hy: |x - y| <= 1, ha: a <= c, next: z ≈ c + 1, last: e ≈ z + 1,
     ): y <= e {
         by linarith
     }
 
     // Without its sign, a negative `y` is even nearer to `x`.
-    theorem no_sign(hx: 0 <= x, h: |x - y| <= e, neg: y < a, zero: a ≈ 0, same: z ≈ -y): |x - z| <= e { by linarith }
+    priv theorem no_sign(hx: 0 <= x, h: |x - y| <= e, neg: y < a, zero: a ≈ 0, same: z ≈ -y): |x - z| <= e {
+        by linarith
+    }
 
-    theorem apart(hx: |x - a| <= e, hy: |y - b| <= e, h: c < z, hc: c ≈ a + e, hz: z ≈ b - e): x < y { by linarith }
+    priv theorem apart(hx: |x - a| <= e, hy: |y - b| <= e, h: c < z, hc: c ≈ a + e, hz: z ≈ b - e): x < y {
+        by linarith
+    }
 }
 
 // What one more binary place does to a product and to a power of `4`.
@@ -159,7 +163,7 @@ fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ s.real()) → Ap
 }
 
 // The terms of `exp(q)` first grow, up to `4^|q|`.
-fn extra_places(q: Rat) → ℕ { mul(2, Rat::abs_ceil(q)) + 8 }
+fn extra_places(q: Rat) → ℕ { 2 * Rat::abs_ceil(q) + 8 }
 
 theorem CReal::halves_succ(n: ℕ): 2 * CReal::of_rat(Rat::inv_pow2(Succ(n))) ≈ CReal::of_rat(Rat::inv_pow2(n)) {
     have same: n + 1 = Succ(n) := by omega;
@@ -240,7 +244,7 @@ namespace Approx {
 
     // Where `|q|` is above `8`, the series starts with ever larger terms. Then `q` is halved
     // this many times first. Below, the series alone is as fast.
-    fn halvings(q: Rat) → ℕ { quot(ldiv(Rat::abs_ceil(q), 8)).width() }
+    fn halvings(q: Rat) → ℕ { Nat::ldiv(Rat::abs_ceil(q), 8).quot().width() }
 
     fn by_halving({ x: CReal }, k: ℕ, direct: Approx(x), rounded: ∀ p: ℕ, Rounded(x, p), extra: ℕ) → Approx(x) {
         match k {

@@ -51,7 +51,7 @@ namespace Automaton {
                 have here: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), _);
                 ⟨by omega, λ j small => if last: j = i.to_nat() {
                     rw(last, here);
-                    λ is => same(Option::some_inj(_, _, is))
+                    λ is => same(Option::some_inj(is))
                 } else {
                     before.right(j, by omega)
                 }⟩
@@ -148,7 +148,7 @@ namespace Automaton {
             [first, ..rest] with (ih) => λ up => match rest {
                 [] => ⟨λ _ m => match m {}, ()⟩,
                 [second, ..more] => {
-                    have ⟨less, later⟩ := Bool::and_true_iff(_, _).mp(up);
+                    have ⟨less, later⟩ := Bool::and_true_iff.mp(up);
                     have later := ih(later);
                     ⟨
                         λ y m => {
@@ -187,17 +187,17 @@ namespace Automaton {
             even,
             found.inside,
             λ i early y there => {
-                have inside: i < changes.len() := nth_some_below(_, _, _, there);
+                have inside: i < changes.len() := nth_some_below(there);
                 have less := found.left(i, early);
-                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                have is: changes[i] = y := Option::some_inj(at_nth(changes, i, inside).symm.trans(there));
                 rw(is) in less;
                 have less: y.to_nat() < (x + 1).to_nat() := less;
                 by omega
             },
             λ i late y there => {
-                have inside: i < changes.len() := nth_some_below(_, _, _, there);
+                have inside: i < changes.len() := nth_some_below(there);
                 have more := found.right(i, inside, late);
-                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                have is: changes[i] = y := Option::some_inj(at_nth(changes, i, inside).symm.trans(there));
                 rw(is) in more;
                 have more: (x + 1).to_nat() <= y.to_nat() := more;
                 by omega
@@ -257,8 +257,8 @@ namespace Automaton {
         same: x.to_nat() = c.code,
         there: signs.get(i) = Some(x),
     ): letters.get(130 + i) = Some(c.code) ∧ c ∈ Kind::signs_outside_ascii.chars {
-        have place := nth_map_some(signs, λ s => s.to_nat(), i, x, there);
-        have there := mem_map(x, signs, λ s => s.to_nat(), nth_mem(_, _, _, there));
+        have place := nth_map_some(λ s => s.to_nat(), there);
+        have there := mem_map(x, signs, λ s => s.to_nat(), nth_mem(there));
         rw(-signs_are_these, same) in there;
         rw(signs_are_letters, nth_from(letters, 130, i), same) in place;
         have ⟨d, known, is⟩ := mem_map_inv(_, _, _, there);
@@ -276,7 +276,7 @@ namespace Automaton {
         have there := mem_map(c, Kind::signs_outside_ascii.chars, λ c => c.code, there);
         have there: c.code ∈ signs.map(λ s => s.to_nat()) := { rw(-signs_are_these); there };
         have ⟨s, known, is⟩ := mem_map_inv(_, _, _, there);
-        have is: s = x := BitVec::to_nat_inj(s, x, is.trans(same.symm));
+        have is: s = x := BitVec::to_nat_inj(is.trans(same.symm));
         have ⟨j, low, at⟩ := mem_to_nth(signs, s, known);
         rw(is) in at;
         have low: j < 19 := low;
@@ -289,7 +289,7 @@ namespace Automaton {
             ∧ Char::among(Char::numerals(), x.to_nat()) = false
             ∧ Char::among(Char::spaces(), x.to_nat()) = false
     {
-        have apart := List::all_iff.mp(signs_are_apart, x, nth_mem(_, _, _, there));
+        have apart := List::all_iff.mp(signs_are_apart, x, nth_mem(there));
         match (Char::among(Char::letters(), x.to_nat()), Char::among(Char::numerals(), x.to_nat()), Char::among(Char::spaces(), x.to_nat())) {
             _ => by ground(apart),
         }

@@ -111,14 +111,14 @@ namespace Places::Windows {
     // fn split(xs: &mut [A], n: u64) → (&mut{xs[..n]} [A], &mut{xs[n..]} [A])
     fn before(w: Window, n: ℕ) → Window { Window::mk(w.at, w.size, w.start, n) }
 
-    fn after(w: Window, n: ℕ) → Window { Window::mk(w.at, w.size, w.start + n, sub(w.count, n)) }
+    fn after(w: Window, n: ℕ) → Window { Window::mk(w.at, w.size, w.start + n, w.count - n) }
 
     theorem split_apart(
         w: Window, n: ℕ, q, r: Path,
         a: InWindow(before(w, n), q),
         b: InWindow(after(w, n), r),
     ): Apart(q, r) {
-        windows_apart(w.at, w.size, w.start, n, w.start + n, sub(w.count, n), le_refl(_), q, r, a, b)
+        windows_apart(w.at, w.size, w.start, n, w.start + n, w.count - n, le_refl(_), q, r, a, b)
     }
 
     // Both halves lie in what was split.
@@ -129,7 +129,7 @@ namespace Places::Windows {
 
     theorem second_inside(w: Window, n: ℕ, le: n <= w.count, q: Path, a: InWindow(after(w, n), q)): InWindow(w, q) {
         have low: w.start + n <= a.k := a.low;
-        have high: a.k < w.start + n + sub(w.count, n) := a.high;
+        have high: a.k < w.start + n + (w.count - n) := a.high;
         InWindow::mk(a.k, a.element, by omega, by omega)
     }
 

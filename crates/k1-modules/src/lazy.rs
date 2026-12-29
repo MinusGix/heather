@@ -174,7 +174,7 @@ impl Needs {
         if signs { tables.insert("positivity"); }
         if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
-            add("Setoid::same_of_eq");
+            for name in ["Setoid::same_of_eq", "decide_bit_of", "decide_bit_of_not", "Bool::not"] { add(name); }
         }
         if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
@@ -185,7 +185,9 @@ impl Needs {
         if measured { Module::condition_names(|t| tokens.contains(t)).for_each(&mut add); }
         // What a function that lends returns.
         if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
-        let helpers = arithmetic || measured || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+        // `if x = y` on `Nat` uses `Nat::eq_decide`, which pulls in `#nat/0`.
+        let if_eq = tokens.contains("if") && ["=", "==", "!="].iter().any(|t| tokens.contains(t));
+        let helpers = arithmetic || measured || if_eq || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
         let registered: HashSet<_> = view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).collect();
         let tactics = mentioned.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
         Self { names, operators, declared, tactics, tables, grind: uses("grind"), helpers }
@@ -418,6 +420,7 @@ impl<'a> Index<'a> {
         let mut seed = |name: &str| wanted.extend(self.named(name));
         let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| mentioned.contains(name));
         if facts { Module::library_names().for_each(|name| seed(&name)); }
+        if mentioned.contains("omega") { Module::omega_bool_names().for_each(&mut seed); }
         if mentioned.contains("bv_decide") { Module::bv_names().for_each(&mut seed); }
         for name in &mentioned { seed(name); }
         for name in rows { seed(name); }
@@ -954,6 +957,66 @@ impl Elaborated<'_> {
     /// The imported declaration that a constant is.
     pub fn import(&self, id: u32) -> Option<&Symbol> { self.client.index.slots.get(id as usize) }
 
+    /// Unqualified constructor names of the inductive type that `expr` reduces to in WHNF,
+    /// unfolding transparent and parameterized type aliases.
+    pub fn constructors_of(&self, expr: &Expr) -> Option<Vec<String>> {
+        self.constructors_of_in(&[], expr)
+    }
+
+    /// Like [`Self::constructors_of`], reducing `expr` in a local context `ctx` (outermost first)
+    /// so types mentioning enclosing binders unfold too.
+    pub fn constructors_of_in(&self, ctx: &[Expr], expr: &Expr) -> Option<Vec<String>> {
+        let head_id = |mut e: &Expr| {
+            while let Node::App(f, _) = &**e { e = f; }
+            match &**e { Node::Const(id, _) => Some(*id), _ => None }
+        };
+        if let Some(id) = head_id(expr) && let Some(ctors) = self.inductive_constructors(id) {
+            return Some(ctors)
+        }
+        let ctx = if expr.loose_bvars() == 0 { &[] } else { ctx };
+        let mut params = 0u16;
+        let mut open: Vec<Expr> = ctx.iter().chain([expr]).cloned().collect();
+        let mut seen: HashSet<Expr> = HashSet::default();
+        while let Some(e) = open.pop() {
+            if !seen.insert(e.clone()) { continue }
+            let _ = e.map(&mut open, |open, child, _| { open.push(child.clone()); Ok(child.clone()) }, |_, l| {
+                for &(p, _) in l.offsets() { params = params.max(p.saturating_add(1)); }
+                Ok(l.clone())
+            });
+        }
+        let mut arena = self.module.arena().copy();
+        let reduced = arena.evaluate(params, ctx, expr, &mut k::Fuel::new(1_000_000)).ok()?;
+        self.inductive_constructors(head_id(&reduced)?)
+    }
+
+    /// Unqualified constructor names if `id` is an inductive family (imported or local).
+    fn inductive_constructors(&self, id: u32) -> Option<Vec<String>> {
+        let idx = id as usize;
+        let imports = self.client.index.slots.len();
+        let (block_start, member, block) = if idx < imports {
+            let r = self.client.index.rows.get(idx)?;
+            let first = self.client.index.rows.get(r.first)?;
+            let block = self.client.index.deps[r.part].segment.blocks.get(&first.local)?;
+            (r.first, idx.checked_sub(r.first)?, block)
+        } else {
+            let local = idx - imports;
+            if local >= self.output.len() { return None }
+            let mut first = local;
+            while first > 0 && self.rows.get(first).is_some_and(|r| r.1 == nominal::GENERATED) {
+                first -= 1;
+            }
+            let block = self.output.get(first)?.1.as_ref()?;
+            (imports + first, local - first, block)
+        };
+        let Decl::IndBlock(b) = block else { return None };
+        let decl = b.members.get(member)?;
+        let before: usize = b.members[..member].iter().map(|m| m.ctors.len()).sum();
+        let first_ctor = block_start + b.members.len() + before;
+        (first_ctor..first_ctor + decl.ctors.len())
+            .map(|slot| Some(self.names.get(slot)?.name.rsplit("::").next()?.to_owned()))
+            .collect()
+    }
+
     /// What declaration `i` computes to, as far as its outermost constructor.
     pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
         self.module.evaluate((self.client.index.slots.len() + i) as u32, fuel)
@@ -1221,6 +1284,73 @@ mod tests {
             let err = client.check(triggers_restart).unwrap_err().to_string();
             assert!(err.contains("`small` is not what was checked in `base`"), "{err}");
             assert!(client.check("import base; theorem wrong: four = 3 { small }").is_err());
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `constructors_of` unfolds transparent, parameterized and dependent type aliases,
+    /// handles qualified, mutual and local inductives, and rejects non-inductives.
+    #[test]
+    fn constructors_of_unfolds_aliases_and_resolves_families() {
+        let dir = std::env::temp_dir().join(format!("k1-ctors-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let base = "inductive Color { Red, Blue }
+            fn Shade → Sort { Color }
+            fn decoy_a → Nat { 0 }
+            fn decoy_b → Nat { 1 }
+            inductive Boxed<A> { Absent, Present(x: A) }
+            fn Wrap(A: Sort) → Sort { Boxed<A> }
+            fn wrong_a → Nat { 2 }
+            fn wrong_b → Nat { 3 }
+            namespace Ns { inductive Kind { Alpha, Beta, Gamma } }
+            fn NsAlias → Sort { Ns::Kind }
+            fn stray → Nat { 4 }
+            mutual {
+                inductive Even { ez, es(n: Odd) }
+                inductive Odd { os(n: Even) }
+            }
+            fn Dep(n: Nat) → Sort { Color }
+            coinductive Stream { head: Nat, tail: Stream }";
+        let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
+        build.with_client("client", |client| {
+            let source = "import base;
+                fn direct → Color { Red }
+                fn alias → Shade { Red }
+                fn param → Wrap(Nat) { Present(0) }
+                fn qualified → NsAlias { Ns::Kind::Alpha }
+                fn mutual_a → Even { ez }
+                fn mutual_b → Odd { os(ez) }
+                fn dependent(n: Nat) → Dep(n) { Blue }
+                fn not_ind → Nat { 0 }
+                fn coind → Stream { corec Stream 0 { head => λ (s: Nat) => s, tail => λ (s: Nat) => s } }
+                inductive Local { One, Two }
+                fn LocalAlias → Sort { Local }
+                fn local_decoy → Nat { 5 }
+                fn local_use → LocalAlias { One }";
+            let elab = client.elaborate(source)?;
+            let ty_of = |name: &str| {
+                let i = elab.rows.iter().position(|r| r.0 == name).unwrap();
+                let (Decl::Def { ty, .. }, _) = &elab.output[i] else { panic!("expected def {name}") };
+                ty.clone()
+            };
+            let strs = |xs: &[&str]| Some(xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+            assert_ne!(ty_of("alias"), ty_of("direct"));
+            assert_eq!(elab.constructors_of(&ty_of("direct")), strs(&["Red", "Blue"]));
+            assert_eq!(elab.constructors_of(&ty_of("alias")), strs(&["Red", "Blue"]));
+            assert_eq!(elab.constructors_of(&ty_of("param")), strs(&["Absent", "Present"]));
+            assert_eq!(elab.constructors_of(&ty_of("qualified")), strs(&["Alpha", "Beta", "Gamma"]));
+            assert_eq!(elab.constructors_of(&ty_of("mutual_a")), strs(&["ez", "es"]));
+            assert_eq!(elab.constructors_of(&ty_of("mutual_b")), strs(&["os"]));
+            let dep_ty = ty_of("dependent");
+            let Node::Pi(dom, body) = &*dep_ty else { panic!("expected Pi") };
+            assert_eq!(elab.constructors_of_in(std::slice::from_ref(dom), body), strs(&["Red", "Blue"]));
+            assert_eq!(elab.constructors_of(&ty_of("local_use")), strs(&["One", "Two"]));
+            assert_eq!(elab.constructors_of(&ty_of("not_ind")), None);
+            assert_eq!(elab.constructors_of(&ty_of("coind")), None);
+            // A constructor itself is not a type family.
+            let red = elab.body(elab.rows.iter().position(|r| r.0 == "direct").unwrap()).unwrap();
+            assert_eq!(elab.constructors_of(red), None);
             Ok(())
         }).unwrap();
         fs::remove_dir_all(dir).unwrap();

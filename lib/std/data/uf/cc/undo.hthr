@@ -105,14 +105,14 @@ namespace IncrementalCC {
         match inside: Bool::and(s.uf().inside(a), s.uf().inside(b)) {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
-                have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));
+                have one: (u, s.uf().n) = (t, i) := Option::some_inj(Eq::trans(made_u, made));
                 have first: u = t := cong_fn(λ (p: IncrementalCC<R> × ℕ) => p.fst, one);
                 rw(-first);
                 same
             },
             false => {
                 have none: s.push_app(a, b) = None := by ground(IncrementalCC::push_app, inside);
-                Option::none_ne_some(_, Eq::trans(none, made), _)
+                Option::none_ne_some(Eq::trans(none, made))
             },
         }
     }

@@ -19,7 +19,18 @@ fn FormalTopology::frame<P>(
     cov: P → Opens<P> → Sort,
     t: FormalTopology(P, le_p, cov),
 ) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(cov, u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) {
-    LocaleFrame::mk(λ u a h => t.cov_refl(a, u, h), λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2), λ u v a h => t.cov_left(a, h.left.witness, u, h.left.proof.right, t.cov_refl(h.left.witness, u, h.left.proof.left)), λ u v a h => t.cov_left(a, h.right.witness, v, h.right.proof.right, t.cov_refl(h.right.witness, v, h.right.proof.left)), λ u v w hu hv a h => t.cov_meet(a, u, v, hu(a, h), hv(a, h)), Opens::top<P>(), λ u a h => t.cov_refl(a, Opens::top<P>(), Triv), λ I f i a h => t.cov_refl(a, Opens::sup(I, f), ⟨i, h⟩), λ I f w h a e => h(e.witness, a, e.proof), λ u I f a h => t.cov_refl(a, Opens::sup(I, λ i => Opens::down_meet(le_p, u, f(i))), ⟨h.right.proof.left.witness, h.left, h.right.witness, h.right.proof.left.proof, h.right.proof.right⟩))
+    LocaleFrame {
+        rel_refl: λ u a h => t.cov_refl(a, u, h),
+        rel_trans: λ u v w h1 h2 a h => t.cov_trans(a, v, w, h1(a, h), h2),
+        meet_le_l: λ u v a h => t.cov_left(a, h.left.witness, u, h.left.proof.right, t.cov_refl(h.left.witness, u, h.left.proof.left)),
+        meet_le_r: λ u v a h => t.cov_left(a, h.right.witness, v, h.right.proof.right, t.cov_refl(h.right.witness, v, h.right.proof.left)),
+        le_meet: λ u v w hu hv a h => t.cov_meet(a, u, v, hu(a, h), hv(a, h)),
+        top: Opens::top<P>(),
+        le_top: λ u a h => t.cov_refl(a, Opens::top<P>(), Triv),
+        le_sup: λ I f i a h => t.cov_refl(a, Opens::sup(I, f), ⟨i, h⟩),
+        sup_le: λ I f w h a e => h(e.witness, a, e.proof),
+        meet_sup_le: λ u I f a h => t.cov_refl(a, Opens::sup(I, λ i => Opens::down_meet(le_p, u, f(i))), ⟨h.right.proof.left.witness, h.left, h.right.witness, h.right.proof.left.proof, h.right.proof.right⟩),
+    }
 }
 
 fn FormalTopology::basic<P>(le_p: P → P → Sort, a: P) → Opens<P> { Opens::mk(λ b => le_p(b, a)) }
@@ -74,7 +85,7 @@ fn Cover::Localised<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a
     (a, b: P, k: C(a)) → le_p(b, a) → ∃ k2: C(b), (x: P) → ax(b, k2).has(x) → le_p(x, b) ∧ ∃ y: P, ax(a, k).has(y) ∧ le_p(x, y)
 }
 
-fn cover_here<P>(
+fn Cover::here<P>(
     le_p: P → P → Sort,
     C: P → Sort,
     ax: (a: P) → C(a) → Opens<P>,
@@ -101,7 +112,7 @@ fn Cover::meet_r<P>(
 ) → (d: P) → le_p(d, a0) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
     match c {
         Here(b1, hv) =>
-            λ d hda hdb => cover_here(le_p, C, ax, Opens::down_meet(le_p, u, v), d, And::mk::<Opens::Below(le_p, d, u), Opens::Below(le_p, d, v)>(⟨a0, hu, hda⟩, ⟨b1, hv, hdb⟩)),
+            λ d hda hdb => Cover::here(le_p, C, ax, Opens::down_meet(le_p, u, v), d, ⟨⟨a0, hu, hda⟩, ⟨b1, hv, hdb⟩⟩),
         Down(b1, b2, h12, c1) with (ih) => λ d hda hdb => ih(d, hda, pr.rel_trans(d, b1, b2, hdb, h12)),
         Axiom(b1, k, f) with (ih) =>
             λ d hda hdb => Axiom(d, loc(b1, d, k, hdb).witness, λ e => ih(⟨loc(b1, d, k, hdb).proof(e.witness, e.proof).right.witness, loc(b1, d, k, hdb).proof(e.witness, e.proof).right.proof.left⟩, e.witness, pr.rel_trans(e.witness, d, a0, loc(b1, d, k, hdb).proof(e.witness, e.proof).left, hda), loc(b1, d, k, hdb).proof(e.witness, e.proof).right.proof.right)),

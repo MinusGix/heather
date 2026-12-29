@@ -221,6 +221,10 @@ namespace FinMap<K: Compare, V> {
     ): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
         ext(λ a => by ground(get_merge(m, n.insert(k, v), a), get_insert(n, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a), K.eq_bit(a, k), new))
     }
+
+    inst fn setoid → Setoid<FinMap<K, V>> { Setoid::eq }
+
+    instance Exact<FinMap<K, V>> { eq_of_same := λ m n h => h }
 }
 
 // # Indexing and `Key(m)`
@@ -250,16 +254,7 @@ namespace FinMap<K: Compare, V> {
         Key::Step {
             kept: λ _ => Unit,
             value: λ a w => if a = k { v } else { w },
-            same: λ a w _ h => {
-                rw(get_insert(m, k, v, a));
-                if eq: a = k {
-                    rw(Condition::taken(eq), Condition::taken(eq));
-                    Refl()
-                } else {
-                    rw(Condition::skipped(eq), Condition::skipped(eq));
-                    h
-                }
-            },
+            same: λ a w _ h => { rw(get_insert(m, k, v, a)); if eq: a = k { Refl() } else { h } },
         }
     }
 

@@ -455,9 +455,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let [Some(no), Some(yes)] = truth else { return Err(err(missing)) };
         let mut known = HashMap::default();
         for (name, k) in [
-            ("Bool::and", Known::And), ("Bool::or", Known::Or), ("Bool::not", Known::Not), ("leb", Known::AtMost),
+            ("Bool::and", Known::And), ("Bool::or", Known::Or), ("Bool::not", Known::Not), ("Nat::le_bool", Known::AtMost),
             ("beq", Known::Beq), ("sub", Known::Minus), ("div", Known::Over), ("mod", Known::Rest),
-            ("pow", Known::Arithmetic), ("same", Known::Same), ("BitVec::to_nat", Known::Number), ("BitVec::of_nat", Known::Word),
+            ("pow", Known::Arithmetic), ("Nat::eq_bool", Known::Same), ("BitVec::to_nat", Known::Number), ("BitVec::of_nat", Known::Word),
         ] {
             // The library's own, not a neighbour of the same name.
             let id = el.module.known(&format!("std::num::nat::{name}")).or_else(|| el.module.known(name));

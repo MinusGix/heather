@@ -39,7 +39,7 @@ namespace CpuModel {
 
 namespace VmxGuest {
     // The ticks of the time-stamp counter for each count of the timer. SDM 3D A.6.
-    fn timerPeriod → Sem(ℕ) { Sem::pure(pow(2, (<- Sem::cpu).vmx.timerRate())) }
+    fn timerPeriod → Sem(ℕ) { Sem::pure(2 ^ ((<- Sem::cpu).vmx.timerRate())) }
 
     fn setTimer(f: ℕ → ℕ) → Sem(Unit) {
         Registers::writeApic(λ a => match a.preemptionTimer {
@@ -54,9 +54,9 @@ namespace VmxGuest {
         let given := g.vmcs.get(Vmcs::preemptionTimer).to_nat();
         let ratio := (<- Sem::cpu).crystalLeaf();
         let crystal := ratio.eax.to_nat() * (<- timerPeriod);
-        let ticks := ((given * ((pow(2, 16) * crystal) / ratio.ebx.to_nat())) / pow(2, 16)) % pow(2, 32);
+        let ticks := ((given * ((2 ^ 16 * crystal) / ratio.ebx.to_nat())) / 2 ^ 16) % 2 ^ 32;
         let hidden := beq(ratio.eax, bv(0, 32)) || beq(ratio.ebx, bv(0, 32));
-        let lost := if hidden { given / pow(2, 15) } else { given - ((ticks * ratio.ebx.to_nat()) / crystal) };
+        let lost := if hidden { given / 2 ^ 15 } else { given - ((ticks * ratio.ebx.to_nat()) / crystal) };
         if hidden || (<- Sem::shows(Choice::timerLossFree)) { Sem::pure(given - (<- Sem::anyUpTo(lost))) } else { Sem::pure(given - lost) }
     }
 

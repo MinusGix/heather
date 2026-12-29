@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::paths;
@@ -240,7 +240,7 @@ namespace Places {
 
     fn is_own(j: ℕ, z: Source) → Bool {
         match z {
-            own(i) => same(i, j),
+            own(i) => Nat::eq_bool(i, j),
             name(_) => false,
         }
     }
@@ -251,7 +251,7 @@ namespace Places {
             d,
             true,
             λ y => match y {
-                root(i) => Bool::select(same(i, j), Know::beside, Know::apart),
+                root(i) => (if i = j { Know::beside } else { Know::apart }),
                 reg(r) => through(f.know(Name::reg(r), Name::root(j))),
             },
             λ x => f.know(x, Name::root(j)),
@@ -277,7 +277,7 @@ namespace Places {
                     meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
                 // The loaded place is one of those in `j`. The others are apart from it.
                 root(i) =>
-                    meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing))),
+                    meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), if i = j { Know::beside } else { Know::apart }, Know::nothing))),
             },
             λ z => every(k, λ j => not_in(f, r, j) || f.not_from(Name::root(j), z)),
         )
@@ -295,7 +295,7 @@ namespace Places {
 
     // `*a` is all of the owner `i`: it isn't below that owner's own cell, and in no other owner.
     fn is_all_of(k: ℕ, f: Facts, a, i: ℕ) → Bool {
-        ! is_nothing(f.know(Name::reg(a), Name::root(i))) && every(k, λ j => same(j, i) || not_in(f, a, j))
+        ! is_nothing(f.know(Name::reg(a), Name::root(i))) && every(k, λ j => Nat::eq_bool(j, i) || not_in(f, a, j))
     }
 
     // `x` goes into `*r` in the owner `i`. It is apart from the places that stay in `j`.
@@ -400,21 +400,21 @@ namespace Places {
         }
     }
 
-    fn name(k, i: ℕ) → Name { Bool::select(leb(Succ(i), k), Name::root(i), Name::reg(down(k)(i))) }
+    fn name(k, i: ℕ) → Name { if i < k { Name::root(i) } else { Name::reg(down(k)(i)) } }
 
     // The number of a name. What has none may not be used.
     fn number(k: ℕ, x: Name) → Option<ℕ> {
         match x {
             reg(r) => Some(up(k, r)),
-            root(j) => Bool::select(leb(Succ(j), k), Some(j), None),
+            root(j) => (if j < k { Some(j) } else { None }),
         }
     }
 
-    fn source(k, i: ℕ) → Source { Bool::select(leb(Succ(i), k), Source::own(i), Source::name(name(k, down(k)(i)))) }
+    fn source(k, i: ℕ) → Source { if i < k { Source::own(i) } else { Source::name(name(k, down(k)(i))) } }
 
     fn source_number(k: ℕ, z: Source) → Option<ℕ> {
         match z {
-            own(j) => Bool::select(leb(Succ(j), k), Some(j), None),
+            own(j) => (if j < k { Some(j) } else { None }),
             name(x) => match number(k, x) {
                 None => None,
                 Some(i) => Some(up(k, i)),

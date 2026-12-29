@@ -1,12 +1,12 @@
 // A hash table that grows with what is in it.
 //
-//     let mut m := HashMap::new<Nat, Nat>;
+//     let mut m := HashMap::new<Nat, Nat>();
 //     m.insert(3, 30)      // None: 3 had no value before
 //     m.insert(3, 31)      // Some(30)
 //     m.get(3)             // Some(31)
 //     m.remove(3)          // Some(31)
 //
-// It means the finite map `m.map()`, and `map_insert`, `map_remove`, `get_map` and
+// It means the finite map `m.to_map()`, and `map_insert`, `map_remove`, `get_map` and
 // `map_new` say what each operation does with it.
 //
 // Its size follows from the number of entries: it is the smallest one of 3, 6, 12, 24, …
@@ -133,11 +133,9 @@ theorem Tight::over({ m, n: ℕ }, h: ¬(n <= m)): m < n { by omega }
 theorem Tight::first(count: ℕ): Tight(0, count) { λ below no => false_elim(zero_ne_succ(below, no)) }
 
 namespace HashMap<K: Hash + Compare, V> {
-    fn new → HashMap<K, V> {
+    fn new() → HashMap<K, V> {
         HashMap { level: 0, table: Table::new(Level::some_home(0)), tight: Squash::mk(Tight::first(_)) }
     }
-
-    fn empty → HashMap<K, V> { new }
 
     fn size(self: HashMap<K, V>) → ℕ { self.table.count }
 
@@ -165,15 +163,19 @@ fn HashMap::settle<K: Hash + Compare, V>(
     }
 }
 
-fn HashMap::Means<K: Hash + Compare, V>(map: FinMap<K, V>, m: HashMap<K, V>) → Sort { m.to_map() = map }
-
 theorem HashMap::map_settle<K: Hash + Compare, V>(level: ℕ):
     ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ near: (∀ below: ℕ, level = Succ(below) → Level::room(below) <= table.count), HashMap::settle(level, table, near).to_map() = table.to_map()
 {
     match level {
         0 => λ _ _ => Refl(),
-        l + 1 =>
-            λ table near => Bool::if_both(_, _, _, HashMap::Means(table.to_map()), λ h => table.map_moved(Level::homes(l), Level::room(l), Level::some_home(l), _), λ _ => Refl()),
+        l + 1 => λ table near => {
+            rw(HashMap::settle);
+            if h: _ {
+                table.map_moved(Level::homes(l), Level::room(l), Level::some_home(l), h)
+            } else {
+                Refl()
+            }
+        },
     }
 }
 
@@ -193,7 +195,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         new: t.get(k).is_some() = false,
     ): Table::insert(t, k, v, h).snd.count = t.count + 1 {
         have cases: (∀ found: Bool, found = false → (if found { t.count } else { t.count + 1 }) = t.count + 1) := λ found => match found {
-            true => λ no => false_elim(clash(no)),
+            true => λ no => false_elim(impossible_ft(no)),
             false => λ _ => Refl(),
         };
         cases(_, new)
@@ -335,7 +337,7 @@ theorem Tight::least(
 }
 
 namespace HashMap<K: Hash + Compare, V> {
-    theorem map_new: new<K, V>.to_map() = FinMap::empty { Table::map_new(Level::some_home(0)) }
+    theorem map_new: new<K, V>().to_map() = FinMap::empty { Table::map_new(Level::some_home(0)) }
 
     theorem get_map(m: HashMap<K, V>, k: K): m.get(k) = m.to_map().get(k) { m.table.get_map(k) }
 
@@ -364,7 +366,14 @@ namespace HashMap<K: Hash + Compare, V> {
     }
 
     theorem inserted(m: HashMap<K, V>, k: K, v: V): m.Inserted(k, v, HashMap::insert(m, k, v)) {
-        Bool::if_both(_, _, _, m.Inserted(k, v), λ h => m.table.map_insert(k, v, _), λ h => Bool::if_both(_, _, _, m.Inserted(k, v), λ there => m.table.map_put(k, v, _), λ new => m.inserted_grown(k, v)))
+        rw(HashMap::insert);
+        if h: _ {
+            m.table.map_insert(k, v, h)
+        } else if there: _ {
+            m.table.map_put(k, v, m.table.full_fits(k, there))
+        } else {
+            m.inserted_grown(k, v)
+        }
     }
 
     theorem map_insert(m: HashMap<K, V>, k: K, v: V): {
@@ -373,7 +382,7 @@ namespace HashMap<K: Hash + Compare, V> {
         old = was.to_map().get(k) ∧ m.to_map() = was.to_map().insert(k, v)
     } { m.inserted(k, v) }
 
-    theorem get_new(k: K): (new<K, V>).get(k) = None { rw(get_map, map_new); FinMap::get_empty(k) }
+    theorem get_new(k: K): new<K, V>().get(k) = None { rw(get_map, map_new); FinMap::get_empty(k) }
 
     theorem get_insert(m: HashMap<K, V>, k: K, v: V, a: K): {
         let was := m;
@@ -440,16 +449,7 @@ namespace HashMap<K: Hash + Compare, V> {
         Key::Step {
             kept: λ _ => Unit,
             value: λ a w => if a = k { v } else { w },
-            same: λ a w _ h => {
-                rw(get_insert(m, k, v, a));
-                if eq: a = k {
-                    rw(Condition::taken(eq), Condition::taken(eq));
-                    Refl()
-                } else {
-                    rw(Condition::skipped(eq), Condition::skipped(eq));
-                    h
-                }
-            },
+            same: λ a w _ h => { rw(get_insert(m, k, v, a)); if eq: a = k { Refl() } else { h } },
         }
     }
 

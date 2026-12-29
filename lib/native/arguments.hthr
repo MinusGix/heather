@@ -1,10 +1,10 @@
 // The arguments of a program, `args: List<Text>`, as they lie in memory.
 //
 // Linux puts them on the stack: how many texts there are, then the address of each, and somewhere
-// behind that the texts, each with a zero byte after it. The name of the program is the first one.
-// A program gets all of this as one buffer, with the address where the buffer begins. `arguments`
-// says what that means, and the reader takes it apart: a loop over `args` counts, and each text is a
-// part of the buffer. Nothing is copied.
+// behind that the texts, each with a zero byte after it. When `argc > 0`, the name of the program is
+// the first one. A program gets all of this as one buffer, with the address where the buffer begins.
+// `arguments` says what that means, and the reader takes it apart: a loop over `args` counts, and
+// each text is a part of the buffer. Nothing is copied.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
@@ -52,7 +52,7 @@ namespace Arguments {
         stack: Text, i: ℕ, here: i < stack.len(), b: u8,
         there: stack.get(i) = Some(b),
     ): wide(stack, i, here) = b.resize(64) {
-        map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(stack, i, here, b, there))
+        map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(there))
     }
 
     theorem joined_same(
@@ -147,7 +147,7 @@ namespace Arguments {
     theorem byte_is(t: Text, i: u64, inside: i.to_nat() < t.len()): byte(t, i) = wide(t, i.to_nat(), inside) {
         rw(byte);
         if here: i.to_nat() < t.len() {
-            map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(t, i.to_nat(), _, at(t, i.to_nat(), inside), read_index(t, i.to_nat(), inside).found))
+            map_eq(λ (b: u8) => (b.resize(64): u64), _, _, at_of_nth(read_index(t, i.to_nat(), inside).found))
         } else {
             false_elim(here(inside))
         }
@@ -211,8 +211,13 @@ namespace Arguments {
         before.same.trans(map_eq(λ (rest: Text) => t.take(size(t).to_nat()) ++ rest, _, _, last).trans(append_nil(_)))
     }
 
-    // How many texts there are after the name of the program.
-    fn count(stack: Text) → u64 { word(stack, 0) - 1 }
+    // How many texts there are after the name of the program. When `argc = 0` there are none.
+    fn count(stack: Text) → u64 {
+        let n := word(stack, 0);
+        if n == 0 { 0 } else { n - 1 }
+    }
+
+    theorem count_zero(stack: Text, first: word(stack, 0) = 0): count(stack).to_nat() = 0 { rw(count, first); Refl() }
 
     theorem count_is(
         stack: Text, n: ℕ,
@@ -221,7 +226,7 @@ namespace Arguments {
     ): count(stack).to_nat() = n {
         rw(count, first);
         have is: (BitVec::of_nat(Succ(n)): u64).to_nat() = Succ(n) := BitVec::to_nat_of_nat(64, Succ(n), small);
-        by omega
+        if z: (BitVec::of_nat(Succ(n)): u64) = 0 { by omega } else { by omega }
     }
 
     // Where the address of number `i` is.
@@ -236,8 +241,10 @@ namespace Arguments {
     // Number `i` of them.
     fn text(from: u64, stack: Text, i: u64) → Text { text_at(from, stack, 8 * i + 16) }
 
-    // The name that the program was called by.
-    fn name(from: u64, stack: Text) → Text { text_at(from, stack, 8) }
+    // The name that the program was called by, or empty when `argc = 0`.
+    fn name(from: u64, stack: Text) → Text {
+        if word(stack, 0) == 0 { b"" } else { text_at(from, stack, 8) }
+    }
 
     theorem taken_off(from, off: u64): (from + off) - from = off { by bv_decide }
 
@@ -256,10 +263,12 @@ fn arguments(from: u64, stack: Text) → List<Text> {
 }
 
 namespace Arguments {
-    // All that the program was started with, its name first.
-    fn words(from: u64, stack: Text) → List<Text> { [name(from, stack), ..arguments(from, stack)] }
+    // All that the program was started with, its name first when `argc > 0`.
+    fn words(from: u64, stack: Text) → List<Text> {
+        if word(stack, 0) == 0 { [] } else { [text_at(from, stack, 8), ..arguments(from, stack)] }
+    }
 
-    // The two parts of such a list. Linux always gives a name.
+    // The two parts of such a list: the program's name (empty when `argc = 0`) and its arguments.
     fn first(words: List<Text>) → Text {
         match words {
             [] => b"",
@@ -271,6 +280,21 @@ namespace Arguments {
         match words {
             [] => [],
             [_, ..args] => args,
+        }
+    }
+
+    theorem first_words(from: u64, stack: Text): first(words(from, stack)) = name(from, stack) {
+        rw(words, name);
+        if word(stack, 0) = 0 { Refl() } else { Refl() }
+    }
+
+    theorem rest_words(from: u64, stack: Text): rest(words(from, stack)) = arguments(from, stack) {
+        rw(words);
+        if zero: word(stack, 0) = 0 {
+            rw(arguments, count_zero(stack, zero));
+            Refl()
+        } else {
+            Refl()
         }
     }
 
@@ -293,7 +317,7 @@ namespace Arguments {
         have inside: n < count(stack).to_nat() := by omega;
         have number: BitVec::of_nat(n) = i :=
             map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, p.symm).trans(BitVec::of_nat_to_nat(i));
-        at_of_nth(_, _, h, _, List::nth_tabulate(count(stack).to_nat(), λ i => text(from, stack, BitVec::of_nat(i)), n, inside).trans(map_eq(λ i => Some(text(from, stack, i)), _, _, number)))
+        at_of_nth(List::nth_tabulate(count(stack).to_nat(), λ i => text(from, stack, BitVec::of_nat(i)), n, inside).trans(map_eq(λ i => Some(text(from, stack, i)), _, _, number)))
     }
 }
 
@@ -319,7 +343,7 @@ namespace Arguments {
         count_from(stack, k).to_nat() = arguments(from, stack).drop(n).len()
     {
         have all := counted(from, stack);
-        rw(len_drop(arguments(from, stack), n), std::data::list::facts::index_sub_is(arguments(from, stack).len(), n), count_from);
+        rw(len_drop(arguments(from, stack), n), count_from);
         if k < count(stack) { by omega } else { by omega }
     }
 
@@ -330,10 +354,10 @@ namespace Arguments {
     ): at(arguments(from, stack).drop(n), m, h) = text(from, stack, k + i) {
         let args := arguments(from, stack);
         have all := counted(from, stack);
-        have some := len_drop(args, n).trans(std::data::list::facts::index_sub_is(args.len(), n));
+        have some := len_drop(args, n);
         have inside: n + m < args.len() := by omega;
         have number: (k + i).to_nat() = n + m := by omega;
-        at_of_nth(_, _, h, _, std::data::list::facts::nth_from(args, n, m).trans(read_index(args, n + m, inside).found.trans(map_eq(λ t => Some(t), _, _, each(from, stack, k + i, n + m, inside, number)))))
+        at_of_nth(std::data::list::facts::nth_from(args, n, m).trans(read_index(args, n + m, inside).found.trans(map_eq(λ t => Some(t), _, _, each(from, stack, k + i, n + m, inside, number)))))
     }
 }
 

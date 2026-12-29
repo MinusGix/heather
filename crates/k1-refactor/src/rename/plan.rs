@@ -149,6 +149,8 @@ pub(super) fn plan_global_batch(
         &raw_targets,
         &collision_candidates,
         opts.allow_errors,
+        opts.comments,
+        opts.to_method,
         file_info_cache,
     )?;
     warnings.extend(elab_warnings);

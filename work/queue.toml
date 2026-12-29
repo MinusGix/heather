@@ -1,5 +1,5 @@
 # Minus chooses the order. New work/*.md notes start in Inbox automatically.
-now = []
+now = ["std-api-cleanup"]
 next = []
 parked = []
 done = ["shared-lowering", "owned-generics"]

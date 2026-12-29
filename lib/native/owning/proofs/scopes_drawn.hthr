@@ -60,7 +60,7 @@ namespace Native::Owning::Outline {
             [] => λ ts e vs n => match below_or_ge(n, ts.size) {
                 Inl(low) => entered_low(held(e), ts.size, [], vs, n, low),
                 Inr(high) =>
-                    Eq::trans(Table::get_above(e.vals, n, eq_subst_l(λ (m: ℕ) => m <= n, env_size(e), high)), Places::side_false(leb(Succ(n), ts.size), held(e)(n), None, leb_false(_, _, just_above(ts.size, n, high)))),
+                    Eq::trans(Table::get_above(e.vals, n, eq_subst_l(λ (m: ℕ) => m <= n, env_size(e), high)), Places::side_false(Nat::le_bool(Succ(n), ts.size), held(e)(n), None, leb_false(_, _, just_above(ts.size, n, high)))),
             },
             [u, ..us] with (ih) => λ ts e vs n => {
                 let f := push(e, vs.fst);
@@ -94,15 +94,15 @@ namespace Native::Owning::Outline {
     }
 
     fn is_in(t: Table<Is>, xs: List<Is>, n: ℕ) → Is {
-        Bool::select(leb(Succ(n), t.size), is_or_other(t.get(n)), Places::at_or(xs, Is::other)(n - t.size))
+        if n < t.size { is_or_other(t.get(n)) } else { Places::at_or(xs, Is::other)(n - t.size) }
     }
 
     theorem is_low(t: Table<Is>, xs: List<Is>, n: ℕ, low: n < t.size): is_in(t, xs, n) = is_or_other(t.get(n)) {
-        Places::side_true(leb(Succ(n), t.size), _, _, leb_true(_, _, low))
+        Places::side_true(Nat::le_bool(Succ(n), t.size), _, _, leb_true(_, _, low))
     }
 
     theorem is_behind(t: Table<Is>, xs: List<Is>, i: ℕ): is_in(t, xs, t.size + i) = Places::at_or(xs, Is::other)(i) {
-        Places::side_false(leb(Succ(t.size + i), t.size), _, _, leb_false(_, _, just_past(t.size, i))).trans(cong_fn(Places::at_or(xs, Is::other), off_by(t.size, i)))
+        Places::side_false(Nat::le_bool(Succ(t.size + i), t.size), _, _, leb_false(_, _, just_past(t.size, i))).trans(cong_fn(Places::at_or(xs, Is::other), off_by(t.size, i)))
     }
 
     theorem is_pushed(xs: List<Is>): (t: Table<Is>) → (n: ℕ) → is_or_other(push_is(t, xs).get(n)) = is_in(t, xs, n) {
@@ -110,7 +110,7 @@ namespace Native::Owning::Outline {
             [] => λ t n => match below_or_ge(n, t.size) {
                 Inl(low) => is_low(t, [], n, low),
                 Inr(high) =>
-                    Eq::trans(cong_fn(is_or_other, Table::get_above(t, n, high)), Places::side_false(leb(Succ(n), t.size), _, _, leb_false(_, _, just_above(t.size, n, high)))),
+                    Eq::trans(cong_fn(is_or_other, Table::get_above(t, n, high)), Places::side_false(Nat::le_bool(Succ(n), t.size), _, _, leb_false(_, _, just_above(t.size, n, high)))),
             },
             [x, ..xs] with (ih) => λ t n => {
                 have later := ih(t.push(x), n);

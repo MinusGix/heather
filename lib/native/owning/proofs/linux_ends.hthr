@@ -160,7 +160,7 @@ namespace Native::Owning::InHeap {
             grows_all(ts)(t3)(n + 1, _, grows_one(t2, long)(n + 1, _, cong_fn(t2.get(), s1.symm).trans(Table::get_newest(t1, after))));
         have things: vals_at(u, xs) = Some(ts) :=
             cong_fn(λ (a: ℕ) => vals_at(u, Outline::from_on(a, k)), s3.symm).trans(newest_all(ts)(t3));
-        have low: at_ < k := nth_some_below(ts, at_, e, there);
+        have low: at_ < k := nth_some_below(there);
         have e_there: u.get(n + 3 + at_) = Some(e) :=
             value_at(u, xs)(ts, things, at_, e, n + 3 + at_, there, nth_from(k)(n + 3, at_, low));
         have e2_there: u5.get(m + 1) = Some(e2) := cong_fn(u5.get(), s4.symm).trans(Table::get_newest(u4, e2));

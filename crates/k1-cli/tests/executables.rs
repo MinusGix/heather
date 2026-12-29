@@ -25,6 +25,46 @@ fn main(errors: &mut Errors, out: &mut Output) → u8 {
 }
 "#;
 
+fn assert_page_separated_elf(elf: &[u8]) {
+    const PT_LOAD: u32 = 1;
+    const PT_GNU_STACK: u32 = 0x6474_e551;
+    const PF_X: u32 = 1;
+    const PF_W: u32 = 2;
+    const PF_R: u32 = 4;
+    let u16_at = |at| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    assert_eq!(&elf[..4], b"\x7fELF");
+    assert_eq!(u64_at(24), 0x40_1000, "e_entry should be page-aligned at 0x401000");
+    let phoff = usize::try_from(u64_at(32)).unwrap();
+    let phentsize = usize::from(u16_at(54));
+    let phnum = usize::from(u16_at(56));
+    assert_eq!((phoff, phentsize), (64, 56));
+    assert!(phnum >= 3, "expected PT_GNU_STACK + PF_R header + PF_R|PF_X code, got {phnum} phdrs");
+    let phdr = |i: usize| {
+        let base = phoff + i * phentsize;
+        (u32_at(base), u32_at(base + 4), u64_at(base + 8), u64_at(base + 16), u64_at(base + 32), u64_at(base + 40), u64_at(base + 48))
+    };
+    // phdr[0]: PT_GNU_STACK RW (non-executable)
+    assert_eq!(phdr(0), (PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 0, 0));
+    // phdr[1]: PF_R read-only ELF header segment at p_offset = 0, p_vaddr = 0x400000
+    let header_len = (64 + phnum * 56) as u64;
+    assert_eq!(phdr(1), (PT_LOAD, PF_R, 0, 0x40_0000, header_len, header_len, 4096));
+    // phdr[2]: PF_R | PF_X executable code segment at p_offset = 0x1000, p_vaddr = 0x401000
+    let (c_type, c_flags, c_off, c_vaddr, c_filesz, c_memsz, c_align) = phdr(2);
+    assert_eq!((c_type, c_flags, c_off, c_vaddr, c_align), (PT_LOAD, PF_R | PF_X, 0x1000, 0x40_1000, 4096));
+    assert!(c_filesz > 0 && c_filesz == c_memsz);
+    // Every PT_LOAD has page-aligned p_offset and p_vaddr, and honors W^X.
+    for i in 1..phnum {
+        let (p_type, p_flags, p_off, p_vaddr, _, _, p_align) = phdr(i);
+        assert_eq!(p_type, PT_LOAD);
+        assert_eq!(p_off % 4096, 0, "phdr[{i}] p_offset {p_off:#x} not page-aligned");
+        assert_eq!(p_vaddr % 4096, 0, "phdr[{i}] p_vaddr {p_vaddr:#x} not page-aligned");
+        assert_eq!(p_align, 4096);
+        assert_ne!(p_flags & (PF_W | PF_X), PF_W | PF_X, "phdr[{i}] violates W^X");
+    }
+}
+
 #[test]
 fn a_main_becomes_a_program_without_a_linker() {
     let at = Place::new("program");
@@ -32,6 +72,7 @@ fn a_main_becomes_a_program_without_a_linker() {
     let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
     // The first build after a change of the compiler also says that it checks the compiler.
     assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
+    assert_page_separated_elf(&fs::read(at.0.join("prints")).unwrap());
     let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
     let out = start(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
@@ -112,6 +153,7 @@ fn a_program_reads_its_input_to_the_end() {
     at.write("passes.hthr", PASSES);
     at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr"]);
+    assert_page_separated_elf(&fs::read(at.0.join("passes")).unwrap());
     let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
     // One byte, exactly a page, one more, and several pages.
     for size in [0, 1, 4096, 4097, 50_000] {
@@ -246,6 +288,85 @@ fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<T
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
 }
 
+/// Linux allows `execve(path, {NULL}, envp)` (`argc == 0`): no program name and no arguments.
+#[test]
+fn a_program_runs_with_empty_argv_argc_zero() {
+    let at = Place::new("argc_zero");
+    // Reads `args: List<Text>` and writes their count and contents to `out: &mut Output`.
+    at.write("count_args.hthr", r#"import std::std;
+import std::word;
+import std::world::output;
+import std::world::tell;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → u8 {
+    let _ := write_number(&mut out, BitVec::of_nat(args.len()));
+    let _ := out.write(b":");
+    for a in args {
+        let _ := out.write(a);
+        let _ := out.write(b"|");
+    }
+    let _ := out.write(b"\n");
+    BitVec::of_nat(args.len())
+}
+"#);
+    // Returns `Result<u8, Error>` so an `Err` formats the program's name on stderr.
+    at.write("fails_args.hthr", r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>) → Result<u8, Error> {
+    match args {
+        [] => Err(Error { number: 2 }),
+        _ => Ok(BitVec::of_nat(args.len())),
+    }
+}
+"#);
+    at.beside(&["build", "count_args.hthr", "--proof", "count_proof.hthr"]);
+    at.beside(&["check", "count_proof.hthr"]);
+    at.beside(&["build", "fails_args.hthr", "--proof", "fails_proof.hthr"]);
+    at.beside(&["check", "fails_proof.hthr"]);
+
+    // Sanity check with ordinary non-empty `argv`.
+    let out = Command::new(at.0.join("count_args")).args(["a", "bc"]).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"2:a|bc|\n"[..], &b""[..]));
+    let out = Command::new(at.0.join("fails_args")).arg0("fails_args").output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"fails_args: no such file\n"[..]));
+
+    // Real Linux `execve(bin, {NULL}, envp)` with `argc == 0` (both inherited and empty `envp`).
+    at.write("exec_empty.c", r#"#include <stddef.h>
+#include <unistd.h>
+
+extern char **environ;
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 125;
+    char *const empty_argv[] = { NULL };
+    char *const empty_envp[] = { NULL };
+    execve(argv[1], empty_argv, argc >= 3 ? empty_envp : environ);
+    return 126;
+}
+"#);
+    let cc = Command::new("cc").current_dir(&at.0).args(["-std=c99", "-Wall", "-Wextra", "-Werror", "exec_empty.c", "-o", "exec_empty"]).status().unwrap();
+    assert!(cc.success(), "cc failed: {cc}");
+
+    for clear in [false, true] {
+        let mut run = Command::new(at.0.join("exec_empty"));
+        run.arg(at.0.join("count_args"));
+        if clear { run.arg("clear"); }
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"0:\n"[..], &b""[..]), "count_args clear={clear}");
+
+        let mut run = Command::new(at.0.join("exec_empty"));
+        run.arg(at.0.join("fails_args"));
+        if clear { run.arg("clear"); }
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b": no such file\n"[..]), "fails_args clear={clear}");
+    }
+}
+
 /// An `Err` that `main` returns is a line on the errors, and the status 1.
 #[test]
 fn a_program_says_what_went_wrong() {
@@ -266,7 +387,7 @@ fn a_program_says_what_went_wrong() {
     if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
 }}\n"));
     at.beside(&["build", "numbers.hthr"]);
-    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
+    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[3, 3], 1, "broken pipe\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
         let out = Command::new(at.0.join("numbers")).arg0("numbers").args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
         assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), &*(if line.is_empty() { String::new() } else { format!("numbers: {line}") })));
     }
@@ -316,6 +437,7 @@ fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Resul
     at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
     at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr"]);
+    assert_page_separated_elf(&fs::read(at.0.join("marks")).unwrap());
     at.beside(&["build", "hello.hthr"]);
     // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
     at.write("many.hthr", r#"import std::world;

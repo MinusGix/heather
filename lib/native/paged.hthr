@@ -13,9 +13,12 @@ namespace Native {
     // What `Paged` needs: 4,096 bytes, and its two numbers.
     fn zero_room → List<u8> { List::replicate(4112, 0) }
 
-    theorem room_small(room: List<u8>, long: room.len() = 4112): room.len() < pow(2, 64) { by omega }
+    theorem room_small(room: List<u8>, long: room.len() = 4112): room.len() < 2 ^ 64 { by omega }
 
-    theorem absurd_long({ P: Sort }, room: List<u8>, long: room.len() = 4120, no: leb(8, room.len()) = false): P {
+    theorem absurd_long(
+        { P: Sort }, room: List<u8>,
+        long: room.len() = 4120, no: Nat::le_bool(8, room.len()) = false,
+    ): P {
         rw(long) in no;
         impossible_tf(no)
     }
@@ -28,18 +31,20 @@ namespace Native {
     register native stack_from::native;
 
     // The second room of a program: an address, and a page.
-    theorem second_small(room: List<u8>, long: room.len() = 4120): room.len() < pow(2, 64) { by omega }
+    theorem second_small(room: List<u8>, long: room.len() = 4120): room.len() < 2 ^ 64 { by omega }
 
     // The page. `room.drop(8)` would be a constant without anything in it if the room had less, and code can't write into
     // that. This is always a part of the room.
-    fn out_page(room: List<u8>) → List<u8> { if h: leb(8, room.len()) { Form::after(room, 8, h) } else { room } }
+    fn out_page(room: List<u8>) → List<u8> {
+        if h: Nat::le_bool(8, room.len()) { Form::after(room, 8, h) } else { room }
+    }
 
     theorem out_page_is(
         room: List<u8>,
         long: room.len() = 4120, blank: room.drop(8) = zero_room,
     ): out_page(room) = zero_room {
         rw(out_page);
-        if h: leb(8, room.len()) { blank } else { absurd_long(room, long, h) }
+        if h: Nat::le_bool(8, room.len()) { blank } else { absurd_long(room, long, h) }
     }
 }
 

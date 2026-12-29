@@ -8,7 +8,7 @@
 // Three laws make a join what it is. That it doesn't depend on the order of its arguments,
 // and the rest that one expects of it, follows from them.
 export import std::algebra::order;
-import std::finite::set;
+import self::compare;
 import std::num::int;
 
 class JoinSemilattice<A: PartialOrder> {
@@ -138,91 +138,72 @@ theorem JoinSemilattice::top_join<K: JoinSemilattice + OrderTop>(x: K): K.join(K
     K.trans(K.join_comm(K.top, x), K.join_eq_right(K.le_top(x)))
 }
 
+theorem JoinSemilattice::join_top<K: JoinSemilattice + OrderTop>(x: K): K.join(x, K.top) ≈ K.top {
+    K.join_eq_right(K.le_top(x))
+}
+
 theorem MeetSemilattice::bottom_meet<K: MeetSemilattice + OrderBottom>(x: K): K.meet(K.bottom, x) ≈ K.bottom {
     K.meet_eq_left(K.bottom_le(x))
+}
+
+theorem MeetSemilattice::meet_bottom<K: MeetSemilattice + OrderBottom>(x: K): K.meet(x, K.bottom) ≈ K.bottom {
+    K.trans(K.meet_comm(x, K.bottom), K.bottom_meet(x))
 }
 
 theorem MeetSemilattice::top_meet<K: MeetSemilattice + OrderTop>(x: K): K.meet(x, K.top) ≈ x {
     K.meet_eq_left(K.le_top(x))
 }
 
+theorem MeetSemilattice::meet_top<K: MeetSemilattice + OrderTop>(x: K): K.meet(K.top, x) ≈ x {
+    K.trans(K.meet_comm(K.top, x), K.top_meet(x))
+}
+
 // # Types that have them
 
-// The larger of two numbers is their join.
-instance<K: Order + Max> JoinSemilattice<K> {
+// The larger of two values is their join, and the smaller is their meet.
+instance<K: PartialOrder + Max> JoinSemilattice<K> {
     join := K.max,
     le_join_left := K.le_max_left,
     le_join_right := K.le_max_right,
     join_le := λ x y z h g => K.max_le(h, g),
 }
 
-instance JoinSemilattice<ℕ> {
-    join := max,
-    le_join_left := le_max_l,
-    le_join_right := le_max_r,
-    join_le := λ x y z h g => max_le(x, y, z, h, g),
+instance<K: PartialOrder + Min> MeetSemilattice<K> {
+    meet := K.min,
+    meet_le_left := K.min_le_left,
+    meet_le_right := K.min_le_right,
+    le_meet := λ x y z h g => K.le_min(h, g),
 }
 
-instance MeetSemilattice<ℕ> {
-    meet := min,
-    meet_le_left := min_le_l,
-    meet_le_right := min_le_r,
-    le_meet := λ x y z h g => le_min(x, y, z, h, g),
+instance Max<ℕ> {
+    max := max,
+    le_max_left := le_max_l,
+    le_max_right := le_max_r,
+    max_le := λ x y z h g => max_le(x, y, z, h, g),
+}
+
+instance Min<ℕ> {
+    min := min,
+    min_le_left := min_le_l,
+    min_le_right := min_le_r,
+    le_min := λ x y z h g => le_min(x, y, z, h, g),
 }
 
 instance OrderBottom<ℕ> {
     bottom := 0,
-    bottom_le := le_base,
+    bottom_le := nonneg,
 }
 
-instance JoinSemilattice<Int> {
-    join := Int::max,
-    le_join_left := Int::le_max_l,
-    le_join_right := Int::le_max_r,
-    join_le := λ x y z h g => Int::max_le(x, y, z, h, g),
+instance Max<Int> {
+    max := Int::max,
+    le_max_left := Int::le_max_l,
+    le_max_right := Int::le_max_r,
+    max_le := λ x y z h g => Int::max_le(x, y, z, h, g),
 }
 
-instance MeetSemilattice<Int> {
-    meet := Int::min,
-    meet_le_left := Int::min_le_l,
-    meet_le_right := Int::min_le_r,
-    le_meet := λ x y z h g => Int::le_min(x, y, z, h, g),
-}
-
-// What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.
-namespace FinSet<A: Compare> {
-    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
-
-    instance Exact<FinSet<A>> { eq_of_same := λ s t h => h }
-
-    instance PartialOrder<FinSet<A>> {
-        le := FinSet::le,
-        le_refl := FinSet::le_refl,
-        le_trans := λ s t u h g => FinSet::le_trans(h, g),
-        le_of_same := λ s t h => {
-            have same: s = t := h;
-            rw(same);
-            FinSet::le_refl(t)
-        },
-        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
-    }
-
-    instance JoinSemilattice<FinSet<A>> {
-        join := union,
-        le_join_left := le_union_left,
-        le_join_right := le_union_right,
-        join_le := λ s t u h g => union_le(h, g),
-    }
-
-    instance MeetSemilattice<FinSet<A>> {
-        meet := inter,
-        meet_le_left := inter_le_left,
-        meet_le_right := inter_le_right,
-        le_meet := λ s t u h g => le_inter(h, g),
-    }
-
-    instance OrderBottom<FinSet<A>> {
-        bottom := [],
-        bottom_le := empty_le,
-    }
+instance Min<Int> {
+    min := Int::min,
+    min_le_left := Int::min_le_l,
+    min_le_right := Int::min_le_r,
+    le_min := λ x y z h g => Int::le_min(x, y, z, h, g),
 }

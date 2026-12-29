@@ -10,7 +10,6 @@ import std::data::list::list;
 import std::data::list::total;
 import std::data::list::written;
 import std::num;
-import std::num::nat::{ mul };
 import std::tactic;
 import x86::Arith::Lanes;
 import x86::Arith::Packed;
@@ -50,7 +49,7 @@ namespace InLanes({ n, w, from, p: Nat }) {
         h: InLanes(x, from, p, a),
         room: p <= 128 / w,
     ): InLanes(Lanes::each(f, x), from, p, Lanes::mapLanes(w, f, a)) {
-        λ j less => nth_map_some(x.items, f, from + j, _, h(j, less)).trans(cong_fn(λ v => Some(v), Lanes::map(w, f, a, j, by omega).symm))
+        λ j less => nth_map_some(f, h(j, less)).trans(cong_fn(λ v => Some(v), Lanes::map(w, f, a, j, by omega).symm))
     }
 
     theorem both(
@@ -73,12 +72,12 @@ namespace InLanes({ n, w, from, p: Nat }) {
         { x: Lanes<Bits(w), n> }, { a: Bits(128) },
         h: InLanes(x, from, p, a),
     ): InLanes(Lanes::each(λ v => v, x), from, p, a) {
-        λ j less => nth_map_some(x.items, λ v => v, from + j, _, h(j, less))
+        λ j less => nth_map_some(λ v => v, h(j, less))
     }
 
     // Zero everywhere.
     theorem zero(inside: from + p <= n): InLanes(std::data::lanes::core::Lanes::all(n, bv(0, w)), from, p, bv(0, 128)) {
-        λ j less => Eq::trans(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => Eq::trans(BitVec::bit_at_of_nat_zero(w, b), Lanes::lane_bit(bv(0, 128), w, j, b, inside).trans(BitVec::bit_at_of_nat_zero(128, _))))))
+        λ j less => Eq::trans(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(λ b inside => Eq::trans(BitVec::bit_at_of_nat_zero(w, b), Lanes::lane_bit(bv(0, 128), w, j, b, inside).trans(BitVec::bit_at_of_nat_zero(128, _))))))
     }
 
     // Fewer lanes of the same register.
@@ -123,7 +122,7 @@ namespace Bits {
     // A shift by `k` lanes.
     theorem lane_down(x: Bits(128), w, c, k, j: ℕ, e: c = w * k): (x >> c).lane(w, j) = x.lane(w, k + j) {
         have place: w * (k + j) = c + w * j := mul_add_distr(w, k, j).trans(cong_fn(λ c => c + w * j, e.symm));
-        BitVec::ext_bit_at(w, _, _, λ b less => Eq::trans(Lanes::lane_bit(x >> c, w, j, b, less), Eq::trans(shr_bit(x, c, _), Eq::trans(cong_fn(x.bit(), down_index(c, w * j, _, b, place)), Lanes::lane_bit(x, w, k + j, b, less)))))
+        BitVec::ext_bit_at(λ b less => Eq::trans(Lanes::lane_bit(x >> c, w, j, b, less), Eq::trans(shr_bit(x, c, _), Eq::trans(cong_fn(x.bit(), down_index(c, w * j, _, b, place)), Lanes::lane_bit(x, w, k + j, b, less)))))
     }
 }
 
@@ -131,14 +130,14 @@ namespace Bits {
 
 namespace Bytewise {
     // `n` items of `k` bytes from `la` on.
-    fn items(m: Bytewise, k: ℕ, la: Linear, n: ℕ) → List<Bits(mul(8, k))> {
-        list_of(n, λ i _ => m.word(mul(8, k), k, la + bv(mul(k, i), 64)))
+    fn items(m: Bytewise, k: ℕ, la: Linear, n: ℕ) → List<Bits(8 * k)> {
+        list_of(n, λ i _ => m.word(8 * k, k, la + bv(k * i, 64)))
     }
 
     theorem len_items(m: Bytewise, k: ℕ, la: Linear, n: ℕ): m.items(k, la, n).len() = n { len_list_of(n, _) }
 
     theorem nth_items(m: Bytewise, k: ℕ, la: Linear, n, i: ℕ, less: i < n):
-        m.items(k, la, n).get(i) = Some(m.word(mul(8, k), k, la + bv(mul(k, i), 64)))
+        m.items(k, la, n).get(i) = Some(m.word(8 * k, k, la + bv(k * i, 64)))
     {
         nth_list_of(n, _, i, less)
     }
@@ -147,16 +146,14 @@ namespace Bytewise {
     theorem loaded(
         m: Bytewise, k: ℕ, la: Linear, count, i, n: ℕ, there: i + n <= m.items(k, la, count).len(), from, p: ℕ,
         inside: from + p <= n,
-        room: mul(k, p) <= 16,
-    ):
-        InLanes(Lanes::load(m.items(k, la, count), i, n, there), from, p, m.word(128, 16, la + bv(mul(k, i + from), 64)))
-    {
+        room: k * p <= 16,
+    ): InLanes(Lanes::load(m.items(k, la, count), i, n, there), from, p, m.word(128, 16, la + bv(k * (i + from), 64))) {
         have whole: i + n <= count := { rw(len_items(m, k, la, count).symm); there };
         λ j less => {
-            have place: la + bv(mul(k, i + from), 64) + bv(mul(k, j), 64) = la + bv(mul(k, i + (from + j)), 64) :=
-                Eq::trans(Linear::plus_plus(la, mul(k, i + from), mul(k, j)), cong_fn(λ a => la + bv(a, 64), Eq::trans(mul_add_distr(k, i + from, j).symm, cong_fn(mul(k), by omega))));
-            have small: Le(mul(k, Succ(j)), 16) := le_trans(_, _, _, mul_le_mono_l(k, Succ(j), p, less), room);
-            Lanes::nth_load(m.items(k, la, count), i, n, there, from + j, by omega).trans(nth_items(m, k, la, count, i + (from + j), by omega).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(m.word(mul(8, k), k), place), lane_there(m, 128, 16, la + bv(mul(k, i + from), 64), k, j, Refl(), small).symm))))
+            have place: la + bv(k * (i + from), 64) + bv(k * j, 64) = la + bv(k * (i + (from + j)), 64) :=
+                Eq::trans(Linear::plus_plus(la, k * (i + from), k * j), cong_fn(λ a => la + bv(a, 64), Eq::trans(mul_add_distr(k, i + from, j).symm, cong_fn(λ v => k * v, by omega))));
+            have small: k * Succ(j) <= 16 := le_trans(_, _, _, mul_le_mono_l(k, Succ(j), p, less), room);
+            Lanes::nth_load(m.items(k, la, count), i, n, there, from + j, by omega).trans(nth_items(m, k, la, count, i + (from + j), by omega).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(m.word(8 * k, k), place), lane_there(m, 128, 16, la + bv(k * (i + from), 64), k, j, Refl(), small).symm))))
         }
     }
 }
@@ -185,7 +182,7 @@ namespace InLanes {
     }
 
     theorem shift_right_min(n: ℕ, x: Bits(n), k: ℕ): x >> min(k, n) = x >> k {
-        BitVec::ext_bit_at(n, x >> min(k, n), x >> k, λ i _ => {
+        BitVec::ext_bit_at(λ i _ => {
             have lhs := BitVec::bit_at_shift_right(n, x, min(k, n), i);
             have rhs := BitVec::bit_at_shift_right(n, x, k, i);
             if h: k <= n {

@@ -29,6 +29,7 @@ Kernels:
 Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
+- [ELF object files and executables](native/elf-design.md): what the ELF64 formalization covers today (`lib/native/object`, `lib/native/executable`, `Standalone`), correctness gaps, features needed for compilation and foreign-code analysis, unifying `heather run` with `main`, loader portability, closing the Rust `.h`/I/O trust gaps, external test suites, and `k1` replay.
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
 - [Numbers in ℕ, kept in words](native/numbers-in-words.md): whether a function may use ℕ for its own places and counts, and what the compiler would do with them. Decided: we wait. One page.
 - [Bit widths, machine words, and `ByWidth`](native/widths-design.md): the five layers separating width-free `ℕ`, arbitrary `BitVec(n)` with `Width::container(n)` lowering, hardware `Width`/`ByWidth`, `WordMode` (including 16/32/64-bit modes), and fixed `u64`.

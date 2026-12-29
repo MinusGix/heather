@@ -7,7 +7,6 @@
 // to the ends of that bridge.
 export import self::backtrack;
 export import self::classes;
-import std::cost::run;
 import std::cost::union_find;
 import std::data::list::list;
 import std::tactic::ground;
@@ -424,7 +423,7 @@ namespace UfImage<R> {
     fn new(n: ℕ) → UfImage<R> { UfImage::mk(UnionFind::new(n), count_from(0, n).map(λ i => UfLeaf(i))) }
 
     theorem leaf_read(o: Option<ℕ>, i: ℕ, h: o.unwrap_or(0) = i):
-        map_option(λ j => UfLeaf<R>(j), o).unwrap_or(UfLeaf(i)) = UfLeaf(i)
+        o.map(λ j => UfLeaf<R>(j)).unwrap_or(UfLeaf(i)) = UfLeaf(i)
     {
         match o {
             None => Refl(),
@@ -435,7 +434,7 @@ namespace UfImage<R> {
     theorem proof_new({ n, i: ℕ }, in_i: i < n): new<R>(n).proof(i) = UfLeaf(i) {
         calc {
             new<R>(n).proof(i) = count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i).unwrap_or(UfLeaf(i)) := cong_fn(λ k => count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k).unwrap_or(UfLeaf(i)), UnionFind::new_find(n, i, in_i)),
-            _ = map_option(λ j => UfLeaf<R>(j), count_from(0, n).get(i)).unwrap_or(UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
+            _ = count_from(0, n).get(i).map(λ j => UfLeaf<R>(j)).unwrap_or(UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
             _ = UfLeaf(i) := leaf_read(count_from(0, n).get(i), i, UnionFind::count_index(0, n, i, in_i).trans(plus_zero_right(i))),
         }
     }
@@ -557,7 +556,7 @@ namespace UfImage<R> {
         h: v.explain(a, b) = Some(path),
     ): Walk(path, a, b) ∧ OfLinks(path, given) {
         match UnionFind::cases(v.forest.connected(a, b)) {
-            Inr(no) => Option::none_ne_some(path, explain_none(no).symm.trans(h), _),
+            Inr(no) => Option::none_ne_some(explain_none(no).symm.trans(h)),
             Inl(yes) => {
                 let size := UnionFind::made_forest(right.made).left;
                 let ⟨in_a, in_b⟩ := UnionFind::connected_inside(v.forest, yes);
@@ -567,7 +566,7 @@ namespace UfImage<R> {
                 rw(size) in in_b;
                 have here: v.proof(a).has(a) := right.members(a, a, in_a, in_a).mpr(Refl());
                 have there: v.proof(a).has(b) := right.members(a, b, in_a, in_b).mpr(one);
-                rw(-(Option::some_inj(_, _, explain_some(yes).symm.trans(h))));
+                rw(-(Option::some_inj(explain_some(yes).symm.trans(h))));
                 ⟨ProofTree::path_walks(v.proof(a), right.bridged(a, in_a), here, there, Refl()), ProofTree::path_cites(_, a, b, right.cited(a, in_a), λ _ none => match none {})⟩
             },
         }
@@ -604,21 +603,18 @@ theorem buf_right_union<R>(
     have there_a: f.inside(a) := leb_true(Succ(a), f.n, low_a);
     have there_b: f.inside(b) := leb_true(Succ(b), f.n, low_b);
     let one := UnionFind::connected_iff(f, low_a, low_b);
-    let good := λ (t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
-    either_branch(
-        Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))),
-        good,
-        λ yes => UfImage::right_join(right, reason, in_a, in_b, λ same => {
-            let apart := Bool::and_true_split(_, _, yes).right;
+    match yes: Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))) {
+        true => UfImage::right_join(right, reason, in_a, in_b, λ same => {
+            let apart := Bool::and_true_split(yes).right;
             rw(one.mpr(same)) in apart;
             by ground(apart)
         }),
-        λ no => {
-            rw(there_a, there_b) in no;
-            have together: f.connected(a, b) := by ground(Bool::not, no);
+        false => {
+            rw(there_a, there_b) in yes;
+            have together: f.connected(a, b) := by ground(Bool::not, yes);
             UfImage::right_known(right, in_a, in_b, one.mp(together))
         },
-    )
+    }
 }
 
 theorem buf_right_push<R>(

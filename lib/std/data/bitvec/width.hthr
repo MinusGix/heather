@@ -158,13 +158,13 @@ namespace Width {
         }
     }
 
-    theorem bytes_eq_pow2(w: Width): w.bytes() = pow(2, w.log2_bytes()) {
+    theorem bytes_eq_pow2(w: Width): w.bytes() = 2 ^ w.log2_bytes() {
         match w {
             _ => Refl(),
         }
     }
 
-    theorem bits_eq_pow2(w: Width): w.bits() = pow(2, w.log2_bytes() + 3) {
+    theorem bits_eq_pow2(w: Width): w.bits() = 2 ^ (w.log2_bytes() + 3) {
         match w {
             _ => Refl(),
         }
@@ -286,7 +286,7 @@ namespace Width {
     fn unpack_u(n: ℕ, raw: BitVec(container(n).bits())) → BitVec(n) { raw.resize(n) }
 
     // Canonical unsigned invariant: top `waste(n)` bits of `raw` are zero.
-    fn IsPackedU(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw.to_nat() < pow(2, n) }
+    fn IsPackedU(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw.to_nat() < 2 ^ n }
 
     theorem pack_u_to_nat(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_u(n, x).to_nat() = x.to_nat() {
         BitVec::resize_to_nat(n, container(n).bits(), container_fits(n, fits), x)
@@ -397,14 +397,14 @@ namespace Width {
             have step1 := BitVec::bit_at_resize(pack_s(n, x), n, i, hi);
             have step2 := BitVec::bit_at_tabulate(
                 container(n).bits(),
-                λ k => select(leb(n, k), x.sign_bit(), x.bit_at(k)),
+                λ k => Bool::select(Nat::le_bool(n, k), x.sign_bit(), x.bit_at(k)),
                 i,
                 by omega,
             );
-            have low: leb(n, i) = false := leb_false(n, i, hi);
+            have low: Nat::le_bool(n, i) = false := leb_false(n, i, hi);
             calc {
                 unpack_s(n, pack_s(n, x)).bit_at(i) = pack_s(n, x).bit_at(i) := step1,
-                _ = select(leb(n, i), x.sign_bit(), x.bit_at(i)) := step2,
+                _ = Bool::select(Nat::le_bool(n, i), x.sign_bit(), x.bit_at(i)) := step2,
                 _ = x.bit_at(i) := by rw(low),
             }
         }
@@ -737,13 +737,13 @@ namespace ByWidth {
         }) ↔ o = Some(x)
     {
         match o {
-            None => ⟨λ h => match h {}, λ e => Option::none_ne_some(x, e, False)⟩,
+            None => ⟨λ h => match h {}, λ e => Option::none_ne_some(e)⟩,
             Some(v) => ⟨
                 λ h => match h {
                     Inl(e) => by rw(e),
                     Inr(no) => match no {},
                 },
-                λ e => Inl(Option::some_inj(v, x, e).symm),
+                λ e => Inl(Option::some_inj(e).symm),
             ⟩,
         }
     }
@@ -862,7 +862,7 @@ namespace WordMode {
     theorem items_per_word_eq_pow2(
         m: WordMode, w: Width,
         h: w.bits() <= m.word_bits(),
-    ): m.items_per_word(w) = pow(2, m.item_shift(w)) {
+    ): m.items_per_word(w) = 2 ^ (m.item_shift(w)) {
         match m {
             WordMode { word } => match (word, w) {
                 (w8, w8) => Refl(),

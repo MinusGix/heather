@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -203,7 +203,7 @@ namespace Places {
         ): Apart(e, z) {
             let L := ahead_right(F, rs).looks;
             let f := what(k, t);
-            let low_ := λ (i: ℕ, low: i < k) => side_true(leb(Succ(i), k), Some(i), None, leb_true(_, _, low));
+            let low_ := λ (i: ℕ, low: i < k) => side_true(Nat::le_bool(Succ(i), k), Some(i), None, leb_true(_, _, low));
             let y_ := L.blinded.rows(up(k, now(t)(y))).dim.here_(mine_here(_)(still));
             // No owner that `e` lies in is one of those.
             let Out :=
@@ -322,12 +322,12 @@ namespace Places {
                 → only_reads(kind_now(k, t, a)) = false
         {
             match xs {
-                [] => λ _ _ _ a h => Option::none_ne_some(a, h, _),
+                [] => λ _ _ _ a h => Option::none_ne_some(h),
                 [x, .._] with (ih) => λ fixed h j a => {
                     let two := none_first(_, _, h);
                     match j {
                         0 =>
-                            λ e loose => along(λ (a: ℕ) => only_reads(kind_now(k, t, a)) = false, Option::some_inj(_, _, e), not_reader(_, or_right(_, _, loose, none_or(_, _, two.fst)))),
+                            λ e loose => along(λ (a: ℕ) => only_reads(kind_now(k, t, a)) = false, Option::some_inj(e), not_reader(_, or_right(_, _, loose, none_or(_, _, two.fst)))),
                         j + 1 => ih(λ j => fixed(Succ(j)), two.snd, j, a),
                     }
                 },
@@ -338,10 +338,10 @@ namespace Places {
             (on: ℕ → Bool) → (j, a: ℕ) → arg(xs, j) = Some(a) → on(j) → Listed(lent_open(xs)(on), a)
         {
             match xs {
-                [] => λ _ _ a h _ => Option::none_ne_some(a, h, _),
+                [] => λ _ _ a h _ => Option::none_ne_some(h),
                 [x, ..xs] with (ih) => λ on j a => match j {
                     0 =>
-                        λ e yes => along(λ (ys: List<ℕ>) => Listed(ys, a), side_true(_, _, _, yes).symm, Inl(Option::some_inj(_, _, e))),
+                        λ e yes => along(λ (ys: List<ℕ>) => Listed(ys, a), side_true(_, _, _, yes).symm, Inl(Option::some_inj(e))),
                     j + 1 =>
                         λ e yes => on_either(on(0), λ (ys: List<ℕ>) => Listed(ys, a), Inr(ih(λ j => on(Succ(j)), j, a, e, yes)), ih(λ j => on(Succ(j)), j, a, e, yes)),
                 },

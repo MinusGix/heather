@@ -1,3 +1,4 @@
+export import std::analysis::real::field;
 export import self::calculus::derivative;
 export import self::calculus::mean_value;
 export import self::calculus::taylor;

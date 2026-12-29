@@ -273,12 +273,13 @@ impl Elab<'_, '_> {
     pub(super) fn is_claim(&mut self, ty: Local, d: usize) -> Result<bool> {
         let orders = self.orders();
         let joined = ["And", "Or"].map(|name| self.module.library("std::core::logic", name));
-        let stops = |id: u32| orders.contains(&id) || joined.contains(&Some(id));
+        let is_true = self.module.library("std::core::bool", "Bool::IsTrue");
+        let stops = |id: u32| orders.contains(&id) || joined.contains(&Some(id)) || is_true == Some(id);
         let ty = self.a.expose(self.module, ty, &stops, d)?;
         Ok(match self.a.get(ty) {
             super::solve::Node::Id(..) => true,
             super::solve::Node::Pi(_, never) => matches!(self.a.get(never), super::solve::Node::Empty(_)),
-            _ => matches!(self.a.head_of(ty), super::solve::Node::Global(id, _) if orders.contains(&id) || joined.contains(&Some(id))),
+            _ => matches!(self.a.head_of(ty), super::solve::Node::Global(id, _) if stops(id)),
         })
     }
 
@@ -1041,8 +1042,9 @@ impl Elab<'_, '_> {
         // and with the parts of a hypothesis.
         let domains = self.domains()?;
         let more = self.module.has_facts() || self.takes_apart(&domains);
+        let bool_claim = !more && self.has_bool_claim(&domains, goal);
         match self.omega_once(&domains, goal, &[], more, false) {
-            Err(_) if more => self.omega_facts(goal),
+            Err(_) if more || bool_claim => self.omega_facts(goal),
             // The numbers in the goal can still be too large to count up to, or
             // the counterexample can have a product that isn't one.
             Err(first) if self.module.operations().is_some() => self.omega_facts(goal).map_err(|e| {
@@ -1231,6 +1233,32 @@ impl Elab<'_, '_> {
     fn takes_apart(&self, domains: &[E]) -> bool {
         let parts = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
         domains.iter().any(|t| matches!(**t.spine().0, Const(id, _) if parts.contains(&Some(id))))
+    }
+
+    /// Whether an assumption or goal mentions a `Bool` equality, `Bool::IsTrue`, or compound negation.
+    fn has_bool_claim(&self, domains: &[E], goal: &E) -> bool {
+        let parts = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
+        let not = self.module.library("std::core::logic", "Not");
+        let bool_ty = self.module.library("std::core::bool", "Bool");
+        let is_true = self.module.library("std::core::bool", "Bool::IsTrue");
+        let interesting = |t: &E| -> bool {
+            let mut cur = t;
+            for _ in 0..4 {
+                match &**cur {
+                    Pi(p, e) if matches!(**e, Empty(_))
+                        || (matches!(**e, Const(..)) && self.beta(e, true, &[]).is_ok_and(|x| matches!(*x, Empty(_)))) =>
+                    {
+                        cur = p;
+                        continue
+                    }
+                    App(f, p) if not.is_some() && matches!(**f, Const(id, _) if Some(id) == not) => { cur = p; continue }
+                    Id(ty, ..) => return bool_ty.is_some() && matches!(**ty, Const(id, _) if Some(id) == bool_ty),
+                    _ => return matches!(**cur.spine().0, Const(id, _) if parts.contains(&Some(id)) || (is_true.is_some() && Some(id) == is_true)),
+                }
+            }
+            false
+        };
+        interesting(goal) || domains.iter().any(interesting)
     }
 
     /// If `plain`, give up on terms that aren't numbers.

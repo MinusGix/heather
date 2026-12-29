@@ -13,7 +13,7 @@ import std::data::list::mem;
 theorem next_time: lcm(12, 18) = 36 { Refl() }
 
 // Now one leaves 5 minutes after the full hour and every 12, the other 11 minutes after and every 35. They meet at minute 221, and then every 420.
-theorem meet: chinese_list([(5, 12), (11, 35)]) = 221 { Refl() }
+theorem meet: Chinese::list([(5, 12), (11, 35)]) = 221 { Refl() }
 
 // # The day of the week
 

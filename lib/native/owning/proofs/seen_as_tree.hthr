@@ -130,7 +130,7 @@ namespace Native::Owning {
             [] => λ _ _ _ _ rest d e some => false_elim(some(append_nil_parts(rest, d, e).fst)),
             [i, ..c] with (ih) => λ v o x h rest d e some => {
                 let on: (m: Option<Thing>) → find(c)(o) = m → m.bind(λ t => go(t, i)) = Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) = cell_if(find(d)(o)) := λ m => match m {
-                    None => λ _ h => Option::none_ne_some(x, h, _),
+                    None => λ _ h => Option::none_ne_some(h),
                     Some(t) => λ at_ _ => match rest {
                         [] => false_elim(some(Refl())),
                         [_, ..rest] => match rest {

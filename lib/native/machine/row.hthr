@@ -18,7 +18,7 @@ import self::laid;
 namespace Native {
     // A register of 128 bits is two places next to each other. Their numbers are above those of every
     // slot, because a frame is smaller than that (`Frame.small`).
-    fn first_wide → ℕ { pow(2, 32) }
+    fn first_wide → ℕ { 2 ^ 32 }
 
     fn wide_place(x: Xmm) → ℕ { first_wide + 2 * x.number() }
 
@@ -68,12 +68,12 @@ namespace Native {
         // `words` from place `w` on, and `regs` below it. `w` is a variable in what is proved here, so that
         // nothing counts up to 2^32.
         fn from_place(w: ℕ, regs: ℕ → Bits(64), words: List<Bits(64)>) → ℕ → Bits(64) {
-            λ p => way(leb(w, p), word_at(words, std::num::nat::sub(p, w)), regs(p))
+            λ p => way(Nat::le_bool(w, p), word_at(words, p - w), regs(p))
         }
 
         theorem next_place(w, k: ℕ): Succ(w + k) = w + Succ(k) { by omega }
 
-        theorem past_by(w, k: ℕ): std::num::nat::sub(w + k, w) = k { by omega }
+        theorem past_by(w, k: ℕ): (w + k) - w = k { by omega }
 
         theorem place_from(
             w: ℕ, regs: ℕ → Bits(64), words: List<Bits(64)>, k: ℕ,

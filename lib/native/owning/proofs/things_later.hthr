@@ -32,9 +32,9 @@ namespace Native::Owning::InHeap {
         AllSince(k, a, xs) → (i: ℕ) → (x: Value) → xs.get(i) = Some(x) → Since(k, a)(x)
     {
         match xs {
-            [] => λ _ _ x no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ x no => Option::none_ne_some(no),
             [y, .._] with (ih) => λ h i x => match i {
-                0 => λ is => carry(Since(k, a), _, _, Option::some_inj(_, _, is), h.fst),
+                0 => λ is => carry(Since(k, a), _, _, Option::some_inj(is), h.fst),
                 i + 1 => λ is => ih(h.snd, i, x, is),
             },
         }
@@ -52,7 +52,7 @@ namespace Native::Owning::InHeap {
     ): (vs: List<Value>) → vals_at(vals, xs) = Some(vs) → AllSince(k, a, vs) {
         match xs {
             [] =>
-                λ vs is => carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, Option::some_inj(_, _, is), ()),
+                λ vs is => carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, Option::some_inj(is), ()),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
                 carry(λ (vs: List<Value>) => AllSince(k, a, vs), _, _, s.is_, (h(x, s.v, s.one), ih(s.rest, s.more)))
@@ -264,11 +264,11 @@ namespace Native::Owning::InHeap {
             receive =>
                 λ v h => (No(_, Refl()), (asked_more(k, a, Lent::input, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))),
             open =>
-                λ v h => either_since(k, a, LinuxCall::open.ways(), leb(4096, v.snd.fst.len()), LinuxCall::open.answered()(v), LinuxCall::open.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+                λ v h => either_since(k, a, LinuxCall::open.ways(), Nat::le_bool(4096, v.snd.fst.len()), LinuxCall::open.answered()(v), LinuxCall::open.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
             fetch =>
-                λ v h => either_since(k, a, LinuxCall::fetch.ways(), leb(3, v.snd.fst.to_nat()), LinuxCall::fetch.answered()(v), LinuxCall::fetch.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
+                λ v h => either_since(k, a, LinuxCall::fetch.ways(), Nat::le_bool(3, v.snd.fst.to_nat()), LinuxCall::fetch.answered()(v), LinuxCall::fetch.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
             close =>
-                λ v h => either_since(k, a, LinuxCall::close.ways(), leb(3, v.snd.fst.to_nat()), LinuxCall::close.answered()(v), LinuxCall::close.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+                λ v h => either_since(k, a, LinuxCall::close.ways(), Nat::le_bool(3, v.snd.fst.to_nat()), LinuxCall::close.answered()(v), LinuxCall::close.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
             more =>
                 λ v h => (No(_, Refl()), (asked_more(k, a, Lent::memory, v.fst, _, ask_more(v.fst.linux, _), h.fst), ())),
         }
@@ -320,15 +320,15 @@ namespace Native::Owning::InHeap {
             → FunSince(k, a, us2, ws2, d2)
     {
         match p {
-            None => λ d2 no => Option::none_ne_some(d2, no, _),
+            None => λ d2 no => Option::none_ne_some(no),
             Some(p) => match q {
-                None => λ d2 no => Option::none_ne_some(d2, no, _),
+                None => λ d2 no => Option::none_ne_some(no),
                 Some(q) => {
                     have one: FunSince(k, a, us2, ws, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d)) :=
                         J(λ (us2: List<Ty>, p: us = us2) => FunSince(k, a, us2, ws, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d)), h, p);
                     have two: FunSince(k, a, us2, ws2, carry(λ (w: Ways) => Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d))) :=
                         J(λ (ws2: Ways, q: ws = ws2) => FunSince(k, a, us2, ws2, carry(λ (w: Ways) => Vals(us2) → Option<Left(w)>, ws, ws2, q, carry(λ (a: List<Ty>) => Vals(a) → Option<Left(ws)>, us, us2, p, d))), one, q);
-                    λ d2 is => carry(FunSince(k, a, us2, ws2), _, _, Option::some_inj(_, _, is), two)
+                    λ d2 is => carry(FunSince(k, a, us2, ws2), _, _, Option::some_inj(is), two)
                 },
             },
         }
@@ -399,7 +399,7 @@ namespace Native::Owning::InHeap {
         match ways {
             [] => λ no => false_elim(no),
             [us, ..rest] with (ih) => λ (r: Vals(us) ∨ Left(rest)) => {
-                let both := Bool::and_true_split(_, _, ok);
+                let both := Bool::and_true_split(ok);
                 match r {
                     Inl(v) => since_out(k, a, s, start, held, item, us, both.left)(v),
                     Inr(y) => ih(both.right)(y),
@@ -417,7 +417,7 @@ namespace Native::Owning::InHeap {
             λ f v x => AllSince(k, a, listed(f.params)(v)) → AllSince(k, a, returned(f.ways)(x).snd),
             λ e name is_ v x h all => {
                 let t := entrance_types(name, e.params(), native::entrance::Native::ways_out(e.ways), e, is_);
-                carry(λ (x: Left(native::entrance::Native::ways_out(e.ways))) => AllSince(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.item, e.ways, Bool::and_true_split(_, _, t.fine).right)(h.witness))
+                carry(λ (x: Left(native::entrance::Native::ways_out(e.ways))) => AllSince(k, a, returned(native::entrance::Native::ways_out(e.ways))(x).snd), _, _, h.proof.is_, since_ways_out(k, a, v.fst, v.snd.fst, all.fst, e.item, e.ways, Bool::and_true_split(t.fine).right)(h.witness))
             },
             f,
         )(v, x, h)

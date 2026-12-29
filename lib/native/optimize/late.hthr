@@ -57,7 +57,8 @@ namespace Native::Optimize {
         fn side(last: ℕ, xs: List<Want>) → List<Want> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => [Want::mk(x.place, one_of(same(x.arm, 0), 0, x.arm + x.arm + last)), ..ih],
+                [x, .._] with (ih) =>
+                    [Want::mk(x.place, one_of(Nat::eq_bool(x.arm, 0), 0, x.arm + x.arm + last)), ..ih],
             }
         }
 
@@ -68,7 +69,7 @@ namespace Native::Optimize {
                 [x, ..xs] with (ih) => λ ys => match ys {
                     [] => [x, ..xs],
                     [y, ..ys] with (after) =>
-                        one_of(same(x.place, y.place), [Want::mk(x.place, one_of(same(x.arm, y.arm), x.arm, 0)), ..ih(ys)], one_of(leb(x.place, y.place), [y, ..after], [x, ..ih([y, ..ys])])),
+                        one_of(Nat::eq_bool(x.place, y.place), [Want::mk(x.place, one_of(Nat::eq_bool(x.arm, y.arm), x.arm, 0)), ..ih(ys)], one_of(Nat::le_bool(x.place, y.place), [y, ..after], [x, ..ih([y, ..ys])])),
                 },
             }
         }
@@ -76,14 +77,14 @@ namespace Native::Optimize {
         fn below(k: ℕ, xs: List<Want>) → List<Want> {
             match xs {
                 [] => [],
-                [x, ..xs] with (ih) => one_of(leb(k, x.place), ih, [x, ..xs]),
+                [x, ..xs] with (ih) => one_of(Nat::le_bool(k, x.place), ih, [x, ..xs]),
             }
         }
 
         fn at_once(xs: List<Want>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => one_of(same(x.arm, 0), [x.place, ..ih], ih),
+                [x, .._] with (ih) => one_of(Nat::eq_bool(x.arm, 0), [x.place, ..ih], ih),
             }
         }
 
@@ -92,10 +93,10 @@ namespace Native::Optimize {
             match xs {
                 [] => None,
                 [x, .._] with (ih) => one_of(
-                    leb(k, x.place),
+                    Nat::le_bool(k, x.place),
                     match ih {
-                        None => one_of(same(x.arm, 0), None, Some(x.arm)),
-                        Some(a) => one_of(same(x.arm, a), Some(a), None),
+                        None => one_of(Nat::eq_bool(x.arm, 0), None, Some(x.arm)),
+                        Some(a) => one_of(Nat::eq_bool(x.arm, a), Some(a), None),
                     },
                     None,
                 ),
@@ -356,7 +357,7 @@ namespace Native::Optimize {
         }
     }
 
-    fn less_far(n: ℕ) → ℕ { sub(n, 1) }
+    fn less_far(n: ℕ) → ℕ { n - 1 }
 
     fn block_as(
         outs: Ways,
@@ -383,7 +384,7 @@ namespace Native::Optimize {
         a: Late([vs, ..outs]),
         b: Late(outs),
     ) → Late(outs) {
-        block_as(outs, us, vs, a, b, block_arm(outs, us, vs, first, a.firm || leb(2, a.far), Wants::one_arm(us.size, b.wants)))
+        block_as(outs, us, vs, a, b, block_arm(outs, us, vs, first, a.firm || Nat::le_bool(2, a.far), Wants::one_arm(us.size, b.wants)))
     }
 
     theorem late_block_is(

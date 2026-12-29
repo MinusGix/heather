@@ -16,7 +16,7 @@ fn wave4() {
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     // Pin the production loader's postorder, including the shared BitVec
-    // dependency of the ELF, trie, rotation and compiler branches.
+    // dependency of the trie, rotation and compiler branches.
     let expected = [
         ("support", 15, 3),
         ("bitvec", 14, 1),
@@ -25,8 +25,6 @@ fn wave4() {
         ("tree_finite_set", 3, 0),
         ("tree_list_set_transfer", 4, 2),
         ("bitvec_rotate", 4, 2),
-        ("elf64", 14, 3),
-        ("k0_5_elf", 5, 2),
         ("x86_64", 15, 2),
         ("c0", 10, 0),
         ("k0_5_dag", 3, 0),

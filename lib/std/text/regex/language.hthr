@@ -21,8 +21,8 @@ namespace Regex {
             Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
             Range(_, _) => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
             Seq(a, b) =>
-                Bool::and_true_iff(_, _).trans(iff_and_congr(a.nullable_iff, b.nullable_iff)).trans(Language::then_has_nil.symm),
-            Alt(a, b) => Bool::or_true_iff(_, _).trans(iff_or_congr(a.nullable_iff, b.nullable_iff)),
+                Bool::and_true_iff(a := _, b := _).trans(iff_and_congr(a.nullable_iff, b.nullable_iff)).trans(Language::then_has_nil.symm),
+            Alt(a, b) => Bool::or_true_iff(a := _, b := _).trans(iff_or_congr(a.nullable_iff, b.nullable_iff)),
             Star(_) => ⟨λ _ => Language::many_has_nil, λ _ => Refl()⟩,
         }
     }

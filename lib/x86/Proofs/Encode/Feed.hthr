@@ -63,9 +63,9 @@ namespace Parser {
         match (p, bs) {
             (next(k), [b, ..bs]) => run_iff(k(b), bs, a),
             (ret(x), []) =>
-                (λ h => by ground(Option::some_inj(_, _, h), feed, Parser::run), λ h => by ground(Option::some_inj(_, _, h), feed, Parser::run)),
+                (λ h => by ground(Option::some_inj(h), feed, Parser::run), λ h => by ground(Option::some_inj(h), feed, Parser::run)),
             (ret(x), [b, ..bs]) => (Feed::none_ne, λ h => {
-                let e: [b, ..bs] = [] := by ground(Option::some_inj(_, _, h), feed, Parser::run);
+                let e: [b, ..bs] = [] := by ground(Option::some_inj(h), feed, Parser::run);
                 by ground(feed, Parser::run)
             }),
             (_, _) => (Feed::none_ne, Feed::none_ne),
@@ -83,7 +83,7 @@ namespace Parser {
     }
 
     theorem run_upTo<α>(p: Parser<α>, n: ℕ, bs: List<Byte>, a: α):
-        (p.upTo(n).run(bs) = Some(a) → (p.run(bs) = Some(a)) × Le(bs.length(), n)) × ((p.run(bs) = Some(a)) × Le(bs.length(), n) → p.upTo(n).run(bs) = Some(a))
+        (p.upTo(n).run(bs) = Some(a) → (p.run(bs) = Some(a)) × (bs.length() <= n)) × ((p.run(bs) = Some(a)) × (bs.length() <= n) → p.upTo(n).run(bs) = Some(a))
     {
         match (p, n, bs) {
             (next(k), n + 1, [b, ..bs]) => {
@@ -219,7 +219,7 @@ namespace Parser {
         match (n, bs) {
             (0, _) => {
                 let e: bs.length() = x.snd.length() :=
-                    by ground(Option::some_inj(_, _, h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+                    by ground(Option::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                 by ground(feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             },
             (n + 1, []) => Feed::none_ne(h),
@@ -228,7 +228,7 @@ namespace Parser {
                     Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
                 {
                     let e: pair.fst.snd.length() = x.snd.length() :=
-                        by ground(Option::some_inj(_, _, pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+                        by ground(Option::some_inj(pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                     by ground(feed_bytes_eq(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
                 }
             },
@@ -241,12 +241,12 @@ namespace Parser {
     ): x.fst.length() = n {
         match (n, bs) {
             (0, _) =>
-                by ground(Option::some_inj(_, _, h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
+                by ground(Option::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
             (n + 1, []) => Feed::none_ne(h),
             (n + 1, [b, ..bs]) => {
                 let pair :=
                     Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
-                by ground(Option::some_inj(_, _, pair.snd.snd), feed_bytes_length(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
+                by ground(Option::some_inj(pair.snd.snd), feed_bytes_length(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             },
         }
     }
@@ -257,30 +257,30 @@ namespace Feed {
     fn bits → Unit { () }
 
     // By hand.
-    theorem shift_eq(n, v, lo: ℕ, h: Lt(v, pow(2, n))): ((v / pow(2, min(lo, n))) % pow(2, n)) = (v / pow(2, lo)) {
+    theorem shift_eq(n, v, lo: ℕ, h: v < 2 ^ n): ((v / 2 ^ min(lo, n)) % 2 ^ n) = (v / 2 ^ lo) {
         Basics::by_cases(
             ble(lo, n),
             λ e => {
-                let small: Lt(v / pow(2, lo), pow(2, n)) := by ground(Native::div_le_self(v, pow(2, lo)));
+                let small: v / 2 ^ lo < 2 ^ n := by ground(Native::div_le_self(v, 2 ^ lo));
                 by ground(Native::min_eq_left(Native::leb_iff(lo, n).fst(e)), Native::mod_eq_of_lt(small))
             },
             λ e => {
-                let le: Le(n, lo) := by ground();
-                let big: Lt(v, pow(2, lo)) := by ground(Native::pow_le_pow_right(n = 2, by ground(), le));
-                by ground(Native::min_eq_right(le), Native::div_eq_of_lt(big), Native::div_eq_of_lt(h), then = Native::zero_mod(pow(2, n)))
+                let le: n <= lo := by ground();
+                let big: v < 2 ^ lo := by ground(Native::pow_le_pow_right(n = 2, by ground(), le));
+                by ground(Native::min_eq_right(le), Native::div_eq_of_lt(big), Native::div_eq_of_lt(h), then = Native::zero_mod(2 ^ n))
             },
         )
     }
 
-    theorem field_eq(c: Byte, lo, len: ℕ): c.field(lo, len) = ((c.to_nat() / pow(2, lo)) % pow(2, len)) {
+    theorem field_eq(c: Byte, lo, len: ℕ): c.field(lo, len) = ((c.to_nat() / 2 ^ lo) % 2 ^ len) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.to_nat(), lo, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
-    theorem field_byte(n, lo, len: ℕ): Prefixes::byte(n).field(lo, len) = (((n % 256) / pow(2, lo)) % pow(2, len)) {
+    theorem field_byte(n, lo, len: ℕ): Prefixes::byte(n).field(lo, len) = (((n % 256) / 2 ^ lo) % 2 ^ len) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, field_eq(Prefixes::byte(n), lo, len), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
-    theorem bit_eq(c: Byte, i: ℕ): c.bit(i) = beq((c.to_nat() / pow(2, i)) % 2, 1) {
+    theorem bit_eq(c: Byte, i: ℕ): c.bit(i) = beq((c.to_nat() / 2 ^ i) % 2, 1) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.to_nat(), i, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 }

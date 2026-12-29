@@ -160,7 +160,7 @@ namespace Native::Owning::Outline {
 
     // One value is there, whatever else is.
     theorem one_value(g: Values, n: ℕ, { v, w: Value }, a: g(n) = Some(v), b: g(n) = Some(w)): v = w {
-        Option::some_inj(_, _, Eq::trans(a, b))
+        Option::some_inj(Eq::trans(a, b))
     }
 
     theorem same_value_place(v, w: Value, p, q: Place, e: v = w, a: place_in(v) = p, b: place_in(w) = q): p = q {
@@ -181,7 +181,7 @@ namespace Native::Owning::Outline {
                 [p, ..ps] => match qs {
                     [] => λ _ b => false_elim(b),
                     [q, ..qs] =>
-                        λ a b => cong_cons(p, q, ps, qs, same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd)),
+                        λ a b => cong_cons(same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd)),
                 },
             },
         }
@@ -203,7 +203,7 @@ namespace Native::Owning::Outline {
     ): n < size {
         match below_or_ge(n, size) {
             Inl(low) => low,
-            Inr(high) => Option::none_ne_some(v, Eq::trans(h.no_more(n, high), is_), _),
+            Inr(high) => Option::none_ne_some(Eq::trans(h.no_more(n, high), is_)),
         }
     }
 
@@ -217,7 +217,7 @@ namespace Native::Owning::Outline {
     ): n < size + 1 {
         match below_or_ge(n, size + 1) {
             Inl(low) => low,
-            Inr(high) => Option::none_ne_some(w, Eq::trans(x.no_more(n, high), is_), _),
+            Inr(high) => Option::none_ne_some(Eq::trans(x.no_more(n, high), is_)),
         }
     }
 

@@ -2,20 +2,20 @@
 import x86::Init::Basic;
 
 instance DecidableEq<ℕ> {
-    beq := same,
+    beq := Nat::eq_bool,
 }
 
 namespace Nat {
-    fn ble(a, b: ℕ) → Bool { leb(a, b) }
+    fn ble(a, b: ℕ) → Bool { Nat::le_bool(a, b) }
 
-    fn blt(a, b: ℕ) → Bool { leb(Succ(a), b) }
+    fn blt(a, b: ℕ) → Bool { Nat::le_bool(Succ(a), b) }
 
     // `w` grows while 2^w fits, so this takes few steps.
     fn log2Fuel(fuel, w, n: ℕ) → ℕ {
         match fuel {
             0 => 0,
             f + 1 =>
-                if pow(2, w).ble(n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } },
+                if (2 ^ w).ble(n) { w + log2Fuel(f, 2 * w, n / 2 ^ w) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } },
         }
     }
 
@@ -33,7 +33,7 @@ namespace Nat {
     }
 
     fn sqrt(n: ℕ) → ℕ {
-        let guess := pow(2, Succ(n.log2() / 2));
+        let guess := 2 ^ Succ(n.log2() / 2);
         guess.sqrtFuel(n, guess)
     }
 

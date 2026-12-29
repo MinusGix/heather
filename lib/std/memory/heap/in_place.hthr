@@ -115,10 +115,10 @@ namespace State({ count: u64 }) {
         have ⟨m, there, long⟩ := s.size_of_block(b, ws, had);
         have none := s.none_far(b);
         have here: s.mine(b) = Some(m) := match s.size_has(b, m, there) {
-            Inl(far) => none_or_some(none.symm.trans(far)),
+            Inl(far) => Option::none_ne_some(none.symm.trans(far)),
             Inr(here) => here.right,
         };
-        Lying::mk(m, here, long, Option::some_inj(_, _, had.symm.trans(s.block_near(b, Some(m), none, here))), s.near_inside(b, m, here).right)
+        Lying::mk(m, here, long, Option::some_inj(had.symm.trans(s.block_near(b, Some(m), none, here))), s.near_inside(b, m, here).right)
     }
 
     // What a block holds is changed in the memory around it.
@@ -138,7 +138,7 @@ namespace State({ count: u64 }) {
             ∧ s.written(b.to_nat(), xs, m, has, long).room.pages.region = s.room.pages.region
     {
         match has {
-            Inl(far) => none_or_some(s.none_far(b.to_nat()).symm.trans(far)),
+            Inl(far) => Option::none_ne_some(s.none_far(b.to_nat()).symm.trans(far)),
             Inr(here) => s.write_words(b, m, here.right, xs, long),
         }
     }
@@ -167,7 +167,7 @@ namespace State({ count: u64 }) {
         have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
         have room := le_trans(_, _, _, l.inside, s.room.pages.room);
         have there: (b + i).to_nat() < s.room.pages.words.len() := by omega;
-        have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.to_nat(), x, low), length_replace(_, _, _));
+        have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.to_nat(), x, low), length_replace);
         have set := s.room.pages.word_set(b, i, x, in_heap);
         Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, ws, b.to_nat(), l.m.to_nat(), i.to_nat(), _, x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
     }
@@ -223,7 +223,7 @@ theorem State::large_none(
             rw(Condition::taken(low)) in no;
             have none: s.room.pages.run(whole_pages(n)) = None := match run: s.room.pages.run(whole_pages(n)) {
                 None => Refl(),
-                Some(p) => none_or_some(no.symm),
+                Some(p) => Option::none_ne_some(no.symm),
             };
             λ p run => s.room.pages.run_none(
                 whole_pages(n),
@@ -288,7 +288,7 @@ theorem State::give_says(
     long: ws.len() = n.to_nat(),
 ): s.give(b.to_nat(), ws.len()).room = Room::give(s.room, b, n) {
     have ⟨m, there, size⟩ := s.size_of_block(b.to_nat(), ws, had);
-    have is: m = n := BitVec::to_nat_inj(_, _, size.symm.trans(long));
+    have is: m = n := BitVec::to_nat_inj(size.symm.trans(long));
     rw(size);
     s.give_is(b.to_nat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => {
         have eq: Room::give(s.room, as_word(b.to_nat()), m) = Room::give(s.room, b, n) :=

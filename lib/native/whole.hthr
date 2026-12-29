@@ -52,17 +52,6 @@ namespace Native {
         status: Bool,
     }
 
-    fn room_stored(r: Room) → List<Elf::Stored> {
-        match r.count {
-            0 => [],
-            _ + 1 => match r.behind {
-                0 => [Elf::Stored::mk(room_at, Elf::May::write, [], r.bytes())],
-                _ + 1 =>
-                    [Elf::Stored::mk(second_at, Elf::May::write, [], r.behind), Elf::Stored::mk(room_at, Elf::May::write, [], r.bytes())],
-            },
-        }
-    }
-
     theorem only_zeros(n: ℕ): Elf::with_zeros([], n) = List::replicate(n, 0) {
         match n {
             0 => Refl(),
@@ -225,20 +214,20 @@ namespace Native {
 
         // ## The bytes of the file
 
-        // One segment, right after the headers, and it is there to be run. If the program has
-        // memory, a second one says only how much. It takes no bytes in the file.
+        // A page-separated file: the read-only ELF header at `0x400000`, the executable code
+        // segment at `0x401000`, and any zero-filled memory segments taking zero file bytes.
         fn contents(self: Standalone) → Elf::Written {
-            Elf::Written::mk(main_start(self.room), [Elf::Stored::mk(main_start(self.room), Elf::May::run, main_bytes(self.code, self.room, self.reserves(), self.routine(), self.status), 0), ..room_stored(self.room)])
+            main_written(self.code, self.room, self.reserves(), self.routine(), self.status)
         }
 
-        fn elf(self: Standalone) → Option<List<u8>> { Elf::written_file(self.contents()) }
+        fn elf(self: Standalone) → Option<List<u8>> { Elf::separated_file(self.contents()) }
 
         // By the rules of the format, these bytes say what the theorem above is about.
         theorem is_file(
             self: Standalone, bytes: List<u8>,
             written: self.elf() = Some(bytes),
         ): Elf::Is(bytes, self.file().image) {
-            Elf::Is(program = self.contents().program(), says = Elf::written_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start(self.room), parts: [main_part(self.code, self.room, self.reserves(), self.routine(), self.status), ..ps] }, _, _, room_is(self.room)))
+            Elf::Is(program = self.contents().separated_program(), says = Elf::separated_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start, parts: [header_part(self.code, self.room, self.reserves(), self.routine(), self.status), main_part(self.code, self.room, self.reserves(), self.routine(), self.status), ..ps] }, _, _, room_is(self.room)))
         }
 
         fn trouble(self: Standalone) → List<u8> {

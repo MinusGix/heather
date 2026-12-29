@@ -1,6 +1,7 @@
 // Object files with two small functions: what the format says about the right file, and what it
 // says about wrong ones.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
@@ -43,14 +44,38 @@ namespace Elf {
     // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
     theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
 
-    // `.text` is the row at 192, its kind is at 196 and its flags are at 200. A section with
-    // relocations has kind 4. The format has them, but `read` doesn't know what they say yet.
+    // `e_shoff` is at bytes 40..48 (currently 64). It must be >= 64 and 8-byte aligned.
+    theorem unaligned_section_table: read(with_byte(two_file, 40, 65)) = None { Refl() }
+
+    theorem table_inside_header: read(with_byte(two_file, 40, 56)) = None { Refl() }
+
+    // `.symtab` has its row at 128 and `sh_offset` at 152 (currently 384 = 0x180). Moving it
+    // to 256 (0x100) puts its payload inside the section header table (64..384).
+    theorem section_overlaps_table: read(with_byte(with_byte(two_file, 152, 0), 153, 1)) = None { Refl() }
+
+    // `.text` is the row at 192: `sh_type` at 196, `sh_flags` at 200, `sh_link` at 232,
+    // `sh_addralign` at 240, and `sh_entsize` at 248.
     theorem relocations: read(with_byte(two_file, 196, 4)) = None { Refl() }
 
     theorem writable_code: read(with_byte(two_file, 200, 7)) = None { Refl() }
 
-    // `zero` has its row at 456: its value is at 464, and its size at 472.
+    theorem bad_section_align: read(with_byte(two_file, 240, 3)) = None { Refl() }
+
+    theorem nonzero_code_link: read(with_byte(two_file, 232, 1)) = None { Refl() }
+
+    theorem nonzero_code_entsize: read(with_byte(two_file, 248, 8)) = None { Refl() }
+
+    // `.strtab` starts at byte 487; the gABI requires `.strtab[0] == 0`.
+    theorem nonzero_strtab_first: read(with_byte(two_file, 487, 0x41)) = None { Refl() }
+
+    // `zero` has its row at 456: `st_name` at 456, `st_shndx` at 462, `st_value` at 464,
+    // and `st_size` at 472.
     theorem past_the_end: read(with_byte(two_file, 472, 4)) = None { Refl() }
+
+    theorem empty_global_name: read(with_byte(two_file, 456, 0)) = None { Refl() }
+
+    // Section 3 is `.strtab` (`Use::none`), not a loaded section.
+    theorem global_in_unloaded_section: read(with_byte(two_file, 462, 3)) = None { Refl() }
 
     // `inside::one` has its row at 408, and byte 412 says what it is and who can use it. The table
     // of symbols has its row at 128, and at 172 the number of those that are only for people,
@@ -85,6 +110,8 @@ namespace Elf {
 
     theorem zero_in_name: object([195], [], [Named::mk(b"on\0e", What::function, 0, 1)]) = None { Refl() }
 
+    theorem empty_name: object([195], [], [Named::mk(b"", What::function, 0, 1)]) = None { Refl() }
+
     theorem outside: object([195], [], [Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
 
     // ## A symbol at the wrong place
@@ -93,7 +120,7 @@ namespace Elf {
     fn crossed_file → List<u8> { with_byte(two_file, 464, 0) }
 
     fn crossed → Object {
-        Object::mk([Section::mk(b".symtab", Use::none, crossed_file.drop(384).take(96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, [])], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)])
+        Object::mk([Section::mk(symtab_name, Use::none, 8, crossed_file.drop(384).take(96), 0), Section::mk(text_name, Use::code, 64, two_code, 0), Section::mk(strtab_name, Use::none, 1, file_names(inside_two, two_functions), 0), Section::mk(stack_name, Use::none, 1, [], 0)], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)], [])
     }
 
     theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
@@ -102,16 +129,54 @@ namespace Elf {
 
     fn crossed_rights → Rights { rights_at(page, two_code) }
 
-    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = page.add(BitVec::of_nat(y.value)) {
+    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): match y.section {
+        0 => Unit,
+        _ + 1 => page = page.add(BitVec::of_nat(y.value)),
+    } {
         match in_ {
-            Inl(same_) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::of_nat(y.value)), same_, Refl()),
-            Inr(Inl(same_)) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::of_nat(y.value)), same_, Refl()),
+            Inl(same_) => eq_subst_l(
+                λ (y: Symbol) => match y.section {
+                    0 => Unit,
+                    _ + 1 => page = page.add(BitVec::of_nat(y.value)),
+                },
+                same_,
+                Refl(),
+            ),
+            Inr(Inl(same_)) => eq_subst_l(
+                λ (y: Symbol) => match y.section {
+                    0 => Unit,
+                    _ + 1 => page = page.add(BitVec::of_nat(y.value)),
+                },
+                same_,
+                Refl(),
+            ),
             Inr(Inr(no)) => false_elim(no),
         }
     }
 
     theorem crossed_linked: Linked(crossed_file, crossed_rights, λ _ => page) {
-        Linked::mk(crossed, crossed_read, λ _ => page, λ k s is_ use_ => eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), code_section(two_code, _, _, k)(s, is_, use_), loaded_at(page, two_code, le_of_leb(4104, pow(2, 47), Refl()))), crossed_symbols)
+        let room := le_of_leb(4104, 2 ^ 47, Refl());
+        Linked::mk(
+            crossed,
+            crossed_read,
+            rights_at_sound(page, two_code, room),
+            λ _ => page,
+            λ k s is_ use_ => {
+                have cs := code_section(two_code, _, _, k)(s, is_, use_loaded_of_code(s.use_, use_));
+                ⟨s.content, patched_nil_refl(s.content, page, _), eq_subst_l(λ (b: List<u8>) => Loaded(crossed_rights, page, b), cs.snd.snd.fst, loaded_at(page, two_code, room))⟩
+            },
+            λ k s is_ use_ => {
+                have cs := code_section(two_code, _, _, k)(s, is_, use_loaded_of_rodata(s.use_, use_));
+                code_ne_rodata(s.use_, cs.snd.fst.symm, use_)(_)
+            },
+            λ k s is_ use_ => {
+                have cs := code_section(two_code, _, _, k)(s, is_, use_loaded_of_data(s.use_, use_));
+                code_ne_data(s.use_, cs.snd.fst.symm, use_)(_)
+            },
+            λ k s is_ ld => Inr(eq_subst_l(λ (a: ℕ) => BitVec::to_nat(page) % a = 0, code_section(two_code, _, _, k)(s, is_, ld).snd.snd.snd, Refl())),
+            λ j k s t ne is_j is_k ld_j ld_k => false_elim(ne(code_section(two_code, _, _, j)(s, is_j, ld_j).fst.trans(code_section(two_code, _, _, k)(t, is_k, ld_k).fst.symm))),
+            crossed_symbols,
+        )
     }
 
     // So what `code_there` says isn't true of every file that has the code in it.
@@ -134,4 +199,143 @@ namespace Elf {
             by omega
         }
     }
+
+    // ## Multi-section object with `.rodata`, `.data`, `.bss` (`SHT_NOBITS`), and `.rela.text`
+
+    // `mov rax, [rip + disp32]; ret` (displacement at bytes 3..7, next RIP at byte 7).
+    fn ext_code → List<u8> { b"\x48\x8b\x05\x00\x00\x00\x00\xc3" }
+
+    // 64-bit little-endian constant `0x1122334455667788`.
+    fn ext_rodata → List<u8> { b"\x88\x77\x66\x55\x44\x33\x22\x11" }
+
+    fn ext_data → List<u8> { b"\x01\x02\x03\x04" }
+
+    // `R_X86_64_PC32` at offset 3 against local `.rodata` section symbol (index 2), addend `-4`.
+    fn ext_rela → Rela { Rela::mk(3, 2, RelaKind::pc32, 0xffff_ffff_ffff_fffc) }
+
+    fn ext_spec → ExtendedSpec {
+        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [ext_rela], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
+    }
+
+    fn ext_file → List<u8> { file_of(7, extended_parts_of(ext_spec)) }
+
+    theorem ext_written: object_extended(ext_spec) = Some(ext_file) { Refl() }
+
+    // 64 (ehdr) + 576 (9 shdrs) + 144 (.symtab) + 8 (.text) + 8 (.rodata) + 4 (.data) + 0 (.bss) + 24 (.rela.text) + 79 (.strtab) = 907.
+    // The 64-byte `.bss` (`SHT_NOBITS`) occupies zero bytes on disk.
+    theorem ext_size: ext_file.len() = 907 { Refl() }
+
+    theorem ext_read: read(ext_file) = Some(extended_object_of(ext_spec)) { Refl() }
+
+    // Exercise all three relocation kinds (`R_X86_64_64`, `R_X86_64_PC32`, `R_X86_64_PLT32`) plus
+    // an external `SHN_UNDEF` symbol (`ext_helper` at symtab index 6).
+    fn all_relas_spec → ExtendedSpec {
+        ExtendedSpec::mk(
+            b"\x48\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x48\x8b\x05\x00\x00\x00\x00\xe8\x00\x00\x00\x00\xc3",
+            ext_rodata,
+            ext_data,
+            32,
+            [
+                Rela::mk(2, 3, RelaKind::abs64, 0),
+                Rela::mk(13, 2, RelaKind::pc32, 0xffff_ffff_ffff_fffc),
+                Rela::mk(18, 6, RelaKind::plt32, 0xffff_ffff_ffff_fffc),
+            ],
+            [],
+            [Named::mk(b"call_ext", What::function, 0, 23)],
+            [b"ext_helper"],
+        )
+    }
+
+    theorem all_relas_read:
+        read(file_of(7, extended_parts_of(all_relas_spec))) = Some(extended_object_of(all_relas_spec))
+    {
+        Refl()
+    }
+
+    // Concrete non-vacuity witness for `Elf::Linked` on `ext_file`:
+    // `.text` at `0x401000` (RX), `.rodata` at `0x402000` (R), `.data` at `0x403000` (RW),
+    // `.bss` at `0x404000` (RW). At `P = 0x401003`, `S = 0x402000`, `A = -4`,
+    // `S + A - P = 0x0ff9` = `[0xf9, 0x0f, 0x00, 0x00]`.
+    fn ext_text_la → Linear { BitVec::of_nat(0x401000) }
+
+    fn ext_rodata_la → Linear { BitVec::of_nat(0x402000) }
+
+    fn ext_data_la → Linear { BitVec::of_nat(0x403000) }
+
+    fn ext_bss_la → Linear { BitVec::of_nat(0x404000) }
+
+    fn ext_live → List<u8> { b"\x48\x8b\x05\xf9\x0f\x00\x00\xc3" }
+
+    fn ext_resolve → ℕ → Option<Linear> {
+        sym_addr(extended_object_of(ext_spec), extended_place(ext_text_la, ext_rodata_la, ext_data_la, ext_bss_la), extended_address(ext_text_la, λ _ => ext_text_la, extended_global_symbols(ext_spec)))
+    }
+
+    theorem ext_patched: Patched(ext_code, ext_live, ext_text_la, [ext_rela], ext_resolve) {
+        Patched::mk(
+            Refl(),
+            λ i lt outside => match i generalizing (lt, outside) {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                3 => false_elim(impossible_ft(outside.symm)),
+                4 => false_elim(impossible_ft(outside.symm)),
+                5 => false_elim(impossible_ft(outside.symm)),
+                6 => false_elim(impossible_ft(outside.symm)),
+                7 => Refl(),
+                _ => false_elim(by omega),
+            },
+            λ r in_ => match in_ {
+                Inl(same_) => eq_subst_l(
+                    λ (r: Rela) => ∃ s: Linear, (ext_resolve(r.symbol) = Some(s)) × RelocFits(r.kind, ext_text_la.add(BitVec::of_nat(r.offset)), s, r.addend) × (ext_live.slice(r.offset, r.kind.width()) = Some(reloc_bytes(r.kind, ext_text_la.add(BitVec::of_nat(r.offset)), s, r.addend))),
+                    same_,
+                    ⟨ext_rodata_la, Refl(), Inl(le_of_leb(0x0ffa, 0x8000_0000, Refl())), Refl()⟩,
+                ),
+                Inr(no) => false_elim(no),
+            },
+        )
+    }
+
+    theorem ext_linked:
+        Linked(ext_file, multi_rights(ext_text_la, ext_live, ext_rodata_la, ext_rodata.len(), ext_data_la, ext_data.len(), ext_bss_la, 64), extended_address(ext_text_la, λ _ => ext_text_la, extended_global_symbols(ext_spec)))
+    {
+        can_be_linked_extended(ext_written, ext_text_la, ext_rodata_la, ext_data_la, ext_bss_la, ext_live, λ _ => ext_text_la, ext_patched, Refl(), Refl(), Refl(), Refl(), le_of_leb(0x401008, 0x402000, Refl()), le_of_leb(0x402008, 0x403000, Refl()), le_of_leb(0x403004, 0x404000, Refl()), le_of_leb(0x404041, 2 ^ 47, Refl()))
+    }
+
+    // ## Refused extended files (W^X, `SHT_NOBITS`, and `SHT_RELA` mutations)
+
+    // `.rodata` header row is at 256: `sh_flags` at 264 (W^X = 7 refused).
+    theorem ext_wx_rodata: read(with_byte(ext_file, 264, 7)) = None { Refl() }
+
+    // `.bss` (`SHT_NOBITS`) header row is at 384: `sh_flags` at 392.
+    theorem ext_nobits_exec: read(with_byte(ext_file, 392, 6)) = None { Refl() }
+
+    theorem ext_nobits_ro: read(with_byte(ext_file, 392, 2)) = None { Refl() }
+
+    // `.rela.text` (`SHT_RELA`) header row is at 448: `sh_link` at 488, `sh_info` at 492,
+    // `sh_entsize` at 504.
+    theorem ext_rela_bad_entsize: read(with_byte(ext_file, 504, 16)) = None { Refl() }
+
+    theorem ext_rela_bad_link: read(with_byte(ext_file, 488, 7)) = None { Refl() }
+
+    theorem ext_rela_targets_bss: read(with_byte(ext_file, 492, 5)) = None { Refl() }
+
+    theorem ext_rela_targets_strtab: read(with_byte(ext_file, 492, 7)) = None { Refl() }
+
+    // `.rela.text` entry 0 sits at bytes 804..828: `r_offset` at 804, `r_type` at 812, `r_sym` at 816.
+    theorem ext_rela_oob_offset: read(with_byte(ext_file, 804, 5)) = None { Refl() }
+
+    theorem ext_rela_unknown_type: read(with_byte(ext_file, 812, 99)) = None { Refl() }
+
+    theorem ext_rela_zero_sym: read(with_byte(ext_file, 816, 0)) = None { Refl() }
+
+    theorem ext_rela_oob_sym: read(with_byte(ext_file, 816, 6)) = None { Refl() }
+
+    // Overlapping relocations (`[0, 4)` and `[2, 6)`) are refused by both writer and reader.
+    fn overlap_spec → ExtendedSpec {
+        ExtendedSpec::mk(ext_code, ext_rodata, ext_data, 64, [Rela::mk(0, 2, RelaKind::pc32, 0), Rela::mk(2, 2, RelaKind::pc32, 0)], [], [Named::mk(b"get_const", What::function, 0, 8)], [])
+    }
+
+    theorem ext_overlapping_relas_writer: object_extended(overlap_spec) = None { Refl() }
+
+    theorem ext_overlapping_relas_reader: read(file_of(7, extended_parts_of(overlap_spec))) = None { Refl() }
 }

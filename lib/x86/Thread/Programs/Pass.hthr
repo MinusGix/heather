@@ -336,7 +336,7 @@ namespace Pass {
         let n := Bits::toNat(a.word);
         let k := y.neg();
         have by_bit: (b: Bool) → (beq(y.to_nat(), n) = b) → (beq(y.to_nat(), n) = false) := λ b is => match b {
-            true => false_elim(less(BitVec::to_nat_inj(y, a.word, same_nat(_, _, is)))),
+            true => false_elim(less(BitVec::to_nat_inj(same_nat(_, _, is)))),
             false => is,
         };
         have other: beq(y.to_nat(), n) = false := by_bit(_, Refl());

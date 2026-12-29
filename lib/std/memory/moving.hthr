@@ -52,13 +52,6 @@ theorem List::plain_append<K, V>(es, fs: List<(ℕ × K) × V>): (es ++ fs).plai
     map_append(es, fs, _)
 }
 
-theorem Option::or_assoc<A>(a, b, c: Option<A>): a.or(b).or(c) = a.or(b.or(c)) {
-    match a {
-        None => Refl(),
-        Some(_) => Refl(),
-    }
-}
-
 theorem Marked::took_slot<A, n: ℕ>(s: Marked<A, n>, i: ℕ): Marked::take(s, i).fst = s.list().slot(i) {
     s.get_take(i).left.trans(s.list_get(i))
 }

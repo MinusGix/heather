@@ -85,8 +85,8 @@ namespace Indexed {
 // What a batch gives: results for its first elements, at least one, and at most `ahead` more.
 record Batched<α>(D: ℕ → α → Sort, ahead: ℕ, xs: List<α>) {
     each: Indexed(D, 0, xs),
-    some: Le(1, xs.length()),
-    most: Le(xs.length(), Succ(ahead)),
+    some: 1 <= xs.length(),
+    most: xs.length() <= Succ(ahead),
 }
 
 namespace Batched {
@@ -99,7 +99,7 @@ namespace Batched {
 
     // The results up to the first element that failed.
     theorem kept<α>({ D: ℕ → α → Sort }, i: ℕ, os: List<Option<α>>, h: Indexed(Maybe(D), i, os)):
-        Indexed(D, i, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))) × Le(List::filterMap(λ x => x, List::takeWhile(Option::isSome, os)).length(), os.length())
+        Indexed(D, i, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))) × (List::filterMap(λ x => x, List::takeWhile(Option::isSome, os)).length() <= os.length())
     {
         match os {
             [] => ((), le_refl(0)),
@@ -128,7 +128,7 @@ namespace Batched {
         have long: Succ(rest.length()) = Succ(ahead) :=
             map_eq(λ (os: List<Option<α>>) => os.length(), _, _, h.first.snd.snd.fst.symm).trans(h.long);
         have done: Batched(D, ahead, [a, ..List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest))]) :=
-            Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(λ (n: ℕ) => Le(Succ(List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest)).length()), n), long, nat_lift_le(_, _, r.snd)));
+            Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(λ (n: ℕ) => Succ(List::filterMap(λ x => x, List::takeWhile(Option::isSome, rest)).length()) <= n, long, nat_lift_le(_, _, r.snd)));
         eq_subst_r(λ (os: List<Option<α>>) => Batched(D, ahead, List::filterMap(λ x => x, List::takeWhile(Option::isSome, os))), h.first.snd.snd.fst.symm, done)
     }
 }
@@ -224,7 +224,7 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { D: ℕ → α → Sort },
         element: ℕ → Sem(α), env: Env, r: Regs, last, i, n: ℕ,
         at: i + n = last,
-        each: (k: ℕ) → Lt(k, last) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r)),
+        each: (k: ℕ) → (k < last) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r)),
     ):
         Trees(own, place, see, fault, Batched::Maybe(D), i, List::map(List::map(List::range'(i, n), detached(element, env, r)), toOption)) × (List::map(List::map(List::range'(i, n), detached(element, env, r)), toOption).length() = n)
     {
@@ -255,7 +255,7 @@ namespace Prog {
     theorem looks_batch<α>(
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, D: ℕ → α → Sort,
         plan: StringBatch, element: ℕ → Sem(α), env: Env, r: Regs,
-        each: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r)),
+        each: (k: ℕ) → (k < Succ(plan.ahead)) → Looks(own, place, see, fault, λ p => D(k, p.fst), element(k, env, r)),
     ):
         Looks(own, place, see, fault, λ p => Batched(D, plan.ahead, p.fst) × (p.snd = r), StringInstr::batch(plan, element)(env, r))
     {

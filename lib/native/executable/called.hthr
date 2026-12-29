@@ -162,9 +162,17 @@ namespace Elf {
 
     // ## The whole of it
 
-    // The tables and the code of all functions come right after the start code.
+    // The tables and the code of all functions come right after the start code and alignment pad.
     fn code_at(la: Linear, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Linear {
-        Native::after_bytes(la, Native::code_size(lines_for(start, g, vs)))
+        Native::after_bytes(la, Native::code_size(lines_for(start, g, vs)) + pad_for(g, vs))
+    }
+
+    theorem call_target(la: Linear, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)):
+        Native::after_bytes(Native::after_bytes(la, Native::code_size(lines_for(start, g, vs))), pad_for(g, vs) + start) = Native::after_bytes(code_at(la, start, g, vs), start)
+    {
+        let n := Native::code_size(lines_for(start, g, vs));
+        let p := pad_for(g, vs);
+        Native::after_two(la, n, p + start).trans(map_eq(Native::after_bytes(la), n + (p + start), (n + p) + start, by omega).trans(Native::after_two(la, n + p, start).symm))
     }
 
     // The program is about to start, and the code of the function is `start` bytes after `code_at`.
@@ -199,7 +207,8 @@ namespace Elf {
         let size := data_of(g, vs).len();
         let o := facts.layout(tables);
         let f := h.ready.inner();
-        up_to_call(facts, g, few, h.ok.fits, h.ready, ws, size, start, la, h.at_, h.there, h.low, _, λ s w c there => {
+        have target := call_target(la, start, g, vs);
+        up_to_call(facts, g, few, h.ok.fits, h.ready, ws, size, pad_for(g, vs) + start, la, h.at_, h.there, eq_subst_r(Native::Low, target, h.low), _, λ s w c there => {
             let back := Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5);
             let over :=
                 hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
@@ -214,13 +223,17 @@ namespace Elf {
             // A thing of the outside world has no bytes, and a buffer has those that the program gives it.
             let data := Range::mk(buffers_at, buffer_bytes(g.params)(vs).len());
             have ranges: ((i: ℕ) → Native::all_ranges(comes.areas.at_(0), Native::handed_ranges(f, o, g, s.at, v.mem))(Succ(i)).Inside(data)) :=
-                λ i => Native::by_number(λ i r => leb(1, i) → r.Inside(data), comes.areas.at_(0), _, λ no => impossible_ft(no), λ _ _ a bad => false_elim(Native::not_nowhere(a, bad)), λ i _ => Native::handed_inside(over, i))(Succ(i))(Refl());
+                λ i => Native::by_number(λ i r => Nat::le_bool(1, i) → r.Inside(data), comes.areas.at_(0), _, λ no => impossible_ft(no), λ _ _ a bad => false_elim(Native::not_nowhere(a, bad)), λ i _ => Native::handed_inside(over, i))(Succ(i))(Refl());
             have later: ((i: ℕ) → comes.areas.at_(Succ(i)).Inside(data)) :=
                 λ i => eq_subst_l(λ (r: Range) => r.Inside(data), comes.exact(Succ(i)), ranges(i));
-            Eventually::then(comes.comes, λ w came => {
-                let t := came.proof;
-                writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ (r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
-            })
+            J(
+                λ (to: Linear, _: Native::after_bytes(code_at(la, start, g, vs), start) = to) => Eventually(own, λ w => Writes(own, g, r, Range::mk(code_at(la, start, g, vs), tables.len()), size, w), w.called(back, to)),
+                Eventually::then(comes.comes, λ w came => {
+                    let t := came.proof;
+                    writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ (r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
+                }),
+                target.symm,
+            )
         })
     }
 
@@ -234,11 +247,12 @@ namespace Elf {
         does: Native::Refuses(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs),
     ): Eventually(own, λ w => Native::Lines(own, w.rip, Native::stop_lines), x) {
         let few := h.ok.few;
-        up_to_call(facts, g, few, h.ok.fits, h.ready, words_for(g, vs), data_of(g, vs).len(), start, la, h.at_, h.there, h.low, _, λ s w c _ => {
+        have target := call_target(la, start, g, vs);
+        up_to_call(facts, g, few, h.ok.fits, h.ready, words_for(g, vs), data_of(g, vs).len(), pad_for(g, vs) + start, la, h.at_, h.there, eq_subst_r(Native::Low, target, h.low), _, λ s w c _ => {
             let back := Native::after_bytes(Native::after_bytes(la, first_size(words_for(g, vs))), 5);
             let over :=
                 hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
-            Eventually::weaken(does(h.ready.inner(), Refl(), enough, back, s.at, _, over), λ _ g => g.there)
+            J(λ (to: Linear, _: Native::after_bytes(code_at(la, start, g, vs), start) = to) => Eventually(own, λ w => Native::Lines(own, w.rip, Native::stop_lines), w.called(back, to)), Eventually::weaken(does(h.ready.inner(), Refl(), enough, back, s.at, _, over), λ _ g => g.there), target.symm)
         })
     }
 }

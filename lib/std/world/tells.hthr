@@ -58,10 +58,10 @@ theorem Digits::whole(k, n: ℕ, small: n < 10 ^ Succ(k)): Digits::from(k, n) = 
     match k generalizing (n) {
         0 => {
             have small: n < 10 := small;
-            by rw(decimal_one(small), mod_of_lt(n, 10, small))
+            by rw(decimal::one(small), mod_of_lt(n, 10, small))
         },
         j + 1 with (ih) => if big: 10 <= n {
-            rw(Digits::last(j, n, big), decimal_more(big));
+            rw(Digits::last(j, n, big), decimal::more(big));
             have more := tenfold(Succ(j));
             have less: n / 10 < 10 ^ Succ(j) := by omega;
             by rw(ih(n / 10, less))
@@ -289,9 +289,9 @@ theorem writes_number<W: Write>(out: W, n: u64): {
 theorem Error::says_by_number(
     number: u64,
     a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28),
-    g: ¬(number = 90),
+    g: ¬(number = 32), h: ¬(number = 90),
 ): Error::told(number.to_nat()) = b"error " ++ number.shown() {
-    says_number(number.to_nat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega), λ h => g(by omega))
+    Error::says_number(number.to_nat(), λ x => a(by omega), λ x => b(by omega), λ x => c(by omega), λ x => d(by omega), λ x => e(by omega), λ x => f(by omega), λ x => g(by omega), λ x => h(by omega))
 }
 
 theorem Error::words_are(number: u64): {
@@ -317,11 +317,14 @@ theorem Error::words_are(number: u64): {
     } else if f: number = 28 {
         rw(f);
         Refl()
-    } else if g: number = 90 {
+    } else if g: number = 32 {
         rw(g);
         Refl()
+    } else if h: number = 90 {
+        rw(h);
+        Refl()
     } else {
-        Error::says_by_number(number, a, b, c, d, e, f, g)
+        Error::says_by_number(number, a, b, c, d, e, f, g, h)
     }
 }
 

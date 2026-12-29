@@ -1701,3 +1701,153 @@ fn same_calls_projection_and_negative_controls() {
     );
 }
 
+#[test]
+fn levels_skips_universe_closed_subterms() {
+    let ptr_eq = |a: &Expr, b: &Expr| std::ptr::eq(&**a, &**b);
+    let args = [L::constant(3), L::constant(5)];
+    let closed_const = Const(7, vec![z(), L::constant(2)]).expr();
+    let closed_lam = lam(nat(), closed_const.app(var(0)));
+    let closed_pi = pi(Sort(L::constant(1)).expr(), closed_const.app(var(0)));
+    let closed_app = closed_lam.app(lit(9));
+    for e in [
+        nat(),
+        zero(),
+        lit(5),
+        NatBig(vec![0, 1]).expr(),
+        var(0),
+        Sort(L::constant(2)).expr(),
+        Unit(z()).expr(),
+        Triv(L::constant(1)).expr(),
+        Empty(z()).expr(),
+        SEmpty(L::constant(3)).expr(),
+        Const(7, vec![]).expr(),
+        closed_const,
+        closed_lam,
+        closed_pi,
+        closed_app.clone(),
+    ] {
+        assert!(!e.has_univ_params(), "{e:?}");
+        let out = Fuel::new(0).levels(&e, &args).unwrap();
+        assert!(ptr_eq(&e, &out), "{e:?}");
+    }
+    // In a mixed term, universe-closed children keep their exact allocation.
+    let mixed = App(Sort(L::param(0)).expr(), closed_app.clone()).expr();
+    assert!(mixed.has_univ_params());
+    let out = Fuel::new(GAS).levels(&mixed, &args).unwrap();
+    let App(left, right) = &*out else { panic!("{out:?}") };
+    assert_eq!(left, &Sort(L::constant(3)).expr());
+    assert!(ptr_eq(right, &closed_app));
+    // Empty args still skips a term that has universe parameters.
+    let open = Sort(L::param(0)).expr();
+    assert!(open.has_univ_params());
+    let same = Fuel::new(0).levels(&open, &[]).unwrap();
+    assert!(ptr_eq(&open, &same));
+}
+
+#[test]
+fn levels_substitutes_every_node_variant() {
+    let p = L::param(0);
+    let q = L::constant(4);
+    let args = [q.clone()];
+    let before = Sort(p.clone()).expr();
+    let after = Sort(q.clone()).expr();
+    let check = |src: Expr, dst: Expr| {
+        assert!(src.has_univ_params(), "{src:?}");
+        assert!(!dst.has_univ_params(), "{dst:?}");
+        assert_eq!(Fuel::new(GAS).levels(&src, &args), Ok(dst));
+    };
+
+    let level_nodes: [fn(L) -> Node; 5] = [Sort, Unit, Triv, Empty, SEmpty];
+    for f in level_nodes {
+        check(f(p.clone()).expr(), f(q.clone()).expr());
+    }
+    check(Const(3, vec![p.clone()]).expr(), Const(3, vec![q.clone()]).expr());
+    check(Const(3, vec![z(), p.clone()]).expr(), Const(3, vec![z(), q.clone()]).expr());
+    check(Const(3, vec![p, z()]).expr(), Const(3, vec![q, z()]).expr());
+
+    let one: [fn(Expr) -> Node; 5] = [Fst, Snd, Squash, UnsquashEmpty, Succ];
+    let two: [fn(Expr, Expr) -> Node; 9] = [
+        Pi, Lam, Sigma, App, Refl, SRefl, MkSquash, ElimEmpty, ElimSEmpty,
+    ];
+    let three: [fn(Expr, Expr, Expr) -> Node; 5] = [Pair, Id, SEq, J, ElimSquash];
+    for f in one {
+        check(f(before.clone()).expr(), f(after.clone()).expr());
+    }
+    for f in two {
+        check(f(before.clone(), nat()).expr(), f(after.clone(), nat()).expr());
+        check(f(nat(), before.clone()).expr(), f(nat(), after.clone()).expr());
+    }
+    for f in three {
+        check(f(before.clone(), nat(), nat()).expr(), f(after.clone(), nat(), nat()).expr());
+        check(f(nat(), before.clone(), nat()).expr(), f(nat(), after.clone(), nat()).expr());
+        check(f(nat(), nat(), before.clone()).expr(), f(nat(), nat(), after.clone()).expr());
+    }
+    check(
+        ElimNat(before.clone(), nat(), nat(), nat()).expr(),
+        ElimNat(after.clone(), nat(), nat(), nat()).expr(),
+    );
+    check(
+        ElimNat(nat(), before.clone(), nat(), nat()).expr(),
+        ElimNat(nat(), after.clone(), nat(), nat()).expr(),
+    );
+    check(
+        ElimNat(nat(), nat(), before.clone(), nat()).expr(),
+        ElimNat(nat(), nat(), after.clone(), nat()).expr(),
+    );
+    check(
+        ElimNat(nat(), nat(), nat(), before).expr(),
+        ElimNat(nat(), nat(), nat(), after).expr(),
+    );
+
+    // End-to-end polymorphic recursor: `id_vec.{u}` uses `Vec.rec.{u, u}` inside a definition.
+    let mut env = Env::default();
+    add(&mut env, vec_decl());
+    let u = L::param(0);
+    let vec_u = Const(0, vec![u.clone()]).expr();
+    let nil_u = Const(1, vec![u.clone()]).expr();
+    let cons_u = Const(2, vec![u.clone()]).expr();
+    let rec_u = Const(3, vec![u.clone(), u.clone()]).expr();
+    let a = Sort(u).expr();
+    let motive = lam(nat(), lam(vec_u.app(var(1)).app(var(0)), vec_u.app(var(2)).app(var(1))));
+    let step = lam(
+        nat(),
+        lam(
+            var(1),
+            lam(
+                vec_u.app(var(2)).app(var(1)),
+                lam(vec_u.app(var(3)).app(var(2)), cons_u.apps([var(4), var(3), var(2), var(0)])),
+            ),
+        ),
+    );
+    let body = lam(a.clone(), rec_u.apps([var(0), motive, nil_u.app(var(0)), step]));
+    let ty_def = pi(a, pi(nat(), pi(vec_u.app(var(1)).app(var(0)), vec_u.app(var(2)).app(var(1)))));
+    assert!(body.has_univ_params());
+    add(
+        &mut env,
+        Decl::Def {
+            univ_params: 1,
+            ty: ty_def,
+            body,
+            reducible: true,
+        },
+    );
+    let one_vec = Const(2, vec![L::constant(1)])
+        .expr()
+        .apps([ty(), zero(), nat(), Const(1, vec![L::constant(1)]).expr().app(ty())]);
+    let call = Const(4, vec![L::constant(1)])
+        .expr()
+        .apps([ty(), lit(1), one_vec.clone()]);
+    eq(&env, call, one_vec);
+}
+
+#[test]
+fn whnf_handles_deep_pending_elim_nat() {
+    let env = Env::default();
+    let motive = lam(nat(), nat());
+    let step = |body| lam(nat(), lam(nat(), body));
+    // Force the IH at every step so WHNF suspends one ElimNat frame per iteration.
+    let inner = ElimNat(motive.clone(), zero(), step(zero()), var(0)).expr();
+    let fold = |n| ElimNat(motive.clone(), zero(), step(inner.clone()), lit(n)).expr();
+    assert_eq!(env.whnf(0, &fold(8_200), GAS), Ok(zero()));
+    assert_eq!(env.whnf(0, &fold(300_000), 10 * GAS), Err(Error::Depth));
+}

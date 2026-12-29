@@ -84,7 +84,7 @@ namespace Virt {
 
 namespace VmxGuest {
     fn portExits(g: VmxGuest, u: Virt::PortUse) → Sem(Bool) {
-        if ! g.vmcs.has(VmxControl::ioBitmaps) { Sem::pure(g.vmcs.has(VmxControl::ioExiting)) } else if Virt::PortUse_numbers(u).any(λ x => ble(pow(2, 16), x)) { Sem::pure(true) } else { Sem::pure((<- Sem::mapM(λ k => Virt::mapBit(g.vmcs.get(Vmcs::ioBitmapA + (2 * (k / pow(2, 15)))), k % pow(2, 15)), Virt::PortUse_numbers(u))).any(λ x => x)) }
+        if ! g.vmcs.has(VmxControl::ioBitmaps) { Sem::pure(g.vmcs.has(VmxControl::ioExiting)) } else if Virt::PortUse_numbers(u).any(λ x => ble(2 ^ 16, x)) { Sem::pure(true) } else { Sem::pure((<- Sem::mapM(λ k => Virt::mapBit(g.vmcs.get(Vmcs::ioBitmapA + (2 * (k / 2 ^ 15))), k % 2 ^ 15), Virt::PortUse_numbers(u))).any(λ x => x)) }
     }
 
     fn portReport(u: Virt::PortUse, y: PortInstr) → Sem(ExitReport) {

@@ -43,7 +43,7 @@ namespace Native {
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), rest(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), rest(ys)),
             },
         }
     }
@@ -58,7 +58,7 @@ namespace Native {
                 [] => impossible_ft(h),
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
-                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), ih(ys, b.snd))
                 },
             },
         }
@@ -213,7 +213,7 @@ namespace Native {
             [] => rest,
             [x, .._] with (on) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), on(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), on(ys)),
             },
         }
     }
@@ -224,7 +224,7 @@ namespace Native {
             [] => λ _ => false,
             [x, ..xs] => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(BitVec::to_nat(x), BitVec::to_nat(y)), taken(xs, rest)(ys)),
+                [y, ..ys] => and_then(Nat::eq_bool(BitVec::to_nat(x), BitVec::to_nat(y)), taken(xs, rest)(ys)),
             },
         }
     }
@@ -270,7 +270,7 @@ namespace Native {
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
                     let g := ih(ys, b.snd);
-                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(x, y, same_sound(_, _, b.fst)), g.is_), g.on)
+                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::to_nat_inj(same_sound(_, _, b.fst)), g.is_), g.on)
                 },
             },
         }

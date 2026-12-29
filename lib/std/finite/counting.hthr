@@ -229,7 +229,7 @@ theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).s
         [x, ..t] with (ih) => λ once => {
             have new: t.distinct().has(x) = false := {
                 rw(List::has_distinct(t, x));
-                Condition::is_false(_, λ again => once.fst(List::has_iff_mem(t, x).mp(again)))
+                Condition::is_false(_, λ again => once.fst(List::has_iff_mem.mp(again)))
             };
             List::len_insert_new(t.distinct(), new).trans(next_eq(ih(once.snd)))
         },

@@ -1,0 +1,1386 @@
+// Verified C99 `.h` header emission from Heather's compiled `Export` / `Facts` / `Contents` IR.
+// Emits System V AMD64 C99 declarations, result structs, enums, and caller notes with proved
+// structural soundness against the compiled exports.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::core::result::{ Result, Ok, Err };
+import std::num::nat;
+import std::num::operators;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::byte;
+import std::data::list::equal;
+import std::data::list::flatten;
+import std::data::list::list;
+import std::data::list::mem;
+import std::text::decimal;
+import native::value;
+import native::outside;
+import native::code;
+import native::machine::routine;
+import native::machine::convention;
+import native::machine::facts;
+import native::machine::handed;
+import native::c_abi::types;
+import native::c_abi::layout;
+import self::placed;
+import self::guarded;
+
+namespace Native::Header {
+    // ## Source documentation inputs and errors
+
+    // Source-level documentation for one parameter of an exported function: only the parts
+    // absent from Heather's compiled IR (`Routine`, `Facts`, `GuardCode`).
+    struct ParamDoc {
+        // Source parameter name (e.g. `b"xs"`, or `b"_"` if unnamed).
+        name: List<u8>,
+        // Raw source text of the parameter (e.g. `b"room: n.to_nat() <= to.len()"`).
+        text: List<u8>,
+        // Per-parameter ABI types passed at runtime; `None` for erased/proof parameters.
+        passed: Option<List<Ty>>,
+        // Whether the parameter was declared `&mut` (passed by value, new value returned).
+        by_ref: Bool,
+    }
+
+    // Source-level documentation for one exported function.
+    struct ExportDoc {
+        // Raw source signature line emitted at the top of the C doc comment.
+        signature: List<u8>,
+        // Source parameters in declaration order, including erased proof parameters.
+        params: List<ParamDoc>,
+        // Constructor names when the return type has multiple ways (`ways.len() > 1`).
+        ctor_names: List<List<u8>>,
+    }
+
+    // Verified IR for one exported function paired with its source-only `ExportDoc`.
+    struct ExportEntry {
+        export: Export,
+        facts: Facts,
+        // Extra stack words below `facts.slots` (from `export_stack`), or `None` if recursive.
+        stack: Option<ℕ>,
+        // One bit per source parameter from `GuardCode.tested` (`[]` if no guard).
+        tested: List<Bool>,
+        // One bit per passed parameter from `GuardCode.open`.
+        open: List<Bool>,
+        doc: ExportDoc,
+    }
+
+    // Per-export input when `Facts` and stack bounds are resolved directly from `Contents`.
+    struct ContentsEntry {
+        export: Export,
+        tested: List<Bool>,
+        open: List<Bool>,
+        doc: ExportDoc,
+    }
+
+    // Reasons why a C99 header cannot be emitted for a set of exports.
+    inductive HeaderError {
+        // Export name or generated enum constant is not a valid C identifier.
+        invalid_ident(name: List<u8>),
+        // Export name is a C/C++ keyword, starts with `_`, or ends with `_t`.
+        reserved_name(name: List<u8>),
+        // Export name collides with a standard C library function (strict mode).
+        libc_name(name: List<u8>),
+        // Two exports or generated enum constants share the same C identifier.
+        duplicate_name(name: List<u8>),
+        // Flattened `ParamDoc.passed` types do not match `Export.f.params`, or contain a non-C type.
+        param_mismatch(name: List<u8>),
+        // Multi-way `ExportDoc.ctor_names` count does not match `Export.f.ways.len()`.
+        ctor_mismatch(name: List<u8>),
+        // Return shape exceeds System V AMD64's two return registers (`rax`, `rdx`).
+        return_too_wide(name: List<u8>, words: ℕ, many: Bool),
+    }
+
+    // ## Byte-list utilities
+
+    fn bytes_dec_eq → DecEq<List<u8>> { list_dec_eq::<u8> }
+
+    fn bytes_eq(a, b: List<u8>) → Bool { bytes_dec_eq.eq_bit(a, b) }
+
+    fn join_bytes(xs: List<List<u8>>, sep: List<u8>) → List<u8> {
+        match xs {
+            [] => b"",
+            [x, ..rest] => match rest {
+                [] => x,
+                [_, .._] => x ++ sep ++ join_bytes(rest, sep),
+            },
+        }
+    }
+
+    // Suffix after the first `": "` in `bs`, or `None` if absent.
+    fn after_colon_space(bs: List<u8>) → Option<List<u8>> {
+        match bs {
+            [] => None,
+            [a, ..tail] => match tail {
+                [] => None,
+                [b, ..rest] => if a.eq_bit(b':') && b.eq_bit(b' ') { Some(rest) } else { after_colon_space(tail) },
+            },
+        }
+    }
+
+    fn escape_close_comment(bs: List<u8>) → List<u8> {
+        match bs {
+            [] => [],
+            [a, ..tail] => match tail {
+                [] => [a],
+                [b, ..rest] => if a.eq_bit(b'*') && b.eq_bit(b'/') {
+                    [b'*', b' ', b'/', ..escape_close_comment(rest)]
+                } else {
+                    [a, ..escape_close_comment(tail)]
+                },
+            },
+        }
+    }
+
+    fn escape_open_comment(bs: List<u8>) → List<u8> {
+        match bs {
+            [] => [],
+            [a, ..tail] => match tail {
+                [] => [a],
+                [b, ..rest] => if a.eq_bit(b'/') && b.eq_bit(b'*') {
+                    [b'/', b' ', b'*', ..escape_open_comment(rest)]
+                } else {
+                    [a, ..escape_open_comment(tail)]
+                },
+            },
+        }
+    }
+
+    // Escape `*/` and `/*` inside C block-comment lines.
+    fn escape_comment(bs: List<u8>) → List<u8> { escape_open_comment(escape_close_comment(bs)) }
+
+    // ## C/C++ keywords, libc names, and identifier validation
+
+    fn reserved_words → List<List<u8>> {
+        [
+            b"auto", b"break", b"case", b"char", b"const", b"continue", b"default", b"do",
+            b"double", b"else", b"enum", b"extern", b"float", b"for", b"goto", b"if",
+            b"inline", b"int", b"long", b"register", b"restrict", b"return", b"short", b"signed",
+            b"sizeof", b"static", b"struct", b"switch", b"typedef", b"union", b"unsigned", b"void",
+            b"volatile", b"while", b"bool", b"true", b"false", b"alignas", b"alignof", b"asm",
+            b"and", b"or", b"not", b"xor", b"bitand", b"bitor", b"catch", b"class",
+            b"compl", b"constexpr", b"delete", b"explicit", b"export", b"final", b"friend", b"mutable",
+            b"namespace", b"new", b"noexcept", b"nullptr", b"operator", b"private", b"protected", b"public",
+            b"template", b"this", b"throw", b"try", b"typename", b"using", b"virtual", b"main",
+        ]
+    }
+
+    // Standard C library functions that compilers recognize as builtins or call implicitly.
+    fn libc_names → List<List<u8>> {
+        [
+            b"memchr", b"memcmp", b"memcpy", b"memmove", b"memset", b"strchr", b"strcmp", b"strcpy",
+            b"strlen", b"strncmp", b"abs", b"div", b"exit", b"free", b"malloc", b"printf",
+        ]
+    }
+
+    fn is_ident_start(b: u8) → Bool { b.is_alpha() || b.eq_bit(b'_') }
+
+    fn is_ident_cont(b: u8) → Bool { b.is_alnum() || b.eq_bit(b'_') }
+
+    // Syntactically valid C identifier: `[A-Za-z_][A-Za-z0-9_]*`.
+    fn is_c_ident(name: List<u8>) → Bool {
+        match name {
+            [] => false,
+            [c, ..rest] => is_ident_start(c) && rest.all(is_ident_cont),
+        }
+    }
+
+    fn starts_with_underscore(name: List<u8>) → Bool {
+        match name {
+            [] => false,
+            [c, .._] => c.eq_bit(b'_'),
+        }
+    }
+
+    fn ends_with_t(name: List<u8>) → Bool {
+        match name.rev() {
+            [t, u, .._] => t.eq_bit(b't') && u.eq_bit(b'_'),
+            _ => false,
+        }
+    }
+
+    fn is_reserved(name: List<u8>) → Bool { reserved_words.member(name, bytes_dec_eq) }
+
+    fn is_libc(name: List<u8>) → Bool { libc_names.member(name, bytes_dec_eq) }
+
+    fn is_forbidden_name(name: List<u8>) → Bool {
+        is_reserved(name) || starts_with_underscore(name) || ends_with_t(name)
+    }
+
+    // Valid C function name accepted by `heather build`.
+    fn valid_c_name(name: List<u8>) → Bool { is_c_ident(name) && ! is_forbidden_name(name) }
+
+    fn fresh_name_fuel(out: List<u8>, taken: List<List<u8>>, fuel: ℕ) → List<u8> {
+        match fuel {
+            0 => out,
+            k + 1 => if taken.member(out, bytes_dec_eq) || is_reserved(out) {
+                fresh_name_fuel(out ++ b"_", taken, k)
+            } else {
+                out
+            },
+        }
+    }
+
+    // A valid C parameter or union-member name that is neither reserved nor already in `taken`.
+    fn c_name(name: List<u8>, i: ℕ, taken: List<List<u8>>) → List<u8> × List<List<u8>> {
+        let plain := is_c_ident(name) && ! bytes_eq(name, b"_");
+        let start := if plain { name } else { b"x" ++ i.decimal() };
+        let out := fresh_name_fuel(start, taken, taken.len() + reserved_words.len());
+        (out, [out, ..taken])
+    }
+
+    // ## C99 ABI types, register counts, and struct padding
+
+    // True iff `t` is one of the three C-exportable ABI types (`bit`, `word`, `buffer`).
+    fn is_c_ty(t: Ty) → Bool {
+        match t {
+            bit => true,
+            word(_) => true,
+            buffer(_) => true,
+            _ => false,
+        }
+    }
+
+    fn c_int_width(w: Width) → CAbi::CIntWidth {
+        match w {
+            w8 => CAbi::CIntWidth::w8,
+            w16 => CAbi::CIntWidth::w16,
+            w32 => CAbi::CIntWidth::w32,
+            w64 => CAbi::CIntWidth::w64,
+        }
+    }
+
+    fn c_scalar_of_ty(t: Ty) → CAbi::CScalar {
+        match t {
+            bit => CAbi::CScalar::bool_,
+            word(w) => CAbi::CScalar::uint(c_int_width(w)),
+            buffer(w) => CAbi::CScalar::ptr(false, c_int_width(w)),
+            _ => CAbi::CScalar::uint(CAbi::CIntWidth::w64),
+        }
+    }
+
+    // C99 type spelling used in return types, structs, and word/buffer parameters.
+    fn c_type(t: Ty) → List<u8> { CAbi::print_scalar_type(c_scalar_of_ty(t)) }
+
+    // Number of 64-bit System V AMD64 ABI words occupied by `t`.
+    fn c_words(t: Ty) → ℕ { words_in(t) }
+
+    fn way_c_words(way: List<Ty>) → ℕ {
+        match way {
+            [] => 0,
+            [t, ..rest] => c_words(t) + way_c_words(rest),
+        }
+    }
+
+    fn most_c_words(ways: Ways) → ℕ {
+        match ways {
+            [] => 0,
+            [w, ..rest] => max(way_c_words(w), most_c_words(rest)),
+        }
+    }
+
+    // Total return registers required by `ways` (including the discriminant word when multi-way).
+    fn return_c_words(ways: Ways) → ℕ {
+        if many_ways(ways) { 1 + most_c_words(ways) } else { most_c_words(ways) }
+    }
+
+    // System V AMD64 2-register return rule: single-way <= 2 words; multi-way <= 1 payload word per arm.
+    fn c_returnable(ways: Ways) → Bool {
+        match ways {
+            [] => true,
+            [w] => w.all(is_c_ty) && Nat::le_bool(way_c_words(w), 2),
+            [w0, w1, ..ws] => [w0, w1, ..ws].all(λ w => w.all(is_c_ty) && Nat::le_bool(way_c_words(w), 1)),
+        }
+    }
+
+    // Byte width of a single C struct field.
+    fn c_field_bytes(t: Ty) → ℕ {
+        match t {
+            bit => 1,
+            word(w) => bytes_of(w),
+            buffer(_) => 8,
+            _ => 8,
+        }
+    }
+
+    // Padding bytes emitted after a first field of size `b` so the next field lands at byte offset 8.
+    fn field_pad_bytes(b: ℕ) → ℕ { if Nat::le_bool(8, b) { 0 } else { 8 - b } }
+
+    // Emit a first struct field padded to a full 8-byte register so the next field lands in `rdx`.
+    fn emit_whole_field(t: Ty, field: List<u8>) → List<u8> {
+        let b := c_field_bytes(t);
+        let pad := field_pad_bytes(b);
+        let room := match pad {
+            0 => b"",
+            _ + 1 => b"    uint8_t unused[" ++ pad.decimal() ++ b"];\n",
+        };
+        b"    " ++ c_type(t) ++ b" " ++ field ++ b";\n" ++ room
+    }
+
+    // ## Consistency checks against verified `Export`
+
+    fn flat_param_types(params: List<ParamDoc>) → List<Ty> {
+        match params {
+            [] => [],
+            [p, ..rest] => match p.passed {
+                None => flat_param_types(rest),
+                Some(ts) => ts ++ flat_param_types(rest),
+            },
+        }
+    }
+
+    // Exact ABI agreement between documented source parameters and `Export.f.params`.
+    fn params_match(params: List<ParamDoc>, expected: List<Ty>) → Bool {
+        same_all(same_ty, flat_param_types(params))(expected).is_some()
+    }
+
+    fn ctor_full_names(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → List<List<u8>> {
+        if many_ways(ways) {
+            ctor_names.map(λ c => export_name ++ b"_" ++ c)
+        } else {
+            []
+        }
+    }
+
+    // When `ways` has multiple arms, `ctor_names` has matching length and every `{export}_{ctor}`
+    // is a valid C identifier.
+    fn ways_match(export_name: List<u8>, ctor_names: List<List<u8>>, ways: Ways) → Bool {
+        if many_ways(ways) {
+            Nat::eq_bool(ctor_names.len(), ways.len()) && ctor_names.map(λ c => export_name ++ b"_" ++ c).all(is_c_ident)
+        } else {
+            true
+        }
+    }
+
+    // All globally visible C identifiers introduced by one export (function name + enum constants).
+    fn entry_c_names(entry: ExportEntry) → List<List<u8>> {
+        [entry.export.name, ..ctor_full_names(entry.export.name, entry.export.f.ways, entry.doc.ctor_names)]
+    }
+
+    fn all_c_names(entries: List<ExportEntry>) → List<List<u8>> { entries.flat_map(entry_c_names) }
+
+    // ## Result combinators for validation
+
+    fn require_ok<E>(cond: Bool, err: E) → Result<Unit, E> {
+        match cond {
+            true => Ok(Triv),
+            false => Err(err),
+        }
+    }
+
+    fn then_ok<B, E>(r: Result<Unit, E>, next: Result<B, E>) → Result<B, E> {
+        match r {
+            Ok(_) => next,
+            Err(e) => Err(e),
+        }
+    }
+
+    fn check_c_name(name: List<u8>) → Result<Unit, HeaderError> {
+        then_ok(
+            require_ok(is_c_ident(name), HeaderError::invalid_ident(name)),
+            require_ok(! is_forbidden_name(name), HeaderError::reserved_name(name)),
+        )
+    }
+
+    fn check_idents(names: List<List<u8>>) → Result<Unit, HeaderError> {
+        match names {
+            [] => Ok(Triv),
+            [n, ..rest] => then_ok(require_ok(is_c_ident(n), HeaderError::invalid_ident(n)), check_idents(rest)),
+        }
+    }
+
+    fn check_ways(export_name: List<u8>, ctor_names: List<List<u8>>, ways: Ways) → Result<Unit, HeaderError> {
+        if many_ways(ways) {
+            then_ok(
+                require_ok(Nat::eq_bool(ctor_names.len(), ways.len()), HeaderError::ctor_mismatch(export_name)),
+                check_idents(ctor_names.map(λ c => export_name ++ b"_" ++ c)),
+            )
+        } else {
+            Ok(Triv)
+        }
+    }
+
+    fn find_duplicate(names: List<List<u8>>) → Option<List<u8>> {
+        match names {
+            [] => None,
+            [n, ..rest] => if rest.member(n, bytes_dec_eq) { Some(n) } else { find_duplicate(rest) },
+        }
+    }
+
+    fn check_distinct_names(names: List<List<u8>>) → Result<Unit, HeaderError> {
+        require_ok(
+            names.distinct_bit(bytes_dec_eq),
+            HeaderError::duplicate_name(find_duplicate(names).unwrap_or(b"")),
+        )
+    }
+
+    fn validate_entry(entry: ExportEntry) → Result<Unit, HeaderError> {
+        let e := entry.export;
+        let f := e.f;
+        let doc := entry.doc;
+        then_ok(
+            check_c_name(e.name),
+            then_ok(
+                require_ok(params_match(doc.params, f.params), HeaderError::param_mismatch(e.name)),
+                then_ok(
+                    require_ok(f.params.all(is_c_ty), HeaderError::param_mismatch(e.name)),
+                    then_ok(
+                        require_ok(
+                            c_returnable(f.ways),
+                            HeaderError::return_too_wide(e.name, most_c_words(f.ways), many_ways(f.ways)),
+                        ),
+                        check_ways(e.name, doc.ctor_names, f.ways),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    fn validate_entries(entries: List<ExportEntry>) → Result<Unit, HeaderError> {
+        match entries {
+            [] => Ok(Triv),
+            [entry, ..rest] => then_ok(validate_entry(entry), validate_entries(rest)),
+        }
+    }
+
+    fn validate_entry_strict(entry: ExportEntry) → Result<Unit, HeaderError> {
+        then_ok(
+            validate_entry(entry),
+            require_ok(! is_libc(entry.export.name), HeaderError::libc_name(entry.export.name)),
+        )
+    }
+
+    fn validate_entries_strict(entries: List<ExportEntry>) → Result<Unit, HeaderError> {
+        match entries {
+            [] => Ok(Triv),
+            [entry, ..rest] => then_ok(validate_entry_strict(entry), validate_entries_strict(rest)),
+        }
+    }
+
+    // ## C99 result, parameter, comment, and header emission
+
+    fn ty_eq(t, u: Ty) → Bool { same_ty(t, u).is_some() }
+
+    fn has_ty(ts: List<Ty>, t: Ty) → Bool { ts.any(λ u => ty_eq(u, t)) }
+
+    fn distinct_tys_acc(ts, seen: List<Ty>) → List<Ty> {
+        match ts {
+            [] => seen.rev(),
+            [t, ..rest] => if has_ty(seen, t) {
+                distinct_tys_acc(rest, seen)
+            } else {
+                distinct_tys_acc(rest, [t, ..seen])
+            },
+        }
+    }
+
+    fn distinct_way_tys(ways: Ways) → List<Ty> { distinct_tys_acc(ways.flatten(), []) }
+
+    fn emit_union_members(ways: Ways, ctor_names: List<List<u8>>, i: ℕ, taken: List<List<u8>>) → List<u8> {
+        match ways {
+            [] => b"",
+            [w, ..w_rest] => match ctor_names {
+                [] => b"",
+                [cname, ..c_rest] => match w {
+                    [] => emit_union_members(w_rest, c_rest, i + 1, taken),
+                    [t, .._] => {
+                        let (field, taken') := c_name(cname, i, taken);
+                        b" " ++ c_type(t) ++ b" " ++ field ++ b";" ++ emit_union_members(w_rest, c_rest, i + 1, taken')
+                    },
+                },
+            },
+        }
+    }
+
+    fn c_union_members(ways: Ways, ctor_names: List<List<u8>>, i: ℕ, taken: List<List<u8>>) → List<CAbi::CUnionField> {
+        match ways {
+            [] => [],
+            [w, ..w_rest] => match ctor_names {
+                [] => [],
+                [cname, ..c_rest] => match w {
+                    [] => c_union_members(w_rest, c_rest, i + 1, taken),
+                    [t, .._] => {
+                        let (field, taken') := c_name(cname, i, taken);
+                        [CAbi::CUnionField::scalar(field, c_scalar_of_ty(t)), ..c_union_members(w_rest, c_rest, i + 1, taken')]
+                    },
+                },
+            },
+        }
+    }
+
+    // Typed C99 return type and optional `struct <name>_result` declaration.
+    struct CResultDecl {
+        ret: CAbi::CType,
+        struct_decl: Option<CAbi::CStructDecl>,
+    }
+
+    fn build_result_decl(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → CResultDecl {
+        let struct_name := export_name ++ b"_result";
+        let own := CAbi::CType::struct_ref(struct_name);
+        match ways {
+            [] => CResultDecl::mk(CAbi::CType::void, None),
+            [w] => match w {
+                [] => CResultDecl::mk(CAbi::CType::void, None),
+                [t] => match t {
+                    buffer(wd) => CResultDecl::mk(
+                        own,
+                        Some(CAbi::CStructDecl::mk(struct_name, CAbi::buffer_result_fields(c_int_width(wd)))),
+                    ),
+                    other => CResultDecl::mk(c_scalar_of_ty(other).to_ctype(), None),
+                },
+                [a, b] => CResultDecl::mk(
+                    own,
+                    Some(
+                        CAbi::CStructDecl::mk(
+                            struct_name,
+                            CAbi::padded_pair_fields(c_scalar_of_ty(a), c_scalar_of_ty(b)),
+                        ),
+                    ),
+                ),
+                _ => CResultDecl::mk(CAbi::CType::void, None),
+            },
+            [_, _, .._] => match distinct_way_tys(ways) {
+                [] => CResultDecl::mk(CAbi::CType::uint(CAbi::CIntWidth::w64), None),
+                [t] => CResultDecl::mk(
+                    own,
+                    Some(CAbi::CStructDecl::mk(struct_name, CAbi::tagged_scalar_fields(c_scalar_of_ty(t)))),
+                ),
+                [_, _, .._] => CResultDecl::mk(
+                    own,
+                    Some(
+                        CAbi::CStructDecl::mk(
+                            struct_name,
+                            CAbi::tagged_union_fields(c_union_members(ways, ctor_names, 0, [])),
+                        ),
+                    ),
+                ),
+            },
+        }
+    }
+
+    // C return type spelling and optional `struct <name>_result { ... };\n` definition.
+    struct ResultDecl {
+        c_ret: List<u8>,
+        struct_def: List<u8>,
+    }
+
+    fn emit_result(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → ResultDecl {
+        let res := build_result_decl(export_name, ways, ctor_names);
+        ResultDecl::mk(
+            CAbi::print_type(res.ret),
+            match res.struct_decl {
+                None => b"",
+                Some(sd) => CAbi::print_struct_decl(sd),
+            },
+        )
+    }
+
+    struct ParamState {
+        taken: List<List<u8>>,
+        params: List<CAbi::CParam>,
+        assumed: List<List<u8>>,
+        buffers: List<List<u8>>,
+        changed: List<List<u8>>,
+        buf_count: ℕ,
+    }
+
+    fn process_one_ty(wrote: List<ℕ>, raw_name: List<u8>, param_idx: ℕ, t: Ty, st: ParamState) → ParamState {
+        let (name, taken1) := c_name(raw_name, param_idx, st.taken);
+        match t {
+            bit => ParamState {
+                taken: taken1,
+                params: st.params ++ [CAbi::CParam::mk(name, CAbi::CType::uint(CAbi::CIntWidth::w64))],
+                assumed: st.assumed ++ [name ++ b" is 0 or 1"],
+                buffers: st.buffers,
+                changed: st.changed,
+                buf_count: st.buf_count,
+            },
+            word(w) => ParamState {
+                taken: taken1,
+                params: st.params ++ [CAbi::CParam::mk(name, CAbi::CType::uint(c_int_width(w)))],
+                assumed: st.assumed,
+                buffers: st.buffers,
+                changed: st.changed,
+                buf_count: st.buf_count,
+            },
+            buffer(w) => {
+                let writes := changing(wrote)(first_own + st.buf_count);
+                let (length, taken2) := c_name(name ++ b"_length", param_idx, taken1);
+                let rw_note := if writes { b" and written" } else { b"" };
+                let assume_line :=
+                    name ++ b" points to " ++ length ++ b" items that can be read" ++ rw_note ++ b", or " ++ length ++ b" is 0";
+                ParamState {
+                    taken: taken2,
+                    params: st.params ++ [
+                        CAbi::CParam::mk(name, CAbi::CType::ptr(! writes, c_int_width(w))),
+                        CAbi::CParam::mk(length, CAbi::CType::uint(CAbi::CIntWidth::w64)),
+                    ],
+                    assumed: st.assumed ++ [assume_line],
+                    buffers: st.buffers ++ [name],
+                    changed: if writes { st.changed ++ [name] } else { st.changed },
+                    buf_count: st.buf_count + 1,
+                }
+            },
+            _ => st with { taken = taken1 },
+        }
+    }
+
+    fn process_param_tys(
+        wrote: List<ℕ>,
+        base_name: List<u8>,
+        single: Bool,
+        param_idx, j: ℕ,
+        ts: List<Ty>,
+        st: ParamState,
+    ) → ParamState {
+        match ts {
+            [] => st,
+            [t, ..rest] => {
+                let raw := if single { base_name } else { base_name ++ b"_" ++ j.decimal() };
+                process_param_tys(wrote, base_name, single, param_idx, j + 1, rest, process_one_ty(wrote, raw, param_idx, t, st))
+            },
+        }
+    }
+
+    fn process_params(wrote: List<ℕ>, params: List<ParamDoc>, i: ℕ, st: ParamState) → ParamState {
+        match params {
+            [] => st,
+            [p, ..rest] => {
+                let st' := match p.passed {
+                    None => st,
+                    Some(ts) => process_param_tys(wrote, p.name, Nat::eq_bool(ts.len(), 1), i, 0, ts, st),
+                };
+                process_params(wrote, rest, i + 1, st')
+            },
+        }
+    }
+
+    // Precondition claim text for a source parameter (`types.rs::Param::claim`).
+    fn param_claim(p: ParamDoc) → List<u8> {
+        match p.passed {
+            None => p.text,
+            Some(ts) => match ts {
+                [] => p.text,
+                [_, .._] => {
+                    let ty_text := after_colon_space(p.text).unwrap_or(p.text);
+                    b"what is passed for " ++ p.name ++ b" is of type " ++ ty_text
+                },
+            },
+        }
+    }
+
+    fn head_bool(bs: List<Bool>) → Bool × List<Bool> {
+        match bs {
+            [] => (false, []),
+            [b, ..rest] => (b, rest),
+        }
+    }
+
+    // Partition source-parameter claims into `(tested, assumed)` from `GuardCode.tested` and `GuardCode.open`.
+    fn collect_claims(params: List<ParamDoc>, tested_bits, open_bits: List<Bool>) → List<List<u8>> × List<List<u8>> {
+        match params {
+            [] => ([], []),
+            [p, ..rest] => {
+                let (is_tested, tested_rest) := head_bool(tested_bits);
+                let (is_open, open_rest) := match p.passed {
+                    None => (false, open_bits),
+                    Some(_) => head_bool(open_bits),
+                };
+                let (more_tested, more_assumed) := collect_claims(rest, tested_rest, open_rest);
+                if is_tested {
+                    ([param_claim(p), ..more_tested], more_assumed)
+                } else if is_open {
+                    (more_tested, more_assumed)
+                } else {
+                    (more_tested, [param_claim(p), ..more_assumed])
+                }
+            },
+        }
+    }
+
+    fn alias_notes(buffers, changed, seen: List<List<u8>>) → List<List<u8>> {
+        match changed {
+            [] => [],
+            [name, ..rest] => {
+                let seen' := [name, ..seen];
+                let others := buffers.filter(λ b => ! seen'.member(b, bytes_dec_eq));
+                let more := alias_notes(buffers, rest, seen');
+                match others {
+                    [] => more,
+                    [_, .._] => [name ++ b" has no byte in common with " ++ join_bytes(others, b" or "), ..more],
+                }
+            },
+        }
+    }
+
+    fn by_ref_notes(params: List<ParamDoc>) → List<List<u8>> {
+        match params {
+            [] => [],
+            [p, ..rest] => {
+                let more := by_ref_notes(rest);
+                if p.by_ref {
+                    [p.name ++ b" is passed by value. Its new value is returned, after any other result.", ..more]
+                } else {
+                    more
+                }
+            },
+        }
+    }
+
+    fn empty_way_ctors(ctors: List<List<u8>>, ways: Ways) → List<List<u8>> {
+        match ctors {
+            [] => [],
+            [c, ..c_rest] => match ways {
+                [] => [],
+                [w, ..w_rest] => {
+                    let more := empty_way_ctors(c_rest, w_rest);
+                    match w {
+                        [] => [c, ..more],
+                        [_, .._] => more,
+                    }
+                },
+            },
+        }
+    }
+
+    // Whether the verified compiler reports any buffer pairs that could alias a modified buffer.
+    fn has_mixable(all: Contents, e: Export) → Bool { ! mixable(file_layout(all), e.f).is_nil() }
+
+    fn build_enum_decl(export_name: List<u8>, ways: Ways, ctor_names: List<List<u8>>) → Option<CAbi::CEnumDecl> {
+        if many_ways(ways) {
+            Some(CAbi::CEnumDecl::mk(ctor_full_names(export_name, ways, ctor_names)))
+        } else {
+            None
+        }
+    }
+
+    fn decl_of_entry_with(entry: ExportEntry, res: CResultDecl, params: List<CAbi::CParam>) → CAbi::CExportDecl {
+        let e := entry.export;
+        CAbi::CExportDecl::mk(
+            build_enum_decl(e.name, e.f.ways, entry.doc.ctor_names),
+            res.struct_decl,
+            CAbi::CFnDecl::mk(e.name, res.ret, params),
+        )
+    }
+
+    // Typed C99 declaration AST (`enum`, `struct`, and function prototype) emitted for `entry`.
+    fn decl_of_entry(entry: ExportEntry) → CAbi::CExportDecl {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        decl_of_entry_with(entry, res, st.params)
+    }
+
+    fn emit_doc_comment_with(entry: ExportEntry, has_struct: Bool, st: ParamState) → List<u8> {
+        let e := entry.export;
+        let f := e.f;
+        let doc := entry.doc;
+        let (claim_tested, claim_assumed) := collect_claims(doc.params, entry.tested, entry.open);
+        let aliases := alias_notes(st.buffers, st.changed, []);
+        let (alias_tested, alias_assumed) := match e.separate {
+            Some(_) => (aliases, []),
+            None => ([], aliases),
+        };
+        let tested := claim_tested ++ alias_tested;
+        let assumed := st.assumed ++ claim_assumed ++ alias_assumed;
+        let change_notes := match st.changed {
+            [] => [],
+            [_, .._] => [b"Changes " ++ join_bytes(st.changed, b" and ") ++ b"."],
+        };
+        let ref_notes := by_ref_notes(doc.params);
+        let ctors := ctor_full_names(e.name, f.ways, doc.ctor_names);
+        let way_notes := if many_ways(f.ways) {
+            let lead := if has_struct { b"`way` is" } else { b"Returns" };
+            let line1 := lead ++ b" one of these: " ++ join_bytes(ctors, b", ") ++ b".";
+            let without := empty_way_ctors(ctors, f.ways);
+            let line2 := if has_struct && ! without.is_nil() {
+                [b"With " ++ join_bytes(without, b" or ") ++ b" there is no value, and the field can hold anything."]
+            } else {
+                []
+            };
+            [line1, ..line2]
+        } else {
+            []
+        };
+        let stack_note := match entry.stack {
+            Some(below) => b"Uses " ++ (8 * (entry.facts.slots + below + 1)).decimal() ++ b" bytes of stack.",
+            None =>
+                b"It calls itself, or something that it calls does. So the stack that it uses depends on the arguments.",
+        };
+        let libc_notes := if is_libc(e.name) {
+            [b"The C library has another `" ++ e.name ++ b"`. In a program with this one, nothing can use that one, and\n * the program needs -fno-builtin."]
+        } else {
+            []
+        };
+        let tested_notes := match tested {
+            [] => [],
+            [_, .._] =>
+                [b"Tested at the start. If one of these doesn't hold, the program stops there:", ..tested.map(λ a => b"  - " ++ a)],
+        };
+        let assumed_notes := match assumed {
+            [] => [],
+            [_, .._] =>
+                [b"Assumed about the caller, who has no proof of it:", ..assumed.map(λ a => b"  - " ++ a)],
+        };
+        let notes :=
+            [doc.signature] ++ change_notes ++ ref_notes ++ way_notes ++ [stack_note] ++ libc_notes ++ tested_notes ++ assumed_notes;
+        let comment_body := notes.flat_map(λ n => b" * " ++ escape_comment(n) ++ b"\n");
+        b"\n/*\n" ++ comment_body ++ b" */\n"
+    }
+
+    // Documentation comment block preceding `decl_of_entry(entry)` in the emitted `.h` file.
+    fn emit_doc_comment(entry: ExportEntry) → List<u8> {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        emit_doc_comment_with(entry, res.struct_decl.is_some(), st)
+    }
+
+    fn emit_declaration(entry: ExportEntry) → List<u8> {
+        let e := entry.export;
+        let res := build_result_decl(e.name, e.f.ways, entry.doc.ctor_names);
+        let empty_st := ParamState::mk([], [], [], [], [], 0);
+        let st := process_params(entry.facts.wrote, entry.doc.params, 0, empty_st);
+        emit_doc_comment_with(entry, res.struct_decl.is_some(), st)
+            ++ CAbi::print_export_decl(decl_of_entry_with(entry, res, st.params))
+    }
+
+    fn header_preamble → List<u8> {
+        b"/* Written by `heather build`. The calls follow the C convention of Linux on x86-64. */\n#pragma once\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+    }
+
+    fn header_epilogue → List<u8> { b"\n#ifdef __cplusplus\n}\n#endif\n" }
+
+    fn assemble_header(entries: List<ExportEntry>) → List<u8> {
+        header_preamble ++ entries.flat_map(emit_declaration) ++ header_epilogue
+    }
+
+    // Validate all exports and assemble the C99 `.h` header.
+    // Standard C library names are allowed with a `-fno-builtin` note.
+    fn emit_header(entries: List<ExportEntry>) → Result<List<u8>, HeaderError> {
+        then_ok(
+            validate_entries(entries),
+            then_ok(check_distinct_names(all_c_names(entries)), Ok(assemble_header(entries))),
+        )
+    }
+
+    // Strict variant that additionally rejects standard C library function names with `libc_name`.
+    fn emit_header_strict(entries: List<ExportEntry>) → Result<List<u8>, HeaderError> {
+        then_ok(
+            validate_entries_strict(entries),
+            then_ok(check_distinct_names(all_c_names(entries)), Ok(assemble_header(entries))),
+        )
+    }
+
+    // Resolve `Facts` and `export_stack` directly from a compiled file's `Contents`.
+    fn ContentsEntry::resolve(c: ContentsEntry, all: Contents) → ExportEntry {
+        let facts := facts_of(Native::find(all, c.export.f));
+        let stack := export_stack(all, facts, c.export);
+        ExportEntry::mk(c.export, facts, stack, c.tested, c.open, c.doc)
+    }
+
+    fn resolve_entries(all: Contents, entries: List<ContentsEntry>) → List<ExportEntry> {
+        entries.map(λ c => c.resolve(all))
+    }
+
+    fn emit_contents_header(all: Contents, entries: List<ContentsEntry>) → Result<List<u8>, HeaderError> {
+        emit_header(resolve_entries(all, entries))
+    }
+
+    // ## Structural soundness proofs
+
+    fn is_ok_prop<A, E>(r: Result<A, E>) → Sort {
+        match r {
+            Ok(_) => Unit,
+            Err(_) => Empty,
+        }
+    }
+
+    theorem err_ne_ok<A, E>({ e: E }, { a: A }, h: Err<A, E>(e) = Ok(a)): False {
+        J(λ (r: Result<A, E>, _: Err<A, E>(e) = r) => is_ok_prop(r) → False, λ p => p, h)(Triv)
+    }
+
+    theorem require_ok_true<E>({ cond: Bool }, { err: E }): require_ok(cond, err) = Ok(Triv) → cond = true {
+        match cond {
+            true => λ _ => Refl(),
+            false => λ h => false_elim(err_ne_ok(h)),
+        }
+    }
+
+    theorem then_ok_split<B, E>(
+        { r: Result<Unit, E> }, { next: Result<B, E> }, { b: B },
+    ): then_ok(r, next) = Ok(b) → r = Ok(Triv) ∧ next = Ok(b) {
+        match r {
+            Err(_) => λ h => false_elim(err_ne_ok(h)),
+            Ok(_) => λ h => ⟨Refl(), h⟩,
+        }
+    }
+
+    theorem option_is_some_elim<A>(o: Option<A>): o.is_some() = true → A {
+        match o {
+            None => λ h => impossible_ft(h),
+            Some(a) => λ _ => a,
+        }
+    }
+
+    theorem params_match_eq(
+        params: List<ParamDoc>, expected: List<Ty>,
+        h: params_match(params, expected) = true,
+    ): flat_param_types(params) = expected {
+        option_is_some_elim(same_all(same_ty, flat_param_types(params))(expected), h)
+    }
+
+    theorem check_c_name_ok(name: List<u8>, h: check_c_name(name) = Ok(Triv)): valid_c_name(name) = true {
+        have ⟨h1, h2⟩ := then_ok_split(h);
+        Bool::and_true_of(_, _, require_ok_true(h1), require_ok_true(h2))
+    }
+
+    theorem check_idents_ok(names: List<List<u8>>): check_idents(names) = Ok(Triv) → names.all(is_c_ident) = true {
+        match names {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => λ h => {
+                have ⟨h1, h2⟩ := then_ok_split(h);
+                Bool::and_true_of(_, _, require_ok_true(h1), ih(h2))
+            },
+        }
+    }
+
+    theorem check_ways_ok(export_name: List<u8>, ctor_names: List<List<u8>>, ways: Ways):
+        check_ways(export_name, ctor_names, ways) = Ok(Triv) → ways_match(export_name, ctor_names, ways) = true
+    {
+        match ways {
+            [] => λ _ => Refl(),
+            [_] => λ _ => Refl(),
+            [_, _, .._] => λ h => {
+                have ⟨h_len, h_ids⟩ := then_ok_split(h);
+                Bool::and_true_of(_, _, require_ok_true(h_len), check_idents_ok(_, h_ids))
+            },
+        }
+    }
+
+    // Multi-way `ways_match` guarantees exact constructor count and valid `{export}_{ctor}` C identifiers.
+    theorem ways_match_ctors(export_name: List<u8>, ctor_names: List<List<u8>>, ways: Ways):
+        ways_match(export_name, ctor_names, ways) = true
+            → (many_ways(ways) = true → ctor_names.len() = ways.len())
+                ∧ (∀ name ∈ ctor_full_names(export_name, ways, ctor_names), is_c_ident(name))
+    {
+        match ways {
+            [] => λ _ => ⟨λ m => impossible_ft(m), List::each_nil⟩,
+            [_] => λ _ => ⟨λ m => impossible_ft(m), List::each_nil⟩,
+            [_, _, .._] => λ h => {
+                have parts := Bool::and_true_split(h);
+                ⟨λ _ => same_sound(_, _, parts.left), List::all_iff.mp(parts.right)⟩
+            },
+        }
+    }
+
+    theorem check_distinct_names_ok(
+        names: List<List<u8>>,
+        h: check_distinct_names(names) = Ok(Triv),
+    ): List::Distinct(names) {
+        List::distinct_bit_reflects(names, bytes_dec_eq).left(require_ok_true(h))
+    }
+
+    // Structural soundness invariants guaranteed for each exported function in an emitted header.
+    struct EntryValid(entry: ExportEntry) {
+        name_valid: valid_c_name(entry.export.name),
+        params_agree: flat_param_types(entry.doc.params) = entry.export.f.params,
+        params_ok: params_match(entry.doc.params, entry.export.f.params),
+        params_c: ∀ t ∈ entry.export.f.params, is_c_ty(t),
+        return_ok: c_returnable(entry.export.f.ways),
+        ways_ok: ways_match(entry.export.name, entry.doc.ctor_names, entry.export.f.ways),
+    }
+
+    // Whole-header soundness bundle established whenever `emit_header` succeeds.
+    struct HeaderValid(entries: List<ExportEntry>) {
+        each: ∀ entry ∈ entries, EntryValid(entry),
+        distinct_names: List::Distinct(all_c_names(entries)),
+    }
+
+    theorem validate_entry_ok(entry: ExportEntry, h: validate_entry(entry) = Ok(Triv)): EntryValid(entry) {
+        have ⟨h_name, h1⟩ := then_ok_split(h);
+        have ⟨h_pm, h2⟩ := then_ok_split(h1);
+        have ⟨h_pc, h3⟩ := then_ok_split(h2);
+        have ⟨h_ret, h_ways⟩ := then_ok_split(h3);
+        have pm := require_ok_true(h_pm);
+        EntryValid::mk(
+            check_c_name_ok(entry.export.name, h_name),
+            params_match_eq(entry.doc.params, entry.export.f.params, pm),
+            pm,
+            List::all_iff.mp(require_ok_true(h_pc)),
+            require_ok_true(h_ret),
+            check_ways_ok(entry.export.name, entry.doc.ctor_names, entry.export.f.ways, h_ways),
+        )
+    }
+
+    theorem validate_entries_ok(entries: List<ExportEntry>):
+        validate_entries(entries) = Ok(Triv) → ∀ entry ∈ entries, EntryValid(entry)
+    {
+        match entries {
+            [] => λ _ => List::each_nil,
+            [entry, .._] with (ih) => λ h => {
+                have ⟨h_one, h_rest⟩ := then_ok_split(h);
+                List::each_cons.mpr(⟨validate_entry_ok(entry, h_one), ih(h_rest)⟩)
+            },
+        }
+    }
+
+    // Whenever `emit_header` returns `Ok(bytes)`, every exported function satisfies `params_match`,
+    // `c_returnable`, valid C identifiers, and pairwise-distinct exported symbol and enum names.
+    theorem header_ok_valid(
+        entries: List<ExportEntry>, bytes: List<u8>,
+        h: emit_header(entries) = Ok(bytes),
+    ): HeaderValid(entries) {
+        have ⟨h_entries, h_rest⟩ := then_ok_split(h);
+        have ⟨h_distinct, _⟩ := then_ok_split(h_rest);
+        HeaderValid::mk(validate_entries_ok(entries, h_entries), check_distinct_names_ok(_, h_distinct))
+    }
+
+    theorem contents_header_ok_valid(
+        all: Contents, entries: List<ContentsEntry>, bytes: List<u8>,
+        h: emit_contents_header(all, entries) = Ok(bytes),
+    ): HeaderValid(resolve_entries(all, entries)) {
+        header_ok_valid(resolve_entries(all, entries), bytes, h)
+    }
+
+    fn ok_bytes(r: Result<List<u8>, HeaderError>, bytes: List<u8>) → Bool {
+        match r {
+            Ok(made) => bytes_eq(made, bytes),
+            Err(_) => false,
+        }
+    }
+
+    theorem ok_bytes_eq(r: Result<List<u8>, HeaderError>, bytes: List<u8>): ok_bytes(r, bytes) = true → r = Ok(bytes) {
+        match r {
+            Ok(made) =>
+                λ h => cong_fn(λ (xs: List<u8>) => Ok<List<u8>, HeaderError>(xs), bytes_dec_eq.yes(made, bytes, h)),
+            Err(_) => λ h => impossible_ft(h),
+        }
+    }
+
+    // Boolean equality check used by emitted proofs (`chain(Refl(), Refl())`) to pin `.h` bytes.
+    fn is_header(all: Contents, entries: List<ContentsEntry>, bytes: List<u8>) → Bool {
+        ok_bytes(emit_contents_header(all, entries), bytes)
+    }
+
+    theorem header_is(
+        all: Contents, entries: List<ContentsEntry>, bytes: List<u8>,
+        h: is_header(all, entries, bytes) = true,
+    ): emit_contents_header(all, entries) = Ok(bytes) {
+        ok_bytes_eq(emit_contents_header(all, entries), bytes, h)
+    }
+
+    theorem validate_entries_strict_ok(entries: List<ExportEntry>):
+        validate_entries_strict(entries) = Ok(Triv)
+            → ∀ entry ∈ entries, EntryValid(entry) ∧ is_libc(entry.export.name) = false
+    {
+        match entries {
+            [] => λ _ => List::each_nil,
+            [entry, .._] with (ih) => λ h => {
+                have ⟨h_one, h_rest⟩ := then_ok_split(h);
+                have ⟨h_valid, h_no_libc⟩ := then_ok_split(h_one);
+                have not_libc: is_libc(entry.export.name) = false :=
+                    Bool::not_true_split(_, require_ok_true(h_no_libc));
+                List::each_cons.mpr(⟨⟨validate_entry_ok(entry, h_valid), not_libc⟩, ih(h_rest)⟩)
+            },
+        }
+    }
+
+    theorem strict_header_ok_valid(
+        entries: List<ExportEntry>, bytes: List<u8>,
+        h: emit_header_strict(entries) = Ok(bytes),
+    ): HeaderValid(entries) ∧ (∀ entry ∈ entries, is_libc(entry.export.name) = false) {
+        have ⟨h_entries, h_rest⟩ := then_ok_split(h);
+        have ⟨h_distinct, _⟩ := then_ok_split(h_rest);
+        have both := validate_entries_strict_ok(entries, h_entries);
+        ⟨
+            HeaderValid::mk(λ e m => both(e, m).left, check_distinct_names_ok(_, h_distinct)),
+            λ e m => both(e, m).right,
+        ⟩
+    }
+
+    // ## ABI word-count and struct-padding theorems
+
+    theorem after_params_eq(way: List<Ty>): (n: ℕ) → after_params(way)(n) = n + way_c_words(way) {
+        match way {
+            [] => λ n => add_comm(0, n),
+            [t, ..rest] with (ih) => λ n =>
+                ih(n + words_in(t)).trans(add_assoc(n, words_in(t), way_c_words(rest))),
+        }
+    }
+
+    // `way_c_words` matches `Native::after_params` from the verified calling convention.
+    theorem way_c_words_is_abi(way: List<Ty>): way_c_words(way) = after_params(way)(0) {
+        after_params_eq(way)(0).symm
+    }
+
+    theorem most_c_words_le(ways: Ways, k: ℕ): (∀ w ∈ ways, way_c_words(w) <= k) → most_c_words(ways) <= k {
+        match ways {
+            [] => λ _ => nonneg(k),
+            [w, ..rest] with (ih) => λ all => {
+                let both := List::each_cons.mp(all);
+                max_le(way_c_words(w), most_c_words(rest), k, both.left, ih(both.right))
+            },
+        }
+    }
+
+    // System V AMD64 2-register return bound:
+    // - single-way: total C ABI words <= 2
+    // - multi-way: every arm has payload words <= 1, so tag (1) + payload (<= 1) <= 2 registers
+    theorem c_words_le_two(ways: Ways):
+        c_returnable(ways) = true
+            → return_c_words(ways) <= 2
+                ∧ (∀ w ∈ ways, way_c_words(w) <= if many_ways(ways) { 1 } else { 2 })
+    {
+        match ways {
+            [] => λ _ => ⟨nonneg(2), List::each_nil⟩,
+            [w] => λ h => {
+                have le2: way_c_words(w) <= 2 := le_of_leb(way_c_words(w), 2, Bool::and_true_split(h).right);
+                have total: max(way_c_words(w), 0) <= 2 := max_le(way_c_words(w), 0, 2, le2, nonneg(2));
+                ⟨total, List::each_cons.mpr(⟨le2, List::each_nil⟩)⟩
+            },
+            [w0, w1, ..ws] => λ h => {
+                have each: ∀ w ∈ [w0, w1, ..ws], way_c_words(w) <= 1 := λ w m => {
+                    have arm := List::all_iff.mp(h)(w, m);
+                    le_of_leb(way_c_words(w), 1, Bool::and_true_split(arm).right)
+                };
+                have most: most_c_words([w0, w1, ..ws]) <= 1 := most_c_words_le([w0, w1, ..ws], 1, each);
+                ⟨nat_lift_le(_, _, most), each⟩
+            },
+        }
+    }
+
+    // Whenever a 2-field struct has first field `b1 < 8` bytes, `b1 + (8 - b1) = 8`, placing
+    // the second field at exact byte offset 8 (matching System V AMD64's `rdx` return register).
+    theorem padded_struct_size(b1: ℕ, h: b1 < 8): b1 + (8 - b1) = 8 { by omega }
+
+    // Every C-exportable first field plus its emitted `unused` padding occupies exactly one 8-byte word.
+    theorem c_field_padded_size(t: Ty): is_c_ty(t) = true → c_field_bytes(t) + field_pad_bytes(c_field_bytes(t)) = 8 {
+        match t {
+            bit => λ _ => Refl(),
+            word(w) => match w {
+                w8 => λ _ => Refl(),
+                w16 => λ _ => Refl(),
+                w32 => λ _ => Refl(),
+                w64 => λ _ => Refl(),
+            },
+            buffer(_) => λ _ => Refl(),
+            thing(_) => λ h => impossible_ft(h),
+            owning(_) => λ h => impossible_ft(h),
+            lanes(_, _) => λ h => impossible_ft(h),
+        }
+    }
+
+    // ## Concrete sanity checks (`Refl()`)
+
+    fn sample_add → ExportEntry {
+        ExportEntry::mk(
+            Export::mk(
+                b"add",
+                Routine::mk(0, [Ty::word(Width::w64), Ty::word(Width::w64)], [[Ty::word(Width::w64)]]),
+                None,
+                None,
+            ),
+            Facts::mk([], [], 0),
+            Some(0),
+            [],
+            [true, true],
+            ExportDoc::mk(
+                b"fn add(x, y: u64) -> u64",
+                [
+                    ParamDoc::mk(b"x", b"x: u64", Some([Ty::word(Width::w64)]), false),
+                    ParamDoc::mk(b"y", b"y: u64", Some([Ty::word(Width::w64)]), false),
+                ],
+                [],
+            ),
+        )
+    }
+
+    theorem sample_add_header:
+        emit_header([sample_add]) = Ok(
+            b"/* Written by `heather build`. The calls follow the C convention of Linux on x86-64. */\n#pragma once\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n/*\n * fn add(x, y: u64) -> u64\n * Uses 8 bytes of stack.\n */\nuint64_t add(uint64_t x, uint64_t y);\n\n#ifdef __cplusplus\n}\n#endif\n",
+        )
+    {
+        Refl()
+    }
+
+    theorem sample_add_valid: HeaderValid([sample_add]) {
+        header_ok_valid([sample_add], _, sample_add_header)
+    }
+
+    theorem sample_halves_result:
+        emit_result(b"halves", [[Ty::word(Width::w8), Ty::word(Width::w32)]], []) = ResultDecl::mk(
+            b"struct halves_result",
+            b"struct halves_result {\n    uint8_t first;\n    uint8_t unused[7];\n    uint32_t second;\n};\n",
+        )
+    {
+        Refl()
+    }
+
+    theorem sample_sort_of_result:
+        emit_result(
+            b"sort_of",
+            [[], [Ty::word(Width::w8)], [Ty::bit], [Ty::word(Width::w32)]],
+            [b"nothing", b"small", b"flagged", b"large"],
+        ) = ResultDecl::mk(
+            b"struct sort_of_result",
+            b"struct sort_of_result {\n    uint64_t way;\n    union { uint8_t small; bool flagged; uint32_t large; } value;\n};\n",
+        )
+    {
+        Refl()
+    }
+
+    fn sample_copied → ExportEntry {
+        ExportEntry::mk(
+            Export::mk(
+                b"copied",
+                Routine::mk(
+                    1,
+                    [Ty::buffer(Width::w16), Ty::buffer(Width::w16), Ty::word(Width::w64)],
+                    [[Ty::buffer(Width::w16)]],
+                ),
+                Some(0),
+                Some(2),
+            ),
+            Facts::mk([8], [], 2),
+            Some(1),
+            [false, false, false, true],
+            [true, true, true],
+            ExportDoc::mk(
+                b"fn copied(from, to: List<u16>, n: u64, room: n <= to.len()) -> List<u16>",
+                [
+                    ParamDoc::mk(b"from", b"from: List<u16>", Some([Ty::buffer(Width::w16)]), false),
+                    ParamDoc::mk(b"to", b"to: List<u16>", Some([Ty::buffer(Width::w16)]), false),
+                    ParamDoc::mk(b"n", b"n: u64", Some([Ty::word(Width::w64)]), false),
+                    ParamDoc::mk(b"room", b"room: n <= to.len()", None, false),
+                ],
+                [],
+            ),
+        )
+    }
+
+    theorem sample_copied_decl:
+        emit_declaration(sample_copied)
+        = b"\n/*\n * fn copied(from, to: List<u16>, n: u64, room: n <= to.len()) -> List<u16>\n * Changes to.\n * Uses 32 bytes of stack.\n * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n <= to.len()\n *   - to has no byte in common with from\n * Assumed about the caller, who has no proof of it:\n *   - from points to from_length items that can be read, or from_length is 0\n *   - to points to to_length items that can be read and written, or to_length is 0\n */\nstruct copied_result {\n    uint16_t *items;\n    uint64_t length;\n};\nstruct copied_result copied(const uint16_t *from, uint64_t from_length, uint16_t *to, uint64_t to_length, uint64_t n);\n"
+    {
+        Refl()
+    }
+
+    theorem sample_comment_escape:
+        escape_comment(b"a */ b /* c") = b"a * / b / * c" ∧ escape_comment(b"/*/") = b"/ * /"
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem sample_rejects_keyword:
+        emit_header([
+            ExportEntry::mk(
+                Export::mk(b"int", Routine::mk(0, [], [[]]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                ExportDoc::mk(b"fn int()", [], []),
+            ),
+        ]) = Err(HeaderError::reserved_name(b"int"))
+    {
+        Refl()
+    }
+
+    theorem sample_rejects_wide_return:
+        emit_header([
+            ExportEntry::mk(
+                Export::mk(
+                    b"triple",
+                    Routine::mk(0, [], [[Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64)]]),
+                    None,
+                    None,
+                ),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                ExportDoc::mk(b"fn triple()", [], []),
+            ),
+        ]) = Err(HeaderError::return_too_wide(b"triple", 3, false))
+    {
+        Refl()
+    }
+
+    theorem sample_rejects_wide_multi_return:
+        emit_header([
+            ExportEntry::mk(
+                Export::mk(
+                    b"wide_opt",
+                    Routine::mk(0, [], [[], [Ty::word(Width::w64), Ty::word(Width::w64)]]),
+                    None,
+                    None,
+                ),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                ExportDoc::mk(b"fn wide_opt()", [], [b"None", b"Some"]),
+            ),
+        ]) = Err(HeaderError::return_too_wide(b"wide_opt", 2, true))
+    {
+        Refl()
+    }
+
+    theorem sample_rejects_duplicate: emit_header([sample_add, sample_add]) = Err(HeaderError::duplicate_name(b"add")) {
+        Refl()
+    }
+
+    theorem sample_rejects_param_mismatch:
+        emit_header([
+            ExportEntry::mk(
+                Export::mk(b"bad_arg", Routine::mk(0, [Ty::word(Width::w64)], [[]]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [true],
+                ExportDoc::mk(
+                    b"fn bad_arg(x: u32)",
+                    [ParamDoc::mk(b"x", b"x: u32", Some([Ty::word(Width::w32)]), false)],
+                    [],
+                ),
+            ),
+        ]) = Err(HeaderError::param_mismatch(b"bad_arg"))
+    {
+        Refl()
+    }
+
+    theorem sample_rejects_ctor_mismatch:
+        emit_header([
+            ExportEntry::mk(
+                Export::mk(b"bad_enum", Routine::mk(0, [], [[], []]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                ExportDoc::mk(b"fn bad_enum()", [], [b"only_one"]),
+            ),
+        ]) = Err(HeaderError::ctor_mismatch(b"bad_enum"))
+    {
+        Refl()
+    }
+
+    theorem sample_strict_rejects_libc:
+        emit_header_strict([
+            ExportEntry::mk(
+                Export::mk(b"memcmp", Routine::mk(0, [], [[], [], []]), None, None),
+                Facts::mk([], [], 0),
+                Some(0),
+                [],
+                [],
+                ExportDoc::mk(b"fn memcmp()", [], [b"less", b"same", b"more"]),
+            ),
+        ]) = Err(HeaderError::libc_name(b"memcmp"))
+    {
+        Refl()
+    }
+}

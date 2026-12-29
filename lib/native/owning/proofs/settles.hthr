@@ -7,7 +7,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import native::table;
@@ -85,7 +85,7 @@ namespace Places::Short {
 
     theorem last_less(s, i: ℕ, h: i < s): s - 1 < s { by omega }
 
-    theorem last_sub(s, n, i: ℕ, h: i < s, g: s <= n): sub(s, Succ(s - 1)) = sub(s, Succ(n)) { by omega }
+    theorem last_sub(s, n, i: ℕ, h: i < s, g: s <= n): s - Succ(s - 1) = s - Succ(n) { by omega }
 
     // Whatever `n` is, each row is the new one or as it was.
     theorem put_any(t: Rows, n: ℕ, r: Row, i: ℕ): row_at(t.put(n, r), i) = r ∨ row_at(t.put(n, r), i) = row_at(t, i) {
@@ -162,7 +162,7 @@ namespace Places::Short {
                     λ (r: Row) => meet_one(k, y, uses, new, u, who, says, r).rows,
                     λ v m q near from a => {
                         let ends := hits(uses, q) && ! remains(k, y, who.val, q, says);
-                        on_either(ends && (leb(k, who.val) && m), λ (s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
+                        on_either(ends && (Nat::le_bool(k, who.val) && m), λ (s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
                     },
                     λ _ => ih,
                 )
@@ -212,7 +212,7 @@ namespace Places::Short {
     ): Within(P, tell_entries(j, t, xs)) {
         match xs {
             [] => W,
-            [(who, says), ..xs] with (ih) => on_either(same(j, who.val), Within(P), ih, {
+            [(who, says), ..xs] with (ih) => on_either(Nat::eq_bool(j, who.val), Within(P), ih, {
                 let u := tell_entries(j, t, xs);
                 within_same(
                     ih,
@@ -769,7 +769,7 @@ namespace Places::Short {
         match xs {
             [] => λ O T => silent([], O, Refl(), T),
             [(ek, es), ..xs] with (ih) => λ O T => side_when(
-                leb(Succ(gk.val), ek.val),
+                Nat::le_bool(Succ(gk.val), ek.val),
                 λ (b: Bool) => b = true,
                 λ more => ih(O.snd, λ m h => match eq_dec(ek.val, m) {
                     Inl(p) =>
@@ -778,7 +778,7 @@ namespace Places::Short {
                         along(λ (s: Says) => Allowed(s, about_entries([(gk, gs), ..ys], m)), about_other(ek, es, xs, m, no), T(m, h)),
                 }),
                 λ less => side_when(
-                    same(ek.val, gk.val),
+                    Nat::eq_bool(ek.val, gk.val),
                     λ (b: Bool) => b = true,
                     λ is_ => {
                         let e_ := same_sound(_, _, is_);
@@ -807,7 +807,7 @@ namespace Places::Short {
         match ys {
             [] => λ _ _ _ _ => Refl(),
             [(gk, gs), ..ys] with (ih) =>
-                λ Q xs O T => side_when(leb(n, gk.val), λ (b: List<Rev<ℕ> × Says> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_other(gk, gs, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, gk, gs, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
+                λ Q xs O T => side_when(Nat::le_bool(n, gk.val), λ (b: List<Rev<ℕ> × Says> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_other(gk, gs, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, gk, gs, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
         }
     }
 
@@ -855,7 +855,7 @@ namespace Places::Short {
 
     // What is known in a table, as a number. `n` is above all names, and `known` are the sources.
     fn near_weight(k: ℕ, t: Rows, i, j: ℕ) → ℕ {
-        Bool::select(leb(Succ(i), k) || there(row_at(t, j)), weigh(pair_of(t, i, j)), 0)
+        Bool::select(Nat::le_bool(Succ(i), k) || there(row_at(t, j)), weigh(pair_of(t, i, j)), 0)
     }
 
     fn row_weight(k, old, n: ℕ, known: List<Source>, t: Rows, i: ℕ) → ℕ {
@@ -898,7 +898,7 @@ namespace Places::Short {
                 },
                 Inr(no) => {
                     let late: old <= i :=
-                        le_of_leb(_, _, cong_fn(λ (b: Bool) => b || leb(old, i), leb_false(Succ(i), k, below_next(k, i, over))).symm.trans(yes));
+                        le_of_leb(_, _, cong_fn(λ (b: Bool) => b || Nat::le_bool(old, i), leb_false(Succ(i), k, below_next(k, i, over))).symm.trans(yes));
                     let none := F.gone_(i, j, late, here_, λ g => impossible_tf(Eq::trans(here_there(_)(g), no)));
                     along(λ (a: ℕ) => Level(a, near_weight(k, h, i, j), P), side_false(_, _, _, or_false(_, _, leb_false(Succ(i), k, below_next(k, i, over)), no)).symm, level_zero(_, along(Allowed(pair_of(h, i, j)), none, allowed_quiet(_))))
                 },
@@ -960,7 +960,7 @@ namespace Places::Short {
 
     // ## There is only so much to lose
 
-    theorem sum_most(f: ℕ → ℕ, c: ℕ, h: (j: ℕ) → f(j) <= c, n: ℕ): sum_to(n, f) <= std::num::nat::mul(n, c) {
+    theorem sum_most(f: ℕ → ℕ, c: ℕ, h: (j: ℕ) → f(j) <= c, n: ℕ): sum_to(n, f) <= n * c {
         match n {
             0 => by omega,
             m + 1 with (ih) => plus_le(_, _, _, _, h(m), ih),
@@ -1006,7 +1006,7 @@ namespace Places::Short {
     // # The names of the registers
 
     // A name from before the loop counts twice, and a new one once.
-    fn name_weight(k, old, x: ℕ) → ℕ { Bool::select(same(x, 0), 0, Bool::select(leb(old, up(k, x)), 1, 2)) }
+    fn name_weight(k, old, x: ℕ) → ℕ { if x = 0 { 0 } else { if old <= up(k, x) { 1 } else { 2 } } }
 
     fn names_weight(k, old: ℕ, xs: List<ℕ>) → ℕ {
         match xs {
@@ -1015,11 +1015,11 @@ namespace Places::Short {
         }
     }
 
-    theorem names_most(k, old: ℕ, xs: List<ℕ>): names_weight(k, old, xs) <= std::num::nat::mul(xs.len(), 2) {
+    theorem names_most(k, old: ℕ, xs: List<ℕ>): names_weight(k, old, xs) <= xs.len() * 2 {
         match xs {
             [] => by omega,
             [x, .._] with (ih) =>
-                plus_le(_, _, 2, _, on_either(same(x, 0), λ (a: ℕ) => a <= 2, by omega, on_either(leb(old, up(k, x)), λ (a: ℕ) => a <= 2, by omega, by omega)), ih),
+                plus_le(_, _, 2, _, on_either(Nat::eq_bool(x, 0), λ (a: ℕ) => a <= 2, by omega, on_either(Nat::le_bool(old, up(k, x)), λ (a: ℕ) => a <= 2, by omega, by omega)), ih),
         }
     }
 
@@ -1158,7 +1158,7 @@ namespace Places::Short {
                                 false_elim(not_new(x, next, late, along(λ (x: ℕ) => up(k, x) < old, e, zero), p.fst)),
                             Inr(p) => ih([], next, late, p.snd, Z, all_lost(k, old, xs)),
                         };
-                        along(λ (a: ℕ) => Level(0, a + names_weight(k, old, xs), (((same(x, 0) || same(0, x)) && same_names(xs)([])) = true) × (n = m)), cong_fn(name_weight(k, old), e).symm, level_so(λ p => (and_true(_, _, or_left_(_, _, same_yes(_, _, e)), p.fst), p.snd), rest_level(rest)))
+                        along(λ (a: ℕ) => Level(0, a + names_weight(k, old, xs), (((Nat::eq_bool(x, 0) || Nat::eq_bool(0, x)) && same_names(xs)([])) = true) × (n = m)), cong_fn(name_weight(k, old), e).symm, level_so(λ p => (and_true(_, _, or_left_(_, _, same_yes(_, _, e)), p.fst), p.snd), rest_level(rest)))
                     },
                     Inr(some_) => Level::falls(more_less(
                         _,
@@ -1311,10 +1311,10 @@ namespace Places::Short {
         here_b: Here(row_at(b, up(k, y))),
     ): up(k, x) < old {
         let two := and_true(_, _, here_there(_)(here_a), here_there(_)(here_b));
-        match told_bool(leb(old, up(k, x))) {
+        match told_bool(Nat::le_bool(old, up(k, x))) {
             Inr(low) => not_over_less(_, _, low),
             Inl(late) =>
-                impossible_tf(Eq::trans(and_true(_, _, or_right_(wants, _, or_right_(! same(x, y), _, late)), two), no)),
+                impossible_tf(Eq::trans(and_true(_, _, or_right_(wants, _, or_right_(! Nat::eq_bool(x, y), _, late)), two), no)),
         }
     }
 
@@ -1574,7 +1574,7 @@ namespace Places::Short {
 
     // The names count for more than all that rows can say.
     fn left_to_lose(k: ℕ, t, h: Known) → ℕ {
-        std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), sources_of(k, t).len()))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows)
+        names_weight(k, t.rows.size, h.now) * Succ(rows_most(all_names(t), sources_of(k, t).len())) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows)
     }
 
     theorem plus_none(n: ℕ): n <= n + 0 { by omega }
@@ -1634,7 +1634,7 @@ namespace Places::Short {
 
     theorem enough({ k: ℕ }, { t, h: Known }, H: Head(k, t, h)): left_to_lose(k, t, h) < tries(k, t) {
         let all := Succ(rows_most(all_names(t), sources_of(k, t).len()));
-        let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(t.now.len(), 2)) :=
+        let names: names_weight(k, t.rows.size, h.now) < Succ(t.now.len() * 2) :=
             succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
         along(λ (n: ℕ) => left_to_lose(k, t, h) < n, plus_zero_(_), std::num::nat::scaled_lt(_, _, _, 0, all, names, succ_most(_, _, rows_weight_most(k, t.rows.size, all_names(t), sources_of(k, t), h.rows))))
     }
@@ -1730,10 +1730,10 @@ namespace Places::Short {
 
     theorem fair_stale(k: ℕ, p: Known, r: ℕ): AllFair(is_stale(k, p, r)) {
         let go: (q: Row) → AllFair(match q {
-            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(if now(p)(r) = 0 { Why::stale(r) } else { Why::ended(r) }),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }) := λ q => match q {
-            gone(_) => on_either(same(now(p)(r), 0), Fair, (), ()),
+            gone(_) => on_either(Nat::eq_bool(now(p)(r), 0), Fair, (), ()),
             here(use_, _, _, _, _) => fair_or(use_, Why::stale(r), ()),
         };
         go(reg_row(k, p, r))

@@ -10,7 +10,7 @@ import std::core::loop;
 import std::word;
 import std::num::nat;
 import std::tactic::bv_decide;
-import std::num::nat::{ div, mod, mul };
+import std::num::nat::{ div, mod };
 import std::data::bitvec::core;
 import std::data::list::list;
 import std::data::list::tabulate;
@@ -44,7 +44,7 @@ namespace Native {
     }
 
     theorem put_nth_long(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))): put_nth(w, ws, i, x).len() = ws.len() {
-        length_replace(ws, _, _)
+        length_replace
     }
 
     theorem word_replaced(ws: List<u64>, i: ℕ, v: u64, low: i < ws.len()): word_at(ws.replace(i, v), i) = v {

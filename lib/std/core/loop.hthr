@@ -396,11 +396,11 @@ theorem Loop::repeat_rule<S, R>(
     eq_subst_l(λ l => Q(l.run(s)), same, Loop::rule(Loop::repeat(m, P, test, after, less, result), I, Q, λ t i => Pass::when_bit_keeps(m, t, test(t), after(t), less(t), result(t), I, Q, λ h => keeps(t, h, i), λ n => done(t, n, i), test(t).bit, Refl()), s, start))
 }
 
-theorem count_less(i, n: ℕ, h: i < n): sub(n, i + 1) < sub(n, i) { by omega }
+theorem count_less(i, n: ℕ, h: i < n): n - (i + 1) < n - i { by omega }
 
 // The loop that `for i in n` stands for. `body` gives the rest of the state.
 fn Loop::count<S>(n: ℕ, body: (i: ℕ) → S → i < n → S) → Loop<ℕ × S, S> {
-    Loop::repeat<ℕ × S, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd)
+    Loop::repeat<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd)
 }
 
 theorem Loop::count_unfold<S>(
@@ -408,7 +408,7 @@ theorem Loop::count_unfold<S>(
     known: l = Loop::count(n, body),
     i: ℕ, s: S,
 ): l.run((i, s)) = Condition::choose(Nat::le_decide(m = Succ(i), n = n), λ h => l.run((i + 1, body(i, s, h))), s) {
-    Loop::repeat_unfold<ℕ × S, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s))
+    Loop::repeat_unfold<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s))
 }
 
 theorem Loop::count_next<S>(
@@ -417,7 +417,7 @@ theorem Loop::count_next<S>(
     i: ℕ, s: S, next: ℕ × S,
     same: (h: i < n) → (i + 1, body(i, s, h)) = next,
 ): l.run((i, s)) = Nat::le_decide(m = Succ(i), n = n).bit.select(l.run(next), s) {
-    Loop::repeat_next<ℕ × S, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s), next, same)
+    Loop::repeat_next<ℕ × S, S>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => (s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, (i, s), next, same)
 }
 
 theorem next_number(i: ℕ): i + 1 = Succ(i) { by omega }
@@ -435,7 +435,7 @@ theorem Loop::count_rule<S>(
     s: S,
     start: I(0, s),
 ): I(n, l.run((0, s))) {
-    @Loop::repeat_rule(ℕ × S, S, λ p => sub(n, p.fst), λ p => p.fst < n, λ p => Nat::le_decide, λ p h => (p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd, l, same, λ p => p.fst <= n ∧ I(p.fst, p.snd), λ r => I(n, r), λ p h i => ⟨next_at_most(p.fst, n, h), eq_subst_l(λ k => I(k, body(p.fst, p.snd, h)), next_number(p.fst), keeps(p.fst, p.snd, h, i.right))⟩, λ p stop i => eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right), (0, s), ⟨nat_nonneg(n), start⟩)
+    @Loop::repeat_rule(ℕ × S, S, λ p => n - p.fst, λ p => p.fst < n, λ p => Nat::le_decide, λ p h => (p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd, l, same, λ p => p.fst <= n ∧ I(p.fst, p.snd), λ r => I(n, r), λ p h i => ⟨next_at_most(p.fst, n, h), eq_subst_l(λ k => I(k, body(p.fst, p.snd, h)), next_number(p.fst), keeps(p.fst, p.snd, h, i.right))⟩, λ p stop i => eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right), (0, s), ⟨nat_nonneg(n), start⟩)
 }
 
 theorem Loop::count_done<S>(
@@ -704,13 +704,13 @@ theorem Loop::repeat_until_rule<S, R>(
     eq_subst_l(λ l => Q(l.run(s)), same, Loop::rule(Loop::repeat_until(m, P, test, body, result), I, Q, λ t i => Pass::until_bit_keeps(m, t, test(t), body(t), result(t), I, Q, λ h => keeps(t, h, i), λ n => done(t, n, i), test(t).bit, Refl()), s, start))
 }
 
-fn Loop::next_count<S>(n: ℕ, i: ℕ, s: S, h: i < n, t: S) → Lower<ℕ × S>(λ s => sub(n, s.fst), (i, s)) {
+fn Loop::next_count<S>(n: ℕ, i: ℕ, s: S, h: i < n, t: S) → Lower<ℕ × S>(λ s => n - s.fst, (i, s)) {
     Lower::mk((i + 1, t), Squash::mk(count_less(i, n, h)))
 }
 
 // The `for i in n` that can be left.
 fn Loop::count_until<S, R>(n: ℕ, body: (i: ℕ) → S → i < n → Leaving<S, R>, result: S → R) → Loop<ℕ × S, R> {
-    Loop::repeat_until<ℕ × S, R>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd))
+    Loop::repeat_until<ℕ × S, R>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd))
 }
 
 theorem Loop::count_until_unfold<S, R>(
@@ -720,7 +720,7 @@ theorem Loop::count_until_unfold<S, R>(
 ):
     l.run((i, s)) = Condition::choose(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s))
 {
-    chain(Loop::repeat_until_unfold<ℕ × S, R>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)),
+    chain(Loop::repeat_until_unfold<ℕ × S, R>(λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)),
         Condition::choose_same(Nat::le_decide(m = Succ(i), n = n), λ h => body(i, s, h).map(Loop::next_count(n, i, s, h)).then(λ t => l.run(t.next)), λ h => body(i, s, h).then(λ t => l.run((i + 1, t))), result(s), result(s),
             λ h => Leaving::then_map(body(i, s, h), Loop::next_count(n, i, s, h), λ t => l.run(t.next)), λ _ => Refl()))
 }
@@ -744,7 +744,7 @@ theorem Loop::count_until_rule<S, R>(
     s: S,
     start: I(0, s),
 ): Q(l.run((0, s))) {
-    @Loop::repeat_until_rule(ℕ × S, R, λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, same,
+    @Loop::repeat_until_rule(ℕ × S, R, λ s => n - s.fst, λ s => s.fst < n, λ s => Nat::le_decide, λ s h => body(s.fst, s.snd, h).map(Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, same,
         λ p => p.fst <= n ∧ I(p.fst, p.snd), Q,
         λ p h i => Leaving::keeps_map(body(p.fst, p.snd, h), Loop::next_count(n, p.fst, p.snd, h), λ t => t.next.fst <= n ∧ I(t.next.fst, t.next.snd), Q,
             Leaving::keeps_more(body(p.fst, p.snd, h), I(Succ(p.fst)), λ t => p.fst + 1 <= n ∧ I(p.fst + 1, t), Q, keeps(p.fst, p.snd, h, i.right),

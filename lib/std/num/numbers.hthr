@@ -1,6 +1,7 @@
 // The K1 project loader exposes the transitive import closure.
 // Int::DivMod is namespaced under Int to stay distinct from Nat's DivMod.
 export import self::nat;
+export import self::iterate;
 export import self::int;
 export import self::rat;
 // `by ring` computes with it.

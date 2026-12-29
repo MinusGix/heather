@@ -350,7 +350,7 @@ namespace Native {
 
     theorem at_most_here(
         outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), v: Vals(us),
-    ): AtMost(λ (_: Unit) => 0, 0, match same(label(l), way(outs)(leave(outs, us, l)(v))) {
+    ): AtMost(λ (_: Unit) => 0, 0, match Nat::eq_bool(label(l), way(outs)(leave(outs, us, l)(v))) {
         true => Some(Bill { once: 0, loops: () }),
         false => None,
     }) {
@@ -366,7 +366,7 @@ namespace Native {
     {
         match c {
             jump(outs, ts, us, l, xs) => λ K m e Q r h so => along(
-                λ r => Q(r) ∧ AtMost(λ _ => 0, 0, match same(label(l), way(outs)(r)) {
+                λ r => Q(r) ∧ AtMost(λ _ => 0, 0, match Nat::eq_bool(label(l), way(outs)(r)) {
                     true => Some(Bill { once: 0, loops: () }),
                     false => None,
                 }),

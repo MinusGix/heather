@@ -131,7 +131,7 @@ namespace Marks {
                 [] => match starts {},
                 [c, ..w] => match k {
                     0 => {
-                        have same := Option::some_inj(_, _, there);
+                        have same := Option::some_inj(there);
                         rw(same) in starts;
                         ⟨c, Refl(), starts.left⟩
                     },
@@ -163,7 +163,7 @@ namespace Marks {
         a: Place,
         begins: p.Begins(a),
     ): m.Seen(a.ahead) {
-        have ⟨one, two⟩ := Bool::and_true_iff(_, _).mp(all);
+        have ⟨one, two⟩ := Bool::and_true_iff.mp(all);
         let ⟨b, goes⟩ := begins;
         have starts := p.begins_right(a, b, goes).left;
         let ⟨c, first, one⟩ := takes_letter(one, starts);

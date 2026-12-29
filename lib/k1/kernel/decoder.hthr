@@ -163,7 +163,7 @@ fn store_node(i: ℕ, e: Expr, depth: ℕ, tab: Dag) → Dag {
         Stored(mid, h, r, rest) => match rest {
             Single(_, _, _, _) => Single(i, e, depth, tab),
             NoNodes => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
-            Stored(lo, k, l, tail) => match same(h, k) {
+            Stored(lo, k, l, tail) => match Nat::eq_bool(h, k) {
                 true => Stored(lo, Succ(h), Fork(i, e, depth, mid, l, r), tail),
                 false => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
             },

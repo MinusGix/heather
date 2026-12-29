@@ -149,7 +149,7 @@ namespace Native {
     fn move_for(ms: List<ℕ × Arg>, d: ℕ) → Option<Arg> {
         match ms {
             [] => None,
-            [m, .._] with (rest) => way(same(m.fst, d), Some(m.snd), rest),
+            [m, .._] with (rest) => way(Nat::eq_bool(m.fst, d), Some(m.snd), rest),
         }
     }
 
@@ -420,7 +420,7 @@ namespace Native {
     // A constant, or a word with a number below `n`.
     fn arg_below(a: Arg, n: ℕ) → Bool {
         match a {
-            at_(k) => leb(Succ(k), n),
+            at_(k) => Nat::le_bool(Succ(k), n),
             imm(_) => true,
         }
     }
@@ -434,7 +434,7 @@ namespace Native {
 
     fn owns(a: Arg, d: ℕ) → Bool {
         match a {
-            at_(l) => same(l, d),
+            at_(l) => Nat::eq_bool(l, d),
             imm(_) => false,
         }
     }
@@ -499,7 +499,7 @@ namespace Native {
     theorem near_right(c: Bits(64), k: Bits(32), is_: near(c) = Some(k)): signed_far(k) = c {
         match bool_dec(short(Size::b64, c)) {
             Inl(yes) =>
-                Eq::trans(map_eq(signed_far, _, _, Option::some_inj(_, _, way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+                Eq::trans(map_eq(signed_far, _, _, Option::some_inj(way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
             Inr(no) => false_elim(none_is_some(k, way_false(_, _, _, no).symm.trans(is_))),
         }
     }
@@ -528,7 +528,7 @@ namespace Native {
             imm(c) => match size {
                 b16 => false_elim(none_is_some(k, is_)),
                 b32 =>
-                    map_eq(λ (x: Bits(32)) => put_over(Size::b32, a, product_low(Size::b32, Act::low(Size::b32, a), x)), _, _, Eq::trans(map_eq(λ (k: Bits(32)) => Act::low(Size::b32, signed_far(k)), _, _, Option::some_inj(_, _, is_)), low_far(c))),
+                    map_eq(λ (x: Bits(32)) => put_over(Size::b32, a, product_low(Size::b32, Act::low(Size::b32, a), x)), _, _, Eq::trans(map_eq(λ (k: Bits(32)) => Act::low(Size::b32, signed_far(k)), _, _, Option::some_inj(is_)), low_far(c))),
                 b64 =>
                     map_eq(λ (x: Bits(64)) => put_over(Size::b64, a, product_low(Size::b64, Act::low(Size::b64, a), Act::low(Size::b64, x))), _, _, near_right(c, k, is_)),
             },

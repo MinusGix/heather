@@ -175,14 +175,14 @@ namespace Native::Optimize {
     fn looks_at(k: ℕ, ls: List<Look>) → List<Seen> {
         match ls {
             [] => [],
-            [l, .._] with (ih) => one_of(same(l.n, k), [Seen::below(k, l.s), ..ih], ih),
+            [l, .._] with (ih) => one_of(Nat::eq_bool(l.n, k), [Seen::below(k, l.s), ..ih], ih),
         }
     }
 
     fn looks_before(k: ℕ, ls: List<Look>) → List<Look> {
         match ls {
             [] => [],
-            [l, .._] with (ih) => one_of(same(l.n, k), ih, [Look::mk(l.n, Seen::below(k, l.s)), ..ih]),
+            [l, .._] with (ih) => one_of(Nat::eq_bool(l.n, k), ih, [Look::mk(l.n, Seen::below(k, l.s)), ..ih]),
         }
     }
 
@@ -216,12 +216,12 @@ namespace Native::Optimize {
                 let P :=
                     λ (xs: List<Look>, ss: List<Seen>) => Looks(to, old, new, xs) → ServesAll(old, new, m, w, ss) → Looks(to.push(m), g, new, [l, ..ls]);
                 let s := Seen::below(old.size, l.s);
-                let go: (b: Bool) → same(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
+                let go: (b: Bool) → Nat::eq_bool(l.n, old.size) = b → P(one_of(b, looks_before(old.size, ls), [Look::mk(l.n, s), ..looks_before(old.size, ls)]), one_of(b, [s, ..looks_at(old.size, ls)], looks_at(old.size, ls))) := λ b => match b {
                     true => λ q a c => (
                         λ x i => {
                             let e := same_sound(l.n, old.size, q);
                             let is: w = x :=
-                                Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
+                                Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
                             let r :=
                                 serves_less(new, m, Sees(s, old), Sees(l.s, g), λ j => below_sees(old, w, j, l.s), w, c.fst);
                             carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
@@ -236,7 +236,7 @@ namespace Native::Optimize {
                                 carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(λ (k: ℕ) => l.n < k, _, _, size, low)), r)
                             },
                             last(e) =>
-                                impossible_ft(Eq::trans(q, cong_fn(same(l.n), e.symm).trans(same_self(l.n)))),
+                                impossible_ft(Eq::trans(q, cong_fn(Nat::eq_bool(l.n), e.symm).trans(same_self(l.n)))),
                         },
                         ih(a.snd, c),
                     ),
@@ -371,7 +371,7 @@ namespace Native::Optimize {
         f: (m: ℕ) → (m = i → Empty) → T(m) → S(m),
         a: Near(Ty::buffer(w), S)(xs, ys),
     ): Near(Ty::buffer(w), T)(xs.replace(i, x), ys.replace(i, x)) {
-        (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), λ m t => match eq_dec(m, i) {
+        (Eq::trans(length_replace, Eq::trans(a.fst, length_replace)), λ m t => match eq_dec(m, i) {
             Inl(e) =>
                 carry(λ (m: ℕ) => xs.replace(i, x).get(m) = ys.replace(i, x).get(m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(λ (n: ℕ) => i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
             Inr(no) =>
@@ -385,11 +385,11 @@ namespace Native::Optimize {
         f: (m: ℕ) → S(m) → m = i → Empty,
         a: Near(Ty::buffer(w), S)(xs, ys),
     ): Near(Ty::buffer(w), S)(xs, ys.replace(i, x)) {
-        (a.fst.trans(length_replace(ys, i, x).symm), λ m t => a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm))
+        (a.fst.trans(length_replace.symm), λ m t => a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm))
     }
 
     theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) = Some(Value::mk(t, v))): u = v {
-        Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), cong_fn(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
+        Option::some_inj(Eq::trans(Value::as_own(t, u), cong_fn(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
     }
 
     theorem hidden_nears(
@@ -470,7 +470,7 @@ namespace Native::Optimize {
                     let us: Vals(takes(Op::size(w))) := (r.witness, ());
                     let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) :=
                         cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), r.proof.snd.fst);
-                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
+                    ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < 2 ^ 64, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a),
             },
@@ -510,7 +510,7 @@ namespace Native::Optimize {
     ): has_line(i, ls) → NoneAt(g, m, ls) → Empty {
         match ls {
             [] => λ h _ => impossible_ft(h),
-            [l, .._] with (ih) => λ h a => match Bool::or_true_split(i.same(l), _, h) {
+            [l, .._] with (ih) => λ h a => match Bool::or_true_split(h) {
                 Inl(e) => a.fst(carry(λ (l: Line) => IsAt(g, l, m), _, _, line_same_right(i, l, e), at_)),
                 Inr(h) => ih(h, a.snd),
             },
@@ -525,7 +525,7 @@ namespace Native::Optimize {
         match s {
             but(ls) => λ q a e => none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
             only(l) =>
-                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::to_nat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
+                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::to_nat_inj(a.proof.snd.trans(e)), a.proof.fst), q),
             none => λ _ a _ => a,
         }
     }
@@ -545,7 +545,7 @@ namespace Native::Optimize {
         match ss {
             [] => λ _ _ => (),
             [s, .._] with (ih) => λ q a => {
-                let q := Bool::and_true_split(_, _, q);
+                let q := Bool::and_true_split(q);
                 let r := a.fst(_, at_b);
                 (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.to_nat(), x, λ m => skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
             },
@@ -579,14 +579,14 @@ namespace Native::Optimize {
                 [a, i, _] => {
                     let go: (q: Bool) → all_skip(line_at(cs, i), ss) = q → one_of(q, Some(a), None) = Some(b) → Looks(to, g, h, looks_of(b, λ s => s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(gives(Op::store(w)), compute(Op::store(w))(vs)), ss) := λ q => match q {
                         true =>
-                            λ q e l => skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(λ (n: ℕ) => g.get(n) = Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(a, b, e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
-                        false => λ _ e _ => Option::none_ne_some(b, e, _),
+                            λ q e l => skipped_serves(to, g, h, b, line_at(cs, i), w, vs.fst, carry(λ (n: ℕ) => g.get(n) = Some(Value::mk(Ty::buffer(w), vs.fst)), _, _, Option::some_inj(e), held.fst), vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, ss)(q, l),
+                        false => λ _ e _ => Option::none_ne_some(e),
                     };
                     go(_, Refl())
                 },
-                _ => λ e _ => Option::none_ne_some(b, e, _),
+                _ => λ e _ => Option::none_ne_some(e),
             },
-            _ => λ e _ => Option::none_ne_some(b, e, _),
+            _ => λ e _ => Option::none_ne_some(e),
         }
     }
 

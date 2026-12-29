@@ -5,7 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::memory::space::{ Space::first };
+import std::memory::space::{ Space, Space::first };
 import std::world::thing;
 import x86::Base::Address;
 import x86::Base::Bits;
@@ -13,6 +13,8 @@ import x86::Base::Prelude;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Thread::Image::{ Range::place };
+import x86::Thread::Inside;
 import x86::Thread::Linux;
 import x86::Thread::More;
 import x86::Thread::Proceeds;
@@ -29,6 +31,17 @@ namespace Native {
     // It comes from this address on, one piece after another (`std/memory/space`).
     fn later_start → Linear { Space::first }
 
+    // Any byte inside a bounded heap prefix lies in the lower half of the address space.
+    theorem space_low(
+        n: ℕ,
+        most: n <= Space::most,
+        a: Linear,
+        h: Range::mk(later_start, 8 * n).Has(a),
+    ): a.to_nat() < 2 ^ 47 {
+        have inside: Range::mk(later_start, 8 * Space::most).Has(a) := by omega;
+        Range::place(end := 2 ^ 47, le_refl(_), 2 ^ 36, 8 * Space::most, le_of_leb(_, _, Refl()), a, inside).right
+    }
+
     // Linux has given this byte.
     fn CameLater(o: World, a: Linear) → Sort { o.given.any(λ r => Linux::Fills::within(r.start, r.size, a)) }
 
@@ -39,12 +52,120 @@ namespace Native {
         }
     }
 
+    theorem or_rest(a, b: Bool, no: a = false, h: (a || b) = true): b = true { by ground(no, h) }
+
+    theorem any_first<A>(P: A → Bool, xs, ys: List<A>, h: xs.any(P)): (xs ++ ys).any(P) {
+        match xs generalizing (h) {
+            [] => false_elim(impossible_ft(h)),
+            [x, .._] with (rest) => match bool_dec(P(x)) {
+                Inl(yes) => Rights::or_left(_, _, yes),
+                Inr(no) => Rights::or_right(P(x), _, rest(or_rest(_, _, no, h))),
+            },
+        }
+    }
+
+    theorem any_split<A>(P: A → Bool, xs, ys: List<A>, h: (xs ++ ys).any(P)): xs.any(P) ∨ ys.any(P) {
+        match xs generalizing (h) {
+            [] => Inr(h),
+            [x, .._] with (ih) => match bool_dec(P(x)) {
+                Inl(yes) => Inl(Rights::or_left(_, _, yes)),
+                Inr(no) => match ih(or_rest(_, _, no, h)) {
+                    Inl(l) => Inl(Rights::or_right(P(x), _, l)),
+                    Inr(r) => Inr(r),
+                },
+            },
+        }
+    }
+
     // Whatever a program asks for, the memory that came before is still there.
     theorem CameLater::still(
         o: World, i: About, r: Linux::Request, a: Linear,
         had: CameLater(o, a),
     ): CameLater(o.ask(i, r), a) {
         any_later(_, Linux::gained(r, Thing::ask(o.thing(i), r).fst.word), o.given, had)
+    }
+
+    theorem CameLater::gained(
+        o: World, i: About, r: Linux::Request, a: Linear,
+        h: Linux::gained_at(r, Thing::ask(o.thing(i), r).fst.word, a),
+    ): CameLater(o.ask(i, r), a) {
+        let ans := Thing::ask(o.thing(i), r).fst;
+        have yes: Linux::gained(r, ans.word).any(λ range => Linux::Fills::within(range.start, range.size, a)) := {
+            rw(Linux::gained_any(r, ans.word, a));
+            h
+        };
+        any_first(_, Linux::gained(r, ans.word), o.given, yes)
+    }
+
+    theorem CameLater::from_ask(
+        o: World, i: About, r: Linux::Request, a: Linear,
+        h: CameLater(o.ask(i, r), a),
+    ): Linux::gained_at(r, Thing::ask(o.thing(i), r).fst.word, a) ∨ CameLater(o, a) {
+        let ans := Thing::ask(o.thing(i), r).fst;
+        match any_split(_, Linux::gained(r, ans.word), o.given, h) {
+            Inl(g) => Inl({ rw(-Linux::gained_any(r, ans.word, a)); g }),
+            Inr(old) => Inr(old),
+        }
+    }
+
+    // Every byte that Linux has given in `o` was not part of `own` (neither readable/writable nor code).
+    fn ClearGiven(own: Rights, o: World) → Sort { (a: Linear) → CameLater(o, a) → ¬own.Owned(a) }
+
+    namespace ClearGiven {
+        theorem none({ own: Rights }, { o: World }, empty: o.given = []): ClearGiven(own, o) {
+            λ a came => { rw(CameLater, empty) in came; false_elim(impossible_ft(came)) }
+        }
+
+        theorem same_given(
+            { own: Rights }, { o, p: World },
+            same: o.given = p.given,
+            h: ClearGiven(own, o),
+        ): ClearGiven(own, p) {
+            λ a came => h(a, { rw(CameLater, same); came })
+        }
+
+        theorem ask(
+            { own: Rights }, { o: World }, i: About, r: Linux::Request,
+            clear: ClearGiven(own, o),
+            fresh: FreshReply(own, o, r, Thing::ask(o.thing(i), r).fst),
+        ): ClearGiven(own, o.ask(i, r)) {
+            λ a came => match CameLater::from_ask(o, i, r, a, came) {
+                Inl(g) => Within::unmapped(Rights::having_within(own, o.given), a, fresh(a, g)),
+                Inr(old) => clear(a, old),
+            }
+        }
+
+        theorem no_code(
+            { own: Rights }, { o: World },
+            clear: ClearGiven(own, o),
+            a: Linear,
+            came: CameLater(o, a),
+        ): own.code(a) = None {
+            match c: own.code(a) {
+                None => Refl(),
+                Some(b) => false_elim(clear(a, came, Inr(⟨b, c⟩))),
+            }
+        }
+
+        theorem not_readable(
+            { own: Rights }, { o: World },
+            clear: ClearGiven(own, o),
+            a: Linear,
+            came: CameLater(o, a),
+            rd: own.Readable(a),
+        ): Empty {
+            clear(a, came, Inl(rd))
+        }
+
+        theorem not_frame(
+            { own: Rights }, f: Frame(own), { o: World },
+            clear: ClearGiven(own, o),
+            a: Linear,
+            came: CameLater(o, a),
+            in_f: frame_range(f).Has(a),
+        ): Empty {
+            clear(a, came, Inl(Inr(f.writes(a, in_f))))
+        }
     }
 
     // ## One range more
@@ -66,8 +187,6 @@ namespace Native {
             false => middle_last(c, b, d, x),
         }
     }
-
-    theorem or_rest(a, b: Bool, no: a = false, h: (a || b) = true): b = true { by ground(no, h) }
 
     theorem or_first(a, b: Bool, no: b = false, h: (a || b) = true): a = true { by ground(no, h) }
 
@@ -118,7 +237,7 @@ namespace Native {
     theorem part_sound(
         { own: Rights }, r: Range,
         sound: Rights::Sound(own),
-        low: (a: Linear) → r.Has(a) → a.to_nat() < pow(2, 47),
+        low: (a: Linear) → r.Has(a) → a.to_nat() < 2 ^ 47,
         clear: (a: Linear) → r.Has(a) → own.code(a) = None,
     ): Rights::Sound(own.with_range(r)) {
         Rights::Sound(

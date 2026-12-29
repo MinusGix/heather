@@ -159,7 +159,7 @@ namespace EarlyRight {
     theorem mark_place(
         a: PAddr, old, new: PageEntry, z: ByteUpdate,
         held: Member<_>(z, Loc::change(List::range'(a, 8), old, new)),
-    ): Le(a, z.addr) × Lt(z.addr, a + 8) {
+    ): (a <= z.addr) × (z.addr < a + 8) {
         Bytes::in_run(a, bytesOf(new), eq_subst_r(λ (bs: Bytes) => Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(λ (c: ByteUpdate) => (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held)))
     }
 
@@ -193,7 +193,7 @@ namespace EarlyRight {
         at: f.place(la) = z.addr,
     ): Empty {
         let place := mark_place(a, old, new, z, held);
-        placed.outside(la, a, owned, there, eq_subst_l(λ (p: PAddr) => Le(a, p), at, place.fst), eq_subst_l(λ (p: PAddr) => Lt(p, a + 8), at, place.snd))
+        placed.outside(la, a, owned, there, eq_subst_l(λ (p: PAddr) => a <= p, at, place.fst), eq_subst_l(λ (p: PAddr) => p < a + 8, at, place.snd))
     }
 
     // Flags that a walk sets aren't in the thread's bytes.

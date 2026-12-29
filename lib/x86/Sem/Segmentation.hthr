@@ -133,7 +133,7 @@ namespace Segmentation {
     fn segmented(r: Regs, seg: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Prog<Bits(64)> {
         let s := Regs::segment(r, seg);
         let inside := s.contains(offset.to_nat(), offset.to_nat() + (size - 1));
-        let loose := (! inside) && s.contains(0, pow(2, 32) - 1);
+        let loose := (! inside) && s.contains(0, 2 ^ 32 - 1);
         let based := bne(s.base.field(0, 32), 0) && bne(kind, AccessKind::execute);
         let excused <- Prog::showsIf(if based { Choice::basedLimitWraps } else { Choice::largestLimitWraps }, loose);
         let allowed :=

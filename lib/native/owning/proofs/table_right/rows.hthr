@@ -4,7 +4,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -100,15 +100,15 @@ namespace Places::Short {
         Refl()
     }
 
-    theorem same_yes(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
+    theorem same_yes(a, b: ℕ, h: a = b): Nat::eq_bool(a, b) { rw(-h); same_self(a) }
 
     theorem of_same(k: Rev<ℕ>, s: Says, n: ℕ, h: k.val = n): of_name(k, s, n) = s {
-        rw(of_name, same_yes(k.val, n, h));
+        rw(of_name, Condition::taken(h));
         Refl()
     }
 
-    theorem of_other(k: Rev<ℕ>, s: Says, n: ℕ, h: same(k.val, n) = false): of_name(k, s, n) = quiet() {
-        rw(of_name, h);
+    theorem of_other(k: Rev<ℕ>, s: Says, n: ℕ, h: Nat::eq_bool(k.val, n) = false): of_name(k, s, n) = quiet() {
+        rw(of_name, Condition::skipped(same_reflects(k.val, n).right(h)));
         Refl()
     }
 
@@ -120,7 +120,7 @@ namespace Places::Short {
 
     theorem lt_irrefl_(n: ℕ, h: n < n): False { by omega }
 
-    theorem same_less(a, b: ℕ, h: a < b): same(a, b) = false {
+    theorem same_less(a, b: ℕ, h: a < b): Nat::eq_bool(a, b) = false {
         not_true(_, λ yes => {
             have eq := same_sound(a, b, yes);
             by omega
@@ -222,7 +222,7 @@ namespace Places::Short {
 
     theorem or_right_(a, b: Bool, h: b = true): (a || b) = true { or_swaps(a, b).trans(or_left_(b, a, h)) }
 
-    theorem not_same(a, b: ℕ, no: a = b → False): same(a, b) = false {
+    theorem not_same(a, b: ℕ, no: a = b → False): Nat::eq_bool(a, b) = false {
         not_true(_, λ yes => no(same_sound(a, b, yes)))
     }
 
@@ -296,7 +296,7 @@ namespace Places::Short {
             [(k, s), ..xs] with (ih) => {
                 rw(List::filter);
                 match q: nothing_in(s) {
-                    true => { rw(about_entries, of_name, nothing_quiet(s, q), either_side(same(k.val, n))); ih },
+                    true => { rw(about_entries, of_name, nothing_quiet(s, q)); if h: k.val = n { ih } else { ih } },
                     false => { rw(about_entries, ih); Refl() },
                 }
             },
@@ -332,7 +332,7 @@ namespace Places::Short {
 
     theorem not_either(a, b: ℕ, h: Succ(a) <= b → False, g: a = b → False): b < a { by omega }
 
-    theorem not_below(a, b: ℕ, h: leb(Succ(a), b) = false, g: a = b → False): b < a {
+    theorem not_below(a, b: ℕ, h: Nat::le_bool(Succ(a), b) = false, g: a = b → False): b < a {
         not_either(a, b, not_le_of_leb(_, _, h), g)
     }
 
@@ -418,7 +418,7 @@ namespace Places::Short {
         mine: is_mine(r2) → is_mine(r) × HeldBy(k, y, i, uses, s, r),
         kind: Here(r2) → kind_in(r2) = kind_in(r),
         from: Here(r2) → from_of(r2) = from_of(r),
-        near: Here(r2) → (n: ℕ) → about(near_of(r2), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near_of(r), n)),
+        near: Here(r2) → (n: ℕ) → about(near_of(r2), n) = either(Bool::select(new && Nat::eq_bool(y, n), flipped(s), quiet()), about(near_of(r), n)),
         // An owner is never gone.
         owner: i < k → Here(r) → Here(r2),
         // ... and neither is any other name that stays.
@@ -443,14 +443,14 @@ namespace Places::Short {
             λ h => (h, λ _ => stays_quiet(k, y, i, _)),
             λ _ => Refl(),
             λ _ => Refl(),
-            λ _ n => { rw(either_side(new && same(y, n))); Refl() },
+            λ _ n => { rw(either_side(new && Nat::eq_bool(y, n))); Refl() },
             λ _ h => h,
             λ _ h => h,
         )
     }
 
     theorem kept_near(new: Bool, y, n: ℕ, s: Says, near: NearMap):
-        about(Bool::select(new, near_cons(y, flipped(s), near), near), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near, n))
+        about(Bool::select(new, near_cons(y, flipped(s), near), near), n) = either(Bool::select(new && Nat::eq_bool(y, n), flipped(s), quiet()), about(near, n))
     {
         match new {
             true => Refl(),
@@ -496,7 +496,7 @@ namespace Places::Short {
             K.kind,
             K.from,
             λ _ n => {
-                rw(near_of, kept_near(new, y, n, says, near), K.near((), n), older_quiet(who.val, xs, older), either_side(new && same(y, n)));
+                rw(near_of, kept_near(new, y, n, says, near), K.near((), n), older_quiet(who.val, xs, older), either_side(new && Nat::eq_bool(y, n)));
                 Refl()
             },
             λ _ _ => (),
@@ -632,7 +632,7 @@ namespace Places::Short {
                         λ no => match no(there) {},
                     );
                 rw(meet_one);
-                match q: ends && (leb(k, who.val) && m) {
+                match q: ends && (Nat::le_bool(k, who.val) && m) {
                     true => {
                         let two := and_parts_(_, _, q);
                         met_more(

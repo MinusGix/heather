@@ -40,20 +40,22 @@ struct CatEquiv.[u, v](C: Category.[u], D: Category.[v]): Sort(max(u, v)) {
     counit_iso: NatIso(D, D, comp_functor(D, C, D, reverse, direct), id_functor(D)),
 }
 
-// A left and a right inverse already coincide, even if neither
-// is given with a second triangle.
-theorem inverse_unique.[u](
-    C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C.hom(y, x),
-    gf: C.eqv(y, y, C.comp(y, x, y, g, f), C.ident(y)),
-    fh: C.eqv(x, x, C.comp(x, y, x, f, h), C.ident(x)),
-): C.eqv(y, x, g, h) {
-    let gf0 := C.comp(y, x, y, g, f);
-    let fh0 := C.comp(x, y, x, f, h);
-    let a := C.comp(y, x, x, g, C.ident(x));
-    let b := C.comp(y, x, x, g, fh0);
-    let c := C.comp(y, y, x, gf0, h);
-    let d := C.comp(y, y, x, C.ident(y), h);
-    C.htrans(y, x, g, a, h, C.hsym(y, x, a, g, C.rid(y, x, g)), C.htrans(y, x, a, b, h, C.resp(y, x, x, g, g, C.ident(x), fh0, C.hrefl(y, x, g), C.hsym(x, x, fh0, C.ident(x), fh)), C.htrans(y, x, b, c, h, C.hsym(y, x, c, b, C.assoc(y, x, y, x, g, f, h)), C.htrans(y, x, c, d, h, C.resp(y, y, x, gf0, C.ident(y), h, h, gf, C.hrefl(y, x, h)), C.lid(y, x, h)))))
+namespace Iso {
+    // A left and a right inverse already coincide, even if neither
+    // is given with a second triangle.
+    theorem inverse_unique.[u](
+        C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C.hom(y, x),
+        gf: C.eqv(y, y, C.comp(y, x, y, g, f), C.ident(y)),
+        fh: C.eqv(x, x, C.comp(x, y, x, f, h), C.ident(x)),
+    ): C.eqv(y, x, g, h) {
+        let gf0 := C.comp(y, x, y, g, f);
+        let fh0 := C.comp(x, y, x, f, h);
+        let a := C.comp(y, x, x, g, C.ident(x));
+        let b := C.comp(y, x, x, g, fh0);
+        let c := C.comp(y, y, x, gf0, h);
+        let d := C.comp(y, y, x, C.ident(y), h);
+        C.htrans(y, x, g, a, h, C.hsym(y, x, a, g, C.rid(y, x, g)), C.htrans(y, x, a, b, h, C.resp(y, x, x, g, g, C.ident(x), fh0, C.hrefl(y, x, g), C.hsym(x, x, fh0, C.ident(x), fh)), C.htrans(y, x, b, c, h, C.hsym(y, x, c, b, C.assoc(y, x, y, x, g, f, h)), C.htrans(y, x, c, d, h, C.resp(y, y, x, gf0, C.ident(y), h, h, gf, C.hrefl(y, x, h)), C.lid(y, x, h)))))
+    }
 }
 
 theorem map_retraction.[u, v](
@@ -69,7 +71,7 @@ theorem map_retraction.[u, v](
     D.htrans(a, a, k, l, D.ident(a), D.hsym(a, a, l, k, F.fcomp(x, y, x, f, g)), D.htrans(a, a, l, F.fmap(x, x, C.ident(x)), D.ident(a), F.fresp(x, x, C.comp(x, y, x, f, g), C.ident(x), p), F.fid(x)))
 }
 
-fn map_iso.[u, v](
+fn Iso::map.[u, v](
     C: Category.[u],
     D: Category.[v],
     F: Functor(C, D),
@@ -79,7 +81,7 @@ fn map_iso.[u, v](
     Iso::mk(F.fmap(x, y, i.to), F.fmap(y, x, i.inv), map_retraction(C, D, F, x, y, i.to, i.inv, i.retr), map_retraction(C, D, F, y, x, i.inv, i.to, i.sect))
 }
 
-fn iso_component.[u, v](
+fn NatIso::component.[u, v](
     C: Category.[u],
     D: Category.[v],
     F, G: Functor(C, D),
@@ -109,12 +111,14 @@ theorem split_mono.[u](
     λ z k l p => C.htrans(z, x, k, C.comp(z, y, x, C.comp(z, x, y, k, f), g), l, C.hsym(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k, cancel_section(C, x, y, z, f, g, e, k)), C.htrans(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), C.comp(z, y, x, C.comp(z, x, y, l, f), g), l, C.resp(z, y, x, C.comp(z, x, y, k, f), C.comp(z, x, y, l, f), g, g, p, C.hrefl(y, x, g)), cancel_section(C, x, y, z, f, g, e, l)))
 }
 
-theorem iso_mono.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Monomorphism(C, x, y, i.to) {
-    split_mono(C, x, y, i.to, i.inv, i.retr)
-}
+namespace Iso {
+    theorem mono.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Monomorphism(C, x, y, i.to) {
+        split_mono(C, x, y, i.to, i.inv, i.retr)
+    }
 
-theorem iso_epi.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Epimorphism(C, x, y, i.to) {
-    split_mono(op(C), y, x, i.to, i.inv, i.sect)
+    theorem epi.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Epimorphism(C, x, y, i.to) {
+        split_mono(op(C), y, x, i.to, i.inv, i.sect)
+    }
 }
 
 fn equivalence_essentially_surjective.[u, v](
@@ -122,5 +126,5 @@ fn equivalence_essentially_surjective.[u, v](
     D: Category.[v],
     e: CatEquiv(C, D),
 ) → essentially_surjective(C, D, e.direct) {
-    λ y => EssentialPreimage::mk(e.reverse.fobj(y), iso_component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y))
+    λ y => EssentialPreimage::mk(e.reverse.fobj(y), NatIso::component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y))
 }

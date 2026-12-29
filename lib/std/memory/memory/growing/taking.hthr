@@ -16,7 +16,7 @@ import std::memory::heap::contents;
 import std::memory::heap::whole;
 import std::memory::heap::in_place;
 import std::memory::memory::inside;
-import std::memory::memory::growing;
+import self::core;
 import self::pieces;
 import self::held;
 import self::linux;
@@ -39,7 +39,7 @@ struct Gave(h: Growing, ps: List<Piece>, i: ℕ, p: Piece, n: ℕ, b: u64, after
     found: List<u64>,
     size: found.len() = n,
     free: p.heap.block(c) = None,
-    right: ∀ d: ℕ, q.heap.block(d) = (if same(d, c) { Some(found) } else { p.heap.block(d) }),
+    right: ∀ d: ℕ, q.heap.block(d) = (if d = c { Some(found) } else { p.heap.block(d) }),
     held: Held(after.space.words, after.long.to_nat(), ps.replace(i, q)),
     long: after.long = h.long,
     linux: after.space.linux = h.space.linux,
@@ -102,7 +102,7 @@ theorem took_piece(
         (r, after) => match r {
             None => {
                 let mine := held.stored(i, ps.len() - (i + 1), p, at, {
-                    have low := nth_some_below(ps, i, p, at);
+                    have low := nth_some_below(at);
                     by omega
                 });
                 (Untouched::mk(words.trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), says.left).trans(Eq::trans(cong_fn(λ (ws: List<u64>) => h.space.words.put_window(p.start, ws), mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
@@ -159,7 +159,7 @@ theorem Growing::on_piece_right(
         λ ws long => piece_take_long(ws, p.count, n, t.region, long);
     have big: size.to_nat() = p.size() := as_words(few_pages(fits, h.small));
     let mine := held.stored(i, ps.len() - (i + 1), p, at, {
-        have low := nth_some_below(ps, i, p, at);
+        have low := nth_some_below(at);
         by omega
     });
     let part := h.space.part(start, size);
@@ -191,7 +191,11 @@ theorem Growing::take_from_right(
     TookFrom(h, ps, i, p, n.to_nat(), Growing::take_from(h, start, p.count, n).fst, Growing::take_from(h, start, p.count, n).snd)
 {
     rw(Growing::take_from);
-    Bool::if_both(is_piece(start, p.count, h.long), λ y => placed(start, Growing::on_piece(h, start, p.count, n, piece_there(y))), λ _ => (None, h), λ res => TookFrom(h, ps, i, p, n.to_nat(), res.fst, res.snd), λ y => h.on_piece_right(ps, held, i, p, at, start, is, fits, n, piece_there(y)), λ no => false_elim(clash(Eq::trans(no, yes))))
+    if y: _ {
+        h.on_piece_right(ps, held, i, p, at, start, is, fits, n, _)
+    } else {
+        false_elim(impossible_ft(Eq::trans(y, yes)))
+    }
 }
 
 // # From any piece
@@ -208,7 +212,7 @@ theorem look_in(
         [] => nil_nth(at),
         [r, ..rest] with (ih) => match i {
             0 => {
-                have is: r = p := Option::some_inj(_, _, at);
+                have is: r = p := Option::some_inj(at);
                 rw(is);
                 look_here(p, rest, p.start + c, by omega).trans(cong_fn(p.heap.block, (by omega: p.start + c - p.start = c)))
             },
@@ -261,7 +265,7 @@ fn Gave::block(
     at: ps.get(i) = Some(p),
     g: Gave(h, ps, i, p, n, b, after),
 ) → Block(h, ps, n, b, after) {
-    have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
+    have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace;
     have same_long: after.long.to_nat() = h.long.to_nat() := cong_fn(λ (x: u64) => x.to_nat(), g.long);
     Block {
         qs: ps.replace(i, g.q),
@@ -363,7 +367,7 @@ theorem refuse_next(
         Inr(from) => {
             have is: i = k := by omega;
             have same: p = q :=
-                Option::some_inj(_, _, at.symm.trans(cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(there)));
+                Option::some_inj(at.symm.trans(cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(there)));
             eq_subst_r(λ (q: Piece) => Nowhere(q.count, q.heap, n), same, no)
         },
     }

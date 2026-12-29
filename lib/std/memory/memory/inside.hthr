@@ -13,7 +13,7 @@ fn inside(b, n, all: u64) → Bool { b <= all && n <= all - b }
 
 theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all)): b.to_nat() + n.to_nat() <= all.to_nat() {
     rw(inside) in yes;
-    have ⟨first, more⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨first, more⟩ := Bool::and_true_split(yes);
     have first: b <= all := by ground(first);
     have more: n <= all - b := by ground(more);
     by omega

@@ -300,7 +300,7 @@ namespace Alike {
     }
 
     // Each number in it is one of a character.
-    theorem has_char(k: Alike, there: k ∈ all, x: ℕ, low: k.lo <= x, high: x <= k.hi): is_scalar(x) {
+    theorem has_char(k: Alike, there: k ∈ all, x: ℕ, low: k.lo <= x, high: x <= k.hi): Char::is_scalar(x) {
         match there {
             Inl(same) => {
                 rw(same) in low;

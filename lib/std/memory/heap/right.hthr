@@ -466,7 +466,7 @@ namespace Pages({ count: u64 }) {
             Some(r) => s.page_in_row(set, r, h),
         })) := λ o => match o {
             None =>
-                λ none p low => not_true(_, λ yes => clash(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
+                λ none p low => not_true(_, λ yes => impossible_ft(none(p / 64, s.region.top_covers(p, low)).symm.trans(above.shows(set.to_nat(), p, h, low, yes)))),
             Some(r) => λ some => {
                 have ⟨low, on⟩ := some;
                 have ⟨under, j, small, yes⟩ := above.found(set.to_nat(), r.to_nat(), h, low, on);
@@ -612,7 +612,7 @@ theorem search_used(
             kind_some_is(_, λ none => {
                 have free: live(512 * p + k.to_nat()) = None :=
                     kind_none(live, p, none, _, parts_512(p, k.to_nat(), low).left);
-                clash(by rw(-on, same(k.to_nat(), low), free))
+                impossible_ft(by rw(-on, same(k.to_nat(), low), free))
             })
         },
     }
@@ -622,7 +622,7 @@ theorem search_place(
     live: Blocks, c, p: ℕ, open: ℕ → Bool,
     same: ∀ j < 512, open(j) = (begins(c, j) && live(512 * p + j).is_none()),
     r: Option<u64>,
-): OneYes(512, open, r) → r.is_some() = leb(1, places(live, c, p)) {
+): OneYes(512, open, r) → r.is_some() = Nat::le_bool(1, places(live, c, p)) {
     match r {
         None => λ none => {
             have h: places(live, c, p) = 0 :=
@@ -748,7 +748,7 @@ namespace Pages({ count: u64 }) {
         let C := c.to_nat();
         have has: s.some_used(p, k).is_some() = kind(live, P).is_some() :=
             search_used(live, P, _, λ j small => a.used(512 * P + j, in_page(P, j, count.to_nat(), k, small)), _, s.some_used_is(p, k));
-        have room: s.place_in(c, p, h, k).is_some() = leb(1, places(live, C, P)) :=
+        have room: s.place_in(c, p, h, k).is_some() = Nat::le_bool(1, places(live, C, P)) :=
             search_place(live, C, P, _, λ j small => by rw(Pages::open_at, a.starts(C, j, h, small), a.used(512 * P + j, in_page(P, j, count.to_nat(), k, small)), some_not_none(_)), _, s.place_in_is(c, p, h, k));
         s.both_right(
             first,
@@ -825,7 +825,7 @@ struct GoodPage(count, first: ℕ, live: Blocks, c, p: ℕ) {
     low: first <= p,
     high: p < count,
     kinds: OfClass(kind(live, p), c),
-    room: leb(1, places(live, c, p)),
+    room: Nat::le_bool(1, places(live, c, p)),
     last: kind(live, p) = None → NoOpen(count, live, c),
 }
 
@@ -840,7 +840,7 @@ theorem low_page({ x, p, n: ℕ }, page: x = p, low: n <= x): n <= p { by omega 
 
 theorem class_is(o: Option<ℕ>, c: ℕ): is_class(o, c) → o = Some(c) {
     match o {
-        None => λ no => match clash(no) {},
+        None => λ no => impossible_ft(no),
         Some(k) => λ yes => by rw(same_sound(k, c, yes)),
     }
 }
@@ -848,24 +848,24 @@ theorem class_is(o: Option<ℕ>, c: ℕ): is_class(o, c) → o = Some(c) {
 theorem none_is(o: Option<ℕ>): o.is_none() → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => match clash(no) {},
+        Some(_) => λ no => impossible_ft(no),
     }
 }
 
 theorem open_parts(live: Blocks, c, p: ℕ, yes: is_open(live, c, p)):
-    kind(live, p) = Some(c) ∧ leb(1, places(live, c, p))
+    kind(live, p) = Some(c) ∧ Nat::le_bool(1, places(live, c, p))
 {
-    have ⟨class, room⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨class, room⟩ := Bool::and_true_split(yes);
     ⟨class_is(_, c, class), room⟩
 }
 
 theorem free_parts(first: ℕ, live: Blocks, p: ℕ, yes: is_free(first, live, p)): first <= p ∧ kind(live, p) = None {
-    have ⟨low, none⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨low, none⟩ := Bool::and_true_split(yes);
     ⟨le_of_leb(_, _, low), none_is(_, none)⟩
 }
 
-theorem some_places(c: ℕ, h: c < 17): leb(1, per_page(c)) {
-    all_below_holds(17, λ c => leb(1, per_page(c)), Refl(), c, h)
+theorem some_places(c: ℕ, h: c < 17): Nat::le_bool(1, per_page(c)) {
+    all_below_holds(17, λ c => Nat::le_bool(1, per_page(c)), Refl(), c, h)
 }
 
 namespace Pages({ count: u64 }) {
@@ -880,7 +880,7 @@ namespace Pages({ count: u64 }) {
         if under: p < count.to_nat() {
             under
         } else {
-            match clash(r.past(set, p, small, by omega, low).symm.trans(yes)) {}
+            impossible_ft(r.past(set, p, small, by omega, low).symm.trans(yes))
         }
     }
 
@@ -915,7 +915,7 @@ namespace Pages({ count: u64 }) {
                 have ⟨class, room⟩ := open_parts(live, C, p.to_nat(), r.open(C, p.to_nat(), h, below).symm.trans(yes));
                 have ⟨x, m, page, there, _⟩ := kind_some(live, p.to_nat(), C, class);
                 have ⟨_, low, _⟩ := r.lie.placed(x, m, there);
-                GoodPage::mk(low_page(page, low), below, Inr(class), room, λ none => none_or_some(none.symm.trans(class)))
+                GoodPage::mk(low_page(page, low), below, Inr(class), room, λ none => Option::none_ne_some(none.symm.trans(class)))
             },
         };
         first_choice(s.page_in(c + 1, next), { rw(-set); s.page_in_is(r.above, c + 1, next) })
@@ -969,7 +969,7 @@ theorem place_number(
 theorem is_none_yes(o: Option<u64>): (! o.is_some()) = true → o = None {
     match o {
         None => λ _ => Refl(),
-        Some(_) => λ no => match clash(no) {},
+        Some(_) => λ no => impossible_ft(no),
     }
 }
 
@@ -986,7 +986,7 @@ namespace Pages({ count: u64 }) {
         have is: (512 * p + j).to_nat() = 512 * p.to_nat() + j.to_nat() :=
             place_number(count, p, j, s.region.fits, page.high, small);
         have ⟨page_is, word_is⟩ := parts_512(p.to_nat(), j.to_nat(), small);
-        have ⟨starts, unused⟩ := Bool::and_true_split(_, _, open);
+        have ⟨starts, unused⟩ := Bool::and_true_split(open);
         rw(is);
         page.place(
             _,
@@ -1033,13 +1033,13 @@ namespace Pages({ count: u64 }) {
     }) {
         let P := p.to_nat();
         let C := c.to_nat();
-        have room: s.place_in(c, p, h, k).is_some() = leb(1, places(live, C, P)) :=
+        have room: s.place_in(c, p, h, k).is_some() = Nat::le_bool(1, places(live, C, P)) :=
             search_place(live, C, P, _, λ j small => by rw(Pages::open_at, r.starts(C, j, h, small), r.used(512 * P + j, in_page(P, j, count.to_nat(), k, small)), some_not_none(_)), _, s.place_in_is(c, p, h, k));
-        have at: (∀ o: Option<u64>, o.is_some() = leb(1, places(live, C, P)) → OneYes(512, s.open_at(C, P), o) → PlaceChoice(count.to_nat(), first, live, C, match o {
+        have at: (∀ o: Option<u64>, o.is_some() = Nat::le_bool(1, places(live, C, P)) → OneYes(512, s.open_at(C, P), o) → PlaceChoice(count.to_nat(), first, live, C, match o {
             None => None,
             Some(j) => Some(512 * p + j),
         })) := λ o => match o {
-            None => λ no _ => match clash(no.trans(page.room)) {},
+            None => λ no _ => impossible_ft(no.trans(page.room)),
             Some(j) => λ _ found => s.place_right(r, c, p, j, h, page, found.left, found.right),
         };
         at(_, room, s.place_in_is(c, p, h, k))
@@ -1081,12 +1081,12 @@ theorem Lie::in_class(
     there: live(x) = Some(m),
 ): kind_of(m) = c {
     match kinds {
-        Inl(none) => none_or_some(kind_none(live, p, none, x, page).symm.trans(there)),
+        Inl(none) => Option::none_ne_some(kind_none(live, p, none, x, page).symm.trans(there)),
         Inr(some) => {
             have here: kind(live, x / 512) = Some(kind_of(m)) :=
                 kind_here(live, x, m, there, λ y k same here => l.alike(y, x, k, m, same, here, there));
             rw(-page) in some;
-            Option::some_inj(_, _, here.symm.trans(some))
+            Option::some_inj(here.symm.trans(some))
         },
     }
 }

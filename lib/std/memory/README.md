@@ -8,7 +8,7 @@ import std::memory;
 
 // How often each word occurs.
 fn count_words<K: Hash + Compare>(words: List<K>) → HashMap<K, Nat> {
-    let mut m := HashMap::new;
+    let mut m := HashMap::new();
     for word in words {
         m.count_in(word);       // one more than there was
     }
@@ -22,13 +22,13 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 
 | File | Its value | |
 | --- | --- | --- |
-| [vec.hthr](vec.hthr) | a list | grows at its end. How much room it has can't be seen: `Vec::with_room(100) = Vec::new` |
+| [vec.hthr](vec.hthr) | a list | grows at its end. How much room it has can't be seen: `Vec::with_room(100) = Vec::new()` |
 | [vec/room.hthr](vec/room.hthr) | a block, its room and a length | the same vector as it lies in memory, and what a compiled program writes today. Whoever cares about room can speak of it: `squares_ask_once` in [programs.hthr](vec/room/programs.hthr) |
-| [buffer.hthr](buffer.hthr) | a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
+| [buffer.hthr](buffer.hthr) | `BoundedBuffer<A, n>`: a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
 | [slots.hthr](slots.hthr) | `n` slots, each written or not | written in any order. Reading one takes a proof that it was written, since nobody remembers |
 | [marked.hthr](marked.hthr) | the same | with a mark for each slot, so a program can ask |
-| [table.hthr](table.hthr) | a finite map, `t.map()` | a hash table with a fixed size, `Table<K, V, homes, room>`. It never moves |
-| [hash_map.hthr](hash_map.hthr) | a finite map, `m.map()` | a hash table that grows and shrinks |
+| [table.hthr](table.hthr) | a finite map, `t.to_map()` | a hash table with a fixed size, `Table<K, V, homes, room>`. It never moves |
+| [hash_map.hthr](hash_map.hthr) | a finite map, `m.to_map()` | a hash table that grows and shrinks |
 | [hash.hthr](hash.hthr) | | `Hash<K>`: a word for each key. No seed, so a program does the same each time |
 
 ## Where a list lies
@@ -161,5 +161,5 @@ This holds if somebody can put pages side by side. `linux_server_right` is the s
 ## Around it
 
 - [lib/std/data/hash](../data/hash) has five older structures. Each one shows an algorithm, with numbers as keys and values.
-- `lib/std/data/list/buffer.hthr` has another `Buffer`: [two types with one name](../../../issues/two-buffers.md).
+- `lib/std/data/list/buffer.hthr` has `Buffer(A, n)` (at least `n` items), distinct from `BoundedBuffer<A, n>` here ([history](../../../issues/two-buffers.md)).
 - What stood in the way here: [functions that take proofs](../../../issues/equation-of-a-function-with-proof-arguments.md), [theorems about `Compare` at a known type](../../../issues/compare-at-a-known-type.md), [an `if` that uses its test](../../../issues/rules-for-an-if-that-uses-its-test.md) and [`rw` and open universes](../../../issues/rw-leaves-a-place-whose-universe-is-open.md).

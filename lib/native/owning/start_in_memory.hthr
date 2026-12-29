@@ -100,14 +100,14 @@ namespace Native::Owning::InHeap {
     {
         match ks {
             [] =>
-                λ ts is => carry(λ (ts: List<Value>) => (ts.len() = 0) × (i: ℕ) → (k: Lent) → (Nil::<Lent>).get(i) = Some(k) → ThenThere(w, k, ts, i), _, _, Option::some_inj(_, _, is), (Refl(), λ i k no => Option::none_ne_some(k, no, _))),
+                λ ts is => carry(λ (ts: List<Value>) => (ts.len() = 0) × (i: ℕ) → (k: Lent) → (Nil::<Lent>).get(i) = Some(k) → ThenThere(w, k, ts, i), _, _, Option::some_inj(is), (Refl(), λ i k no => Option::none_ne_some(no))),
             [l, ..ks] with (ih) => λ ts is => {
                 let a := Option::bind_split(_, _, _, is);
                 let rest := Option::map_split(_, _, _, a.proof.right);
                 let h := ih(rest.witness, rest.proof.left);
                 have here: (Cons(a.witness, rest.witness).len() = Succ(ks.len())) × (i: ℕ) → (k: Lent) → Cons(l, ks).get(i) = Some(k) → ThenThere(w, k, [a.witness, ..rest.witness], i) := (cong_fn(λ (n: ℕ) => Succ(n), h.fst), λ i k => match i {
                     0 =>
-                        λ is => ThenThere::mk(a.witness, cong_fn(w, Option::some_inj(_, _, is)).symm.trans(a.proof.left), Refl()),
+                        λ is => ThenThere::mk(a.witness, cong_fn(w, Option::some_inj(is)).symm.trans(a.proof.left), Refl()),
                     i + 1 => λ is => {
                         let t := h.snd(i, k, is);
                         ThenThere::mk(t.a, t.is_, t.there)
@@ -154,8 +154,8 @@ namespace Native::Owning::InHeap {
         q: Program,
         new_: LinkedCode(_, _, Fixed::new::native, q),
         count: u64, mem: List<u64>, room: 512 * count.to_nat() <= mem.len(), region: Region(count),
-        small: count.to_nat() <= pow(2, 52),
-        low: mem.len() < pow(2, 64),
+        small: count.to_nat() <= 2 ^ 52,
+        low: mem.len() < 2 ^ 64,
     ):
         DoesSo(Returns(q), Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(Fixed::new(mem, room, region, small).room.pages.words)])
     {
@@ -259,7 +259,7 @@ namespace Native::Owning::InHeap {
         one: vs.get(i) = Some(v),
         two: us.get(i) = Some(u),
     ): v.ty = u {
-        Option::some_inj(_, _, nth_map_some(vs, λ (v: Value) => v.ty, i, v, one).symm.trans(cong_fn(λ (us: List<Ty>) => us.get(i), is).trans(two)))
+        Option::some_inj(nth_map_some(λ (v: Value) => v.ty, one).symm.trans(cong_fn(λ (us: List<Ty>) => us.get(i), is).trans(two)))
     }
 
     theorem of_type(v: Value, u: Ty, is: v.ty = u): ∃ x: Val(u), v = Value::mk(u, x) {
@@ -280,8 +280,8 @@ namespace Native::Owning::InHeap {
         have second: routine_with(FixedHeap::code, f).ways.get(1) = Some(ran) :=
             cong_fn(λ (ws: Ways) => (ws.map(with_heap(FixedHeap::code, true)) ++ [ran]).get(1), ways);
         have both_: ran = types([words_value(after), ..ts]) :=
-            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(FixedHeap::code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
-        cons_inj(_, _, _, _, both_).snd.symm
+            Option::some_inj(second.symm.trans(way_types(routine_with(FixedHeap::code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
+        cons_inj(both_).snd.symm
     }
 
     // **The program does what `main` says, or it ends early.**
@@ -293,7 +293,7 @@ namespace Native::Owning::InHeap {
         plan: G(main) = Some([]),
         mem: List<u64>,
         room: 512 * count.to_nat() <= mem.len(),
-        region: Region(count), small: count.to_nat() <= pow(2, 52), low: mem.len() < pow(2, 64),
+        region: Region(count), small: count.to_nat() <= 2 ^ 52, low: mem.len() < 2 ^ 64,
         v: Vals(args_types(args, ks)), x: Left([back_types(true, ks)]),
         ran: Returns(p)(main_is(main, args, ks), v, x),
     ):
@@ -337,20 +337,20 @@ namespace Native::Owning::InHeap {
                     ran_types(q, f, back_types(true, ks), Refl(), _, _, o.things, o.does_).trans(cong_fn(lent_types, things_args(args, ks)));
                 let a := t.snd(at_, Lent::errors, s.errors);
                 let e :=
-                    of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(ks, Ty::thing, at_, Lent::errors, s.errors)));
+                    of_type(a.a, Ty::thing(Lent::errors), nth_type(o.things, lent_types(ks), tys, at_, a.a, _, a.there, nth_map_some(Ty::thing, s.errors)));
                 have there: o.things.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e.witness)) :=
                     a.there.trans(cong_fn(λ (v: Value) => Some(v), e.proof));
                 let r :=
                     start_ran(q, count, main, name, args, ks, at_, s, mem, m0.room.pages.words, o.after.room.pages.words, v, o.things, t.fst, e.witness, there, made, o.does_);
                 let begins := λ (i: ℕ, a: Value, b: Value, one: o.things.get(i) = Some(a), two: returned([back_types(true, ks)])(x).snd.get(Succ(i)) = Some(b)) => {
                     let k :=
-                        nth_here(ks)(i, carry(λ (n: ℕ) => i < n, _, _, t.fst, nth_some_below(o.things, i, a, one)));
+                        nth_here(ks)(i, carry(λ (n: ℕ) => i < n, _, _, t.fst, nth_some_below(one)));
                     let then := t.snd(i, k.witness, k.proof);
                     let w := way_only(x);
                     have ret: returned([back_types(true, ks)])(x).snd = listed(back_types(true, ks))(w.witness) :=
                         cong_fn(λ (x: Left([back_types(true, ks)])) => returned([back_types(true, ks)])(x).snd, w.proof);
                     have kind: b.ty = Ty::thing(k.witness) :=
-                        nth_type(_, back_types(true, ks), cong_fn(types, ret).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(ks, Ty::thing, i, k.witness, k.proof));
+                        nth_type(_, back_types(true, ks), cong_fn(types, ret).trans(types_listed(back_types(true, ks))(w.witness)), Succ(i), b, _, two, nth_map_some(Ty::thing, k.proof));
                     early.begins(k.witness, a, b, then.is_.trans(then.there.symm.trans(one)), Succ(i), two, kind)
                 };
                 have why: TooLittle(p, main, args, ks, count, v) := ⟨early.depth, ⟨o.n, ⟨o.w, (o.asks_, match o.why {

@@ -10,4 +10,5 @@ export import self::functions::approx;
 export import self::functions::approx::inverse;
 export import self::functions::approx::log;
 export import self::functions::approx::pi;
+export import self::functions::series_tail;
 export import std::analysis::real::field;

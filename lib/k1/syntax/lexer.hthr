@@ -1,15 +1,34 @@
 import self::token;
+import std::core::condition;
 
 // Dispatch by length so an ordinary short name needs no keyword comparisons.
 fn word_token(xs: List<ℕ>) → Token {
     let w := Word(xs);
     let n := xs.len();
-    select(same(n, 2), select(text_eq(xs, kw_fn()), KFn, select(text_eq(xs, kw_if()), KIf, w)), select(same(n, 3), select(text_eq(xs, kw_let()), KLet, w), select(same(n, 4), select(text_eq(xs, kw_with()), KWith, select(text_eq(xs, kw_else()), KElse, w)), select(same(n, 12), select(text_eq(xs, kw_generalizing()), KGeneralizing, w), select(same(n, 5), select(text_eq(xs, kw_match()), KMatch, w), select(same(n, 6), select(text_eq(xs, kw_import()), KImport, select(text_eq(xs, kw_struct()), KStruct, select(text_eq(xs, kw_codata()), KCodata, w))), select(same(n, 7), select(text_eq(xs, kw_theorem()), KTheorem, w), select(same(n, 9), select(text_eq(xs, kw_inductive()), KInductive, select(text_eq(xs, kw_namespace()), KNamespace, w)), w))))))))
+    if n = 2 {
+        if text_eq(xs, kw_fn()) { KFn } else if text_eq(xs, kw_if()) { KIf } else { w }
+    } else if n = 3 {
+        if text_eq(xs, kw_let()) { KLet } else { w }
+    } else if n = 4 {
+        if text_eq(xs, kw_with()) { KWith } else if text_eq(xs, kw_else()) { KElse } else { w }
+    } else if n = 12 {
+        if text_eq(xs, kw_generalizing()) { KGeneralizing } else { w }
+    } else if n = 5 {
+        if text_eq(xs, kw_match()) { KMatch } else { w }
+    } else if n = 6 {
+        if text_eq(xs, kw_import()) { KImport } else if text_eq(xs, kw_struct()) { KStruct } else if text_eq(xs, kw_codata()) { KCodata } else { w }
+    } else if n = 7 {
+        if text_eq(xs, kw_theorem()) { KTheorem } else { w }
+    } else if n = 9 {
+        if text_eq(xs, kw_inductive()) { KInductive } else if text_eq(xs, kw_namespace()) { KNamespace } else { w }
+    } else {
+        w
+    }
 }
 
-fn lex_digit(c: ℕ) → Bool { leb(48, c) && leb(c, 57) }
+fn lex_digit(c: ℕ) → Bool { 48 <= c && c <= 57 }
 
-fn lex_letter(c: ℕ) → Bool { leb(65, c) && (leb(c, 90) || (same(c, 95) || leb(97, c) && leb(c, 122))) }
+fn lex_letter(c: ℕ) → Bool { 65 <= c && (c <= 90 || c == 95 || 97 <= c && c <= 122) }
 
 // Buffered operator prefixes have a valid single-character interpretation.
 // Numbers and identifiers are emitted only after maximal munch.
@@ -42,49 +61,38 @@ fn lex_end(state: LexState) → List<Token> {
 }
 
 fn lex_punct(c: ℕ) → Token {
-    match leb(c, 44) {
-        true =>
-            select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, InvalidToken))))),
-        false => match leb(c, 64) {
-            true =>
-                select(same(c, 59), Semi, select(same(c, 60), LtToken, select(same(c, 62), GtToken, select(same(c, 63), Question, select(same(c, 64), At, InvalidToken))))),
-            false => match leb(c, 125) {
-                true =>
-                    select(same(c, 123), LBrace, select(same(c, 125), RBrace, select(same(c, 124), Pipe, select(same(c, 91), LBracket, select(same(c, 93), RBracket, InvalidToken))))),
-                false =>
-                    select(same(c, 8594), Arrow, select(same(c, 955), KLambda, select(same(c, 172), KNot, select(same(c, 8743), KConj, select(same(c, 8744), KDisj, select(same(c, 8596), KIff, select(same(c, 215), KTimes, InvalidToken))))))),
-            },
-        },
+    if c <= 44 {
+        if c = 40 { LParen } else if c = 41 { RParen } else if c = 42 { StarToken } else if c = 43 { PlusToken } else if c = 44 { Comma } else { InvalidToken }
+    } else if c <= 64 {
+        if c = 59 { Semi } else if c = 60 { LtToken } else if c = 62 { GtToken } else if c = 63 { Question } else if c = 64 { At } else { InvalidToken }
+    } else if c <= 125 {
+        if c = 123 { LBrace } else if c = 125 { RBrace } else if c = 124 { Pipe } else if c = 91 { LBracket } else if c = 93 { RBracket } else { InvalidToken }
+    } else {
+        if c = 8594 { Arrow } else if c = 955 { KLambda } else if c = 172 { KNot } else if c = 8743 { KConj } else if c = 8744 { KDisj } else if c = 8596 { KIff } else if c = 215 { KTimes } else { InvalidToken }
     }
 }
 
-fn lex_space(c: ℕ) → Bool { same(c, 32) || (same(c, 9) || (same(c, 10) || (same(c, 12) || same(c, 13)))) }
+fn lex_space(c: ℕ) → Bool { c == 32 || c == 9 || c == 10 || c == 12 || c == 13 }
 
 fn lex_start(c: ℕ, next: LexState → List<Token>) → List<Token> {
-    match lex_letter(c) {
-        true => next(LexWord([c])),
-        false => match lex_space(c) {
-            true => next(LexStart),
-            false => match lex_digit(c) {
-                true => next(LexNum(sub(c, 48))),
-                false => match same(c, 47) {
-                    true => next(LexSlash),
-                    false => match same(c, 45) {
-                        true => next(LexMinus),
-                        false => match same(c, 58) {
-                            true => next(LexColon),
-                            false => match same(c, 61) {
-                                true => next(LexEquals),
-                                false => match same(c, 46) {
-                                    true => next(LexDot),
-                                    false => [lex_punct(c), ..next(LexStart)],
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
+    if lex_letter(c) {
+        next(LexWord([c]))
+    } else if lex_space(c) {
+        next(LexStart)
+    } else if lex_digit(c) {
+        next(LexNum(c - 48))
+    } else if c = 47 {
+        next(LexSlash)
+    } else if c = 45 {
+        next(LexMinus)
+    } else if c = 58 {
+        next(LexColon)
+    } else if c = 61 {
+        next(LexEquals)
+    } else if c = 46 {
+        next(LexDot)
+    } else {
+        [lex_punct(c), ..next(LexStart)]
     }
 }
 
@@ -93,50 +101,30 @@ fn lex_from(source: List<ℕ>, state: LexState) → List<Token> {
         [] => lex_end(state),
         [c, ..rest] with (go) => match state {
             LexStart => lex_start(c, go),
-            LexComment => go(select(same(c, 10) || same(c, 13), LexStart, LexComment)),
-            LexSlash => match same(c, 47) {
-                true => go(LexComment),
-                false => [SlashToken, ..lex_start(c, go)],
+            LexComment => go(if c == 10 || c == 13 { LexStart } else { LexComment }),
+            LexSlash => if c = 47 { go(LexComment) } else { [SlashToken, ..lex_start(c, go)] },
+            LexColon =>
+                if c = 58 { [ScopeToken, ..go(LexStart)] } else if c = 61 { [Define, ..go(LexStart)] } else { [Colon, ..lex_start(c, go)] },
+            LexMinus => if c = 62 { [Arrow, ..go(LexStart)] } else { [MinusToken, ..lex_start(c, go)] },
+            LexEquals =>
+                if c = 61 { [EqEq, ..go(LexStart)] } else if c = 62 { [FatArrow, ..go(LexStart)] } else { [Assign, ..lex_start(c, go)] },
+            LexDot => if c = 46 { [DotDot, ..go(LexStart)] } else { [Dot, ..lex_start(c, go)] },
+            LexWord(xs) => if lex_letter(c) || lex_digit(c) || c == 39 {
+                go(LexWord([c, ..xs]))
+            } else {
+                [word_token(xs.rev()), ..if c = 60 { [AdjacentLt, ..go(LexStart)] } else { lex_start(c, go) }]
             },
-            LexColon => match same(c, 58) {
-                true => [ScopeToken, ..go(LexStart)],
-                false => match same(c, 61) {
-                    true => [Define, ..go(LexStart)],
-                    false => [Colon, ..lex_start(c, go)],
-                },
+            LexNum(n) => if lex_digit(c) {
+                go(LexNum(10 * n + (c - 48)))
+            } else if c = 95 {
+                go(LexSep(n))
+            } else {
+                [NumberToken(n), ..lex_start(c, go)]
             },
-            LexMinus => match same(c, 62) {
-                true => [Arrow, ..go(LexStart)],
-                false => [MinusToken, ..lex_start(c, go)],
-            },
-            LexEquals => match same(c, 61) {
-                true => [EqEq, ..go(LexStart)],
-                false => match same(c, 62) {
-                    true => [FatArrow, ..go(LexStart)],
-                    false => [Assign, ..lex_start(c, go)],
-                },
-            },
-            LexDot => match same(c, 46) {
-                true => [DotDot, ..go(LexStart)],
-                false => [Dot, ..lex_start(c, go)],
-            },
-            LexWord(xs) => match lex_letter(c) || (lex_digit(c) || same(c, 39)) {
-                true => go(LexWord([c, ..xs])),
-                false => [word_token(xs.rev()), ..match same(c, 60) {
-                    true => [AdjacentLt, ..go(LexStart)],
-                    false => lex_start(c, go),
-                }],
-            },
-            LexNum(n) => match lex_digit(c) {
-                true => go(LexNum(mul(10, n) + sub(c, 48))),
-                false => match same(c, 95) {
-                    true => go(LexSep(n)),
-                    false => [NumberToken(n), ..lex_start(c, go)],
-                },
-            },
-            LexSep(n) => match lex_digit(c) {
-                true => go(LexNum(mul(10, n) + sub(c, 48))),
-                false => [InvalidToken, ..lex_start(c, go)],
+            LexSep(n) => if lex_digit(c) {
+                go(LexNum(10 * n + (c - 48)))
+            } else {
+                [InvalidToken, ..lex_start(c, go)]
             },
         },
     }

@@ -4,9 +4,9 @@
 // `std::graph::shortest` has Dijkstra's algorithm and brings a priority queue along,
 // `std::graph::kruskal` finds the cheapest spanning forest, and `std::graph::ways` the way between two
 // nodes in it, with a union-find. They are imported on their own.
-export import std::graph::component;
-export import std::graph::dominator_tree;
-export import std::graph::live;
-export import std::graph::loop;
-export import std::graph::weighted;
-export import std::tactic::ground;
+export import self::graph::spanning;
+export import self::graph::component;
+export import self::graph::dominator_tree;
+export import self::graph::live;
+export import self::graph::loop;
+export import self::graph::weighted;

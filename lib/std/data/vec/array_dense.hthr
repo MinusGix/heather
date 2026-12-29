@@ -125,9 +125,9 @@ theorem array_bits(i: ℕ):
     (cong_fn(λ (p: ℕ × ℕ) => p.fst, even_bits(i)), (cong_fn(λ (p: ℕ × ℕ) => p.fst, odd_bits(i)), cong_fn(λ (p: ℕ × ℕ) => p.snd, odd_bits(i))))
 }
 
-inductive DataNatMap<A> {
+inductive NatTrie<A> {
     MEmpty,
-    MNode(slot: Option<A>, left: DataNatMap<A>, right: DataNatMap<A>),
+    MNode(slot: Option<A>, left: NatTrie<A>, right: NatTrie<A>),
 }
 
 fn branch<A>(l, r: ℕ → Option<A>, p: ℕ × ℕ) → Option<A> {
@@ -137,7 +137,7 @@ fn branch<A>(l, r: ℕ → Option<A>, p: ℕ × ℕ) → Option<A> {
     }
 }
 
-fn at_key<A>(m: DataNatMap<A>, i: ℕ) → Option<A> {
+fn at_key<A>(m: NatTrie<A>, i: ℕ) → Option<A> {
     match m generalizing (i) {
         MEmpty => None,
         MNode(o, l, r) with (il, ir) => match i {
@@ -147,7 +147,7 @@ fn at_key<A>(m: DataNatMap<A>, i: ℕ) → Option<A> {
     }
 }
 
-fn dense<A>(m: DataNatMap<A>) → List<A> {
+fn dense<A>(m: NatTrie<A>) → List<A> {
     match m {
         MEmpty => [],
         MNode(o, l, r) with (il, ir) => match o {
@@ -157,57 +157,63 @@ fn dense<A>(m: DataNatMap<A>) → List<A> {
     }
 }
 
-fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: ℕ) → at_key(m, i) = xs.get(i) }
+fn NatTrie::DenseExact<A>(m: NatTrie<A>, xs: List<A>) → Sort { (i: ℕ) → at_key(m, i) = xs.get(i) }
 
-theorem left_exact<A>(
-    x, y: A, l, r: DataNatMap<A>, t: List<A>,
-    h: Exact(MNode(Some(x), l, r), [y, ..t]),
+priv theorem left_exact<A>(
+    x, y: A, l, r: NatTrie<A>, t: List<A>,
+    h: NatTrie::DenseExact(MNode(Some(x), l, r), [y, ..t]),
     i: ℕ,
 ): at_key(l, i) = array_alternate(t).get(i) {
     cong_fn(branch(at_key(l), at_key(r)), even_bits(i).symm).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm))
 }
 
-theorem right_exact<A>(
-    x, y: A, l, r: DataNatMap<A>, t: List<A>,
-    h: Exact(MNode(Some(x), l, r), [y, ..t]),
+priv theorem right_exact<A>(
+    x, y: A, l, r: NatTrie<A>, t: List<A>,
+    h: NatTrie::DenseExact(MNode(Some(x), l, r), [y, ..t]),
     i: ℕ,
 ): at_key(r, i) = array_alternate(tail(t)).get(i) {
     cong_fn(branch(at_key(l), at_key(r)), odd_bits(i).symm).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm)))
 }
 
-fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) = xs }
+fn NatTrie::DenseCorrect<A>(m: NatTrie<A>) → Sort {
+    (xs: List<A>) → NatTrie::DenseExact(m, xs) → dense(m) = xs
+}
 
-theorem nonempty_exact<A>(
-    x: A, l, r: DataNatMap<A>,
-    il: Correct(l), ir: Correct(r),
+priv theorem nonempty_exact<A>(
+    x: A, l, r: NatTrie<A>,
+    il: NatTrie::DenseCorrect(l), ir: NatTrie::DenseCorrect(r),
     xs: List<A>,
-): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
+): NatTrie::DenseExact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
     match xs {
-        [] => λ (h: Exact(MNode(Some(x), l, r), [])) => Option::none_ne_some(x, h(0), _),
+        [] => λ (h: NatTrie::DenseExact(MNode(Some(x), l, r), [])) => Option::none_ne_some(h(0).symm),
         [y, ..t] =>
-            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => cong_args(λ (a: A, v: List<A>) => [a, ..v], Option::some_inj(x, y, h(0)), cong_args(interleave<A>, il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+            λ (h: NatTrie::DenseExact(MNode(Some(x), l, r), [y, ..t])) => cong_args(λ (a: A, v: List<A>) => [a, ..v], Option::some_inj(h(0)), cong_args(interleave<A>, il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
-theorem missing_root<A>(
-    m: DataNatMap<A>,
+priv theorem missing_root<A>(
+    m: NatTrie<A>,
     absent: at_key(m, 0) = None<A>, empty: dense(m) = Nil<A>,
     xs: List<A>,
-): Exact(m, xs) → dense(m) = xs {
+): NatTrie::DenseExact(m, xs) → dense(m) = xs {
     match xs {
-        [] => λ (h: Exact(m, [])) => empty,
-        [y, ..t] => λ (h: Exact(m, [y, ..t])) => Option::none_ne_some(y, Eq::trans(absent, h(0)), _),
+        [] => λ (h: NatTrie::DenseExact(m, [])) => empty,
+        [y, ..t] => λ (h: NatTrie::DenseExact(m, [y, ..t])) => Option::none_ne_some(Eq::trans(absent, h(0))),
     }
 }
 
-theorem node_exact<A>(l, r: DataNatMap<A>, il: Correct(l), ir: Correct(r), o: Option<A>): Correct(MNode(o, l, r)) {
+priv theorem node_exact<A>(
+    l, r: NatTrie<A>,
+    il: NatTrie::DenseCorrect(l), ir: NatTrie::DenseCorrect(r),
+    o: Option<A>,
+): NatTrie::DenseCorrect(MNode(o, l, r)) {
     match o {
         None => missing_root(MNode(None, l, r), Refl(), Refl()),
         Some(x) => nonempty_exact(x, l, r, il, ir),
     }
 }
 
-theorem nat_map_dense_exact<A>(m: DataNatMap<A>): Correct(m) {
+theorem nat_map_dense_exact<A>(m: NatTrie<A>): NatTrie::DenseCorrect(m) {
     match m {
         MEmpty => missing_root(MEmpty<A>, Refl(), Refl()),
         MNode(o, l, r) with (il, ir) => node_exact(l, r, il, ir, o),

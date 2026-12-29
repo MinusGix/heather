@@ -1,7 +1,6 @@
 import incremental_cc;
 import tree_list_set_transfer;
 import bitvec_rotate;
-import k0_5_elf;
 import k0_5_dag;
 import k0_5_whnf;
 import k0_5_check;

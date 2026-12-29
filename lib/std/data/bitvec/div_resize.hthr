@@ -1,8 +1,6 @@
 import self::div;
 import self::resize;
 
-fn trunc_extra(m, n: ℕ) → ℕ { sub(m, n) }
-
 namespace BitVec {
     theorem low_bits_repeat_bit(n: ℕ, b: Bool, m: ℕ): truncate(n, m, repeat_bit(b)) = repeat_bit(b, n := n) {
         match n {
@@ -12,12 +10,12 @@ namespace BitVec {
     }
 
     theorem resize_all_ones(n, m: ℕ, fits: n <= m): all_ones(n := m).resize(n) = all_ones {
-        let k := trunc_extra(m, n);
+        let k := m - n;
         J(λ (v: ℕ, h: n + k = v) => all_ones(n := v).resize(n) = all_ones, resize_truncate(n, k, all_ones).trans(low_bits_repeat_bit(n, true, k)), le_add(n, m, fits))
     }
 
     theorem zero_of_to_nat({ n: ℕ }, x: BitVec(n), h: x.to_nat() = 0): x = zero {
-        to_nat_inj(x, zero, (h).trans(to_nat_zero(n).symm))
+        to_nat_inj((h).trans(to_nat_zero(n).symm))
     }
 
     theorem resize_zero_of_to_nat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.to_nat() = 0): x.resize(m) = zero {
@@ -78,7 +76,7 @@ namespace BitVec {
     }
 
     theorem udiv_of_to_nat_one({ n: ℕ }, a, d: BitVec(n), h: d.to_nat() = 1): a.udiv(d) = a {
-        to_nat_inj(a.udiv(d), a, to_nat_udiv(a, d, lt_cast(0, 0, 1, d.to_nat(), Refl(), (h).symm, le_refl(1))).trans(cong_fn(div(a.to_nat()), h).trans(div_one(a.to_nat()))))
+        to_nat_inj(to_nat_udiv(a, d, lt_cast(0, 0, 1, d.to_nat(), Refl(), (h).symm, le_refl(1))).trans(cong_fn(div(a.to_nat()), h).trans(div_one(a.to_nat()))))
     }
 
     theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.udiv(d) = zero {
@@ -86,6 +84,6 @@ namespace BitVec {
     }
 
     theorem urem_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.to_nat() < d.to_nat()): a.urem(d) = a {
-        to_nat_inj(a.urem(d), a, to_nat_urem(a, d).trans(mod_of_lt(a.to_nat(), d.to_nat(), h)))
+        to_nat_inj(to_nat_urem(a, d).trans(mod_of_lt(a.to_nat(), d.to_nat(), h)))
     }
 }

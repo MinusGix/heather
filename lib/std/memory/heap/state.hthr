@@ -32,11 +32,11 @@ struct State<M: Moves, count: u64> {
     whole: Whole(count, room, live, mine, far),
 }
 
-theorem if_here<A>({ c, b: ℕ }, x, y: A, is: c = b): x = (if same(c, b) { x } else { y }) {
+theorem if_here<A>({ c, b: ℕ }, x, y: A, is: c = b): x = (if c = b { x } else { y }) {
     by rw(is, same_self(b))
 }
 
-theorem if_other<A>({ c, b: ℕ }, x, y: A, not: ¬(c = b)): y = (if same(c, b) { x } else { y }) {
+theorem if_other<A>({ c, b: ℕ }, x, y: A, not: ¬(c = b)): y = (if c = b { x } else { y }) {
     by rw(not_true(_, λ e => not(same_sound(c, b, e))))
 }
 
@@ -272,9 +272,9 @@ namespace State<M: Moves, count: u64> {
         o: Option<u64>,
     ): ∀ is: s.size_at(as_word(b).to_nat()) = o, o = Some(m) → P(s.given(b, m.to_nat(), o, is)) {
         match o {
-            None => λ _ no => none_or_some(no),
+            None => λ _ no => Option::none_ne_some(no),
             Some(k) => λ is same => {
-                have it: k = m := Option::some_inj(_, _, same);
+                have it: k = m := Option::some_inj(same);
                 have step: (∀ is: s.size_at(as_word(b).to_nat()) = Some(k), P(s.given(b, m.to_nat(), Some(k), is))) := {
                     rw(it);
                     λ is => if h: m.to_nat() = m.to_nat() { at(_) } else { match h(Refl()) {} }
@@ -303,28 +303,30 @@ namespace State<M: Moves, count: u64> {
                 rw(State::block, there, State::holds) in had;
                 have fits: n.to_nat() <= elsewhere(s.room).words(b).len() :=
                     enough_words(M.long(s.room.mover, b), s.whole.far(b, n, there).held, whole_enough(n.to_nat()));
-                have eq := Option::some_inj(_, _, had);
+                have eq := Option::some_inj(had);
                 ⟨n, by rw(State::size_at, there), by rw(-eq, State::first_words, len_take(_, _, fits))⟩
             },
             None => match here: s.mine(b) {
-                None => { rw(State::block, there, here, State::holds) in had; none_or_some(had) },
+                None => { rw(State::block, there, here, State::holds) in had; Option::none_ne_some(had) },
                 Some(n) => {
                     rw(State::block, there, here, State::holds) in had;
                     have ⟨_, high⟩ := s.near_inside(b, n, here);
-                    have eq := Option::some_inj(_, _, had);
+                    have eq := Option::some_inj(had);
                     ⟨n, by rw(State::size_at, there, here), by rw(-eq, List::len_part(s.room.pages.words, b, n.to_nat(), le_trans(_, _, _, high, s.room.pages.room)))⟩
                 },
             },
         }
     }
 
-    theorem give_right(s: State<M, count>, b: ℕ, old: List<u64>, had: s.block(b) = Some(old), c: ℕ):
-        s.give(b, old.len()).block(c) = (if same(c, b) { None } else { s.block(c) })
-    {
+    theorem give_right(
+        s: State<M, count>, b: ℕ, old: List<u64>,
+        had: s.block(b) = Some(old),
+        c: ℕ,
+    ): s.give(b, old.len()).block(c) = (if c = b { None } else { s.block(c) }) {
         have ⟨m, there, long⟩ := s.size_of_block(b, old, had);
         rw(long);
         have place := s.place_word(b, m, s.size_has(b, m, there));
-        s.give_is(b, m, there, λ after => after.block(c) = (if same(c, b) { None } else { s.block(c) }), λ has => {
+        s.give_is(b, m, there, λ after => after.block(c) = (if c = b { None } else { s.block(c) }), λ has => {
             let t := s.whole.give(as_word(b), m, has);
             let after := s.after_step(t.step);
             if is: c = b {
@@ -487,7 +489,7 @@ namespace State<M: Moves, count: u64> {
     theorem written_right(
         s: State<M, count>, b: ℕ, xs: List<u64>, m: u64, long: xs.len() = m.to_nat(), c: ℕ,
         has: Has(s.mine, s.far, b, m),
-    ): s.written(b, xs, m, has, long).block(c) = (if same(c, b) { Some(xs) } else { s.block(c) }) {
+    ): s.written(b, xs, m, has, long).block(c) = (if c = b { Some(xs) } else { s.block(c) }) {
         match has {
             Inl(there) => {
                 let after := s.write_far(b, xs, m, there, long);
@@ -553,9 +555,9 @@ namespace State<M: Moves, count: u64> {
         o: Option<u64>,
     ): ∀ is: s.size_at(b) = o, o = Some(m) → P(s.storing(b, xs, o, is)) {
         match o {
-            None => λ _ no => none_or_some(no),
+            None => λ _ no => Option::none_ne_some(no),
             Some(k) => λ is same => {
-                have it: k = m := Option::some_inj(_, _, same);
+                have it: k = m := Option::some_inj(same);
                 have step: (∀ is: s.size_at(b) = Some(k), P(s.storing(b, xs, Some(k), is))) := {
                     rw(it);
                     λ is => s.written_if_is(b, xs, m, s.size_has(b, m, is), long, P, at(_), _)
@@ -570,9 +572,9 @@ namespace State<M: Moves, count: u64> {
         had: s.block(b) = Some(old),
         same_len: xs.len() = old.len(),
         c: ℕ,
-    ): s.store(b, xs).block(c) = (if same(c, b) { Some(xs) } else { s.block(c) }) {
+    ): s.store(b, xs).block(c) = (if c = b { Some(xs) } else { s.block(c) }) {
         have ⟨m, there, size⟩ := s.size_of_block(b, old, had);
-        s.storing_is(b, xs, m, same_len.trans(size), λ after => after.block(c) = (if same(c, b) { Some(xs) } else { s.block(c) }), λ has long => s.written_right(b, xs, m, long, c, has), s.size_at(b), Refl(), there)
+        s.storing_is(b, xs, m, same_len.trans(size), λ after => after.block(c) = (if c = b { Some(xs) } else { s.block(c) }), λ has long => s.written_right(b, xs, m, long, c, has), s.size_at(b), Refl(), there)
     }
 }
 

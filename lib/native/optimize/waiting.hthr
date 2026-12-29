@@ -100,9 +100,10 @@ namespace Native::Optimize {
     }
 
     theorem equal_or(n, k: ℕ): n = k ∨ (n = k → Empty) {
-        let go: (b: Bool) → same(n, k) = b → n = k ∨ (n = k → Empty) := λ b => match b {
+        let go: (b: Bool) → Nat::eq_bool(n, k) = b → n = k ∨ (n = k → Empty) := λ b => match b {
             true => λ q => Inl(same_sound(n, k, q)),
-            false => λ q => Inr(λ e => impossible_ft(q.symm.trans(Eq::trans(cong_fn(same(n), e), same_self(n))))),
+            false =>
+                λ q => Inr(λ e => impossible_ft(q.symm.trans(Eq::trans(cong_fn(Nat::eq_bool(n), e), same_self(n))))),
         };
         go(_, Refl())
     }
@@ -261,7 +262,7 @@ namespace Native::Optimize {
                 },
                 last(e) => {
                     let is: w = u :=
-                        Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
+                        Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
                     carry(P, _, _, flag_newest(s.waits, false, n, Eq::trans(e, a.flags)).symm, cong_fn(new.get(), number_newest(s.to, m, n, Eq::trans(e, a.size))).trans(i.trans(cong_fn(Some::<Value>, is))))
                 },
             }
@@ -500,11 +501,11 @@ namespace Native::Optimize {
     ): Places::has(n, ns) → Places::has(n, still(waits, ns)) {
         match ns {
             [] => λ a => a,
-            [m, ..ns] with (ih) => λ a => match Bool::or_true_split(same(n, m), _, a) {
+            [m, ..ns] with (ih) => λ a => match Bool::or_true_split(a) {
                 Inl(e) =>
-                    carry(λ (b: Bool) => Places::has(n, one_of(b, [m, ..still(waits, ns)], still(waits, ns))), true, _, Eq::symm(Eq::trans(cong_fn(flag_in(waits), same_sound(n, m, e)), h)), Bool::or_true_iff(same(n, m), _).mpr(Inl(e))),
+                    carry(λ (b: Bool) => Places::has(n, one_of(b, [m, ..still(waits, ns)], still(waits, ns))), true, _, Eq::symm(Eq::trans(cong_fn(flag_in(waits), same_sound(n, m, e)), h)), Bool::or_true_iff.mpr(Inl(e))),
                 Inr(b) =>
-                    one_of_is(λ (ns: List<ℕ>) => Places::has(n, ns), flag_in(waits, m), _, _, Bool::or_true_iff(same(n, m), _).mpr(Inr(ih(b))), ih(b)),
+                    one_of_is(λ (ns: List<ℕ>) => Places::has(n, ns), flag_in(waits, m), _, _, Bool::or_true_iff.mpr(Inr(ih(b))), ih(b)),
             },
         }
     }
@@ -513,7 +514,7 @@ namespace Native::Optimize {
     fn any_from(k: ℕ, ns: List<ℕ>) → Bool {
         match ns {
             [] => false,
-            [n, .._] with (ih) => one_of(leb(k, n), true, ih),
+            [n, .._] with (ih) => one_of(Nat::le_bool(k, n), true, ih),
         }
     }
 
@@ -521,9 +522,9 @@ namespace Native::Optimize {
         match ns {
             [] => λ _ h => impossible_ft(h),
             [m, ..ns] with (ih) => λ a h => {
-                let go: (b: Bool) → leb(k, m) = b → one_of(b, true, any_from(k, ns)) = false → n < k := λ b => match b {
+                let go: (b: Bool) → Nat::le_bool(k, m) = b → one_of(b, true, any_from(k, ns)) = false → n < k := λ b => match b {
                     true => λ _ a => impossible_ft(a),
-                    false => λ q a => match Bool::or_true_split(same(n, m), _, h) {
+                    false => λ q a => match Bool::or_true_split(h) {
                         Inl(e) => match lt_or_ge(n, k) {
                             Inl(low) => low,
                             Inr(high) =>
@@ -836,7 +837,7 @@ namespace Native::Optimize {
     // ## A block that waits
 
     // Place number `n` is number `m` now.
-    fn told_one(to: Table<ℕ>, n, m: ℕ) → Table<ℕ> { one_of(leb(Succ(n), to.size), to.put(n, m), to) }
+    fn told_one(to: Table<ℕ>, n, m: ℕ) → Table<ℕ> { one_of(Nat::le_bool(Succ(n), to.size), to.put(n, m), to) }
 
     // The table `to` of the time when it began to wait, with what is known now of the places `ns`.
     fn told(now: Table<ℕ>, ns: List<ℕ>) → Table<ℕ> → Table<ℕ> {
@@ -847,13 +848,13 @@ namespace Native::Optimize {
     }
 
     theorem told_one_size(to: Table<ℕ>, n, m: ℕ): told_one(to, n, m).size = to.size {
-        one_of_is(λ (t: Table<ℕ>) => t.size = to.size, leb(Succ(n), to.size), to.put(n, m), to, Refl(), Refl())
+        one_of_is(λ (t: Table<ℕ>) => t.size = to.size, Nat::le_bool(Succ(n), to.size), to.put(n, m), to, Refl(), Refl())
     }
 
     theorem told_one_other(to: Table<ℕ>, k, m, n: ℕ, no: k = n → Empty):
         number_in(told_one(to, k, m), n) = number_in(to, n)
     {
-        one_of_true(λ (t: Table<ℕ>) => number_in(t, n) = number_in(to, n), leb(Succ(k), to.size), _, _, λ low => cong_fn(number_from, Table::get_put_other(to, k, m, n, le_of_leb(Succ(k), to.size, low), no)), Refl())
+        one_of_true(λ (t: Table<ℕ>) => number_in(t, n) = number_in(to, n), Nat::le_bool(Succ(k), to.size), _, _, λ low => cong_fn(number_from, Table::get_put_other(to, k, m, n, le_of_leb(Succ(k), to.size, low), no)), Refl())
     }
 
     theorem told_one_here(to: Table<ℕ>, n, m: ℕ, low: n < to.size): number_in(told_one(to, n, m), n) = m {
@@ -884,7 +885,7 @@ namespace Native::Optimize {
                     Inl(e) =>
                         ih(_, low2, Inr(carry(λ (m: ℕ) => number_in(told_one(to, m, number_in(now, m)), n) = number_in(now, n), n, m, e, told_one_here(to, n, _, low)))),
                     Inr(no) => ih(_, low2, match a {
-                        Inl(h) => match Bool::or_true_split(same(n, m), _, h) {
+                        Inl(h) => match Bool::or_true_split(h) {
                             Inl(e) => false_elim(no(same_sound(n, m, e))),
                             Inr(h) => Inl(h),
                         },

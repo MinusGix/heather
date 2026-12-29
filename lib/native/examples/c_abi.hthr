@@ -1,0 +1,182 @@
+// Concrete C99 pretty-printer and System V AMD64 ABI negative/control tests.
+// Kept in a leaf examples module so `native/c_abi/{types,layout,sysv}` stay purely
+// structural and replay in `crates/k1` with zero unfinished declarations.
+import std::core;
+import std::num::nat;
+import std::text::decimal;
+import native::c_abi::types;
+import native::c_abi::layout;
+import native::c_abi::sysv;
+
+namespace Native::CAbi::Examples {
+    theorem print_uint_decimal(w: CIntWidth): print_uint(w) = b"uint" ++ w.bits().decimal() ++ b"_t" {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    // ## Concrete printer sanity checks (`Refl()`)
+
+    theorem sample_print_add:
+        print_export_decl(
+            CExportDecl::mk(
+                None,
+                None,
+                CFnDecl::mk(
+                    b"add",
+                    CType::uint(CIntWidth::w64),
+                    [
+                        CParam::mk(b"x", CType::uint(CIntWidth::w64)),
+                        CParam::mk(b"y", CType::uint(CIntWidth::w64)),
+                    ],
+                ),
+            ),
+        ) = b"uint64_t add(uint64_t x, uint64_t y);\n"
+    {
+        Refl()
+    }
+
+    theorem sample_print_void:
+        print_export_decl(CExportDecl::mk(None, None, CFnDecl::mk(b"noop", CType::void, []))) = b"void noop(void);\n"
+    {
+        Refl()
+    }
+
+    theorem sample_print_halves:
+        print_struct_decl(
+            CStructDecl::mk(
+                b"halves_result",
+                [
+                    CField::mk(b"first", CType::uint(CIntWidth::w8)),
+                    CField::mk(b"unused", CType::byte_array(7)),
+                    CField::mk(b"second", CType::uint(CIntWidth::w32)),
+                ],
+            ),
+        ) = b"struct halves_result {\n    uint8_t first;\n    uint8_t unused[7];\n    uint32_t second;\n};\n"
+    {
+        Refl()
+    }
+
+    theorem sample_print_sort_of:
+        print_struct_decl(
+            CStructDecl::mk(
+                b"sort_of_result",
+                [
+                    CField::mk(b"way", CType::uint(CIntWidth::w64)),
+                    CField::mk(
+                        b"value",
+                        CType::union_([
+                            CUnionField::scalar(b"small", CScalar::uint(CIntWidth::w8)),
+                            CUnionField::scalar(b"flagged", CScalar::bool_),
+                            CUnionField::scalar(b"large", CScalar::uint(CIntWidth::w32)),
+                        ]),
+                    ),
+                ],
+            ),
+        )
+        = b"struct sort_of_result {\n    uint64_t way;\n    union { uint8_t small; bool flagged; uint32_t large; } value;\n};\n"
+    {
+        Refl()
+    }
+
+    theorem sample_print_copied:
+        print_export_decl(
+            CExportDecl::mk(
+                None,
+                Some(
+                    CStructDecl::mk(
+                        b"copied_result",
+                        [
+                            CField::mk(b"items", CType::ptr(false, CIntWidth::w16)),
+                            CField::mk(b"length", CType::uint(CIntWidth::w64)),
+                        ],
+                    ),
+                ),
+                CFnDecl::mk(
+                    b"copied",
+                    CType::struct_ref(b"copied_result"),
+                    [
+                        CParam::mk(b"from", CType::ptr(true, CIntWidth::w16)),
+                        CParam::mk(b"from_length", CType::uint(CIntWidth::w64)),
+                        CParam::mk(b"to", CType::ptr(false, CIntWidth::w16)),
+                        CParam::mk(b"to_length", CType::uint(CIntWidth::w64)),
+                        CParam::mk(b"n", CType::uint(CIntWidth::w64)),
+                    ],
+                ),
+            ),
+        )
+        = b"struct copied_result {\n    uint16_t *items;\n    uint64_t length;\n};\nstruct copied_result copied(const uint16_t *from, uint64_t from_length, uint16_t *to, uint64_t to_length, uint64_t n);\n"
+    {
+        Refl()
+    }
+
+    theorem sample_print_enum:
+        print_export_decl(
+            CExportDecl::mk(
+                Some(CEnumDecl::mk([b"cmp_less", b"cmp_same", b"cmp_more"])),
+                None,
+                CFnDecl::mk(b"cmp", CType::uint(CIntWidth::w64), []),
+            ),
+        ) = b"enum { cmp_less, cmp_same, cmp_more };\nuint64_t cmp(void);\n"
+    {
+        Refl()
+    }
+
+    // ## Negative controls (the System V AMD64 classifier catches ABI violations)
+
+    // A 3-word (24-byte) struct exceeds 16 bytes and spills to hidden `sret` in `rdi`.
+    theorem oversized_struct_hidden_sret:
+        classify_return(
+            CType::struct_ref(b"triple"),
+            Some(
+                CStructDecl::mk(
+                    b"triple",
+                    [
+                        CField::mk(b"a", CType::uint(CIntWidth::w64)),
+                        CField::mk(b"b", CType::uint(CIntWidth::w64)),
+                        CField::mk(b"c", CType::uint(CIntWidth::w64)),
+                    ],
+                ),
+            ),
+        ) = ReturnLowering::hidden_sret
+    {
+        Refl()
+    }
+
+    // Without explicit `unused[7]` padding, `{ uint8_t first; uint32_t second; }` has size 8
+    // and packs both fields into `rax` alone (NOT `[rax, rdx]`).
+    theorem unpadded_pair_packs_in_rax:
+        let fs :=
+        [CField::mk(b"first", CType::uint(CIntWidth::w8)), CField::mk(b"second", CType::uint(CIntWidth::w32))];
+        struct_layout(fs) = StructLayout::mk([0, 4], 8, 4)
+            ∧ classify_return(CType::struct_ref(b"bad_pair"), Some(CStructDecl::mk(b"bad_pair", fs)))
+        = ReturnLowering::regs([REG_RAX])
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // A tagged union whose payload exceeds 8 bytes makes the struct 24 bytes -> hidden `sret`.
+    theorem oversized_union_hidden_sret:
+        classify_return(
+            CType::struct_ref(b"wide_tag"),
+            Some(
+                CStructDecl::mk(
+                    b"wide_tag",
+                    tagged_union_fields([CUnionField::mk(b"raw", CUnionTy::byte_array(16))]),
+                ),
+            ),
+        ) = ReturnLowering::hidden_sret
+    {
+        Refl()
+    }
+
+    // A `struct_ref` whose struct declaration is missing cannot be classified in registers.
+    theorem missing_struct_decl_hidden_sret:
+        classify_return(CType::struct_ref(b"ghost"), None) = ReturnLowering::hidden_sret
+    {
+        Refl()
+    }
+}

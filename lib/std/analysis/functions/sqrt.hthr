@@ -63,7 +63,7 @@ register positivity sqrt::nonneg;
 
 // `s` and `t` are the roots of `x` and `y`, and `c` is `1 / r`. Then `t - s` is
 // `(y - x) / (t + s)`, so it is at most `c * h`.
-theorem root_change<K: OrderedField>(
+priv theorem root_change<K: OrderedField>(
     { x, y, h, r, c, s, t: K },
     hr: 0 < r,
     hc: r * c ≈ 1,
@@ -79,7 +79,7 @@ theorem root_change<K: OrderedField>(
 }
 
 // The error is `(t - s)^2 / (2 * s)`, where `i` is `1 / (2 * s)`.
-theorem root_error<K: OrderedField>(
+priv theorem root_error<K: OrderedField>(
     { x, y, h, e, r, c, i, s, t: K },
     change: |t - s| <= h * c,
     small: h <= e * r * r * r,
@@ -96,8 +96,6 @@ theorem root_error<K: OrderedField>(
     have error: |-((t - s) * (t - s) * i)| <= h * c * (h * c) * c := change.mul(change).mul(bi).neg;
     error.weaken(by ring(hi, hs, ht), by linarith(less, size))
 }
-
-theorem le_double<K: OrderedField>({ r, s: K }, hr: 0 < r, h: r <= s): r <= 2 * s { by linarith }
 
 namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
     // `1 / (2 * sqrt(x))`
@@ -116,7 +114,7 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
                 have rs: r <= sqrt(x, K.le_of_lt(px)) := le_iff(_, _).mpr(s.dx);
                 have rt: r <= sqrt(y, K.le_of_lt(py)) := le_iff(_, _).mpr(s.dy);
                 let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), K.apart_of_pos(K.mul_pos(K.two_pos, pos(px))));
-                root_error(root_change(hr, hc, rs, rt, square(_), square(_), s.near), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), s.nonneg)
+                root_error(root_change(hr, hc, rs, rt, square(_), square(_), s.near), small, hc, hi, inverse_bound(hr, (by linarith: r <= 2 * sqrt(x, K.le_of_lt(px))), hc, hi), square(_), square(_), s.nonneg)
             }⟩
         }
     }

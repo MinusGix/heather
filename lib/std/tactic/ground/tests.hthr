@@ -30,7 +30,7 @@ namespace Dot {
     fn moved(d: Dot, by': ℕ) → Dot { d with { at = d.at + by' } }
 }
 
-fn is_small(n: ℕ) → Bool { leb(Succ(n), 10) }
+fn is_small(n: ℕ) → Bool { Nat::le_bool(Succ(n), 10) }
 
 fn size<A>(xs: List<A>) → ℕ {
     match xs {
@@ -115,11 +115,11 @@ theorem numbers_and_calls(f: ℕ → ℕ, a, b: ℕ, h: a ≤ b, k: b ≤ a): f(
 
 theorem impossible_numbers(a: ℕ, h: a < 2, k: ¬(a = 0), m: ¬(a = 1)): 5 = 6 { by ground() }
 
-theorem large_constants(x: ℕ, h: x < 4): std::num::nat::mul(1073741824, x) < 4294967296 { by ground() }
+theorem large_constants(x: ℕ, h: x < 4): 1073741824 * x < 4294967296 { by ground() }
 
-theorem high_bits(x: ℕ, h: x < 32, k: div(x, 8) = 3, m: mod(x, 8) = 1): x = 25 { by ground() }
+theorem high_bits(x: ℕ, h: x < 32, k: x / 8 = 3, m: x % 8 = 1): x = 25 { by ground() }
 
-theorem bits_of_a_sum(b: Bool, n: ℕ, h: n < 8): div(n + 8 * (if b { 1 } else { 0 }), 8) = (if b { 1 } else { 0 }) {
+theorem bits_of_a_sum(b: Bool, n: ℕ, h: n < 8): (n + 8 * (if b { 1 } else { 0 })) / 8 = (if b { 1 } else { 0 }) {
     by ground()
 }
 
@@ -241,9 +241,9 @@ theorem rule_for_every_instance(n: ℕ, xs: List<ℕ>): keep_marked(n, n) = n �
 }
 
 // What the test on two numbers says about them, with and without an `if`.
-theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
+theorem not_one(m: ℕ, h: m < 2, e: Nat::eq_bool(m, 1) = false): m = 0 { by ground() }
 
-theorem is_one(m, n: ℕ, h: same(m + n, 1)): n <= 1 { by ground() }
+theorem is_one(m, n: ℕ, h: Nat::eq_bool(m + n, 1)): n <= 1 { by ground() }
 
 // Two claims about a call contradict each other, whatever the function says.
 fn count(a, b, c, d: Bool) → ℕ {

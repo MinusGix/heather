@@ -57,12 +57,12 @@ struct Host {
 }
 
 namespace Simp {
-    fn same_name(a, b: ℕ) → Bool { same(a, b) }
+    fn same_name(a, b: ℕ) → Bool { Nat::eq_bool(a, b) }
 
     fn has(ts: List<SimpType>, t: SimpType) → Bool {
         match ts {
             [] => false,
-            [u, ..rest] with (ih) => Bool::or(Bool::and(same(u.id, t.id), same_name(u.name, t.name)), ih),
+            [u, ..rest] with (ih) => Bool::or(Bool::and(Nat::eq_bool(u.id, t.id), same_name(u.name, t.name)), ih),
         }
     }
 
@@ -92,7 +92,7 @@ namespace Simp {
             [] => None,
             [t, ..rest] with (ih) => {
                 let hit := match g {
-                    Some(r) => same(r, t.id),
+                    Some(r) => Nat::eq_bool(r, t.id),
                     None => false,
                 };
                 Bool::select(Bool::or(hit, same_name(key, t.name)), Some(t.name), ih)

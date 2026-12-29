@@ -69,11 +69,11 @@ namespace Native {
         carried(t, v, same) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x))
     {
         match same {
-            None => λ h => Option::none_ne_some(x, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(p) => J(
                 λ (t: Ty) => λ (p: v.ty = t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)),
                 λ x h => {
-                    have is: v.val = x := Option::some_inj(_, _, h);
+                    have is: v.val = x := Option::some_inj(h);
                     rw(is);
                     Refl()
                 },
@@ -86,7 +86,7 @@ namespace Native {
         val_of(v, t) = Some(x) → number_held(v) = Some(number(t, x))
     {
         match v {
-            None => λ h => Option::none_ne_some(x, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(v) => number_carried(v, same_ty(v.ty, t), x),
         }
     }
@@ -116,7 +116,7 @@ namespace Native {
             Inl(there) => there,
             Inr(over) => {
                 rw(-(env_size(e))) in over;
-                Option::none_ne_some(a, cong_fn(number_held, Table::get_above(e.vals, n, over)).symm.trans(h), _)
+                Option::none_ne_some(cong_fn(number_held, Table::get_above(e.vals, n, over)).symm.trans(h))
             },
         }
     }
@@ -146,11 +146,11 @@ namespace Native {
     fn same_top(a: Top) → Top → Bool {
         match a {
             literal(j) => λ b => match b {
-                literal(k) => same(j, k),
+                literal(k) => Nat::eq_bool(j, k),
                 _ => false,
             },
             argument(m) => λ b => match b {
-                argument(n) => same(m, n),
+                argument(n) => Nat::eq_bool(m, n),
                 _ => false,
             },
             plus_top(_, _) with (f, g) => λ b => match b {
@@ -162,7 +162,7 @@ namespace Native {
                 _ => false,
             },
             over_top(_, j) with (f) => λ b => match b {
-                over_top(x, k) => f(x) && same(j, k),
+                over_top(x, k) => f(x) && Nat::eq_bool(j, k),
                 _ => false,
             },
         }
@@ -188,7 +188,7 @@ namespace Native {
                 literal(_) => λ no => impossible_ft(no),
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(x, y) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), g(y, both.right));
                     Refl()
                 },
@@ -200,7 +200,7 @@ namespace Native {
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(x, y) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), g(y, both.right));
                     Refl()
                 },
@@ -212,7 +212,7 @@ namespace Native {
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
                 over_top(x, k) => λ h => {
-                    let both := Bool::and_true_split(_, _, h);
+                    let both := Bool::and_true_split(h);
                     rw(f(x, both.left), same_sound(j, k, both.right));
                     Refl()
                 },
@@ -304,7 +304,7 @@ namespace Native {
     }
 
     theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links, a) {
-        Tied { next: λ x no => Option::none_ne_some(x, no, _), same: λ x no => Option::none_ne_some(x, no, _), minus: λ x no => Option::none_ne_some(x, no, _) }
+        Tied { next: λ x no => Option::none_ne_some(no), same: λ x no => Option::none_ne_some(no), minus: λ x no => Option::none_ne_some(no) }
     }
 
     // The note is right for the number `a`.
@@ -320,11 +320,11 @@ namespace Native {
         { V: View }, most: Option<Top>, a: ℕ,
         h: ∀ t: Top, most = Some(t) → a <= t.worth(V.args),
     ): Holds(V, only_most(most), a) {
-        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: h, links: not_tied(a) }
+        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(no), most: h, links: not_tied(a) }
     }
 
     theorem nothing_known({ V: View }, a: ℕ): Holds(V, only_most(None), a) {
-        only_most_holds(None, a, λ t no => Option::none_ne_some(t, no, _))
+        only_most_holds(None, a, λ t no => Option::none_ne_some(no))
     }
 
     // What is right in one view is right in another one, if that doesn't show more.
@@ -400,7 +400,7 @@ namespace Native {
     theorem if_some_is<A>(b: Bool, a: Option<A>, x: A): if_some(b, a) = Some(x) → b = true ∧ a = Some(x) {
         match b {
             true => λ h => ⟨Refl(), h⟩,
-            false => λ no => Option::none_ne_some(x, no, _),
+            false => λ no => Option::none_ne_some(no),
         }
     }
 
@@ -420,9 +420,9 @@ namespace Native {
         a, b: Option<A>, z: A,
     ): common_of(equal, a, b) = Some(z) → a = Some(z) ∧ b = Some(z) {
         match a {
-            None => λ no => Option::none_ne_some(z, no, _),
+            None => λ no => Option::none_ne_some(no),
             Some(x) => match b {
-                None => λ no => Option::none_ne_some(z, no, _),
+                None => λ no => Option::none_ne_some(no),
                 Some(y) => λ h => {
                     let ⟨is, one⟩ := if_some_is(_, _, z, h);
                     ⟨one, cong_fn(λ y => Some(y), right(x, y, is).symm).trans(one)⟩
@@ -457,11 +457,13 @@ namespace Native {
         }
     }
 
-    fn same_step(x, y: Step) → Bool { same(x.from, y.from) && same(x.far, y.far) && same_end(x.end, y.end) }
+    fn same_step(x, y: Step) → Bool {
+        Nat::eq_bool(x.from, y.from) && Nat::eq_bool(x.far, y.far) && same_end(x.end, y.end)
+    }
 
     theorem same_step_is(x, y: Step, h: same_step(x, y)): x = y {
-        let ⟨both, end⟩ := Bool::and_true_split(_, _, h);
-        let ⟨from, far⟩ := Bool::and_true_split(_, _, both);
+        let ⟨both, end⟩ := Bool::and_true_split(h);
+        let ⟨from, far⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Step::mk(a, b, c), Step::mk(d, e, f)) => {
                 have from: a = d := same_sound(_, _, from);
@@ -473,20 +475,20 @@ namespace Native {
         }
     }
 
-    fn same_two(x, y: ℕ × ℕ) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
+    fn same_two(x, y: ℕ × ℕ) → Bool { Nat::eq_bool(x.fst, y.fst) && Nat::eq_bool(x.snd, y.snd) }
 
     theorem same_two_is(x, y: ℕ × ℕ, h: same_two(x, y)): x = y {
-        let both := Bool::and_true_split(_, _, h);
+        let both := Bool::and_true_split(h);
         both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
     }
 
     fn same_difference(x, y: Difference) → Bool {
-        same(x.whole, y.whole) && same(x.less, y.less) && same(x.bits, y.bits)
+        Nat::eq_bool(x.whole, y.whole) && Nat::eq_bool(x.less, y.less) && Nat::eq_bool(x.bits, y.bits)
     }
 
     theorem same_difference_is(x, y: Difference, h: same_difference(x, y)): x = y {
-        let ⟨both, bits⟩ := Bool::and_true_split(_, _, h);
-        let ⟨whole, less⟩ := Bool::and_true_split(_, _, both);
+        let ⟨both, bits⟩ := Bool::and_true_split(h);
+        let ⟨whole, less⟩ := Bool::and_true_split(both);
         match (x, y) {
             (Difference::mk(a, b, c), Difference::mk(d, e, f)) => {
                 have whole: a = d := same_sound(_, _, whole);
@@ -517,19 +519,19 @@ namespace Native {
     }
 
     fn Note::common(a, b: Note) → Note {
-        Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(same, a.known, b.known), most: common_of(same_top, a.most, b.most), links: a.links.common(b.links) }
+        Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(Nat::eq_bool, a.known, b.known), most: common_of(same_top, a.most, b.most), links: a.links.common(b.links) }
     }
 
     theorem holds_common_left({ V: View }, a, b: Note, n: ℕ, h: Holds(V, a, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(same, same_sound, _, _, k, is).left),
+            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).left),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).left), links: tied_common_left(_, _, _, h.links)
         }
     }
 
     theorem holds_common_right({ V: View }, a, b: Note, n: ℕ, h: Holds(V, b, n)): Holds(V, a.common(b), n) {
         Holds {
-            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(same, same_sound, _, _, k, is).right),
+            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, common_of_is(Nat::eq_bool, same_sound, _, _, k, is).right),
             most: λ t is => h.most(t, common_of_is(same_top, same_top_is, _, _, t, is).right), links: tied_common_right(_, _, _, h.links)
         }
     }
@@ -569,8 +571,8 @@ namespace Native {
                 last(at_end) => {
                     rw(at_end) in g;
                     rw(at_end, h.size) in is;
-                    let same_note := Option::some_inj(_, _, Table::get_newest(notes, note).symm.trans(g));
-                    let same_number := Option::some_inj(_, _, held_newest(e, v).symm.trans(is));
+                    let same_note := Option::some_inj(Table::get_newest(notes, note).symm.trans(g));
+                    let same_number := Option::some_inj(held_newest(e, v).symm.trans(is));
                     rw(-same_note, -same_number);
                     holds_into(pushed(args, e, v), new)
                 },
@@ -579,25 +581,27 @@ namespace Native {
         }
     }
 
-    fn note_at(notes: Table<Note>, n: ℕ) → Note { notes.get(n).unwrap_or(only_most(None)) }
+    namespace Note {
+        fn at(notes: Table<Note>, n: ℕ) → Note { notes.get(n).unwrap_or(only_most(None)) }
 
-    theorem note_at_holds(
-        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
-        h: Noted(ts, args, notes, facts, e),
-        n: ℕ, a: Number,
-        at: held(e, n) = Some(a),
-    ): Holds(seen(args, e), note_at(notes, n), a.fst) {
-        match is: notes.get(n) {
-            None => nothing_known(_),
-            Some(note) => h.each(n, a, at, note, is),
+        theorem at_holds(
+            { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+            h: Noted(ts, args, notes, facts, e),
+            n: ℕ, a: Number,
+            at_: held(e, n) = Some(a),
+        ): Holds(seen(args, e), at(notes, n), a.fst) {
+            match is: notes.get(n) {
+                None => nothing_known(_),
+                Some(note) => h.each(n, a, at_, note, is),
+            }
         }
-    }
 
-    theorem note_holds(
-        { ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
-        h: Noted(ts, args, notes, facts, e),
-        x: Place(ts, t),
-    ): Holds(seen(args, e), note_at(notes, x.n), as_number(t)(look(e, x))) {
-        note_at_holds(e, h, x.n, _, held_look(e, x))
+        theorem holds(
+            { ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
+            h: Noted(ts, args, notes, facts, e),
+            x: Place(ts, t),
+        ): Holds(seen(args, e), at(notes, x.n), as_number(t)(look(e, x))) {
+            at_holds(e, h, x.n, _, held_look(e, x))
+        }
     }
 }

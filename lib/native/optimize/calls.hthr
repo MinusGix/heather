@@ -42,12 +42,12 @@ namespace Native::Optimize {
         match f {
             Routine::mk(n, a, u) => match g {
                 Routine::mk(m, b, w) => {
-                    let by_name: (z: Bool) → same(n, m) = z → Option<Routine::mk(n, a, u) = Routine::mk(m, b, w)> := λ z => match z {
+                    let by_name: (z: Bool) → Nat::eq_bool(n, m) = z → Option<Routine::mk(n, a, u) = Routine::mk(m, b, w)> := λ z => match z {
                         false => λ _ => None,
                         true =>
                             λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ (r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(cong_fn(λ (n: ℕ) => Routine::mk(n, b, w), same_sound(n, m, yes)))),
                     };
-                    by_name(same(n, m), Refl())
+                    by_name(Nat::eq_bool(n, m), Refl())
                 },
             },
         }

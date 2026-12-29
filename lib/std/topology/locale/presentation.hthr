@@ -31,9 +31,9 @@ fn Cover::gen_le<P, B: Sort(1)>(
 ) → le(g(a), Cover::extend(sup, g, u)) {
     match c {
         Here(a1, h) => fr.le_sup(Exists<P>(u.has), λ e => g(e.witness), ⟨a1, h⟩),
-        Down(a1, b, h, c1) with (ih) => fr.le_trans(g(a1), g(b), Cover::extend(sup, g, u), mono(a1, b, h), ih),
+        Down(a1, b, h, c1) with (ih) => fr.rel_trans(g(a1), g(b), Cover::extend(sup, g, u), mono(a1, b, h), ih),
         Axiom(a1, k, f) with (ih) =>
-            fr.le_trans(g(a1), Cover::extend(sup, g, ax(a1, k)), Cover::extend(sup, g, u), models(a1, k), fr.sup_le(Exists<P>(ax(a1, k).has), λ e => g(e.witness), Cover::extend(sup, g, u), ih)),
+            fr.rel_trans(g(a1), Cover::extend(sup, g, ax(a1, k)), Cover::extend(sup, g, u), models(a1, k), fr.sup_le(Exists<P>(ax(a1, k).has), λ e => g(e.witness), Cover::extend(sup, g, u), ih)),
     }
 }
 
@@ -72,14 +72,14 @@ fn Cover::hom<P, B: Sort(1)>(
             let out := Cover::extend(sup, g, uv);
             // One pair of members: their images' meet is generated below both.
             let pair: ((d: Exists<P>(v.has), e: Exists<P>(u.has)) → le(meet(g(d.witness), g(e.witness)), out)) :=
-                λ d e => fr.le_trans(meet(g(d.witness), g(e.witness)), sup(∃ c: P, le_p(c, d.witness) ∧ le_p(c, e.witness), λ m => g(m.witness)), out, meets(d.witness, e.witness), fr.sup_le(∃ c: P, le_p(c, d.witness) ∧ le_p(c, e.witness), λ m => g(m.witness), out, λ m => fr.le_sup(Exists<P>(uv.has), λ m2 => g(m2.witness), ⟨m.witness, ⟨e.witness, e.proof, m.proof.right⟩, d.witness, d.proof, m.proof.left⟩)));
+                λ d e => fr.rel_trans(meet(g(d.witness), g(e.witness)), sup(∃ c: P, le_p(c, d.witness) ∧ le_p(c, e.witness), λ m => g(m.witness)), out, meets(d.witness, e.witness), fr.sup_le(∃ c: P, le_p(c, d.witness) ∧ le_p(c, e.witness), λ m => g(m.witness), out, λ m => fr.le_sup(Exists<P>(uv.has), λ m2 => g(m2.witness), ⟨m.witness, ⟨e.witness, e.proof, m.proof.right⟩, d.witness, d.proof, m.proof.left⟩)));
             // One member of `v` against all of `u`.
             let row: ((d: Exists<P>(v.has)) → le(meet(gu, g(d.witness)), out)) :=
-                λ d => fr.le_trans(meet(gu, g(d.witness)), meet(g(d.witness), gu), out, fr.le_meet(g(d.witness), gu, meet(gu, g(d.witness)), fr.meet_le_r(gu, g(d.witness)), fr.meet_le_l(gu, g(d.witness))), fr.le_trans(meet(g(d.witness), gu), sup(Exists<P>(u.has), λ e => meet(g(d.witness), g(e.witness))), out, fr.meet_sup_le(g(d.witness), Exists<P>(u.has), λ e => g(e.witness)), fr.sup_le(Exists<P>(u.has), λ e => meet(g(d.witness), g(e.witness)), out, λ e => pair(d, e))));
-            fr.le_trans(meet(gu, gv), sup(Exists<P>(v.has), λ d => meet(gu, g(d.witness))), out, fr.meet_sup_le(gu, Exists<P>(v.has), λ d => g(d.witness)), fr.sup_le(Exists<P>(v.has), λ d => meet(gu, g(d.witness)), out, row))
+                λ d => fr.rel_trans(meet(gu, g(d.witness)), meet(g(d.witness), gu), out, fr.le_meet(g(d.witness), gu, meet(gu, g(d.witness)), fr.meet_le_r(gu, g(d.witness)), fr.meet_le_l(gu, g(d.witness))), fr.rel_trans(meet(g(d.witness), gu), sup(Exists<P>(u.has), λ e => meet(g(d.witness), g(e.witness))), out, fr.meet_sup_le(g(d.witness), Exists<P>(u.has), λ e => g(e.witness)), fr.sup_le(Exists<P>(u.has), λ e => meet(g(d.witness), g(e.witness)), out, λ e => pair(d, e))));
+            fr.rel_trans(meet(gu, gv), sup(Exists<P>(v.has), λ d => meet(gu, g(d.witness))), out, fr.meet_sup_le(gu, Exists<P>(v.has), λ d => g(d.witness)), fr.sup_le(Exists<P>(v.has), λ d => meet(gu, g(d.witness)), out, row))
         },
-        fr.le_trans(fr.top, sup(P, g), Cover::extend(sup, g, Opens::top<P>()), tops, fr.sup_le(P, g, Cover::extend(sup, g, Opens::top<P>()), λ a => fr.le_sup(Exists<P>(Opens::top<P>().has), λ e => g(e.witness), ⟨a, Triv⟩))),
-        λ I f => fr.sup_le(Exists<P>(Opens::sup(I, f).has), λ e => g(e.witness), sup(I, λ i => Cover::extend(sup, g, f(i))), λ e => fr.le_trans(g(e.witness), Cover::extend(sup, g, f(e.proof.witness)), sup(I, λ i => Cover::extend(sup, g, f(i))), fr.le_sup(Exists<P>(f(e.proof.witness).has), λ m => g(m.witness), ⟨e.witness, e.proof.proof⟩), fr.le_sup(I, λ i => Cover::extend(sup, g, f(i)), e.proof.witness))),
+        fr.rel_trans(fr.top, sup(P, g), Cover::extend(sup, g, Opens::top<P>()), tops, fr.sup_le(P, g, Cover::extend(sup, g, Opens::top<P>()), λ a => fr.le_sup(Exists<P>(Opens::top<P>().has), λ e => g(e.witness), ⟨a, Triv⟩))),
+        λ I f => fr.sup_le(Exists<P>(Opens::sup(I, f).has), λ e => g(e.witness), sup(I, λ i => Cover::extend(sup, g, f(i))), λ e => fr.rel_trans(g(e.witness), Cover::extend(sup, g, f(e.proof.witness)), sup(I, λ i => Cover::extend(sup, g, f(i))), fr.le_sup(Exists<P>(f(e.proof.witness).has), λ m => g(m.witness), ⟨e.witness, e.proof.proof⟩), fr.le_sup(I, λ i => Cover::extend(sup, g, f(i)), e.proof.witness))),
     )
 }
 
@@ -97,7 +97,7 @@ fn FormalPoint::point<P>(
     contains: P → Sort,
     p: FormalPoint<P>(le_p, C, ax, contains),
 ) → LocaleMap<Omega, Opens<P>>(Omega::Le, Omega::meet, Omega::top(), Omega::sup, λ u v => FormalTopology::Le(λ a w => Cover(P, le_p, C, ax, w, a), u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::top<P>(), Opens::sup<P>) {
-    LocaleMap::mk(λ u => Cover::extend(Omega::sup, λ a => Omega::mk(contains(a)), u), Cover::hom(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame(), λ a => Omega::mk(contains(a)), λ a b h ha => p.up(a, b, h, ha), λ a k ha => ⟨⟨p.splits(a, k, ha).witness, p.splits(a, k, ha).proof.left⟩, p.splits(a, k, ha).proof.right⟩, λ a b h => ⟨⟨p.meets(a, b, h.left, h.right).witness, p.meets(a, b, h.left, h.right).proof.left⟩, p.meets(a, b, h.left, h.right).proof.right⟩, λ t => p.some))
+    LocaleMap::mk(λ u => Cover::extend(Omega::sup, λ a => Omega::mk(contains(a)), u), Cover::hom(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame, λ a => Omega::mk(contains(a)), λ a b h ha => p.up(a, b, h, ha), λ a k ha => ⟨⟨p.splits(a, k, ha).witness, p.splits(a, k, ha).proof.left⟩, p.splits(a, k, ha).proof.right⟩, λ a b h => ⟨⟨p.meets(a, b, h.left, h.right).witness, p.meets(a, b, h.left, h.right).proof.left⟩, p.meets(a, b, h.left, h.right).proof.right⟩, λ t => p.some))
 }
 
 theorem FormalPoint::in_open<P>(
@@ -117,6 +117,6 @@ theorem FormalPoint::in_cover<P>(
     ha: contains(a),
 ): ∃ b: P, u.has(b) ∧ contains(b) {
     let e :=
-        Cover::gen_le(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame(), λ b => Omega::mk(contains(b)), λ b d h hb => p.up(b, d, h, hb), λ b k hb => ⟨⟨p.splits(b, k, hb).witness, p.splits(b, k, hb).proof.left⟩, p.splits(b, k, hb).proof.right⟩, u, a, c, ha);
+        Cover::gen_le(le_p, C, ax, Omega::Le, Omega::meet, Omega::sup, Omega::frame, λ b => Omega::mk(contains(b)), λ b d h hb => p.up(b, d, h, hb), λ b k hb => ⟨⟨p.splits(b, k, hb).witness, p.splits(b, k, hb).proof.left⟩, p.splits(b, k, hb).proof.right⟩, u, a, c, ha);
     ⟨e.witness.witness, e.witness.proof, e.proof⟩
 }

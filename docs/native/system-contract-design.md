@@ -402,8 +402,12 @@ statement with a signal in it, and its shape needs no change to the
 semantics of a run: a rule gives the states the system may leave, and a kill
 is the absence of one. **Decided** in direction: signals
 should be handled eventually, and it is known to be hard; until then the
-presumed line stands. **Q5** stays open: ignore SIGPIPE at startup by
-default?
+presumed line stands. **Q5 (decided, see [`elf-design.md` §9](elf-design.md#resolved-decisions)):**
+keep kernel `SIG_DFL` by default for plain CLI `Standalone` programs (avoiding
+stderr noise on `| head` and `execve`-inheritance traps), allow opt-in or
+capability-driven `rt_sigaction(SIGPIPE, SIG_IGN)` when a program needs
+in-band `-EPIPE` (`broken pipe`) handling, and state the mode explicitly in
+the System Contract.
 
 ## 7. Other processors, and emulators
 

@@ -5,8 +5,9 @@
 // remainder, so equal numbers are `=` and `Refl()` proves facts about given ones.
 // `Mod(0)` is the whole numbers, since `a % 0 = a`.
 export import self::integers;
+export import self::fast_pow;
+import std::algebra::short;
 import std::core::relation::props;
-import std::core::loop;
 
 struct Mod(n: ℕ) {
     value: Int,
@@ -22,7 +23,7 @@ namespace Mod {
     fn of({ n: ℕ }, a: Int) → Mod(n) { ⟨a % OfNat(n), Squash::mk(Int::mod_mod(a, n))⟩ }
 
     theorem value_mod({ n: ℕ }, x: Mod(n)): x.value % OfNat(n) = x.value {
-        Squash::recover_with(x.reduced, nat_decide_bit(_, Int::eq_bool_reflects(_, _)))
+        Squash::recover_with(x.reduced, dec_of_reflects(_, Int::eq_bool_reflects(_, _)))
     }
 
     theorem of_value({ n: ℕ }, x: Mod(n)): of(x.value) = x { ext(value_mod(x)) }
@@ -71,7 +72,7 @@ namespace Mod {
     }
 
     // Each law of a ring holds for whole numbers, and so for their classes.
-    theorem add_assoc({ n: ℕ }, x, y, z: Mod(n)): x.add(y).add(z) = x.add(y.add(z)) {
+    priv theorem add_assoc({ n: ℕ }, x, y, z: Mod(n)): x.add(y).add(z) = x.add(y.add(z)) {
         let a := x.value;
         let b := y.value;
         let c := z.value;
@@ -79,7 +80,7 @@ namespace Mod {
         by rw(Int::add_assoc(a, b, c))
     }
 
-    theorem mul_assoc({ n: ℕ }, x, y, z: Mod(n)): x.mul(y).mul(z) = x.mul(y.mul(z)) {
+    priv theorem mul_assoc({ n: ℕ }, x, y, z: Mod(n)): x.mul(y).mul(z) = x.mul(y.mul(z)) {
         let a := x.value;
         let b := y.value;
         let c := z.value;
@@ -87,7 +88,7 @@ namespace Mod {
         by rw(Int::mul_assoc(a, b, c))
     }
 
-    theorem mul_add({ n: ℕ }, x, y, z: Mod(n)): x.mul(y.add(z)) = x.mul(y).add(x.mul(z)) {
+    priv theorem mul_add({ n: ℕ }, x, y, z: Mod(n)): x.mul(y.add(z)) = x.mul(y).add(x.mul(z)) {
         let a := x.value;
         let b := y.value;
         let c := z.value;
@@ -95,31 +96,31 @@ namespace Mod {
         by rw(Int::mul_add(a, b, c))
     }
 
-    theorem add_comm({ n: ℕ }, x, y: Mod(n)): x.add(y) = y.add(x) { of_eq(0, by ring) }
+    priv theorem add_comm({ n: ℕ }, x, y: Mod(n)): x.add(y) = y.add(x) { of_eq(0, by ring) }
 
-    theorem mul_comm({ n: ℕ }, x, y: Mod(n)): x.mul(y) = y.mul(x) { of_eq(0, by ring) }
+    priv theorem mul_comm({ n: ℕ }, x, y: Mod(n)): x.mul(y) = y.mul(x) { of_eq(0, by ring) }
 
-    theorem add_mul({ n: ℕ }, x, y, z: Mod(n)): x.add(y).mul(z) = x.mul(z).add(y.mul(z)) {
+    priv theorem add_mul({ n: ℕ }, x, y, z: Mod(n)): x.add(y).mul(z) = x.mul(z).add(y.mul(z)) {
         rw(mul_comm(x.add(y), z), mul_comm(x, z), mul_comm(y, z));
         mul_add(z, x, y)
     }
 
-    theorem zero_add({ n: ℕ }, x: Mod(n)): add(of(0), x) = x {
+    priv theorem zero_add({ n: ℕ }, x: Mod(n)): add(of(0), x) = x {
         rw(-of_value(x), of_add(n, 0, x.value));
         by rw(Int::zero_add(x.value))
     }
 
-    theorem one_mul({ n: ℕ }, x: Mod(n)): mul(of(1), x) = x {
+    priv theorem one_mul({ n: ℕ }, x: Mod(n)): mul(of(1), x) = x {
         rw(-of_value(x), of_mul(n, 1, x.value));
         by rw(Int::one_mul(x.value))
     }
 
-    theorem zero_mul({ n: ℕ }, x: Mod(n)): mul(of(0), x) = of(0) {
+    priv theorem zero_mul({ n: ℕ }, x: Mod(n)): mul(of(0), x) = of(0) {
         rw(-of_value(x), of_mul(n, 0, x.value));
         by rw(Int::zero_mul(x.value))
     }
 
-    theorem add_neg({ n: ℕ }, x: Mod(n)): x.add(x.neg()) = of(0) {
+    priv theorem add_neg({ n: ℕ }, x: Mod(n)): x.add(x.neg()) = of(0) {
         rw(-of_value(x), of_neg(n, x.value), of_add(n, x.value, -x.value));
         by rw(Int::add_neg(x.value))
     }
@@ -195,10 +196,12 @@ namespace Mod {
 // `≈` is `=` here, and then for vectors and matrices too.
 instance<n: ℕ> Exact<Mod(n)> { eq_of_same := λ x y h => h }
 
+instance<n: ℕ> Short<Mod(n)> { short := λ x => ⟨x, Refl()⟩ }
+
 inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) → Decide<x = y> {
     have reflects: Reflects((x = y), Int::eq_bool(x.value, y.value)) :=
-        ⟨λ yes => Mod::ext(Int::eq_bool_reflects(x.value, y.value).yes(yes)), λ no same => ?no⟩;
-    ?no := Int::eq_bool_reflects(x.value, y.value).no(no, by rw(same));
+        ⟨λ yes => Mod::ext(Int::eq_bool_reflects(x.value, y.value).left(yes)), λ no same => ?no⟩;
+    ?no := Int::eq_bool_reflects(x.value, y.value).right(no, by rw(same));
     Decide::mk(dec_of_reflects(Int::eq_bool(x.value, y.value), reflects), Int::eq_bool(x.value, y.value), reflects)
 }
 
@@ -223,62 +226,4 @@ namespace Mod {
             },
         }
     }
-}
-
-theorem Mod::pow_split({ n: ℕ }, x: Mod(n), { k: ℕ }, pos: 0 < k): x ^ k = x * x ^ (k - 1) {
-    match k {
-        0 => false_elim(by omega),
-        m + 1 => by ring,
-    }
-}
-
-theorem Mod::one_pow(n, k: ℕ): (1: Mod(n)) ^ k = 1 {
-    match k {
-        0 => Refl(),
-        j + 1 with (ih) => by ring(ih),
-    }
-}
-
-theorem pow_twice({ n: ℕ }, x: Mod(n), j, k: ℕ): (x ^ j) ^ k = x ^ (j * k) {
-    have swap: j * k = k * j := by ring;
-    rw(swap);
-    Semiring::pow_mul(x, k, j)
-}
-
-// If `x ^ d = 1`, only the remainder of the exponent by `d` counts.
-theorem pow_rest({ n: ℕ }, { x: Mod(n) }, { d: ℕ }, one: x ^ d = 1, q, r: ℕ): x ^ (d * q + r) = x ^ r {
-    have split: x ^ (d * q + r) = x ^ (d * q) * x ^ r := Semiring::pow_add(x, d * q, r);
-    rw(split, -pow_twice(x, d, q), one, Mod::one_pow(n, q));
-    by ring
-}
-
-theorem Mod::eq_dec({ n: ℕ }, x, y: Mod(n)): x = y ∨ ¬(x = y) { Mod::decide.dec }
-
-// `x ^ e` takes `e` multiplications, and `fast_pow(x, e)` a few for each binary digit
-// of `e`. After `rw(pow_fast(x, e))`, `Refl()` finds a power with a large `e`.
-fn fast_pow({ n: ℕ }, x: Mod(n), e: ℕ) → Mod(n) decreases e {
-    if e = 0 { 1 } else { fast_pow(x ^ 2, e / 2) * x ^ (e % 2) }
-}
-
-theorem pow_half({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = (x ^ 2) ^ (e / 2) * x ^ (e % 2) {
-    calc {
-        x ^ e = x ^ ((e / 2) * 2 + e % 2) := by rw(div_mul_add_mod(e, 2)),
-        _ = (x ^ 2) ^ (e / 2) * x ^ (e % 2) := by ring,
-    }
-}
-
-theorem pow_fast({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = fast_pow(x, e) {
-    let claim: ℕ → Sort := λ e => ∀ x: Mod(n), x ^ e = fast_pow(x, e);
-    Nat::strong_induction(claim, ?step, e, x);
-    ?step := λ e smaller x => {
-        rw(fast_pow_eq(x, e));
-        match eq_dec(e, 0) {
-            Inl(none) => { rw(Condition::taken(none), none); Refl() },
-            Inr(some) => {
-                have half: (x ^ 2) ^ (e / 2) = fast_pow(x ^ 2, e / 2) := smaller(e / 2, by omega, x ^ 2);
-                rw(Condition::skipped(some), -half);
-                pow_half(x, e)
-            },
-        }
-    };
 }

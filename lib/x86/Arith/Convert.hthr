@@ -64,10 +64,10 @@ namespace Sign {
     // The result for a number out of range.
     fn limit(sign: Sign, m: ℕ, z: FloatValue) → Bits(m) {
         match z {
-            finite(false, _) => Sign::saturate(m, OfNat(pow(2, m)), sign),
-            infinity(false) => Sign::saturate(m, OfNat(pow(2, m)), sign),
-            finite(true, _) => Sign::saturate(m, Int::neg(OfNat(pow(2, m))), sign),
-            infinity(true) => Sign::saturate(m, Int::neg(OfNat(pow(2, m))), sign),
+            finite(false, _) => Sign::saturate(m, OfNat(2 ^ m), sign),
+            infinity(false) => Sign::saturate(m, OfNat(2 ^ m), sign),
+            finite(true, _) => Sign::saturate(m, Int::neg(OfNat(2 ^ m)), sign),
+            infinity(true) => Sign::saturate(m, Int::neg(OfNat(2 ^ m)), sign),
             nan(_) => bv(0, m),
         }
     }

@@ -111,6 +111,7 @@ impl Module {
             missing: self.missing.clone(),
             holes: None,
             record_info: false,
+            record_types: false,
             info: Default::default(),
             stop: None,
             steps: self.steps,
@@ -133,7 +134,7 @@ impl Module {
         requested(ast, span).by
     }
 
-    pub(super) fn operations(&self) -> Option<[u32; 4]> {
+    pub fn operations(&self) -> Option<[u32; 4]> {
         self.tactics.as_ref()?.omega.as_ref().map(NatPrelude::ops)
     }
 

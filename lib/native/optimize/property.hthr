@@ -220,7 +220,7 @@ namespace Native::Optimize {
                 tells_right: λ o k r v i j =>
                     each_pair_is(p1, p2, takes(o))(d1.tells(o, each_fst(p1, p2, takes(o))(k), r.fst), d2.tells(o, each_snd(p1, p2, takes(o))(k), r.snd), v, d1.tells_right(o, each_fst(p1, p2, takes(o))(k), r.fst, v, each_fst_is(p1, p2, takes(o))(k, v, i), j.fst), d2.tells_right(o, each_snd(p1, p2, takes(o))(k), r.snd, v, each_snd_is(p1, p2, takes(o))(k, v, i), j.snd)),
                 allows: λ o k => d1.allows(o, each_fst(p1, p2, takes(o))(k)) || d2.allows(o, each_snd(p1, p2, takes(o))(k)),
-                allows_right: λ o k v i ok => match Bool::or_true_split(_, _, ok) {
+                allows_right: λ o k v i ok => match Bool::or_true_split(ok) {
                     Inl(h1) =>
                         d1.allows_right(o, each_fst(p1, p2, takes(o))(k), v, each_fst_is(p1, p2, takes(o))(k, v, i), h1),
                     Inr(h2) =>

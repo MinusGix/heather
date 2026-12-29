@@ -50,7 +50,7 @@ namespace Native {
     }
 
     // User code lies in the lower half of the addresses.
-    fn Low(la: Linear) → Sort { Lt(la.to_nat(), pow(2, 47)) }
+    fn Low(la: Linear) → Sort { la.to_nat() < 2 ^ 47 }
 
     // No jump sees that the flags aren't the same.
     fn Alike(f, g: Flags) → Sort { (c: Cond) → Cond::holds(f, c) = Cond::holds(g, c) }
@@ -68,8 +68,8 @@ namespace Native {
     }
 
     // The thread gets to a state and a view that are in `R`. It may ask the outside on its way.
-    fn ComesTo<S>(own: Rights, shown: Shown<S>(own), R: S → Views, s: S, v: View) → Sort(1) {
-        Arrives(own, shown.asks, shown.world, R, s, v)
+    fn ComesTo<S>(own: Rights, shown: Shown<S>(own), Stopped: World → Sort, R: S → Views, s: S, v: View) → Sort(1) {
+        Arrives(own, shown.asks, Stopped, shown.world, R, s, v)
     }
 
     // The end of a line of code, in a state where `Q` holds.
@@ -107,13 +107,14 @@ namespace Native {
     // they do there what the machine says.
     struct Written<I, C, S>(own: Rights, m: Machine<I, C, S>) {
         shown: Shown<S>(own),
+        stopped: World → Sort,
         // These lines, at this address, are the instruction. The address matters for a call,
         // which says how far away its target is.
         writes: I → Linear → Code → Sort,
         // A test sets the flags, and leaves the answer in a condition.
         test: C → Code,
         cond: C → Cond,
-        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → ComesTo(own, shown, Past(own, shown, Q, past_lines(la, ls)), s, v),
+        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → ComesTo(own, shown, stopped, Past(own, shown, Q, past_lines(la, ls)), s, v),
         tests: (c: C) → (la: Linear) → (s: S) → (b: Bool) → (v: View) → m.Test(c, s, b) → shown.holds(s, v) → v.rip = la → Lines(own, la, test(c)) → Eventually(own, λ w => (shown.holds(s, w) × (w.rip = past_lines(la, test(c)))) × (Cond::holds(w.flags, cond(c)) = b), v),
     }
 
@@ -404,15 +405,17 @@ namespace Native {
     fn Arriving<S>(
         own: Rights,
         shown: Shown<S>(own),
+        Stopped: World → Sort,
         E: (ℕ → S → Sort) → S → Sort,
         L: Linear → (ℕ → List<Linear>) → Sort,
     ) → Sort(1) {
-        (Q: ℕ → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: ℕ → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → ComesTo(own, shown, Reached(own, shown, to, Q), s, v)
+        (Q: ℕ → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: ℕ → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → ComesTo(own, shown, Stopped, Reached(own, shown, to, Q), s, v)
     }
 
     theorem turns_run<S>(
-        own: Rights, shown: Shown<S>(own), E: (ℕ → S → Sort) → S → Sort, L: Linear → (ℕ → List<Linear>) → Sort,
-        round: Arriving(own, shown, E, L),
+        own: Rights, shown: Shown<S>(own), Stopped: World → Sort, E: (ℕ → S → Sort) → S → Sort,
+        L: Linear → (ℕ → List<Linear>) → Sort,
+        round: Arriving(own, shown, Stopped, E, L),
         ks: List<Linear>, to: ℕ → List<Linear>,
         laid: (k: Linear) → Member(k, ks) → Low(k) × L(k, with_label(ks, to)),
         low: LowLabels(to),
@@ -423,7 +426,7 @@ namespace Native {
             → Turns(E, Q, n)(s)
             → shown.holds(s, v)
             → Member(v.rip, ks)
-            → ComesTo(own, shown, Reached(own, shown, to, Q), s, v)
+            → ComesTo(own, shown, Stopped, Reached(own, shown, to, Q), s, v)
     {
         match n {
             0 => λ _ _ no => false_elim(no),
@@ -465,7 +468,7 @@ namespace Native {
         own: Rights,
         sound: Rights::Sound(own),
         { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>,
-    ): Arriving(own, w.shown, Ends(m, f), Laid(own, w, f)) {
+    ): Arriving(own, w.shown, w.stopped, Ends(m, f), Laid(own, w, f)) {
         match f {
             go(l) =>
                 λ Q s h la to v laid low now at_ => Arrives::runs(s, v, one_some(w.shown, s, v, _, _, laid.proof.fst), joins_one(own, sound, w.shown, s, v, la, to(l), at_, low(l), laid, now), λ x g => Arrives::now(s, x, ⟨l, (h, g)⟩)),
@@ -487,7 +490,7 @@ namespace Native {
                 },
             }),
             repeat(a) with (body) =>
-                λ Q s h la to v laid low now at_ => Arrives::runs(s, v, one_some(w.shown, s, v, _, _, laid.proof.snd.proof.fst), joins_one(own, sound, w.shown, s, v, la, laid.witness, at_, λ k in_ => laid.proof.fst(k, in_).fst, laid.proof.snd, now), λ x g => turns_run(own, w.shown, Ends(m, a), Laid(own, w, a), body, laid.witness, to, laid.proof.fst, low, Q, h.witness)(s, x, h.proof, g.fst, g.snd)),
+                λ Q s h la to v laid low now at_ => Arrives::runs(s, v, one_some(w.shown, s, v, _, _, laid.proof.snd.proof.fst), joins_one(own, sound, w.shown, s, v, la, laid.witness, at_, λ k in_ => laid.proof.fst(k, in_).fst, laid.proof.snd, now), λ x g => turns_run(own, w.shown, w.stopped, Ends(m, a), Laid(own, w, a), body, laid.witness, to, laid.proof.fst, low, Q, h.witness)(s, x, h.proof, g.fst, g.snd)),
         }
     }
 }

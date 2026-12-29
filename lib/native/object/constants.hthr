@@ -1,0 +1,132 @@
+// ELF64 wire constants and fixed-width row schemas from the ELF gABI ("Object Files",
+// "Sections", "Symbol Table", "Program Loading"), x86-64 psABI, and GNU stack note extension.
+// docs/native/elf-design.md explains the design.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+
+namespace Elf {
+    // ## Identification bytes (`e_ident[0..16]`)
+
+    fn EI_MAG0 → ℕ { 0x7f }
+
+    fn EI_MAG1 → ℕ { 0x45 }
+
+    fn EI_MAG2 → ℕ { 0x4c }
+
+    fn EI_MAG3 → ℕ { 0x46 }
+
+    fn ELFCLASS64 → ℕ { 2 }
+
+    fn ELFDATA2LSB → ℕ { 1 }
+
+    fn EV_CURRENT → ℕ { 1 }
+
+    fn ELFOSABI_NONE → ℕ { 0 }
+
+    // ## File types (`e_type`) and machine (`e_machine`)
+
+    fn ET_REL → ℕ { 1 }
+
+    fn ET_EXEC → ℕ { 2 }
+
+    fn ET_DYN → ℕ { 3 }
+
+    fn EM_X86_64 → ℕ { 62 }
+
+    // ## Fixed ELF64 table sizes in bytes
+
+    fn EHDR_SIZE → ℕ { 64 }
+
+    fn PHDR_SIZE → ℕ { 56 }
+
+    fn SHDR_SIZE → ℕ { 64 }
+
+    fn SYM_SIZE → ℕ { 24 }
+
+    fn RELA_SIZE → ℕ { 24 }
+
+    // ## Section types (`sh_type`) and flags (`sh_flags`)
+
+    fn SHT_PROGBITS → ℕ { 1 }
+
+    fn SHT_SYMTAB → ℕ { 2 }
+
+    fn SHT_STRTAB → ℕ { 3 }
+
+    fn SHT_RELA → ℕ { 4 }
+
+    fn SHT_NOBITS → ℕ { 8 }
+
+    fn SHF_WRITE → ℕ { 1 }
+
+    fn SHF_ALLOC → ℕ { 2 }
+
+    fn SHF_EXECINSTR → ℕ { 4 }
+
+    // ## Symbol binding, type, visibility, and special indices (`st_info`, `st_other`, `st_shndx`)
+
+    fn STB_LOCAL → ℕ { 0 }
+
+    fn STB_GLOBAL → ℕ { 1 }
+
+    fn STT_NOTYPE → ℕ { 0 }
+
+    fn STT_OBJECT → ℕ { 1 }
+
+    fn STT_FUNC → ℕ { 2 }
+
+    fn STT_SECTION → ℕ { 3 }
+
+    fn STV_DEFAULT → ℕ { 0 }
+
+    fn SHN_UNDEF → ℕ { 0 }
+
+    fn st_info(bind, typ: ℕ) → ℕ { bind * 16 + typ }
+
+    // ## x86-64 relocation types (`Elf64_Rela.r_info` low 32 bits)
+
+    fn R_X86_64_64 → ℕ { 1 }
+
+    fn R_X86_64_PC32 → ℕ { 2 }
+
+    fn R_X86_64_PLT32 → ℕ { 4 }
+
+    // ## Program header types (`p_type`), flags (`p_flags`), and loader bounds
+
+    fn PT_LOAD → ℕ { 1 }
+
+    fn PT_GNU_STACK → ℕ { 0x6474e551 }
+
+    fn PF_X → ℕ { 1 }
+
+    fn PF_W → ℕ { 2 }
+
+    fn PF_R → ℕ { 4 }
+
+    fn PAGE_SIZE → ℕ { 4096 }
+
+    fn MIN_VADDR → ℕ { 65536 }
+
+    fn MAX_PHDRS → ℕ { 1000 }
+
+    // ## Row schemas (widths in bytes, little-endian)
+
+    // `e_ident[0..4]` (4 magic bytes), class, data, version, osabi+abiversion+pad (9 bytes) |
+    // type, machine, version | entry, phoff, shoff | flags | ehsize, phentsize, phnum,
+    // shentsize, shnum, shstrndx. Total = 64 bytes.
+    fn header_widths → List<ℕ> { [1, 1, 1, 1, 1, 1, 1, 9, 2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2] }
+
+    // name, type, flags, addr, offset, size, link, info, addralign, entsize. Total = 64 bytes.
+    fn section_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 4, 4, 8, 8] }
+
+    // name, info, other, shndx, value, size. Total = 24 bytes.
+    fn symbol_widths → List<ℕ> { [4, 1, 1, 2, 8, 8] }
+
+    // offset, type, sym, addend. On ELFDATA2LSB, `r_info = (r_sym << 32) | r_type` is literally
+    // two adjacent 4-byte little-endian fields `[r_type, r_sym]`. Total = 24 bytes.
+    fn rela_widths → List<ℕ> { [8, 4, 4, 8] }
+
+    // type, flags, offset, vaddr, paddr, filesz, memsz, align. Total = 56 bytes.
+    fn segment_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 8, 8] }
+}

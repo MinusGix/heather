@@ -93,7 +93,7 @@ namespace Pattern {
                     have found: Some(rows[b]) = Some(p.row_after(p.walk().width, b.to_nat())) :=
                         at_nth(rows, b.to_nat(), inside).symm.trans(List::nth_tabulate(256, λ b => p.row_after(p.walk().width, b), b.to_nat(), byte));
                     have row: rows[b] = BitVec::of_nat(a.row(behind.number(), p.walk().width)) := {
-                        have here := Option::some_inj(_, _, found);
+                        have here := Option::some_inj(found);
                         here.trans(cong_fn(λ b => p.row_of(p.walk().width, Side::of_byte(b)), BitVec::of_nat_to_nat(b)))
                     };
                     rw(start_row);
@@ -118,7 +118,7 @@ fn lines_near(t: NearTables, xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len())
     let mut count: u64 := 0;
     while from < n {
         let i := find_near(t, xs, n, from, fits);
-        let stop := line_stop(xs, n, i, fits);
+        let stop := Line::stop(xs, n, i, fits);
         if i < n && from < stop {
             from := stop;
             count := count + 1;
@@ -144,10 +144,10 @@ theorem lines_near_is(
         have ⟨inside, few, total⟩ := so_far;
         have first := find_near_finds(t, xs, n, s.from, fits);
         if there: find_near(tables, xs, n, s.from, fits).to_nat() < n.to_nat() {
-            let l := line_around(xs, s.from, n, _, fits, first.on, there);
-            have next: found(xs.window(s.from.to_nat(), n.to_nat())) = found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat())) + 1 := {
+            let l := Line::around(xs, s.from, n, _, fits, first.on, there);
+            have next: found(xs.window(s.from.to_nat(), n.to_nat())) = found(xs.window(Line::stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat())) + 1 := {
                 have one := cong_fn(λ ls => ls.len(), first.next_line(there));
-                have one: found(xs.window(s.from.to_nat(), n.to_nat())) = Succ(found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat()))) :=
+                have one: found(xs.window(s.from.to_nat(), n.to_nat())) = Succ(found(xs.window(Line::stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).to_nat(), n.to_nat()))) :=
                     one;
                 by omega
             };
@@ -185,9 +185,9 @@ namespace Pattern {
     }
 
     theorem near_right(p: Pattern, has: p.has_near()): p.cut().Tables(p.near()) {
-        have ⟨has, whole⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, on⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨marks, back⟩ := Bool::and_true_iff(_, _).mp(has);
+        have ⟨has, whole⟩ := Bool::and_true_iff.mp(has);
+        have ⟨has, on⟩ := Bool::and_true_iff.mp(has);
+        have ⟨marks, back⟩ := Bool::and_true_iff.mp(has);
         have line := p.cut().pattern().table_searches(whole);
         have narrow: p.cut().pattern().table().width <= 256 := line.narrow;
         Cut::Tables { goes_back: p.cut().before.back().side_table_is(back), goes_on: p.cut().after.side_table_is(on), seen: Marks::seen(p.cut().after, marks), line: line, first: small_word(_, by omega) }

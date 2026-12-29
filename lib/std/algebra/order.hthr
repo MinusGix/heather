@@ -42,6 +42,8 @@ class Order<A: Setoid> extends PartialOrder<A> {
 namespace Order<K: Order> {
     theorem le_of_lt({ x, y: K }, h: x < y): x <= y { K.le_of_not_lt(λ back => K.lt_irrefl(x, K.lt_trans(h, back))) }
 
+    theorem not_le_of_lt({ x, y: K }, h: x < y): ¬(y <= x) { λ back => K.not_lt_of_le(back, h) }
+
     theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2 {
         K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(back, K.symm(hy), K.symm(hx))))
     }
@@ -100,14 +102,14 @@ register rw Order::lt_congr;
 
 register rw Order::le_congr;
 
-class Max<A: Order> {
+class Max<A: PartialOrder> {
     max: A → A → A,
     le_max_left: ∀ x, y: A, x <= max(x, y),
     le_max_right: ∀ x, y: A, y <= max(x, y),
     max_le: ∀ { x, y, z: A }, x <= z → y <= z → max(x, y) <= z,
 }
 
-namespace Max<K: Order + Max> {
+namespace Max<K: PartialOrder + Max> {
     theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y {
         K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y))
     }
@@ -120,6 +122,30 @@ namespace Max<K: Order + Max> {
         K.le_antisymm(
             K.max_le(K.le_trans(K.le_of_same(h), K.le_max_left(y, z)), K.le_max_right(y, z)),
             K.max_le(K.le_trans(K.le_of_same(K.symm(h)), K.le_max_left(x, z)), K.le_max_right(x, z)),
+        )
+    }
+}
+
+class Min<A: PartialOrder> {
+    min: A → A → A,
+    min_le_left: ∀ x, y: A, min(x, y) <= x,
+    min_le_right: ∀ x, y: A, min(x, y) <= y,
+    le_min: ∀ { x, y, z: A }, z <= x → z <= y → z <= min(x, y),
+}
+
+namespace Min<K: PartialOrder + Min> {
+    theorem min_eq_left({ x, y: K }, h: x <= y): K.min(x, y) ≈ x {
+        K.le_antisymm(K.min_le_left(x, y), K.le_min(K.le_refl(x), h))
+    }
+
+    theorem min_eq_right({ x, y: K }, h: y <= x): K.min(x, y) ≈ y {
+        K.le_antisymm(K.min_le_right(x, y), K.le_min(h, K.le_refl(y)))
+    }
+
+    theorem min_congr({ x, y, z: K }, h: x ≈ y): K.min(x, z) ≈ K.min(y, z) {
+        K.le_antisymm(
+            K.le_min(K.le_trans(K.min_le_left(x, z), K.le_of_same(h)), K.min_le_right(x, z)),
+            K.le_min(K.le_trans(K.min_le_left(y, z), K.le_of_same(K.symm(h))), K.min_le_right(y, z)),
         )
     }
 }

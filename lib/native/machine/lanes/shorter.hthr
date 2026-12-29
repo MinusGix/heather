@@ -4,7 +4,7 @@
 // docs/native/vectors-in-the-source.md explains it.
 import std::data::bitvec::sresize;
 import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::one_of_one, Lanes::apart::same_one };
-import std::num::nat::{ div, mul, sub };
+import std::num::nat::{ div, sub };
 import std::tactic::bv_decide;
 import x86::Arith::Lanes;
 import x86::Arith::Packed;
@@ -75,7 +75,7 @@ namespace Native::Spread {
     // ## The two shifts
 
     theorem two_shifts(from, to: Width, few: 2 <= steps(from), more: steps(from) < steps(to)):
-        CanDo(1, fit_recipe(from, sub(bits(from), bits(to)))) × LanesDo(fit_recipe(from, sub(bits(from), bits(to))), bits(from), λ u => u(0).resize(bits(to)).sresize(bits(from)))
+        CanDo(1, fit_recipe(from, bits(from) - bits(to))) × LanesDo(fit_recipe(from, bits(from) - bits(to)), bits(from), λ u => u(0).resize(bits(to)).sresize(bits(from)))
     {
         match from {
             w16 => match to {
@@ -105,14 +105,14 @@ namespace Native::Spread {
     // From lanes that `g` makes to a value of lanes, if they fill their registers.
     theorem drawn_whole<A>(
         { m, w, p, count: ℕ }, { g: A → Bits(w) }, { x: Lanes<A, m> }, { r: Registers }, { s: Mach },
-        whole_: mul(count, p) = m,
+        whole_: count * p = m,
         h: Draws(m, w, p, count, g, x, r, s),
     ): Shows(m, w, p, count, Lanes::each(g, x), r, s) {
         λ q less j small => {
-            have up: mul(Succ(q), p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
-            have next_: mul(Succ(q), p) = p + mul(q, p) := Refl();
-            have inside: mul(q, p) + j < m := by omega;
-            nth_map_some(x.items, g, mul(q, p) + j, _, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), h(q, less)(j, small, inside).symm))
+            have up: Succ(q) * p <= count * p := mul_le_mono_r(p, Succ(q), count, less);
+            have next_: Succ(q) * p = p + q * p := Refl();
+            have inside: q * p + j < m := by omega;
+            nth_map_some(g, at_nth(x.items, _, _)).trans(cong_fn(λ v => Some(v), h(q, less)(j, small, inside).symm))
         }
     }
 
@@ -139,12 +139,12 @@ namespace Native::Spread {
         more: steps(from) < steps(to),
         { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: ℕ, s: Mach,
         low: Low(a, registers_for(m, from), d),
-        whole_: mul(registers_for(m, from), lanes_in(from)) = m,
-        into: mul(registers_for(m, to), lanes_in(to)) = m,
+        whole_: registers_for(m, from) * lanes_in(from) = m,
+        into: registers_for(m, to) * lanes_in(to) = m,
         h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s),
     ): Shorter(own, f, m, from, to, x, d, shorter_code(from, to, a, registers_for(m, from), d), s) {
         let count := registers_for(m, from);
-        let ts := fit_recipe(from, sub(bits(from), bits(to)));
+        let ts := fit_recipe(from, bits(from) - bits(to));
         let short := Lanes::each(λ a => a.resize(bits(to)), x);
         let two := two_shifts(from, to, few, more);
         let r := recipe_right(f, λ _ => a, 1, d, count, λ _ _ => low, ts, two.fst.ok, two.fst.some, s);
@@ -154,9 +154,9 @@ namespace Native::Spread {
         have start: Draws(m, bits(from), lanes_in(from), count, copies(to)(bits(from)), short, recipe_place(d, count, ts), t) :=
             whole_drawn(shifted_, λ j inside => Lanes::lane_each(_, x, j, inside).trans(cong_fn(copies(to)(bits(from)), Lanes::lane_each(_, x, j, inside).symm)));
         let c :=
-            cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
+            cut_down(steps(to) - steps(from))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
         have cut_: Recut(_, own, f, copies(to), _, short, to, step_base(d, count, ts.len()), c, t) :=
-            eq_subst_r(λ (v: Width) => Recut(_, own, f, copies(to), _, short, v, step_base(d, count, ts.len()), c, t), slimmed_to(from, to, by omega), cut_down_right(f, first := 2, last := steps(to), up_to_four_steps(to), packs_copies(to), sub(steps(to), steps(from)))(from, recipe_place(d, count, ts), count, step_base(d, count, ts.len()), t, few, by omega, r.low, le_of_eq_nat(_, _, Eq::symm(whole_)), start));
+            eq_subst_r(λ (v: Width) => Recut(_, own, f, copies(to), _, short, v, step_base(d, count, ts.len()), c, t), slimmed_to(from, to, by omega), cut_down_right(f, first := 2, last := steps(to), up_to_four_steps(to), packs_copies(to), steps(to) - steps(from))(from, recipe_place(d, count, ts), count, step_base(d, count, ts.len()), t, few, by omega, r.low, le_of_eq_nat(_, _, Eq::symm(whole_)), start));
         let all := recut_then(r.made, cut_);
         have fewer: registers_for(m, to) <= c.count := as_few(m, _, to, into, all.all);
         have still: Lanes::each(copies(to)(bits(to)), short) = short :=
@@ -214,15 +214,15 @@ namespace Native::Spread {
         let r :=
             recipe_right(f, every_other(a), 2, d, count, others_low(a, count, d, low), lower_halves, Refl(), by omega, s);
         (r, λ q less j small => {
-            let i := div(j, 2);
-            let l := std::num::nat::mod(j, 2);
+            let i := j / 2;
+            let l := j % 2;
             have few: i < 2 := by omega;
             have one_: l < 2 := by omega;
             have parts: j = 2 * i + l := by omega;
-            have place: mul(q, 4) + j = mul(2 * q + i, 2) + l := by omega;
+            have place: q * 4 + j = (2 * q + i) * 2 + l := by omega;
             let c := 2 * q + i;
             have there: c < 2 * count := by omega;
-            nth_map_some(x.items, λ a => a.resize(32), mul(q, 4) + j, _, cong_fn(x.items.get(), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(32, j), r.gives(q, less)), Eq::trans(cong_fn(recipe_gives(lower_halves, λ i => both_at(s.at, register(every_other(a, i), q))).lane(32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ (k: ℕ) => both_at(s.at, k).lane(64, l).resize(32), other_register(a, i, q))))).symm))
+            nth_map_some(λ a => a.resize(32), cong_fn(x.items.get(), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(32, j), r.gives(q, less)), Eq::trans(cong_fn(recipe_gives(lower_halves, λ i => both_at(s.at, register(every_other(a, i), q))).lane(32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ (k: ℕ) => both_at(s.at, k).lane(64, l).resize(32), other_register(a, i, q))))).symm))
         })
     }
 
@@ -231,32 +231,32 @@ namespace Native::Spread {
     theorem fills_wider(
         m: ℕ, from, to: Width,
         more: steps(from) <= steps(to),
-        all: mul(registers_for(m, to), lanes_in(to)) = m,
-    ): mul(registers_for(m, from), lanes_in(from)) = m {
+        all: registers_for(m, to) * lanes_in(to) = m,
+    ): registers_for(m, from) * lanes_in(from) = m {
         match to {
             w8 => {
-                have all: mul(div(m, 16), 16) = m := all;
+                have all: (m / 16) * 16 = m := all;
                 match from {
                     w8 => all,
-                    w16 => (by omega: mul(div(m, 8), 8) = m),
-                    w32 => (by omega: mul(div(m, 4), 4) = m),
-                    w64 => (by omega: mul(div(m, 2), 2) = m),
+                    w16 => (by omega: (m / 8) * 8 = m),
+                    w32 => (by omega: (m / 4) * 4 = m),
+                    w64 => (by omega: (m / 2) * 2 = m),
                 }
             },
             w16 => {
-                have all: mul(div(m, 8), 8) = m := all;
+                have all: (m / 8) * 8 = m := all;
                 match from {
                     w8 => false_elim(by omega),
                     w16 => all,
-                    w32 => (by omega: mul(div(m, 4), 4) = m),
-                    w64 => (by omega: mul(div(m, 2), 2) = m),
+                    w32 => (by omega: (m / 4) * 4 = m),
+                    w64 => (by omega: (m / 2) * 2 = m),
                 }
             },
             w32 => {
-                have all: mul(div(m, 4), 4) = m := all;
+                have all: (m / 4) * 4 = m := all;
                 match from {
                     w32 => all,
-                    w64 => (by omega: mul(div(m, 2), 2) = m),
+                    w64 => (by omega: (m / 2) * 2 = m),
                     _ => false_elim(by omega),
                 }
             },
@@ -295,17 +295,17 @@ namespace Native::Spread {
         more: steps(from) < steps(to),
         { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: ℕ, s: Mach,
         low: Low(a, registers_for(m, from), d),
-        into: mul(registers_for(m, to), lanes_in(to)) = m,
+        into: registers_for(m, to) * lanes_in(to) = m,
         h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s),
     ): Shorter(own, f, m, from, to, x, d, shorter_cut(m, from, to, a, d), s) {
-        have whole_: mul(registers_for(m, from), lanes_in(from)) = m := fills_wider(m, from, to, by omega, into);
+        have whole_: registers_for(m, from) * lanes_in(from) = m := fills_wider(m, from, to, by omega, into);
         match from {
             w8 => shorter_right(f, Width::w8, to, by omega, more, a, d, s, low, whole_, into, h),
             w16 => shorter_right(f, Width::w16, to, by omega, more, a, d, s, low, whole_, into, h),
             w32 => shorter_right(f, Width::w32, to, by omega, more, a, d, s, low, whole_, into, h),
             w64 => {
                 let count := registers_for(m, Width::w32);
-                have all: mul(count, 4) = m := fills_wider(m, Width::w32, to, more, into);
+                have all: count * 4 = m := fills_wider(m, Width::w32, to, more, into);
                 have twice: registers_for(m, Width::w64) = 2 * count := twice_as_many(Width::w32, Refl(), m, all);
                 let r :=
                     halves_right(f, a, count, d, s, eq_subst_r(λ (c: ℕ) => Low(a, c, d), twice, low), eq_subst_r(λ (c: ℕ) => Shows(m, 64, 2, c, x, a, s), twice, h));

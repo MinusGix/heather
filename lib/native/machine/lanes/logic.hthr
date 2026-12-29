@@ -1,6 +1,5 @@
 // Operations on the answers of comparisons: `&&`, `||`, `!=` and `!` on each lane, and whether one lane passes.
 // docs/native/vectors-in-the-source.md explains it.
-import std::num::nat::{ mul };
 import x86::Arith::Packed;
 import x86::Thread::LaneBits;
 import self::answers;
@@ -45,9 +44,9 @@ namespace Native::Spread {
                 both_code_makes(logic_op(k), a, b, d, count, s, low_a, low_b, q, less);
             have one: two_value(logic_op(k), both_at(s.at, register(a, q)), both_at(s.at, register(b, q))).lane(bits(w), j) = arith_of(arith_for(k), both_at(s.at, register(a, q)).lane(bits(w), j), both_at(s.at, register(b, q)).lane(bits(w), j)) :=
                 lane_op_right(arith_for(k), w, logic_op(k), logic_op_is(k, w))(_, _, j, by omega);
-            have parts: arith_of(arith_for(k), both_at(s.at, register(a, q)).lane(bits(w), j), both_at(s.at, register(b, q)).lane(bits(w), j)) = arith_of(arith_for(k), Packed::filled(bits(w), x.lane(mul(q, p) + j, inside)), Packed::filled(bits(w), y.lane(mul(q, p) + j, inside))) :=
+            have parts: arith_of(arith_for(k), both_at(s.at, register(a, q)).lane(bits(w), j), both_at(s.at, register(b, q)).lane(bits(w), j)) = arith_of(arith_for(k), Packed::filled(bits(w), x.lane(q * p + j, inside)), Packed::filled(bits(w), y.lane(q * p + j, inside))) :=
                 cong_args(λ (u, v: Bits(bits(w))) => arith_of(arith_for(k), u, v), h(q, less)(j, small, inside), g(q, less)(j, small, inside));
-            Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), made), Eq::trans(one, Eq::trans(parts, Eq::trans(filled_logic(k, w, _, _), cong_fn(Packed::filled(bits(w)), Lanes::lane_both(logic_of(k), x, y, mul(q, p) + j, inside))))))
+            Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), made), Eq::trans(one, Eq::trans(parts, Eq::trans(filled_logic(k, w, _, _), cong_fn(Packed::filled(bits(w)), Lanes::lane_both(logic_of(k), x, y, q * p + j, inside))))))
         }
     }
 
@@ -64,7 +63,7 @@ namespace Native::Spread {
     theorem ones_lane(n, w, j: ℕ, h: j < n / w):
         Bits::lane((BitVec::all_ones: Bits(n)), w, j) = BitVec::all_ones(n := w)
     {
-        BitVec::ext_bit_at(w, _, _, λ i less => Lanes::lane_bit((BitVec::all_ones: Bits(n)), w, j, i, less).trans(BitVec::bit_at_all_ones(n, w * j + i)(Lanes::fits(n, w, j, i, h, less)).trans(BitVec::bit_at_all_ones(w, i)(less).symm)))
+        BitVec::ext_bit_at(λ i less => Lanes::lane_bit((BitVec::all_ones: Bits(n)), w, j, i, less).trans(BitVec::bit_at_all_ones(n, w * j + i)(Lanes::fits(n, w, j, i, h, less)).trans(BitVec::bit_at_all_ones(w, i)(less).symm)))
     }
 
     // They come from comparing a register with itself.
@@ -80,14 +79,14 @@ namespace Native::Spread {
     ): ShowsMasks(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, true), Registers::mk(d, 0), s) {
         λ q _ j small inside => {
             have same_place: register(Registers::mk(d, 0), q) = d := by omega;
-            Eq::trans(cong_fn(λ (r: ℕ) => both_at(s.at, r).lane(bits(w), j), same_place), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), here.trans(ones_there(v))), Eq::trans(ones_lane(128, bits(w), j, by omega), Eq::trans(ones_are(w), cong_fn(Packed::filled(bits(w)), Eq::symm(Option::some_inj(_, _, Eq::trans(at_nth(std::data::lanes::core::Lanes::all(n, true).items, mul(q, p) + j, _), nth_replicate(true, n, mul(q, p) + j, inside)))))))))
+            Eq::trans(cong_fn(λ (r: ℕ) => both_at(s.at, r).lane(bits(w), j), same_place), Eq::trans(cong_fn(λ (z: Bits(128)) => z.lane(bits(w), j), here.trans(ones_there(v))), Eq::trans(ones_lane(128, bits(w), j, by omega), Eq::trans(ones_are(w), cong_fn(Packed::filled(bits(w)), Eq::symm(Option::some_inj(Eq::trans(at_nth(std::data::lanes::core::Lanes::all(n, true).items, (q * p) + j, _), nth_replicate(true, n, (q * p) + j, inside)))))))))
         }
     }
 
     theorem lane_each({ n: ℕ }, x: Lanes<Bool, n>, j: ℕ, inside: j < n):
         Lanes::each(Bool::not, x).lane(j, inside) = x.lane(j, inside).not()
     {
-        at_of_nth(_, j, _, _, nth_map_some(x.items, Bool::not, j, _, at_nth(x.items, j, _)))
+        at_of_nth(nth_map_some(Bool::not, at_nth(x.items, j, _)))
     }
 
     // `!` is `!= true`.
@@ -95,7 +94,7 @@ namespace Native::Spread {
         Lanes::both(logic_of(Logic::xor), x, std::data::lanes::core::Lanes::all(n, true)).lane(j, inside) = Lanes::each(Bool::not, x).lane(j, inside)
     {
         have yes: std::data::lanes::core::Lanes::all(n, true).lane(j, inside) :=
-            Option::some_inj(_, _, at_nth(std::data::lanes::core::Lanes::all(n, true).items, j, _).symm.trans(nth_replicate(true, n, j, inside)));
+            Option::some_inj(at_nth(std::data::lanes::core::Lanes::all(n, true).items, j, _).symm.trans(nth_replicate(true, n, j, inside)));
         have turned: ∀ b: Bool, b.xor(true) = b.not() := λ b => match b {
             _ => Refl(),
         };
@@ -108,7 +107,7 @@ namespace Native::Spread {
         e: Before(d, s, t),
         low: Low(a, m, d),
     ): ShowsMasks(n, w, p, m, x, a, t) {
-        λ q less => eq_subst_l(λ (v: Bits(128)) => Masks(w, x, mul(q, p), p, v), same_both(e, low(q, less)), h(q, less))
+        λ q less => eq_subst_l(λ (v: Bits(128)) => Masks(w, x, q * p, p, v), same_both(e, low(q, less)), h(q, less))
     }
 
     // Only the words matter.
@@ -162,7 +161,7 @@ namespace Native::Spread {
                 true => {
                     have low: low_part(Width::w32, v) = low_part(Width::w32, BitVec::of_nat(0)) :=
                         BitVec::eq_of_eq_bit(32, low_part(Width::w32, v), low_part(Width::w32, BitVec::of_nat(0)), g);
-                    have all: v = bv(0, 64) := BitVec::ext_bit_at(64, _, _, λ i less => Eq::trans(
+                    have all: v = bv(0, 64) := BitVec::ext_bit_at(λ i less => Eq::trans(
                         match lt_or_ge(i, 32) {
                             Inl(under) =>
                                 low_bit(Width::w32, v, i, under).symm.trans(cong_fn(λ (y: Bits(32)) => y.bit(i), low).trans(low_bit(Width::w32, BitVec::of_nat(0), i, under).trans(BitVec::bit_at_of_nat_zero(64, i)))),
@@ -187,8 +186,8 @@ namespace Native::Spread {
     theorem any_right(
         { own: Rights }, f: Frame(own), w: Width, { n: ℕ }, { x: Lanes<Bool, n> }, a: Registers, more, p, d: ℕ, s: Mach,
         h: ShowsMasks(n, bits(w), p, Succ(more), x, a, s),
-        whole: mul(Succ(more), p) = n,
-        full: mul(bytes_of(w), p) = 16,
+        whole: Succ(more) * p = n,
+        full: bytes_of(w) * p = 16,
         room: p <= 128 / bits(w),
         low: Low(a, Succ(more), d),
     ): Asks(own, f, d, d + 2 * more, x.any(), any_code(a, more, d), s) {

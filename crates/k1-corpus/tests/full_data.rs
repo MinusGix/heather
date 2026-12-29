@@ -42,8 +42,8 @@ const PROGRAMS: &[(&str, bool)] = &[
 ];
 
 #[test]
-fn full_data() { library::run("std/data.hthr", PROGRAMS, false) }
+fn full_data() { library::run("std/data/smoke.hthr", PROGRAMS, false) }
 
 #[test]
 #[ignore = "K1 evaluation benchmark"]
-fn full_data_bench() { library::run("std/data.hthr", PROGRAMS, true) }
+fn full_data_bench() { library::run("std/data/smoke.hthr", PROGRAMS, true) }

@@ -201,7 +201,7 @@ struct Store {
 fn find(k: ℕ, rows: List<ℕ × ℕ>) → Option<ℕ> {
     match rows {
         [] => None,
-        [row, .._] with (ih) => if same(row.fst, k) { Some(row.snd) } else { ih },
+        [row, .._] with (ih) => if Nat::eq_bool(row.fst, k) { Some(row.snd) } else { ih },
     }
 }
 
@@ -262,7 +262,7 @@ theorem make_room_keeps<H: Memory>(s: Store, h: H): let before := s; let went :=
 // What is stored after a request that got this reply.
 fn after(before: ℕ → Option<ℕ>, r: Request, a: Reply, j: ℕ) → Option<ℕ> {
     match (r, a) {
-        (set(k, v), done) => if same(k, j) { Some(v) } else { before(j) },
+        (set(k, v), done) => if Nat::eq_bool(k, j) { Some(v) } else { before(j) },
         _ => before(j),
     }
 }
@@ -520,22 +520,22 @@ fn more_at(xs: List<ℕ>, n: ℕ) → ℕ → List<ℕ> {
     }
 }
 
-fn Shop::customer(self: Shop, r: Row) → ℕ { place(λ x => same(x, r.customer), self.customers) }
+fn Shop::customer(self: Shop, r: Row) → ℕ { place(λ x => Nat::eq_bool(x, r.customer), self.customers) }
 
-fn Shop::product(self: Shop, r: Row) → ℕ { place(λ x => same(x, r.product), self.products) }
+fn Shop::product(self: Shop, r: Row) → ℕ { place(λ x => Nat::eq_bool(x, r.product), self.products) }
 
-fn Shop::order(self: Shop, r: Row) → ℕ { place(λ x => same(x.fst, r.order), self.orders) }
+fn Shop::order(self: Shop, r: Row) → ℕ { place(λ x => Nat::eq_bool(x.fst, r.order), self.orders) }
 
 fn Shop::add_customer(self: &mut Shop, r: Row) {
-    self.customers := put_new(λ x => same(x, r.customer), r.customer, self.customers);
+    self.customers := put_new(λ x => Nat::eq_bool(x, r.customer), r.customer, self.customers);
 }
 
 fn Shop::add_product(self: &mut Shop, r: Row) {
-    self.products := put_new(λ x => same(x, r.product), r.product, self.products);
+    self.products := put_new(λ x => Nat::eq_bool(x, r.product), r.product, self.products);
 }
 
 fn Shop::add_order(self: &mut Shop, r: Row) {
-    self.orders := put_new(λ x => same(x.fst, r.order), (r.order, self.customer(r)), self.orders);
+    self.orders := put_new(λ x => Nat::eq_bool(x.fst, r.order), (r.order, self.customer(r)), self.orders);
 }
 
 fn Shop::add_line(self: &mut Shop, r: Row) {

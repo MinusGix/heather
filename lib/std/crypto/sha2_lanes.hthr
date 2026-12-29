@@ -40,7 +40,7 @@ namespace Sha2Halves {
 namespace Sha2 {
     // A round with the constant and the word already added.
     fn round_with(p: Sha2, s: Sha2State(p.width()), x: BitVec(p.width())) → Sha2State(p.width()) {
-        s.turn(s.h.add(p.big1.big(s.e)).add(s.e.ch(s.f, s.g)).add(x), p.t2(s))
+        s.turn(s.h.add(p.big1.big(s.e)).add(Sha2::ch(s.e, s.f, s.g)).add(x), p.t2(s))
     }
 
     theorem round_with_is(
@@ -97,7 +97,7 @@ namespace Sha2 {
     theorem constant_at(p: Sha2, i: ℕ, h: i < p.constants().len()): p.constants().get(i) = Some(p.word(p.k, i)) {
         have in_it: i < p.k.len() := { rw(len_map(p.k, λ v => BitVec::of_nat(v)).symm); h };
         have there: p.k.get(i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
-        nth_map_some(p.k, λ v => BitVec::of_nat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::of_nat(or_pad(v, 0))), there.symm))
+        nth_map_some(λ v => BitVec::of_nat(v), there).trans(cong_fn(λ v => Some(BitVec::of_nat(Option::unwrap_or(v, 0))), there.symm))
     }
 
     // Four constants and four words, added at once.
@@ -107,7 +107,7 @@ namespace Sha2 {
         j: ℕ, less: j < 4,
     ): Lanes::both(BitVec::add, Lanes::load(p.constants(), i, 4, a), x).lane(j, less) = p.added(ws, i + j) {
         have constant: Lanes::load(p.constants(), i, 4, a).lane(j, less) = p.word(p.k, i + j) :=
-            at_of_nth(_, j, _, _, Lanes::nth_load(_, i, 4, a, j, less).trans(constant_at(p, i + j, by omega)));
+            at_of_nth(Lanes::nth_load(_, i, 4, a, j, less).trans(constant_at(p, i + j, by omega)));
         Lanes::lane_both(BitVec::add, _, x, j, less).trans(eq_congr(cong_fn(BitVec::add, constant), words(j, less)))
     }
 
@@ -206,29 +206,12 @@ namespace Sha2 {
         Sha2Halves::mk(Lanes::both(BitVec::add, x.abef, y.abef), Lanes::both(BitVec::add, x.cdgh, y.cdgh))
     }
 
-    theorem same_words(
-        { n: ℕ }, { s, t: Sha2State(n) },
-        a: s.a = t.a,
-        b: s.b = t.b,
-        c: s.c = t.c,
-        d: s.d = t.d,
-        e: s.e = t.e,
-        f: s.f = t.f,
-        g: s.g = t.g,
-        h: s.h = t.h,
-    ): s = t {
-        match (s, t) {
-            (Sha2State::mk(..), Sha2State::mk(..)) =>
-                eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(eq_congr(cong_fn(Sha2State::mk, a), b), c), d), e), f), g), h),
-        }
-    }
-
     theorem add_halves_is({ n: ℕ }, x, y: Sha2Halves(n)): add_halves(x, y).state() = x.state().plus(y.state()) {
         let add :=
             λ (p: Lanes<BitVec(n), 4>) (q: Lanes<BitVec(n), 4>) (j: ℕ) (less: j < 4) => Lanes::lane_both(BitVec::add, p, q, j, less);
         let first := add(x.abef, y.abef);
         let second := add(x.cdgh, y.cdgh);
-        same_words(first(3, _), first(2, _), second(3, _), second(2, _), first(1, _), first(0, _), second(1, _), second(0, _))
+        Sha2State::ext(first(3, _), first(2, _), second(3, _), second(2, _), first(1, _), first(0, _), second(1, _), second(0, _))
     }
 
     // The state and the words of a block, before the first round.
@@ -316,14 +299,14 @@ namespace Sha2 {
         )
     }
 
-    theorem blocks_fit(p: Sha2, bytes: List<BitVec(8)>, some: 0 < p.word_bytes()):
-        16 * div(bytes.len(), p.block_bytes()) <= p.words(bytes).len()
+    theorem blocks_fit(p: Sha2, bytes: List<BitVec(8)>, some: 0 < p.bytes_per_word):
+        16 * (bytes.len() / p.block_bytes()) <= p.words(bytes).len()
     {
-        let whole := div(bytes.len(), p.word_bytes());
+        let whole := (bytes.len() / p.bytes_per_word);
         have words: p.words(bytes).len() = whole :=
-            len_map(pieces(p.word_bytes(), whole, bytes), _).trans(len_pieces(p.word_bytes(), whole, bytes));
-        have parts: div(whole, 16) = div(bytes.len(), p.block_bytes()) :=
-            div_div(bytes.len(), p.word_bytes(), 16, some, by omega).trans(cong_fn(div(bytes.len()), mul_comm(p.word_bytes(), 16)));
+            len_map(pieces(p.bytes_per_word, whole, bytes), _).trans(len_pieces(p.bytes_per_word, whole, bytes));
+        have parts: (whole / 16) = (bytes.len() / p.block_bytes()) :=
+            div_div(bytes.len(), p.bytes_per_word, 16, some, by omega).trans(cong_fn(div(bytes.len()), mul_comm(p.bytes_per_word, 16)));
         rw(words, parts.symm);
         by omega
     }
@@ -332,40 +315,40 @@ namespace Sha2 {
         p: Sha2,
         m: ℕ,
         split: p.rounds() = 4 * m,
-        some: 0 < p.word_bytes(),
+        some: 0 < p.bytes_per_word,
         message: List<BitVec(8)>,
     ) → List<BitVec(8)> {
         let padded := p.pad(message);
-        p.spell(p.hash_by_four(m, split, p.words(padded), div(padded.len(), p.block_bytes()), blocks_fit(p, padded, some), Sha2Halves::of(p.start())).state())
+        p.spell(p.hash_by_four(m, split, p.words(padded), padded.len() / p.block_bytes(), blocks_fit(p, padded, some), Sha2Halves::of(p.start())).state())
     }
 
     theorem digest_by_four_is(
         p: Sha2, m: ℕ, split: p.rounds() = 4 * m,
         enough: 16 <= p.rounds(),
-        some: 0 < p.word_bytes(), message: List<BitVec(8)>,
+        some: 0 < p.bytes_per_word, message: List<BitVec(8)>,
     ): p.digest_by_four(m, split, some, message) = p.digest(message) {
         cong_fn(λ t => p.spell(t), hash_by_four_is(p, m, split, enough, _, _, _, Sha2Halves::of(p.start())))
     }
-}
 
-// # The two functions that processors have instructions for
+    // # The two functions that processors have instructions for
 
-fn sha256_by_four(message: List<u8>) → List<u8> {
-    have rounds: 64 = 4 * 16 := by omega;
-    have some: 0 < 4 := by omega;
-    Sha2::sha256().digest_by_four(16, rounds, some, message)
-}
+    fn sha256_by_four(message: List<u8>) → List<u8> {
+        have rounds: 64 = 4 * 16 := by omega;
+        have some: 0 < 4 := by omega;
+        sha256().digest_by_four(16, rounds, some, message)
+    }
 
-fn sha512_by_four(message: List<u8>) → List<u8> {
-    have rounds: 80 = 4 * 20 := by omega;
-    have some: 0 < 8 := by omega;
-    Sha2::sha512().digest_by_four(20, rounds, some, message)
-}
+    fn sha512_by_four(message: List<u8>) → List<u8> {
+        have rounds: 80 = 4 * 20 := by omega;
+        have some: 0 < 8 := by omega;
+        sha512().digest_by_four(20, rounds, some, message)
+    }
 
-theorem sha256_by_four_is(message: List<u8>): sha256_by_four(message) = Sha2::sha256().digest(message) {
-    Sha2::digest_by_four_is(Sha2::sha256(), 16, _, (by omega: 16 <= 64), _, message)
-}
+    theorem sha256_by_four_is(message: List<u8>): sha256_by_four(message) = sha256().digest(message) {
+        digest_by_four_is(sha256(), 16, _, (by omega: 16 <= 64), _, message)
+    }
 
-theorem sha512_by_four_is(message: List<u8>): sha512_by_four(message) = Sha2::sha512().digest(message) {
-    Sha2::digest_by_four_is(Sha2::sha512(), 20, _, (by omega: 16 <= 80), _, message)
+    theorem sha512_by_four_is(message: List<u8>): sha512_by_four(message) = sha512().digest(message) {
+        digest_by_four_is(sha512(), 20, _, (by omega: 16 <= 80), _, message)
+    }
 }

@@ -6,7 +6,6 @@
 //
 // A trial of the reader did just that for these two. It isn't built, so here is only what it needs: the functions and the proof.
 import std::core;
-import std::cost::run::{ either_branch };
 import std::core::condition;
 import std::core::loop;
 import std::num;
@@ -89,7 +88,7 @@ theorem contains_answers(
         ?yes := λ here => ⟨i.to_nat(), by omega, chain(flip(num_is(_)), cong_fn(λ (x: u32) => x.to_nat(), here))⟩;
         ?no := λ here => {
             have other: ¬num(xs, i.to_nat()) = c.to_nat() :=
-                λ same => here(BitVec::to_nat_inj(_, _, chain(num_is(_), same)));
+                λ same => here(BitVec::to_nat_inj(chain(num_is(_), same)));
             match now {
                 true => {
                     let ⟨k, less, same⟩ := so_far;
@@ -121,7 +120,7 @@ theorem contains_sorted_answers(
             } else {
                 have up := sorted(lower_bound(xs, c, n, fits).to_nat(), k, by omega, by omega);
                 have met: num(xs, lower_bound(xs, c, n, fits).to_nat()) = c.to_nat() := by omega;
-                here(BitVec::to_nat_inj(_, _, chain(num_is(_), met)))
+                here(BitVec::to_nat_inj(chain(num_is(_), met)))
             }
         };
     } else {

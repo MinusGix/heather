@@ -1,0 +1,739 @@
+// Formal ISO C99 (§6.7.2.1) and System V AMD64 psABI (§3.1.2) aggregate layout model.
+// Computes exact field offsets, padding, alignment, and total size for C99 types, unions,
+// and structs, and proves the exact offset/size invariants for every struct emitted by Heather.
+import std::core;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::num::nat;
+import std::num::pow2;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::mem;
+import self::types;
+
+namespace Native::CAbi {
+    // ## Alignment arithmetic
+
+    // Smallest multiple of `align` that is `>= off` (or `off` when `align <= 1`).
+    fn align_up(off, align: ℕ) → ℕ {
+        if align <= 1 {
+            off
+        } else if off % align == 0 {
+            off
+        } else {
+            off + (align - off % align)
+        }
+    }
+
+    theorem align_up_ge(off, a: ℕ): off <= align_up(off, a) {
+        rw(align_up);
+        if h1: a <= 1 {
+            by omega
+        } else if h2: off % a = 0 {
+            by omega
+        } else {
+            by omega
+        }
+    }
+
+    theorem align_up_exact(off, a: ℕ, pos: 0 < a, h: off % a = 0): align_up(off, a) = off {
+        rw(align_up);
+        if h1: a <= 1 {
+            Refl()
+        } else {
+            if h2: off % a = 0 {
+                Refl()
+            } else {
+                false_elim(h2(h))
+            }
+        }
+    }
+
+    theorem align_up_zero(a: ℕ): align_up(0, a) = 0 {
+        rw(align_up);
+        if h1: a <= 1 {
+            Refl()
+        } else {
+            have z: 0 % a = 0 := Refl();
+            if h2: 0 % a = 0 {
+                Refl()
+            } else {
+                false_elim(h2(z))
+            }
+        }
+    }
+
+    theorem align_up_multiple(off, a: ℕ, pos: 0 < a): align_up(off, a) % a = 0 {
+        rw(align_up);
+        if h1: a <= 1 {
+            have a1: a = 1 := by omega;
+            rw(a1);
+            mod_one(off)
+        } else if h2: off % a = 0 {
+            h2
+        } else {
+            have r_lt: off % a < a := mod_lt(off, a, pos);
+            have dm: (off / a) * a + off % a = off := div_mul_add_mod(off, a);
+            have step: off + (a - off % a) = (off / a + 1) * a := {
+                have eq1: (off / a + 1) * a = (off / a) * a + a := by ring;
+                by omega
+            };
+            rw(step);
+            mul_mod_self(off / a + 1, a, pos)
+        }
+    }
+
+    theorem align_up_le_multiple(off, a, m: ℕ, pos: 0 < a, le: off <= m, dvd: m % a = 0): align_up(off, a) <= m {
+        rw(align_up);
+        if h1: a <= 1 {
+            le
+        } else if h2: off % a = 0 {
+            le
+        } else {
+            have r_lt: off % a < a := mod_lt(off, a, pos);
+            have r_pos: 0 < off % a := by omega;
+            have dm_off: (off / a) * a + off % a = off := div_mul_add_mod(off, a);
+            have dm_m: (m / a) * a = m := div_mul_of_dvd(m, a, dvd);
+            have q_lt: off / a < m / a := lt_of_mul_lt_mul_r(off / a, m / a, a, by omega);
+            have next_le: (off / a + 1) * a <= (m / a) * a :=
+                mul_le_mono_r(a, off / a + 1, m / a, by omega);
+            have eq1: (off / a + 1) * a = (off / a) * a + a := by ring;
+            by omega
+        }
+    }
+
+    theorem align_up_in_second_eightbyte(off: ℕ, lo: 8 < off, hi: off <= 16): align_up(off, 8) = 16 {
+        have le16: align_up(off, 8) <= 16 := align_up_le_multiple(off, 8, 16, by omega, hi, Refl());
+        have ge_off: off <= align_up(off, 8) := align_up_ge(off, 8);
+        have mult: align_up(off, 8) % 8 = 0 := align_up_multiple(off, 8, by omega);
+        have dm: (align_up(off, 8) / 8) * 8 = align_up(off, 8) := div_mul_of_dvd(align_up(off, 8), 8, mult);
+        have q_gt: 1 < align_up(off, 8) / 8 := lt_of_mul_lt_mul_r(1, align_up(off, 8) / 8, 8, by omega);
+        have q_le: align_up(off, 8) / 8 <= 2 := match le_decb(align_up(off, 8) / 8, 2) {
+            Inl(ok) => ok,
+            Inr(gt) => {
+                have big: 3 * 8 <= (align_up(off, 8) / 8) * 8 :=
+                    mul_le_mono_r(8, 3, align_up(off, 8) / 8, by omega);
+                by omega
+            },
+        };
+        have q_eq: align_up(off, 8) / 8 = 2 := by omega;
+        rw(q_eq) in dm;
+        dm.symm
+    }
+
+    // ## Type size and alignment (ISO C99 §6.7.2.1 + AMD64 psABI §3.1.2)
+
+    fn scalar_size(s: CScalar) → ℕ {
+        match s {
+            bool_ => 1,
+            uint(w) => w.bytes(),
+            ptr(_, _) => 8,
+        }
+    }
+
+    fn scalar_align(s: CScalar) → ℕ { scalar_size(s) }
+
+    fn union_ty_size(u: CUnionTy) → ℕ {
+        match u {
+            scalar(s) => scalar_size(s),
+            byte_array(len) => len,
+        }
+    }
+
+    fn union_ty_align(u: CUnionTy) → ℕ {
+        match u {
+            scalar(s) => scalar_align(s),
+            byte_array(_) => 1,
+        }
+    }
+
+    fn union_max_align(ms: List<CUnionField>) → ℕ {
+        match ms {
+            [] => 1,
+            [m, ..rest] => max(union_ty_align(m.ty), union_max_align(rest)),
+        }
+    }
+
+    fn union_max_size(ms: List<CUnionField>) → ℕ {
+        match ms {
+            [] => 0,
+            [m, ..rest] => max(union_ty_size(m.ty), union_max_size(rest)),
+        }
+    }
+
+    fn ctype_align(t: CType) → ℕ {
+        match t {
+            void => 1,
+            bool_ => 1,
+            uint(w) => w.bytes(),
+            ptr(_, _) => 8,
+            byte_array(_) => 1,
+            struct_ref(_) => 1,
+            union_(ms) => union_max_align(ms),
+        }
+    }
+
+    fn ctype_size(t: CType) → ℕ {
+        match t {
+            void => 0,
+            bool_ => 1,
+            uint(w) => w.bytes(),
+            ptr(_, _) => 8,
+            byte_array(len) => len,
+            struct_ref(_) => 0,
+            union_(ms) => align_up(union_max_size(ms), union_max_align(ms)),
+        }
+    }
+
+    theorem ctype_size_scalar(s: CScalar): ctype_size(s.to_ctype()) = scalar_size(s) {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem ctype_align_scalar(s: CScalar): ctype_align(s.to_ctype()) = scalar_align(s) {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem union_max_align_pos(ms: List<CUnionField>): 1 <= union_max_align(ms) {
+        match ms {
+            [] => by omega,
+            [m, ..rest] with (ih) =>
+                le_trans(1, union_max_align(rest), max(union_ty_align(m.ty), union_max_align(rest)), ih, le_max_r(union_ty_align(m.ty), union_max_align(rest))),
+        }
+    }
+
+    theorem ctype_align_pos(t: CType): 1 <= ctype_align(t) {
+        match t {
+            void => by omega,
+            bool_ => by omega,
+            uint(w) => match w {
+                w8 => by omega,
+                w16 => by omega,
+                w32 => by omega,
+                w64 => by omega,
+            },
+            ptr(_, _) => by omega,
+            byte_array(_) => by omega,
+            struct_ref(_) => by omega,
+            union_(ms) => union_max_align_pos(ms),
+        }
+    }
+
+    // Every scalar (`bool`, `uintN_t`, pointer) has natural power-of-two size/alignment in `{1, 2, 4, 8}`.
+    theorem scalar_size_le_8(s: CScalar):
+        1 <= scalar_size(s) ∧ scalar_size(s) <= 8 ∧ scalar_align(s) = scalar_size(s) ∧ scalar_align(s).is_pow2() = true
+    {
+        match s {
+            bool_ => ⟨by omega, by omega, Refl(), Refl()⟩,
+            uint(w) => match w {
+                w8 => ⟨by omega, by omega, Refl(), Refl()⟩,
+                w16 => ⟨by omega, by omega, Refl(), Refl()⟩,
+                w32 => ⟨by omega, by omega, Refl(), Refl()⟩,
+                w64 => ⟨by omega, by omega, Refl(), Refl()⟩,
+            },
+            ptr(_, _) => ⟨by omega, by omega, Refl(), Refl()⟩,
+        }
+    }
+
+    theorem ctype_scalar_size_le_8(t: CType, h: t.is_scalar() = true):
+        1 <= ctype_size(t) ∧ ctype_size(t) <= 8 ∧ ctype_align(t) = ctype_size(t) ∧ ctype_align(t).is_pow2() = true
+    {
+        match t {
+            bool_ => scalar_size_le_8(CScalar::bool_),
+            uint(w) => scalar_size_le_8(CScalar::uint(w)),
+            ptr(ro, w) => scalar_size_le_8(CScalar::ptr(ro, w)),
+            void => false_elim(impossible_ft(h)),
+            byte_array(_) => false_elim(impossible_ft(h)),
+            struct_ref(_) => false_elim(impossible_ft(h)),
+            union_(_) => false_elim(impossible_ft(h)),
+        }
+    }
+
+    theorem pow2_le_8_dvd_8(a: ℕ, p: a.is_pow2() = true, le: a <= 8): 8 % a = 0 {
+        Nat::is_pow2_dvd(a, 8, p, Refl(), le)
+    }
+
+    theorem pow2_le_8_dvd_16(a: ℕ, p: a.is_pow2() = true, le: a <= 8): 16 % a = 0 {
+        Nat::is_pow2_dvd(a, 16, p, Refl(), by omega)
+    }
+
+    theorem max_is_pow2(a, b: ℕ, ha: a.is_pow2() = true, hb: b.is_pow2() = true): max(a, b).is_pow2() = true {
+        match le_decb(a, b) {
+            Inl(le) => {
+                have eq: max(a, b) = b := max_eq_r(a, b, le);
+                rw(eq);
+                hb
+            },
+            Inr(gt) => {
+                have eq: max(a, b) = a := max_eq_l(a, b, by omega);
+                rw(eq);
+                ha
+            },
+        }
+    }
+
+    theorem scalar_align_dvd_8(s: CScalar): 8 % scalar_align(s) = 0 {
+        have sp := scalar_size_le_8(s);
+        pow2_le_8_dvd_8(scalar_align(s), sp.right.right.right, by omega)
+    }
+
+    theorem union_scalar_props(ms: List<CUnionField>):
+        ¬(ms = [])
+            → (∀ m ∈ ms, m.ty.is_scalar() = true)
+            → 1 <= union_max_align(ms)
+                ∧ union_max_align(ms) <= 8
+                ∧ union_max_align(ms).is_pow2() = true
+                ∧ union_max_size(ms) = union_max_align(ms)
+    {
+        match ms {
+            [] => λ ne _ => false_elim(ne(Refl())),
+            [m, ..rest] with (ih) => λ _ all => {
+                have both := List::each_cons.mp(all);
+                have m_props: 1 <= union_ty_align(m.ty)
+                    ∧ union_ty_align(m.ty) <= 8
+                    ∧ union_ty_align(m.ty).is_pow2() = true
+                    ∧ union_ty_size(m.ty) = union_ty_align(m.ty) := match m.ty {
+                        scalar(s) => {
+                            have sp := scalar_size_le_8(s);
+                            ⟨by omega, by omega, sp.right.right.right, Refl()⟩
+                        },
+                        byte_array(_) => false_elim(impossible_ft(both.left)),
+                    };
+                match rest {
+                    [] => {
+                        have eq_a: max(union_ty_align(m.ty), 1) = union_ty_align(m.ty) :=
+                            max_eq_l(union_ty_align(m.ty), 1, by omega);
+                        have eq_s: max(union_ty_size(m.ty), 0) = union_ty_size(m.ty) :=
+                            max_eq_l(union_ty_size(m.ty), 0, by omega);
+                        ⟨
+                            by omega,
+                            by omega,
+                            { rw(union_max_align, eq_a); m_props.right.right.left },
+                            eq_s.trans(m_props.right.right.right.trans(eq_a.symm)),
+                        ⟩
+                    },
+                    [m2, ..rest2] => {
+                        have r_props := ih(λ eq => cons_ne_nil(eq), both.right);
+                        have ma_lo: 1 <= max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
+                            le_trans(
+                                1,
+                                union_ty_align(m.ty),
+                                max(union_ty_align(m.ty), union_max_align([m2, ..rest2])),
+                                m_props.left,
+                                le_max_l(union_ty_align(m.ty), union_max_align([m2, ..rest2])),
+                            );
+                        have ma_hi: max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) <= 8 :=
+                            max_le(
+                                union_ty_align(m.ty),
+                                union_max_align([m2, ..rest2]),
+                                8,
+                                m_props.right.left,
+                                r_props.right.left,
+                            );
+                        have ma_p2: max(union_ty_align(m.ty), union_max_align([m2, ..rest2])).is_pow2() = true :=
+                            max_is_pow2(
+                                union_ty_align(m.ty),
+                                union_max_align([m2, ..rest2]),
+                                m_props.right.right.left,
+                                r_props.right.right.left,
+                            );
+                        have eq_ms: max(union_ty_size(m.ty), union_max_size([m2, ..rest2]))
+                            = max(union_ty_align(m.ty), union_max_align([m2, ..rest2])) :=
+                            cong_args(max, m_props.right.right.right, r_props.right.right.right);
+                        ⟨ma_lo, ma_hi, ma_p2, eq_ms⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem ctype_union_scalar_props(
+        ms: List<CUnionField>,
+        non_empty: ¬(ms = []),
+        all_scalar: ∀ m ∈ ms, m.ty.is_scalar() = true,
+    ):
+        1 <= ctype_size(CType::union_(ms))
+            ∧ ctype_size(CType::union_(ms)) <= 8
+            ∧ ctype_align(CType::union_(ms)) = ctype_size(CType::union_(ms))
+            ∧ ctype_align(CType::union_(ms)).is_pow2() = true
+            ∧ 8 % ctype_align(CType::union_(ms)) = 0
+    {
+        have up := union_scalar_props(ms, non_empty, all_scalar);
+        have a_pos: 0 < union_max_align(ms) := by omega;
+        have sz_eq: align_up(union_max_size(ms), union_max_align(ms)) = union_max_align(ms) := {
+            rw(up.right.right.right);
+            align_up_exact(union_max_align(ms), union_max_align(ms), a_pos, mod_self(union_max_align(ms), a_pos))
+        };
+        have dvd8: 8 % union_max_align(ms) = 0 :=
+            pow2_le_8_dvd_8(union_max_align(ms), up.right.right.left, up.right.left);
+        ⟨
+            { rw(ctype_size, sz_eq); up.left },
+            { rw(ctype_size, sz_eq); up.right.left },
+            sz_eq.symm,
+            up.right.right.left,
+            dvd8,
+        ⟩
+    }
+
+    // ## Struct layout (ISO C99 §6.7.2.1)
+
+    struct StructLayout {
+        offsets: List<ℕ>,
+        size: ℕ,
+        align: ℕ,
+    }
+
+    fn struct_field_offsets(fields: List<CField>, cur: ℕ) → List<ℕ> {
+        match fields {
+            [] => [],
+            [f, ..rest] => {
+                let off := align_up(cur, ctype_align(f.ty));
+                [off, ..struct_field_offsets(rest, off + ctype_size(f.ty))]
+            },
+        }
+    }
+
+    fn struct_layout_step(fields: List<CField>, cur, max_align: ℕ) → StructLayout {
+        match fields {
+            [] => StructLayout::mk([], align_up(cur, max_align), max_align),
+            [f, ..rest] => {
+                let fa := ctype_align(f.ty);
+                let fs := ctype_size(f.ty);
+                let off := align_up(cur, fa);
+                let sub := struct_layout_step(rest, off + fs, max(max_align, fa));
+                StructLayout::mk([off, ..sub.offsets], sub.size, sub.align)
+            },
+        }
+    }
+
+    fn struct_layout(fields: List<CField>) → StructLayout { struct_layout_step(fields, 0, 1) }
+
+    theorem struct_layout_offsets_eq(fields: List<CField>, cur, max_align: ℕ):
+        struct_layout_step(fields, cur, max_align).offsets = struct_field_offsets(fields, cur)
+    {
+        match fields generalizing (cur, max_align) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                let fa := ctype_align(f.ty);
+                let fs := ctype_size(f.ty);
+                let off := align_up(cur, fa);
+                cong_cons(Refl(), ih(off + fs, max(max_align, fa)))
+            },
+        }
+    }
+
+    theorem struct_field_offsets_len(fields: List<CField>, cur: ℕ):
+        struct_field_offsets(fields, cur).len() = fields.len()
+    {
+        match fields generalizing (cur) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => next_eq(ih(align_up(cur, ctype_align(f.ty)) + ctype_size(f.ty))),
+        }
+    }
+
+    theorem struct_layout_offsets_len(fields: List<CField>): struct_layout(fields).offsets.len() = fields.len() {
+        have eq := struct_layout_offsets_eq(fields, 0, 1);
+        rw(struct_layout, eq);
+        struct_field_offsets_len(fields, 0)
+    }
+
+    theorem struct_layout_step_align_ge(fields: List<CField>, cur, max_align: ℕ):
+        max_align <= struct_layout_step(fields, cur, max_align).align
+    {
+        match fields generalizing (cur, max_align) {
+            [] => le_refl(max_align),
+            [f, ..rest] with (ih) => {
+                let fa := ctype_align(f.ty);
+                let off := align_up(cur, fa);
+                le_trans(
+                    max_align,
+                    max(max_align, fa),
+                    struct_layout_step(rest, off + ctype_size(f.ty), max(max_align, fa)).align,
+                    le_max_l(max_align, fa),
+                    ih(off + ctype_size(f.ty), max(max_align, fa)),
+                )
+            },
+        }
+    }
+
+    theorem struct_layout_align_pos(fields: List<CField>): 1 <= struct_layout(fields).align {
+        struct_layout_step_align_ge(fields, 0, 1)
+    }
+
+    theorem struct_layout_step_size_aligned(fields: List<CField>, cur, max_align: ℕ, pos: 0 < max_align):
+        struct_layout_step(fields, cur, max_align).size % struct_layout_step(fields, cur, max_align).align = 0
+    {
+        match fields generalizing (cur, max_align, pos) {
+            [] => align_up_multiple(cur, max_align, pos),
+            [f, ..rest] with (ih) => {
+                let fa := ctype_align(f.ty);
+                let off := align_up(cur, fa);
+                have ma_pos: 0 < max(max_align, fa) :=
+                    lt_of_lt_of_le(0, max_align, max(max_align, fa), pos, le_max_l(max_align, fa));
+                ih(off + ctype_size(f.ty), max(max_align, fa), ma_pos)
+            },
+        }
+    }
+
+    theorem struct_layout_size_aligned(fields: List<CField>):
+        struct_layout(fields).size % struct_layout(fields).align = 0
+    {
+        struct_layout_step_size_aligned(fields, 0, 1, by omega)
+    }
+
+    // ## Canonical return struct builders and exact layout theorems
+
+    // Explicit `uint8_t unused[8 - b]` padding field when `b < 8`, omitted when `b >= 8`.
+    fn pad_fields(b: ℕ) → List<CField> {
+        if Nat::le_bool(8, b) {
+            []
+        } else {
+            [CField::mk(b"unused", CType::byte_array(8 - b))]
+        }
+    }
+
+    // Padded 2-scalar return struct: `{ <a_ty> first; [uint8_t unused[8-b];] <b_ty> second; }`.
+    fn padded_pair_fields(a, b: CScalar) → List<CField> {
+        [CField::mk(b"first", a.to_ctype()), ..pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())]]
+    }
+
+    // Buffer return struct: `{ uintN_t *items; uint64_t length; }`.
+    fn buffer_result_fields(w: CIntWidth) → List<CField> {
+        [CField::mk(b"items", CType::ptr(false, w)), CField::mk(b"length", CType::uint(CIntWidth::w64))]
+    }
+
+    // Tagged single-scalar return struct: `{ uint64_t way; <t> value; }`.
+    fn tagged_scalar_fields(t: CScalar) → List<CField> {
+        [CField::mk(b"way", CType::uint(CIntWidth::w64)), CField::mk(b"value", t.to_ctype())]
+    }
+
+    // Tagged multi-payload union return struct: `{ uint64_t way; union { ... } value; }`.
+    fn tagged_union_fields(ms: List<CUnionField>) → List<CField> {
+        [CField::mk(b"way", CType::uint(CIntWidth::w64)), CField::mk(b"value", CType::union_(ms))]
+    }
+
+    theorem struct_layout_step_singleton(name: List<u8>, ty: CType, cur, max_align: ℕ):
+        let fa := ctype_align(ty);
+        let fs := ctype_size(ty);
+        let off := align_up(cur, fa);
+        struct_layout_step([CField::mk(name, ty)], cur, max_align)
+        = StructLayout::mk([off], align_up(off + fs, max(max_align, fa)), max(max_align, fa))
+    {
+        Refl()
+    }
+
+    // Helper for the tail `[second]` starting at cursor `8` with accumulated alignment `acc_align`.
+    theorem pair_second_step(
+        b: CScalar, acc_align: ℕ,
+        acc_lo: 1 <= acc_align, acc_hi: acc_align <= 8, acc_p2: acc_align.is_pow2() = true,
+    ):
+        struct_layout_step([CField::mk(b"second", b.to_ctype())], 8, acc_align)
+        = StructLayout::mk([8], align_up(8 + scalar_size(b), max(acc_align, scalar_align(b))), max(acc_align, scalar_align(b)))
+    {
+        have sa := ctype_align_scalar(b);
+        have ss := ctype_size_scalar(b);
+        have sp := scalar_size_le_8(b);
+        have off8: align_up(8, ctype_align(b.to_ctype())) = 8 :=
+            map_eq(λ (a: ℕ) => align_up(8, a), _, _, sa)
+            .trans(align_up_exact(8, scalar_align(b), by omega, scalar_align_dvd_8(b)));
+        have max_eq: max(acc_align, ctype_align(b.to_ctype())) = max(acc_align, scalar_align(b)) :=
+            map_eq(λ (a: ℕ) => max(acc_align, a), _, _, sa);
+        have sz_eq:
+            align_up(
+                align_up(8, ctype_align(b.to_ctype())) + ctype_size(b.to_ctype()),
+                max(acc_align, ctype_align(b.to_ctype())),
+            ) = align_up(8 + scalar_size(b), max(acc_align, scalar_align(b)))
+            := cong_args(align_up, cong_args(λ (x, y: ℕ) => x + y, off8, ss), max_eq);
+        struct_layout_step_singleton(b"second", b.to_ctype(), 8, acc_align).trans(
+            cong_args(
+                λ (o: ℕ) (p: ℕ × ℕ) => StructLayout::mk([o], p.fst, p.snd),
+                off8,
+                cong_args(Pair::mk, sz_eq, max_eq),
+            ),
+        )
+    }
+
+    // Key padding theorem: in `{ <a_ty> first; [uint8_t unused[8-b];] <b_ty> second; }`,
+    // `first` lands at offset `0`, `second` lands at exact byte offset `8`, total size is
+    // strictly above `8` and at most `16`, and struct alignment is in `1..=8`.
+    theorem padded_pair_layout(a, b: CScalar):
+        let lay := struct_layout(padded_pair_fields(a, b));
+        lay.offsets = (if Nat::le_bool(8, scalar_size(a)) { [0, 8] } else { [0, scalar_size(a), 8] })
+            ∧ lay.offsets.get(0) = Some(0)
+            ∧ lay.offsets.get(if Nat::le_bool(8, scalar_size(a)) { 1 } else { 2 }) = Some(8)
+            ∧ lay.align = max(scalar_align(a), scalar_align(b))
+            ∧ 1 <= lay.align
+            ∧ lay.align <= 8
+            ∧ lay.size = align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b)))
+            ∧ 8 < lay.size
+            ∧ lay.size <= 16
+    {
+        have sa := scalar_size_le_8(a);
+        have sb := scalar_size_le_8(b);
+        have a_al_eq: ctype_align(a.to_ctype()) = scalar_align(a) := ctype_align_scalar(a);
+        have a_sz_eq: ctype_size(a.to_ctype()) = scalar_size(a) := ctype_size_scalar(a);
+        have max_1a: max(1, scalar_align(a)) = scalar_align(a) := max_eq_r(1, scalar_align(a), by omega);
+        have max_a1: max(scalar_align(a), 1) = scalar_align(a) := max_eq_l(scalar_align(a), 1, by omega);
+        have ma_lo: 1 <= max(scalar_align(a), scalar_align(b)) :=
+            le_trans(1, scalar_align(a), max(scalar_align(a), scalar_align(b)), by omega, le_max_l(scalar_align(a), scalar_align(b)));
+        have ma_hi: max(scalar_align(a), scalar_align(b)) <= 8 :=
+            max_le(scalar_align(a), scalar_align(b), 8, by omega, by omega);
+        have ma_p2: max(scalar_align(a), scalar_align(b)).is_pow2() = true :=
+            max_is_pow2(scalar_align(a), scalar_align(b), sa.right.right.right, sb.right.right.right);
+        have sz_ge: 8 + scalar_size(b) <= align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))) :=
+            align_up_ge(8 + scalar_size(b), max(scalar_align(a), scalar_align(b)));
+        have sz_le16: align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))) <= 16 :=
+            align_up_le_multiple(
+                8 + scalar_size(b),
+                max(scalar_align(a), scalar_align(b)),
+                16,
+                by omega,
+                by omega,
+                pow2_le_8_dvd_16(max(scalar_align(a), scalar_align(b)), ma_p2, ma_hi),
+            );
+        have tail := pair_second_step(b, scalar_align(a), by omega, by omega, sa.right.right.right);
+        have step0: struct_layout(padded_pair_fields(a, b))
+            = StructLayout::mk(
+                [
+                    align_up(0, ctype_align(a.to_ctype())),
+                    ..struct_layout_step(
+                        pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
+                        align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
+                        max(1, ctype_align(a.to_ctype())),
+                    ).offsets
+                ],
+                struct_layout_step(
+                    pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
+                    align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
+                    max(1, ctype_align(a.to_ctype())),
+                ).size,
+                struct_layout_step(
+                    pad_fields(scalar_size(a)) ++ [CField::mk(b"second", b.to_ctype())],
+                    align_up(0, ctype_align(a.to_ctype())) + ctype_size(a.to_ctype()),
+                    max(1, ctype_align(a.to_ctype())),
+                ).align,
+            ) := Refl();
+        match h8: Nat::le_bool(8, scalar_size(a)) {
+            true => {
+                have a_is_8: scalar_size(a) = 8 := {
+                    have ge8: 8 <= scalar_size(a) := le_of_leb(8, scalar_size(a), h8);
+                    by omega
+                };
+                have lay_eq: struct_layout(padded_pair_fields(a, b))
+                    = StructLayout::mk(
+                        [0, 8],
+                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
+                        max(scalar_align(a), scalar_align(b)),
+                    ) := {
+                        rw(step0, a_al_eq, a_sz_eq, align_up_zero, a_is_8, max_1a, pad_fields, List::append, tail);
+                        Refl()
+                    };
+                rw(lay_eq);
+                ⟨Refl(), Refl(), Refl(), Refl(), ma_lo, ma_hi, Refl(), by omega, sz_le16⟩
+            },
+            false => {
+                have lt8: scalar_size(a) < 8 := match le_decb(8, scalar_size(a)) {
+                    Inl(ge8) => false_elim(impossible_tf(leb_true(8, scalar_size(a), ge8).symm.trans(h8))),
+                    Inr(nle) => by omega,
+                };
+                have sum8: scalar_size(a) + (8 - scalar_size(a)) = 8 := by omega;
+                have step_pad: struct_layout_step(
+                    [CField::mk(b"unused", CType::byte_array(8 - scalar_size(a))), CField::mk(b"second", b.to_ctype())],
+                    scalar_size(a),
+                    scalar_align(a),
+                )
+                    = StructLayout::mk(
+                        [scalar_size(a), 8],
+                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
+                        max(scalar_align(a), scalar_align(b)),
+                    ) := {
+                        have step1: struct_layout_step(
+                            [CField::mk(b"unused", CType::byte_array(8 - scalar_size(a))), CField::mk(b"second", b.to_ctype())],
+                            scalar_size(a),
+                            scalar_align(a),
+                        )
+                            = StructLayout::mk(
+                                [scalar_size(a), ..struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).offsets],
+                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).size,
+                                struct_layout_step([CField::mk(b"second", b.to_ctype())], scalar_size(a) + (8 - scalar_size(a)), max(scalar_align(a), 1)).align,
+                            ) := Refl();
+                        rw(step1, sum8, max_a1, tail);
+                        Refl()
+                    };
+                have lay_eq: struct_layout(padded_pair_fields(a, b))
+                    = StructLayout::mk(
+                        [0, scalar_size(a), 8],
+                        align_up(8 + scalar_size(b), max(scalar_align(a), scalar_align(b))),
+                        max(scalar_align(a), scalar_align(b)),
+                    ) := {
+                        rw(step0, a_al_eq, a_sz_eq, align_up_zero, max_1a, pad_fields, h8, List::append, step_pad);
+                        Refl()
+                    };
+                rw(lay_eq);
+                ⟨Refl(), Refl(), Refl(), Refl(), ma_lo, ma_hi, Refl(), by omega, sz_le16⟩
+            },
+        }
+    }
+
+    // Buffer-return struct `{ uintN_t *items; uint64_t length; }` has exact layout `[0, 8]`, size `16`, align `8`.
+    theorem buffer_result_layout(w: CIntWidth):
+        struct_layout(buffer_result_fields(w)) = StructLayout::mk([0, 8], 16, 8)
+    {
+        Refl()
+    }
+
+    // Tagged single-scalar struct `{ uint64_t way; <t> value; }` has exact layout `[0, 8]`, size `16`, align `8`.
+    theorem tagged_scalar_layout(t: CScalar): struct_layout(tagged_scalar_fields(t)) = StructLayout::mk([0, 8], 16, 8) {
+        match t {
+            bool_ => Refl(),
+            uint(w) => match w {
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+                w64 => Refl(),
+            },
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    // Tagged union struct `{ uint64_t way; union { <scalars...> } value; }` has exact layout `[0, 8]`, size `16`, align `8`.
+    theorem tagged_union_layout(
+        ms: List<CUnionField>,
+        non_empty: ¬(ms = []),
+        all_scalar: ∀ m ∈ ms, m.ty.is_scalar() = true,
+    ): struct_layout(tagged_union_fields(ms)) = StructLayout::mk([0, 8], 16, 8) {
+        have up := ctype_union_scalar_props(ms, non_empty, all_scalar);
+        have off8: align_up(8, ctype_align(CType::union_(ms))) = 8 :=
+            align_up_exact(8, ctype_align(CType::union_(ms)), by omega, up.right.right.right.right);
+        have al8: max(8, ctype_align(CType::union_(ms))) = 8 := max_eq_l(8, ctype_align(CType::union_(ms)), by omega);
+        have sz16: align_up(8 + ctype_size(CType::union_(ms)), 8) = 16 :=
+            align_up_in_second_eightbyte(8 + ctype_size(CType::union_(ms)), by omega, by omega);
+        have sz_eq:
+            align_up(
+                align_up(8, ctype_align(CType::union_(ms))) + ctype_size(CType::union_(ms)),
+                max(8, ctype_align(CType::union_(ms))),
+            ) = 16
+            := cong_args(align_up, map_eq(λ (o: ℕ) => o + ctype_size(CType::union_(ms)), _, _, off8), al8).trans(sz16);
+        have step_u: struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8) = StructLayout::mk([8], 16, 8) :=
+            struct_layout_step_singleton(b"value", CType::union_(ms), 8, 8).trans(
+                cong_args(
+                    λ (o: ℕ) (p: ℕ × ℕ) => StructLayout::mk([o], p.fst, p.snd),
+                    off8,
+                    cong_args(Pair::mk, sz_eq, al8),
+                ),
+            );
+        have step_way: struct_layout(tagged_union_fields(ms))
+            = StructLayout::mk([0, ..struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).offsets], struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).size, struct_layout_step([CField::mk(b"value", CType::union_(ms))], 8, 8).align) := Refl();
+        step_way.trans(
+            map_eq(λ (sub: StructLayout) => StructLayout::mk([0, ..sub.offsets], sub.size, sub.align), _, _, step_u),
+        )
+    }
+}

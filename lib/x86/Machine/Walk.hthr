@@ -162,7 +162,7 @@ namespace PageEntry {
 
     fn reserved32(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → Bool {
         let width := if cpu.has(Feature::pse36) { cpu.physBits() } else { 32 };
-        beq(level, PageLevel::pd32) && e.isLarge(r, level) && (e.bit(21) || ble(pow(2, width), e.pageBase(level)))
+        beq(level, PageLevel::pd32) && e.isLarge(r, level) && (e.bit(21) || ble(2 ^ width, e.pageBase(level)))
     }
 }
 
@@ -284,7 +284,7 @@ namespace Walk {
     fn executes(w: Walk, r: Paging, a: PAddr) → Bool {
         match w.result {
             page(leaf) =>
-                w.current(r) && w.permissions.executable && ble(leaf.base, a) && blt(a, leaf.base + pow(2, w.level.shift())),
+                w.current(r) && w.permissions.executable && ble(leaf.base, a) && blt(a, leaf.base + 2 ^ w.level.shift()),
             _ => false,
         }
     }

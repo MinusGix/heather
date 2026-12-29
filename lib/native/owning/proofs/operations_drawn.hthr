@@ -18,8 +18,8 @@ namespace Native::Owning::Outline {
 
     theorem went_on(why: Option<Not>, s, t: Step, e: if_none(why, s) = Stepped::ok(t)): SteppedSo(why, s, t) {
         match why {
-            None => SteppedSo::mk(Refl(), Option::some_inj(_, _, cong_fn(step_in, e))),
-            Some(_) => Option::none_ne_some(t, cong_fn(step_in, e), _),
+            None => SteppedSo::mk(Refl(), Option::some_inj(cong_fn(step_in, e))),
+            Some(_) => Option::none_ne_some(cong_fn(step_in, e)),
         }
     }
 
@@ -133,7 +133,7 @@ namespace Native::Owning::Outline {
                     rw(is_);
                     let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: ℕ) → h(y) = Some(Value::mk(ref_ty(k), w)) → ApartIfAny(p, at_ref(k)(w)) → y < n → ∃ q: Place, RefAt(g, y, q) × ApartIfAny(p, q) :=
                         λ k w y at_ apart low => ⟨at_ref(k)(w), (⟨k, ⟨w, (Eq::trans(same_(y, low), at_), Refl())⟩⟩, apart)⟩;
-                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → FarAll(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
+                    let on: (i: Bool) → Nat::eq_bool(x, n) = i → (j: Bool) → Nat::eq_bool(y, n) = j → FarAll(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
                         None => rest,
                         Some(y) => [y, ..rest],
                     }) := λ i => match i {
@@ -235,9 +235,9 @@ namespace Native::Owning::Outline {
         let on: (now: Now) → a.now = now → (match now {
             these(_) => Stepped::no(Not::unpaired(size)),
             away(refs2, ways2, was, left) =>
-                if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, w) && same(left, l)), Not::unpaired(size)), Step::mk([], Is::good, Now::these([size]))),
+                if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, w) && Nat::eq_bool(left, l)), Not::unpaired(size)), Step::mk([], Is::good, Now::these([size]))),
         }) = Stepped::ok(step_) → Follows(L, a, size, h, s, step_) := λ now => match now {
-            these(_) => λ _ e => Option::none_ne_some(step_, cong_fn(step_in, e), _),
+            these(_) => λ _ e => Option::none_ne_some(cong_fn(step_in, e)),
             away(refs2, ways2, was, left) => λ now_ e => {
                 let E := went_on(_, _, _, e);
                 let all_ := Places::and_parts_(_, _, is_yes(_, _, E.none));
@@ -277,7 +277,7 @@ namespace Native::Owning::Outline {
                 have same_ := same_all_so(refs2)(refs, is_yes(_, _, E.none));
                 Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, is_.trans(cong_fn(Is::back, same_)), vs, args, fine, x))
             },
-            _ => λ _ e => Option::none_ne_some(step_, cong_fn(step_in, e), _),
+            _ => λ _ e => Option::none_ne_some(cong_fn(step_in, e)),
         };
         on(_, Refl(), e)
     }

@@ -36,13 +36,13 @@ namespace Native::Optimize {
             },
             Some(a) => match b {
                 None => false,
-                Some(b) => same(a, b),
+                Some(b) => Nat::eq_bool(a, b),
             },
         }
     }
 
     fn same_line(a, b: Line) → Bool {
-        same(a.counter, b.counter) && (same(a.scale, b.scale) && same_base(a.base, b.base))
+        Nat::eq_bool(a.counter, b.counter) && (Nat::eq_bool(a.scale, b.scale) && same_base(a.base, b.base))
     }
 
     fn has_line(xs: List<Line>, l: Line) → Bool {
@@ -125,7 +125,7 @@ namespace Native::Optimize {
             },
             shift(k, w) => match k {
                 left => match b {
-                    constant(c) => one_of(leb(Succ(c), bits(w)), scaled_shape(w, a, pow(2, c)), Shape::unknown),
+                    constant(c) => one_of(Nat::le_bool(Succ(c), bits(w)), scaled_shape(w, a, 2 ^ c), Shape::unknown),
                     _ => Shape::unknown,
                 },
                 _ => Shape::unknown,
@@ -171,7 +171,7 @@ namespace Native::Optimize {
                 [] => [],
                 [b, ..bs] => [
                     match x {
-                        moved(q) => b && same(q, r),
+                        moved(q) => b && Nat::eq_bool(q, r),
                         _ => false,
                     }, ..
                     ih(r + 1, bs)
@@ -182,9 +182,9 @@ namespace Native::Optimize {
 
     // `outer` says what the places from before the loop hold, and there are `base` of them.
     fn shape_at(outer: ℕ → Shape, base: ℕ, inside: Table<Shape>, n: ℕ) → Shape {
-        match leb(Succ(n), base) {
+        match Nat::le_bool(Succ(n), base) {
             true => outer(n),
-            false => match inside.get(sub(n, base)) {
+            false => match inside.get(n - base) {
                 None => Shape::unknown,
                 Some(s) => s,
             },
@@ -231,9 +231,9 @@ namespace Native::Optimize {
     fn power_within(bits_left: ℕ) → ℕ → Bool {
         match bits_left {
             0 => λ _ => false,
-            _ + 1 with (ih) => λ n => match same(n, 1) {
+            _ + 1 with (ih) => λ n => match Nat::eq_bool(n, 1) {
                 true => true,
-                false => match same(n % 2, 0) {
+                false => match Nat::eq_bool(n % 2, 0) {
                     true => ih(n / 2),
                     false => false,
                 },
@@ -247,7 +247,7 @@ namespace Native::Optimize {
         match xs {
             [] => false,
             [x, .._] with (ih) =>
-                same(x.counter, l.counter) && (same(x.scale, l.scale) && ! same_base(x.base, None)) || ih,
+                Nat::eq_bool(x.counter, l.counter) && (Nat::eq_bool(x.scale, l.scale) && ! same_base(x.base, None)) || ih,
         }
     }
 
@@ -395,7 +395,7 @@ namespace Native::Optimize {
         let seen :=
             seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty), Seen::mk([], vs.map(λ _ => true), true));
         match seen.plain {
-            true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + vs.len()))),
+            true => more_of(vs, chosen_lines(seen, seen.lines)(values_enough - (used + vs.len()))),
             false => no_more(vs),
         }
     }

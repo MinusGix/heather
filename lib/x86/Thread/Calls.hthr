@@ -45,7 +45,7 @@ namespace View {
 // The return address is there to be read, and is an address of ordinary code.
 record Called(own: Rights, v: View) {
     readable: own.Reads(v.top()),
-    lands: Lt(v.returnTo().to_nat(), pow(2, 47)),
+    lands: v.returnTo().to_nat() < 2 ^ 47,
     // The direction flag is clear, so `rep movsb` copies upwards. The calling
     // rules promise it.
     up: v.flags.df = false,
@@ -62,11 +62,11 @@ record HasReturned(v, w: View) {
 
 namespace Bits {
     // A number that is at most some word's is itself a word.
-    theorem small(i: ℕ, x: Bits(64), h: Le(i, x.to_nat())): toNat(bv(i, 64)) = i {
+    theorem small(i: ℕ, x: Bits(64), h: i <= x.to_nat()): toNat(bv(i, 64)) = i {
         BitVec::to_nat_of_nat(64, i, within(i, x.to_nat(), _, h, BitVec::to_nat_lt_pow(x)))
     }
 
-    theorem counted(i: ℕ, x: Bits(64), h: Le(i, x.to_nat()), e: bv(i, 64) = x): i = x.to_nat() {
+    theorem counted(i: ℕ, x: Bits(64), h: i <= x.to_nat(), e: bv(i, 64) = x): i = x.to_nat() {
         Eq::trans(small(i, x, h), map_eq(λ (y: Bits(64)) => y.to_nat(), _, _, e))
     }
 
@@ -81,7 +81,7 @@ namespace Bytewise {
     }
 }
 
-theorem eight_fits: Le(8, pow(2, 64)) { le_of_leb(8, pow(2, 64), Refl()) }
+theorem eight_fits: 8 <= 2 ^ 64 { le_of_leb(8, 2 ^ 64, Refl()) }
 
 // A stored word is what a load at the same place reads.
 theorem Bytewise::word_kept(m: Bytewise, la: Linear, x: Bits(64)): m.write(8, la, x).word(64, 8, la) = x {
@@ -129,9 +129,9 @@ namespace View {
     theorem calls(
         { own: Rights }, v: View, back, to: Linear,
         room: own.Writes(Range::mk(v.down(), 8)),
-        lands: Lt(back.to_nat(), pow(2, 47)), up: v.flags.df = false,
+        lands: back.to_nat() < 2 ^ 47, up: v.flags.df = false,
     ): Called(own, v.called(back, to)) {
-        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), called_returns(v, back, to), lands), up = up)
+        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, called_returns(v, back, to), lands), up = up)
     }
 
     theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(v.called(back, to), w)): Resumed(v, back, w) {

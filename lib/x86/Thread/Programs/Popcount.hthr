@@ -82,7 +82,7 @@ theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false):
 }
 
 theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64))): x = BitVec::zero(n := 64) {
-    BitVec::to_nat_inj(x, bv(0, 64), same_sound(_, _, h))
+    BitVec::to_nat_inj(same_sound(_, _, h))
 }
 
 theorem end_here(i, k: ℕ, g: k = 0): i = i + k { by omega }
@@ -157,7 +157,7 @@ namespace Popcount {
             λ more => {
                 let y := x & (x - bv(1, 64));
                 have fewer: Succ(y.count_ones()) = k := Bits::lowest_cleared(x, more).trans(some);
-                Eventually::Around::turned(y.count_ones(), eq_subst_r(λ (n: ℕ) => Lt(y.count_ones(), n), fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ (n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
+                Eventually::Around::turned(y.count_ones(), eq_subst_r(λ (n: ℕ) => y.count_ones() < n, fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ (n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
             },
         ))
     }

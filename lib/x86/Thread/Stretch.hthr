@@ -60,8 +60,8 @@ namespace Rights {
         match gone {
             None => h,
             Some(r) => match h {
-                Inl(reads) => Inl(Bool::and_true_split(_, _, reads).left),
-                Inr(writes) => Inr(Bool::and_true_split(_, _, writes).left),
+                Inl(reads) => Inl(Bool::and_true_split(reads).left),
+                Inr(writes) => Inr(Bool::and_true_split(writes).left),
             },
         }
     }
@@ -72,7 +72,7 @@ namespace Rights {
     ): own.writes(la) {
         match gone {
             None => h,
-            Some(r) => Bool::and_true_split(_, _, h).left,
+            Some(r) => Bool::and_true_split(h).left,
         }
     }
 
@@ -142,7 +142,7 @@ namespace Label {
     theorem leaves_is({ n: ℕ }, { j: Fin(n) }, { l: Label(n) }, h: leaves(j, l)): LeavesUser(j, l) {
         match l {
             processor(k, e) => {
-                let ⟨same, event⟩ := Bool::and_true_split(_, _, h);
+                let ⟨same, event⟩ := Bool::and_true_split(h);
                 let it := leaves_event(event);
                 (it.fst, (map_eq(λ (k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)).trans(map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
             },
@@ -294,7 +294,7 @@ namespace BetweenCalls {
         match is: beq(s, Succ(t)) {
             true => Inl(same_nat(_, _, is)),
             false => {
-                let ⟨still, no⟩ := Bool::and_true_split(_, _, h);
+                let ⟨still, no⟩ := Bool::and_true_split(h);
                 Inr(⟨still, Bool::not_true_split(_, no)⟩)
             },
         }
@@ -436,8 +436,8 @@ namespace BetweenCalls {
                 let none := back.snd.fst.snd;
                 let g := back.snd.snd.fst;
                 let ⟨there, shows, ready⟩ := back.snd.snd.snd;
-                have end: t + std::num::nat::sub(u, t) = u := gap(t, u, by omega);
-                have quiet: (y: ℕ) → (t <= y) → (y < t + std::num::nat::sub(u, t)) → (calm.calls(y) = false) := λ y from to => match lt_or_ge(t, y) {
+                have end: t + (u - t) = u := gap(t, u, by omega);
+                have quiet: (y: ℕ) → (t <= y) → (y < t + (u - t)) → (calm.calls(y) = false) := λ y from to => match lt_or_ge(t, y) {
                     Inl(past) => {
                         have sooner: y < u := by omega;
                         calm.away(none(y, past, sooner))
@@ -446,7 +446,7 @@ namespace BetweenCalls {
                         eq_subst_l(λ (y: ℕ) => calm.calls(y) = false, (by omega: y = t), calm.no_call(runs, Label::visit_no_call(enters))),
                 };
                 have here': calm.still(s, u) :=
-                    eq_subst_r(λ (u: ℕ) => calm.still(s, u), end, calm.still_on(t, std::num::nat::sub(u, t), here, quiet));
+                    eq_subst_r(λ (u: ℕ) => calm.still(s, u), end, calm.still_on(t, u - t, here, quiet));
                 (u, (
                     (later, λ w after before => {
                         rw(runs_from);

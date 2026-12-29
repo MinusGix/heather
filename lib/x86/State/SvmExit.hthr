@@ -146,5 +146,5 @@ namespace SvmExit {
 
     fn pmlFull → ℕ { 0x407 }
 
-    fn invalid → ℕ { pow(2, 64) - 1 }
+    fn invalid → ℕ { 2 ^ 64 - 1 }
 }

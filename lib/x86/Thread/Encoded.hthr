@@ -53,11 +53,11 @@ namespace AsmLine {
         x: ℕ, a, b, c, d: Bool,
         first: a = true → c = true,
         more: b = true → d = true,
-    ): Le(version(0, a, b), version(x, c, d)) {
+    ): version(0, a, b) <= version(x, c, d) {
         match a {
             true => match b {
                 true =>
-                    eq_subst_r(λ (c: Bool) => Le(2, version(x, c, d)), first(Refl()), eq_subst_r(λ (d: Bool) => Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
+                    eq_subst_r(λ (c: Bool) => 2 <= version(x, c, d), first(Refl()), eq_subst_r(λ (d: Bool) => 2 <= version(x, true, d), more(Refl()).symm, le_max_r(x, 2))),
                 false => le_of_leb(0, version(x, c, d), Refl()),
             },
             false => le_of_leb(0, version(x, c, d), Refl()),
@@ -65,7 +65,7 @@ namespace AsmLine {
     }
 
     theorem avx10_grows(features: List<Feature>, cpu: CpuModel, has: cpu.HasAll(features)):
-        Le(Portable::baseline(Mode::long64, features).cpu.avx10Version(), cpu.avx10Version())
+        Portable::baseline(Mode::long64, features).cpu.avx10Version() <= cpu.avx10Version()
     {
         version_grows(cpu.cpuid(0x24, 0).ebx.field(0, 8), features.contains(Feature::avx10), features.contains(Feature::avx10v2), cpu.has(Feature::avx10), cpu.has(Feature::avx10v2), has(Feature::avx10), has(Feature::avx10v2))
     }
@@ -77,7 +77,7 @@ namespace AsmLine {
     }
 
     theorem encoded_right(features: List<Feature>, l: AsmLine, h: encoded(features, l)): RightWith(features, l) {
-        let both := Bool::and_true_split(_, _, h);
+        let both := Bool::and_true_split(h);
         RightWith(some = le_of_leb(1, l.size(), both.left), decodes = λ cpu apx has => RoundTrip::portableEncodingsDecode(Portable::baseline(Mode::long64, features), _, l.instr, l.bytes, extends(features, cpu, apx, has), List::member_of(l.bytes, _, both.right)))
     }
 }

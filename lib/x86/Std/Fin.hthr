@@ -3,13 +3,13 @@ import x86::Std::Nat;
 
 record Fin(n: ℕ) {
     val: ℕ,
-    isLt: Lt(val, n),
+    isLt: val < n,
 }
 
 namespace Fin {
-    theorem above_zero(n: ℕ): Lt(0, Succ(n)) { by omega }
+    theorem above_zero(n: ℕ): 0 < Succ(n) { by omega }
 
-    theorem both_up(a, n: ℕ, h: Lt(a, n)): Lt(Succ(a), Succ(n)) { by omega }
+    theorem both_up(a, n: ℕ, h: a < n): Succ(a) < Succ(n) { by omega }
 
     fn first(n: ℕ) → Fin(Succ(n)) { Fin(val = 0, isLt = above_zero(n)) }
 

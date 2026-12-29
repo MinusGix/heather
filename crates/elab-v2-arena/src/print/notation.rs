@@ -76,7 +76,7 @@ impl<'a> Printer<'a> {
             let ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
                 .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
             for id in ids {
-                let Some((params, operands, term)) = self.method(id, class, field) else { continue };
+                let Some((arity, params, operands, term)) = self.method(id, class, field) else { continue };
                 // `rem := imod` leaves the operands out.
                 let taken = match symbol { "neg" | "count" | "[]" => operands, _ => operands.max(2) };
                 let Some(term) = self.with_operands(term, taken - operands) else { continue };
@@ -85,7 +85,7 @@ impl<'a> Printer<'a> {
                 // One that only passes its operands on would be found everywhere.
                 if args.is_empty() { continue }
                 let symbol = if symbol == "neg" { "-" } else { symbol };
-                found.entry(head).or_default().push(Meaning { symbol, params, operands, term });
+                found.entry(head).or_default().push(Meaning { symbol, arity, params, operands, term });
             }
         }
         // `x + y` of rationals computes to `radd(x, y)`, as the instance of their field says.
@@ -106,7 +106,7 @@ impl<'a> Printer<'a> {
     /// class extends, declares.
     pub(crate) fn declared_meanings(&mut self, id: u32, found: &mut HashMap<u32, Vec<Meaning>>) {
         let m = self.m;
-        let Some((params, body)) = self.instance_body(id) else { return };
+        let Some((arity, params, body)) = self.instance_body(id) else { return };
         let numbers = self.has_every_number(id);
         let mut todo = vec![body];
         while let Some(x) = todo.pop() {
@@ -126,7 +126,7 @@ impl<'a> Printer<'a> {
                 if self.is(head, "std::core::logic", "Iff") { continue }
                 if operands > taken || args.len() < taken || m.projection(head).is_some() || m.arith_op(head).is_some()
                     || !args[args.len() - taken..].iter().zip((0..taken as u32).rev()).all(|(&x, i)| self.a.get(x) == Var(i)) { continue }
-                found.entry(head).or_default().push(Meaning { symbol, params, operands: taken, term });
+                found.entry(head).or_default().push(Meaning { symbol, arity, params, operands: taken, term });
             }
         }
     }
@@ -150,29 +150,36 @@ impl<'a> Printer<'a> {
         let Some(limit) = m.families[&literal].projections.iter().position(|p| p == "limit") else { return true };
         let ids: Vec<_> = m.candidates(vec![instance::Head::Global(literal), instance::Head::Global(carrier)]).iter().map(|x| x.0).collect();
         // `None`, or `Some(most)`.
-        !ids.into_iter().any(|id| self.method(id, literal, limit).is_some_and(|(_, _, limit)| self.a.head_args(limit).1.len() == 2))
+        !ids.into_iter().any(|id| self.method(id, literal, limit).is_some_and(|(_, _, _, limit)| self.a.head_args(limit).1.len() == 2))
     }
 
-    /// The body of an instance, and how many parameters it is under.
-    pub(crate) fn instance_body(&mut self, id: u32) -> Option<(usize, E)> {
+    /// Pattern universe parameters `Param(0..arity)` for importing an instance body.
+    pub(crate) fn pattern_levels(&mut self, arity: u16) -> Option<u32> {
+        let args = (0..arity).map(|k| self.a.levels.put(k::LevelExpr::param(k))).collect::<Result<Vec<_>>>().ok()?;
+        self.a.levels.list(args).ok()
+    }
+
+    /// The body of an instance, its universe arity, and how many parameters it is under.
+    pub(crate) fn instance_body(&mut self, id: u32) -> Option<(u16, usize, E)> {
         let &body = self.m.definitions.get(id as usize)?.as_ref()?;
-        let ls = self.a.levels.list(vec![0; self.m.arity(id) as usize]).ok()?;
+        let arity = self.m.arity(id);
+        let ls = self.pattern_levels(arity)?;
         let mut body = self.a.import(self.m, body, ls, 0).ok()?;
         let mut params = 0;
         while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
-        Some((params, body))
+        Some((arity, params, body))
     }
 
     // The body of a method in an instance, under all its parameters.
-    pub(crate) fn method(&mut self, id: u32, class: u32, field: usize) -> Option<(usize, usize, E)> {
+    pub(crate) fn method(&mut self, id: u32, class: u32, field: usize) -> Option<(u16, usize, usize, E)> {
         let m = self.m;
-        let (params, body) = self.instance_body(id)?;
+        let (arity, params, body) = self.instance_body(id)?;
         let (Global(ctor, _), fields) = self.a.head_args(body) else { return None };
         if m.built_by(ctor) != Some(class) { return None }
         let mut body = *fields.get(m.families[&class].params.len() + field)?;
         let mut operands = 0;
         while let Lam(_, inner) = self.a.get(body) { body = inner; operands += 1; }
-        Some((params, operands, body))
+        Some((arity, params, operands, body))
     }
 
     /// `at` from the halves that were found: `p` for `p.fst` and `p.snd`, and `(i, j)`
@@ -217,7 +224,8 @@ impl<'a> Printer<'a> {
         for x in meanings.get(&id)? {
             let mut found = vec![None; x.params + x.operands];
             self.halves.clear();
-            if !self.matches_part(x.term, t, &mut found) { continue }
+            self.begin_levels(x.arity);
+            if !self.matches_part(x.term, t, &mut found) || !self.finish_levels() { continue }
             // Without the proof, nothing says that `xs[i]` could be written here.
             let pairs = x.symbol == "[]" && x.operands == 3 && self.mentions(x.term, 0);
             if !self.join_halves(&mut found, pairs) { continue }
@@ -446,14 +454,15 @@ impl<'a> Printer<'a> {
         let op = self.m.arith_op(id)?;
         let (op, given) = match self.a.get(given[0]) { Succ(x) if op == "<=" => ("<", [x, given[1]]), _ => (op, given) };
         for x in self.meanings().values().flatten().filter(|x| x.symbol == op && x.operands == 2) {
-            let (Global(order, _), args) = self.a.head_args(x.term) else { continue };
+            let (Global(order, order_ls), args) = self.a.head_args(x.term) else { continue };
             let Some(&Some(body)) = self.m.definitions.get(order as usize) else { continue };
-            let Ok(body) = self.a.levels.list(vec![0; self.m.arity(order) as usize]).and_then(|ls| self.a.import(self.m, body, ls, 0))
+            let Ok(body) = self.a.import(self.m, body, order_ls, 0)
                 .and_then(|f| self.a.apply(f, &args)).and_then(|x| self.a.beta(x)) else { continue };
             let (Global(id, _), sides) = self.a.head_args(body) else { continue };
             if self.m.arith_op(id) != Some(op) || sides.len() != 2 { continue }
             let mut found = vec![None; x.params + 2];
-            if !(self.matches(sides[0], given[0], &mut found) && self.matches(sides[1], given[1], &mut found)) { continue }
+            self.begin_levels(x.arity);
+            if !(self.matches(sides[0], given[0], &mut found) && self.matches(sides[1], given[1], &mut found) && self.finish_levels()) { continue }
             if let [Some(p), Some(q)] = found[x.params..] { return Some((op, [p, q])) }
         }
         None

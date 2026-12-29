@@ -212,7 +212,7 @@ namespace SetTactic {
     fn find(ls: List<SetLeaf>, k: SetRole, i: ℕ) → Option<ℕ> {
         match ls {
             [] => None,
-            [l, ..t] with (ih) => match Bool::and(same(l.role.id(), k.id()), same(i, l.node_id)) {
+            [l, ..t] with (ih) => match Bool::and(Nat::eq_bool(l.role.id(), k.id()), Nat::eq_bool(i, l.node_id)) {
                 true => Some(0),
                 false => match ih {
                     None => None,
@@ -230,7 +230,7 @@ namespace SetTactic {
     }
 
     fn element(s: SnapInfo, ls: List<SetLeaf>, x, y: ℕ) → SetRead {
-        match same(x, y) {
+        match Nat::eq_bool(x, y) {
             true => SetRead::mk(ls, BLit(true)),
             false => atom(s, ls, ElementLeaf, y),
         }
@@ -340,7 +340,7 @@ namespace SetTactic {
                 let fs := facts(s, h, local_types(s));
                 let r := read_want(s, h, fs.leaves, w);
                 let n := r.leaves.len();
-                match leb(n, bool_taut_atoms()) {
+                match Nat::le_bool(n, bool_taut_atoms()) {
                     false => SetAtomLimit,
                     true => match counter(n, fs.facts, r.claim) {
                         Some(v) => SetCounterexample(notes(r.leaves, 0, v)),

@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import native::table;
 import native::owning::rules;
@@ -807,7 +807,7 @@ namespace Places {
     theorem some_in(i, n: ℕ, low: i < n): 0 < n { by omega }
 
     theorem out_spot(ps: ℕ → Cell, e: Path, n, i: ℕ, low: i < n):
-        Bool::select(same(n, 0), e, outer(ps)(e)) = outer(ps)(e)
+        (if n = 0 { e } else { outer(ps)(e) }) = outer(ps)(e)
     {
         side_false(_, _, _, not_true(_, λ none_ => no_cells(n, i, none_, low)))
     }
@@ -863,7 +863,7 @@ namespace Places {
         let far: ℕ → Bool :=
             λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b))));
         let h := every_one(count(c), _, every_one(count(c), _, h, i, low), j, less);
-        match yes: same(i, j) {
+        match yes: Nat::eq_bool(i, j) {
             true => Inl(same_sound(i, j, yes)),
             false => {
                 let h := from_some(_, false, far, one.a, one.is_).symm.trans(or_right(_, _, yes, h));
@@ -1059,9 +1059,9 @@ namespace Places {
         h: Points(Grafted(d)(y), p),
         e: Points(Grafted(d)(z), q),
     ): Apart(p, q) {
-        let ⟨old, ok⟩ := Bool::and_true_split(_, _, ok);
-        let ⟨both, ok⟩ := Bool::and_true_split(_, _, ok);
-        let ⟨left, right⟩ := Bool::and_true_split(_, _, ok);
+        let ⟨old, ok⟩ := Bool::and_true_split(ok);
+        let ⟨both, ok⟩ := Bool::and_true_split(ok);
+        let ⟨left, right⟩ := Bool::and_true_split(ok);
         match stored(d, i, y, p, one, h) {
             kept(n, h) => match stored(d, j, z, q, two, e) {
                 kept(_, e) => d.w.facts.split(i, j, y, z, p, q, old, no, one, two, h, e),
@@ -1076,7 +1076,7 @@ namespace Places {
                         or_right(_, _, maybe, every_one(count(c), λ a => lent_not_in(f, c, a, i) || every(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(a, b)), both, in_.j, in_.low));
                     let ok :=
                         or_right(_, _, maybe2, every_one(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(in_.j, b), ok, in2.j, in2.low));
-                    let ⟨parted_, ok⟩ := Bool::and_true_split(_, _, ok);
+                    let ⟨parted_, ok⟩ := Bool::and_true_split(ok);
                     let one := in_held(d, Name::root(in_.j), r, ⟨b, (under_ours(in_), holds)⟩);
                     let two := in_held(d, Name::root(in2.j), r2, ⟨b2, (under_ours(in2), holds2)⟩);
                     let far :=
@@ -1596,7 +1596,7 @@ namespace Places {
                 λ r => {
                     let go: (o: Option<ℕ>) → from_arg(o, f.use_(Name::reg(r)) && safe(f, c, steady, Name::reg(r)), λ l => g.use_(Name::reg(l))) → Leads(Grafted(d), Layout(d), from_arg(o, s.regs(r), λ l => outward(ps, u.regs(l))), from_arg(o, m.regs(r), mu.regs)) := λ o => match o {
                         None => λ may => {
-                            have two := Bool::and_true_split(_, _, may);
+                            have two := Bool::and_true_split(may);
                             leads_still(d, Name::reg(r), _, _, two.right, λ _ h => h, d.w.facts.live(r, two.left))
                         },
                         Some(l) =>
@@ -1605,8 +1605,8 @@ namespace Places {
                     go(pick(c.back, r))
                 },
                 λ j z may under => {
-                    let ⟨two, new⟩ := Bool::and_true_split(_, _, may);
-                    have two := Bool::and_true_split(_, _, two);
+                    let ⟨two, new⟩ := Bool::and_true_split(may);
+                    have two := Bool::and_true_split(two);
                     match look(d, z) {
                         mine(b, in_, is_, tree, adr) => {
                             let usable :=
@@ -1638,7 +1638,7 @@ namespace Places {
                 λ x p h => born_back(d, x, p, h),
                 λ r => {
                     let go: (o: Option<ℕ>) → from_arg(o, f.use_(Name::reg(r)) && safe(f, c, steady, Name::reg(r)), λ l => g.use_(Name::reg(l))) → from_arg(o, s.regs(r), λ l => outward(ps, u.regs(l))) = Cell::none → False := λ o => match o {
-                        None => λ may h => d.w.facts.holds(r, Bool::and_true_split(_, _, may).left, h),
+                        None => λ may h => d.w.facts.holds(r, Bool::and_true_split(may).left, h),
                         Some(l) => λ may h => d.world.facts.holds(l, may, out_none(ps, _, h)),
                     };
                     go(pick(c.back, r))

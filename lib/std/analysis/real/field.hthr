@@ -30,14 +30,6 @@ theorem CReal::abs_iff(x, e: CReal): |x| <= e ↔ x.abs() <= e {
         λ neg => by linarith(CReal::abs_of_nonneg((by linarith: 0 <= -x)), CReal::abs_neg(x), h)), λ h => by linarith⟩
 }
 
-// Where the size of a number computes, the larger of two is half of `x + y + |x - y|`.
-fn Max::of_abs<K: OrderedField>(size: K → K, h: ∀ x, e: K, |x| <= e ↔ size(x) <= e) → Max<K> {
-    Max {
-        max: λ x y => (x + y + size(x - y)) / 2,
-        le_max_left: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
-        le_max_right: λ x y => by linarith(h(x - y, _).mpr(K.le_refl(_))),
-        max_le: λ x y z hx hy => by linarith(h(x - y, z + z - x - y).mp(by linarith)),
-    }
-}
-
 inst fn CReal::max → Max<CReal> { Max::of_abs(CReal::abs, CReal::abs_iff) }
+
+inst fn CReal::min → Min<CReal> { Min::of_abs(CReal::abs, CReal::abs_iff) }

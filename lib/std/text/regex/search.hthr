@@ -73,7 +73,7 @@ theorem letters_plain(t: Text, plain: t.cut() = None): letters(t) = Regex::byte_
             if newline: c = Text::newline() {
                 by ground(plain, newline)
             } else {
-                have other: ¬(c.to_nat() = 10) := λ same => newline(BitVec::to_nat_inj(c, Text::newline(), same));
+                have other: ¬(c.to_nat() = 10) := λ same => newline(BitVec::to_nat_inj(same));
                 match open: Text::cut(rest) {
                     None => by ground(ih(open), other, letters, Regex::byte_codes),
                     Some(_) => by ground(plain, newline),
@@ -178,9 +178,9 @@ theorem reads_next<S>(
 ): Reads(d, text, k + 1, d.search().step(Some(q), c.to_nat())) {
     let ⟨p, state⟩ := h;
     let after := text.drop(Succ(k));
-    have inside: k < text.len() := nth_some_below(_, _, _, here);
+    have inside: k < text.len() := nth_some_below(here);
     have rest: p.rest = [c, ..after] :=
-        p.rest_is.symm.trans(drop_here(text, k, inside).trans(cong_fn(λ c => [c, ..after], Option::some_inj(_, _, at_nth(text, k, inside).symm.trans(here)))));
+        p.rest_is.symm.trans(drop_here(text, k, inside).trans(cong_fn(λ c => [c, ..after], Option::some_inj(at_nth(text, k, inside).symm.trans(here)))));
     have joined: p.line ++ [c, ..after] = (p.line ++ [c]) ++ after := append_assoc(p.line, [c], after).symm;
     have whole: text = p.before ++ ((p.line ++ [c]) ++ after) :=
         p.whole.trans(cong_fn(λ r => p.before ++ r, cong_fn(λ r => p.line ++ r, rest).trans(joined)));
@@ -190,7 +190,7 @@ theorem reads_next<S>(
     have place := p.place;
     rw(Dfa::search);
     if newline: c.to_nat() = 10 {
-        have newline: c = 10 := BitVec::to_nat_inj(c, 10, newline);
+        have newline: c = 10 := BitVec::to_nat_inj(newline);
         have ran: d.run(Regex::byte_codes(p.line)) = d.accept(q) := cong_fn(d.accept, state.symm);
         have line := wanted_line(d, p.line, after, p.plain);
         rw(newline) in whole;
@@ -201,7 +201,7 @@ theorem reads_next<S>(
             true => Found {
                 before: p.before, line: p.line ++ [10], rest: after, whole: whole, place: by omega, some: by omega, first: line, one: λ j before here => {
                     rw(nth_append_lt(p.line, [10], j, by omega)) in here;
-                    plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here))
+                    plain_has_none(p.line, p.plain, nth_mem(here))
                 }, fresh: p.fresh
             },
             false => {
@@ -269,7 +269,7 @@ theorem row_is_none<S>(
     have wide := right.wide;
     let ⟨i, there, place, _⟩ := here;
     match i {
-        0 => ⟨λ _ => Option::some_inj(_, _, there).symm, λ _ => BitVec::to_nat_inj(row, 0, by omega)⟩,
+        0 => ⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(by omega)⟩,
         j + 1 => ⟨
             λ zero => {
                 have none: row.to_nat() = 0 := cong_fn(λ r => r.to_nat(), zero);
@@ -280,7 +280,7 @@ theorem row_is_none<S>(
                 rw(none) in there;
                 match j {
                     0 => by ground(there),
-                    k + 1 => false_elim(right.fresh(None, nth_mem(right.more, k, None, there), Inl(Refl()))),
+                    k + 1 => false_elim(right.fresh(None, nth_mem(there), Inl(Refl()))),
                 }
             },
         ⟩,
@@ -358,7 +358,7 @@ theorem walk_ends<S>(
         } else {
             {
                 have within := so_far.inside;
-                Inr(BitVec::to_nat_inj(_, _, by omega))
+                Inr(BitVec::to_nat_inj(by omega))
             }
         }
     }⟩;
@@ -390,7 +390,7 @@ theorem last_is_newline(
     if begun: 0 < line.len() {
         have place: (before ++ line).len() - 1 = before.len() + (line.len() - 1) := by omega;
         rw(place, nth_append_r(before, line, line.len() - 1)) in last;
-        have there: c ∈ line := nth_mem(line, line.len() - 1, c, last);
+        have there: c ∈ line := nth_mem(last);
         ⟨
             λ newline => { rw(newline) in there; false_elim(plain_has_none(line, plain, there)) },
             λ none => by omega,
@@ -408,7 +408,7 @@ theorem last_is_newline(
                     by omega
                 };
                 rw(ends, none, place, append_nil(b ++ [10]), List::nth_snoc_here(b, 10)) in last;
-                ⟨λ _ => by omega, λ _ => Option::some_inj(_, _, last).symm⟩
+                ⟨λ _ => by omega, λ _ => Option::some_inj(last).symm⟩
             },
         }
     }
@@ -445,7 +445,7 @@ theorem at_end<S>(
                     rw(nothing);
                     by ground(wants, begun, good)
                 };
-                Found { before: p.before, line: p.line, rest: p.rest, whole: p.whole, place: p.place, some: begun, first: first, one: λ j _ here => plain_has_none(p.line, p.plain, nth_mem(p.line, j, 10, here)), fresh: p.fresh }
+                Found { before: p.before, line: p.line, rest: p.rest, whole: p.whole, place: p.place, some: begun, first: first, one: λ j _ here => plain_has_none(p.line, p.plain, nth_mem(here)), fresh: p.fresh }
             },
             λ h => match h {
                 Inl(ten) => {
@@ -651,15 +651,15 @@ theorem found_there<S>(
     found: Found(d, xs.window(from.to_nat(), n.to_nat()), stop.to_nat() - from.to_nat()),
     there: stop.to_nat() <= xs.len(),
 ):
-    d.wanted(xs.window(from.to_nat(), n.to_nat())) = [xs.window(line_start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))]
+    d.wanted(xs.window(from.to_nat(), n.to_nat())) = [xs.window(Line::start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))]
 {
     let ⟨before, line, rest, whole, place, some, first, one, fresh⟩ := found;
     have text := len_window(xs, from.to_nat(), n.to_nat(), fits);
     have parts: xs.window(from.to_nat(), n.to_nat()).len() = before.len() + (line.len() + rest.len()) :=
         cong_fn(λ t => t.len(), whole).trans(len_append(before, line ++ rest).trans(cong_fn(λ k => before.len() + k, len_append(line, rest))));
     have stops: stop.to_nat() = from.to_nat() + before.len() + line.len() := by omega;
-    have ⟨the_line, after⟩ := parts_there(xs, from.to_nat(), n.to_nat(), before, line, rest, whole, by omega);
-    have start := line_start_is(
+    have ⟨the_line, after⟩ := List::window_parts(xs, from.to_nat(), n.to_nat(), before, line, rest, whole, by omega);
+    have start := Line::start_is(
         before,
         line,
         xs,
@@ -722,7 +722,7 @@ theorem next_line<S>(
     there: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() <= xs.len(),
 ):
     let stop := find_line(t.class, t.next, start, xs, n, from, fits);
-    d.wanted(xs.window(from.to_nat(), n.to_nat())) = if stop = from { [] } else { [xs.window(line_start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))] }
+    d.wanted(xs.window(from.to_nat(), n.to_nat())) = if stop = from { [] } else { [xs.window(Line::start(xs, from, stop, there).to_nat(), stop.to_nat()), ..d.wanted(xs.window(stop.to_nat(), n.to_nat()))] }
 {
     have ⟨after, next⟩ := find_line_finds(right, start, first, xs, n, from, fits, inside);
     if none: find_line(t.class, t.next, start, xs, n, from, fits) = from {
@@ -732,7 +732,7 @@ theorem next_line<S>(
         next
     } else {
         have some: 0 < find_line(t.class, t.next, start, xs, n, from, fits).to_nat() - from.to_nat() := {
-            if same: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() = from.to_nat() { false_elim(none(BitVec::to_nat_inj(_, _, same))) } else { by omega }
+            if same: find_line(t.class, t.next, start, xs, n, from, fits).to_nat() = from.to_nat() { false_elim(none(BitVec::to_nat_inj(same))) } else { by omega }
         };
         found_there(xs, n, from, _, fits, inside, next.found(some), there)
     }

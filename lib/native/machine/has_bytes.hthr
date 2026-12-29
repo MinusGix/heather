@@ -83,14 +83,14 @@ namespace Native::Bytes {
     }
 
     // The distance of a slot, if the frame is below 2 GiB.
-    fn slot_distance(l: ℕ) → Bits(32) { BitVec::of_nat(8 * sub(l, 15)) }
+    fn slot_distance(l: ℕ) → Bits(32) { BitVec::of_nat(8 * (l - 15)) }
 
-    fn near_slot(l: ℕ) → Bool { leb(Succ(8 * sub(l, 15)), 2147483648) }
+    fn near_slot(l: ℕ) → Bool { Nat::le_bool(Succ(8 * (l - 15)), 2147483648) }
 
     theorem slot_address_of(l: ℕ, h: near_slot(l)):
         slot_address(l) = address_of(WhereAt::base(Gpr::rsp), slot_distance(l))
     {
-        map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * sub(l, 15), le_of_leb(_, _, h)))
+        map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * (l - 15), le_of_leb(_, _, h)))
     }
 
     theorem place_there(size: Size, l: ℕ, h: near_slot(l)): PlaceThere(size, place_operand(size, l)) {
@@ -158,7 +158,7 @@ namespace Native::Bytes {
         n, l: ℕ,
         h: Succ(l) <= 15 + n,
         room: Succ(8 * n) <= 2147483648,
-    ): Succ(8 * sub(l, 15)) <= 2147483648 {
+    ): Succ(8 * (l - 15)) <= 2147483648 {
         by omega
     }
 
@@ -166,11 +166,11 @@ namespace Native::Bytes {
         n, j: ℕ,
         h: 2 + j <= n,
         room: Succ(8 * n) <= 2147483648,
-    ): Succ(8 * sub(15 + j, 15)) <= 2147483648 {
+    ): Succ(8 * ((15 + j) - 15)) <= 2147483648 {
         by omega
     }
 
-    theorem in_reach(n, l: ℕ, h: in_frame(n, l), room: leb(Succ(8 * n), 2147483648)): near_slot(l) {
+    theorem in_reach(n, l: ℕ, h: in_frame(n, l), room: Nat::le_bool(Succ(8 * n), 2147483648)): near_slot(l) {
         leb_true(_, _, reach_of(n, l, le_of_leb(_, _, h), le_of_leb(_, _, room)))
     }
 
@@ -187,7 +187,7 @@ namespace Native::Bytes {
     theorem source_there(
         n: ℕ, size: Size, a: Arg,
         ok: second_ok(n, size, a),
-        room: leb(Succ(8 * n), 2147483648),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
     ): SourceThere(size, arg_source(size, a)) {
         match a {
             at_(l) => slot_source(size, l, in_reach(n, l, ok, room)),
@@ -205,7 +205,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem copy_there(n: ℕ, d: ℕ, a: Arg, ok: arg_ok(n, a), room: leb(Succ(8 * n), 2147483648)):
+    theorem copy_there(n: ℕ, d: ℕ, a: Arg, ok: arg_ok(n, a), room: Nat::le_bool(Succ(8 * n), 2147483648)):
         Found(Instr::move(Move::mov(move_size(a), TwoOperands::reg(at_reg(move_size(a), d), arg_source(move_size(a), a)))))
     {
         match a {
@@ -267,7 +267,7 @@ namespace Native::Bytes {
     theorem compare_there(
         n: ℕ, t: Test,
         ok: test_ok(n, t),
-        room: leb(Succ(8 * n), 2147483648),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
     ): Found(compare_code(t)) {
         found_compare(t.size, t.left, _, source_there(n, t.size, t.right, both_true(_, _, ok).snd, room))
     }
@@ -296,11 +296,19 @@ namespace Native::Bytes {
         }
     }
 
-    theorem slot_pair_near(n, j: ℕ, h: leb(2 + j, n), room: leb(Succ(8 * n), 2147483648)): near_slot(15 + j) {
+    theorem slot_pair_near(
+        n, j: ℕ,
+        h: Nat::le_bool(2 + j, n),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
+    ): near_slot(15 + j) {
         leb_true(_, _, pair_reach(n, j, le_of_leb(_, _, h), le_of_leb(_, _, room)))
     }
 
-    theorem wide_there(n: ℕ, w: Wide, ok: wide_ok(n, w), room: leb(Succ(8 * n), 2147483648)): Found(wide_code(w)) {
+    theorem wide_there(
+        n: ℕ, w: Wide,
+        ok: wide_ok(n, w),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
+    ): Found(wide_code(w)) {
         match w {
             wide_two(o, d, l) => found_two(o, d, l, ok),
             wide_copy(d, l) => found_vec_copy(d, l),
@@ -320,7 +328,11 @@ namespace Native::Bytes {
     }
 
     // **Every instruction of a routine has bytes**, if its frame is below 2 GiB.
-    theorem ins_there(n: ℕ, i: Ins, ok: ins_ok(n, i), room: leb(Succ(8 * n), 2147483648)): AllThere(ins_code(i)) {
+    theorem ins_there(
+        n: ℕ, i: Ins,
+        ok: ins_ok(n, i),
+        room: Nat::le_bool(Succ(8 * n), 2147483648),
+    ): AllThere(ins_code(i)) {
         let near := λ (l: ℕ) (h: in_frame(n, l)) => in_reach(n, l, h, room);
         match i {
             copy(d, a) => (copy_there(n, d, a, both_true(_, _, ok).snd, room), ()),

@@ -1494,7 +1494,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
+            Pair::swap(Pair::mk(default_selected(), Cons(Nat::eq_bool(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) { Refl() }")
 }
@@ -2019,6 +2019,7 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     declared(&lib, &mut names);
     let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
         .chain(heather_elab_v2_arena::Module::library_names())
+        .chain(heather_elab_v2_arena::Module::omega_bool_names().map(str::to_owned))
         .filter(|name| !names.contains(name) && !name.strip_suffix("::mk").is_some_and(|n| names.contains(n))).collect();
     assert_eq!(missing, [""; 0]);
     // These have their module in front. They may be constructors or fields, so
@@ -2079,12 +2080,18 @@ fn private_type_in_public_signature_rejected() {
     let err = build(&c.0, &[("b", struct_leak)]).unwrap_err();
     assert!(err.to_string().contains("exposes private type"), "{err}");
 
-    let inst_leak = "class Box<A> { get: A -> Nat }
-        priv struct Ops { f: Nat -> Nat }
-        priv theorem ops: Ops { Ops { f: λ n => n } }
-        inst fn box_nat -> Box<Nat> { Box { get: ops.f } }";
-    let err = build(&c.0, &[("c", inst_leak)]).unwrap_err();
+    let inst_type_leak = "class HasState<A> { State: Sort, init: State }
+        priv struct Secret { x: Nat }
+        inst fn has_nat -> HasState<Nat> { HasState { State: Secret, init: Secret { x: 0 } } }";
+    let err = build(&c.0, &[("c", inst_type_leak)]).unwrap_err();
     assert!(err.to_string().contains("exposes private type"), "{err}");
+
+    let inst_internal_ok = "class Box<A> { get: A -> Nat }
+        priv struct Helper { x: Nat }
+        inst fn box_nat -> Box<Nat> { Box { get: λ n => Helper { x: n }.x } }";
+    let b = build(&c.0, &[("d", inst_internal_ok), ("e", "import d; theorem ok: box_nat.get(3) = 3 { Refl() }")]).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
 }
 
 #[test]

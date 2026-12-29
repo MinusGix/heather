@@ -165,7 +165,7 @@ theorem base15: {
     let l: ℕ := 21;
     let i := NegSucc(0);
     let j := OfNat(0);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 493039 { Refl() }
 
 theorem base16: {
@@ -445,7 +445,7 @@ theorem base43: {
     let l: ℕ := 1;
     let i := OfNat(249);
     let j := OfNat(1);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 79 { Refl() }
 
 theorem base44: {
@@ -725,7 +725,7 @@ theorem base71: {
     let l: ℕ := 82;
     let i := NegSucc(6);
     let j := NegSucc(6);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 0 { Refl() }
 
 theorem base72: {
@@ -1005,7 +1005,7 @@ theorem base99: {
     let l: ℕ := 1;
     let i := OfNat(1);
     let j := OfNat(7);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 3 { Refl() }
 
 theorem base100: {
@@ -1285,7 +1285,7 @@ theorem base127: {
     let l: ℕ := 0;
     let i := OfNat(302286143108428637740);
     let j := OfNat(1);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 1 { Refl() }
 
 theorem base128: {
@@ -1565,7 +1565,7 @@ theorem base155: {
     let l: ℕ := 0;
     let i := OfNat(1);
     let j := NegSucc(0);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 1 { Refl() }
 
 theorem base156: {
@@ -1845,7 +1845,7 @@ theorem base183: {
     let l: ℕ := 5;
     let i := OfNat(1);
     let j := OfNat(7);
-    pow(k, l % 9)
+    k ^ (l % 9)
 } = 3125 { Refl() }
 
 theorem base184: {

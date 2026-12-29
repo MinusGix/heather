@@ -63,7 +63,7 @@ namespace Native::Optimize {
                 let go: (q: Option<c.ty = t>) → p.Is(t, Graph::known_at(p, t, c, q), v) := λ q => match q {
                     None => p.unknown_right(t, v),
                     Some(q) =>
-                        known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, Eq::trans(i.here, x))),
+                        known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(Eq::trans(i.here, x))),
                 };
                 go(same_ty(c.ty, t))
             },

@@ -283,7 +283,7 @@ namespace Native {
     // A larger one takes a register, like a word that is computed.
     fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
         match w {
-            w64 => leb(Succ(v.to_nat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.to_nat()),
+            w64 => Nat::le_bool(Succ(v.to_nat()), 0x8000_0000) || Nat::le_bool(0xffff_ffff_8000_0000, v.to_nat()),
             _ => true,
         }
     }
@@ -357,7 +357,7 @@ namespace Native {
     }
 
     // Of a product of twice the length.
-    fn high_half({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { BitVec::of_nat(div(mul(x.to_nat(), y.to_nat()), pow(2, n))) }
+    fn high_half({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { BitVec::of_nat((x.to_nat() * y.to_nat()) / (2 ^ n)) }
 
     fn logic_of(k: Logic, a, b: Bool) → Bool {
         match k {
@@ -367,7 +367,7 @@ namespace Native {
         }
     }
 
-    fn word_of({ n: ℕ }, b: Bool) → BitVec(n) { BitVec::of_nat(of_bit(b)) }
+    fn word_of({ n: ℕ }, b: Bool) → BitVec(n) { BitVec::of_nat(Nat::of_bit(b)) }
 
     fn or_zero({ n: ℕ }, o: Option<BitVec(n)>) → BitVec(n) {
         match o {
@@ -426,7 +426,7 @@ namespace Native {
 
     // Two words as one, the first one low.
     fn pair_of({ n: ℕ }, m: ℕ, low, high: BitVec(n)) → BitVec(m) {
-        BitVec::of_nat(mul(high.to_nat(), pow(2, n)) + low.to_nat())
+        BitVec::of_nat(high.to_nat() * (2 ^ n) + low.to_nat())
     }
 
     // All 64 bits of the product of the lower halves.
@@ -513,7 +513,7 @@ namespace Native {
     // has the fact in the right form.
     fn in_word({ n: ℕ }, count: BitVec(n)) → Sort { count.unsigned_lt_bit(BitVec::of_nat(n)) }
 
-    fn lowest({ n: ℕ }) → BitVec(n) { BitVec::shift_left(BitVec::one, sub(n, 1)) }
+    fn lowest({ n: ℕ }) → BitVec(n) { BitVec::shift_left(BitVec::one, n - 1) }
 
     // The one signed division whose result doesn't fit.
     fn overflows({ n: ℕ }, x, y: BitVec(n)) → Bool { x.eq_bit(lowest) && y.eq_bit(BitVec::complement(BitVec::zero)) }
@@ -541,7 +541,7 @@ namespace Native {
             bit_of_word(_) => λ v => in_word(v.snd.fst),
             load(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
             store(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
-            size(_) => λ v => v.fst.len() < pow(2, 64),
+            size(_) => λ v => v.fst.len() < 2 ^ 64,
             prefix(_) => λ v => v.snd.fst.to_nat() <= v.fst.len(),
             suffix(_) => λ v => v.snd.fst.to_nat() <= v.fst.len(),
             load_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
@@ -549,7 +549,7 @@ namespace Native {
             store_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
             peek(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
             poke(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
-            data(_, xs) => λ _ => xs.len() < pow(2, 64),
+            data(_, xs) => λ _ => xs.len() < 2 ^ 64,
             known => λ v => v.fst == true,
             lanes(n, o) => LanesFine(n, o),
             owning(o) => Owning::Fine(o),

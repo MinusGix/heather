@@ -7,14 +7,14 @@ import std::memory::middle;
 import std::memory::space;
 
 namespace Offsets {
-    theorem of_small(k: ℕ, small: k < pow(2, 64)): (BitVec::of_nat(k): u64).to_nat() = k {
+    theorem of_small(k: ℕ, small: k < 2 ^ 64): (BitVec::of_nat(k): u64).to_nat() = k {
         BitVec::to_nat_of_nat(64, k, small)
     }
 
     // `a` is among the `size` bytes from `q + k` on. So it is so far behind `q`.
     theorem offset_in(
         a, q: u64, k, size: ℕ,
-        fits: k + size < pow(2, 64),
+        fits: k + size < 2 ^ 64,
         h: (a - (q + BitVec::of_nat(k))).to_nat() < size,
     ): k <= (a - q).to_nat() ∧ (a - q).to_nat() < k + size {
         have k_is := of_small(k, by omega);
@@ -23,7 +23,7 @@ namespace Offsets {
 
     theorem in_offset(
         a, q: u64, k, size: ℕ,
-        fits: k + size < pow(2, 64),
+        fits: k + size < 2 ^ 64,
         low: k <= (a - q).to_nat(),
         high: (a - q).to_nat() < k + size,
     ): (a - (q + BitVec::of_nat(k))).to_nat() < size {
@@ -34,7 +34,7 @@ namespace Offsets {
     // Two addresses that are as far behind `q` are the same.
     theorem same_offset(a, b, q: u64, same: (a - q).to_nat() = (b - q).to_nat()): a = b {
         have is: a.to_nat() = b.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // `i` is so far behind `start`. The files with the machine have another `-` for numbers.
@@ -47,27 +47,27 @@ namespace Offsets {
     // `n` words that lie in room for `n` words begin where that begins. The last of them is the word `past(n, 1)`.
     theorem no_slack(
         p, q: u64, n: ℕ,
-        some: 0 < n, small: 8 * n < pow(2, 60),
+        some: 0 < n, small: 8 * n < 2 ^ 60,
         first: (p - q).to_nat() < 8 * n,
         last: ((p + BitVec::of_nat(8 * past(n, 1) + 7)) - q).to_nat() < 8 * n,
     ): p = q {
         have is_last := past_is(n, 1, by omega);
         have k_is := of_small(8 * past(n, 1) + 7, by omega);
         have is: p.to_nat() = q.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // The same, byte by byte.
     theorem no_slack_bytes(
         p, q: u64, n: ℕ,
-        some: 0 < n, small: n < pow(2, 60),
+        some: 0 < n, small: n < 2 ^ 60,
         first: (p - q).to_nat() < n,
         last: ((p + BitVec::of_nat(past(n, 1))) - q).to_nat() < n,
     ): p = q {
         have is_last := past_is(n, 1, by omega);
         have k_is := of_small(past(n, 1), by omega);
         have is: p.to_nat() = q.to_nat() := by omega;
-        BitVec::to_nat_inj(_, _, is)
+        BitVec::to_nat_inj(is)
     }
 
     // Item `i` of `b` bytes and the `n` items from `j` on have a byte in common.
@@ -126,14 +126,14 @@ namespace Offsets {
         a: i <= c,
         one: c + b <= d,
         is: d = 8 * all,
-        small: 8 * all < pow(2, 64),
-    ): i < pow(2, 64) {
+        small: 8 * all < 2 ^ 64,
+    ): i < 2 ^ 64 {
         by omega
     }
 
     theorem later_part(a, b, all, most: ℕ, h: a + b <= all, small: all < most): b < most { by omega }
 
-    theorem in_space(a, all, most: ℕ, h: a <= 8 * all, few: all <= most, small: 8 * most < pow(2, 60)): a < pow(2, 64) {
+    theorem in_space(a, all, most: ℕ, h: a <= 8 * all, few: all <= most, small: 8 * most < 2 ^ 60): a < 2 ^ 64 {
         by omega
     }
 
@@ -141,8 +141,8 @@ namespace Offsets {
         a, b, all, most: ℕ,
         h: a + b <= 8 * all,
         few: all <= most,
-        small: 8 * most < pow(2, 60),
-    ): b < pow(2, 60) {
+        small: 8 * most < 2 ^ 60,
+    ): b < 2 ^ 60 {
         by omega
     }
 
@@ -174,8 +174,8 @@ namespace Offsets {
         k, n, all, most: ℕ,
         there: k + n <= all,
         low: all <= most,
-        small: 8 * most < pow(2, 60),
-    ): 8 * k + 8 * n < pow(2, 64) {
+        small: 8 * most < 2 ^ 60,
+    ): 8 * k + 8 * n < 2 ^ 64 {
         by omega
     }
 
@@ -187,8 +187,8 @@ namespace Offsets {
         n, all, k, most: ℕ,
         there: k + n <= all,
         low: all <= most,
-        small: 8 * most < pow(2, 60),
-    ): 8 * n < pow(2, 60) {
+        small: 8 * most < 2 ^ 60,
+    ): 8 * n < 2 ^ 60 {
         by omega
     }
 
@@ -200,7 +200,7 @@ namespace Offsets {
         by omega
     }
 
-    theorem fewer(start, n, all: ℕ, there: start + n <= all, h: 8 * all < pow(2, 64)): 8 * n < pow(2, 64) { by omega }
+    theorem fewer(start, n, all: ℕ, there: start + n <= all, h: 8 * all < 2 ^ 64): 8 * n < 2 ^ 64 { by omega }
 
     theorem inside_window(start, i, n: ℕ, low: i < n): start + i < start + n { by omega }
 
@@ -233,15 +233,15 @@ namespace Offsets {
     theorem bytes_there({ start, n, all: ℕ }, there: start + n <= all): 8 * start + 8 * n <= 8 * all { by omega }
 
     // All the bytes that could ever come.
-    theorem small_space: 8 * Space::most < pow(2, 60) { le_of_leb(_, _, Refl()) }
+    theorem small_space: 8 * Space::most < 2 ^ 60 { le_of_leb(_, _, Refl()) }
 
     // The address of the first byte behind `k` words.
     theorem at_words(
         start: u64, k: ℕ,
         begins: start.to_nat() = Space::first.to_nat() + 8 * k,
-        few: 8 * k < pow(2, 60),
+        few: 8 * k < 2 ^ 60,
     ): start = Space::first + BitVec::of_nat(8 * k) {
-        have low: Space::first.to_nat() = pow(2, 36) := Refl();
+        have low: Space::first.to_nat() = 2 ^ 36 := Refl();
         have more := of_small(8 * k, by omega);
         by omega
     }

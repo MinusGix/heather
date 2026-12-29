@@ -162,7 +162,7 @@ namespace RegexTable {
         match there: T.rows.get(s) {
             None => ⟨λ h => impossible_ft(h), λ h => match h {}⟩,
             Some(row) => {
-                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                have right := List::all_iff.mp(right, row, nth_mem(there));
                 have same: row.accept = row.expr.nullable() := by ground(right, row_is_right);
                 rw(same);
                 row.expr.nullable_iff
@@ -178,7 +178,7 @@ namespace RegexTable {
         match there: T.rows.get(s) {
             None => { rw(Accepts, there); Iff::refl },
             Some(row) => {
-                have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
+                have right := List::all_iff.mp(right, row, nth_mem(xs := T.rows, i := s, a := row, there));
                 let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
                 have each: [0, ..T.cuts].all(T.leads_right(row)) := by ground(right, row_is_right);
                 have leads := List::all_iff.mp(each, p, member);
@@ -199,7 +199,7 @@ namespace RegexTable {
     }
 
     theorem check_accepts({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): T.dfa().run(w) ↔ r.Denotes(w) {
-        have ⟨first, rows⟩ := Bool::and_true_iff(_, _).mp(ok);
+        have ⟨first, rows⟩ := Bool::and_true_iff.mp(ok);
         T.dfa().residual(T.Accepts, end_iff(rows), step_iff(rows), w, 0).trans(accepts_iff(first, w)).trans(r.simplify_same(w))
     }
 }

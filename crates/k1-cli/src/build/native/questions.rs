@@ -259,11 +259,14 @@ impl Questions {
         if let Some((_, text)) = params.iter().zip(&shape.passed).find_map(|(p, how)| matches!(how, Passed::Nothing { closed: true }).then_some(p)) {
             return Err(refuse(&format!("a call can't pass `{text}`, and it says nothing about the other arguments{advice}")))
         }
-        let (mut tested, mut open) = (tested.into_iter(), open.into_iter());
+        let (mut tested_iter, mut open_iter) = (tested.iter().copied(), open.iter().copied());
         let mut params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| {
-            let (passed, open) = match passed { Passed::These(types) => (types, open.next() == Some(true)), Passed::Nothing { .. } => (vec![], false) };
-            let proofs = if tested.next() == Some(true) { Proofs::Tested } else if open { Proofs::None } else { Proofs::Assumed(String::new()) };
-            Param { name, text, passed, proofs }
+            let (passed, erased, open) = match passed {
+                Passed::These(types) => (types, false, open_iter.next() == Some(true)),
+                Passed::Nothing { .. } => (vec![], true, false),
+            };
+            let proofs = if tested_iter.next() == Some(true) { Proofs::Tested } else if open { Proofs::None } else { Proofs::Assumed(String::new()) };
+            Param { name, text, passed, erased, proofs }
         }).collect::<Vec<_>>();
         let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
         for (i, p) in params.iter_mut().enumerate() {
@@ -271,7 +274,8 @@ impl Questions {
             let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
+        let answer = Answer { tested, open, ..Answer::default() };
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer })
     }
 
     /// The source of a question.
@@ -448,7 +452,6 @@ impl Questions {
         for (of, f) in functions.iter_mut().enumerate() {
             let own = code.routine(f).ok_or_else(|| refusal(&exports[of], "the compiler gave no answer"))?;
             f.answer.wrote.clone_from(&own.wrote);
-            f.answer.own = own.slots;
             if own.pairs.is_empty() { continue }
             let known = tested.iter().position(|pairs| *pairs == own.pairs);
             f.separate = known.or(Some(tested.len()));

@@ -30,7 +30,7 @@ fn close() → Parser<u8, u8> { sign(b']', "`]`") }
 
 fn number() → Parser<u8, ℕ> {
     let digits <- word(Parser::one_of(BitVec::is_digit, "a digit").some());
-    Parser::pure(decimal_value(digits))
+    Parser::pure(decimal::value(digits))
 }
 
 fn numbers() → Parser<u8, List<ℕ>> {
@@ -65,7 +65,7 @@ fn Spaced(w, t: Text) → Type { ∃ spaces: Text, t = w ++ spaces ∧ spaces.al
 
 // Digits with the value `n`, and then spaces.
 fn IsNumber(t: Text, n: ℕ) → Type {
-    ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal_value(digits)
+    ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal::value(digits)
 }
 
 // A comma and a number.
@@ -113,8 +113,8 @@ fn written(ns: List<ℕ>) → Text {
 theorem written_so: written([1, 2, 30]) = b"[1, 2, 30]" { Refl() }
 
 theorem written_number(n: ℕ): IsNumber(n.decimal(), n) {
-    have ⟨some, all⟩ := decimal_is_digits(n);
-    ⟨n.decimal(), ⟨[], append_nil(n.decimal()).symm, Refl()⟩, some, all, decimal_roundtrip(n).symm⟩
+    have ⟨some, all⟩ := decimal::is_digits(n);
+    ⟨n.decimal(), ⟨[], append_nil(n.decimal()).symm, Refl()⟩, some, all, decimal::roundtrip(n).symm⟩
 }
 
 theorem written_others(ns: List<ℕ>): Parser::Each(IsNext, others_written(ns), ns) {

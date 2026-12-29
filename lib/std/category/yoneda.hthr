@@ -102,11 +102,11 @@ namespace Yoneda {
         retract: (a, b: C.obj) → (f: C.hom(a, b)) → C.eqv(a, b, undo(a, b, F.fmap(a, b, f)), f),
         respect: (a, b: C.obj) → (s, t: D.hom(F.fobj(a), F.fobj(b))) → D.eqv(F.fobj(a), F.fobj(b), s, t) → C.eqv(a, b, undo(a, b, s), undo(a, b, t)),
     ): fully_faithful(C, D, F) {
-        And::mk<full(C, D, F), faithful(C, D, F)>(λ a b t => ⟨undo(a, b, t), section(a, b, t)⟩, λ a b f g p => {
+        ⟨λ a b t => ⟨undo(a, b, t), section(a, b, t)⟩, λ a b f g p => {
             let u := F.fmap(a, b, f);
             let v1 := F.fmap(a, b, g);
             C.htrans(a, b, f, undo(a, b, u), g, C.hsym(a, b, undo(a, b, u), f, retract(a, b, f)), C.htrans(a, b, undo(a, b, u), undo(a, b, v1), g, respect(a, b, u, v1, p), retract(a, b, g)))
-        })
+        }⟩
     }
 
     theorem fully_faithful(C: Category.[0]):

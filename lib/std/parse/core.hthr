@@ -2,7 +2,7 @@
 // says what it would have needed.
 //
 // ```heather
-// fn pair() → Parser<u8, Pair<ℕ, ℕ>> {
+// fn pair() → Parser<u8, ℕ × ℕ> {
 //     let a <- number();
 //     let _ <- comma();
 //     let b <- number();

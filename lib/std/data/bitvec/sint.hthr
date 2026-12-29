@@ -1,3 +1,5 @@
+import std::finite::compare;
+import std::num::operators;
 import std::order::order;
 import self::div;
 import self::ring;
@@ -9,6 +11,15 @@ struct SInt(n: ℕ) {
 }
 
 fn i(n: ℕ) → Sort { SInt(n) }
+
+// Signed machine words. Arithmetic wraps around; comparisons, division and right shift are signed.
+fn i8 → Sort { SInt(8) }
+
+fn i16 → Sort { SInt(16) }
+
+fn i32 → Sort { SInt(32) }
+
+fn i64 → Sort { SInt(64) }
 
 namespace BitVec {
     fn as_signed({ n: ℕ }, x: BitVec(n)) → SInt(n) { SInt::mk(x) }
@@ -142,7 +153,7 @@ namespace SInt {
     fn rem({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.srem(b.bits)) }
 
     theorem eq_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b)): a = b {
-        eq_of_bits(n, a, b, BitVec::to_nat_inj(a.bits, b.bits, same_sound(a.bits.to_nat(), b.bits.to_nat(), h)))
+        eq_of_bits(n, a, b, BitVec::to_nat_inj(same_sound(a.bits.to_nat(), b.bits.to_nat(), h)))
     }
 
     theorem ne_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b) = false): ¬(a = b) {
@@ -151,15 +162,53 @@ namespace SInt {
 
     fn eq_dec({ n: ℕ }, a, b: SInt(n)) → a = b ∨ ¬(a = b) {
         match std::num::nat::eq_dec(a.bits.to_nat(), b.bits.to_nat()) {
-            Inl(h) => Inl(eq_of_bits(n, a, b, BitVec::to_nat_inj(a.bits, b.bits, h))),
+            Inl(h) => Inl(eq_of_bits(n, a, b, BitVec::to_nat_inj(h))),
             Inr(h) => Inr(λ (e: a = b) => h(map_eq(λ (x: SInt(n)) => x.bits.to_nat(), a, b, e))),
         }
     }
+
+    inst fn eq_decide({ n: ℕ }, { x, y: SInt(n) }) → Decide<x = y> {
+        Decide::mk(dec_of_reflects(x.eq_bit(y), ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩), x.eq_bit(y), ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩)
+    }
+
+    inst fn dec_eq({ n: ℕ }) → DecEq<SInt(n)> {
+        DecEq::mk(λ x y => dec_of_reflects(x.eq_bit(y), ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩), eq_bit, λ x y => ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩)
+    }
+
+    inst fn op_add({ n: ℕ }) → Operator::Add<SInt(n)> { Operator::Add::mk(λ x y => x.add(y)) }
+
+    inst fn op_sub({ n: ℕ }) → Operator::Sub<SInt(n)> { Operator::Sub::mk(λ x y => x.sub(y)) }
+
+    inst fn op_mul({ n: ℕ }) → Operator::Mul<SInt(n)> { Operator::Mul::mk(λ x y => x.mul(y)) }
+
+    inst fn op_neg({ n: ℕ }) → Operator::Neg<SInt(n)> { Operator::Neg::mk(λ x => x.neg()) }
+
+    inst fn op_div({ n: ℕ }) → Operator::Div<SInt(n)> { Operator::Div::mk(λ x y => x.div(y)) }
+
+    inst fn op_rem({ n: ℕ }) → Operator::Rem<SInt(n)> { Operator::Rem::mk(λ x y => x.rem(y)) }
+
+    inst fn op_bits({ n: ℕ }) → Operator::Bits<SInt(n)> {
+        Operator::Bits::mk(λ x y => x.band(y), λ x y => x.bor(y), λ x y => x.bxor(y))
+    }
+
+    inst fn op_shift({ n: ℕ }) → Operator::Shift<SInt(n)> {
+        Operator::Shift::mk(λ x k => x.shift_left(k), λ x k => x.shift_right(k))
+    }
+
+    inst fn op_order({ n: ℕ }) → Operator::Order<SInt(n)> {
+        Operator::Order::mk(λ x y => x.Lt(y), λ x y => x.Le(y))
+    }
+
+    // `-128: i8` elaborates `128` before unary `-`, so keep the wrapping literal limit `2^n`
+    // until negated literals support `2^(n-1)`.
+    inst fn op_literal({ n: ℕ }) → Operator::Literal<SInt(n)> {
+        Operator::Literal::mk(Some(pow(2, n)), λ k => of_nat(k))
+    }
 }
 
-// Addition uses the same ring regardless of how the top bit is read.
+// Arithmetic uses the same ring regardless of how the top bit is read.
 namespace SInt {
-    theorem reflects_lt({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Lt(b)>(a.lt_bit(b)) {
+    theorem reflects_lt({ n: ℕ }, a, b: SInt(n)): Reflects(a.Lt(b), a.lt_bit(b)) {
         BitVec::reflects_signed_lt(a.bits, b.bits)
     }
 
@@ -183,9 +232,90 @@ namespace SInt {
         eq_of_bits(n, a.add(b).sub(b), a, BitVec::add_sub_cancel(a.bits, b.bits))
     }
 
+    theorem mul_assoc({ n: ℕ }, a, b, c: SInt(n)): a * b * c = a * (b * c) {
+        eq_of_bits(n, _, _, BitVec::mul_assoc(a.bits, b.bits, c.bits))
+    }
+
+    theorem mul_comm({ n: ℕ }, a, b: SInt(n)): a * b = b * a {
+        eq_of_bits(n, _, _, BitVec::mul_comm(a.bits, b.bits))
+    }
+
+    theorem one_mul({ n: ℕ }, a: SInt(n)): of_nat(1) * a = a {
+        eq_of_bits(n, _, _, BitVec::one_mul(a.bits))
+    }
+
+    theorem mul_one({ n: ℕ }, a: SInt(n)): a * of_nat(1) = a {
+        eq_of_bits(n, _, _, BitVec::mul_one(a.bits))
+    }
+
+    theorem zero_mul({ n: ℕ }, a: SInt(n)): of_nat(0) * a = of_nat(0) {
+        eq_of_bits(n, _, _, BitVec::zero_mul(a.bits))
+    }
+
+    theorem mul_zero({ n: ℕ }, a: SInt(n)): a * of_nat(0) = of_nat(0) {
+        eq_of_bits(n, _, _, BitVec::mul_zero(a.bits))
+    }
+
+    theorem add_mul_distr({ n: ℕ }, a, b, c: SInt(n)): (a + b) * c = a * c + b * c {
+        eq_of_bits(n, _, _, BitVec::add_mul_distr(a.bits, b.bits, c.bits))
+    }
+
+    theorem mul_add_distr({ n: ℕ }, a, b, c: SInt(n)): a * (b + c) = a * b + a * c {
+        eq_of_bits(n, _, _, BitVec::mul_add_distr(a.bits, b.bits, c.bits))
+    }
+
+    theorem add_neg({ n: ℕ }, a: SInt(n)): a + -a = of_nat(0) {
+        eq_of_bits(n, _, _, BitVec::add_neg(a.bits))
+    }
+
+    theorem neg_add({ n: ℕ }, a: SInt(n)): -a + a = of_nat(0) {
+        eq_of_bits(n, _, _, BitVec::neg_add(a.bits))
+    }
+
+    theorem sub_eq_add_neg({ n: ℕ }, a, b: SInt(n)): a - b = a + -b {
+        eq_of_bits(n, _, _, BitVec::sub_eq_add_neg(a.bits, b.bits))
+    }
+
+    theorem of_nat_add(n, a, b: ℕ): of_nat(a + b, n := n) = of_nat(a) + of_nat(b) {
+        eq_of_bits(n, _, _, BitVec::of_nat_add(n, a, b))
+    }
+
+    theorem of_nat_succ(n, k: ℕ): of_nat(Succ(k), n := n) = of_nat(k) + of_nat(1) {
+        eq_of_bits(n, _, _, BitVec::of_nat_succ(n, k))
+    }
+
     fn word_add(n: ℕ, a, b: SInt(n)) → SInt(n) { a.add(b) }
 
-    inst fn setoid(implicit n: ℕ) → Setoid<SInt(n)> { Setoid::eq }
+    inst fn comm_ring({ n: ℕ }) → CommRing<SInt(n)> {
+        CommRing {
+            zero: of_nat(0),
+            one: of_nat(1),
+            add,
+            neg,
+            mul,
+            same: λ x y => x = y,
+            refl: λ x => Refl(),
+            symm: λ x y h => h.symm,
+            trans: λ x y z h g => h.trans(g),
+            of_nat: λ k => of_nat(k),
+            of_nat_zero: Refl(),
+            of_nat_succ: λ k => of_nat_succ(n, k),
+            add_congr: λ x x2 y y2 h g => by rw(h, g),
+            add_assoc: λ x y z => add_assoc(n, x, y, z),
+            add_comm: λ x y => add_comm(n, x, y),
+            zero_add: λ x => zero_add(n, x),
+            mul_congr: λ x x2 y y2 h g => by rw(h, g),
+            mul_assoc: λ x y z => mul_assoc(x, y, z),
+            one_mul: λ x => one_mul(x),
+            mul_one: λ x => mul_one(x),
+            zero_mul: λ x => zero_mul(x),
+            mul_zero: λ x => mul_zero(x),
+            add_mul: λ x y z => add_mul_distr(x, y, z),
+            mul_add: λ x y z => mul_add_distr(x, y, z),
+            add_neg: λ x => add_neg(x),
+            mul_comm: λ x y => mul_comm(x, y),
+        }
+    }
 
     instance<n: ℕ> Exact<SInt(n)> { eq_of_same := λ x y h => h }
 
@@ -195,8 +325,14 @@ namespace SInt {
 }
 
 namespace SInt {
-    theorem to_int_inj(n: ℕ, a, b: SInt(n), h: a.to_int() = b.to_int()): a = b {
+    theorem to_int_inj({ n: ℕ }, a, b: SInt(n), h: a.to_int() = b.to_int()): a = b {
         eq_of_bits(n, a, b, BitVec::to_int_inj(n, h, a := a.bits, b := b.bits))
+    }
+
+    inst fn order({ n: ℕ }) → Order<SInt(n)> { Order::along(to_int, to_int_inj, λ _ _ h => h) }
+
+    inst fn compare({ n: ℕ }) → Compare<SInt(n)> {
+        Compare::testing(Compare::along(to_int, to_int_inj, λ _ _ h => h), λ _ _ => eq_decide)
     }
 }
 
@@ -229,7 +365,7 @@ namespace SInt {
 }
 
 namespace SInt {
-    theorem reflects_le({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Le(b)>(a.le_bit(b)) {
+    theorem reflects_le({ n: ℕ }, a, b: SInt(n)): Reflects(a.Le(b), a.le_bit(b)) {
         BitVec::reflects_signed_le(a.bits, b.bits)
     }
 
@@ -239,7 +375,7 @@ namespace SInt {
         Relation::LinearOrder {
             rel_refl: λ x => by linarith,
             rel_trans: λ x y z h k => by linarith,
-            rel_antisym: λ x y h k => to_int_inj(n, x, y, Int::ordered_ring.le_antisymm(h, k)),
+            rel_antisym: λ x y h k => to_int_inj(x, y, Int::ordered_ring.le_antisymm(h, k)),
             rel_total: λ x y => Int::le_total(x.to_int(), y.to_int()),
         }
     }
@@ -356,7 +492,7 @@ namespace BitVec {
 }
 
 theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
-    Int::le_bool(select(b, Int::sub_nat_nat(x, p), OfNat(x)).succ(), z) = b
+    Int::le_bool(Bool::select(b, Int::sub_nat_nat(x, p), OfNat(x)).succ(), z) = b
 {
     let f := λ (i: Int) => Int::le_bool(i.succ(), z);
     match b {
@@ -364,7 +500,7 @@ theorem bv_negative_test(z: Int, x, p: ℕ, h: z = 0, hi: x < p, b: Bool):
             let d := bv_magnitude(x, p);
             let e := map_eq(f, Int::sub_nat_nat(x, p), Int::neg_of_nat(d), bv_sub_negative(x, p, hi));
             let r := Int::le_bool_reflects(Int::neg_of_nat(d).succ(), 0);
-            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(reflected_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
+            e.trans(map_eq(Int::le_bool(Int::neg_of_nat(d).succ()), z, 0, h).trans(Reflects::eq_true(Int::le_bool(Int::neg_of_nat(d).succ(), 0), r, neg_of_nat_lt_zero(d, bv_difference_pos(x, p, hi)))))
         },
         false => map_eq(Int::le_bool(OfNat(x).succ()), z, 0, h),
     }

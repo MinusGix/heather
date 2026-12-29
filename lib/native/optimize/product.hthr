@@ -213,16 +213,16 @@ namespace Native::Optimize {
         }
     }
 
-    theorem parity_mul_nat(a, b: ℕ): parity_of(mul(a, b)) = (parity_of(a) && parity_of(b)) {
+    theorem parity_mul_nat(a, b: ℕ): parity_of(a * b) = (parity_of(a) && parity_of(b)) {
         let qa := BitVec::high_bits(a);
         let ba := BitVec::odd_bit(a);
         let qb := BitVec::high_bits(b);
         let bb := BitVec::odd_bit(b);
-        have eq_a: qa + qa + of_bit(ba) = a := BitVec::digit_parts(a);
-        have eq_b: qb + qb + of_bit(bb) = b := BitVec::digit_parts(b);
-        have prod: mul(a, b) = (mul(qa, qb) + mul(qa, qb) + mul(qa, of_bit(bb)) + mul(qb, of_bit(ba))) + (mul(qa, qb) + mul(qa, qb) + mul(qa, of_bit(bb)) + mul(qb, of_bit(ba))) + mul(of_bit(ba), of_bit(bb)) :=
+        have eq_a: qa + qa + Nat::of_bit(ba) = a := BitVec::digit_parts(a);
+        have eq_b: qb + qb + Nat::of_bit(bb) = b := BitVec::digit_parts(b);
+        have prod: a * b = (qa * qb + qa * qb + qa * Nat::of_bit(bb) + qb * Nat::of_bit(ba)) + (qa * qb + qa * qb + qa * Nat::of_bit(bb) + qb * Nat::of_bit(ba)) + Nat::of_bit(ba) * Nat::of_bit(bb) :=
             by ring(eq_a, eq_b);
-        have bits_prod: mul(of_bit(ba), of_bit(bb)) = of_bit(ba && bb) := match ba {
+        have bits_prod: Nat::of_bit(ba) * Nat::of_bit(bb) = Nat::of_bit(ba && bb) := match ba {
             false => match bb {
                 false => Refl(),
                 true => Refl(),
@@ -381,7 +381,7 @@ namespace Native::Optimize {
             None => r,
             Some(b) => Range::mk(
                 one_of(same_bool(parity_of(r.lo), b), r.lo, Succ(r.lo)),
-                one_of(same_bool(parity_of(r.hi), b), r.hi, sub(r.hi, 1)),
+                one_of(same_bool(parity_of(r.hi), b), r.hi, r.hi - 1),
             ),
         }
     }
@@ -411,12 +411,12 @@ namespace Native::Optimize {
                             }
                         },
                     );
-                let hi_ok: x <= one_of(same_bool(parity_of(r.hi), b), r.hi, sub(r.hi, 1)) :=
+                let hi_ok: x <= one_of(same_bool(parity_of(r.hi), b), r.hi, r.hi - 1) :=
                     either_way(
                         λ (m: ℕ) => x <= m,
                         same_bool(parity_of(r.hi), b),
                         r.hi,
-                        sub(r.hi, 1),
+                        r.hi - 1,
                         λ _ => w.snd,
                         λ no => {
                             have neq: r.hi = x → Empty :=

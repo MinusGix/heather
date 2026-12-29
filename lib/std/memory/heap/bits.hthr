@@ -59,13 +59,13 @@ theorem first_bit(x: u64, some: ¬(x = 0)): x.trailing_zeros() < 64 ∧ x.bit_at
 
 // `omega` knows what `n / 64` is, and nothing about `n % 64`.
 theorem split_64(n: ℕ): n = 64 * (n / 64) + n % 64 ∧ n % 64 < 64 {
-    have parts: mul(n / 64, 64) + n % 64 = n := div_mul_add_mod(n, 64);
+    have parts: (n / 64) * 64 + n % 64 = n := div_mul_add_mod(n, 64);
     have low: n % 64 < 64 := mod_lt(n, 64, by omega);
     ⟨by omega, low⟩
 }
 
 theorem split_512(n: ℕ): n = 512 * (n / 512) + n % 512 ∧ n % 512 < 512 {
-    have parts: mul(n / 512, 512) + n % 512 = n := div_mul_add_mod(n, 512);
+    have parts: (n / 512) * 512 + n % 512 = n := div_mul_add_mod(n, 512);
     have low: n % 512 < 512 := mod_lt(n, 512, by omega);
     ⟨by omega, low⟩
 }
@@ -109,7 +109,7 @@ theorem same_word(
 }
 
 theorem only_next(i, j, count: u64, low: i < count, before: j < i + 1, late: i.to_nat() <= j.to_nat()): i = j {
-    BitVec::to_nat_inj(i, j, by omega)
+    BitVec::to_nat_inj(by omega)
 }
 
 // What the loop knows before it looks at word `i`.
@@ -181,17 +181,15 @@ theorem one_round(
     word: (i: u64) → i < count → u64, i: u64,
     none: NoneBefore(word, i),
 ): Keeps(word, i, find_from(count, word, i)) {
-    Bool::if_rule(
-        _,
-        _,
-        _,
-        Keeps(word, i),
-        λ h => {
-            let low := Condition::yes(Nat::le_decide, h);
-            Condition::either(Keeps(word, i), λ zero => goes_on(word, i, low, none, zero), λ some => ends(fits, word, i, low, some))
-        },
-        λ h => ends_past(word, i, Condition::no(Nat::le_decide, h), none),
-    )
+    if low: i < count {
+        if zero: word(i, low) = 0 {
+            goes_on(word, i, low, none, zero)
+        } else {
+            ends(fits, word, i, low, zero)
+        }
+    } else {
+        ends_past(word, i, low, none)
+    }
 }
 
 theorem first_set_right(

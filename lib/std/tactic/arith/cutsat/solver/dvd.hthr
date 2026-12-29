@@ -151,14 +151,14 @@ fn dvd_elim_against(
 ) → Option<Row × CStep> {
     match scan generalizing (r1, d, p1, v, c1, all, nid) {
         [] => None,
-        [r2, ..rest] with (ih) => match same(r2.id, r1.id) {
+        [r2, ..rest] with (ih) => match Nat::eq_bool(r2.id, r1.id) {
             true => ih(r1, d, p1, v, c1, all, nid),
             false => match r2.atom {
-                CDvd(d2, p2) => match same(d2, d) {
+                CDvd(d2, p2) => match Nat::eq_bool(d2, d) {
                     false => match d2 {
                         0 => ih(r1, d, p1, v, c1, all, nid),
                         1 => ih(r1, d, p1, v, c1, all, nid),
-                        _ + 2 => match same(engine_divmod(d, d2).snd, 0) {
+                        _ + 2 => match Nat::eq_bool(engine_divmod(d, d2).snd, 0) {
                             false => ih(r1, d, p1, v, c1, all, nid),
                             true => {
                                 let p1_red := poly_mod_pos(d2, p1);
@@ -181,7 +181,7 @@ fn dvd_elim_against(
                                 };
                                 let p_new := comb(OfNat(1), p2, k, p1);
                                 let p_red := poly_mod_pos(d, p_new);
-                                match Bool::and(Bool::and(Bool::not(is_zero(p_red)), leb(p_red.terms.len(), 5)), Bool::not(has_dvd_poly_mod(all, d, p_red))) {
+                                match Bool::and(Bool::and(Bool::not(is_zero(p_red)), Nat::le_bool(p_red.terms.len(), 5)), Bool::not(has_dvd_poly_mod(all, d, p_red))) {
                                     true =>
                                         Some((Row::mk(nid, CDvd(d, p_new)), SCombDvd(nid, d, OfNat(1), r2.id, k, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
@@ -199,7 +199,7 @@ fn dvd_elim_against(
 fn dvd_elim_terms(r1: Row, d: ℕ, p1: CPoly, ts: List<CTerm>, all: List<Row>, nid: ℕ) → Option<Row × CStep> {
     match ts generalizing (r1, d, p1, all, nid) {
         [] => None,
-        [t, ..rest] with (ih) => match same(int_abs_nat(t.coeff), 1) {
+        [t, ..rest] with (ih) => match Nat::eq_bool(int_abs_nat(t.coeff), 1) {
             false => ih(r1, d, p1, all, nid),
             true => match dvd_elim_against(r1, d, p1, t.var, t.coeff, all, all, nid) {
                 Some(res) => Some(res),
@@ -249,7 +249,7 @@ fn subsum_check(q_ts: List<CTerm>, rem: List<CTerm>, k_cur: ℕ, cnt: ℕ) → O
                         _ + 1 => {
                             let k_next: ℕ := match cnt {
                                 0 => ratio,
-                                _ + 1 => match leb(ratio, k_cur) {
+                                _ + 1 => match Nat::le_bool(ratio, k_cur) {
                                     true => ratio,
                                     false => k_cur,
                                 },
@@ -282,8 +282,8 @@ fn best_subsum_le(v0: ℕ, c0: Int, rem: List<CTerm>, scan: List<Row>, best: Opt
                             let cand := SubsumCand::mk(r.id, q, k, cnt);
                             let better: Bool := match best {
                                 None => true,
-                                Some(b) => match same(b.covered, cnt) {
-                                    false => leb(b.covered, cnt),
+                                Some(b) => match Nat::eq_bool(b.covered, cnt) {
+                                    false => Nat::le_bool(b.covered, cnt),
                                     true =>
                                         ile(engine_imul(OfNat(b.scale), b.poly.const), engine_imul(OfNat(k), q.const)),
                                 },
@@ -321,7 +321,7 @@ fn derive_subsum_le_go(
                 Some(cand) => {
                     let rem2 := terms_add(rem, terms_scale(ineg(OfNat(cand.scale)), cand.poly.terms));
                     match acc {
-                        None => match same(cand.scale, 1) {
+                        None => match Nat::eq_bool(cand.scale, 1) {
                             true => ih(rem2, rows, Some((cand.row_id, cand.poly)), steps_rev, nid),
                             false => {
                                 let p2 := linear_scale(cand.poly, OfNat(cand.scale));

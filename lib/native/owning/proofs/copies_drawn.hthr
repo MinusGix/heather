@@ -199,7 +199,7 @@ namespace Native::Owning::Outline {
     {
         match us {
             [] =>
-                λ to xs vs s _ _ => Copied::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl(), λ _ _ => Refl()),
+                λ to xs vs s _ _ => Copied::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(h), λ _ _ => Refl(), λ _ _ => Refl()),
             [u, ..us] with (ih) => λ to xs vs s => match xs {
                 [] => λ _ k => false_elim(k),
                 [x, ..xs] => λ safe k => {
@@ -212,7 +212,7 @@ namespace Native::Owning::Outline {
                         through_both(L, copy(u, to, x), copies(us)(Succ(to), xs))(s, t, _, one.runs, rest.runs),
                         λ i v h => match i {
                             0 => {
-                                rw(-Option::some_inj(_, _, h));
+                                rw(-Option::some_inj(h));
                                 rw(cong_fn(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
                                 one.kept
                             },

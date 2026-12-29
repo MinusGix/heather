@@ -69,14 +69,14 @@ namespace Native {
         // Numbers that haven't been given out yet have no value. One subtraction says that, and
         // else how many are newer.
         fn get<A>(t: Table<A>, n: ℕ) → Option<A> {
-            once(match sub(t.size, n) {
+            once(match t.size - n {
                 0 => None,
                 j + 1 => t.list.get(j),
             })
         }
 
         // Another value for a number that was given out.
-        fn put<A>(t: Table<A>, n: ℕ, a: A) → Table<A> { Table::mk(t.list.set(sub(t.size, Succ(n)), a)) }
+        fn put<A>(t: Table<A>, n: ℕ, a: A) → Table<A> { Table::mk(t.list.set(t.size - Succ(n), a)) }
 
         fn push_all<A>(xs: List<A>) → Table<A> → Table<A> {
             match xs {
@@ -87,26 +87,26 @@ namespace Native {
 
         fn of_list<A>(xs: List<A>) → Table<A> { push_all(xs)(empty) }
 
-        theorem get_there<A>(t: Table<A>, n: ℕ, h: n < t.size): t.get(n) = t.list.get(sub(t.size, Succ(n))) {
-            have step: sub(t.size, n) = Succ(sub(t.size, Succ(n))) := by omega;
+        theorem get_there<A>(t: Table<A>, n: ℕ, h: n < t.size): t.get(n) = t.list.get(t.size - Succ(n)) {
+            have step: t.size - n = Succ(t.size - Succ(n)) := by omega;
             rw(get, step);
             Refl()
         }
 
         theorem get_newest<A>(t: Table<A>, a: A): t.push(a).get(t.size) = Some(a) {
-            have zero: sub(t.size + 1, Succ(t.size)) = 0 := by omega;
+            have zero: (t.size + 1) - Succ(t.size) = 0 := by omega;
             rw(get_there(t.push(a), t.size, by omega), push, zero);
             SkewList::get_push_zero(t.list, a)
         }
 
         theorem get_older<A>(t: Table<A>, a: A, n: ℕ, h: n < t.size): t.push(a).get(n) = t.get(n) {
-            have step: sub(t.size + 1, Succ(n)) = sub(t.size, Succ(n)) + 1 := by omega;
-            rw(get_there(t.push(a), n, by omega), push, step, SkewList::get_push_succ(t.list, a, sub(t.size, Succ(n))), get_there(t, n, h));
+            have step: (t.size + 1) - Succ(n) = t.size - Succ(n) + 1 := by omega;
+            rw(get_there(t.push(a), n, by omega), push, step, SkewList::get_push_succ(t.list, a, t.size - Succ(n)), get_there(t, n, h));
             Refl()
         }
 
         theorem get_above<A>(t: Table<A>, n: ℕ, h: t.size <= n): t.get(n) = None {
-            have zero: sub(t.size, n) = 0 := by omega;
+            have zero: t.size - n = 0 := by omega;
             rw(get, zero);
             Refl()
         }
@@ -118,20 +118,20 @@ namespace Native {
             if low: n < t.size {
                 low
             } else {
-                Option::none_ne_some(a, get_above(t, n, by omega).symm.trans(h), _)
+                Option::none_ne_some(get_above(t, n, by omega).symm.trans(h))
             }
         }
 
         theorem get_has<A>(t: Table<A>, n: ℕ, h: n < t.size): Has(t.get(n)) {
-            have hlen: sub(t.size, Succ(n)) < t.list.to_list().len() := { rw(-SkewList::len_eq(t.list)); by omega };
-            have ⟨a, ha⟩ := nth_present(t.list.to_list(), sub(t.size, Succ(n)), Squash::mk(hlen));
-            rw(get_there(t, n, h), SkewList::get_eq(t.list, sub(t.size, Succ(n))), ha);
+            have hlen: t.size - Succ(n) < t.list.to_list().len() := { rw(-SkewList::len_eq(t.list)); by omega };
+            have ⟨a, ha⟩ := nth_present(t.list.to_list(), t.size - Succ(n), Squash::mk(hlen));
+            rw(get_there(t, n, h), SkewList::get_eq(t.list, t.size - Succ(n)), ha);
             ()
         }
 
         theorem get_put<A>(t: Table<A>, n: ℕ, a: A, h: n < t.size): t.put(n, a).get(n) = Some(a) {
             rw(get_there(t.put(n, a), n, h), put);
-            SkewList::get_set_same(t.list, sub(t.size, Succ(n)), a, by omega)
+            SkewList::get_set_same(t.list, t.size - Succ(n), a, by omega)
         }
 
         theorem get_put_other<A>(
@@ -140,8 +140,8 @@ namespace Native {
             h: ¬(n = m),
         ): t.put(n, a).get(m) = t.get(m) {
             if low: m < t.size {
-                have diff: ¬(sub(t.size, Succ(m)) = sub(t.size, Succ(n))) := by omega;
-                rw(get_there(t.put(n, a), m, low), put, SkewList::get_set_other(t.list, sub(t.size, Succ(n)), sub(t.size, Succ(m)), a, diff), get_there(t, m, low));
+                have diff: ¬(t.size - Succ(m) = t.size - Succ(n)) := by omega;
+                rw(get_there(t.put(n, a), m, low), put, SkewList::get_set_other(t.list, t.size - Succ(n), t.size - Succ(m), a, diff), get_there(t, m, low));
                 Refl()
             } else {
                 get_above(t.put(n, a), m, by omega).trans(get_above(t, m, by omega).symm)
@@ -153,7 +153,7 @@ namespace Native {
             h: 0 < t.size,
             over: t.size <= n,
         ): t.put(n, a) = t.put(t.size - 1, a) {
-            have same_idx: sub(t.size, Succ(n)) = sub(t.size, Succ(t.size - 1)) := by omega;
+            have same_idx: t.size - Succ(n) = t.size - Succ(t.size - 1) := by omega;
             by rw(put, same_idx)
         }
     }

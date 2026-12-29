@@ -141,7 +141,7 @@ theorem climbs(
     let next := Buffer::get(k, now, at.to_nat(), in_i).resize(64);
     have is: next.to_nat() = up(now, at.to_nat()) := next_is;
     have low: next < n := on.left;
-    Climbs { low: by omega, higher: λ own => on.right(BitVec::to_nat_inj(next, at, chain(is, own))), is: is, one: one_less(more), put: put_next(is) }
+    Climbs { low: by omega, higher: λ own => on.right(BitVec::to_nat_inj(chain(is, own))), is: is, one: one_less(more), put: put_next(is) }
 }
 
 theorem stays(

@@ -34,7 +34,7 @@ struct Good<S>(H: Heap<S>, s0, heap: S, block: ℕ, q, count: u64) {
     here: H.block(heap, block) = Some(words),
     // Its block was free at the start, and all the others are as they were.
     free: H.block(s0, block) = None,
-    others: ∀ c: ℕ, same(c, block) = false → H.block(heap, c) = H.block(s0, c),
+    others: ∀ c: ℕ, Nat::eq_bool(c, block) = false → H.block(heap, c) = H.block(s0, c),
     size: q.to_nat() = power(level),
     some: 0 < q.to_nat(),
     fits: Fits(q),
@@ -55,7 +55,7 @@ struct Store<S>(H: Heap<S>, s0: S) {
 theorem Option::is_there<A>({ o: Option<A> }, { x: A }, is: o = Some(x)): o.is_some().IsTrue() { rw(is); () }
 
 theorem Option::get_is<A>(o: Option<A>, h: o.is_some().IsTrue(), { x: A }, is: o = Some(x)): o.get(h) = x {
-    Option::some_inj(_, _, Eq::trans(Option::some_get(o, h), is))
+    Option::some_inj(Eq::trans(Option::some_get(o, h), is))
 }
 
 // The slots in a block that has `words`.

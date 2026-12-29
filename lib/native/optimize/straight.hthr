@@ -36,7 +36,7 @@ namespace Native::Optimize {
 
         fn size(to: Moved) → ℕ { to.same + to.later.size }
 
-        fn at(to: Moved, n: ℕ) → ℕ { one_of(leb(to.same, n), number_in(to.later, sub(n, to.same)), n) }
+        fn at(to: Moved, n: ℕ) → ℕ { one_of(Nat::le_bool(to.same, n), number_in(to.later, n - to.same), n) }
 
         fn push(to: Moved, m: ℕ) → Moved { Moved::mk(to.same, to.later.push(m)) }
 
@@ -48,18 +48,18 @@ namespace Native::Optimize {
         }
 
         theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_false(to.same, n, h))
         }
 
-        theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, sub(n, to.same)) {
-            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h))
+        theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, n - to.same) {
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, n - to.same), n), leb_true(to.same, n, h))
         }
 
         theorem one_more(to: Moved, m: ℕ): to.push(m).size() = to.size() + 1 { by omega }
 
         theorem none_size(n: ℕ): none(n).size() = n { by omega }
 
-        theorem newest(a, b: ℕ): sub(a + b, a) = b { by omega }
+        theorem newest(a, b: ℕ): (a + b) - a = b { by omega }
 
         theorem push_newest(to: Moved, m: ℕ): to.push(m).at(to.size()) = m {
             at_later(to.push(m), to.size(), by omega).trans(cong_fn(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m))))
@@ -69,14 +69,14 @@ namespace Native::Optimize {
             match lt_or_ge(n, to.same) {
                 Inl(low) => Eq::trans(at_same(to.push(m), n, low), at_same(to, n, low)),
                 Inr(high) => {
-                    have small: sub(n, to.same) < to.later.size := by omega;
+                    have small: n - to.same < to.later.size := by omega;
                     Eq::trans(at_later(to.push(m), n, high), Eq::trans(
                         cong_fn(
                             λ (o: Option<ℕ>) => match o {
                                 None => 0,
                                 Some(m) => m,
                             },
-                            Table::get_older(to.later, m, sub(n, to.same), small),
+                            Table::get_older(to.later, m, n - to.same, small),
                         ),
                         at_later(to, n, high),
                     ))
@@ -109,7 +109,7 @@ namespace Native::Optimize {
                 cong_fn(new.get(), Moved::push_older(to, m, n, carry(λ (k: ℕ) => n < k, old.size, to.size(), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
             last(e) => {
                 let is: w = u :=
-                    Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
+                    Option::some_inj(Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
                 cong_fn(new.get(), Eq::trans(cong_fn(to.push(m).at(), Eq::trans(e, a.size)), Moved::push_newest(to, m))).trans(i.trans(cong_fn(Some::<Value>, is)))
             },
         })
@@ -358,7 +358,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(k, n), None, Some(n)),
+                    Some(n) => one_of(Nat::le_bool(k, n), None, Some(n)),
                 }, ..
                 ih
             ],
@@ -438,7 +438,7 @@ namespace Native::Optimize {
             [x, .._] with (ih) => [
                 match x {
                     None => None,
-                    Some(n) => one_of(leb(k, n), nth_of(came)(sub(n, k)), Some(n)),
+                    Some(n) => one_of(Nat::le_bool(k, n), nth_of(came)(n - k), Some(n)),
                 }, ..
                 ih
             ],
@@ -517,7 +517,7 @@ namespace Native::Optimize {
 
     // The same place needs no choice.
     fn choose_one(u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts)) → Code(os, ts) {
-        one_of(same(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then))
+        one_of(Nat::eq_bool(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then))
     }
 
     // What comes after the choice, wherever the value `v` is by then.
@@ -588,7 +588,7 @@ namespace Native::Optimize {
         next: NextOne(D, u, t.select(x, y), os, e.vals, r, then),
     ): Ends(D, os, ts, choose_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
         let Q: Left(os) → Sort := λ x => x == r;
-        let go: (s: Bool) → same(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
+        let go: (s: Bool) → Nat::eq_bool(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
             true => λ q => next(ts, e, a, grows_self(e.vals), match t {
                 true => ha,
                 false => cong_fn(e.vals.get(), same_sound(a, b, q)).trans(hb),

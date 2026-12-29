@@ -183,7 +183,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem pure_reads<A>(a: A, more: List<T>): pure(a).Reads([], a, more) {
+    theorem pure_reads<A>({ a: A }, { more: List<T> }): pure(a).Reads([], a, more) {
         λ _ begin here => ⟨_, Refl(), Refl(), here⟩
     }
 
@@ -221,7 +221,7 @@ namespace Parser<T> {
     }
 
     theorem bind_refuses<A, B>(
-        { p: Parser<T, A> }, next: A → Parser<T, B>, { more: List<T> },
+        { p: Parser<T, A> }, { next: A → Parser<T, B> }, { more: List<T> },
         h: p.Refuses(more),
     ): p.bind(next).Refuses(more) {
         λ text begin here => {
@@ -232,7 +232,7 @@ namespace Parser<T> {
     }
 
     theorem or_first<A>(
-        { p: Parser<T, A> }, q: Parser<T, A>, { word: List<T> }, { a: A }, { more: List<T> },
+        { p, q: Parser<T, A> }, { word: List<T> }, { a: A }, { more: List<T> },
         h: p.Reads(word, a, more),
     ): p.or(q).Reads(word, a, more) {
         λ text begin here => {

@@ -30,9 +30,9 @@ namespace Ratio {
         Ratio(top = if negative { Int::neg_of_nat(a) } else { OfNat(a) }, bottom = b)
     }
 
-    fn plus(a, places: ℕ) → Ratio { signed(false, a, pow(2, places)) }
+    fn plus(a, places: ℕ) → Ratio { signed(false, a, 2 ^ places) }
 
-    fn minus(a, places: ℕ) → Ratio { signed(true, a, pow(2, places)) }
+    fn minus(a, places: ℕ) → Ratio { signed(true, a, 2 ^ places) }
 
     fn size(x: Ratio) → ℕ { x.top.nat_abs() }
 
@@ -54,10 +54,10 @@ namespace Ratio {
     fn round(mode: RoundMode, bits: ℕ, x: Ratio) → Ratio {
         let up := x.bottom.log2() + bits;
         {
-            let down := ((x.size() * pow(2, up)) / x.bottom).log2() - (bits - 1);
+            let down := ((x.size() * 2 ^ up) / x.bottom).log2() - (bits - 1);
             {
-                let kept := Ieee::roundDiv(mode, false, x.size() * pow(2, up), x.bottom * pow(2, down));
-                signed(x.negative(), kept * pow(2, down - up), pow(2, up - down))
+                let kept := Ieee::roundDiv(mode, false, x.size() * 2 ^ up, x.bottom * 2 ^ down);
+                signed(x.negative(), kept * 2 ^ (down - up), 2 ^ (up - down))
             }
         }
     }

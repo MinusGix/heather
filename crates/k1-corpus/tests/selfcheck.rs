@@ -449,7 +449,8 @@ impl Reader<'_> {
             // Each index adds another Pi and application.
             (1, 1, 154, true), (1, 1, 155, false),
         ] {
-            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let leaf = if univ_params == 0 { Nat.expr() } else { Sort(L::param(0)).expr() };
+            let domain = (1..depth).fold(leaf, |ty, _| Pi(Nat.expr(), ty).expr());
             let block = Decl::IndBlock(IndBlock {
                 eta: false,
                 univ_params, params: vec![domain],
@@ -467,21 +468,22 @@ impl Reader<'_> {
         // A single parameter, state family and seed, then the family
         // application and constant leave 155 frames for its signature.
         for (depth, ok) in [(154, true), (155, false)] {
-            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let domain = (1..depth).fold(Sort(L::param(0)).expr(), |ty, _| Pi(Nat.expr(), ty).expr());
             let co = Decl::CoInd(heather_k1::CoIndDecl {
                 univ_params: 1, params: vec![domain], indices: vec![],
                 sort: L::zero(), fields: vec![],
             });
             self.corpus(&format!("Corec domain depth {depth}"), &wire::encode(&[co]).unwrap(), 1, ok);
         }
-        // Empty substitutions skip the traversal. Otherwise, in the minor, the field Pi, motive app, two ctor apps and
-        // ctor constant leave 155 levels for the signature (domain + 1).
+        // Empty substitutions or universe-closed terms skip the traversal. Otherwise, in the minor,
+        // the field Pi, motive app, two ctor apps and ctor constant leave 155 levels for the signature (domain + 1).
         for (univ_params, depth, ok) in [
             (0, 159, true),
             (1, 154, true), (1, 155, false), (1, 156, false),
             (2, 154, true), (2, 155, false),
         ] {
-            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let leaf = if univ_params == 0 { Nat.expr() } else { Sort(L::param(0)).expr() };
+            let domain = (1..depth).fold(leaf, |ty, _| Pi(Nat.expr(), ty).expr());
             let block = Decl::IndBlock(IndBlock {
                 eta: false,
                 univ_params, params: vec![domain],

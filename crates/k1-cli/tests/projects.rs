@@ -182,7 +182,7 @@ fn a_failed_import_says_what_to_write() {
     for (import, says) in [
         ("import std::nmu;", "Did you mean `std::num`?"),
         ("import mian;", "Did you mean `main`?"),
-        ("import std::num::gcd;", "write `import std::num::{gcd};`"),
+        ("import std::num::isqrt;", "write `import std::num::{isqrt};`"),
         ("import circle;", "write `import self::circle;`"),
         ("import super::super::up;", "src, the folder where imports start"),
     ] {

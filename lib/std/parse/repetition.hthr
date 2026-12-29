@@ -162,6 +162,17 @@ namespace Parser<T> {
         first_only(h, h)
     }
 
+    theorem separated_only<A, B>(
+        { p: Parser<T, A> }, { comma: Parser<T, B> }, { V: List<T> → A → Type }, { W: List<T> → B → Type },
+        h: p.Only(V),
+        k: comma.Only(W),
+    ): p.separated(comma).Only(Separated(V, λ word a => ∃ u, v: List<T>, word = u ++ v ∧ (∃ b: B, W(u, b)) ∧ V(v, a))) {
+        or_only(
+            Only::mono(first_only(h, then_only(k, h)), λ _ _ => Inr),
+            Only::mono(pure_only([]), λ _ _ => Inl),
+        )
+    }
+
     theorem times_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), n: ℕ):
         p.times(n).Only(λ word values => values.len() = n ∧ Each(W, word, values))
     {
@@ -254,8 +265,8 @@ namespace Parser<T> {
     ): one_of(takes, expected).many().Reads(word, word, more) {
         match word {
             [] => many_none(one_refuses(end)),
-            [x, ..rest] =>
-                many_one(one_reads(by ground(all, List::all), _), many_items(rest, by ground(all, List::all), end)),
+            [_, ..rest] =>
+                many_one(one_reads(by ground(all, List::all)), many_items(rest, by ground(all, List::all), end)),
         }
     }
 
@@ -266,8 +277,8 @@ namespace Parser<T> {
     ): one_of(takes, expected).some().Reads(word, word, more) {
         match word {
             [] => match some(Refl()) {},
-            [x, ..rest] =>
-                some_reads(one_reads(by ground(all, List::all), _), many_items(rest, by ground(all, List::all), end)),
+            [_, ..rest] =>
+                some_reads(one_reads(by ground(all, List::all)), many_items(rest, by ground(all, List::all), end)),
         }
     }
 }

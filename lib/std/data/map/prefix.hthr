@@ -7,20 +7,10 @@
 // both follow the path of the argument once, and don't look at any other entry.
 export import self::trie_map;
 import std::core::condition;
+import std::core::option_result;
 import std::finite::entries;
 import std::finite::map;
 import std::tactic::ground;
-
-theorem Option::none_of_or<A>({ o, other: Option<A> }, h: o.or(other) = None): o = None ∧ other = None {
-    by ground(Option::or, h)
-}
-
-theorem Option::some_of_or<A>(
-    { o, other: Option<A> }, { v: A },
-    h: o.or(other) = Some(v),
-): o = Some(v) ∨ o = None ∧ other = Some(v) {
-    by ground(Option::or, h)
-}
 
 namespace Trie<V: Type> {
     // Only what is at the end of `p` or below it.
@@ -45,13 +35,13 @@ namespace Trie<V: Type> {
         match p generalizing (t, q, h) {
             [] => ⟨q, Refl()⟩,
             [b, ..s] with (ih) => match q {
-                [] => Option::none_ne_some(v, here_branch(None, _, _).symm.trans(h), _),
+                [] => Option::none_ne_some(here_branch(None, _, _).symm.trans(h)),
                 [c, ..u] => if same: c = b {
                     rw(same) in h;
                     let ⟨r, e⟩ := ih(t.down(b), u, cong_fn(λ x => Trie::get(x, u), down_with_down(leaf, b, _)).symm.trans(h));
                     ⟨r, by rw(same, e)⟩
                 } else {
-                    Option::none_ne_some(v, Eq::trans(cong_fn(λ x => Trie::get(x, u), down_with_other(leaf, _, same)).trans(get_leaf(u)), h), _)
+                    Option::none_ne_some(Eq::trans(cong_fn(λ x => Trie::get(x, u), down_with_other(leaf, _, same)).trans(get_leaf(u)), h))
                 },
             },
         }

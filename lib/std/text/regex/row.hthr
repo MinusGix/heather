@@ -329,8 +329,8 @@ namespace Row {
     }
 }
 
-namespace Marks {
-    fn flat(m: Marks) → Row::State { Row::State { behind: m.behind, marks: m.marks.marks() } }
+namespace Marked::State {
+    fn flat(m: State) → Row::State { Row::State { behind: m.behind, marks: m.marks.marks() } }
 }
 
 namespace Marked {
@@ -351,23 +351,23 @@ namespace Marked {
     }
 
     // A letter moves the marks in the row as it moves them in the pattern.
-    theorem row_step(t: Marked, whole: Marked, m: Marks, same: m.marks.row() = t.row(), c: ℕ):
+    theorem row_step(t: Marked, whole: Marked, m: State, same: m.marks.row() = t.row(), c: ℕ):
         Row::in_line(t.row()).step(Some(m.flat()), c) = whole.in_line().step(Some(m), c).map(λ m => m.flat())
     {
-        rw(Row::in_line, Marks::flat, in_line);
+        rw(Row::in_line, State::flat, in_line);
         have up := m.marks.row_up(behind := m.behind, ahead := Some(c));
         rw(-same, up, m.marks.row_looks);
-        rw(Marks::done);
+        rw(State::done);
         if done: m.marks.ends(m.behind, Some(c)) || m.marks.stays(m.behind, Some(c)) {
             Refl()
         } else {
-            rw(Marks::read, Marks::at, m.marks.row_down, m.marks.read_looks(true));
+            rw(State::read, State::at, m.marks.row_down, m.marks.read_looks(true));
             Refl()
         }
     }
 
     theorem row_run(t: Marked, line: List<ℕ>):
-        ∀ s: Option<Marks>, (∀ m: Marks, s = Some(m) → m.marks.row() = t.row()) → Row::in_line(t.row()).run_from(s.map(λ m => m.flat()), line) = t.in_line().run_from(s, line)
+        ∀ s: Option<State>, (∀ m: State, s = Some(m) → m.marks.row() = t.row()) → Row::in_line(t.row()).run_from(s.map(λ m => m.flat()), line) = t.in_line().run_from(s, line)
     {
         match line {
             [] => λ s same => match s {
@@ -425,11 +425,11 @@ namespace Pattern {
     theorem row_iff(p: Pattern, line: List<ℕ>): Row::in_line(p.marked().row()).run(line) ↔ p.Within(line) {
         let t := p.marked();
         have start: Row::in_line(t.row()).start = t.in_line().start.map(λ m => m.flat()) := {
-            rw(Row::in_line, Marked::in_line, Option::map, Marks::flat, Marks::at, p.marked_marks);
+            rw(Row::in_line, Marked::in_line, Option::map, Marked::State::flat, Marked::State::at, p.marked_marks);
             if looks: t.looks() { Refl() } else { Refl() }
         };
         have run := t.row_run(line, t.in_line().start, λ m is => {
-            have is: Marks::at(Nothing, t) = m := Option::some_inj(_, _, is);
+            have is: Marked::State::at(Nothing, t) = m := Option::some_inj(is);
             by rw(-is)
         });
         rw(Dfa::run, start, run);

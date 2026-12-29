@@ -17,6 +17,7 @@ import self::diagnostics;
 import self::primitives;
 import self::repetition;
 import std::core;
+import std::core::equality;
 import std::core::relation::transition;
 import std::data::list::facts;
 import std::data::list::list;
@@ -35,7 +36,7 @@ namespace Reader<T> {
     fn only_if(yes: Bool, f: T → Bool, x: T) → Bool { yes && f(x) }
 
     // No item is in both.
-    fn Apart(f, g: T → Bool) → Type { ∀ x: T, f(x) → g(x) → Empty }
+    fn Apart(f, g: T → Bool) → Type { ∀ x: T, f(x) → ¬g(x) }
 
     theorem starts_either({ f, g: T → Bool }, { u: List<T> }): u.starts(either_of(f, g)) ↔ u.starts(f) ∨ u.starts(g) {
         match u {
@@ -103,8 +104,43 @@ namespace Reader<T> {
                 rw(run);
                 retry
             },
-            reads: λ _ w x more h _ => { rw(h.left); Parser::one_reads(h.right, more) },
-            only: Parser::one_only(expected),
+            reads: λ _ w x more h _ => { rw(h.left); Parser::one_reads(h.right) },
+            only: Parser::one_only,
+        }
+    }
+
+    // Not an `inst fn`: `Parser::one_of` unfolds to `Parser::recognize`, which would overlap `Reader::one`.
+    fn recognize<A>(
+        { pick: T → Option<A> },
+        { expected: String },
+    ) → Reader(Parser::recognize(pick, expected), λ x => pick(x).is_some(), nothing, false) {
+        Reader {
+            Word: λ w a => ∃ x: T, w = [x] ∧ pick(x) = Some(a),
+            Clear: Unit,
+            starts: λ w a ⟨x, same, picked⟩ => Inl(by ground(same, picked, List::starts, Option::is_some)),
+            stays: λ more no text begin here => {
+                have ⟨e, run, retry⟩ :=
+                    Parser::recognize_refuses(pick := pick, expected := expected, more := more, λ x _ same => match found: pick(x) {
+                        None => Refl(),
+                        Some(_) => false_elim(no(by rw(same, List::starts, found))),
+                    })(text, begin, here);
+                rw(run);
+                retry
+            },
+            reads: λ _ w a more ⟨x, same, picked⟩ _ => { rw(same); Parser::recognize_reads(picked) },
+            only: Parser::Sound::mono(Parser::recognize_sound, λ _ _ _ ⟨x, same, picked⟩ => ⟨[x], same, x, Refl(), picked⟩),
+        }
+    }
+
+    // Not an `inst fn`: extra `Reader` instances whose head unfolds to `Parser { run: ... }` blow synthesis fuel on large grammars.
+    fn fail<A>({ expected: String }) → Reader((Parser::fail(expected): Parser<T, A>), nothing, nothing, false) {
+        Reader {
+            Word: λ _ _ => Empty,
+            Clear: Unit,
+            starts: λ _ _ no => false_elim(no),
+            stays: λ _ _ _ _ _ => Refl(),
+            reads: λ _ _ _ _ no => false_elim(no),
+            only: λ _ _ => Triv,
         }
     }
 
@@ -114,7 +150,7 @@ namespace Reader<T> {
             Clear: Unit,
             starts: λ _ _ h => Inr(⟨h.left, Refl()⟩),
             stays: λ _ _ _ _ here => ⟨here, Refl()⟩,
-            reads: λ _ w b more h _ => { rw(h.left, h.right); Parser::pure_reads(a, more) },
+            reads: λ _ w b more h _ => { rw(h.left, h.right); Parser::pure_reads },
             only: Parser::pure_only(a),
         }
     }
@@ -233,7 +269,7 @@ namespace Reader<T> {
             reads: λ clear w a more h end => {
                 have ⟨solid, one, two, apart⟩ := clear;
                 match h {
-                    Inl(h) => Parser::or_first(q, r.reads(one, w, a, more, h, λ on => end(starts_either.mpr(Inl(on))))),
+                    Inl(h) => Parser::or_first(r.reads(one, w, a, more, h, λ on => end(starts_either.mpr(Inl(on))))),
                     Inr(h) => Parser::or_second(
                         refuses(solid, r.stays(w ++ more, λ on => match s.starts(w, a, h) {
                             Inl(begun) => starts_apart(apart, on, starts_first(begun)),
@@ -538,7 +574,7 @@ namespace Reader<T> {
                 ⟨rest, Refl()⟩
             },
             reads: λ _ w xs more h end => { rw(h.left); Parser::many_items(xs, h.right, end) },
-            only: Parser::Only::mono(Parser::many_only(Parser::one_only(expected)), Parser::each_item),
+            only: Parser::Only::mono(Parser::many_only(Parser::one_only), Parser::each_item),
         }
     }
 
@@ -555,16 +591,170 @@ namespace Reader<T> {
             },
             stays: λ more no text begin here => {
                 have ⟨_, run, retry⟩ :=
-                    (Parser::bind_refuses(_, Parser::one_refuses(no)): Parser::one_of(takes, expected).some().Refuses(more))(text, begin, here);
+                    (Parser::bind_refuses(Parser::one_refuses(no)): Parser::one_of(takes, expected).some().Refuses(more))(text, begin, here);
                 rw(run);
                 retry
             },
             reads: λ _ w xs more h end => { rw(h.left); Parser::some_items(h.right.left, h.right.right, end) },
-            only: Parser::Only::mono(Parser::some_only(Parser::one_only(expected)), λ _ _ h => {
+            only: Parser::Only::mono(Parser::some_only(Parser::one_only), λ _ _ h => {
                 have ⟨more, same, all⟩ := Parser::some_items_only(h);
                 ⟨same, more, all⟩
             }),
         }
+    }
+
+    // Not an `inst fn`: adding another `Reader` candidate whose target unfolds to `Parser::or`
+    // currently increases synthesis backtracking on unrelated grammars.
+    fn separated<A, B>(
+        { p: Parser<T, A> },
+        { comma: Parser<T, B> },
+        { f, f', g, g': T → Bool },
+        { d, e: Bool },
+        inst r: Reader(p, f, f', d),
+        inst s: Reader(comma, g, g', e),
+    ) → Reader(
+        p.separated(comma),
+        either_of(f, only_if(d, g)),
+        either_of(f, either_of(f', either_of(g, only_if(d, g')))),
+        true,
+    )
+    {
+        let next := then(r := s, s := r);
+        Reader {
+            Word: Parser::Separated(r.Word, next.Word),
+            Clear: d = false ∧ r.Clear ∧ s.Clear ∧ Apart(g', f) ∧ Apart(f', either_of(g, only_if(e, f))),
+            starts: λ w ns h => match h {
+                Inl(⟨empty, _⟩) => Inr(⟨empty, Refl()⟩),
+                Inr(first) => match ns {
+                    [] => match first {},
+                    [a, ..others] => {
+                        have ⟨u, v, same, one, more⟩ := first;
+                        rw(same);
+                        match r.starts(u, a, one) {
+                            Inl(on) => Inl(starts_first(starts_either.mpr(Inl(on)))),
+                            Inr(none) => {
+                                rw(none.left);
+                                match each_starts(next, v, others, more) {
+                                    Inl(on) => match starts_either.mp(on) {
+                                        Inl(on_g) =>
+                                            Inl(starts_either.mpr(Inr(starts_only_if.mpr(⟨none.right, on_g⟩)))),
+                                        Inr(on_ef) => Inl(starts_either.mpr(Inl(starts_only_if.mp(on_ef).right))),
+                                    },
+                                    Inr(empty_v) => Inr(⟨empty_v, Refl()⟩),
+                                }
+                            },
+                        }
+                    },
+                },
+            },
+            stays: λ more no text begin here => {
+                have no_f: ¬more.starts(f) := λ on => no(starts_either.mpr(Inl(on)));
+                have first := r.stays(more, no_f, text, begin, here);
+                rw(Parser::separated, Parser::or, Parser::bind);
+                match p.run(begin) {
+                    Err(_) => { rw(Parser::Reply::then, first); ⟨here, Refl()⟩ },
+                    Ok(sp) => {
+                        have no_next: ¬more.starts(either_of(g, only_if(e, f))) := λ on => match starts_either.mp(on) {
+                            Inl(on_g) => no(starts_either.mpr(Inr(starts_only_if.mpr(⟨first.right, on_g⟩)))),
+                            Inr(on_ef) => no_f(starts_only_if.mp(on_ef).right),
+                        };
+                        have rest := many(r := next).stays(more, no_next, text, sp.end, first.left);
+                        rw(Parser::Reply::then, Parser::bind);
+                        match comma.then(p).many().run(sp.end) {
+                            Ok(_) => ⟨rest.left, Refl()⟩,
+                            Err(_) => {
+                                have same: ¬(begin.offset < sp.end.offset) := {
+                                    have before := begin.all;
+                                    have after := sp.end.all;
+                                    rw(here) in before;
+                                    rw(first.left) in after;
+                                    by omega
+                                };
+                                by ground(rest, same, Parser::from, Parser::pure, here)
+                            },
+                        }
+                    },
+                }
+            },
+            reads: λ clear w ns more h end => {
+                have ⟨solid, rc, sc, agf, afg⟩ := clear;
+                have no_f: ¬more.starts(f) := λ on => end(starts_either.mpr(Inl(on)));
+                match h {
+                    Inl(⟨empty, nil⟩) => {
+                        rw(empty, nil);
+                        Parser::or_second(
+                            Parser::bind_refuses(refuses(solid, r.stays(more, no_f))),
+                            Parser::pure_reads,
+                        )
+                    },
+                    Inr(first) => match ns {
+                        [] => match first {},
+                        [a, ..others] => {
+                            have ⟨u, v, same, one, more_each⟩ := first;
+                            rw(same);
+                            have after_u: ¬(v ++ more).starts(f') := λ on => match each_starts(next, v, others, more_each) {
+                                Inl(on_v) => starts_apart(afg, on, starts_first(on_v)),
+                                Inr(empty_v) => {
+                                    rw(empty_v) in on;
+                                    end(starts_either.mpr(Inr(starts_either.mpr(Inl(on)))))
+                                },
+                            };
+                            have end_next: ¬more.starts(either_of(either_of(g, only_if(e, f)), either_of(f', only_if(d, g')))) :=
+                                λ on => match starts_either.mp(on) {
+                                    Inl(on1) => match starts_either.mp(on1) {
+                                        Inl(on_g) =>
+                                            end(starts_either.mpr(Inr(starts_either.mpr(Inr(starts_either.mpr(Inl(on_g))))))),
+                                        Inr(on_ef) => no_f(starts_only_if.mp(on_ef).right),
+                                    },
+                                    Inr(on1) => match starts_either.mp(on1) {
+                                        Inl(on_f') => end(starts_either.mpr(Inr(starts_either.mpr(Inl(on_f'))))),
+                                        Inr(on_dg') =>
+                                            end(starts_either.mpr(Inr(starts_either.mpr(Inr(starts_either.mpr(Inr(on_dg'))))))),
+                                    },
+                                };
+                            have apart_next: Apart(either_of(f', only_if(d, g')), either_of(g, only_if(e, f))) := λ x h1 h2 => {
+                                have hf': f'(x) := match Bool::or_true_iff.mp(h1) {
+                                    Inl(y) => y,
+                                    Inr(n) => by ground(n, solid, only_if),
+                                };
+                                afg(x, hf', h2)
+                            };
+                            Parser::or_first(
+                                Parser::bind_reads(
+                                    r.reads(rc, u, a, v ++ more, one, after_u),
+                                    Parser::last_reads(each_reads(next, by ground(solid), ⟨sc, λ _ => rc, agf⟩, apart_next, v, others, more_each, end_next)),
+                                ),
+                            )
+                        },
+                    },
+                }
+            },
+            only: Parser::or_only(
+                Parser::Only::mono(Parser::first_only(r.only, next.only), λ _ _ => Inr),
+                Parser::Only::mono(Parser::pure_only([]), λ _ _ => Inl),
+            ),
+        }
+    }
+}
+
+namespace Reader<T: DecEq> {
+    // Not an `inst fn`: `Parser::exact` unfolds to `Parser::one_of`, so `Reader::one` already
+    // synthesizes for it without adding another `Reader` candidate.
+    fn exact(
+        { item: T },
+        { expected: String },
+    ) → Reader(Parser::exact(item, expected), λ x => x == item, nothing, false) {
+        one(takes := λ x => x == item, expected := expected).reworded(λ w x => w = [item] ∧ x = item, λ w x => ⟨
+            λ ⟨same, eq⟩ => {
+                have h: x = item := T.eq_reflects(x, item).left(eq);
+                rw(h) in same;
+                ⟨same, h⟩
+            },
+            λ ⟨same, h⟩ => {
+                rw(h);
+                ⟨same, DecEq::cases(item, item, λ b => b = true, λ _ => Refl(), λ ne => false_elim(ne(Refl())))⟩
+            },
+        ⟩)
     }
 }
 
@@ -613,46 +803,48 @@ namespace Parser<T> {
 //
 // The words of `many` are the steps of a relation between what is left before and after.
 
-// From what is left before a word of `W` to what is left after it.
-fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type {
-    λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a)
-}
-
-// As many steps as there are values.
-theorem each_steps<T, A>(
-    { W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>,
-    h: Parser::Each(W, word, values),
-): StarN(step(W), values.len())(word ++ after, after) {
-    match values {
-        [] => by ground(h, List::append),
-        [a, ..others] => {
-            have ⟨u, v, same, one, later⟩ := h;
-            ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
-        },
+namespace Parser::Each {
+    // From what is left before a word of `W` to what is left after it.
+    fn step<T, A>(W: List<T> → A → Type) → List<T> → List<T> → Type {
+        λ before after => ∃ u: List<T>, ∃ a: A, before = u ++ after ∧ W(u, a)
     }
-}
 
-theorem steps_each<T, A>(
-    { W: List<T> → A → Type }, n: ℕ, before, after: List<T>,
-    h: StarN(step(W), n)(before, after),
-): ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
-    match n {
-        0 => ⟨[], [], h, Refl()⟩,
-        k + 1 => {
-            have ⟨middle, ⟨u, a, same, one⟩, later⟩ := h;
-            have ⟨word, others, rest, each⟩ := steps_each(k, middle, after, later);
-            ⟨u ++ word, [a, ..others], by ground(same, rest, append_assoc), u, word, Refl(), one, each⟩
-        },
+    // As many steps as there are values.
+    theorem each_steps<T, A>(
+        { W: List<T> → A → Type }, word: List<T>, values: List<A>, after: List<T>,
+        h: Parser::Each(W, word, values),
+    ): StarN(step(W), values.len())(word ++ after, after) {
+        match values {
+            [] => by ground(h, List::append),
+            [a, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                ⟨v ++ after, ⟨u, a, by ground(same, append_assoc), one⟩, each_steps(v, others, after, later)⟩
+            },
+        }
     }
-}
 
-// `Each` is the library's `Star`, with the values that were met on the way.
-theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }):
-    Star(step(W))(before, after)
-        ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values)
-{
-    ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
-        rw(same);
-        ⟨values.len(), each_steps(word, values, after, h)⟩
-    }⟩
+    theorem steps_each<T, A>(
+        { W: List<T> → A → Type }, n: ℕ, before, after: List<T>,
+        h: StarN(step(W), n)(before, after),
+    ): ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values) {
+        match n {
+            0 => ⟨[], [], h, Refl()⟩,
+            k + 1 => {
+                have ⟨middle, ⟨u, a, same, one⟩, later⟩ := h;
+                have ⟨word, others, rest, each⟩ := steps_each(k, middle, after, later);
+                ⟨u ++ word, [a, ..others], by ground(same, rest, append_assoc), u, word, Refl(), one, each⟩
+            },
+        }
+    }
+
+    // `Each` is the library's `Star`, with the values that were met on the way.
+    theorem star_iff<T, A>({ W: List<T> → A → Type }, { before, after: List<T> }):
+        Star(step(W))(before, after)
+            ↔ ∃ word: List<T>, ∃ values: List<A>, before = word ++ after ∧ Parser::Each(W, word, values)
+    {
+        ⟨λ ⟨n, h⟩ => steps_each(n, before, after, h), λ ⟨word, values, same, h⟩ => {
+            rw(same);
+            ⟨values.len(), each_steps(word, values, after, h)⟩
+        }⟩
+    }
 }

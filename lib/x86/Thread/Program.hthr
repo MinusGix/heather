@@ -144,7 +144,7 @@ theorem Program::lands(
     p: Program(own, base, lines),
     k: ℕ,
     some: Meets(own, Path::landing(base + bv(k, 64), lines.from(k))),
-): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) {
+): Bits::toNat(base + bv(k, 64)) < 2 ^ 47 {
     Code::lands(own, p.sound, base + bv(k, 64), lines.from(k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(own.features, lines, k, p.right), some)
 }
 
@@ -153,6 +153,6 @@ theorem Program::begins(
     { own: Rights }, { base: Linear }, { lines: Code },
     p: Program(own, base, lines),
     some: Meets(own, Path::landing(base + bv(0, 64), lines.from(0))),
-): Lt(base.to_nat(), pow(2, 47)) {
-    eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some))
+): base.to_nat() < 2 ^ 47 {
+    eq_subst_r(λ (a: Linear) => a.to_nat() < 2 ^ 47, Linear::plus_zero(base), Program::lands(p, 0, some))
 }

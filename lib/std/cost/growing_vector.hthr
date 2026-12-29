@@ -32,7 +32,7 @@ struct Vec<A> {
     size: ℕ,
 }
 
-fn Vec::new<A> → Vec<A> { Vec { buffer: [], size: 0 } }
+fn Vec::new<A>() → Vec<A> { Vec { buffer: [], size: 0 } }
 
 fn Vec::saved<A>(v: Vec<A>) → ℕ { 2 * v.size - v.buffer.len() }
 
@@ -70,9 +70,9 @@ fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ {
 
 theorem nine_pushes: {
     let numbers := [2, 7, 1, 8, 2, 8, 1, 8, 2];
-    let mut v := Vec::new;
+    let mut v := Vec::new();
     push_all(&mut v, numbers);
-    push_all::copies(Vec::new, numbers) = 15 ∧ v.buffer.len() = 16 ∧ v.buffer.take(v.size) = numbers
+    push_all::copies(Vec::new(), numbers) = 15 ∧ v.buffer.len() = 16 ∧ v.buffer.take(v.size) = numbers
 } {
     ⟨Refl(), Refl(), Refl()⟩
 }
@@ -91,10 +91,10 @@ theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + push(v, x).saved() <= v
     if full: v.size = v.buffer.len() {
         let new := larger(v.buffer, x);
         have places := larger_places(v.buffer, x);
-        have stored: new.replace(v.size, x).len() = new.len() := length_replace(_, _, _);
+        have stored: new.replace(v.size, x).len() = new.len() := length_replace;
         (by omega: v.buffer.len() + (2 * (v.size + 1) - new.replace(v.size, x).len()) <= 2 * v.size - v.buffer.len() + 2)
     } else {
-        have stored: v.buffer.replace(v.size, x).len() = v.buffer.len() := length_replace(_, _, _);
+        have stored: v.buffer.replace(v.size, x).len() = v.buffer.len() := length_replace;
         (by omega: 0 + (2 * (v.size + 1) - v.buffer.replace(v.size, x).len()) <= 2 * v.size - v.buffer.len() + 2)
     }
 }
@@ -106,8 +106,8 @@ theorem push_all_pays<A>(v: Vec<A>, xs: List<A>):
 }
 
 // Nothing is saved at the start, and at the end it doesn't matter.
-theorem push_all_copies<A>(xs: List<A>): push_all::copies(Vec::new, xs) <= 2 * xs.len() {
-    have all := push_all_pays(Vec::new, xs);
-    have none: (Vec::new::<A>).saved() = 0 := Refl();
+theorem push_all_copies<A>(xs: List<A>): push_all::copies(Vec::new(), xs) <= 2 * xs.len() {
+    have all := push_all_pays(Vec::new(), xs);
+    have none: Vec::new<A>().saved() = 0 := Refl();
     by omega
 }

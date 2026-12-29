@@ -31,16 +31,6 @@ namespace List<A: Compare, B: Compare> {
     }
 }
 
-theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() = xs.len() * ys.len() {
-    match xs {
-        [] => Refl(),
-        [x, ..t] with (ih) => calc {
-            (ys.map(pair_with(x)) ++ t.product(ys)).len() = ys.map(pair_with(x)).len() + t.product(ys).len() := len_append(_, _),
-            _ = ys.len() + t.len() * ys.len() := by rw(len_map(ys, pair_with<A, B>(x)), ih),
-        },
-    }
-}
-
 theorem Increasing::nodup<A: Compare>(xs: List<A>): Increasing(xs) → NoDup(xs) {
     match xs {
         [] => λ _ => Triv,
@@ -58,7 +48,7 @@ namespace FinSet<A: Compare, B: Compare> {
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
         have once: NoDup(s.elems.product(t.elems)) :=
             nodup_product(s.elems, t.elems, Increasing::nodup(t.elems, Increasing::recover(t.increasing)), Increasing::nodup(s.elems, Increasing::recover(s.increasing)));
-        FinSet::size_of(_, once).trans(List::len_pairs(s.elems, t.elems))
+        FinSet::size_of(_, once).trans(len_product(s.elems, t.elems))
     }
 }
 
@@ -106,23 +96,6 @@ fn List::subsets<A: Compare>(xs: List<A>) → List<FinSet<A>> {
     }
 }
 
-theorem List::nodup_map_on<A, B>(xs: List<A>, f: A → B):
-    (∀ a, b: A, a ∈ xs → b ∈ xs → f(a) = f(b) → a = b) → NoDup(xs) → NoDup(xs.map(f))
-{
-    match xs {
-        [] => λ _ _ => Triv,
-        [x, ..t] with (ih) => λ inj once => ⟨
-            λ again => {
-                let ⟨a, m, e⟩ := mem_map_inv(t, f, f(x), again);
-                have same: a = x := inj(a, x, Inr(m), Inl(Refl()), e);
-                rw(same) in m;
-                once.fst(m)
-            },
-            ih(λ a b ha hb => inj(a, b, Inr(ha), Inr(hb)), once.snd),
-        ⟩,
-    }
-}
-
 namespace List<A: Compare> {
     theorem mem_subsets(xs: List<A>): ∀ u: FinSet<A>, u ∈ xs.subsets() ↔ u ⊆ FinSet::of(xs) {
         match xs {
@@ -146,11 +119,8 @@ namespace List<A: Compare> {
                         },
                     }),
                     λ h => match cases.mp(h) {
-                        Inl(le) => mem_append_l(u, _, _, ih(u).mpr(le)),
-                        Inr(⟨v, le, e⟩) => {
-                            rw(-e);
-                            mem_append_r(_, _, _, mem_map(v, t.subsets(), add, ih(v).mpr(le)))
-                        },
+                        Inl(le) => mem_append_l(ih(u).mpr(le)),
+                        Inr(⟨v, le, e⟩) => { rw(-e); mem_append_r(mem_map(v, t.subsets(), add, ih(v).mpr(le))) },
                     },
                 ⟩
             },
@@ -191,7 +161,7 @@ namespace List<A: Compare> {
                     by ground(same, out(u, hu), out(v, hv), FinSet::has_union(FinSet::of([x]), u, a), FinSet::has_union(FinSet::of([x]), v, a), FinSet::has_single(x, a), A.eq_bit(a, x))
                 });
                 let before := ih(h.snd);
-                nodup_append(_, _, apart, before, List::nodup_map_on(t.subsets(), add, inj, before))
+                nodup_append(_, _, apart, before, nodup_map_of(t.subsets(), add, inj, before))
             },
         }
     }
@@ -227,7 +197,7 @@ namespace FinSet<A: Compare> {
                 let cons: A × List<A> → List<A> := λ p => [p.fst, ..p.snd];
                 calc {
                     s.product(s.lists(m)).image(cons).size() = s.product(s.lists(m)).size() := FinSet::size_image(_, cons, λ p q _ _ e => {
-                        let ⟨first, rest⟩ := cons_inj(p.fst, q.fst, p.snd, q.snd, e);
+                        let ⟨first, rest⟩ := cons_inj(e);
                         Pair::ext(p, q, first, rest)
                     }),
                     _ = s.size() * s.lists(m).size() := FinSet::size_product(s, s.lists(m)),

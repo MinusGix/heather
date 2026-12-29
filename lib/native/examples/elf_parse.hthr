@@ -1,0 +1,327 @@
+// Concrete positive and negative/mutation tests for the general ELF64 structural parser
+// (`Elf::Raw::parse_elf`) and its native-compilable validator (`Elf::Raw::validate_elf64_u64`).
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bytes;
+import std::data::list::list;
+import std::word;
+import native::elf::parse;
+
+namespace Elf::RawExamples {
+    // `mov eax, 60; xor edi, edi; syscall` (9 bytes).
+    fn tiny_code → List<u8> { b"\xb8\x3c\x00\x00\x00\x31\xff\x0f\x05" }
+
+    fn with_byte(file: List<u8>, place, b: ℕ) → List<u8> {
+        file.take(place) ++ [BitVec::of_nat(b), ..file.drop(Succ(place))]
+    }
+
+    // ## Positive cases
+
+    // 1. Minimal stripped `ET_EXEC` (64B header + 56B `PT_LOAD` + 9B code = 129 bytes).
+    fn exec_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_EXEC, Elf::Raw::EM_X86_64, 0x40_0078, Elf::Raw::EHDR_SIZE, 0, 0, Elf::Raw::EHDR_SIZE, Elf::Raw::PHDR_SIZE, 1, 0, 0, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn exec_phdr → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_LOAD, Elf::Raw::PF_R + Elf::Raw::PF_X, 120, 0x40_0078, 0x40_0078, 9, 9, 4096)
+    }
+
+    fn exec_file → List<u8> { Elf::Raw::write_header(exec_header) ++ Elf::Raw::write_phdr(exec_phdr) ++ tiny_code }
+
+    fn exec_expected → Elf::Raw::RawElf { Elf::Raw::RawElf::mk(exec_header, [exec_phdr], []) }
+
+    theorem exec_size: exec_file.len() = 129 { Refl() }
+
+    theorem exec_parses: Elf::Raw::parse_elf(exec_file) = Some(exec_expected) { Refl() }
+
+    theorem exec_validates: Elf::Raw::validate_elf64_u64(exec_file) = Elf::Raw::ERR_OK { Refl() }
+
+    theorem exec_queries:
+        exec_expected.is_executable() = true
+            ∧ exec_expected.wx_clean() = true
+            ∧ exec_expected.has_nx_stack() = false
+            ∧ Elf::Raw::RawElf::segment_bytes(exec_file, exec_phdr) = Some(tiny_code)
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // 2. Minimal stripped PIE (`ET_DYN`) with non-executable `PT_GNU_STACK` + `PT_LOAD`.
+    fn pie_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_LINUX, 0, Elf::Raw::ET_DYN, Elf::Raw::EM_X86_64, 0x10b0, Elf::Raw::EHDR_SIZE, 0, 0, Elf::Raw::EHDR_SIZE, Elf::Raw::PHDR_SIZE, 2, 0, 0, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn stack_phdr → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_GNU_STACK, Elf::Raw::PF_R + Elf::Raw::PF_W, 0, 0, 0, 0, 0, 16)
+    }
+
+    fn pie_load_phdr → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_LOAD, Elf::Raw::PF_R + Elf::Raw::PF_X, 176, 0x10b0, 0x10b0, 9, 9, 4096)
+    }
+
+    fn pie_file → List<u8> {
+        Elf::Raw::write_header(pie_header) ++ Elf::Raw::write_phdr(stack_phdr) ++ Elf::Raw::write_phdr(pie_load_phdr) ++ tiny_code
+    }
+
+    fn pie_expected → Elf::Raw::RawElf { Elf::Raw::RawElf::mk(pie_header, [stack_phdr, pie_load_phdr], []) }
+
+    theorem pie_parses: Elf::Raw::parse_elf(pie_file) = Some(pie_expected) { Refl() }
+
+    theorem pie_validates: Elf::Raw::validate_elf64_u64(pie_file) = Elf::Raw::ERR_OK { Refl() }
+
+    theorem pie_queries:
+        pie_expected.is_shared_or_pie() = true ∧ pie_expected.has_nx_stack() = true ∧ pie_expected.wx_clean() = true
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // 3. `ET_REL` with `.text`, `.rodata`, 64 KiB `SHT_NOBITS` `.bss` (exceeding file size),
+    //    `SHT_RELA`, and `.shstrtab`.
+    fn rel_rodata → List<u8> { b"hi\0" }
+
+    fn rel_rela → List<u8> { List::replicate(24, 0) }
+
+    // `\0.text\0.rodata\0.bss\0.rela.text\0.shstrtab\0` (41 bytes)
+    // Offsets: 1 = .text, 7 = .rodata, 15 = .bss, 20 = .rela.text, 31 = .shstrtab
+    fn rel_shstrtab → List<u8> { b"\0.text\0.rodata\0.bss\0.rela.text\0.shstrtab\0" }
+
+    // Header (64) + 6 shdrs (384) = 448; text@448 (9), rodata@457 (3), rela@460 (24), shstrtab@484 (41).
+    fn rel_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_REL, Elf::Raw::EM_X86_64, 0, 0, Elf::Raw::EHDR_SIZE, 0, Elf::Raw::EHDR_SIZE, 0, 0, Elf::Raw::SHDR_SIZE, 6, 5)
+    }
+
+    fn rel_shdr_null → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0) }
+
+    fn rel_shdr_text → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(1, Elf::Raw::SHT_PROGBITS, 6, 0, 448, 9, 0, 0, 16, 0) }
+
+    fn rel_shdr_rodata → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(7, Elf::Raw::SHT_PROGBITS, 2, 0, 457, 3, 0, 0, 8, 0) }
+
+    // `SHT_NOBITS` occupies 0 bytes on disk, so `sh_size = 65536` >> `rel_file.len()` (525) is valid.
+    fn rel_shdr_bss → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(15, Elf::Raw::SHT_NOBITS, 3, 0, 460, 65536, 0, 0, 16, 0) }
+
+    fn rel_shdr_rela → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(20, Elf::Raw::SHT_RELA, 0x40, 0, 460, 24, 0, 1, 8, 24) }
+
+    fn rel_shdr_strtab → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(31, Elf::Raw::SHT_STRTAB, 0, 0, 484, 41, 0, 0, 1, 0) }
+
+    fn rel_shdrs → List<Elf::Raw::Shdr> {
+        [rel_shdr_null, rel_shdr_text, rel_shdr_rodata, rel_shdr_bss, rel_shdr_rela, rel_shdr_strtab]
+    }
+
+    fn rel_file → List<u8> {
+        Elf::Raw::write_header(rel_header) ++ Elf::Raw::write_shdr(rel_shdr_null) ++ Elf::Raw::write_shdr(rel_shdr_text) ++ Elf::Raw::write_shdr(rel_shdr_rodata) ++ Elf::Raw::write_shdr(rel_shdr_bss) ++ Elf::Raw::write_shdr(rel_shdr_rela) ++ Elf::Raw::write_shdr(rel_shdr_strtab) ++ tiny_code ++ rel_rodata ++ rel_rela ++ rel_shstrtab
+    }
+
+    fn rel_expected → Elf::Raw::RawElf { Elf::Raw::RawElf::mk(rel_header, [], rel_shdrs) }
+
+    theorem rel_parses: Elf::Raw::parse_elf(rel_file) = Some(rel_expected) { Refl() }
+
+    theorem rel_validates: Elf::Raw::validate_elf64_u64(rel_file) = Elf::Raw::ERR_OK { Refl() }
+
+    theorem rel_names_and_bytes:
+        rel_expected.is_relocatable() = true
+            ∧ rel_expected.section_name(rel_file, rel_shdr_rodata) = Some(b".rodata")
+            ∧ rel_expected.section_name(rel_file, rel_shdr_bss) = Some(b".bss")
+            ∧ rel_expected.section_name(rel_file, rel_shdr_rela) = Some(b".rela.text")
+            ∧ Elf::Raw::RawElf::section_bytes(rel_file, rel_shdr_rodata) = Some(rel_rodata)
+            ∧ Elf::Raw::RawElf::section_bytes(rel_file, rel_shdr_bss) = Some([])
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // 4. Minimal 64-byte header-only file (`e_phnum = 0, e_shnum = 0`).
+    fn bare_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_NONE, Elf::Raw::EM_RISCV, 0, 0, 0, 0, Elf::Raw::EHDR_SIZE, 0, 0, 0, 0, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn bare_file → List<u8> { Elf::Raw::write_header(bare_header) }
+
+    theorem bare_parses: Elf::Raw::parse_elf(bare_file) = Some(Elf::Raw::RawElf::mk(bare_header, [], [])) { Refl() }
+
+    theorem bare_validates: Elf::Raw::validate_elf64_u64(bare_file) = Elf::Raw::ERR_OK { Refl() }
+
+    // 5. Non-minimum strides (`e_phentsize = 64 > 56`, `e_shentsize = 72 > 64`).
+    fn stride_header → Elf::Raw::Header {
+        Elf::Raw::Header::mk(Elf::Raw::ELFOSABI_NONE, 0, Elf::Raw::ET_EXEC, Elf::Raw::EM_AARCH64, 0x40_0110, 64, 128, 0, Elf::Raw::EHDR_SIZE, 64, 1, 72, 2, Elf::Raw::SHN_UNDEF)
+    }
+
+    fn stride_phdr → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_LOAD, Elf::Raw::PF_R + Elf::Raw::PF_X, 272, 0x40_0110, 0x40_0110, 9, 9, 4096)
+    }
+
+    fn stride_shdr_code → Elf::Raw::Shdr { Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_PROGBITS, 6, 0, 272, 9, 0, 0, 16, 0) }
+
+    fn stride_file → List<u8> {
+        Elf::Raw::write_header(stride_header) ++ Elf::Raw::write_phdr(stride_phdr) ++ List::replicate(8, 0) ++ Elf::Raw::write_shdr(rel_shdr_null) ++ List::replicate(8, 0) ++ Elf::Raw::write_shdr(stride_shdr_code) ++ List::replicate(8, 0) ++ tiny_code
+    }
+
+    theorem stride_parses:
+        Elf::Raw::parse_elf(stride_file) = Some(Elf::Raw::RawElf::mk(stride_header, [stride_phdr], [rel_shdr_null, stride_shdr_code]))
+    {
+        Refl()
+    }
+
+    theorem stride_validates: Elf::Raw::validate_elf64_u64(stride_file) = Elf::Raw::ERR_OK { Refl() }
+
+    // 6. Structurally valid RWX `PT_LOAD` (`PF_R | PF_W | PF_X = 7`): parsed cleanly, flagged `wx_clean = false`.
+    fn rwx_file → List<u8> { with_byte(exec_file, 68, 7) }
+
+    fn rwx_phdr → Elf::Raw::Phdr {
+        Elf::Raw::Phdr::mk(Elf::Raw::PT_LOAD, 7, 120, 0x40_0078, 0x40_0078, 9, 9, 4096)
+    }
+
+    theorem rwx_parses_but_not_wx_clean:
+        Elf::Raw::parse_elf(rwx_file) = Some(Elf::Raw::RawElf::mk(exec_header, [rwx_phdr], []))
+            ∧ Elf::Raw::RawElf::mk(exec_header, [rwx_phdr], []).wx_clean() = false
+            ∧ Elf::Raw::validate_elf64_u64(rwx_file) = Elf::Raw::ERR_OK
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // ## Negative and mutation tests (every structural rejection checked in both parsers)
+
+    // Truncated 63-byte header (`ERR_TRUNCATED_HEADER = 1`).
+    theorem reject_truncated_63:
+        Elf::Raw::parse_elf(exec_file.take(63)) = None
+            ∧ Elf::Raw::validate_elf64_u64(exec_file.take(63)) = Elf::Raw::ERR_TRUNCATED_HEADER
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Bad magic byte 0 (`ERR_BAD_MAGIC = 2`).
+    theorem reject_bad_magic:
+        Elf::Raw::parse_elf(with_byte(exec_file, 0, 0x7e)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 0, 0x7e)) = Elf::Raw::ERR_BAD_MAGIC
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `ELFCLASS32` (`EI_CLASS = 1`, `ERR_BAD_CLASS = 3`).
+    theorem reject_class32:
+        Elf::Raw::parse_elf(with_byte(exec_file, 4, 1)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 4, 1)) = Elf::Raw::ERR_BAD_CLASS
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `ELFDATA2MSB` (`EI_DATA = 2`, `ERR_BAD_DATA = 4`).
+    theorem reject_big_endian:
+        Elf::Raw::parse_elf(with_byte(exec_file, 5, Elf::Raw::ELFDATA2MSB)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 5, Elf::Raw::ELFDATA2MSB)) = Elf::Raw::ERR_BAD_DATA
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Bad `EI_VERSION` and bad `e_version` (`ERR_BAD_VERSION = 5`).
+    theorem reject_bad_versions:
+        Elf::Raw::parse_elf(with_byte(exec_file, 6, 2)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 6, 2)) = Elf::Raw::ERR_BAD_VERSION
+            ∧ Elf::Raw::parse_elf(with_byte(exec_file, 20, 2)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 20, 2)) = Elf::Raw::ERR_BAD_VERSION
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    // `e_ehsize = 63 < 64` (`ERR_BAD_EHSIZE = 6`).
+    theorem reject_bad_ehsize:
+        Elf::Raw::parse_elf(with_byte(exec_file, 52, 63)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 52, 63)) = Elf::Raw::ERR_BAD_EHSIZE
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `e_phentsize = 40 < 56` (`ERR_BAD_PHENTSIZE = 7`).
+    theorem reject_small_phentsize:
+        Elf::Raw::parse_elf(with_byte(exec_file, 54, 40)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 54, 40)) = Elf::Raw::ERR_BAD_PHENTSIZE
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Out-of-bounds `e_phoff` (`e_phoff = 100`, `100 + 56 > 129`, `ERR_PHDR_TABLE_OOB = 8`).
+    theorem reject_oob_phoff:
+        Elf::Raw::parse_elf(with_byte(exec_file, 32, 100)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 32, 100)) = Elf::Raw::ERR_PHDR_TABLE_OOB
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `e_shentsize = 48 < 64` (`ERR_BAD_SHENTSIZE = 9`).
+    theorem reject_small_shentsize:
+        Elf::Raw::parse_elf(with_byte(rel_file, 58, 48)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 58, 48)) = Elf::Raw::ERR_BAD_SHENTSIZE
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Out-of-bounds `e_shoff` (`e_shoff = 200`, `200 + 6 * 64 > 525`, `ERR_SHDR_TABLE_OOB = 10`).
+    theorem reject_oob_shoff:
+        Elf::Raw::parse_elf(with_byte(rel_file, 40, 200)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 40, 200)) = Elf::Raw::ERR_SHDR_TABLE_OOB
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Out-of-bounds `e_shstrndx = 9 >= 6` (`ERR_BAD_SHSTRNDX = 11`).
+    theorem reject_oob_shstrndx:
+        Elf::Raw::parse_elf(with_byte(rel_file, 62, 9)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 62, 9)) = Elf::Raw::ERR_BAD_SHSTRNDX
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `PT_LOAD` `p_filesz > p_memsz` (byte 104 is `p_memsz` in `exec_file`, lowered from 9 to 8, `ERR_BAD_PT_LOAD = 12`).
+    theorem reject_filesz_gt_memsz:
+        Elf::Raw::parse_elf(with_byte(exec_file, 104, 8)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 104, 8)) = Elf::Raw::ERR_BAD_PT_LOAD
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `PT_LOAD` `p_offset % p_align != p_vaddr % p_align` (byte 80 is `p_vaddr` low byte, shifted 0x78 -> 0x79).
+    theorem reject_misaligned_vaddr:
+        Elf::Raw::parse_elf(with_byte(exec_file, 80, 0x79)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(exec_file, 80, 0x79)) = Elf::Raw::ERR_BAD_PT_LOAD
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // `PT_LOAD` non-power-of-two `p_align = 3` (bytes 112..120 in `exec_file`).
+    fn bad_align_exec → List<u8> { with_byte(with_byte(exec_file, 112, 3), 113, 0) }
+
+    theorem reject_non_pow2_p_align:
+        Elf::Raw::parse_elf(bad_align_exec) = None
+            ∧ Elf::Raw::validate_elf64_u64(bad_align_exec) = Elf::Raw::ERR_BAD_PT_LOAD
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Non-`PT_LOAD` (`PT_NOTE = 4`) with `p_filesz = 32` extending past EOF (`ERR_BAD_PHDR_OOB = 13`).
+    fn bad_note_phdr → Elf::Raw::Phdr { Elf::Raw::Phdr::mk(Elf::Raw::PT_NOTE, Elf::Raw::PF_R, 120, 0, 0, 32, 32, 4) }
+
+    fn bad_note_file → List<u8> {
+        Elf::Raw::write_header(exec_header) ++ Elf::Raw::write_phdr(bad_note_phdr) ++ tiny_code
+    }
+
+    theorem reject_oob_pt_note:
+        Elf::Raw::parse_elf(bad_note_file) = None
+            ∧ Elf::Raw::validate_elf64_u64(bad_note_file) = Elf::Raw::ERR_BAD_PHDR_OOB
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Section `sh_addralign = 6` (not a power of two; section 1 `.text` starts at 128, `sh_addralign` at 176, `ERR_BAD_SHDR_ALIGN = 14`).
+    theorem reject_non_pow2_sh_align:
+        Elf::Raw::parse_elf(with_byte(rel_file, 176, 6)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 176, 6)) = Elf::Raw::ERR_BAD_SHDR_ALIGN
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Out-of-bounds `SHT_PROGBITS` (`.text` `sh_size` at byte 160 bumped to 200: `448 + 200 > 525`, `ERR_BAD_SHDR_OOB = 15`).
+    theorem reject_oob_progbits:
+        Elf::Raw::parse_elf(with_byte(rel_file, 160, 200)) = None
+            ∧ Elf::Raw::validate_elf64_u64(with_byte(rel_file, 160, 200)) = Elf::Raw::ERR_BAD_SHDR_OOB
+    {
+        ⟨Refl(), Refl()⟩
+    }
+}

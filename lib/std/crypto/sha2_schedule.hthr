@@ -58,7 +58,7 @@ namespace Sha2 {
 
 // # The standard's list has these words
 
-theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.rev().get(i) = xs.get(j) {
+priv theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.rev().get(i) = xs.get(j) {
     match xs {
         [] => λ i j h => false_elim(by omega),
         [x, ..rest] with (ih) => λ i j h => match j {
@@ -83,19 +83,19 @@ namespace Sha2 {
         below: i < p.rounds(),
         enough: 16 <= p.rounds(),
     ): p.window_word(p.schedule(block), i) = p.scheduled(block, i) {
-        let n := sub(p.rounds(), 16);
+        let n := p.rounds() - 16;
         let all := p.extend(n, block.rev());
         have many: all.len() = n + 16 :=
-            len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)));
-        let back := sub(n + 15, i);
+            len_extend(p, n, block.rev()).trans(cong_fn(λ x => n + x, rev_len(block).trans(full)));
+        let back := (n + 15) - i;
         have turned: p.window_word(p.schedule(block), i) = p.window_word(all, back) :=
-            cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
+            cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
         if late: n <= i {
             // One of the sixteen newest.
-            let k := sub(i, n);
+            let k := i - n;
             Eq::trans(turned, Eq::trans(scheduled_back(p, block, n, k, back, by omega), cong_fn(p.scheduled(block), by omega)))
         } else {
-            let k := sub(n, i);
+            let k := n - i;
             let w := p.extend(i, block.rev());
             turned.trans(cong_fn(λ m => p.window_word(p.extend(m, block.rev()), back), (by omega: n = i + k)).trans(cong_fn(λ w => p.window_word(w, back), extend_add(p, i, block.rev(), k)).trans(cong_fn(p.window_word(p.extend(k, w)), (by omega: back = k + 15)).trans(moved_back(p, w, k, 15)))))
         }
@@ -114,9 +114,9 @@ namespace Sha2 {
         have item: block.get(i) = Some(at(block, i, there)) := at_nth(block, i, there);
         have found: p.scheduled(block, i) = at(block, i, there) := calc {
             p.scheduled(block, i) = p.scheduled(block, 0 + i) := cong_fn(p.scheduled(block), by omega),
-            _ = p.window_word(block.rev(), sub(15, i)) := scheduled_back(p, block, 0, i, sub(15, i), by omega),
-            _ = p.window_word(block, i) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(block, sub(15, i), i, by omega)),
-            _ = at(block, i, there) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), item),
+            _ = p.window_word(block.rev(), 15 - i) := scheduled_back(p, block, 0, i, 15 - i, by omega),
+            _ = p.window_word(block, i) := cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), nth_rev(block, 15 - i, i, by omega)),
+            _ = at(block, i, there) := cong_fn(λ x => Option::unwrap_or(x, BitVec::zero(n := p.width())), item),
         };
         item.trans(cong_fn(λ x => Some(x), found.symm))
     }
@@ -208,6 +208,6 @@ namespace Sha2 {
     ): p.HasWords(block.items, i, four_from(block, i, there)) {
         have all: block.items.len() = 16 := block.full;
         have inside: i + 4 <= block.items.len() := by omega;
-        λ j less => at_of_nth(_, j, _, _, Lanes::nth_load(block.items, i, 4, inside, j, less).trans(scheduled_first(p, block.items, block.full, i + j, by omega)))
+        λ j less => at_of_nth(Lanes::nth_load(block.items, i, 4, inside, j, less).trans(scheduled_first(p, block.items, block.full, i + j, by omega)))
     }
 }

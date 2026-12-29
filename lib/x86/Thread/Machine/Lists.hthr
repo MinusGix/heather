@@ -64,11 +64,11 @@ theorem self_nat(a: ℕ): beq(a, a) {
     }
 }
 
-theorem fin_parts({ n: ℕ }, { a, b: ℕ }, p: Lt(a, n), q: Lt(b, n), h: a = b):
+theorem fin_parts({ n: ℕ }, { a, b: ℕ }, p: a < n, q: b < n, h: a = b):
     Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q)
 {
-    have by_bound: (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q) :=
-        eq_subst_r(λ b => (q: Lt(b, n)) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q), h, λ q => by rw(le_unique(Succ(a), n, p, q)));
+    have by_bound: (q: b < n) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q) :=
+        eq_subst_r(λ b => (q: b < n) → Fin(n = n, val = a, isLt = p) = Fin(n = n, val = b, isLt = q), h, λ q => by rw(le_unique(Succ(a), n, p, q)));
     by_bound(q)
 }
 

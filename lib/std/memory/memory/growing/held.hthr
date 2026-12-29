@@ -16,7 +16,7 @@ import std::memory::heap::contents;
 import std::memory::heap::whole;
 import std::memory::heap::in_place;
 import std::memory::memory::inside;
-import std::memory::memory::growing;
+import self::core;
 import self::pieces;
 
 theorem Space::part_is(s: Space, start, n: u64): s.part(start, n) = s.words.part(start.to_nat(), n.to_nat()) {
@@ -115,7 +115,7 @@ struct NothingYet(h: Growing, ps: List<Piece>) {
 
 fn HasPieces(h: Growing, ps: List<Piece>) → Type { NothingYet(h, ps) ∨ Held(h.space.words, h.long.to_nat(), ps) }
 
-theorem words_long(h: Growing): h.space.words.len() < pow(2, 64) ∧ h.space.words.len() <= Space::most {
+theorem words_long(h: Growing): h.space.words.len() < 2 ^ 64 ∧ h.space.words.len() <= Space::most {
     have known := h.known;
     have small := h.small;
     ⟨by omega, by omega⟩
@@ -126,7 +126,7 @@ theorem number_word(
     is: words.get(i) = Some(x),
     here: words.get(i) = Some(at),
 ): at = x {
-    Option::some_inj(_, _, Eq::trans(here, is))
+    Option::some_inj(Eq::trans(here, is))
 }
 
 // How many there are.
@@ -145,7 +145,7 @@ theorem HasPieces::pieces(h: Growing, ps: List<Piece>, held: HasPieces(h, ps)): 
             have low := in_order_end(ps, held.order);
             have end := held.end;
             have first: h.space.words.get((0: u64).to_nat()) = Some(h.at(0)) := h.at_is(0, by omega);
-            have is: h.at(0) = BitVec::of_nat(ps.len()) := Option::some_inj(_, _, Eq::trans(first, held.number));
+            have is: h.at(0) = BitVec::of_nat(ps.len()) := Option::some_inj(Eq::trans(first, held.number));
             have few := held.few;
             rw(Growing::pieces, is);
             BitVec::to_nat_of_nat(64, ps.len(), by omega)
@@ -171,7 +171,7 @@ theorem pieces_apart(
                 0 => false_elim(nat_succ_not_le_zero(i, newer)),
                 j + 1 => match i {
                     0 => {
-                        have is: r = p := Option::some_inj(_, _, one);
+                        have is: r = p := Option::some_inj(one);
                         have ⟨_, high⟩ := piece_end(rest, before, j, q, two);
                         rw(-is, first);
                         high
@@ -196,7 +196,7 @@ theorem Held::changed(
     others: ∀ k: ℕ, k < p.start ∨ p.end() <= k → after.get(k) = words.get(k),
 ): Held(after, long, ps.replace(i, q)) {
     have ⟨behind, _⟩ := piece_end(ps, held.order, i, p, at);
-    have same_len: ps.replace(i, q).len() = ps.len() := length_replace(_, _, _);
+    have same_len: ps.replace(i, q).len() = ps.len() := length_replace;
     have size: q.size() = p.size() := cong_fn(λ (c: u64) => 512 * c.to_nat(), count);
     Held {
         order: in_order_changed(ps, held.order, i, p, q, at, start, count),
@@ -206,12 +206,12 @@ theorem Held::changed(
         stored: λ k j r there sum => {
             rw(same_len) in sum;
             have few := held.few;
-            have low: i < ps.len() := nth_some_below(ps, i, p, at);
+            have low: i < ps.len() := nth_some_below(at);
             rw(List::nth_replace(ps, q, i, k, low)) in there;
             match eq_dec(k, i) {
                 Inl(is) => {
                     rw(Condition::taken(is)) in there;
-                    have r_is: q = r := Option::some_inj(_, _, there);
+                    have r_is: q = r := Option::some_inj(there);
                     let old := held.stored(k, j, p, cong_fn(λ (k: ℕ) => ps.get(k), is).trans(at), sum);
                     rw(-r_is);
                     Stored {
@@ -305,8 +305,8 @@ theorem Held::reads(
     let region := p.heap.room.pages.region;
     have few_pages := few_pages(fits, small);
     ReadPiece {
-        start: Option::some_inj(_, _, first),
-        count: Option::some_inj(_, _, second),
+        start: Option::some_inj(first),
+        count: Option::some_inj(second),
         word: word,
         region: region,
         fits: high,

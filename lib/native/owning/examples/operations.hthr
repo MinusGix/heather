@@ -42,33 +42,29 @@ namespace Native::Owning::Tried {
     // The step is allowed, since a cell is there and begins at byte 24. So is the write.
     theorem step_fine(): Fine(Op::step(false, 2, 1, 16, 8))((xs(), (at(1), (start(), ())))) {
         (
-            λ h => Option::none_ne_some(
-                (),
-                cong_fn(
-                    λ (p: Place) => match p {
-                        None => None<Unit>,
-                        Some(c) => match c {
-                            [] => Some(()),
-                            [_, .._] => None<Unit>,
-                        },
+            λ h => Option::none_ne_some(cong_fn(
+                λ (p: Place) => match p {
+                    None => None<Unit>,
+                    Some(c) => match c {
+                        [] => Some(()),
+                        [_, .._] => None<Unit>,
                     },
-                    h,
-                ),
-                _,
-            ),
+                },
+                h,
+            )),
             ⟨pairs(), (Refl(), ((), Refl()))⟩,
         )
     }
 
     // `xs[2]` isn't there. Neither may a wrong number of bytes be named.
     theorem past_the_end(h: Fine(Op::step(false, 2, 1, 16, 8))((xs(), (at(2), (start(), ()))))): Empty {
-        have here := Option::some_inj(_, _, h.snd.proof.fst);
+        have here := Option::some_inj(h.snd.proof.fst);
         have lands := Places::along(λ (t: Thing) => Lands(t, 5, 40), here.symm, h.snd.proof.snd);
         lands.fst
     }
 
     theorem wrong_bytes(h: Fine(Op::step(false, 2, 1, 16, 0))((xs(), (at(1), (start(), ()))))): Empty {
-        have here := Option::some_inj(_, _, h.snd.proof.fst);
+        have here := Option::some_inj(h.snd.proof.fst);
         have lands := Places::along(λ (t: Thing) => Lands(t, 3, 16), here.symm, h.snd.proof.snd);
         have not: 24 = 16 → Empty := by omega;
         not(lands.snd)
@@ -88,7 +84,7 @@ namespace Native::Owning::Tried {
         o: Thing, n: ℕ,
         h: Fine(Op::put(Cell::word(Width::w64)))((none(), (at(n), (o, ())))),
     ): Empty {
-        Option::none_ne_some(_, h.snd.proof.fst, _)
+        Option::none_ne_some(h.snd.proof.fst)
     }
 
     // # A call

@@ -11,7 +11,6 @@ import std::tactic::ground;
 import std::world::answer::{ Answer };
 import std::world::error::{ Error };
 import std::world::linux::{ File, insist_is, Send, settled };
-import std::world::text::{ index_sub_is };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -85,7 +84,7 @@ namespace SendAll {
     {
         rw(File::send_all);
         match File::send_some(out, [b, ..t]) {
-            (Ok(n), after) => in_turn(_, leb(n.to_nat(), [b, ..t].len()), _, _),
+            (Ok(n), after) => in_turn(_, Nat::le_bool(n.to_nat(), [b, ..t].len()), _, _),
             (Err(_), _) => Refl(),
         }
     }
@@ -137,7 +136,7 @@ namespace SendAll {
     }
 
     theorem len_left(t: List<Byte>, n: Nat, h: n <= t.len()): t.drop(n).len() + n = t.len() {
-        by ground(len_drop(t, n), index_sub_is(t.len(), n), h)
+        by ground(len_drop(t, n), h)
     }
 
     // The rest of a text that is in memory is there too.
@@ -173,7 +172,9 @@ namespace SendAll {
         }
     }
 
-    theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): leb(1, k).and(leb(k, 4095)) = false { by ground(h) }
+    theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): Nat::le_bool(1, k).and(Nat::le_bool(k, 4095)) = false {
+        by ground(h)
+    }
 
     // The errors are the highest numbers. So an answer below the length of a text isn't one.
     theorem not_an_error(

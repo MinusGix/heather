@@ -35,7 +35,7 @@ record Running {
     frames: Frames,
     again: Views,
     // The thread's addresses are in the lower half.
-    low: (kind: AccessKind, la: Linear) → own.Permits(kind, la) → Lt(la.to_nat(), pow(2, 47)),
+    low: (kind: AccessKind, la: Linear) → own.Permits(kind, la) → la.to_nat() < 2 ^ 47,
     offers: Offers(own.features, env.cpu, Regs::switches(env.start)),
 }
 

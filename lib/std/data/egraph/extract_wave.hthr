@@ -2,7 +2,7 @@
 import self::incremental_extract;
 
 theorem EGraph::other_if<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
     keep: Bool,
 ): Bool::select(keep, t, t.set(i, x)).get(c) = t.get(c) {
@@ -13,25 +13,25 @@ theorem EGraph::other_if<Op>(
 }
 
 theorem EGraph::offer_at_other<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
     o: Option<EChoice<Op>>,
 ): EGraph::offer_at(t, i, x, o).get(c) = t.get(c) {
     match o {
         None => t.get_set_other(i, x, c, ne),
-        Some(old) => EGraph::other_if(t, i, x, c, ne, leb(old.cost, x.cost)),
+        Some(old) => EGraph::other_if(t, i, x, c, ne, Nat::le_bool(old.cost, x.cost)),
     }
 }
 
 theorem EGraph::offer_other<Op>(
-    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    t: NatTrie<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
 ): EGraph::offer(t, i, x).get(c) = t.get(c) {
     EGraph::offer_at_other(t, i, x, c, ne, t.get(i))
 }
 
 theorem EGraph::woken_uses_change<Op, R>(
-    b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>, i: ℕ,
+    b: EGraph<Op, R>, ids: List<ℕ>, old, next: NatTrie<EChoice<Op>>, i: ℕ,
     h: Mem(i, b.wake(ids, old, next)),
 ): b.uses(b.finds(ids).filter(EGraph::changed(old, next)), i) {
     b.parent_uses(b.finds(ids).filter(EGraph::changed(old, next)), i, h)

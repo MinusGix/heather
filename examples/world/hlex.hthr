@@ -4,7 +4,7 @@
 // before it. It ends with 0 and prints the token count when the file can be read, no line nests more than 64 values
 // and braces, and the count fits in 64 bits; otherwise it ends with 2. `hlex_promises` says what each status means.
 import std::world;
-import std::world::text::{ Text, index_sub_is };
+import std::world::text::{ Text };
 import std::world::main::{ ends };
 import std::world::tell;
 import std::world::tells;
@@ -135,8 +135,8 @@ theorem onto_inj(
         ([], _) => false_elim(ls_some(Refl())),
         (_, []) => false_elim(ms_some(Refl())),
         ([a, ..as], [b, ..bs]) => {
-            let ⟨head, tail⟩ := cons_inj(_, _, _, _, same);
-            let ⟨_, same_a⟩ := cons_inj(_, _, _, _, head);
+            let ⟨head, tail⟩ := cons_inj(same);
+            let ⟨_, same_a⟩ := cons_inj(head);
             by rw(same_a, tail)
         },
     }
@@ -161,7 +161,7 @@ theorem lines_append_ends_newline(
                             have rhs: Text::lines([c, d, ..more]) ++ tail.lines() = [[c], ..Text::lines([d, ..more]) ++ tail.lines()] :=
                                 by ground(Text::lines, nl);
                             rw(lhs, rhs) in step;
-                            cons_inj(_, _, _, _, step).snd
+                            cons_inj(step).snd
                         };
                     match lines_append_ends_newline([d, ..more], rest_h) {
                         Inl(empty) => by ground(empty),
@@ -236,18 +236,18 @@ theorem utf8_continuation_ne_newline(
         have is_one: i = 1 := by omega;
         rw(is_one);
         have ne: Utf8::later(x, 0) != 10 := by bv_decide;
-        λ same => ne(Option::some_inj(_, _, same))
+        λ same => ne(Option::some_inj(same))
     } else if c: x < 0x10000 {
         rw(Condition::skipped(a), Condition::skipped(b), Condition::taken(c)) in inside;
         match i {
             0 => false_elim(by omega),
             1 => {
                 have ne: Utf8::later(x, 6) != 10 := by bv_decide;
-                λ same => ne(Option::some_inj(_, _, same))
+                λ same => ne(Option::some_inj(same))
             },
             2 => {
                 have ne: Utf8::later(x, 0) != 10 := by bv_decide;
-                λ same => ne(Option::some_inj(_, _, same))
+                λ same => ne(Option::some_inj(same))
             },
             _ => false_elim(by omega),
         }
@@ -257,15 +257,15 @@ theorem utf8_continuation_ne_newline(
             0 => false_elim(by omega),
             1 => {
                 have ne: Utf8::later(x, 12) != 10 := by bv_decide;
-                λ same => ne(Option::some_inj(_, _, same))
+                λ same => ne(Option::some_inj(same))
             },
             2 => {
                 have ne: Utf8::later(x, 6) != 10 := by bv_decide;
-                λ same => ne(Option::some_inj(_, _, same))
+                λ same => ne(Option::some_inj(same))
             },
             3 => {
                 have ne: Utf8::later(x, 0) != 10 := by bv_decide;
-                λ same => ne(Option::some_inj(_, _, same))
+                λ same => ne(Option::some_inj(same))
             },
             _ => false_elim(by omega),
         }
@@ -292,7 +292,7 @@ theorem utf8_split_newline(cs: List<Char>):
                     cong_fn(Utf8::decode_char, eq)
                 };
                 rw(Utf8::decode_encode_char(c, Utf8::encode_chars(rest)), Utf8::decode_encode_char('\n', b)) in step;
-                have pair := Option::some_inj(_, _, step);
+                have pair := Option::some_inj(step);
                 have is_c: c = '\n' := cong_fn(λ (p: Char × Text) => p.fst, pair);
                 have is_rest: Utf8::encode_chars(rest) = b := cong_fn(λ (p: Char × Text) => p.snd, pair);
                 ⟨[], rest, by rw(is_c), Refl(), is_rest⟩
@@ -399,9 +399,9 @@ theorem step_newline_zero(s: u8, small: s.to_nat() < 242): Automaton::step(s, 10
     };
     have ⟨row, row_there⟩ := nth_present(Automaton::rows, s.to_nat(), inside_rows);
     have at_two: row.get(2) = Some(0) :=
-        Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(_, _, _, row_there)));
+        Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(row_there)));
     have lengths: ∀ row ∈ Automaton::rows, row.len() = 64 :=
-        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff(_, _).mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
+        λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff.mp(List::all_iff.mp(Automaton::rows_have_64, row, there)).left);
     rw(Automaton::step);
     rw(Automaton::table_at(Automaton::column_table, 10, lt_10_256, column_of_newline));
     have low: (s.resize(64) << 6 | ((2: u8) & 63).resize(64): u64) < 16384 := by bv_decide;
@@ -412,7 +412,7 @@ theorem step_newline_zero(s: u8, small: s.to_nat() < 242): Automaton::step(s, 10
 }
 
 theorem state_stops_at_newline({ s: u8 }, { now: Rules(ℕ) }, is: Automaton::Is(s, now)): now.after(10) = [] {
-    have small := nth_some_below(_, _, _, is);
+    have small := nth_some_below(is);
     rw(Automaton::number_of_states) in small;
     have next := Automaton::step_is(is, letter_of_newline);
     rw(step_newline_zero(s, small)) in next;
@@ -584,7 +584,6 @@ theorem pieces_split_newline(a, b: List<Char>, values: Values()):
             have d_a := drop_before_append(rest, ['\n'], fp.len, fits);
             have shorter: rest.drop(fp.len).len() < [c, ..rest].len() := {
                 have ld := len_drop(rest, fp.len);
-                rw(index_sub_is) in ld;
                 by omega
             };
             have ⟨later_pieces, later_vals⟩ := pieces_split_newline(rest.drop(fp.len), b, fp.kind.then_in(values));

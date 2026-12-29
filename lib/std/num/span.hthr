@@ -1,0 +1,55 @@
+// Half-open natural-number intervals `[start, start + size)` and their disjointness.
+// Useful for file layouts (ELF sections and segments), buffer spans, and memory regions.
+import std::core;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace Nat {
+    // True iff the half-open intervals `[a, a + n)` and `[b, b + m)` do not overlap
+    // (one ends at or before the other starts).
+    fn apart(a, n, b, m: ℕ) → Bool { Nat::le_bool(a + n, b) || Nat::le_bool(b + m, a) }
+
+    fn Apart(a, n, b, m: ℕ) → Sort { a + n <= b ∨ b + m <= a }
+
+    theorem apart_iff(a, n, b, m: ℕ): Nat::apart(a, n, b, m) = true ↔ Nat::Apart(a, n, b, m) {
+        ⟨
+            λ h => match Bool::or_true_iff.mp(h) {
+                Inl(l) => Inl(le_of_leb(a + n, b, l)),
+                Inr(r) => Inr(le_of_leb(b + m, a, r)),
+            },
+            λ h => Bool::or_true_iff.mpr(match h {
+                Inl(l) => Inl(leb_true(a + n, b, l)),
+                Inr(r) => Inr(leb_true(b + m, a, r)),
+            }),
+        ⟩
+    }
+
+    theorem apart_left(a, n, b, m: ℕ, h: a + n <= b): Nat::apart(a, n, b, m) = true {
+        apart_iff(a, n, b, m).mpr(Inl(h))
+    }
+
+    theorem apart_right(a, n, b, m: ℕ, h: b + m <= a): Nat::apart(a, n, b, m) = true {
+        apart_iff(a, n, b, m).mpr(Inr(h))
+    }
+
+    theorem apart_symm(a, n, b, m: ℕ, h: Nat::Apart(a, n, b, m)): Nat::Apart(b, m, a, n) {
+        match h {
+            Inl(l) => Inr(l),
+            Inr(r) => Inl(r),
+        }
+    }
+
+    theorem apart_no_common(
+        a, n, b, m, i: ℕ,
+        h: Nat::Apart(a, n, b, m),
+        ha1: a <= i,
+        ha2: i < a + n,
+        hb1: b <= i,
+        hb2: i < b + m,
+    ): Empty {
+        match h {
+            Inl(l) => by omega,
+            Inr(r) => by omega,
+        }
+    }
+}

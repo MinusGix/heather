@@ -1,4 +1,5 @@
 import self::char;
+import std::core::relation::setoid;
 import std::data::list::equal;
 import std::data::list::list;
 
@@ -27,8 +28,8 @@ namespace String {
     }
 }
 
-inst fn string_dec_eq → DecEq<String> { DecEq::along(λ s => s.chars, λ _ _ => String::of_chars) }
+inst fn String::dec_eq → DecEq<String> { DecEq::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
-class StringLiteral<A> {
-    ofString: String → A,
-}
+inst fn String::setoid → Setoid<String> { Setoid::eq }
+
+instance Exact<String> { eq_of_same := λ _ _ h => h }

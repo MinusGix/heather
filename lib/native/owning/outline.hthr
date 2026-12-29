@@ -10,7 +10,7 @@
 // Nothing here has to be trusted: that the outline does what the code does will be a theorem.
 import std::core;
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::bitvec::core;
 import std::data::lanes::core;
 import std::data::list::list;
@@ -44,7 +44,7 @@ namespace Native::Owning {
             0 => λ _ => [],
             _ + 1 with (ih) => λ m => match m {
                 0 => [],
-                m + 1 => [BitVec::of_nat(m), ..ih(div(m, bv_limit(n)))],
+                m + 1 => [BitVec::of_nat(m), ..ih(m / bv_limit(n))],
             },
         }
     }
@@ -67,7 +67,7 @@ namespace Native::Owning {
     fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → InLane(k) {
         match k {
             word(_) => λ v => v,
-            bit => λ v => ! same(v.to_nat(), 0),
+            bit => λ v => ! Nat::eq_bool(v.to_nat(), 0),
         }
     }
 
@@ -114,7 +114,7 @@ namespace Native::Owning {
     fn valued(t: Ty) → ℕ → Val(t) {
         match t {
             word(_) => λ n => BitVec::of_nat(n),
-            bit => λ n => ! same(n, 0),
+            bit => λ n => ! Nat::eq_bool(n, 0),
             buffer(w) => λ n => undigits(bits(w), n)(n),
             thing(k) => λ _ => no_thing(k),
             lanes(n, k) =>
@@ -196,7 +196,7 @@ namespace Native::Owning {
                 },
                 [x, .._] with (ih) => λ ys => match ys {
                     [] => false,
-                    [y, ..ys] => same(x, y) && ih(ys),
+                    [y, ..ys] => Nat::eq_bool(x, y) && ih(ys),
                 },
             }
         }
@@ -242,11 +242,11 @@ namespace Native::Owning {
         fn below(size: ℕ, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => Bool::select(leb(Succ(x), size), [x, ..ih], ih),
+                [x, .._] with (ih) => (if x < size { [x, ..ih] } else { ih }),
             }
         }
 
-        fn all_below(size: ℕ, xs: List<ℕ>) → Bool { Places::all_of(xs, λ x => leb(Succ(x), size)) }
+        fn all_below(size: ℕ, xs: List<ℕ>) → Bool { Places::all_of(xs, λ x => Nat::le_bool(Succ(x), size)) }
 
         fn both(xs, ys: List<ℕ>) → List<ℕ> {
             match xs {
@@ -335,7 +335,7 @@ namespace Native::Owning {
                 },
                 away(refs, ways, was, left) => match b {
                     away(refs2, ways2, was2, left2) =>
-                        Bool::select(same_all(refs)(refs2) && same_hows(ways)(ways2) && same(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
+                        Bool::select(same_all(refs)(refs2) && same_hows(ways)(ways2) && Nat::eq_bool(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
                     _ => Now::these([]),
                 },
             }
@@ -662,7 +662,7 @@ namespace Native::Owning {
                     match a.now {
                         these(_) => Stepped::no(Not::unpaired(n)),
                         away(refs2, ways2, was, left) =>
-                            if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, x(0)) && same(left, x(1))), Not::unpaired(n)), Step::mk([], Is::good, Now::these([n]))),
+                            if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, x(0)) && Nat::eq_bool(left, x(1))), Not::unpaired(n)), Step::mk([], Is::good, Now::these([n]))),
                     }
                 },
                 out_of(r, _) => match is_at(a, x(0)) {
@@ -737,7 +737,7 @@ namespace Native::Owning {
                 no(w) => Lending::no(w),
                 // Where the routine doesn't write, the code has to say so, and only there.
                 ok(l) =>
-                    Bool::select(same(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)), one_more(x, l, taken_as(a, x, free, along_way(way))), Lending::no(Not::unpaired(x))),
+                    (if Bool::select(stays(how), 1, 0) = Bool::select(read_only(way), 1, 0) { one_more(x, l, taken_as(a, x, free, along_way(way))) } else { Lending::no(Not::unpaired(x)) }),
             }
         }
 
@@ -753,7 +753,7 @@ namespace Native::Owning {
         // in as a 0, since the routine takes a reference to its owner itself.
         fn args(a: At, refs: List<ℕ>, us: List<Ty>) → (j: ℕ) → List<ℕ> → Option<Not> {
             match us {
-                [] => λ j _ => or_not(same(j, refs.len()), Not::unpaired(j)),
+                [] => λ j _ => or_not(Nat::eq_bool(j, refs.len()), Not::unpaired(j)),
                 [u, .._] with (ih) => λ j xs => match xs {
                     [] => None,
                     [x, ..xs] => Bool::select(
@@ -761,7 +761,7 @@ namespace Native::Owning {
                         first_not(
                             match is_at(a, x) {
                                 named(i, y) =>
-                                    or_not(same(i, j) && (leb(Succ(j), refs.len()) && same(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
+                                    or_not(Nat::eq_bool(i, j) && (Nat::le_bool(Succ(j), refs.len()) && Nat::eq_bool(y, Places::at_or(refs, 0)(j))), Not::unpaired(x)),
                                 _ => Some(Not::unpaired(x)),
                             },
                             ih(Succ(j), xs),
@@ -827,7 +827,7 @@ namespace Native::Owning {
             way_to(label_at(ls, l), K, us, l, from)
         }
 
-        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => Bool::select(same(first_number(ns), w), 1, 0) }
+        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => (if first_number(ns) = w { 1 } else { 0 }) }
 
         // A test for each way but the last one.
         fn ways_on(ls: List<Label>, L: Lended, os: Ways) → List<ℕ> → (w, from, free: ℕ) → Drawn {
@@ -901,7 +901,7 @@ namespace Native::Owning {
 
         fn other_than(n: ℕ, xs: List<ℕ>) → Option<ℕ> {
             let x := Places::at_or(xs, 0);
-            Bool::select(same(x(0), n), Some(x(1)), Bool::select(same(x(1), n), Some(x(0)), None))
+            if x(0) = n { Some(x(1)) } else { if x(1) = n { Some(x(0)) } else { None } }
         }
 
         // Is this a `surely_apart` about `n`?

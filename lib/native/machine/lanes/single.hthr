@@ -3,7 +3,7 @@
 // docs/native/vectors-in-the-source.md explains it.
 import std::core::bool::{ impossible_ft };
 import std::data::bitvec::count::{ BitVec::count_fits };
-import std::num::nat::{ mul, div, mod };
+import std::num::nat::{ div, mod };
 import native::machine::chosen;
 import native::machine::select;
 import native::machine::shows;
@@ -35,12 +35,12 @@ namespace Native::Spread {
     // The first `p` lanes of `w` bits are what the lowest lane of `p * w` bits has.
     theorem in_lowest(
         c, w, p, i, j: ℕ, a, b: Bits(128),
-        size: c = mul(w, p),
+        size: c = w * p,
         less: j < p,
         h: b.lane(c, i) = a.lane(c, 0),
-    ): b.lane(w, mul(p, i) + j) = a.lane(w, j) {
-        have start: mul(p, 0) + j = j := {
-            have none: mul(p, 0) = 0 := by omega;
+    ): b.lane(w, p * i + j) = a.lane(w, j) {
+        have start: p * 0 + j = j := {
+            have none: p * 0 = 0 := by omega;
             by omega
         };
         Eq::trans(Lanes::inner(b, c, w, p, i, j, size, less), cong_fn(λ (v: Bits(c)) => v.lane(w, j), h).trans(Lanes::inner(a, c, w, p, 0, j, size, less).trans(cong_fn(a.lane(w), start))))
@@ -61,7 +61,7 @@ namespace Native::Spread {
 
     theorem zip_step(
         { n, w, p, count: ℕ }, l: Lane,
-        size: l.bits() = mul(w, p),
+        size: l.bits() = w * p,
         { x: Lanes<Bits(w), n> }, { a: Registers }, d: ℕ, { s: Mach },
         h: Shows(n, w, p, count + count, x, a, s),
         low: Low(a, count + count, d),
@@ -74,28 +74,28 @@ namespace Native::Spread {
             let a0 := both_at(s.at, register(a, q + q));
             let a1 := both_at(s.at, register(a, Succ(q + q)));
             let u := two_value(VecTwo::two_mixed(Half::low, l), a0, a1);
-            have start: mul(q, p + p) = mul(q + q, p) := Eq::trans(mul_add_distr(q, p, p), add_mul_distr(q, q, p));
+            have start: q * (p + p) = (q + q) * p := Eq::trans(mul_add_distr(q, p, p), add_mul_distr(q, q, p));
             match lt_or_ge(j, p) {
                 Inl(lower) => {
-                    have here: mul(p, 0) + j = j := {
-                        have none: mul(p, 0) = 0 := by omega;
+                    have here: p * 0 + j = j := {
+                        have none: p * 0 = 0 := by omega;
                         by omega
                     };
                     have same_: u.lane(w, j) = a0.lane(w, j) :=
                         Eq::trans(cong_fn(u.lane(w), here), in_lowest(l.bits(), w, p, 0, j, a0, u, size, lower, lowest_first(l, a0, a1)));
-                    cong_fn(x.items.get(), (by omega: mul(q, p + p) + j = mul(q + q, p) + j)).trans(h(q + q, by omega)(j, lower).trans(cong_fn(λ v => Some(v), same_.symm)))
+                    cong_fn(x.items.get(), (by omega: q * (p + p) + j = (q + q) * p + j)).trans(h(q + q, by omega)(j, lower).trans(cong_fn(λ v => Some(v), same_.symm)))
                 },
                 Inr(past) => {
-                    let k := std::num::nat::sub(j, p);
+                    let k := j - p;
                     have small: k < p := by omega;
-                    have here: mul(p, 1) + k = j := {
-                        have one: mul(p, 1) = p := by omega;
+                    have here: p * 1 + k = j := {
+                        have one: p * 1 = p := by omega;
                         by omega
                     };
                     have same_: u.lane(w, j) = a1.lane(w, k) :=
                         Eq::trans(cong_fn(u.lane(w), here), in_lowest(l.bits(), w, p, 1, k, a1, u, size, small, lowest_second(l, a0, a1)));
-                    have next: mul(Succ(q + q), p) = p + mul(q + q, p) := Refl();
-                    cong_fn(x.items.get(), (by omega: mul(q, p + p) + j = mul(Succ(q + q), p) + k)).trans(h(Succ(q + q), by omega)(k, small).trans(cong_fn(λ v => Some(v), same_.symm)))
+                    have next: Succ(q + q) * p = p + (q + q) * p := Refl();
+                    cong_fn(x.items.get(), (by omega: q * (p + p) + j = Succ(q + q) * p + k)).trans(h(Succ(q + q), by omega)(k, small).trans(cong_fn(λ v => Some(v), same_.symm)))
                 },
             }
         })
@@ -103,25 +103,25 @@ namespace Native::Spread {
 
     // ## All of them
 
-    theorem zip_lane_size(t, v: ℕ, few: t < 4, size: mul(v, doubled(Succ(t))) = 128): zip_lane(t).bits() = v {
+    theorem zip_lane_size(t, v: ℕ, few: t < 4, size: v * doubled(Succ(t)) = 128): zip_lane(t).bits() = v {
         match t {
             0 => {
-                have size: mul(v, 2) = 128 := size;
+                have size: v * 2 = 128 := size;
                 (by omega: 64 = v)
             },
             t + 1 => match t {
                 0 => {
-                    have size: mul(v, 4) = 128 := size;
+                    have size: v * 4 = 128 := size;
                     (by omega: 32 = v)
                 },
                 t + 1 => match t {
                     0 => {
-                        have size: mul(v, 8) = 128 := size;
+                        have size: v * 8 = 128 := size;
                         (by omega: 16 = v)
                     },
                     t + 1 => match t {
                         0 => {
-                            have size: mul(v, 16) = 128 := size;
+                            have size: v * 16 = 128 := size;
                             (by omega: 8 = v)
                         },
                         t + 1 => false_elim(by omega),
@@ -137,11 +137,11 @@ namespace Native::Spread {
         low: Low(r, count, m),
     }
 
-    theorem twice_the_lanes(w, p, t: ℕ): mul(mul(w, p + p), doubled(t)) = mul(mul(w, p), doubled(Succ(t))) {
-        Eq::trans(cong_fn(λ (a: ℕ) => mul(a, doubled(t)), mul_add_distr(w, p, p)), Eq::trans(add_mul_distr(mul(w, p), mul(w, p), doubled(t)), mul_add_distr(mul(w, p), doubled(t), doubled(t))))
+    theorem twice_the_lanes(w, p, t: ℕ): (w * (p + p)) * doubled(t) = (w * p) * doubled(Succ(t)) {
+        Eq::trans(cong_fn(λ (a: ℕ) => a * doubled(t), mul_add_distr(w, p, p)), Eq::trans(add_mul_distr(w * p, w * p, doubled(t)), mul_add_distr(w * p, doubled(t), doubled(t))))
     }
 
-    theorem twice_as_far(p, t: ℕ): mul(p + p, doubled(t)) = mul(p, doubled(Succ(t))) {
+    theorem twice_as_far(p, t: ℕ): (p + p) * doubled(t) = p * doubled(Succ(t)) {
         Eq::trans(add_mul_distr(p, p, doubled(t)), mul_add_distr(p, doubled(t), doubled(t)))
     }
 
@@ -149,17 +149,17 @@ namespace Native::Spread {
     theorem zip_right({ own: Rights }, f: Frame(own), { n, w: ℕ }, x: Lanes<Bits(w), n>, count, t: ℕ):
         t <= 4
             → (p: ℕ)
-            → mul(mul(w, p), doubled(t)) = 128
+            → (w * p) * doubled(t) = 128
             → (a: Registers)
             → (d: ℕ)
             → Low(a, doubled_from(count, t), d)
             → (s: Mach)
             → Shows(n, w, p, doubled_from(count, t), x, a, s)
-            → Zipped(own, f, n, w, mul(p, doubled(t)), count, x, d, zip_next(count, t)(d), zip_end(count, t)(a)(d), zip_code(count, t)(a)(d), s)
+            → Zipped(own, f, n, w, p * doubled(t), count, x, d, zip_next(count, t)(d), zip_end(count, t)(a)(d), zip_code(count, t)(a)(d), s)
     {
         match t {
             0 =>
-                λ _ p _ a d low s h => Zipped::mk(made_nothing(f, d, s), eq_subst_l(λ (p: ℕ) => Shows(n, w, p, count, x, a, s), (by omega: mul(p, 1) = p), h), low),
+                λ _ p _ a d low s h => Zipped::mk(made_nothing(f, d, s), eq_subst_l(λ (p: ℕ) => Shows(n, w, p, count, x, a, s), (by omega: p * 1 = p), h), low),
             t + 1 with (ih) => λ few p size a d low s h => {
                 let m := doubled_from(count, t);
                 let l := zip_lane(t);
@@ -168,10 +168,10 @@ namespace Native::Spread {
                 let made :=
                     code_made(f, λ q => VecOp::vec_two(VecTwo::two_mixed(Half::low, l), register(a, q + q), register(a, Succ(q + q))), d, m, λ q less s t e => cong_args(two_value(VecTwo::two_mixed(Half::low, l)), same_both(e, low(q + q, by omega)), same_both(e, low(Succ(q + q), by omega))), s, λ _ _ _ _ => zip_can(t));
                 let r :=
-                    ih(by omega, p + p, twice_the_lanes(w, p, t).trans(size), from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), s1, zip_step(l, zip_lane_size(t, mul(w, p), by omega, size), d, h, low));
+                    ih(by omega, p + p, twice_the_lanes(w, p, t).trans(size), from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), s1, zip_step(l, zip_lane_size(t, w * p, by omega, size), d, h, low));
                 let rest := zip_code(count, t)(from_(d))(d + 2 * m);
                 let e := zip_end(count, t)(from_(d))(d + 2 * m);
-                Zipped::mk(made_then(made, r.made), eq_subst_l(λ (u: Mach) => Shows(n, w, mul(p, doubled(Succ(t))), count, x, e, u), run_append(first, rest)(s), eq_subst_r(λ (p: ℕ) => Shows(n, w, p, count, x, e, run_all(rest)(s1)), twice_as_far(p, t), r.shows)), r.low)
+                Zipped::mk(made_then(made, r.made), eq_subst_l(λ (u: Mach) => Shows(n, w, p * doubled(Succ(t)), count, x, e, u), run_append(first, rest)(s), eq_subst_r(λ (p: ℕ) => Shows(n, w, p, count, x, e, run_all(rest)(s1)), twice_as_far(p, t), r.shows)), r.low)
             },
         }
     }
@@ -194,12 +194,12 @@ namespace Native::Spread {
             code_fills(λ q => VecOp::vec_from(x(q)), d, m, λ q less s t e => cong_fn(λ (v: Bits(64)) => Bits::zext(128, v), arg_kept(x(q), d, h(q, less).fst, s, t.at, t.mem, e.words)), s);
         λ q less => InLanes::same(made_at(r, q, less), λ j below => match j {
             0 =>
-                cong_fn(xs.items.get(), (by omega: mul(q, 1) + 0 = q)).trans(h(q, less).snd.trans(cong_fn(λ v => Some(v), lowest_lane(w, arg_value(s, x(q))).symm))),
+                cong_fn(xs.items.get(), (by omega: q * 1 + 0 = q)).trans(h(q, less).snd.trans(cong_fn(λ v => Some(v), lowest_lane(w, arg_value(s, x(q))).symm))),
             _ + 1 => false_elim(by omega),
         })
     }
 
-    theorem fills_register(w: Width): mul(mul(bits(w), 1), doubled(steps(w))) = 128 {
+    theorem fills_register(w: Width): (bits(w) * 1) * doubled(steps(w)) = 128 {
         match w {
             w8 => Refl(),
             w16 => Refl(),
@@ -224,7 +224,7 @@ namespace Native::Spread {
         h: (q: ℕ) → q < m → arg_below(x(q), d) × (xs.items.get(q) = Some(low_part(w, arg_value(s, x(q))))),
         all: doubled_from(count, steps(w)) = m,
     ):
-        Zipped(own, f, m, bits(w), mul(1, doubled(steps(w))), count, xs, d, gathered_next(w, count, d), gathered(w, count, d), gather_from(x, w, count, d), s)
+        Zipped(own, f, m, bits(w), 1 * doubled(steps(w)), count, xs, d, gathered_next(w, count, d), gathered(w, count, d), gather_from(x, w, count, d), s)
     {
         let c := doubled_from(count, steps(w));
         let first := code_for(λ q => VecOp::vec_from(x(q)), d, c);
@@ -236,7 +236,7 @@ namespace Native::Spread {
             code_made(f, λ q => VecOp::vec_from(x(q)), d, c, λ q less s t e => cong_fn(λ (v: Bits(64)) => Bits::zext(128, v), arg_kept(x(q), d, h(q, eq_subst_r(λ (m: ℕ) => q < m, all, less)).fst, s, t.at, t.mem, e.words)), s, λ _ _ _ _ => ());
         let r :=
             zip_right(f, xs, count, steps(w))(few_steps(w), 1, fills_register(w), from_(d), d + 2 * c, low_from(d, c, _, le_refl(_)), s1, here);
-        Zipped::mk(made_then(made, r.made), eq_subst_l(λ (t: Mach) => Shows(m, bits(w), mul(1, doubled(steps(w))), count, xs, gathered(w, count, d), t), run_append(first, rest)(s), r.shows), r.low)
+        Zipped::mk(made_then(made, r.made), eq_subst_l(λ (t: Mach) => Shows(m, bits(w), 1 * doubled(steps(w)), count, xs, gathered(w, count, d), t), run_append(first, rest)(s), r.shows), r.low)
     }
 
     // ## One lane as a word
@@ -267,7 +267,7 @@ namespace Native::Spread {
         }
     }
 
-    theorem half_fits(w: Width): 64 = mul(bits(w), half_lanes(w)) {
+    theorem half_fits(w: Width): 64 = bits(w) * half_lanes(w) {
         match w {
             w8 => Refl(),
             w16 => Refl(),
@@ -317,7 +317,7 @@ namespace Native::Spread {
     theorem down_right_to({ own: Rights }, f: Frame(own), w: Width, k, d: ℕ, s: Mach, less: k < half_lanes(w)):
         Gets(own, f, Succ(d), Succ(Succ(d)), down_place(k, d), down_code(w, k, d), s, λ v => low_part(w, v) = s.at(d).lane(bits(w), k))
     {
-        match e: same(k, 0) {
+        match e: Nat::eq_bool(k, 0) {
             true => {
                 have none: k = 0 := same_sound(_, _, e);
                 Gets::mk(made_more(made_nothing(f, Succ(d), s), by omega), by omega, eq_subst_l(λ (k: ℕ) => low_part(w, s.at(d)) = s.at(d).lane(bits(w), k), none, word_at_start(w, s.at(d))))
@@ -341,16 +341,16 @@ namespace Native::Spread {
 
     // Which half has lane `j`, and which lane of it that is.
     theorem in_which_half(w: Width, j: ℕ, less: j < lanes_in(w)):
-        mul(half_lanes(w), half_of_it(upper_lane(w, j))) + lane_of_half(w, j) = j
+        half_lanes(w) * half_of_it(upper_lane(w, j)) + lane_of_half(w, j) = j
     {
         let h := half_lanes(w);
         have twice: lanes_in(w) = h + h := halves(w).fst;
         match e: upper_lane(w, j) {
             true => {
                 have over: h <= j := le_of_leb(_, _, e);
-                have rest: std::num::nat::mod(j, h) = std::num::nat::sub(j, h) :=
-                    div_mod_unique(j, h, 1, std::num::nat::sub(j, h), by omega, by omega).right;
-                have one: mul(h, 1) = h := by omega;
+                have rest: j % h = j - h :=
+                    div_mod_unique(j, h, 1, j - h, by omega, by omega).right;
+                have one: h * 1 = h := by omega;
                 by omega
             },
             false => {
@@ -358,8 +358,8 @@ namespace Native::Spread {
                     have no: h <= j → Empty := not_le_of_leb(_, _, e);
                     by omega
                 };
-                have rest: std::num::nat::mod(j, h) = j := div_mod_unique(j, h, 0, j, by omega, under).right;
-                have none: mul(h, 0) = 0 := by omega;
+                have rest: j % h = j := div_mod_unique(j, h, 0, j, by omega, under).right;
+                have none: h * 0 = 0 := by omega;
                 by omega
             },
         }
@@ -370,14 +370,14 @@ namespace Native::Spread {
         { own: Rights }, f: Frame(own), w: Width, i: ℕ, { m: ℕ }, { x: Lanes<Bits(bits(w)), m> }, a: Registers,
         count, d: ℕ, s: Mach,
         h: Shows(m, bits(w), lanes_in(w), count, x, a, s),
-        all: mul(count, lanes_in(w)) = m,
+        all: count * lanes_in(w) = m,
         less: i < m,
     ):
         Gets(own, f, d, d + 4, lane_place(w, i, d), lane_code(w, i, a, d), s, λ v => low_part(w, v) = word_at(x.items, i))
     {
         let p := lanes_in(w);
-        let q := std::num::nat::div(i, p);
-        let j := std::num::nat::mod(i, p);
+        let q := i / p;
+        let j := i % p;
         let u := upper_lane(w, j);
         let k := lane_of_half(w, j);
         have some: 0 < p := {
@@ -386,12 +386,12 @@ namespace Native::Spread {
             have one: 0 < half_lanes(w) := t.snd;
             by omega
         };
-        have parts: mul(q, p) + j = i := div_mul_add_mod(i, p);
+        have parts: q * p + j = i := div_mul_add_mod(i, p);
         have small: j < p := mod_lt(i, p, some);
         have there: q < count := match lt_or_ge(q, count) {
             Inl(yes) => yes,
             Inr(past) => {
-                have back: mul(count, p) <= mul(q, p) := mul_le_mono_r(p, count, q, past);
+                have back: count * p <= q * p := mul_le_mono_r(p, count, q, past);
                 false_elim(by omega)
             },
         };

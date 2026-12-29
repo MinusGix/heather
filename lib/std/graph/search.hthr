@@ -143,9 +143,9 @@ namespace Search<V: Compare> {
             Visit(seen, _, inner, later, x, new, _, _) with (below, rest) => ⟨nodup_append(
                 later,
                 [x, ..inner],
-                λ a m n => by ground(rest.right(a), List::has_iff_mem(later, a).mpr(m), List::has_iff_mem([x, ..inner], a).mpr(n), List::has_append(inner, seen, a)),
+                λ a m n => by ground(rest.right(a), List::has_iff_mem.mpr(m), List::has_iff_mem.mpr(n), List::has_append(inner, seen, a)),
                 rest.left,
-                ⟨λ m => by ground(below.right(x), List::has_iff_mem(inner, x).mpr(m), V.eq_bit(x, x)), below.left⟩,
+                ⟨λ m => by ground(below.right(x), List::has_iff_mem.mpr(m), V.eq_bit(x, x)), below.left⟩,
             ), λ a m => by ground(below.right(a), rest.right(a), List::has_append(later, [x, ..inner], a), List::has_append(inner, seen, a), V.eq_bit(a, x))⟩,
         }
     }
@@ -235,7 +235,7 @@ theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
         [x, ..t] with (ih) => λ led m new => if here: b = x {
             let ⟨a, there, e⟩ := led.left;
             rw(here);
-            ⟨a, e, Inl(List::has_iff_mem(_, _).mpr(there))⟩
+            ⟨a, e, Inl(List::has_iff_mem.mpr(there))⟩
         } else {
             let ⟨a, e, there⟩ := ih([x, ..seen], led.right, by ground(m, V.eq_bit(b, x), here), by ground(new, V.eq_bit(b, x), here));
             ⟨a, e, by ground(there, V.eq_bit(a, x), V.eq_bit(b, x), here)⟩
@@ -276,15 +276,15 @@ namespace Graph<V: Compare> {
         ⟨
             λ m => match m {
                 Inl(e) => ⟨[], e.symm⟩,
-                Inr(m) => Search::reaches(search, b, List::has_iff_mem(_, b).mpr(m)),
+                Inr(m) => Search::reaches(search, b, List::has_iff_mem.mpr(m)),
             },
-            λ h => List::has_iff_mem(xs, b).mp(Reaches::keeps(λ a => xs.has(a), out, by ground(V.eq_bit(s, s)), h)),
+            λ h => List::has_iff_mem.mp(Reaches::keeps(λ a => xs.has(a), out, by ground(V.eq_bit(s, s)), h)),
         ⟩
     }
 
     theorem nodup_reverse_postorder(g: Graph<V>, s: V): NoDup(g.reverse_postorder(s)) {
         let ⟨once, new⟩ := Search::once(g.searched_next(s));
-        ⟨λ again => by ground(new(s), List::has_iff_mem(_, s).mpr(again), V.eq_bit(s, s)), once⟩
+        ⟨λ again => by ground(new(s), List::has_iff_mem.mpr(again), V.eq_bit(s, s)), once⟩
     }
 
     theorem led_reverse_postorder(g: Graph<V>, s: V):

@@ -31,7 +31,7 @@ namespace ByteTotals {
     }
 
     theorem of_int_of_nat(n, s: ℕ): BitVec::bv_int(n, OfNat(s)) = bv(s, n) {
-        have small: BitVec::bv_int(n, OfNat(s)) = bv(s % pow(2, n), n) :=
+        have small: BitVec::bv_int(n, OfNat(s)) = bv(s % 2 ^ n, n) :=
             cong_fn(λ r => bv(r.nat_abs(), n), rest_of_nat(s, _, pow_two_pos(n)));
         small.trans(BitVec::of_nat_mod(n, s))
     }
@@ -58,7 +58,7 @@ namespace ByteTotals {
 
     theorem none(i: ℕ): part(bv(0, 64), i) = 0 {
         have lane: Bits::lane(bv(0, 64), 8, i) = bv(0, 8) :=
-            BitVec::ext_bit_at(8, _, bv(0, 8), λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_of_nat_zero(64, _), BitVec::bit_at_of_nat_zero(8, b))));
+            BitVec::ext_bit_at(λ b h => Eq::trans(Lanes::lane_bit(bv(0, 64), 8, i, b, h), Eq::trans(BitVec::bit_at_of_nat_zero(64, _), BitVec::bit_at_of_nat_zero(8, b))));
         Eq::trans(cong_fn(λ v => v.to_nat(), lane), by omega)
     }
 
@@ -137,7 +137,7 @@ namespace ByteTotals {
 
     theorem no_bytes(m, j, i: ℕ): part(Bits::lane(bv(0, m), 64, j), i) = 0 {
         have lane: Bits::lane(bv(0, m), 64, j) = bv(0, 64) :=
-            BitVec::ext_bit_at(64, _, bv(0, 64), λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_of_nat_zero(m, _).trans(BitVec::bit_at_of_nat_zero(64, b).symm)));
+            BitVec::ext_bit_at(λ b h => Lanes::lane_bit(bv(0, m), 64, j, b, h).trans(BitVec::bit_at_of_nat_zero(m, _).trans(BitVec::bit_at_of_nat_zero(64, b).symm)));
         cong_fn(λ x => part(x, i), lane).trans(none(i))
     }
 
@@ -149,7 +149,7 @@ namespace ByteTotals {
         n, j: ℕ,
         h: j < n,
         all: (8 * j) + 8 <= bytes.len(),
-        there: Lt(j, m / 64),
+        there: j < m / 64,
     ):
         group_totals(BitVec::word_add(64), 0, 8, n, bytes.map(λ v => v.resize(64))).get(j) = Some(Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j))
     {
@@ -160,7 +160,7 @@ namespace ByteTotals {
             have inside: (8 * j) + k < bytes.len() := by omega;
             have byte: at(bytes, (8 * j) + k, inside) = x.lane(64, j).lane(8, k) :=
                 Eq::trans(holds(_, inside), Lanes::inner(x, 64, 8, 8, j, k, Refl(), less).symm);
-            nth_map_some(bytes, _, _, _, at_nth(bytes, _, inside)).trans(cong_fn(λ v => Some(v.resize(64)), byte))
+            nth_map_some(_, at_nth(bytes, _, inside)).trans(cong_fn(λ v => Some(v.resize(64)), byte))
         };
         have eight: wide.drop(8 * j).take(8) = from_eight(here) := eight_items(wide, 8 * j, by omega, here, item);
         have total: Lanes::zipLanes(64, Packed::byteDistance(64), x, bv(0, m)).lane(64, j) = total_eight(here) :=

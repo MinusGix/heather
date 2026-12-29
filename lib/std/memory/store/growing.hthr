@@ -31,7 +31,7 @@ theorem empty_holds(
 // A block that was just taken holds what it was given, and one written what was written.
 theorem holds_new<S>(
     H: Heap<S>, s, after: S, b: ℕ, found: List<u64>,
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s, c) }),
 ): H.block(after, b) = Some(found) {
     now(b).trans(cong_fn(λ (t: Bool) => if t { Some(found) } else { H.block(s, b) }, same_self(b)))
 }
@@ -44,7 +44,7 @@ theorem holds_written<S>(
     H.stored(s, b, old, xs, had, long, b).trans(cong_fn(λ (t: Bool) => if t { Some(xs) } else { H.block(s, b) }, same_self(b)))
 }
 
-theorem not_same<T>({ a, b: ℕ }, not: same(a, b) = false, x, y: T): (if same(a, b) { x } else { y }) = y {
+theorem not_same<T>({ a, b: ℕ }, not: Nat::eq_bool(a, b) = false, x, y: T): (if a = b { x } else { y }) = y {
     cong_fn(λ (t: Bool) => if t { x } else { y }, not)
 }
 
@@ -53,7 +53,7 @@ theorem written_past<S>(
     had: H.block(s, b) = Some(old),
     long: xs.len() = old.len(),
     c: ℕ,
-    not: same(c, b) = false,
+    not: Nat::eq_bool(c, b) = false,
 ): H.block(H.store(s, b, xs), c) = H.block(s, c) {
     H.stored(s, b, old, xs, had, long, c).trans(not_same(not, _, _))
 }
@@ -79,7 +79,7 @@ fn Store::open<S>(
     long: found.len() = (21 * q).to_nat(),
     here: H.block(after, b) = Some(found),
     free: H.block(s0, b) = None,
-    others: ∀ c: ℕ, same(c, b) = false → H.block(after, c) = H.block(s0, c),
+    others: ∀ c: ℕ, Nat::eq_bool(c, b) = false → H.block(after, c) = H.block(s0, c),
     heard: Heard(H, s0, grown(level), after),
 ) → Store(H, s0) {
     let rows := empty_rows(q, found, long, fits);
@@ -129,14 +129,14 @@ theorem apart(
     free: at(a) = None,
     there: at(b) = Some(xs),
 ): ¬(b = a) {
-    λ is => Option::none_ne_some(_, free.symm.trans(Eq::trans(cong_fn(at, is), there)))
+    λ is => Option::none_ne_some(free.symm.trans(Eq::trans(cong_fn(at, is), there)))
 }
 
 theorem other_block(
     { a, b: ℕ }, { xs: List<u64> }, at: ℕ → Option<List<u64>>,
     free: at(a) = None,
     there: at(b) = Some(xs),
-): same(b, a) = false ∧ same(a, b) = false {
+): Nat::eq_bool(b, a) = false ∧ Nat::eq_bool(a, b) = false {
     have not := apart(at, free, there);
     ⟨not_true(_, λ e => not(same_sound(b, a, e))), not_true(_, λ e => not(same_sound(a, b, e)))⟩
 }
@@ -175,7 +175,7 @@ theorem new_stays<S>(
     H: Heap<S>, after: S, { a, b, n: ℕ }, { old, found: List<u64> }, words: List<u64>,
     here: H.block(after, b) = Some(found),
     still: H.block(after, a) = Some(old),
-    other: same(a, b) = false ∧ same(b, a) = false,
+    other: Nat::eq_bool(a, b) = false ∧ Nat::eq_bool(b, a) = false,
     wrote: words.len() = found.len(),
     size: old.len() = n,
 ): H.block(H.store(after, b, words), a) = Some(old) ∧ H.block(H.give(H.store(after, b, words), a, n), b) = Some(words) {
@@ -194,14 +194,14 @@ theorem others_stay<S>(
     size: old.len() = n,
     here: H.block(after, b) = Some(found),
     wrote: words.len() = found.len(),
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s, c) }),
     gone: H.block(s0, a) = None,
-    before: ∀ c: ℕ, same(c, a) = false → H.block(s, c) = H.block(s0, c),
+    before: ∀ c: ℕ, Nat::eq_bool(c, a) = false → H.block(s, c) = H.block(s0, c),
     c: ℕ,
-    not: same(c, b) = false,
+    not: Nat::eq_bool(c, b) = false,
 ): H.block(H.give(H.store(after, b, words), a, n), c) = H.block(s0, c) {
     rw(-size, H.gave(H.store(after, b, words), a, old, kept, c));
-    match is: same(c, a) {
+    match is: Nat::eq_bool(c, a) {
         true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, a, is))),
         false =>
             written_past(H, after, b, words, here, wrote, c, not).trans(now(c).trans(not_same(not, _, _).trans(before(c, is)))),
@@ -264,7 +264,7 @@ fn Store::moved<S>(
     fits: Fits(s.q + s.q),
     long: found.len() = (21 * (s.q + s.q)).to_nat(),
     free: H.block(s.heap, b) = None,
-    now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s.heap, c) }),
+    now: ∀ c: ℕ, H.block(after, c) = (if c = b { Some(found) } else { H.block(s.heap, c) }),
     got: H.Took(s.heap, (21 * (s.q + s.q)).to_nat(), after),
 ) → Store(H, s0) {
     have here: H.block(after, b) = Some(found) := holds_new(H, s.heap, after, b, found, now);
@@ -458,7 +458,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 
     // Then every block is as it was at the start: the table keeps nothing.
     theorem close_right(s: Store(H, s0), c: ℕ): H.block(s.close(), c) = H.block(s0, c) {
-        have given: H.block(H.give(s.heap, s.block, s.good.words.len()), c) = H.block(s0, c) := H.gave(s.heap, s.block, s.good.words, s.good.here, c).trans(match is: same(c, s.block) {
+        have given: H.block(H.give(s.heap, s.block, s.good.words.len()), c) = H.block(s0, c) := H.gave(s.heap, s.block, s.good.words, s.good.here, c).trans(match is: Nat::eq_bool(c, s.block) {
             true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, s.block, is))),
             false => s.good.others(c, is),
         });

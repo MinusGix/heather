@@ -31,10 +31,10 @@ theorem in_this_page({ x, p: ℕ }, page: x / 512 = p): x < 512 * p + 512 { by o
 
 theorem later_in_page({ x, p: ℕ }, page: x / 512 = p, other: ¬(x = 512 * p)): 512 * p < x { by omega }
 
-theorem no_place({ n: ℕ }, none: leb(1, n) = false): n = 0 {
+theorem no_place({ n: ℕ }, none: Nat::le_bool(1, n) = false): n = 0 {
     match n {
         0 => Refl(),
-        n + 1 => match clash(none.symm.trans(leb_true(1, Succ(n), by omega))) {},
+        n + 1 => impossible_ft(none.symm.trans(leb_true(1, Succ(n), by omega))),
     }
 }
 
@@ -65,9 +65,9 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 rw(-page);
                 kind_here(L, 512 * p, 512, here, λ y m same there => if is: y = 512 * p {
                     rw(is) in there;
-                    by rw(Option::some_inj(_, _, there.symm.trans(here)))
+                    by rw(Option::some_inj(there.symm.trans(here)))
                 } else {
-                    none_or_some(only(y, same.trans(page), is).symm.trans(there))
+                    Option::none_ne_some(only(y, same.trans(page), is).symm.trans(there))
                 })
             },
             { rw(-page); first },
@@ -318,7 +318,7 @@ theorem large_is_mine(
 ): mine(b) = Some(n) {
     have not: NotAway(s, b) := λ start => not_true(_, λ on => {
         rw(word_of_page(b, start), over_here(s, mine, b / 512, on)) in had;
-        have one: n = 512 := Option::some_inj(_, _, had);
+        have one: n = 512 := Option::some_inj(had);
         page_not_large(by rw(one), large)
     });
     over_at(s, mine, b, not).symm.trans(had)
@@ -357,15 +357,15 @@ namespace State<M: Moves, count: u64> {
             have ⟨xs, had⟩ := some(s, t, is, m, there);
             have ⟨k, here, long⟩ := s.size_of_block(b, xs, had);
             have ⟨n, now, too⟩ := t.size_of_block(b, xs, is.trans(had));
-            have one: k = m := Option::some_inj(_, _, here.symm.trans(there));
-            have two: n = k := BitVec::to_nat_inj(n, k, too.symm.trans(long));
+            have one: k = m := Option::some_inj(here.symm.trans(there));
+            have two: n = k := BitVec::to_nat_inj(too.symm.trans(long));
             by rw(now, two, one)
         };
         match o: s.size_at(b) {
             Some(m) => goes(s, after, same(b), m, o).trans(o.symm),
             None => match p: after.size_at(b) {
                 None => Refl(),
-                Some(m) => none_or_some(o.symm.trans(goes(after, s, same(b).symm, m, p))),
+                Some(m) => Option::none_ne_some(o.symm.trans(goes(after, s, same(b).symm, m, p))),
             },
         }
     }
@@ -420,9 +420,9 @@ namespace State<M: Moves, count: u64> {
         have not: NotAway(s.room.pages, x) := λ start => not_true(_, λ on => match lt_or_ge(x / 512, 64 * rows(count).to_nat()) {
             Inl(small) => {
                 rw(word_of_page(x, start)) in there;
-                none_or_some(t.no_live(x / 512, small, on).right.symm.trans(there))
+                Option::none_ne_some(t.no_live(x / 512, small, on).right.symm.trans(there))
             },
-            Inr(past) => clash(s.room.pages.away_past(x / 512, past).symm.trans(on)),
+            Inr(past) => impossible_ft(s.room.pages.away_past(x / 512, past).symm.trans(on)),
         });
         have known: s.known(x) = Some(m) := over_at(s.room.pages, s.live, x, not).trans(there);
         have full: (∀ b: ℕ, ∀ n: u64, after.mine(b) = Some(n) → over(after.room.pages, after.mine)(b) = Some(n)) :=
@@ -443,10 +443,7 @@ namespace State<M: Moves, count: u64> {
                 have here: over(s.room.pages, s.mine)(p.b) = Some(p.n) := p.had;
                 have size: m = 512 := match t.fits.holds(p.b, p.n, here) {
                     Inl(one) => match too_large(_, one.left, p.large) {},
-                    Inr(long) => {
-                        rw(p.at) in known;
-                        Option::some_inj(_, _, known.symm.trans(long.pages(p.i, p.low)))
-                    },
+                    Inr(long) => { rw(p.at) in known; Option::some_inj(known.symm.trans(long.pages(p.i, p.low))) },
                 };
                 rw(p.at, size);
                 match u.fits.holds(p.b, p.n, full(p.b, p.n, now)) {
@@ -463,7 +460,7 @@ namespace State<M: Moves, count: u64> {
             Some(m) => s.live_goes(after, mine, x, m, o).trans(o.symm),
             None => match p: after.live(x) {
                 None => Refl(),
-                Some(m) => none_or_some(o.symm.trans(after.live_goes(s, λ b => mine(b).symm, x, m, p))),
+                Some(m) => Option::none_ne_some(o.symm.trans(after.live_goes(s, λ b => mine(b).symm, x, m, p))),
             },
         }
     }
@@ -515,7 +512,7 @@ theorem with_table(
     by omega
 }
 
-theorem pages_behind(first: ℕ): ∀ n: ℕ, sum(n, λ p => one(leb(first, p))) = n - first {
+theorem pages_behind(first: ℕ): ∀ n: ℕ, sum(n, λ p => one(Nat::le_bool(first, p))) = n - first {
     λ n => match n {
         0 => zero_less(first),
         m + 1 with (ih) => match lt_or_ge(m, first) {
@@ -533,8 +530,8 @@ namespace State<M: Moves, count: u64> {
     ): State::new(words, room, region, mover, begin, none).free() = count.to_nat() - table_pages(count.to_nat()) {
         have ⟨same, _, _⟩ :=
             same_counts(Pages::nothing_away(words, room, region), count.to_nat(), table_pages(count.to_nat()));
-        same.trans(sum_same(count.to_nat(), λ p => one(is_free(table_pages(count.to_nat()), λ _ => None, p)), λ p => one(leb(table_pages(count.to_nat()), p)), λ p _ => {
-            have h: one(leb(table_pages(count.to_nat()), p) && kind(λ _ => None, p).is_none()) = one(leb(table_pages(count.to_nat()), p)) :=
+        same.trans(sum_same(count.to_nat(), λ p => one(is_free(table_pages(count.to_nat()), λ _ => None, p)), λ p => one(Nat::le_bool(table_pages(count.to_nat()), p)), λ p _ => {
+            have h: one(Nat::le_bool(table_pages(count.to_nat()), p) && kind(λ _ => None, p).is_none()) = one(Nat::le_bool(table_pages(count.to_nat()), p)) :=
                 by rw(nothing_kind(p), Bool::and_true_r(_));
             h
         }).trans(pages_behind(table_pages(count.to_nat()), count.to_nat())))

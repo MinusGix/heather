@@ -37,15 +37,15 @@ struct XorPeel {
 namespace XorFilter {
     fn zero8() → u8 { BitVec::zero(n := 8) }
 
-    fn u8_eq(x, y: u8) → Bool { same(x.to_nat(), y.to_nat()) }
+    fn u8_eq(x, y: u8) → Bool { Nat::eq_bool(x.to_nat(), y.to_nat()) }
 
     theorem u8_eq_self(x: u8): u8_eq(x, x) = true { same_self(x.to_nat()) }
 
     theorem u8_eq_sound(x, y: u8, h: u8_eq(x, y)): x = y {
-        BitVec::to_nat_inj(x, y, same_sound(x.to_nat(), y.to_nat(), h))
+        BitVec::to_nat_inj(same_sound(x.to_nat(), y.to_nat(), h))
     }
 
-    fn block_read(xs: List<u8>, idx: ℕ) → u8 { or_pad(xs.get(idx), zero8()) }
+    fn block_read(xs: List<u8>, idx: ℕ) → u8 { Option::unwrap_or(xs.get(idx), zero8()) }
 
     fn block_write(xs: List<u8>, idx: ℕ, v: u8) → List<u8> { xs.update(idx, λ _ => v) }
 
@@ -58,13 +58,13 @@ namespace XorFilter {
         h: idx < xs.len(),
     ): block_read(block_write(xs, idx, v), idx) = v {
         have cur := at_nth(xs, idx, Squash::mk(h));
-        cong_fn(λ (o: Option<u8>) => or_pad(o, zero8()), nth_update_here(xs, idx, λ _ => v, std::data::list::words::at(xs, idx, Squash::mk(h)), cur))
+        cong_fn(λ (o: Option<u8>) => Option::unwrap_or(o, zero8()), nth_update_here(xs, idx, λ _ => v, std::data::list::words::at(xs, idx, Squash::mk(h)), cur))
     }
 
     theorem read_block_write_miss(xs: List<u8>, idx, j: ℕ, v: u8, ne: (j = idx) → Empty):
         block_read(block_write(xs, idx, v), j) = block_read(xs, j)
     {
-        cong_fn(λ (o: Option<u8>) => or_pad(o, zero8()), nth_update_other(xs, idx, λ _ => v, j, ne))
+        cong_fn(λ (o: Option<u8>) => Option::unwrap_or(o, zero8()), nth_update_other(xs, idx, λ _ => v, j, ne))
     }
 
     fn Sized(t: XorFilter) → Sort { (t.a.len() = t.block_len) × (t.b.len() = t.block_len) × (t.c.len() = t.block_len) }
@@ -143,18 +143,18 @@ namespace XorFilter {
     }
 
     // Concrete hypergraph peeling: repeatedly removes an edge that owns a degree-1 slot.
-    fn count_a(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.i, idx)) }
+    fn count_a(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.i, idx)) }
 
-    fn count_b(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.j, idx)) }
+    fn count_b(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.j, idx)) }
 
-    fn count_c(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.k, idx)) }
+    fn count_c(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => Nat::eq_bool(e.k, idx)) }
 
     fn peel_block(edges: List<XorEdge>, e: XorEdge) → Option<XorBlock> {
-        if same(count_a(edges, e.i), 1) = true {
+        if count_a(edges, e.i) = 1 {
             Some(BlockA)
-        } else if same(count_b(edges, e.j), 1) = true {
+        } else if count_b(edges, e.j) = 1 {
             Some(BlockB)
-        } else if same(count_c(edges, e.k), 1) = true {
+        } else if count_c(edges, e.k) = 1 {
             Some(BlockC)
         } else {
             None
@@ -340,8 +340,8 @@ namespace XorFilter {
 
     theorem success(t, u: XorFilter, b: Bool): b.select(Some(t), None) = Some(u) → (b = true) × (t = u) {
         match b {
-            false => λ (p: None<XorFilter> = Some(u)) => Option::none_ne_some(u, p, _),
-            true => λ (p: Some(t) = Some(u)) => (Refl(), Option::some_inj(t, u, p)),
+            false => λ (p: None<XorFilter> = Some(u)) => Option::none_ne_some(p),
+            true => λ (p: Some(t) = Some(u)) => (Refl(), Option::some_inj(p)),
         }
     }
 
@@ -368,7 +368,7 @@ namespace XorFilter {
         m: Mem(e, edges),
     ): t.has(e) {
         match peeled: peel(edges) {
-            None => Option::none_ne_some(t, h, _),
+            None => Option::none_ne_some(h),
             Some(stack) => no_false_negatives(block_len, stack, edges, t, e, h, m),
         }
     }

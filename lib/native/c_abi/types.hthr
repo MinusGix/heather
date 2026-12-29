@@ -1,0 +1,315 @@
+// Formal C99 ABI type AST, declaration AST, and exact C99 pretty-printer.
+// Pure `std`-only model shared by layout/calling-convention proofs and header emission.
+import std::core;
+import std::core::bool;
+import std::core::option;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::byte;
+import std::data::list::equal;
+import std::data::list::list;
+import std::text::decimal;
+
+namespace Native::CAbi {
+    // ## C99 ABI types and declarations
+
+    // Fixed-width unsigned integer widths from `<stdint.h>`.
+    inductive CIntWidth {
+        w8,
+        w16,
+        w32,
+        w64,
+    }
+
+    // Scalar C99 ABI types (`bool`, `uintN_t`, and `[const] uintN_t *`).
+    // Every scalar occupies 1, 2, 4, or 8 bytes with natural alignment and SysV class INTEGER.
+    inductive CScalar {
+        bool_,
+        uint(w: CIntWidth),
+        ptr(readonly: Bool, elem: CIntWidth),
+    }
+
+    // Type of a member inside an anonymous C99 union (scalar or fixed-size byte array).
+    inductive CUnionTy {
+        scalar(s: CScalar),
+        byte_array(len: ℕ),
+    }
+
+    // Named member of an anonymous C99 union.
+    struct CUnionField {
+        name: List<u8>,
+        ty: CUnionTy,
+    }
+
+    // C99 ABI-relevant type AST.
+    inductive CType {
+        void,
+        bool_,
+        uint(w: CIntWidth),
+        ptr(readonly: Bool, elem: CIntWidth),
+        byte_array(len: ℕ),
+        struct_ref(name: List<u8>),
+        union_(members: List<CUnionField>),
+    }
+
+    // Named member of a C99 struct.
+    struct CField {
+        name: List<u8>,
+        ty: CType,
+    }
+
+    // Top-level `struct <name> { ... };` declaration.
+    struct CStructDecl {
+        name: List<u8>,
+        fields: List<CField>,
+    }
+
+    // Top-level anonymous `enum { c0, c1, ... };` declaration (implicit C99 values `0, 1, 2, ...`).
+    struct CEnumDecl {
+        names: List<List<u8>>,
+    }
+
+    // Named parameter of a C99 function prototype.
+    struct CParam {
+        name: List<u8>,
+        ty: CType,
+    }
+
+    // C99 function prototype `<ret> <name>(<params>);`.
+    struct CFnDecl {
+        name: List<u8>,
+        ret: CType,
+        params: List<CParam>,
+    }
+
+    // Complete C99 declaration group emitted for one exported function.
+    struct CExportDecl {
+        enum_decl: Option<CEnumDecl>,
+        struct_decl: Option<CStructDecl>,
+        fn_decl: CFnDecl,
+    }
+
+    // ## Basic helpers
+
+    fn CIntWidth::bits(w: CIntWidth) → ℕ {
+        match w {
+            w8 => 8,
+            w16 => 16,
+            w32 => 32,
+            w64 => 64,
+        }
+    }
+
+    fn CIntWidth::bytes(w: CIntWidth) → ℕ {
+        match w {
+            w8 => 1,
+            w16 => 2,
+            w32 => 4,
+            w64 => 8,
+        }
+    }
+
+    fn CScalar::to_ctype(s: CScalar) → CType {
+        match s {
+            bool_ => CType::bool_,
+            uint(w) => CType::uint(w),
+            ptr(readonly, elem) => CType::ptr(readonly, elem),
+        }
+    }
+
+    fn CType::as_scalar(t: CType) → Option<CScalar> {
+        match t {
+            bool_ => Some(CScalar::bool_),
+            uint(w) => Some(CScalar::uint(w)),
+            ptr(readonly, elem) => Some(CScalar::ptr(readonly, elem)),
+            _ => None,
+        }
+    }
+
+    fn CType::is_scalar(t: CType) → Bool { t.as_scalar().is_some() }
+
+    fn CUnionTy::is_scalar(u: CUnionTy) → Bool {
+        match u {
+            scalar(_) => true,
+            byte_array(_) => false,
+        }
+    }
+
+    fn CUnionTy::to_ctype(u: CUnionTy) → CType {
+        match u {
+            scalar(s) => s.to_ctype(),
+            byte_array(len) => CType::byte_array(len),
+        }
+    }
+
+    fn CUnionField::scalar(name: List<u8>, s: CScalar) → CUnionField {
+        CUnionField::mk(name, CUnionTy::scalar(s))
+    }
+
+    fn bytes_dec_eq → DecEq<List<u8>> { list_dec_eq::<u8> }
+
+    fn bytes_eq(a, b: List<u8>) → Bool { bytes_dec_eq.eq_bit(a, b) }
+
+    theorem bytes_eq_refl(a: List<u8>): bytes_eq(a, a) = true {
+        match h: bytes_eq(a, a) {
+            true => Refl(),
+            false => false_elim(bytes_dec_eq.eq_reflects(a, a).right(h)(Refl())),
+        }
+    }
+
+    fn join_bytes(xs: List<List<u8>>, sep: List<u8>) → List<u8> {
+        match xs {
+            [] => b"",
+            [x, ..rest] => match rest {
+                [] => x,
+                [_, .._] => x ++ sep ++ join_bytes(rest, sep),
+            },
+        }
+    }
+
+    // ## Exact C99 pretty-printer
+
+    fn print_uint(w: CIntWidth) → List<u8> {
+        match w {
+            w8 => b"uint8_t",
+            w16 => b"uint16_t",
+            w32 => b"uint32_t",
+            w64 => b"uint64_t",
+        }
+    }
+
+    fn print_scalar_type(s: CScalar) → List<u8> {
+        match s {
+            bool_ => b"bool",
+            uint(w) => print_uint(w),
+            ptr(readonly, elem) => (if readonly { b"const " } else { b"" }) ++ print_uint(elem) ++ b" *",
+        }
+    }
+
+    fn print_scalar_decl(s: CScalar, name: List<u8>) → List<u8> {
+        match s {
+            ptr(readonly, elem) => print_scalar_type(CScalar::ptr(readonly, elem)) ++ name,
+            other => print_scalar_type(other) ++ b" " ++ name,
+        }
+    }
+
+    fn print_union_field(f: CUnionField) → List<u8> {
+        match f.ty {
+            scalar(s) => print_scalar_decl(s, f.name) ++ b";",
+            byte_array(len) => b"uint8_t " ++ f.name ++ b"[" ++ len.decimal() ++ b"];",
+        }
+    }
+
+    fn print_union_members(ms: List<CUnionField>) → List<u8> {
+        match ms {
+            [] => b"",
+            [m, ..rest] => b" " ++ print_union_field(m) ++ print_union_members(rest),
+        }
+    }
+
+    fn print_type(t: CType) → List<u8> {
+        match t {
+            void => b"void",
+            bool_ => b"bool",
+            uint(w) => print_uint(w),
+            ptr(readonly, elem) => (if readonly { b"const " } else { b"" }) ++ print_uint(elem) ++ b" *",
+            byte_array(len) => b"uint8_t[" ++ len.decimal() ++ b"]",
+            struct_ref(name) => b"struct " ++ name,
+            union_(members) => b"union {" ++ print_union_members(members) ++ b" }",
+        }
+    }
+
+    // Format a C99 variable, parameter, or struct-field declarator (`type name`, `type *name`, or `uint8_t name[len]`).
+    fn print_decl_var(t: CType, name: List<u8>) → List<u8> {
+        match t {
+            ptr(readonly, elem) => print_type(CType::ptr(readonly, elem)) ++ name,
+            byte_array(len) => b"uint8_t " ++ name ++ b"[" ++ len.decimal() ++ b"]",
+            other => print_type(other) ++ b" " ++ name,
+        }
+    }
+
+    fn print_field(f: CField) → List<u8> { b"    " ++ print_decl_var(f.ty, f.name) ++ b";\n" }
+
+    fn print_fields(fs: List<CField>) → List<u8> {
+        match fs {
+            [] => b"",
+            [f, ..rest] => print_field(f) ++ print_fields(rest),
+        }
+    }
+
+    fn print_struct_decl(sd: CStructDecl) → List<u8> {
+        b"struct " ++ sd.name ++ b" {\n" ++ print_fields(sd.fields) ++ b"};\n"
+    }
+
+    fn print_enum_decl(ed: CEnumDecl) → List<u8> { b"enum { " ++ join_bytes(ed.names, b", ") ++ b" };\n" }
+
+    fn print_param(p: CParam) → List<u8> { print_decl_var(p.ty, p.name) }
+
+    fn print_params(ps: List<CParam>) → List<u8> {
+        match ps {
+            [] => b"void",
+            [_, .._] => join_bytes(ps.map(print_param), b", "),
+        }
+    }
+
+    fn print_fn_decl(fd: CFnDecl) → List<u8> {
+        print_decl_var(fd.ret, fd.name) ++ b"(" ++ print_params(fd.params) ++ b");\n"
+    }
+
+    fn print_export_decl(d: CExportDecl) → List<u8> {
+        let e_bytes := match d.enum_decl {
+            None => b"",
+            Some(ed) => print_enum_decl(ed),
+        };
+        let s_bytes := match d.struct_decl {
+            None => b"",
+            Some(sd) => print_struct_decl(sd),
+        };
+        e_bytes ++ s_bytes ++ print_fn_decl(d.fn_decl)
+    }
+
+    // ## Basic AST and printer laws
+
+    theorem scalar_to_ctype_is_scalar(s: CScalar): s.to_ctype().is_scalar() = true {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem scalar_roundtrip(s: CScalar): s.to_ctype().as_scalar() = Some(s) {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem print_type_scalar(s: CScalar): print_type(s.to_ctype()) = print_scalar_type(s) {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem print_decl_var_scalar(s: CScalar, name: List<u8>):
+        print_decl_var(s.to_ctype(), name) = print_scalar_decl(s, name)
+    {
+        match s {
+            bool_ => Refl(),
+            uint(_) => Refl(),
+            ptr(_, _) => Refl(),
+        }
+    }
+
+    theorem print_fields_append(xs, ys: List<CField>): print_fields(xs ++ ys) = print_fields(xs) ++ print_fields(ys) {
+        match xs {
+            [] => Refl(),
+            [f, ..rest] with (ih) =>
+                cong_append_r(print_field(f), print_fields(rest ++ ys), print_fields(rest) ++ print_fields(ys), ih)
+                .trans(append_assoc(print_field(f), print_fields(rest), print_fields(ys)).symm),
+        }
+    }
+}

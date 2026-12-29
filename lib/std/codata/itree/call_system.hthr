@@ -182,8 +182,6 @@ fn CallSystem::tree<R>(E: Events) → CallSystem<ITree<R>(E), R>(E) {
 // ---------------------------------------------------------------------------
 // A tree's traces are what its trace says of it as a system
 // The constructors as functions, so a motive can name them at any `R`.
-theorem call_cong<A, B>(f: A → B, { x, y: A }, h: x = y): f(x) = f(y) { tree_cong(f, x, y, h) }
-
 fn Trace::returned<R>(E: Events, r: R) → Trace<R>(E) { TRet(r) }
 
 fn Trace::calling<R>(E: Events, c: E.Cmd) → Trace<R>(E) { TCall(c) }
@@ -198,8 +196,6 @@ fn Trace::with_tail<R>(E: Events, tr: Trace<R>(E), tail: Trace<R>(E)) → Trace<
     }
 }
 
-theorem call_refl<A>(x: A): x = x { Refl() }
-
 theorem IsTrace::holds<R>(E: Events, t: ITree<R>(E)):
     (tr: Trace<R>(E)) → IsTrace(E, t, tr) → CallSystem::Holds(E, CallSystem::tree<R>(E), tr, t)
 {
@@ -208,30 +204,20 @@ theorem IsTrace::holds<R>(E: Events, t: ITree<R>(E)):
         Ret(r) => λ tr w => match w {
             Stopped(at) => tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Ret(r)), Triv),
             TraceReturned(at) =>
-                tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Ret(r)), ⟨Ret(r), Star::refl(sys.silent, Ret(r)), Triv, call_refl(r)⟩),
+                tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Ret(r)), ⟨Ret(r), Star::refl(sys.silent, Ret(r)), Triv, Refl()⟩),
         },
         Tau(s) with (rec) =>
-            λ tr w => CallSystem::after_star(E, sys, tr, Tau(s), s, Star::one(sys.silent, Tau(s), s, call_refl<ITree<R>(E)>(Tau(s))), rec(tr, w)),
+            λ tr w => CallSystem::after_star(E, sys, tr, Tau(s), s, Star::one(sys.silent, Tau(s), s, Refl()), rec(tr, w)),
         Vis(c, k) with (rec) => λ tr w => match w {
             Prefix(at) => tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Vis(c, k)), Triv),
             TracePending(at) =>
-                tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Vis(c, k)), ⟨Vis(c, k), Star::refl(sys.silent, Vis(c, k)), Triv, call_refl(c)⟩),
+                tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Vis(c, k)), ⟨Vis(c, k), Star::refl(sys.silent, Vis(c, k)), Triv, Refl()⟩),
             Answered(a, rest, at, sub) =>
                 tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Vis(c, k)), ⟨Vis(c, k), Star::refl(sys.silent, Vis(c, k)), Triv, AnsweredTrace::mk(a, TEnd, Refl(), rec(a)(rest, sub))⟩),
         },
         Cut => λ tr w => match w {
             Ended(at) => tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Cut), Triv),
         },
-    }
-}
-
-// Every tree has the empty prefix.
-theorem IsTrace::prefix<R>(E: Events, t: ITree<R>(E)): IsTrace(E, t, TEnd) {
-    match t {
-        Ret(_) => Stopped(Refl()),
-        Tau(s) with (rec) => rec,
-        Vis(_, _) => Prefix(Refl()),
-        Cut => Ended(Refl()),
     }
 }
 
@@ -253,7 +239,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
     (t: ITree<R>(E)) → CallSystem::Holds(E, CallSystem::tree<R>(E), tr, t) → IsTrace(E, t, tr)
 {
     match tr {
-        TEnd => λ t _ => IsTrace::prefix(E, t),
+        TEnd => λ t _ => IsTrace::nil(E, t),
         TRet(r) => λ t holds => {
             let at := holds.witness;
             let here: IsTrace(E, at, TRet(r)) := (match at as λ u => ITree::returns(E, u, r) → IsTrace(E, u, TRet(r)) {
@@ -270,7 +256,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
             let here: IsTrace(E, at, TCall(c)) := (match at as λ u => ITree::asks(E, u, c) → IsTrace(E, u, TCall(c)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
-                Vis(d, _) => λ (same: c = d) => TracePending(call_cong(λ (e: E.Cmd) => Trace::calling<R>(E, e), same)),
+                Vis(d, _) => λ (same: c = d) => TracePending(cong_fn(λ (e: E.Cmd) => Trace::calling<R>(E, e), same)),
                 Cut => λ never => false_elim(never),
             })(holds.proof.right.right);
             IsTrace::before(E, TCall(c), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
@@ -281,7 +267,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, k) =>
-                    λ answer => Answered(answer.a, rest, call_cong(λ (u: Trace<R>(E)) => Trace::with_tail(E, u, rest), answer.at), tree_is_trace(E, rest, k(answer.a), answer.sub)),
+                    λ answer => Answered(answer.a, rest, cong_fn(λ (u: Trace<R>(E)) => Trace::with_tail(E, u, rest), answer.at), tree_is_trace(E, rest, k(answer.a), answer.sub)),
                 Cut => λ never => false_elim(never),
             })(holds.proof.right.right);
             IsTrace::before(E, TAns(c, x, rest), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
@@ -399,7 +385,7 @@ theorem CallSystem::equal_answer<A, R>(
         let b := answer.right.witness;
         let b2 := answer.right.proof.witness;
         let after := answer.right.proof.proof;
-        tree_trans(answer.left(rest), call_cong(λ (u: Trace<R>(E)) => TAns(d, y, u), ih(more, b, b2, after.left, after.right.left, after.right.right, agree)))
+        tree_trans(answer.left(rest), cong_fn(λ (u: Trace<R>(E)) => TAns(d, y, u), ih(more, b, b2, after.left, after.right.left, after.right.right, agree)))
     }
 }
 
@@ -455,7 +441,7 @@ theorem CallSystem::determined<A, R>(
             TRet(r2) => λ a a2 same claim run agree => {
                 let met :=
                     Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
-                call_cong(λ (x: R) => Trace::returned<R>(E, x), meets.returns(claim.witness, run.witness, r, r2, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
+                cong_fn(λ (x: R) => Trace::returned<R>(E, x), meets.returns(claim.witness, run.witness, r, r2, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),
             TCall(_) => λ a a2 same claim run never => false_elim(never),
@@ -465,7 +451,7 @@ theorem CallSystem::determined<A, R>(
             TCall(d) => λ a a2 same claim run agree => {
                 let met :=
                     Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
-                call_cong(λ (e: E.Cmd) => Trace::calling<R>(E, e), meets.asks(claim.witness, run.witness, c, d, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
+                cong_fn(λ (e: E.Cmd) => Trace::calling<R>(E, e), meets.asks(claim.witness, run.witness, c, d, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),
             TRet(_) => λ a a2 same claim run never => false_elim(never),

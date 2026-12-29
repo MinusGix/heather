@@ -97,14 +97,12 @@ theorem annotate_success<A, B>(
     J(λ (o: Option<List<A × B>>, e: annotate(xs, read) = o) => ResultFacts(xs, read, o), annotation_facts(xs, read), h)
 }
 
-theorem pair_eta<A, B>(p: A × B): (p.fst, p.snd) = p { Refl() }
-
 theorem attach_ok<A, B>(
     p: A × B, t: List<A × B>, first: Option<B>, rest: Option<List<A × B>>,
     h: first = Some(p.snd),
     k: rest = Some(t),
 ): attach(p.fst, first, rest) = Some([p, ..t]) {
-    cong_args(attach<A, B>(p.fst), h, k).trans(cong_fn(λ (v: A × B) => Some([v, ..t]), pair_eta(p)))
+    cong_args(attach<A, B>(p.fst), h, k)
 }
 
 theorem annotate_complete<A, B>(ys: List<A × B>, read: A → Option<B>):

@@ -1,7 +1,6 @@
 // What it means that registers of 128 bits hold a value of lanes: each has its part of them.
 // docs/native/vectors-in-the-source.md explains it.
 import std::data::lanes::core;
-import std::num::nat::{ mul };
 import x86::Arith::Packed;
 import x86::Base::Bits;
 import x86::Thread::LaneRegs;
@@ -12,7 +11,7 @@ import self::code;
 namespace Native::Spread {
     // Register `q` of the value has `p` lanes of `w` bits.
     fn Shows(n, w, p, count: ℕ, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort {
-        ∀ q < count, InLanes(x, mul(q, p), p, both_at(s.at, register(r, q)))
+        ∀ q < count, InLanes(x, q * p, p, both_at(s.at, register(r, q)))
     }
 
     // The same for lanes that `f` makes words of `w` bits. The last register may have more lanes than there are.
@@ -21,7 +20,7 @@ namespace Native::Spread {
     }
 
     fn Draws<A>(n, w, p, count: ℕ, f: A → Bits(w), x: Lanes<A, n>, r: Registers, s: Mach) → Sort {
-        ∀ q < count, Drawn(w, f, x, mul(q, p), p, both_at(s.at, register(r, q)))
+        ∀ q < count, Drawn(w, f, x, q * p, p, both_at(s.at, register(r, q)))
     }
 
     // An answer is all ones or all zeros.

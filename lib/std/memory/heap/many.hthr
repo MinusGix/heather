@@ -50,7 +50,7 @@ fn large(log: List<Ask>) → Bool {
     match log {
         [] => false,
         [a, .._] with (before) => match a {
-            took(n) => ! leb(n, 512) || before,
+            took(n) => ! Nat::le_bool(n, 512) || before,
             gave(_) => before,
         },
     }
@@ -122,7 +122,7 @@ theorem most_longer(c: ℕ, log, more: List<Ask>): most(log, c) <= most(more ++ 
 }
 
 // A page has room for one block of a page.
-theorem page_each(n: ℕ): pages_for(16, n) = n ∧ mul(per_page(16), n) = n {
+theorem page_each(n: ℕ): pages_for(16, n) = n ∧ per_page(16) * n = n {
     have one: (n + 0) / 1 = n := by omega;
     ⟨one, mul_left_one(n)⟩
 }
@@ -160,7 +160,7 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
         few: free_pages(count, first, live) < Succ(k),
     ): free_pages(count, first, start) < new_pages(free_of(count, start), with_more(Succ(k), log)) {
         let P := pages_of(count, live);
-        let i := λ (c: ℕ) => if same(c, 16) { Succ(k) } else { 0 };
+        let i := λ (c: ℕ) => if c = 16 { Succ(k) } else { 0 };
         let more := λ (c: ℕ) => P(c) + i(c);
         let extra := λ (c: ℕ) => pages_for(c, most(with_more(Succ(k), log), c) - free_of(count, start, c));
         have i_zero: (∀ c: ℕ, ¬(c = 16) → i(c) = 0) :=

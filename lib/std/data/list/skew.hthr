@@ -130,8 +130,8 @@ namespace SkewTree {
         match t generalizing (w, ok) {
             leaf(_) => by ground(valid, ok),
             node(_, half, l, r) => {
-                have parts := Bool::and_true_split(_, _, ok);
-                have head_ok := Bool::and_true_split(_, _, parts.left);
+                have parts := Bool::and_true_split(ok);
+                have head_ok := Bool::and_true_split(parts.left);
                 have wl: w = 1 + half + half := by ground(head_ok.left);
                 have ll: l.to_list().len() = half := len_to_list(l, half, head_ok.right);
                 have rl: r.to_list().len() = half := len_to_list(r, half, parts.right);
@@ -150,8 +150,8 @@ namespace SkewTree {
             node(a, half, l, r) => match i {
                 0 => ok,
                 j + 1 => {
-                    have parts := Bool::and_true_split(_, _, ok);
-                    have head_ok := Bool::and_true_split(_, _, parts.left);
+                    have parts := Bool::and_true_split(ok);
+                    have head_ok := Bool::and_true_split(parts.left);
                     if low: j < half {
                         by ground(valid, head_ok.left, valid_set(l, half, j, x, head_ok.right), parts.right)
                     } else {
@@ -171,8 +171,8 @@ namespace SkewTree {
             node(a, half, l, r) => match i {
                 0 => Refl(),
                 j + 1 => {
-                    have parts := Bool::and_true_split(_, _, ok);
-                    have head_ok := Bool::and_true_split(_, _, parts.left);
+                    have parts := Bool::and_true_split(ok);
+                    have head_ok := Bool::and_true_split(parts.left);
                     have ll: l.to_list().len() = half := len_to_list(l, half, head_ok.right);
                     rw(get_append(l.to_list(), r.to_list(), j), ll);
                     if low: j < half {
@@ -196,8 +196,8 @@ namespace SkewTree {
             node(a, half, l, r) => match i {
                 0 => Refl(),
                 j + 1 => {
-                    have parts := Bool::and_true_split(_, _, ok);
-                    have head_ok := Bool::and_true_split(_, _, parts.left);
+                    have parts := Bool::and_true_split(ok);
+                    have head_ok := Bool::and_true_split(parts.left);
                     have ll: l.to_list().len() = half := len_to_list(l, half, head_ok.right);
                     if low: j < half {
                         have tail_eq: l.set(j, x).to_list() ++ r.to_list() = (l.to_list() ++ r.to_list()).replace(j, x) := {
@@ -292,7 +292,7 @@ namespace SkewSpine {
         match s generalizing (ok) {
             nil => Refl(),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 rw(len, to_list, len_append, SkewTree::len_to_list(t, w, parts.left), len_eq(rest, parts.right));
                 Refl()
             },
@@ -305,8 +305,8 @@ namespace SkewSpine {
             cons(w1, t1, rest1) => match rest1 {
                 nil => by ground(valid, ok),
                 cons(w2, t2, rest2) => if same: w1 = w2 {
-                    have p1 := Bool::and_true_split(_, _, ok);
-                    have p2 := Bool::and_true_split(_, _, p1.right);
+                    have p1 := Bool::and_true_split(ok);
+                    have p2 := Bool::and_true_split(p1.right);
                     rw(-same) in p2;
                     by ground(valid, SkewTree::valid, p1.left, p2.left, p2.right)
                 } else {
@@ -344,7 +344,7 @@ namespace SkewSpine {
         match s generalizing (i, ok) {
             nil => Refl(),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 if low: i < w {
                     by ground(valid, SkewTree::valid_set(t, w, i, x, parts.left), parts.right)
                 } else {
@@ -370,7 +370,7 @@ namespace SkewSpine {
         match s generalizing (i, ok) {
             nil => Refl(),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 have tl: t.to_list().len() = w := SkewTree::len_to_list(t, w, parts.left);
                 rw(SkewTree::get_append(t.to_list(), rest.to_list(), i), tl);
                 if low: i < w {
@@ -388,7 +388,7 @@ namespace SkewSpine {
         match s generalizing (i, ok) {
             nil => Refl(),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 have tl: t.to_list().len() = w := SkewTree::len_to_list(t, w, parts.left);
                 if low: i < w {
                     rw(
@@ -425,19 +425,19 @@ namespace SkewSpine {
 
     theorem valid_tail<A>(s, r: SkewSpine<A>, ok: s.valid(), eq: s.tail() = Some(r)): r.valid() {
         match s generalizing (ok, eq) {
-            nil => Option::none_ne_some(r, eq, _),
+            nil => Option::none_ne_some(eq),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 match t {
                     leaf(_) => {
-                        have sr: rest = r := Option::some_inj(rest, r, eq);
+                        have sr: rest = r := Option::some_inj(eq);
                         rw(-sr);
                         parts.right
                     },
                     node(_, half, l, r0) => {
-                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(_, r, eq);
-                        have tp := Bool::and_true_split(_, _, parts.left);
-                        have th := Bool::and_true_split(_, _, tp.left);
+                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(eq);
+                        have tp := Bool::and_true_split(parts.left);
+                        have th := Bool::and_true_split(tp.left);
                         rw(-sr);
                         by ground(valid, th.right, tp.right, parts.right)
                     },
@@ -448,20 +448,20 @@ namespace SkewSpine {
 
     theorem len_tail<A>(s, r: SkewSpine<A>, ok: s.valid(), eq: s.tail() = Some(r)): r.len() + 1 = s.len() {
         match s generalizing (ok, eq) {
-            nil => Option::none_ne_some(r, eq, _),
+            nil => Option::none_ne_some(eq),
             cons(w, t, rest) => {
-                have parts := Bool::and_true_split(_, _, ok);
+                have parts := Bool::and_true_split(ok);
                 match t {
                     leaf(_) => {
-                        have sr: rest = r := Option::some_inj(rest, r, eq);
+                        have sr: rest = r := Option::some_inj(eq);
                         have w1: w = 1 := by ground(SkewTree::valid, parts.left);
                         rw(-sr, w1);
                         by omega
                     },
                     node(_, half, l, r0) => {
-                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(_, r, eq);
-                        have tp := Bool::and_true_split(_, _, parts.left);
-                        have th := Bool::and_true_split(_, _, tp.left);
+                        have sr: cons(half, l, cons(half, r0, rest)) = r := Option::some_inj(eq);
+                        have tp := Bool::and_true_split(parts.left);
+                        have th := Bool::and_true_split(tp.left);
                         have wh: w = 1 + half + half := by ground(th.left);
                         rw(-sr, wh);
                         by omega
@@ -649,7 +649,7 @@ namespace SkewList {
 
     theorem get_some_lt<A>(s: SkewList<A>, i: ℕ, x: A, h: s.get(i) = Some(x)): i < s.len() {
         rw(len_eq(s));
-        nth_some_below(s.to_list(), i, x, get_eq(s, i).symm.trans(h))
+        nth_some_below(get_eq(s, i).symm.trans(h))
     }
 
     theorem to_list_set<A>(s: SkewList<A>, i: ℕ, x: A): s.set(i, x).to_list() = s.to_list().replace(i, x) {
@@ -711,9 +711,9 @@ namespace SkewList {
         } := { rw(-tail_eq(s), h); Refl() };
         rw(len_eq(r), len_eq(s));
         match s.to_list() generalizing (hlist) {
-            [] => Option::none_ne_some(r.to_list(), hlist.symm, _),
+            [] => Option::none_ne_some(hlist.symm),
             [_, ..rest] => {
-                have eq: r.to_list() = rest := Option::some_inj(_, _, hlist);
+                have eq: r.to_list() = rest := Option::some_inj(hlist);
                 rw(eq);
                 by omega
             },
@@ -733,9 +733,9 @@ namespace SkewList {
             [x, ..rest] => {
                 rw(pop, hhead);
                 match s.tail() {
-                    None => Option::none_ne_some(rest, htail, _),
+                    None => Option::none_ne_some(htail),
                     Some(t) => {
-                        have teq: t.to_list() = rest := Option::some_inj(_, _, htail);
+                        have teq: t.to_list() = rest := Option::some_inj(htail);
                         cong_fn(λ r => Some((x, r)), teq)
                     },
                 }

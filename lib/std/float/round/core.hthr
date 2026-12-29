@@ -31,9 +31,9 @@ theorem mode_conj_involutive(m: Mode): mode_conj(mode_conj(m)) = m {
 // Half of the least quantum is the common unit of all midpoint comparisons.
 fn fgrid(F: Format, m: Int) → Rat { Dyadic::mk(m, qmin(F) - OfNat(1)).to_rat() }
 
-fn finite_units(F: Format, x: Finite(F)) → ℕ { mul(x.mag, pow(2, x.bexp)) }
+fn finite_units(F: Format, x: Finite(F)) → ℕ { x.mag * pow(2, x.bexp) }
 
-fn Finite::half_grid(F: Format, x: Finite(F)) → Int { Int::of_sign(x.sign, mul(finite_units(F, x), 2)) }
+fn Finite::half_grid(F: Format, x: Finite(F)) → Int { Int::of_sign(x.sign, finite_units(F, x) * 2) }
 
 fn Round::Approx(F: Format, x: Rat, h: ℕ, st: Bool) → Sort {
     match st {
@@ -73,14 +73,14 @@ fn Exceeds(F: Format, x: Rat) → Sort { (g: Finite(F)) → fval(F, g) < x }
 
 fn Undercuts(F: Format, x: Rat) → Sort { (g: Finite(F)) → x < fval(F, g) }
 
-fn ovf_h(F: Format) → ℕ { mul(Succ(max_mag(F) + max_mag(F)), pow(2, F.span)) }
+fn ovf_h(F: Format) → ℕ { Succ(max_mag(F) + max_mag(F)) * pow(2, F.span) }
 
 fn ovf(F: Format) → Rat { fgrid(F, OfNat(ovf_h(F))) }
 
-fn TieStays(F: Format, even: Bool) → Sort { Truth(even) ∧ MaxEven(F) }
+fn TieStays(F: Format, even: Bool) → Sort { Bool::IsTrue(even) ∧ MaxEven(F) }
 
 fn Round::Fits(F: Format, even: Bool, x: Rat) → Sort {
-    Truth(has_inf(F.specials)) → x.abs() < ovf(F) ∨ TieStays(F, even) ∧ x.abs() ≈ ovf(F)
+    Bool::IsTrue(has_inf(F.specials)) → x.abs() < ovf(F) ∨ TieStays(F, even) ∧ x.abs() ≈ ovf(F)
 }
 
 fn Over(F: Format, even: Bool, x: Rat) → Sort { ovf(F) <= x ∧ (TieStays(F, even) → ovf(F) < x) }
@@ -95,9 +95,9 @@ fn RoundsTo(F: Format, mode: Mode, x: Rat, r: Float(F)) → Sort {
             NearestEven => Round::NearestEven(F, x, f) ∧ Round::Fits(F, true, x),
             NearestAway => Round::NearestAway(F, x, f) ∧ Round::Fits(F, false, x),
             TowardPos =>
-                Round::Above(F, x, f) ∨ (Truth(has_inf(F.specials)) → Empty) ∧ Round::Below(F, x, f) ∧ Exceeds(F, x),
+                Round::Above(F, x, f) ∨ (Bool::IsTrue(has_inf(F.specials)) → Empty) ∧ Round::Below(F, x, f) ∧ Exceeds(F, x),
             TowardNeg =>
-                Round::Below(F, x, f) ∨ (Truth(has_inf(F.specials)) → Empty) ∧ Round::Above(F, x, f) ∧ Undercuts(F, x),
+                Round::Below(F, x, f) ∨ (Bool::IsTrue(has_inf(F.specials)) → Empty) ∧ Round::Above(F, x, f) ∧ Undercuts(F, x),
             TowardZero => (0 <= x → Round::Below(F, x, f)) ∧ (x <= 0 → Round::Above(F, x, f)),
         },
         Inf(neg, _) => match mode {
@@ -167,7 +167,7 @@ fn float_Le(F: Format, a, b: Float(F)) → Sort {
 fn fpick(t, fuel: ℕ) → ℕ → ℕ → ℕ {
     match fuel {
         0 => λ (s, b: ℕ) => b,
-        k + 1 with (ih) => λ (s, b: ℕ) => match leb(Succ(s), t) {
+        k + 1 with (ih) => λ (s, b: ℕ) => match Nat::le_bool(Succ(s), t) {
             true => b,
             false => ih(s.half(), Succ(b)),
         },
@@ -176,14 +176,14 @@ fn fpick(t, fuel: ℕ) → ℕ → ℕ → ℕ {
 
 fn e_of(F: Format, h: ℕ) → ℕ { fpick(ftop(F), F.span, h.half(), 0) }
 
-fn m_of(F: Format, h: ℕ) → ℕ { shr(h, Succ(e_of(F, h))) }
+fn m_of(F: Format, h: ℕ) → ℕ { Nat::shr(h, Succ(e_of(F, h))) }
 
-fn limit_h(F: Format) → ℕ { mul(Succ(max_mag(F)), pow(2, Succ(F.span))) }
+fn limit_h(F: Format) → ℕ { Succ(max_mag(F)) * pow(2, Succ(F.span)) }
 
 fn down(F: Format, h: ℕ) → Finite(F) { finite_checked(F, false, m_of(F, h), e_of(F, h)).unwrap_or(max_finite(F)) }
 
 fn float_after(F: Format, k, b: ℕ) → Option<Finite(F)> {
-    match same(Succ(k), ftop(F)) {
+    match Nat::eq_bool(Succ(k), ftop(F)) {
         true => finite_checked(F, false, fhalf(F), Succ(b)),
         false => finite_checked(F, false, Succ(k), b),
     }
@@ -206,16 +206,16 @@ fn step_up(F: Format, d: Finite(F), o: Option<Finite(F)>) → Float(F) {
 }
 
 fn tie_cell(F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool) → Float(F) {
-    match even && same(low_bit(lsb(F, d.mag, d.bexp)), 0) {
+    match even && Nat::eq_bool(Nat::low_bit(lsb(F, d.mag, d.bexp)), 0) {
         true => FFin(d),
         false => step_up(F, d, o),
     }
 }
 
 fn mid_h(F: Format, d: Finite(F), o: Option<Finite(F)>, delta, midpoint: ℕ, st, even: Bool) → Float(F) {
-    match leb(Succ(delta), midpoint) {
+    match Nat::le_bool(Succ(delta), midpoint) {
         true => FFin(d),
-        false => match st || leb(Succ(midpoint), delta) {
+        false => match st || Nat::le_bool(Succ(midpoint), delta) {
             true => step_up(F, d, o),
             false => tie_cell(F, d, o, even),
         },
@@ -223,7 +223,7 @@ fn mid_h(F: Format, d: Finite(F), o: Option<Finite(F)>, delta, midpoint: ℕ, st
 }
 
 fn nearest_h(F: Format, h: ℕ, st, even: Bool) → Float(F) {
-    mid_h(F, down(F, h), up(F, h), sub(h, mul(finite_units(F, down(F, h)), 2)), pow(2, e_of(F, h)), st, even)
+    mid_h(F, down(F, h), up(F, h), sub(h, finite_units(F, down(F, h)) * 2), pow(2, e_of(F, h)), st, even)
 }
 
 fn float_at(F: Format, k, b: ℕ) → Option<Finite(F)> { finite_checked(F, false, k, b) }
@@ -270,17 +270,17 @@ fn past_cell(F: Format, mode: Mode) → Float(F) {
 
 fn round_cell(F: Format, mode: Mode, b, n: ℕ, st: Bool) → Float(F) {
     match float_at(F, n.half(), b) {
-        Some(d) => in_cell(F, mode, d, float_after(F, n.half(), b), low_bit(n), st),
+        Some(d) => in_cell(F, mode, d, float_after(F, n.half(), b), Nat::low_bit(n), st),
         None => past_cell(F, mode),
     }
 }
 
-fn scale2(m, u, dn: ℕ) → ℕ { shr(mul(m, pow_sq(2, u)), dn) }
+fn scale2(m, u, dn: ℕ) → ℕ { Nat::shr(m * Nat::pow_sq(2, u), dn) }
 
 fn scale2_lost_at(m, u, dn, n: ℕ) → Bool {
     match n {
-        0 => leb(1, m),
-        j + 1 => ! leb(mul(m, pow_sq(2, u)), mul(Succ(j), pow_sq(2, dn))),
+        0 => Nat::le_bool(1, m),
+        j + 1 => ! Nat::le_bool(m * Nat::pow_sq(2, u), Succ(j) * Nat::pow_sq(2, dn)),
     }
 }
 
@@ -324,10 +324,10 @@ fn dy_up(F: Format, e: Int) → ℕ { (e - (qmin(F) - OfNat(1))).pos_part() }
 
 fn dy_dn(F: Format, e: Int) → ℕ { (e - (qmin(F) - OfNat(1))).neg_part() }
 
-fn dy_h(F: Format, n: ℕ, e: Int) → ℕ { shr(mul(n, pow(2, dy_up(F, e))), dy_dn(F, e)) }
+fn dy_h(F: Format, n: ℕ, e: Int) → ℕ { Nat::shr(n * pow(2, dy_up(F, e)), dy_dn(F, e)) }
 
 fn dy_st(F: Format, n: ℕ, e: Int) → Bool {
-    leb(Succ(mul(dy_h(F, n, e), pow(2, dy_dn(F, e)))), mul(n, pow(2, dy_up(F, e))))
+    Nat::le_bool(Succ(dy_h(F, n, e) * pow(2, dy_dn(F, e))), n * pow(2, dy_up(F, e)))
 }
 
 fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) {
@@ -338,22 +338,22 @@ fn rat_p(F: Format) → ℕ { pow(2, (qmin(F) - OfNat(1)).pos_part()) }
 
 fn rat_q(F: Format) → ℕ { pow(2, (qmin(F) - OfNat(1)).neg_part()) }
 
-fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(x.num.nat_abs(), rat_q(F)), mul(x.den(), rat_p(F))) }
+fn rat_grid_div(F: Format, x: Rat) → Nat::DivMod { Nat::ldiv(x.num.nat_abs() * rat_q(F), x.den() * rat_p(F)) }
 
-fn rat_h(F: Format, x: Rat) → ℕ { quot(rat_grid_div(F, x)) }
+fn rat_h(F: Format, x: Rat) → ℕ { Nat::DivMod::quot(rat_grid_div(F, x)) }
 
-fn rat_st(F: Format, x: Rat) → Bool { leb(1, rem(rat_grid_div(F, x))) }
+fn rat_st(F: Format, x: Rat) → Bool { Nat::le_bool(1, Nat::DivMod::rem(rat_grid_div(F, x))) }
 
 fn next_up_neg(F: Format, u: ℕ) → Option<Finite(F)> {
     match u {
         0 => up(F, 0),
-        k + 1 => Some(Finite::neg(F, down(F, Succ(mul(k, 2))))),
+        k + 1 => Some(Finite::neg(F, down(F, Succ(k * 2)))),
     }
 }
 
 fn next_up(F: Format, f: Finite(F)) → Option<Finite(F)> {
     match f.sign {
-        false => up(F, mul(finite_units(F, f), 2)),
+        false => up(F, finite_units(F, f) * 2),
         true => next_up_neg(F, finite_units(F, f)),
     }
 }
@@ -376,10 +376,10 @@ fn IsNextDown(F: Format, f: Finite(F), o: Option<Finite(F)>) → Sort {
 
 // Moving the significand to the common half-unit grid is exact.
 theorem eft_signed_scale(s: Bool, m, b: ℕ):
-    Dyadic::scale(Int::of_sign(s, m), Succ(b)) = Int::of_sign(s, mul(mul(m, pow(2, b)), 2))
+    Dyadic::scale(Int::of_sign(s, m), Succ(b)) = Int::of_sign(s, (m * pow(2, b)) * 2)
 {
-    let v := mul(m, pow(2, Succ(b)));
-    let w := mul(mul(m, pow(2, b)), 2);
+    let v := m * pow(2, Succ(b));
+    let w := (m * pow(2, b)) * 2;
     let h := mul_assoc(m, pow(2, b), 2).symm;
     match s {
         false => cong_of(OfNat, v, w, h),
@@ -583,7 +583,7 @@ theorem same_of_H_eq(
 
 // At a lower exponent the entire binade fits below the leading
 // significand of the next binade. At the top use the cut bound.
-theorem fbinade_top(k, b: ℕ): mul(pow(2, Succ(k)), pow(2, b)) = mul(pow(2, k), pow(2, Succ(b))) {
+theorem fbinade_top(k, b: ℕ): pow(2, Succ(k)) * pow(2, b) = pow(2, k) * pow(2, Succ(b)) {
     mul_swap(pow(2, k), 2, pow(2, b)).trans(mul_assoc(pow(2, k), pow(2, b), 2))
 }
 
@@ -591,11 +591,11 @@ theorem funits_inner(
     F: Format, m, b: ℕ,
     p: Succ(m) <= ftop(F),
     h: Succ(b) <= F.span,
-): mul(m, pow(2, b)) <= mul(max_mag(F), pow(2, F.span)) {
+): m * pow(2, b) <= max_mag(F) * pow(2, F.span) {
     let a := mul_le_mono_r(pow(2, b), m, ftop(F), le_of_lt(m, ftop(F), p));
     let q :=
-        le_cast(mul(m, pow(2, b)), mul(m, pow(2, b)), mul(ftop(F), pow(2, b)), mul(fhalf(F), pow(2, Succ(b))), Refl(), fbinade_top(F.frac, b), a);
-    le_trans(mul(m, pow(2, b)), mul(fhalf(F), pow(2, Succ(b))), mul(max_mag(F), pow(2, F.span)), q, mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left, pow_le_pow_r(2, Succ(b), F.span, two_positive, h)))
+        le_cast(m * pow(2, b), m * pow(2, b), ftop(F) * pow(2, b), fhalf(F) * pow(2, Succ(b)), Refl(), fbinade_top(F.frac, b), a);
+    le_trans(m * pow(2, b), fhalf(F) * pow(2, Succ(b)), max_mag(F) * pow(2, F.span), q, mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left, pow_le_pow_r(2, Succ(b), F.span, two_positive, h)))
 }
 
 theorem flast_bound(m, k, t, r: ℕ, h: Succ(m + k) <= t, e: r + Succ(k) = t): m <= r { by omega }
@@ -620,8 +620,8 @@ theorem fsigned_le(s: Bool, n: ℕ): Int::of_sign(s, n) <= OfNat(n) {
 }
 
 theorem half_grid_le_max(F: Format, f: Finite(F)): Finite::half_grid(F, f) <= Finite::half_grid(F, max_finite(F)) {
-    have a := fsigned_le(f.sign, mul(finite_units(F, f), 2));
-    have b: OfNat(mul(finite_units(F, f), 2)) <= OfNat(mul(finite_units(F, max_finite(F)), 2)) :=
+    have a := fsigned_le(f.sign, finite_units(F, f) * 2);
+    have b: OfNat(finite_units(F, f) * 2) <= OfNat(finite_units(F, max_finite(F)) * 2) :=
         mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f));
     by linarith
 }
@@ -630,8 +630,8 @@ theorem fval_le_max(F: Format, f: Finite(F)): Finite::Le(F, f, max_finite(F)) {
     le_of_H_le(F, f, max_finite(F), half_grid_le_max(F, f))
 }
 
-theorem fmax_ovf(m, k: ℕ, hk: 0 < k): mul(mul(m, k), 2) < mul(Succ(m + m), k) {
-    lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k), mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => mul(v, k), mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
+theorem fmax_ovf(m, k: ℕ, hk: 0 < k): (m * k) * 2 < Succ(m + m) * k {
+    lt_cast(k * (m + m), (m * k) * 2, k * Succ(m + m), Succ(m + m) * k, mul_comm(k, m + m).trans(cong_fn(λ (v: ℕ) => v * k, mul_two(m).symm).trans(mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))))
 }
 
 theorem max_H_lt_ovf(F: Format): Finite::half_grid(F, max_finite(F)) < OfNat(ovf_h(F)) {
@@ -654,7 +654,7 @@ theorem abs_lt_ovf(F: Format, f: Finite(F)): fval(F, f).abs() < ovf(F) {
 }
 
 theorem fits_val(F: Format, f: Finite(F), even: Bool): Round::Fits(F, even, fval(F, f)) {
-    λ (has: Truth(has_inf(F.specials))) => Inl(abs_lt_ovf(F, f))
+    λ (has: Bool::IsTrue(has_inf(F.specials))) => Inl(abs_lt_ovf(F, f))
 }
 
 theorem rounds_exact(F: Format, mode: Mode, f: Finite(F)): RoundsTo(F, mode, fval(F, f), FFin(f)) {
@@ -682,12 +682,12 @@ theorem grid_bracket(
     lo: a <= b,
     hi: b < c,
     st: Bool,
-): leb(Succ(a), b) = st → Round::Approx(F, x, h, st) {
+): Nat::le_bool(Succ(a), b) = st → Round::Approx(F, x, h, st) {
     match st {
         false =>
-            λ (p: leb(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => Dyadic::mk(OfNat(j), e).to_rat() ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+            λ (p: Nat::le_bool(Succ(a), b) = false) => Rat::field.trans(Rat::field.symm(v), eq_subst_r(λ (j: ℕ) => Dyadic::mk(OfNat(j), e).to_rat() ≈ fgrid(F, OfNat(h)), le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
         true =>
-            λ (p: leb(Succ(a), b)) => ⟨by linarith(l, v, (Dyadic::lt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): Dyadic::mk(OfNat(a), e).to_rat() < Dyadic::mk(OfNat(b), e).to_rat())), by linarith(v, r, (Dyadic::lt_of_mant_lt(OfNat(b), OfNat(c), e, hi): Dyadic::mk(OfNat(b), e).to_rat() < Dyadic::mk(OfNat(c), e).to_rat()))⟩,
+            λ (p: Nat::le_bool(Succ(a), b)) => ⟨by linarith(l, v, (Dyadic::lt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p)): Dyadic::mk(OfNat(a), e).to_rat() < Dyadic::mk(OfNat(b), e).to_rat())), by linarith(v, r, (Dyadic::lt_of_mant_lt(OfNat(b), OfNat(c), e, hi): Dyadic::mk(OfNat(b), e).to_rat() < Dyadic::mk(OfNat(c), e).to_rat()))⟩,
     }
 }
 
@@ -699,10 +699,10 @@ theorem dy_approx(
     let u := dy_up(F, e);
     let d := dy_dn(F, e);
     let k := g - OfNat(d);
-    let m := mul(n, pow(2, u));
+    let m := n * pow(2, u);
     let h := dy_h(F, n, e);
-    let a := mul(h, pow(2, d));
-    let b := mul(Succ(h), pow(2, d));
+    let a := h * pow(2, d);
+    let b := Succ(h) * pow(2, d);
     have at: k + OfNat(d) = g := by ring;
     grid_bracket(F, x, h, a, m, b, k, Dyadic::align_at(OfNat(h), k, d, g, at), Rat::field.trans(Dyadic::align_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value), Dyadic::align_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
 }
@@ -817,7 +817,7 @@ theorem round_neg_away(
 theorem round_neg_fits(
     F: Format, x: Rat, b: Bool,
     p: Round::Fits(F, b, -x),
-    has: Truth(has_inf(F.specials)),
+    has: Bool::IsTrue(has_inf(F.specials)),
 ): x.abs() < ovf(F) ∨ TieStays(F, b) ∧ x.abs() ≈ ovf(F) {
     match p(has) {
         Inl(l) => Inl(by linarith(Rat::abs_neg(x), l)),

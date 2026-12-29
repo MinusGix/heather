@@ -42,12 +42,12 @@ namespace Native::Owning::InHeap {
             mk(u, v) => match u {
                 thing(l) => {
                     have by_side: (b: Bool) → Bool::select(b, Some(Value::mk(Ty::thing(l), v)), None) = Some(x) → is_block(x.ty) = false := λ b => match b {
-                        true => λ is => cong_fn(λ (x: Value) => is_block(x.ty), Option::some_inj(_, _, is).symm),
-                        false => λ no => Option::none_ne_some(x, no, _),
+                        true => λ is => cong_fn(λ (x: Value) => is_block(x.ty), Option::some_inj(is).symm),
+                        false => λ no => Option::none_ne_some(no),
                     };
                     by_side(l.same_(k).is_some())
                 },
-                _ => λ no => Option::none_ne_some(x, no, _),
+                _ => λ no => Option::none_ne_some(no),
             },
         }
     }
@@ -56,7 +56,7 @@ namespace Native::Owning::InHeap {
         newest_in(vals, k, n) = Some(x) → is_block(x.ty) = false
     {
         match n {
-            0 => λ no => Option::none_ne_some(x, no, _),
+            0 => λ no => Option::none_ne_some(no),
             n + 1 with (ih) => {
                 have by_side: (o: Option<Value>) → vals.get(n).bind(λ v => thing_in(v, k)) = o → or_older(o, newest_in(vals, k, n)) = Some(x) → is_block(x.ty) = false := λ o => match o {
                     None => λ _ is => ih(is),
@@ -184,7 +184,7 @@ namespace Native::Owning::InHeap {
             let asks := Asks(A.does_, A.asks, outs, ts, q)(e);
             let went :=
                 carry(λ (n: ℕ) => on(now_taken(C, wide, now1, n)) = Out::ok(two.first), _, _, env_size(e).symm, two.one);
-            let run := take_ends(C, D, A.K, wide, can.fst, s1, first.n, second.n, x, y, first.there, second.there, λ fit u m2 g s2 stayed => after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, λ n asks => carry(λ (n: Wanted) => n.count < pow(2, 64), _, _, asks, fit), now_taken(C, wide, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
+            let run := take_ends(C, D, A.K, wide, can.fst, s1, first.n, second.n, x, y, first.there, second.there, λ fit u m2 g s2 stayed => after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, λ n asks => carry(λ (n: Wanted) => n.count < 2 ^ 64, _, _, asks, fit), now_taken(C, wide, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
                 λ u m2 at_ v holds why => {
                     let after := now_taken(C, wide, now1, ts.size);
                     let w := with_found_ok(_, _, _, two.two);

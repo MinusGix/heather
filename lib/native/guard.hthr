@@ -159,9 +159,9 @@ namespace Native {
     // answer is, and if that can't be, it is no.
     theorem all_yes(a, b: Bool, p: a = true, q: b = true): (a && b) = true { cong_args(Bool::and, p, q) }
 
-    theorem first_yes(a, b: Bool, yes: (a && b) = true): a = true { Bool::and_true_split(a, b, yes).left }
+    theorem first_yes(a, b: Bool, yes: (a && b) = true): a = true { Bool::and_true_split(yes).left }
 
-    theorem later_yes(a, b: Bool, yes: (a && b) = true): b = true { Bool::and_true_split(a, b, yes).right }
+    theorem later_yes(a, b: Bool, yes: (a && b) = true): b = true { Bool::and_true_split(yes).right }
 
     theorem not_yes(a: Bool, never: a = true → Empty): a = false {
         match a {

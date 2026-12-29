@@ -16,7 +16,7 @@ inductive Line {
 // # What it means
 
 // Variables have values. The old ones stay as they were, as in any function.
-fn set(vars: ℕ → Text, v: ℕ, x: Text) → ℕ → Text { λ i => if std::num::nat::same(i, v) { x } else { vars(i) } }
+fn set(vars: ℕ → Text, v: ℕ, x: Text) → ℕ → Text { λ i => if Nat::eq_bool(i, v) { x } else { vars(i) } }
 
 fn means(code: List<Line>) → (ℕ → Text) → ℕ → Text {
     match code {
@@ -72,7 +72,7 @@ fn untouched_by(
     holds: List<ℕ>,
     rest: Untouched(holds, v),
     b: Bool,
-) → std::num::nat::same(w, v) = b → Result<Untouched([w, ..holds], v), Refused> {
+) → Nat::eq_bool(w, v) = b → Result<Untouched([w, ..holds], v), Refused> {
     match b {
         true => λ _ => Err(Refused::not_new(v)),
         false =>
@@ -85,7 +85,7 @@ fn untouched(v: ℕ, holds: List<ℕ>) → Result<Untouched(holds, v), Refused> 
         [] => Ok(λ vars x => Refl()),
         [w, ..holds] with (ih) => match ih {
             Err(e) => Err(e),
-            Ok(rest) => untouched_by(v, w, holds, rest, std::num::nat::same(w, v), Refl()),
+            Ok(rest) => untouched_by(v, w, holds, rest, Nat::eq_bool(w, v), Refl()),
         },
     }
 }
@@ -134,7 +134,7 @@ fn hand_on(
     rest_new: Untouched(holds, to),
     later: Result<HandedOver(holds, from, to), Refused>,
     b: Bool,
-) → std::num::nat::same(v, from) = b → Result<HandedOver([v, ..holds], from, to), Refused> {
+) → Nat::eq_bool(v, from) = b → Result<HandedOver([v, ..holds], from, to), Refused> {
     match b {
         true =>
             λ p => Ok(HandedOver(file = 0, after = [to, ..holds], right = λ vars text => both(chain(map_eq(λ (w: ℕ) => vars(w) ++ text, _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
@@ -151,7 +151,7 @@ fn hand_over(from, to: ℕ, holds: List<ℕ>) → Untouched(holds, to) → Resul
     match holds {
         [] => λ _ => Err(Refused::used_up(from)),
         [v, ..holds] with (ih) =>
-            λ new => hand_on(v, from, to, holds, new, λ vars x => tail_same(new(vars, x)), ih(λ vars x => tail_same(new(vars, x))), std::num::nat::same(v, from), Refl()),
+            λ new => hand_on(v, from, to, holds, new, λ vars x => tail_same(new(vars, x)), ih(λ vars x => tail_same(new(vars, x))), Nat::eq_bool(v, from), Refl()),
     }
 }
 
@@ -210,7 +210,7 @@ fn returned_by(
     vs, ws: List<ℕ>,
     b: Bool,
     rest: Result<(ws = vs), Refused>,
-) → std::num::nat::same(w, v) = b → Result<[w, ..ws] = [v, ..vs], Refused> {
+) → Nat::eq_bool(w, v) = b → Result<[w, ..ws] = [v, ..vs], Refused> {
     match b {
         false => λ _ => Err(Refused::lost(w)),
         true => λ p => match rest {
@@ -228,7 +228,7 @@ fn all_returned(holds: List<ℕ>) → (returned: List<ℕ>) → Result<(holds = 
         },
         [w, ..ws] with (ih) => λ returned => match returned {
             [] => Err(Refused::lost(w)),
-            [v, ..vs] => returned_by(v, w, vs, ws, std::num::nat::same(w, v), ih(vs), Refl()),
+            [v, ..vs] => returned_by(v, w, vs, ws, Nat::eq_bool(w, v), ih(vs), Refl()),
         },
     }
 }

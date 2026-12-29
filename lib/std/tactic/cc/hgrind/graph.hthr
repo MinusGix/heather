@@ -10,13 +10,13 @@ inductive HeadKey {
 fn head_key_eq(a, b: HeadKey) → Bool {
     match a {
         HKGlobal(g1, h1) => match b {
-            HKGlobal(g2, h2) => Bool::and(same(g1, g2), nat_list_eq(h1, h2)),
+            HKGlobal(g2, h2) => Bool::and(Nat::eq_bool(g1, g2), nat_list_eq(h1, h2)),
             HKLocal(_, _) => false,
             HKField(_, _) => false,
             HKCtor(_, _, _) => false,
         },
         HKLocal(x1, h1) => match b {
-            HKLocal(x2, h2) => Bool::and(same(x1, x2), nat_list_eq(h1, h2)),
+            HKLocal(x2, h2) => Bool::and(Nat::eq_bool(x1, x2), nat_list_eq(h1, h2)),
             HKGlobal(_, _) => false,
             HKField(_, _) => false,
             HKCtor(_, _, _) => false,
@@ -28,7 +28,7 @@ fn head_key_eq(a, b: HeadKey) → Bool {
             HKCtor(_, _, _) => false,
         },
         HKCtor(t1, c1, h1) => match b {
-            HKCtor(t2, c2, h2) => Bool::and(Bool::and(same(t1, t2), same(c1, c2)), nat_list_eq(h1, h2)),
+            HKCtor(t2, c2, h2) => Bool::and(Bool::and(Nat::eq_bool(t1, t2), Nat::eq_bool(c1, c2)), nat_list_eq(h1, h2)),
             HKGlobal(_, _) => false,
             HKLocal(_, _) => false,
             HKField(_, _) => false,
@@ -124,7 +124,7 @@ fn find_head(hs: List<HeadEntry>, key: HeadKey) → Option<ℕ> {
 fn find_app(as0: List<AppEntry>, l, r: ℕ) → Option<ℕ> {
     match as0 {
         [] => None,
-        [e, ..rest] with (ih) => match Bool::and(same(e.left, l), same(e.right, r)) {
+        [e, ..rest] with (ih) => match Bool::and(Nat::eq_bool(e.left, l), Nat::eq_bool(e.right, r)) {
             true => Some(e.cc_id),
             false => ih,
         },
@@ -134,7 +134,7 @@ fn find_app(as0: List<AppEntry>, l, r: ℕ) → Option<ℕ> {
 fn find_nat_idx(xs: List<ℕ>, target, idx: ℕ) → Option<ℕ> {
     match xs generalizing (idx) {
         [] => None,
-        [x, ..rest] with (ih) => match same(x, target) {
+        [x, ..rest] with (ih) => match Nat::eq_bool(x, target) {
             true => Some(idx),
             false => ih(1 + idx),
         },
@@ -153,14 +153,14 @@ fn intern_ctor_ty(b: CCBuild, ty_gid: ℕ) → ℕ × CCBuild {
 
 fn snap_cc_at(snap_to_cc_rev: List<ℕ>, total_done, sn: ℕ) → ℕ {
     // `snap_to_cc_rev` has length `total_done`, stored newest-first (`total_done - 1` at head).
-    match snap_to_cc_rev.get(sub(total_done, 1 + sn)) {
+    match snap_to_cc_rev.get(total_done - (1 + sn)) {
         Some(cid) => cid,
         None => 0,
     }
 }
 
 fn cc_node_expr_rev(nodes_rev: List<HGNode>, count, cid: ℕ) → Option<ℕ> {
-    match nodes_rev.get(sub(count, 1 + cid)) {
+    match nodes_rev.get(count - (1 + cid)) {
         Some(n) => n.expr,
         None => None,
     }
@@ -301,7 +301,7 @@ fn norm_hidden_snap(s: ℕ → EngineSHead, has_args: Bool, hid: List<ℕ>) → 
 }
 
 fn norm_hidden_rev_elem(nodes_rev: List<EngineSNode>, total_len, idx: ℕ) → ℕ {
-    match nodes_rev.get(sub(sub(total_len, 1), idx)) {
+    match nodes_rev.get((total_len - 1) - idx) {
         Some(sn) => norm_hidden_elem(sn.head),
         None => 0,
     }
@@ -320,7 +320,7 @@ fn norm_hidden_rev(nodes_rev: List<EngineSNode>, total_len: ℕ, has_args: Bool,
 fn find_snap_by_hid(nodes: List<EngineSNode>, hid, idx: ℕ) → Option<ℕ> {
     match nodes generalizing (idx) {
         [] => None,
-        [sn, ..rest] with (ih) => match same(sn.handle, hid) {
+        [sn, ..rest] with (ih) => match Nat::eq_bool(sn.handle, hid) {
             true => Some(idx),
             false => ih(1 + idx),
         },
@@ -328,7 +328,7 @@ fn find_snap_by_hid(nodes: List<EngineSNode>, hid, idx: ℕ) → Option<ℕ> {
 }
 
 fn lookup_remap(rm_rev: List<ℕ>, len_rm, idx: ℕ) → ℕ {
-    match rm_rev.get(sub(sub(len_rm, 1), idx)) {
+    match rm_rev.get((len_rm - 1) - idx) {
         Some(v) => v,
         None => 0,
     }
@@ -352,9 +352,9 @@ struct MergeAcc {
 fn find_snap_by_hid_rev(nodes_rev: List<EngineSNode>, hid, rev_idx: ℕ) → Option<ℕ> {
     match nodes_rev generalizing (rev_idx) {
         [] => None,
-        [sn, ..rest] with (ih) => match same(sn.handle, hid) {
+        [sn, ..rest] with (ih) => match Nat::eq_bool(sn.handle, hid) {
             true => Some(rev_idx),
-            false => ih(sub(rev_idx, 1)),
+            false => ih(rev_idx - 1),
         },
     }
 }
@@ -362,15 +362,15 @@ fn find_snap_by_hid_rev(nodes_rev: List<EngineSNode>, hid, rev_idx: ℕ) → Opt
 fn shead_struct_eq(h1, h2: EngineSHead) → Bool {
     match h1 {
         EngineSGlobal(g1, _) => match h2 {
-            EngineSGlobal(g2, _) => same(g1, g2),
+            EngineSGlobal(g2, _) => Nat::eq_bool(g1, g2),
             _ => false,
         },
         EngineSLocal(l1) => match h2 {
-            EngineSLocal(l2) => same(l1, l2),
+            EngineSLocal(l2) => Nat::eq_bool(l1, l2),
             _ => false,
         },
         EngineSCtor(t1, tag1, _) => match h2 {
-            EngineSCtor(t2, tag2, _) => Bool::and(same(t1, t2), same(tag1, tag2)),
+            EngineSCtor(t2, tag2, _) => Bool::and(Nat::eq_bool(t1, t2), Nat::eq_bool(tag1, tag2)),
             _ => false,
         },
         SField(f1) => match h2 {
@@ -378,7 +378,7 @@ fn shead_struct_eq(h1, h2: EngineSHead) → Bool {
             _ => false,
         },
         EngineSLit(n1) => match h2 {
-            EngineSLit(n2) => same(n1, n2),
+            EngineSLit(n2) => Nat::eq_bool(n1, n2),
             _ => false,
         },
         EngineSEq => match h2 {
@@ -401,12 +401,12 @@ fn find_snap_structural_scan(
     match scan generalizing (rev_idx) {
         [] => None,
         [sn, ..rest] with (ih) => match Bool::and(shead_struct_eq(sn.head, hd), nat_list_eq(sn.args, args)) {
-            false => ih(sub(rev_idx, 1)),
+            false => ih(rev_idx - 1),
             true => match nat_list_eq(sn.hidden, hid) {
                 true => Some(rev_idx),
                 false => match Bool::and(has_args, nat_list_eq(norm_hidden_rev(all_rev, total_len, true, sn.hidden), norm_hid)) {
                     true => Some(rev_idx),
-                    false => ih(sub(rev_idx, 1)),
+                    false => ih(rev_idx - 1),
                 },
             },
         },
@@ -512,7 +512,7 @@ fn split_n_nats(n: ℕ, xs, acc: List<ℕ>) → Option<List<ℕ> × List<ℕ>> {
 fn find_cc_by_handle_go(nodes: List<EngineSNode>, ids: List<ℕ>, h, idx: ℕ) → Option<ℕ> {
     match nodes generalizing (idx) {
         [] => None,
-        [sn, ..t] with (ih) => Bool::select(same(sn.handle, h), ids.get(idx), ih(1 + idx)),
+        [sn, ..t] with (ih) => (if sn.handle = h { ids.get(idx) } else { ih(1 + idx) }),
     }
 }
 
@@ -525,7 +525,7 @@ fn find_local_cc_in_nodes(nodes: List<EngineSNode>, ids: List<ℕ>, loc, idx: �
         [] => None,
         [sn, ..t] with (ih) => match sn.head {
             EngineSLocal(x) => match sn.args {
-                [] => Bool::select(same(x, loc), ids.get(idx), ih(1 + idx)),
+                [] => (if x = loc { ids.get(idx) } else { ih(1 + idx) }),
                 _ => ih(1 + idx),
             },
             _ => ih(1 + idx),
@@ -542,7 +542,7 @@ fn find_local_cc(local: ℕ → Option<ℕ>, nodes: List<HGNode>, loc, idx: ℕ)
         [] => None,
         [n, ..t] with (ih) => match n.expr {
             Some(h) => match local(h) {
-                Some(x) => Bool::select(same(x, loc), Some(idx), ih(1 + idx)),
+                Some(x) => (if x = loc { Some(idx) } else { ih(1 + idx) }),
                 None => ih(1 + idx),
             },
             None => ih(1 + idx),
@@ -779,7 +779,7 @@ fn ensure_hg_for_snap(r: HGRefs, s: List<EngineSNode>, bools, squash: ℕ → Op
 namespace HG {
     fn is_order_prop_head(ids: List<ℕ>, h: EngineSHead) → Bool {
         match h {
-            EngineSGlobal(g, name) => Bool::or(ids.find(same(g)).is_some(), str_in_list([
+            EngineSGlobal(g, name) => Bool::or(ids.find(Nat::eq_bool(g)).is_some(), str_in_list([
                 [76, 101], // Le
                 [76, 116], // Lt
                 [78, 97, 116, 58, 58, 76, 101], // Nat::Le

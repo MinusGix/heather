@@ -59,7 +59,7 @@ namespace Native {
     fn speaks_of(n: ℕ, xs: List<Share>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => same(n, x.number) || rest,
+            [x, .._] with (rest) => Nat::eq_bool(n, x.number) || rest,
         }
     }
 
@@ -99,7 +99,7 @@ namespace Native {
                 let ⟨rest_facts, rest_later⟩ := ih(h.right);
                 match now: touched(x.once, new) && facts.knows(x.once) {
                     true =>
-                        ⟨told_the_book_true(env, [x.then], _, ⟨h.left(knows_right(env, facts, x.once, all, Bool::and_true_split(_, _, now).right)), ()⟩, rest_facts), rest_later⟩,
+                        ⟨told_the_book_true(env, [x.then], _, ⟨h.left(knows_right(env, facts, x.once, all, Bool::and_true_split(now).right)), ()⟩, rest_facts), rest_later⟩,
                     false => ⟨rest_facts, ⟨h.left, rest_later⟩⟩,
                 }
             },
@@ -196,7 +196,7 @@ namespace Native {
         { ts: Scope },
     ) → Places(ts, takes(o)) → Option<List<Balance> × List<Later>> {
         match o {
-            arith(k, w) => λ xs => told(k, bits(w), known_at(known, xs.fst.n), known_at(known, xs.snd.fst.n), n),
+            arith(k, w) => λ xs => told(k, bits(w), Known::at(known, xs.fst.n), Known::at(known, xs.snd.fst.n), n),
             resize(_, _) => λ _ => Some(([], [])),
             _ => λ _ => None,
         }
@@ -214,7 +214,7 @@ namespace Native {
     }
 
     fn step_of(known: Table<Known>, facts: Book, o: Op, n: ℕ, { ts: Scope }) → Places(ts, takes(o)) → Outcome {
-        λ xs => step_with(known_of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
+        λ xs => step_with(Known::of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
     }
 
     struct OutcomeRight(env: Open, s: Outcome, a: ℕ) {
@@ -289,6 +289,6 @@ namespace Native {
             rw(-is);
             worth_open(env, n)
         };
-        step_with_right(_, gives(o), _, n, _, known_of_right(all, h, o, xs, fine), open, told_of_right(h, o, n, xs, open))
+        step_with_right(_, gives(o), _, n, _, Known::of_right(all, h, o, xs, fine), open, told_of_right(h, o, n, xs, open))
     }
 }

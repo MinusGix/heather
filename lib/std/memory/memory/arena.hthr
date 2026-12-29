@@ -18,7 +18,6 @@ import std::memory::middle;
 import std::memory::memory;
 import std::memory::heap::contents;
 import std::memory::heap::contract::{ Ask };
-import std::memory::heap::blocks::{ none_or_some };
 import self::inside;
 
 struct Arena(all: u64) {
@@ -28,7 +27,7 @@ struct Arena(all: u64) {
     room: all.to_nat() <= words.len(),
     low: next <= all,
     // More than any machine has. So a size in words can be doubled.
-    small: all.to_nat() < pow(2, 63),
+    small: all.to_nat() < 2 ^ 63,
 }
 
 // Also a block of no words has a place of its own.
@@ -39,7 +38,7 @@ theorem still_low({ next, n, all: u64 }, low: next <= all, fits: n <= all - next
 theorem in_arena({ k, all: u64 }, { n: ℕ }, low: k < all, room: all.to_nat() <= n): k.to_nat() < n { by omega }
 
 namespace Arena({ all: u64 }) {
-    fn new(words: List<u64>, room: all.to_nat() <= words.len(), small: all.to_nat() < pow(2, 63)) → Arena(all) {
+    fn new(words: List<u64>, room: all.to_nat() <= words.len(), small: all.to_nat() < 2 ^ 63) → Arena(all) {
         Arena::mk(words, 0, room, by omega, small)
     }
 
@@ -66,7 +65,7 @@ namespace Arena({ all: u64 }) {
     fn set_word(self: &mut Arena(all), b, i, x: u64) {
         if low: b + i < all {
             let there := in_arena(low, self.room);
-            self := Arena::mk(put_at(self.words, (b + i).to_nat(), x, there), self.next, eq_subst_l(λ (n: ℕ) => all.to_nat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
+            self := Arena::mk(put_at(self.words, (b + i).to_nat(), x, there), self.next, eq_subst_l(λ (n: ℕ) => all.to_nat() <= n, length_replace, self.room), self.low, self.small);
         }
     }
 
@@ -94,7 +93,7 @@ theorem one_at_least_is(n: u64): one_at_least(n).to_nat() = one_or(n.to_nat()) {
         rw(Condition::taken(zero));
         Refl()
     } else {
-        have some: ¬(n.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(_, _, is));
+        have some: ¬(n.to_nat() = 0) := λ is => none(BitVec::to_nat_inj(is));
         rw(Condition::skipped(some));
         Refl()
     }
@@ -154,7 +153,7 @@ theorem Rows::more(
     Rows {
         held: λ b ws had => match Contents::some_with(had) {
             Inl(new) => {
-                have is: ws = words.part(next, n) := Option::some_inj(_, _, new.right);
+                have is: ws = words.part(next, n) := Option::some_inj(new.right);
                 rw(new.left, is, long);
                 ⟨by omega, Refl()⟩
             },
@@ -191,13 +190,13 @@ theorem Rows::without(
 ): Rows(words, next, bs.with (b, None)) {
     Rows {
         held: λ c ws had => match Contents::some_with(had) {
-            Inl(new) => none_or_some(new.right),
+            Inl(new) => Option::none_ne_some(new.right),
             Inr(old) => r.held(c, ws, old.right),
         },
         apart: λ c d ws vs had here less => match Contents::some_with(had) {
-            Inl(new) => none_or_some(new.right),
+            Inl(new) => Option::none_ne_some(new.right),
             Inr(old) => match Contents::some_with(here) {
-                Inl(new) => none_or_some(new.right),
+                Inl(new) => Option::none_ne_some(new.right),
                 Inr(too) => r.apart(c, d, ws, vs, old.right, too.right, less),
             },
         }
@@ -217,11 +216,11 @@ theorem Rows::changed(
 ): Rows(put_at(words, k, x, there), next, bs.with (b, Some(put_at(ws, i, x, low)))) {
     have ⟨up, is⟩ := r.held(b, ws, here);
     have ⟨least, _⟩ := one_or_more(ws.len());
-    have same_len: put_at(ws, i, x, low).len() = ws.len() := length_replace(_, _, _);
+    have same_len: put_at(ws, i, x, low).len() = ws.len() := length_replace;
     Rows {
         held: λ c vs had => match Contents::some_with(had) {
             Inl(new) => {
-                have now: vs = put_at(ws, i, x, low) := Option::some_inj(_, _, new.right);
+                have now: vs = put_at(ws, i, x, low) := Option::some_inj(new.right);
                 rw(new.left, now, same_len);
                 have inside: i < words.part(b, ws.len()).len() :=
                     eq_subst_r(λ (ws: List<u64>) => i < ws.len(), is, low);
@@ -248,7 +247,7 @@ theorem Rows::changed(
         },
         apart: λ c d vs us had there2 less => match Contents::some_with(had) {
             Inl(new) => {
-                have now: vs = put_at(ws, i, x, low) := Option::some_inj(_, _, new.right);
+                have now: vs = put_at(ws, i, x, low) := Option::some_inj(new.right);
                 rw(now, same_len, new.left);
                 match Contents::some_with(there2) {
                     Inl(too) => false_elim(by omega),
@@ -374,7 +373,7 @@ fn Arena::begins(
     { all: u64 },
     words: List<u64>,
     room: all.to_nat() <= words.len(),
-    small: all.to_nat() < pow(2, 63),
+    small: all.to_nat() < 2 ^ 63,
 ) → Arena::Now(all, Arena::new(words, room, small), [], Arena::new(words, room, small), λ _ => None) {
-    Arena::Now::mk(Refl(), Rows::mk(λ _ _ no => none_or_some(no), λ _ _ _ _ no => none_or_some(no)))
+    Arena::Now::mk(Refl(), Rows::mk(λ _ _ no => Option::none_ne_some(no), λ _ _ _ _ no => Option::none_ne_some(no)))
 }

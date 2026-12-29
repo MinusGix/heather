@@ -214,7 +214,7 @@ theorem RoomVec::has_more<A>(
     some: v.len < 18446744073709551615, full: ¬(v.len < v.room),
 ): v.len < more_room(v.room) {
     have fits := v.fits;
-    have same: v.len = v.room := BitVec::to_nat_inj(_, _, by omega);
+    have same: v.len = v.room := BitVec::to_nat_inj(by omega);
     eq_subst_r(λ (n: u64) => n < more_room(v.room), same, more_is_more(v.room, eq_subst_l(λ (n: u64) => n < 18446744073709551615, same, some)))
 }
 
@@ -306,7 +306,7 @@ theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_n
 theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_nat()) = Some(v[i]) { there_is(v, i, _) }
 
 // The length has a next word.
-fn Countable<A>(v: RoomVec<A>) → Sort { v.len.to_nat() + 1 < pow(2, 64) }
+fn Countable<A>(v: RoomVec<A>) → Sort { v.len.to_nat() + 1 < 2 ^ 64 }
 
 theorem items_put<A>(
     v: RoomVec<A>, x: A, free: v.len < v.room,

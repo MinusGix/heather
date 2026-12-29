@@ -70,11 +70,11 @@ theorem Joins::given<W: Write>(
 }
 
 theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) {
-    Joins::given(joins, writes_number(w, n), decimal_is_digits(n.to_nat()).left)
+    Joins::given(joins, writes_number(w, n), decimal::is_digits(n.to_nat()).left)
 }
 
 theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty {
-    Option::none_ne_some(c, cong_fn(λ (t: Text) => t.get(0), no).symm, _)
+    Option::none_ne_some(cong_fn(λ (t: Text) => t.get(0), no).symm)
 }
 
 theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
@@ -89,6 +89,7 @@ theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
             17 => λ no => cons_is_some(no),
             21 => λ no => cons_is_some(no),
             28 => λ no => cons_is_some(no),
+            32 => λ no => cons_is_some(no),
             _ => λ no => cons_is_some(no),
         }
     }

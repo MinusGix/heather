@@ -39,6 +39,12 @@ fn SetoidCat() → Category.[1] {
     Category::mk(HSetoid, SMap, λ A B f g => (x: A.carrier) → B.rel(f.run(x), g.run(x)), λ A => SMap::mk(λ x => x, λ x y p => p), λ A B C f g => SMap::mk(λ x => g.run(f.run(x)), λ x y p => g.respect(f.run(x), f.run(y), f.respect(x, y, p))), λ A B f x => B.sr(f.run(x)), λ A B f g p x => B.ss(f.run(x), g.run(x), p(x)), λ A B f g h p q x => B.st(f.run(x), g.run(x), h.run(x), p(x), q(x)), λ A B C f a g b p q x => C.st(g.run(f.run(x)), g.run(a.run(x)), b.run(a.run(x)), g.respect(f.run(x), a.run(x), p(x)), q(a.run(x))), λ A B f x => B.sr(f.run(x)), λ A B f x => B.sr(f.run(x)), λ A B C D f g h x => D.sr(h.run(g.run(f.run(x)))))
 }
 
+// Small types with pointwise equality on arrows. This is the discrete
+// setoid case, where every function respects the relation by transport.
+fn TypeCat() → Category.[1] {
+    Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) = g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x).symm, λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong_fn(g, p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl())
+}
+
 fn op.[u](C: Category.[u]) → Category.[u] {
     Category::mk(C.obj, λ x y => C.hom(y, x), λ x y => C.eqv(y, x), C.ident, λ x y z f g => C.comp(z, y, x, g, f), λ x y => C.hrefl(y, x), λ x y => C.hsym(y, x), λ x y => C.htrans(y, x), λ x y z f a g b p q => C.resp(z, y, x, g, b, f, a, q, p), λ x y => C.rid(y, x), λ x y => C.lid(y, x), λ w x y z f g h => C.hsym(z, w, C.comp(z, x, w, C.comp(z, y, x, h, g), f), C.comp(z, y, w, h, C.comp(y, x, w, g, f)), C.assoc(z, y, x, w, h, g, f)))
 }
@@ -48,7 +54,7 @@ fn ProdCat(C, D: Category.[0]) → Category.[0] {
 }
 
 fn discrete(A: Sort) → Category.[0] {
-    Category::mk(A, λ x y => x == y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ (t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
+    Category::mk(A, λ x y => x = y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ (t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
 }
 
 // Forget law witnesses when comparing presentations. Double reversal

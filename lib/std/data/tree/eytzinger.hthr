@@ -103,7 +103,7 @@ fn Child(q, p: ℕ) → Sort { p = q + q + 1 ∨ p = q + q + 2 }
 namespace Places {
     theorem root(n, i: ℕ, inside: i < n): Mem(i, places(n, i)) {
         rw(places_eq(n, i), Condition::taken(inside));
-        mem_append_r(i, places(n, i + i + 1), _, Inl(Refl()))
+        mem_append_r(Inl(Refl()))
     }
 
     // Each place but `i` is the child of another one.
@@ -120,16 +120,16 @@ namespace Places {
                 match mem_append(low, [i, ..high], p, there) {
                     Inl(there) => match left(p, there) {
                         ⟨small, Inl(first)⟩ =>
-                            ⟨small, Inr(⟨i, Inl(first), le_refl(i), mem_append_r(i, low, _, Inl(Refl()))⟩)⟩,
+                            ⟨small, Inr(⟨i, Inl(first), le_refl(i), mem_append_r(Inl(Refl()))⟩)⟩,
                         ⟨small, Inr(⟨q, child, after, found⟩)⟩ =>
-                            ⟨small, Inr(⟨q, child, by omega, mem_append_l(q, low, _, found)⟩)⟩,
+                            ⟨small, Inr(⟨q, child, by omega, mem_append_l(found)⟩)⟩,
                     },
                     Inr(Inl(here)) => ⟨by omega, Inl(here)⟩,
                     Inr(Inr(there)) => match right(p, there) {
                         ⟨small, Inl(first)⟩ =>
-                            ⟨small, Inr(⟨i, Inr(first), le_refl(i), mem_append_r(i, low, _, Inl(Refl()))⟩)⟩,
+                            ⟨small, Inr(⟨i, Inr(first), le_refl(i), mem_append_r(Inl(Refl()))⟩)⟩,
                         ⟨small, Inr(⟨q, child, after, found⟩)⟩ =>
-                            ⟨small, Inr(⟨q, child, by omega, mem_append_r(q, low, _, Inr(found))⟩)⟩,
+                            ⟨small, Inr(⟨q, child, by omega, mem_append_r(Inr(found))⟩)⟩,
                     },
                 }
             },
@@ -225,22 +225,22 @@ namespace Places {
                 let low := places(n, i + i + 1);
                 let high := places(n, i + i + 2);
                 match mem_append(low, [i, ..high], q, there) {
-                    Inl(there) => mem_append_l(p, low, _, left(q, p, there, child, small)),
+                    Inl(there) => mem_append_l(left(q, p, there, child, small)),
                     Inr(Inl(here)) => match child {
                         Inl(c) => {
                             have first: p = i + i + 1 := by omega;
                             rw(first) in small;
                             rw(first);
-                            mem_append_l(_, low, _, root(n, i + i + 1, small))
+                            mem_append_l(root(n, i + i + 1, small))
                         },
                         Inr(c) => {
                             have first: p = i + i + 2 := by omega;
                             rw(first) in small;
                             rw(first);
-                            mem_append_r(_, low, _, Inr(root(n, i + i + 2, small)))
+                            mem_append_r(Inr(root(n, i + i + 2, small)))
                         },
                     },
-                    Inr(Inr(there)) => mem_append_r(p, low, _, Inr(right(q, p, there, child, small))),
+                    Inr(Inr(there)) => mem_append_r(Inr(right(q, p, there, child, small))),
                 }
             },
             i,
@@ -279,7 +279,7 @@ namespace List<A: Type> {
             [] => Refl(),
             [p, .._] with (ih) => match ys {
                 [] => Refl(),
-                [y, ..ys] => ih(xs.replace(p, y), ys).trans(length_replace(xs, p, y)),
+                [y, ..ys] => ih(xs.replace(p, y), ys).trans(length_replace),
             },
         }
     }
@@ -316,7 +316,7 @@ namespace List<A: Type> {
                         xs.replace(p, y),
                         ys,
                         once.snd,
-                        λ q there => { rw(length_replace(xs, p, y)); inside(q, Inr(there)) },
+                        λ q there => { rw(length_replace); inside(q, Inr(there)) },
                         by ground(long),
                     );
                     have step: (zs.pick([p, ..ps]) = match zs.get(p) {
@@ -356,9 +356,9 @@ namespace List<A: Compare> {
         found: xs.first_at_least(x) = Some(y),
     ): Mem(y, xs) ∧ x <= y ∧ (∀ z: A, Mem(z, xs) → x <= z → y <= z) {
         match xs {
-            [] => Option::none_ne_some(y, found, _),
+            [] => Option::none_ne_some(found),
             [a, ..t] with (ih) => if first: x <= a {
-                have same: a = y := Option::some_inj(a, y, Condition::taken(first).symm.trans(found));
+                have same: a = y := Option::some_inj(Condition::taken(first).symm.trans(found));
                 rw(-same);
                 ⟨Inl(Refl()), first, λ z there _ => Sorted::head_le(sorted, there)⟩
             } else {
@@ -380,7 +380,7 @@ namespace List<A: Compare> {
         match xs {
             [] => match there {},
             [a, ..t] with (ih) => if first: x <= a {
-                Option::none_ne_some(a, none.symm.trans(Condition::taken(first)), _)
+                Option::none_ne_some(none.symm.trans(Condition::taken(first)))
             } else {
                 match there {
                     Inl(same) => { rw(same); A.lt_of_not_le(first) },
@@ -398,7 +398,7 @@ namespace List<A: Compare> {
         match xs {
             [] => Refl(),
             [a, ..t] with (ih) => if first: x <= a {
-                have later: x <= y := A.le_trans(first, sorted.fst(y, mem_append_r(y, t, _, Inl(Refl()))));
+                have later: x <= y := A.le_trans(first, sorted.fst(y, mem_append_r(Inl(Refl()))));
                 Condition::taken(later)
             } else {
                 ih(sorted.snd)
@@ -435,7 +435,7 @@ namespace Eytzinger<A: Compare> {
         match xs {
             [] => λ h => ⟨Triv, h⟩,
             [x, ..t] with (ih) =>
-                λ h => ⟨⟨λ y there => h.fst(y, mem_append_l(y, t, ys, there)), ih(h.snd).left⟩, ih(h.snd).right⟩,
+                λ h => ⟨⟨λ y there => h.fst(y, mem_append_l(there)), ih(h.snd).left⟩, ih(h.snd).right⟩,
         }
     }
 
@@ -464,7 +464,7 @@ namespace Eytzinger<A: Compare> {
                     have step: (search(xs, x, i, best) = if x <= item { search(xs, x, i + i + 1, Some(item)) } else { search(xs, x, i + i + 2, best) }) := {
                         rw(search_eq(xs, x, i, best));
                         if yes: i < xs.len() {
-                            rw(at_of_nth(xs, i, _, item, here));
+                            rw(at_of_nth(here));
                             Refl()
                         } else {
                             match yes(inside) {}
@@ -529,7 +529,7 @@ namespace Eytzinger<A: Compare> {
                     },
                     λ here => {
                         have same: y = x := A.eq_of_le(least(x, here, A.le_refl(x)), le);
-                        by ground(A.eq_bit(y, x), same)
+                        by ground(Compare::is_eq, A.eq_bit(y, x), same)
                     },
                 ⟩
             },
@@ -539,7 +539,7 @@ namespace Eytzinger<A: Compare> {
     theorem has_of(xs: List<A>, x: A): of(xs).has(x) ↔ Mem(x, xs) {
         have there := has_iff(of(xs), x);
         rw(in_order_of(xs)) in there;
-        ⟨λ yes => perm_mem(x, xs.sort(), xs, perm_sym(_, _, List::perm_sort(xs)), there.mp(yes)), λ here => there.mpr(perm_mem(x, xs, xs.sort(), List::perm_sort(xs), here))⟩
+        ⟨λ yes => perm_mem(perm_sym(List::perm_sort(xs)), there.mp(yes)), λ here => there.mpr(perm_mem(List::perm_sort(xs), here))⟩
     }
 }
 

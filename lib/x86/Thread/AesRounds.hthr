@@ -5,7 +5,6 @@ import std::crypto::aes;
 import std::data::bitvec;
 import std::data::bitvec::polynomial;
 import std::num;
-import std::num::nat::{ mul };
 import std::tactic;
 import x86::Arith::Crypto::Aes;
 import x86::Arith::Crypto::Aes::{ Aes::inverse };
@@ -57,7 +56,7 @@ namespace AesRounds {
 
     theorem read_same(f, g: ℕ → Byte, same: ∀ i < 16, f(i) = g(i)): Aes::State::read(f) = Aes::State::read(g) {
         let word :=
-            λ (c: ℕ, h: c < 4) => Aes::Word::ext(same(0 + mul(4, c), by omega), same(1 + mul(4, c), by omega), same(2 + mul(4, c), by omega), same(3 + mul(4, c), by omega));
+            λ (c: ℕ, h: c < 4) => Aes::Word::ext(same(0 + 4 * c, by omega), same(1 + 4 * c, by omega), same(2 + 4 * c, by omega), same(3 + 4 * c, by omega));
         Aes::State::ext(word(0, by omega), word(1, by omega), word(2, by omega), word(3, by omega))
     }
 
@@ -154,7 +153,7 @@ namespace AesRounds {
         same: ∀ b: Byte, f(b) = g(b),
         x: Bits(32),
     ): column(Lanes::mapLanes(8, f, x)) = column(x).map(g) {
-        let byte := λ (j: ℕ, h: Lt(j, 32 / 8)) => Lanes::map(8, f, x, j, h).trans(same(x.lane(8, j)));
+        let byte := λ (j: ℕ, h: j < 32 / 8) => Lanes::map(8, f, x, j, h).trans(same(x.lane(8, j)));
         Aes::Word::ext(byte(0, by omega), byte(1, by omega), byte(2, by omega), byte(3, by omega))
     }
 
@@ -185,11 +184,11 @@ namespace AesRounds {
     }
 
     fn word_at(f: ℕ → Byte, c: ℕ) → Aes::Word {
-        Aes::Word::mk(f(0 + mul(4, c)), f(1 + mul(4, c)), f(2 + mul(4, c)), f(3 + mul(4, c)))
+        Aes::Word::mk(f(0 + 4 * c), f(1 + 4 * c), f(2 + 4 * c), f(3 + 4 * c))
     }
 
     theorem column_at(x: Bits(128), c: ℕ): column(x.lane(32, c)) = word_at(x.lane(8), c) {
-        let byte := λ (r: ℕ, h: Lt(r, 4)) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
+        let byte := λ (r: ℕ, h: r < 4) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
         let place := λ (i, j: ℕ, e: i = j) => cong_fn(x.lane(8), e);
         Aes::Word::ext(Eq::trans(byte(0, by omega), place(_, _, by omega)), Eq::trans(byte(1, by omega), place(_, _, by omega)), Eq::trans(byte(2, by omega), place(_, _, by omega)), Eq::trans(byte(3, by omega), place(_, _, by omega)))
     }
@@ -279,11 +278,11 @@ namespace AesRounds {
     }
 
     theorem low_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 0) = low {
-        BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_low(high, low, b, h))))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(high.append(low), 32, 0, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_low(high, low, b, h))))
     }
 
     theorem high_word(high, low: Bits(32)): Bits::lane(high.append(low), 32, 1) = high {
-        BitVec::ext_bit_at(32, _, _, λ b h => Lanes::lane_bit(high.append(low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_high(high, low, b, h, by omega))))
+        BitVec::ext_bit_at(λ b h => Lanes::lane_bit(high.append(low), 32, 1, b, h).trans(Eq::trans(cong_fn(Bits::bit(high.append(low)), by omega), Bits::append_high(high, low, b, h, by omega))))
     }
 
     theorem sub_word_is(x: Bits(32)): column(Aes::subBytes(x)) = Aes::sub_word(column(x)) {

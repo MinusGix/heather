@@ -70,13 +70,13 @@ namespace Native {
     fn insert_part(n, a, b: ℕ, xs: List<Share>) → List<Share> {
         match xs {
             [] => if_any(n, a, b, []),
-            [x, ..rest] with (later) => match same(n, x.number) {
+            [x, ..rest] with (later) => match Nat::eq_bool(n, x.number) {
                 true => {
                     let plus := a + x.plus;
                     let minus := b + x.minus;
                     if_any(n, plus - minus, minus - plus, rest)
                 },
-                false => match leb(n, x.number) {
+                false => match Nat::le_bool(n, x.number) {
                     true => [x, ..later],
                     false => [Share { number: n, plus: a, minus: b }, x, ..rest],
                 },
@@ -173,7 +173,7 @@ namespace Native {
                 rw(insert_part, f, g);
                 add_comm(_, _)
             },
-            [x, ..rest] with (ih) => match is: same(n, x.number) {
+            [x, ..rest] with (ih) => match is: Nat::eq_bool(n, x.number) {
                 true => {
                     have here: n = x.number := same_sound(_, _, is);
                     rw(here);
@@ -186,7 +186,7 @@ namespace Native {
                     };
                     put_together(_, _, _, _, _, _, _, _, crossed)
                 },
-                false => match leb(n, x.number) {
+                false => match Nat::le_bool(n, x.number) {
                     true => moved_in(_, _, _, _, _, _, _, _, ih),
                     false => put_first(_, _, _, _, _, _),
                 },

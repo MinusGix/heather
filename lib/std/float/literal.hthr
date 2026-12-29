@@ -5,8 +5,8 @@ import self::round::at;
 // exact half-unit grid if this estimate misses.
 fn scale_floor(e: Int, lg: ℕ) → Int {
     match e {
-        OfNat(k) => OfNat(shr(mul(k, lg), 16)),
-        NegSucc(k) => Int::neg_of_nat(shr(mul(Succ(k), lg) + 65535, 16)),
+        OfNat(k) => OfNat(Nat::shr(k * lg, 16)),
+        NegSucc(k) => Int::neg_of_nat(Nat::shr(Succ(k) * lg + 65535, 16)),
     }
 }
 
@@ -15,7 +15,7 @@ fn scaled_shift(F: Format, lg, mant: ℕ, exp: Int) → Int {
 }
 
 fn round_scaled(F: Format, mode: Mode, base: ℕ, bp: 1 <= base, lg, mant: ℕ, exp: Int) → Float(F) {
-    Round::quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp))
+    Round::quot_at(F, mode, false, mant * Nat::pow_sq(base, exp.pos_part()), Nat::pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp))
 }
 
 fn round_decimal(F: Format, mode: Mode, d: Decimal) → Float(F) {
@@ -34,9 +34,13 @@ fn Denotes(F: Format, r: Float(F), x: Rat) → Sort {
     }
 }
 
-fn dy_lhs(m: ℕ, q: Int, base: ℕ, exp: Int) → ℕ { mul(mul(m, pow_sq(2, q.pos_part())), pow_sq(base, exp.neg_part())) }
+fn dy_lhs(m: ℕ, q: Int, base: ℕ, exp: Int) → ℕ {
+    (m * Nat::pow_sq(2, q.pos_part())) * Nat::pow_sq(base, exp.neg_part())
+}
 
-fn dy_rhs(q: Int, base, mant: ℕ, exp: Int) → ℕ { mul(mul(mant, pow_sq(base, exp.pos_part())), pow_sq(2, q.neg_part())) }
+fn dy_rhs(q: Int, base, mant: ℕ, exp: Int) → ℕ {
+    (mant * Nat::pow_sq(base, exp.pos_part())) * Nat::pow_sq(2, q.neg_part())
+}
 
 fn dy_exact(s: Bool, m: ℕ, q: Int, base, mant: ℕ, exp: Int) → Bool {
     Int::eq_bool(Int::of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)))
@@ -58,26 +62,26 @@ fn hex_exact(F: Format, mant: ℕ, exp: Int) → Bool {
 
 // The computed cross-products use exponentiation by squaring. Relate
 // each to the unreduced fraction's true numerator times denominator.
-theorem literal_sign_mul(s: Bool, m, n: ℕ): Int::of_sign(s, mul(m, n)) = Int::of_sign(s, m) * OfNat(n) {
+theorem literal_sign_mul(s: Bool, m, n: ℕ): Int::of_sign(s, m * n) = Int::of_sign(s, m) * OfNat(n) {
     match s {
         false => Refl(),
         true => {
-            have goal: -OfNat(mul(m, n)) = (-OfNat(m)) * OfNat(n) := by ring;
+            have goal: -OfNat(m * n) = (-OfNat(m)) * OfNat(n) := by ring;
             goal
         },
     }
 }
 
 theorem literal_prod(s: Bool, m, b, u: ℕ):
-    Int::of_sign(s, mul(m, pow_sq(b, u))) = Int::of_sign(s, m) * OfNat(pow(b, u))
+    Int::of_sign(s, m * Nat::pow_sq(b, u)) = Int::of_sign(s, m) * OfNat(pow(b, u))
 {
-    by rw(literal_sign_mul(s, m, pow_sq(b, u)), pow_sq_eq(b, u))
+    by rw(literal_sign_mul(s, m, Nat::pow_sq(b, u)), pow_sq_eq(b, u))
 }
 
 theorem literal_cross(s: Bool, m, a, b, u, v: ℕ, p: 1 <= b):
-    Int::of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) = (Int::of_sign(s, m) * OfNat(pow(a, u))) * OfNat(Succ(pow(b, v).pred()))
+    Int::of_sign(s, (m * Nat::pow_sq(a, u)) * Nat::pow_sq(b, v)) = (Int::of_sign(s, m) * OfNat(pow(a, u))) * OfNat(Succ(pow(b, v).pred()))
 {
-    by rw(literal_prod(s, mul(m, pow_sq(a, u)), b, v), literal_prod(s, m, a, u), pred_recover(pow(b, v), pow_pos(b, v, p)))
+    by rw(literal_prod(s, m * Nat::pow_sq(a, u), b, v), literal_prod(s, m, a, u), pred_recover(pow(b, v), pow_pos(b, v, p)))
 }
 
 theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c = d), Int::eq_bool(a, b)) {

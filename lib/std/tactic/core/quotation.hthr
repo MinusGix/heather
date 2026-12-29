@@ -35,7 +35,7 @@ struct Captures {
 fn find_capture(xs: List<Capture>, name: ℕ) → Option<ℕ> {
     match xs {
         [] => None,
-        [x, ..t] with (ih) => Bool::select(same(x.name, name), Some(x.value), ih),
+        [x, ..t] with (ih) => (if x.name = name { Some(x.value) } else { ih }),
     }
 }
 
@@ -80,7 +80,7 @@ fn capture_at(host: QuoteHost, m: Captures, name: ℕ, subject: QuoteSubject) �
     let h := value_handle(subject);
     match find_capture(m.entries, name) {
         None => Some(Captures::mk([Capture::mk(name, h), ..m.entries])),
-        Some(prev) => match same(prev, h) {
+        Some(prev) => match Nat::eq_bool(prev, h) {
             true => Some(m),
             false => match subject {
                 QuoteFrozen(_, _, _) => None,
@@ -183,7 +183,7 @@ fn q_bind(name: ℕ) → QuotedPattern {
 
 fn literal_is(h: SHead, n: ℕ) → Bool {
     match h {
-        SLit(k) => same(k, n),
+        SLit(k) => Nat::eq_bool(k, n),
         SGlobal(_) => false,
         SCtor(_, _) => false,
         SLocal(_) => false,
@@ -271,7 +271,7 @@ fn callable(h: SHead) → Bool {
 }
 
 fn q_head(name: ℕ, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match Bool::and(callable(v.head), same(v.args.len(), ps.len())) {
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match Bool::and(callable(v.head), Nat::eq_bool(v.args.len(), ps.len())) {
         false => Accepted(None<Captures>),
         true => then_checked(live_spine(host, x), λ (o: Option<Spine>) => match o {
             None => Accepted(None<Captures>),

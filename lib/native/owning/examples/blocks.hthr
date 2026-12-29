@@ -41,8 +41,8 @@ namespace Native::Owning::Blocks {
     // no program here uses.
     fn fine_place(o: Op) → Vals(takes(o)) → Bool {
         match o {
-            take_block(_) => λ v => leb(Succ(v.fst.to_nat() + v.snd.fst.to_nat()), pow(2, 64)),
-            write_block(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
+            take_block(_) => λ v => Nat::le_bool(Succ(v.fst.to_nat() + v.snd.fst.to_nat()), 2 ^ 64),
+            write_block(_) => λ v => Nat::le_bool(Succ(v.snd.fst.to_nat()), v.fst.len()),
             read_block(_) => λ v => place_at(v.fst, v.snd.fst.to_nat()).is_some(),
             size_of_block(_) => λ _ => true,
             _ => λ _ => false,
@@ -97,13 +97,13 @@ namespace Native::Owning::Blocks {
             shift(_, w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::of_nat(bits(w))),
             bit_of_word(w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::of_nat(bits(w))),
             divide(k, _) => λ v => fine_divide(k, v.fst, v.snd.fst),
-            load(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
-            store(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
-            size(_) => λ v => leb(Succ(v.fst.len()), pow(2, 64)),
-            prefix(_) => λ v => leb(v.snd.fst.to_nat(), v.fst.len()),
-            suffix(_) => λ v => leb(v.snd.fst.to_nat(), v.fst.len()),
+            load(_) => λ v => Nat::le_bool(Succ(v.snd.fst.to_nat()), v.fst.len()),
+            store(_) => λ v => Nat::le_bool(Succ(v.snd.fst.to_nat()), v.fst.len()),
+            size(_) => λ v => Nat::le_bool(Succ(v.fst.len()), 2 ^ 64),
+            prefix(_) => λ v => Nat::le_bool(v.snd.fst.to_nat(), v.fst.len()),
+            suffix(_) => λ v => Nat::le_bool(v.snd.fst.to_nat(), v.fst.len()),
             known => λ v => v.fst,
-            data(_, xs) => λ _ => leb(Succ(xs.len()), pow(2, 64)),
+            data(_, xs) => λ _ => Nat::le_bool(Succ(xs.len()), 2 ^ 64),
             owning(o) => fine_place(o),
             _ => λ _ => false,
         }
@@ -219,7 +219,7 @@ namespace Native::Owning::Blocks {
     {
         match b {
             true => λ h => (Refl(), h),
-            false => λ h => Option::none_ne_some(r, h, _),
+            false => λ h => Option::none_ne_some(h),
         }
     }
 
@@ -229,13 +229,13 @@ namespace Native::Owning::Blocks {
         fuel: ℕ,
     ): (a: A) → (b: B) → rounds(fuel, step)(a) = Some(b) → Rounds<A, B>(round, a, b) {
         match fuel {
-            0 => λ a b h => Option::none_ne_some(b, h, _),
+            0 => λ a b h => Option::none_ne_some(h),
             _ + 1 with (ih) => λ a b h => match is: step(a) {
-                None => Option::none_ne_some(b, h, _),
+                None => Option::none_ne_some(h),
                 Some(x) => match x generalizing (is, h) {
                     Inl(t) => Rounds::next(a, t, b, one(a, _, is), ih(t, b, h)),
                     Inr(q) =>
-                        Rounds::last(a, b, Native::along(λ (q: B) => round(a, Inr(q)), Option::some_inj(_, _, h), one(a, _, is))),
+                        Rounds::last(a, b, Native::along(λ (q: B) => round(a, Inr(q)), Option::some_inj(h), one(a, _, is))),
                 },
             },
         }
@@ -265,10 +265,10 @@ namespace Native::Owning::Blocks {
         },
     }) = Some(r) → ∃ y: V ∨ A, Q(y) × After(y, P, r) {
         match x {
-            None => λ h => Option::none_ne_some(r, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(y) => match y {
                 Inl(v) => λ h => ⟨Inl(v), (first(_, Refl()), more(v, h))⟩,
-                Inr(q) => λ h => ⟨Inr(q), (first(_, Refl()), Option::some_inj(_, _, h))⟩,
+                Inr(q) => λ h => ⟨Inr(q), (first(_, Refl()), Option::some_inj(h))⟩,
             },
         }
     }
@@ -278,8 +278,8 @@ namespace Native::Owning::Blocks {
         goes: (y: A) → x = Some(y) → P(y),
     ): x.map(to) = Some(r) → ∃ y: A, P(y) × (to(y) = r) {
         match x {
-            None => λ h => Option::none_ne_some(r, h, _),
-            Some(y) => λ h => ⟨y, (goes(y, Refl()), Option::some_inj(_, _, h))⟩,
+            None => λ h => Option::none_ne_some(h),
+            Some(y) => λ h => ⟨y, (goes(y, Refl()), Option::some_inj(h))⟩,
         }
     }
 
@@ -294,7 +294,7 @@ namespace Native::Owning::Blocks {
             → Native::Goes(D, outs, ts, c)(e, r)
     {
         match c {
-            jump(_, _, _, _, _) => λ e r h => Option::some_inj(_, _, h),
+            jump(_, _, _, _, _) => λ e r h => Option::some_inj(h),
             set(_, _, o, xs, _) with (rest) => λ e r h => {
                 let both := allowed_so(_, _, r, h);
                 (fine_right(o, _, both.fst), rest(_, r, both.snd))
@@ -314,7 +314,7 @@ namespace Native::Owning::Blocks {
         f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways),
     ): outside(f, d, v) = Some(x) → Gives(f, d, v, x) {
         match d {
-            None => λ h => Option::none_ne_some(x, h, _),
+            None => λ h => Option::none_ne_some(h),
             Some(_) => λ h => h,
         }
     }
@@ -328,7 +328,7 @@ namespace Native::Owning::Blocks {
             → RunsTo(p, depth)(f, v, x)
     {
         match depth {
-            0 => λ f v x h => Option::none_ne_some(x, h, _),
+            0 => λ f v x h => Option::none_ne_some(h),
             depth + 1 with (deeper) => λ f v x => {
                 let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → (match b {
                     None => outside(f, given(f), v),
@@ -434,7 +434,7 @@ namespace Native::Owning::Blocks {
     fn plan_in(ps: List<Part>, n: ℕ) → Option<List<Bool>> {
         match ps {
             [] => None,
-            [q, .._] with (rest) => Bool::select(same(q.self_.name, n), Some(q.takes), rest),
+            [q, .._] with (rest) => (if q.self_.name = n { Some(q.takes) } else { rest }),
         }
     }
 
@@ -448,21 +448,21 @@ namespace Native::Owning::Blocks {
     fn small_names(ps: List<Part>) → Bool {
         match ps {
             [] => true,
-            [q, .._] with (rest) => ! leb(pow(2, 64), q.self_.name) && rest,
+            [q, .._] with (rest) => ! Nat::le_bool(2 ^ 64, q.self_.name) && rest,
         }
     }
 
     // So none is the name of a second entrance.
     theorem small_plans(ps: List<Part>, small: small_names(ps)):
-        (n: ℕ) → (takes: List<Bool>) → plan_in(ps, n) = Some(takes) → leb(pow(2, 64), n) = false
+        (n: ℕ) → (takes: List<Bool>) → plan_in(ps, n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false
     {
         match ps {
-            [] => λ _ takes no => Option::none_ne_some(takes, no, _),
+            [] => λ _ takes no => Option::none_ne_some(no),
             [q, ..rest] with (ih) => λ n takes => {
-                let two := Bool::and_true_split(_, _, small);
-                have by_side: (b: Bool) → same(q.self_.name, n) = b → Bool::select(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+                let two := Bool::and_true_split(small);
+                have by_side: (b: Bool) → Nat::eq_bool(q.self_.name, n) = b → Bool::select(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → Nat::le_bool((2 ^ 64), n) = false := λ b => match b {
                     true =>
-                        λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
+                        λ is _ => carry(λ (n: ℕ) => Nat::le_bool(2 ^ 64, n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
                     false => λ _ => ih(two.right)(n, takes),
                 };
                 by_side(_, Refl())

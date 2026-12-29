@@ -11,16 +11,6 @@ export import std::data::list::sum;
 import std::core::loop;
 import std::tactic::ground;
 
-// The order of a list doesn't matter for its sum.
-theorem List::sum_perm<A, B: AddCommMonoid>({ xs, ys: List<A> }, p: Perm(A, xs, ys), f: A → B): xs.sum(f) ≈ ys.sum(f) {
-    match p {
-        PNil => B.refl(0),
-        PCons(x, s, t, _) with (ih) => B.add_congr(B.refl(f(x)), ih),
-        PSwap(x, y, t) => B.add_left_comm(f(x), f(y), t.sum(f)),
-        PTrans(_, _, _, _, _) with (first, second) => B.trans(first, second),
-    }
-}
-
 // A multiset has each element as often as it occurs.
 namespace Multiset<A: Compare, B: AddCommMonoid> {
     fn sum(m: Multiset<A>, f: A → B) → B { m.elems.sum(f) }
@@ -70,11 +60,11 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     }
 
     theorem sum_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a ∈ s, f(a) ≈ g(a)): s.sum(f) ≈ s.sum(g) {
-        List::sum_congr(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
+        List::sum_congr(s.elems, λ a m => h(a, List::has_iff_mem.mpr(m)))
     }
 
     theorem sum_zero(s: FinSet<A>, { f: A → B }, h: ∀ a ∈ s, f(a) ≈ 0): s.sum(f) ≈ 0 {
-        List::sum_zero(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
+        List::sum_zero(s.elems, λ a m => h(a, List::has_iff_mem.mpr(m)))
     }
 
     theorem sum_add(s: FinSet<A>, f, g: A → B): ∑ a ∈ s, f(a) + g(a) ≈ s.sum(f) + s.sum(g) {
@@ -127,18 +117,4 @@ namespace FinMap<K: Compare, V, B: AddCommMonoid> {
     fn sum(m: FinMap<K, V>, f: K → V → B) → B { ∑ e ∈ m.entries, f(e.fst, e.snd) }
 }
 
-// Products are sums for the monoid with `*` and `1`.
-fn CommRing::product_monoid<K: CommRing> → AddCommMonoid<K> {
-    AddCommMonoid {
-        zero: K.one,
-        add: K.mul,
-        add_congr: λ x x2 y y2 h g => K.mul_congr(h, g),
-        add_assoc: K.mul_assoc,
-        add_comm: K.mul_comm,
-        zero_add: K.one_mul,
-    }
-}
-
-fn FinSet::prod<A: Compare, K: CommRing>(s: FinSet<A>, f: A → K) → K {
-    @FinSet::sum(A, K, _, _, _, _, CommRing::product_monoid, s, f)
-}
+fn FinSet::prod<A: Compare, K: CommSemiring>(s: FinSet<A>, f: A → K) → K { s.elems.prod(f) }

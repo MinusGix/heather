@@ -4,7 +4,6 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
-import std::num::nat::{ mul };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::resize;
@@ -36,6 +35,7 @@ import self::convention;
 import self::does;
 import self::ins;
 import self::later;
+import self::waits;
 import self::words;
 import self::facts;
 import self::high;
@@ -49,21 +49,48 @@ import self::lanes::held::{ Native::Spread::Shows, Native::Spread::ShowsMasks };
 namespace Native {
     // ## Memory that comes later
 
-    // All that could ever come.
-    fn later_range → Range { Range::mk(later_start, 8 * Space::most) }
-
     // The program can get some.
     fn Grows(at_: ℕ → Range) → Sort { at_(Lent::memory.area()).start = later_start }
+
+    // Whenever the routine can grow memory, every byte Linux has given so far is outside `own`.
+    fn ClearAreas(own: Rights, at_: ℕ → Range, o: World) → Sort { Grows(at_) → ClearGiven(own, o) }
+
+    namespace ClearAreas {
+        theorem none({ own: Rights }, at_: ℕ → Range, { o: World }, empty: o.given = []): ClearAreas(own, at_, o) {
+            λ _ => ClearGiven::none(empty)
+        }
+
+        theorem no_grow({ own: Rights }, at_: ℕ → Range, o: World, never: Grows(at_) → Empty): ClearAreas(own, at_, o) {
+            λ grows => false_elim(never(grows))
+        }
+
+        theorem same_given(
+            { own: Rights }, at_: ℕ → Range, { o, p: World },
+            same: o.given = p.given,
+            h: ClearAreas(own, at_, o),
+        ): ClearAreas(own, at_, p) {
+            λ grows => ClearGiven::same_given(same, h(grows))
+        }
+
+        theorem rename(
+            { own: Rights }, at_, at': ℕ → Range, { o: World },
+            same: at'(Lent::memory.area()).start = at_(Lent::memory.area()).start,
+            h: ClearAreas(own, at_, o),
+        ): ClearAreas(own, at', o) {
+            λ grows => h(same.symm.trans(grows))
+        }
+    }
 
     // From `m` to `m'` nothing happened to the thing `k`.
     struct KeptThing(at_: ℕ → Range, k: Lent, m, m': Memory) {
         thing: m'.world.thing(k.about()) = m.world.thing(k.about()),
-        bytes: k = Lent::memory → Grows(at_) → m'.bytes.Agree(m.bytes, later_range),
+        given: k = Lent::memory → m'.world.given = m.world.given,
+        bytes: k = Lent::memory → Grows(at_) → (a: Linear) → CameLater(m.world, a) → m'.bytes(a) = m.bytes(a),
         came: (a: Linear) → CameLater(m.world, a) → CameLater(m'.world, a),
     }
 
     theorem KeptThing::none(at_: ℕ → Range, k: Lent, m: Memory): KeptThing(at_, k, m, m) {
-        KeptThing::mk(Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
+        KeptThing::mk(Refl(), λ _ => Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
     }
 
     theorem KeptThing::then(
@@ -71,7 +98,7 @@ namespace Native {
         h: KeptThing(at_, k, a, b),
         g: KeptThing(at_, k, b, c),
     ): KeptThing(at_, k, a, c) {
-        KeptThing::mk(g.thing.trans(h.thing), λ is_ grows x in_ => g.bytes(is_, grows, x, in_).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
+        KeptThing::mk(g.thing.trans(h.thing), λ is_ => g.given(is_).trans(h.given(is_)), λ is_ grows x in_ => g.bytes(is_, grows, x, h.came(x, in_)).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
     }
 
     // ## The program's memory
@@ -82,23 +109,16 @@ namespace Native {
     //
     // The memory that Linux gives a program later has no area here, since nobody has it at the
     // start. If the program can get some, then the empty area with its number starts where that
-    // memory will start. Everything else is somewhere else (`clear`).
-    struct Clear(own: Rights, f: Frame(own), at_: ℕ → Range) {
-        areas: (i: ℕ) → at_(i).Apart(later_range),
-        frame: frame_range(f).Apart(later_range),
-        code: (a: Linear) → later_range.Has(a) → own.code(a) = None,
-    }
-
+    // memory will start, and `MAP_FIXED_NOREPLACE` keeps newly mapped bytes outside `own`.
     struct Areas(own: Rights, f: Frame(own), may: ℕ → Bool) {
         at_: ℕ → Range,
-        apart: (i, j: ℕ) → same(i, j) = false → may(i) → at_(i).Apart(at_(j)),
+        apart: (i, j: ℕ) → Nat::eq_bool(i, j) = false → may(i) → at_(i).Apart(at_(j)),
         reads: (i: ℕ) → CanRead(f, at_(i)),
         writes: (i: ℕ) → may(i) → CanWrite(f, at_(i)),
         constants: List<BitVec(8)>,
-        few: constants.len() < pow(2, 64),
+        few: constants.len() < 2 ^ 64,
         full: at_(0).size = constants.len(),
         fixed: (a: Linear) → at_(0).Has(a) → own.writes(a) → Empty,
-        clear: Grows(at_) → Clear(own, f, at_),
     }
 
     fn home_of({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may)) → Linear { A.at_(0).start }
@@ -130,7 +150,7 @@ namespace Native {
 
     // The buffer `xs` starts at `p`, in the area `r`.
     struct Lies(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>) {
-        small: bytes_of(w) * xs.len() < pow(2, 64),
+        small: bytes_of(w) * xs.len() < 2 ^ 64,
         inside: ∀ i < xs.len(), element(w, p, i).Inside(r),
         words: ∀ i < xs.len(), m.word(bits(w), bytes_of(w), element(w, p, i).start) = word_at(xs, i),
     }
@@ -252,9 +272,12 @@ namespace Native {
 
     // Nothing changed but buffers and things that the routine may change.
     struct OnlyMay(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), m, m': Memory) {
-        bytes: (a: Linear) → ((i: ℕ) → may(i) → A.at_(i).Has(a) → Empty) → (Grows(A.at_) → later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a),
+        bytes: (a: Linear) → ((i: ℕ) → may(i) → A.at_(i).Has(a) → Empty) → (Grows(A.at_) → CameLater(m'.world, a) → Empty) → m'.bytes(a) = m.bytes(a),
         things: (k: Lent) → may(k.area()) = false → KeptThing(A.at_, k, m, m'),
         others: (i: About) → Unlent(i) → m'.world.thing(i) = m.world.thing(i),
+        earlier: Earlier(m.world, m'.world),
+        came: (a: Linear) → CameLater(m.world, a) → CameLater(m'.world, a),
+        clear: ClearAreas(own, A.at_, m.world) → ClearAreas(own, A.at_, m'.world),
     }
 
     // Of the buffers with numbers below `next`, only those in `areas` changed. And nothing
@@ -284,9 +307,10 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
         areas: List<ℕ>, m, m': Memory,
         mem: Wrote(own, f, may, A, who, next, areas, m, m'),
+        clear: ClearAreas(own, A.at_, m.world),
         h: Stocked(A, m.bytes),
     ): Stocked(A, m'.bytes) {
-        λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => A.clear(grows).areas(0, _, in_stock(A, _, Range::at(_, _, i, small)), has)).trans(h(i, small))
+        λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), A.writes(j, on).fst(_, bad)), λ grows has => ClearGiven::not_readable(mem.outside.clear(clear)(grows), _, has, A.reads(0).fst(_, in_stock(A, _, Range::at(_, _, i, small))))).trans(h(i, small))
     }
 
     theorem kept_under(
@@ -295,16 +319,7 @@ namespace Native {
         { k: Lent }, { m, m': Memory },
         h: KeptThing(A.at_, k, m, m'),
     ): KeptThing(under(A, who), k, m, m') {
-        KeptThing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
-    }
-
-    theorem words_inside(
-        { n: ℕ },
-        few: n <= Space::most,
-        a: Linear,
-        h: Range::mk(later_start, 8 * n).Has(a),
-    ): later_range.Has(a) {
-        lt_of_lt_of_le(_, _, _, h, (by omega: 8 * n <= 8 * Space::most))
+        KeptThing::mk(h.thing, h.given, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
     }
 
     // So the program has the same of it.
@@ -315,7 +330,7 @@ namespace Native {
     ): Lent::Lies(at_, k)(v)(m') {
         match k {
             memory =>
-                SpaceLies::mk(h.grows, kept.thing.trans(h.thing), h.most, lies_same(Width::w64, m.bytes, m'.bytes, _, _, v.words, h.there, λ a in_ => kept.bytes(Refl(), h.grows, a, words_inside(h.most, a, in_))), λ a in_ => kept.came(a, h.came(a, in_))),
+                SpaceLies::mk(h.grows, kept.thing.trans(h.thing), h.most, lies_same(Width::w64, m.bytes, m'.bytes, _, _, v.words, h.there, λ a in_ => kept.bytes(Refl(), h.grows, a, h.came(a, in_))), λ a in_ => kept.came(a, h.came(a, in_))),
             output => kept.thing.trans(h),
             input => kept.thing.trans(h),
             errors => kept.thing.trans(h),
@@ -433,7 +448,7 @@ namespace Native {
 
     theorem same_offset(
         p: Linear, j, k: ℕ,
-        x: j < pow(2, 64), y: k < pow(2, 64),
+        x: j < 2 ^ 64, y: k < 2 ^ 64,
         h: p + BitVec::of_nat(j) = p + BitVec::of_nat(k),
     ): j = k {
         Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
@@ -445,9 +460,9 @@ namespace Native {
         y: j < n,
         p: a < bytes_of(w),
         q: b < bytes_of(w),
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
     ):
-        (bytes_of(w) * i + a < pow(2, 64)) × (bytes_of(w) * j + b < pow(2, 64)) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
+        (bytes_of(w) * i + a < 2 ^ 64) × (bytes_of(w) * j + b < 2 ^ 64) × (bytes_of(w) * i + a = bytes_of(w) * j + b → i = j)
     {
         match w {
             w8 => (by omega, (by omega, λ e => by omega)),
@@ -467,7 +482,7 @@ namespace Native {
         w: Width, p: Bits(64), i, j, n: ℕ,
         x: i < n,
         y: j < n,
-        small: bytes_of(w) * n < pow(2, 64),
+        small: bytes_of(w) * n < 2 ^ 64,
         no: i = j → Empty,
     ): element(w, p, i).Apart(element(w, p, j)) {
         λ a in_i in_j => {
@@ -530,8 +545,8 @@ namespace Native {
         h: Lies(w, m, r, p, xs),
         below: i < xs.len(),
     ): Lies(w, m.write(bytes_of(w), element(w, p, i).start, v), r, p, xs.replace(i, v)) {
-        let same_len := length_replace(xs, i, v);
-        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
+        have same_len: xs.replace(i, v).len() = xs.len() := length_replace;
+        Lies::mk(eq_subst_l(λ (n: ℕ) => bytes_of(w) * n < 2 ^ 64, same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ (n: ℕ) => k < n, same_len, low)))
     }
 
     // ## Constants
@@ -563,7 +578,7 @@ namespace Native {
     // A table that is among bytes in memory, as a buffer.
     theorem table_lies(
         w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>,
-        few: all.len() < pow(2, 64),
+        few: all.len() < 2 ^ 64,
         h: ∀ i < all.len(), m(constant_at(home, i)) = word_at(all, i),
         k: ℕ,
         at_: PartOf(table_bytes(w, xs), all, k),
@@ -627,6 +642,7 @@ namespace Native {
         older: (k: ℕ) → NotOld(next, now, or_gone(ds.get(k))),
         stocked: Stocked(A, s.mem.bytes),
         common: Common(next, who),
+        clear: ClearAreas(own, A.at_, s.mem.world),
     }
 
     // ## Versions
@@ -659,12 +675,12 @@ namespace Native {
         h: Newer(now, now', areas),
         area, version: ℕ,
         old: version <= version_of(now, area),
-        fresh: same(version, version_of(now', area)),
-    ): (within(area, areas) = false) × same(version, version_of(now, area)) {
+        fresh: Nat::eq_bool(version, version_of(now', area)),
+    ): (within(area, areas) = false) × Nat::eq_bool(version, version_of(now, area)) {
         let v := same_sound(_, _, fresh);
         match bool_dec(within(area, areas)) {
             Inl(yes) => false_elim(too_new(_, _, _, h.more(area, yes), old, v)),
-            Inr(no) => (no, Eq::trans(map_eq(λ (k: ℕ) => same(version, k), _, _, h.same_(area, no)), fresh)),
+            Inr(no) => (no, Eq::trans(map_eq(λ (k: ℕ) => Nat::eq_bool(version, k), _, _, h.same_(area, no)), fresh)),
         }
     }
 
@@ -672,7 +688,7 @@ namespace Native {
         now, now': Versions, a: ℕ, areas: List<ℕ>,
         h: Newer(now, now', areas),
         i: ℕ, b: Bool,
-        e: same(a, i) = b,
+        e: Nat::eq_bool(a, i) = b,
     ):
         (way(b, true, within(i, areas)) = false → way(b, Succ(version_of(now', a)), version_of(now', i)) = version_of(now, i)) × (way(b, true, within(i, areas)) → version_of(now, i) < way(b, Succ(version_of(now', a)), version_of(now', i)))
     {
@@ -687,7 +703,7 @@ namespace Native {
         now, now': Versions, a: ℕ, areas: List<ℕ>,
         h: Newer(now, now', areas),
     ): Newer(now, bump(now', a), [a, ..areas]) {
-        Newer::mk(λ i => bump_step(now, now', a, areas, h, i, same(a, i), Refl()).fst, λ i => bump_step(now, now', a, areas, h, i, same(a, i), Refl()).snd)
+        Newer::mk(λ i => bump_step(now, now', a, areas, h, i, Nat::eq_bool(a, i), Refl()).fst, λ i => bump_step(now, now', a, areas, h, i, Nat::eq_bool(a, i), Refl()).snd)
     }
 
     theorem bump_all_newer(now: Versions, areas: List<ℕ>): Newer(now, bump_all(now, areas), areas) {
@@ -781,15 +797,16 @@ namespace Native {
         h: Stays(area, n, t, v, d, s),
     ): Stays(area, n, t, v, fresh_desc(now, d), s) {
         match d {
-            buffer(b) => or_changed_shown(area, n, t, v, b, s, h, same(b.version, version_of(now, b.area))),
-            thing(k, version) => or_gone_shown(area, n, t, v, _, s, h, same(version, version_of(now, k.area()))),
+            buffer(b) => or_changed_shown(area, n, t, v, b, s, h, Nat::eq_bool(b.version, version_of(now, b.area))),
+            thing(k, version) =>
+                or_gone_shown(area, n, t, v, _, s, h, Nat::eq_bool(version, version_of(now, k.area()))),
             _ => h,
         }
     }
 
     theorem held_in(o: Option<Value>, t: Ty, v: Val(t), h: val_of(o, t) = Some(v)): o = Some(Value::mk(t, v)) {
         match o {
-            None => Option::none_ne_some(v, h, _),
+            None => Option::none_ne_some(h),
             Some(w) => map_eq(λ (w: Value) => Some(w), _, _, held_value(w, t, v, h)),
         }
     }
@@ -810,7 +827,7 @@ namespace Native {
         common: who(Lent::memory.area()) = Lent::memory.area(),
     ): Stays(under(A, who), m, t, v, fresh_desc(now', d), s') {
         match d {
-            buffer(b) => match bool_dec(same(b.version, version_of(now', b.area))) {
+            buffer(b) => match bool_dec(Nat::eq_bool(b.version, version_of(now', b.area))) {
                 Inl(yes) => {
                     let g := still_older(now, now', areas, newer, b.area, b.version, old.fst, yes);
                     let was: Stays(under(A, who), n, t, v, Desc::buffer(b), s) :=
@@ -832,7 +849,7 @@ namespace Native {
                 λ at' k => shows_later(under(A, who), t, v, Desc::held(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             changed(a) =>
                 λ at' k => shows_later(under(A, who), t, v, Desc::changed(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
-            thing(j, version) => match bool_dec(same(version, version_of(now', j.area()))) {
+            thing(j, version) => match bool_dec(Nat::eq_bool(version, version_of(now', j.area()))) {
                 Inl(yes) => {
                     let g := still_older(now, now', areas, newer, j.area(), version, old, yes);
                     have was: Stays(under(A, who), n, t, v, Desc::thing(j, version), s) :=
@@ -876,7 +893,7 @@ namespace Native {
         at_: Below(n, s.at, s'.at),
         mem: Wrote(own, f, may, A, who, next, areas, s.mem, s'.mem),
     ): Rel(own, f, may, A, who, next, m, ts, ds, now', e, s') {
-        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(ds.get(k)), h.older(k), s, s', at_, mem, h.shows(k, v, p), h.common.memory), λ k => older_later(next, next, le_refl(next), now, now', newer_le(now, now', areas, newer), _, h.older(k)), stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.stocked), h.common)
+        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(ds.get(k)), h.older(k), s, s', at_, mem, h.shows(k, v, p), h.common.memory), λ k => older_later(next, next, le_refl(next), now, now', newer_le(now, now', areas, newer), _, h.older(k)), stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.clear, h.stocked), h.common, mem.outside.clear(h.clear))
     }
 
     // The numbers below `next` mean the same as before.
@@ -923,8 +940,8 @@ namespace Native {
         old: NotOld(next, now, d),
     ): NotOld(next, now, fresh_desc(now, d)) {
         match d {
-            buffer(b) => either_not_old(next, now, b, old, same(b.version, version_of(now, b.area))),
-            thing(k, version) => match bool_dec(same(version, version_of(now, k.area()))) {
+            buffer(b) => either_not_old(next, now, b, old, Nat::eq_bool(b.version, version_of(now, b.area))),
+            thing(k, version) => match bool_dec(Nat::eq_bool(version, version_of(now, k.area()))) {
                 Inl(yes) =>
                     eq_subst_l(λ (c: Bool) => NotOld(next, now, way(c, Desc::thing(k, version), Desc::gone)), yes, old),
                 Inr(no) =>
@@ -943,7 +960,7 @@ namespace Native {
         more: next <= next',
         same_: SameBelow(next, who, who'),
     ): Rel(own, f, may, A, who', next', n, ts, ds, now, e, s) {
-        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)))
+        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)), h.clear)
     }
 
     theorem old_pushed(
@@ -958,7 +975,7 @@ namespace Native {
                 before(under) =>
                     eq_subst_r(λ (o: Option<Desc>) => NotOld(next, now, or_gone(o)), Table::get_older(ds, d, k, under).symm.trans(p), before(k)),
                 last(at_end) =>
-                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(_, _, Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
+                    eq_subst_r(λ (d: Desc) => NotOld(next, now, d), Option::some_inj(Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, at_end).trans(Table::get_newest(ds, d)), p)), old),
             },
         };
         by_(_, Refl())
@@ -981,13 +998,14 @@ namespace Native {
                     eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, w.ty, w.val, fresh_desc(now, or_gone(o)), s), Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, sizes, lt)), h.shows(k, w, Table::get_older(e.vals, Value::mk(t, v), k, lt).symm.trans(p))),
                 last(at_end) => {
                     let is_ :=
-                        Option::some_inj(_, _, Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
+                        Option::some_inj(Table::get_newest(e.vals, Value::mk(t, v)).symm.trans(eq_subst_r(λ (k: ℕ) => e.vals.push(Value::mk(t, v)).get(k) = Some(w), at_end, p)));
                     eq_subst_r(λ (w: Value) => Stays(under(A, who), n, w.ty, w.val, desc_at(ds.push(d), now, k), s), is_, eq_subst_l(λ (o: Option<Desc>) => Stays(under(A, who), n, t, v, fresh_desc(now, or_gone(o)), s), Eq::trans(map_eq(λ (k: ℕ) => ds.push(d).get(k), _, _, Eq::trans(at_end, sizes)), Table::get_newest(ds, d)), shown_fresh(under(A, who), n, t, v, d, now, s, new)))
                 },
             },
             λ k => old_pushed(next, now, ds, d, old, h.older, k),
             h.stocked,
             h.common,
+            h.clear,
         )
     }
 

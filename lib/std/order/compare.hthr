@@ -1,0 +1,324 @@
+// Types whose values can be compared. `Order` says what `<` and `<=` mean, also
+// for the real numbers, where nothing decides them. `Compare` adds that one can
+// find out, so `if x < y`, `if x <= y` and `if x = y` work for any `<A: Compare>`, and
+// for each type with an instance, also a type of one's own.
+//
+// Finite sets, multisets and maps ask it of their elements and keys. A type gets
+// it from `Compare::of`, with a proof that says which of `x < y`, `x = y` and
+// `y < x` holds, or from `Compare::along`, which numbers its values. If `if x = y`
+// worked for the type before, `Compare::testing` keeps it as it was.
+export import std::algebra::order;
+import std::core;
+import std::core::condition;
+import std::algebra::ring::naturals;
+import std::num::int;
+
+class Compare<A: Order> {
+    le_decide: Decidable<A>(<=),
+    eq_decide: Decidable<A>(=),
+    compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x,
+}
+
+namespace Compare<A: Compare> {
+    fn is_le(x, y: A) → Bool { A.le_decide(x, y).bit }
+
+    fn is_eq(x, y: A) → Bool { A.eq_decide(x, y).bit }
+
+    // `if x <= y` and `if x = y` for any `A`. Returning the field directly keeps
+    // `Compare::testing` definitionally equal to a type's own `Decide` instance.
+    inst fn le_test({ x, y: A }) → Decide<x <= y> { A.le_decide(x, y) }
+
+    inst fn eq_test({ x, y: A }) → Decide<x = y> { A.eq_decide(x, y) }
+
+    theorem lt_of_not_le({ x, y: A }, h: ¬(x <= y)): y < x {
+        match A.compare(x, y) {
+            Inl(lt) => match h(A.le_of_lt(lt)) {},
+            Inr(Inl(e)) => match h(A.le_of_same(A.same_of_eq(e))) {},
+            Inr(Inr(gt)) => gt,
+        }
+    }
+
+    theorem le_or_lt(x, y: A): x <= y ∨ y < x {
+        match A.le_decide(x, y).dec {
+            Inl(le) => Inl(le),
+            Inr(no) => Inr(lt_of_not_le(no)),
+        }
+    }
+
+    // `if x < y` asks for `y <= x`.
+    inst fn lt_test({ x, y: A }) → Decide<x < y> {
+        Decide {
+            dec: match A.le_decide(y, x).dec {
+                Inl(back) => Inr(A.not_lt_of_le(back)),
+                Inr(no) => Inl(lt_of_not_le(no)),
+            },
+            bit: ! A.le_decide(y, x).bit,
+            reflects: ⟨λ yes => lt_of_not_le(A.le_decide(y, x).reflects.right(Bool::not_true_iff(_).mp(yes))), λ no => A.not_lt_of_le(A.le_decide(y, x).reflects.left(Bool::not_false_iff(_).mp(no)))⟩,
+        }
+    }
+
+    // In an `Order`, `x <= y` and `y <= x` give `x ≈ y`. Here they give `x = y`.
+    theorem eq_of_le({ x, y: A }, h: x <= y, g: y <= x): x = y {
+        match A.compare(x, y) {
+            Inl(lt) => match A.not_lt_of_le(g, lt) {},
+            Inr(Inl(e)) => e,
+            Inr(Inr(gt)) => match A.not_lt_of_le(h, gt) {},
+        }
+    }
+
+    theorem ne_of_lt({ x, y: A }, h: x < y): ¬(x = y) {
+        λ e => { rw(e) in h; A.lt_irrefl(y, h) }
+    }
+
+    // What the tests say, as facts for `ground`: `by ground(A.eq_bit(x, y))` knows
+    // in each branch of `if x = y` whether they are equal.
+    theorem eq_bit(x, y: A): (A.eq_decide(x, y).bit → x = y) ∧ (A.eq_decide(x, y).bit = false → ¬(x = y)) {
+        ⟨A.eq_decide(x, y).reflects.left, A.eq_decide(x, y).reflects.right⟩
+    }
+
+    theorem le_bit(x, y: A): (A.le_decide(x, y).bit → x <= y) ∧ (A.le_decide(x, y).bit = false → y < x) {
+        ⟨A.le_decide(x, y).reflects.left, λ e => lt_of_not_le(A.le_decide(x, y).reflects.right(e))⟩
+    }
+}
+
+// A test for `P` from one for a claim that says the same.
+fn Decide::along<P, Q>(same: P ↔ Q, test: Decide<P>) → Decide<Q> {
+    Decide {
+        dec: match test.dec {
+            Inl(p) => Inl(same.mp(p)),
+            Inr(no) => Inr(λ q => no(same.mpr(q))),
+        },
+        bit: test.bit,
+        reflects: ⟨λ yes => same.mp(test.reflects.left(yes)), λ no q => test.reflects.right(no, same.mpr(q))⟩,
+    }
+}
+
+theorem Decide::says<P>(inst test: Decide<P>): (if P { true } else { false }) = true ↔ P {
+    ⟨λ h => if p: P { p } else { impossible_ft(Condition::skipped(p).symm.trans(h)) }, λ p => Condition::taken(p)⟩
+}
+
+fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Compare<A> {
+    let le: (∀ x, y: A, x <= y ∨ ¬(x <= y)) := λ x y => match compare(x, y) {
+        Inl(lt) => Inl(A.le_of_lt(lt)),
+        Inr(Inl(e)) => Inl(A.le_of_same(A.same_of_eq(e))),
+        Inr(Inr(gt)) => Inr(A.not_le_of_lt(gt)),
+    };
+    let eq: (∀ x, y: A, x = y ∨ ¬(x = y)) := λ x y => match compare(x, y) {
+        Inl(lt) => Inr(λ e => { rw(e) in lt; A.lt_irrefl(y, lt) }),
+        Inr(Inl(e)) => Inl(e),
+        Inr(Inr(gt)) => Inr(λ e => { rw(e) in gt; A.lt_irrefl(y, gt) }),
+    };
+    Compare {
+        le_decide: λ x y => Decide::of(le(x, y)),
+        eq_decide: λ x y => Decide::of(eq(x, y)),
+        compare,
+    }
+}
+
+// The order of `B` by a number, name or other value that tells its elements
+// apart. `exact` says that `≈` is `=` on `B`.
+fn Order::along<A: Compare, B: Setoid>(
+    f: B → A,
+    inj: ∀ x, y: B, f(x) = f(y) → x = y,
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → Order<B> {
+    Order {
+        lt: λ x y => f(x) < f(y),
+        le: λ x y => f(x) <= f(y),
+        lt_congr: λ x x2 y y2 h ex ey => { rw(-exact(x, x2, ex), -exact(y, y2, ey)); h },
+        lt_irrefl: λ x => A.lt_irrefl(f(x)),
+        lt_trans: λ x y z h g => A.lt_trans(h, g),
+        lt_split: λ x y h z => A.lt_split(h, f(z)),
+        le_of_not_lt: λ x y h => A.le_of_not_lt(h),
+        not_lt_of_le: λ x y h => A.not_lt_of_le(h),
+        le_refl: λ x => A.le_refl(f(x)),
+        le_trans: λ x y z h g => A.le_trans(h, g),
+        le_of_same: λ x y h => { rw(exact(x, y, h)); A.le_refl(f(y)) },
+        le_antisymm: λ x y h g => B.same_of_eq(inj(x, y, A.eq_of_le(h, g))),
+    }
+}
+
+fn Compare::along<A: Compare, B: Setoid>(
+    f: B → A,
+    inj: ∀ x, y: B, f(x) = f(y) → x = y,
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → @Compare(B, _, Order::along(f, inj, exact)) {
+    Compare {
+        le_decide: λ x y => A.le_decide(f(x), f(y)),
+        eq_decide: λ x y => {
+            let test := A.eq_decide(f(x), f(y));
+            Decide {
+                dec: match test.dec {
+                    Inl(e) => Inl(inj(x, y, e)),
+                    Inr(no) => Inr(λ e => no(by rw(e))),
+                },
+                bit: test.bit,
+                reflects: ⟨λ yes => inj(x, y, test.reflects.left(yes)), λ no e => test.reflects.right(no, by rw(e))⟩,
+            }
+        },
+        compare: λ x y => match A.compare(f(x), f(y)) {
+            Inl(lt) => Inl(lt),
+            Inr(Inl(e)) => Inr(Inl(inj(x, y, e))),
+            Inr(Inr(gt)) => Inr(Inr(gt)),
+        },
+    }
+}
+
+// The same with another test for `=`. A type that had one before its order needs this: `if x = y`
+// has to mean one thing, whether or not the order is imported, and the compiler has machine code
+// for some of these tests.
+fn Compare::testing<A: Order>(by: Compare<A>, test: ∀ x, y: A, Decide<x = y>) → Compare<A> {
+    Compare { le_decide: by.le_decide, eq_decide: test, compare: by.compare }
+}
+
+// The order that a decided `lt` makes: `x <= y` when `y` is not below `x`.
+fn Order::of_lt<B: Setoid>(
+    lt: B → B → Sort,
+    irrefl: ∀ x: B, ¬lt(x, x),
+    transitive: ∀ x, y, z: B, lt(x, y) → lt(y, z) → lt(x, z),
+    compare: ∀ x, y: B, lt(x, y) ∨ x = y ∨ lt(y, x),
+    exact: ∀ x, y: B, x ≈ y → x = y,
+) → Order<B> {
+    Order {
+        lt: lt,
+        le: λ x y => ¬lt(y, x),
+        lt_congr: λ x x2 y y2 h ex ey => { rw(-exact(x, x2, ex), -exact(y, y2, ey)); h },
+        lt_irrefl: irrefl,
+        lt_trans: λ x y z h g => transitive(x, y, z, h, g),
+        lt_split: λ x y h z => match compare(x, z) {
+            Inl(low) => Inl(low),
+            Inr(Inl(e)) => Inr({ rw(-e); h }),
+            Inr(Inr(high)) => Inr(transitive(z, x, y, high, h)),
+        },
+        le_of_not_lt: λ x y h => h,
+        not_lt_of_le: λ x y h => h,
+        le_refl: irrefl,
+        le_trans: λ x y z h g back => match compare(y, z) {
+            Inl(low) => h(transitive(y, z, x, low, back)),
+            Inr(Inl(e)) => h({ rw(e); back }),
+            Inr(Inr(high)) => g(high),
+        },
+        le_of_same: λ x y h => { rw(exact(x, y, h)); irrefl(y) },
+        le_antisymm: λ x y h g => match compare(x, y) {
+            Inl(low) => match g(low) {},
+            Inr(Inl(e)) => B.same_of_eq(e),
+            Inr(Inr(high)) => match h(high) {},
+        },
+    }
+}
+
+// The order of the numbers, which `omega` knows.
+instance Order<ℕ> {
+    lt := λ m n => m < n,
+    le := λ m n => m <= n,
+    lt_congr := λ m m2 n n2 h g k => {
+        have ex: m = m2 := g;
+        have ey: n = n2 := k;
+        by omega
+    },
+    lt_irrefl := λ m => by omega,
+    lt_trans := λ m n k h g => by omega,
+    lt_split := λ m n h k => match lt_or_ge(m, k) {
+        Inl(low) => Inl(low),
+        Inr(high) => Inr({
+            have above: k < n := by omega;
+            above
+        }),
+    },
+    le_of_not_lt := λ m n h => by omega,
+    not_lt_of_le := λ m n h => by omega,
+    le_refl := λ m => by omega,
+    le_trans := λ m n k h g => by omega,
+    le_of_same := λ m n h => {
+        have same: m = n := h;
+        by omega
+    },
+    le_antisymm := le_antisym,
+}
+
+instance Compare<ℕ> {
+    le_decide := λ m n => Nat::le_decide,
+    eq_decide := λ m n => Nat::eq_decide,
+    compare := λ m n => if lt: m < n {
+        Inl(lt)
+    } else {
+        if e: m = n {
+            Inr(Inl(e))
+        } else {
+            Inr(Inr({
+                have gt: n < m := by omega;
+                gt
+            }))
+        }
+    },
+}
+
+inst fn Int::compare → Compare<Int> {
+    Compare { le_decide: λ x y => Int::le_decide, eq_decide: λ x y => Int::eq_decide, compare: Int::lt_trichotomy }
+}
+
+// Reversed order on `A`: `Rev::mk(a) < Rev::mk(b)` iff `b < a`.
+// Useful with `SortedMap<Rev<K>, V>` to store keys in strictly descending order.
+struct Rev<A> {
+    val: A,
+}
+
+namespace Rev {
+    theorem eq_iff<A>({ x, y: Rev<A> }): x = y ↔ x.val = y.val {
+        ⟨
+            λ h => cong_fn(λ r => r.val, h),
+            λ h => match x generalizing (h) {
+                Rev { val := a } => match y generalizing (h) {
+                    Rev { val := b } => cong_fn(Rev::mk, h),
+                },
+            },
+        ⟩
+    }
+}
+
+namespace Rev<A: Compare> {
+    inst fn setoid → Setoid<Rev<A>> { Setoid::eq }
+
+    instance Exact<Rev<A>> { eq_of_same := λ x y h => h }
+
+    inst fn order → Order<Rev<A>> {
+        Order {
+            lt: λ x y => y.val < x.val,
+            le: λ x y => y.val <= x.val,
+            lt_congr: λ x x2 y y2 h hx hy => {
+                have ex: x = x2 := hx;
+                have ey: y = y2 := hy;
+                rw(-ex, -ey);
+                h
+            },
+            lt_irrefl: λ x => A.lt_irrefl(x.val),
+            lt_trans: λ x y z h g => A.lt_trans(g, h),
+            lt_split: λ x y h z => match A.lt_split(h, z.val) {
+                Inl(yz) => Inr(yz),
+                Inr(zx) => Inl(zx),
+            },
+            le_of_not_lt: λ x y h => A.le_of_not_lt(h),
+            not_lt_of_le: λ x y h => A.not_lt_of_le(h),
+            le_refl: λ x => A.le_refl(x.val),
+            le_trans: λ x y z h g => A.le_trans(g, h),
+            le_of_same: λ x y h => {
+                have eq: x = y := h;
+                rw(eq);
+                A.le_refl(y.val)
+            },
+            le_antisymm: λ x y h g => eq_iff.mpr(A.eq_of_le(g, h)),
+        }
+    }
+
+    inst fn comparable → Compare<Rev<A>> {
+        Compare {
+            le_decide: λ x y => A.le_decide(y.val, x.val),
+            eq_decide: λ x y => Decide::along(eq_iff.symm, A.eq_decide(x.val, y.val)),
+            compare: λ x y => match A.compare(y.val, x.val) {
+                Inl(lt) => Inl(lt),
+                Inr(Inl(e)) => Inr(Inl(eq_iff.mpr(e.symm))),
+                Inr(Inr(gt)) => Inr(Inr(gt)),
+            },
+        }
+    }
+}

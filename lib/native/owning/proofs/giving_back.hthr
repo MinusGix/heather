@@ -213,7 +213,7 @@ namespace Native::Owning::InHeap {
         { now, all: Now }, { v: ℕ }, { vs: List<ℕ> },
         l: Like(now, all, [v, ..vs]),
     ): Like(now, all, vs) {
-        Like::mk(l.size, l.heap, l.places, λ u in_ => l.ours(u, cong_fn(λ (b: Bool) => same(v, u) || b, in_).trans(or_true_(same(v, u)))))
+        Like::mk(l.size, l.heap, l.places, λ u in_ => l.ours(u, cong_fn(λ (b: Bool) => Nat::eq_bool(v, u) || b, in_).trans(or_true_(Nat::eq_bool(v, u)))))
     }
 
     theorem without_same(

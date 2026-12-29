@@ -385,7 +385,7 @@ namespace Buffered {
             self.waiting := b"";
             self.send(full)?;
             have less: self.waiting.len() + t.drop(room).len() < before := {
-                rw(send_waits, len_rest);
+                rw(send_waits, len_drop);
                 shorter_by(_, _, short)
             };
             write(&mut self, t.drop(room))
@@ -491,7 +491,7 @@ namespace Buffered {
                         },
                         (Ok(_), after) => {
                             have shorter: b"".len() + t.drop(room).len() < waiting.len() + t.len() := {
-                                rw(len_rest);
+                                rw(len_drop);
                                 shorter_by(_, _, short)
                             };
                             have rest := later((b"", t.drop(room)), shorter, after, _, both);
@@ -623,7 +623,7 @@ namespace Buffered {
                         (Ok(_), after) => {
                             have go := later(
                                 (b"", s.drop(room)),
-                                { rw(len_rest); shorter_by(_, _, short) },
+                                { rw(len_drop); shorter_by(_, _, short) },
                                 after,
                             );
                             rw(all, one);

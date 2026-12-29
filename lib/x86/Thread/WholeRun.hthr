@@ -182,7 +182,7 @@ namespace World {
         match t {
             Thing::mk(answers, asked) => match answers {
                 [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
-                [_, .._] => cons_inj(_, _, _, _, h).snd,
+                [_, .._] => cons_inj(h).snd,
             },
         }
     }
@@ -194,7 +194,7 @@ namespace World {
         match t {
             Thing::mk(answers, asked) => match answers {
                 [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
-                [_, .._] => cons_inj(_, _, _, _, h).fst,
+                [_, .._] => cons_inj(h).fst,
             },
         }
     }
@@ -504,7 +504,7 @@ record Heeds(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::mach
         → (v: View) → SysCall::Entered(v, r) → Sight::Of(own.having(World::given(h)), v, Sight::asked(run, x, j, r)) → (known: Linux::Known(own.having(World::given(h)), v))
         → (y: ℕ) → (k: Home(n)) → (back: GivenBack(n, cfg, own, run, calm, x, y, k)) → {
             let h' := [Answered(asked = Sight::asked(run, x, j, r), answer = Sight::back(run, y, k)), ..h];
-            Sigma(λ (w: View) => Linux::Returned(known.call, v, w) × Stands(n, cfg, own.having(World::given(h')), run.from(y), alone(h', y, Made::more(h, u, made, x, j, r, call, y, k, back)), 0, w))
+            Sigma(λ (w: View) => Linux::Returned(own.having(World::given(h)), known.call, v, w) × Stands(n, cfg, own.having(World::given(h')), run.from(y), alone(h', y, Made::more(h, u, made, x, j, r, call, y, k, back)), 0, w))
         },
 }
 
@@ -515,7 +515,7 @@ record Asking(n: ℕ, cfg: Config(n), own: Rights, o: World, more: List<Range>, 
     asks: Linux::Asks(own.having(more), view),
     is: o.numbers.about(Linux::request(view)) = about,
     waits: o.thing(about).answers = [] → Stopped(o.ask(about, Linux::request(view))),
-    next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(about).answers = [a, ..rest] → o.numbers.Free(Linux::request(view), a) → (s: Spoilt) → Proceeds(own, λ _ _ => Empty, Stopped, o.ask(about, Linux::request(view)), Linux::behind(view, asks.known.call, a, s)),
+    next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(about).answers = [a, ..rest] → o.numbers.Free(Linux::request(view), a) → ((la: Linear) → Linux::gained_at(Linux::request(view), a.word, la) → ¬own.having(more).Owned(la)) → (s: Spoilt) → Proceeds(own, λ _ _ => Empty, Stopped, o.ask(about, Linux::request(view)), Linux::behind(view, asks.known.call, a, s)),
     call: CallsNext(n, cfg, own.having(more), run, calm, view, u),
 }
 
@@ -671,8 +671,8 @@ namespace Linux {
                 Service::mk(count, looks, fills, returns) => match fills {
                     fresh(start, size) => {
                         have three: (beq(count, 9) && beq(start, Gpr::rdi) && beq(size, Gpr::rsi)) = true := only;
-                        have two := Bool::and_true_split(_, _, three);
-                        have first := Bool::and_true_split(_, _, two.left);
+                        have two := Bool::and_true_split(three);
+                        have first := Bool::and_true_split(two.left);
                         have nine: count = 9 := same_nat(count, 9, first.left);
                         have number: v.gpr.rax = bv(count, 64) := number;
                         rw(nine) in number;
@@ -684,7 +684,7 @@ namespace Linux {
                         have h: (beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), la)) = true :=
                             h;
                         rw(start_, size_) in h;
-                        have two := Bool::and_true_split(_, _, h);
+                        have two := Bool::and_true_split(h);
                         have yes: beq(answer, v.gpr.rdi) := two.left;
                         rw(is, gained, yes);
                         Inr(Rights::having_first(own, Range(start = v.gpr.rdi, size = v.gpr.rsi.to_nat()), more, la, le_of_leb(_, _, two.right)))
@@ -692,6 +692,62 @@ namespace Linux {
                     _ => old(h),
                 },
             },
+        }
+    }
+
+    theorem not_memory_gained_at(
+        number, rdi, rsi, rdx, r10, r8, r9: Bits(64), texts: List<List<Byte>>, answer: Bits(64), la: Linear,
+        not_nine: beq(number, bv(9, 64)) = false,
+    ): gained_at(said(number, rdi, rsi, rdx, r10, r8, r9, texts), answer, la) = false {
+        rw(said, not_nine);
+        match beq(number, bv(1, 64)) {
+            true => Refl(),
+            false => match beq(number, bv(0, 64)) {
+                true => Refl(),
+                false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
+                    true => Refl(),
+                    false => match beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
+                        true => Refl(),
+                        false => match beq(number, bv(3, 64)) {
+                            true => Refl(),
+                            false => match beq(number, bv(72, 64)) && beq(rsi, f_getfd) {
+                                true => Refl(),
+                                false => match beq(number, bv(228, 64)) {
+                                    true => Refl(),
+                                    false => match beq(number, bv(231, 64)) {
+                                        true => Refl(),
+                                        false => Refl(),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    // Any byte gained by `request(v)` is mapped by `known.call.fills.fresh_at`.
+    theorem gained_is_fresh(
+        { own: Rights }, { v: View }, known: Known(own, v), answer: Bits(64), la: Linear,
+        h: gained_at(request(v), answer, la),
+    ): known.call.fills.fresh_at(v.gpr, answer, la) {
+        match nine: beq(v.gpr.rax, bv(9, 64)) {
+            true => {
+                have num: v.gpr.rax = bv(9, 64) := x86::Thread::Machine::Entries::same_word(nine);
+                have listed: service(bv(9, 64)) = Some(known.call) := { rw(-num); known.listed };
+                have is_mmap: known.call = Service(number = 9, looks = [], fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true) :=
+                    some_same(listed).symm;
+                have meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr) :=
+                    eq_subst_r(λ (s: Service) => s.fills.Meant(v.gpr), is_mmap, known.meant);
+                have req: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.to_nat()) :=
+                    asks_memory(v.gpr, v.mem, num, meant);
+                rw(req) in h;
+                rw(is_mmap);
+                h
+            },
+            false =>
+                impossible_ft(not_memory_gained_at(v.gpr.rax, v.gpr.rdi, v.gpr.rsi, v.gpr.rdx, v.gpr.r10, v.gpr.r8, v.gpr.r9, _, answer, la, nine).symm.trans(h)),
         }
     }
 }
@@ -792,7 +848,7 @@ namespace Now {
         // Linux answers it.
         let got := linux.answers(h, u, made, x, j, r, call, v, entered, sees, a.asks.known, y, k, back);
         let w := got.fst;
-        have returned: Linux::Returned(a.asks.known.call, v, w) := got.snd.fst;
+        have returned: Linux::Returned(had, a.asks.known.call, v, w) := got.snd.fst;
         let at := got.snd.snd;
         let all := own.having(World::given([c, ..h]));
         have shows: Sight::Of(all, w, Sight::back(run, y, k)) := {
@@ -810,7 +866,9 @@ namespace Now {
         have said := along.snd;
         rw(asked, a.is) in said;
         let some := first_is(_, _, said.fst);
-        have goes := a.next(returned.returns, _, some.witness, some.proof, said.snd, Linux::spoilt(w));
+        have fresh: (la: Linear) → Linux::gained_at(Linux::request(v), Linux::reply(c).word, la) → ¬had.Owned(la) :=
+            λ la g => { rw(word) in g; returned.fresh(la, Linux::gained_is_fresh(a.asks.known, w.gpr.rax, la, g)) };
+        have goes := a.next(returned.returns, _, some.witness, some.proof, said.snd, fresh, Linux::spoilt(w));
         let exact := Linux::behind(v, a.asks.known.call, Linux::between(a.asks.known.call, v, w), Linux::spoilt(w));
         have then: start.after([c, ..h]) = now.ask(a.about, Linux::request(v)) := {
             rw(World::after, asked, a.is);

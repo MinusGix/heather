@@ -105,7 +105,7 @@ namespace Placed {
     ): Empty {
         match private {
             entry(b, has, from', below') =>
-                placed.outside(la, b, Inl(Inr(writes)), has, eq_subst_r(λ (a: PAddr) => Le(b, a), at, from'), eq_subst_r(λ (a: PAddr) => Lt(a, b + 8), at, below')),
+                placed.outside(la, b, Inl(Inr(writes)), has, eq_subst_r(λ (a: PAddr) => b <= a, at, from'), eq_subst_r(λ (a: PAddr) => a < b + 8, at, below')),
             byte(lb, mine, here) => match mine {
                 Inl(readable) => match readable {
                     Inl(h) => impossible_ft(h),

@@ -22,19 +22,19 @@ namespace Native::Owning::InHeap {
         λ i at => List::has_key_of_get(at)
     }
 
-    theorem not_it(y: Part, f: Native::Routine, no: same(y.f.name, f.name) = false): the_code(y, f) = None {
+    theorem not_it(y: Part, f: Native::Routine, no: Nat::eq_bool(y.f.name, f.name) = false): the_code(y, f) = None {
         by rw(the_code, no)
     }
 
     theorem passes_by(
         y: Part, rest: List<Part>, f: Native::Routine,
-        no: same(y.f.name, f.name) = false,
+        no: Nat::eq_bool(y.f.name, f.name) = false,
     ): program_of([y, ..rest])(f) = program_of(rest)(f) {
         by rw(program_of, not_it(y, f, no))
     }
 
-    priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): same(a, b) = false {
-        match e: same(a, b) {
+    priv theorem same_of_ne(a, b: ℕ, ne: a ≠ b): Nat::eq_bool(a, b) = false {
+        match e: Nat::eq_bool(a, b) {
             true => match ne(same_sound(a, b, e)) {},
             false => Refl(),
         }
@@ -87,7 +87,7 @@ namespace Native::Owning::InHeap {
     theorem found_part(parts: List<Part>, x: Part):
         own_names(parts) → (i: ℕ) → parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
     {
-        λ own i at => code_found(parts, x, own, nth_mem(parts, i, x, at))
+        λ own i at => code_found(parts, x, own, nth_mem(at))
     }
 
     // # The step for a list
@@ -153,14 +153,14 @@ namespace Native::Owning::InHeap {
         all_new(C, G, olds) → (i: ℕ) → olds.get(i) = Some(x) → NewThere(C, G, x, new_parts(C, G, olds))
     {
         match olds {
-            [] => λ _ _ no => Option::none_ne_some(x, no, _),
+            [] => λ _ _ no => Option::none_ne_some(no),
             [z, ..rest] with (ih) => λ all i => {
-                have b := Bool::and_true_split(new_part(C, G, z).is_some(), all_new(C, G, rest), all);
+                have b := Bool::and_true_split(all);
                 let y := new_part(C, G, z).unwrap(b.left);
                 have e: new_part(C, G, z) = Some(y) := new_part(C, G, z).unwrap_is(b.left);
                 match i {
                     0 => λ is => {
-                        have same_z: z = x := Option::some_inj(_, _, is);
+                        have same_z: z = x := Option::some_inj(is);
                         rw(new_parts, e);
                         NewThere::mk(y, by rw(-same_z, e), Inl(Refl()))
                     },
@@ -197,10 +197,10 @@ namespace Native::Owning::InHeap {
         match ns {
             [] => λ _ no => impossible_tf(no.symm),
             [m, ..ns] with (ih) => λ all in_ => {
-                have b := Bool::and_true_split(_, _, all);
+                have b := Bool::and_true_split(all);
                 match in_cons(m, ns, n, in_) {
                     Inl(here) => {
-                        have no := Bool::or_false_split(_, _, Bool::not_true_split(_, b.left));
+                        have no := Bool::or_false_split(Bool::not_true_split(_, b.left));
                         rw(here);
                         (no_plan(_)(no.left), no.right)
                     },
@@ -212,8 +212,8 @@ namespace Native::Owning::InHeap {
 
     theorem plain_part(b: Bool, x, y: Part): Bool::select(b, None, Some(x)) = Some(y) → (b = false) × (x = y) {
         match b {
-            true => λ no => Option::none_ne_some(y, no, _),
-            false => λ is => (Refl(), Option::some_inj(_, _, is)),
+            true => λ no => Option::none_ne_some(no),
+            false => λ is => (Refl(), Option::some_inj(is)),
         }
     }
 
@@ -230,7 +230,7 @@ namespace Native::Owning::InHeap {
             },
             Some(takes) => λ is => {
                 let d := Option::bind_split(_, _, _, is);
-                have y_is: Part::mk(routine_with(C, f), d.witness) = y := Option::some_inj(_, _, d.proof.right);
+                have y_is: Part::mk(routine_with(C, f), d.witness) = y := Option::some_inj(d.proof.right);
                 rw(-y_is) in found;
                 ⟨d.witness, (d.proof.left, found)⟩
             },
@@ -239,7 +239,7 @@ namespace Native::Owning::InHeap {
 
     // No name with a plan is that of a second entrance (lib/native/entrance.hthr).
     fn SmallNames(G: Plans) → Sort {
-        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → leb(pow(2, 64), n) = false
+        (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → Nat::le_bool(2 ^ 64, n) = false
     }
 
     // **So the new program is one that the step made.**
@@ -250,8 +250,8 @@ namespace Native::Owning::InHeap {
     ): StepOf(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
         let news := with_heap_parts(C, G, more, olds);
         let q := program_of(news);
-        have a := Bool::and_true_split(all_new(C, G, olds), _, yes);
-        have b := Bool::and_true_split(own_names(news), stay_outside(G, news, asked_numbers), a.right);
+        have a := Bool::and_true_split(yes);
+        have b := Bool::and_true_split(a.right);
         StepOf::mk(
             λ f c is => {
                 let t := new_there(C, G, olds, Part::mk(f, c))(a.left, _, part_right(olds, f, c, is));

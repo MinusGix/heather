@@ -15,7 +15,7 @@ namespace Native {
         fn worth(ts: Terms) → ℕ {
             match ts {
                 empty => 0,
-                put(k, x, _) with (rest) => mul(k, x.to_nat()) + rest,
+                put(k, x, _) with (rest) => k * x.to_nat() + rest,
             }
         }
 
@@ -34,21 +34,18 @@ namespace Native {
             }
         }
 
-        theorem product_is(n, k: ℕ, x: BitVec(n), h: mul(k, x.to_nat()) < pow(2, n)):
-            (BitVec::of_nat(k, n := n) * x).to_nat() = mul(k, x.to_nat())
+        theorem product_is(n, k: ℕ, x: BitVec(n), h: k * x.to_nat() < 2 ^ n):
+            (BitVec::of_nat(k, n := n) * x).to_nat() = k * x.to_nat()
         {
-            have wrapped: (BitVec::of_nat(k, n := n) * x).to_nat() = mod(mul(BitVec::of_nat(k, n := n).to_nat(), x.to_nat()), pow(2, n)) :=
+            have wrapped: (BitVec::of_nat(k, n := n) * x).to_nat() = (BitVec::of_nat(k, n := n).to_nat() * x.to_nat()) % (2 ^ n) :=
                 BitVec::to_nat_mul_mod(BitVec::of_nat(k, n := n), x);
-            have factor: mod(mul(BitVec::of_nat(k, n := n).to_nat(), x.to_nat()), pow(2, n)) = mod(mul(mod(k, pow(2, n)), x.to_nat()), pow(2, n)) :=
-                cong_fn(λ (m: ℕ) => mod(mul(m, x.to_nat()), pow(2, n)), BitVec::to_nat_of_nat_mod(n, k));
-            wrapped.trans(factor.trans(mul_mod_left(k, x.to_nat(), pow(2, n), by omega).trans(mod_of_lt(_, pow(2, n), h))))
+            have factor: (BitVec::of_nat(k, n := n).to_nat() * x.to_nat()) % (2 ^ n) = ((k % (2 ^ n)) * x.to_nat()) % (2 ^ n) :=
+                cong_fn(λ (m: ℕ) => (m * x.to_nat()) % (2 ^ n), BitVec::to_nat_of_nat_mod(n, k));
+            wrapped.trans(factor.trans(mul_mod_left(k, x.to_nat(), 2 ^ n, by omega).trans(mod_of_lt(_, 2 ^ n, h))))
         }
 
-        theorem scaled_is(
-            k: ℕ, x: u64,
-            h: mul(k, x.to_nat()) < pow(2, 64),
-        ): scaled(k, x).to_nat() = mul(k, x.to_nat()) {
-            have product: (BitVec::of_nat(k, n := 64) * x).to_nat() = mul(k, x.to_nat()) := product_is(64, k, x, h);
+        theorem scaled_is(k: ℕ, x: u64, h: k * x.to_nat() < 2 ^ 64): scaled(k, x).to_nat() = k * x.to_nat() {
+            have product: (BitVec::of_nat(k, n := 64) * x).to_nat() = k * x.to_nat() := product_is(64, k, x, h);
             match k {
                 0 => product,
                 m + 1 => match m {
@@ -72,12 +69,12 @@ namespace Native {
         fn halves(half: u64 → u64, ts: Terms) → ℕ {
             match ts {
                 empty => 0,
-                put(k, x, _) with (rest) => mul(k, half(x).to_nat()) + rest,
+                put(k, x, _) with (rest) => k * half(x).to_nat() + rest,
             }
         }
 
-        theorem bound_step(k, w, a, b, c: ℕ, h: a <= mul(k, c), g: b <= mul(w, c)): a + b <= mul(k + w, c) {
-            have both: mul(k + w, c) = mul(k, c) + mul(w, c) := add_mul_distr(k, w, c);
+        theorem bound_step(k, w, a, b, c: ℕ, h: a <= k * c, g: b <= w * c): a + b <= (k + w) * c {
+            have both: (k + w) * c = k * c + w * c := add_mul_distr(k, w, c);
             by omega
         }
 
@@ -85,7 +82,7 @@ namespace Native {
             half: u64 → u64, p: ℕ,
             small: (x: u64) → half(x).to_nat() <= p,
             ts: Terms,
-        ): halves(half, ts) <= mul(ts.weight(), p) {
+        ): halves(half, ts) <= ts.weight() * p {
             match ts {
                 empty => by omega,
                 put(k, x, rest) with (ih) =>
@@ -96,32 +93,32 @@ namespace Native {
         theorem first_fits(
             p, k, w, a, b, l: ℕ,
             light: k + w <= p,
-            h: a + b <= mul(k + w, p),
-            lim: mul(p, p) < l,
+            h: a + b <= (k + w) * p,
+            lim: p * p < l,
         ): a + b < l {
-            have most: mul(k + w, p) <= mul(p, p) := mul_le_mono_r(p, _, _, light);
+            have most: (k + w) * p <= p * p := mul_le_mono_r(p, _, _, light);
             by omega
         }
 
         theorem joined_is(
             half: u64 → u64, p: ℕ,
-            lim: mul(p, p) < pow(2, 64),
+            lim: p * p < 2 ^ 64,
             small: (x: u64) → half(x).to_nat() <= p,
             ts: Terms,
         ): ts.weight() <= p → joined(half, ts).to_nat() = halves(half, ts) {
             match ts {
                 empty => λ _ => Refl(),
                 put(k, x, rest) with (ih) => λ light => {
-                    have fits: mul(k, half(x).to_nat()) + halves(half, rest) < pow(2, 64) :=
+                    have fits: k * half(x).to_nat() + halves(half, rest) < 2 ^ 64 :=
                         first_fits(p, k, rest.weight(), _, _, _, light, halves_bound(half, p, small, Terms::put(k, x, rest)), lim);
-                    have one: scaled(k, half(x)).to_nat() = mul(k, half(x).to_nat()) := scaled_is(k, half(x), by omega);
+                    have one: scaled(k, half(x)).to_nat() = k * half(x).to_nat() := scaled_is(k, half(x), by omega);
                     have light: k + rest.weight() <= p := light;
                     have lighter: rest.weight() <= p := by omega;
                     have others: joined(half, rest).to_nat() = halves(half, rest) := ih(lighter);
                     match rest {
-                        empty => one.trans(plus_zero_right(mul(k, half(x).to_nat())).symm),
+                        empty => one.trans(plus_zero_right(k * half(x).to_nat()).symm),
                         put(j, y, more) => {
-                            have is: (scaled(k, half(x)) + joined(half, Terms::put(j, y, more))).to_nat() = mul(k, half(x).to_nat()) + halves(half, Terms::put(j, y, more)) :=
+                            have is: (scaled(k, half(x)) + joined(half, Terms::put(j, y, more))).to_nat() = k * half(x).to_nat() + halves(half, Terms::put(j, y, more)) :=
                                 by omega;
                             is
                         },
@@ -135,45 +132,43 @@ namespace Native {
 
         fn lower(x: u64) → u64 { x.resize(32).resize(64) }
 
-        theorem upper_is(x: u64): upper(x).to_nat() = div(x.to_nat(), 4294967296) {
+        theorem upper_is(x: u64): upper(x).to_nat() = x.to_nat() / 4294967296 {
             BitVec::to_nat_shift_right(64, x, 32)
         }
 
-        theorem lower_is(x: u64): lower(x).to_nat() = mod(x.to_nat(), 4294967296) {
+        theorem lower_is(x: u64): lower(x).to_nat() = x.to_nat() % 4294967296 {
             BitVec::resize_to_nat(32, 64, le_of_leb(_, _, Refl()), x.resize(32)).trans(BitVec::to_nat_of_nat_mod(32, x.to_nat()))
         }
 
         theorem upper_small(x: u64): upper(x).to_nat() <= 4294967295 {
-            have h: div(x.to_nat(), 4294967296) < 4294967296 :=
+            have h: x.to_nat() / 4294967296 < 4294967296 :=
                 div_lt_of_lt_mul(x.to_nat(), 4294967296, 4294967296, BitVec::to_nat_lt_pow(x));
-            have is: upper(x).to_nat() = div(x.to_nat(), 4294967296) := upper_is(x);
+            have is: upper(x).to_nat() = x.to_nat() / 4294967296 := upper_is(x);
             by omega
         }
 
         theorem lower_small(x: u64): lower(x).to_nat() <= 4294967295 {
-            have h: mod(x.to_nat(), 4294967296) < 4294967296 := mod_lt(x.to_nat(), 4294967296, by omega);
-            have is: lower(x).to_nat() = mod(x.to_nat(), 4294967296) := lower_is(x);
+            have h: x.to_nat() % 4294967296 < 4294967296 := mod_lt(x.to_nat(), 4294967296, by omega);
+            have is: lower(x).to_nat() = x.to_nat() % 4294967296 := lower_is(x);
             by omega
         }
 
-        theorem cut(x: u64): mul(upper(x).to_nat(), 4294967296) + lower(x).to_nat() = x.to_nat() {
-            cong_args(add, cong_fn(λ (n: ℕ) => mul(n, 4294967296), upper_is(x)), lower_is(x)).trans(div_mul_add_mod(x.to_nat(), 4294967296))
+        theorem cut(x: u64): upper(x).to_nat() * 4294967296 + lower(x).to_nat() = x.to_nat() {
+            cong_args(λ (u, v: ℕ) => u + v, cong_fn(λ (n: ℕ) => n * 4294967296, upper_is(x)), lower_is(x)).trans(div_mul_add_mod(x.to_nat(), 4294967296))
         }
 
-        theorem one_more(b, k, u, l, us, ls: ℕ):
-            mul(mul(k, u) + us, b) + (mul(k, l) + ls) = mul(k, mul(u, b) + l) + (mul(us, b) + ls)
-        {
-            have left: mul(mul(k, u) + us, b) = mul(mul(k, u), b) + mul(us, b) := add_mul_distr(mul(k, u), us, b);
-            have inner: mul(mul(k, u), b) = mul(k, mul(u, b)) := mul_assoc(k, u, b);
-            have right: mul(k, mul(u, b) + l) = mul(k, mul(u, b)) + mul(k, l) := mul_add_distr(k, mul(u, b), l);
+        theorem one_more(b, k, u, l, us, ls: ℕ): (k * u + us) * b + (k * l + ls) = k * (u * b + l) + (us * b + ls) {
+            have left: (k * u + us) * b = (k * u) * b + us * b := add_mul_distr(k * u, us, b);
+            have inner: (k * u) * b = k * (u * b) := mul_assoc(k, u, b);
+            have right: k * (u * b + l) = k * (u * b) + k * l := mul_add_distr(k, u * b, l);
             by omega
         }
 
-        theorem in_halves(ts: Terms): mul(halves(upper, ts), 4294967296) + halves(lower, ts) = ts.worth() {
+        theorem in_halves(ts: Terms): halves(upper, ts) * 4294967296 + halves(lower, ts) = ts.worth() {
             match ts {
                 empty => Refl(),
                 put(k, x, rest) with (ih) =>
-                    one_more(4294967296, k, _, _, _, _).trans(cong_args(add, cong_fn(mul(k), cut(x)), ih)),
+                    one_more(4294967296, k, _, _, _, _).trans(cong_args(λ (u, v: ℕ) => u + v, cong_fn(λ v => k * v, cut(x)), ih)),
             }
         }
 
@@ -185,7 +180,7 @@ namespace Native {
             }
         }
 
-        theorem and_known_is(x: u64, c: ℕ, h: x.to_nat() + c < pow(2, 64)): and_known(x, c).to_nat() = x.to_nat() + c {
+        theorem and_known_is(x: u64, c: ℕ, h: x.to_nat() + c < 2 ^ 64): and_known(x, c).to_nat() = x.to_nat() + c {
             match c {
                 0 => plus_zero_right(x.to_nat()),
                 m + 1 => {
@@ -197,85 +192,86 @@ namespace Native {
             }
         }
 
-        fn low(ts: Terms, c: ℕ) → u64 { and_known(joined(lower, ts), mod(c, 4294967296)) }
+        fn low(ts: Terms, c: ℕ) → u64 { and_known(joined(lower, ts), c % 4294967296) }
 
         // What is too much for the lower half goes to the upper one.
-        fn top(ts: Terms, c: ℕ) → u64 { and_known(joined(upper, ts), div(c, 4294967296)) + upper(ts.low(c)) }
+        fn top(ts: Terms, c: ℕ) → u64 { and_known(joined(upper, ts), c / 4294967296) + upper(ts.low(c)) }
 
         fn bottom(ts: Terms, c: ℕ) → u64 { lower(ts.low(c)) }
 
-        theorem square_next(p: ℕ): mul(Succ(p), Succ(p)) = mul(p, p) + p + p + 1 {
-            have turned: mul(p, Succ(p)) = mul(Succ(p), p) := mul_comm(p, Succ(p));
-            have outer: mul(Succ(p), Succ(p)) = Succ(p) + mul(p, Succ(p)) := Refl();
-            have inner: mul(Succ(p), p) = p + mul(p, p) := Refl();
+        theorem square_next(p: ℕ): Succ(p) * Succ(p) = p * p + p + p + 1 {
+            have turned: p * Succ(p) = Succ(p) * p := mul_comm(p, Succ(p));
+            have outer: Succ(p) * Succ(p) = Succ(p) + p * Succ(p) := Refl();
+            have inner: Succ(p) * p = p + p * p := Refl();
             by omega
         }
 
         theorem two_fit(
             p, w, u, q, h: ℕ,
             light: w <= p,
-            hu: u <= mul(w, p),
+            hu: u <= w * p,
             hq: q <= p,
             hh: h <= p,
-        ): u + q + h < mul(Succ(p), Succ(p)) {
-            have most: mul(w, p) <= mul(p, p) := mul_le_mono_r(p, _, _, light);
-            have square: mul(Succ(p), Succ(p)) = mul(p, p) + p + p + 1 := square_next(p);
+        ): u + q + h < Succ(p) * Succ(p) {
+            have most: w * p <= p * p := mul_le_mono_r(p, _, _, light);
+            have square: Succ(p) * Succ(p) = p * p + p + p + 1 := square_next(p);
             by omega
         }
 
         theorem all_parts(
             b, u, q, h, l, low, m, c, d, w: ℕ,
-            hc: mul(q, b) + m = c,
-            hl: mul(h, b) + l = low,
+            hc: q * b + m = c,
+            hl: h * b + l = low,
             sum: low = d + m,
-            whole: mul(u, b) + d = w,
-        ): mul(u + q + h, b) + l = w + c {
-            have three: mul(u + q + h, b) = mul(u + q, b) + mul(h, b) := add_mul_distr(u + q, h, b);
-            have two: mul(u + q, b) = mul(u, b) + mul(q, b) := add_mul_distr(u, q, b);
+            whole: u * b + d = w,
+        ): (u + q + h) * b + l = w + c {
+            have three: (u + q + h) * b = (u + q) * b + h * b := add_mul_distr(u + q, h, b);
+            have two: (u + q) * b = u * b + q * b := add_mul_distr(u, q, b);
             by omega
         }
 
-        theorem low_fits(ts: Terms, c: ℕ, light: ts.weight() <= 4294967295):
-            halves(lower, ts) + mod(c, 4294967296) + 0 < pow(2, 64)
-        {
-            have below: mod(c, 4294967296) < 4294967296 := mod_lt(c, 4294967296, by omega);
+        theorem low_fits(
+            ts: Terms, c: ℕ,
+            light: ts.weight() <= 4294967295,
+        ): halves(lower, ts) + c % 4294967296 + 0 < 2 ^ 64 {
+            have below: c % 4294967296 < 4294967296 := mod_lt(c, 4294967296, by omega);
             two_fit(4294967295, ts.weight(), _, _, 0, light, halves_bound(lower, 4294967295, lower_small, ts), by omega, by omega)
         }
 
-        theorem high_fits(ts: Terms, c: ℕ, h: c < pow(2, 64), light: ts.weight() <= 4294967295):
-            halves(upper, ts) + div(c, 4294967296) + upper(ts.low(c)).to_nat() < pow(2, 64)
+        theorem high_fits(ts: Terms, c: ℕ, h: c < 2 ^ 64, light: ts.weight() <= 4294967295):
+            halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat() < 2 ^ 64
         {
-            have few: div(c, 4294967296) < 4294967296 := div_lt_of_lt_mul(c, 4294967296, 4294967296, h);
+            have few: c / 4294967296 < 4294967296 := div_lt_of_lt_mul(c, 4294967296, 4294967296, h);
             two_fit(4294967295, ts.weight(), _, _, _, light, halves_bound(upper, 4294967295, upper_small, ts), by omega, upper_small(ts.low(c)))
         }
 
         theorem low_is(ts: Terms, c: ℕ, light: ts.weight() <= 4294967295):
-            ts.low(c).to_nat() = halves(lower, ts) + mod(c, 4294967296)
+            ts.low(c).to_nat() = halves(lower, ts) + c % 4294967296
         {
             have down: joined(lower, ts).to_nat() = halves(lower, ts) :=
                 joined_is(lower, 4294967295, le_of_leb(_, _, Refl()), lower_small, ts)(light);
-            have fits: halves(lower, ts) + mod(c, 4294967296) + 0 < pow(2, 64) := low_fits(ts, c, light);
-            Eq::trans(and_known_is(joined(lower, ts), _, by omega), cong_fn(λ (n: ℕ) => n + mod(c, 4294967296), down))
+            have fits: halves(lower, ts) + c % 4294967296 + 0 < 2 ^ 64 := low_fits(ts, c, light);
+            Eq::trans(and_known_is(joined(lower, ts), _, by omega), cong_fn(λ (n: ℕ) => n + c % 4294967296, down))
         }
 
-        theorem top_is(ts: Terms, c: ℕ, h: c < pow(2, 64), light: ts.weight() <= 4294967295):
-            ts.top(c).to_nat() = halves(upper, ts) + div(c, 4294967296) + upper(ts.low(c)).to_nat()
+        theorem top_is(ts: Terms, c: ℕ, h: c < 2 ^ 64, light: ts.weight() <= 4294967295):
+            ts.top(c).to_nat() = halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat()
         {
             have up: joined(upper, ts).to_nat() = halves(upper, ts) :=
                 joined_is(upper, 4294967295, le_of_leb(_, _, Refl()), upper_small, ts)(light);
-            have fits: halves(upper, ts) + div(c, 4294967296) + upper(ts.low(c)).to_nat() < pow(2, 64) :=
+            have fits: halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat() < 2 ^ 64 :=
                 high_fits(ts, c, h, light);
-            have most: and_known(joined(upper, ts), div(c, 4294967296)).to_nat() = joined(upper, ts).to_nat() + div(c, 4294967296) :=
+            have most: and_known(joined(upper, ts), c / 4294967296).to_nat() = joined(upper, ts).to_nat() + c / 4294967296 :=
                 and_known_is(joined(upper, ts), _, by omega);
-            have sum: (and_known(joined(upper, ts), div(c, 4294967296)) + upper(ts.low(c))).to_nat() = halves(upper, ts) + div(c, 4294967296) + upper(ts.low(c)).to_nat() :=
+            have sum: (and_known(joined(upper, ts), c / 4294967296) + upper(ts.low(c))).to_nat() = halves(upper, ts) + c / 4294967296 + upper(ts.low(c)).to_nat() :=
                 by omega;
             sum
         }
 
-        theorem top_and_bottom(ts: Terms, c: ℕ, h: c < pow(2, 64), light: ts.weight() <= 4294967295):
-            mul(ts.top(c).to_nat(), 4294967296) + ts.bottom(c).to_nat() = ts.worth() + c
+        theorem top_and_bottom(ts: Terms, c: ℕ, h: c < 2 ^ 64, light: ts.weight() <= 4294967295):
+            (ts.top(c).to_nat()) * 4294967296 + ts.bottom(c).to_nat() = ts.worth() + c
         {
-            cong_fn(λ (n: ℕ) => mul(n, 4294967296) + ts.bottom(c).to_nat(), top_is(ts, c, h, light)).trans(all_parts(4294967296, _, _, _, _, _, _, _, _, _, div_mul_add_mod(c, 4294967296), cut(ts.low(c)), low_is(ts, c, light), in_halves(ts)))
+            cong_fn(λ (n: ℕ) => n * 4294967296 + ts.bottom(c).to_nat(), top_is(ts, c, h, light)).trans(all_parts(4294967296, _, _, _, _, _, _, _, _, _, div_mul_add_mod(c, 4294967296), cut(ts.low(c)), low_is(ts, c, light), in_halves(ts)))
         }
 
         // `s` and `a` against `t` and `b`.
@@ -293,11 +289,11 @@ namespace Native {
             p, h, g, l, m, a, b: ℕ,
             less: h < g,
             small: l <= p,
-            ha: mul(h, Succ(p)) + l = a,
-            hb: mul(g, Succ(p)) + m = b,
+            ha: h * Succ(p) + l = a,
+            hb: g * Succ(p) + m = b,
         ): a <= b {
-            have step: mul(Succ(h), Succ(p)) <= mul(g, Succ(p)) := mul_le_mono_r(Succ(p), _, _, less);
-            have opened: mul(Succ(h), Succ(p)) = Succ(p) + mul(h, Succ(p)) := Refl();
+            have step: Succ(h) * Succ(p) <= g * Succ(p) := mul_le_mono_r(Succ(p), _, _, less);
+            have opened: Succ(h) * Succ(p) = Succ(p) + h * Succ(p) := Refl();
             by omega
         }
 
@@ -305,32 +301,34 @@ namespace Native {
             p, h, g, l, m, a, b: ℕ,
             less: g < h,
             small: m <= p,
-            ha: mul(h, Succ(p)) + l = a,
-            hb: mul(g, Succ(p)) + m = b,
+            ha: h * Succ(p) + l = a,
+            hb: g * Succ(p) + m = b,
         ): b < a {
-            have step: mul(Succ(g), Succ(p)) <= mul(h, Succ(p)) := mul_le_mono_r(Succ(p), _, _, less);
-            have opened: mul(Succ(g), Succ(p)) = Succ(p) + mul(g, Succ(p)) := Refl();
+            have step: Succ(g) * Succ(p) <= h * Succ(p) := mul_le_mono_r(Succ(p), _, _, less);
+            have opened: Succ(g) * Succ(p) = Succ(p) + g * Succ(p) := Refl();
             by omega
         }
 
-        theorem moved(a, b, c, d: ℕ, h: a + d = b + c): leb(a, c) = leb(b, d) {
+        theorem moved(a, b, c, d: ℕ, h: a + d = b + c): Nat::le_bool(a, c) = Nat::le_bool(b, d) {
             match below_or_ge(c, a) {
                 Inl(low) => leb_false(a, c, low).trans(leb_false(b, d, by omega).symm),
                 Inr(high) => leb_true(a, c, high).trans(leb_true(b, d, by omega).symm),
             }
         }
 
-        theorem same_yes(n, m: ℕ, h: n = m): same(n, m) { reflected_true(same(n, m), same_reflects(n, m), h) }
+        theorem same_yes(n, m: ℕ, h: n = m): Nat::eq_bool(n, m) {
+            Reflects::eq_true(Nat::eq_bool(n, m), same_reflects(n, m), h)
+        }
 
-        theorem same_no(n, m: ℕ, h: m < n): same(n, m) = false {
-            reflected_false(same(n, m), same_reflects(n, m), λ is => by omega)
+        theorem same_no(n, m: ℕ, h: m < n): Nat::eq_bool(n, m) = false {
+            Reflects::eq_false(Nat::eq_bool(n, m), same_reflects(n, m), λ is => by omega)
         }
 
         fn digits_at_most(h, l, g, m: ℕ) → Bool {
-            match leb(Succ(h), g) {
+            match Nat::le_bool(Succ(h), g) {
                 true => true,
-                false => match same(h, g) {
-                    true => leb(l, m),
+                false => match Nat::eq_bool(h, g) {
+                    true => Nat::le_bool(l, m),
                     false => false,
                 },
             }
@@ -341,18 +339,18 @@ namespace Native {
             p, h, g, l, m, a, b: ℕ,
             hl: l <= p,
             hm: m <= p,
-            ha: mul(h, Succ(p)) + l = a,
-            hb: mul(g, Succ(p)) + m = b,
-        ): digits_at_most(h, l, g, m) = leb(a, b) {
+            ha: h * Succ(p) + l = a,
+            hb: g * Succ(p) + m = b,
+        ): digits_at_most(h, l, g, m) = Nat::le_bool(a, b) {
             let over := λ (c: Bool) => match c {
                 true => true,
-                false => match same(h, g) {
-                    true => leb(l, m),
+                false => match Nat::eq_bool(h, g) {
+                    true => Nat::le_bool(l, m),
                     false => false,
                 },
             };
             let even := λ (c: Bool) => match c {
-                true => leb(l, m),
+                true => Nat::le_bool(l, m),
                 false => false,
             };
             match below_or_ge(h, g) {
@@ -363,7 +361,7 @@ namespace Native {
                         cong_fn(even, same_no(h, g, above)).trans(leb_false(a, b, digits_above(p, h, g, l, m, a, b, above, hm, ha, hb)).symm),
                     Inr(other) => {
                         have is: h = g := by omega;
-                        have sides: mul(h, Succ(p)) = mul(g, Succ(p)) := cong_fn(λ (n: ℕ) => mul(n, Succ(p)), is);
+                        have sides: h * Succ(p) = g * Succ(p) := cong_fn(λ (n: ℕ) => n * Succ(p), is);
                         cong_fn(even, same_yes(h, g, is)).trans(moved(l, a, m, b, by omega))
                     },
                 }),
@@ -372,8 +370,8 @@ namespace Native {
 
         theorem at_most_is(
             s: Terms, a: ℕ, t: Terms, b: ℕ,
-            ha: a < pow(2, 64), hb: b < pow(2, 64), hs: s.weight() <= 4294967295, ht: t.weight() <= 4294967295,
-        ): s.at_most(a, t, b) = leb(s.worth() + a, t.worth() + b) {
+            ha: a < 2 ^ 64, hb: b < 2 ^ 64, hs: s.weight() <= 4294967295, ht: t.weight() <= 4294967295,
+        ): s.at_most(a, t, b) = Nat::le_bool(s.worth() + a, t.worth() + b) {
             digits(4294967295, _, _, _, _, _, _, lower_small(s.low(a)), lower_small(t.low(b)), top_and_bottom(s, a, ha, hs), top_and_bottom(t, b, hb, ht))
         }
     }

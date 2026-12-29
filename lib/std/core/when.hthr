@@ -151,7 +151,7 @@ theorem When::option_val<T, P>(w: When<T, P>, h: P): w.option() = Some(w.val(Squ
 theorem When::option_some_iff<T, P>(w: When<T, P>): (∃ v: T, w.option() = Some(v)) ↔ P {
     match w {
         Present(v, p) => ⟨λ e => p, λ h => ⟨v, Refl(Some(v))⟩⟩,
-        Absent(n) => ⟨λ e => Option::none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))⟩,
+        Absent(n) => ⟨λ e => Option::none_ne_some(e.proof), λ h => false_elim(n(h))⟩,
     }
 }
 

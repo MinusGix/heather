@@ -1,4 +1,6 @@
+import self::dec;
 import self::list_finite;
+import std::order::semilattice;
 
 inductive SetTree<A> {
     SetVacant,
@@ -130,4 +132,56 @@ theorem SetTree::image_composition<A, B, C>(f: A → B, g: B → C, xs: SetTree<
     let l := enumerate_tree(xs);
     let gf := λ (a: A) => g(f(a));
     λ (c: C) => enumerate_image(SetTree::image(f, xs), g, c).trans(image_same_members(enumerate_tree(SetTree::image(f, xs)), l.map(f), enumerate_image(xs, f), g, c).trans(same_members_of_eq(l.map(f).map(g), l.map(gf), map_map(l, f, g), c).trans(enumerate_image(xs, gf, c).symm)))
+}
+
+instance<A: Type> Setoid<SetTree<A>> {
+    same := TreeSame<A>,
+    refl := SetTree::same_refl<A>,
+    symm := λ xs ys h => SetTree::same_sym(xs, ys, h),
+    trans := λ xs ys zs h g => SetTree::same_trans(xs, ys, zs, h, g),
+}
+
+instance<A: Type> PartialOrder<SetTree<A>> {
+    le := λ xs ys => ∀ a: A, SetTree::member(a, xs) → SetTree::member(a, ys),
+    le_refl := λ xs a h => h,
+    le_trans := λ xs ys zs h g a m => g(a, h(a, m)),
+    le_of_same := λ xs ys h a m => h(a).mp(m),
+    le_antisymm := λ xs ys h g a => ⟨h(a), g(a)⟩,
+}
+
+instance<A: Type> JoinSemilattice<SetTree<A>> {
+    join := SetTree::union<A>,
+    le_join_left := λ xs ys a h => mem_append_iff(enumerate_tree(xs), enumerate_tree(ys), a).mpr(Inl(h)),
+    le_join_right := λ xs ys a h => mem_append_iff(enumerate_tree(xs), enumerate_tree(ys), a).mpr(Inr(h)),
+    join_le := λ xs ys zs h g a m => match mem_append_iff(enumerate_tree(xs), enumerate_tree(ys), a).mp(m) {
+        Inl(l) => h(a, l),
+        Inr(r) => g(a, r),
+    },
+}
+
+instance<A: Type> OrderBottom<SetTree<A>> {
+    bottom := SetVacant,
+    bottom_le := λ xs a h => false_elim(h),
+}
+
+fn SetTree::has<A: DecEq>(xs: SetTree<A>, x: A) → Bool {
+    match xs {
+        SetVacant => false,
+        SetItem(a) => A.eq_bit(x, a),
+        SetJoin(l, r) with (il, ir) => il || ir,
+    }
+}
+
+theorem SetTree::has_union<A: DecEq>(xs, ys: SetTree<A>, x: A): xs.union(ys).has(x) = (xs.has(x) || ys.has(x)) {
+    Refl()
+}
+
+instance<A: DecEq> DecSet<SetTree<A>, A> {
+    has := SetTree::has<A>,
+    empty := SetVacant,
+    has_empty := λ x => Refl(),
+}
+
+instance<A: DecEq> SetUnion<SetTree<A>, A>(SetTree::has<A>, SetTree::union<A>) {
+    has_union := SetTree::has_union<A>,
 }

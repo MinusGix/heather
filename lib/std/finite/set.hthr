@@ -18,6 +18,7 @@ import std::core::condition;
 import std::core::loop;
 import std::data::list::mem;
 import std::num::operators;
+import std::order::semilattice;
 import std::tactic::ground;
 
 struct FinSet<A: Compare> {
@@ -122,13 +123,13 @@ theorem FinSet::has_image<A: Compare, B: Compare>(s: FinSet<A>, f: A → B, b: B
     rw(FinSet::has_of(s.elems.map(f), b));
     ⟨
         λ h => {
-            let ⟨a, m, e⟩ := mem_map_inv(s.elems, f, b, List::has_iff_mem(_, b).mp(h));
-            ⟨a, List::has_iff_mem(_, a).mpr(m), e⟩
+            let ⟨a, m, e⟩ := mem_map_inv(s.elems, f, b, List::has_iff_mem.mp(h));
+            ⟨a, List::has_iff_mem.mpr(m), e⟩
         },
         λ h => {
             let ⟨a, m, e⟩ := h;
             rw(-e);
-            List::has_iff_mem(_, f(a)).mpr(mem_map(a, s.elems, f, List::has_iff_mem(_, a).mp(m)))
+            List::has_iff_mem.mpr(mem_map(a, s.elems, f, List::has_iff_mem.mp(m)))
         },
     ⟩
 }
@@ -227,16 +228,16 @@ namespace FinSet<A: Compare> {
     fn any(s: FinSet<A>, p: A → Bool) → Bool { s.elems.any(p) }
 
     theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) ↔ (∀ a ∈ s, p(a)) {
-        ⟨λ h a m => List::all_iff.mp(h, a, List::has_iff_mem(_, a).mp(m)), λ h => List::all_iff.mpr(λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))⟩
+        ⟨λ h a m => List::all_iff.mp(h, a, List::has_iff_mem.mp(m)), λ h => List::all_iff.mpr(λ a m => h(a, List::has_iff_mem.mpr(m)))⟩
     }
 
     theorem any_iff(s: FinSet<A>, p: A → Bool): s.any(p) ↔ (∃ a ∈ s, p(a)) {
         ⟨
             λ h => {
                 let ⟨a, m, yes⟩ := List::any_iff.mp(h);
-                ⟨a, List::has_iff_mem(_, a).mpr(m), yes⟩
+                ⟨a, List::has_iff_mem.mpr(m), yes⟩
             },
-            λ ⟨a, m, yes⟩ => List::any_iff.mpr(⟨a, List::has_iff_mem(_, a).mp(m), yes⟩),
+            λ ⟨a, m, yes⟩ => List::any_iff.mpr(⟨a, List::has_iff_mem.mp(m), yes⟩),
         ⟩
     }
 
@@ -268,6 +269,42 @@ namespace FinSet<A: Compare> {
     inst fn eq_test({ s, t: FinSet<A> }) → Decide<s = t> { Decide::of(s.eq_dec(t)) }
 
     inst fn le_test({ s, t: FinSet<A> }) → Decide<s ⊆ t> { Decide::of(s.le_dec(t)) }
+
+    // What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.
+    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
+
+    instance Exact<FinSet<A>> { eq_of_same := λ s t h => h }
+
+    instance PartialOrder<FinSet<A>> {
+        le := FinSet::le,
+        le_refl := FinSet::le_refl,
+        le_trans := λ s t u h g => FinSet::le_trans(h, g),
+        le_of_same := λ s t h => {
+            have same: s = t := h;
+            rw(same);
+            FinSet::le_refl(t)
+        },
+        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
+    }
+
+    instance JoinSemilattice<FinSet<A>> {
+        join := union,
+        le_join_left := le_union_left,
+        le_join_right := le_union_right,
+        join_le := λ s t u h g => union_le(h, g),
+    }
+
+    instance MeetSemilattice<FinSet<A>> {
+        meet := inter,
+        meet_le_left := inter_le_left,
+        meet_le_right := inter_le_right,
+        le_meet := λ s t u h g => le_inter(h, g),
+    }
+
+    instance OrderBottom<FinSet<A>> {
+        bottom := [],
+        bottom_le := empty_le,
+    }
 
     // To prove `P(s)` for every set, prove it for the empty one, and that one new
     // element keeps it.

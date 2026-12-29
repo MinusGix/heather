@@ -21,7 +21,7 @@ struct EEncoding<Op> {
 fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: ℕ) → Option<ℕ> {
     match hs {
         [] => None,
-        [h, ..t] with (ih) => Bool::select(Bool::and(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
+        [h, ..t] with (ih) => Bool::select(Bool::and(Nat::eq_bool(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
     }
 }
 
@@ -187,9 +187,9 @@ theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool):
     check(candidate) = v → Bool::select(v, Some(candidate), None) = Some(c) → check(c)
 {
     match v {
-        false => λ (b: check(candidate) = false, bad: None<A> = Some(c)) => Option::none_ne_some(c, bad, _),
+        false => λ (b: check(candidate) = false, bad: None<A> = Some(c)) => Option::none_ne_some(bad),
         true => λ (b: check(candidate), hit: Some(candidate) = Some(c)) => {
-            let e := Option::some_inj(candidate, c, hit);
+            let e := Option::some_inj(hit);
             cong_fn(check, e.symm).trans(b)
         },
     }
@@ -205,7 +205,7 @@ theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R,
     ecore_validate(candidate) = Some(c) → ecore_check(c)
 {
     match candidate {
-        None => λ (bad: None<ECore<R, D>> = Some(c)) => Option::none_ne_some(c, bad, _),
+        None => λ (bad: None<ECore<R, D>> = Some(c)) => Option::none_ne_some(bad),
         Some(k) => eproblem_solve_sound(k, c),
     }
 }
@@ -217,4 +217,4 @@ theorem rewrite_facts_sample():
     Refl()
 }
 
-theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) = None<ℕ> { Refl() }
+theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], Nat::eq_bool, 3, 1) = None<ℕ> { Refl() }

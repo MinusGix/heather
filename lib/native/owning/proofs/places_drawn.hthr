@@ -44,7 +44,7 @@ namespace Native::Owning::Outline {
                     },
                     none_,
                 ).symm.trans(ok);
-                Option::none_ne_some(_, no.symm, _)
+                Option::none_ne_some(no.symm)
             },
         }
     }
@@ -445,7 +445,7 @@ namespace Native::Owning::Outline {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
                     let two := Places::and_parts_(_, _, h);
-                    cong_cons(x, y, xs, ys, same_sound(x, y, two.fst), ih(ys, two.snd))
+                    cong_cons(same_sound(x, y, two.fst), ih(ys, two.snd))
                 },
             },
         }
@@ -469,7 +469,7 @@ namespace Native::Owning::Outline {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] => λ h => {
                     let two := Places::and_parts_(_, _, h);
-                    cong_cons(x, y, xs, ys, same_how_so(x, y, two.fst), ih(ys, two.snd))
+                    cong_cons(same_how_so(x, y, two.fst), ih(ys, two.snd))
                 },
             },
         }

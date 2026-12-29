@@ -34,9 +34,9 @@ fn exp_series(a: Rat) → Series { Series::mk(1, exp_ratio(a), Rat::abs_ceil(a) 
 
 fn exp_rat(a: Rat) → CReal { exp_series(a).real() }
 
-fn sin_den(k: ℕ) → ℕ { mul(4, mul(k, k)) + mul(10, k) + 5 }
+fn sin_den(k: ℕ) → ℕ { 4 * (k * k) + 10 * k + 5 }
 
-fn cos_den(k: ℕ) → ℕ { mul(4, mul(k, k)) + mul(6, k) + 1 }
+fn cos_den(k: ℕ) → ℕ { 4 * (k * k) + 6 * k + 1 }
 
 fn sin_ratio(a: Rat, k: ℕ) → Rat { -(a * a) * Rat::inv_succ(sin_den(k)) }
 
@@ -45,7 +45,7 @@ fn cos_ratio(a: Rat, k: ℕ) → Rat { -(a * a) * Rat::inv_succ(cos_den(k)) }
 theorem trig_ratio_bound(
     a: Rat, k, j: ℕ,
     h: Rat::abs_ceil(a) <= k,
-    g: mul(k, k) + mul(k, k) <= j,
+    g: k * k + k * k <= j,
 ): (-(a * a) * Rat::inv_succ(j)).abs() <= Rat::inv_succ(1) {
     let x := a.abs();
     let y := Rat::of_nat(k);
@@ -57,17 +57,17 @@ theorem trig_ratio_bound(
         by linarith(h1, h2, (by ring: y * x ≈ x * y))
     };
     have eq: (-(a * a)).abs() ≈ x * x := Rat::field.trans(Rat::abs_neg(a * a), Rat::abs_mul(a, a));
-    ratio_bound(-(a * a), mul(k, k), j, by linarith(eq, sq, Rat::of_int_mul(OfNat(k), OfNat(k))), g)
+    ratio_bound(-(a * a), k * k, j, by linarith(eq, sq, Rat::of_int_mul(OfNat(k), OfNat(k))), g)
 }
 
 theorem trig_den_bound(u, v: ℕ): u + u <= u + (u + (u + (u + 0))) + v { by omega }
 
 theorem sin_small(a: Rat, k: ℕ, h: Rat::abs_ceil(a) <= k): sin_ratio(a, k).abs() <= Rat::inv_succ(1) {
-    trig_ratio_bound(a, k, sin_den(k), h, le_trans(mul(k, k) + mul(k, k), mul(4, mul(k, k)) + mul(10, k), sin_den(k), trig_den_bound(mul(k, k), mul(10, k)), le_add_l(mul(4, mul(k, k)) + mul(10, k), 5)))
+    trig_ratio_bound(a, k, sin_den(k), h, le_trans(k * k + k * k, 4 * (k * k) + 10 * k, sin_den(k), trig_den_bound(k * k, 10 * k), le_add_l(4 * (k * k) + 10 * k, 5)))
 }
 
 theorem cos_small(a: Rat, k: ℕ, h: Rat::abs_ceil(a) <= k): cos_ratio(a, k).abs() <= Rat::inv_succ(1) {
-    trig_ratio_bound(a, k, cos_den(k), h, le_trans(mul(k, k) + mul(k, k), mul(4, mul(k, k)) + mul(6, k), cos_den(k), trig_den_bound(mul(k, k), mul(6, k)), le_add_l(mul(4, mul(k, k)) + mul(6, k), 1)))
+    trig_ratio_bound(a, k, cos_den(k), h, le_trans(k * k + k * k, 4 * (k * k) + 6 * k, cos_den(k), trig_den_bound(k * k, 6 * k), le_add_l(4 * (k * k) + 6 * k, 1)))
 }
 
 fn sin_series(a: Rat) → Series { Series::mk(a, sin_ratio(a), Rat::abs_ceil(a), sin_small(a)) }
@@ -99,13 +99,13 @@ theorem exp_rat_zero(): exp_rat(0) ≈ 1 {
 
 fn atanh_gap(a, b: ℕ) → ℕ { sub(a, b) + sub(b, a) }
 
-fn atanh_X(a, b: ℕ) → ℕ { mul(atanh_gap(a, b), atanh_gap(a, b)) }
+fn atanh_X(a, b: ℕ) → ℕ { atanh_gap(a, b) * atanh_gap(a, b) }
 
-fn atanh_m(a, b: ℕ) → ℕ { mul(a + b, a + b).pred() }
+fn atanh_m(a, b: ℕ) → ℕ { ((a + b) * (a + b)).pred() }
 
-fn atanh_num(x, k: ℕ) → ℕ { mul(2, mul(x, k)) + x }
+fn atanh_num(x, k: ℕ) → ℕ { 2 * (x * k) + x }
 
-fn atanh_den(m, k: ℕ) → ℕ { mul(2, mul(m, k)) + mul(3, m) + mul(2, k) + 2 }
+fn atanh_den(m, k: ℕ) → ℕ { 2 * (m * k) + 3 * m + 2 * k + 2 }
 
 fn atanh_ratio(x, m, k: ℕ) → Rat { Rat::of_nat(atanh_num(x, k)) * Rat::inv_succ(atanh_den(m, k)) }
 
@@ -118,9 +118,9 @@ theorem atanh_arith(x, m, k, u, v: ℕ, h: x + x <= 1 + m, g: u + u <= k + v):
 theorem atanh_small(x, m, k: ℕ, h: x + x <= 1 + m): atanh_ratio(x, m, k).abs() <= Rat::inv_succ(1) {
     let a := Rat::of_nat(atanh_num(x, k));
     let q := mul_le_mono_r(k, x + x, 1 + m, h);
-    let u := mul(x, k);
-    have g: u + u <= k + mul(m, k) := { rw(-add_mul_distr(x, x, k)); q };
-    ratio_bound(a, atanh_num(x, k), atanh_den(m, k), Rat::field.le_of_same(Rat::abs_of_nonneg(a, nonneg(atanh_num(x, k) * 1))), atanh_arith(x, m, k, u, mul(m, k), h, g))
+    let u := x * k;
+    have g: u + u <= k + m * k := { rw(-add_mul_distr(x, x, k)); q };
+    ratio_bound(a, atanh_num(x, k), atanh_den(m, k), Rat::field.le_of_same(Rat::abs_of_nonneg(a, nonneg(atanh_num(x, k) * 1))), atanh_arith(x, m, k, u, m * k, h, g))
 }
 
 fn atanh2(a, b: ℕ, small: atanh_X(a, b) + atanh_X(a, b) <= 1 + atanh_m(a, b)) → Series {
@@ -138,8 +138,8 @@ struct Binade {
 
 fn binade_of(a, b: ℕ) → Binade {
     match nat_le_dec(b.width(), a.width()) {
-        Inl(_) => Binade::mk(a, mul(b, pow(2, sub(a.width(), b.width()))), OfNat(sub(a.width(), b.width()))),
-        Inr(_) => Binade::mk(mul(a, pow(2, sub(b.width(), a.width()))), b, Int::neg_of_nat(sub(b.width(), a.width()))),
+        Inl(_) => Binade::mk(a, b * pow(2, sub(a.width(), b.width())), OfNat(sub(a.width(), b.width()))),
+        Inr(_) => Binade::mk(a * pow(2, sub(b.width(), a.width())), b, Int::neg_of_nat(sub(b.width(), a.width()))),
     }
 }
 

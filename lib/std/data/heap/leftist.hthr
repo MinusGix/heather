@@ -119,7 +119,7 @@ namespace HeapTree<A: Compare> {
     theorem items_of_none({ t: HeapTree<A> }, h: t.top() = None): t.items() = Multiset::empty {
         match t {
             leaf => Refl(),
-            node(_, x, _, _) => Option::none_ne_some(x, h, _),
+            node(_, x, _, _) => Option::none_ne_some(h.symm),
         }
     }
 
@@ -129,7 +129,7 @@ namespace HeapTree<A: Compare> {
         match t {
             leaf => by ground(top, h),
             node(n, y, s, t) => {
-                rw(count_node(n, y, s, t, a), Option::some_inj(y, x, h));
+                rw(count_node(n, y, s, t, a), Option::some_inj(h));
                 rw(-count_merge(s, t, a));
                 Refl()
             },
@@ -217,7 +217,7 @@ namespace HeapTree<A: Compare> {
     theorem top_least({ t: HeapTree<A> }, { x: A }, h: t.Ordered(), top: t.top() = Some(x)): AtMost(x, t) {
         match t {
             leaf => by ground(HeapTree::top, top),
-            node(n, y, s, t) => at_most_top(by ground(A.le_refl(x), Option::some_inj(y, x, top)), h),
+            node(n, y, s, t) => at_most_top(by ground(A.le_refl(x), Option::some_inj(top)), h),
         }
     }
 }
@@ -302,7 +302,7 @@ namespace HeapTree<A: Compare> {
 
     theorem size_rest({ t: HeapTree<A> }, { x: A }, h: t.top() = Some(x)): t.size() = t.rest().size() + 1 {
         match t {
-            leaf => Option::none_ne_some(x, h, _),
+            leaf => Option::none_ne_some(h),
             node(_, _, s, t) => cong_fn(λ n => n + 1, size_merge(s, t)).symm,
         }
     }

@@ -17,7 +17,6 @@ import std::memory::middle;
 import std::memory::memory;
 import std::memory::heap::contents;
 import std::memory::heap::contract::{ Ask };
-import std::memory::heap::blocks::{ none_or_some };
 import self::at;
 
 // How much room it has after it has grown so often: 0, 4, 8, 16 and so on.
@@ -158,7 +157,7 @@ theorem put_behind<M: Remembers>(
         items: InBlock {
             ws: put_at(l.ws, i.to_nat(), x, low_ws),
             here: bs.here(b.to_nat(), _),
-            long: length_replace(_, _, _).trans(long),
+            long: length_replace.trans(long),
             items: {
                 rw(more, -is);
                 take_next(_, i.to_nat(), nth_put_at_same(l.ws, i.to_nat(), x, low_ws)).trans(cong_fn(λ (ys: List<u64>) => ys ++ [x], List::take_put(l.ws, i.to_nat(), x, low_ws).trans(cong_fn(λ (n: ℕ) => l.ws.take(n), is).trans(l.items))))
@@ -194,7 +193,7 @@ theorem Lies::in_place<M: Remembers>(
 theorem VecAt::next_is(
     v: VecAt, step: ℕ,
     room: v.room.to_nat() = room_at(step),
-    small: room_at(step) + room_at(step) < pow(2, 64),
+    small: room_at(step) + room_at(step) < 2 ^ 64,
 ): v.next_room().to_nat() = room_at(Succ(step)) {
     rw(VecAt::next_room);
     match step {
@@ -204,7 +203,7 @@ theorem VecAt::next_is(
         },
         k + 1 => {
             have room: v.room.to_nat() = doubled(k) := room;
-            have small: doubled(k) + doubled(k) < pow(2, 64) := small;
+            have small: doubled(k) + doubled(k) < 2 ^ 64 := small;
             have some := doubled_some(k);
             if none: v.room = 0 {
                 false_elim(by omega)
@@ -253,7 +252,7 @@ theorem VecAt::moved_new<M: Remembers>(
     have no_items: v.len.to_nat() = 0 := size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), empty));
     rw(copy_none(h1, v.start, b, v.len, no_items));
     if some: v.room != 0 {
-        false_elim(some(BitVec::to_nat_inj(_, _, none)))
+        false_elim(some(BitVec::to_nat_inj(none)))
     } else {
         have items: InBlock(bs.with (b.to_nat(), Some(f.found)), b.to_nat(), 4, xs) := InBlock::mk(
             f.found,
@@ -281,7 +280,7 @@ theorem VecAt::moved_on<M: Remembers>(
     rw(VecAt::move_to);
     have some := doubled_some(k);
     have apart: ¬(v.start.to_nat() = b.to_nat()) :=
-        λ same => none_or_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
+        λ same => Option::none_ne_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
     let ds := bs.with (b.to_nat(), Some(f.found));
     have still: ds(v.start.to_nat()) = Some(old.ws) := bs.other(b.to_nat(), _, apart).trans(old.here);
     have in_old: v.len.to_nat() <= old.ws.len() := { rw(size, old.long); old.fits };
@@ -408,13 +407,13 @@ theorem Lies::fits<M: Remembers>(
 
 theorem Lies::small<M: Remembers>(
     { s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs),
-): room_at(l.step) + room_at(l.step) < pow(2, 64) {
+): room_at(l.step) + room_at(l.step) < 2 ^ 64 {
     match l {
         Lies::mk(bs, step, now, _, _, items, _) => match step {
-            0 => le_of_leb(1, pow(2, 64), Refl()),
+            0 => le_of_leb(1, 2 ^ 64, Refl()),
             k + 1 => {
                 let b: InBlock(bs, v.start.to_nat(), doubled(k), xs) := items;
-                eq_subst_l(λ (n: ℕ) => n + n < pow(2, 64), b.long, M.bound(s, _, h, bs, now, _, _, b.here))
+                eq_subst_l(λ (n: ℕ) => n + n < 2 ^ 64, b.long, M.bound(s, _, h, bs, now, _, _, b.here))
             },
         },
     }
@@ -469,7 +468,7 @@ theorem Lies::see<M: Remembers, R>(
             0 => {
                 have none: xs = [] := items;
                 have zero: v.len = 0 :=
-                    BitVec::to_nat_inj(_, _, size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), none)));
+                    BitVec::to_nat_inj(size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), none)));
                 rw(VecAt::see, zero, none);
                 M.nothing(h, v.start, R, f)
             },

@@ -36,16 +36,16 @@ theorem twice_around():
 ## Choosing an example
 
 The thin category `discrete(A)` has paths for arrows and relates every pair
-of parallel arrows by `Unit`. In `path_category(A)` the comparison itself
+of parallel arrows by `Unit`. In `Path::category(A)` the comparison itself
 is an identity between paths. Path induction proves the groupoid laws,
 without equating arbitrary loops. `BZ2()` has one object, Boolean arrows
 and XOR composition. `BZ2::loop_ne_refl` separates the two arrows in this
 hom setoid. It makes no claim about nontrivial identity proofs in `Unit`.
 
 `examples.hthr` builds a discrete category on `DataFin(n)` and two views
-of naturals. In `nat_category()`, arrows witness inequalities. In
-`nat_delooping()`, numbers are endomorphisms and composition adds them.
-`curry_adjunction(A)` exhibits product with a setoid A as the left adjoint
+of naturals. In `NatCat::category()`, arrows witness inequalities. In
+`NatCat::delooping()`, numbers are endomorphisms and composition adds them.
+`HSetoid::curry_adjunction(A)` exhibits product with a setoid A as the left adjoint
 to the representable `hom_from(SetoidCat(),A)`. Evaluation respects a
 change of function by pointwise comparison and a change of argument by
 the map's respect law.
@@ -57,12 +57,12 @@ the map's respect law.
 | category | `op`, `ProdCat`, `preorder_cat`, `monoid_cat`, `SetoidCat` |
 | functor | `comp_functor`, `op_functor`, `prod_functor`, `hom_from`, `hom_to` |
 | nat_trans | `vcomp`, whiskering, `hcomp`, `interchange`, `Fun` |
-| iso | `inverse_unique`, `map_iso`, `iso_mono`, `iso_epi`, `NatIso`, `CatEquiv` |
-| groupoid | `path_groupoid`, `product_groupoid`, `op_groupoid`, `functor_preserves_inverse` |
-| adjunction | `adj_to_hom` and `hom_to_adj` with four componentwise recovery laws, `compose_adjunction`, `left_adjoint_unique`, `right_adjoint_unique` |
+| iso | `Iso::inverse_unique`, `Iso::map`, `Iso::mono`, `Iso::epi`, `NatIso`, `CatEquiv` |
+| groupoid | `Path::groupoid`, `Groupoid::product`, `Groupoid::op`, `Groupoid::functor_preserves_inverse` |
+| adjunction | `Adjunction::to_hom` and `HomAdj::to_adj` with four componentwise recovery laws, `Adjunction::compose`, `Adjunction::left_unique`, `Adjunction::right_unique` |
 | yoneda | `Yoneda::iso` is a setoid isomorphism. Evaluation at the identity and extension along arrows are natural in both variables. `Yoneda::fully_faithful` uses the opposite category. `Yoneda::reflect_iso` recovers an isomorphism from covariant representables. |
-| limits | Terminal and initial uniqueness, binary product and coproduct symmetry and associativity, preservation by adjoints, `equalizer_iso`, `pullback_pasting`, `pullback_cancel_right` |
-| monad | `adjunction_monad`, `Kleisli`, `EMAlgebra`, `free_algebra`, `extend_unit`, `extend_restrict`, `option_monad`, `list_monad` |
+| limits | Terminal and initial uniqueness, binary product and coproduct symmetry and associativity, preservation by adjoints, `Equalizer::iso`, `IsPullback::pasting`, `IsPullback::cancel_right` |
+| monad | `Monad::of_adjunction`, `Kleisli`, `EMAlgebra`, `EMAlgebra::free`, `EMAlgebra::extend_unit`, `EMAlgebra::extend_restrict`, `OptionMonad::monad`, `ListMonad::monad` |
 
 ## Verification
 

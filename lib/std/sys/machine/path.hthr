@@ -28,6 +28,7 @@
 // of them apart from their spans are in `list_path.hthr`.
 import std::core::logic;
 import std::core::option;
+import std::core::relation::setoid;
 import std::data::list::list;
 import self::location;
 
@@ -56,7 +57,7 @@ fn Path::valid<S, V>(p: Path<S, V>, s: S) → Bool { p.get(s).is_some() }
 theorem Path::valid_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) = o → p.Valid(s) ∨ ¬p.Valid(s) {
     λ o => match o {
         Some(a) => λ e => Inl(⟨a, e⟩),
-        None => λ e => Inr(λ (v: p.Valid(s)) => Option::none_ne_some(_, (e).symm.trans(v.proof), _)),
+        None => λ e => Inr(λ (v: p.Valid(s)) => Option::none_ne_some((e).symm.trans(v.proof))),
     }
 }
 
@@ -120,7 +121,7 @@ theorem Path::of_location_laws<S, A>(
     l: Location<S, A>,
     laws: LocationLaws<S, A>(l),
 ): PathLaws<S, A>(Path::of_location(l)) {
-    PathLaws::mk(λ s a v _ => cong_fn(λ (x: A) => Some(x), laws.put_get(s, v)), λ s a h => cong_fn(λ (x: A) => l.write(s, x), Option::some_inj(l.read(s), a, h).symm).trans(laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option::none_ne_some(l.read(s), h, l.write(s, v) = s))
+    PathLaws::mk(λ s a v _ => cong_fn(λ (x: A) => Some(x), laws.put_get(s, v)), λ s a h => cong_fn(λ (x: A) => l.write(s, x), Option::some_inj(h).symm).trans(laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option::none_ne_some(h.symm))
 }
 
 theorem Path::of_location_valid<S, A>(l: Location<S, A>, s: S): Path::of_location(l).Valid(s) {
@@ -158,7 +159,7 @@ theorem Path::location_laws<S, V>(
     laws: PathLaws<S, V>(p),
     total: PathTotal<S, V>(p),
 ): LocationLaws<S, V>(p.location(total)) {
-    LocationLaws::mk(λ s => laws.get_set(s, total.read(s), total.reads(s)), λ s v => Option::some_inj(total.read(p.set(s, v)), v, total.reads(p.set(s, v)).symm.trans(laws.set_get(s, total.read(s), v, total.reads(s)))), λ s v w => laws.set_set(s, v, w))
+    LocationLaws::mk(λ s => laws.get_set(s, total.read(s), total.reads(s)), λ s v => Option::some_inj(total.reads(p.set(s, v)).symm.trans(laws.set_get(s, total.read(s), v, total.reads(s)))), λ s v w => laws.set_set(s, v, w))
 }
 
 fn Path::of_location_total<S, A>(l: Location<S, A>) → PathTotal<S, A>(Path::of_location(l)) {
@@ -225,7 +226,7 @@ theorem Path::then_valid_outer<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S):
 {
     λ o => match o {
         Some(a) => λ e _ => ⟨a, e⟩,
-        None => λ e v => Option::none_ne_some(_, Path::then_get_none(p, q, s, e).symm.trans(v.proof), _),
+        None => λ e v => Option::none_ne_some(Path::then_get_none(p, q, s, e).symm.trans(v.proof)),
     }
 }
 
@@ -241,7 +242,7 @@ theorem Path::then_set_get_of<S, A, B>(
             rw(Path::then_set_at(p, q, s, a, e, b), Path::then_get_at(p, q, p.set(s, q.set(a, b)), q.set(a, b), pl.set_get(s, a, q.set(a, b), e)));
             ql.set_get(a, c, b, inner)
         },
-        None => λ e h => Option::none_ne_some(c, Path::then_get_none(p, q, s, e).symm.trans(h), _),
+        None => λ e h => Option::none_ne_some(Path::then_get_none(p, q, s, e).symm.trans(h)),
     }
 }
 
@@ -350,7 +351,7 @@ theorem Apart::disjoint<S, A, B>(
     apart: PathApart<S, A, B>(p, q),
     tp: PathTotal<S, A>(p), tq: PathTotal<S, B>(q),
 ): Disjoint<S, A, B>(p.location(tp), q.location(tq)) {
-    Disjoint::mk(λ s v => Option::some_inj(tp.read(q.set(s, v)), tp.read(s), tp.reads(q.set(s, v)).symm.trans(apart.left_after_right(s, v).trans(tp.reads(s)))), λ s v => Option::some_inj(tq.read(p.set(s, v)), tq.read(s), tq.reads(p.set(s, v)).symm.trans(apart.right_after_left(s, v).trans(tq.reads(s)))), apart.writes_commute)
+    Disjoint::mk(λ s v => Option::some_inj(tp.reads(q.set(s, v)).symm.trans(apart.left_after_right(s, v).trans(tp.reads(s)))), λ s v => Option::some_inj(tq.reads(p.set(s, v)).symm.trans(apart.right_after_left(s, v).trans(tq.reads(s)))), apart.writes_commute)
 }
 
 // Apart paths' writes in either order give one owner, which reads back both
@@ -495,6 +496,13 @@ theorem PathSame::then<S, V>(
     f: PathSame<S, V>(q, r),
 ): PathSame<S, V>(p, r) {
     PathSame::mk(λ s => e.gets(s).trans(f.gets(s)), λ s v => e.sets(s, v).trans(f.sets(s, v)))
+}
+
+instance<S: Type, V: Type> Setoid<Path<S, V>> {
+    same := λ p q => PathSame<S, V>(p, q),
+    refl := PathSame::same,
+    symm := PathSame::symm,
+    trans := PathSame::then,
 }
 
 theorem PathLaws::respects<S, V>(
@@ -714,7 +722,7 @@ theorem Path::guard_on_of<S, V>(ok: S → Bool, p: Path<S, V>, s: S, a: V):
 {
     λ c => match c {
         true => λ e _ => e,
-        false => λ e h => Option::none_ne_some(_, Path::guard_get_off(ok, p, s, e).symm.trans(h), _),
+        false => λ e h => Option::none_ne_some(Path::guard_get_off(ok, p, s, e).symm.trans(h)),
     }
 }
 

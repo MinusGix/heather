@@ -803,10 +803,10 @@ to call at the end. That can come into the list when a program needs it.
 *Can all of it be true?* If not, a theorem about a process would say nothing. [`Started`](../../lib/x86/Thread/Programs/Started.hthr) has a memory for `./hello a bc` where all of it holds, whatever is in the other registers. And a program that writes out its own stack
 was started 205 times on Linux 6.18, with up to 500 arguments: RSP, the number, the addresses and the texts were as the list says. That was tried by hand and isn't in the suite.
 
-The first word is the name that the program was started with, which `main` doesn't get. Linux adds an empty one if there is none, since version 5.18. `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
+When `argc >= 1`, the first word is the name that the program was started with, which `main` doesn't get; if a loader starts the program with `argc == 0` (such as Linux < 5.18 or a custom `execve(path, {NULL}, envp)`), `Linux::Begins`, `_start`, and `Arguments` handle it cleanly (`count == 0`, empty name and words). `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
 A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
 
-*From a file on the disk.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. [`Files`](../../lib/x86/Thread/Programs/Files.hthr) joins this to the format that `heather run` uses (`Elf::read_program` in `lib/native/executable`):
+*From a file on the disk.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. [`Files`](../../lib/x86/Thread/Programs/Files.hthr) joins this to the format that `heather run` uses (`Elf::read_program` in `lib/native/executable`; see [ELF object files and executables](../native/elf-design.md) for the full ELF64 design and roadmap):
 
 - `Image::of` turns what `Elf::read_program` finds in a file into an image, whose parts come one after another (`program_ordered`).
 - What `Linux::Begins` says of a new program is everything that `Elf::Started` says of its file (`Started::of`), if the processor has what the compiler's code uses (`Offered`, which is `cmov` today). So there is one list of assumptions about the start of a program, and a proof by registers and memory can use it as well as one by system calls.

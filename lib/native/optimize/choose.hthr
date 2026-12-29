@@ -108,7 +108,7 @@ namespace Native::Optimize {
             None => None,
             Some(n) => match y {
                 None => None,
-                Some(m) => one_of(same(n, m), Some(n), None),
+                Some(m) => one_of(Nat::eq_bool(n, m), Some(n), None),
             },
         }
     }
@@ -159,7 +159,8 @@ namespace Native::Optimize {
         let gives := in_both(a.types)(a.gives, b.gives);
         match one_of(same_label(outs, a.types, a.label)(b.types, b.label), choosing_price(a.types)(gives, steers_choice(marked, steered_at(outs, a.types, a.label)(fs)), a.price + b.price), None) {
             None => None,
-            Some(n) => one_of(leb(n, choice_enough(marked)), Some(straight_choice(outs, c, a, b, gives, n)), None),
+            Some(n) =>
+                one_of(Nat::le_bool(n, choice_enough(marked)), Some(straight_choice(outs, c, a, b, gives, n)), None),
         }
     }
 
@@ -176,13 +177,13 @@ namespace Native::Optimize {
         let go: (s: Bool) → (same_label(outs, a.types, a.label)(b.types, b.label) = s) → (x: Option<ℕ>) → P(match one_of(s, x, None) {
             None => None,
             Some(n) =>
-                one_of(leb(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None),
+                one_of(Nat::le_bool(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None),
         }) := λ s => match s {
             false => λ _ _ => (),
             true => λ q x => match x {
                 None => (),
                 Some(n) =>
-                    one_of_is(P, leb(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None, straight_choice_is(D, us, outs, c, yes, no, a, b, gives, n, q, ia, ib), ()),
+                    one_of_is(P, Nat::le_bool(n, choice_enough(marked)), Some(straight_choice(outs, c.n, a, b, gives, n)), None, straight_choice_is(D, us, outs, c, yes, no, a, b, gives, n, q, ia, ib), ()),
             },
         };
         go(_, Refl(), _)
@@ -239,7 +240,8 @@ namespace Native::Optimize {
     ) → Option<Straight(outs)> {
         match s {
             None => None,
-            Some(s) => one_of(leb(price + s.price, enough), Some(straight_set(outs, k, o, ns, price, s)), None),
+            Some(s) =>
+                one_of(Nat::le_bool(price + s.price, enough), Some(straight_set(outs, k, o, ns, price, s)), None),
         }
     }
 
@@ -269,7 +271,7 @@ namespace Native::Optimize {
             true => λ q s => match s {
                 None => λ _ => (),
                 Some(s) =>
-                    λ i => one_of_is(Perhaps(StraightIs(D, us, outs, now)), leb(usual_price(o) + s.price, enough), Some(straight_set(outs, us.size, o, ns, usual_price(o), s)), None, straight_set_is(D, us, o, xs, outs, usual_price(o), q, old, s, i), ()),
+                    λ i => one_of_is(Perhaps(StraightIs(D, us, outs, now)), Nat::le_bool(usual_price(o) + s.price, enough), Some(straight_set(outs, us.size, o, ns, usual_price(o), s)), None, straight_set_is(D, us, o, xs, outs, usual_price(o), q, old, s, i), ()),
             },
         };
         TurnedIs::mk(go(_, Refl(), _, a.straight), λ d z was => (was.fst, a.code(_, z, was.snd)))

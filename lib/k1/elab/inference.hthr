@@ -39,7 +39,7 @@ fn assign_meta(sol: Solutions, i: ℕ, actual: Expr, depth: ℕ) → Solutions {
         Some(_) => sol,
         None => match outer_term(actual, depth) {
             None => sol,
-            Some(t) => λ (j: ℕ) => match same(i, j) {
+            Some(t) => λ (j: ℕ) => match Nat::eq_bool(i, j) {
                 true => Some(t),
                 false => sol(j),
             },
@@ -101,7 +101,7 @@ fn specialize_head(n: ℕ, sol: Solutions, f: Expr) → Option<Expr> {
 fn inference_view(env: ElabEnv, pattern, actual: Expr) → Expr {
     match spine(pattern) {
         SpineOf(Const(i, _), _) => match spine(actual) {
-            SpineOf(Const(j, _), _) => match same(i, j) {
+            SpineOf(Const(j, _), _) => match Nat::eq_bool(i, j) {
                 true => actual,
                 false => whnf(env.globals, 12, actual),
             },
@@ -246,7 +246,7 @@ fn named_builder(
             SpineOf(Const(base + 1, NoneL), supplied) => match rule_of(env.globals, base) {
                 Eta(count) => match env.names.get(subtract(env.next, Succ(base))) {
                     None => None,
-                    Some(owner) => match same(args.len(), count) {
+                    Some(owner) => match Nat::eq_bool(args.len(), count) {
                         false => None,
                         true => match order_fields(env, owner, Succ(Succ(base)), count, args) {
                             None => None,

@@ -48,19 +48,19 @@ namespace Spelling {
         shorter: rest.len() < cs.len(),
     }
 
-    fn digits → List<Regex::Span()> { [('0'.code, '9'.code)] }
+    fn digits → List<Regex::Span> { [('0'.code, '9'.code)] }
 
-    fn spaces → List<Regex::Span()> { [(9, 13), (32, 32)] }
+    fn spaces → List<Regex::Span> { [(9, 13), (32, 32)] }
 
     // All characters without these.
-    fn all_but(spans: List<Regex::Span()>) → List<Regex::Span()> {
+    fn all_but(spans: List<Regex::Span>) → List<Regex::Span> {
         spans.foldl(λ left gone => left.map(Regex::without(gone)).flatten(), [(0, 0x10ffff)])
     }
 
     fn is_letter(c: ℕ) → Bool { word_letters.any(λ r => r.lo <= c && c <= r.hi) && c != '_'.code }
 
     // `\d` and the others that stand for a class.
-    fn class_named(c: ℕ) → Option<List<Regex::Span()>> {
+    fn class_named(c: ℕ) → Option<List<Regex::Span>> {
         if c == 'd'.code { Some(digits) } else if c == 'D'.code { Some(all_but(digits)) } else if c == 'w'.code { Some(word_letters) } else if c == 'W'.code { Some(all_but(word_letters)) } else if c == 's'.code { Some(spaces) } else if c == 'S'.code { Some(all_but(spaces)) } else { None }
     }
 
@@ -104,7 +104,7 @@ namespace Spelling {
     }
 
     // `\d` and its like in a class.
-    fn named_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+    fn named_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span>>(cs)> {
         match cs {
             [c, d, ..rest] =>
                 if c == '\\'.code { class_named(d).map(λ spans => Read { got: spans, rest: rest, shorter: by omega }) } else { None },
@@ -113,7 +113,7 @@ namespace Spelling {
     }
 
     // The rest of a class, up to its `]`. In front of the `]` a `-` is a character.
-    fn class(cs: List<ℕ>, spans: List<Regex::Span()>) → Option<Read<List<Regex::Span()>>(cs)> decreases cs.len() {
+    fn class(cs: List<ℕ>, spans: List<Regex::Span>) → Option<Read<List<Regex::Span>>(cs)> decreases cs.len() {
         match cs {
             [] => None,
             [c, ..others] => if c == ']'.code {
@@ -133,7 +133,7 @@ namespace Spelling {
         }
     }
 
-    fn first_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+    fn first_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span>>(cs)> {
         match cs {
             [c, ..rest] =>
                 if c == ']'.code { class(rest, [(c, c)]).map(λ r => r.after(by omega)) } else { class([c, ..rest], []) },
@@ -142,7 +142,7 @@ namespace Spelling {
     }
 
     // A `[` with what comes after it. `[^` is the opposite, and a `]` that comes first is a character.
-    fn whole_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+    fn whole_class(cs: List<ℕ>) → Option<Read<List<Regex::Span>>(cs)> {
         match cs {
             [c, ..rest] =>
                 if c == '^'.code { first_in_class(rest).map(λ ⟨spans, rest, fewer⟩ => Read { got: all_but(spans), rest: rest, shorter: by omega }) } else { first_in_class([c, ..rest]) },

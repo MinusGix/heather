@@ -56,7 +56,7 @@ namespace Native::Optimize {
         w: Value,
         q: g.get(n) = Some(w),
     ): At(g, c.head, w) {
-        carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(_, _, Eq::trans(i.here, q)), i.head)
+        carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(Eq::trans(i.here, q)), i.head)
     }
 
     theorem onward_is(
@@ -132,7 +132,7 @@ namespace Native::Optimize {
                 [] => λ a _ => false_elim(a),
                 [n, ..ns] => λ a b => match (v, w) {
                     ((x, v), (y, w)) =>
-                        both_same(Value::inj(u, x, y, Option::some_inj(_, _, Eq::trans(a.fst, b.fst))), ih(ns, v, w, a.snd, b.snd)),
+                        both_same(Value::inj(u, x, y, Option::some_inj(Eq::trans(a.fst, b.fst))), ih(ns, v, w, a.snd, b.snd)),
                 },
             },
         }
@@ -250,11 +250,11 @@ namespace Native::Optimize {
     fn key_from(ns: List<ℕ>) → ℕ {
         match ns {
             [] => 0,
-            [n, .._] with (ih) => n + mul(31, ih),
+            [n, .._] with (ih) => n + 31 * ih,
         }
     }
 
-    fn key_of(o: Op, ns: List<ℕ>) → ℕ { mul(7919, key_from(ns)) + op_number(o) }
+    fn key_of(o: Op, ns: List<ℕ>) → ℕ { 7919 * key_from(ns) + op_number(o) }
 
     namespace Graph {
         fn has(p: Property, G: Graph(p), n: ℕ, f: Node) → Bool {
@@ -305,13 +305,13 @@ namespace Native::Optimize {
         f: Node, m: ℕ, ns: List<ℕ>,
     ): Graph::first_with(p, G, f, ns) = Some(m) → Graph::has(p, G, m, f) {
         match ns {
-            [] => λ q => Option::none_ne_some(m, q)(_),
+            [] => λ q => Option::none_ne_some(q),
             [n, ..ns] with (ih) => {
                 let go: (b: Bool) → Graph::has(p, G, Graph::root(p, G, n), f) = b → (match b {
                     true => Some(Graph::root(p, G, n)),
                     false => Graph::first_with(p, G, f, ns),
                 }) = Some(m) → Graph::has(p, G, m, f) := λ b => match b {
-                    true => λ r q => carry(λ (n: ℕ) => Graph::has(p, G, n, f), _, m, Option::some_inj(_, _, q), r),
+                    true => λ r q => carry(λ (n: ℕ) => Graph::has(p, G, n, f), _, m, Option::some_inj(q), r),
                     false => λ _ q => ih(q),
                 };
                 go(Graph::has(p, G, Graph::root(p, G, n), f), Refl())

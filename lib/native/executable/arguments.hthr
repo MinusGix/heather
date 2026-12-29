@@ -122,7 +122,7 @@ namespace Elf {
             → (front: List<u8>)
             → (all: List<u8>)
             → all = front ++ buffer_bytes(us)(vs)
-            → all.len() < pow(2, 64)
+            → all.len() < 2 ^ 64
             → (∀ i < all.len(), s.mem.bytes(Native::constant_at(home, i)) = Native::word_at(all, i))
             → ((j: ℕ) → area(Native::first_own + j) = Range::mk(home, all.len()))
             → (a, k: ℕ)

@@ -90,7 +90,7 @@ theorem Rat::whole_part_le(
 // `abs_ceil(q)` is not much more than `|q|`.
 theorem Rat::ceil_le_add_one(q: Rat): Rat::of_nat(Rat::abs_ceil(q)) <= q.abs() + 1 {
     let n := q.num.nat_abs();
-    have whole: Rat::of_nat(quot(ldiv(n, q.den()))) <= q.abs() :=
+    have whole: Rat::of_nat(Nat::ldiv(n, q.den()).quot()) <= q.abs() :=
         whole_part_le(times_den(q.abs()), ldiv_parts(n, q.den()));
-    by linarith(whole, Rat::of_nat_succ(quot(ldiv(n, q.den()))))
+    by linarith(whole, Rat::of_nat_succ(Nat::ldiv(n, q.den()).quot()))
 }

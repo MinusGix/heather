@@ -4,3 +4,4 @@ export import self::rat::literals;
 export import self::rat::order;
 export import self::rat::grid;
 export import self::rat::hom;
+export import self::rat::short;

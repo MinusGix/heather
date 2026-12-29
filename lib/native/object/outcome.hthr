@@ -3,9 +3,11 @@
 import std::core;
 import std::core::loop::{ map_eq };
 import std::core::logic;
+import std::core::result::{ Ok, Err };
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
+import std::data::bytes;
 import std::tactic::ground;
 import x86::Base::Prelude;
 import x86::Std::List;
@@ -39,6 +41,7 @@ import self::write;
 import self::placed;
 import self::exported;
 import self::guarded;
+import self::header;
 
 namespace Native {
     // ## Why there is no code
@@ -79,7 +82,7 @@ namespace Native {
     fn given_sizes(cs: List<Given>) → List<u8> {
         match cs {
             [] => [],
-            [c, .._] with (rest) => [as_byte(c.name()), ..Elf::number_bytes(4)(c.bytes().len()) ++ rest],
+            [c, .._] with (rest) => [as_byte(c.name()), ..Bytes::write_le(4)(c.bytes().len()) ++ rest],
         }
     }
 
@@ -87,7 +90,7 @@ namespace Native {
     // the tables of all routines, each once.
     fn front_outcome(parts: List<Part>) → ℕ {
         let given := given_calls(parts);
-        answer([as_byte(given.len()), ..given_sizes(given) ++ Elf::number_bytes(8)(entrances_size(entrances_in(parts))) ++ all_constants(parts)([])])
+        answer([as_byte(given.len()), ..given_sizes(given) ++ Bytes::write_le(8)(entrances_size(entrances_in(parts))) ++ all_constants(parts)([])])
     }
 
     // Each table that the code uses, in order, and how long it is.
@@ -115,7 +118,7 @@ namespace Native {
     fn sized(xs: List<List<u8>>) → List<u8> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => Elf::number_bytes(4)(x.len()) ++ x ++ rest,
+            [x, .._] with (rest) => Bytes::write_le(4)(x.len()) ++ x ++ rest,
         }
     }
 
@@ -171,7 +174,7 @@ namespace Native {
     fn refers(bytes: List<Byte>) → Bool {
         match bytes {
             [a, b, c, .._] =>
-                if same(BitVec::to_nat(a), 232) { true } else { and_then(same(BitVec::to_nat(b), 141), and_then(leb(BitVec::to_nat(c), 63), same(mod(BitVec::to_nat(c), 8), 5))) },
+                if BitVec::to_nat(a) = 232 { true } else { and_then(Nat::eq_bool(BitVec::to_nat(b), 141), and_then(Nat::le_bool(BitVec::to_nat(c), 63), Nat::eq_bool(BitVec::to_nat(c) % 8, 5))) },
             _ => false,
         }
     }
@@ -181,7 +184,7 @@ namespace Native {
             [] => λ _ => [],
             [l, .._] with (rest) => λ k => {
                 let next := k + l.bytes.len();
-                way(refers(l.bytes), [std::num::nat::sub(next, 4), ..rest(next)], rest(next))
+                way(refers(l.bytes), [next - 4, ..rest(next)], rest(next))
             },
         }
     }
@@ -189,7 +192,7 @@ namespace Native {
     fn all_bytes(ns: List<ℕ>) → List<u8> {
         match ns {
             [] => [],
-            [n, .._] with (rest) => Elf::number_bytes(4)(n) ++ rest,
+            [n, .._] with (rest) => Bytes::write_le(4)(n) ++ rest,
         }
     }
 
@@ -225,15 +228,15 @@ namespace Native {
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(alone, o.start), m.done, x.f.ways);
         let refs := references(lines)(0);
-        answer(if m.ok { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(mixed(x.f, mixable(o, x.f))) ++ Elf::number_bytes(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Elf::number_bytes(4)(listed_tables.len()) ++ sized(listed_tables) ++ Elf::number_bytes(4)(refs.len()) ++ all_bytes(refs) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
+        answer(if m.ok { [as_byte(1), ..listed_bytes(facts.wrote) ++ [as_byte(facts.back.len()), ..back_bytes(facts.back) ++ listed_bytes(mixed(x.f, mixable(o, x.f))) ++ Bytes::write_le(8)(m.done.slots) ++ listed_bytes(best_starts(lines)) ++ listed_bytes(given.map(Given::name)) ++ Bytes::write_le(4)(listed_tables.len()) ++ sized(listed_tables) ++ Bytes::write_le(4)(refs.len()) ++ all_bytes(refs) ++ bytes_of_lines(lines)]] } else { [as_byte(0), ..unfit(m.ok, o.conv, o.sums, better)] })
     }
 
     // ## The whole file
 
     fn stack_bytes(stack: Option<ℕ>) → List<u8> {
         match stack {
-            None => [as_byte(0), ..Elf::number_bytes(8)(0)],
-            Some(words) => [as_byte(1), ..Elf::number_bytes(8)(words)],
+            None => [as_byte(0), ..Bytes::write_le(8)(0)],
+            Some(words) => [as_byte(1), ..Bytes::write_le(8)(words)],
         }
     }
 
@@ -251,5 +254,26 @@ namespace Native {
     // Nothing if `object` refuses the functions.
     fn file_outcome(all: Contents, es: List<Export>) → ℕ {
         answer(if_there(Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)), []))
+    }
+
+    fn header_error_bytes(err: Header::HeaderError) → List<u8> {
+        match err {
+            invalid_ident(name) => [as_byte(0), as_byte(1), ..name],
+            reserved_name(name) => [as_byte(0), as_byte(2), ..name],
+            libc_name(name) => [as_byte(0), as_byte(3), ..name],
+            duplicate_name(name) => [as_byte(0), as_byte(4), ..name],
+            param_mismatch(name) => [as_byte(0), as_byte(5), ..name],
+            ctor_mismatch(name) => [as_byte(0), as_byte(6), ..name],
+            return_too_wide(name, words, many) =>
+                [as_byte(0), as_byte(7), as_byte(if many { 1 } else { 0 }), ..Bytes::write_le(8)(words) ++ name],
+        }
+    }
+
+    // A one and the C99 header bytes, or a zero, error tag, and details if the header refuses the exports.
+    fn header_outcome(all: Contents, entries: List<Header::ContentsEntry>) → ℕ {
+        answer(match Header::emit_contents_header(all, entries) {
+            Ok(bytes) => [as_byte(1), ..bytes],
+            Err(err) => header_error_bytes(err),
+        })
     }
 }

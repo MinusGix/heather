@@ -5,7 +5,6 @@ import self::search;
 import self::utf8;
 import std::data::list::loop;
 import std::data::list::window;
-import std::data::list::facts::{ index_sub_is };
 import std::tactic::ground;
 
 // # The automaton
@@ -233,9 +232,9 @@ theorem Answer::row_is<S>(
     let ⟨i, there, place, _⟩ := here;
     match i {
         0 =>
-            ⟨⟨λ _ => Option::some_inj(_, _, there).symm, λ _ => BitVec::to_nat_inj(row, 0, by omega)⟩, Inr(Inl(Option::some_inj(_, _, there).symm))⟩,
+            ⟨⟨λ _ => Option::some_inj(there).symm, λ _ => BitVec::to_nat_inj(by omega)⟩, Inr(Inl(Option::some_inj(there).symm))⟩,
         1 => {
-            have no: a = No := Option::some_inj(_, _, there).symm;
+            have no: a = No := Option::some_inj(there).symm;
             ⟨
                 ⟨
                     λ zero => {
@@ -250,7 +249,7 @@ theorem Answer::row_is<S>(
         Succ(Succ(j)) => {
             have far: Succ(Succ(j)) * t.width = j * t.width + t.width + t.width := by ring;
             have there: (starts.map(λ s => Going(s)) ++ right.more).get(j) = Some(a) := there;
-            have some: ¬(a = Yes) := λ yes => match Mem::append.mp(nth_mem(_, j, a, there)) {
+            have some: ¬(a = Yes) := λ yes => match Mem::append.mp(nth_mem(there)) {
                 Inl(m) => {
                     let ⟨s, _, is⟩ := Mem::map.mp(m);
                     by ground(is, yes)
@@ -311,8 +310,8 @@ theorem ByteTable::Walks::begin<S>(
             rw(going);
             have is: row.to_nat() = Succ(Succ(k)) * t.width := is;
             have most: Succ(Succ(k)) * t.width <= 15 * 256 := Nat::mul_le((by omega: Succ(Succ(k)) <= 15), small);
-            have first := nth_map_some(starts, λ s => Going(s), k, s, there);
-            have less := nth_some_below(_, _, _, first);
+            have first := nth_map_some(λ s => Going(s), there);
+            have less := nth_some_below(first);
             ⟨Succ(Succ(k)), nth_append_lt(starts.map(λ s => Going(s)), right.more, k, less).trans(first), is, by omega⟩
         },
     }
@@ -371,7 +370,7 @@ theorem window_next(
 ): xs.window(i, n) = [xs[i], ..xs.window(i + 1, n)] {
     have two: n - i = Succ(n - Succ(i)) := by omega;
     have next: i + 1 = Succ(i) := by omega;
-    rw(next, List::window, index_sub_is(n, i), index_sub_is(n, Succ(i)), two, drop_here(xs, i, there));
+    rw(next, List::window, two, drop_here(xs, i, there));
     Refl()
 }
 
@@ -386,7 +385,7 @@ theorem window_last(
         rw(std::data::list::facts::nth_from(xs, from, i - from), place);
         at_nth(xs, i, there)
     };
-    rw(List::window, index_sub_is(i + 1, from), index_sub_is(i, from), one);
+    rw(List::window, one);
     take_next(xs.drop(from), i - from, letter)
 }
 

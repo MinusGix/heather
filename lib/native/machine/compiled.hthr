@@ -54,7 +54,7 @@ import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
 import x86::Std::Nat;
-import std::data::list::list::{ map_option, nth_map, nth_map_some };
+import std::data::list::list::{ nth_map, nth_map_some };
 import native::program;
 import native::native;
 import self::target;
@@ -73,6 +73,8 @@ import native::entrance;
 import x86::Thread::Inside;
 import x86::Thread::More;
 import self::settled;
+import self::waits;
+import self::world_goes;
 
 namespace Native {
     // ## The tests that passed
@@ -251,13 +253,14 @@ namespace Native {
         vs: Vals(f.params), r: Left(f.ways),
         goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r),
     ): Serves(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r) {
-        λ fr may_ slots enough A home to regs o_ x arr given => {
+        λ fr may_ slots enough A home to regs o_ x arr given clear => {
             let conv := o.conv;
             let sums := o.sums;
             let all := o.constants;
             let me := Part::mk(f, c);
             let m := build(conv, sums, all, plans, me);
             let D' := Among(D, calls_in(c));
+            let WD: WorldDoes(D', sums) := λ g vs r d => reached(g, d.snd, vs, r, d.fst).world;
             let it := h.routines(f, c, found);
             let mine := it.code;
             let ok := both_true(_, _, it.ok);
@@ -273,7 +276,7 @@ namespace Native {
                 eq_subst_r(λ (n: ℕ) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
             have entry: Entry(own, fr, m.done.slots, changing(sums(f).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) :=
                 Entry::mk(arr'.at_, mine.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
-            Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, sums(f).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), D', o, below, base, home, o.start(f), ready, may_), regs, x, o_, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
+            Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, WD, sums(f).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, regs, x, o_, calls_run(fr, A, few_of(f.params), D', o, below, base, home, o.start(f), ready, may_), slots', ok.fst, it.fits, entry, given', clear, goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
                 ⟨l, came⟩ =>
                     ⟨l, eq_subst_l(λ (n: ℕ) => Came(own, fr, n, changing(sums(f).wrote), A, few_of(f.params), conv(f), f.ways, sums(f).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩,
             })
@@ -352,6 +355,39 @@ namespace Native {
         by_kind(_, Refl(), gives)
     }
 
+    theorem part_world(
+        own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>,
+        h: InMemory(own, base, o, plans, parts),
+        D: native::code::Native::Does, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)),
+        found: program_of(parts)(f) = Some(c),
+        WD: WorldDoes(Among(D, calls_in(c)), o.sums),
+        vs: Vals(f.params), r: Left(f.ways),
+        goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r),
+        ow: World,
+        vw: ValsWorld(f.params)(vs)(ow),
+    ): WorldReturned(o.sums, f, r, ow) {
+        let it := h.routines(f, c, found);
+        let res := world_select_all(
+            changing(o.sums(f).wrote),
+            Among(D, calls_in(c)),
+            o.sums,
+            WD,
+            o.sums(f).back,
+            o.constants,
+            edges_for(o.conv(f), f.params),
+            f.params,
+            f.ways,
+            c,
+            vs,
+            r,
+            ow,
+            Good::mk(both_true(_, _, both_true(_, _, both_true(_, _, it.ok).fst).snd).fst, it.fits),
+            vw,
+            goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes),
+        );
+        WorldReturned::mk(res.fst.witness, res.snd.witness, res.snd.proof, res.fst.proof)
+    }
+
     theorem part_reached(
         own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>,
         h: InMemory(own, base, o, plans, parts),
@@ -359,9 +395,10 @@ namespace Native {
         found: program_of(parts)(f) = Some(c),
         vs: Vals(f.params), r: Left(f.ways),
         serves: Serves(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r),
+        world: (ow: World) → ValsWorld(f.params)(vs)(ow) → WorldReturned(o.sums, f, r, ow),
     ): CanCall(own, base, o, words, f, vs, r) {
         let it := h.routines(f, c, found);
-        CanCall::mk(serves, λ sound => start_low(own, sound, base, _, _, _, it.code), both_true(_, _, both_true(_, _, it.ok).snd).fst)
+        CanCall::mk(serves, world, λ sound => start_low(own, sound, base, _, _, _, it.code), both_true(_, _, both_true(_, _, it.ok).snd).fst)
     }
 
     // ## Through an entrance
@@ -409,6 +446,7 @@ namespace Native {
                     eq_subst_r(λ (b: Option<Native::Code(f.ways, Table::of_list(f.params))>) => RunsOnce(D, f, b, (vs.fst.run(e.item, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd), r), found.proof, runs_next(p, depth)(f, _, r, by_.runs));
                 let serves :=
                     λ (q: Range) => ih(own.with_range(q), memory_more(own, q, base, o, plans, parts, h), f, found.witness, found.proof, _, r, goes).serves;
+                let inner_call := ih(own, h, f, found.witness, found.proof, _, r, goes);
                 let at_ := after_bytes(base, o.start(g));
                 let Here :=
                     λ (v: Convention) (s: Summary) (n: ℕ) (k: ℕ) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, o.start, o.constants, o.asks), k, base, at_, g, vs, y);
@@ -420,6 +458,12 @@ namespace Native {
                         have mine: Here(o.conv(g), o.sums(g), o.slots(g), room_in(o, parts, depth)(g)) :=
                             J(λ (v: Convention) _ => Here(v, o.sums(g), o.slots(g), room_in(o, parts, depth)(g)), J(λ (s: Summary) _ => Here(o.conv(f), s, o.slots(g), room_in(o, parts, depth)(g)), J(λ (n: ℕ) _ => Here(o.conv(f), entrance_summary(e), n, room_in(o, parts, depth)(g)), J(λ (k: ℕ) _ => Here(o.conv(f), entrance_summary(e), o.slots(f), k), all, same_room(o, parts, depth, g, f, callees_behind(parts, g, none, e, is_, found.witness, found.proof)).symm), t.slots.symm), t.sums.symm), t.conv.symm);
                         mine(fr)
+                    },
+                    λ ow vw => {
+                        let inner := inner_call.world(ow, ((), vw.snd.snd.snd));
+                        let came :=
+                            eq_subst_r(λ (y: Left(ways_out(e.ways))) => WorldCame(changing(entrance_summary(e).wrote), ways_out(e.ways), y, ow, inner.p), by_.is_, world_entrance_came(e, o.sums(f), t.told, vs.fst, vs.snd.fst, r, ow, inner.p, vw.fst, inner.came));
+                        WorldReturned::same_summary(λ _ => entrance_summary(e), o.sums, g, y, ow, t.sums.symm, WorldReturned::mk(inner.p, [], Refl(), came))
                     },
                     λ sound => sound.low(at_, Inr((_, t.there.snd.fst.fst))),
                     eq_subst_l(λ (v: Convention) => of_regs(v), t.conv, t.fits.regs),
@@ -444,36 +488,66 @@ namespace Native {
         let p := program_of(parts);
         let calls := callees(parts);
         match depth {
-            0 =>
-                λ own h f c found vs r goes => part_reached(own, base, o, plans, parts, h, _, f, c, found, vs, r, routine_serves(own, base, o, plans, parts, h, RunsTo(p, 0), λ _ => 0, f, c, found, λ _ _ _ _ bad => false_elim(bad), 0, λ _ _ _ _ bad => false_elim(bad), vs, r, goes)),
+            0 => λ own h f c found vs r goes => part_reached(
+                own,
+                base,
+                o,
+                plans,
+                parts,
+                h,
+                _,
+                f,
+                c,
+                found,
+                vs,
+                r,
+                routine_serves(own, base, o, plans, parts, h, RunsTo(p, 0), λ _ => 0, f, c, found, λ _ _ _ _ bad => false_elim(bad), 0, λ _ _ _ _ bad => false_elim(bad), vs, r, goes),
+                part_world(own, base, o, plans, parts, h, RunsTo(p, 0), f, c, found, λ _ _ _ bad _ _ => false_elim(bad.fst), vs, r, goes),
+            ),
             depth + 1 with (ih) => λ own h f c found vs r goes => {
                 let below := room_in(o, parts, depth);
                 let room := λ (g: Routine) => Succ(o.slots(g)) + below(g);
-                part_reached(own, base, o, plans, parts, h, _, f, c, found, vs, r, routine_serves(
+                let reached := λ (g: Routine) (in_: Member(g, calls_in(c))) (vs: Vals(g.params)) (r: Left(g.ways)) (d: RunsTo(p, Succ(depth))(g, vs, r)) => match ran_once(RunsTo(p, depth), g, program_of(parts)(g), vs, r, d) {
+                    RanBy::by_code(c, found, goes_) => ih(own, h)(g, c, found, vs, r, goes_),
+                    RanBy::by_hand(none, gives_) =>
+                        call_reached(own, base, o, plans, parts, h, below(g), f, c, found, g, in_, none, vs, r, gives_),
+                    RanBy::by_entrance(none, not_call, opens_) =>
+                        entrance_reached(own, base, o, plans, parts, depth, ih, h, g, none, h.entrances(f, c, found, g, in_, none, not_call), vs, r, opens_),
+                };
+                part_reached(
                     own,
                     base,
                     o,
                     plans,
                     parts,
                     h,
-                    RunsTo(p, Succ(depth)),
-                    below,
+                    _,
                     f,
                     c,
                     found,
-                    λ g in_ vs r d => match ran_once(RunsTo(p, depth), g, program_of(parts)(g), vs, r, d) {
-                        RanBy::by_code(c, found, goes_) => ih(own, h)(g, c, found, vs, r, goes_),
-                        RanBy::by_hand(none, gives_) =>
-                            call_reached(own, base, o, plans, parts, h, below(g), f, c, found, g, in_, none, vs, r, gives_),
-                        RanBy::by_entrance(none, not_call, opens_) =>
-                            entrance_reached(own, base, o, plans, parts, depth, ih, h, g, none, h.entrances(f, c, found, g, in_, none, not_call), vs, r, opens_),
-                    },
-                    most(calls(f), room),
-                    λ g in_ _ _ _ => most_right(calls(f), room, g, eq_subst_l(λ (gs: List<Routine>) => Member(g, gs), callees_are(parts, f, c, found), in_)),
                     vs,
                     r,
-                    goes,
-                ))
+                    routine_serves(
+                        own,
+                        base,
+                        o,
+                        plans,
+                        parts,
+                        h,
+                        RunsTo(p, Succ(depth)),
+                        below,
+                        f,
+                        c,
+                        found,
+                        reached,
+                        most(calls(f), room),
+                        λ g in_ _ _ _ => most_right(calls(f), room, g, eq_subst_l(λ (gs: List<Routine>) => Member(g, gs), callees_are(parts, f, c, found), in_)),
+                        vs,
+                        r,
+                        goes,
+                    ),
+                    part_world(own, base, o, plans, parts, h, RunsTo(p, Succ(depth)), f, c, found, λ g vs r d => reached(g, d.snd, vs, r, d.fst).world, vs, r, goes),
+                )
             },
         }
     }
@@ -555,8 +629,8 @@ namespace Native {
 
     theorem named_in(c: Given, fs: List<Routine>, h: Member(c.routine(), fs)): names_call(fs, c) {
         match h {
-            Member::head(_) => Bool::or_true_iff(_, _).mpr(Inl(same_self(c.name()))),
-            Member::tail(_, _, _) with (ih) => Bool::or_true_iff(_, _).mpr(Inr(ih)),
+            Member::head(_) => Bool::or_true_iff.mpr(Inl(same_self(c.name()))),
+            Member::tail(_, _, _) with (ih) => Bool::or_true_iff.mpr(Inr(ih)),
         }
     }
 
@@ -591,8 +665,8 @@ namespace Native {
 
     theorem any_member(c: Given, cs: List<Given>, h: Member(c, cs), asks: c.asking()): any_asking(cs) {
         match h {
-            Member::head(_) => Bool::or_true_iff(_, _).mpr(Inl(asks)),
-            Member::tail(_, _, _) with (ih) => Bool::or_true_iff(_, _).mpr(Inr(ih)),
+            Member::head(_) => Bool::or_true_iff.mpr(Inl(asks)),
+            Member::tail(_, _, _) with (ih) => Bool::or_true_iff.mpr(Inr(ih)),
         }
     }
 
@@ -612,7 +686,7 @@ namespace Native {
                 let two := held_parts(own, d.bytes(), given_bytes(cs))(_, h);
                 let start := given_start(cs)(at_ + d.bytes().length(), c.name());
                 let Here := λ (b: Bool) => own.Holds(after_bytes(base, way(b, at_, start)), c.bytes());
-                match bool_dec(same(c.name(), d.name())) {
+                match bool_dec(Nat::eq_bool(c.name(), d.name())) {
                     Inl(yes) =>
                         eq_subst_l(Here, yes, eq_subst_l(λ (e: Given) => own.Holds(after_bytes(base, at_), e.bytes()), same_given(c, d, yes), two.fst)),
                     Inr(no) =>
@@ -638,7 +712,7 @@ namespace Native {
             w8 => match rest {
                 [] => Refl(),
                 [u, .._] => {
-                    have here := Bool::and_true_split(_, _, plain_).left;
+                    have here := Bool::and_true_split(plain_).left;
                     match u {
                         word(_) => Refl(),
                         bit => Refl(),
@@ -682,7 +756,7 @@ namespace Native {
     theorem usual_inside(e: Entrance, fine: e.fine()): usual_convention(e.inside()) = plain_convention(e.inside()) {
         let f := e.inside();
         have none: given_of(f) = None :=
-            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(_, _, fine).left, _));
+            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(fine).left, _));
         map_eq(
             λ (o: Option<Given>) => match o {
                 Some(c) => c.convention(),
@@ -772,7 +846,7 @@ namespace Native {
             λ f c found => {
                 let i := part_number(parts)(f);
                 have nth_: ms.get(i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) :=
-                    nth_map_some(parts, build(conv, sums, all, plans), i, Part::mk(f, c), part_right(parts, f, c, found));
+                    nth_map_some(build(conv, sums, all, plans), part_right(parts, f, c, found));
                 let fine := all_built_right(_, both.fst)(_, _, nth_);
                 RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, both_true(_, _, both_true(_, _, both_true(_, _, fine).fst).snd).fst), by_part_found(parts, f, λ _ => built_at(parts, ms, f).done.slots, _, c, found).trans(map_eq(λ (o: Option<Built>) => if_there(o, not_built).done.slots, _, _, nth_)), eq_subst_l(λ (n: ℕ) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
             },

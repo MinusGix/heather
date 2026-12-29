@@ -87,6 +87,7 @@ import native::machine::stack;
 import native::machine::last_text;
 import native::machine::main_reserve;
 import native::machine::waits;
+import native::machine::world_goes;
 import native::machine::x86;
 
 namespace Native {
@@ -128,7 +129,7 @@ namespace Native {
         zeros: xs = List::replicate(r.count, 0),
         from: BitVec(64),
         stack: List<BitVec(8)>,
-        few: stack.len() < pow(2, 64),
+        few: stack.len() < 2 ^ 64,
         has: Arguments::words(from, stack) = texts,
         // The second row: the address, if it keeps one, and then zeros.
         second: List<BitVec(8)>,
@@ -328,6 +329,40 @@ namespace Native {
         others: (i: About) → Unlent(i) → p.thing(i) = o.thing(i),
     }
 
+    theorem lent_thing_same(k: Lent, v: k.Val()): k.thing_of()(v) = k.thing()(v) {
+        match k generalizing (v) {
+            memory => Refl(),
+            output => Refl(),
+            input => Refl(),
+            errors => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+        }
+    }
+
+    theorem vals_world_are(ks: List<Lent>):
+        (vs: Vals(lent_types(ks))) → (o: World) → ValsWorld(lent_types(ks))(vs)(o) → Are(ks)(vs)(o)
+    {
+        match ks {
+            [] => λ _ _ _ => (),
+            [k, .._] with (ih) => λ vs o h => {
+                have eq1: o.thing(k.about()) = k.thing_of()(vs.fst) := h.fst;
+                (eq1.trans(lent_thing_same(k, vs.fst)), ih(vs.snd, o, h.snd))
+            },
+        }
+    }
+
+    theorem way_world_ended(
+        ks: List<Lent>, status: Bool, may: ℕ → Bool, after: Vals(back_types(status, ks)), o, p: World,
+        wc: WorldCame(may, [back_types(status, ks)], Inl(after), o, p),
+    ): Ended(ks, may, things_back(status, ks)(after), o, p) {
+        have are: Are(ks)(things_back(status, ks)(after))(p) := match status generalizing (after, wc) {
+            true => vals_world_are(ks)(after.snd, p, wc.results.snd),
+            false => vals_world_are(ks)(after, p, wc.results),
+        };
+        Ended::mk(are, wc.world.kept, wc.world.others)
+    }
+
     // ## A frame on the stack of a new program
 
     // `n` words are free, and the last one of them gets the address to return to.
@@ -381,15 +416,13 @@ namespace Native {
         sound: Rights::Sound(own),
         offers: Target::usual.Offered(own.features),
         writes: own.Writes(free_words(v, words)),
-        small: 8 * words < pow(2, 31),
+        small: 8 * words < 2 ^ 31,
     }
 
     struct LoadedConstants(own: Rights, o: Layout, base: Linear, v: View) {
         code: own.Holds(base, o.constants),
         text: Linux::Text(own, v.mem, base, o.constants),
-        few: o.constants.len() < pow(2, 64),
-        before: Range::mk(base, o.constants.len()).Apart(later_range),
-        no_code: (a: Linear) → later_range.Has(a) → own.code(a) = None,
+        few: o.constants.len() < 2 ^ 64,
     }
 
     struct Begun(own: Rights, o: Layout, base, la: Linear, f: Routine, status: Bool, below: ℕ, by_: Bits(64), v: View) {

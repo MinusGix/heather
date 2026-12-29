@@ -65,7 +65,7 @@ fn Dyadic::up(d: Dyadic, p: ℕ) → Dyadic { Dyadic::neg(Dyadic::neg(d).down(p)
 
 fn Dyadic::recip_cut(d: Dyadic, p: ℕ) → ℕ { p + d.mant.nat_abs().width() }
 
-fn Dyadic::recip_quot(d: Dyadic, p: ℕ) → ℕ { quot(pow2_div(d.recip_cut(p), d.mant.nat_abs())) }
+fn Dyadic::recip_quot(d: Dyadic, p: ℕ) → ℕ { Nat::DivMod::quot(Nat::pow2_div(d.recip_cut(p), d.mant.nat_abs())) }
 
 fn Dyadic::recip_down(d: Dyadic, p: ℕ) → Dyadic {
     Dyadic::mk(OfNat(d.recip_quot(p)), -d.exp - OfNat(d.recip_cut(p)))
@@ -100,7 +100,7 @@ fn Dyadic::floor_rat(q: Rat, p: ℕ) → Dyadic {
 fn Dyadic::trim_steps(k: ℕ) → ℕ → Int → Dyadic {
     match k {
         0 => λ (m: ℕ, e: Int) => Dyadic::mk(OfNat(m), e),
-        j + 1 with (ih) => λ (m: ℕ, e: Int) => match even_dec(m) {
+        j + 1 with (ih) => λ (m: ℕ, e: Int) => match Nat::even_dec(m) {
             Inl(_) => ih(m.half(), e + 1),
             Inr(_) => Dyadic::mk(OfNat(m), e),
         },
@@ -165,9 +165,9 @@ namespace Dyadic {
     }
 
     priv theorem prod_den(p, q: ℕ):
-        Succ(std::num::nat::pow(2, p + q).pred()) = std::num::nat::mul(Succ(std::num::nat::pow(2, p).pred()), Succ(std::num::nat::pow(2, q).pred()))
+        Succ(std::num::nat::pow(2, p + q).pred()) = Succ(std::num::nat::pow(2, p).pred()) * Succ(std::num::nat::pow(2, q).pred())
     {
-        Int::of_nat_inj(Succ(std::num::nat::pow(2, p + q).pred()), std::num::nat::mul(Succ(std::num::nat::pow(2, p).pred()), Succ(std::num::nat::pow(2, q).pred())), by ring(pow_den(p + q), Int::of_nat_pow_add(2, p, q), pow_den(p), pow_den(q)))
+        Int::of_nat_inj(Succ(std::num::nat::pow(2, p + q).pred()), Succ(std::num::nat::pow(2, p).pred()) * Succ(std::num::nat::pow(2, q).pred()), by ring(pow_den(p + q), Int::of_nat_pow_add(2, p, q), pow_den(p), pow_den(q)))
     }
 
     priv theorem to_rat_mul_raw(a, b: Dyadic): mul(a, b).to_rat() ≈ a.to_rat() * b.to_rat() {
@@ -470,14 +470,16 @@ namespace Dyadic {
     }
 
     // Each successful trim step moves a factor of two into the exponent.
-    priv theorem half_shift(m: ℕ, e: Int, h: Even(m)): Dyadic::mk(OfNat(m.half()), e + 1) ≈ Dyadic::mk(OfNat(m), e) {
+    priv theorem half_shift(m: ℕ, e: Int, h: Nat::Even(m)):
+        Dyadic::mk(OfNat(m.half()), e + 1) ≈ Dyadic::mk(OfNat(m), e)
+    {
         let x := Dyadic::mk(OfNat(m.half()), e + 1);
         let q := mul_two(m.half()).trans(half_add_half(m, h));
         eq_subst_r(λ (n: ℕ) => x ≈ Dyadic::mk(OfNat(n), e), q, ordered_ring.symm(align(OfNat(m.half()), e, 1)))
     }
 
     priv theorem trim_step_same(
-        j, m: ℕ, e: Int, choice: Even(m) ∨ (Even(m) → Empty),
+        j, m: ℕ, e: Int, choice: Nat::Even(m) ∨ (Nat::Even(m) → Empty),
         ih: trim_nat(j, m.half(), e + 1) ≈ Dyadic::mk(OfNat(m.half()), e + 1),
     ): match choice {
         Inl(_) => trim_nat(j, m.half(), e + 1),
@@ -492,7 +494,7 @@ namespace Dyadic {
     priv theorem trim_nat_same(k: ℕ): ∀ m: ℕ, ∀ e: Int, trim_nat(k, m, e) ≈ Dyadic::mk(OfNat(m), e) {
         match k {
             0 => λ (m: ℕ, e: Int) => ordered_ring.refl(Dyadic::mk(OfNat(m), e)),
-            j + 1 with (ih) => λ (m: ℕ, e: Int) => trim_step_same(j, m, e, even_dec(m), ih(m.half(), e + 1)),
+            j + 1 with (ih) => λ (m: ℕ, e: Int) => trim_step_same(j, m, e, Nat::even_dec(m), ih(m.half(), e + 1)),
         }
     }
 
@@ -527,11 +529,11 @@ namespace Dyadic {
     {
         let d := Dyadic::mk(OfNat(m), e);
         let k := p + m.width();
-        let q := quot(pow2_div(k, m));
+        let q := Nat::DivMod::quot(Nat::pow2_div(k, m));
         let lo := d.recip_down(p);
         let prod := lo * d;
         let unit := Dyadic::mk(pow(k), prod.exp);
-        let h := quot_lo(std::num::nat::mul(q, m), rem(pow2_div(k, m)), std::num::nat::pow(2, k), pow2_div_parts(k, m));
+        let h := quot_lo(q * m, Nat::DivMod::rem(Nat::pow2_div(k, m)), std::num::nat::pow(2, k), pow2_div_parts(k, m));
         Rat::le_recip_of_mul_le(lo.to_rat(), d.to_rat(), Rat::pos_of_num(d.to_rat(), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(le_of_mant_le(prod.mant, unit.mant, prod.exp, h), to_rat_mul(lo, d), recip_scale(e, k)))
     }
 
@@ -540,12 +542,12 @@ namespace Dyadic {
     {
         let d := Dyadic::mk(OfNat(m), e);
         let k := p + m.width();
-        let q := quot(pow2_div(k, m));
+        let q := Nat::DivMod::quot(Nat::pow2_div(k, m));
         let hi := d.recip_up(p);
         let prod := hi * d;
         let unit := Dyadic::mk(pow(k), prod.exp);
         let h :=
-            quot_hi(std::num::nat::mul(q, m), rem(pow2_div(k, m)), m, std::num::nat::pow(2, k), pow2_div_parts(k, m), pow2_div_rem_lt(k, m, hm));
+            quot_hi(q * m, Nat::DivMod::rem(Nat::pow2_div(k, m)), m, std::num::nat::pow(2, k), pow2_div_parts(k, m), pow2_div_rem_lt(k, m, hm));
         Rat::recip_le_of_one_le_mul(hi.to_rat(), d.to_rat(), Rat::pos_of_num(d.to_rat(), Int::ordered_ring.mul_pos(hm, pow_two_pos(e.pos_part()))), Order::le_congr::<Rat>(le_of_mant_le(unit.mant, prod.mant, prod.exp, h), recip_scale(e, k), to_rat_mul(hi, d)))
     }
 

@@ -177,17 +177,17 @@ namespace Native::Optimize {
     {
         match o {
             None => λ q i => {
-                let i := carry(λ (r: Found) => Suits(g, [t, ..vars])(r, v), r, _, Option::some_inj(_, _, q).symm, i);
+                let i := carry(λ (r: Found) => Suits(g, [t, ..vars])(r, v), r, _, Option::some_inj(q).symm, i);
                 (((), i.snd), i.fst)
             },
             Some(m) => {
                 let go: (d: m = n ∨ (m = n → Empty)) → once_more(m, n, d, s) = Some(r) → Suits(g, [t, ..vars])(r, v) → Suits(g, [t, ..vars])([Some(m), ..s], v) × (g.get(n) = Some(Value::mk(t, v.fst))) := λ d => match d {
                     Inl(e) => λ q i => {
                         let i :=
-                            carry(λ (r: Found) => Suits(g, [t, ..vars])(r, v), r, [Some(m), ..s], Option::some_inj(_, _, q), i);
+                            carry(λ (r: Found) => Suits(g, [t, ..vars])(r, v), r, [Some(m), ..s], Option::some_inj(q), i);
                         (i, carry(λ (n: ℕ) => g.get(n) = Some(Value::mk(t, v.fst)), m, n, e, i.fst))
                     },
-                    Inr(_) => λ q _ => Option::none_ne_some(r, q)(_),
+                    Inr(_) => λ q _ => Option::none_ne_some(q),
                 };
                 go(eq_dec(m, n))
             },
@@ -205,11 +205,11 @@ namespace Native::Optimize {
     {
         match x {
             here(vars, t) => λ s n r v => match s {
-                [] => λ q _ => Option::none_ne_some(r, q)(_),
+                [] => λ q _ => Option::none_ne_some(q),
                 [o, ..s] => meets_is(g, t, vars, o, n, s, r, v),
             },
             there(vars, t, u, x) with (ih) => λ s n r v => match s {
-                [] => λ q _ => Option::none_ne_some(r, q)(_),
+                [] => λ q _ => Option::none_ne_some(q),
                 [o, ..s] => λ q i => match Option::map_split(bind(vars, t, x)(s, n), λ s => [o, ..s], r, q) {
                     ⟨e, a⟩ => {
                         let i := carry(λ (r: Found) => Suits(g, [u, ..vars])(r, v), r, _, a.right.symm, i);
@@ -362,7 +362,7 @@ namespace Native::Optimize {
             None => λ _ => (),
             Some(c) => λ q => {
                 let i := h.each(n, c, q);
-                or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, Eq::trans(i.here, x)), i.forms))
+                or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(Eq::trans(i.here, x)), i.forms))
             },
         }
     }
@@ -403,7 +403,7 @@ namespace Native::Optimize {
                         Some(r) => λ q => rest(ns, w.snd, a.snd, r, then, λ e f => k(e, λ v i => {
                             let j := f(v, i);
                             let b := bind_is(g, vars, t, x)(s, m, r, v, q, j.fst);
-                            (b.fst, (both_same(Value::inj(t, _, _, Option::some_inj(_, _, Eq::trans(b.snd, root_is(p, g, vals, G, h, n, _, a.fst)))), j.snd.fst), j.snd.snd))
+                            (b.fst, (both_same(Value::inj(t, _, _, Option::some_inj(Eq::trans(b.snd, root_is(p, g, vals, G, h, n, _, a.fst)))), j.snd.fst), j.snd.snd))
                         })),
                     };
                     go(_, Refl())

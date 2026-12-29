@@ -100,12 +100,12 @@ namespace Native {
 
     // ## The numbers of a new round
 
-    fn put(env: Open, n, x: ℕ) → Open { λ i => if same(i, n) { x } else { env(i) } }
+    fn put(env: Open, n, x: ℕ) → Open { λ i => if i = n { x } else { env(i) } }
 
     theorem put_there(env: Open, n, x: ℕ): put(env, n, x)(n) = x { rw(put, same_self(n)); Refl() }
 
     theorem put_below(env: Open, n, x: ℕ): Agree(n, env, put(env, n, x)) {
-        λ i small => match is: same(i, n) {
+        λ i small => match is: Nat::eq_bool(i, n) {
             true => {
                 have here: i = n := same_sound(_, _, is);
                 have no: Empty := by omega;
@@ -156,7 +156,7 @@ namespace Native {
         match xs {
             [] => λ h => ⟨Refl(), h⟩,
             [x, .._] with (ih) => λ h => {
-                let ⟨one, more⟩ := Bool::and_true_split(_, _, h);
+                let ⟨one, more⟩ := Bool::and_true_split(h);
                 let ⟨here, there⟩ := ih(more);
                 ⟨Bool::and_true_of(_, _, one, here), there⟩
             },
@@ -284,7 +284,7 @@ namespace Native {
         all: AllTrue(env, book),
         hold: AllHold(env, new),
     ): Empty {
-        match Bool::or_true_split(_, _, h) {
+        match Bool::or_true_split(h) {
             Inl(plain) => hopeless_right(env, new, plain, hold),
             Inr(no) => denied_right(env, book, all, new, no, hold),
         }
@@ -360,14 +360,14 @@ namespace Native {
                     k,
                     Q,
                     works,
-                    known_places(known, us)(xs),
+                    Known::places(known, us)(xs),
                     read(us, e)(xs),
                     seen,
                     t,
                     le_refl(_),
                     λ c agree => {
                         let here := stands(c, agree);
-                        Arrived { values: known_places_mean(here.values, us, xs), facts: here.facts, later: here.later, spent: here.spent }
+                        Arrived { values: Known::places_mean(here.values, us, xs), facts: here.facts, later: here.later, spent: here.spent }
                     },
                     none,
                 );
@@ -418,7 +418,7 @@ namespace Native {
                     _,
                     λ x => Q(r, t + (p.test + x)),
                     λ is h => {
-                        let new := known_at(known, c.n).yes();
+                        let new := Known::at(known, c.n).yes();
                         let next := behind(new, seen.facts, seen.later, seen.next, spend(seen.spent, p.test));
                         have same: next.next = seen.next := behind_next(_, _, _, _, _);
                         rw(is) in test;
@@ -450,7 +450,7 @@ namespace Native {
                         rest
                     },
                     λ is h => {
-                        let new := known_at(known, c.n).no();
+                        let new := Known::at(known, c.n).no();
                         let next := behind(new, seen.facts, seen.later, seen.next, spend(seen.spent, p.test));
                         have same: next.next = seen.next := behind_next(_, _, _, _, _);
                         rw(is) in test;
@@ -527,7 +527,7 @@ namespace Native {
             },
             repeat(outs, ts, us, start, b) with (body) => λ n known seen k Q env e t stands works none r h => {
                 let ⟨inside, at_start⟩ := fine_parts(ok, _, _, none);
-                let begin := known_places(known, us)(start);
+                let begin := Known::places(known, us)(start);
                 let v0 := read(us, e)(start);
                 let mine := rules(n);
                 let next := seen.next;
@@ -541,11 +541,11 @@ namespace Native {
                 // The rules speak of numbers that are there, whatever the open ones are.
                 have says: ∀ c: Open, Agree(next, env, c) → ∀ ks: EachKnown(us), ∀ s: Vals(us), ∀ so_far: Balance, ∀ t2: ℕ, AllMean(c, us)(ks, s) → Worth(c, so_far, t2) → Says(c, seen_at(us, us, known, seen.spent, begin, ks, so_far), value(s, t2)) := λ c agree ks s so_far t2 means spent => {
                     let here := stands(c, agree);
-                    seen_right(us, us, here.values, here.spent, known_places_mean(here.values, us, start), means, spent)
+                    seen_right(us, us, here.values, here.spent, Known::places_mean(here.values, us, start), means, spent)
                 };
                 have first_kept: Kept(v0, t) := {
                     let here := stands(env, agree_self(next, env));
-                    check_right(says(env, agree_self(next, env), begin, v0, seen.spent, t, known_places_mean(here.values, us, start), here.spent), n, None, seen, here.facts, mine, 0, at_start)
+                    check_right(says(env, agree_self(next, env), begin, v0, seen.spent, t, Known::places_mean(here.values, us, start), here.spent), n, None, seen, here.facts, mine, 0, at_start)
                 };
                 have round: ∀ s: Vals(us), ∀ t: ℕ, Kept(s, t) → ∀ x: Vals(us) ∨ Left(outs), ∀ h: Goes(D, [us, ..outs], _, b)(push_vals(us)(ts, e, s), x), Then(x, t + time(p, D, clock, [us, ..outs], _, b)(push_vals(us)(ts, e, s), x, h)) := λ s t kept x h => {
                     let own := put_all(us)(env, next, s);

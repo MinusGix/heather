@@ -5,7 +5,6 @@ import std::data::bitvec::core;
 import std::data::bitvec::bits;
 import std::data::bitvec::nat;
 import std::data::bitvec::shift_nat;
-import std::data::hash::smaller;
 
 struct SwissEntry {
     key: ℕ,
@@ -449,7 +448,7 @@ namespace CtrlWord {
         j: ℕ,
         h: j < put_byte(c, g, l, b).len(),
     ): ValidCtrlWord(at(put_byte(c, g, l, b), j)) {
-        have q: j < c.len() := { rw(put_byte, length_replace(c, g, at(c, g).set_byte(l, b))) in h; h };
+        have q: j < c.len() := { rw(put_byte, length_replace) in h; h };
         have hb: b < 256 := CtrlByte::valid_lt_256(b, vb);
         λ k r => if eq_g: j = g {
             if eq_l: k = l {
@@ -899,9 +898,10 @@ namespace CtrlWord {
             [] => λ h => match (by omega: False) {},
             [w, ..t] with (ih) => λ h => if z: w.count_empty() = 0 {
                 let rest := ih(pos_right(_, _, h, z));
-                ⟨1 + rest.witness, (small_next(_, _, rest.proof.fst), rest.proof.snd)⟩
+                have lt := rest.proof.fst;
+                ⟨1 + rest.witness, (by omega, rest.proof.snd)⟩
             } else {
-                ⟨0, (small_zero(t.len()), count_empty_below_pos(w, 8, pos_of_ne_zero(_, z)))⟩
+                ⟨0, (by omega, count_empty_below_pos(w, 8, pos_of_ne_zero(_, z)))⟩
             },
         }
     }
@@ -969,8 +969,8 @@ namespace CtrlWord {
         match c {
             [] => λ _ => (Refl(), Refl()),
             [w, ..t] with (ih) => λ u => {
-                have e: w = empty() := u(0, small_zero(t.len()));
-                let z := ih(λ g h => u(1 + g, small_next(_, _, h)));
+                have e: w = empty() := u(0, by omega);
+                let z := ih(λ g h => u(1 + g, by omega));
                 have f: w.count_full() = 0 := { rw(e); empty_tally(8, by omega).fst };
                 have a: w.count_empty() = 8 := { rw(e); empty_tally(8, by omega).snd };
                 (zero_step_eq(_, _, f, z.fst), empty_step_eq(_, _, t.len(), a, z.snd))
@@ -1015,6 +1015,6 @@ namespace Slot {
         tag: CtrlWord::byte_at(c.replace(g, w), g, l) < 128,
         p: lane_key(s, g, l) = key,
     ): HasKeyAt(c.replace(g, w), s, g, l, key) {
-        HasKeyAt::mk({ rw(length_replace(c, g, w)); h }, q, tag, p)
+        HasKeyAt::mk({ rw(length_replace); h }, q, tag, p)
     }
 }

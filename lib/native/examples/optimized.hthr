@@ -51,7 +51,7 @@ namespace Native::Examples {
         }
     }
 
-    fn less(a, b: ℕ) → ℕ { if leb(a, b) { a } else { b } }
+    fn less(a, b: ℕ) → ℕ { if a <= b { a } else { b } }
 
     // The operations of one kind that every run of code without loops makes.
     fn fewest(which: Op → Bool, outs: Ways, ts: Scope, c: Code(outs, ts)) → ℕ {
@@ -571,7 +571,7 @@ namespace Native::Examples {
 
     // ## One word against many numbers
 
-    fn larger(a, b: ℕ) → ℕ { if leb(a, b) { b } else { a } }
+    fn larger(a, b: ℕ) → ℕ { if a <= b { b } else { a } }
 
     // The jumps on tests that one way through the code can meet.
     fn most_tests(outs: Ways, ts: Scope, c: Code(outs, ts)) → ℕ {

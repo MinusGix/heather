@@ -1,3 +1,4 @@
+// Order classes indexed by an explicit relation, for relations other than a type's `<=`.
 import std::core::relation::props;
 import std::num::int;
 import std::core::pair;
@@ -7,15 +8,13 @@ class Relation::Preorder<A>(r: A → A → Sort) extends Reflexive<A>(r) as refl
 
 class Relation::PartialOrder<A>(r: A → A → Sort) extends Relation::Preorder<A>(r) as pre, Antisymmetric<A>(r) as antisym {}
 
-class Relation::TotalPreorder<A>(r: A → A → Sort) extends Relation::Preorder<A>(r) as pre, Total<A>(r) as total {}
-
 class Relation::LinearOrder<A>(r: A → A → Sort) extends Relation::PartialOrder<A>(r) as partial, Total<A>(r) as total {}
 
-inst fn nat_linear_order() → Relation::LinearOrder<ℕ>(Le) {
+inst fn Relation::LinearOrder::nat → Relation::LinearOrder<ℕ>(λ (a, b: ℕ) => a <= b) {
     Relation::LinearOrder { rel_refl: le_refl, rel_trans: le_trans, rel_antisym: le_antisym, rel_total: le_total }
 }
 
-inst fn int_linear_order() → Relation::LinearOrder<Int>(Int::Le) {
+inst fn Relation::LinearOrder::int → Relation::LinearOrder<Int>(Int::Le) {
     Relation::LinearOrder {
         rel_refl: λ x => by linarith,
         rel_trans: λ x y z h g => by linarith,
@@ -24,58 +23,52 @@ inst fn int_linear_order() → Relation::LinearOrder<Int>(Int::Le) {
     }
 }
 
-fn eq_then_rel<A>(r: A → A → Sort) → Trans<A>(RelId<A>, r, r) {
-    Trans::mk(λ x y z h p => J(λ (a: A, e: y = a) => r(a, z), p, h.symm))
-}
+namespace Relation {
+    fn Product<A, B>(ra: A → A → Sort, rb: B → B → Sort, x, y: A × B) → Sort { ra(x.fst, y.fst) ∧ rb(x.snd, y.snd) }
 
-fn rel_then_eq<A>(r: A → A → Sort) → Trans<A>(r, RelId<A>, r) {
-    Trans::mk(λ x y z h p => J(λ (a: A, e: y = a) => r(x, a), h, p))
-}
-
-fn ProductOrder<A, B>(ra: A → A → Sort, rb: B → B → Sort, x, y: A × B) → Sort { ra(x.fst, y.fst) ∧ rb(x.snd, y.snd) }
-
-fn product_preorder<A, B>(
-    ra: A → A → Sort,
-    rb: B → B → Sort,
-    a: Relation::Preorder<A>(ra),
-    b: Relation::Preorder<B>(rb),
-) → Relation::Preorder<A × B>(ProductOrder(ra, rb)) {
-    Relation::Preorder {
-        rel_refl: λ x => ⟨a.rel_refl(x.fst), b.rel_refl(x.snd)⟩,
-        rel_trans: λ x y z h k => ⟨a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left), b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right)⟩,
+    fn Preorder::product<A, B>(
+        ra: A → A → Sort,
+        rb: B → B → Sort,
+        a: Relation::Preorder<A>(ra),
+        b: Relation::Preorder<B>(rb),
+    ) → Relation::Preorder<A × B>(Product(ra, rb)) {
+        Relation::Preorder {
+            rel_refl: λ x => ⟨a.rel_refl(x.fst), b.rel_refl(x.snd)⟩,
+            rel_trans: λ x y z h k => ⟨a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left), b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right)⟩,
+        }
     }
-}
 
-fn product_partial_order<A, B>(
-    ra: A → A → Sort,
-    rb: B → B → Sort,
-    a: Relation::PartialOrder<A>(ra),
-    b: Relation::PartialOrder<B>(rb),
-) → Relation::PartialOrder<A × B>(ProductOrder(ra, rb)) {
-    Relation::PartialOrder {
-        rel_refl: λ x => ⟨a.rel_refl(x.fst), b.rel_refl(x.snd)⟩,
-        rel_trans: λ x y z h k => ⟨a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left), b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right)⟩,
-        rel_antisym: λ x y h k => Pair::ext(x, y, a.rel_antisym(x.fst, y.fst, h.left, k.left), b.rel_antisym(x.snd, y.snd, h.right, k.right)),
+    fn PartialOrder::product<A, B>(
+        ra: A → A → Sort,
+        rb: B → B → Sort,
+        a: Relation::PartialOrder<A>(ra),
+        b: Relation::PartialOrder<B>(rb),
+    ) → Relation::PartialOrder<A × B>(Product(ra, rb)) {
+        Relation::PartialOrder {
+            rel_refl: λ x => ⟨a.rel_refl(x.fst), b.rel_refl(x.snd)⟩,
+            rel_trans: λ x y z h k => ⟨a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left), b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right)⟩,
+            rel_antisym: λ x y h k => Pair::ext(x, y, a.rel_antisym(x.fst, y.fst, h.left, k.left), b.rel_antisym(x.snd, y.snd, h.right, k.right)),
+        }
     }
-}
 
-fn pullback_preorder<A, B>(
-    f: A → B,
-    r: B → B → Sort,
-    b: Relation::Preorder<B>(r),
-) → Relation::Preorder<A>(Pullback(f, r)) {
-    Relation::Preorder { rel_refl: λ x => b.rel_refl(f(x)), rel_trans: λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k) }
-}
+    fn Preorder::pullback<A, B>(
+        f: A → B,
+        r: B → B → Sort,
+        b: Relation::Preorder<B>(r),
+    ) → Relation::Preorder<A>(Pullback(f, r)) {
+        Relation::Preorder { rel_refl: λ x => b.rel_refl(f(x)), rel_trans: λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k) }
+    }
 
-fn pullback_partial_order<A, B>(
-    f: A → B,
-    r: B → B → Sort,
-    b: Relation::PartialOrder<B>(r),
-    inj: (x, y: A) → f(x) = f(y) → x = y,
-) → Relation::PartialOrder<A>(Pullback(f, r)) {
-    Relation::PartialOrder {
-        rel_refl: λ x => b.rel_refl(f(x)),
-        rel_trans: λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k),
-        rel_antisym: λ x y h k => inj(x, y, b.rel_antisym(f(x), f(y), h, k)),
+    fn PartialOrder::pullback<A, B>(
+        f: A → B,
+        r: B → B → Sort,
+        b: Relation::PartialOrder<B>(r),
+        inj: RelInjective(f),
+    ) → Relation::PartialOrder<A>(Pullback(f, r)) {
+        Relation::PartialOrder {
+            rel_refl: λ x => b.rel_refl(f(x)),
+            rel_trans: λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k),
+            rel_antisym: λ x y h k => inj(x, y, b.rel_antisym(f(x), f(y), h, k)),
+        }
     }
 }

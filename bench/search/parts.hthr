@@ -16,7 +16,7 @@ fn table_line(
 }
 
 // Where the line starts that has the byte before `stop` in it.
-fn back(xs: List<u8>, from, stop: u64, fits: stop.to_nat() <= xs.len()) → u64 { line_start(xs, from, stop, fits) }
+fn back(xs: List<u8>, from, stop: u64, fits: stop.to_nat() <= xs.len()) → u64 { Line::start(xs, from, stop, fits) }
 
 // The same with a test for the row at the start. `stays` says which bytes don't lead away from it. While nothing has begun,
 // `row` doesn't change, so no load waits for the one before. That is worth it if few bytes lead away. `table_from_is` below says that it finds the same.

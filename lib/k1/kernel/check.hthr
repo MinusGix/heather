@@ -93,7 +93,7 @@ fn fire(g: Table, rec: ℕ, ls: Levels, args: Ctx, indices: ℕ, major: Spine) �
     match major {
         SpineOf(h, fields) => match h {
             Const(i, _) => match rule_of(g, i) {
-                Constructor(r, k, rhs) => match same(r, rec) {
+                Constructor(r, k, rhs) => match Nat::eq_bool(r, rec) {
                     false => Err(Unknown),
                     true => Ok(walk(
                         rhs,
@@ -124,7 +124,7 @@ fn fire(g: Table, rec: ℕ, ls: Levels, args: Ctx, indices: ℕ, major: Spine) �
 fn observe(builder: ℕ, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
     match major {
         SpineOf(h, args) => match h {
-            Const(i, ls) => match same(i, builder) {
+            Const(i, ls) => match Nat::eq_bool(i, builder) {
                 false => Err(Unknown),
                 true => Ok(walk(
                     rhs,
@@ -145,11 +145,11 @@ fn iota(g: Table, f: Spine, x: Expr, reduce: Expr → Expr) → Result<Expr, Che
     match f {
         SpineOf(h, args) => match h {
             Const(i, ls) => match rule_of(g, i) {
-                Projection(builder, n, rhs) => match same(size(args), n) {
+                Projection(builder, n, rhs) => match Nat::eq_bool(size(args), n) {
                     true => observe(builder, rhs, spine(reduce(x))),
                     false => Err(Unknown),
                 },
-                Recursor(p, n) => match same(size(args), plus(p, n)) {
+                Recursor(p, n) => match Nat::eq_bool(size(args), plus(p, n)) {
                     true => fire(g, i, ls, args, n, spine(reduce(x))),
                     false => Err(Unknown),
                 },
@@ -327,21 +327,21 @@ fn apply_value(g: Table, f, x: Value, go: Expr → Value → Value) → Value {
     match f {
         Closure(b, locals) => go(b, PushV(x, locals)),
         Global(i, ls, args, count) => match rule_of(g, i) {
-            Projection(builder, n, rhs) => match same(count, n) {
+            Projection(builder, n, rhs) => match Nat::eq_bool(count, n) {
                 false => Global(i, ls, PushV(x, args), Succ(count)),
                 true => match x {
-                    Global(j, us, values, _) => match same(builder, j) {
+                    Global(j, us, values, _) => match Nat::eq_bool(builder, j) {
                         true => go(instantiate(rhs, us), values),
                         false => Stuck,
                     },
                     _ => Stuck,
                 },
             },
-            Recursor(p, n) => match same(count, plus(p, n)) {
+            Recursor(p, n) => match Nat::eq_bool(count, plus(p, n)) {
                 false => Global(i, ls, PushV(x, args), Succ(count)),
                 true => match x {
                     Global(j, _, fields, _) => match rule_of(g, j) {
-                        Constructor(r, k, rhs) => match same(r, i) {
+                        Constructor(r, k, rhs) => match Nat::eq_bool(r, i) {
                             true => go(instantiate(rhs, ls), bind_fields(k, fields, drop_args(n, args))),
                             false => Stuck,
                         },
@@ -879,7 +879,7 @@ fn raw_fields(fs: Fields, ms: Members, base, u: ℕ) → Bool {
         NoFields => true,
         Plain(t, prev) with (ok) => Bool::and(ok, raw(CBind(t, Closed), prev, base, u, 0, false)),
         Recursive(i, tele, ix, prev) with (ok) =>
-            Bool::and(Bool::and(ok, same(index_count(ms, i), size(ix))), Bool::and(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
+            Bool::and(Bool::and(ok, Nat::eq_bool(index_count(ms, i), size(ix))), Bool::and(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
     }
 }
 
@@ -1047,7 +1047,7 @@ fn ctor_signatures(
         NoCtors => state,
         Ctor(fs, results, _) with (go) => match state {
             Failed => Failed,
-            Built(g, prefix) => match Bool::and(same(size(results), index_count(ms, i)), Bool::and(raw_fields(fs, ms, base, u), raw(results, fs, base, u, 0, false))) {
+            Built(g, prefix) => match Bool::and(Nat::eq_bool(size(results), index_count(ms, i)), Bool::and(raw_fields(fs, ms, base, u), raw(results, fs, base, u, 0, false))) {
                 false => Failed,
                 true =>
                     go(add_ctor(g, prefix, params, field_types(fs, base, size(params), u), results, fs, l, base, u, m, count, i, j, field_count(fs), size(params), plus(plus(base, m), count)), Succ(j)),
@@ -1126,7 +1126,7 @@ fn observations(
             true =>
                 observation(state, ctx, inputs, target, t, shift(shift(t, 1, r), 1, 0), run_step(count, field_count(prev), r), l, u, base, count, field_count(prev)),
         },
-        Recursive(i, tele, ix, prev) with (state) => match Bool::and(Bool::and(same(i, 0), same(size(ix), r)), Bool::and(raw(tele, NoFields, base, u, 0, true), raw(ix, NoFields, base, u, size(tele), false))) {
+        Recursive(i, tele, ix, prev) with (state) => match Bool::and(Bool::and(Nat::eq_bool(i, 0), Nat::eq_bool(size(ix), r)), Bool::and(raw(tele, NoFields, base, u, 0, true), raw(ix, NoFields, base, u, size(tele), false))) {
             false => Failed,
             true =>
                 observation(state, ctx, inputs, target, close_pi(tele, apply_terms(variables(Const(base, params_ls(u, 0)), p, plus(r, size(tele))), ix)), close_pi(rebase(tele, 1, r, 1, true), apply_terms(Var(Succ(plus(r, size(tele)))), rec_indices(ix, 1, r, 1, size(tele)))), child_rhs(tele, ix, base, u, p, r, count, field_count(prev)), l, u, base, count, field_count(prev)),

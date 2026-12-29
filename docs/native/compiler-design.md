@@ -2841,7 +2841,7 @@ about 250 bytes. All examples but `divided_often` are below that. So there is no
 
 ### The object file
 
-**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. What Minus decided, and the open questions, are at the end of this section.
+**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. For a full overview of the ELF64 formalization (relocatable objects, static executables, correctness gaps, missing features, loader portability, Rust trust gaps, external test suites, and `k1` replay), see [ELF object files and executables](elf-design.md). What Minus decided, and the open questions, are at the end of this section.
 
 `heather build` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
 
@@ -3032,8 +3032,8 @@ neither is the Rust code that reads the arguments and shows the result as `42`. 
 ([`Stands`](../../lib/x86/Thread/Programs/Machine.hthr)), `one_thread` takes `Runs` to that run. [Programs that talk to the system](../language/outside-world-design.md) can start from the same two facts. They also need that `own` allows system calls,
 and `can_be_started` works for any such list of features. So there is one assumption about a file that Linux starts, for `heather run` and for whole programs.
 
-**The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
-buffers change. A test calls one function of each shape from C.
+**The header is emitted and proved in Heather.** [`Native::Header::emit_contents_header`](../../lib/native/object/header.hthr) builds the C99 `.h` file from the same convention and source names, and every `--proof` file proves `header_right` (exact bytes), `header_valid` (well-formed C99), and `header_abi_sound` ([`lib/native/c_abi/sound.hthr`](../../lib/native/c_abi/sound.hthr)), showing that every emitted declaration lowers under C99 struct/union/enum layout and System V AMD64 psABI rules to `Native::plain_convention`. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
+buffers change. Integration tests also compile and call each shape from real `cc` and `c++` compilers.
 
 **Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
 

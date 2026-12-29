@@ -18,7 +18,7 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
 
 theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
-    BitVec::to_nat_inj(x, y, same_sound(BitVec::to_nat(x), BitVec::to_nat(y), h))
+    BitVec::to_nat_inj(same_sound(BitVec::to_nat(x), BitVec::to_nat(y), h))
 }
 
 theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false {
@@ -37,13 +37,13 @@ namespace Bytes {
     theorem in_run(
         { x: PAddr }, { b: Byte }, a: PAddr, vs: List<Byte>,
         h: Member<_>((x, b), run(a, vs)),
-    ): Le(a, x) × Lt(x, a + vs.length()) {
+    ): (a <= x) × (x < a + vs.length()) {
         match vs {
             [] => Member::none(h),
             [v, ..rest] => match Member::cases(h) {
                 Inl(here) => {
                     have at_a: x = a := same_image(λ z => z.fst, here);
-                    (eq_subst_l(λ (x: PAddr) => Le(a, x), at_a, le_refl(a)), eq_subst_l(λ (x: PAddr) => Lt(x, a + Succ(rest.length())), at_a, run_first(a, rest.length())))
+                    (eq_subst_l(λ (x: PAddr) => a <= x, at_a, le_refl(a)), eq_subst_l(λ (x: PAddr) => x < a + Succ(rest.length()), at_a, run_first(a, rest.length())))
                 },
                 Inr(h) => {
                     let w := in_run(Succ(a), rest, h);
@@ -87,7 +87,7 @@ namespace Bytes {
 
 theorem same_reads(
     m, m': Contents, a: PAddr, n: ℕ,
-    h: (x: PAddr) → Le(a, x) → Lt(x, a + n) → m'.get(x) = m.get(x),
+    h: (x: PAddr) → (a <= x) → (x < a + n) → m'.get(x) = m.get(x),
 ): List::map(List::range'(a, n), m'.get()) = List::map(List::range'(a, n), m.get()) {
     match n {
         0 => Refl(),
@@ -147,7 +147,7 @@ theorem marked_bytes(a: PAddr, old, new: PageEntry):
 namespace Memory {
     theorem entry_same(
         m, m': Contents, a: PAddr,
-        h: (x: PAddr) → Le(a, x) → Lt(x, a + 8) → m'.get(x) = m.get(x),
+        h: (x: PAddr) → (a <= x) → (x < a + 8) → m'.get(x) = m.get(x),
     ): entryAt(m', a) = entryAt(m, a) {
         same_image(Bits::ofBytes(64), same_reads(m, m', a, 8, h))
     }

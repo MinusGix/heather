@@ -235,9 +235,9 @@ namespace Native::Owning::Outline {
             → Places::at_or(us.map(is_back(refs)), Is::other)(i) = is_back(refs, v.ty)
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [u, .._] with (ih) => λ vs i v => match i {
-                0 => λ e => cong_fn(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(_, _, e)),
+                0 => λ e => cong_fn(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -251,10 +251,10 @@ namespace Native::Owning::Outline {
             → value_nth(us)(out_vals(S, us)(vs))(i) = Some(Value::mk(v.ty, out_val(S, v.ty)(v.val)))
     {
         match us {
-            [] => λ _ _ v h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v h => Option::none_ne_some(h),
             [u, .._] with (ih) => λ vs i v => match i {
                 0 =>
-                    λ e => cong_fn(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(_, _, e)),
+                    λ e => cong_fn(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -337,10 +337,10 @@ namespace Native::Owning::Outline {
                     None => Unit,
                     Some(n) => ∃ l: Thing, OwnersAt(start_values(params, args), n, l) × SameTree(v, l),
                 }) → SameTree(v, lent(loans_of(k.ps)(K.ways), k.was)) := λ _ _ b => match b {
-                    none => λ e _ => Option::none_ne_some(_, Eq::trans(e, h.snd.fst), _),
+                    none => λ e _ => Option::none_ne_some(Eq::trans(e, h.snd.fst)),
                     one(n, o, there_) => λ e w => {
                         let ⟨l, two⟩ := w;
-                        Places::along(SameTree(v), owners_inj(one_value(start_values(params, args), n, two.fst, there_)).trans(Option::some_inj(_, _, Eq::trans(e, h.snd.fst))), two.snd)
+                        Places::along(SameTree(v), owners_inj(one_value(start_values(params, args), n, two.fst, there_)).trans(Option::some_inj(Eq::trans(e, h.snd.fst))), two.snd)
                     },
                 };
                 let same_ :=
@@ -449,12 +449,12 @@ namespace Native::Owning::Outline {
             → is_ref(v.ty) = false
     {
         match us {
-            [] => λ _ _ v _ h => Option::none_ne_some(v, h, _),
+            [] => λ _ _ v _ h => Option::none_ne_some(h),
             [u, ..us] with (ih) => λ vs i v h => {
                 let two := not_either(is_ref(u), has_ref(us), h);
                 match i {
                     0 =>
-                        λ e => Places::along(λ (v: Value) => is_ref(v.ty) = false, Option::some_inj(_, _, e), two.fst),
+                        λ e => Places::along(λ (v: Value) => is_ref(v.ty) = false, Option::some_inj(e), two.fst),
                     i + 1 => ih(vs.snd, i, v, two.snd),
                 }
             },
@@ -592,7 +592,7 @@ namespace Native::Owning::Outline {
         }
     }
 
-    theorem later_way(w, i: ℕ): same(Succ(w) + i, w) = false {
+    theorem later_way(w, i: ℕ): Nat::eq_bool(Succ(w) + i, w) = false {
         Places::by_reg(Succ(w) + i, w, λ (b: Bool) => b = false, λ e => false_elim(not_the_first(w, i, e)), λ _ => Refl())
     }
 
@@ -716,20 +716,20 @@ namespace Native::Owning::Outline {
                                 have same_: bit_ = 1 := {
                                     have w_: Places::Cell::num(w + i) = Places::Cell::num(w) :=
                                         Eq::trans(number_, left.which);
-                                    cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(same(w, w), 1, 0, same_itself(w)))
+                                    cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(Nat::eq_bool(w, w), 1, 0, same_itself(w)))
                                 };
                                 let R :=
-                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(cong_fn(λ (m: ℕ) => same(m, 0), same_)), A.first);
-                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_)), A.first);
+                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                             Inr(r2) => {
                                 have same_: bit_ = 0 := {
                                     let ⟨j, e⟩ := way_number(all, _, _, C.v, [o2, ..os])(Succ(w), Succ(pre) + us.len(), r2, left);
-                                    Eq::trans(cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
+                                    Eq::trans(cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(Nat::eq_bool(Succ(w) + j, w), 1, 0, later_way(w, j)))
                                 };
                                 let R :=
-                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(cong_fn(λ (m: ℕ) => same(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
-                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
+                                ReachesFrom::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(cong_fn(λ (m: ℕ) => Nat::eq_bool(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                         })
                     },

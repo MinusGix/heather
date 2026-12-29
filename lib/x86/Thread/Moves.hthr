@@ -50,7 +50,7 @@ theorem no_smaller(i, j: ℕ, h: Succ(i) <= j, e: j = i): False { by omega }
 theorem later_starts(i, j: ℕ, h: Succ(i) <= j): i <= j { by omega }
 
 namespace List {
-    theorem getD_set<A>(xs: List<A>, i: ℕ, a: A, k: ℕ, d: A, h: Lt(i, xs.length())):
+    theorem getD_set<A>(xs: List<A>, i: ℕ, a: A, k: ℕ, d: A, h: i < xs.length()):
         xs.set(i, a).getD(k, d) = (if beq(k, i) { a } else { xs.getD(k, d) })
     {
         match xs {
@@ -83,7 +83,7 @@ namespace Job {
     // The word of move `i` is in memory where it loads it, and the thread may read it.
     record Reads(w: ℕ, job: Job(w), own: Rights, see: Seen, i: ℕ) {
         same: see.mem.word(w, job.bytes, job.from(i)) = job.word(i),
-        may: (j: ℕ) → Lt(j, job.bytes) → own.Readable(job.from(i) + bv(j, 64)) × see.sure(job.from(i) + bv(j, 64)),
+        may: (j: ℕ) → (j < job.bytes) → own.Readable(job.from(i) + bv(j, 64)) × see.sure(job.from(i) + bv(j, 64)),
     }
 
     fn Source({ w: ℕ }, job: Job(w), own: Rights, place: Placement, see: Seen, i: ℕ, src: MoveSource(w)) → Sort {
@@ -124,7 +124,7 @@ record Touching(isStore: Bool, i, j: ℕ, qs: List<MovePart>) {
     kind: part.isStore = isStore,
     at: ℕ,
     here: part.piece.offset + at = j,
-    inside: Lt(at, part.piece.loc.length()),
+    inside: at < part.piece.loc.length(),
 }
 
 namespace Touching {
@@ -141,7 +141,7 @@ namespace Touching {
         { place: Placement }, { la: Linear }, { n: ℕ }, isStore: Bool, i: ℕ, ps: List<Piece>,
         h: Cover(place, la, n, ps),
         j: ℕ,
-        l: Lt(j, n),
+        l: j < n,
     ): Touching(isStore, i, j, List::map(ps, λ (x: Piece) => MovePart(move = i, isStore = isStore, piece = x))) {
         let o := h.all(j, l);
         Touching(part = MovePart(move = i, isStore = isStore, piece = o.fst), held = member_map(λ (x: Piece) => MovePart(move = i, isStore = isStore, piece = x), o.fst, ps, o.snd.fst), move = Refl(), kind = Refl(), at = o.snd.snd.fst, here = o.snd.snd.snd.fst, inside = o.snd.snd.snd.snd)
@@ -188,7 +188,7 @@ namespace Ordered {
         others: (x, y: MovePart) → passes(x, y) → ¬(y.move = x.move),
         a: MovePart, i: ℕ, later: List<MovePart>,
         h: Ordered([a, ..later]),
-        le: Le(i, List::takeWhile(λ x => passes(x, a), later).length()),
+        le: i <= List::takeWhile(λ x => passes(x, a), later).length(),
     ): Ordered(List::take(later, i) ++ [a, ..List::drop(later, i)]) {
         match i {
             0 => match later {
@@ -198,7 +198,7 @@ namespace Ordered {
             i + 1 => match later {
                 [] => h,
                 [y, ..rest] => {
-                    have by_pass: (b: Bool) → passes(y, a) = b → Le(Succ(i), List::length(match b {
+                    have by_pass: (b: Bool) → passes(y, a) = b → (Succ(i) <= List::length(match b {
                         true => [y, ..List::takeWhile(λ x => passes(x, a), rest)],
                         false => [],
                     })) → Ordered([y, ..List::take(rest, i) ++ [a, ..List::drop(rest, i)]]) := λ b => match b {
@@ -229,7 +229,7 @@ namespace Prog {
         match xs {
             [] => (same_members_refl([]), ()),
             [a, ..rest] =>
-                looks_then(_, reorder(passes, rest), looks_schedule(passes, others, rest, h.snd), λ later g => looks_then(_, anyUpTo(List::takeWhile(λ x => passes(x, a), later).length()), looks_anyUpTo(done := λ i => Le(i, List::takeWhile(λ x => passes(x, a), later).length()), _, λ _ le => le), λ i le => (λ x => ⟨λ k => same_members_cons(a, g.fst)(x).mp(member_insert(x, a, i, later).mp(k)), λ k => member_insert(x, a, i, later).mpr(same_members_cons(a, g.fst)(x).mpr(k))⟩, Ordered::insert(passes, others, a, i, later, (λ s x j e => h.fst(s, x, g.fst(x).mp(j), e), g.snd), le)))),
+                looks_then(_, reorder(passes, rest), looks_schedule(passes, others, rest, h.snd), λ later g => looks_then(_, anyUpTo(List::takeWhile(λ x => passes(x, a), later).length()), looks_anyUpTo(done := λ i => i <= List::takeWhile(λ x => passes(x, a), later).length(), _, λ _ le => le), λ i le => (λ x => ⟨λ k => same_members_cons(a, g.fst)(x).mp(member_insert(x, a, i, later).mp(k)), λ k => member_insert(x, a, i, later).mpr(same_members_cons(a, g.fst)(x).mpr(k))⟩, Ordered::insert(passes, others, a, i, later, (λ s x j e => h.fst(s, x, g.fst(x).mp(j), e), g.snd), le)))),
         }
     }
 
@@ -257,7 +257,7 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, w, n: ℕ, la: Linear,
         p: Piece,
         s: Slice(place, la, n, p),
-        may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
+        may: (j: ℕ) → (j < n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
     ): Looks(own, place, see, fault, λ b => b = see.mem.part(w, la, p), Physical::loadPiece(w, p)) {
         (Linear::span(la + bv(p.offset, 64), p.loc.length()), ((s.loc, each_span(λ (a: Linear) => own.Readable(a) × see.sure(a), _, _, λ j l => { rw(Linear::plus_plus(la, p.offset, j)); may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits)) })), Refl()))
     }
@@ -266,7 +266,7 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, cpu: CpuModel,
         atomicity: Atomicity, w, n: ℕ, la: Linear,
         wide: w = 8 * n,
-        may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
+        may: (j: ℕ) → (j < n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
     ):
         Looks(own, place, see, fault, λ x => x = see.mem.word(w, n, la), Physical::load(cpu, atomicity, w, List::map(la.span(n), place)))
     {
@@ -288,10 +288,10 @@ theorem only_first(k: ℕ, h: Succ(k) < Succ(0)): False { by omega }
 
 // `qs` are the accesses that the moves `ms` make. They are the moves from number `i` on.
 record Planned(w: ℕ, job: Job(w), own: Rights, place: Placement, see: Seen, i: ℕ, ms: List<DataMove(w)>, qs: List<MovePart>) {
-    parts: (q: MovePart) → Member<_>(q, qs) → (Le(i, q.move) × Lt(q.move, i + ms.length())) × job.Part(own, place, see, q),
+    parts: (q: MovePart) → Member<_>(q, qs) → ((i <= q.move) × (q.move < i + ms.length())) × job.Part(own, place, see, q),
     ordered: Ordered(qs),
-    stored: (k: ℕ) → Lt(k, ms.length()) → (j: ℕ) → Lt(j, job.bytes) → Touching(true, i + k, j, qs),
-    loaded: (k: ℕ) → Lt(k, ms.length()) → (j: ℕ) → Lt(j, job.bytes) → List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = job.word(i + k) ∨ (List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = bv(0, w)) × Touching(false, i + k, j, qs),
+    stored: (k: ℕ) → (k < ms.length()) → (j: ℕ) → (j < job.bytes) → Touching(true, i + k, j, qs),
+    loaded: (k: ℕ) → (k < ms.length()) → (j: ℕ) → (j < job.bytes) → List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = job.word(i + k) ∨ (List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = bv(0, w)) × Touching(false, i + k, j, qs),
 }
 
 namespace Planned {
@@ -330,8 +330,8 @@ namespace Planned {
         h: Loaded(job, own, place, see, i, m.src, loads),
         g: Cover(place, job.to(i), job.bytes, stores),
     ): Planned(_, job, own, place, see, i, [m], mark(i, false, loads) ++ mark(i, true, stores)) {
-        let P := λ (q: MovePart) => (Le(i, q.move) × Lt(q.move, i + [m].length())) × job.Part(own, place, see, q);
-        have bounds: Le(i, i) × Lt(i, i + Succ(0)) := (le_refl(i), in_one(i));
+        let P := λ (q: MovePart) => ((i <= q.move) × (q.move < i + [m].length())) × job.Part(own, place, see, q);
+        have bounds: (i <= i) × (i < i + Succ(0)) := (le_refl(i), in_one(i));
         have here: i + 0 = i := index_here(i);
         have by_load: (q: MovePart) → Member<_>(q, mark(i, false, loads)) → P(q) := marked(i, false, loads, P, λ p held => match h {
             Inl(none) => { rw(none.snd) in held; Member::none(held) },
@@ -460,7 +460,7 @@ theorem or_off(a: Bool, { b: Bool }, h: b = false): (a || b) = a {
 
 // The words loaded so far: each bit is right, or it is still zero and its byte is yet to be loaded.
 fn Loading({ w: ℕ }, job: Job(w), count: ℕ, values: List<Bits(w)>, qs: List<MovePart>) → Sort {
-    (i: ℕ) → Lt(i, count) → (j: ℕ) → Lt(j, job.bytes) → (b: ℕ) → Lt(b, 8) → Bits::bit(values.getD(i, bv(0, w)), 8 * j + b) = job.word(i).bit(8 * j + b) ∨ (Bits::bit(values.getD(i, bv(0, w)), 8 * j + b) = false) × Touching(false, i, j, qs)
+    (i: ℕ) → (i < count) → (j: ℕ) → (j < job.bytes) → (b: ℕ) → (b < 8) → Bits::bit(values.getD(i, bv(0, w)), 8 * j + b) = job.word(i).bit(8 * j + b) ∨ (Bits::bit(values.getD(i, bv(0, w)), 8 * j + b) = false) × Touching(false, i, j, qs)
 }
 
 namespace Loading {
@@ -470,12 +470,12 @@ namespace Loading {
         wide: w = 8 * job.bytes,
         h: Loading(job, count, values, qs),
         i: ℕ,
-        below: Lt(i, count),
+        below: i < count,
         none: (x: MovePart) → Member<_>(x, qs) → x.move = i → x.isStore,
     ): values.getD(i, bv(0, w)) = job.word(i) {
-        BitVec::ext_bit_at(w, _, _, λ k lt => {
+        BitVec::ext_bit_at(λ k lt => {
             let c := in_byte(k);
-            have fits: Lt(8 * c.byte + c.bit, 8 * job.bytes) := { rw(wide, c.is) in lt; lt };
+            have fits: 8 * c.byte + c.bit < 8 * job.bytes := { rw(wide, c.is) in lt; lt };
             have right: Bits::bit(values.getD(i, bv(0, w)), 8 * c.byte + c.bit) = job.word(i).bit(8 * c.byte + c.bit) := match h(i, below, c.byte, byte_in(c.byte, c.bit, job.bytes, fits), c.bit, c.small) {
                 Inl(e) => e,
                 Inr(t) => impossible_ft(t.snd.kind.symm.trans(none(t.snd.part, t.snd.held, t.snd.move))),
@@ -520,10 +520,10 @@ namespace Loading {
         { w: ℕ }, { job: Job(w) }, { count: ℕ }, { values: List<Bits(w)> }, { q: MovePart }, { rest: List<MovePart> },
         m: Bytewise,
         wide: w = 8 * job.bytes,
-        below: Lt(q.move, count),
+        below: q.move < count,
         long: values.length() = count,
         same: m.word(w, job.bytes, job.from(q.move)) = job.word(q.move),
-        fits: Le(q.piece.offset + q.piece.loc.length(), job.bytes),
+        fits: q.piece.offset + q.piece.loc.length() <= job.bytes,
         h: Loading(job, count, values, [q, ..rest]),
     ):
         Loading(job, count, values.set(q.move, values.getD(q.move, bv(0, w)) | m.part(w, job.from(q.move), q.piece)), rest)
@@ -543,7 +543,7 @@ namespace Loading {
                 },
                 true => λ e => {
                     have is: i = q.move := same_nat(i, q.move, e);
-                    have here: Lt(at, w) := { rw(wide); byte_before(j, job.bytes, b, l', l'') };
+                    have here: at < w := { rw(wide); byte_before(j, job.bytes, b, l', l'') };
                     have both: Bits::bit(old | part, at) = (Bits::bit(old, at) || part.bit(at)) :=
                         BitVec::bit_at_bor(w, old, part, at);
                     have byte: job.word(q.move).bit(at) = m(job.from(q.move) + bv(j, 64)).bit(b) :=
@@ -566,7 +566,7 @@ namespace Loading {
                                         rw(e) in h;
                                         h
                                     };
-                                    have in_: Lt(d, q.piece.loc.length()) := {
+                                    have in_: d < q.piece.loc.length() := {
                                         have h := t.snd.inside;
                                         rw(e) in h;
                                         h
@@ -597,8 +597,8 @@ namespace Loading {
 // What the memory must allow, and what is wanted of it.
 record Job::Lands(w: ℕ, job: Job(w), f: Fill, count: ℕ) {
     wide: w = 8 * job.bytes,
-    writes: (i: ℕ) → Lt(i, count) → (j: ℕ) → Lt(j, job.bytes) → f.own.writes(job.to(i) + bv(j, 64)),
-    wants: (i: ℕ) → Lt(i, count) → Prog::Wants(f.want, job.to(i), job.bytes, job.word(i)),
+    writes: (i: ℕ) → (i < count) → (j: ℕ) → (j < job.bytes) → f.own.writes(job.to(i) + bv(j, 64)),
+    wants: (i: ℕ) → (i < count) → Prog::Wants(f.want, job.to(i), job.bytes, job.word(i)),
 }
 
 namespace Prog {
@@ -611,7 +611,7 @@ namespace Prog {
         { w: ℕ }, { f: Fill }, { fault: Exception → Sort }, kind: StoreKind, job: Job(w), count: ℕ,
         lands: Job::Lands(_, job, f, count),
         values: List<Bits(w)>, qs: List<MovePart>,
-        parts: (q: MovePart) → Member<_>(q, qs) → Lt(q.move, count) × job.Part(f.own, f.place, f.see, q),
+        parts: (q: MovePart) → Member<_>(q, qs) → (q.move < count) × job.Part(f.own, f.place, f.see, q),
         ordered: Ordered(qs),
         long: values.length() = count,
         now: Loading(job, count, values, qs),
@@ -621,7 +621,7 @@ namespace Prog {
             [] => λ _ held _ => Member::none(held),
             [q, ..rest] => {
                 let mine := parts(q, Member::head(rest));
-                have others: (q': MovePart) → Member<_>(q', rest) → Lt(q'.move, count) × job.Part(f.own, f.place, f.see, q') :=
+                have others: (q': MovePart) → Member<_>(q', rest) → (q'.move < count) × job.Part(f.own, f.place, f.see, q') :=
                     λ q' held => parts(q', Member::tail(q, rest, held));
                 have by_kind: (b: Bool) → q.isStore = b → (match b {
                     true => Slice(f.place, job.to(q.move), job.bytes, q.piece),
@@ -695,7 +695,7 @@ namespace Prog {
         moves: job.Moves(f.own, f.place, f.see, 0, ms),
         wrote: List<Linear>,
     ):
-        Fills(f, fault, λ _ wrote => (i: ℕ) → Lt(i, ms.length()) → Written(job.to(i), job.bytes, wrote), Physical::transfer(cpu, atomicity, kind, order, ms), wrote)
+        Fills(f, fault, λ _ wrote => (i: ℕ) → (i < ms.length()) → Written(job.to(i), job.bytes, wrote), Physical::transfer(cpu, atomicity, kind, order, ms), wrote)
     {
         let known := List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src));
         have planned: Looks(f.own, f.place, f.see, fault, λ ys => Sigma(λ (qs: List<MovePart>) => Planned(_, job, f.own, f.place, f.see, 0, ms, qs) × SameMembers(ys, qs) × Ordered(ys)), Physical::schedule(cpu, atomicity, order, ms)) :=
@@ -703,7 +703,7 @@ namespace Prog {
         fills_look(λ (ys: List<MovePart>) => Physical::perform(kind, known, ys), Physical::schedule(cpu, atomicity, order, ms), wrote, planned, λ ys h => {
             let plan := h.snd.fst;
             let same := h.snd.snd.fst;
-            have parts: (q: MovePart) → Member<_>(q, ys) → Lt(q.move, ms.length()) × job.Part(f.own, f.place, f.see, q) := λ q held => {
+            have parts: (q: MovePart) → Member<_>(q, ys) → (q.move < ms.length()) × job.Part(f.own, f.place, f.see, q) := λ q held => {
                 let p := plan.parts(q, same(q).mp(held));
                 (p.fst.snd, p.snd)
             };

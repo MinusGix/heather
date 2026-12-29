@@ -449,7 +449,7 @@ namespace Native {
 
     theorem reserve_next_done(
         { own: Rights }, { base: Linear }, sp: Linear, mem: Bytewise,
-        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        low: Bits::toNat(base + bv(90, 64)) < 2 ^ 47,
         p: x86::Thread::Program::Program(own, base, reserve_code),
         v: View,
         at: AtNext(base, 2, sp, mem, v),
@@ -862,7 +862,7 @@ namespace Native {
                     whole = Refl(),
                 );
                 Proceeds::reserves(res, λ none => false_elim(nil_cons(none.symm.trans(has_ans))), λ x _ got _ u => {
-                    have eq_a: x = a := cons_inj(_, _, _, _, got.symm.trans(has_ans)).fst;
+                    have eq_a: x = a := cons_inj(got.symm.trans(has_ans)).fst;
                     let w' := Linux::behind(w, Linux::Service::open, x, u);
                     have rip': w'.rip = base + bv(54, 64) :=
                         map_eq(λ (q: Linear) => q + bv(2, 64), _, _, at.rip).trans(Linear::plus_plus(base, 52, 2));
@@ -896,7 +896,7 @@ namespace Native {
             [] =>
                 Proceeds::probes(pr, λ _ => on_wait(acc ++ [req], Refl(), o.ask(About::startup, req), ask_startup_asked(o, req, acc, has_ask), ask_startup_other(o, req, quiet_others(inv))), λ _ _ some _ _ => false_elim(nil_cons(has_ans.symm.trans(some)))),
             [a, ..rest] => Proceeds::probes(pr, λ none => false_elim(nil_cons(none.symm.trans(has_ans))), λ x _ got free u => {
-                have eq_a: x = a := cons_inj(_, _, _, _, got.symm.trans(has_ans)).fst;
+                have eq_a: x = a := cons_inj(got.symm.trans(has_ans)).fst;
                 let o1 := o.ask(About::startup, req);
                 have has_a: o.thing(About::startup).answers = [a, ..rest] := has_ans;
                 have ans1: o1.thing(About::startup).answers = rest :=
@@ -944,7 +944,7 @@ namespace Native {
 
     theorem reserve_runs(
         { own: Rights }, { base: Linear },
-        low: Lt(Bits::toNat(base + bv(90, 64)), pow(2, 47)),
+        low: Bits::toNat(base + bv(90, 64)) < 2 ^ 47,
         p: x86::Thread::Program::Program(own, base, reserve_code),
         v: View, start: v.rip = base,
         slash: Linux::Text(own, v.mem, base + bv(88, 64), reserve_path),

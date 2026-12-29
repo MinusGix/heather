@@ -1,7 +1,6 @@
 // What a sign does to a word of any width: `neg`, `sign_bit`, `Bool::select`, `magnitude`
 // and `sresize` as numbers. `omega` knows the facts that are registered here, and uses them
 // where the first word in them occurs.
-import std::core;
 import std::num::nat;
 import self::core;
 import self::div;
@@ -29,8 +28,8 @@ namespace BitVec {
 
     // The sign says whether the number is in the upper half.
     theorem sign_bit_cases({ n: ℕ }, x: BitVec(n)):
-        of_bit(x.sign_bit()) = 0 ∧ x.to_nat() + x.to_nat() < bv_limit(n)
-            ∨ of_bit(x.sign_bit()) = 1 ∧ bv_limit(n) <= x.to_nat() + x.to_nat()
+        Nat::of_bit(x.sign_bit()) = 0 ∧ x.to_nat() + x.to_nat() < bv_limit(n)
+            ∨ Nat::of_bit(x.sign_bit()) = 1 ∧ bv_limit(n) <= x.to_nat() + x.to_nat()
     {
         match x {
             BNil => Inl(⟨Refl(), le_of_leb(1, 1, Refl())⟩),
@@ -38,15 +37,16 @@ namespace BitVec {
                 let x := BCons(k, b, t);
                 have half: bv_limit(Succ(k)) = bv_limit(k) + bv_limit(k) := bv_limit_step(k);
                 match lt_or_ge(x.to_nat(), bv_limit(k)) {
-                    Inl(h) => Inl(⟨map_eq(of_bit, _, _, sign_bit_small(k, x, h)), by omega⟩),
-                    Inr(h) => Inr(⟨map_eq(of_bit, _, _, sign_bit_large(k, x, h)), by omega⟩),
+                    Inl(h) => Inl(⟨map_eq(Nat::of_bit, _, _, sign_bit_small(k, x, h)), by omega⟩),
+                    Inr(h) => Inr(⟨map_eq(Nat::of_bit, _, _, sign_bit_large(k, x, h)), by omega⟩),
                 }
             },
         }
     }
 
     theorem to_nat_select_cases({ n: ℕ }, c: Bool, a, b: BitVec(n)):
-        c.select(a, b).to_nat() = b.to_nat() ∧ of_bit(c) = 0 ∨ c.select(a, b).to_nat() = a.to_nat() ∧ of_bit(c) = 1
+        c.select(a, b).to_nat() = b.to_nat() ∧ Nat::of_bit(c) = 0
+            ∨ c.select(a, b).to_nat() = a.to_nat() ∧ Nat::of_bit(c) = 1
     {
         match c {
             true => Inr(⟨Refl(), Refl()⟩),
@@ -56,17 +56,17 @@ namespace BitVec {
 
     // The size of a signed number, by its sign.
     theorem magnitude_cases({ n: ℕ }, x: BitVec(n)):
-        x.magnitude().to_nat() = x.to_nat() ∧ of_bit(x.sign_bit()) = 0
-            ∨ x.magnitude().to_nat() = x.neg().to_nat() ∧ of_bit(x.sign_bit()) = 1
+        x.magnitude().to_nat() = x.to_nat() ∧ Nat::of_bit(x.sign_bit()) = 0
+            ∨ x.magnitude().to_nat() = x.neg().to_nat() ∧ Nat::of_bit(x.sign_bit()) = 1
     {
         to_nat_select_cases(x.sign_bit(), x.neg(), x)
     }
 
     theorem copies_step(
         s: Bool, v, p, q: ℕ,
-        h: v + of_bit(s) = s.select(p, 0),
+        h: v + Nat::of_bit(s) = s.select(p, 0),
         high: q = p + p,
-    ): v + v + of_bit(s) + of_bit(s) = s.select(q, 0) {
+    ): v + v + Nat::of_bit(s) + Nat::of_bit(s) = s.select(q, 0) {
         match s {
             true => {
                 have g: v + 1 = p := h;
@@ -81,7 +81,7 @@ namespace BitVec {
         }
     }
 
-    theorem copies_to_nat(w: ℕ, s: Bool): tabulate(w, λ i => s).to_nat() + of_bit(s) = s.select(bv_limit(w), 0) {
+    theorem copies_to_nat(w: ℕ, s: Bool): tabulate(w, λ i => s).to_nat() + Nat::of_bit(s) = s.select(bv_limit(w), 0) {
         match w {
             0 => match s {
                 _ => Refl(),
@@ -122,7 +122,7 @@ namespace BitVec {
             BCons(k, b, y) with (ih) => match w {
                 0 => false_elim(nat_succ_not_le_zero(k, le)),
                 w + 1 =>
-                    widen_step(s, _, _, of_bit(b), _, _, _, _, ih(w, s, by omega), bv_limit_step(k), bv_limit_step(w)),
+                    widen_step(s, _, _, Nat::of_bit(b), _, _, _, _, ih(w, s, by omega), bv_limit_step(k), bv_limit_step(w)),
             },
         }
     }
@@ -130,7 +130,7 @@ namespace BitVec {
     theorem sresize_when(
         s: Bool, v, y, p, q: ℕ,
         h: v + s.select(p, 0) = y + s.select(q, 0),
-    ): v = y ∧ of_bit(s) = 0 ∨ v + p = y + q ∧ of_bit(s) = 1 {
+    ): v = y ∧ Nat::of_bit(s) = 0 ∨ v + p = y + q ∧ Nat::of_bit(s) = 1 {
         match s {
             true => Inr(⟨h, Refl()⟩),
             false => {
@@ -142,7 +142,7 @@ namespace BitVec {
 
     theorem sresize_cases({ n: ℕ }, x: BitVec(n), m: ℕ):
         m < n
-            ∨ bv_limit(n) <= bv_limit(m) ∧ (x.sresize(m).to_nat() = x.to_nat() ∧ of_bit(x.sign_bit()) = 0 ∨ x.sresize(m).to_nat() + bv_limit(n) = x.to_nat() + bv_limit(m) ∧ of_bit(x.sign_bit()) = 1)
+            ∨ bv_limit(n) <= bv_limit(m) ∧ (x.sresize(m).to_nat() = x.to_nat() ∧ Nat::of_bit(x.sign_bit()) = 0 ∨ x.sresize(m).to_nat() + bv_limit(n) = x.to_nat() + bv_limit(m) ∧ Nat::of_bit(x.sign_bit()) = 1)
     {
         match lt_or_ge(m, n) {
             Inl(h) => Inl(h),
@@ -152,7 +152,7 @@ namespace BitVec {
     }
 }
 
-theorem bit_equal_if(a, b: Bool, h: of_bit(a) = of_bit(b)): a = b { bv_bit_inj(a, b, h) }
+theorem bit_equal_if(a, b: Bool, h: Nat::of_bit(a) = Nat::of_bit(b)): a = b { bv_bit_inj(a, b, h) }
 
 register omega BitVec::to_nat_neg_cases;
 
@@ -197,7 +197,7 @@ namespace BitVec {
     theorem sresize_signed(
         { n: ℕ }, c: Bool, q: BitVec(n), m: ℕ,
         le: n <= m,
-        h: q.to_nat() + q.to_nat() < bv_limit(n) + of_bit(c),
+        h: q.to_nat() + q.to_nat() < bv_limit(n) + Nat::of_bit(c),
     ): c.select(q.neg(), q).sresize(m) = c.select(q.resize(m).neg(), q.resize(m)) {
         by omega
     }
@@ -210,7 +210,7 @@ namespace BitVec {
 
     // The low bits of a negated word depend only on the low bits of the word.
     theorem resize_neg(n, m: ℕ, fits: n <= m, x: BitVec(m)): x.neg().resize(n) = x.resize(n).neg() {
-        (J(λ (v: ℕ, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
+        (J(λ (v: ℕ, e: n + (m - n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, m - n, y), le_add(n, m, fits)))(x)
     }
 
     // Copies of the sign change nothing about the number.
@@ -226,7 +226,7 @@ namespace BitVec {
                 to_int_eq_of_sign_false(m, y, same_).trans(cong_fn(λ (k: ℕ) => OfNat(k), (by omega: y.to_nat() = x.to_nat())).trans(to_int_eq_of_sign_false(n, x, e).symm)),
             true => {
                 have known: y.to_nat() + bv_limit(n) = x.to_nat() + bv_limit(m) := sizes;
-                to_int_eq_of_sign_true(m, y, same_).trans(bv_sub_negative(_, _, small')).trans(cong_fn(Int::neg_of_nat, (by omega: std::num::nat::sub(bv_limit(m), y.to_nat()) = std::num::nat::sub(bv_limit(n), x.to_nat()))).trans(to_int_eq_of_sign_true(n, x, e).trans(bv_sub_negative(_, _, small)).symm))
+                to_int_eq_of_sign_true(m, y, same_).trans(bv_sub_negative(_, _, small')).trans(cong_fn(Int::neg_of_nat, (by omega: bv_limit(m) - y.to_nat() = bv_limit(n) - x.to_nat())).trans(to_int_eq_of_sign_true(n, x, e).trans(bv_sub_negative(_, _, small)).symm))
             },
         }
     }

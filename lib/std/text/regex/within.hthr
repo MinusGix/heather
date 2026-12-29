@@ -136,14 +136,14 @@ theorem once_iff<A: DecEq>({ xs: List<A> }, { x: A }): x ∈ once(xs) ↔ x ∈ 
 generate decidable_eq(Pattern);
 
 // What is under way, and what stands behind the place if one of them looks there.
-struct Open {
+struct Pattern::Open {
     behind: Side,
     paths: List<Pattern>,
 }
 
-generate decidable_eq(Open);
+generate decidable_eq(Pattern::Open);
 
-namespace Open {
+namespace Pattern::Open {
     fn at(behind: Side, paths: List<Pattern>) → Open {
         Open { behind: if paths.any(Pattern::looks) { behind } else { Nothing }, paths: paths }
     }
@@ -430,27 +430,12 @@ theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) 
 }
 
 namespace Regex {
-    fn same_bit(x, y: Bool) → Bool { x == y }
-
-    theorem same_bit_iff(x, y: Bool): same_bit(x, y) ↔ x = y {
-        match x {
-            true => match y {
-                true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
-                false => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
-            },
-            false => match y {
-                true => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
-                false => ⟨λ _ => Refl(), λ _ => Refl()⟩,
-            },
-        }
-    }
-
     fn in_range(lo, hi, c: ℕ) → Bool { lo <= c && c <= hi }
 
     // No range of `r` has one of them and not the other.
     fn alike(r: Regex, c, e: ℕ) → Bool {
         match r {
-            Range(lo, hi) => same_bit(in_range(lo, hi, c), in_range(lo, hi, e)),
+            Range(lo, hi) => in_range(lo, hi, c) == in_range(lo, hi, e),
             Seq(a, b) => a.alike(c, e) && b.alike(c, e),
             Alt(a, b) => a.alike(c, e) && b.alike(c, e),
             Star(s) => s.alike(c, e),
@@ -462,7 +447,7 @@ namespace Regex {
     theorem deriv_alike(r: Regex, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(c) = r.deriv_simp(e) {
         match r {
             Range(lo, hi) => λ h => {
-                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := same_bit_iff(_, _).mp(h);
+                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := Bool::same_sound(_, _, h);
                 by ground(same, in_range, deriv_simp)
             },
             Seq(_, _) with (f, g) => λ h => by ground(h, f, g, alike, deriv_simp),
@@ -487,12 +472,12 @@ namespace Regex {
         match r {
             Range(lo, hi) => λ _ => { rw(deriv_simp); if _ { Refl() } else { Refl() } },
             Seq(a, b) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(deriv_simp);
                 if _ { alt_alike(seq_alike(f(h), k), g(k)) } else { seq_alike(f(h), k) }
             },
             Alt(_, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 alt_alike(f(h), g(k))
             },
             Star(_) with (f) => λ h => seq_alike(f(h), h),
@@ -501,7 +486,7 @@ namespace Regex {
     }
 
     // Its ranges of letters. Nothing else in it looks at a letter.
-    fn ranges(r: Regex) → List<Span()> {
+    fn ranges(r: Regex) → List<Span> {
         match r {
             Range(lo, hi) => [(lo, hi)],
             Seq(a, b) => a.ranges() ++ b.ranges(),
@@ -512,29 +497,26 @@ namespace Regex {
     }
 
     // Each of the ranges has both letters or none.
-    fn SameIn(ranges: List<Span()>, c, e: ℕ) → Sort {
+    fn SameIn(ranges: List<Span>, c, e: ℕ) → Sort {
         ∀ r ∈ ranges, in_range(r.fst, r.snd, c) = in_range(r.fst, r.snd, e)
     }
 
     theorem ranges_alike(r: Regex, { c, e: ℕ }): SameIn(r.ranges(), c, e) → r.alike(c, e) {
         match r {
-            Range(lo, hi) => λ same => same_bit_iff(_, _).mpr(same((lo, hi), Inl(Refl()))),
+            Range(lo, hi) => λ same => { rw(alike, same((lo, hi), Inl(Refl()))); Bool::same_self(_) },
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
             _ => λ _ => Refl(),
         }
     }
 
     // Where a range starts, and where one is over.
-    fn ends(ranges: List<Span()>) → List<ℕ> { ranges.flat_map(λ r => [r.fst, r.snd + 1]) }
+    fn ends(ranges: List<Span>) → List<ℕ> { ranges.flat_map(λ r => [r.fst, r.snd + 1]) }
 
-    theorem ends_tell(
-        { ranges: List<Span()> }, { c, e: ℕ },
-        same: SameClass(ends(ranges), c, e),
-    ): SameIn(ranges, c, e) {
+    theorem ends_tell({ ranges: List<Span> }, { c, e: ℕ }, same: SameClass(ends(ranges), c, e)): SameIn(ranges, c, e) {
         λ r m => {
             have low := same(r.fst, List::mem_flat_map.mpr(⟨r, m, Inl(Refl())⟩));
             have high := same(r.snd + 1, List::mem_flat_map.mpr(⟨r, m, Inr(Inl(Refl()))⟩));
@@ -543,14 +525,14 @@ namespace Regex {
     }
 
     // Which of the ranges have the letter, as a number with a bit for each.
-    fn key(ranges: List<Span()>, c: ℕ) → ℕ {
+    fn key(ranges: List<Span>, c: ℕ) → ℕ {
         match ranges {
             [] => 0,
             [r, ..rest] => 2 * key(rest, c) + if in_range(r.fst, r.snd, c) { 1 } else { 0 },
         }
     }
 
-    theorem key_is({ ranges: List<Span()> }, { c, e: ℕ }): SameIn(ranges, c, e) → key(ranges, c) = key(ranges, e) {
+    theorem key_is({ ranges: List<Span> }, { c, e: ℕ }): SameIn(ranges, c, e) → key(ranges, c) = key(ranges, e) {
         match ranges {
             [] => λ _ => Refl(),
             [r, .._] with (ih) => λ same => {
@@ -562,7 +544,7 @@ namespace Regex {
         }
     }
 
-    theorem key_tells(ranges: List<Span()>, { c, e: ℕ }): key(ranges, c) = key(ranges, e) → SameIn(ranges, c, e) {
+    theorem key_tells(ranges: List<Span>, { c, e: ℕ }): key(ranges, c) = key(ranges, e) → SameIn(ranges, c, e) {
         match ranges {
             [] => λ _ _ m => match m {},
             [r, ..rest] with (ih) => λ same x m => {
@@ -639,12 +621,12 @@ namespace Pattern {
             },
             At(_) => λ _ => Refl(),
             Seq(p, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(next, f(h), g(k), p.stays_alike(h));
                 Refl()
             },
             Alt(_, _) with (f, g) => λ h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 rw(next, f(h), g(k));
                 Refl()
             },
@@ -653,7 +635,7 @@ namespace Pattern {
     }
 
     theorem seq_alike({ p, q: Pattern }, { c, e: ℕ }, f: p.alike(c, e), g: q.alike(c, e)): p.seq(q).alike(c, e) {
-        have both: Pattern::Seq(p, q).alike(c, e) := Bool::and_true_iff(_, _).mpr(⟨f, g⟩);
+        have both: Pattern::Seq(p, q).alike(c, e) := Bool::and_true_iff.mpr(⟨f, g⟩);
         match p {
             Plain(r) => {
                 rw(seq);
@@ -682,14 +664,14 @@ namespace Pattern {
             },
             At(_) => λ _ m => match m {},
             Seq(_, _) with (f, g) => λ q m h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 match seq_next.mp(m) {
                     Inl(⟨w, m, is⟩) => { rw(-is); seq_alike(f(_, m, h), k) },
                     Inr(⟨_, m⟩) => g(_, m, k),
                 }
             },
             Alt(_, _) with (f, g) => λ q m h => {
-                have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
+                have ⟨h, k⟩ := Bool::and_true_iff.mp(h);
                 match Mem::append.mp(m) {
                     Inl(m) => f(_, m, h),
                     Inr(m) => g(_, m, k),
@@ -711,7 +693,7 @@ namespace Pattern {
         }
     }
 
-    fn ranges(p: Pattern) → List<Regex::Span()> {
+    fn ranges(p: Pattern) → List<Regex::Span> {
         match p {
             Plain(r) => r.ranges(),
             At(_) => word_letters,
@@ -726,9 +708,9 @@ namespace Pattern {
             Plain(r) => r.ranges_alike,
             At(_) => λ same => same_side_iff.mpr({ rw(Side::of, any_same(word_letters, same)); Refl() }),
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff.mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
         }
     }

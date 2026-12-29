@@ -168,7 +168,7 @@ namespace Native {
         args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n),
     }
 
-    theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::of_nat(n, n := 32)) = BitVec::of_nat(n) {
+    theorem small_word(n: ℕ, small: n < 2 ^ 32): Bits::zext(64, BitVec::of_nat(n, n := 32)) = BitVec::of_nat(n) {
         map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, BitVec::to_nat_of_nat(32, n, small))
     }
 
@@ -200,7 +200,7 @@ namespace Native {
         own: Rights,
         sound: Rights::Sound(own),
         count: ℕ,
-        small: count < pow(2, 32),
+        small: count < 2 ^ 32,
         v: View, la: Linear,
         at_: v.rip = la,
         there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)])),
@@ -218,7 +218,7 @@ namespace Native {
         own: Rights,
         sound: Rights::Sound(own),
         start, n: ℕ,
-        at_most: start < pow(2, 32), small: n < pow(2, 32),
+        at_most: start < 2 ^ 32, small: n < 2 ^ 32,
         v: View, la: Linear,
         at_: v.rip = la,
         there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)])),
@@ -265,7 +265,7 @@ namespace Native {
         own: Rights,
         sound: Rights::Sound(own),
         r: Room,
-        small: r.count < pow(2, 32), behind: r.second() < pow(2, 32),
+        small: r.count < 2 ^ 32, behind: r.second() < 2 ^ 32,
         v: View, la: Linear,
         at_: v.rip = la,
         there: Lines(own, la, lines_of(setup(r))),
@@ -328,7 +328,7 @@ namespace Native {
 
     theorem lies_items(
         w: Width, m: Bytewise, p: Linear, n: ℕ,
-        small: n * bytes_of(w) < pow(2, 64),
+        small: n * bytes_of(w) < 2 ^ 64,
     ): Lies(w, m, Range::mk(p, n * bytes_of(w)), p, items_at(w, m, p, n)) {
         have long := items_count(w, m, p, n);
         have swap: bytes_of(w) * n = n * bytes_of(w) := mul_comm(_, _);

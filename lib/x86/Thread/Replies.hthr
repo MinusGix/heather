@@ -117,7 +117,7 @@ namespace Linux {
         match looks {
             [] => Refl(),
             [look, ..looks] with (later) => {
-                let ⟨first, more⟩ := Bool::and_true_split(_, _, named);
+                let ⟨first, more⟩ := Bool::and_true_split(named);
                 rw(List::map, same_text(look, first, sees, shown.fst), later(more, shown.snd));
                 Refl()
             },
@@ -201,7 +201,7 @@ namespace Linux {
         match services {
             [] => impossible_ft(map_eq(λ (o: Option<Service>) => o.isSome(), _, _, h)),
             [s, ..rest] with (later) => {
-                let ⟨first, more⟩ := Bool::and_true_split(_, _, all);
+                let ⟨first, more⟩ := Bool::and_true_split(all);
                 have h: (if beq(number, bv(s.number, 64)) { Some(s) } else { find(number, rest) }) = Some(call) := h;
                 match beq(number, bv(s.number, 64)) {
                     true => J(λ (o: Option<Service>) _ => P(o.getD(s)), first, h),
@@ -292,9 +292,10 @@ namespace Linux {
     }
 
     // The thread is back behind its SYSCALL, with this answer.
-    theorem is_behind({ v, w: View }, call: Service, back: Returned(call, v, w)):
-        View::Alike(w, behind(v, call, between(call, v, w), spoilt(w)))
-    {
+    theorem is_behind(
+        { own: Rights }, { v, w: View }, call: Service,
+        back: Returned(own, call, v, w),
+    ): View::Alike(w, behind(v, call, between(call, v, w), spoilt(w))) {
         View::Alike(gpr = same_gprs(v.gpr, w.gpr, back.gpr), flags = Refl(), rip = back.rip, vec = back.vec, kept = back.kept, mem = laid(call.fills, v, w, back.mem))
     }
 

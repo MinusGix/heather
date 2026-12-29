@@ -94,7 +94,7 @@ namespace Native::Optimize {
         f: Routine,
     ): the_code(map_part(g, x), f) = the_code(x, f).map(g(f)) {
         rw(the_code, map_part);
-        match h: same(x.f.name, f.name) {
+        match h: Nat::eq_bool(x.f.name, f.name) {
             false => Refl(),
             true => {
                 let old :=

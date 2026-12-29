@@ -72,10 +72,10 @@ namespace NestedWalk {
         }
     }
 
-    fn covers(w: NestedWalk, a: PAddr) → Bool { beq(w.tag, a / pow(2, w.shift())) }
+    fn covers(w: NestedWalk, a: PAddr) → Bool { beq(w.tag, a / 2 ^ w.shift()) }
 
     fn entryAddress(w: NestedWalk, table: PhysFrame, a: PAddr) → PAddr {
-        table.base + (w.level.entryBytes() * ((a / pow(2, w.level.shift())) % pow(2, w.level.indexBits())))
+        table.base + (w.level.entryBytes() * ((a / 2 ^ w.level.shift()) % 2 ^ w.level.indexBits()))
     }
 
     fn entry(w: NestedWalk, table: PhysFrame, a: PAddr) → Loc {
@@ -99,7 +99,7 @@ namespace NestedWalk {
 
     fn next(w: NestedWalk, cpu: CpuModel, r: Paging, a: PAddr, e: PageEntry) → NestedWalk {
         let x := e.trim(w.level);
-        NestedWalk(owner = w.owner, tag = a / pow(2, w.level.shift()), permissions = w.meet(x), last = x, readable = w.readable && NestedOwner::readable(x, w.owner), settled = w.settled, readerAsid = r.asid(), apicPage = r.apicPage(), level = w.follow(cpu, r, x).fst, result = w.follow(cpu, r, x).snd)
+        NestedWalk(owner = w.owner, tag = a / 2 ^ w.level.shift(), permissions = w.meet(x), last = x, readable = w.readable && NestedOwner::readable(x, w.owner), settled = w.settled, readerAsid = r.asid(), apicPage = r.apicPage(), level = w.follow(cpu, r, x).fst, result = w.follow(cpu, r, x).snd)
     }
 
     fn accessed(w: NestedWalk) → NestedWalk { w with { permissions = w.permissions with { accessed = true } } }
@@ -176,7 +176,7 @@ namespace NestedWalk {
         if x.access.isFetch() { w.allowsFetch(userPage(x.purpose), x.access.isUser()) } else if x.access.isShadow() && (! x.access.isUser()) && w.checksShadow() { w.readable && w.permissions.writableAbove && w.shadow() } else { w.allowsRead() && (w.permissions.writable || (! x.access.stores()) || (x.purpose.isTable() && w.takesFlags())) }
     }
 
-    fn target(w: NestedWalk, page: Page, a: PAddr) → PAddr { page.base + (a % pow(2, w.level.shift())) }
+    fn target(w: NestedWalk, page: Page, a: PAddr) → PAddr { page.base + (a % 2 ^ w.level.shift()) }
 
     fn endsOn(w: NestedWalk, apic: Option<ApicPage>, a: PAddr) → Bool {
         match w.result {
@@ -269,7 +269,7 @@ namespace NestedWalk {
     fn source(w: NestedWalk, a: PAddr) → Option<PAddr> {
         match w.result {
             page(page) =>
-                if (w.allowsFetch(true, true) || w.allowsFetch(false, false)) && ble(page.base, a) && blt(a, page.base + pow(2, w.level.shift())) { Some((w.tag * pow(2, w.level.shift())) + (a - page.base)) } else { None },
+                if (w.allowsFetch(true, true) || w.allowsFetch(false, false)) && ble(page.base, a) && blt(a, page.base + 2 ^ w.level.shift()) { Some((w.tag * 2 ^ w.level.shift()) + (a - page.base)) } else { None },
             _ => None,
         }
     }

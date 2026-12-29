@@ -150,7 +150,7 @@ namespace WriteAll {
 
     theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.to_nat() {
         have real: ¬(x.to_nat() = 0) := λ zero => {
-            have zero: x = bv(0, 64) := BitVec::to_nat_inj(x, bv(0, 64), zero);
+            have zero: x = bv(0, 64) := BitVec::to_nat_inj(zero);
             impossible_tf(map_eq(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
         };
         by omega
@@ -288,7 +288,7 @@ namespace WriteAll {
                 let after := o.ask(About::output, write);
                 let w' := Linux::behind(w, Linux::Service::write, x, u);
                 let r' := SendAll::left(x.word, r);
-                have same: answer = x := cons_inj(_, _, _, _, is.symm.trans(got)).fst;
+                have same: answer = x := cons_inj(is.symm.trans(got)).fst;
                 have owes: Owes(answers, after, left, r') :=
                     goes_on(answers, o, x, left, r, eq_subst_r(λ (x: Linux::Reply) => Owes(answers, o, [x, ..left], r), same, owes), a.left.some);
                 have rip: w'.rip = base + bv(24, 64) :=

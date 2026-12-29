@@ -79,8 +79,11 @@ pub struct Module {
     pub(crate) missing: missing::Missing,
     /// The holes found so far, if someone wants all of them. See [Self::list_holes].
     pub(crate) holes: Option<std::cell::RefCell<Vec<Error>>>,
-    // Record on-demand editor info (goals, types, block scopes). Off by default.
+    // Record on-demand editor info (goals, types, block scopes, symbols). Off by default.
     pub(crate) record_info: bool,
+    // Also record formatted types/goals/scopes (needed by LSP hover/goals and `--to-method`;
+    // skipped in symbols-only mode for fast `find-usages`/`rename`).
+    pub(crate) record_types: bool,
     pub(crate) info: std::cell::RefCell<Vec<InfoItem>>,
     pub(crate) stop: Option<Stop>,
     pub(crate) steps: u64,
@@ -182,6 +185,7 @@ impl Module {
             missing: Default::default(),
             holes: None,
             record_info: false,
+            record_types: false,
             info: Default::default(),
             stop: None,
             steps: 0,
@@ -249,6 +253,15 @@ impl Module {
 
     pub fn set_recording_info(&mut self, on: bool) {
         self.record_info = on;
+        self.record_types = on;
+        self.info.get_mut().clear();
+    }
+
+    /// Record only symbol resolution facts (`Global`, `Member`, `LocalDef`, `LocalRef`),
+    /// skipping type/goal/scope pretty-printing for fast workspace `find-usages`/`rename`.
+    pub fn set_recording_symbols(&mut self, on: bool) {
+        self.record_info = on;
+        self.record_types = false;
         self.info.get_mut().clear();
     }
 
@@ -332,6 +345,7 @@ impl Module {
             candidate.names.clone_from(&self.names);
             candidate.scope.clone_from(&self.scope);
             candidate.record_info = self.record_info;
+            candidate.record_types = self.record_types;
             candidate.holes = self.holes.is_some().then(Default::default);
             candidate.stop = self.stop.clone();
             candidate.format_on_demand = self.format_on_demand;
@@ -1210,17 +1224,70 @@ impl Module {
                 if node.tag != k1_arena::Tag::App { break }
                 target = node.children().next().unwrap();
             }
-            if let Some(node) = self.db.borrow().view(target)
-                && node.tag == k1_arena::Tag::Const
-                && self.private.contains(&node.operands[0])
-            {
+            let class_id = match self.db.borrow().view(target) {
+                Some(node) if node.tag == k1_arena::Tag::Const => Some(node.operands[0]),
+                _ => None,
+            };
+            if class_id.is_some_and(|c| self.private.contains(&c)) {
                 return Ok(());
             }
             if let Some(p) = self.private_nominal_in(ty, false) { return report(id, p) }
-            if let Some(&Some(body)) = self.definitions.get(id as usize)
-                && let Some(p) = self.private_nominal_in(body, false)
+            // Check associated-type (Sort-valued) fields of the instance constructor:
+            // value- and proof-level method bodies may use internal `priv struct` helpers
+            // (just like public `fn` bodies), whereas associated types become part of the
+            // public type-level interface.
+            if let Some(cid) = class_id
+                && let Some(fam) = self.families.get(&cid)
+                && let Some(&Some(mut body)) = self.definitions.get(id as usize)
             {
-                return report(id, p);
+                let (head, args) = {
+                    let db = self.db.borrow();
+                    while let Some(node) = db.view(body) {
+                        if node.tag != k1_arena::Tag::Lam { break }
+                        body = node.children().nth(1).unwrap();
+                    }
+                    let mut args = Vec::new();
+                    let mut cur = body;
+                    while let Some(node) = db.view(cur) {
+                        if node.tag != k1_arena::Tag::App { break }
+                        let mut kids = node.children();
+                        let f = kids.next().unwrap();
+                        let x = kids.next().unwrap();
+                        args.push(x);
+                        cur = f;
+                    }
+                    args.reverse();
+                    let head = db.view(cur).and_then(|n| (n.tag == k1_arena::Tag::Const).then_some(n.operands[0]));
+                    (head, args)
+                };
+                if let Some(ctor) = head
+                    && self.built_by(ctor) == Some(cid)
+                    && let Ok(mut ctor_ty) = self.db.borrow().decl_type(ctor)
+                {
+                    let mut idx = 0usize;
+                    while let Some(node) = self.db.borrow().view(ctor_ty) {
+                        if node.tag != k1_arena::Tag::Pi { break }
+                        let mut kids = node.children();
+                        let dom = kids.next().unwrap();
+                        let cod = kids.next().unwrap();
+                        if idx >= fam.params.len() && let Some(&arg) = args.get(idx) {
+                            let is_type_field = {
+                                let db = self.db.borrow();
+                                let mut d = dom;
+                                while let Some(dn) = db.view(d) {
+                                    if dn.tag != k1_arena::Tag::Pi { break }
+                                    d = dn.children().nth(1).unwrap();
+                                }
+                                db.view(d).is_some_and(|dn| dn.tag == k1_arena::Tag::Sort)
+                            };
+                            if is_type_field && let Some(p) = self.private_nominal_in(arg, false) {
+                                return report(id, p);
+                            }
+                        }
+                        idx += 1;
+                        ctor_ty = cod;
+                    }
+                }
             }
             return Ok(());
         }

@@ -28,7 +28,7 @@ fn OverDown(F: Format, mode: Mode, x: Rat) → Sort {
     }
 }
 
-fn max_even_bit(F: Format) → Bool { same(low_bit(lsb(F, max_mag(F), F.span)), 0) }
+fn max_even_bit(F: Format) → Bool { Nat::eq_bool(Nat::low_bit(lsb(F, max_mag(F), F.span)), 0) }
 
 fn max_val(F: Format) → Rat { fval(F, max_finite(F)) }
 
@@ -58,8 +58,8 @@ fn over_down_bit(F: Format, mode: Mode, x: Rat) → Bool {
 
 fn sat_none_at(
     F: Format,
-    di: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty),
-    dn: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty),
+    di: Bool::IsTrue(has_inf(F.specials)) ∨ (Bool::IsTrue(has_inf(F.specials)) → Empty),
+    dn: Bool::IsTrue(has_nan(F.specials)) ∨ (Bool::IsTrue(has_nan(F.specials)) → Empty),
 ) → Float(F) {
     match di {
         Inl(h) => Inf(false, h),
@@ -106,7 +106,10 @@ fn fin_or(F: Format, r: Float(F), d: Finite(F)) → Finite(F) {
     }
 }
 
-fn nan_or_zero_at(F: Format, d: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty)) → Float(F) {
+fn nan_or_zero_at(
+    F: Format,
+    d: Bool::IsTrue(has_nan(F.specials)) ∨ (Bool::IsTrue(has_nan(F.specials)) → Empty),
+) → Float(F) {
     match d {
         Inl(h) => NaN(h),
         Inr(_) => FFin(Finite::zero(F, false)),
@@ -173,7 +176,7 @@ fn away_mode(x: Rat) → Mode {
 }
 
 fn round_odd_fin(F: Format, x: Rat, f: Finite(F)) → Float(F) {
-    match even_dec(lsb(F, f.mag, f.bexp)) {
+    match Nat::even_dec(lsb(F, f.mag, f.bexp)) {
         Inr(_) => FFin(f),
         Inl(_) => match @Rat::same_decide(fval(F, f), x).dec {
             Inl(_) => FFin(f),
@@ -203,14 +206,14 @@ fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
     (x.abs() - fval(F, ftrunc(F, x)).abs()) * Dyadic::mk(1, OfNat(N) - fq(F, ftrunc(F, x))).to_rat()
 }
 
-fn floor_nat(q: Rat) → ℕ { quot(ldiv(q.num.nat_abs(), q.den())) }
+fn floor_nat(q: Rat) → ℕ { Nat::DivMod::quot(Nat::ldiv(q.num.nat_abs(), q.den())) }
 
 fn rnite_pick(n, r, d: ℕ) → ℕ {
-    match leb(Succ(r + r), d) {
+    match Nat::le_bool(Succ(r + r), d) {
         true => n,
-        false => match leb(Succ(d), r + r) {
+        false => match Nat::le_bool(Succ(d), r + r) {
             true => Succ(n),
-            false => match even_dec(n) {
+            false => match Nat::even_dec(n) {
                 Inl(_) => n,
                 Inr(_) => Succ(n),
             },
@@ -219,12 +222,12 @@ fn rnite_pick(n, r, d: ℕ) → ℕ {
 }
 
 fn rnite_nat(q: Rat) → ℕ {
-    match ldiv(q.num.nat_abs(), q.den()) {
-        DivMod::mk(n, r) => rnite_pick(n, r, q.den()),
+    match Nat::ldiv(q.num.nat_abs(), q.den()) {
+        Nat::DivMod::mk(n, r) => rnite_pick(n, r, q.den()),
     }
 }
 
-fn ge_bit(a, b: ℕ) → Bool { leb(b, a) }
+fn ge_bit(a, b: ℕ) → Bool { Nat::le_bool(b, a) }
 
 fn sr_a(F: Format, x: Rat, N, R: ℕ) → Bool { ge_bit(floor_nat(sr_scaled(F, x, N)) + R, pow(2, N)) }
 
@@ -241,16 +244,16 @@ fn round_sr_c(F: Format, x: Rat, N, R: ℕ) → Float(F) { round_dir(F, x, sr_c(
 fn count_away(k, M, n: ℕ) → ℕ {
     match n {
         0 => 0,
-        m + 1 with (ih) => ih + of_bit(leb(M, k + m)),
+        m + 1 with (ih) => ih + Nat::of_bit(Nat::le_bool(M, k + m)),
     }
 }
 
-fn next_top(F: Format) → Rat { fgrid(F, OfNat(mul(mul(Succ(max_mag(F)), pow(2, F.span)), 2))) }
+fn next_top(F: Format) → Rat { fgrid(F, OfNat((Succ(max_mag(F)) * pow(2, F.span)) * 2)) }
 
-fn OverDir(F: Format, x: Rat, away: Bool) → Sort { next_top(F) <= x ∨ max_val(F) < x ∧ Truth(away) }
+fn OverDir(F: Format, x: Rat, away: Bool) → Sort { next_top(F) <= x ∨ max_val(F) < x ∧ Bool::IsTrue(away) }
 
 fn UnderDir(F: Format, x: Rat, away: Bool) → Sort {
-    x <= -next_top(F) ∨ x < -max_val(F) ∧ Truth(away)
+    x <= -next_top(F) ∨ x < -max_val(F) ∧ Bool::IsTrue(away)
 }
 
 fn over_dir_bit(F: Format, x: Rat, away: Bool) → Bool { next_top(F).le_bool(x) || max_val(F).lt_bool(x) && away }
@@ -287,15 +290,15 @@ theorem sat_le_reflects(x, y: Rat): Reflects(x <= y, x.le_bool(y)) {
 
 theorem sat_lt_reflects(x, y: Rat): Reflects(x < y, x.lt_bool(y)) { ⟨Rat::lt_of_bool(x, y), Rat::not_lt_of_bool(x, y)⟩ }
 
-theorem sat_truth_reflects(b: Bool): Reflects(Truth(b), b) {
+theorem sat_truth_reflects(b: Bool): Reflects(Bool::IsTrue(b), b) {
     match b {
         false => ⟨λ (h: false = true) => impossible_ft(h), λ (h: false = false, e: Empty) => e⟩,
         true => ⟨λ (h: true = true) => Triv, λ (h: true = false, e: Unit) => impossible_tf(h)⟩,
     }
 }
 
-theorem sat_even_reflects(k: ℕ): Reflects(Even(k), same(low_bit(k), 0)) {
-    ⟨same_sound(low_bit(k), 0), ne_of_same(low_bit(k), 0)⟩
+theorem sat_even_reflects(k: ℕ): Reflects(Nat::Even(k), Nat::eq_bool(Nat::low_bit(k), 0)) {
+    ⟨same_sound(Nat::low_bit(k), 0), ne_of_same(Nat::low_bit(k), 0)⟩
 }
 
 theorem tie_stays_reflects(F: Format, even: Bool): Reflects(TieStays(F, even), even && max_even_bit(F)) {
@@ -414,7 +417,7 @@ theorem over_down_dec(F: Format, mode: Mode, x: Rat): OverDown(F, mode, x) ∨ (
 }
 
 theorem inf_over_up(
-    F: Format, mode: Mode, x: Rat, has: Truth(has_inf(F.specials)),
+    F: Format, mode: Mode, x: Rat, has: Bool::IsTrue(has_inf(F.specials)),
 ): RoundsTo(F, mode, x, Inf(false, has)) → OverUp(F, mode, x) {
     match mode {
         NearestEven => λ (h: Over(F, true, x)) => h,
@@ -426,7 +429,7 @@ theorem inf_over_up(
 }
 
 theorem inf_over_down(
-    F: Format, mode: Mode, x: Rat, has: Truth(has_inf(F.specials)),
+    F: Format, mode: Mode, x: Rat, has: Bool::IsTrue(has_inf(F.specials)),
 ): RoundsTo(F, mode, x, Inf(true, has)) → OverDown(F, mode, x) {
     match mode {
         NearestEven => λ (h: FloatUnder(F, true, x)) => h,
@@ -484,7 +487,7 @@ theorem fzero_nonneg(F: Format): 0 <= fval(F, Finite::zero(F, false)) {
 }
 
 theorem nan_or_zero_at_nonneg(
-    F: Format, d: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty),
+    F: Format, d: Bool::IsTrue(has_nan(F.specials)) ∨ (Bool::IsTrue(has_nan(F.specials)) → Empty),
 ): Float::NonNeg(F, nan_or_zero_at(F, d)) {
     match d {
         Inl(_) => Triv,
@@ -524,7 +527,7 @@ theorem unsigned_fin_nonneg(
 }
 
 theorem unsigned_inf_nonneg(
-    F: Format, mode: Mode, sat: Saturation, n: Bool, h: Truth(has_inf(F.specials)),
+    F: Format, mode: Mode, sat: Saturation, n: Bool, h: Bool::IsTrue(has_inf(F.specials)),
 ): Float::NonNeg(F, unsigned_of(F, mode, sat, Inf(n, h))) {
     match n {
         false => Refl(),
@@ -575,13 +578,13 @@ theorem sr_count_ge(k, M, t, n: ℕ, h: t + k = M, p: M <= k + n): t <= n { by o
 theorem sr_count_lt(k, M, t, n: ℕ, h: t + k = M, p: k + n < M): Succ(n) <= t { by omega }
 
 theorem sr_count_step(k, M, n, t: ℕ, h: t + k = M, bit: Bool):
-    NatReflects::<M <= k + n>(bit) → sub(n, t) + of_bit(bit) = sub(Succ(n), t)
+    Reflects(M <= k + n, bit) → sub(n, t) + Nat::of_bit(bit) = sub(Succ(n), t)
 {
     match bit {
         true =>
-            λ (r: NatReflects::<M <= k + n>(true)) => sr_count_on(n, t, sub(n, t), sub(Succ(n), t), sub_add_cancel(t, n, sr_count_ge(k, M, t, n, h, r.yes(Refl()))), sub_add_cancel(t, Succ(n), le_succ_r(t, n, sr_count_ge(k, M, t, n, h, r.yes(Refl()))))),
+            λ (r: Reflects(M <= k + n, true)) => sr_count_on(n, t, sub(n, t), sub(Succ(n), t), sub_add_cancel(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))), sub_add_cancel(t, Succ(n), le_succ_r(t, n, sr_count_ge(k, M, t, n, h, r.left(Refl()))))),
         false =>
-            λ (r: NatReflects::<M <= k + n>(false)) => sr_count_off(n, sub(n, t), sub(Succ(n), t), sub_zero_of_le(n, t, le_of_lt(n, t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.no(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.no(Refl()))))),
+            λ (r: Reflects(M <= k + n, false)) => sr_count_off(n, sub(n, t), sub(Succ(n), t), sub_zero_of_le(n, t, le_of_lt(n, t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))), sub_zero_of_le(Succ(n), t, sr_count_lt(k, M, t, n, h, lt_of_not_le(k + n, M, r.right(Refl()))))),
     }
 }
 
@@ -589,7 +592,7 @@ theorem count_away_eq(k, M: ℕ, km: k <= M, n: ℕ): count_away(k, M, n) = sub(
     match n {
         0 => sub_zero_of_le(0, sub(M, k), fzero_le(sub(M, k))).symm,
         j + 1 with (ih) =>
-            cong_fn(λ (v: ℕ) => v + of_bit(leb(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), leb(M, k + j), leb_reflects(M, k + j))),
+            cong_fn(λ (v: ℕ) => v + Nat::of_bit(Nat::le_bool(M, k + j)), ih).trans(sr_count_step(k, M, j, sub(M, k), sub_add_cancel(k, M, km), Nat::le_bool(M, k + j), leb_reflects(M, k + j))),
     }
 }
 
@@ -618,8 +621,8 @@ theorem fin_or_at(F: Format, r: Float(F), f, d: Finite(F), h: r = FFin(f)): fin_
 theorem fin_or_cong(F: Format, r, s: Float(F), h: r = s, d: Finite(F)): fin_or(F, r, d) = fin_or(F, s, d) { by rw(h) }
 
 theorem sat_none_fin(
-    F: Format, di: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty),
-    dn: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty),
+    F: Format, di: Bool::IsTrue(has_inf(F.specials)) ∨ (Bool::IsTrue(has_inf(F.specials)) → Empty),
+    dn: Bool::IsTrue(has_nan(F.specials)) ∨ (Bool::IsTrue(has_nan(F.specials)) → Empty),
 ): fin_or(F, sat_none_at(F, di, dn), max_finite(F)) = max_finite(F) {
     match di {
         Inl(_) => Refl(),

@@ -114,12 +114,12 @@ namespace Complete {
 
 record Picks(w: Seen, first, count: ℕ, us: List<Variant>) {
     variant: Member<_>(w.v, us),
-    key: Le(first, w.h.opcodeKey()) × Lt(w.h.opcodeKey(), first + count),
+    key: (first <= w.h.opcodeKey()) × (w.h.opcodeKey() < first + count),
 }
 
 // One of the forms can be written, given the room that reading left.
 record Done(w: Seen, E: Slots, fs: List<Form>, o: Operands) {
-    out: (n: ℕ, seen: Bool) → Only(E, o) → Ok(w, E, o, n) → ((E.contains(Slots::Slot::operand) || w.v.conditions.any(Select::readsModrm(false))) = true → seen = true) → Le(Parsed::headLength(w.h) + Prefixes::flag(seen) + n, Head::maxLength) → Sigma(λ (f: Form) => Member<_>(f, fs) × Form::bytes(0, w.d, f).isSome()),
+    out: (n: ℕ, seen: Bool) → Only(E, o) → Ok(w, E, o, n) → ((E.contains(Slots::Slot::operand) || w.v.conditions.any(Select::readsModrm(false))) = true → seen = true) → (Parsed::headLength(w.h) + Prefixes::flag(seen) + n <= Head::maxLength) → Sigma(λ (f: Form) => Member<_>(f, fs) × Form::bytes(0, w.d, f).isSome()),
 }
 
 namespace Complete {
@@ -227,7 +227,7 @@ namespace Complete {
             [] => Feed::none_ne(e),
             [y, ..ys] with (ih) => match find_mem_pick(p(y), Some(y), List::find_opt(p, ys), Some(x), e) {
                 inl(a) =>
-                    Path::carry(λ (z: α) => Member<_>(z, [y, ..ys]) × p(z), Option::some_inj(_, _, a.snd), (Member::head(_), a.fst)),
+                    Path::carry(λ (z: α) => Member<_>(z, [y, ..ys]) × p(z), Option::some_inj(a.snd), (Member::head(_), a.fst)),
                 inr(a) => {
                     let r := ih(a.snd);
                     (Member::tail(_, _, r.fst), r.snd)
@@ -308,7 +308,7 @@ namespace Complete {
         }
     }
 
-    theorem mem_range(n, first, k: ℕ, h: Le(first, k) × Lt(k, first + n)): Member<_>(k, List::range'(first, n)) {
+    theorem mem_range(n, first, k: ℕ, h: (first <= k) × (k < first + n)): Member<_>(k, List::range'(first, n)) {
         match n {
             0 => by ground(List::range'),
             n + 1 =>
@@ -349,10 +349,10 @@ namespace Complete {
 
     theorem code_inj(a, b: Length, e: a.code() = b.code()): a = b { by ground(Length::code) }
 
-    theorem code_lt(l: Length): Lt(l.code(), 3) { by ground(Length::code) }
+    theorem code_lt(l: Length): l.code() < 3 { by ground(Length::code) }
 
     theorem rmOf_eq_go(x: RmField, c: When, a: Form::rmBits(c) = Some(x)):
-        Sigma(λ (n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
+        Sigma(λ (n: ℕ) => (n < 8) × (x = RmField::reg(RegField::plain(n))))
     {
         match c {
             modrm(n) =>
@@ -364,7 +364,7 @@ namespace Complete {
     }
 
     theorem rmOf_eq(v: Variant, { x: RmField }, e: rmOf(v) = Some(x)):
-        Sigma(λ (n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
+        Sigma(λ (n: ℕ) => (n < 8) × (x = RmField::reg(RegField::plain(n))))
     {
         rmOf_eq_go(x, _, found(Form::rmBits, v.conditions, e).snd.snd)
     }
@@ -375,7 +375,7 @@ namespace Complete {
         Basics::by_option(List::findSome_opt(Form::regBits, v.conditions), λ e => by ground(e, digitOf, Form::regBits, RegField::number, List::findSome_opt), λ r e => by ground(e, found(Form::regBits, v.conditions, e).snd.snd, digitOf, Form::regBits, RegField::number, List::findSome_opt))
     }
 
-    theorem key_parts(h: Head, m: Lt(h.map, 8)):
+    theorem key_parts(h: Head, m: h.map < 8):
         (Form::mapOf(h.opcodeKey()) = h.map) × (Prefixes::byte(h.opcodeKey()) = h.opcode) × ((h.opcodeKey() % 256) = h.opcode.to_nat())
     {
         let lt := Native::toNat_lt(h.opcode);
@@ -390,9 +390,9 @@ namespace Complete {
 
     // By hand.
     theorem recorded_fields_number({ n: ℕ }, x: Bits(n), lo, len: ℕ):
-        x.field(lo, len) = (BitVec::to_nat(x) / pow(2, lo)) % pow(2, len)
+        x.field(lo, len) = (BitVec::to_nat(x) / 2 ^ lo) % 2 ^ len
     {
-        Path::then(Native::toNat_ofNat(len, (x >> lo).to_nat()), Path::along(λ z => z % pow(2, len), Native::shift_number(x, lo)))
+        Path::then(Native::toNat_ofNat(len, (x >> lo).to_nat()), Path::along(λ z => z % 2 ^ len, Native::shift_number(x, lo)))
     }
 
     theorem recorded_fields_high(a, m: ℕ): ((a * 256 + m) / 64) % 4 = (m / 64) % 4 { by ground() }
@@ -411,8 +411,8 @@ namespace Complete {
         (Bits::field(a.append(m), 6, 2) = m.field(6, 2)) × (Bits::field(a.append(m), 0, 3) = m.field(0, 3))
     {
         let h := recorded_fields_whole(a, m);
-        let step := λ (lo, len: ℕ, e: ((BitVec::to_nat(a) * 256 + BitVec::to_nat(m)) / pow(2, lo)) % pow(2, len) = (BitVec::to_nat(m) / pow(2, lo)) % pow(2, len)) =>
-            Path::then(recorded_fields_number(a.append(m), lo, len), Path::then(Path::along(λ z => (z / pow(2, lo)) % pow(2, len), h), Path::then(e, Path::back(recorded_fields_number(m, lo, len)))));
+        let step := λ (lo, len: ℕ, e: ((BitVec::to_nat(a) * 256 + BitVec::to_nat(m)) / 2 ^ lo) % 2 ^ len = (BitVec::to_nat(m) / 2 ^ lo) % 2 ^ len) =>
+            Path::then(recorded_fields_number(a.append(m), lo, len), Path::then(Path::along(λ z => (z / 2 ^ lo) % 2 ^ len, h), Path::then(e, Path::back(recorded_fields_number(m, lo, len)))));
         (step(6, 2, recorded_fields_high(BitVec::to_nat(a), BitVec::to_nat(m))), step(0, 3, recorded_fields_low(BitVec::to_nat(a), BitVec::to_nat(m))))
     }
 
@@ -426,9 +426,9 @@ namespace Complete {
         flags: (a.lock → b.lock) × (a.prefix67 → b.prefix67) × (a.rex → b.rex) × (a.rex2 → b.rex2) × (a.w → b.w) × (a.evexB → b.evexB) × (a.nd → b.nd),
         legacy: (a.prefix66 → b.prefix66) × (¬(a.rep = Rep::none) → ¬(b.rep = Rep::none)),
         seg: Sum::<a.seg = None, a.seg = b.seg> × (a.prefix3E → b.prefix3E),
-        bits: Le(a.r, b.r) × Le(a.x, b.x) × Le(a.b, b.b) × Le(a.x4, b.x4) × Le(a.v4, b.v4),
-        vvvv: (b.encoding = Encoding::legacy → a.vvvv = 0) × (d.is64Bit() = false → Lt(a.vvvv, 8)),
-        ll: b.evexB = false → Le(a.ll.to_nat(), b.ll.to_nat()),
+        bits: (a.r <= b.r) × (a.x <= b.x) × (a.b <= b.b) × (a.x4 <= b.x4) × (a.v4 <= b.v4),
+        vvvv: (b.encoding = Encoding::legacy → a.vvvv = 0) × (d.is64Bit() = false → a.vvvv < 8),
+        ll: b.evexB = false → a.ll.to_nat() <= b.ll.to_nat(),
         mask: ¬(b.encoding = Encoding::evex) → (a.aaa = bv(0, 3)) × (a.z = false),
     }
 
@@ -528,7 +528,7 @@ namespace Below {
 }
 
 namespace Complete {
-    theorem flag_le({ a, b: Bool }, h: a = true → b = true): Le(Prefixes::flag(a), Prefixes::flag(b)) {
+    theorem flag_le({ a, b: Bool }, h: a = true → b = true): Prefixes::flag(a) <= Prefixes::flag(b) {
         by ground(Prefixes::flag)
     }
 }
@@ -626,7 +626,7 @@ namespace Below {
     theorem length(
         w: Seen, { a: Head },
         k: Complete::Below(w.d, a, w.h),
-    ): Le(Parsed::headLength(a), Parsed::headLength(w.h)) {
+    ): Parsed::headLength(a) <= Parsed::headLength(w.h) {
         length_go(w.d, a, w.h, k, w.parsed.valid, w.h.encoding, k.same.fst, Refl())
     }
 }
@@ -638,7 +638,7 @@ namespace Complete {
         encoding: f.variant.encoding = w.h.encoding,
         tuple: f.variant.tuple = w.v.tuple,
         settles: (c: When) → Member<_>(c, f.variant.conditions) → settled(E, w.v.conditions, f.variant, c),
-        digit: Lt(digitOf(f.variant), 8),
+        digit: digitOf(f.variant) < 8,
         seen: Sum::<Has(E, Slots::Slot::operand), Sum::<rmOf(f.variant) = None, w.v.conditions.any(Select::readsModrm(false)) >>,
         scale: Has(E, Slots::Slot::memory) → Sum::<isBytes(w.v.tuple), Lacks(E, Slots::Slot::loose) × Sum::<Has(E, Slots::Slot::length) × ¬(w.h.encoding = Encoding::legacy), w.v.conditions.contains(When::lengthIn([firstLength(f.variant)])) >> × Sum::<Has(E, Slots::Slot::broadcast), DecodeM::broadcastBytes(w.v.tuple) = None>,
         rounding: Has(E, Slots::Slot::rounding) → Has(E, Slots::Slot::operand) × Lacks(E, Slots::Slot::loose),
@@ -701,7 +701,7 @@ namespace Fits {
         by ground(k, m)
     }
 
-    theorem of_small(a, b: ℕ, k: blt(a, b)): Lt(a, b) { by ground(k) }
+    theorem of_small(a, b: ℕ, k: blt(a, b)): a < b { by ground(k) }
 
     theorem of(
         { w: Seen }, { E: Slots }, { o: Operands }, { code: ℕ }, { v: Variant }, { n: ℕ },
@@ -748,7 +748,7 @@ namespace Complete {
 
 namespace Fits {
     theorem rm_cases(f: Form):
-        Sum::<f.operands.rm = Some(f.rm()), (f.operands.rm = None) × Sum::<f.rm() = RmField::inOpcode(RegField::plain(0)), (Complete::rmOf(f.variant) = Some(f.rm())) × Sigma(λ (n: ℕ) => Lt(n, 8) × (f.rm() = RmField::reg(RegField::plain(n))))>>
+        Sum::<f.operands.rm = Some(f.rm()), (f.operands.rm = None) × Sum::<f.rm() = RmField::inOpcode(RegField::plain(0)), (Complete::rmOf(f.variant) = Some(f.rm())) × Sigma(λ (n: ℕ) => (n < 8) × (f.rm() = RmField::reg(RegField::plain(n))))>>
     {
         Basics::by_option(
             f.operands.rm,
@@ -1269,7 +1269,7 @@ namespace Fits {
         c: When, l: Length,
         s: Complete::settled(E, w.v.conditions, f.variant, c),
         a: Form::shortest(c) = Some(l),
-    ): Le(f.length().code(), Select::lengthOf(w.h, w.m)) {
+    ): f.length().code() <= Select::lengthOf(w.h, w.m) {
         match c {
             lengthIn(ls) => {
                 let pair := Complete::among(k, ls, Basics::and_left(_, _, s));
@@ -1291,7 +1291,7 @@ namespace Fits {
     theorem length_le(
         { w: Seen }, { E: Slots }, { f: Form }, { n: ℕ },
         k: Complete::Fits(w, E, f, n),
-    ): Le(f.length().code(), Select::lengthOf(w.h, w.m)) {
+    ): f.length().code() <= Select::lengthOf(w.h, w.m) {
         Basics::by_option(List::findSome_opt(Form::shortest, f.variant.conditions), λ a => by ground(length(k), Form::shortest, Complete::settled, List::contains, List::all, Length::code, List::any, List::head_opt, List::findSome_opt, Complete::firstLength), λ l a => {
             let pair := Complete::found(Form::shortest, _, a);
             length_le_go(w, E, f, n, k, pair.fst, l, k.settles(pair.fst, pair.snd.fst), pair.snd.snd)
@@ -1315,7 +1315,7 @@ namespace Fits {
 
     // By hand.
     // The upper bits of a number that fits, as the head has them.
-    theorem upper_le(n, m: ℕ, w: Within(n, m), e: (m % 8) = 0, l: Lt(m, 32)): Le(Form::upper(n), m) {
+    theorem upper_le(n, m: ℕ, w: Within(n, m), e: (m % 8) = 0, l: m < 32): Form::upper(n) <= m {
         by ground(w.snd.fst, w.snd.snd, e, l, Form::upper, Prefixes::bit3, Prefixes::bit4)
     }
 
@@ -1323,15 +1323,15 @@ namespace Fits {
         n, x, y: ℕ,
         w: Within(n, x + y),
         a: Sum::<(x = 0), (x = 8)>, b: Sum::<(y = 0), (y = 16)>,
-    ): Le(8 * Prefixes::bit3(n), x) × Le(16 * Prefixes::bit4(n), y) {
+    ): (8 * Prefixes::bit3(n) <= x) × (16 * Prefixes::bit4(n) <= y) {
         by ground(w.snd.fst, w.snd.snd, a, b, Prefixes::bit3, Prefixes::bit4)
     }
 
     theorem v4_le(
         n, m: ℕ,
-        w: Le(Prefixes::bit4(n), Prefixes::bit4(m)),
+        w: Prefixes::bit4(n) <= Prefixes::bit4(m),
         a: Sum::<(m = 0), (m = 16)>,
-    ): Le(16 * Prefixes::bit4(n), m) {
+    ): 16 * Prefixes::bit4(n) <= m {
         by ground(w, a, Prefixes::bit4)
     }
 
@@ -1339,15 +1339,15 @@ namespace Fits {
         h: Head, m: Byte, a: Bits(2), c: ℕ,
         e: h.evexB = false,
         is: a.to_nat() = c,
-        le: Le(c, Select::lengthOf(h, m)),
-    ): Le(a.to_nat(), h.ll.to_nat()) {
+        le: c <= Select::lengthOf(h, m),
+    ): a.to_nat() <= h.ll.to_nat() {
         by ground(e, is, le, Select::lengthOf)
     }
 
     theorem no_flag<A>(h: false = true): A { by ground(h) }
 
     theorem below_bits({ w: Seen }, { E: Slots }, { f: Form }, { n: ℕ }, k: Complete::Fits(w, E, f, n)):
-        Le(Form::head(w.d, f).r, w.h.r) × Le(Form::head(w.d, f).x, w.h.x) × Le(Form::head(w.d, f).b, w.h.b) × Le(Form::head(w.d, f).x4, w.h.x4) × Le(Form::head(w.d, f).v4, w.h.v4)
+        (Form::head(w.d, f).r <= w.h.r) × (Form::head(w.d, f).x <= w.h.x) × (Form::head(w.d, f).b <= w.h.b) × (Form::head(w.d, f).x4 <= w.h.x4) × (Form::head(w.d, f).v4 <= w.h.v4)
     {
         let t := w.parsed.tidy;
         let i := index_le(_, _, _, rm(k).snd.snd.fst, t.x, t.x4);
@@ -1357,7 +1357,7 @@ namespace Fits {
     theorem below_ll(
         { w: Seen }, { E: Slots }, { f: Form }, { n: ℕ },
         k: Complete::Fits(w, E, f, n),
-    ): w.h.evexB = false → Le(Form::head(w.d, f).ll.to_nat(), w.h.ll.to_nat()) {
+    ): w.h.evexB = false → Form::head(w.d, f).ll.to_nat() <= w.h.ll.to_nat() {
         λ e => Basics::by_option(f.operands.rounding,
             λ a => ll_le(w.h, w.m, _, _, e, ll(f, w.d, a), length_le(k)),
             λ r a => no_flag(Path::then(Path::back(e), rounded(k, Path::along(λ x => x.isSome(), a)).fst)))
@@ -1805,9 +1805,9 @@ namespace Fits {
                 })
             },
         };
-        let whole: DecodeM::operandBytes(16 * pow(2, Form::head(w.d, f).ll.to_nat()), w.v.tuple) = DecodeM::operandBytes(16 * pow(2, w.h.ll.to_nat()), w.v.tuple) := match read {
+        let whole: DecodeM::operandBytes(16 * 2 ^ Form::head(w.d, f).ll.to_nat(), w.v.tuple) = DecodeM::operandBytes(16 * 2 ^ w.h.ll.to_nat(), w.v.tuple) := match read {
             inl(a) => scale_eq_bytes(w.v.tuple, a, _, _),
-            inr(a) => Path::along(λ l => DecodeM::operandBytes(16 * pow(2, l), w.v.tuple), Path::then(size, a)),
+            inr(a) => Path::along(λ l => DecodeM::operandBytes(16 * 2 ^ l, w.v.tuple), Path::then(size, a)),
         };
         let b: Form::head(w.d, f).evexB = f.operands.broadcast :=
             Path::then(Path::along(λ x => f.operands.broadcast || x.isSome(), r), Complete::or_false(f.operands.broadcast));
@@ -1873,7 +1873,7 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         e: f.operands.recorded = None,
     ):
-        Sigma(λ (ops: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some(ops)) × Le(ops.length() + f.operands.imm.length(), Prefixes::flag(! f.rm().bare()) + n))
+        Sigma(λ (ops: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some(ops)) × (ops.length() + f.operands.imm.length() <= Prefixes::flag(! f.rm().bare()) + n))
     {
         let k0 := k.ok.rm.fst;
         let room := k.ok.rm.snd.fst;
@@ -1947,7 +1947,7 @@ namespace Fits {
         c: When, m: Member<_>(c, f.variant.conditions),
         q: (Form::regBits(c).isSome() && Form::rmBits(c).isSome()) = true,
     ):
-        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
+        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × (rest.length() + f.operands.imm.length() <= n))
     {
         let only := recorded_exact_fixed_only(c, q);
         let pair := fixed(k, Path::carry(λ x => Member<_>(x, f.variant.conditions), only.snd, m));
@@ -2015,7 +2015,7 @@ namespace Fits {
         { x: Bits(11) },
         e: f.operands.recorded = Some(x),
     ):
-        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
+        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × (rest.length() + f.operands.imm.length() <= n))
     {
         let has := recorded_exact_has(E, f.operands.recorded, x, e, absent(k).snd.snd.snd.snd.snd);
         let why := k.recorded(has);
@@ -2150,9 +2150,9 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         { seen: Bool },
         s: (E.contains(Slots::Slot::operand) || w.v.conditions.any(Select::readsModrm(false))) = true → seen = true,
-        room: Le(Parsed::headLength(w.h) + Prefixes::flag(seen) + n, Head::maxLength),
+        room: Parsed::headLength(w.h) + Prefixes::flag(seen) + n <= Head::maxLength,
     ): Form::bytes(0, w.d, f).isSome() {
-        let one: Le(Prefixes::flag(! f.rm().bare()), Prefixes::flag(seen)) :=
+        let one: Prefixes::flag(! f.rm().bare()) <= Prefixes::flag(seen) :=
             Complete::flag_le(λ h => s(written_seen(k, h)));
         let head := Below::length(w, below(k));
         Basics::by_option(
@@ -2237,7 +2237,7 @@ namespace Complete {
     ): p(b) = false {
         match l {
             [] => Feed::none_ne(e),
-            [a, ..l] => Basics::by_cases(beq(g(a), g(x)), λ q => by ground(q, m, List::find_opt, List::takeWhile), λ q => Basics::by_cases(p(g(a)), λ r => by ground(Native::ne_of_beq_false(_, _, q, by ground(Option::some_inj(_, _, by ground(r, e, List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile), λ r => match mem_cons(by ground(q, m, List::find_opt, List::takeWhile)) {
+            [a, ..l] => Basics::by_cases(beq(g(a), g(x)), λ q => by ground(q, m, List::find_opt, List::takeWhile), λ q => Basics::by_cases(p(g(a)), λ r => by ground(Native::ne_of_beq_false(_, _, q, by ground(Option::some_inj(by ground(r, e, List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile), λ r => match mem_cons(by ground(q, m, List::find_opt, List::takeWhile)) {
                 inl(is) => by ground(is, r, List::find_opt, List::takeWhile),
                 inr(later) => not_before(p, g, l, by ground(r, e, List::find_opt, List::takeWhile), later),
             })),
@@ -2264,7 +2264,7 @@ namespace Allows {
         w: Seen, c: When,
         e: Complete::isLengthIn(c),
         t: Select::test(w.d, w.h, w.m, c),
-    ): Lt(Select::lengthOf(w.h, w.m), 3) {
+    ): Select::lengthOf(w.h, w.m) < 3 {
         match c {
             lengthIn(ls) => {
                 let pair := Complete::of_map(Length::code, ls, Complete::mem_of_contains(_, _, t));
@@ -2333,7 +2333,7 @@ namespace Covers {
             let at := pair.snd.fst;
             let n := pair.snd.snd.snd.fst;
             let rest := pair.snd.snd.snd.snd;
-            let one: Le(Prefixes::flag(q.hasModrm()), Prefixes::flag(s'.head.modrm.isSome())) :=
+            let one: Prefixes::flag(q.hasModrm()) <= Prefixes::flag(s'.head.modrm.isSome()) :=
                 Complete::flag_le(gets_one(_, _, _, _, at.modrm));
             rest.fst.out(n, q.hasModrm(), rest.snd.fst, rest.snd.snd.fst,
                 λ x => rest.snd.snd.snd.snd.seen(gets_seen(_, _, x)),
@@ -2366,14 +2366,14 @@ namespace Every {
 
 namespace Complete {
     fn scaled(t: TupleType) → Bool {
-        List::range(4).all(λ n => Address::scales.contains(DecodeM::operandBytes(16 * pow(2, n), t))) && Option::all(Address::scales.contains(), DecodeM::broadcastBytes(t))
+        List::range(4).all(λ n => Address::scales.contains(DecodeM::operandBytes(16 * 2 ^ n, t))) && Option::all(Address::scales.contains(), DecodeM::broadcastBytes(t))
     }
 
     theorem lines_scaled: Decoder::lines.all(λ x => x.variants.all(λ x1 => scaled(x1.tuple))) { Refl() }
 
     theorem scaled_mem(t: TupleType, h: Head, sc: scaled(t)): Member<_>(DecodeM::dispScale(h, t), Address::scales) {
         let whole :=
-            all_mem(λ n => Address::scales.contains(DecodeM::operandBytes(16 * pow(2, n), t)), mem_range(4, 0, h.ll.to_nat(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.ll), scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat)), Basics::and_left(_, _, sc));
+            all_mem(λ n => Address::scales.contains(DecodeM::operandBytes(16 * 2 ^ n, t)), mem_range(4, 0, h.ll.to_nat(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.ll), scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat)), Basics::and_left(_, _, sc));
         mem_of_contains(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat))
     }
 
@@ -2388,7 +2388,7 @@ namespace Complete {
         {
             let pair' :=
                 Feed::of_bind(Address::run(q(pair.fst.fst.fst), pair.fst.fst.snd, pair.fst.snd), _, Path::then(Path::back(Address::run_bind(pair.fst.fst.snd, pair.fst.snd, q(pair.fst.fst.fst), _)), pair.snd.snd));
-            (pair.fst.fst.snd, (pair.fst.snd, Path::then(pair.snd.fst, by ground(Option::some_inj(_, _, pair'.snd.snd), Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead))))
+            (pair.fst.fst.snd, (pair.fst.snd, Path::then(pair.snd.fst, by ground(Option::some_inj(pair'.snd.snd), Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead))))
         }
     }
 
@@ -2452,7 +2452,7 @@ namespace Complete {
     {
         match cs generalizing (s, bs, x, e) {
             [] => {
-                let is: ((true, s), bs) = ((b, s'), bs') := Option::some_inj(_, _, e);
+                let is: ((true, s), bs) = ((b, s'), bs') := Option::some_inj(e);
                 Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => y.fst.fst × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), (false = true)> → y.fst.snd.head.modrm = Some(m)),
                     is, (Refl(), (x, λ _ u => match u {
                         inl(a) => a,
@@ -2483,7 +2483,7 @@ namespace Complete {
                         let last: Some(((false, y.fst.snd), y.snd)) = Some(((b, s'), bs')) :=
                             Path::then(Path::back(Path::along(λ (v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
                         Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => (y.fst.fst = [c, ..cs].all(Select::test(d, h, m))) × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), [c, ..cs].any(Select::readsModrm(false)) > → y.fst.snd.head.modrm = Some(m)),
-                            Option::some_inj(_, _, last), (allHold_at_not(_, _, _, z.fst, q), (z.snd.fst, λ k _ => false_elim(Ground::differ(k)))))
+                            Option::some_inj(last), (allHold_at_not(_, _, _, z.fst, q), (z.snd.fst, λ k _ => false_elim(Ground::differ(k)))))
                     },
                 )
             },
@@ -2841,12 +2841,12 @@ namespace Complete {
             Feed::of_bind(whole.feed(bs), λ x => last(x.fst).feed(x.snd), Path::then(Path::back(Parser::feed_bind(whole, last, bs)), start));
         let y :=
             strict(s, bs, Path::then(Path::back(Parser::feed_unlessOmitted(h.mayBeOmitted(d.cpu), Decoder::decodeLenient(s), bs)), pair.snd.fst));
-        let is: (pair.fst.fst.fst, pair.fst.snd) = (i, bs') := Option::some_inj(_, _, pair.snd.snd);
+        let is: (pair.fst.fst.fst, pair.fst.snd) = (i, bs') := Option::some_inj(pair.snd.snd);
         (y.fst, (y.snd.fst, (y.snd.snd.fst, Path::then(y.snd.snd.snd, Path::along(λ (z: Instr × List<Byte>) => Some(((z.fst, y.snd.fst), y.snd.snd.fst)), is)))))
     }
 
     // By hand.
-    theorem mem_linesAt_within(a, b, n: ℕ, h: (a.ble(b) && b.blt(a + n)) = true): Le(a, b) × Lt(b, a + n) {
+    theorem mem_linesAt_within(a, b, n: ℕ, h: (a.ble(b) && b.blt(a + n)) = true): (a <= b) × (b < a + n) {
         by ground(h)
     }
 
@@ -2854,7 +2854,7 @@ namespace Complete {
         key: ℕ, { e: Encoding }, { x: Variant × DecodeM(Instr) },
         m: Member<_>(x, Select::linesAt(key, e)),
     ):
-        Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × Le(l.first, key) × Lt(key, l.first + l.count))
+        Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × (l.first <= key) × (key < l.first + l.count))
     {
         let at: Line → List<Variant × DecodeM(Instr)> :=
             λ l => List::map(List::filter(l.variants, λ x => beq(x.encoding, e)), λ v => (v, l.read));
@@ -2904,7 +2904,7 @@ namespace Complete {
         hv: Member<_>(x.fst, l.variants),
         en: x.fst.encoding = hd.encoding,
         read: x.snd = l.read,
-        key: Le(l.first, hd.opcodeKey()) × Lt(hd.opcodeKey(), l.first + l.count),
+        key: (l.first <= hd.opcodeKey()) × (hd.opcodeKey() < l.first + l.count),
     ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         let tuples: l.variants.all(λ x1 => scaled(x1.tuple)) :=
             all_mem(λ (x: Line) => x.variants.all(λ x1 => scaled(x1.tuple)), hl, lines_scaled);
@@ -2934,7 +2934,7 @@ namespace Complete {
         s, s': DecodeState, cs, cs': List<Byte>,
         at: At(d, hd, m, x.fst.tuple, starting(x.fst.conditions.any(Select::readsModrm(false))), s, cs),
         e: Address::run(x.snd, s, cs) = Some(((i, s'), cs')),
-        k: Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = hd.encoding) × (x.snd = l.read) × Le(l.first, hd.opcodeKey()) × Lt(hd.opcodeKey(), l.first + l.count)),
+        k: Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = hd.encoding) × (x.snd = l.read) × (l.first <= hd.opcodeKey()) × (hd.opcodeKey() < l.first + l.count)),
     ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         complete_of_line(d, hd, m, h, ps, high, x, first, holds, s, s', cs, cs', at, e, k.fst, k.snd.fst, k.snd.snd.fst, k.snd.snd.snd.fst, k.snd.snd.snd.snd.fst, k.snd.snd.snd.snd.snd)
     }

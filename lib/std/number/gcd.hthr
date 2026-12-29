@@ -2,170 +2,140 @@
 // identity: `gcd(a, b)` is a sum of a multiple of `a` and a multiple of `b`.
 export import self::divides;
 export import self::integers;
-import std::core::loop;
+export import std::num::gcd;
 
-// `b` and `a % b` have the same common divisors as `a` and `b`, and are smaller.
-fn gcd(a, b: ℕ) → ℕ decreases b {
-    if b = 0 { a } else { gcd(b, a % b) }
-}
+namespace gcd {
+    theorem computes: gcd(1071, 462) = 21 { Refl() }
 
-theorem gcd_computes: gcd(1071, 462) = 21 { Refl() }
-
-// Also in a type: `h` is an equation once `gcd` has its value.
-theorem gcd_computes_in_a_type(
-    h: match gcd(9, 6) {
-        0 => Unit,
-        n + 1 => n = 5,
-    },
-): 2 = 5 {
-    h
-}
-
-theorem gcd_zero(a: ℕ): gcd(a, 0) = a { Refl() }
-
-theorem gcd_step(a, b: ℕ, h: 0 < b): gcd(a, b) = gcd(b, a % b) {
-    have some: ¬(b = 0) := by omega;
-    gcd_eq(a, b).trans(Condition::skipped(some))
-}
-
-// What holds for `(a, 0)`, and for `(a, b)` once it holds for `(b, a % b)`, holds
-// for all pairs. Proofs about `gcd` go the way that the algorithm goes.
-theorem euclid(
-    P: ℕ → ℕ → Sort,
-    base: ∀ a: ℕ, P(a, 0),
-    step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b),
-    a, b: ℕ,
-): P(a, b) {
-    let claim: ℕ → Sort := λ n => ∀ a: ℕ, P(a, n);
-    let all := Nat::strong_induction(claim, λ n smaller a => match n {
-        0 => base(a),
-        k + 1 => step(a, Succ(k), by omega, smaller(a % Succ(k), by omega, Succ(k))),
-    });
-    all(b, a)
-}
-
-theorem gcd_divides(a, b: ℕ): gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b {
-    euclid(λ a b => gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b, ?base, ?step);
-    ?base := λ a => { rw(gcd_zero(a)); ⟨Divides::refl(a), Divides::zero(a)⟩ };
-    ?step := λ a b h ih => { rw(gcd_step(a, b, h)); ⟨Divides::of_mod(ih.left, ih.right), ih.left⟩ };
-}
-
-theorem divides_gcd({ d, a, b: ℕ }, h: d ∣ a, g: d ∣ b): d ∣ gcd(a, b) {
-    let claim: ℕ → ℕ → Sort := λ a b => d ∣ a → d ∣ b → d ∣ gcd(a, b);
-    euclid(claim, ?base, ?step, a, b, h, g);
-    ?base := λ a h _ => { rw(gcd_zero(a)); h };
-    ?step := λ a b some ih h g => { rw(gcd_step(a, b, some)); ih(g, Divides::mod(h, g)) };
-}
-
-// Only `gcd(a, b)` is a common divisor that every common divisor divides. So what
-// follows needs no look at the algorithm.
-theorem gcd_unique({ a, b, c: ℕ }, h: c ∣ a, g: c ∣ b, greatest: ∀ d: ℕ, d ∣ a → d ∣ b → d ∣ c): gcd(a, b) = c {
-    let ⟨left, right⟩ := gcd_divides(a, b);
-    Divides::antisymm(greatest(gcd(a, b), left, right), divides_gcd(h, g))
-}
-
-theorem gcd_comm(a, b: ℕ): gcd(a, b) = gcd(b, a) {
-    let ⟨left, right⟩ := gcd_divides(b, a);
-    gcd_unique(right, left, λ d h g => divides_gcd(g, h))
-}
-
-theorem gcd_assoc(a, b, c: ℕ): gcd(gcd(a, b), c) = gcd(a, gcd(b, c)) {
-    let ⟨ha, hbc⟩ := gcd_divides(a, gcd(b, c));
-    let ⟨hb, hc⟩ := gcd_divides(b, c);
-    gcd_unique(divides_gcd(ha, Divides::trans(hbc, hb)), Divides::trans(hbc, hc), ?greatest);
-    ?greatest := λ d h g => {
-        let ⟨left, right⟩ := gcd_divides(a, b);
-        divides_gcd(Divides::trans(h, left), divides_gcd(Divides::trans(h, right), g))
-    };
-}
-
-theorem gcd_same(a: ℕ): gcd(a, a) = a { gcd_unique(Divides::refl(a), Divides::refl(a), λ d h _ => h) }
-
-theorem gcd_one(a: ℕ): gcd(a, 1) = 1 { gcd_unique(Divides::one(a), Divides::one(1), λ d _ h => h) }
-
-theorem gcd_of_divides({ a, b: ℕ }, h: b ∣ a): gcd(a, b) = b { gcd_unique(h, Divides::refl(b), λ d _ g => g) }
-
-theorem gcd_pos(a, b: ℕ, h: 0 < b): 0 < gcd(a, b) { Divides::pos(gcd_divides(a, b).right, h) }
-
-theorem gcd_mul(c, a, b: ℕ): gcd(c * a, c * b) = c * gcd(a, b) {
-    match nat_le_dec(c, 0) {
-        Inl(none) => {
-            have nothing: ∀ n: ℕ, c * n = 0 := λ n => {
-                have zero: c = 0 := by omega;
-                rw(zero);
-                by ring
-            };
-            rw(nothing(a), nothing(b), nothing(gcd(a, b)));
-            Refl()
+    // Also in a type: `h` is an equation once `gcd` has its value.
+    theorem computes_in_a_type(
+        h: match gcd(9, 6) {
+            0 => Unit,
+            n + 1 => n = 5,
         },
-        Inr(_) => euclid(λ a b => gcd(c * a, c * b) = c * gcd(a, b), ?base, ?step, a, b),
-    };
-    ?base := λ a => {
-        have none: c * 0 = 0 := by ring;
-        rw(gcd_zero(a), none, gcd_zero(c * a));
-        Refl()
-    };
-    ?step := λ a b some ih => {
-        have pos: 0 < c := by omega;
-        rw(gcd_step(a, b, some), gcd_step(c * a, c * b, Nat::mul_pos(pos, some)), Nat::mod_scale(c, a, b, pos, some), ih);
-        Refl()
-    };
+    ): 2 = 5 {
+        h
+    }
+
+    theorem greatest({ d, a, b: ℕ }, h: d ∣ a, g: d ∣ b): d ∣ gcd(a, b) {
+        let claim: ℕ → ℕ → Sort := λ a b => d ∣ a → d ∣ b → d ∣ gcd(a, b);
+        euclid(claim, ?base, ?step, a, b, h, g);
+        ?base := λ a h _ => { rw(zero(a)); h };
+        ?step := λ a b some ih h g => { rw(step(a, b, some)); ih(g, Divides::mod(h, g)) };
+    }
+
+    // Only `gcd(a, b)` is a common divisor that every common divisor divides. So what
+    // follows needs no look at the algorithm.
+    theorem unique({ a, b, c: ℕ }, h: c ∣ a, g: c ∣ b, top: ∀ d: ℕ, d ∣ a → d ∣ b → d ∣ c): gcd(a, b) = c {
+        let ⟨left, right⟩ := divides(a, b);
+        Divides::antisymm(top(gcd(a, b), left, right), greatest(h, g))
+    }
+
+    theorem comm(a, b: ℕ): gcd(a, b) = gcd(b, a) {
+        let ⟨left, right⟩ := divides(b, a);
+        unique(right, left, λ d h g => greatest(g, h))
+    }
+
+    theorem assoc(a, b, c: ℕ): gcd(gcd(a, b), c) = gcd(a, gcd(b, c)) {
+        let ⟨ha, hbc⟩ := divides(a, gcd(b, c));
+        let ⟨hb, hc⟩ := divides(b, c);
+        unique(greatest(ha, Divides::trans(hbc, hb)), Divides::trans(hbc, hc), ?top);
+        ?top := λ d h g => {
+            let ⟨left, right⟩ := divides(a, b);
+            greatest(Divides::trans(h, left), greatest(Divides::trans(h, right), g))
+        };
+    }
+
+    theorem same(a: ℕ): gcd(a, a) = a { unique(Divides::refl(a), Divides::refl(a), λ d h _ => h) }
+
+    theorem one(a: ℕ): gcd(a, 1) = 1 { unique(Divides::one(a), Divides::one(1), λ d _ h => h) }
+
+    theorem of_divides({ a, b: ℕ }, h: b ∣ a): gcd(a, b) = b { unique(h, Divides::refl(b), λ d _ g => g) }
+
+    theorem pos(a, b: ℕ, h: 0 < b): 0 < gcd(a, b) { Divides::pos(divides(a, b).right, h) }
+
+    theorem mul(c, a, b: ℕ): gcd(c * a, c * b) = c * gcd(a, b) {
+        match nat_le_dec(c, 0) {
+            Inl(none) => {
+                have nothing: ∀ n: ℕ, c * n = 0 := λ n => {
+                    have z: c = 0 := by omega;
+                    rw(z);
+                    by ring
+                };
+                rw(nothing(a), nothing(b), nothing(gcd(a, b)));
+                Refl()
+            },
+            Inr(_) => euclid(λ a b => gcd(c * a, c * b) = c * gcd(a, b), ?base, ?step, a, b),
+        };
+        ?base := λ a => {
+            have none: c * 0 = 0 := by ring;
+            rw(zero(a), none, zero(c * a));
+            Refl()
+        };
+        ?step := λ a b some ih => {
+            have positive: 0 < c := by omega;
+            rw(step(a, b, some), step(c * a, c * b, Nat::mul_pos(positive, some)), Nat::mod_scale(c, a, b, positive, some), ih);
+            Refl()
+        };
+    }
 }
 
 // The least number that both divide.
 fn lcm(a, b: ℕ) → ℕ { (a * b) / gcd(a, b) }
 
-theorem lcm_computes: lcm(12, 18) = 36 { Refl() }
-
-theorem gcd_mul_lcm(a, b: ℕ): gcd(a, b) * lcm(a, b) = a * b {
-    have divides: gcd(a, b) ∣ a * b := Divides::mul_right(gcd_divides(a, b).left, b);
+theorem gcd::mul_lcm(a, b: ℕ): gcd(a, b) * lcm(a, b) = a * b {
+    have divides: gcd(a, b) ∣ a * b := Divides::mul_right(gcd::divides(a, b).left, b);
     Divides::mul_div(divides)
 }
 
-theorem lcm_comm(a, b: ℕ): lcm(a, b) = lcm(b, a) {
-    have same: a * b = b * a := mul_comm(a, b);
-    have step: (a * b) / gcd(a, b) = (b * a) / gcd(b, a) := by rw(same, gcd_comm(a, b));
-    step
-}
+namespace lcm {
+    theorem computes: lcm(12, 18) = 36 { Refl() }
 
-theorem divides_lcm(a, b: ℕ): a ∣ lcm(a, b) {
-    match nat_le_dec(gcd(a, b), 0) {
-        Inl(none) => ?none,
-        Inr(some) => {
-            have both: gcd(a, b) * a ∣ b * a := Divides::mul(gcd_divides(a, b).right, Divides::refl(a));
-            rw(mul_comm(b, a), -gcd_mul_lcm(a, b)) in both;
-            Divides::cancel(by omega, both)
-        },
-    };
-    ?none := {
-        have zero: gcd(a, b) = 0 := by omega;
-        have both: gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b := gcd_divides(a, b);
-        rw(zero) in both;
-        rw(Divides::of_zero(both.left), Divides::of_zero(both.right));
-        Refl()
-    };
-}
+    theorem comm(a, b: ℕ): lcm(a, b) = lcm(b, a) {
+        have same: a * b = b * a := mul_comm(a, b);
+        have step: (a * b) / gcd(a, b) = (b * a) / gcd(b, a) := by rw(same, gcd::comm(a, b));
+        step
+    }
 
-theorem lcm_divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
-    match nat_le_dec(gcd(a, b), 0) {
-        Inl(none) => ?none,
-        Inr(some) => {
-            have left: a * b ∣ m * a := ?left;
-            have right: a * b ∣ m * b := Divides::mul(h, Divides::refl(b));
-            have both: a * b ∣ gcd(m * a, m * b) := divides_gcd(left, right);
-            rw(gcd_mul(m, a, b), -gcd_mul_lcm(a, b), mul_comm(m, gcd(a, b))) in both;
-            Divides::cancel(by omega, both)
-        },
-    };
-    ?none := {
-        have zero: gcd(a, b) = 0 := by omega;
-        have first: gcd(a, b) ∣ a := gcd_divides(a, b).left;
-        rw(zero) in first;
-        rw(Divides::of_zero(first)) in h;
-        rw(Divides::of_zero(h));
-        Divides::zero(lcm(a, b))
-    };
-    ?left := { rw(mul_comm(a, b)); Divides::mul(g, Divides::refl(a)) };
+    theorem divides_left(a, b: ℕ): a ∣ lcm(a, b) {
+        match nat_le_dec(gcd(a, b), 0) {
+            Inl(none) => ?none,
+            Inr(some) => {
+                have both: gcd(a, b) * a ∣ b * a := Divides::mul(gcd::divides(a, b).right, Divides::refl(a));
+                rw(mul_comm(b, a), -gcd::mul_lcm(a, b)) in both;
+                Divides::cancel(by omega, both)
+            },
+        };
+        ?none := {
+            have zero: gcd(a, b) = 0 := by omega;
+            have both: gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b := gcd::divides(a, b);
+            rw(zero) in both;
+            rw(Divides::of_zero(both.left), Divides::of_zero(both.right));
+            Refl()
+        };
+    }
+
+    theorem divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
+        match nat_le_dec(gcd(a, b), 0) {
+            Inl(none) => ?none,
+            Inr(some) => {
+                have left: a * b ∣ m * a := ?left;
+                have right: a * b ∣ m * b := Divides::mul(h, Divides::refl(b));
+                have both: a * b ∣ gcd(m * a, m * b) := gcd::greatest(left, right);
+                rw(gcd::mul(m, a, b), -gcd::mul_lcm(a, b), mul_comm(m, gcd(a, b))) in both;
+                Divides::cancel(by omega, both)
+            },
+        };
+        ?none := {
+            have zero: gcd(a, b) = 0 := by omega;
+            have first: gcd(a, b) ∣ a := gcd::divides(a, b).left;
+            rw(zero) in first;
+            rw(Divides::of_zero(first)) in h;
+            rw(Divides::of_zero(h));
+            Divides::zero(lcm(a, b))
+        };
+        ?left := { rw(mul_comm(a, b)); Divides::mul(g, Divides::refl(a)) };
+    }
 }
 
 // The two numbers of Bézout's identity, found on the way.
@@ -178,22 +148,25 @@ fn bezout(a, b: ℕ) → Int × Int decreases b {
     }
 }
 
-theorem bezout_computes: bezout(1071, 462) = (-3, 7) { Refl() }
+namespace bezout {
+    theorem computes: bezout(1071, 462) = (-3, 7) { Refl() }
 
-theorem bezout_step(a, b: ℕ, h: 0 < b):
-    bezout(a, b) = (bezout(b, a % b).snd, bezout(b, a % b).fst - OfNat(a / b) * bezout(b, a % b).snd)
-{
-    have some: ¬(b = 0) := by omega;
-    bezout_eq(a, b).trans(Condition::skipped(some))
-}
+    theorem step(a, b: ℕ, h: 0 < b):
+        bezout(a, b) = (bezout(b, a % b).snd, bezout(b, a % b).fst - OfNat(a / b) * bezout(b, a % b).snd)
+    {
+        have some: ¬(b = 0) := by omega;
+        bezout_eq(a, b).trans(Condition::skipped(some))
+    }
 
-theorem bezout_identity(a, b: ℕ): OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = OfNat(gcd(a, b)) {
-    let claim: ℕ → ℕ → Sort := λ a b => OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = OfNat(gcd(a, b));
-    euclid(claim, ?base, ?step, a, b);
-    ?base := λ a => {
-        rw(gcd_zero(a));
-        have one: OfNat(a) * 1 + OfNat(0) * 0 = OfNat(a) := by ring;
-        one
-    };
-    ?step := λ a b h ih => { rw(gcd_step(a, b, h), bezout_step(a, b, h)); by ring(Int::of_nat_div_add_mod(a, b), ih) };
+    theorem identity(a, b: ℕ): OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = OfNat(gcd(a, b)) {
+        let claim: ℕ → ℕ → Sort :=
+            λ a b => OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = OfNat(gcd(a, b));
+        gcd::euclid(claim, ?base, ?step, a, b);
+        ?base := λ a => {
+            rw(gcd::zero(a));
+            have one: OfNat(a) * 1 + OfNat(0) * 0 = OfNat(a) := by ring;
+            one
+        };
+        ?step := λ a b h ih => { rw(gcd::step(a, b, h), step(a, b, h)); by ring(Int::of_nat_div_add_mod(a, b), ih) };
+    }
 }

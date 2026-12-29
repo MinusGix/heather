@@ -1,7 +1,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
-import std::num::nat::{ same };
+import std::num::nat::{ Nat::eq_bool };
 import std::data::list::list;
 import std::data::map::sorted;
 import std::finite::entries;
@@ -386,7 +386,7 @@ namespace Places::Short {
 
     theorem below_succ_(x, k: ℕ, h: k <= x): k < Succ(x) { by omega }
 
-    theorem or_low(x, k: ℕ, a: Know, h: (leb(Succ(x), k) || is_apart(a)) = true): x < k ∨ a = Know::apart {
+    theorem or_low(x, k: ℕ, a: Know, h: (Nat::le_bool(Succ(x), k) || is_apart(a)) = true): x < k ∨ a = Know::apart {
         match below_or_ge(x, k) {
             Inl(low) => Inl(low),
             Inr(over) => Inr(is_apart_(a, or_right(_, _, leb_false(Succ(x), k, by omega), h))),
@@ -679,7 +679,7 @@ namespace Places::Short {
         not_true(_, λ yes => {
             have p: x = Name::reg(d) := is_that_reg(d, x)(yes);
             rw(p) in e;
-            have eq := Option::some_inj(_, _, e);
+            have eq := Option::some_inj(e);
             by omega
         })
     }

@@ -32,7 +32,7 @@ fn Rat::zero() → Rat { Rat::of_int(0) }
 fn Rat::one() → Rat { Rat::of_int(1) }
 
 // (a+1)(b+1) - 1 = b + a(b+1).
-fn Rat::product_index(x, y: Rat) → ℕ { y.denominator_index + mul(x.denominator_index, y.den()) }
+fn Rat::product_index(x, y: Rat) → ℕ { y.denominator_index + x.denominator_index * y.den() }
 
 fn Rat::add(x, y: Rat) → Rat { Rat::mk(x.cross(y) + y.cross(x), Rat::product_index(x, y)) }
 
@@ -456,14 +456,14 @@ inst fn Rat::apart_decide({ x, y: Rat }) → Decide<x # y> {
 
 fn Rat::inv_succ(n: ℕ) → Rat { Rat::mk(1, n) }
 
-fn Rat::inv_pow2(n: ℕ) → Rat { Rat::inv_succ(pow(2, n).pred()) }
+fn Rat::inv_pow2(n: ℕ) → Rat { Rat::inv_succ((2 ^ n).pred()) }
 
-fn Rat::abs_ceil(x: Rat) → ℕ { Succ(quot(ldiv(x.num.nat_abs(), x.den()))) }
+fn Rat::abs_ceil(x: Rat) → ℕ { Succ(Nat::ldiv(x.num.nat_abs(), x.den()).quot()) }
 
 fn Rat::mid(x, y: Rat) → Rat { (x + y) * Rat::inv_succ(1) }
 
 fn Rat::root_floor(q: Rat, n: ℕ) → Rat {
-    Rat::mk(OfNat(isqrt(quot(ldiv(q.num.nat_abs() * (pow(2, n) * pow(2, n)), q.den())))), pow(2, n).pred())
+    Rat::mk(OfNat(Nat::isqrt(Nat::ldiv(q.num.nat_abs() * ((2 ^ n) * (2 ^ n)), q.den()).quot())), (2 ^ n).pred())
 }
 
 fn Rat::PowOk(x: Rat, n: Int) → Sort {

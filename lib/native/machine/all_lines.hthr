@@ -95,9 +95,9 @@ namespace Native::Bytes {
 
     theorem nth_all<A>(P: A → Sort, xs: List<A>, h: Each(P, xs)): (n: ℕ) → (x: A) → xs.get(n) = Some(x) → P(x) {
         match xs {
-            [] => λ n x e => Option::none_ne_some(_, e, _),
+            [] => λ n x e => Option::none_ne_some(e),
             [y, .._] with (ih) => λ n x e => match n {
-                0 => eq_subst_r(P, Option::some_inj(_, _, e), h.fst),
+                0 => eq_subst_r(P, Option::some_inj(e), h.fst),
                 n + 1 => ih(h.snd, n, x, e),
             },
         }
@@ -191,8 +191,8 @@ namespace Native::Bytes {
         match o {
             Some(_) => later,
             None => match b {
-                true => λ k e => eq_subst_r(λ (k: ℕ) => k <= end, Option::some_inj(_, _, e), h),
-                false => λ k e => Option::none_ne_some(_, e, _),
+                true => λ k e => eq_subst_r(λ (k: ℕ) => k <= end, Option::some_inj(e), h),
+                false => λ k e => Option::none_ne_some(e),
             },
         }
     }
@@ -202,8 +202,9 @@ namespace Native::Bytes {
         h: StartsIn(at_, end),
     ): (k: ℕ) → last_start(at_, n) = Some(k) → k <= end {
         match at_ {
-            [] => λ k e => Option::none_ne_some(_, e, _),
-            [s, ..at_] with (ih) => one_before(last_start(at_, n), same(s.fst, n), s.snd, end, h.fst, ih(h.snd)),
+            [] => λ k e => Option::none_ne_some(e),
+            [s, ..at_] with (ih) =>
+                one_before(last_start(at_, n), Nat::eq_bool(s.fst, n), s.snd, end, h.fst, ih(h.snd)),
         }
     }
 

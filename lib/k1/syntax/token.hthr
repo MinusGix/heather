@@ -63,7 +63,7 @@ fn text_eq(a, b: List<ℕ>) → Bool {
         },
         [c, ..tail] with (ih) => match b {
             [] => false,
-            [d, ..rest] => match same(c, d) {
+            [d, ..rest] => match Nat::eq_bool(c, d) {
                 false => false,
                 true => ih(rest),
             },

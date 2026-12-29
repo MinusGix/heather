@@ -1,47 +1,48 @@
-import self::machine::vector_path;
-import self::machine::access_frame;
-import self::machine::footprint_frame;
-import self::machine::laid;
-import self::machine::layout;
-import self::machine::list_path;
-import self::machine::location;
-import self::machine::memory;
-import self::machine::part;
-import self::machine::part_path;
-import self::machine::path;
-import self::machine::stored;
-import self::machine::word_repr;
-import self::machine::word_repr_find;
+export import self::machine::access_frame;
+export import self::machine::array_path;
+export import self::machine::footprint_frame;
+export import self::machine::laid;
+export import self::machine::layout;
+export import self::machine::list_path;
+export import self::machine::location;
+export import self::machine::memory;
+export import self::machine::part;
+export import self::machine::part_path;
+export import self::machine::path;
+export import self::machine::store_path;
+export import self::machine::stored;
+export import self::machine::word_repr;
+export import self::machine::word_repr_find;
 
 // An aligned length after a byte tag exercises the constructor, the
 // projections, derived endianness and the padding between fields.
 namespace LaidExample {
-    struct Header {
+    priv struct Header {
         tag: BitVec(8),
         length: BitVec(16),
     }
 
-    fn pack(p: BitVec(8) × BitVec(16)) → Header { Header::mk(p.fst, p.snd) }
+    priv fn pack(p: BitVec(8) × BitVec(16)) → Header { Header::mk(p.fst, p.snd) }
 
-    fn unpack(h: Header) → BitVec(8) × BitVec(16) { (h.tag, h.length) }
+    priv fn unpack(h: Header) → BitVec(8) × BitVec(16) { (h.tag, h.length) }
 
-    theorem back(h: Header): pack(unpack(h)) = h { Refl() }
+    priv theorem back(h: Header): pack(unpack(h)) = h { Refl() }
 
-    theorem forth(p: BitVec(8) × BitVec(16)): unpack(pack(p)) = p { Refl() }
+    priv theorem forth(p: BitVec(8) × BitVec(16)): unpack(pack(p)) = p { Refl() }
 
-    fn schema() → LaidFields<Header, LaidIndex<Unit>> {
-        let tag := laid_derive<BitVec(8)>(BigEndian);
-        let length := laid_derive<BitVec(16)>(BigEndian);
-        laid(AsWritten, laid_extend(laid_first(tag), length), pack, unpack, back, forth)
+    priv fn schema → LaidFields<Header, LaidIndex<Unit>> {
+        let tag := LaidCodec::derive<BitVec(8)>(BigEndian);
+        let length := LaidCodec::derive<BitVec(16)>(BigEndian);
+        LaidFields::build(AsWritten, LaidFields::first(tag).extend(length), pack, unpack, back, forth)
     }
 
-    theorem tag_offset(): schema().part(Earlier(Triv)).offset = 0 { Refl() }
+    priv theorem tag_offset: schema.part(Earlier(Triv)).offset = 0 { Refl() }
 
-    theorem length_offset(): schema().part(Latest).offset = 2 { Refl() }
+    priv theorem length_offset: schema.part(Latest).offset = 2 { Refl() }
 
-    theorem length_read(bs: List<BitVec(8)>, at: ℕ):
-        Stored::u16_be().get(bs, at + 2) = schema().codec.get(bs, at).length
+    priv theorem length_read(bs: List<BitVec(8)>, at: ℕ):
+        Stored::u16_be().get(bs, at + 2) = schema.codec.get(bs, at).length
     {
-        schema().part(Latest).reads(bs, at)
+        schema.part(Latest).reads(bs, at)
     }
 }

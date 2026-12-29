@@ -1,14 +1,15 @@
 //! `heather build` with the compiler that is written in Heather. The kernel
 //! runs that compiler, and nothing here has to be right for the proof: this
 //! writes a Heather module that says what the file is, and the kernel checks
-//! it. The C header is the one output that no proof is about.
+//! it. The C99 header is emitted and proved against Heather's C99/SysV ABI
+//! model (`lib/native/object/header.hthr`, `lib/native/c_abi/sound.hthr`);
+//! real C compiler conformance remains in the trust base.
 pub(crate) mod program;
 mod routines;
 mod with_memory;
 mod types;
 mod questions;
 mod compile;
-mod c_header;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
@@ -21,11 +22,10 @@ use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 pub(crate) use types::{Argument, Call, Compiled, Param, Proofs, Type, Wishes};
 pub(crate) use compile::make;
 pub(super) use compile::{build, report, short};
-pub(super) use c_header::bad_name;
+pub(super) use types::bad_name;
 use types::*;
 use questions::*;
 use compile::*;
-use c_header::*;
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -37,7 +37,7 @@ const QUESTIONS: &str = "the questions";
 
 /// The modules that a proof is written with, and then those for an object file.
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "copies"], &["native", "machine", "names"]];
-const OBJECT: [&[&str]; 7] = [&["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const OBJECT: [&[&str]; 9] = [&["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "object", "header"], &["native", "c_abi", "sound"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
 /// What tells what the optimizer did, and which facts would have helped it.
 const REPORT: &[&str] = &["native", "optimize", "report"];

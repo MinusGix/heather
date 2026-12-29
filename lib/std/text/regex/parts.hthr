@@ -11,7 +11,7 @@ import std::text::find;
 import std::world::text;
 import std::tactic::ground;
 
-theorem same_answer({ a, b: Bool }, there: a = true → b = true, back: b = true → a = true): a = b {
+priv theorem same_answer({ a, b: Bool }, there: a = true → b = true, back: b = true → a = true): a = b {
     by ground(there, back)
 }
 

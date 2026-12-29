@@ -188,28 +188,96 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             definitions += &format!("    // The arguments, the function, and what its callers know of it.\n    fn given → Native::Vals([{}]) {{ {}(){} }}\n\n", types.join(", "), given.iter().map(|v| format!("({}, ", v.written())).collect::<String>(), ")".repeat(given.len()));
             definitions += &format!("    fn export → Native::Export {{ {} }}\n\n    fn facts → Native::Facts {{ {} }}\n\n", f.exported(), code.routine(f).expect("compiled").facts());
             outcomes += "    fn program_outcome → Nat { Elf::program_outcome(all, export, facts, given) }\n";
+        } else {
+            definitions += &header_entries(&functions);
+            outcomes += "    fn header_outcome → Nat { Native::header_outcome(all, header_entries) }\n";
         }
         let mut trial = ask(client, "put the file together", &questions.question(&format!("{definitions}{outcomes}")))?;
         let mut outcome = |name| {
             let idx = trial.find(name).ok_or_else(|| io::Error::other("the compiler gave no answer"))?;
             text(&mut trial, idx).map_err(io::Error::other)
         };
-        let program = given.map(|_| outcome("Proof::program_outcome")).transpose()?;
-        let (stacks, object) = (outcome("Proof::exports_outcome")?, outcome("Proof::file_outcome")?);
+        let last_name = if given.is_some() { "Proof::program_outcome" } else { "Proof::header_outcome" };
+        let (stacks, object, last_outcome) = (outcome("Proof::exports_outcome")?, outcome("Proof::file_outcome")?, outcome(last_name)?);
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
-        if program.as_ref().is_some_and(Vec::is_empty) { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
+        let (program, header) = if given.is_some() {
+            if last_outcome.is_empty() { return Err(io::Error::other("a program can't hold this function and its arguments: they are too large")) }
+            (Some(last_outcome), None)
+        } else {
+            (None, Some(decode_header(&last_outcome, &functions, exports)?))
+        };
         let mut stacks = &stacks[..];
         for f in &mut functions { f.answer.read(&mut stacks).ok_or_else(|| io::Error::other("the compiler gave no answer"))? }
 
         // Then have it check that they are, and what follows from that.
-        let proof = proof(questions, &definitions, &functions, &code, &object, program.as_deref());
+        let proof = proof(questions, &definitions, &functions, &code, &object, header.as_deref(), program.as_deref());
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
-        Ok(Made { functions, object, program, proof: questions.alone(proof), reports })
+        Ok(Made { functions, object, header, program, proof: questions.alone(proof), reports })
     })
 }
 
+/// Decode the bytes returned by `Native::header_outcome`.
+fn decode_header(bytes: &[u8], functions: &[Compiled<'_>], exports: &[Export<'_>]) -> io::Result<Vec<u8>> {
+    let by_name = |name: &str| {
+        functions.iter().zip(exports).find(|(f, _)| f.name == name).map_or(&exports[0], |(_, e)| e)
+    };
+    let by_ctor = |name: &str| {
+        functions.iter().zip(exports)
+            .rfind(|(f, _)| f.ways.len() > 1 && f.ways.iter().any(|(c, _)| format!("{}_{c}", f.name) == name))
+            .map(|(_, e)| e)
+    };
+    match bytes {
+        [1, header @ ..] => Ok(header.to_vec()),
+        [0, 1, rest @ ..] => {
+            let bad = String::from_utf8_lossy(rest);
+            if let Some(export) = by_ctor(&bad) {
+                Err(refusal(export, &format!("the header needs the name `{bad}` for a constructor of its result, and C names have only letters, digits and `_`")))
+            } else {
+                Err(refusal(by_name(&bad), "C names have only letters, digits and `_`. Rename the function"))
+            }
+        }
+        [0, 2, rest @ ..] => {
+            let bad = String::from_utf8_lossy(rest);
+            Err(refusal(by_name(&bad), "C has another meaning for this name. Rename the function"))
+        }
+        [0, 3, rest @ ..] => {
+            let bad = String::from_utf8_lossy(rest);
+            Err(refusal(by_name(&bad), &format!("the C library already uses `{bad}`. Rename the function")))
+        }
+        [0, 4, rest @ ..] => {
+            let bad = String::from_utf8_lossy(rest);
+            if let Some(export) = by_ctor(&bad) {
+                Err(refusal(export, &format!("the header would have `{bad}` twice, once for a constructor of its result. Rename one of them")))
+            } else {
+                let export = functions.iter().zip(exports).rfind(|(f, _)| f.name == &*bad).map_or(&exports[0], |(_, e)| e);
+                Err(io::Error::other((export.refuse)(&format!("two exports are called {bad}, and C needs different names"))))
+            }
+        }
+        [0, 5, rest @ ..] => {
+            let name = String::from_utf8_lossy(rest);
+            Err(refusal(by_name(&name), "the header parameters do not match the compiled routine, which is a mistake in Heather"))
+        }
+        [0, 6, rest @ ..] => {
+            let name = String::from_utf8_lossy(rest);
+            Err(refusal(by_name(&name), "the constructor names do not match the compiled return type, which is a mistake in Heather"))
+        }
+        [0, 7, many, rest @ ..] => {
+            let mut rest = rest;
+            let words = number_in(&mut rest).ok_or_else(|| io::Error::other("the compiler gave no answer about the header"))?;
+            let name = String::from_utf8_lossy(rest);
+            let why = if *many != 0 {
+                format!("its result takes {words} words and the number of the constructor, and C can receive two words in all")
+            } else {
+                format!("its result takes {words} words, and C can receive two")
+            };
+            Err(refusal(by_name(&name), &why))
+        }
+        _ => Err(io::Error::other("the compiler gave no answer about the header")),
+    }
+}
+
 /// Functions in an object file, which the kernel has checked. `program` calls the first one.
-pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, proof: String, reports: Vec<Result<Report, String>> }
+pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, pub program: Option<Vec<u8>>, object: Vec<u8>, header: Option<Vec<u8>>, proof: String, reports: Vec<Result<Report, String>> }
 
 /// The object file, the header and the proof.
 pub(in crate::build) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], wishes: Wishes<'_>) -> Result<Output, String> {
@@ -227,20 +295,12 @@ pub(in crate::build) fn build(workspace: &Workspace, roots: &files::Roots, expor
 
 pub(super) fn build_anew(workspace: &Workspace, exports: &[Export<'_>], wishes: Wishes<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Output, String> {
     let made = make_with(workspace, exports, wishes, None, questions)?;
-    let mut names: HashSet<String> = made.functions.iter().map(|f| f.name.to_owned()).collect();
-    for (f, export) in made.functions.iter().zip(exports) {
-        let refuse = |why: String| (export.refuse)(&format!("cannot compile {}: {why}", export.name));
-        f.result().map_err(refuse)?;
-        for name in f.constructors() {
-            if !valid(&name) { return Err(refuse(format!("the header needs the name `{name}` for a constructor of its result, and C names have only letters, digits and `_`"))) }
-            if !names.insert(name.clone()) { return Err(refuse(format!("the header would have `{name}` twice, once for a constructor of its result. Rename one of them"))) }
-        }
-    }
-    let (each, about): (Vec<_>, Vec<_>) = made.functions.iter().map(Compiled::declaration).unzip();
+    let header = String::from_utf8(made.header.expect("object build emits header")).map_err(|_| "the header the compiler made isn't text".to_owned())?;
+    let about: Vec<_> = made.functions.iter().map(Compiled::report_notes).collect();
     let [tested, assumed] = [0, 1].map(|i| {
         made.functions.iter().zip(&about).filter(|(_, a)| !a[i].is_empty()).map(|(f, a)| format!("\n  {}: {}", f.name, a[i].join("; "))).collect()
     });
-    Ok(Output { header: header(&each.concat()), tested, assumed, reports: made.reports, object: made.object, proof: made.proof })
+    Ok(Output { header, tested, assumed, reports: made.reports, object: made.object, proof: made.proof })
 }
 
 /// `reports` has what the optimizer says about each function, if someone asked.
@@ -251,7 +311,7 @@ pub(in crate::build) fn report(made: &Output, count: usize) -> String {
     let these = if count == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
     let tested = if made.tested.is_empty() { String::new() } else { format!("\nTested at each call, which stops the program if it doesn't hold:{}", made.tested) };
     let assumed = if made.assumed.is_empty() { String::new() } else { format!("\nAssumed about the caller:{}", made.assumed) };
-    format!("{TARGET}\nProved: {these}, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the system.{tested}{assumed}")
+    format!("{TARGET}\nProved: {these}, for all arguments, and the header matches the C99/System V ABI.\ndocs/trust-base.md lists what is assumed about the C compiler, the linker and the system.{tested}{assumed}")
 }
 
 impl Answer {
@@ -391,12 +451,12 @@ pub(super) fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
     let call = |e: &Expr| {
         let (head, args) = e.spine();
         let Node::Const(id, _) = &**head else { return None };
-        Some((*id, trial.import(*id)?.name.as_str(), args))
+        Some((trial.import(*id)?.name.as_str(), args))
     };
     let items = |mut e: Expr| -> Option<Vec<Expr>> {
         let mut out = Vec::new();
         loop {
-            let (_, name, args) = call(&e)?;
+            let (name, args) = call(&e)?;
             if name == "Nil" || name == "List::Nil" { return Some(out) }
             let [_, head, tail] = &args[..] else { return None };
             out.push(head.clone());
@@ -404,30 +464,26 @@ pub(super) fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
         }
     };
     let types = |e: &Expr| items(e.clone())?.iter().map(|t| {
-        let (_, name, args) = call(t)?;
-        let bits = || Some(match call(args.first()?)?.1.rsplit("::").next()? { "w8" => 8, "w16" => 16, "w32" => 32, "w64" => 64, _ => return None });
+        let (name, args) = call(t)?;
+        let bits = || Some(match call(args.first()?)?.0.rsplit("::").next()? { "w8" => 8, "w16" => 16, "w32" => 32, "w64" => 64, _ => return None });
         Some(match name.rsplit("::").next()? { "bit" => Type::Bit, "word" => Type::Word(bits()?), "buffer" => Type::Buffer(bits()?), _ => return None })
     }).collect::<Option<Vec<_>>>();
-    let (_, _, parts) = call(body)?;
-    let (mut how, mut passed) = (parts.get(3)?.clone(), Vec::new());
+    let (_, parts) = call(body)?;
+    let (mut how, mut passed, mut ctx) = (parts.get(3)?.clone(), Vec::new(), Vec::new());
     loop {
-        let (_, name, args) = call(&how)?;
+        let (name, args) = call(&how)?;
         let rest = match name.rsplit("::").next()? {
             "takes" => { passed.push(Passed::These(types(&args[1])?)); &args[6] }
             "knows" => { passed.push(Passed::Nothing { closed: args[0].loose_bvars() == 0 }); &args[4] }
             _ => {
                 let ways = items(args[1].clone())?.iter().map(types).collect::<Option<Vec<_>>>()?;
-                // The constructors follow their type.
-                let result = call(&args[0]).map(|c| c.0);
-                let many = ways.len() > 1;
-                let names = (1..=ways.len() as u32).map(|i| {
-                    let of = result.filter(|_| many).and_then(|id| trial.import(id + i));
-                    of.map_or(String::new(), |s| s.name.rsplit("::").next().unwrap().to_owned())
-                });
-                return Some(Shape { passed, ways: names.zip(ways).collect() })
+                let ctors = if ways.len() > 1 { trial.constructors_of_in(&ctx, &args[0]) } else { None };
+                let names = ctors.filter(|names| names.len() == ways.len()).unwrap_or_else(|| vec![String::new(); ways.len()]);
+                return Some(Shape { passed, ways: names.into_iter().zip(ways).collect() })
             }
         };
-        let Node::Lam(_, inner) = &**rest else { return None };
+        let Node::Lam(dom, inner) = &**rest else { return None };
+        ctx.push(dom.clone());
         how = inner.clone();
     }
 }
@@ -484,6 +540,43 @@ pub(super) fn short_literal(name: &str) -> String {
     format!("b\"{}\"", name.bytes().map(plain).collect::<String>())
 }
 
+/// Like [`short_literal`], split into `Elf::lines` chunks when long so the term stays shallow.
+fn text_literal(text: &str) -> String {
+    let chunk = |bytes: &[u8]| {
+        let plain = |b: u8| if matches!(b, b' '..=b'~') && !matches!(b, b'"' | b'\\') { char::from(b).to_string() } else { format!("\\x{b:02x}") };
+        format!("b\"{}\"", bytes.iter().copied().map(plain).collect::<String>())
+    };
+    if text.len() <= 64 { chunk(text.as_bytes()) } else { format!("Elf::lines([{}])", text.as_bytes().chunks(32).map(chunk).collect::<Vec<_>>().join(", ")) }
+}
+
+/// The exports paired with their source signatures, parameters, and constructor names, for the C header.
+fn header_entries(functions: &[Compiled<'_>]) -> String {
+    let entries: Vec<_> = functions.iter().map(|f| {
+        let params: Vec<_> = f.params.iter().map(|p| {
+            let passed = if p.erased {
+                "None".into()
+            } else {
+                let types: Vec<_> = p.passed.iter().map(|t| t.written()).collect();
+                format!("Some([{}])", types.join(", "))
+            };
+            format!(
+                "Native::Header::ParamDoc::mk({}, {}, {passed}, {})",
+                short_literal(&p.name),
+                text_literal(&p.text),
+                p.text.contains(": &mut "),
+            )
+        }).collect();
+        let ctors: Vec<_> = if f.ways.len() > 1 {
+            f.ways.iter().map(|(name, _)| short_literal(name)).collect()
+        } else {
+            vec![]
+        };
+        let doc = format!("Native::Header::ExportDoc::mk({}, [{}], [{}])", text_literal(&f.signature), params.join(", "), ctors.join(", "));
+        format!("Native::Header::ContentsEntry::mk({}, {:?}, {:?}, {doc})", f.exported(), f.answer.tested, f.answer.open)
+    }).collect();
+    format!("    // The functions and their source signatures, for the C header.\n    fn header_entries → List<Native::Header::ContentsEntry> {{ [{}] }}\n\n", entries.join(", "))
+}
+
 /// The routines of a file, for the last question and for the proof.
 pub(super) fn routines(code: &Code) -> String {
     let mut out = code.front();
@@ -518,11 +611,14 @@ pub(super) fn links(code: &Code) -> String {
     }).collect()
 }
 
-pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], program: Option<&[u8]>) -> String {
+pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], header: Option<&[u8]>, program: Option<&[u8]>) -> String {
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made(code, false);
     out += &each;
     out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(object));
+    if let Some(header) = header {
+        out += &format!("    // The C99 header, emitted and proved against Heather's C99/SysV ABI model.\n    fn header → List<u8> {{ {} }}\n\n    theorem header_right: Native::Header::is_header(all, header_entries, header) = true {{ chain(Refl(), Refl()) }}\n\n    theorem header_valid: Native::Header::HeaderValid(Native::Header::resolve_entries(all, header_entries)) {{ Native::Header::contents_header_ok_valid(all, header_entries, header, Native::Header::header_is(all, header_entries, header, header_right)) }}\n\n    theorem header_abi_sound: Native::CAbi::HeaderAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::CAbi::header_abi_sound(Native::Header::resolve_entries(all, header_entries), header_valid) }}\n\n", literal(header));
+    }
     out += "    fn program → Native::Program { Native::program_of(Native::routines(all)) }\n";
     out += &links(code);
     for (i, f) in functions.iter().enumerate() {

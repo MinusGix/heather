@@ -153,7 +153,23 @@ namespace Native {
         }
     }
 
-    // **From the first instruction to the end of this code.** `texts` has the name of the program and its arguments.
+    theorem hands_lands(
+        { own: Rights }, { base: Linear }, r: Room,
+        p: x86::Thread::Program::Program(own, base, hands_over(r)),
+    ): Bits::toNat(base) < 2 ^ 47 {
+        have h: Bits::toNat(base + bv(0, 64)) < 2 ^ 47 := match r generalizing (p) {
+            Room::mk(_, count, _, behind) => match count generalizing (p) {
+                0 => x86::Thread::Program::Program::lands(p, 0, ()),
+                _ + 1 => match behind generalizing (p) {
+                    0 => x86::Thread::Program::Program::lands(p, 0, ()),
+                    _ + 1 => x86::Thread::Program::Program::lands(p, 0, ()),
+                },
+            },
+        };
+        eq_subst_r(λ (a: Linear) => Bits::toNat(a) < 2 ^ 47, Linear::plus_zero(base), h)
+    }
+
+    // **From the first instruction to the end of this code.** `texts` are the words of `argv` (possibly empty).
     theorem search_runs(
         { own: Rights }, { base: Linear }, r: Room,
         sound: Rights::Sound(own), first: Code::RightWith(own.features, LastText::code),
@@ -162,8 +178,7 @@ namespace Native {
         can: CanKeep(own, r),
         v: View,
         start: v.rip = base,
-        most, n: ℕ, texts: List<List<Byte>>,
-        some: texts.length() = Succ(n),
+        most: ℕ, texts: List<List<Byte>>,
         g: LastText::Given(own, v, most, texts),
     ): Eventually(own, Searched(r, v, most, texts, base + bv(arguments_size(r), 64)), v) {
         match r {
@@ -175,15 +190,15 @@ namespace Native {
                     let two := held_parts(own, LastText::code.bytes(), Code::bytes(hands_over(r)))(base, held);
                     have one: x86::Thread::Program::Program(own, base, LastText::code) :=
                         x86::Thread::Program::Program(sound = sound, right = first, placed = Code::placed_in(own, base, LastText::code, Code::bytes(hands_over(r)), held));
-                    have next: x86::Thread::Program::Program(own, base + bv(36, 64), hands_over(r)) :=
-                        x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(36, 64), hands_over(r), [], eq_subst_r(λ (bytes: List<Byte>) => own.Holds(base + bv(36, 64), bytes), append_nil(Code::bytes(hands_over(r))), two.snd)));
-                    Eventually::then(LastText::finds(one, v, start, most, n, texts, some, g), λ w f => {
-                        have rip: w.rip = base + bv(36, 64) := map_eq(λ (w: View) => w.rip, _, _, f.at_);
+                    have next: x86::Thread::Program::Program(own, base + bv(41, 64), hands_over(r)) :=
+                        x86::Thread::Program::Program(sound = sound, right = second, placed = Code::placed_in(own, base + bv(41, 64), hands_over(r), [], eq_subst_r(λ (bytes: List<Byte>) => own.Holds(base + bv(41, 64), bytes), append_nil(Code::bytes(hands_over(r))), two.snd)));
+                    Eventually::then(LastText::finds(one, v, start, hands_lands(r, next), most, texts, g), λ w f => {
+                        have rip: w.rip = base + bv(41, 64) := map_eq(λ (w: View) => w.rip, _, _, f.at_);
                         have sp: w.gpr.rsp = v.gpr.rsp := map_eq(λ (w: View) => w.gpr.rsp, _, _, f.at_);
                         have mem: w.mem = v.mem := map_eq(λ (w: View) => w.mem, _, _, f.at_);
                         have end_: w.gpr.r8 = w.gpr.rsp + bv(f.size, 64) :=
                             map_eq(λ (w: View) => w.gpr.r8, _, _, f.at_).trans(map_eq(λ (sp: Linear) => sp + bv(f.size, 64), _, _, sp.symm));
-                        Eventually::weaken(hands_run(width, count, behind, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 36, Code::bytes(hands_over(r)).length())), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
+                        Eventually::weaken(hands_run(width, count, behind, next, can, v, w, f.size, rip, sp, mem, end_), λ x h => Searched(size = f.size, fits = f.fits, all = f.all, rip = h.fst.trans(Linear::plus_plus(base, 41, Code::bytes(hands_over(r)).length())), sp = h.snd.fst, mem = h.snd.snd.fst, passed = h.snd.snd.snd))
                     })
                 },
             },
