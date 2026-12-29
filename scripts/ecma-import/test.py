@@ -11,6 +11,7 @@ import contracts
 import delete_probes
 import draft
 import key_probes
+import private_probes
 import probe_results
 import scope_probes
 import source_map
@@ -1156,6 +1157,39 @@ class KeyTests(unittest.TestCase):
         with TemporaryDirectory(dir=TARGET) as tmp:
             rows = [match, (returned, error), (thrown, symbol), *wrong]
             self.assertEqual(classify(key_probes.KEYS, rows, Path(tmp)), set(wrong))
+
+
+class PrivateTests(unittest.TestCase):
+    def test_receiver_name_and_install_order(self):
+        samples = list(private_probes.cases())
+        browsers = list(private_probes.browser_cases())
+        self.assertEqual((len(samples), len(browsers)), (369, 85))
+        self.assertEqual(len(set(samples + browsers)), 454)
+        for case in samples + browsers:
+            self.assertTrue(private_probes.prediction(case).startswith("Observation::mk("))
+        for event in (["Getter", "self"], ["Init", "proxy"], ["Setter", "self", 1], ["Base", None]):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                private_probes.event(event)
+        for result in (["Err", "method"], ["Ok", "TypeError"], ["Err", "undefined"]):
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                private_probes.observation([result, [], "Absent", "Absent", False, False, False])
+
+    def test_same_return_value_can_hide_different_heap_or_receiver(self):
+        wrong, right = [], []
+        for case, old, new in [
+                (private_probes.Case("Revoked", "OnSelf", "Pair", "="), "Setter(SelfObject", "Setter(Other"),
+                (private_probes.Case("Proxied", "OnOrigin", "Field", "Read"),
+                 "Absent, Stored(Null)", "Stored(Null), Absent"),
+                (private_probes.Case("Frozen", "Bare", "PrivateFirst", "Install"), "Stored(Null)", "Absent"),
+                (private_probes.Case("WrappedWindow", "OnOrigin", "Field", "Read"),
+                 "[Init(Origin)]", "[Init(Origin), Base]"),
+                (private_probes.Case("PlainObject", "OnSelf", "SetterOnly", "="), "Present", "Absent")]:
+            actual = private_probes.prediction(case)
+            self.assertIn(old, actual)
+            right.append((case, actual))
+            wrong.append((case, actual.replace(old, new)))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            self.assertEqual(classify(private_probes.PRIVATE, right + wrong, Path(tmp)), set(wrong))
 
 
 class ScopeTests(unittest.TestCase):

@@ -225,3 +225,104 @@ the kind of completion. Freshly allocated exception objects can differ.
 `PrivateHost::blocked` gives the exact result and state of a refusal.
 These results are independent of the Web IDL interpretation used for
 public writes to `document.all`.
+
+## What do actual classes do?
+
+The [JavaScript fixture](../../scripts/ecma-import/private-cases.js) makes
+a fresh pair of classes for each case. A base class returns an object
+chosen by the test. The inner and outer classes both declare `#x`. The
+program reports the result or exception, ordered calls, getter and
+setter arguments, and whether each receiver is the stamped object, the
+other object, or neither. A follow-up check tests the inner name on
+both objects, the outer name, the presence of a separate method and
+any public field. It reads data fields only, so inspecting the outcome
+does not trigger accessors.
+
+The [Heather program](../../examples/javascript/private_observations.hthr)
+instantiates the operations above. It models the constructor lists and
+returned receivers directly. The fixture has just two kinds of throw,
+an escaping TypeError and the literal `null`. The observation records
+the TypeError as a fresh object, without comparing messages or stacks.
+Each [prediction](../../scripts/ecma-import/private_probes.py) needs an
+equality proof, and each distinct alternative needs an inequality proof.
+For example, if a setter ran with the wrong receiver but returned
+normally, a check of just the expression result would miss the difference.
+
+From the repository root after a release build, select one or more
+executables. The browser options require Puppeteer as in the
+[web comparison](javascript-web.md). The extra browsers run offline,
+each case in a fresh same-origin blank frame.
+
+```sh
+scripts/ecma-import/compare-private.py --engine node --engine qjs --engine js128 \
+  --chromium /path/to/chromium --firefox /path/to/firefox \
+  --test262 target/ecma/test262 --replay
+```
+
+Omit the browser flags for a shell-only run. Omit `--test262` to use
+just the generated cases. The command exits unsuccessfully for any
+disagreement, **including a proved difference**. Inspect
+`target/ecma/private_members.hthr` and `target/ecma/private_browser.hthr`
+for the equations, and the corresponding `.k1` files for replay.
+
+| Engine | Common inputs | Extra browser inputs |
+|---|---:|---:|
+| QuickJS 2025-04-26 | 348/369 | — |
+| SpiderMonkey 128.14.0 | 359/369 | — |
+| Node 24.22.3 and 26.15.1 | 369/369 each | — |
+| Chromium 156.0.8078.79 | 369/369 | 63/85 |
+| Firefox 153.5.1 | 369/369 | 85/85 |
+
+Two small programs isolate all 31 common-case differences.
+
+```js
+class WriteOnly {
+  set #x(v) {}
+  has() { return #x in this; }
+}
+new WriteOnly().has()  // true in the model, false in this QuickJS
+
+let seen;
+class Base { constructor(obj) { return obj; } }
+class Access extends Base {
+  set #x(v) { seen = this; }
+  static write(obj) { obj.#x = true; }
+}
+const target = {}, proxy = new Proxy(target, {});
+new Access(proxy);
+Access.write(proxy);
+seen === proxy   // true in the model, false in this SpiderMonkey
+```
+
+The 21 QuickJS differences all involve a setter without a getter. The
+setter can run even when the membership test says the name is absent.
+The ten SpiderMonkey differences involve private setters on live or
+revoked proxies. The observed receiver differed from **both** the proxy
+and its target. The getter saw the proxy. Firefox 153 did not exhibit
+that difference.
+
+The extra cases use `window`, `location`, `document`, `document.all`,
+a fresh element and proxies wrapping those objects. All 22 Chromium
+differences involved installing a private element directly on the
+WindowProxy or Location. Four were setup steps on the target before a
+subsequent read on a proxy. Adding the element to the proxy itself is
+allowed. The [corresponding Web Platform Test](https://github.com/web-platform-tests/wpt/blob/1b88335324d5ad719f34f70a9972e6d17163f94e/js/behaviours/HostEnsureCanAddPrivateElement.window.js)
+also expects refusal. These local observations exercise only same-origin
+objects in their original documents. They do not run the WPT navigation
+tests.
+
+With `--test262`, the four shells also passed the 69 membership runs
+and 89 runs over 45 [class element tests](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/statements/class/elements).
+Their accessor membership examples use getters. The selected proxy
+getter test checks its return value and public traps. The two small
+programs above ask different questions.
+
+Two additional tests at that same pin carry the
+[`nonextensible-applies-to-private` feature flag](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/features.txt#L64-L66).
+They expect the [Stage 3 proposal](https://github.com/tc39/proposal-nonextensible-applies-to-private/blob/a10e22e8b80dd3d3fe9e78ef228a44dd51400444/spec.emu)
+and run separately. All four shells allowed installation where those
+tests expected a TypeError, so each passed 0/2.
+
+```sh
+python3 scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group nonextensible
+```

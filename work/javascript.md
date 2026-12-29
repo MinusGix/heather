@@ -46,6 +46,8 @@ The [typed call index](../docs/library/javascript-design.md#which-rule-made-this
 
 [Class initialization](../docs/library/javascript-private.md#what-survives-a-failed-constructor) processes the two lists on the constructor. `duplicate_method` stops all field initializers. `duplicate_field` keeps effects of the initializer, including reentrant changes. `partial_install` explains why a failed constructor can leave a private field on a non-extensible object. The 2025 review records the narrower constructor domain. All three checkers accepted 5,467 entries including the draft and structured comparisons.
 
+The [private comparisons](../docs/library/javascript-private.md#what-do-actual-classes-do) cover 369 common cases and 85 browser cases. All three checkers accepted 6,093 entries including 454 predictions and 53 distinct differences. QuickJS disagreed about setter-only membership, SpiderMonkey 128 about setter receivers on proxies, and Chromium about direct installation on WindowProxy and Location. The four shells passed 158 Test262 runs apiece. Two tests for the Stage 3 non-extensibility proposal run separately and failed on all four.
+
 ## Remaining
 The caller supplies decimal formatting for numeric keys, function bodies, the private environment chain, non-object environments, and allocation. There is no JavaScript parser, coercive equality or model of divergence. Account for any prose left unresolved by a source parser.
 

@@ -1,11 +1,12 @@
 // Optional engine comparison. Install puppeteer-core under target/ecma/browser.
 // Each observation gets a fresh same-origin about:blank document.
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const { default: puppeteer } = createRequire(resolve("target/ecma/browser/package.json"))("puppeteer-core");
 
-function run({ assignments, tests }) {
+function run({ assignments, tests, privateCases, privateSource }) {
   function fresh(f) {
     const frame = document.createElement("iframe");
     document.body.append(frame);
@@ -14,6 +15,12 @@ function run({ assignments, tests }) {
     } finally {
       frame.remove();
     }
+  }
+
+  if (privateCases) {
+    const observations = privateCases.map(input => fresh(realm =>
+      realm.Function(privateSource + "\nreturn privateCase;")()(input)));
+    return { observations };
   }
 
   function documentCase(realm, input) {
@@ -122,7 +129,9 @@ try {
   await page.setContent("<!DOCTYPE html><title>Heather web comparison</title><body></body>");
   let batch = "";
   for await (const chunk of process.stdin.setEncoding("utf8")) batch += chunk;
-  const observations = await page.evaluate(run, JSON.parse(batch));
+  const inputs = JSON.parse(batch);
+  if (inputs.privateCases) inputs.privateSource = readFileSync(new URL("private-cases.js", import.meta.url), "utf8");
+  const observations = await page.evaluate(run, inputs);
   console.log(JSON.stringify({ version: await browser.version(), ...observations }));
 } finally {
   await browser.close();

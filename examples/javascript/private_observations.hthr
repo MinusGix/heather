@@ -1,0 +1,360 @@
+// Counterpart of scripts/ecma-import/private-cases.js. The constructor
+// returns object 1. Object 0 is a distinct object, its prototype, or
+// the target of a proxy. The classes declare two different names #x.
+import self::property_laws;
+import self::instance_laws;
+
+namespace PrivateProbe {
+    inductive Site {
+        PlainObject,
+        Frozen,
+        NullBase,
+        Inheriting,
+        Proxied,
+        Revoked,
+        BrowserSite(target: PrivateTarget),
+        WrappedSite(target: PrivateTarget),
+    }
+
+    inductive Seed {
+        Bare,
+        OnSelf,
+        OnOrigin,
+        OuterOnly,
+        BothNames,
+    }
+
+    inductive Kind {
+        Field,
+        EmptyField,
+        Mixed,
+        PrivateFirst,
+        PublicFirst,
+        Method,
+        Pair,
+        GetterOnly,
+        SetterOnly,
+    }
+
+    inductive Operation {
+        Install,
+        Check,
+        Read,
+        Write,
+        Logical(op: ShortCircuit),
+    }
+
+    inductive Effect {
+        Quiet,
+        FailBase,
+        FailInit,
+        Reenter,
+        FailGet,
+        FailSet,
+        FailRight,
+        InstallRight,
+        InstallAndThrow,
+    }
+
+    struct Input {
+        site: Site,
+        seed: Seed,
+        kind: Kind,
+        op: Operation,
+        effect: Effect,
+        old: Value,
+    }
+
+    inductive Receiver {
+        SelfObject,
+        Origin,
+        Other,
+    }
+
+    generate decidable_eq(Receiver);
+
+    fn receiver(value: Value) → Receiver {
+        match value {
+            Object(id) => if id == 1 { SelfObject } else if id == 0 { Origin } else { Other },
+            _ => Other,
+        }
+    }
+
+    inductive Event {
+        Init(receiver: Receiver),
+        Base,
+        Right,
+        Getter(receiver: Receiver, args: List<Value>),
+        Setter(receiver: Receiver, args: List<Value>),
+        Trap,
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        errors: List<Allocation>,
+    }
+
+    fn Heap → Sort { PrivateHeap<State> }
+
+    fn key → PrivateName { PrivateName::mk(JSString::ascii("#x"), 1) }
+
+    fn outer → PrivateName { PrivateName::mk(key.description, 0) }
+
+    fn identifier → PrivateIdentifier<Heap> { PrivateIdentifier::introduce(key, [[outer]]) }
+
+    fn initial(site: Site) → Heap {
+        let heap := PrivateHeap::empty(State::mk([], []));
+        match site {
+            Frozen => heap with { extensible = λ obj => ! (obj == 1) },
+            Inheriting => heap with { prototypes = Prototypes::single(1, 0) },
+            _ => heap,
+        }
+    }
+
+    fn host(site: Site) → PrivateHost {
+        match site {
+            BrowserSite(target) => InBrowser(λ obj => if obj == 1 { target } else { OrdinaryTarget }),
+            WrappedSite(target) => InBrowser(λ obj => if obj == 0 { target } else { OtherExotic }),
+            _ => OutsideBrowser,
+        }
+    }
+
+    fn replace_state(heap: Heap, data: State) → Heap {
+        heap with { extra = heap.extra with { extra = data } }
+    }
+
+    fn mark(event: Event) → Eval<Heap, Unit> {
+        Eval::modify(λ heap => {
+            let st := heap.extra.extra;
+            replace_state(heap, st with { events = st.events ++ [event] })
+        })
+    }
+
+    fn allocate(kind: Allocation, heap: Heap) → ℕ × Heap {
+        let st := heap.extra.extra;
+        (10 + st.errors.len(), replace_state(heap, st with { errors = st.errors ++ [kind] }))
+    }
+
+    fn fail<A> → Eval<Heap, A> { Eval::mk(λ s => (Err(Null), s)) }
+
+    // Getter, setter, empty method and initializer are functions 2 to 5.
+    fn invoke(input: Input, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        if id == 2 {
+            <- mark(Getter(PrivateProbe::receiver(receiver), args));
+            match input.effect {
+                FailGet => fail,
+                _ => Eval::pure(input.old),
+            }
+        } else if id == 3 {
+            <- mark(Setter(PrivateProbe::receiver(receiver), args));
+            match input.effect {
+                FailSet => fail,
+                _ => Eval::pure(Boolean(false)),
+            }
+        } else if id == 5 {
+            <- mark(Init(PrivateProbe::receiver(receiver)));
+            match input.effect {
+                FailInit => fail,
+                _ => Eval::pure(input.old),
+            }
+        } else {
+            Eval::pure(Undefined)
+        }
+    }
+
+    // The proxy traps on all public reads, writes and membership tests.
+    // A revoked proxy throws without entering any trap.
+    fn public<A>(site: Site, ops: PropertyOps<Heap>, obj: ℕ, ordinary: Eval<Heap, A>) → Eval<Heap, A> {
+        if obj == 1 {
+            match site {
+                Proxied => { <- mark(Trap); fail },
+                WrappedSite(_) => { <- mark(Trap); fail },
+                Revoked => ops.error(TypeError),
+                _ => ordinary,
+            }
+        } else {
+            ordinary
+        }
+    }
+
+    fn runtime(input: Input) → Calls<Heap> {
+        let ops := ObjectHeap::properties(invoke(input), allocate);
+        let access := ops with {
+            has = λ obj k => public(input.site, ops, obj, ops.has(obj, k)),
+            get = λ obj k r => public(input.site, ops, obj, ops.get(obj, k, r)),
+            set = λ obj k v r => public(input.site, ops, obj, ops.set(obj, k, v, r)),
+        };
+        Calls::mk(access, λ id => id == 2 || id == 3 || id == 4 || id == 5, λ id _ => invoke(input, id))
+    }
+
+    fn tag → PrivateName { PrivateName::mk(JSString::ascii("#m"), 2) }
+
+    fn private_field → ClassField { ClassField::mk(PrivateKey(key), Some(5)) }
+
+    fn public_field → ClassField { ClassField::mk(PublicKey(SymbolKey(2)), None) }
+
+    fn behavior(m: PrivateMember) → ClassElements {
+        ClassElements::mk([PrivateDeclaration::mk(key, m)], [])
+    }
+
+    fn elements(kind: Kind) → ClassElements {
+        match kind {
+            Field => ClassElements::mk([], [private_field]),
+            EmptyField => ClassElements::mk([], [ClassField::mk(PrivateKey(key), None)]),
+            Mixed => ClassElements::mk([PrivateDeclaration::mk(tag, PrivateMethod(Object(4)))], [private_field]),
+            PrivateFirst => ClassElements::mk([], [private_field, public_field]),
+            PublicFirst => ClassElements::mk([], [public_field, private_field]),
+            Method => behavior(PrivateMethod(Object(4))),
+            Pair => behavior(PrivateAccessor(Some(2), Some(3))),
+            GetterOnly => behavior(PrivateAccessor(Some(2), None)),
+            SetterOnly => behavior(PrivateAccessor(None, Some(3))),
+        }
+    }
+
+    fn classes(input: Input) → ClassRuntime<State> {
+        let vm := runtime(input);
+        let methods := ObjectHeap::ordinary(invoke(input));
+        let objects := methods with {
+            define = λ obj k d => public(input.site, vm.ops, obj, methods.define(obj, k, d))
+        };
+        let inner := ClassRuntime::mk(vm, host(input.site), objects);
+        match input.effect {
+            Reenter => {
+                // The first initializer constructs the same class once
+                // more on its receiver. The inner call does not recurse.
+                let call := λ (id: ℕ) (r: Value) (args: List<Value>) => {
+                    let result <- invoke(input, id, r, args);
+                    match r {
+                        Object(obj) => if id == 5 {
+                            <- inner.initialize(obj, elements(input.kind));
+                            Eval::pure(result)
+                        } else {
+                            Eval::pure(result)
+                        },
+                        _ => Eval::pure(result),
+                    }
+                };
+                inner with { vm = Calls::mk(vm.ops, vm.has_call, λ i _ => call(i)) }
+            },
+            _ => inner,
+        }
+    }
+
+    fn setup(rt: ClassRuntime<State>, input: Input) → Eval<Heap, Unit> {
+        let stamp := elements(input.kind);
+        let outside := ClassElements::mk([], [ClassField::mk(PrivateKey(outer), None)]);
+        match input.seed {
+            Bare => Eval::pure(()),
+            OnSelf => rt.initialize(1, stamp),
+            OnOrigin => rt.initialize(0, stamp),
+            OuterOnly => rt.initialize(1, outside),
+            BothNames => {
+                <- rt.initialize(1, outside);
+                rt.initialize(1, stamp)
+            },
+        }
+    }
+
+    fn base(input: Input) → Operand<Heap> {
+        <- mark(Base);
+        match input.effect {
+            FailBase => fail,
+            _ => match input.site {
+                NullBase => Operand::literal(Null),
+                _ => Operand::literal(Object(1)),
+            },
+        }
+    }
+
+    fn right(rt: ClassRuntime<State>, input: Input) → Operand<Heap> {
+        <- mark(Right);
+        let stamp := rt.initialize(1, elements(input.kind));
+        let result := Operand::literal<Heap>(Symbol(1));
+        match input.effect {
+            FailRight => fail,
+            InstallRight => { <- stamp; result },
+            InstallAndThrow => { <- stamp; fail },
+            _ => result,
+        }
+    }
+
+    fn action(input: Input) → Eval<Heap, Value> {
+        let rt := classes(input);
+        <- setup(rt, input);
+        let vm := rt.vm;
+        let left := Target::left(identifier.call_private(vm, base(input)));
+        let rhs := Expression(right(rt, input));
+        match input.op {
+            Install => rt.initialize(1, elements(input.kind)).map(λ _ => Object(1)),
+            Check => identifier.has(vm.ops, base(input)).map(Boolean),
+            Read => vm.ops.assignments().operand(left).read(),
+            Write => vm.ops.simple_assign(Single(left, false), rhs),
+            Logical(op) => vm.ops.assign(op, Standard, left, rhs),
+        }
+    }
+
+    inductive Slot {
+        Absent,
+        Stored(value: Value),
+        Present,
+    }
+
+    generate decidable_eq(Slot);
+
+    struct Observation {
+        result: Result<Value, Value>,
+        events: List<Event>,
+        errors: List<Allocation>,
+        receiver: Slot,
+        origin: Slot,
+        outer_name: Bool,
+        method: Bool,
+        own_public: Bool,
+    }
+
+    generate decidable_eq(Observation);
+
+    // The follow-up checks cannot enter user code. Inspecting #x on
+    // an accessor pair reports its presence without calling its getter.
+    fn slot(heap: Heap, obj: ℕ) → Slot {
+        match PrivateHeap::lookup(heap, obj, key) {
+            None => Absent,
+            Some(entry) => match entry.item {
+                PrivateField(v) => Stored(v),
+                Behavior(_) => Present,
+            },
+        }
+    }
+
+    fn observe(input: Input) → Observation {
+        let (result, t) := action(input).run(initial(input.site));
+        Observation::mk(
+            result, t.extra.extra.events, t.extra.extra.errors, slot(t, 1), slot(t, 0),
+            PrivateHeap::lookup(t, 1, outer).is_some(), PrivateHeap::lookup(t, 1, tag).is_some(),
+            t.own(1, SymbolKey(2)).is_some(),
+        )
+    }
+
+    theorem private_first:
+        observe(Input::mk(Frozen, Bare, PrivateFirst, Install, Quiet, Null)) =
+        Observation::mk(Err(Object(10)), [Init(SelfObject)], [TypeError], Stored(Null), Absent, false, false, false)
+    {
+        Refl()
+    }
+
+    theorem public_first:
+        observe(Input::mk(Frozen, Bare, PublicFirst, Install, Quiet, Null)) =
+        Observation::mk(Err(Object(10)), [], [TypeError], Absent, Absent, false, false, false)
+    {
+        Refl()
+    }
+
+    theorem proxy_owns_field:
+        observe(Input::mk(Revoked, BothNames, Field, Logical(Coalesce), Quiet, Null)) =
+        Observation::mk(Ok(Symbol(1)), [Init(SelfObject), Base, Right], [], Stored(Symbol(1)), Absent, true, false, false)
+    {
+        Refl()
+    }
+}

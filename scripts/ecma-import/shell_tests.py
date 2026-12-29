@@ -27,14 +27,35 @@ DELETE = "test/language/expressions/delete"
 WITH = "test/language/statements/with"
 SUPER = "test/language/expressions/super"
 IN = "test/language/expressions/in"
+NONEXTENSIBLE = "test/language/statements/class"
+ELEMENTS = NONEXTENSIBLE + "/elements"
+# SuperCall and most of the class grammar are outside this comparison.
+# Keep related initializers, private operations, proxy and ordering tests.
+SELECT = {
+    SUPER: ("prop-*.js",),
+    NONEXTENSIBLE: (
+        "elements/private-class-field-on-nonextensible-objects.js",
+        "subclass/private-class-field-on-nonextensible-return-override.js",
+    ),
+    ELEMENTS: (
+        "privatefield*.js", "privategetter-*.js", "privatemethods-*.js", "private-method-double-initialisation*.js",
+        "class-field-*.js", "get-access-of-missing-private-getter.js",
+        "set-access-of-missing-private-setter.js", "set-access-of-private-method.js", "public-class-field-*.js",
+        "fielddefinition-initializer-abrupt-completion.js", "super-fielddefinition-initializer-abrupt-completion.js",
+        "ctor-called-after-fields-init.js", "abrupt-completition-on-field-initializer.js",
+    ),
+}
 DONE = "doneprintHandle.js"
 HELPERS = {
     IN: (DONE,),
+    ELEMENTS: ("compareArray.js", "propertyHelper.js"),
     SIMPLE: ("propertyHelper.js",),
     DATE: ("propertyHelper.js",),
     WITH: ("propertyHelper.js", "compareArray.js", "proxyTrapsHelper.js"),
 }
 PINS = {
+    ELEMENTS: "0f73a1a8d73fdbd71d0217338b3e16324c8bbf32f37ff11700ea6d97ed34e46a",
+    NONEXTENSIBLE: "0565748d4304c8467524c54f2531cd30e8b61b320607a816620c1cbade0bcdae",
     IN: "5090892029ef0576705dee15e2a023b4c6ccd0b38697fb3910f22521ba171cdd",
     LOGICAL: "7d2e875def8df27d91577923d3187042e8cac9a7fca27a1e4bd56104b7e70a66",
     SIMPLE: "ee634783f211641faa1e87d85561f7c7d666b58c30973ac0181ae9ee652a392b",
@@ -50,9 +71,11 @@ PINS = {
 LABELS = {LOGICAL: "logical assignment", SIMPLE: "simple assignment", ANNEX: "Annex B logical assignment",
           TYPEOF: "typeof", WEB_TYPEOF: "Annex B typeof",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
-          DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in"}
+          DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
+          NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 GROUPS = {"assignment": (LOGICAL, SIMPLE), "typeof": (TYPEOF,), "keys": (DATE, ACCESS),
-          "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,)}
+          "delete": (DELETE,), "with": (WITH,), "super": (SUPER,), "in": (IN,), "private": (IN, ELEMENTS),
+          "nonextensible": (NONEXTENSIBLE,)}
 ANNEX_GROUPS = {"assignment": ANNEX, "typeof": WEB_TYPEOF}
 # Use the shell's own IsHTMLDDA object, if it provides one. A JS object
 # with a valueOf or toString method would not have the required behaviour.
@@ -60,8 +83,7 @@ WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 
 
 def inputs(root, folder):
-    # Select the SuperProperty cases. SuperCall has its own constructor semantics.
-    tests = sorted((root / folder).glob("prop-*.js" if folder == SUPER else "*.js"))
+    tests = sorted({path for pattern in SELECT.get(folder, ("*.js",)) for path in (root / folder).glob(pattern)})
     helpers = ["sta.js", "assert.js", *HELPERS.get(folder, ())]
     paths = [root / "harness" / name for name in helpers] + tests
     digest = hashlib.sha256()
@@ -72,6 +94,9 @@ def inputs(root, folder):
         data.append(raw.decode("utf-8"))
     if digest.hexdigest() != PINS[folder]:
         raise ValueError(f"expected unmodified {folder} and harness files at Test262 {REVISION}")
+    for source in data[len(helpers):]:
+        if ("nonextensible-applies-to-private" in source) != (folder == NONEXTENSIBLE):
+            raise ValueError("keep the proposal tests separate from released language features")
     # Keep the harness in global scope and outside a strict test body.
     scripts = {name: "(0, eval)(" + json.dumps(code) + ");\n" for name, code in zip(helpers, data)}
     if folder in (ANNEX, WEB_TYPEOF):
