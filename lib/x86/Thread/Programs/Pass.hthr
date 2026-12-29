@@ -252,7 +252,7 @@ namespace Pass {
 
     theorem some_is(x: Bits(64), h: some(x)): (0 < x.to_nat()) ∧ (x.to_nat() <= 4096) {
         have below: Bits::toNat(x - bv(1, 64)) < 4096 := le_of_leb(_, _, h);
-        match Word::sub_known(64, x, bv(1, 64)) {
+        match BitVec::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
                 have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
                 ⟨by omega, by omega⟩
@@ -266,7 +266,7 @@ namespace Pass {
 
     theorem none_is(x: Bits(64), h: some(x) = false): (x.to_nat() = 0) ∨ (4096 < x.to_nat()) {
         have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(Eq::trans(h, leb_true(_, _, below)));
-        match Word::sub_known(64, x, bv(1, 64)) {
+        match BitVec::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
                 have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
                 Inr(by omega)

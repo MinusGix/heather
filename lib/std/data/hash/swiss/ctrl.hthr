@@ -235,21 +235,21 @@ namespace CtrlWord {
         }
     }
 
-    priv theorem bv_weighted_of_nat_fast(n, w, x: ℕ, h: x < bv_limit(n)): bv_weighted(w, bv_of_nat_fast(n, x)) = w * x {
+    priv theorem bv_weighted_of_nat_fast(n, w, x: ℕ, h: x < 2 ^ n): bv_weighted(w, bv_of_nat_fast(n, x)) = w * x {
         match n generalizing (w, x, h) {
             0 => {
-                have lim0: bv_limit(0) = 1 := Refl();
+                have lim0: 2 ^ 0 = 1 := Refl();
                 rw(lim0) in h;
                 have xz: x = 0 := by omega;
                 rw(xz, mul_zero);
                 Refl()
             },
             k + 1 with (ih) => {
-                have lims := bv_limit_step(k);
+                have lims := pow_two_succ_add(k);
                 have sp := half_step_spec(x);
                 match hs: half_step(x) {
                     Even(q) => {
-                        have hq: q < bv_limit(k) := by omega;
+                        have hq: q < 2 ^ k := by omega;
                         have step := ih(w + w, q, hq);
                         have dbl: (w + w) * q = w * (q + q) :=
                             add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
@@ -257,7 +257,7 @@ namespace CtrlWord {
                         Refl()
                     },
                     Odd(q) => {
-                        have hq: q < bv_limit(k) := by omega;
+                        have hq: q < 2 ^ k := by omega;
                         have step := ih(w + w, q, hq);
                         have dbl: (w + w) * q = w * (q + q) :=
                             add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
@@ -346,14 +346,14 @@ namespace CtrlWord {
         cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_empty(l, h)).trans(u8_128_to_nat)
     }
 
-    priv theorem bv_limit_8: bv_limit(8) = 256 { Refl() }
+    priv theorem bv_limit_8: 2 ^ 8 = 256 { Refl() }
 
     priv theorem byte_u8_set_same(w: CtrlWord, l: ℕ, x: u8, hl: l < 8): w.set_byte_u8(l, x).byte_u8(l) = x {
         lt8_cases(λ k => w.set_byte_u8(k, x).byte_u8(k) = x, l, hl, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
     }
 
     theorem byte_set_same(w: CtrlWord, l, b: ℕ, hl: l < 8, hb: b < 256): w.set_byte(l, b).byte(l) = b {
-        have hb_lim: b < bv_limit(8) := { rw(bv_limit_8); hb };
+        have hb_lim: b < 2 ^ 8 := { rw(bv_limit_8); hb };
         have step := bv_weighted_of_nat_fast(8, 1, b, hb_lim);
         have back: bv_weighted(1, bv_of_nat_fast(8, b)) = b := by omega;
         cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_set_same(w, l, bv_of_nat_fast(8, b), hl)).trans(back)

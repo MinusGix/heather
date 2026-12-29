@@ -3,35 +3,35 @@ import self::core;
 import std::num::nat;
 
 // Doubling n times moves a digit string past n low bits.
-fn doubled(x, n: ℕ) → ℕ { bv_limit(n) * x }
+fn doubled(x, n: ℕ) → ℕ { 2 ^ n * x }
 
 theorem doubled_succ(x, k: ℕ): doubled(x, Succ(k)) = doubled(x, k) + doubled(x, k) {
-    cong_fn(λ (v: ℕ) => v * x, pow_two_succ_add(k)).trans(add_mul_distr(bv_limit(k), bv_limit(k), x))
+    cong_fn(λ (v: ℕ) => v * x, pow_two_succ_add(k)).trans(add_mul_distr(2 ^ k, 2 ^ k, x))
 }
 
 // Stage the doublings so the reference kernel need not unfold the
 // full multiplication tree of 2^8 while checking a single conversion.
-priv theorem factor_step(k, v, j, w: ℕ, h: bv_limit(k) = v, next: Succ(k) = j, dbl: v + v = w): bv_limit(j) = w {
-    cong_fn(bv_limit, next).symm.trans(pow_two_succ_add(k).trans(cong_fn(λ (t: ℕ) => t + t, h).trans(dbl)))
+priv theorem factor_step(k, v, j, w: ℕ, h: 2 ^ k = v, next: Succ(k) = j, dbl: v + v = w): 2 ^ j = w {
+    cong_fn(λ (n: ℕ) => 2 ^ n, next).symm.trans(pow_two_succ_add(k).trans(cong_fn(λ (t: ℕ) => t + t, h).trans(dbl)))
 }
 
 priv theorem byte_double: 128 + 128 = 256 { by omega }
 
-priv theorem nibble_factor: bv_limit(4) = 16 {
+priv theorem nibble_factor: 2 ^ 4 = 16 {
     let a := factor_step(1, 2, 2, 4, pow_one(2), Refl(), Refl());
     let b := factor_step(2, 4, 3, 8, a, Refl(), Refl());
     factor_step(3, 8, 4, 16, b, Refl(), Refl())
 }
 
-priv theorem seven_bit_factor: bv_limit(7) = 128 {
+priv theorem seven_bit_factor: 2 ^ 7 = 128 {
     let d := factor_step(4, 16, 5, 32, nibble_factor, Refl(), Refl());
     let e := factor_step(5, 32, 6, 64, d, Refl(), Refl());
     factor_step(6, 64, 7, 128, e, Refl(), Refl())
 }
 
-theorem byte_factor: bv_limit(8) = 256 { factor_step(7, 128, 8, 256, seven_bit_factor, Refl(), byte_double) }
+theorem byte_factor: 2 ^ 8 = 256 { factor_step(7, 128, 8, 256, seven_bit_factor, Refl(), byte_double) }
 
-theorem doubled_factor(n, v, x: ℕ, h: bv_limit(n) = v): doubled(x, n) = v * x {
+theorem doubled_factor(n, v, x: ℕ, h: 2 ^ n = v): doubled(x, n) = v * x {
     cong_fn(λ (u: ℕ) => u * x, h)
 }
 

@@ -128,7 +128,7 @@ namespace MemchrAvx {
     ): i + 32 <= x.to_nat() {
         have at: Bits::toNat(bv(i, 64)) = i := Bits::small(i, x, h);
         have big: 32 <= Bits::toNat(x - bv(i, 64)) := le_of_not_below(_, _, more);
-        match Word::sub_known(64, x, bv(i, 64)) {
+        match BitVec::sub_known(64, x, bv(i, 64)) {
             Inl(fine) => room'(i, _, _, _, at, fine.right, big),
             Inr(over) => false_elim(over_none(i, _, _, at, over.left, h)),
         }

@@ -58,7 +58,7 @@ namespace Native {
     }
 
     theorem sum_at_most({ n: ℕ }, x, y: BitVec(n)): (x + y).to_nat() <= x.to_nat() + y.to_nat() {
-        match Word::add_known(n, x, y) {
+        match BitVec::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨_, sum⟩ := h;
                 by omega
@@ -71,7 +71,7 @@ namespace Native {
     }
 
     theorem product_at_most({ n: ℕ }, x, y: BitVec(n)): (x * y).to_nat() <= x.to_nat() * y.to_nat() {
-        match Word::mul_known(n, x, y) {
+        match BitVec::mul_known(n, x, y) {
             Inl(h) => { rw(h.right); le_refl(_) },
             Inr(h) => le_trans(_, _, _, le_of_lt(_, _, BitVec::to_nat_lt_pow(x * y)), h),
         }
@@ -693,7 +693,7 @@ namespace Native {
         { n: ℕ }, x, y: BitVec(n),
         fits: x.to_nat() + y.to_nat() < 2 ^ n,
     ): (x + y).to_nat() = x.to_nat() + y.to_nat() {
-        match Word::add_known(n, x, y) {
+        match BitVec::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨_, sum⟩ := h;
                 by omega
@@ -724,7 +724,7 @@ namespace Native {
     ): (x + y).to_nat() + d = x.to_nat() {
         have small := BitVec::to_nat_lt_pow(x);
         have fits := BitVec::to_nat_lt_pow(y);
-        match Word::add_known(n, x, y) {
+        match BitVec::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨less, _⟩ := h;
                 by omega
@@ -990,7 +990,7 @@ namespace Native {
             let ⟨t, ⟨d, ⟨most, ⟨known, over⟩⟩⟩⟩ := most_over_is(_, _, u, is);
             have some: look(e, y).to_nat() = Succ(d) := Note::holds(e, h, y).known(_, known);
             have fits: look(e, x).to_nat() <= t.worth(args) := Note::holds(e, h, x).most(t, most);
-            match Word::udiv_known(bits(w), look(e, x), look(e, y)) {
+            match BitVec::udiv_known(bits(w), look(e, x), look(e, y)) {
                 Inl(no) => { rw(some) in no; false_elim(below_zero(d, no)) },
                 Inr(yes) => {
                     have parts: (look(e, x) / look(e, y)).to_nat() * look(e, y).to_nat() <= look(e, x).to_nat() :=
@@ -1053,13 +1053,14 @@ namespace Native {
                 plus => sum_holds(e, h, xs.fst, xs.snd.fst),
                 minus => difference_holds(e, h, xs.fst, xs.snd.fst),
                 times => product_holds(e, h, xs.fst, xs.snd.fst),
-                both => no_more(e, h, xs.fst, _, Word::band_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst)).left),
+                both =>
+                    no_more(e, h, xs.fst, _, BitVec::band_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst)).left),
                 _ => nothing_known(_),
             },
             compare(k, w) => λ xs => compare_holds(e, h, xs.fst, xs.snd.fst, k),
             shift(k, w) => λ xs => match k {
                 right => {
-                    let known := Word::shift_right_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst).to_nat());
+                    let known := BitVec::shift_right_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst).to_nat());
                     only_most_holds(_, _, most_shifted_right(args, _, _, look(e, xs.snd.fst).to_nat(), _, _, Note::holds(e, h, xs.snd.fst).known, known.left, known.right.left, Note::holds(e, h, xs.fst).most))
                 },
                 _ => nothing_known(_),
